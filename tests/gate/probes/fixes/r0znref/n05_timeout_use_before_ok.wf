@@ -1,0 +1,9 @@
+// nref probe (refusal R-NKUSE; clean): the form of n04 in the block of `with_timeout` with the slot of an item (the form of row 28).
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+fn main() {
+    let v = [1, 2, 3]
+    let first = &v[0]
+    let grow = || v.push(4)
+    with_timeout(50.s) { print(first); spawn_join(|| grow()) }
+    print(v.len())
+}

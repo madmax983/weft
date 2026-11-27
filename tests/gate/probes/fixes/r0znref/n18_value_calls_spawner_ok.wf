@@ -1,0 +1,9 @@
+// nref probe (refusal R-NKINNER; clean): the known value calls a callee that gets a reference into a capture and runs a function value as a task. R-NKINNER checks the body of the value too.
+fn apply(f: fn()) { f() }
+fn nop() { }
+fn par2(f: fn(), w: &Vec<u64>) { let r = &w[0]; scope { s => s.spawn(f); () }; print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || par2(nop, &v)
+    apply(|| { scope { s => s.spawn(h); () }; () })
+}

@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKARG and R-NREF of the callee; clean): twin of n02: the reference is into another `Vec`.
+fn apply2(f: fn(), r: &u64) { f(); print(r) }
+fn main() {
+    let w = [1, 2]
+    let u = [7]
+    let h = || w.push(3)
+    apply2(|| { scope { s => s.spawn(h) }; () }, &u[0])
+}

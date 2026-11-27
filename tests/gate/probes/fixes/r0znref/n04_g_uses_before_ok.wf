@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKUSE; clean): the closure uses a captured reference into `v` before its scope only, and the known value pushes to `v` in the task. With a slot the code of the closure is at `Ret`, after the slot nodes: a false W0301.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    apply(|| { print(r); scope { s => s.spawn(h) }; () })
+}

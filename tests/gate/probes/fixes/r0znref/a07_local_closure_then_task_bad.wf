@@ -1,0 +1,15 @@
+// nref probe (full facts, W0405): twin of a07: the local closure runs while the task of the reader runs.
+fn clear_v(v: &Vec<u64>) { v.clear() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v1 = [1, 2, 3]
+    let r2 = || v1.len()
+    apply(|| {
+        let h3 = || {
+            clear_v(&v1)
+            v1.push(4)
+        }
+        scope { s3 => s3.spawn(|| print(r2())); h3() }
+        print(0)
+    })
+}

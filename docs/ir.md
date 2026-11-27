@@ -3830,9 +3830,34 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   value or a new whole value into a place of the caller), R-NONCE (a `once` known value
   whose local gets its value from another statement than the literal of the closure,
   `transfer::literal_only`) and R-NUNKNOWN (a value of the callee from a capture of g). In
-  practice R-NREF of the locals (`plain_bodies`) refuses most known values: a method call
-  of a `Vec` makes a reference temporary (`w.len()`, `w.push(2)`), in the value, in g or in
-  B. A value that the node knows and that a slot refuses keeps `NESTED_TASK_RUN`.
+  Z9d R-NREF of the locals (`plain_bodies`) refused most known values: a method call of a
+  `Vec` makes a reference temporary (`w.len()`, `w.push(2)`), in the value, in g or in B.
+  A value that the node knows and that a slot refuses keeps `NESTED_TASK_RUN`.
+- The narrow R-NREF of the locals for a known value (plan stage R0z NREF). For a value
+  that the node knows, from a capture of g, a local of B (and of a body inside B) can hold
+  a reference or an `rc` handle (`transfer::known_refs`). The value has places of B, so
+  its footprint is at the start node of the slot, and a reference of B that lives across
+  the node sees it (W0301). The code of g is at `Ret`, after the slot nodes, so only the
+  closure body of g orders the code of g against the task. The rule refuses (the call
+  keeps `NESTED_TASK_RUN`): a terminator of the node that is not a call, or an operand or
+  a destination that is not `ref_free` (R-NKARG); a `ByMove` capture of the value
+  (R-NKMOVE); a capture of g, other than the value, whose source local can hold a
+  reference, an `rc` handle or a function value (R-NKUSE: a loan that g uses only before
+  its task would be used at `Ret`, after the changes of the task, a false W0301); a capture
+  of the value whose source local can hold such a value (R-NKVAL: the footprint of the
+  task is in cells of locals of B); a call in g, in the value or in a body inside them
+  that can run a function value of its arguments as a task (a task entry in the part
+  `runs` of the summary of an item callee, or a value callee with a function-value
+  operand) and has a function-value callee, or gets an operand or a destination that is
+  not `ref_free`, or has an item callee whose locals are not plain (R-NKINNER: the facts do
+  not check a callee that holds a reference from an argument or from its own frame across
+  its task, issue #78); an app of the node that is a
+  value of the interface of B (R-NKIFACE) or that gives a captured local a whole new value
+  that can hold a reference or a function value (R-NKSTORE, issue #104). R-NKIFACE and
+  R-NKSTORE are guards behind R-NKUSE. A parameter of B and a value of the callee keep the
+  full rule. Each refusal of Z9c-C and Z9d stays (R-AGAIN refuses row 29 of tier 2: g runs
+  a capture of g through an item callee, so the summary of g has a plain run of a capture
+  and the task run, two keys).
 - A run of a value of the interface in a value that code of a caller runs (part 4 of the
   design of Z9c, c10: `fn y(f: fn(fn())) { f(|| y(f)) }`) keeps `NESTED_TASK_RUN`. The
   build of Z9c-C took such a run on the path of `Unknown` (fix (b) and a form for c10);

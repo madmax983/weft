@@ -1,0 +1,11 @@
+// nref probe (full facts, clean): twin of a08: main takes the reference after the two calls.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = || v.push(3)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    apply(|| { scope { s => s.spawn(k) }; () })
+    let r = &v[0]
+    print(r)
+}

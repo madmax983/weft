@@ -1,0 +1,9 @@
+// nref probe (refusal R-NKUSE; clean): twin of n03: the body reads `v` after the call.
+fn apply(f: fn()) { f() }
+fn par(k: fn()) {
+    let v = [1, 2]
+    let h = || v.push(3)
+    apply(|| { k(); scope { s => s.spawn(h) }; () })
+    print(v.len())
+}
+fn main() { par(|| print(1)) }

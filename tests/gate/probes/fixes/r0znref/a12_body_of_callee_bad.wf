@@ -1,0 +1,12 @@
+// nref probe (full facts, W0301): the nested slot is in `b`, a function that `main` calls from two tasks; `b` holds a reference into its `v` across the call, and the known value pushes to `v`.
+fn apply(f: fn()) { f() }
+fn b() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}
+fn main() {
+    scope { s => s.spawn(b); s.spawn(b); () }
+}

@@ -1782,6 +1782,10 @@ pub fn call_out(
 /// - R-NSTORE: the callee or a value that it runs stores a reference or a
 ///   function value into a place of the caller (the facts apply it at
 ///   `Ret`, after the late slot nodes; issue #104).
+/// - R-NKIFACE, R-NKSTORE (plan stage R0z NREF): a body with a local that
+///   can hold a reference or an `rc` handle, and an app of the node that is
+///   a value of the interface or that gives a captured local such a value
+///   ([`known_refs_apps`]).
 fn nested_slots(
     cx: &Cx<'_>,
     (body, block): (BodyId, weft_ir::BlockId),
@@ -1816,6 +1820,7 @@ fn nested_slots(
                     .out
                     .iter()
                     .all(|a| a.stores.is_empty() && a.put_fns.is_empty())
+                && known_refs_apps(cx, body, &apps.out)
         }
         _ => false,
     };
@@ -4407,8 +4412,10 @@ pub fn cell_values<'r>(
 /// gives to its closure (plan stage R0z Z9d, part 3) get a nested slot
 /// ([`nested_how`], [`nested_slots`]). The reason stays for each form that
 /// the nested slots refuse: most often a local of the body or of the callee
-/// that can hold a reference or an `rc` handle (R-NREF), a value that runs
-/// other values (R-NKNOWN), or a value of the interface with no slot.
+/// that can hold a reference or an `rc` handle (R-NREF; for a value that the
+/// run node knows, only the forms that the narrow rule of plan stage R0z
+/// NREF refuses, [`known_refs`]), a value that runs other values
+/// (R-NKNOWN), or a value of the interface with no slot.
 pub(crate) const NESTED_TASK_RUN: &str =
     "a function value that a function value of a callee runs as a task, with no nested slot: a local that can hold a reference or an `rc` handle, a value that runs other values, or another refused form (plan stage R0z Z9d)";
 
@@ -5035,6 +5042,244 @@ fn plain_bodies(p: &Program, tys: &TyTable, root: BodyId) -> bool {
     })
 }
 
+/// True if type `t` can hold no reference, no `rc` handle and no function
+/// value: [`ref_free`], with no function type in it (plan stage R0z NREF).
+fn data_only(tys: &TyTable, t: TyId) -> bool {
+    ref_free(tys, t) && !crate::props::ir_has_fns(tys, t)
+}
+
+/// The type of the local that capture `cap` of a closure made in body
+/// `maker` copies (the whole local, not the place of the capture).
+fn capture_local_ty(p: &Program, maker: BodyId, cap: &weft_ir::Capture) -> Option<TyId> {
+    p.body(maker)?
+        .locals
+        .get(cap.source.local.index())
+        .map(|d| d.ty)
+}
+
+/// True if each call of body `root` and of each body inside it that can run
+/// a function value of its arguments as a task gets no reference and no
+/// `rc` handle (R-NKINNER of [`known_refs`], plan stage R0z NREF).
+///
+/// A call can run an argument as a task if its callee is a function item
+/// whose summary has a task entry in its part `runs`
+/// (`factgen::frames::task_runs`; a summary that is not there counts), or
+/// if its callee is a function value and an argument can hold a function
+/// value (`factgen::frames::value_task_args`). An item callee must have a
+/// [`ref_free`] type for each operand and for its destination, and plain
+/// locals ([`plain_bodies`]). A function-value callee of such a call is
+/// always refused (review round 1 of NREF): its body and its captures can
+/// hold a loan across its task of the value (`let k = |f: fn()| { let r =
+/// &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h)`), and the value
+/// can be a closure that a callee made or a value of a field.
+///
+/// The facts have no check for a callee that holds a reference from an
+/// argument or from its own frame across its task of the value, or that uses
+/// an `rc` handle of an argument while the task runs (issue #78; the direct
+/// form and the form in a closure that the body calls are holes of main).
+/// In the nested form main holds these programs in the fallback.
+fn inner_task_calls_plain(cx: &mut Cx<'_>, root: BodyId) -> Result<bool, AlphaError> {
+    use crate::factgen::frames::{task_runs, value_task_args};
+    use crate::factgen::instantiate::inner_bodies;
+    let p = cx.p;
+    let mut bodies = vec![root];
+    bodies.extend(inner_bodies(p, root));
+    for b in bodies {
+        let Some(bd) = p.body(b) else {
+            return Ok(false);
+        };
+        for blk in &bd.blocks {
+            let TermKind::Call {
+                callee, args, dest, ..
+            } = &blk.term.kind
+            else {
+                continue;
+            };
+            let (tasks, item_body) = match callee {
+                weft_ir::Callee::Fn(f, _) => (
+                    cx.sums
+                        .get(*f)
+                        .map_or(true, |s| task_runs(s).next().is_some()),
+                    p.fns.get(f.index()).and_then(|d| d.body),
+                ),
+                weft_ir::Callee::Value(_) => {
+                    (!value_task_args(p, cx.tys, b, args).is_empty(), None)
+                }
+            };
+            if !tasks {
+                continue;
+            }
+            if matches!(callee, weft_ir::Callee::Value(_)) {
+                return Ok(false);
+            }
+            for op in args {
+                if let Operand::Copy(q) | Operand::Move(q) = op {
+                    let t = place_ty(cx, b, q)?;
+                    if !ref_free(cx.tys, t) {
+                        return Ok(false);
+                    }
+                }
+            }
+            let t = place_ty(cx, b, dest)?;
+            if !ref_free(cx.tys, t) {
+                return Ok(false);
+            }
+            if item_body.is_some_and(|ib| !plain_bodies(p, cx.tys, ib)) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// The narrow form of R-NREF for the locals of the body (plan stage R0z
+/// NREF): the body of run node `r` has a local that can hold a reference or
+/// an `rc` handle ([`plain_bodies`] is false), and the nested slot can
+/// still have full facts. The value `one` is a value that the run node
+/// knows, from capture `run.param` of closure `closure`: its apps have the
+/// places of the body, at the start node of the slot. A parameter of the
+/// body and a value of the callee keep the rule of [`plain_bodies`]: the
+/// body does not know their footprint (issue #78).
+///
+/// `false` (the node keeps [`NESTED_TASK_RUN`], the rule of main) for each
+/// of these:
+///
+/// - R-NKARG: the terminator of the node is not a call, or an operand or
+///   the destination of the call does not have a [`ref_free`] type. The
+///   alias rule W0312 does not see the changes of a slot task (issue #78).
+/// - R-NKMOVE: the capture that holds the value is a `ByMove` capture (as
+///   R-VMOVE of [`capture_slots`]).
+/// - R-NKUSE: another capture of the closure copies a local whose type can
+///   hold a reference, an `rc` handle or a function value ([`data_only`]).
+///   The code of the closure is at the `Ret` node of the call, after the
+///   late slot nodes. A loan that the closure uses only before its task
+///   starts would be used after the changes of the task: a false W0301
+///   (`weft-work/nref/review/n_fp1_g_uses_before_ok`).
+/// - R-NKVAL: a capture of the value copies a local whose type can hold a
+///   reference, an `rc` handle or a function value. So the footprint of the
+///   captures of the task is in cells of locals of the body.
+/// - R-NKINNER: a call in the body of the closure, in the body of the
+///   value, or in a body inside them can run a function value of its
+///   arguments as a task, and its callee is a function value, or it gets a
+///   reference or an `rc` handle, or its item callee has a local that is not
+///   plain ([`inner_task_calls_plain`]).
+///
+/// [`nested_slots`] has the two rules that need the apps of the node
+/// (R-NKIFACE, R-NKSTORE: [`known_refs_apps`]).
+///
+/// # Errors
+///
+/// The errors of α.
+fn known_refs(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    closure: weft_ir::ClosureId,
+    run: &super::summary::Run,
+    one: &FnVal,
+) -> Result<bool, AlphaError> {
+    let p = cx.p;
+    if !run.capture {
+        return Ok(false);
+    }
+    // The body of the value, if it has one.
+    let value_body = match one {
+        FnVal::Closure(c) | FnVal::Made(c) => {
+            let Some(d) = p.closures.get(c.index()) else {
+                return Ok(false);
+            };
+            // R-NKVAL.
+            let plain = d
+                .captures
+                .iter()
+                .all(|cap| capture_local_ty(p, d.maker, cap).is_some_and(|t| data_only(cx.tys, t)));
+            if !plain {
+                return Ok(false);
+            }
+            Some(d.body)
+        }
+        FnVal::Item(f, _) => p.fns.get(f.index()).and_then(|d| d.body),
+        FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
+            return Ok(false)
+        }
+    };
+    // R-NKARG.
+    let term = p
+        .body(r.body)
+        .and_then(|b| b.blocks.get(r.block.index()))
+        .map(|b| &b.term.kind);
+    let Some(TermKind::Call { args, dest, .. }) = term else {
+        return Ok(false);
+    };
+    for op in args {
+        if let Operand::Copy(q) | Operand::Move(q) = op {
+            let t = place_ty(cx, r.body, q)?;
+            if !ref_free(cx.tys, t) {
+                return Ok(false);
+            }
+        }
+    }
+    let t = place_ty(cx, r.body, dest)?;
+    if !ref_free(cx.tys, t) {
+        return Ok(false);
+    }
+    // R-NKMOVE, R-NKUSE.
+    let Some(decl) = p.closures.get(closure.index()) else {
+        return Ok(false);
+    };
+    for (k, cap) in decl.captures.iter().enumerate() {
+        if u32::try_from(k).is_ok_and(|k| k == run.param) {
+            if cap.mode == weft_ir::CaptureMode::ByMove {
+                return Ok(false);
+            }
+        } else if !capture_local_ty(p, decl.maker, cap).is_some_and(|t| data_only(cx.tys, t)) {
+            return Ok(false);
+        }
+    }
+    // R-NKINNER.
+    if !inner_task_calls_plain(cx, decl.body)? {
+        return Ok(false);
+    }
+    if let Some(vb) = value_body {
+        if !inner_task_calls_plain(cx, vb)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The rules of the narrow form of R-NREF that need the apps `apps` of the
+/// run node in body `body` ([`known_refs`], plan stage R0z NREF). `true` if
+/// each local of the body is plain (the rule of main: no rule is new for
+/// that node). Else `false` for each of these:
+///
+/// - R-NKIFACE (as R-VIFACE of [`capture_slots`]): an app of the node is a
+///   value of the interface of the body (`Applied::run`), or a run of a
+///   capture reaches one (`Applied::cap_reach`; it is empty for the apps of
+///   depth 1, so `Applied::run` does the work). R-NKUSE and R-NKVAL refuse
+///   each such value first: this rule is a guard behind them.
+/// - R-NKSTORE (the third rule of R-VSTORE): an app gives a captured local a
+///   whole new value whose type can hold a reference, an `rc` handle or a
+///   function value (`Applied::rebinds`; the facts apply it at `Ret`, after
+///   the late slot nodes, issue #104). R-NSTORE of [`nested_slots`] has the
+///   stores and the function values. R-NKUSE refuses each such capture
+///   first: this rule is a guard behind it
+///   (`tests/gate/probes/fixes/r0znref/n01_store_capture_bad`).
+fn known_refs_apps(cx: &Cx<'_>, body: BodyId, apps: &[Applied]) -> bool {
+    if plain_bodies(cx.p, cx.tys, body) {
+        return true;
+    }
+    apps.iter().all(|a| {
+        a.run.is_none()
+            && a.cap_reach.is_empty()
+            && a.rebinds.iter().all(|(k, _)| {
+                cx.p.bodies
+                    .get(k.0.index())
+                    .and_then(|b| b.locals.get(k.1.index()))
+                    .is_some_and(|d| data_only(cx.tys, d.ty))
+            })
+    })
+}
+
 /// What the capture of the closure of a nested slot copies (R-NONE of
 /// [`nested_how`]).
 #[derive(Clone, Copy, Debug)]
@@ -5278,7 +5523,13 @@ fn quiet_value(cx: &Cx<'_>, fv: &FnVal) -> bool {
 ///   `rc` handle ([`plain_bodies`]: the result of an operation or of a call
 ///   can give one, review round 2 of Z9c-C, B1), and a callee with a task
 ///   that writes or reads a mapped place while it runs the closure (the
-///   places of `Run::during`).
+///   places of `Run::during`). Plan stage R0z NREF: a local of the body
+///   (not of the callee) can hold a reference or an `rc` handle if the
+///   value is a value that the run node knows from a capture of the closure
+///   and the narrow rule of [`known_refs`] holds (R-NKARG, R-NKMOVE,
+///   R-NKUSE, R-NKVAL, R-NKINNER; [`known_refs_apps`] in [`nested_slots`]
+///   has R-NKIFACE and R-NKSTORE). A parameter of the body and a value of
+///   the callee keep the full rule.
 /// - R-NONE: the value goes into more than the one capture of the closure, or
 ///   the closure into more than the one operand of the node ([`one_flow`]).
 ///   A value that the node knows must come from a local of the body (not a
@@ -5323,13 +5574,18 @@ fn nested_how(
     if !item.params.iter().all(|&t| plain_param(cx.tys, t)) {
         return Ok(None);
     }
-    // R-NREF for the locals of the body and of the callee.
+    // R-NREF for the locals of the callee, and the tasks of the callee.
     let callee_body = callee_body(cx.p, r);
-    if !plain_bodies(cx.p, cx.tys, r.body)
-        || callee_body.is_some_and(|cb| !plain_bodies(cx.p, cx.tys, cb))
+    if callee_body.is_some_and(|cb| !plain_bodies(cx.p, cx.tys, cb))
         || !nest.during_writes.is_empty()
         || !nest.during_reads.is_empty()
     {
+        return Ok(None);
+    }
+    // R-NREF for the locals of the body: each one is plain (the rule of
+    // plan stage R0z Z9c-C), or the value is a value that the run node
+    // knows and the narrow rule holds ([`known_refs`], plan stage R0z NREF).
+    if !plain_bodies(cx.p, cx.tys, r.body) && !known_refs(cx, r, closure, run, one)? {
         return Ok(None);
     }
     // R-NONE, and the forms of the value (part 2: a parameter of the body;

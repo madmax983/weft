@@ -1,0 +1,16 @@
+// nref probe (full facts, clean): the nested slot is in `b`, which gets a plain value and has an `rc` handle of its own; `main` calls `b` and then reads its own `rc` object.
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn b(n: u64) {
+    let c = Rc.new(R { items: [n] })
+    let v = [1, 2, 3]
+    let h = || v.push(n)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    c.items.push(v[0])
+    print(c.items.len())
+}
+fn main() {
+    let a = Rc.new(R { items: [1] })
+    b(4)
+    print(a.items.len())
+}

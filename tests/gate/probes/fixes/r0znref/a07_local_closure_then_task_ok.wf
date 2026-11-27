@@ -1,0 +1,22 @@
+// nref probe (full facts, clean): the form of row 31 of tier 2 (gen3_18180): the closure runs a local closure that changes `v1`, then spawns a reader; an `rc` handle and a reference into its object come after the call.
+struct R { items: Vec<u64>, n: u64 }
+fn mk_r() -> Rc<R> { Rc.new(R { items: [1, 2, 3], n: 0 }) }
+fn clear_v(v: &Vec<u64>) { v.clear() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v1 = [1, 2, 3]
+    let r2 = || v1.len()
+    apply(|| {
+        let h3 = || {
+            clear_v(&v1)
+            v1.push(4)
+        }
+        h3()
+        scope { s3 => s3.spawn(|| print(r2())) }
+        print(0)
+    })
+    let rc5 = mk_r()
+    let r6 = &rc5.items
+    let _ = rc5.items.pop()
+    print(r6.len() + 1)
+}

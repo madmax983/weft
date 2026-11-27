@@ -1,0 +1,10 @@
+// nref probe (full facts, W0301): twin of a11: the known value pushes to the `Vec` that main holds a reference into.
+fn apply(f: fn()) { f() }
+fn par7(f: fn(), n: u64) { scope { s => s.spawn(f); () }; print(n) }
+fn main() {
+    let v = [1]
+    let r = &v[0]
+    let h = || v.push(2)
+    apply(|| { par7(h, 3) })
+    print(r)
+}

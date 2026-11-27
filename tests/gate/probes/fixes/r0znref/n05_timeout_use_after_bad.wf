@@ -1,0 +1,9 @@
+// nref probe (refusal R-NKUSE; W0301): twin of n05: the block uses the reference after the task.
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+fn main() {
+    let v = [1, 2, 3]
+    let first = &v[0]
+    let grow = || v.push(4)
+    with_timeout(50.s) { spawn_join(|| grow()); print(first) }
+    print(v.len())
+}

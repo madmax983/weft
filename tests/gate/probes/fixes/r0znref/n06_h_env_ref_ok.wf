@@ -1,0 +1,9 @@
+// nref probe (refusal R-NKVAL; clean): twin of n06: the closure does not change `v`.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || print(r)
+    apply(|| { scope { s => s.spawn(h); () }; () })
+    print(r)
+}

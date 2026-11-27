@@ -2358,7 +2358,6 @@ files = [
 reason = "class D-RAISES (follow-up F17.1): the summary of `main` has the part `raises` (the runtime can raise a failure at a `join`, a scope or a read in the code of a handled body); the old inference does not give it for these bodies. No check of the `ir` pipeline reads `raises` of `main`"
 stage = "F17.1"
 
-
 [[entry]]
 class = "changed"
 files = [
@@ -3971,7 +3970,6 @@ codes = ["W0601"]
 reason = "class F20-ITEM (stage F20): `let f = clear_any; f(v)` gets the check of the generic item at the value (line 22), not again at the call of the local (line 23). Rejected by both pipelines"
 stage = "F20"
 
-
 # Stage F20, tier 2: the rows that group F brings into scope (class
 # F20-T2-HIDDEN). Both pipelines reject each program. For most rows the `ir`
 # diagnostics are the diagnostics of the groups A to E (stage F19.5) on the
@@ -4679,7 +4677,6 @@ files = [
 ]
 reason = "class F20-SIG-HIDDEN (stage F20): the signature differences of the groups A to E (classes F19-SIG-MUTS: a `join` or a `detach` of a handle parameter changes it; F19-SIG-RAISES: a scope or `with_timeout` with a local `Fail` handler raises nothing; `reaches`, `reach_repeats` and `multi` of a callee that runs stored values, which the IR applies at the run node; `pins`; the effects of an uncalled closure and of `with_timeout`; `ret`, `ret_refs`, `passthrough`, `repeats` and `task_effects` of the classes of stages F12 to F19) on functions of programs that a function with a type parameter kept out of scope before"
 stage = "F20"
-
 
 [[entry]]
 class = "sig"
@@ -11309,7 +11306,6 @@ files = [
 reason = "class F19-SIG-PINS (plan stage R0z Z5: a `resume` in a scope body of a clause is a resume point, and the program comes into scope): the clause spawns a task in its scope; the part `pins` of the IR comes from the facts of the body (`summarize::task_pins`), and the part `tasks` of the old inference (the function values that a later task can run) has no IR part (as `verify/partb/p/c10_clause_task`, a task of a clause)"
 stage = "R0z"
 
-
 [[entry]]
 class = "changed"
 files = [
@@ -12112,4 +12108,39 @@ files = [
     "tests/gate/probes/fixes/r0zi94/r20_scope_body_ok.wf",
 ]
 reason = "classes F19-SIG-NAMED and F19-SIG-RAISES (stage F19), for the probes of issue #94: `with_timeout` performs `Fail` (not `Async`) through the row and does not raise (`b2_timeout_block_ok`); a scope with no spawn cannot fail at its `ScopeWait` (`r20_scope_body_ok`); the old inference gives `Async` and `raises` to each `with_timeout` and `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+
+# Plan stage R0z NREF: the narrow R-NREF of the locals for a value that the run node knows.
+# The probes of `fixes/r0znref`.
+[[entry]]
+class = "lost-clean"
+files = [
+    "r3/oracle/runs/g4p/p25005.wf",
+    "tests/gate/probes/fixes/r0znref/a10_tuple_join_and_slot_ok.wf",
+]
+reason = "plan stage R0z NREF: row 28 of tier 2 and its probe. The first statement of `main` joins a task handle that comes out of a tuple before the write (O3-9, the class of stage F19.3: old W0405 false positive); the block of `with_timeout` then runs a known reader of a closure of `main` in the slot of `spawn_join`. With the stage the call has a nested slot, the program is in scope, and the `ir` pipeline gives no error. No fault in 8 oracle runs (both engines, both design reviewers of the stage) and in the 3 configurations of the fact oracle. The bad twin `a05_timeout_item_slot_bad` keeps W0301"
+signed_by = "both independent reviewers of round 1 of the build of NREF (weft-work/nref/rev1/review.json): the old W0405 at line 113 of p25005 (line 12 of a10) is the access `v1.get(0)` after `t4.join()`, where t4 comes out of the tuple pt4, so the only task that writes v1 is joined before the access (O3-9, a false positive); 320 and 72 oracle runs of each file (ast and ir engines, many seeds, workers 1/2/4/8), 0 faults; fo.sh ok in (1,1), (2,4), (3,2); valid only while p25005 is in scope with 0 errors"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_bad.wf"]
+codes = ["W0312"]
+reason = "plan stage R0z NREF, refusal probe (R-AGAIN; the form of row 29 of tier 2): the call keeps `NESTED_TASK_RUN` (pending), as on main, and the `ir` pipeline rejects the program (the pending rule) with the W0405 of line 13, where the old pipeline also gives the conservative W0312 of `apply` at line 9 (the clean twin `n16_struct_fn_call_h_ok` has only that W0312, no fault). The program faults (the race oracle)"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["pins"]
+files = [
+    "tests/gate/probes/fixes/r0znref/a05_timeout_item_slot_ok.wf",
+    "tests/programs/220_nested_known_refs.wf",
+]
+reason = "class F19-SIG-PINS (stage F19), for the probes of plan stage R0z NREF in scope (as the entry of Z9d for `p07_item_slot_in_g_ok`): the part `pins` of the IR comes from the facts of the body (`summarize::task_pins`); the spawn in `spawn_join` that the block of `with_timeout` runs is a task of a closure body, so it is `opaque`, and the function pins. The old inference does not pin it. No check of a caller reads the part (`main` and `timeout_item_slot_ok` have no caller that reads `pins`)"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "tasks", "task_runs", "pins"]
+files = ["tests/gate/probes/fixes/r0znref/n11_param_value_ref_local_bad.wf"]
+reason = "stage R0z (Z1), for a refusal probe of plan stage R0z NREF (R-NREF of the locals for a parameter of the body, the rule of main): the call keeps `NESTED_TASK_RUN` (pending), and the `ir` pipeline rejects the program (the pending rule), as for the refusal probes of Z9c-C (`n07_local_clause_bad`): the body that runs a parameter in a task of a value of a callee keeps the weak form (a plain run of the parameter), so the parts `tasks`, `task_runs`, `passthrough` and `pins` of the old inference are not there. No check of a caller reads these parts"
 stage = "R0z"

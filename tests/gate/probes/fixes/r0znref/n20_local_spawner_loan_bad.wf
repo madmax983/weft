@@ -1,0 +1,7 @@
+// nref probe (refusal R-NKINNER, a function-value callee; old W0405, W0403): a local closure of the closure captures `v`, holds a reference into it, and spawns its function argument; the call gives it the known pusher (review round 1; the direct form is a hole of main, issue #78).
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) })
+}

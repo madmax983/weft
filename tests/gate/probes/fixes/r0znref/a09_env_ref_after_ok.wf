@@ -1,0 +1,11 @@
+// nref probe (full facts, clean): twin of a09: the reference is into another `Vec`.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let u = [7]
+    let r = &u[0]
+    let k = || print(r)
+    let h = || v.push(2)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    k()
+}

@@ -1,0 +1,13 @@
+// nref probe (full facts, clean): twin of a12: `b` reads `v` after the call. The tasks of `main` run `b` at the same time: each run has its own `v`.
+fn apply(f: fn()) { f() }
+fn b() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    print(r)
+    let h = || v.push(2)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(v.len())
+}
+fn main() {
+    scope { s => s.spawn(b); s.spawn(b); () }
+}

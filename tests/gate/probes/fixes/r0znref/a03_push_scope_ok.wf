@@ -1,0 +1,8 @@
+// nref probe (full facts, clean): twin of a03: the closure pushes to `v` after its scope.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || print(v[0])
+    apply(|| { scope { s => s.spawn(h) }; v.push(4) })
+    print(v.len())
+}

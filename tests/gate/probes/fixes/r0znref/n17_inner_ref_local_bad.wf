@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKINNER; old W0312): a local reference of the closure goes to a callee that holds a reference into `v` across its task of the known value, which pushes to `v` (dangling; issue #78 at an item slot in the closure).
+fn apply(f: fn()) { f() }
+fn par2(f: fn(), w: &Vec<u64>) { let r = &w[0]; scope { s => s.spawn(f); () }; print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let q = &v; par2(h, q) })
+}

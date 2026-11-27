@@ -1,0 +1,13 @@
+// nref probe (full facts, clean): a call in the closure runs the known value as a task and gets only plain data (R-NKINNER does not refuse it); main holds a reference into another place.
+struct C { k: u64, j: u64 }
+fn apply(f: fn()) { f() }
+fn par7(f: fn(), n: u64) { scope { s => s.spawn(f); () }; print(n) }
+fn main() {
+    let c = C { k: 0, j: 0 }
+    let v = [1]
+    let r = &v[0]
+    let h = || c.k += 1
+    apply(|| { par7(h, 3) })
+    print(c.k)
+    print(r)
+}
