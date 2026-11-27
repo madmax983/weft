@@ -1,0 +1,9 @@
+// c10 probe (R-SELF-ALONE, R-SELF-NOHANDLER, as main): e1r with a value that runs the closure two times in sequence.
+fn y(n: u64, f: fn(fn())) / async { suspend(); if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in {
+        y(2, |g| { g(); g() })
+    }
+    print(w.len())
+}

@@ -1,0 +1,6 @@
+// c10 probe (the definition side, R-SELF-PLAIN): a second function parameter that the closure spawns (the H1 form with the recursion); the code has a writer task.
+fn y(n: u64, f: fn(fn()), k: fn()) / async { if n > 0 { f(|| { scope { s => s.spawn(k); () }; y(n - 1, f, k) }) } }
+fn main() / async {
+    let w = [1]
+    y(1, |x| scope { s => s.spawn(|| w.push(3)); x(); () }, || print(w.len()))
+}

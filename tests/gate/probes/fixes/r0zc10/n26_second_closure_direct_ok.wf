@@ -1,0 +1,9 @@
+// c10 probe (the definition side, rule A of the use side): a second closure of `y` calls `y` again and `y` runs it itself; it is no self form, so the note of main stays.
+fn y(n: u64, f: fn(fn())) / async {
+    if n > 0 {
+        f(|| y(n - 1, f))
+        let k = || y(n - 1, f)
+        k()
+    }
+}
+fn main() / async { y(2, |g| g()) }

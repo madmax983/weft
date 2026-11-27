@@ -433,6 +433,34 @@ the counts.
   tier 1 (10): 25, 47, 48, 72, 73, 86, 87, 93, 94 and 105, with the reasons of the earlier
   stages.
 
+## C10 (as built)
+
+- C10 (the re-entrant parameter of a recursive higher-order function, R-SELF) closes row
+  105 of tier 1 (`Core_S2/probes/crash/c10.wf`) and its copy in tier 2:
+  `docs/plan/core-ir.md`, "C10 as built". The self form `fn y(f) { f(|| y(f)) }` with an
+  inert value at each call of `y` is in scope with no error, as the old pipeline gives. No
+  new language rule.
+- Tier 1: 356 fallbacks of the 6506 files of main (a52814d) with main, 355 with C10 (`check
+  --reasons`, `weft-work/c10/r3/`); the census rows: 12 to 11. The new files are the
+  101 probes of `fixes/r0zc10`: 70 fallbacks with main, 44 with C10 (the refusal probes keep
+  `NESTED_TASK_RUN`, also each probe with a `once` closure, R-SELF-ONCE). No file goes into the fallback.
+- Two false positives of main that the work found are fixed in stage LENDS (the probes are in
+  `weft-work/lends/p/`): `fn y(n: u64, v: &Vec<u64>, f: fn(fn())) / async { print(v.len());
+  if n > 0 { f(|| y(n - 1, v, f)) } }` with `y(2, &w, |g| g())` (W0405, W0403), and the
+  method form `fn y(self, f: fn(fn())) / async { if self.n > 0 { f(|| S { n: self.n - 1
+  }.y(f)) } }` (W0405). The effect-row `lends` of `async` (`sig::effect_lends`) makes the
+  closure of the self form a task of the value slot that writes the lent place.
+- Tier 2 (the rows of the Z8 list): 6 fallbacks and 6 time-outs with main, 5 fallbacks and
+  5 time-outs with C10. No row becomes `lost-clean`.
+- After review round 1 and the rebase on C16 (main 6224766): of the 6578 files of tier 1 of
+  main, 385 fallbacks with main and 384 with C10 (row 105); the census rows: 10 to 9. The
+  new files are the 115 probes of `fixes/r0zc10`: 84 fallbacks with main, 58 with C10. A
+  program with the self form and an in-scope hole of main keeps the fallback of main
+  (R-SELF-AGREE: `h01` to `h04`), and a closure that goes to the node through a field or a
+  `Vec` keeps the note of main (R-SELF-ONE: `d01`, `d02`, `d09`, `d10`). The rows that stay
+  in tier 1 (9): 25, 47, 48, 72, 73, 86, 87, 93 and 94, with the reasons of the earlier
+  stages.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -569,7 +597,7 @@ the counts.
 | 102 | `fixes/r0kb1/c16_c2_nested_bad.wf` | C2>VT | a nested closure in the closure of the maker `mk_cap` (VALUE_TASKS in the facts of the maker; with the copies also REST_NOT_FOUND) | W0301 | fault | rejected | yes | C16 (closed) |
 | 103 | `fixes/r0kb1/c16_c2_nested_ok.wf` | C2>VT | a nested closure in the maker (clean twin) | clean | no fault | clean | yes | C16 (closed) |
 | 104 | `fixes/r0kd2/s3_nested_closure_ok.wf` | VT | a task closure runs a value from the environment of the closure that makes the scope | clean | no fault | clean | no | Z9c-B (closed) |
-| 105 | `verify/review_core/Core_S2/probes/crash/c10.wf` | NESTED | a recursive higher-order function `y(f)`, no `main` (the worst case of a recursive callee: a task run) | clean | no `main` | clean | no | Z9c (open: part 4 is out after review round 1 of Z9c-C; a later stage) |
+| 105 | `verify/review_core/Core_S2/probes/crash/c10.wf` | NESTED | a recursive higher-order function `y(f)`, no `main` (the worst case of a recursive callee: a task run) | clean | no `main` | clean | no | C10 (closed; part 4 of Z9c was out after review round 1 of Z9c-C) |
 
 ## Tier 2 (60 rows)
 

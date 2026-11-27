@@ -1,0 +1,17 @@
+// c10 probe (R-SELF-ALONE, R-SELF-NOHANDLER, the fallback of main): the self form and a perform whose rest of the handled body the facts do not find (the rest view must not open).
+effect Reg { fn reg(f: fn()) }
+effect Log { fn log(m: u64) }
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { print(m)
+        resume(()) } } in {
+        let r = &v[0]
+        handle Reg { fn reg(g) { g()
+            g()
+            resume(()) } } in reg(|| log(1))
+        print(r)
+    }
+    y(2, |g| g())
+}

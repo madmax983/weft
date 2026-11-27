@@ -1,0 +1,10 @@
+// c10 probe (R-SELF-ALONE, R-SELF-NOHANDLER, as main: W0314): a user handler of `Async` one level above writes; `y` suspends.
+fn y(n: u64, f: fn(fn())) / async { suspend(); if n > 0 { f(|| y(n - 1, f)) } }
+fn mid() / async { y(2, |g| scope { s => s.spawn(g); s.spawn(g); () }) }
+fn main() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in {
+        mid()
+    }
+    print(w.len())
+}

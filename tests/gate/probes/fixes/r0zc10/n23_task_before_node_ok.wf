@@ -1,0 +1,7 @@
+// c10 probe (the definition side, in scope): a task of `y` writes a cell before the node; the closure reads it.
+fn y(n: u64, f: fn(fn())) / async {
+    let m = n
+    scope { s => s.spawn(|| { m = m + 0 }); () }
+    if n > 0 { f(|| { print(m); y(m - 1, f) }) }
+}
+fn main() / async { y(2, |g| scope { s => s.spawn(g); s.spawn(g); () }) }

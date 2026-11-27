@@ -1,0 +1,4 @@
+// c10 probe (R-SELF-ESCAPE, review round 1 of the stage): the item as an argument of another function with an inert value and no `once` value, so R-SELF-ONCE does not decide it. The program keeps the note of main.
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn app(h: fn(u64, fn(fn()))) / async { h(2, |g| g()) }
+fn main() / async { app(y) }

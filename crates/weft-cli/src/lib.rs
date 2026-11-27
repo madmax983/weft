@@ -567,6 +567,27 @@ fn werr_note(c: &Checked) -> String {
     .map_or_else(String::new, |t| format!("note: --reasons: R-WERR: {t}\n"))
 }
 
+/// The line of `check --reasons` for the refusal R-SELF-AGREE of plan stage
+/// R0z C10 (`weft_check::driver::SELF_ACCEPTS`), or an empty text: the facts
+/// of the self form find no error, but the old pipeline rejects the
+/// program, so the program keeps the fallback.
+fn self_note(c: &Checked) -> String {
+    let why = c
+        .analysis
+        .ir_scope
+        .as_ref()
+        .and_then(|s| s.fallback.as_deref())
+        .unwrap_or("");
+    if why.contains(weft_check::driver::SELF_ACCEPTS) {
+        format!(
+            "note: --reasons: R-SELF-AGREE: {}\n",
+            weft_check::driver::SELF_ACCEPTS
+        )
+    } else {
+        String::new()
+    }
+}
+
 fn check(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
     let (pkg, c, note) = check_flags(f)?;
@@ -576,6 +597,9 @@ fn check(f: &Flags) -> Result<Output> {
         // The refusal R-WERR of plan stage R0z C16: the check decides it, not
         // the fact generator.
         stderr.push_str(&werr_note(&c));
+        // The refusal R-SELF-AGREE of plan stage R0z C10: the check decides
+        // it too.
+        stderr.push_str(&self_note(&c));
     }
     let mut text = String::new();
     for d in &c.diags {

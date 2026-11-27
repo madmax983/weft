@@ -1,0 +1,4 @@
+// c10 probe (the self form, the use side, in scope): a test block calls `y` with an inert value.
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+test "inert" { y(2, |g| { g(); g() }) }
+fn main() / async { y(1, |g| g()) }

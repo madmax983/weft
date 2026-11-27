@@ -1,0 +1,3 @@
+// c10 probe (the self form, the use side, R-SELF-VALUE): the value runs `g` in `with_timeout` (it performs `Fail`: not inert); the note of main stays.
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async, fail { y(2, |g| with_timeout(5.ms) { g() }) }

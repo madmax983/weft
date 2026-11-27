@@ -1,0 +1,4 @@
+// c10 probe (the definition side, R-SELF-CALL): the closure calls another function whose summary has the worst way.
+fn w(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn y(n: u64, f: fn(fn())) / async { f(|| w(n, f)) }
+fn main() / async { y(2, |g| g()) }

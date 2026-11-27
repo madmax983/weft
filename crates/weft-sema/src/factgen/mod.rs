@@ -285,7 +285,8 @@ fn infer_rows(
 ) -> crate::analysis::callgraph::Inference {
     // The constructs with no full facts that the caller noted before: they
     // stay, in their order.
-    let before = crate::analysis::clause::take_pending();
+    // The marker of plan stage R0z C10 stays a marker (`take_pending_raw`).
+    let before = crate::analysis::clause::take_pending_raw();
     let mut inf = crate::analysis::callgraph::infer(a, built, None);
     for _ in 1..DYN_ROW_RUNS {
         let mut found = frames::take_clause_dyn_found();
@@ -303,7 +304,7 @@ fn infer_rows(
         inf = crate::analysis::callgraph::infer(a, built, None);
     }
     let _ = frames::take_clause_dyn_found();
-    let now = crate::analysis::clause::take_pending();
+    let now = crate::analysis::clause::take_pending_raw();
     for u in before.into_iter().chain(now) {
         crate::analysis::clause::note_pending(u);
     }
@@ -3031,12 +3032,30 @@ pub struct Component {
 /// Returns [`Unsupported`] for the first body that the fact generator does
 /// not support (the program is not in scope).
 pub fn components(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsupported> {
+    components_with(a, built, true)
+}
+
+/// The components of [`components`]. With `first` (the program of the
+/// builder) a program whose only notes are the markers of the self form of
+/// plan stage R0z C10 is in scope, as in [`run`] (R-SELF-ALONE,
+/// `clause::alone`); the copies of a callee or of a continuation take the
+/// notes of main.
+fn components_with(
+    a: &Analysis,
+    built: &Built,
+    first: bool,
+) -> Result<Vec<Component>, Unsupported> {
     let _ = crate::analysis::clause::take_pending();
     let _ = crate::analysis::clause::take_pending_escapes();
     let out = components_of(a, built);
     // A construct that the facts do not model (stage R0g): the fact oracle
     // checks nothing.
-    let pending = crate::analysis::clause::take_pending();
+    let raw = crate::analysis::clause::take_pending_raw();
+    let pending = if first && out.is_ok() {
+        crate::analysis::clause::alone(raw)
+    } else {
+        crate::analysis::clause::main_list(raw)
+    };
     let escapes = crate::analysis::clause::take_pending_escapes();
     let out = out?;
     if let Some(u) = pending.into_iter().next() {
@@ -3091,7 +3110,7 @@ pub fn components_built(
                 .weak_ok
                 .then(crate::analysis::transfer::WeakRowOps::enter);
             let _covered = crate::analysis::clause::KontCovered::enter(covered);
-            components(a, &inst.built)
+            components_with(a, &inst.built, false)
         };
         return match second {
             Ok(x) => (inst.built, Ok(x)),
@@ -3112,7 +3131,7 @@ pub fn components_built(
         let _weak = inst
             .weak_ok
             .then(crate::analysis::transfer::WeakRowOps::enter);
-        components(a, &inst.built)
+        components_with(a, &inst.built, false)
     };
     // The view of the copies of the closure runs (plan stage R0z C16), as
     // `run` takes it: only for a reason of the copies of the callees whose
@@ -4506,6 +4525,16 @@ pub struct Pending {
     /// rejects the program too (the refusal R-WERR,
     /// `weft_check::check_analysis`).
     pub weak: Option<Box<IrFacts>>,
+    /// The program is in scope only by the self form of plan stage R0z C10
+    /// (R-SELF-ALONE, `clause::alone`): each note of the program is the
+    /// marker `clause::SELF_FORM`, and [`Pending::reason`] is the reason of
+    /// main. The `ir` facts are full. The check uses them in the same way as
+    /// for each pending program, but when they find no error it uses them
+    /// only if the old pipeline accepts the program too (the refusal
+    /// R-SELF-AGREE, `weft_check::check_analysis`). So the self form cannot
+    /// let an in-scope miss of the `ir` facts in another body of the program
+    /// replace an error of the old pipeline.
+    pub self_form: bool,
 }
 
 impl PartialEq for Pending {
@@ -4515,6 +4544,7 @@ impl PartialEq for Pending {
             && self.rule_g == other.rule_g
             && self.copy.is_some() == other.copy.is_some()
             && self.weak.is_some() == other.weak.is_some()
+            && self.self_form == other.self_form
     }
 }
 
@@ -4661,6 +4691,9 @@ pub(crate) fn run(
         emit(&input, &mut facts)
     };
     let mut built = built;
+    // R-SELF-ALONE of plan stage R0z C10 holds only for a first emit with no
+    // failed body.
+    let first_ok = first.is_ok();
     if let Err(u) = first {
         let _ = crate::analysis::clause::take_pending();
         // A call that a local handler serves with a function value or a
@@ -4711,7 +4744,29 @@ pub(crate) fn run(
     // the facts without the copies find no error.
     // The errors of the rules of Z1 of the emit of these facts.
     let z1 = crate::analysis::clause::take_z1_sink();
-    let pend = crate::analysis::clause::take_pending();
+    // A program whose only notes are the markers of the self form of plan
+    // stage R0z C10 has full facts (R-SELF-ALONE, `clause::alone`). It gets a
+    // pending record with the reason of main and `Pending::self_form`: the
+    // check takes the `ir` facts only if they agree with the old pipeline
+    // (R-SELF-AGREE). Else each marker is the reason of main, so the copy
+    // views below and the fallback are those of main.
+    let (pend, self_alone) = if first_ok {
+        let raw = crate::analysis::clause::take_pending_raw();
+        let only = crate::analysis::clause::only_self_forms(&raw);
+        (crate::analysis::clause::alone(raw), only)
+    } else {
+        (crate::analysis::clause::take_pending(), false)
+    };
+    if self_alone {
+        s.pending = Some(Pending {
+            reason: crate::analysis::transfer::NESTED_TASK_RUN.to_string(),
+            ir_view: false,
+            copy: None,
+            rule_g: false,
+            weak: None,
+            self_form: true,
+        });
+    }
     if let Some(u) = pend.first() {
         let kont = pend
             .iter()
@@ -4733,6 +4788,7 @@ pub(crate) fn run(
             copy,
             rule_g: false,
             weak: None,
+            self_form: false,
         });
     }
     let out = finish(
@@ -4841,6 +4897,7 @@ fn weak_or_rule_g(
                     copy: None,
                     rule_g: true,
                     weak: Some(w),
+                    self_form: false,
                 });
             }
         }
@@ -4996,6 +5053,7 @@ fn rule_g(
         copy: None,
         rule_g: true,
         weak: None,
+        self_form: false,
     });
     (s, Some(out))
 }
@@ -5154,7 +5212,9 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
         fallback: None,
         pending: None,
     };
-    let each = |b: &Built, weak: bool| {
+    // `first`: the program of the builder (R-SELF-ALONE of plan stage R0z
+    // C10, `clause::alone`); else the copies, with the notes of main.
+    let each = |b: &Built, weak: bool, first: bool| {
         let _ = crate::analysis::clause::take_pending();
         let mut facts: Vec<FnFacts> = a.decls.iter().map(seed).collect();
         let (d, e, o) = (
@@ -5173,15 +5233,18 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
         };
         let _weak = weak.then(crate::analysis::transfer::WeakRowOps::enter);
         let r = emit_each(&input, &mut facts, false);
-        let mut pend: Vec<String> = crate::analysis::clause::take_pending()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let raw = crate::analysis::clause::take_pending_raw();
+        let list = if first && r.failed.is_empty() {
+            crate::analysis::clause::alone(raw)
+        } else {
+            crate::analysis::clause::main_list(raw)
+        };
+        let mut pend: Vec<String> = list.iter().map(ToString::to_string).collect();
         pend.sort();
         pend.dedup();
         (r.failed, pend)
     };
-    let (failed, pend) = each(&built, false);
+    let (failed, pend) = each(&built, false, true);
     for (i, u) in &failed {
         out.push(format!("`{}`: {u}", name(*i)));
     }
@@ -5197,7 +5260,7 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
             match instantiate::instantiate(&built) {
                 None => out.push("with the copies of the callees: no copy".to_string()),
                 Some(inst) => {
-                    let (f2, p2) = each(&inst.built, inst.weak_ok);
+                    let (f2, p2) = each(&inst.built, inst.weak_ok, false);
                     for (i, u) in &f2 {
                         out.push(format!(
                             "with the copies of the callees: `{}`: {u}",
@@ -5213,7 +5276,7 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
                         // The view of the copies of the closure runs (plan
                         // stage R0z C16), as `run` takes it.
                         if let Some(w) = weak_inst(&built) {
-                            let (f3, p3) = each(&w.built, w.weak_ok);
+                            let (f3, p3) = each(&w.built, w.weak_ok, false);
                             for (i, u) in &f3 {
                                 out.push(format!("{WEAK_RUNS}: `{}`: {u}", name(*i)));
                             }

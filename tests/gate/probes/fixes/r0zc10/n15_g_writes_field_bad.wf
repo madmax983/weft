@@ -1,0 +1,7 @@
+// c10 probe (the definition side, R-SELF-RO): the closure writes a field of a `Kept` cell; the value spawns it two times.
+struct C { k: u64 }
+fn y(n: u64, f: fn(fn())) / async {
+    let c = C { k: n }
+    if n > 0 { f(|| { c.k = c.k - 1; y(c.k, f) }) }
+}
+fn main() / async { y(2, |g| scope { s => s.spawn(g); s.spawn(g); () }) }

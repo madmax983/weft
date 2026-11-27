@@ -1,0 +1,6 @@
+// c10 probe (the self form, in scope): the caller calls `y` in a loop and again; the value runs `g` two times.
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async {
+    for i in 0..2 { y(2, |g| { g(); g() }) }
+    y(1, |g| g())
+}

@@ -78,6 +78,12 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// if its result agrees with the result of the old pipeline (R-WERR,
 /// [`weak_view`]).
 ///
+/// A program that has full facts only by the self form of plan stage R0z
+/// C10 (`weft_sema::factgen::Pending::self_form`) is a pending program with
+/// the reason of main. If its `ir` facts find an error, it gets the result
+/// of each pending program. If they find no error, they check it only if the
+/// old pipeline accepts it too (R-SELF-AGREE, [`SELF_ACCEPTS`]).
+///
 /// The rules of plan stage R0z (Z1) keep two rules here:
 ///
 /// 1. They change only a program that goes to the old pipeline without them.
@@ -139,6 +145,18 @@ fn check_pending(
                 add_z1(&mut ir, z1);
                 return with_old(ir, analysis, files, p.ir_view);
             }
+            // The self form of plan stage R0z C10: the facts are full and
+            // find no error. They check the program only if the old pipeline
+            // accepts it too (R-SELF-AGREE).
+            if p.self_form {
+                if check_bodies(analysis.clone(), files).ok() {
+                    if let Some(s) = analysis.ir_scope.as_mut() {
+                        s.fallback = None;
+                    }
+                    return with_old(ir, analysis, files, p.ir_view);
+                }
+                p.reason = format!("{} ({SELF_ACCEPTS})", p.reason);
+            }
         }
     }
     // The program goes to the old pipeline here. The view of the copies of
@@ -160,6 +178,18 @@ fn check_pending(
     }
     check_bodies(analysis, files)
 }
+
+/// The text of the refusal R-SELF-AGREE in the reason of a fallback (plan
+/// stage R0z C10, `weft_sema::factgen::Pending::self_form`).
+///
+/// The program has full facts only by the self form. The check of the `ir`
+/// facts finds no error, but the old pipeline rejects the program. A miss of
+/// the `ir` facts in another body would then be a lost diagnostic (review
+/// round 1 of the stage: the self form next to an in-scope hole of main,
+/// `h01` to `h04`). So the program keeps the fallback of main, and the old
+/// pipeline checks it.
+pub const SELF_ACCEPTS: &str =
+    "with the self form: the facts are full, and the check finds no error, but the old pipeline rejects the program";
 
 /// The text of the refusal R-WERR in the reason of a fallback (plan stage R0z
 /// C16, `weak_view`): the check of the view finds an error, and the old

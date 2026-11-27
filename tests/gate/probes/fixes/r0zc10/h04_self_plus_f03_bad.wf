@@ -1,0 +1,19 @@
+// c10 probe (R-SELF-AGREE, review round 1 of the stage): the self form next to the in-scope hole f03_scope_cap_leaves_fn of main. The facts of the self form are full and find no error, but the old pipeline rejects the program (W0204, W0301): the program keeps the fallback of main, and the old pipeline checks it.
+struct Stats { count: u64 }
+fn mk(x: &Stats) -> fn() / async {
+    let g = || print(0)
+    scope { s =>
+        g = || { s.spawn(|| x.count += 1); () }
+    }
+    g
+}
+fn main() / async {
+    y(2, |g| g())
+    let x = Stats { count: 0 }
+    let g = mk(&x)
+    g()
+    print(x.count)
+    scope { s2 => s2.spawn(|| print(7)) }
+    print(x.count)
+}
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
