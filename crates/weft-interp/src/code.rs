@@ -422,6 +422,13 @@ pub enum Op {
     /// An exit of a copy region: the frame gets back the handlers that it
     /// had at the entry of the region.
     PopHenv,
+    /// The entry of a body that the copies of the fact generator say never
+    /// runs (plan stage R0z C16, `weft_ir::Program::never_runs`: a closure
+    /// whose only runs are copy regions, a closure that no code runs, or a
+    /// body inside one). With the fact oracle on, the op is a failure of the
+    /// fact oracle: the facts do not have the runs of the clauses of that
+    /// body. Else it does nothing.
+    NeverRuns,
 }
 
 /// The IR location of an op (`docs/ir.md` 8.1): the body, the block and the

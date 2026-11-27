@@ -1,0 +1,19 @@
+// R0z C16 refusal probe (bad): the bad twin of r07_three_levels_ok: the clause
+// clears `v`. The program keeps the fallback, and the old pipeline rejects it
+// (W0301). The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || { let j = || run(h)
+        j() }
+    k() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() { outer() }

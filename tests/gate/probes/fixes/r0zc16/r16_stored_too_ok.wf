@@ -1,0 +1,22 @@
+// R0z C16 refusal probe (ok, R-WVALUE): as b01_two_handlers_local_ok, but the
+// closure `c` also captures `k` in the closure `j`, which no code runs. The
+// capture is a use of the local of `k`, so the run `k()` gets no static copy,
+// and the view is not built. (No probe reaches R-WLIVE; a unit test of
+// `unrun_closures` does.) No error.
+effect Run { fn run(g: fn()) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let h = || print(0)
+        let c = || { let k = || run(h)
+            let j = || k()
+            k() }
+        let r = &v[0]
+        handle Run { fn run(g) { g()
+            resume(()) } } in { c() }
+        print(r)
+    }
+}
+fn main() { outer() }

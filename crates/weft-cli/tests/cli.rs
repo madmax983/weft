@@ -1308,3 +1308,40 @@ fn the_ir_engine_is_the_default_and_engine_ast_still_works() {
     assert_eq!(ast.code, 0, "{}", ast.stderr);
     assert_eq!(ast.text, "6\n");
 }
+
+/// `check --reasons` names the refusal R-WERR of plan stage R0z C16: the
+/// check of the view of the copies of the closure runs does not agree with
+/// the old pipeline, so the program keeps the fallback.
+#[test]
+fn check_reasons_names_the_refusal_r_werr() {
+    for (path, why) in [
+        (
+            "tests/gate/probes/fixes/r0zc16/w01_uncalled_borrow_ok.wf",
+            weft_check::driver::WEAK_ERROR,
+        ),
+        (
+            "tests/gate/probes/fixes/r0zc16/k01_combo_once_bad.wf",
+            weft_check::driver::WEAK_ACCEPTS,
+        ),
+        (
+            "tests/gate/probes/fixes/r0zc16/d01_lost_w0502_bad.wf",
+            weft_check::driver::WEAK_OTHER,
+        ),
+    ] {
+        let out = cmd(&["check", "--reasons", path]);
+        let line = format!("note: --reasons: R-WERR: {why}");
+        assert!(out.stderr.contains(&line), "{path}: {}", out.stderr);
+    }
+    let out = cmd(&[
+        "check",
+        "--reasons",
+        "tests/gate/probes/fixes/r0kb1/c16_c2_nested_ok.wf",
+    ]);
+    assert!(!out.stderr.contains("R-WERR"), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("with the copies of the closure runs: no reason"),
+        "{}",
+        out.stderr
+    );
+}

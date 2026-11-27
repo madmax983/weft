@@ -1,0 +1,25 @@
+// R0z C16 refusal probe (ok, R-WERR, review round 1): the clean twin of
+// k02_combo_slot_bad: the second closure prints and does not change `w`. The
+// view finds no error, and the old pipeline accepts the program: in scope, no
+// error.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn mid(h: fn(), f: fn()) / async {
+    scope { s => s.spawn(f) }
+    scope { s => s.spawn(h) }
+}
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        c()
+    }
+}
+fn main() / async {
+    outer()
+    let w = Vec.new()
+    w.push(1)
+    let a = &w[0]
+    mid(|| print(a), || print(2))
+}

@@ -707,6 +707,16 @@ impl<'a> BodyCx<'a> {
     }
 
     fn block(&mut self, b: BlockId, block: &Block, next: Option<BlockId>) -> S<()> {
+        // The entry of a body that never runs (plan stage R0z C16): a trap of
+        // the fact oracle.
+        if b == self.body.entry && self.p.never_runs(self.id) {
+            self.at(
+                b,
+                0,
+                block.stmts.first().map_or(block.term.origin, |x| x.origin),
+            );
+            self.emit(Op::NeverRuns);
+        }
         // The entry of a copy region (plan stage R0k-b1'): the code of the
         // region runs with the handlers of the closure value.
         if let Some(r) = self.p.region_of(self.id, b).filter(|r| r.entry == b) {

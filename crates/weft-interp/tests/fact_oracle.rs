@@ -2099,3 +2099,80 @@ fn a_record_with_no_resumes_at_fails_the_oracle() {
         assert!(m.contains(text), "{path}: {m}");
     }
 }
+
+/// Each probe of plan stage R0z C16 (`fixes/r0zc16`: the copies of the
+/// closure runs) that the `ir` pipeline accepts runs with no failure of the
+/// fact oracle, and so does the clean row of the census that the stage
+/// brings into scope (`c16_c2_nested_ok`). The fact oracle runs the program
+/// of the view, with the closures that no code runs
+/// (`weft_ir::Program::unrun`): the trap at the entry of their bodies does
+/// not fire.
+#[test]
+fn the_probes_of_the_closure_runs_pass_the_fact_oracle() {
+    let probes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut paths = programs(&probes.join("r0zc16"));
+    paths.push(probes.join("r0kb1/c16_c2_nested_ok.wf"));
+    let (mut checked, mut unrun) = (0, 0);
+    for p in paths {
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check(&src);
+        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+            continue;
+        }
+        let r = run_main(&c, &opts());
+        let m = r
+            .as_ref()
+            .err()
+            .map(|e| e.message.clone())
+            .unwrap_or_default();
+        assert!(failure(&r).is_none(), "{}: {m}", p.display());
+        let built = weft_sema::irbuild::build(&c.analysis);
+        unrun += usize::from(
+            weft_sema::factgen::instantiate::instantiate_weak_runs(&built)
+                .is_some_and(|i| i.unrun > 0),
+        );
+        checked += 1;
+    }
+    assert!(
+        checked >= 22,
+        "only {checked} probes are in scope with no error"
+    );
+    assert!(
+        unrun >= 20,
+        "only {unrun} probes have a closure that no code runs"
+    );
+}
+
+/// The trap of a body that never runs (plan stage R0z C16,
+/// `weft_ir::Program::never_runs`), the mutation. With
+/// `closures_never_run` each copy region is `sole` and each other closure
+/// is in `unrun`, so a closure body that runs is a body that never runs for
+/// the facts, and the fact oracle fails at its entry.
+#[test]
+fn a_closure_body_that_runs_and_never_runs_for_the_facts_fails_the_fact_oracle() {
+    for name in ["b01_two_handlers_local_ok.wf", "a01_maker_nested_ok.wf"] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes/r0zc16")
+            .join(name);
+        let c = check(&fs::read_to_string(&p).unwrap());
+        assert!(
+            c.ir.as_ref().is_some_and(|ir| ir.ok()),
+            "{name}: {:?}",
+            c.diags
+        );
+        let r = run_main(&c, &opts());
+        assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
+        let wrong = RunOptions {
+            closures_never_run: true,
+            ..opts()
+        };
+        let m = match run_main(&c, &wrong) {
+            Ok(_) => panic!("{name}: a closure body that runs passes the trap"),
+            Err(e) => e.message,
+        };
+        assert!(
+            m.starts_with("fact oracle (copy): the body of a closure that never runs ran"),
+            "{name}: {m}"
+        );
+    }
+}

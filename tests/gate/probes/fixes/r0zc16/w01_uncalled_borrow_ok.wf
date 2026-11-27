@@ -1,0 +1,24 @@
+// R0z C16 refusal probe (ok, R-WERR): no code calls `give`, whose nested
+// closure gives a closure that reads a local of `give` to `run`. The facts
+// with the copies of the closure runs are full, and their check gives W0405
+// (the worst way of code of a caller: a task of the caller can read `w` while
+// `give` frees it). The old pipeline accepts the program, and the run has no
+// fault. So the program keeps the fallback. No error.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let f = || print(w.len())
+    let k = || run(f)
+    k() }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}
+fn main() { outer() }

@@ -1,0 +1,24 @@
+// R0z C16 probe (ok): part M1, the static copy of a closure run in the weak
+// form. The closure `k` of the maker runs `h` and gives a closure that it
+// makes to `run`; the run is in the handled body of an inner handler H2. On
+// main only the rest of the handled body is not found (part M2 too). In scope,
+// no error.
+effect Run { fn run(g: fn()) }
+fn flat(h: fn()) / Run { run(h) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || { h()
+        run(|| print(7)) }
+    k() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        let r = &v[0]
+        handle Run { fn run(g) { g()
+            resume(()) } } in { c() }
+        print(r)
+        flat(|| print(3))
+    }
+}
+fn main() { outer() }

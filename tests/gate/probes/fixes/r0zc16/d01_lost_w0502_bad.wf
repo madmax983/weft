@@ -1,0 +1,28 @@
+// R0z C16 refusal probe (bad, R-WERR, review round 2): the form of
+// a01_maker_nested_bad (W0301 in both pipelines) and, in `main`, a closure
+// that moves `v` and that `y` runs two times (the old pipeline gives W0502;
+// the `ir` pipeline of main misses it in scope). Both reject, but the view has
+// only the W0301: its errors are not the errors of the old pipeline, so the
+// program keeps the fallback and both old errors. The run uses a moved value.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn y(f: fn(fn())) { f(|| f(|| print(1))) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() {
+    let v = [1]
+    y(|g| { take(v)
+        g() })
+    outer()
+}

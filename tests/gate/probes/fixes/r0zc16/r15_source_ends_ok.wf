@@ -1,0 +1,21 @@
+// R0z C16 refusal probe (ok, R-WREGION): the source of the capture of `k` ends
+// before the run (`k` is the value of a block), so a copy would read the
+// capture through an environment local: a copy region. The program keeps the
+// fallback (VALUE_TASKS). No error.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run {
+    let k = { let h2 = h
+        || run(h2) }
+    k()
+}
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        give(|| print(0))
+        print(r)
+    }
+}
+fn main() { outer() }

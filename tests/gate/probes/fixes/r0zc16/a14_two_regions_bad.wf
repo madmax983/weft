@@ -1,0 +1,23 @@
+// R0z C16 probe (bad): part M1, the static copy of a closure run in the weak
+// form. Two runs of the closure that `mk_cap` makes, `c()` and `d()` with `d =
+// c`, and a reference into `v` between them; the clause clears `v`. In scope:
+// W0301. The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        v.push(3)
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        c()
+        let r = &v[0]
+        let d = c
+        handle Run { fn run(g) { g()
+            resume(()) } } in { d() }
+        print(r)
+    }
+}
+fn main() { outer() }

@@ -12113,3 +12113,24 @@ files = [
 ]
 reason = "classes F19-SIG-NAMED and F19-SIG-RAISES (stage F19), for the probes of issue #94: `with_timeout` performs `Fail` (not `Async`) through the row and does not raise (`b2_timeout_block_ok`); a scope with no spawn cannot fail at its `ScopeWait` (`r20_scope_body_ok`); the old inference gives `Async` and `raises` to each `with_timeout` and `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
 stage = "R0z"
+
+# Plan stage R0z C16: the copies of the closure runs (a static copy of a closure run in the
+# weak form, and the closures that no code runs; docs/plan/core-ir.md, "C16 as built").
+# The probes of `fixes/r0zc16`.
+[[entry]]
+class = "open-old"
+files = ["tests/gate/probes/fixes/r0zc16/w03_spawn_handler_bad.wf"]
+finding = "R0z-C16-SPAWN-NESTED"
+issue = 78
+reason = "plan stage R0z C16 (review 1, `c1_spawn_nested`): the clause of the local handler spawns the closure that the nested closure of `give` gives, and that closure reads `w`, a local of `give`, which ends first. The facts of the site are not full with the copies of the closure runs (the dead closure body of the site keeps VALUE_TASKS), so the program keeps the fallback, and the old pipeline accepts it: a hole of main and of the old pipeline (fb-miss; the ir engine faults with a dangling reference at line 10, the ast engine with a use after a move). The flat form `|| run(|| print(w[0]))` is rejected in scope on main (W0405). A fix stage must give the site full facts for this form. The same class with no spawn (review round 1 of the stage): the clause resumes, then runs `g` after `give` returns (`fn give() / Run { let w = Vec.new(); w.push(1); let k = || run(|| print(w[0])); k() }` with `handle Run { fn run(g) { resume(()); g() } } in { give() }`), or keeps `g` in an outer cell and runs it after the `handle` (`weft-work/c16/rev1/p/f2_give_store_bad`, `f1_store_g_nested_bad`, `f1_store_g_flat_bad`): fb-miss on main and with the stage. Review round 2 of the stage: `weft-work/c16/rev2/p/g04_handled_local_after_resume_bad`, `e01_saved_after_handle_bad` and `e02_after_resume_bad` (the smallest forms): the check of the view rejects them, and the old pipeline accepts them, so R-WERR keeps the fallback; the fix stage must close them"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["task_runs", "op_fns", "repeats", "reaches", "reach_repeats", "tasks", "pins"]
+files = [
+    "tests/gate/probes/fixes/r0zc16/p06_param_closure_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/z01_in_scope_nested_known_ok.wf",
+]
+reason = "plan stage R0z C16, two probes that are in scope on main with the copies of the callees (the view of the copies of the closure runs does not apply; the facts are the facts of main). The parts of `flat` and `give` are the parts of the class of stage R0k-a (the weak C2 summaries): the function gives a function value to an operation of its row; the summary of the `ir` pipeline has the weak form (`WeakRowOps`), and each call that a local handler serves has a copy of the callee. The parts of the old inference for the values of the operation come from its own lowering of the perform. No check of the `ir` pipeline reads these parts from the signature"
+stage = "R0z"

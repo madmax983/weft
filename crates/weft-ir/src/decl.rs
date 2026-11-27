@@ -37,6 +37,13 @@ pub struct Program {
     /// point of the clause (plan stage R0z Z4 Part B). Only a program with the
     /// copies of the fact generator has them.
     pub resume_handles: Vec<ResumeHandle>,
+    /// The closures that no code runs (plan stage R0z C16, `docs/ir.md` 6.1):
+    /// each run of the closure got a static copy of its body, and no other
+    /// code reads its value. So the body of the closure never runs
+    /// ([`Program::never_runs`]). Only a program with the copies of the
+    /// closure runs of the fact generator has them. Sorted, with no id two
+    /// times.
+    pub unrun: Vec<ClosureId>,
 }
 
 /// A handled body with a resume point of a clause (plan stage R0z Z4 Part B,
@@ -196,10 +203,11 @@ impl CopyRegion {
 
 impl Program {
     /// Returns true if body `b` is the body of a closure whose only runs are
-    /// copy regions ([`CopyRegion::sole`]), or a body inside one: it never
-    /// runs (plan stage R0k-b1').
+    /// copy regions ([`CopyRegion::sole`]), or of a closure that no code runs
+    /// ([`Program::unrun`], plan stage R0z C16), or a body inside one: it
+    /// never runs (plan stage R0k-b1').
     pub fn never_runs(&self, b: BodyId) -> bool {
-        if !self.regions.iter().any(|r| r.sole) {
+        if self.unrun.is_empty() && !self.regions.iter().any(|r| r.sole) {
             return false;
         }
         let mut at = Some(b);
@@ -209,7 +217,9 @@ impl Program {
                 return false;
             };
             if let crate::BodyKind::Closure(c) = body.kind {
-                if self.regions.iter().any(|r| r.sole && r.closure == c) {
+                if self.unrun.binary_search(&c).is_ok()
+                    || self.regions.iter().any(|r| r.sole && r.closure == c)
+                {
                     return true;
                 }
             }

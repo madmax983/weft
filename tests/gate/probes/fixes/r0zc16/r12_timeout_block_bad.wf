@@ -1,0 +1,26 @@
+// R0z C16 refusal probe (bad, R-WREGION): `give` runs `k` in the block of
+// `with_timeout`. The program keeps the fallback, and the old pipeline rejects
+// it (W0702, W0301). No code calls `give`: the run has no fault.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run, async {
+    let w = Vec.new()
+    w.push(1)
+    let q = &w[0]
+    let k = || { w.clear()
+        run(h) }
+    let x = with_timeout(10.ms) { k()
+        5 }
+    print(q)
+    print(x)
+}
+fn flat(h: fn()) / Run { run(h) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}

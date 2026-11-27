@@ -14,6 +14,9 @@
 //! holds a reference, and an abort path. The copies of a closure that
 //! resumes the continuation of its clause (stage R0k-c1, `instantiate_kont`)
 //! have a test of their own, with the probes of `fixes/r0kc` and `fixes/r0g`.
+//! The copies of the closure runs (plan stage R0z C16,
+//! `instantiate_weak_runs`) have a test of their own, with the probes of
+//! `fixes/r0zc16`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
@@ -21,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use weft_check::check_source;
-use weft_interp::{run_main, run_main_copied, RunOptions, RuntimeError};
+use weft_interp::{run_main, run_main_copied, run_main_weak_copied, RunOptions, RuntimeError};
 use weft_sema::Options;
 
 /// The probes of the stages that the copies are for, and the files in
@@ -289,4 +292,59 @@ fn run_kont_copied(
         );
         weft_interp::run_runtime_main(&rt, opts)
     })
+}
+
+/// The copies of the closure runs (plan stage R0z C16,
+/// `weft_sema::factgen::instantiate::instantiate_weak_runs`) do not change
+/// what a program does. Each probe of `fixes/r0zc16` and each row of the
+/// census of the stage with such copies runs with the same output and the
+/// same fault as the program of the builder. The program has closures that
+/// no code runs (`weft_ir::Program::unrun`): with no fact oracle the trap at
+/// the entry of their bodies does nothing.
+#[test]
+fn the_copies_of_the_closure_runs_do_not_change_the_runs() {
+    let opts = RunOptions {
+        oracle: true,
+        workers: 1,
+        max_steps: Some(5_000_000),
+        ..RunOptions::default()
+    };
+    let fixes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut paths: Vec<PathBuf> = fs::read_dir(fixes.join("r0zc16"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    paths.push(fixes.join("r0kb1/c16_c2_nested_bad.wf"));
+    paths.push(fixes.join("r0kb1/c16_c2_nested_ok.wf"));
+    let (mut copied, mut weak, mut unrun) = (0, 0, 0);
+    for p in paths {
+        let src = fs::read_to_string(&p).unwrap();
+        if !src.contains("fn main") {
+            continue;
+        }
+        let name = p.display().to_string();
+        let c = check_source(&name, &src, Options::default());
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let Some(inst) = weft_sema::factgen::instantiate::instantiate_weak_runs(&built) else {
+            continue;
+        };
+        copied += 1;
+        weak += usize::from(inst.weak_runs > 0);
+        unrun += usize::from(inst.unrun > 0);
+        let a = seen(run_main(&c, &opts));
+        let b = seen(run_main_weak_copied(&c, &opts));
+        assert_eq!(a, b, "{name}: the run of the copy differs");
+    }
+    assert!(
+        copied >= 54,
+        "only {copied} probes have copies of the closure runs"
+    );
+    assert!(weak >= 51, "only {weak} probes have a weak run copy");
+    assert!(
+        unrun >= 20,
+        "only {unrun} probes have a closure that no code runs"
+    );
 }
