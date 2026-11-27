@@ -1,0 +1,12 @@
+// o96 probe (ok): the clause writes the result of `resume` into a field of a local of the site. The store is after the resume event, so it is at `Post`.
+effect Get { fn get() -> u64 }
+struct St { total: u64 }
+fn main() {
+    let st = St { total: 0 }
+    let out: Vec<u64> = Vec.new()
+    out.push(0)
+    let h = handle Get { fn get() { st.total = resume(1)
+            out[0] = st.total
+            7 } } in { get() + 1 }
+    print(st.total + h + out[0])
+}

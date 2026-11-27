@@ -1,0 +1,16 @@
+// o96 probe (bad): as s12 ok, but the rest clears `v`. W0301 at the `resume`.
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let q = &v[0]
+            scope { s =>
+                resume(())
+            }
+            print(q)
+        } } in {
+        tick()
+        v.clear()
+    }
+}

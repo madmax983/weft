@@ -213,6 +213,13 @@ pub struct FactReport {
     /// value of the interface of a frame while a task of the frame runs a
     /// value of its interface.
     pub with: u64,
+    /// The resume events of the continuation of a clause frame that the
+    /// oracle follows (issue #96, [`FactOracle::clause_resumed`]).
+    pub site_flips: u64,
+    /// Such events while the clause frame is at a node that is not a
+    /// `handle`, a `resume`, a runtime resume node or a `scope`: a form of a
+    /// resume point that no stage names.
+    pub site_flips_other: u64,
 }
 
 /// What the IR of a run gives the fact oracle: the IR and the components.
@@ -2128,6 +2135,47 @@ impl FactOracle {
         }
     }
 
+    /// The continuation of the activation of the clause frame `uid` is
+    /// resumed (issue #96). From this event on, the frame names its code
+    /// with `Post` of its `handle` (plan stage F14): the code after a resume
+    /// point of the clause runs in the terms of the site after the rest of
+    /// the handled body. Before the first event, the frame names its code
+    /// with the nodes that run the clause (the `pre` part). The `resume` can
+    /// be an op of the clause frame, of a block of `sim.run` or
+    /// `with_timeout` above it (plan stage R0z Z4b), of a handled body above
+    /// it (Z4 Part B), or of a scope body above it (Z5). The ops of the
+    /// location before the event (the read of the operand of `resume`, stage
+    /// R0k-a) stay at the nodes that run the clause.
+    ///
+    /// A frame that the oracle does not follow, or that is not a clause
+    /// frame, does not change. A second event (a `multi` continuation) does
+    /// not change the site again. The report counts each event at a node
+    /// that is not a `handle`, a `resume`, a runtime resume node or a
+    /// `scope` (`site_flips_other`).
+    pub fn clause_resumed(&mut self, uid: u64) {
+        let Some(fr) = self.frames.get_mut(&uid) else {
+            return;
+        };
+        let Some(comp) = self.comps.get(fr.comp) else {
+            return;
+        };
+        if !comp.clause {
+            return;
+        }
+        self.report.site_flips += 1;
+        let group = comp.group(&fr.cur);
+        let scope = group.iter().any(|n| {
+            comp.facts
+                .nodes
+                .get(n.index())
+                .is_some_and(|x| x.kind == "scope")
+        });
+        if !comp.waits(&group) && !scope {
+            self.report.site_flips_other += 1;
+        }
+        fr.site = Some((comp.unit, comp.post.clone()));
+    }
+
     /// A4: the clause frame `uid` of task `task`, with the code `code` and
     /// the cells `slots`, starts to wait at its `resume`. The oracle records
     /// the references that its locals hold.
@@ -3340,15 +3388,8 @@ impl FactOracle {
         if fr.at == Some(to) {
             return Ok(false);
         }
-        // A clause frame that leaves a `resume`: the handled body ended, and
-        // the code after the `resume` runs at `Post` of the `handle` (plan
-        // stage F14). The ops of the `resume` location before it resumes
-        // (the read of its operand) are code before the resume point: they
-        // run at the node of the clause (stage R0k-a, `resume(k)` of a
-        // local of the site as the first location of the clause).
-        if comp.clause && comp.waits(&fr.cur) {
-            fr.site = Some((comp.unit, comp.post.clone()));
-        }
+        // The site of a clause frame changes at the resume event, not here
+        // ([`Self::clause_resumed`], issue #96).
         self.report.steps += 1;
         let next = comp.reach(&fr.cur, fr.at, to);
         if next.is_empty() {

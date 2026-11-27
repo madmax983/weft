@@ -1,0 +1,8 @@
+// o96 probe (ok): the clause writes the result of `resume` into a local of the site. The store is after the resume event, so it is at `Post`.
+effect Get { fn get() -> u64 }
+fn main() {
+    let total = 0
+    let h = handle Get { fn get() { total = resume(1)
+            7 } } in { get() + 1 }
+    print(total + h)
+}

@@ -1,0 +1,20 @@
+// o96 probe (bad): a scope body in a loop resumes at the second iteration, and the clause clears `v` at the first. W0501 and W0301.
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let i = 0
+            while i < 2 {
+                scope { s =>
+                    if i == 1 { resume(()) }
+                }
+                if i == 0 { v.clear() }
+                i = i + 1
+            }
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

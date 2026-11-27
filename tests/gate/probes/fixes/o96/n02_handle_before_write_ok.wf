@@ -1,0 +1,16 @@
+// o96 probe (ok, form 2): as n01, but the clause pushes to `v` before its `resume`, and the rest takes its reference after the resume. Main fails A3 at `handle post` here.
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            handle Log { fn log() { resume(()) } } in { log() }
+            v.push(2)
+            resume(())
+        } } in {
+        tick()
+        let r = &v[0]
+        print(r + 1)
+    }
+}

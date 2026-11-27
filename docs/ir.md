@@ -2737,8 +2737,10 @@ As built (plan stage R0z Z4, kont regions; `factgen/instantiate.rs`, `Inst::kont
   value), and a shared borrow `x = &l` of a local of a function type is not a use of the
   way (a reference to a function value cannot change or run it). The guard of the
   activation is `nested_writes_but` of the walk: no body inside the owner of a local of the
-  way writes it. The run node and the maker of `c` are in the clause body itself (in a
-  scope body of the clause the summary oracle A3 fails at the resume point, issue #96).
+  way writes it. The run node and the maker of `c` are in the clause body itself. (In a
+  scope body of the clause the summary oracle A3 failed at the resume point, issue #96. The
+  cause was the oracle, and stage O96 fixes it: 8.5. The refusal stays, because A4 does not
+  check a `resume` in a scope body yet.)
 - The refusals (the run keeps the summary): R-WAY (no one closure of the program, or a
   step through a clause parameter); R-MAKER (the run node or the maker is not the clause
   body itself); R-NESTED (a body inside the closure body resumes); R-ROW-K (a handler of the
@@ -7545,6 +7547,63 @@ oracle fails at the `resume` (with the check of the records off, the test fails)
 tests of `machine::effects` (`the_chain_below_a_handled_body`,
 `the_record_and_the_facts_must_agree`) check each branch of the decision: a record with no
 `resumes_at`, a record with bad frames below it, and `resumes_at` with no record.
+
+**As built (stage O96, issue #96): the site of a clause frame follows the resume event.**
+The oracle keeps, for each clause frame, the nodes that name its code in the terms of the
+site (`FrameFacts::site`): the nodes that run the clause (the `perform` and its phases)
+before the resume points, and `Post` of the `handle` after them (plan stage F14). Three
+readers use the site: A3 (`begin_summary` for the frames below the frame of an op, and
+`check_summary` through `passed_down` for the frames below a clause frame that does not
+wait), D4 (`check_abort` through `passed_down`: the frame below a clause frame that
+unwinds) and `FactOracle::enter` (a clause that a clause frame starts gets the site of that
+frame).
+
+- The cause of issue #96. Before the stage, `FactOracle::step` changed the site to `Post`
+  when the clause frame itself left a `handle`, a `resume` or a runtime resume node. That
+  rule is static, and it is wrong in two forms. Form 1 (issue #96): the `resume` is an op
+  of a scope body of the clause (Z5, a frame that the oracle does not follow), so the site
+  stayed at the perform node, and A3 checked the code after the scope with that node.
+  Form 2 (new): the clause frame leaves a nested `handle` whose handled body did not resume
+  the continuation, so the site went to `Post` too early, and A3 checked code before the
+  resume point with `Post`. The facts are correct in both forms: `handlers::regions` and
+  `clause_nodes` put the code after a scope with a resume point at `Post`, and the code
+  before a resume point at the perform node. Issue #96 named the facts as the cause. That
+  is not correct: the access is after the rest of the handled body, and an access at the
+  perform node would make clean programs a false W0301 (`SCOPE_POST_WRITE` of
+  `summary_oracle.rs`: the clause clears `v` after a scope body that resumes a `once`
+  continuation).
+- The fix. `Machine::resume`, after `rec.k.resume()` is `Ok`, finds the clause frame of the
+  continuation: the frame directly above the last mark `Frame::Clause { cont }` with that
+  continuation on the stack of the task (`machine::effects::clause_owner`; each
+  continuation has its own id, and a copied mark gets a new id). It calls
+  `FactOracle::clause_resumed`, which sets the site to `Post`. The search does not depend on
+  the frames above the clause frame: a direct `resume`, the block of `sim.run` or
+  `with_timeout` (Z4b), a handled body (Z4 Part B) and a scope body (Z5) give the same
+  frame. With no mark, a copied frame (`uid` 0), a frame of a scope body, or a frame that is
+  not a clause frame, nothing changes and nothing fails. The change is monotone (a second
+  `resume` of a `multi` continuation keeps `Post`). The report counts the events
+  (`FactReport::site_flips`) and the events while the clause frame is at a node that is not
+  a `handle`, a `resume`, a runtime resume node or a `scope` (`site_flips_other`). The note
+  of `weft run --fact-oracle` prints both. The engine does not change: the hook runs only
+  with the fact oracle.
+- The border. For a direct `resume`, the clause frame runs only the end of the terminator
+  (the store of the result) between the event and its step out of the location, and
+  `clause_nodes` puts that part at `Post`. For a scope body, the code of the scope body after
+  the event runs at `Post` too (an abort there is checked with `may_abort` of `Post`). The
+  read of the operand of `resume` (stage R0k-a) is before the event and stays at the
+  perform node.
+- Tests (`crates/weft-interp/tests/summary_oracle.rs`, the mutations M1 to M13, and
+  `fact_oracle.rs`, `the_probes_of_the_scope_resumes_pass_the_fact_oracle` on
+  `fixes/r0z5` and `fixes/o96`; the unit test `the_clause_frame_of_a_continuation` of
+  `machine::effects`).
+- Gaps of the oracle that stay (each one has a probe, for its own stage). A clause frame
+  whose perform comes from a frame of another component (a callee of the handled body) or
+  from a scope body has no known site before the event, so A3 does not check its code there
+  (`fixes/o96/n05_callee_perform_handle_before_ok`). A3 does not check the
+  frames of a scope body or the frames below them (follow-up F19.3). A4 does not check a
+  `resume` in a scope body: no wait starts there, because the frame on top is a frame that
+  the oracle does not follow (Part 2 of the design of O96, deferred to the step that lifts
+  R-MAKER for a scope body).
 
 **As built (F17.1): A4 of copies (ORACLE-GAP-2 of the second review of group D).** When a
 `multi` operation takes frames into its continuation, each frame `g` of the continuation

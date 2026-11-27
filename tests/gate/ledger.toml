@@ -12235,3 +12235,53 @@ files = ["tests/gate/probes/fixes/r0zq01/q28_clause_reentry_bad.wf"]
 finding = "R0zQ01-CLAUSE-REENTRY"
 reason = "plan stage R0z Q01, a refusal of R-KEPT-END (the review of round 1): the handlers of `Run` and `Note` are in a clause of `Q`, and the static test of R-KEPT-END finds code that can abort past the handler of the clause, so the rule does not give W0313, and the program keeps the fallback of main (a `resume` of a captured continuation, F16). The second run of the clause runs the kept closure after the handler of `Note` of the first run ended, and it faults. The old pipeline misses it: an old hole (issue #78), with main too"
 stage = "R0z"
+
+[[entry]]
+class = "moved"
+files = ["tests/gate/probes/fixes/o96/a03_scope_abort_after_resume_bad.wf"]
+codes = ["W0602"]
+reason = "stage O96 (the fact oracle, issue #96): a probe of D4 after a resume in a scope body. The linear value `t` has no `on abort`, and the clause of Stop aborts after the scope body resumed. Both pipelines give W0602, at different lines: the `ir` pipeline at line 11 (the `handle` of Tick, where the run faults), the old pipeline at line 17. No change of the checker in the stage; main gives the same codes and lines"
+stage = "O96"
+
+[[entry]]
+class = "sig"
+parts = ["raises"]
+files = [
+    "tests/gate/probes/fixes/o96/a01_scope_post_abort_ok.wf",
+    "tests/gate/probes/fixes/o96/a03_scope_abort_after_resume_bad.wf",
+    "tests/gate/probes/fixes/o96/a03_scope_abort_after_resume_ok.wf",
+    "tests/gate/probes/fixes/o96/d_once_scope_resume_bad.wf",
+    "tests/gate/probes/fixes/o96/d_once_scope_resume_ok.wf",
+    "tests/gate/probes/fixes/o96/d_scope_make_bad.wf",
+    "tests/gate/probes/fixes/o96/d_scope_make_ok.wf",
+    "tests/gate/probes/fixes/o96/n06_handle_then_scope_ok.wf",
+    "tests/gate/probes/fixes/o96/n07_multi_scope_then_handle_ok.wf",
+    "tests/gate/probes/fixes/o96/s01_scope_post_read_once_ok.wf",
+    "tests/gate/probes/fixes/o96/s02_scope_post_clear_multi_bad.wf",
+    "tests/gate/probes/fixes/o96/s02_scope_post_read_multi_ok.wf",
+    "tests/gate/probes/fixes/o96/s04_scope_result_ok.wf",
+    "tests/gate/probes/fixes/o96/s05_nested_scopes_bad.wf",
+    "tests/gate/probes/fixes/o96/s05_nested_scopes_ok.wf",
+    "tests/gate/probes/fixes/o96/s06_scope_loop_bad.wf",
+    "tests/gate/probes/fixes/o96/s06_scope_loop_ok.wf",
+    "tests/gate/probes/fixes/o96/s07_scope_post_callee_ok.wf",
+    "tests/gate/probes/fixes/o96/s08_scope_post_perform_bad.wf",
+    "tests/gate/probes/fixes/o96/s08_scope_post_perform_ok.wf",
+    "tests/gate/probes/fixes/o96/s10_scope_in_callee_ok.wf",
+    "tests/gate/probes/fixes/o96/s11_branch_bad.wf",
+    "tests/gate/probes/fixes/o96/s11_branch_no_resume_ok.wf",
+    "tests/gate/probes/fixes/o96/s11_branch_resume_ok.wf",
+    "tests/gate/probes/fixes/o96/s12_clause_ref_bad.wf",
+    "tests/gate/probes/fixes/o96/s12_clause_ref_ok.wf",
+    "tests/gate/probes/fixes/o96/s13_clause_ref_dead_ok.wf",
+    "tests/gate/probes/fixes/o96/s14_light_performer_ok.wf",
+    "tests/gate/probes/fixes/o96/s15_outer_once_scope_ok.wf",
+    "tests/gate/probes/fixes/o96/s16_recursive_scope_ok.wf",
+    "tests/gate/probes/fixes/o96/s17_scope_local_ref_bad.wf",
+    "tests/gate/probes/fixes/o96/s18_clause_ref_in_scope_bad.wf",
+    "tests/gate/probes/fixes/o96/s19_loop_branch_scope_bad.wf",
+    "tests/gate/probes/fixes/o96/sc_d_scope_then_run_bad.wf",
+    "tests/gate/probes/fixes/o96/sc_d_scope_then_run_ok.wf",
+]
+reason = "class F19-SIG-RAISES (stage F19), the probes of stage O96: the part `raises` of the IR: a scope with no spawn cannot fail at its `ScopeWait` (stage F18); the old inference gives `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+stage = "O96"

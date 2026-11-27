@@ -1,0 +1,17 @@
+// o96 probe (bad, form 1): as s02 ok, but the clause clears `v` between its two `resume`s while the rest holds a reference into `v`. W0301 at `handle post`.
+effect Tick { multi fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            v.clear()
+            resume(())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

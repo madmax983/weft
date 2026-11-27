@@ -1,0 +1,19 @@
+// o96 probe (bad, form 1): the clause clears `v` in the outer scope body after the inner scope body resumed, while the rest holds a reference. W0301.
+effect Tick { multi fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                scope { t =>
+                    resume(())
+                }
+                v.clear()
+            }
+            resume(())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

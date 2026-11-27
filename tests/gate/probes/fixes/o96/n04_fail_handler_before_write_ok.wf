@@ -1,0 +1,18 @@
+// o96 probe (ok, form 2): a local handler of `fail` in the clause, then a write of `v` and the `resume`. Main fails A3 at `handle post` here.
+effect Tick { fn tick() -> u64 }
+fn prep(n: u64) -> u64 / fail {
+    if n > 5 { fail("big") }
+    n + 1
+}
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    let h = handle Tick { fn tick() {
+            let x = handle fail { fn fail(m) { 0 } } in { prep(v[0]) }
+            v.push(x)
+            resume(x)
+        } } in {
+        tick() + 1
+    }
+    print(h + v[1])
+}

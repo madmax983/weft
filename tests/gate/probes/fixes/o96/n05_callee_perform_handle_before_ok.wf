@@ -1,0 +1,17 @@
+// o96 probe (ok, form 2): as n01, but a callee of the handled body performs `tick`. The clause frame has no known site (the frame of the perform is of another component), so A3 does not check its code (a gap of the oracle that stays, for its own stage). Main fails A3 at `handle post` here.
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn step() / Tick { tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            handle Log { fn log() { resume(()) } } in { log() }
+            print(v.len())
+            resume(())
+        } } in {
+        let r = &v[0]
+        step()
+        print(r + 1)
+    }
+}

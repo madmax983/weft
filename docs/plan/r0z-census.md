@@ -502,6 +502,23 @@ the counts.
 - Tier 2: 6 fallbacks with main and with Q01 (all 57393 files); no row changes. The rows that stay in tier 1 (11): 47, 48, 72, 73, 86, 87, 93, 94,
   102, 103 and 105.
 
+## O96 (as built)
+
+- O96 (the fact oracle only, issue #96: the site of a clause frame follows the resume event)
+  closes no row and opens none: `docs/plan/core-ir.md`, "O96 as built". The checker does not
+  change, so no program changes its pipeline or its verdict. The cause of #96 was the
+  oracle, not the facts: after a resume in a scope body of the clause, A3 checked the code
+  after the scope with the perform node. With the fix, the direct twins of the R-MAKER
+  probes of `fixes/r0z4` (`rev2_oc09`, `rev2_oc10`, `rev2_sc_k`) pass the fact oracle
+  (`fixes/o96/d_*`, `sc_d_*`). R-MAKER stays: A4 does not check a `resume` in a scope body
+  yet (Part 2 of the design of O96, with the step that lifts R-MAKER).
+- Tier 1: 352 fallbacks of 6478 files with main, 352 of 6523 with O96 (`check --reasons`,
+  `weft-work/oracle/census-t1-stage.tsv`). The new files are the 45 probes of `fixes/o96`:
+  0 fallbacks with main and with O96. Tier 2 (the rows of the Z8 list): 6 fallbacks with
+  main and with O96. The rows that stay in tier 1 (12):
+  25, 47, 48, 72, 73, 86, 87, 93, 94, 102, 103 and 105, with the reasons of the earlier
+  stages.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a

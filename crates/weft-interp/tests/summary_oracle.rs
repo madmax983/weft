@@ -628,3 +628,405 @@ fn a_clause_that_no_node_runs_fails_the_clause_cover() {
         }
     }
 }
+
+// Issue #96 (stage O96): the site of a clause frame follows the resume
+// event. A clause frame names its code with the nodes that run the clause
+// until the continuation of its activation is resumed, and with `Post` of
+// its `handle` after that event. Three readers use the site: A3
+// (`begin_summary` and `check_summary`), D4 (`check_abort`, through the
+// frame below a clause frame) and `FactOracle::enter` (a clause that the
+// clause frame starts). The mutations M1 to M13 pin each reader.
+
+/// The text of probe `name` of `tests/gate/probes/fixes/<set>`.
+fn probe(set: &str, name: &str) -> String {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/gate/probes/fixes")
+        .join(set)
+        .join(format!("{name}.wf"));
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// Checks `src` with both pipelines and the default groups. The `ir`
+/// pipeline checks it and accepts it.
+fn checked(src: &str) -> Checked {
+    let opts = Options {
+        facts: FactGen::Both,
+        ..Options::default()
+    };
+    let c = check_source("test.wf", src, opts);
+    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    c
+}
+
+/// A run of `c` with the fact oracle and the facts that `edit` changes: the
+/// report, or the message of the failure.
+fn fo_run(
+    c: &Checked,
+    edit: impl Fn(&mut FnFacts) + Sync,
+) -> Result<weft_interp::FactReport, String> {
+    match run_main_with_facts(c, &opts(), edit) {
+        Ok(o) => Ok(o.fact_oracle.expect("a fact oracle report")),
+        Err(e) => Err(e.message),
+    }
+}
+
+/// The nodes of `f` whose kind and label `want` accepts.
+fn nodes_where(f: &FnFacts, want: impl Fn(&str, &str) -> bool) -> Vec<weft_facts::NodeId> {
+    f.nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| want(&n.kind, &n.label))
+        .map(|(i, _)| weft_facts::NodeId(u32::try_from(i).unwrap()))
+        .collect()
+}
+
+/// The `Post` nodes of each `handle` of `f`.
+fn post_nodes(f: &FnFacts) -> Vec<weft_facts::NodeId> {
+    nodes_where(f, |k, _| k == "handle post")
+}
+
+/// The nodes of each perform of operation `op` in `f`.
+fn perform_nodes(f: &FnFacts, op: &str) -> Vec<weft_facts::NodeId> {
+    nodes_where(f, |k, l| k.starts_with("perform") && l == op)
+}
+
+/// True if place `q` of `f` is `var` or below it.
+fn of_var(f: &FnFacts, q: weft_facts::PlaceId, var: &str) -> bool {
+    let d = &f.place(q).display;
+    d == var || d.starts_with(&format!("{var}[")) || d.starts_with(&format!("{var}."))
+}
+
+/// Removes the reads of `var` at the nodes `ns` of `f`. Returns the removed
+/// places.
+fn drop_reads(f: &mut FnFacts, ns: &[weft_facts::NodeId], var: &str) -> Vec<weft_facts::PlaceId> {
+    let drop: Vec<(weft_facts::NodeId, weft_facts::PlaceId)> = f
+        .reads_at
+        .iter()
+        .filter(|&&(n, q)| ns.contains(&n) && of_var(f, q, var))
+        .copied()
+        .collect();
+    f.reads_at.retain(|x| !drop.contains(x));
+    drop.into_iter().map(|(_, q)| q).collect()
+}
+
+/// Removes the changes (`mutates_at` and `lends_mut`) of `var` at the
+/// nodes `ns` of `f`. Returns the count of removed facts.
+fn drop_changes(f: &mut FnFacts, ns: &[weft_facts::NodeId], var: &str) -> usize {
+    let muts: Vec<(weft_facts::NodeId, weft_facts::PlaceId)> = f
+        .mutates_at
+        .iter()
+        .filter(|&&(n, q)| ns.contains(&n) && of_var(f, q, var))
+        .copied()
+        .collect();
+    let lends: Vec<(weft_facts::NodeId, weft_facts::PlaceId)> = f
+        .lends_mut
+        .iter()
+        .filter(|&&(n, q)| ns.contains(&n) && of_var(f, q, var))
+        .copied()
+        .collect();
+    f.mutates_at.retain(|x| !muts.contains(x));
+    f.lends_mut.retain(|x| !lends.contains(x));
+    muts.len() + lends.len()
+}
+
+/// The facts of `main` with no read of `v` at `Post` of each `handle`.
+fn no_post_read_of_v(f: &mut FnFacts) {
+    if f.name == "main" {
+        let ns = post_nodes(f);
+        assert!(
+            !drop_reads(f, &ns, "v").is_empty(),
+            "no read of `v` at `Post`"
+        );
+    }
+}
+
+/// The facts of `main` with no read of `v` at the perform nodes of `tick`.
+fn no_perform_read_of_v(f: &mut FnFacts) {
+    if f.name == "main" {
+        let ns = perform_nodes(f, "tick");
+        assert!(
+            !drop_reads(f, &ns, "v").is_empty(),
+            "no read of `v` at `tick`"
+        );
+    }
+}
+
+/// The run of probe `name` of `fixes/o96` passes with the facts of the
+/// generator, and A3 checks it. Returns the report.
+fn o96_passes(name: &str) -> weft_interp::FactReport {
+    let c = checked(&probe("o96", name));
+    let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{name}: {m}"));
+    assert!(r.summary > 0, "{name}: A3 checked nothing: {r:?}");
+    r
+}
+
+/// The failure of A3 or D4 of a run of `c` with the facts that `edit`
+/// changes.
+fn fails(c: &Checked, edit: impl Fn(&mut FnFacts) + Sync) -> String {
+    match fo_run(c, edit) {
+        Ok(r) => panic!("the broken facts pass: {r:?}"),
+        Err(m) => m,
+    }
+}
+
+/// Form 1 (the program of issue #96): the clause resumes in a scope body
+/// and reads `v` after the scope. The read runs after the rest of the
+/// handled body, so A3 checks it with `Post`. Main checks it with the
+/// perform node and fails. M1: with no read of `v` at `Post`, A3 fails and
+/// names `handle post`. M2: with the read moved to the perform node (main
+/// accepts these facts), A3 fails.
+#[test]
+fn a_clause_that_resumes_in_a_scope_body_names_its_later_code_at_post() {
+    for name in [
+        "s01_scope_post_read_once_ok",
+        "s02_scope_post_read_multi_ok",
+    ] {
+        let r = o96_passes(name);
+        assert!(r.site_flips > 0, "{name}: {r:?}");
+        assert_eq!(r.site_flips_other, 0, "{name}: {r:?}");
+        let c = checked(&probe("o96", name));
+        // M1.
+        let m = fails(&c, no_post_read_of_v);
+        assert!(m.starts_with("summary oracle (A3)"), "{name}: {m}");
+        assert!(m.contains("handle post"), "{name}: {m}");
+        assert!(m.contains("read of `v`"), "{name}: {m}");
+        // M2.
+        let m = fails(&c, |f| {
+            if f.name != "main" {
+                return;
+            }
+            let post = post_nodes(f);
+            let moved = drop_reads(f, &post, "v");
+            assert!(!moved.is_empty());
+            for n in perform_nodes(f, "tick") {
+                for &q in &moved {
+                    if !f.reads_at.contains(&(n, q)) {
+                        f.reads_at.push((n, q));
+                    }
+                }
+            }
+        });
+        assert!(m.starts_with("summary oracle (A3)"), "{name}: {m}");
+        assert!(m.contains("handle post"), "{name}: {m}");
+    }
+}
+
+/// Form 2: the clause runs a nested `handle` whose handled body does not
+/// resume `tick`, then reads (`n01`) or changes (`n02`) `v`, then resumes.
+/// That code runs before the resume point, so A3 checks it with the perform
+/// node of `tick`. Main changes the site to `Post` when the clause frame
+/// leaves the nested `handle`, and fails. M3: with no read of `v` at the
+/// perform node, A3 fails and names the perform node. M4: with no change of
+/// `v` there, A3 fails and names the perform node (main does not see M4).
+#[test]
+fn a_clause_with_a_handle_before_its_resume_names_its_code_at_the_perform_node() {
+    let c = checked(&probe("o96", "n01_handle_before_read_ok"));
+    o96_passes("n01_handle_before_read_ok");
+    // M3.
+    let m = fails(&c, no_perform_read_of_v);
+    assert!(m.starts_with("summary oracle (A3)"), "{m}");
+    assert!(m.contains("`tick` (perform"), "{m}");
+    assert!(!m.contains("handle post"), "{m}");
+    let c = checked(&probe("o96", "n02_handle_before_write_ok"));
+    o96_passes("n02_handle_before_write_ok");
+    // M4.
+    let m = fails(&c, |f| {
+        if f.name == "main" {
+            let ns = perform_nodes(f, "tick");
+            assert!(drop_changes(f, &ns, "v") > 0, "no change of `v` at `tick`");
+        }
+    });
+    assert!(m.starts_with("summary oracle (A3)"), "{m}");
+    assert!(m.contains("`tick` (perform"), "{m}");
+    assert!(m.contains("write of `v`"), "{m}");
+}
+
+/// M8 (plan stage R0z Z4 Part B, `fixes/r0z4pb/a22_branch_ok`): the handled
+/// body of a nested handler does not resume (`ask(false)`), so the clause
+/// reads `v` before any resume point, at the perform node. With no read of
+/// `v` there, A3 fails. Main looks at `Post` after the nested `handle` and
+/// does not see M8.
+#[test]
+fn a_handled_body_that_does_not_resume_keeps_the_clause_before_its_resume() {
+    let c = checked(&probe("r0z4pb", "a22_branch_ok"));
+    let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{m}"));
+    assert!(r.summary > 0, "{r:?}");
+    let m = fails(&c, |f| {
+        if f.name == "main" {
+            let ns = perform_nodes(f, "ask");
+            assert!(
+                !drop_reads(f, &ns, "v").is_empty(),
+                "no read of `v` at `ask`"
+            );
+        }
+    });
+    assert!(m.starts_with("summary oracle (A3)"), "{m}");
+    assert!(m.contains("`ask` (perform"), "{m}");
+}
+
+/// The direct form of stage F14: the clause frame itself resumes.
+const DIRECT: &str = "effect Tick { fn tick(x: &u64) }
+        fn main() {
+ let v: Vec<u64> = Vec.new()
+ v.push(1)
+ let out: Vec<&u64> = Vec.new()
+        handle Tick { fn tick(x) { out.push(x)
+ resume(())
+ print(v.len())
+ print(out[0]) } } in { tick(&v[0])
+ print(v.len()) }
+        print(out.len())
+}
+";
+
+/// The forms that the fix does not change keep their checks (pins; main
+/// fails each mutation too). M5: the direct form with no read of `v` at
+/// `Post`. M6: a resume in a handled body of the clause (plan stage R0z Z4
+/// Part B, `fixes/r0z4pb/a01b_post_read_ok`) with no read of `v` at `Post`.
+/// M7: a resume in the block of `with_timeout` (plan stage R0z Z4b,
+/// `fixes/r0z4b/p01_post_part_ok`, the clause clears `w` after the block)
+/// with no change of `w` at `Post`. Each fails A3 at `handle post`.
+#[test]
+fn the_direct_handled_and_runtime_resumes_check_their_later_code_at_post() {
+    let cases = [
+        (checked(DIRECT), "v", true),
+        (checked(&probe("r0z4pb", "a01b_post_read_ok")), "v", true),
+        (checked(&probe("r0z4b", "p01_post_part_ok")), "w", false),
+    ];
+    for (c, var, read) in &cases {
+        let r = fo_run(c, |_| {}).unwrap_or_else(|m| panic!("{m}"));
+        assert!(r.summary > 0, "{r:?}");
+        assert!(r.site_flips > 0, "{r:?}");
+        assert_eq!(r.site_flips_other, 0, "{r:?}");
+        let m = fails(c, |f| {
+            if f.name != "main" {
+                return;
+            }
+            let ns = post_nodes(f);
+            if *read {
+                assert!(!drop_reads(f, &ns, var).is_empty(), "no read at `Post`");
+            } else {
+                assert!(drop_changes(f, &ns, var) > 0, "no change at `Post`");
+            }
+        });
+        assert!(m.starts_with("summary oracle (A3)"), "{m}");
+        assert!(m.contains("handle post"), "{m}");
+    }
+}
+
+/// D4, form 1 (`a01_scope_post_abort_ok`, `a03_scope_abort_after_resume_ok`):
+/// the clause resumes in a scope body, then an abort unwinds the frame of
+/// the handled body of Stop, which holds a linear value. That frame waits
+/// at the `handle` of Tick, so D4 checks it with the nodes of the clause
+/// frame above it: `Post` after the resume event. M9: with no `may_abort` at
+/// `Post`, D4 fails. Main checks with the perform node and does not see M9.
+#[test]
+fn an_abort_after_a_resume_in_a_scope_body_is_checked_at_post() {
+    for name in ["a01_scope_post_abort_ok", "a03_scope_abort_after_resume_ok"] {
+        let c = checked(&probe("o96", name));
+        let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{name}: {m}"));
+        assert!(r.checks > 0, "{name}: {r:?}");
+        let m = fails(&c, |f| {
+            if f.name == "main" {
+                let ns = post_nodes(f);
+                let before = f.may_abort.len();
+                f.may_abort.retain(|n| !ns.contains(n));
+                assert!(f.may_abort.len() < before, "no `may_abort` at `Post`");
+            }
+        });
+        assert!(m.starts_with("fact oracle (D4)"), "{name}: {m}");
+        assert!(m.contains("handle post"), "{name}: {m}");
+    }
+}
+
+/// D4, form 2 (`a02_handle_before_abort_ok`): the clause runs a nested
+/// `handle` that does not resume `tick`, then an abort unwinds the frame
+/// with the linear value. D4 checks it with the perform node of `tick`. M10:
+/// with no `may_abort` at that node, D4 fails and names it.
+#[test]
+fn an_abort_before_the_resume_of_a_clause_is_checked_at_the_perform_node() {
+    let c = checked(&probe("o96", "a02_handle_before_abort_ok"));
+    let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{m}"));
+    assert!(r.checks > 0, "{r:?}");
+    let m = fails(&c, |f| {
+        if f.name == "main" {
+            let ns = perform_nodes(f, "tick");
+            let before = f.may_abort.len();
+            f.may_abort.retain(|n| !ns.contains(n));
+            assert!(f.may_abort.len() < before, "no `may_abort` at `tick`");
+        }
+    });
+    assert!(m.starts_with("fact oracle (D4)"), "{m}");
+    assert!(m.contains("`tick` (perform"), "{m}");
+}
+
+/// `FactOracle::enter` (`s08_scope_post_perform_ok`): after a resume in a
+/// scope body, the clause performs `log` of an outer handler. The clause of
+/// Log starts with the site of the clause of Tick: `Post` of its `handle`.
+/// M11: with no read of `v` at `Post`, the read of `v` by the clause of Log
+/// fails A3 at `handle post`.
+#[test]
+fn a_clause_that_a_clause_starts_after_its_resume_event_names_its_code_at_post() {
+    o96_passes("s08_scope_post_perform_ok");
+    let c = checked(&probe("o96", "s08_scope_post_perform_ok"));
+    let m = fails(&c, no_post_read_of_v);
+    assert!(m.starts_with("summary oracle (A3)"), "{m}");
+    assert!(m.contains("handle post"), "{m}");
+    assert!(m.contains("read of `v`"), "{m}");
+}
+
+/// A clause frame with no known site at its start (`s14_light_performer_ok`:
+/// a scope body of the handled body performs `tick`, and the oracle does not
+/// follow that frame). After the resume event the site is `Post`, so A3
+/// checks the code after the scope. M12: with no read of `v` at `Post`, A3
+/// fails. Main never changes the site there and checks nothing.
+#[test]
+fn a_clause_with_no_known_site_is_checked_at_post_after_its_resume_event() {
+    o96_passes("s14_light_performer_ok");
+    let c = checked(&probe("o96", "s14_light_performer_ok"));
+    let m = fails(&c, no_post_read_of_v);
+    assert!(m.starts_with("summary oracle (A3)"), "{m}");
+    assert!(m.contains("handle post"), "{m}");
+}
+
+/// Form 1 with a write (the probe `s03_scope_post_write_once_ok` of the
+/// design of O96; it waits for a `lost-clean` signature before it goes into
+/// tier 1, because the old pipeline gives a false W0301): the clause clears
+/// `v` after a scope body that resumes a `once` continuation. The rest ended,
+/// so the clear is at `Post`. M13: with no change of `v` at `Post`, A3 fails
+/// and names `handle post`. Main fails A3 at the perform node with the facts
+/// of the generator.
+const SCOPE_POST_WRITE: &str = "effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            v.clear()
+            print(v.len())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}
+";
+
+#[test]
+fn a_clause_that_changes_a_place_after_a_resume_in_a_scope_body_is_checked_at_post() {
+    let c = checked(SCOPE_POST_WRITE);
+    let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{m}"));
+    assert!(r.summary > 0, "{r:?}");
+    assert!(r.site_flips > 0, "{r:?}");
+    let m = fails(&c, |f| {
+        if f.name == "main" {
+            let ns = post_nodes(f);
+            assert!(drop_changes(f, &ns, "v") > 0, "no change of `v` at `Post`");
+        }
+    });
+    assert!(m.starts_with("summary oracle (A3)"), "{m}");
+    assert!(m.contains("handle post"), "{m}");
+    assert!(m.contains("write of `v`"), "{m}");
+}

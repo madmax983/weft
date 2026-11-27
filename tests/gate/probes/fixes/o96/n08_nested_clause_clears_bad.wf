@@ -1,0 +1,16 @@
+// o96 probe (bad): the clause of the nested handler of Log clears `v` after its own `resume`, before the `resume` of `tick`. Only the clause frame of the continuation changes its site. W0301.
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            handle Log { fn log() { resume(())
+                    v.clear() } } in { log() }
+            resume(())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}
