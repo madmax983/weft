@@ -1,0 +1,17 @@
+// o96 probe (ok, form 1): a scope body of the handled body performs `tick`, so the clause frame starts with no known site. After the resume event A3 checks the code of the clause with `Post`. Main checks nothing there.
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            print(v.len())
+        } } in {
+        scope { s2 =>
+            tick()
+        }
+        print(v[0])
+    }
+}

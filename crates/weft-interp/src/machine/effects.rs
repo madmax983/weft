@@ -214,16 +214,10 @@ impl super::Machine<'_, '_> {
             let Some(Frame::Code(top)) = frames.last() else {
                 return None;
             };
-            let below = frames.iter().map(|f| match f {
-                Frame::Code(cf) => Below::Code(cf.uid),
-                Frame::Handle(_) => Below::Mark,
-                Frame::Clause { cont } => Below::Clause(*cont),
-                _ => Below::Other,
-            });
             Some(nested_check(
                 fo.nested_record(top.uid),
                 fo.at_nested_resume(top.uid),
-                nested_chain(below),
+                nested_chain(frames.iter().map(below)),
             ))
         });
         let mut nested_uids: Option<Vec<u64>> = None;
@@ -249,6 +243,19 @@ impl super::Machine<'_, '_> {
             }
             Err(ContError::AlreadyDropped) => {
                 return Err(self.fault("a continuation was resumed after it was dropped"));
+            }
+        }
+        // The fact oracle (issue #96): the continuation of the activation of
+        // a clause frame is resumed now. From this event on, the clause frame
+        // names its code with `Post` of its `handle`. If no clause frame owns
+        // `k` on the stack of this task, nothing changes.
+        if let Some(fo) = self.facts.as_mut() {
+            let frames = self
+                .tasks
+                .get(self.cur)
+                .map_or(&[][..], |t| t.frames.as_slice());
+            if let Some(uid) = clause_owner(frames.iter().map(below), k) {
+                fo.clause_resumed(uid);
             }
         }
         // A4 of the fact oracle: the clause frame waits at its `resume`
@@ -1592,6 +1599,42 @@ enum Below {
     Other,
 }
 
+/// The kind of frame `f` for the walks of the fact oracle ([`nested_chain`],
+/// [`clause_owner`]).
+const fn below(f: &Frame) -> Below {
+    match f {
+        Frame::Code(cf) => Below::Code(cf.uid),
+        Frame::Handle(_) => Below::Mark,
+        Frame::Clause { cont } => Below::Clause(*cont),
+        _ => Below::Other,
+    }
+}
+
+/// The clause frame of the activation of continuation `k` (issue #96):
+/// `frames` are the frames of the task, the bottom first. A `perform` pushes
+/// the mark of the clause with its continuation and then the clause frame,
+/// and each continuation has its own id (a copy of a mark in a `multi`
+/// continuation gets a new id). So the clause frame is the frame directly
+/// above the last mark with `k`. The search does not depend on the frames
+/// above the clause frame (a scope body, a handled body, a block of
+/// `sim.run` or `with_timeout`). `None` if no mark has `k` (a `resume` on
+/// the stack of a task), if the frame above the mark is not a code frame,
+/// or if the oracle does not follow that frame (a copied frame, `uid` 0, or
+/// a frame of a scope body).
+fn clause_owner(frames: impl DoubleEndedIterator<Item = Below>, k: ContId) -> Option<u64> {
+    let mut above = None;
+    for f in frames.rev() {
+        if f == Below::Clause(k) {
+            return match above {
+                Some(Below::Code(uid)) if crate::oracle::facts::tracked(uid) => Some(uid),
+                _ => None,
+            };
+        }
+        above = Some(f);
+    }
+    None
+}
+
 /// The chain below the frame of a handled body: `frames` are the frames of
 /// the task, the bottom first, and the last one is the frame of the handled
 /// body. From the top down, only code frames and marks come before the first
@@ -1675,7 +1718,7 @@ const fn runtime_check(record: bool, at: bool) -> Result<bool, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{nested_chain, nested_check, runtime_check, Below, Nested};
+    use super::{clause_owner, nested_chain, nested_check, runtime_check, Below, Nested};
     use super::{NESTED_BAD_FRAMES, NESTED_NO_FACT, NESTED_NO_RECORD};
 
     /// The walk below the frame of a handled body (plan stage R0z Z4 Part
@@ -1692,6 +1735,64 @@ mod tests {
         assert_eq!(nested_chain(none.into_iter()), None);
         let one = [Clause(7), Mark, Code(4)];
         assert_eq!(nested_chain(one.into_iter()), None);
+    }
+
+    /// The clause frame of a continuation (issue #96): the frame directly
+    /// above the last mark with the continuation, for each form of a resume
+    /// point. No mark, a frame that the oracle does not follow, or another
+    /// frame above the mark gives no frame.
+    #[test]
+    fn the_clause_frame_of_a_continuation() {
+        use crate::oracle::facts::LIGHT;
+        use Below::{Clause, Code, Mark, Other};
+        // The clause frame resumes.
+        let direct = [Code(1), Clause(7), Code(2)];
+        assert_eq!(clause_owner(direct.into_iter(), 7), Some(2));
+        // A scope body (one and two scopes: `Frame::Scope` is `Other`).
+        let scope = [Code(1), Clause(7), Code(2), Other, Code(LIGHT | 3)];
+        assert_eq!(clause_owner(scope.into_iter(), 7), Some(2));
+        let scopes = [
+            Code(1),
+            Clause(7),
+            Code(2),
+            Other,
+            Code(LIGHT | 3),
+            Other,
+            Code(LIGHT | 4),
+        ];
+        assert_eq!(clause_owner(scopes.into_iter(), 7), Some(2));
+        // A handled body (plan stage R0z Z4 Part B).
+        let handled = [Code(1), Clause(7), Code(2), Mark, Code(3)];
+        assert_eq!(clause_owner(handled.into_iter(), 7), Some(2));
+        // The block of `with_timeout` or `sim.run` (plan stage R0z Z4b).
+        let block = [Code(1), Clause(7), Code(2), Other, Code(5)];
+        assert_eq!(clause_owner(block.into_iter(), 7), Some(2));
+        // Two activations: each continuation gives its own clause frame.
+        let two = [
+            Code(1),
+            Clause(7),
+            Code(2),
+            Mark,
+            Code(3),
+            Clause(8),
+            Code(4),
+        ];
+        assert_eq!(clause_owner(two.into_iter(), 8), Some(4));
+        assert_eq!(clause_owner(two.into_iter(), 7), Some(2));
+        // No mark with the continuation (a `resume` on the stack of a task).
+        let task = [Code(1), Code(5)];
+        assert_eq!(clause_owner(task.into_iter(), 7), None);
+        assert_eq!(clause_owner(direct.into_iter(), 9), None);
+        // A copied clause frame (`uid` 0) above a mark with a new id.
+        let copy = [Code(1), Clause(9), Code(0), Mark, Code(0)];
+        assert_eq!(clause_owner(copy.into_iter(), 9), None);
+        // A frame of a scope body directly above the mark, or no code frame.
+        let light = [Clause(7), Code(LIGHT | 3)];
+        assert_eq!(clause_owner(light.into_iter(), 7), None);
+        let top = [Code(1), Clause(7)];
+        assert_eq!(clause_owner(top.into_iter(), 7), None);
+        let mark = [Clause(7), Other, Code(2)];
+        assert_eq!(clause_owner(mark.into_iter(), 7), None);
     }
 
     /// The hook is strict in both ways (review rounds 1 and 2 of plan stage

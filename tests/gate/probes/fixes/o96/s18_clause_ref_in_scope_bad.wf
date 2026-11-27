@@ -1,0 +1,16 @@
+// o96 probe (bad): a reference of the clause across the resume in a scope body, read in the scope body while the rest clears `v`. W0301. A4 does not check a resume in a scope body (deferred).
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let q = &v[0]
+            scope { s =>
+                resume(())
+                print(q + 1)
+            }
+        } } in {
+        tick()
+        v.clear()
+    }
+}

@@ -1,0 +1,23 @@
+// o96 probe (ok, form 1): the clause performs to an outer `once` handler before and after a scope body that resumes. Each outer clause starts with the site of the clause at its perform. Main fails A3 at the perform node here.
+effect Log { fn log() }
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Log { fn log() {
+            print(v.len())
+            resume(())
+        } } in {
+        handle Tick { fn tick() {
+                log()
+                scope { s =>
+                    resume(())
+                }
+                v.push(2)
+                log()
+            } } in {
+            tick()
+            print(v[0])
+        }
+    }
+}

@@ -1,0 +1,22 @@
+// o96 probe (ok, D4): the clause runs a nested `handle` that does not resume `tick`, then performs `stop` before its `resume`. D4 checks with the perform node of `tick`: the code before the resume point. Main fails A3 here (issue #96, form 2).
+effect Stop { fn stop() }
+linear struct T { id: u64 }
+    on abort = fin
+fn fin(t: T) { let T(i) = t }
+fn done(t: T) { let T(i) = t }
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() {
+    handle Stop { fn stop() { print(9) } } in {
+        let t = T { id: 1 }
+        handle Tick { fn tick() {
+                handle Log { fn log() { resume(()) } } in { log() }
+                stop()
+                resume(())
+            } } in {
+            tick()
+            print(1)
+        }
+        done(t)
+    }
+}

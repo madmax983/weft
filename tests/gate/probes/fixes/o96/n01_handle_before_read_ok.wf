@@ -1,0 +1,16 @@
+// o96 probe (ok, form 2): the clause runs a nested `handle` of Log that does not resume `tick`, then reads `v`, then resumes. The read is code before the resume point: A3 checks it with the perform node. Main fails A3 at `handle post` here.
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            handle Log { fn log() { resume(()) } } in { log() }
+            print(v.len())
+            resume(())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

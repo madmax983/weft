@@ -1,0 +1,20 @@
+// o96 probe (ok, form 1): the clause resumes in a scope body in a loop, then reads `v`. Main fails A3 at the perform node here.
+effect Tick { multi fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let i = 0
+            while i < 2 {
+                scope { s =>
+                    resume(())
+                }
+                print(v.len())
+                i = i + 1
+            }
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

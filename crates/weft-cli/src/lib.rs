@@ -998,8 +998,8 @@ fn trace_notes(o: &weft_interp::RunOutcome) -> String {
             None => {
                 let _ = writeln!(
                     s,
-                    "note: --fact-oracle: {} frame(s), {} step(s), {} check(s), {} place(s) with no name, {} summary check(s), {} summary access(es) not checked, {} frame op(s) not checked, {} abort check(s) not made, {} task check(s), {} task access(es) not checked, {} with check(s)",
-                    r.frames, r.steps, r.checks, r.unnamed, r.summary, r.summary_unnamed, r.summary_skipped, r.abort_skipped, r.task, r.task_unnamed, r.with
+                    "note: --fact-oracle: {} frame(s), {} step(s), {} check(s), {} place(s) with no name, {} summary check(s), {} summary access(es) not checked, {} frame op(s) not checked, {} abort check(s) not made, {} task check(s), {} task access(es) not checked, {} with check(s), {} resume event(s) of a clause frame, {} at another node",
+                    r.frames, r.steps, r.checks, r.unnamed, r.summary, r.summary_unnamed, r.summary_skipped, r.abort_skipped, r.task, r.task_unnamed, r.with, r.site_flips, r.site_flips_other
                 );
             }
         }

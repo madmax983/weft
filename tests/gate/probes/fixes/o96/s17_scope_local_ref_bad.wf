@@ -1,0 +1,16 @@
+// o96 probe (bad): a local reference of the scope body across `resume`, used after it while the rest clears `v`. W0301. The oracle does not follow the frame of a scope body (follow-up F19.3).
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                let q = &v[0]
+                resume(())
+                print(q + 1)
+            }
+        } } in {
+        tick()
+        v.clear()
+    }
+}

@@ -1,0 +1,17 @@
+// o96 probe (bad): the direct twin of `fixes/r0z4/rev2_sc_k_scope_then_run_bad`. W0301.
+effect Tick { multi fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            v.clear()
+            resume(())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

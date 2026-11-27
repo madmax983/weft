@@ -1,0 +1,22 @@
+// o96 probe (ok, D4): the scope body of the clause resumes, then performs `stop`, and the clause of Stop aborts. The linear value has `on abort`. D4 checks with `Post` of the `handle` after the resume event (the mutation of the test removes `may_abort` there).
+effect Stop { fn stop() }
+linear struct T { id: u64 }
+    on abort = fin
+fn fin(t: T) { let T(i) = t }
+fn done(t: T) { let T(i) = t }
+effect Tick { fn tick() }
+fn main() {
+    handle Stop { fn stop() { print(9) } } in {
+        let t = T { id: 1 }
+        handle Tick { fn tick() {
+                scope { s =>
+                    resume(())
+                    stop()
+                }
+            } } in {
+            tick()
+            print(1)
+        }
+        done(t)
+    }
+}

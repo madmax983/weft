@@ -2069,3 +2069,37 @@ fn a_record_with_no_resumes_at_fails_the_oracle() {
         assert!(m.contains(text), "{path}: {m}");
     }
 }
+
+/// The probes of the scope resumes (plan stage R0z Z5, `fixes/r0z5`) and of
+/// issue #96 (`fixes/o96`). Each probe that the `ir` pipeline checks runs
+/// with no failure of the fact oracle (a bad probe can fault in the memory
+/// oracle). The site of a clause frame changes at the resume event (stage
+/// O96), and each event is at a `handle`, a `resume`, a runtime resume node
+/// or a `scope`. In `n05_callee_perform_handle_before_ok` a callee of the
+/// handled body performs, so the clause frame has no known site and A3 does
+/// not check its code (an old limit).
+#[test]
+fn the_probes_of_the_scope_resumes_pass_the_fact_oracle() {
+    let probes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut checked = 0;
+    let mut flips = 0;
+    for set in ["r0z5", "o96"] {
+        for p in programs(&probes.join(set)) {
+            let src = fs::read_to_string(&p).unwrap();
+            let c = check(&src);
+            if c.ir.is_none() {
+                continue;
+            }
+            let r = run_main(&c, &opts());
+            assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+            if let Ok(o) = &r {
+                let f = o.fact_oracle.as_ref().unwrap();
+                assert_eq!(f.site_flips_other, 0, "{}: {f:?}", p.display());
+                flips += f.site_flips;
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 60, "{checked}");
+    assert!(flips > 0, "no resume event of a clause frame");
+}
