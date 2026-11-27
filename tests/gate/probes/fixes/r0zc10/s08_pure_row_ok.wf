@@ -1,0 +1,4 @@
+// c10 probe (the self form, in scope): the form of c10 with no stated row, and a `main` that stops the recursion.
+fn y(f: fn(fn())) { f(|| y(f)) }
+fn z() { y(|g| g()) }
+fn main() { y(|g| ()) }

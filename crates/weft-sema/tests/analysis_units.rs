@@ -5336,8 +5336,9 @@ mod r0z9cc {
     /// Each probe fails with the fix off (in scope with no reason).
     #[test]
     fn the_probes_of_review_round_1_keep_the_reason_of_main() {
+        // The form of c10 itself (`Core_S2/probes/crash/c10.wf`) is in scope
+        // from plan stage R0z C10 (the self form, module `r0zc10`).
         let mut paths = vec![
-            "verify/review_core/Core_S2/probes/crash/c10.wf".to_string(),
             "fixes/r0z9cc/c08_rec_ref_bad.wf".to_string(),
             "fixes/r0z9cc/c08_rec_ref_ok.wf".to_string(),
             "fixes/r0z9cc/c09_code_spawns_ok.wf".to_string(),
@@ -6305,5 +6306,323 @@ mod r0z4pb {
             x.1 = true;
         }
         assert!(!ok(&multi));
+    }
+}
+
+/// Plan stage R0z C10: the re-entrant parameter of a recursive higher-order
+/// function (`weft_sema::analysis::reentry`). The probes are in
+/// `tests/gate/probes/fixes/r0zc10`: the `s*` forms are in scope, the `n*`
+/// forms keep the note of the definition side, the `r*` forms the note of
+/// the use side, and the `c*` forms the notes of main (a handler, or another
+/// reason: R-SELF-ALONE).
+mod r0zc10 {
+    use weft_sema::analysis::reentry::{reset_self_counts, self_counts, SelfCounts};
+
+    /// The source of the probe `path` of `tests/gate/probes`.
+    fn source(path: &str) -> String {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes")
+            .join(path);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    /// The analysis of the probe `path`, with the facts of the `ir`
+    /// pipeline.
+    fn analysis(path: &str) -> weft_sema::Analysis {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts: weft_sema::FactGen::Ir,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
+    }
+
+    /// The reason of the fallback and the reason of the pending construct.
+    fn check(path: &str) -> (Option<String>, Option<String>) {
+        let s = analysis(path).ir_scope.expect("a scope");
+        (s.fallback, s.pending.map(|p| p.reason))
+    }
+
+    /// The reasons of the program `path` (`check --reasons`).
+    fn reasons(path: &str) -> Vec<String> {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts: weft_sema::FactGen::Old,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        let a = weft_sema::analyze_source(&src, opts)
+            .unwrap_or_else(|d| panic!("{path}: {}", d.message));
+        weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
+    }
+
+    /// The inferred summary of the function `name` of the probe `path`.
+    fn summary(path: &str, name: &str) -> weft_sema::analysis::Summary {
+        let a = analysis(path);
+        let b = weft_sema::irbuild::build(&a);
+        let sums = weft_sema::factgen::summaries(&a, &b);
+        let f = b
+            .program
+            .fns
+            .iter()
+            .position(|d| d.name == name)
+            .unwrap_or_else(|| panic!("{path}: no function `{name}`"));
+        sums.get(weft_ir::FnId(u32::try_from(f).unwrap_or(u32::MAX)))
+            .cloned()
+            .unwrap_or_else(|e| panic!("`{name}`: {e}"))
+    }
+
+    /// The counts of the decisions of the stage in the analysis of the probe
+    /// `path` (on this thread: the counts are thread-local).
+    fn counts(path: &str) -> SelfCounts {
+        weft_sema::on_current_stack(|| {
+            reset_self_counts();
+            let _ = analysis(path);
+            self_counts()
+        })
+    }
+
+    /// The path of probe `name` of the stage.
+    fn probe(name: &str) -> String {
+        format!("fixes/r0zc10/{name}.wf")
+    }
+
+    /// The probes of the stage that are in scope with no reason.
+    const IN_SCOPE: [&str; 28] = [
+        "s01_counter_ok",
+        "s02_spawn_twice_ok",
+        "s03_sim_ok",
+        "s04_timeout_ok",
+        "s05_loop_caller_ok",
+        "s06_caller_task_ok",
+        "s07_abort_ok",
+        "s08_pure_row_ok",
+        "s09_closure_param_ok",
+        "s10_runs_g_ok",
+        "s12_result_ok",
+        "s13_cond_call_ok",
+        "s14_sim_in_value_ok",
+        "s15_alias_value_ok",
+        "s16_loop_value_ok",
+        "s17_join_value_ok",
+        "s18_two_tasks_call_ok",
+        "s19_local_kept_ok",
+        "n16_maker_writes_kept_after_ok",
+        "n21_two_self_nodes_ok",
+        "n22_self_node_and_tasks_ok",
+        "n23_task_before_node_ok",
+        "n24_ref_across_node_ok",
+        "r11_vec_of_values_ok",
+        "r17_dead_call",
+        "r24_test_block_inert_ok",
+        "r25_item_value_pure_ok",
+        "c10",
+    ];
+
+    /// Row 105 of tier 1 of the census (`c10.wf`) and the probes of the self
+    /// form have full facts. With the fix off (main), each one is pending
+    /// (`NESTED_TASK_RUN`). `r11` has a type error (W0105), as on main.
+    #[test]
+    fn the_self_form_is_in_scope() {
+        for name in IN_SCOPE {
+            let path = if name == "c10" {
+                "verify/review_core/Core_S2/probes/crash/c10.wf".to_string()
+            } else {
+                probe(name)
+            };
+            assert_eq!(check(&path), (None, None), "{path}");
+            assert!(reasons(&path).is_empty(), "{path}: {:?}", reasons(&path));
+        }
+    }
+
+    /// The part `reentry` on each path of the summary: `sig::build` (no
+    /// stated row: c10, s08, s10) and the declared branch of
+    /// `callgraph::summary_of` with `callgraph::stated` (a stated row: s01,
+    /// s09). A function with no self form has no re-entrant parameter.
+    #[test]
+    fn the_summary_has_the_reentrant_parameter() {
+        let c10 = "verify/review_core/Core_S2/probes/crash/c10.wf";
+        let set = |xs: &[u32]| {
+            xs.iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<u32>>()
+        };
+        assert_eq!(summary(c10, "y").reentry, set(&[0]));
+        assert_eq!(summary(c10, "z").reentry, set(&[]));
+        assert_eq!(summary(&probe("s08_pure_row_ok"), "y").reentry, set(&[0]));
+        assert_eq!(summary(&probe("s10_runs_g_ok"), "y").reentry, set(&[1]));
+        assert_eq!(summary(&probe("s01_counter_ok"), "y").reentry, set(&[1]));
+        assert_eq!(
+            summary(&probe("s09_closure_param_ok"), "y").reentry,
+            set(&[1])
+        );
+        assert_eq!(summary(&probe("s01_counter_ok"), "main").reentry, set(&[]));
+        // The definition side refuses: no re-entrant parameter.
+        for name in [
+            "n15_g_writes_kept_bad",
+            "n19_user_effect_bad",
+            "n27_vec_capture_ok",
+            "c04_async_handler_same_fn_bad",
+        ] {
+            assert!(summary(&probe(name), "y").reentry.is_empty(), "{name}");
+        }
+    }
+
+    /// Each other probe of the stage keeps `NESTED_TASK_RUN` (the reason of
+    /// main), from the definition side, the use side (R-SELF-VALUE,
+    /// R-SELF-ESCAPE), or R-SELF-ALONE.
+    #[test]
+    fn the_refusals_keep_the_reason_of_main() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes/r0zc10");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter_map(|n| n.strip_suffix(".wf").map(ToString::to_string))
+            .filter(|n| !IN_SCOPE.contains(&n.as_str()))
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 74, "{names:?}");
+        for n in &names {
+            let path = probe(n);
+            let list = reasons(&path);
+            assert!(
+                list.iter().any(|r| r.contains("with no nested slot")),
+                "{path}: {list:?}"
+            );
+        }
+    }
+
+    /// The use side and the definition side note the same text: the counts
+    /// tell them apart.
+    #[test]
+    fn the_counts_tell_the_two_sides_apart() {
+        // The self form with an inert value: the skip, the self call and the
+        // inert value; no note.
+        let c = counts(&probe("s01_counter_ok"));
+        assert!(c.skips > 0 && c.self_calls > 0 && c.inert > 0, "{c:?}");
+        assert_eq!((c.values, c.escapes), (0, 0), "{c:?}");
+        // A `Kept` reader, a value of a parameter, an extern function, a
+        // value that performs `Fail`: the use side notes (R-SELF-VALUE).
+        for name in [
+            "r03_reader_ok",
+            "r06_pass_on_ok",
+            "r15_extern_item_value",
+            "r27_timeout_in_value_ok",
+        ] {
+            let c = counts(&probe(name));
+            assert!(c.skips > 0 && c.values > 0, "{name}: {c:?}");
+        }
+        // The item as a value (R-SELF-ESCAPE).
+        for name in ["r13_escape_local_ok", "r13_escape_arg_ok"] {
+            let c = counts(&probe(name));
+            assert!(c.skips > 0 && c.escapes > 0, "{name}: {c:?}");
+        }
+        // The definition side refuses: no skip.
+        for name in [
+            "n01_other_callee_ok",
+            "n02_mutual_ok",
+            "n03_extra_run_ok",
+            "n04_two_closures_ok",
+            "n05_two_fn_params_ok",
+            "n06_sim_node_ok",
+            "n07_loop_node_ok",
+            "n08_wrapper_rec_ok",
+            "n09_ref_param_bad",
+            "n13_byref_capture_bad",
+            "n14_kept_write_seq_ok",
+            "n15_g_writes_field_bad",
+            "n15_g_writes_kept_bad",
+            "n19_user_effect_bad",
+            "n20_clock_bad",
+            "n25_struct_param_ok",
+            "n27_vec_capture_ok",
+            "n28_closure_spawns_bad",
+            "n29_two_params_same_code_ok",
+            "n30_par_fork_ok",
+            // R-SELF-ONCE: a `once` closure in the program (also each
+            // probe with a `once` value of the use side).
+            "s11_with_old_hole_bad",
+            "s11b_old_hole_wrapper_bad",
+            "s11c_old_hole_alias_bad",
+            "s11d_once_elsewhere_ok",
+            "s11e_old_hole_in_y_value_bad",
+            "r01_once_bad",
+            "r12_once_pure_row_bad",
+            "r18_test_block_once_bad",
+            "r13_escape_wrapper_once_bad",
+            "r13_escape_local_once_bad",
+            "r13_escape_vec_once_bad",
+            "n17_mutual_caller_once_bad",
+            // The other order of `y` and `z`: the definition side refuses
+            // there (a loss of precision only; the W0502 stays).
+            "n17_mutual_caller_once_rev_bad",
+            "c01_kont_view_ok",
+            "c02_fn_op_under_handler_ok",
+            "c04_async_handler_same_fn_bad",
+            "c05_async_handler_above_bad",
+            "r16_local_handler_value",
+        ] {
+            let c = counts(&probe(name));
+            assert_eq!(c.skips, 0, "{name}: {c:?}");
+        }
+        // Another reason (R-SELF-ALONE): the skip and an inert value, and
+        // the note of main all the same.
+        let c = counts(&probe("c07_other_reason_ok"));
+        assert!(c.skips > 0 && c.values == 0, "{c:?}");
+    }
+
+    /// A `once` value keeps the W0502 of rule E: the program stays pending,
+    /// and the errors of Z1 have the W0502. (`r06_pass_on_once_bad`: the
+    /// value of `mid` is a parameter, so only the old pipeline gives the
+    /// W0502, as on main; also for `r13_escape_local_once_bad`, a value of
+    /// a local that holds the item.)
+    #[test]
+    fn a_once_value_keeps_the_w0502_of_rule_e() {
+        for name in [
+            "r01_once_bad",
+            "r12_once_pure_row_bad",
+            "r07_wrap_once_bad",
+            "n17_mutual_caller_once_bad",
+            "n17_mutual_caller_once_rev_bad",
+        ] {
+            let a = analysis(&probe(name));
+            let s = a.ir_scope.as_ref().expect("a scope");
+            assert!(s.pending.is_some() || s.fallback.is_some(), "{name}");
+            let w0502 = a.ir_facts.as_ref().is_some_and(|f| {
+                f.z1.iter()
+                    .chain(&f.diags)
+                    .any(|d| d.code == weft_syntax::diag::Code::W0502)
+            });
+            assert!(w0502, "{name}: no W0502");
+        }
+    }
+
+    /// R-SELF-ALONE: with another reason (a captured continuation, a
+    /// perform whose rest the facts do not find, a nested task run in
+    /// another function) the program keeps each note of main, and no copy
+    /// view opens.
+    #[test]
+    fn another_reason_keeps_each_note_of_main() {
+        for name in [
+            "c01_kont_view_ok",
+            "c03_rest_view_ok",
+            "c07_other_reason_ok",
+        ] {
+            let path = probe(name);
+            let a = analysis(&path);
+            let s = a.ir_scope.as_ref().expect("a scope");
+            let copy = s.pending.as_ref().is_some_and(|p| p.copy.is_some());
+            assert!(!copy, "{name}: a copy view");
+            assert!(s.pending.is_some() || s.fallback.is_some(), "{name}");
+            let list = reasons(&path);
+            // `c07`: the other reason is the same text (a nested task run
+            // in `mid`).
+            let more = name == "c07_other_reason_ok" || list.len() >= 2;
+            assert!(
+                list.iter().any(|r| r.contains("with no nested slot")) && more,
+                "{name}: {list:?}"
+            );
+        }
     }
 }

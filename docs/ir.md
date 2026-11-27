@@ -3839,6 +3839,56 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   review round 1 of Z9c-C found a lost race of the code of the caller (H1: the worst way
   has no changes of that code, and a slot in the closure gives the value an exact how)
   and a lost W0502 (H2: the path skipped rule E), so part 4 is out.
+- As built (plan stage R0z C10): the self form (`analysis::reentry`). Only one form of
+  part 4 has no note: a function item `Y` gives the code of its parameter `i` a closure
+  `g`, and `g` calls `Y` again with the same value (`transfer::apply_value`, branch
+  `Param(i)`; `reentry::self_code`). The conditions: the program has no `handle`
+  (R-SELF-NOHANDLER) and no `once` closure (R-SELF-ONCE: the facts do not bound the
+  runs of a `once` value in each form, so the form of two levels of issue #78 elsewhere
+  in the program keeps the pending note and the W0502 of main; stage ONCE, which counts
+  the runs of each value, can remove the condition); the node is in the root body of `Y`, not in a cycle (R-SELF-ROOT);
+  `i` has a function type with no reference, each other parameter and the result are plain
+  data, `Y` has no type parameter (R-SELF-PLAIN); the code is exactly `Param(i)`, its one
+  argument exactly `g`, `g` is not `once`, its literal goes into one local whose one read is
+  the node (R-SELF-ONE); each capture of `g` is `Kept`, one holds the local of `i`, the
+  others are plain data (R-SELF-CAP); the body of `g` has no inner body, no cycle, and one
+  call: `Y` with a copy of that capture as argument `i`, the only use of the capture
+  (R-SELF-CALL); `g` writes, borrows and moves no place of its environment, and its summary
+  rebinds, moves or changes no capture (R-SELF-RO); the summaries of `g` and of `Y` start
+  no task in a scope of a maker, perform and give tasks only `Async`, wait at no operation
+  and resume at most once, and `g` has one run (R-SELF-QUIET). Then the node notes the
+  marker `clause::SELF_FORM` in place of `NESTED_TASK_RUN`, and `i` goes into the summary
+  part `reentry` of `Y` (6.7).
+  - The use side (`reentry::reentry_args`, in `transfer::call_out`): a call of `Y` is the
+    self call of a closure of a self form that a node of the same fixpoint found (rule A),
+    or argument `i` reaches only inert values (rule B); else it notes `NESTED_TASK_RUN`
+    (R-SELF-VALUE). An inert value (`reentry::inert_value`, fail-closed) is a closure with
+    no capture (in each mode) that is not `once`, or a function item with a body and no
+    `reentry`, whose summary changes, lends, puts, stores, rebinds and moves nothing, starts
+    no task in a scope of a maker, performs only `Async`, waits at none, resumes at most
+    once, runs no code that it does not know, reads only its own parameters or a caller,
+    and runs only its own parameters, as code that it knows. A value with no summary, a
+    closure that a callee made, a value of a parameter and an unknown value are not inert.
+    Each use of `Y` as a value (a `Const::Fn` operand anywhere, an `on abort` action) notes
+    `NESTED_TASK_RUN` (R-SELF-ESCAPE, a scan of the IR at the end of the fixpoint), so each
+    run of `Y` is a direct call.
+  - R-SELF-ALONE: the marker counts only if the program has no other reason. Each reader
+    of the notes gets the list of main (`clause::take_pending`: the marker is
+    `NESTED_TASK_RUN`), but the decision after a first emit with no failed body in
+    `factgen::run`, its twins in `factgen::reasons` and `factgen::components` (the fact
+    oracle), and `infer_rows` (it puts the notes back): there a list of markers only is
+    empty (`clause::alone`). So a program with a self form and another reason (a captured
+    continuation, a perform whose rest the facts do not find, the copies of a callee) keeps
+    each note and each view of main.
+  - Why the facts of main are sound for the self form: an activation of `g` runs only while
+    the activation of `Y` that made it waits at the node (the value is inert: it keeps
+    nothing, and its tasks end before it returns); each other activation of `Y` is the self
+    call of a `g`; `g` only reads plain `Kept` cells, which `Y` can write only when it does
+    not wait at the node; no clause of a user handler runs (no `handle`). So two
+    activations share only cells that they read, and the facts of the node of `Y` (the
+    worst way of the code of a caller) and of an inert caller have no access that the
+    re-entry can change. Rule E stays as on main: a `once` value is never inert, so its
+    call keeps the pending note and the W0502 of rule E.
 - A closure that spawns a value of its interface on a scope of its maker (part `tasks`)
   runs the value in that task, after the call of the closure. Before R0f its summary
   had a plain run of the value only: the task did not have the places of the value, and
@@ -5549,6 +5599,7 @@ the body that leaves it), `Caller` (a place of a caller), `Group(adt)`.
 | `rebinds` | the `ByRef` captures and upvars that the body gives a whole new value on each path to its `Return` (a must part). At the run node they get `rebound_at` at `Ret`, before the `points_into` of the new value from `stores`, so an old place does not stay (F3-11). A path that can abort has no `Ret`, so it needs no new value | none (F3-11 is open today) |
 | `uniq_needs` | interface places that the body gives to a `@ uniq` parameter | `uniq_needs` |
 | `only_self` | each change of the body is below its first parameter (`writes_via` at a method call, QA6) | `note_via_call` |
+| `reentry` | the re-entrant parameters of a function item (plan stage R0z C10): a parameter whose value gets, at a run node of the root body, a closure that calls the function again with the same value (the self form, 6.4). A call must give it an inert value, else it notes `NESTED_TASK_RUN` | none |
 | `pre`, `post` (clauses) | the parts above, split at the first resume point (below) | `run_handler` (the whole clause at the perform) |
 
 **Resume points and the split of a clause.** A resume point of a clause is a `Resume`

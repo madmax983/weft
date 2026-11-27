@@ -195,6 +195,7 @@ fn stated(
     out.abort_joins.clone_from(&body.abort_joins);
     out.task_effects.clone_from(&body.task_effects);
     out.waits.clone_from(&body.waits);
+    out.reentry.clone_from(&body.reentry);
     out
 }
 
@@ -248,6 +249,7 @@ fn summary_of(
             sum.task_effects.clone_from(&inf.task_effects);
             sum.waits = sig::waits_part(inf);
             sum.forks.clone_from(&inf.forks);
+            sum.reentry.clone_from(&inf.reentry);
             sum.only_self &= inf.runs.is_empty()
                 && inf
                     .lends
@@ -338,6 +340,7 @@ fn callees_in(i: usize, nodes: &[Node], inside: &BTreeSet<usize>) -> Vec<usize> 
 /// growths of one row: a test can make the guard W0706 fire.
 pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
     super::transfer::clear_nested_once();
+    super::reentry::clear_forms();
     let mut out = Inference::default();
     let tys = &built.tys;
     let prog = &a.program;
@@ -501,6 +504,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                 out.rounds += 1;
                 let mut facts = factgen::seed(bd);
                 let _ = super::clause::take_errors();
+                super::reentry::clear_notes();
                 let run = factgen::emit_parts(a, built, &out.sums, n.index, n.body, &mut facts);
                 let errors = super::clause::take_errors();
                 match run {
@@ -551,6 +555,9 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         body.holds.clone_from(&e.holds);
                         body.forks.clone_from(&e.forks);
                         body.row_refs.clone_from(&e.row_refs);
+                        // The re-entrant parameters that the self forms of
+                        // this function gave (plan stage R0z C10).
+                        body.reentry = super::reentry::take_reentry(n.f);
                         add_steps(&mut steps, &facts);
                         let new = if sig.declared {
                             stated(sig, decl, tys, &body)
@@ -616,5 +623,15 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
         };
         out.effects.push((n.sema, effect_sig(a, n.sema, x, sum)));
     }
+    // R-SELF-ESCAPE of plan stage R0z C10: a function item with a
+    // re-entrant parameter runs only at a direct call, which checks its
+    // values. Each use of it as a value notes the reason of main.
+    let reentrant: BTreeSet<weft_ir::FnId> = nodes
+        .iter()
+        .zip(&inf)
+        .filter(|(_, x)| !x.reentry.is_empty())
+        .map(|(n, _)| n.f)
+        .collect();
+    super::reentry::escape_scan(&built.program, &reentrant);
     out
 }

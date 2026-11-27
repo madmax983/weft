@@ -2112,9 +2112,59 @@ pub fn note_kont_pending(p: &Program, body: BodyId) {
 }
 
 /// The constructs of [`note_pending`] since the last call, which clears
-/// them.
+/// them, as main has them: the marker [`SELF_FORM`] is the reason
+/// `transfer::NESTED_TASK_RUN` ([`main_list`]).
 pub fn take_pending() -> Vec<crate::factgen::Unsupported> {
+    main_list(take_pending_raw())
+}
+
+/// The constructs of [`note_pending`] since the last call, with the marker
+/// [`SELF_FORM`] (plan stage R0z C10). It clears them.
+///
+/// Only a reader that decides R-SELF-ALONE ([`alone`]) or that puts the
+/// notes back takes this list.
+pub fn take_pending_raw() -> Vec<crate::factgen::Unsupported> {
     UNMODELED.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
+/// The marker of a run node of the self form of plan stage R0z C10
+/// (`super::reentry`): the node of main notes
+/// `transfer::NESTED_TASK_RUN` there. An internal text: no reader shows it.
+pub const SELF_FORM: &str = "the run node of a self form (plan stage R0z C10, an internal marker)";
+
+/// The list `raw` as main has it: each marker [`SELF_FORM`] is the reason
+/// `transfer::NESTED_TASK_RUN` of group C, at its place; equal entries are
+/// removed, and the order stays.
+pub fn main_list(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::Unsupported> {
+    let mut out: Vec<crate::factgen::Unsupported> = Vec::with_capacity(raw.len());
+    for u in raw {
+        let u = if u.reason == SELF_FORM {
+            crate::factgen::Unsupported {
+                group: crate::irbuild::scope::Group::C,
+                reason: super::transfer::NESTED_TASK_RUN.to_string(),
+            }
+        } else {
+            u
+        };
+        if !out.contains(&u) {
+            out.push(u);
+        }
+    }
+    out
+}
+
+/// R-SELF-ALONE of plan stage R0z C10: the list `raw` of a first emit with
+/// no failed body, as the decision of the scope reads it.
+///
+/// If each entry is the marker [`SELF_FORM`], the program has no other
+/// reason, and the list is empty: the program is in scope. Else the list of
+/// main ([`main_list`]): a program with another reason keeps each note of
+/// main.
+pub fn alone(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::Unsupported> {
+    if raw.iter().all(|u| u.reason == SELF_FORM) {
+        return Vec::new();
+    }
+    main_list(raw)
 }
 
 thread_local! {

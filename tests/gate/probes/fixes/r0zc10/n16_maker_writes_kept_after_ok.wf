@@ -1,0 +1,8 @@
+// c10 probe (the definition side, in scope): the maker writes the `Kept` cell after the node; the value spawns the closure two times.
+fn y(n: u64, f: fn(fn())) / async {
+    let m = n
+    if n > 0 { f(|| y(m - 1, f)) }
+    m = 0
+    print(m)
+}
+fn main() / async { y(2, |g| scope { s => s.spawn(g); s.spawn(g); () }) }

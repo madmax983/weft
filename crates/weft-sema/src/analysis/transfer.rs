@@ -1611,6 +1611,9 @@ pub fn call_out(
     let sums = cx.sums;
     let p = cx.p;
     let mut summary = sums.get(f).map_err(AlphaError::Later)?.clone();
+    // Plan stage R0z C10: a re-entrant parameter needs the self call or an
+    // inert value, else the node notes the reason of main.
+    super::reentry::reentry_args(cx, body, st, f, &summary, args);
     // A runtime resume node (plan stage R0z Z4b): the block of the call is a
     // resumer, and its `resume` is the resume point of the node. Its code
     // touches no place outside its own frame, so the call does not apply its
@@ -2882,6 +2885,10 @@ struct Apps {
     nest: Option<Nest>,
     /// The nested slots that the runs of depth 1 ask for ([`nested_how`]).
     nested: Vec<(SlotKey, TaskOf)>,
+    /// The self form of the node (plan stage R0z C10,
+    /// [`super::reentry::self_code`]), while the node applies the closure
+    /// that the code of the parameter gets.
+    self_code: Option<super::reentry::SelfCode>,
 }
 
 /// A part of [`Apps::reached`]: the first index and the index after the last.
@@ -4047,18 +4054,18 @@ pub fn once_value(p: &Program, fv: &FnVal) -> bool {
 
 /// The run node: its body, block, id, and the state before it.
 #[derive(Clone, Copy)]
-struct Run0<'s> {
+pub(super) struct Run0<'s> {
     /// The body of the node.
-    body: BodyId,
+    pub(super) body: BodyId,
     /// The block of the node.
-    block: weft_ir::BlockId,
+    pub(super) block: weft_ir::BlockId,
     /// The id of the node.
     inst: u32,
     /// The state before the node.
-    st: &'s State,
+    pub(super) st: &'s State,
     /// The operation of a handler of a caller that the node performs, for
     /// the code of the clause ([`op_value_out`], stage R0h).
-    op: Option<&'s OpTy>,
+    pub(super) op: Option<&'s OpTy>,
 }
 
 /// The parameter types and the result type of an operation of a handler of
@@ -4955,7 +4962,7 @@ struct NestFlags {
 /// function value can hold a reference (`mk: fn() -> fn()`;
 /// `z9cbrev3/p/t18_maker_of_reader_ok` in the form of part 2 gets the
 /// conservative W0301 of the direct form, a false positive).
-fn plain_param(tys: &TyTable, t: TyId) -> bool {
+pub(super) fn plain_param(tys: &TyTable, t: TyId) -> bool {
     if !ref_free(tys, t) {
         return false;
     }
@@ -5038,7 +5045,7 @@ fn plain_bodies(p: &Program, tys: &TyTable, root: BodyId) -> bool {
 /// What the capture of the closure of a nested slot copies (R-NONE of
 /// [`nested_how`]).
 #[derive(Clone, Copy, Debug)]
-enum FlowSrc {
+pub(super) enum FlowSrc {
     /// The local of parameter `i` of the body (part 2 of the design of Z9c).
     Param(u32),
     /// A local of the body that is not a parameter (part 3, a value that the
@@ -5062,7 +5069,7 @@ enum FlowSrc {
 /// second run (a lost W0502, `r13`). With no capture (`None`: a value that
 /// the callee gives to the closure, part 3), only the local of the closure
 /// counts.
-fn one_flow(
+pub(super) fn one_flow(
     p: &Program,
     body: BodyId,
     closure: weft_ir::ClosureId,
@@ -5575,10 +5582,18 @@ fn apply_runs(
             if run_many || OUTER_MANY.with(std::cell::Cell::get) > 0 {
                 nested_once(cx, r, &fns);
             }
-            super::clause::note_pending(crate::factgen::Unsupported {
-                group: crate::irbuild::scope::Group::C,
-                reason: NESTED_TASK_RUN.to_string(),
-            });
+            // Plan stage R0z C10: the run of the self form notes the marker
+            // of R-SELF-ALONE in place of the reason of main, and its
+            // parameter is re-entrant (`super::reentry`).
+            match apps.self_code.as_ref() {
+                Some(code) if super::reentry::self_run(Some(code), depth, run, &fns) => {
+                    super::reentry::note_skip(code);
+                }
+                _ => super::clause::note_pending(crate::factgen::Unsupported {
+                    group: crate::irbuild::scope::Group::C,
+                    reason: NESTED_TASK_RUN.to_string(),
+                }),
+            }
         }
         if fns.is_empty() {
             open.insert(key);
@@ -6373,7 +6388,12 @@ fn apply_value(
                 }
                 let start = apps.out.len();
                 let src = src_of.get(g).unwrap_or(callee);
-                apply_value(
+                // Plan stage R0z C10: the closure that the code of a
+                // parameter gets can have the self form.
+                let saved = apps.self_code.take();
+                apps.self_code =
+                    super::reentry::self_code(cx, r, fv, g, (callee, cb), given, depth);
+                let applied = apply_value(
                     cx,
                     r,
                     g,
@@ -6382,7 +6402,9 @@ fn apply_value(
                     None,
                     depth + 1,
                     apps,
-                )?;
+                );
+                apps.self_code = saved;
+                applied?;
                 // The code that gets the value (stage R0e fix 3, H19): a value
                 // of the interface, and the arguments that give the value. A
                 // caller that knows the code counts its runs of them.

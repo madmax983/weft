@@ -1,0 +1,3 @@
+// c10 probe (the definition side, R-SELF-CAP): the closure reads a `Vec` parameter of `y` (not a `Kept` capture); the note of main stays.
+fn y(n: u64, v: Vec<u64>, f: fn(fn())) / async { if n > 0 { f(|| { print(v.len()); y(n - 1, [1], f) }) } }
+fn main() / async { y(2, [1, 2], |g| g()) }

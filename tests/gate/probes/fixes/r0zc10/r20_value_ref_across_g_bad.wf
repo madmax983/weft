@@ -1,0 +1,5 @@
+// c10 probe (the self form, the use side, in scope or as main): the value holds a reference into its own local across a task that pushes (an error inside the value).
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async {
+    y(2, |g| { let w = [1]; let r = &w[0]; scope { s => s.spawn(|| w.push(1)); s.spawn(g); () }; print(r) })
+}

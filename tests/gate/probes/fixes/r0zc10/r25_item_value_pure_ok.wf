@@ -1,0 +1,4 @@
+// c10 probe (the self form, the use side, in scope): the value is a function item with no row that runs `g` two times (inert).
+fn y(n: u64, f: fn(fn())) { if n > 0 { f(|| y(n - 1, f)) } }
+fn twice(g: fn()) { g(); g() }
+fn main() { y(3, twice) }
