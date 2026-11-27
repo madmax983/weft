@@ -168,6 +168,12 @@ pub enum Rule {
     /// no `Resume` of the continuation of the clause is in the handled body or
     /// in a handled body of a record inside it.
     BadResumeHandle,
+    /// V24: a closure that no code runs (plan stage R0z C16,
+    /// [`Program::unrun`]) is not well formed: the list is not sorted, an id is
+    /// in it two times or names no closure, the closure is the closure of a
+    /// copy region, or its value is not the value of one make statement of a
+    /// whole local that no terminator of the body names.
+    BadUnrun,
 }
 
 impl Rule {
@@ -196,6 +202,7 @@ impl Rule {
             Self::BadDispatch => 20,
             Self::BadResumeRun => 22,
             Self::BadResumeHandle => 23,
+            Self::BadUnrun => 24,
         }
     }
 
@@ -247,6 +254,7 @@ impl Rule {
             Self::BadResumeHandle => {
                 "a handled body with a resume point of a clause is not well formed".to_string()
             }
+            Self::BadUnrun => "a closure that no code runs is not well formed".to_string(),
         }
     }
 }
@@ -276,6 +284,7 @@ pub fn verify_program(p: &Program, tys: &TyTable) -> Vec<Broken> {
     dispatches(p, &mut out);
     resume_runs(p, &mut out);
     resume_handles(p, &mut out);
+    unrun(p, &mut out);
     let views = env_views(p);
     let made = closure_sites(p);
     for (ci, c) in p.closures.iter().enumerate() {
@@ -2655,6 +2664,77 @@ fn resume_handles(p: &Program, out: &mut Vec<Broken>) {
             });
         }
     }
+}
+
+/// V24: each closure of [`Program::unrun`] (plan stage R0z C16) is well formed.
+///
+/// The list is sorted and has no id two times. Each id names a closure that
+/// is not the closure of a copy region. One statement of the program makes
+/// the closure, into a whole local, and no terminator of that body names the
+/// local: no call runs the value there, and no call, perform, `resume`, spawn
+/// or fork gives it away. The fact generator checks each other use of the
+/// value (`sole_runs`), also in the bodies inside.
+fn unrun(p: &Program, out: &mut Vec<Broken>) {
+    let bad = |out: &mut Vec<Broken>, body: BodyId| {
+        out.push(Broken {
+            body,
+            block: None,
+            local: None,
+            rule: Rule::BadUnrun,
+        });
+    };
+    if !p.unrun.windows(2).all(|w| w.first() < w.get(1)) {
+        bad(out, BodyId(0));
+    }
+    for c in &p.unrun {
+        let body = p.closures.get(c.index()).map(|d| d.body);
+        let ok = body.is_some()
+            && !p.regions.iter().any(|r| r.closures().any(|x| x == *c))
+            && unrun_ok(p, *c);
+        if !ok {
+            bad(out, body.unwrap_or(BodyId(0)));
+        }
+    }
+}
+
+/// True if closure `c` has the form of V24 ([`unrun`]): one make statement,
+/// into a whole local that no call, perform, `resume`, spawn or fork of its
+/// body names.
+fn unrun_ok(p: &Program, c: ClosureId) -> bool {
+    let mut makes: Vec<(&Body, LocalId)> = Vec::new();
+    for b in &p.bodies {
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let StmtKind::Assign(q, Rvalue::Aggregate(AggKind::Closure(x), _)) = &s.kind else {
+                    continue;
+                };
+                if *x != c {
+                    continue;
+                }
+                if !q.is_local() {
+                    return false;
+                }
+                makes.push((b, q.local));
+            }
+        }
+    }
+    let [(b, l)] = makes.as_slice() else {
+        return false;
+    };
+    let names = |o: &Operand| match o {
+        Operand::Copy(q) | Operand::Move(q) => q.local == *l,
+        Operand::Const(_) => false,
+    };
+    b.blocks.iter().all(|blk| match &blk.term.kind {
+        TermKind::Call { callee, args, .. } => {
+            !matches!(callee, Callee::Value(o) if names(o)) && !args.iter().any(names)
+        }
+        TermKind::Perform { args, .. } => !args.iter().any(names),
+        TermKind::Resume { arg, .. } => !names(arg),
+        TermKind::Spawn { task, .. } => !names(task),
+        TermKind::Fork { branches, .. } => !branches.iter().any(names),
+        _ => true,
+    })
 }
 
 /// True if the record `r` has the form of V23 ([`resume_handles`]).

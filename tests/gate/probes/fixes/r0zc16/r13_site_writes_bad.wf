@@ -1,0 +1,23 @@
+// R0z C16 refusal probe (bad): the value that the site gives clears a `Vec`,
+// and the outer clause keeps it. The facts of the site are not full with the
+// copies of the closure runs. The program keeps the fallback, and the old
+// pipeline rejects it. The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn outer() {
+    let w = Vec.new()
+    w.push(1)
+    let fs = Vec.new()
+    handle Run { fn run(g) { fs.push(g)
+        resume(()) } } in {
+        let c = mk_cap(|| w.clear())
+        handle Run { fn run(g) { g()
+            resume(()) } } in { c() }
+    }
+    let r = &w[0]
+    let f = fs[0]
+    f()
+    print(r)
+}
+fn main() { outer() }

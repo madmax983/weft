@@ -133,6 +133,12 @@ pub struct RunOptions {
     /// main before C1. The `with` check then fails on a run where such
     /// values run at the same time. Off by default.
     pub no_slot_with: bool,
+    /// A mutation for the tests of the fact oracle (plan stage R0z C16): in
+    /// the program of the fact oracle each copy region is `sole`, and each
+    /// closure with no copy region is in `weft_ir::Program::unrun`. So the
+    /// body of a closure that runs is a body that never runs, and the trap at
+    /// its entry fails. Off by default.
+    pub closures_never_run: bool,
 }
 
 impl Default for RunOptions {
@@ -153,6 +159,7 @@ impl Default for RunOptions {
             wrong_closure_in_copies: false,
             wrong_arm_in_dispatch: false,
             no_slot_with: false,
+            closures_never_run: false,
         }
     }
 }
@@ -298,6 +305,32 @@ pub fn run_main_copied(checked: &Checked, opts: &RunOptions) -> Result<RunOutcom
     })
 }
 
+/// [`run_main_copied`] with the copies of the closure runs (plan stage R0z C16).
+///
+/// The program is the program of the third view of the fact generator
+/// (`weft_sema::factgen::instantiate::instantiate_weak_runs`). With no such
+/// copy, it runs the program as it is.
+pub fn run_main_weak_copied(
+    checked: &Checked,
+    opts: &RunOptions,
+) -> Result<RunOutcome, RuntimeError> {
+    weft_sema::on_large_stack(|| {
+        let analysis = &checked.analysis;
+        let (prog, sigs) = (&analysis.program, analysis.sigs.as_slice());
+        let built = weft_sema::irbuild::build(analysis);
+        let built = weft_sema::factgen::instantiate::instantiate_weak_runs(&built)
+            .map_or(built, |i| i.built);
+        let rt = match compile_ir::compile_ir(prog, &built) {
+            Ok(code) => Runtime::with_code(prog, sigs, stealable_spans(checked), code),
+            Err(f) => {
+                let rt = Runtime::new(prog, sigs, stealable_spans(checked), &exports(analysis));
+                return with_fallback(run_main_with(&rt, opts), Some(f.to_string()));
+            }
+        };
+        with_fallback(run_main_with(&rt, opts), None)
+    })
+}
+
 /// Runs `fn main` of an analysis that the checker did not see. No task is
 /// stealable. The run is on a large stack ([`weft_sema::on_large_stack`]).
 pub fn run_analysis_main(
@@ -361,6 +394,9 @@ fn runtime<'a>(
             if opts.wrong_arm_in_dispatch {
                 swap_arms(&mut built.program);
             }
+            if opts.closures_never_run {
+                never_run(&mut built.program);
+            }
             if opts.wrong_closure_in_copies {
                 let n = built.program.closures.len();
                 for r in &mut built.program.regions {
@@ -401,6 +437,20 @@ fn runtime<'a>(
         Runtime::new(prog, sigs, stealable, &exports(analysis)),
         None,
     )
+}
+
+/// The mutation [`RunOptions::closures_never_run`] on program `p`: each copy
+/// region is `sole`, and each closure with no copy region is in
+/// `weft_ir::Program::unrun`.
+fn never_run(p: &mut weft_ir::Program) {
+    for r in &mut p.regions {
+        r.sole = true;
+    }
+    let n = p.closures.len();
+    p.unrun = (0..n)
+        .map(|i| weft_ir::ClosureId(u32::try_from(i).unwrap_or(u32::MAX)))
+        .filter(|c| !p.regions.iter().any(|r| r.closures().any(|x| x == *c)))
+        .collect();
 }
 
 /// Runs `fn main` of a checked program with the fact oracle, as

@@ -1,0 +1,23 @@
+// R0z C16 probe (ok): part M1, the static copy of a closure run in the weak
+// form. `k` has a parameter, gives it to `run` and gives it back. In scope, no
+// error, as the old pipeline.
+effect Run { fn run(g: fn()) }
+fn give(h: fn(), j: fn()) / Run {
+    let k = |x: fn()| { run(x)
+        x }
+    let a = k(h)
+    let b = k(j)
+    a()
+    b()
+}
+fn flat(h: fn()) / Run { run(h) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}

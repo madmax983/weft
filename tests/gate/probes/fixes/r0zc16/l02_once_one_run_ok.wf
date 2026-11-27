@@ -1,0 +1,18 @@
+// R0z C16 refusal probe (ok): the site gives a `once` closure, and the clause
+// runs it one time. The run has no fault, and the old pipeline gives W0502 (a
+// false positive). The facts of the site are not full with the copies of the
+// closure runs, so the program keeps the fallback and the old error.
+effect Run { fn run(g: fn()) }
+fn take(v: Vec<i64>) { print(v.len()) }
+fn give(h: fn()) / Run {
+    let k = || run(h)
+    k()
+}
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        give(|| take(v))
+    }
+}

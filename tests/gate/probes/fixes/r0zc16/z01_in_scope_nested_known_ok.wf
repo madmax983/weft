@@ -1,0 +1,19 @@
+// R0z C16 probe (ok, no change): the nested closure of `give` gives a closure
+// with no capture to `run`. The program is in scope on main with the copies of
+// the callees, so the view of the copies of the closure runs is not used, and
+// the facts do not change. No error.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let k = || run(|| print(7))
+    k() }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}
+fn main() { outer() }

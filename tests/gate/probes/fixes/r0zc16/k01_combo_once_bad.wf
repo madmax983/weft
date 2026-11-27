@@ -1,0 +1,25 @@
+// R0z C16 refusal probe (bad, R-WERR, review round 1): the nested maker
+// `mk_cap` keeps the program in the fallback on main, and `main` gives `y` a
+// closure that moves `v` and that `y` runs two times. The old pipeline rejects
+// it (W0502); the facts of the `ir` pipeline of main miss it in scope (`y`
+// alone), so the facts of the view find no error. The verdicts do not agree,
+// so the program keeps the fallback and the old error. The run uses a moved
+// value.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn y(f: fn(fn())) { f(|| f(|| print(1))) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        c()
+    }
+}
+fn main() {
+    outer()
+    let v = [1]
+    y(|g| { take(v)
+        g() })
+}

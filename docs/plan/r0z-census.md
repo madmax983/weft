@@ -410,6 +410,29 @@ the counts.
   `multi_closure_caps` keep the fallback of group D). Tier 2 (the rows of the Z8 list): 6
   fallbacks and 5 time-outs with both binaries.
 
+## C16 (as built)
+
+- C16 (the copies of the closure runs: a static copy of a closure run in the weak form, and
+  the closures that no code runs; a third view of the fact generator with the refusal R-WERR)
+  closes rows 102 and 103 of tier 1 (`c16_c2_nested_bad`, `c16_c2_nested_ok`; 12 to 10
+  fallbacks of the census rows): `docs/plan/core-ir.md`, "C16 as built". The rows had two
+  reasons with the copies of the callees, not one: `VALUE_TASKS` (the body of `mk_cap` that
+  the copy leaves runs `k`, which performs through the row in the weak form) and
+  `REST_NOT_FOUND` (the copy `k'` that the copy region of `c` makes has only a static run, and
+  its body stays). `c16_c2_nested_bad` is rejected in scope (W0301 at line 19, as the old
+  pipeline), `c16_c2_nested_ok` is in scope with no error. No new language rule. The check
+  takes the view only if its result agrees with the old pipeline: no error in both, or the
+  same errors by code and line (review rounds 1 and 2), so no `lost-clean` file: `l01` (old
+  W0301, no fault) keeps the fallback.
+- Tier 1: 426 fallbacks of 6578 files with main (a52814d), 385 with C16 (`check --reasons`,
+  `weft-work/c16/census/r3/`). Of the 6506 files of I94, 356 with main and 354 with C16. The
+  new files are the 71 probes of `fixes/r0zc16` and the corpus program
+  `215_weak_run_copies`: 70 fallbacks with main, 31 with C16 (the refusal probes).
+- Tier 2 (the rows of the Z8 list): 6 fallbacks with both binaries, and 5 or 6 time-outs
+  under load (`h8000` is at the limit; in scope in a run alone). The rows that stay in
+  tier 1 (10): 25, 47, 48, 72, 73, 86, 87, 93, 94 and 105, with the reasons of the earlier
+  stages.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -543,8 +566,8 @@ the counts.
 | 99 | `fixes/r0j/j03_nested_ok.wf` | NESTED | a closure spawns a parameter and a task; the closure runs in a callee (two levels of runs) | clean | no fault | clean | yes | Z9d (closed) |
 | 100 | `fixes/r0j/j04_value_ok.wf` | VT | a closure spawns a captured closure two times (tasks of a value of the interface) | clean | no fault | clean | yes | Z9c-B (closed) |
 | 101 | `fixes/r0j/j07_run_ok.wf` | F18 | a parameter spawned inside `sim.run`; the value changes a local of its maker (task of a callee, no `TaskHow`) | clean | no fault | clean | yes | Z9c-C (closed) |
-| 102 | `fixes/r0kb1/c16_c2_nested_bad.wf` | C2>VT | a nested closure in the closure of the maker `mk_cap` (VALUE_TASKS in the facts of the maker) | W0301 | fault | rejected | yes | Z9c |
-| 103 | `fixes/r0kb1/c16_c2_nested_ok.wf` | C2>VT | a nested closure in the maker (clean twin) | clean | no fault | clean | yes | Z9c |
+| 102 | `fixes/r0kb1/c16_c2_nested_bad.wf` | C2>VT | a nested closure in the closure of the maker `mk_cap` (VALUE_TASKS in the facts of the maker; with the copies also REST_NOT_FOUND) | W0301 | fault | rejected | yes | C16 (closed) |
+| 103 | `fixes/r0kb1/c16_c2_nested_ok.wf` | C2>VT | a nested closure in the maker (clean twin) | clean | no fault | clean | yes | C16 (closed) |
 | 104 | `fixes/r0kd2/s3_nested_closure_ok.wf` | VT | a task closure runs a value from the environment of the closure that makes the scope | clean | no fault | clean | no | Z9c-B (closed) |
 | 105 | `verify/review_core/Core_S2/probes/crash/c10.wf` | NESTED | a recursive higher-order function `y(f)`, no `main` (the worst case of a recursive callee: a task run) | clean | no `main` | clean | no | Z9c (open: part 4 is out after review round 1 of Z9c-C; a later stage) |
 

@@ -588,6 +588,7 @@ to V17; the others need the type table.
 | V21 | (Plan stage R0z Z4.) The continuation of a `Resume` is a `Kont` local of a clause, an upvar local of a continuation type, a `Kont` field of a closure environment (V11), or the `Kont` field of the environment local of a kont region: a local of kind `CopyEnv(c)` that is the `env_local` of the region that holds the block, one `Field(i)` projection, `i` the `kont` of the region, and capture `i` of `c` of mode `Kont`. Else the rule `BadKont` breaks. | the interpreter reads the continuation from the cell of the closure value (8.4) |
 | V22 | (Plan stage R0z Z4b.) Each runtime resume node (`Program::resume_runs`, 6.1) names a block of a clause body whose terminator is a call of `sim.run` or `with_timeout` with an `unwind` block. The last argument of the call is a move of a whole local `t`, and the last statement of the block that is not `Live` or `Dead` is `t = closure c(move k)`, with `c` the closure of the record and `k` the continuation local of the clause, which is `once`. The clause body is the maker of `c`, and `c` has one capture, `kont` (index 0), a `Kont` capture of `k`. Two records do not name one block. (The form of the block, R-RESUMER of 6.1, is a rule of the fact generator at the one maker of `c`, not of V22.) Else the rule `BadResumeRun` breaks. | the runtime runs the block at the call, on this task (8.4) |
 | V23 | (Plan stage R0z Z4 Part B.) Each handled body with a resume point of a clause (`Program::resume_handles`, 6.1) names a handler whose `handle` is in the clause body of the record, or in the handled body of another record of the same clause, so the chain from the handled body up to the clause has only handled bodies of records. The clause body has a `once` continuation. At least one `Resume` of that continuation is in the handled body, or in a handled body of a record inside it: its place is an upvar local whose chain of `Upvar` kinds ends at the continuation local, or field `i` of the environment of a kont region of its body whose closure has a `Kont` capture `i` of such a place. One handler has one record. (The cause of a record, that no clause of the handler can run, is a rule of the fact generator, R-INNER of 6.1, not of V23.) Else the rule `BadResumeHandle` breaks. | the handled body runs in the run of the clause (8.1) |
+| V24 | (Plan stage R0z C16.) The closures that no code runs (`Program::unrun`, 6.1) are sorted, with no id two times. Each id names a closure that is not the closure of a copy region. One statement of the program makes the closure, into a whole local, and no terminator of that body names the local (no call runs the value or gets it as an argument, and no perform, `resume`, spawn or fork gets it). (Each other use of the value, also in the bodies inside, is a rule of the fact generator, `sole_runs` of 6.1, not of V24.) Else the rule `BadUnrun` breaks. | the body of the closure never runs (8.1) |
 
 ---
 ## 5. Lowering rules: typed tree to IR
@@ -2959,6 +2960,63 @@ As built (plan stage R0z Z4 Part B, a resume point in a handled body inside the 
   `runtime_check`). No older stage gives `resumes_at` there: a `resume` of a clause body
   (also of a kont region of Z4) is in a clause frame, a scope body of Z5 is a light frame
   that the oracle does not follow, and only Z4b gives `resumes_at` at a call.
+
+As built (plan stage R0z C16, the copies of the closure runs; `factgen/instantiate.rs`,
+`instantiate_weak_runs`, `factgen/mod.rs`, `weft-check` `driver::check_pending`):
+
+- The form. A function or a closure makes a closure `k` and runs it in the same body, and
+  the code of `k` performs an operation through the row with a function value or a
+  reference (or calls a function that performs one through its row). No local handler
+  serves the effect there: the environment of the make, the environment of the body of
+  the run and the environment of the perform do not bind it. With the copies of the
+  callees (R0k-a) the body of the maker that the copy leaves keeps the call `k()`, and the
+  facts of the perform have the weak form (`WeakRowOps`): the clause is code of a caller.
+  The run of `k` then needs a task slot for a capture that is a value of the interface,
+  which the facts do not have (`VALUE_TASKS`).
+- Part M1, the weak run copy (`Inst::weak_run`). In the mode of the closure runs the run
+  gets the static copy of R0k-a2 with all its refusals, only after the captures gave no
+  region: not in the kont mode, not for an arm of a dispatch, and not for a `once` closure.
+  The perform is then a node of the body of the run, and its facts are the facts of the
+  flat form `run(h)` (the weak form with the argument slot of the perform). The sweep sees
+  the new blocks, so a chain of such closures becomes flat too. Refusals (the node keeps
+  `VALUE_TASKS`, the program keeps the fallback): R-WREGION (the run is not in the body of
+  the maker, the closure is `once`, or a capture needs the environment local: a copy region
+  would be necessary) and R-WVALUE (the local has more than one value, or the value goes to
+  a helper, a field, a `Vec`, a task, or a capture of another closure).
+- Part M2, the closures that no code runs (`Program::unrun`, V24). After each copy,
+  `finish_inst` takes each closure whose origin got a static copy at a run. If one
+  statement of the final program makes it, into a whole local, and `sole_runs` holds for
+  the chain of that local (each use is the make, a `Mention`, the start or the end of the
+  cell, or a value of a cleanup chain; no terminator names it), the closure goes into
+  `unrun`. The test reads the uses of the final program, not a record of the copies: a copy
+  region can copy a body that has the static copy in it. `Program::never_runs` is true for
+  the body of such a closure and for each body inside it. The only reader of `unrun` in the
+  fact generator is `handlers::Region::starts`. The M1 copies do not go into
+  `Inst::copied`, so `weak_ok` and `transfer::weak_values_stay` do not change. R-WLIVE: a
+  closure with another use of its local is not in `unrun`.
+- The view. It is the third one, and it applies only to a program whose first facts stop
+  with a reason of the copies of the callees (`instantiate::wanted`) and whose facts with
+  those copies are not full. `factgen::run` makes the facts of the view if they are full (no
+  error, no construct with no full facts, no pending escape) and keeps them in
+  `Pending::weak`, next to the result of rule G. `components_built` (the program of the fact
+  oracle) and `reasons` (the lines "with the copies of the closure runs: ...") make the same
+  choice (`factgen::weak_inst`). The check takes the view in `check_pending` only where the
+  program goes to the old pipeline (so a program that rule G rejects in scope keeps that
+  result), and only if the result of the check of the view agrees with the old pipeline:
+  no error and the old pipeline accepts, or the same errors as the old pipeline, by code
+  and line (the class `same` of the gate) (R-WERR). Three cases keep the fallback. (1) The view finds an error that the old pipeline does not
+  give: the facts of the view have the worst way of code of a caller, which can reject a
+  program that the old pipeline accepts and that runs with no fault (an IR-only W0405 for a
+  closure that reads a local of the maker). (2) The view finds no error, and the old
+  pipeline rejects: the facts of the view are the `ir` facts of each body, so a miss of the
+  `ir` pipeline in another body would become a lost diagnostic. (3) Both reject, with other
+  errors: a true error of the old pipeline would go, or a false positive of the view would be
+  the only error. `check --reasons` names the case.
+- The fact oracle. The IR engine has a trap at the entry of each body that never runs
+  (`Op::NeverRuns`: the closures of `unrun`, the closures of `sole` regions, and the bodies
+  inside them). With the fact oracle on, the trap fails ("fact oracle (copy): the body of a
+  closure that never runs ran"); else it does nothing. The mutation
+  `RunOptions::closures_never_run` marks each closure that runs, and the trap fails.
 
 ### 6.2 Nodes and phases
 

@@ -5,7 +5,8 @@
 //! the copies give it full facts), and a rule of Z1 notes an error in it. The
 //! diagnostics and the scope must be the same with Z1 on and with Z1 off
 //! (`weft_sema::analysis::clause::set_z1`). The switch is for the whole
-//! process, so this file has one test.
+//! process, so this file has one test. It also checks the view of plan stage
+//! R0z C16 with Z1 off.
 
 use std::fs;
 use std::path::Path;
@@ -82,4 +83,21 @@ fn the_rules_of_z1_change_no_program_that_is_in_scope_without_them() {
     // The rules of Z1 fire on these programs: the notes exist, and they
     // change nothing.
     assert!(noted >= 4, "only {noted} programs have notes of Z1");
+    // Plan stage R0z C16: the view of the copies of the closure runs takes the
+    // two rows of the census into scope with Z1 on and with Z1 off. With Z1
+    // off rule G gives no facts, and the pending record of the scope has only
+    // the view.
+    for (f, bad) in [
+        ("tests/gate/probes/fixes/r0kb1/c16_c2_nested_bad.wf", true),
+        ("tests/gate/probes/fixes/r0kb1/c16_c2_nested_ok.wf", false),
+    ] {
+        let src = read(f);
+        let (on, on_fallback, _) = result(&src);
+        weft_sema::analysis::clause::set_z1(false);
+        let (off, off_fallback, _) = result(&src);
+        weft_sema::analysis::clause::set_z1(true);
+        assert_eq!((&on_fallback, &off_fallback), (&None, &None), "{f}");
+        assert_eq!(on, off, "{f}: the diagnostics change with Z1");
+        assert_eq!(on.iter().any(|d| d.contains("W0301")), bad, "{f}: {on:?}");
+    }
 }

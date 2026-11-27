@@ -1925,7 +1925,7 @@ that comes into scope changes its `ir` record. So stage R0z writes a new baselin
 | R0i-b | The other old inputs, part b: `ValueProps`, W0502 of `keep_modes`, W0303 (design in the R0i design note; R0i-b as built, R0i-b fix as built) | | done (d698a8b; the fix of the review: this stage) |
 | R0j | The task fallbacks: a task that runs a callback more than once, a function variable that gets a new value, or code of a caller; a function value that runs a value of its arguments as a task, or that a function value of a callee runs as a task; a spawn on one of more than one scope (R0j design note, R0j as built) | E (TASK_AGAIN, TASK_LATE, TASK_CODE, E3b), C (VALUE_TASKS, R0e fix 2) | done (cb44033) |
 | R0k | The operation fallbacks and the task leftovers of R0j: R0k-b (probes, ledger, design note), R0k-a (C2, D3: call-site copies of the callees, R0k-a as built), R0k-a2 (static closure-body copies at run nodes, generic callees, the closure guard; R0k-a2 as built), R0k-b1 (closure-body copies with an environment local, design note), R0k-b1' (copy regions: closure-body copies with the handler environment of the maker; R0k-b1' as built), R0k-b2 (the environment local `CopyEnv` of a copy region, a value in a field or a variant; R0k-b2 as built), R0k-c (D1, D5, C8: resume points and copied clause frames); D4, A and the task forms stay (R0k design note) | C2, D3, D1, D5, C8, D4, A, F18, E2, E4, E5, R0e fix 2 | R0k-b done (5d8106c); R0k-a done (66123df, 6077076); R0k-a2 done (f8463fe, fix 6bab2f8, 8402500); R0k-b1 not built: the handler environment of a closure blocks the copy (R0k-b1 design check; the direction B1' is for R0z; the B1' design review: GO WITH CHANGES); R0k-b1' done (copy regions with the handler environment of the maker, the six changes of the review; the local `CopyEnv`, a value in a field and the probe run stay pending: R0k-b1' as built); R0k-b2 done (the local `CopyEnv`, a value in a field, a tuple or a variant; a value in a `Vec` or a `Box`, a `once` closure, the probe run and form 5 stay pending: R0k-b2 as built); R0k-c1 done (0b425d7); R0k-c2 (D5, C8): design note after the review (a1fdcca; the cheap step R0k-c2a is not possible), done (R0k-c2 as built: D5 and C8 in scope, a row that only the analysis finds stays; fix 1: a parameter of a clause at the re-entry, R0k-c2 fix 1 as built); R0k-d1 done (8be4ab5); R0k-d2 done (f90d76e); R0k-d3 not built: design check (E2 M-L; R0e fix 2 and `VALUE_TASKS` one L design; `TASK_CODE` with F18); HENV-SHADOW fix done (the closure of a callee in an outer local handler; "HENV-SHADOW fix" below) |
-| R0z | 0 fallbacks; a new committed baseline of tiers 1 and 2 that R3 compares against. The census after R0k-b2 (tier 1 105 fallbacks, tier 2 60) and the stages to 0: "R0z plan (census after R0k-b2)" below, the rows in `docs/plan/r0z-census.md` | all that stay: C2, D1, D3, RC, D5, A, E2, E4, F18, TASK_CODE, VALUE_TASKS, R0e fix 2, the chain of F12 | Z0 S (done), Z1 M (rules A to G: tier 1 34 rows, tier 2 37; done: tier 1 33 rows, 105 to 72 fallbacks of the census rows; tier 2 37 rows, 60 to 23; "Z0 and Z1 as built"), Z2 M (done: tier 1 8 rows, 72 to 64 fallbacks of the census rows; tier 2 0 rows; the clause form of the false W0301 stays open; "Z2 as built"), Z3 M (done but part b: tier 1 11 rows, 64 to 53 fallbacks of the census rows; tier 2 0 rows; a value in a `Vec` stays open; "Z3 as built"), Z5 M (done: tier 1 4 rows, 53 to 49 fallbacks of the census rows; tier 2 0 rows; "Z5 as built"), Z7 M (done: tier 1 2 rows, 49 to 47 fallbacks of the census rows; tier 2 1 row, 23 to 22; "Z7 as built"), Z6 L (done but part C: tier 1 10 rows, 47 to 37 fallbacks of the census rows; tier 2 0 rows; `a03_put_fns` stays open; "Z6 as built"), Z4 L (done but Part B, Part C and Z4b: tier 1 10 rows, 37 to 27 fallbacks of the census rows; tier 2 1 row, 22 to 21; "Z4 as built"), Z4b M (done after Z10: tier 1 2 rows (88, 89), 16 to 14 fallbacks of the census rows; tier 2 2 rows (the copies of 88 and 89), 9 to 7; a runtime resume node with no copy, no new language rule; "Z4b as built"), Z4 Part B M (done after Z4b: tier 1 2 rows (82, 83), 14 to 12 fallbacks of the census rows; tier 2 1 row (24, `p7154`), 7 to 6; a record of a handled body with a resume point of the clause, no copy, no new language rule; "Z4 Part B as built"), Z8 M (done: tier 1 2 rows, 27 to 25 fallbacks of the census rows; tier 2 2 rows, 21 to 19; `q01_85` stays open; "Z8 as built"), Z9b S-M (done: tier 1 1 row, 25 to 24 fallbacks of the census rows; tier 2 0 rows, 19 stay; "Z9b as built"), Z9a M-L (done: tier 1 3 rows, 24 to 21 fallbacks of the census rows; tier 2 4 rows, 19 to 15; `c09_cc_during_ok` and `j01_again_ok` stay open (R-CODE); "Z9a as built"), Z9c L (part A done: change C1 of the design review, proof P1, the `with` check of the fact oracle; no row closes, eight old holes of main close; "Z9c-A as built"; part B done: late slots, capture slots, proof P2, the task cover of a late slot; tier 1 2 rows, 21 to 19 fallbacks of the census rows; tier 2 2 rows, 15 to 13; c16 stays open (R-VCODE); "Z9c-B as built"; part C done: the nested slots of a call; tier 1 2 rows, 19 to 17 fallbacks of the census rows; tier 2 0 rows, 13 stay; part 4 (c10) is out after review round 1, part 3 stays for Z9d; "Z9c-C as built"), Z9d M (done: part 3 of Z9c, the nested slot of a value that the run node knows and of a value of the callee; tier 1 1 row (99), 17 to 16 fallbacks of the census rows; tier 2 0 rows, 13 stay: rows 28, 29 and 31 keep `NESTED_TASK_RUN` (R-NREF of the locals); "Z9d as built"), Z10 M-L (done: the memo of the walk of a run node; tier 1 0 rows, 16 stay; tier 2 4 rows (32 to 35, `closure_chain_*`), 13 to 9 fallbacks of the census rows; the depth bound stays only as a limit of the resources (1024 levels, 4096 values at a run node of a chain deeper than 64); no W0706; "Z10 as built"), I94 S-M (done: the engine fix of issue #94, the IR engine copies the capture cells of a closure value at a `multi` resume; no row closes, rows 86 and 87 keep R-ROW-K until Z4 Part C; form D (a closure in a kept cell of a frame that ended) stays on both engines; "I94 as built"); then the baseline S |
+| R0z | 0 fallbacks; a new committed baseline of tiers 1 and 2 that R3 compares against. The census after R0k-b2 (tier 1 105 fallbacks, tier 2 60) and the stages to 0: "R0z plan (census after R0k-b2)" below, the rows in `docs/plan/r0z-census.md` | all that stay: C2, D1, D3, RC, D5, A, E2, E4, F18, TASK_CODE, VALUE_TASKS, R0e fix 2, the chain of F12 | Z0 S (done), Z1 M (rules A to G: tier 1 34 rows, tier 2 37; done: tier 1 33 rows, 105 to 72 fallbacks of the census rows; tier 2 37 rows, 60 to 23; "Z0 and Z1 as built"), Z2 M (done: tier 1 8 rows, 72 to 64 fallbacks of the census rows; tier 2 0 rows; the clause form of the false W0301 stays open; "Z2 as built"), Z3 M (done but part b: tier 1 11 rows, 64 to 53 fallbacks of the census rows; tier 2 0 rows; a value in a `Vec` stays open; "Z3 as built"), Z5 M (done: tier 1 4 rows, 53 to 49 fallbacks of the census rows; tier 2 0 rows; "Z5 as built"), Z7 M (done: tier 1 2 rows, 49 to 47 fallbacks of the census rows; tier 2 1 row, 23 to 22; "Z7 as built"), Z6 L (done but part C: tier 1 10 rows, 47 to 37 fallbacks of the census rows; tier 2 0 rows; `a03_put_fns` stays open; "Z6 as built"), Z4 L (done but Part B, Part C and Z4b: tier 1 10 rows, 37 to 27 fallbacks of the census rows; tier 2 1 row, 22 to 21; "Z4 as built"), Z4b M (done after Z10: tier 1 2 rows (88, 89), 16 to 14 fallbacks of the census rows; tier 2 2 rows (the copies of 88 and 89), 9 to 7; a runtime resume node with no copy, no new language rule; "Z4b as built"), Z4 Part B M (done after Z4b: tier 1 2 rows (82, 83), 14 to 12 fallbacks of the census rows; tier 2 1 row (24, `p7154`), 7 to 6; a record of a handled body with a resume point of the clause, no copy, no new language rule; "Z4 Part B as built"), Z8 M (done: tier 1 2 rows, 27 to 25 fallbacks of the census rows; tier 2 2 rows, 21 to 19; `q01_85` stays open; "Z8 as built"), Z9b S-M (done: tier 1 1 row, 25 to 24 fallbacks of the census rows; tier 2 0 rows, 19 stay; "Z9b as built"), Z9a M-L (done: tier 1 3 rows, 24 to 21 fallbacks of the census rows; tier 2 4 rows, 19 to 15; `c09_cc_during_ok` and `j01_again_ok` stay open (R-CODE); "Z9a as built"), Z9c L (part A done: change C1 of the design review, proof P1, the `with` check of the fact oracle; no row closes, eight old holes of main close; "Z9c-A as built"; part B done: late slots, capture slots, proof P2, the task cover of a late slot; tier 1 2 rows, 21 to 19 fallbacks of the census rows; tier 2 2 rows, 15 to 13; c16 stays open (R-VCODE); "Z9c-B as built"; part C done: the nested slots of a call; tier 1 2 rows, 19 to 17 fallbacks of the census rows; tier 2 0 rows, 13 stay; part 4 (c10) is out after review round 1, part 3 stays for Z9d; "Z9c-C as built"), Z9d M (done: part 3 of Z9c, the nested slot of a value that the run node knows and of a value of the callee; tier 1 1 row (99), 17 to 16 fallbacks of the census rows; tier 2 0 rows, 13 stay: rows 28, 29 and 31 keep `NESTED_TASK_RUN` (R-NREF of the locals); "Z9d as built"), Z10 M-L (done: the memo of the walk of a run node; tier 1 0 rows, 16 stay; tier 2 4 rows (32 to 35, `closure_chain_*`), 13 to 9 fallbacks of the census rows; the depth bound stays only as a limit of the resources (1024 levels, 4096 values at a run node of a chain deeper than 64); no W0706; "Z10 as built"), I94 S-M (done: the engine fix of issue #94, the IR engine copies the capture cells of a closure value at a `multi` resume; no row closes, rows 86 and 87 keep R-ROW-K until Z4 Part C; form D (a closure in a kept cell of a frame that ended) stays on both engines; "I94 as built"), C16 M (done after I94: the copies of the closure runs, a third view with the refusal R-WERR; tier 1 2 rows (102, 103), 12 to 10 fallbacks of the census rows; tier 2 0 rows; no new language rule; "C16 as built"); then the baseline S |
 
 Each stage gates as C3 did: tier 1 0 blockers; tier 2 (2 workers) 0 blockers and
 new-fp at most 0.1 %; fact oracle tier 1 0 failures; sigdiff tier 1 0 rows with no
@@ -8244,6 +8244,181 @@ binaries `i94/bin/weft-i94`, `weft-gate-i94`; main is 565a57e; the probes:
 - Integration: I94 changes the `interp` column of each row of both tier-1 caches. A stage that
   rebases on I94 makes the caches again on the combined branch (no merge of the TSV files
   by hand).
+
+C16 as built (the copies of the closure runs: a static copy of a closure run in the weak
+form, and the closures that no code runs; `docs/ir.md` 6.1, "As built (plan stage R0z
+C16)", V24; the design: `weft-work/c16/design.md`, its reviews
+`weft-work/c16/design-review.json` and the decisions `weft-work/decisions/c16.md`; the
+work files: `weft-work/c16/`, binaries `c16/bin/weft-c16`, `weft-gate-c16`; main is
+a52814d (I94), `c16/main-bin/weft-main`; review round 1: `weft-work/c16/rev1/`; the probes: `tests/gate/probes/fixes/r0zc16/`):
+
+- The reason on main. Rows 102 and 103 (`c16_c2_nested_bad`, `c16_c2_nested_ok`) have two
+  pending reasons with the copies of the callees, not one. (1) `VALUE_TASKS`: the body of
+  the closure of `mk_cap` that the copy leaves runs `k`, and `k` performs `run(h)` through
+  the row in the weak form, so the run needs a task slot for a capture that is a value of
+  the interface (R-VIFACE). (2) `REST_NOT_FOUND`: the copy region of `c` in the handled
+  body of H2 makes a copy `k'` of `k` whose only run is a static copy; its body stays, and
+  `handlers::Region::starts` finds a run of the clause of H there that is not a node of the
+  handled body. The census text (R-VCODE) named only (1).
+- The model (no new language rule, no new W code, no spec relation). Part M1: in the mode
+  of the closure runs (`instantiate_weak_runs`) a run of a closure whose code performs
+  through the row with a function value or a reference that no local handler serves gets
+  the static copy of R0k-a2 (`Inst::weak_run`, only after the captures gave no region; not
+  in the kont mode, not for an arm, not for a `once` closure). The perform is then a node of
+  the body of the run, with the facts of the flat form. Part M2: a closure whose origin got
+  a static copy, with one make into a whole local and only the uses of `sole_runs`, is in
+  `Program::unrun` (V24); its body never runs (`Program::never_runs`), and `Region::starts`
+  skips it. The test reads the uses of the final program (change 2 of review 1, M2 of the
+  decisions): in `b01_two_handlers_local` the region copies a body that has the static copy
+  in it, and a record of copy events misses that closure. The M1 copies are not in
+  `Inst::copied` (`weak_ok`, `weak_values_stay` do not change).
+- The view (D1: the third view, not always on). `factgen::weak_inst` is the one choice for
+  `factgen::run`, `components_built` and `reasons`; it applies only when the first facts stop
+  with a reason of the copies of the callees and the facts with those copies are not full.
+  `run` keeps full facts of the view in `Pending::weak` beside the result of rule G
+  (`weak_or_rule_g`). The check (`weft-check` `driver::check_pending`) takes the view only
+  where the program goes to the old pipeline (so a program that rule G rejects in scope on
+  main keeps that result: the guard of the red-team review), and only if the result of the
+  check of the view agrees with the old pipeline: no error and the old pipeline accepts, or
+  the same errors as the old pipeline, by code and line (the class `same` of the gate)
+  (R-WERR; `check --reasons` adds a line "R-WERR: ..." with one of three texts). The design
+  took the view also with no error where the old pipeline rejects; review round 1 of the
+  stage showed that this loses a diagnostic: the facts of the view are the `ir` facts of each
+  body, so a miss of the `ir` pipeline of main in another body (in scope on main) next to a
+  nested maker became a new HOLE (`k01_combo_once_bad`: old W0502, a use after a move;
+  `k02_combo_slot_bad`: old W0312, a dangling read). The first fix took the view when both
+  reject, with its own errors; review round 2 showed that this loses true errors too
+  (`d01_lost_w0502_bad`: old W0301 and W0502, the view W0301 only; `d02_fp_hides_real_bad`:
+  the true W0502 goes, and the false W0405 of the view is the only error;
+  `d05_same_code_moved_bad`: the same code count at other lines; `rev1/p/l01z_g_reads_bad`;
+  `a17`: W0405 at line 8 against line 18). These keep the fallback now. The fact oracle runs
+  the program of the view (`components_built`), also where the
+  check refuses it (a comment there: the fact oracle of the gate and `fo.sh` run only
+  programs in scope); `run --engine=ir` with no fact oracle runs the plain IR.
+- Refusals (the program keeps the fallback of main): R-WREGION (D2: the run is not in the
+  body of the maker, a `once` closure, a capture through the environment local:
+  `r02`, `r03`, `r12`, `r15`), R-WVALUE (two values of the local, a helper runs the value, a
+  capture of the value by another closure: `r01`, `r04`, `r16`), R-WLIVE (a closure with
+  another use of its local is not `unrun`: the net behind R-WVALUE; the static copy refuses
+  each such form first, so no probe reaches it, and the unit test of `unrun_closures` breaks
+  the use by hand), R-WERR (an error that the old pipeline does not give: `w01`, `w02`; no
+  error where the old pipeline rejects: `k01`, `k02`, `l01`; other errors: `d01`, `d02`, `d05`,
+  `a17`). The probes `rv_g01_fp_a01_ok`,
+  `rv_g02_fp_a03_ok` and `rv_g03_fp_tw_ok` of `fixes/r0z` (the clean files behind the Z1 net,
+  decisions of the stage): the view does not apply to them (no copy of a closure run, no
+  closure that no code runs); they stay in the fallback with no error and no fault. Forms that keep a pending construct with the view: a `once` value of the
+  site (`l02`, `l03`, `r05`), three levels (`r07`: `NESTED_TASK_RUN`, `VALUE_TASKS` and an escape), a
+  given closure that reads or writes a local (`r09`, `r10`, `r13`, `r14`, `w03`), a live
+  maker (`r11`), a spawn (`r06`).
+- The fact oracle. The IR engine has a trap at the entry of each body that never runs
+  (`Op::NeverRuns`, for `unrun` and for the `sole` regions of R0k-b1'); with the fact oracle
+  it fails ("fact oracle (copy): the body of a closure that never runs ran"), else it does
+  nothing. The mutation `RunOptions::closures_never_run` makes the trap fail
+  (`fact_oracle.rs`). The trap fired on no program of tier 1 (it covers the `sole` regions of
+  main too). The interpreter change is a new op only, away from the functions of I94.
+- The probes, before the product code, in `fixes/r0zc16` (71 files; bad and clean twins):
+  M1 (`a01` to `a17`: a maker, a function, a function that no code calls, two runs, a loop,
+  a reference of the maker, a write in `k`, a callee with a row, a clause that runs the value
+  two times, a `multi` operation, no `resume`, a `Kept` capture with a new value (the same
+  output on both engines), a known value, two regions, loops of handlers, an abort, a scope
+  task), M2 (`b01`), the parity probes `p01` to `p07`, the refusal probes `r01` to `r16`,
+  `w01` to `w03`, `k01`, `k02` (review round 1: a nested maker next to an in-scope miss of
+  the `ir` pipeline of main) and `d01`, `d02`, `d05` (review round 2: both reject, with other
+  errors), each with a clean twin, the old false positives (`l01`, v17 of the
+  design: old W0301; `l02`: old W0502 of a `once` value that the clause runs one time), and
+  `z01` (in scope on main: no change). The corpus program
+  `tests/programs/215_weak_run_copies.wf` (`//~ W0301` two times, two clean functions) and its
+  IR text.
+- The targets: `c16_c2_nested_bad` is rejected in scope (W0301 at line 19, as the old
+  pipeline; both engines fault), `c16_c2_nested_ok` is in scope with no error, and the fact
+  oracle passes on it.
+- ev.sh with main (a52814d) and C16 on 177 rows (the probes, the two rows, `215`, the
+  programs of review rounds 1 and 2, `weft-work/c16/rev1/p`, `rev2/p`, `rev2/b/p`;
+  `weft-work/c16/ev/r3/`): only rows that leave the fallback change: 31 from `held` to
+  `both-reject` (the bad twins, with the codes and lines of the old pipeline: the guard of
+  review round 2 takes the view only then), 44 `nofault` rows come into scope with no error,
+  and 6 from `fb-reject` to `FP-IR` with the codes and lines of the old pipeline (`a03`, `p03`,
+  `p05`, `p07`: the error is in a function that no code calls; `215`: `main` runs only the
+  clean functions; `rev1/p/n01_linear_resume_ok`: W0602 in both). The refusals keep the
+  result of main: `k01`, `k02`, `d01`, `d02`, `d05`, `rev1/p/l01z`, `rev2/p/d03`, `d04`, `f11`,
+  `rev2/b/p/m01` stay `held` with the old errors; `l01`, `a17`, `rev1/p/l01y` stay
+  `fb-reject`; `rev2/p/g04`, `e01`, `e02` stay `fb-miss` (gaps, below). No row goes to HOLE,
+  and no row goes from `nofault` to `FP-IR`; the two HOLE rows (`rev2/b/p/h01`, `v1f`) are
+  HOLE on main too, in scope with no view. The other files of tier 1 do not change (census).
+  `fo.sh` (three configurations) on the files that leave the fallback and on `rev1/p`,
+  `rev2/p` (99 runnable in scope): no failure of the fact oracle, the summary oracle or trace
+  conformance (51 pass in each configuration; the others are bad programs that fault in the
+  memory oracle or the runtime).
+- Gates (binaries `c16/bin/weft-c16`, `weft-gate-c16`; main is a52814d with I94; the run of
+  review round 2, `weft-work/c16/gates/r3t1`). The oracle caches ran again after the rebase
+  (the interpreter sources change), and for the new files of round 2: tier 1 `ir` 6578 rows
+  (2814 fault, 27 timeout, 28 fail, 71 benign, 2933 clean, 705 not-runnable), `ast` 6578
+  rows (2798 fault). Tier 1: 0 blockers, 6578 programs (5000 same, 64 open, 429 fixed, 1
+  new-fp, 0 lost-fault, 165 lost-clean, 151 moved, 768 changed; main: 6506, 4929 same, 63
+  open, 165 lost-clean, 151 moved). Only new files change the counts: `w03` (`open-old`
+  R0z-C16-SPAWN-NESTED); `a17` keeps the fallback now (its `moved` entry is gone). No
+  `lost-clean` entry: `l01` keeps the fallback and the old W0301 (the entry of the first
+  build and the signatures of review round 1 are not needed). Sigdiff: 0 rows with no entry
+  (one `sig` entry for `p06` and `z01`, in scope on main: the parts of the weak C2 summaries
+  of R0k-a; the census rows have no row). The fact oracle of tier 1: 0 failures (1911 pass,
+  13 faults, 18 timeouts); the trap of `never_runs` fired on no program.
+  `PROPTEST_CASES=2048 agreement_random` (release): 6 pass. Tier 2 (alone,
+  `WEFT_GATE_CACHE=weft-work/c16/gate-cache-r3`): 0 blockers, 57393
+  programs (39874 same, 6 open, 92 fixed, 12 new-fp, 0 lost-fault, 3490 lost-clean, 1859
+  moved, 12060 changed: the counts of main), 54719 in scope; the oracle cache of the `ir`
+  engine ran again (54184 runs); against the cache of I94 (the same interpreter but the new
+  op), 8 rows change, each between `benign`, `timeout`, `fail` (a time-out) and
+  `not-runnable` (`http` programs that cannot listen on their port, and scheduler programs
+  under load), no row between `fault` and `clean`.
+- Census (`check --reasons`, `weft-work/c16/census/r3/`, main a52814d and C16 on the same
+  6578 files of tier 1): 426 fallbacks with main, 385 with C16. Of the 6506 files of I94, 356
+  with main and 354 with C16 (rows 102 and 103); the census rows: 12 to 10. Of the 72 new
+  files (`fixes/r0zc16` and `215`), 70 with main and 31 with C16 (the refusal probes, `l01`,
+  `l02`, `a17`, `k01_bad`, `k02_bad`, `d01_bad`, `d02`, `d05`). No file goes into the
+  fallback. Tier 2 (the 29 rows of the Z8 list): 6 fallbacks with both binaries, and 5 or 6
+  time-outs under load (one big generated program, `h8000`, at the limit of 150 s; in scope
+  with no error in a run alone); no row of tier 2 has the form.
+- Unit tests: `analysis_units` `r0zc16::` (the weak run copy and its refusals, `unrun` and
+  V24, the three users of the view agree on each probe, a program in scope does not get the
+  view, the scope keeps the fallback until the check decides), `instantiate.rs` (R-WLIVE: a
+  use of the local breaks `unrun`), `weft-check` `ir_weak_view.rs` (the agreement rule of
+  R-WERR: the rows and the clean twins in scope; `k01`, `k02` keep the fallback and the old
+  error; `w01`, `w02`, `d02_ok`, `d05_ok` keep the fallback with no error; `d01`, `d02`,
+  `d05`, `a17` keep the fallback and the old errors; it fails without each part of the
+  rule),
+  `weft-cli` `cli.rs` (the line "R-WERR: ..." of `check --reasons` for the three cases),
+  `copies.rs` (the copies of the closure runs do not change the runs of the probes),
+  `fact_oracle.rs` (the probes in scope pass, with the trap; the mutation fails),
+  `ir_z1_inert.rs` (the view with Z1 off). No verified code changes.
+- Deviations from the design: the third view is decided in the check (R-WERR), as review 1
+  of the design asked, and with the agreement rule of review round 1 of the build; M2 reads
+  the uses of the final program (review 1 change 2, review 2); the old false positives (v17:
+  `l01`; the `once` class: `l02`) keep the fallback, so the stage has no `lost-clean` file;
+  `r08_source_rewritten` of the design is `a12_kept_new_value_ok` (a full-facts probe, review
+  2); R-WLIVE has no direct probe (the refusals of the static copy come first: `r16`).
+- Open (each one is a gap of this work; it needs its own fix stage): `w03_spawn_handler_bad`
+  (`c1_spawn_nested` of review 1: a hole of main and of the old pipeline, `open-old`
+  `R0z-C16-SPAWN-NESTED`, issue #78; the flat form is rejected in scope on main), and the
+  siblings of review round 1 with no spawn (the clause runs `g` after `give` returns, or keeps
+  `g` in an outer cell and runs it after the `handle`: `rev1/build/z04`, `rev1/p/f1`, `f2`;
+  fb-miss on main and with the stage), and the forms of review round 2 that use a value of
+  the site (`rev2/p/g04_handled_local_after_resume_bad`, `e01_saved_after_handle_bad`,
+  `e02_after_resume_bad`: the check of the view rejects them, the old pipeline accepts them,
+  and R-WERR keeps the fallback; the flat forms are rejected in scope on main); an in-scope
+  hole of main that the stage does not change (`rev2/b/p/h01_clause_runs_g_after_resume_bad`:
+  `handle Run { fn run(g) { resume(()); g() } } in { let w = Vec.new(); run(|| print(w.len())) }`,
+  the borrow of a whole local through a capture, read after the handled body ends; both
+  pipelines accept it, both engines fault); the in-scope misses of the `ir` pipeline of main that
+  `k01` and `k02` show (`f06a`: a `once` value that a callee runs two times, W0502; `f14`: the
+  order of the slots, W0312; the R-WERR agreement rule keeps them out of the view only); the
+  IR-only W0405 of the flat form `fn give() / Run { let w = ...; run(|| print(w.len())) }` when
+  no code calls `give` (review 1 `e7_fp_flat`, in scope on main; R-WERR keeps the nested
+  forms `w01`, `w02` in the fallback); the old W0301 of `l01` and the old W0502 of `l02` and
+  of the alias form `let j = k; k(); j()` (review round 1 `x10_k_alias_ok`): false positives of
+  the old pipeline that the fallback keeps; the fallbacks with "no copy" of the design (x4b to
+  x4e: a function that gives a parameter to its row with no served call), and the forms that
+  keep a pending construct (`r07`, `r09`, `r10`, `r13`, `r14`); the census rows of the earlier
+  stages.
 
 R0k-c1 as built (copies of continuation closures in clauses, D1a and D1c; `docs/ir.md`
 6.1, "As built (plan stage R0k-c1)"):

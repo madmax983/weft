@@ -1,0 +1,28 @@
+// R0z C16 refusal probe (ok, R-WERR, review round 2): the clean twin of
+// d05_same_code_moved_bad: the task and the scope body only read the length of
+// `c.n`. The view has only the false W0405 and the old pipeline accepts: the
+// program keeps the fallback, no error.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let f = || print(w.len())
+    let k = || run(f)
+    k() }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        flat(|| print(0))
+    }
+}
+struct Box1 { n: Vec<u64> }
+effect GetBox { fn get_box() -> Rc<Box1> }
+fn par(h: fn()) / GetBox, mut(Box1), async {
+    let c = get_box()
+    scope { s => s.spawn(h); print(c.n.len()); () }
+}
+fn main() {
+    outer()
+    let b = Rc.new(Box1 { n: [1] })
+    handle GetBox { fn get_box() { resume(b.clone()) } } in par(|| print(b.n.len()))
+}

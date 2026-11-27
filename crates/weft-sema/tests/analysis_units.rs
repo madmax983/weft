@@ -6307,3 +6307,398 @@ mod r0z4pb {
         assert!(!ok(&multi));
     }
 }
+
+/// Plan stage R0z C16: the copies of the closure runs (the third view of the
+/// fact generator, `instantiate_weak_runs`).
+///
+/// Part M1: a run of a closure that performs through its row in the weak
+/// form gets a static copy of the closure body. Part M2: a closure whose
+/// only runs are static copies is in `weft_ir::Program::unrun`.
+mod r0zc16 {
+    use weft_ir::{BodyKind, Callee, CapOperand, ClosureId, TermKind};
+    use weft_sema::factgen::instantiate::{instantiate, instantiate_weak_runs};
+    use weft_sema::irbuild::Built;
+
+    /// The path of the probe `path` of `tests/gate/probes`.
+    fn probe_path(path: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes")
+            .join(path)
+    }
+
+    /// The source of the probe `path` of `tests/gate/probes`.
+    fn source(path: &str) -> String {
+        let p = probe_path(path);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    /// The analysis of the probe `path` with the fact pipeline `facts`.
+    fn analysis(path: &str, facts: weft_sema::FactGen) -> weft_sema::Analysis {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
+    }
+
+    /// The IR of the probe `path`.
+    fn built(path: &str) -> (weft_sema::Analysis, Built) {
+        let a = analysis(path, weft_sema::FactGen::Old);
+        let b = weft_sema::irbuild::build(&a);
+        (a, b)
+    }
+
+    /// The probes of the stage, and the two rows of the census.
+    fn probes() -> Vec<String> {
+        let mut out = vec![
+            "fixes/r0kb1/c16_c2_nested_bad.wf".to_string(),
+            "fixes/r0kb1/c16_c2_nested_ok.wf".to_string(),
+        ];
+        let dir = probe_path("fixes/r0zc16");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| {
+                std::path::Path::new(n)
+                    .extension()
+                    .is_some_and(|x| x == "wf")
+            })
+            .collect();
+        names.sort();
+        out.extend(names.into_iter().map(|n| format!("fixes/r0zc16/{n}")));
+        out
+    }
+
+    /// The bodies of the closures of function `name` of the original program
+    /// (not of a copy): the bodies whose function is `name`, with a closure
+    /// kind, in the first `n` bodies.
+    fn closure_bodies_of<'p>(
+        p: &'p weft_ir::Program,
+        name: &str,
+        n: usize,
+    ) -> Vec<&'p weft_ir::Body> {
+        let f = p
+            .fns
+            .iter()
+            .position(|d| d.name == name)
+            .unwrap_or_else(|| panic!("no `{name}`"));
+        p.bodies
+            .iter()
+            .take(n)
+            .filter(|b| {
+                let mut at = b.parent;
+                let mut top = None;
+                while let Some(q) = at {
+                    let x = &p.bodies[q.index()];
+                    top = Some(x.kind);
+                    at = x.parent;
+                }
+                matches!(b.kind, BodyKind::Closure(_))
+                    && matches!(top, Some(BodyKind::Fn(g)) if g.index() == f)
+            })
+            .collect()
+    }
+
+    /// True if a block of `b` calls a function value.
+    fn calls_a_value(b: &weft_ir::Body) -> bool {
+        b.blocks.iter().any(|k| {
+            matches!(
+                k.term.kind,
+                TermKind::Call {
+                    callee: Callee::Value(_),
+                    ..
+                }
+            )
+        })
+    }
+
+    /// True if a block of `b` performs through the row.
+    fn performs_through_the_row(b: &weft_ir::Body) -> bool {
+        b.blocks.iter().any(|k| {
+            matches!(
+                k.term.kind,
+                TermKind::Perform {
+                    cap: CapOperand::Row(_),
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Part M1. In `a01_maker_nested_ok` the closure of `mk_cap` runs the
+    /// closure `k`, which performs through the row. The copies of the callees
+    /// keep the call `k()` in the body of `mk_cap` that the copy leaves. The
+    /// copies of the closure runs put the perform there.
+    #[test]
+    fn a_closure_run_in_the_weak_form_gets_a_static_copy() {
+        let (_, b) = built("fixes/r0zc16/a01_maker_nested_ok.wf");
+        let n = b.program.bodies.len();
+        let second = instantiate(&b).expect("the copies of the callees");
+        assert_eq!(second.weak_runs, 0);
+        assert_eq!(second.unrun, 0);
+        assert!(second.built.program.unrun.is_empty());
+        let outer = |p: &weft_ir::Program| {
+            // The closure of `mk_cap` that makes `k`: the one that is not
+            // inside another closure.
+            let at = closure_bodies_of(p, "mk_cap", n)
+                .into_iter()
+                .position(|x| {
+                    x.parent
+                        .is_some_and(|q| matches!(p.bodies[q.index()].kind, BodyKind::Fn(_)))
+                })
+                .expect("the closure of `mk_cap`");
+            closure_bodies_of(p, "mk_cap", n)[at].clone()
+        };
+        let before = outer(&second.built.program);
+        assert!(calls_a_value(&before));
+        assert!(!performs_through_the_row(&before));
+        let third = instantiate_weak_runs(&b).expect("the copies of the closure runs");
+        assert!(third.weak_runs >= 1, "{}", third.weak_runs);
+        let after = outer(&third.built.program);
+        assert!(!calls_a_value(&after));
+        assert!(performs_through_the_row(&after));
+        // The copy keeps the rules of the IR.
+        let broken = weft_ir::verify::verify_program(&third.built.program, &third.built.tys);
+        assert!(
+            !broken
+                .iter()
+                .any(|x| x.rule == weft_ir::verify::Rule::BadUnrun),
+            "{broken:?}"
+        );
+    }
+
+    /// The refusals of part M1: the run is not in the body that makes the
+    /// closure (R-WREGION: a scope body, a handled body, a capture whose
+    /// source ends), or the local has two values, or a helper runs the
+    /// closure (R-WVALUE). No copy of the mode is made.
+    #[test]
+    fn a_run_that_needs_a_region_or_has_two_values_gets_no_weak_copy() {
+        for path in [
+            "fixes/r0zc16/r01_apply_ok.wf",
+            "fixes/r0zc16/r02_scope_run_ok.wf",
+            "fixes/r0zc16/r03_handled_run_ok.wf",
+            "fixes/r0zc16/r04_two_closures_ok.wf",
+            "fixes/r0zc16/r15_source_ends_ok.wf",
+        ] {
+            let (_, b) = built(path);
+            let weak = instantiate_weak_runs(&b).map_or(0, |i| i.weak_runs);
+            assert_eq!(weak, 0, "{path}");
+        }
+    }
+
+    /// The mode does not change a program with no run in the weak form and
+    /// no static copy: the result is `None`, so the view does not apply.
+    #[test]
+    fn a_program_with_no_such_run_has_no_copies_of_the_closure_runs() {
+        let (_, b) = built("fixes/r0kb1/c10_c2_mk_in_H_run_in_H2_ok.wf");
+        assert!(instantiate(&b).is_some());
+        assert!(instantiate_weak_runs(&b).is_none());
+    }
+
+    /// Part M2. In `b01_two_handlers_local_ok` the copy region of `c` copies
+    /// a body that has the static copy of `k` in it. The closure that the
+    /// region makes has no run: it is in `unrun`, its body never runs, and
+    /// rule V24 of the verifier holds. No closure of a copy region is in
+    /// `unrun`.
+    #[test]
+    fn a_closure_whose_only_runs_are_static_copies_never_runs() {
+        let (_, b) = built("fixes/r0zc16/b01_two_handlers_local_ok.wf");
+        let second = instantiate(&b).expect("the copies of the callees");
+        let third = instantiate_weak_runs(&b).expect("the copies of the closure runs");
+        let p = &third.built.program;
+        assert_eq!(third.unrun, p.unrun.len());
+        assert!(!p.unrun.is_empty());
+        assert!(p.unrun.windows(2).all(|w| w[0] < w[1]));
+        // A closure that a copy region of the program of the callees makes.
+        let made_in_region = p.unrun.iter().any(|c| {
+            let d = &p.closures[c.index()];
+            p.regions.iter().any(|r| r.body == d.maker)
+        });
+        assert!(made_in_region, "{:?}", p.unrun);
+        for c in &p.unrun {
+            let d = &p.closures[c.index()];
+            assert!(p.never_runs(d.body), "c{}", c.0);
+            assert!(!p.regions.iter().any(|r| r.closures().any(|x| x == *c)));
+            // The program of the callees has the same closure, and its body
+            // can run there.
+            assert!(
+                !second.built.program.never_runs(d.body) || {
+                    // A body inside a closure of a `sole` region.
+                    second.built.program.regions.iter().any(|r| r.sole)
+                }
+            );
+        }
+        let broken = weft_ir::verify::verify_program(p, &third.built.tys);
+        assert!(
+            !broken
+                .iter()
+                .any(|x| x.rule == weft_ir::verify::Rule::BadUnrun),
+            "{broken:?}"
+        );
+    }
+
+    /// R-WVALUE before R-WLIVE. In `r16_stored_too_ok` the closure `c` also
+    /// captures `k` in the closure `j`. The capture is a use of the local of
+    /// `k`, so the run `k()` gets no static copy, and no closure is in
+    /// `unrun`: the view does not apply. (The unit test of `unrun_closures`
+    /// in `instantiate.rs` breaks the use check of R-WLIVE by hand.)
+    #[test]
+    fn a_closure_with_another_use_gets_no_copy_and_is_not_unrun() {
+        let (_, b) = built("fixes/r0zc16/r16_stored_too_ok.wf");
+        assert!(instantiate(&b).is_some());
+        assert!(instantiate_weak_runs(&b).is_none());
+    }
+
+    /// Rule V24 of the verifier: a list that is not sorted, a closure that a
+    /// call of its maker runs, a closure of a copy region and an id of no
+    /// closure break it.
+    #[test]
+    fn the_verifier_checks_the_closures_that_no_code_runs() {
+        let (_, b) = built("fixes/r0zc16/b01_two_handlers_local_ok.wf");
+        let third = instantiate_weak_runs(&b).expect("the copies of the closure runs");
+        let bad = |p: &weft_ir::Program| {
+            weft_ir::verify::verify_program(p, &third.built.tys)
+                .iter()
+                .any(|x| x.rule == weft_ir::verify::Rule::BadUnrun)
+        };
+        let p = third.built.program.clone();
+        assert!(!bad(&p));
+        // An id two times.
+        let mut two = p.clone();
+        let first = two.unrun[0];
+        two.unrun.insert(0, first);
+        assert!(bad(&two));
+        // An id of no closure.
+        let mut none = p.clone();
+        none.unrun = vec![ClosureId(u32::try_from(p.closures.len()).expect("an id"))];
+        assert!(bad(&none));
+        // The closure of a copy region.
+        let mut region = p.clone();
+        region.unrun = vec![p.regions[0].closure];
+        assert!(bad(&region));
+        // A closure that a call runs: the closure of the builder program
+        // whose value `main` gives to a call or runs.
+        let (_, plain) = built("fixes/r0zc16/z01_in_scope_nested_known_ok.wf");
+        let mut runs = plain.program.clone();
+        runs.unrun = (0..runs.closures.len())
+            .map(|i| ClosureId(u32::try_from(i).expect("an id")))
+            .collect();
+        let broken = weft_ir::verify::verify_program(&runs, &plain.tys);
+        assert!(
+            broken
+                .iter()
+                .any(|x| x.rule == weft_ir::verify::Rule::BadUnrun),
+            "{broken:?}"
+        );
+        assert_eq!(weft_ir::verify::Rule::BadUnrun.number(), 24);
+        assert!(!weft_ir::verify::Rule::BadUnrun.text().is_empty());
+        // The printer shows the list.
+        let text = weft_ir::print::print_program(&p, &third.built.tys);
+        assert!(text.contains("\nunrun [c"), "{text}");
+    }
+
+    /// The reasons of the program `path` (`check --reasons`).
+    fn reasons(path: &str) -> Vec<String> {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts: weft_sema::FactGen::Old,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        let a = weft_sema::analyze_source(&src, opts)
+            .unwrap_or_else(|d| panic!("{path}: {}", d.message));
+        weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
+    }
+
+    /// The three users of the view: `(run, components_built, reasons)`. True
+    /// if the user takes the facts of the copies of the closure runs for the
+    /// probe `path`.
+    fn users(path: &str) -> (bool, bool, bool) {
+        // `factgen::run`: the pending record of the scope has the view.
+        let a = analysis(path, weft_sema::FactGen::Ir);
+        let run = a
+            .ir_scope
+            .as_ref()
+            .and_then(|s| s.pending.as_ref())
+            .is_some_and(|p| p.weak.is_some());
+        // `components_built`: the program is the program of the copies of
+        // the closure runs, and its facts are full.
+        let (a2, b) = built(path);
+        let weak = instantiate_weak_runs(&b);
+        let (prog, comps) = weft_sema::factgen::components_built(&a2, b);
+        let text = |x: &Built| weft_ir::print::print_program(&x.program, &x.tys);
+        let comps = comps.is_ok() && weak.is_some_and(|w| text(&w.built) == text(&prog));
+        // `reasons`: the line of the view says "no reason".
+        let line = format!("{}: no reason", weft_sema::factgen::WEAK_RUNS);
+        let why = reasons(path).contains(&line);
+        (run, comps, why)
+    }
+
+    /// One function chooses the view (`factgen::weak_inst`), so the fact
+    /// generator, the program of the fact oracle and `check --reasons` agree
+    /// on each probe of the stage. The view applies to the two rows of the
+    /// census and to the probes of the forms in scope, and not to a program
+    /// that is in scope with the copies of the callees.
+    #[test]
+    fn the_three_users_of_the_view_agree() {
+        let mut taken = 0;
+        for path in probes() {
+            let (run, comps, why) = users(&path);
+            assert_eq!((run, comps), (why, why), "{path}: {run} {comps} {why}");
+            taken += usize::from(run);
+        }
+        assert!(taken >= 30, "only {taken} probes take the view");
+        for path in [
+            "fixes/r0kb1/c16_c2_nested_bad.wf",
+            "fixes/r0kb1/c16_c2_nested_ok.wf",
+            "fixes/r0zc16/a01_maker_nested_ok.wf",
+            "fixes/r0zc16/b01_two_handlers_local_ok.wf",
+            // The facts of the view are full; the check refuses them
+            // (R-WERR, `weft-check`).
+            "fixes/r0zc16/w01_uncalled_borrow_ok.wf",
+        ] {
+            assert_eq!(users(path), (true, true, true), "{path}");
+        }
+        for path in [
+            "fixes/r0zc16/z01_in_scope_nested_known_ok.wf",
+            "fixes/r0zc16/r02_scope_run_ok.wf",
+            "fixes/r0zc16/r07_three_levels_ok.wf",
+            "fixes/r0kb1/c10_c2_mk_in_H_run_in_H2_ok.wf",
+        ] {
+            assert_eq!(users(path), (false, false, false), "{path}");
+        }
+    }
+
+    /// A program that is in scope with the copies of the callees keeps those
+    /// facts: no pending record, no fallback, and the program of the fact
+    /// oracle has no closure in `unrun`.
+    #[test]
+    fn a_program_in_scope_does_not_get_the_view() {
+        let path = "fixes/r0zc16/z01_in_scope_nested_known_ok.wf";
+        let a = analysis(path, weft_sema::FactGen::Ir);
+        let s = a.ir_scope.expect("a scope");
+        assert_eq!((s.fallback, s.pending), (None, None));
+        let (a2, b) = built(path);
+        let (prog, comps) = weft_sema::factgen::components_built(&a2, b);
+        assert!(comps.is_ok());
+        assert!(prog.program.unrun.is_empty());
+    }
+
+    /// The scope of a program with the view keeps the fallback of the
+    /// copies of the callees until the check decides (R-WERR). The pending
+    /// record has the facts of rule G and the view. (With Z1 off the record
+    /// has only the view: `weft-check` `tests/ir_z1_inert.rs`, as the switch
+    /// is for the whole process.)
+    #[test]
+    fn the_scope_keeps_the_fallback_until_the_check_decides() {
+        let path = "fixes/r0kb1/c16_c2_nested_ok.wf";
+        let a = analysis(path, weft_sema::FactGen::Ir);
+        let s = a.ir_scope.expect("a scope");
+        let why = s.fallback.expect("a fallback");
+        assert!(why.contains("with the copies of the callees"), "{why}");
+        let p = s.pending.expect("a pending record");
+        assert!(p.rule_g && p.weak.is_some() && p.copy.is_none());
+        assert!(a.ir_facts.is_some());
+    }
+}

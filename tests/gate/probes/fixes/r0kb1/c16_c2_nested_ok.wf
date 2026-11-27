@@ -1,5 +1,6 @@
 // Plan stage R0k-b1' (an acceptance probe of the design review of B1').
 // B1' review c16, the clean twin: the clause of H runs `g` and does not clear `v`.
+// In scope from R0z C16 (the copies of the closure runs), no error.
 effect Run { fn run(g: fn()) }
 fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
     k() } }

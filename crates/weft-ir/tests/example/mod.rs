@@ -459,6 +459,7 @@ pub fn m3_program(t: &Tys) -> Program {
         dispatches: vec![],
         resume_runs: vec![],
         resume_handles: vec![],
+        unrun: vec![],
     }
 }
 
@@ -712,6 +713,7 @@ pub fn j5d_program(t: &J5dTys, kept: bool) -> Program {
         dispatches: vec![],
         resume_runs: vec![],
         resume_handles: vec![],
+        unrun: vec![],
     }
 }
 
@@ -826,6 +828,7 @@ pub fn by_move_program(t: &J5dTys, once: bool) -> Program {
         dispatches: vec![],
         resume_runs: vec![],
         resume_handles: vec![],
+        unrun: vec![],
     }
 }
 
@@ -946,6 +949,7 @@ pub fn opt_program(arm: u32) -> (Program, TyTable) {
         dispatches: vec![],
         resume_runs: vec![],
         resume_handles: vec![],
+        unrun: vec![],
     };
     (p, t)
 }

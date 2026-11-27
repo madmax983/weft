@@ -1,0 +1,20 @@
+// R0z C16 refusal probe (ok): three levels of closures in a maker (`k` runs
+// `j`, `j` performs). The copy of the site keeps three constructs with no full
+// facts, also with the copies of the closure runs: a nested task run,
+// VALUE_TASKS and a pending escape. The program keeps the fallback. No error.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || { let j = || run(h)
+        j() }
+    k() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() { outer() }

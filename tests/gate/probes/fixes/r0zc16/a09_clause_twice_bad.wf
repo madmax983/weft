@@ -1,0 +1,20 @@
+// R0z C16 probe (bad): part M1, the static copy of a closure run in the weak
+// form. The bad twin of a09_clause_twice_ok: the clause clears `v` while `r`
+// is live. In scope: W0301. The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        v.clear()
+        g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() { outer() }

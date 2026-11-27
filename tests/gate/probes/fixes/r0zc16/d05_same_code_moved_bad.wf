@@ -1,0 +1,30 @@
+// R0z C16 refusal probe (bad, R-WERR, review round 2): the nested `give` that
+// no code calls (the IR-only W0405 of w01) and a race of a task with
+// `c.n.push(3)` through an `Rc` (old W0405, a true error that the `ir`
+// pipeline of main misses in scope). The code counts are the same, but the
+// lines are not: the program keeps the fallback and the true W0405. The run
+// races.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let f = || print(w.len())
+    let k = || run(f)
+    k() }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        flat(|| print(0))
+    }
+}
+struct Box1 { n: Vec<u64> }
+effect GetBox { fn get_box() -> Rc<Box1> }
+fn par(h: fn()) / GetBox, mut(Box1), async {
+    let c = get_box()
+    scope { s => s.spawn(h); c.n.push(3); () }
+}
+fn main() {
+    outer()
+    let b = Rc.new(Box1 { n: [1] })
+    handle GetBox { fn get_box() { resume(b.clone()) } } in par(|| b.n.push(2))
+}
