@@ -644,7 +644,7 @@ pub fn made_sigma(
 /// The capability roots of the local handler whose capability capture `k`
 /// of closure `c` holds (`clause::capture_handler`), in state `st`: none if
 /// the handled body of the handler does not run there (stage R0g).
-fn live_cap(cx: &Cx<'_>, st: &State, c: weft_ir::ClosureId, k: usize) -> Vec<PlaceId> {
+pub(crate) fn live_cap(cx: &Cx<'_>, st: &State, c: weft_ir::ClosureId, k: usize) -> Vec<PlaceId> {
     let p = cx.p;
     let Some(h) = u32::try_from(k)
         .ok()

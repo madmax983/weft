@@ -1,0 +1,16 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// A handler of `a.Note` (another effect with the same name) is outside the
+// handler of `Run`. It does not serve the perform of `Note`. Expected: W0313
+// in scope. It faults.
+mod a {
+    pub effect Note { fn note(x: u64) }
+}
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() {
+    handle a.Note { fn note(x) { print("a", x); resume(()) } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+        }
+    }
+}

@@ -1,0 +1,23 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The before-resume twin of q10: the clause runs `f` before its `resume`.
+// Main rejects it in scope (W0313). It faults.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { f(); resume(()) }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}

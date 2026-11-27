@@ -1,0 +1,10 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The clean twin of q01_direct_bad: the closure prints.
+// Expected: in scope, no error.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in { note(1); run(|| print(2)) }
+    }
+}

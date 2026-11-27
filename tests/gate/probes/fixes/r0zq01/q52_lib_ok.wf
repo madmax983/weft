@@ -1,0 +1,25 @@
+// weft: library
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-RESCUE (d): library mode. Code outside the library can run
+// `work` in a handler of `GN`. Expected: the fallback with no error, as
+// main. No `main`.
+pub effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+pub fn work() / GN {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}

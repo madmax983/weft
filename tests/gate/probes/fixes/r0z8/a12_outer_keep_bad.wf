@@ -2,6 +2,8 @@
 // The closure that the inner clause gives back performs `note` of the
 // outer handler. The inner handler has no clause for `keep`: the clause of
 // the outer handler gets the closure, and runs it after its `resume`.
+// Plan stage R0z Q01 (rule D, form 3): W0313 in scope at the `handle` of
+// the inner handler. The old pipeline misses it. It faults.
 effect GN {
     fn get() -> fn()
     fn note(x: u64)

@@ -1,0 +1,30 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-RESCUE (b): the form of q10 with a third handler of `GN`
+// outside. It serves the perform after the outer handler ended. Expected: the
+// fallback with no error, as main. No fault.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(9)) }
+        fn note(x) { print("outermost", x); resume(()) }
+        fn keep(f) { resume(()) }
+    } in {
+        handle GN {
+            fn get() { resume(|| print(0)) }
+            fn note(x) { print("outer", x); resume(()) }
+            fn keep(f) { resume(()); f() }
+        } in {
+            handle GN {
+                fn get() { resume(|| note(1)) }
+                fn note(x) { print("inner", x); resume(()) }
+            } in {
+                let f = get()
+            keep(f)
+            }
+        }
+    }
+}

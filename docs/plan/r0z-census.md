@@ -410,6 +410,25 @@ the counts.
   `multi_closure_caps` keep the fallback of group D). Tier 2 (the rows of the Z8 list): 6
   fallbacks and 5 time-outs with both binaries.
 
+## Q01 (as built)
+
+- Q01 (rule D, form 3: a capability closure that a clause keeps across its `resume` and
+  runs after it) closes row 25 of tier 1 (`fixes/r0kb2/q01_85_after_resume_bad`; 12 to 11
+  fallbacks of the census rows): `docs/plan/core-ir.md`, "Q01 as built". The cause is the
+  `resume`, not the call of a function value: after the `resume` the handled body of `Note`
+  has ended, so the analysis only noted a run outside the handler (a pending escape) and no
+  W0313 reported it. The program is rejected in scope (W0313 at line 17, as the old
+  pipeline). The open-old probe `fixes/r0z8/a12_outer_keep_bad` (the old pipeline misses
+  it, and it faults) is rejected in scope too. No new language rule: the W0313 that main
+  gives before the `resume`.
+- Tier 1: 352 fallbacks of 6478 files with main, 350 with Q01 (`check` with both binaries,
+  `weft-work/q01/build2/`); no other file changes its codes or its scope. The 59 new files
+  (51 probes of `fixes/r0zq01`, 7 files of `crates/weft-check/tests/data/handlers/q01`, the
+  corpus program `215_kept_closures`): 45 fallbacks with main, 26 with Q01 (the refusal
+  probes keep the note of main).
+- Tier 2: 6 fallbacks with main and with Q01 (all 57393 files); no row changes. The rows
+  that stay in tier 1 (11): 47, 48, 72, 73, 86, 87, 93, 94, 102, 103 and 105.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -466,7 +485,7 @@ the counts.
 | 22 | `fixes/r0kb1/c11_c2_loop_instance_ok.wf` | C2 | extent rule (clean twin; the old W0313 is the language rule "not through a local outside it") | W0313 | no fault | rejected | yes | Z1-D (closed) |
 | 23 | `fixes/r0kb1/n04_loop_instance_bad.wf` | C2 | extent rule: as c11, a closure of the same function | W0301, W0313 | fault | rejected | yes | Z1-D (closed) |
 | 24 | `fixes/r0kb1/n04_loop_instance_ok.wf` | C2 | extent rule (clean twin; old W0313) | W0313 | no fault | rejected | yes | Z1-D (closed) |
-| 25 | `fixes/r0kb2/q01_85_after_resume_bad.wf` | C2>esc | the clause of `Run` runs a capability closure of `Note` after its `resume` (outside `Note`) | W0313 | fault | rejected | no | Z8 (open: Z1-D has no form for a value through a call of a function value; not the form of Z8 part a, "Z8 (as built)") |
+| 25 | `fixes/r0kb2/q01_85_after_resume_bad.wf` | C2>esc | the clause of `Run` runs a capability closure of `Note` after its `resume` (outside `Note`) | W0313 | fault | rejected | no | Q01 (closed, "Q01 (as built)"; the cause is the `resume`, not the call of a function value) |
 | 26 | `verify/partb/p/a4_get_own.wf` | C2 | a closure that performs through `Get` goes to an operation of `Get` itself | W0313 | fault | rejected | no | Z1-D (closed) |
 | 27 | `verify/s5/S5a/x/p/e2b_e_job.wf` | C2>VT | forms 2 to 4 with a clause that spawns its argument (capability of `Note` to `Run`, `RunJ`) | 2xW0313, 5xW0314 | fault | rejected | no | Z1-G (closed; planned Z1-D) |
 | 28 | `verify/s5/S5a/x/p/e2b_e_mk_job.wf` | C2>VT | as e2b_e_job | 2xW0313, 5xW0314 | fault | rejected | no | Z1-G (closed; planned Z1-D) |

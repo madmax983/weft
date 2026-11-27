@@ -4210,44 +4210,9 @@ impl Inst<'_> {
     }
 
     /// True if function `f` can run again while a run of it is live (R-REC
-    /// of the kont regions, plan stage R0z Z4): `f` can call itself through
-    /// direct calls ([`Needs::recursive`]); or a function value of the
-    /// program names `f` or a function that reaches `f` through direct calls
-    /// (code that `f` runs can run that value: the review of Z4, `v1`, `v2`);
-    /// or a closure body calls such a function (a closure can go into the
-    /// code that `f` runs: the shape `r05` of round 1 of the review).
+    /// of the kont regions, plan stage R0z Z4): [`reentrant_in`].
     fn reentrant(&self, f: FnId) -> bool {
-        if self.needs.recursive(f) {
-            return true;
-        }
-        // `f` and each function that reaches `f` through direct calls.
-        let mut reach: BTreeSet<FnId> = BTreeSet::from([f]);
-        loop {
-            let more: Vec<FnId> = self
-                .needs
-                .calls
-                .iter()
-                .filter(|(g, cs)| !reach.contains(g) && cs.iter().any(|c| reach.contains(c)))
-                .map(|(g, _)| *g)
-                .collect();
-            if more.is_empty() {
-                break;
-            }
-            reach.extend(more);
-        }
-        self.p.bodies.iter().enumerate().any(|(i, b)| {
-            let named = body_operands(b).iter().any(
-                |o| matches!(o, Operand::Const(weft_ir::Const::Fn(g, _)) if reach.contains(g)),
-            );
-            let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
-            let calls = || {
-                b.blocks.iter().any(|blk| {
-                    matches!(&blk.term.kind,
-                        TermKind::Call { callee: Callee::Fn(g, _), .. } if reach.contains(g))
-                })
-            };
-            named || (in_closure(&self.p, id) && calls())
-        })
+        reentrant_in(&self.p, &self.needs, f)
     }
 
     /// Removes the statements `at` (block, index) of body `b`: the make of a
@@ -7429,6 +7394,74 @@ fn resumer(p: &Program, tys: &TyTable, cb: BodyId) -> bool {
             _ => return false,
         }
     }
+}
+
+/// True if function `f` of program `p` can run again while a run of it is
+/// live (R-REC of the kont regions, plan stage R0z Z4).
+///
+/// `f` can call itself through direct calls ([`Needs::recursive`]); or a
+/// function value of the program names `f` or a function that reaches `f`
+/// through direct calls (code that `f` runs can run that value: the review
+/// of Z4, `v1`, `v2`); or a closure body calls such a function (a closure
+/// can go into the code that `f` runs: the shape `r05` of round 1 of the
+/// review).
+///
+/// R-KEPT-RESCUE of plan stage R0z Q01 ([`reentrant_fn`]) depends on each
+/// arm: with a weaker test, an outer run of the function of a handler can
+/// serve a perform through a capability of an inner run that ended, and
+/// rule D, form 3 would reject a program that runs with no fault. Do not
+/// make an arm weaker without a change there.
+fn reentrant_in(p: &Program, needs: &Needs, f: FnId) -> bool {
+    if needs.recursive(f) {
+        return true;
+    }
+    // `f` and each function that reaches `f` through direct calls.
+    let mut reach: BTreeSet<FnId> = BTreeSet::from([f]);
+    loop {
+        let more: Vec<FnId> = needs
+            .calls
+            .iter()
+            .filter(|(g, cs)| !reach.contains(g) && cs.iter().any(|c| reach.contains(c)))
+            .map(|(g, _)| *g)
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        reach.extend(more);
+    }
+    p.bodies.iter().enumerate().any(|(i, b)| {
+        let named = body_operands(b)
+            .iter()
+            .any(|o| matches!(o, Operand::Const(weft_ir::Const::Fn(g, _)) if reach.contains(g)));
+        let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+        let calls = || {
+            b.blocks.iter().any(|blk| {
+                matches!(&blk.term.kind,
+                    TermKind::Call { callee: Callee::Fn(g, _), .. } if reach.contains(g))
+            })
+        };
+        named || (in_closure(p, id) && calls())
+    })
+}
+
+/// True if the function of the site of handler `h` of program `p` can run
+/// again while a run of it is live ([`reentrant_in`], the test of R-REC), or
+/// if the site is in a closure body or in no function (a test body):
+/// R-KEPT-RESCUE (c) of plan stage R0z Q01 (`super::kept`). A second run of
+/// the site while the first is live gives a second instance of the handler,
+/// which can serve a perform through the capability of an instance that
+/// ended.
+pub(super) fn reentrant_site(p: &Program, tys: &TyTable, h: HandlerId) -> bool {
+    let Some(d) = p.handlers.get(h.index()) else {
+        return true;
+    };
+    if in_closure(p, d.site) {
+        return true;
+    }
+    let Some(f) = top_fn(p, d.site) else {
+        return true;
+    };
+    reentrant_in(p, &Needs::of(p, tys), f)
 }
 
 /// The function whose body holds body `b`: the parent chain of `b` up to a

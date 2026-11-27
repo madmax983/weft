@@ -1,0 +1,15 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The before-resume twin of q11. Main rejects it in scope (W0313). It faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Run { fn run(f) { f(); resume(()) } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                run(f)
+            }
+        }
+    }
+}

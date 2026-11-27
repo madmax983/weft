@@ -11530,14 +11530,9 @@ codes = ["W0204", "W0301", "W0313", "W0701", "W0805"]
 reason = "plan stage R0z Z8: bad twins of the probes of the stage. Each one faults (a closure performs with no handler), and both pipelines reject it with W0313 at the `handle` that the closure leaves. The old pipeline also gives W0301 (the run of the kept closure after the end of its handler) or W0204, and gives W0313 at a second line in `a06` (the callee `take`); the `ir` pipeline gives W0313 two times at the `handle` of `b01`, `b05` (the local `f` keeps the closure, and the body gives it to a clause), and W0805 or W0701 for the row of a function that the closure performs through (`c09`, `c21`, `c24`)"
 stage = "R0z"
 
-[[entry]]
-class = "open-old"
-files = [
-    "tests/gate/probes/fixes/r0z8/a12_outer_keep_bad.wf",
-]
-finding = "R0z8-OUTER-KEEP"
-reason = "plan stage R0z Z8 (a probe of part a): the inner handler has no clause for `keep`, so the outer clause of `keep` gets the closure that the inner clause gave back, and runs it after its `resume`, when the outer handled body has ended. The program keeps the fallback (a capability that leaves its handler), as with main, and the old pipeline misses the fault: an old hole of the old pipeline (issue #78)"
-stage = "R0z"
+# Plan stage R0z Q01 removed the `open-old` entry R0z8-OUTER-KEEP of
+# `fixes/r0z8/a12_outer_keep_bad.wf`: rule D, form 3 rejects the program in
+# scope (W0313 at the `handle` of the inner handler; `fixed`).
 
 [[entry]]
 class = "sig"
@@ -12114,4 +12109,40 @@ files = [
     "tests/gate/probes/fixes/r0zi94/r20_scope_body_ok.wf",
 ]
 reason = "classes F19-SIG-NAMED and F19-SIG-RAISES (stage F19), for the probes of issue #94: `with_timeout` performs `Fail` (not `Async`) through the row and does not raise (`b2_timeout_block_ok`); a scope with no spawn cannot fail at its `ScopeWait` (`r20_scope_body_ok`); the old inference gives `Async` and `raises` to each `with_timeout` and `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+stage = "R0z"
+
+# Plan stage R0z Q01: rule D, form 3, a closure that a clause keeps across its
+# `resume` (docs/plan/core-ir.md, "Q01 as built"). R-KEPT-RESCUE of the rule
+# goes in plan stage DEADCAP (a perform through a capability whose handler
+# ended is a fault of the run), with the change of the interpreter. It keeps
+# these probes out of the rule today (they run clean through the rescue, and
+# need no entry while they keep the fallback): fixes/r0zq01/q40 to q46, q52,
+# q53, q54, and q24 (R0zQ01-CLOSURE-HANDLER below).
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zq01/q16_keep_plus_move_bad.wf"]
+codes = ["W0313"]
+reason = "plan stage R0z Q01: the form of `a12_outer_keep_bad` (the clause `keep` of the outer handler runs, after its `resume`, the closure that the inner clause gave back) and a W0302 in another function. Both pipelines give W0302 at line 15. The `ir` pipeline also gives W0313 at the `handle` of the inner handler (line 19): the closure performs through the inner handler after it ended, and the program faults there if it runs. The old pipeline does not follow a value through the result of a perform. Main has the program in scope through the pending rule with W0302 only"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["pins", "ret", "ret_refs"]
+files = ["tests/gate/probes/fixes/r0kb2/q01_85_after_resume_bad.wf"]
+reason = "plan stage R0z Q01: row 25 of the census leaves the fallback (rejected in scope, W0313), so its signatures are those of the `ir` inference with the copies of the callees, as for its twin `q01b_85_before_resume_bad` (the `sig` entry of the copies of R0k-a): the maker `mk` gives back a closure that performs `Run` through the row, and the parts `pins`, `ret` and `ret_refs` come from the facts of the body"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["raises"]
+files = ["tests/gate/probes/fixes/r0zq01/q09_scope_resume_bad.wf"]
+reason = "plan stage R0z Q01: the program leaves the fallback (rejected in scope, W0313). A scope with no task in a clause does not raise (stage R0e fix 2); the old inference says `raises` for each scope. No check of the `ir` pipeline reads `raises` of `main`"
+stage = "R0z"
+
+[[entry]]
+class = "open-old"
+files = ["tests/gate/probes/fixes/r0zq01/q24_inside_closure_handler_bad.wf"]
+finding = "R0zQ01-CLOSURE-HANDLER"
+reason = "plan stage R0z Q01, a refusal probe of R-KEPT-RESCUE (b), which goes in stage DEADCAP: a second handler of `GN` is in a closure body inside the handled body of the outer handler, so the rule does not give W0313, and the program keeps the fallback of main (a function value that an operation gives to a handler, F14). The clause `keep` runs the closure after its `resume`, and it faults (no handler for `GN.note`). The old pipeline misses it: an old hole (issue #78), with main too"
 stage = "R0z"

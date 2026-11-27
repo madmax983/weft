@@ -6411,6 +6411,27 @@ stage R0g)"): the analysis checks it at each end of a clause and at each `resume
 the clause (`clause::check_kont_escape`). A program with a `resume` in a closure is in
 scope only if the `ir` pipeline rejects it (`Scope::pending`).
 
+As built (plan stage R0z Q01, rule D, form 3: a closure kept across the `resume`;
+`factgen::kept`, `analysis::clause::kept_nodes`): the code of a clause after its `resume`
+can run a closure that performs through the capability of a handler `h` whose handled
+body ended in the rest of the handled body of the clause. The analysis only notes such a
+run (a pending escape, stage R0g), because the value at the node can be an old value. At
+the end of `factgen::emit_each` a pending escape of `h` that no diagnostic reports gets
+the W0313 of a run before the `resume` ("the body gives it to code that can keep it", at
+the `handle` of `h`) if each condition holds: the node is in a clause whose `handle` is
+outside the handled body of `h`; each function value of its callee operand, over each
+visit, is a closure that performs through a dead capability (R-KEPT-SOLE); a local of the
+clause held the closure with a live capability at a resume point (R-KEPT-LIVE); and no
+other handler can serve the perform (R-KEPT-RESCUE: a user effect, no other handler of
+the effect in the program but those inside the handled body of `h`, a function of the
+site that cannot run again while it runs, a binary; it goes in plan stage DEADCAP,
+which makes a perform through a capability whose handler ended a fault of the run).
+Each pending escape that no
+diagnostic reports must pass, else the rule gives nothing and the notes stay. A program
+that main accepts in scope does not change; a program that the pending rule rejects in
+scope can get the W0313 in addition to its codes (`docs/plan/core-ir.md`, "Q01 as
+built").
+
 As built (plan stage R0z, Z1: the conservative rejections; `factgen::rule_g`,
 `factgen::checks`, `analysis::clause::note_error`): seven rules give an error at a
 construct with no full facts or in a body whose analysis stops (a `Later`). Each error

@@ -1,0 +1,26 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Class (ii), clean only by a run-time value: the closure of q10 performs
+// under `if off()`. The old pipeline accepts it (the result-of-perform
+// channel). Expected: W0313 in scope. No fault. Not a probe of the gate:
+// the old pipeline accepts it, so the gate class is `new-fp`.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn off() -> bool { false }
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| { if off() { note(1) } }) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}

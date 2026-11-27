@@ -1,0 +1,12 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal (the run node is not a call of a function value in the clause):
+// the clause gives `f` to a function that runs it. Expected: the fallback, as
+// main (the old pipeline rejects it). It faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn runit(g: fn()) { g() }
+fn main() {
+    handle Run { fn run(f) { resume(()); runit(f) } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}

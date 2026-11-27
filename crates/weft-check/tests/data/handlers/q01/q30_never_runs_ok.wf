@@ -1,0 +1,12 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The clause keeps the closure of `Note` and never runs it. Expected: in
+// scope, no error (the old pipeline rejects it: its rule does not read the
+// clause). No fault.
+// Not a probe of the gate: the gate class is `lost-clean` (main too).
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() {
+    handle Run { fn run(f) { resume(()) } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}

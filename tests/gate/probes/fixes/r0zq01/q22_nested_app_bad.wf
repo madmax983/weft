@@ -1,0 +1,17 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-SOLE: the value of the run node is `g`, which runs `f1`
+// and a print closure. The perform is in a value that the value runs, so it
+// does not count. Expected: the fallback, as main (the old pipeline rejects
+// it). It faults.
+effect Note { fn note(x: u64) }
+effect Give { fn give(f: fn()) }
+fn main() {
+    handle Give { fn give(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            let f1 = || note(5)
+            let p = || print(1)
+            let g = || { p(); f1() }
+            give(g)
+        }
+    }
+}

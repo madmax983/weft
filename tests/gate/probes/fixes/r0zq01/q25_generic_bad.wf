@@ -1,0 +1,12 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The direct form in a generic function with two instances. Expected:
+// rejected, in scope or by the old pipeline, never accepted. It faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn go<T>(v: T) -> T {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+    v
+}
+fn main() { let a = go(1); let b = go(true) }
