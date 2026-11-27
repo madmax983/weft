@@ -1,0 +1,10 @@
+// nref probe (refusal R-NKUSE; W0301): the closure captures a parameter of the body (a function value) and runs it as plain code before its task; the body holds a reference across the call. R-NKIFACE is behind R-NKUSE.
+fn apply(f: fn()) { f() }
+fn par(k: fn()) {
+    let v = [1, 2]
+    let r = &v[0]
+    let h = || v.push(3)
+    apply(|| { k(); scope { s => s.spawn(h) }; () })
+    print(r)
+}
+fn main() { par(|| print(1)) }

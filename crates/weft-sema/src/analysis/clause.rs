@@ -2112,14 +2112,14 @@ pub fn note_kont_pending(p: &Program, body: BodyId) {
 }
 
 /// The constructs of [`note_pending`] since the last call, which clears
-/// them, as main has them: the marker [`SELF_FORM`] is the reason
+/// them, as main has them: each marker ([`is_marker`]) is the reason
 /// `transfer::NESTED_TASK_RUN` ([`main_list`]).
 pub fn take_pending() -> Vec<crate::factgen::Unsupported> {
     main_list(take_pending_raw())
 }
 
 /// The constructs of [`note_pending`] since the last call, with the marker
-/// [`SELF_FORM`] (plan stage R0z C10). It clears them.
+/// [`SELF_FORM`] and [`NREF_FORM`] (plan stages R0z C10 and NREF). It clears them.
 ///
 /// Only a reader that decides R-SELF-ALONE ([`alone`]) or that puts the
 /// notes back takes this list.
@@ -2132,13 +2132,29 @@ pub fn take_pending_raw() -> Vec<crate::factgen::Unsupported> {
 /// `transfer::NESTED_TASK_RUN` there. An internal text: no reader shows it.
 pub const SELF_FORM: &str = "the run node of a self form (plan stage R0z C10, an internal marker)";
 
-/// The list `raw` as main has it: each marker [`SELF_FORM`] is the reason
+/// The marker of a run node of plan stage R0z NREF (`transfer::known_refs`).
+///
+/// The node has a nested slot for a value that it knows, and its body has a
+/// local that is not plain. The node of main
+/// notes `transfer::NESTED_TASK_RUN` there. An internal text: no reader
+/// shows it.
+pub const NREF_FORM: &str =
+    "the run node of a known value with a nested slot (plan stage R0z NREF, an internal marker)";
+
+/// True if `reason` is a marker: [`SELF_FORM`] or [`NREF_FORM`]. A marker
+/// is the reason `transfer::NESTED_TASK_RUN` of main at a node that now has
+/// full facts.
+pub fn is_marker(reason: &str) -> bool {
+    reason == SELF_FORM || reason == NREF_FORM
+}
+
+/// The list `raw` as main has it: each marker ([`is_marker`]) is the reason
 /// `transfer::NESTED_TASK_RUN` of group C, at its place; equal entries are
 /// removed, and the order stays.
 pub fn main_list(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::Unsupported> {
     let mut out: Vec<crate::factgen::Unsupported> = Vec::with_capacity(raw.len());
     for u in raw {
-        let u = if u.reason == SELF_FORM {
+        let u = if is_marker(&u.reason) {
             crate::factgen::Unsupported {
                 group: crate::irbuild::scope::Group::C,
                 reason: super::transfer::NESTED_TASK_RUN.to_string(),
@@ -2153,26 +2169,27 @@ pub fn main_list(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::U
     out
 }
 
-/// True if the list `raw` is not empty and each entry is the marker
-/// [`SELF_FORM`].
+/// True if the list `raw` is not empty and each entry is a marker
+/// ([`is_marker`]).
 ///
 /// Then the program has full facts only by the self form of plan stage R0z
-/// C10 (R-SELF-ALONE), and the check must test that the `ir`
+/// C10 (R-SELF-ALONE) or by the nested slots of known values of plan stage
+/// R0z NREF (R-NKALONE), and the check must test that the `ir`
 /// facts agree with the old pipeline (R-SELF-AGREE,
-/// `crate::factgen::Pending::self_form`).
-pub fn only_self_forms(raw: &[crate::factgen::Unsupported]) -> bool {
-    !raw.is_empty() && raw.iter().all(|u| u.reason == SELF_FORM)
+/// `crate::factgen::Pending::markers_only`).
+pub fn only_markers(raw: &[crate::factgen::Unsupported]) -> bool {
+    !raw.is_empty() && raw.iter().all(|u| is_marker(&u.reason))
 }
 
 /// R-SELF-ALONE of plan stage R0z C10: the list `raw` of a first emit with
 /// no failed body, as the decision of the scope reads it.
 ///
-/// If each entry is the marker [`SELF_FORM`], the program has no other
+/// If each entry is a marker ([`is_marker`]), the program has no other
 /// reason, and the list is empty: the program is in scope. Else the list of
 /// main ([`main_list`]): a program with another reason keeps each note of
 /// main.
 pub fn alone(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::Unsupported> {
-    if raw.iter().all(|u| u.reason == SELF_FORM) {
+    if raw.iter().all(|u| is_marker(&u.reason)) {
         return Vec::new();
     }
     main_list(raw)

@@ -1,0 +1,7 @@
+// nref probe (full facts, clean): twin of a02: the closure uses its reference before the scope only.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let q = &v[0]; print(q); scope { s => s.spawn(h) }; () })
+}

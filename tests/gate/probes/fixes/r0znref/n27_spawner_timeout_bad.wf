@@ -1,0 +1,6 @@
+// nref probe (refusal R-NKINNER, a function-value callee; old W0405, W0403): the form of n20 in the block of `with_timeout`.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    with_timeout(50.s) { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) }
+}

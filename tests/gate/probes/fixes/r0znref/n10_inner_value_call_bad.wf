@@ -1,0 +1,7 @@
+// nref probe (refusal R-NKINNER; old W0312): a local closure of the closure has a reference parameter and spawns its function argument; the call gives it the known value and a reference into the place that the value changes.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn(), w: &Vec<u64>| { let r = &w[0]; scope { s => s.spawn(f); () }; print(r) }; k(h, &v) })
+}

@@ -1,0 +1,11 @@
+// nref probe (refusal R-AGAIN in nested_slots, the node in a cycle of main (`sigma.cyclic`); W0301): the node is in a loop of main; main reads a reference into `v` in each turn.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    for i in 0..2 {
+        print(r)
+        apply(|| { scope { s => s.spawn(h) }; () })
+    }
+}

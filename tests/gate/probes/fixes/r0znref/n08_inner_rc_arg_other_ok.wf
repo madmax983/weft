@@ -1,0 +1,11 @@
+// nref probe (refusal R-NKUSE; clean): twin of n08: the callee only reads a field that the known value does not change. The closure captures an `rc` handle.
+fn apply(f: fn()) { f() }
+struct R { items: Vec<u64>, n: u64 }
+fn quiet(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); print(c.n) } }
+fn main() {
+    let v = [1]
+    let a = Rc.new(R { items: [1], n: 0 })
+    let h = || v.push(2)
+    apply(|| { quiet(h, Rc.clone(&a)) })
+    print(v.len())
+}

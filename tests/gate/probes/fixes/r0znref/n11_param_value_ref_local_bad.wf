@@ -1,0 +1,10 @@
+// nref probe (refusal R-NREF of the locals (part 2, the rule of main); W0301): the value is a parameter of the body, and the body has a reference local: the narrow rule is only for a value that the node knows.
+fn apply(f: fn()) { f() }
+fn par(h: fn()) {
+    let v = [1, 2]
+    let r = &v[0]
+    apply(|| { scope { s => s.spawn(h) }; () })
+    v.push(3)
+    print(r)
+}
+fn main() { par(|| print(1)) }

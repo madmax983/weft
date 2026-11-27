@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKINNER, a function-value callee; old W0405, W0403): the form of n20 with the reference into a field of a struct.
+struct S { a: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let s0 = S { a: [1, 2], n: 0 }
+    let h = || s0.a.push(2)
+    apply(|| { let k = |f: fn()| { let r = &s0.a[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) })
+}

@@ -1,0 +1,8 @@
+// nref probe (refusal VALUE_TASKS of the fact generator, as main; clean): twin of n19: the reference is into another `Vec`.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let u = [7]
+    let h = || v.push(2)
+    apply(|| { let k = |w: &Vec<u64>| { let r = &w[0]; scope { s => s.spawn(h); () }; print(r) }; k(&u) })
+}

@@ -1,0 +1,11 @@
+// nref probe (full facts, W0301): two nested calls; main takes a reference between them, and the second task pushes.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = || v.push(3)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    let r = &v[0]
+    apply(|| { scope { s => s.spawn(k) }; () })
+    print(r)
+}

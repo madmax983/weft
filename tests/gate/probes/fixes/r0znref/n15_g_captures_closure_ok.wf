@@ -1,0 +1,9 @@
+// nref probe (refusal R-NKUSE; clean): the closure captures a second closure of main (a function value in a capture) and runs it before its task.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let k = || v.push(9)
+    let h = || print(v.len())
+    apply(|| { k(); scope { s => s.spawn(h) }; () })
+    print(v.len())
+}

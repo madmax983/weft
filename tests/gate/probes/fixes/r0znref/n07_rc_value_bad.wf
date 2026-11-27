@@ -1,0 +1,9 @@
+// nref probe (refusal R-NKVAL; W0405): the known value pushes through a captured `rc` handle; the closure reads the object through a second handle while the task runs.
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let a = Rc.new(R { items: [1], n: 0 })
+    let b = Rc.clone(&a)
+    let h = || a.items.push(1)
+    apply(|| { scope { s => s.spawn(h); print(b.items.len()) }; () })
+}

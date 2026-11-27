@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKINNER; old W0312): a call in the closure runs a wrapper of the known value as a task and gets a reference into the place that the value changes; the callee holds a reference across its task (issue #78 at an item slot in the closure).
+fn apply(f: fn()) { f() }
+fn par2(f: fn(), v: &Vec<u64>) { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { par2(|| h(), &v) })
+}

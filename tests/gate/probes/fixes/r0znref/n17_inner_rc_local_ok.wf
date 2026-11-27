@@ -1,0 +1,10 @@
+// nref probe (refusal R-NKINNER; clean): the closure makes an `rc` handle and gives it to a callee that runs the known value as a task. The refusal is by the type of the operand: a value with plain captures cannot reach the object.
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let c = Rc.new(R { items: [1] }); evil(h, c) })
+    print(v.len())
+}

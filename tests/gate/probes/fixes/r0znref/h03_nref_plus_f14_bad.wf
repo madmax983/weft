@@ -1,0 +1,20 @@
+// nref probe (R-NKAGREE, review round 2 of the stage): the nested slot of a known value next to the in-scope hole f14_slot_order_old1 of main. The facts of the nested slot are full and find no error, but the old pipeline rejects the program: the program keeps the fallback of main.
+fn apply(f: fn()) { f() }
+fn known() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || print(v.len())
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}
+fn mid(h: fn(), f: fn()) / async {
+    scope { s => s.spawn(f) }
+    scope { s => s.spawn(h) }
+}
+fn main() / async {
+    known()
+    let w = Vec.new()
+    w.push(1)
+    let a = &w[0]
+    mid(|| print(a), || w.push(2))
+}

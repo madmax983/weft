@@ -1,0 +1,11 @@
+// nref probe (refusal R-NKVAL, R-NONE; W0301): the value is a closure that a callee made with a reference capture; main holds a reference into the `Vec` across the call.
+fn apply(f: fn()) { f() }
+fn mkv(v: &Vec<u64>) -> fn() { || v.push(2) }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h0 = mkv(&v)
+    let h = h0
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}

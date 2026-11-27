@@ -1,0 +1,7 @@
+// nref probe (refusal R-NKINNER, a function-value callee; clean): twin of n21: the known value only reads the place.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || print(v[1])
+    apply(|| { let r = &v[0]; let k = |f: fn()| { scope { s => s.spawn(f); () }; print(r) }; k(h) })
+}

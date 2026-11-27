@@ -4525,16 +4525,17 @@ pub struct Pending {
     /// rejects the program too (the refusal R-WERR,
     /// `weft_check::check_analysis`).
     pub weak: Option<Box<IrFacts>>,
-    /// The program is in scope only by the self form of plan stage R0z C10
-    /// (R-SELF-ALONE, `clause::alone`): each note of the program is the
-    /// marker `clause::SELF_FORM`, and [`Pending::reason`] is the reason of
-    /// main. The `ir` facts are full. The check uses them in the same way as
+    /// The program is in scope only by the markers of plan stages R0z C10
+    /// and NREF (R-SELF-ALONE and R-NKALONE, `clause::alone`): each note of
+    /// the program is a marker (`clause::is_marker`: the self form, or the
+    /// nested slot of a known value in a body with a local that is not
+    /// plain), and [`Pending::reason`] is the reason of main. The `ir` facts are full. The check uses them in the same way as
     /// for each pending program, but when they find no error it uses them
     /// only if the old pipeline accepts the program too (the refusal
-    /// R-SELF-AGREE, `weft_check::check_analysis`). So the self form cannot
+    /// R-SELF-AGREE, `weft_check::check_analysis`). So a marker form cannot
     /// let an in-scope miss of the `ir` facts in another body of the program
     /// replace an error of the old pipeline.
-    pub self_form: bool,
+    pub markers_only: bool,
 }
 
 impl PartialEq for Pending {
@@ -4544,7 +4545,7 @@ impl PartialEq for Pending {
             && self.rule_g == other.rule_g
             && self.copy.is_some() == other.copy.is_some()
             && self.weak.is_some() == other.weak.is_some()
-            && self.self_form == other.self_form
+            && self.markers_only == other.markers_only
     }
 }
 
@@ -4746,13 +4747,13 @@ pub(crate) fn run(
     let z1 = crate::analysis::clause::take_z1_sink();
     // A program whose only notes are the markers of the self form of plan
     // stage R0z C10 has full facts (R-SELF-ALONE, `clause::alone`). It gets a
-    // pending record with the reason of main and `Pending::self_form`: the
+    // pending record with the reason of main and `Pending::markers_only`: the
     // check takes the `ir` facts only if they agree with the old pipeline
     // (R-SELF-AGREE). Else each marker is the reason of main, so the copy
     // views below and the fallback are those of main.
     let (pend, self_alone) = if first_ok {
         let raw = crate::analysis::clause::take_pending_raw();
-        let only = crate::analysis::clause::only_self_forms(&raw);
+        let only = crate::analysis::clause::only_markers(&raw);
         (crate::analysis::clause::alone(raw), only)
     } else {
         (crate::analysis::clause::take_pending(), false)
@@ -4764,7 +4765,7 @@ pub(crate) fn run(
             copy: None,
             rule_g: false,
             weak: None,
-            self_form: true,
+            markers_only: true,
         });
     }
     if let Some(u) = pend.first() {
@@ -4788,7 +4789,7 @@ pub(crate) fn run(
             copy,
             rule_g: false,
             weak: None,
-            self_form: false,
+            markers_only: false,
         });
     }
     let out = finish(
@@ -4897,7 +4898,7 @@ fn weak_or_rule_g(
                     copy: None,
                     rule_g: true,
                     weak: Some(w),
-                    self_form: false,
+                    markers_only: false,
                 });
             }
         }
@@ -5053,7 +5054,7 @@ fn rule_g(
         copy: None,
         rule_g: true,
         weak: None,
-        self_form: false,
+        markers_only: false,
     });
     (s, Some(out))
 }

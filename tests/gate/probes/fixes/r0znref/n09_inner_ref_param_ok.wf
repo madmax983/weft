@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKINNER; clean, old W0312): twin of n09: the callee takes no reference into the `Vec` before its task. The old pipeline gives W0312 (as main: the fallback).
+fn apply(f: fn()) { f() }
+fn par5(f: fn(), v: &Vec<u64>) { scope { s => s.spawn(f); () }; print(v[0]) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { par5(h, &v) })
+}

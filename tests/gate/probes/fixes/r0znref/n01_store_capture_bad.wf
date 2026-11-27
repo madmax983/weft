@@ -1,0 +1,10 @@
+// nref probe (refusal R-NKUSE, R-NKSTORE; W0301): the closure stores a reference into a captured reference before its task (issue #104); the known value pushes. R-NKSTORE refuses it when R-NKUSE is off.
+fn apply(f: fn()) { f() }
+fn main() {
+    let w = [1]
+    let u = [5]
+    let r = &u[0]
+    let h = || w.push(2)
+    apply(|| { r = &w[0]; scope { s => s.spawn(h); () } })
+    print(r)
+}

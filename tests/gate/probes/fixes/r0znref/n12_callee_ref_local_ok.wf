@@ -1,0 +1,8 @@
+// nref probe (refusal R-NREF of the callee; clean): the callee has a reference local of its own; the rule for the locals of the callee does not change.
+fn apply_r(f: fn()) { let u = [1]; let q = &u[0]; f(); print(q) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply_r(|| { scope { s => s.spawn(h) }; () })
+    print(v.len())
+}
