@@ -7376,3 +7376,210 @@ fn full_bodies(a: weft_sema::Analysis) -> Vec<weft_sema::BodyFacts> {
         _ => a.bodies,
     }
 }
+
+/// Plan stage R0z Q01: rule D, form 3 (a closure that a clause keeps across
+/// its `resume`). The run nodes that pass R-KEPT-SOLE and R-KEPT-LIVE
+/// (`analysis::clause::kept_nodes`), and the probes of
+/// `tests/gate/probes/fixes/r0zq01`.
+mod r0zq01 {
+    use std::collections::BTreeSet;
+
+    use weft_ir::{BlockId, BodyId, BodyKind, ClosureId, HandlerId};
+    use weft_sema::analysis::clause::{kept_nodes, Handlers};
+    use weft_sema::analysis::FnVal;
+
+    /// The source of the probe `path` of `tests/gate/probes`.
+    fn source(path: &str) -> String {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes")
+            .join(path);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    /// The IR of the probe `path`.
+    fn program(path: &str) -> weft_ir::Program {
+        let src = source(path);
+        let a = weft_sema::analyze_source(&src, weft_sema::Options::default())
+            .unwrap_or_else(|d| panic!("{path}: {}", d.message));
+        weft_sema::irbuild::build(&a).program
+    }
+
+    /// The reason of the fallback and the reason of the pending construct,
+    /// with the facts of the `ir` pipeline.
+    fn check(path: &str) -> (Option<String>, Option<String>) {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts: weft_sema::FactGen::Ir,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        let a = weft_sema::analyze_source(&src, opts)
+            .unwrap_or_else(|d| panic!("{path}: {}", d.message));
+        let s = a.ir_scope.expect("a scope");
+        (s.fallback, s.pending.map(|p| p.reason))
+    }
+
+    /// A clause body with one parameter of `p`, the first closure and the
+    /// first handler: the tables of the tests need only the ids.
+    fn parts(p: &weft_ir::Program) -> (BodyId, ClosureId, HandlerId) {
+        let cb = p
+            .bodies
+            .iter()
+            .position(|b| matches!(b.kind, BodyKind::Clause(..)) && b.params.len() == 1)
+            .map(|i| BodyId(u32::try_from(i).unwrap_or(u32::MAX)))
+            .expect("a clause with one parameter");
+        assert!(!p.closures.is_empty(), "a closure");
+        (cb, ClosureId(0), HandlerId(0))
+    }
+
+    /// Tables with one run node at `(cb, b1)`: the values `vals`, a dead
+    /// capability of closure `c` (capture 0, handler `h`), and, if `live`,
+    /// the record that the capture was live at a resume point of `cb`.
+    fn tables((cb, c, h): (BodyId, ClosureId, HandlerId), vals: &[FnVal], live: bool) -> Handlers {
+        let mut hx = Handlers::default();
+        let at = (cb, BlockId(1));
+        hx.run_values
+            .insert(at, vals.iter().cloned().collect::<BTreeSet<_>>());
+        hx.dead_caps.insert(at, BTreeSet::from([(c, 0, h)]));
+        if live {
+            hx.kept_caps.insert((cb, c, 0));
+        }
+        hx
+    }
+
+    /// R-KEPT-SOLE and R-KEPT-LIVE: a node passes only if each value of its
+    /// callee operand, over each visit, is a closure with a dead capability
+    /// that was live at a resume point of the clause.
+    #[test]
+    fn a_node_passes_only_with_closures_that_lost_their_capability() {
+        let p = program("fixes/r0zq01/q01_direct_bad.wf");
+        let (cb, c, h) = parts(&p);
+        let ok = kept_nodes(&p, &tables((cb, c, h), &[FnVal::Closure(c)], true));
+        assert_eq!(ok.len(), 1, "{ok:?}");
+        assert_eq!(ok[0].handlers, BTreeSet::from([h]));
+        // A second value of a later visit with no dead capability: a print
+        // closure, a parameter, a value that the analysis does not know.
+        let d = ClosureId(c.0 + 1);
+        for other in [
+            FnVal::Closure(d),
+            FnVal::Param(0),
+            FnVal::Unknown,
+            FnVal::Made(c),
+            FnVal::Capture(0),
+        ] {
+            let hx = tables((cb, c, h), &[FnVal::Closure(c), other.clone()], true);
+            assert!(kept_nodes(&p, &hx).is_empty(), "{other:?}");
+        }
+        // No value, or no record of the live capability at a resume point.
+        assert!(kept_nodes(&p, &tables((cb, c, h), &[], true)).is_empty());
+        assert!(kept_nodes(&p, &tables((cb, c, h), &[FnVal::Closure(c)], false)).is_empty());
+        // A record of a closure that is not a value of the node (a value
+        // that the value runs) does not count.
+        assert!(kept_nodes(&p, &tables((cb, c, h), &[FnVal::Closure(d)], true)).is_empty());
+        // A node in no clause.
+        let mut hx = tables((cb, c, h), &[FnVal::Closure(c)], true);
+        let main = p
+            .bodies
+            .iter()
+            .position(|b| matches!(b.kind, BodyKind::Fn(_)))
+            .map(|i| BodyId(u32::try_from(i).unwrap_or(u32::MAX)))
+            .expect("main");
+        let recs = hx.dead_caps.remove(&(cb, BlockId(1))).unwrap_or_default();
+        let vals = hx.run_values.remove(&(cb, BlockId(1))).unwrap_or_default();
+        hx.dead_caps.insert((main, BlockId(1)), recs);
+        hx.run_values.insert((main, BlockId(1)), vals);
+        assert!(kept_nodes(&p, &hx).is_empty());
+    }
+
+    /// The bad forms of the rule are in scope: the `ir` pipeline rejects
+    /// them with W0313 at the `handle` of `Note`, with no pending construct.
+    /// Row 25 of tier 1 of the census and the probe `a12_outer_keep_bad` of
+    /// plan stage R0z Z8 are of the form.
+    #[test]
+    fn the_kept_closures_are_in_scope() {
+        let mut paths: Vec<String> = [
+            "fixes/r0kb2/q01_85_after_resume_bad.wf",
+            "fixes/r0z8/a12_outer_keep_bad.wf",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+        for name in [
+            "q01_direct_bad",
+            "q02_clause_local_bad",
+            "q03_loop_bad",
+            "q04_two_closures_bad",
+            "q05_multi_bad",
+            "q06_multi_between_bad",
+            "q07_field_bad",
+            "q08_own_clause_bad",
+            "q10_outer_keep_bad",
+            "q11_get_channel_bad",
+            "q14_cond_direct_ok",
+            "q19_module_effect_bad",
+            "q25_generic_bad",
+            "q29_copied_handler_bad",
+            "q60_abort_rest_bad",
+            "q61_abort_callee_bad",
+            "q62_abort_a12_bad",
+            "q63_std_fail_rest_bad",
+        ] {
+            paths.push(format!("fixes/r0zq01/{name}.wf"));
+        }
+        for path in &paths {
+            let (fallback, pending) = check(path);
+            assert_eq!(fallback, None, "{path}");
+            assert!(
+                pending
+                    .as_deref()
+                    .is_none_or(|r| !r.contains("(stage F17)")),
+                "{path}: {pending:?}"
+            );
+        }
+    }
+
+    /// Each refusal keeps the note of main: a capability that leaves its
+    /// handler (stage F17), in the fallback or as a pending construct.
+    #[test]
+    fn the_refusals_keep_the_note_of_main() {
+        let mut paths = vec!["fixes/r0z8/c15_after_resume_bad.wf".to_string()];
+        for name in [
+            "q09_scope_resume_bad",
+            "q17_two_escapes_bad",
+            "q20_callee_runs_bad",
+            "q22_nested_app_bad",
+            "q23_visits_bad",
+            "q26_wrap_bad",
+            "q34_callee_print_ok",
+            "q35_closure_body_print_ok",
+            "q36_param_print_ok",
+            "q37_callee_param_ok",
+            "q38_closure_run_ok",
+            "q40_rescue_outer_ok",
+            "q41_rescue_caller_ok",
+            "q42_rescue_rec_ok",
+            "q43_rescue_rec_value_ok",
+            "q44_rescue_rec_closure_ok",
+            "q45_rescue_test_ok",
+            "q46_std_effect_ok",
+            "q47_vec_ok",
+            "q49_param_join_ok",
+            "q50_weak_upvar_ok",
+            "q51_weak_arg_ok",
+            "q52_lib_ok",
+            "q53_test_block_ok",
+            "q54_std_direct_ok",
+            "q60_abort_rest_ok",
+            "q60b_abort_rest_direct_ok",
+            "q61_abort_callee_ok",
+            "q62_abort_a12_ok",
+            "q63_std_fail_rest_ok",
+        ] {
+            paths.push(format!("fixes/r0zq01/{name}.wf"));
+        }
+        for path in &paths {
+            let (fallback, pending) = check(path);
+            let why = fallback.or(pending).unwrap_or_default();
+            assert!(why.contains("(stage F17)"), "{path}: {why}");
+        }
+    }
+}

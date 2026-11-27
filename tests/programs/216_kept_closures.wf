@@ -1,0 +1,60 @@
+// Plan stage R0z Q01: rule D, form 3. A clause of a handler outside the
+// handled body of `Note` gets a closure that performs `note`, and runs it
+// after its `resume`. The `resume` runs the rest of the handled body of the
+// clause to its end, so the handler of `Note` ended, and the perform finds
+// no handler: the closure left its handler (W0313 at the `handle` of
+// `Note`). The probes `tests/gate/probes/fixes/r0zq01/` run these forms
+// with `main`. Each function has its own effect: the rule refuses an effect
+// with a second handler in the program (R-KEPT-RESCUE).
+
+effect Note { fn note(x: u64) }
+
+effect Tell { fn tell(x: u64) }
+
+effect Say { fn say(x: u64) }
+
+effect Show { fn show(x: u64) }
+
+effect Run { fn run(f: fn()) }
+
+effect Run2 { multi fn run2(f: fn()) }
+
+// The clause runs its parameter after its `resume`.
+fn direct() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(1))   //~ W0313
+    }
+}
+
+// The clause copies its parameter into a local before its `resume`, and runs
+// the local after it.
+fn clause_local() {
+    handle Run { fn run(f) { let g = f
+            resume(())
+            g() } } in {
+        handle Tell { fn tell(x) { print(x); resume(()) } } in run(|| tell(2))   //~ W0313
+    }
+}
+
+// A `multi` operation: the clause runs `f` between its two `resume`s.
+fn multi_between() {
+    handle Run2 { fn run2(f) { resume(()); f(); resume(()) } } in {
+        handle Say { fn say(x) { print(x); resume(()) } } in run2(|| say(3))   //~ W0313
+    }
+}
+
+// Clean: the closure prints, and the clause runs it after its `resume`.
+fn prints() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Show { fn show(x) { print(x); resume(()) } } in {
+            show(4)
+            run(|| print(5))
+        }
+    }
+}
+
+// `main` runs only the clean case: each bad form faults (no handler for its
+// operation).
+fn main() {
+    prints()
+}

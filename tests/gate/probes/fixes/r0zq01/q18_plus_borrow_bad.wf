@@ -1,0 +1,20 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The direct form and a W0301 in another function. Main has it in scope
+// through the pending rule with W0301 only. Expected: W0301 and W0313 (the
+// old pipeline gives both). It faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn bad(world: &World) / mut(world.entities) {
+    let first = &world.entities[0]
+    world.entities.push(Entity { hp: 1 })
+    print(first.hp)
+}
+fn main() {
+    handle Run { fn run(f) { resume(())
+        f() } } in {
+        handle Note { fn note(x) { print(x)
+            resume(()) } } in run(|| note(2))
+    }
+}

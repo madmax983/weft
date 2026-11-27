@@ -1,0 +1,32 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-RESCUE (b): a handler of `GN` in a test block serves the
+// perform (`weft test` passes). Expected: the fallback with no error, as
+// main. No fault.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn work() / GN {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}
+fn main() { print(1) }
+test "the handler of the test serves the perform" {
+    handle GN {
+        fn get() { resume(|| print(9)) }
+        fn note(x) { print("test", x); resume(()) }
+        fn keep(f) { resume(()) }
+    } in { work() }
+}

@@ -325,6 +325,24 @@ pub struct Handlers {
     /// over the runs of the call. [`back_places`] adds them (a reference
     /// into a local of a clause, too).
     pub back_refs: BTreeMap<(BodyId, BlockId), BTreeSet<weft_facts::PlaceId>>,
+    /// R-KEPT-LIVE (plan stage R0z Q01, [`kept_nodes`]): the capability
+    /// captures that were live at a resume point of a clause, in a closure
+    /// that a local of the clause holds there ([`note_kept_caps`]). The
+    /// clause body, the closure and the index of the capture. The table only
+    /// grows in a run of the analysis.
+    pub kept_caps: BTreeSet<(BodyId, weft_ir::ClosureId, u32)>,
+    /// The run nodes where a closure performs through a capture whose
+    /// capability is not live, in a clause whose `handle` is outside the
+    /// handled body of the handler of the capture
+    /// (`transfer::note_dead_cap`): the closure, the index of the capture and
+    /// the handler, by the body and the block of the node. A union over the
+    /// visits of the node.
+    pub dead_caps: BTreeMap<(BodyId, BlockId), BTreeSet<DeadCap>>,
+    /// The function values of the callee operand of each call of a function
+    /// value in a clause (`transfer::note_run_values`), by the body and the
+    /// block of the node. A union over the visits of the node, so a value
+    /// of a later visit stays (R-KEPT-SOLE reads each one).
+    pub run_values: BTreeMap<(BodyId, BlockId), BTreeSet<super::FnVal>>,
 }
 
 /// How a closure that captures the capability of a handler leaves the
@@ -2043,6 +2061,130 @@ pub fn take_pending_escapes() -> Vec<(HandlerId, bool)> {
     PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 
+/// A run of a closure through a capture whose capability is not live
+/// ([`Handlers::dead_caps`]): the closure, the index of the capture and the
+/// handler of the capture.
+pub type DeadCap = (weft_ir::ClosureId, u32, HandlerId);
+
+/// One run node of a clause that runs only closures that perform through a
+/// dead capability (rule D, form 3, "kept across the resume"; plan stage R0z
+/// Q01, [`kept_nodes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptNode {
+    /// The body of the node.
+    pub body: BodyId,
+    /// The block of the node.
+    pub block: BlockId,
+    /// The handlers of the dead capabilities of the values of the node.
+    pub handlers: BTreeSet<HandlerId>,
+}
+
+/// Notes the capability captures that are live at a resume point of body
+/// `rb` in state `sr` (R-KEPT-LIVE, plan stage R0z Q01).
+///
+/// `rb` is a clause body, or a body inside a clause. For each local of a
+/// body inside that clause that holds a closure of the component in `sr`
+/// (also in a part of its value), each capability capture of the closure
+/// whose handled body runs there (`super::apply::live_cap`) goes into
+/// [`Handlers::kept_caps`]. The `resume` runs the rest of the handled body
+/// of the clause to its end, so a capability of a handler inside it is not
+/// live after the `resume`, and the local of the clause keeps the closure.
+pub fn note_kept_caps(cx: &mut Cx<'_>, rb: BodyId, sr: &State) {
+    let p = cx.p;
+    let Some(cb) = enclosing_clause(p, rb) else {
+        return;
+    };
+    let mut found = Vec::new();
+    for (k, t) in sr.trees() {
+        if !inside(p, k.0, cb) {
+            continue;
+        }
+        for f in t.flat().fns {
+            let super::FnVal::Closure(c) = f else {
+                continue;
+            };
+            let Some(decl) = p.closures.get(c.index()) else {
+                continue;
+            };
+            for (i, cap) in decl.captures.iter().enumerate() {
+                if cap.mode == weft_ir::CaptureMode::Cap
+                    && !super::apply::live_cap(cx, sr, c, i).is_empty()
+                {
+                    found.push((cb, c, u32::try_from(i).unwrap_or(u32::MAX)));
+                }
+            }
+        }
+    }
+    cx.hx.kept_caps.extend(found);
+}
+
+/// The run nodes of the tables `hx` that pass R-KEPT-SOLE and R-KEPT-LIVE
+/// (rule D, form 3; plan stage R0z Q01), after the last run of the analysis
+/// of a component.
+///
+/// A node passes if each function value of its callee operand
+/// ([`Handlers::run_values`], each visit) is a closure of the component that
+/// has a record of [`Handlers::dead_caps`] at the node whose capture was
+/// live at a resume point of the clause of the node
+/// ([`Handlers::kept_caps`]). Then the node runs only closures that perform
+/// through a capability that ended in the rest of the handled body. A value
+/// that is not such a closure (a parameter, a value that the analysis does
+/// not know, an item, a closure of a callee, a closure with no such record)
+/// can run with no fault, so the node does not pass. A record of a closure
+/// that is not a value of the callee operand (a value that a value runs)
+/// does not count. The handlers of a node are those of the records that
+/// count.
+pub fn kept_nodes(p: &Program, hx: &Handlers) -> Vec<KeptNode> {
+    let mut out = Vec::new();
+    for (&(body, block), recs) in &hx.dead_caps {
+        let (Some(vals), Some(cb)) = (hx.run_values.get(&(body, block)), enclosing_clause(p, body))
+        else {
+            continue;
+        };
+        let mut handlers = BTreeSet::new();
+        let all = !vals.is_empty()
+            && vals.iter().all(|v| {
+                let super::FnVal::Closure(c) = v else {
+                    return false;
+                };
+                let hs: Vec<HandlerId> = recs
+                    .iter()
+                    .filter(|(c2, k, _)| c2 == c && hx.kept_caps.contains(&(cb, *c, *k)))
+                    .map(|(_, _, h)| *h)
+                    .collect();
+                handlers.extend(hs.iter().copied());
+                !hs.is_empty()
+            });
+        if all {
+            out.push(KeptNode {
+                body,
+                block,
+                handlers,
+            });
+        }
+    }
+    out
+}
+
+thread_local! {
+    /// The nodes of [`kept_nodes`] of the body that the fact generator
+    /// emitted last ([`sink_kept`], [`take_kept`]).
+    static KEPT: std::cell::RefCell<Vec<KeptNode>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Adds the nodes of [`kept_nodes`] of a body (`crate::factgen::emit_parts`).
+///
+/// The caller of the emit takes them ([`take_kept`]) after each body, so
+/// the nodes of a round of the fixpoint do not stay for the next one.
+pub fn sink_kept(nodes: Vec<KeptNode>) {
+    KEPT.with(|k| k.borrow_mut().extend(nodes));
+}
+
+/// The nodes of [`sink_kept`] since the last call, which clears them.
+pub fn take_kept() -> Vec<KeptNode> {
+    KEPT.with(|k| std::mem::take(&mut *k.borrow_mut()))
+}
+
 thread_local! {
     /// The constructs that the facts do not model in the program of the
     /// fact generator now (stage R0g): the `ir` pipeline checks such a
@@ -2423,6 +2565,7 @@ fn post_seeds(
         else {
             continue;
         };
+        note_kept_caps(cx, *cb, sr);
         let mut s = sr.clone();
         resume_with(cx, *cb, &mut s, (kont, arg, dest), Some(exit), resumed)?;
         by.entry(*cb).or_default().push((*next, s));

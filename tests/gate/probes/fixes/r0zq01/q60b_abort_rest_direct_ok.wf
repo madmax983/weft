@@ -1,0 +1,16 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-END: the direct twin of q60 (no `Get` channel). Clean;
+// the old pipeline rejects it (W0313). Expected: the fallback, as main.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Fail { fn fail() }
+fn main() {
+    handle Fail { fn fail() { print(5) } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in {
+                run(|| note(1))
+                fail()
+            }
+        }
+    }
+}

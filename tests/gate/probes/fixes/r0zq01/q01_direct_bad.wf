@@ -1,0 +1,11 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The clause of `Run` runs `f` after its `resume`. `f` performs through the
+// handler of `Note`, which ended in the rest of the handled body of `Run`.
+// Expected: W0313 in scope. It faults: no handler for `Note.note`.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}

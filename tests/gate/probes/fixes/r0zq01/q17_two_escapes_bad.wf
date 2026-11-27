@@ -1,0 +1,25 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal (each note or none): two escapes in one function. The clause of
+// `Run` keeps a closure of `Note`. The clause of `Run2` gets a value out of a
+// `Vec` that holds a closure of `Note2` and a print closure (R-KEPT-SOLE
+// fails, the note stays). With one W0313 the pending rule would check the
+// program in scope with the W0313 of `Note` only. Expected: the fallback, as
+// main (the old pipeline gives W0313 for both handlers). It faults.
+effect Note { fn note(x: u64) }
+effect Note2 { fn note2(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Run2 { fn run2(f: fn()) }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+    handle Run2 { fn run2(f) { resume(()); f() } } in {
+        handle Note2 { fn note2(x) { print(x); resume(()) } } in {
+            let v: Vec<fn()> = Vec.new()
+            v.push(|| note2(3))
+            v.push(|| print(1))
+            let b = v[1]
+            run2(b)
+        }
+    }
+}

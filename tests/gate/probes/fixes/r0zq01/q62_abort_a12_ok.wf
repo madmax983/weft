@@ -1,0 +1,28 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-END: the form of q10 (a12); the inner handled body ends
+// with an abort of the `Fail` handler outside both. Expected: the fallback,
+// as main (the old pipeline accepts it). No fault.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+effect Fail { fn fail() }
+fn main() {
+    handle Fail { fn fail() { print(5) } } in {
+        handle GN {
+            fn get() { resume(|| print(0)) }
+            fn note(x) { print("outer", x); resume(()) }
+            fn keep(f) { resume(()); f() }
+        } in {
+            handle GN {
+                fn get() { resume(|| note(1)) }
+                fn note(x) { print("inner", x); resume(()) }
+            } in {
+                let f = get()
+                keep(f)
+                fail()
+            }
+        }
+    }
+}

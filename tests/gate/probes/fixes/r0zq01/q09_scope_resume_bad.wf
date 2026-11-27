@@ -1,0 +1,12 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The `resume` is in a scope body of the clause (plan stage R0z Z5); the
+// clause runs `f` after the scope. Expected: rejected, in scope or by the
+// old pipeline. It faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() / async {
+    handle Run { fn run(f) { scope { s => resume(()) }
+        f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}

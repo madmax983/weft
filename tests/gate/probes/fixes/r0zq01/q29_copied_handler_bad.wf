@@ -1,0 +1,18 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The function `form` performs `give` with a function value to a handler of
+// `main`. The facts of the program with no copies have full facts for it,
+// with one handler of `Note`, so the rule gives W0313 there (main keeps the
+// fallback; the old pipeline rejects it too). Expected: W0313 in scope. It
+// faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Give { fn give(f: fn()) }
+fn form() / Give {
+    give(|| print(1))
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}
+fn main() {
+    handle Give { fn give(f) { f(); resume(()) } } in form()
+}

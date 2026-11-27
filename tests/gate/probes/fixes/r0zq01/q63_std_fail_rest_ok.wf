@@ -1,0 +1,20 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-END: q60 with the standard effect `Fail` (the usual
+// exception form). Expected: the fallback, as main (the old pipeline accepts
+// it). No fault.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Fail { fn fail(m) { print("caught {m}") } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in {
+                handle Get { fn get() { resume(|| note(1)) } } in {
+                    let f = get()
+                    run(f)
+                    fail("stop")
+                }
+            }
+        }
+    }
+}

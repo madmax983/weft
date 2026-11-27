@@ -2178,6 +2178,63 @@ pub(crate) fn note_task_escapes(cx: &mut Cx<'_>, body: BodyId, apps: &[Applied])
     }
 }
 
+/// Notes a run of closure `c` at block `block` of body `body` that performs
+/// through its capture `k` of the capability of handler `h`, where the
+/// capability is not live (rule D, form 3, "kept across the resume"; plan
+/// stage R0z Q01, `clause::kept_nodes`).
+///
+/// Only in a clause whose `handle` is outside the handled body of `h`
+/// ([`clause_outside`]): the rule of the run before the `resume`
+/// ([`check_cap_apps`]), which gives W0313 while the capability is live.
+fn note_dead_cap(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, weft_ir::BlockId),
+    c: Option<weft_ir::ClosureId>,
+    k: u32,
+    h: weft_ir::HandlerId,
+) {
+    let Some(c) = c else { return };
+    if clause_outside(cx.p, body, h) {
+        cx.hx
+            .dead_caps
+            .entry((body, block))
+            .or_default()
+            .insert((c, k, h));
+    }
+}
+
+/// Notes the function values of the callee operand `callee` of the call of
+/// a function value at block `block` of body `body`, in state `st` before
+/// the call (R-KEPT-SOLE, plan stage R0z Q01; `clause::Handlers::run_values`).
+///
+/// Only for a node in a clause of a program with handlers. A callee with no
+/// function value that the analysis follows is a value that it does not
+/// know, as in [`value_out_ty`].
+///
+/// # Errors
+///
+/// The errors of α.
+fn note_run_values(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, weft_ir::BlockId),
+    st: &State,
+    callee: &Operand,
+) -> Result<(), AlphaError> {
+    if cx.p.handlers.is_empty() || super::clause::enclosing_clause(cx.p, body).is_none() {
+        return Ok(());
+    }
+    let mut fns = operand(cx, body, st, callee)?.flat().fns;
+    if fns.is_empty() {
+        fns.insert(FnVal::Unknown);
+    }
+    cx.hx
+        .run_values
+        .entry((body, block))
+        .or_default()
+        .extend(fns);
+    Ok(())
+}
+
 /// True if body `x` is body `a` or a body inside it (through the parent
 /// chain).
 fn lexically_inside(p: &Program, x: BodyId, a: BodyId) -> bool {
@@ -2238,6 +2295,7 @@ fn check_cap_apps(
                     return Err(later);
                 };
                 super::clause::note_pending_escape(h, false);
+                note_dead_cap(cx, (body, block), a.closure, k, h);
                 continue;
             }
             let Some(t) =
@@ -7527,6 +7585,7 @@ fn call_value(
     dest: &Place,
 ) -> Result<(), AlphaError> {
     let fns = args_linear(cx, body, st, args)?;
+    note_run_values(cx, (body, block), st, callee)?;
     let out = value_out(cx, body, block, st, callee, args, dest)?;
     // The capture slots of the node (plan stage R0z Z9c-B, part 1): the
     // fact generator makes their task nodes after the last run of the
