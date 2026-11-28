@@ -1,0 +1,19 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The bad twin of q63: the handler of the standard `Fail` is there, but no
+// code fails. Expected: W0313 in scope (the old pipeline misses it). It
+// faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Fail { fn fail(m) { print("caught {m}") } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in {
+                handle Get { fn get() { resume(|| note(1)) } } in {
+                    let f = get()
+                    run(f)
+                }
+            }
+        }
+    }
+}

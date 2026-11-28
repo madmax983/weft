@@ -6425,7 +6425,9 @@ clause held the closure with a live capability at a resume point (R-KEPT-LIVE); 
 other handler can serve the perform (R-KEPT-RESCUE: a user effect, no other handler of
 the effect in the program but those inside the handled body of `h`, a function of the
 site that cannot run again while it runs, a binary; it goes in plan stage DEADCAP,
-which makes a perform through a capability whose handler ended a fault of the run).
+which makes a perform through a capability whose handler ended a fault of the run);
+and no code of the program can abort the clause or the rest of the handled body of its
+handler past that handler (R-KEPT-END: else the `resume` can never return).
 Each pending escape that no
 diagnostic reports must pass, else the rule gives nothing and the notes stay. A program
 that main accepts in scope does not change; a program that the pending rule rejects in

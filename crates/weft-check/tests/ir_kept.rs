@@ -49,10 +49,6 @@ fn result(src: &str) -> (Vec<String>, Option<String>) {
 /// The probes of the stage.
 const PROBES: &str = "tests/gate/probes/fixes/r0zq01";
 
-/// The programs of the stage that are not probes of the gate (their gate
-/// class would be `new-fp` or `lost-clean`, also on main).
-const DATA: &str = "crates/weft-check/tests/data/handlers/q01";
-
 /// Each program, the codes of main and the codes of the stage. Each program
 /// is in scope with the stage.
 const IN_SCOPE: &[(&str, &[&str], &[&str])] = &[
@@ -77,23 +73,28 @@ const IN_SCOPE: &[(&str, &[&str], &[&str])] = &[
     ("PROBES/q06_multi_between_bad.wf", &[], &["W0313"]),
     ("PROBES/q07_field_bad.wf", &[], &["W0313"]),
     ("PROBES/q08_own_clause_bad.wf", &[], &["W0313"]),
-    ("PROBES/q09_scope_resume_bad.wf", &[], &["W0313"]),
     ("PROBES/q10_outer_keep_bad.wf", &[], &["W0313"]),
     ("PROBES/q11_get_channel_bad.wf", &[], &["W0313"]),
     ("PROBES/q14_cond_direct_ok.wf", &[], &["W0313"]),
     ("PROBES/q19_module_effect_bad.wf", &[], &["W0313"]),
     ("PROBES/q25_generic_bad.wf", &[], &["W0313"]),
+    // The bad twins of the refusal R-KEPT-END: the rest of the handled
+    // body ends.
+    ("PROBES/q60_abort_rest_bad.wf", &[], &["W0313"]),
+    ("PROBES/q61_abort_callee_bad.wf", &[], &["W0313"]),
+    ("PROBES/q62_abort_a12_bad.wf", &[], &["W0313"]),
+    ("PROBES/q63_std_fail_rest_bad.wf", &[], &["W0313"]),
     ("PROBES/q29_copied_handler_bad.wf", &[], &["W0313"]),
     // Clean only by a run-time value (the old pipeline accepts them). Main
     // rejects the twins before the `resume` in scope.
-    ("DATA/q12_cond_closure_ok.wf", &[], &["W0313"]),
-    ("DATA/q13_cond_run_ok.wf", &[], &["W0313"]),
+    ("PROBES/q12_cond_closure_ok.wf", &[], &["W0313"]),
+    ("PROBES/q13_cond_run_ok.wf", &[], &["W0313"]),
     (
-        "DATA/q12b_cond_closure_before_ok.wf",
+        "PROBES/q12b_cond_closure_before_ok.wf",
         &["W0313"],
         &["W0313"],
     ),
-    ("DATA/q13b_cond_run_before_ok.wf", &["W0313"], &["W0313"]),
+    ("PROBES/q13b_cond_run_before_ok.wf", &["W0313"], &["W0313"]),
     // In scope on main through the pending rule: the codes of main stay,
     // and W0313 comes in addition.
     (
@@ -114,9 +115,9 @@ const IN_SCOPE: &[(&str, &[&str], &[&str])] = &[
     // Clean, in scope on main: no change.
     ("PROBES/q01_direct_ok.wf", &[], &[]),
     ("PROBES/q33_note_outside_ok.wf", &[], &[]),
-    ("DATA/q30_never_runs_ok.wf", &[], &[]),
-    ("DATA/q31_two_params_ok.wf", &[], &[]),
-    ("DATA/q32_rewritten_ok.wf", &[], &[]),
+    ("PROBES/q30_never_runs_ok.wf", &[], &[]),
+    ("PROBES/q31_two_params_ok.wf", &[], &[]),
+    ("PROBES/q32_rewritten_ok.wf", &[], &[]),
     // The corpus program of the stage.
     (
         "tests/programs/215_kept_closures.wf",
@@ -128,7 +129,7 @@ const IN_SCOPE: &[(&str, &[&str], &[&str])] = &[
 #[test]
 fn the_kept_closures_are_rejected_in_scope_and_the_codes_of_main_stay() {
     for (path, main, now) in IN_SCOPE {
-        let path = path.replace("PROBES", PROBES).replace("DATA", DATA);
+        let path = path.replace("PROBES", PROBES);
         let (codes, fallback) = result(&read(&path));
         assert_eq!(fallback, None, "{path}: in scope");
         assert_eq!(codes, *now, "{path}");

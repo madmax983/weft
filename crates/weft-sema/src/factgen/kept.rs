@@ -24,9 +24,11 @@
 //! condition that fails keeps the note, so the program keeps its result of
 //! before (the pending rule of stage R0g).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use weft_ir::{BodyId, BodyKind, HandlerId, Program};
+use weft_ir::{
+    BodyId, BodyKind, Callee, CapOperand, EffectId, HandlerId, OpIdx, Program, TermKind,
+};
 use weft_syntax::diag::{Diagnostic, Severity};
 
 use super::{checks, Input};
@@ -98,17 +100,128 @@ fn rescue_free(input: &Input<'_>, h: HandlerId) -> bool {
     alone && !super::instantiate::reentrant_site(p, tys, h)
 }
 
+/// R-KEPT-END (the review of Q01, round 1, class (iii)): true if no code of
+/// program `p` can abort the run of clause `cb` or of the rest of the
+/// handled body of its handler past that handler.
+///
+/// The code of the clause after its `resume` runs only when the rest of the
+/// handled body ends. If the rest (or the clause before its `resume`) always
+/// aborts to a handler outside, the run node never runs, and the program is
+/// clean. The facts do not show such an abort: the analysis gives the end of
+/// the handled body a state also when only an abort leaves it. So the test
+/// is fail-closed and static, over each body of the program:
+///
+/// - an abort to a handler: a perform of an operation whose clause can end
+///   with no `resume` (`clause::lands`), of a handler that is not inside the
+///   handled body of the handler of `cb` ([`handler_inside`]; such a clause
+///   ends at its `handle`, outside). The test compares the effect and the
+///   operation, not the handler: a perform of an operation of the effect, of
+///   any handler, is a refusal.
+/// - a failure: a perform of the standard `Fail`, a call of a function with
+///   no body whose stated row is not empty or not known (the runtime raises a
+///   failure in a read of a file or a `join`), and each terminator of a task
+///   or a scope.
+///
+/// A perform whose effect is not known is a refusal too.
+fn rest_ends(p: &Program, tys: &weft_ir::TyTable, cb: BodyId) -> bool {
+    let Some(BodyKind::Clause(hc, _)) = p.body(cb).map(|b| b.kind) else {
+        return false;
+    };
+    let Some(hd) = p.handlers.get(hc.index()) else {
+        return false;
+    };
+    let mut landing: BTreeSet<(EffectId, OpIdx)> = BTreeSet::new();
+    for (i, g) in p.handlers.iter().enumerate() {
+        let gid = HandlerId(u32::try_from(i).unwrap_or(u32::MAX));
+        if handler_inside(p, gid, hd.handled) {
+            continue;
+        }
+        for &(op, c) in &g.clauses {
+            if crate::analysis::clause::lands(p, c) {
+                landing.insert((g.effect, op));
+            }
+        }
+    }
+    p.bodies.iter().enumerate().all(|(i, b)| {
+        let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+        b.blocks
+            .iter()
+            .filter(|blk| !blk.cleanup)
+            .all(|blk| ends_term(p, tys, id, &blk.term.kind, &landing))
+    })
+}
+
+/// True if terminator `t` of body `b` cannot abort past a handler
+/// ([`rest_ends`]): `landing` holds the operations whose clause can end with
+/// no `resume`.
+fn ends_term(
+    p: &Program,
+    tys: &weft_ir::TyTable,
+    b: BodyId,
+    t: &TermKind,
+    landing: &BTreeSet<(EffectId, OpIdx)>,
+) -> bool {
+    let fail = |e: EffectId| {
+        tys.effects()
+            .get(e.index())
+            .is_none_or(|x| x.identity == super::frames::FAIL)
+    };
+    match t {
+        TermKind::Goto(_)
+        | TermKind::Switch { .. }
+        | TermKind::Return
+        | TermKind::Unreachable
+        | TermKind::UnwindExit
+        | TermKind::Assert { .. }
+        | TermKind::IterNext { .. }
+        | TermKind::Resume { .. }
+        | TermKind::Handle { .. }
+        // A function value runs a body of the program, and the test reads
+        // each body.
+        | TermKind::Call {
+            callee: Callee::Value(_),
+            ..
+        } => true,
+        TermKind::Perform { cap, op, .. } => {
+            let e = match cap {
+                CapOperand::Row(e) => Some(*e),
+                CapOperand::Local(c) => crate::analysis::clause::cap_handler(p, b, c)
+                    .and_then(|h| p.handlers.get(h.index()))
+                    .map(|d| d.effect)
+                    .or_else(|| crate::analysis::clause::captured_cap(p, tys, b, c).map(|x| x.1)),
+            };
+            e.is_some_and(|e| !fail(e) && !landing.contains(&(e, *op)))
+        }
+        TermKind::Call {
+            callee: Callee::Fn(f, _),
+            ..
+        } => p
+            .fns
+            .get(f.index())
+            .is_some_and(|d| d.body.is_some() || d.stated_row.as_ref().is_some_and(Vec::is_empty)),
+        _ => false,
+    }
+}
+
 /// The handlers of the nodes `nodes` that get W0313: the handlers of each
-/// node whose handlers all pass R-KEPT-RESCUE. One node is sufficient for a
-/// handler; a node of the same handler that does not pass is no veto.
+/// node whose handlers all pass R-KEPT-RESCUE and whose clause passes
+/// R-KEPT-END ([`rest_ends`]). One node is sufficient for a handler; a node
+/// of the same handler that does not pass is no veto.
 fn kept_handlers(input: &Input<'_>, nodes: &[KeptNode]) -> Vec<HandlerId> {
+    let p = &input.built.program;
     let mut free: BTreeMap<HandlerId, bool> = BTreeMap::new();
+    let mut ends: BTreeMap<BodyId, bool> = BTreeMap::new();
     let mut out = Vec::new();
     for n in nodes {
         let mut all = !n.handlers.is_empty();
         for &h in &n.handlers {
             all &= *free.entry(h).or_insert_with(|| rescue_free(input, h));
         }
+        all &= crate::analysis::clause::enclosing_clause(p, n.body).is_some_and(|cb| {
+            *ends
+                .entry(cb)
+                .or_insert_with(|| rest_ends(p, &input.built.tys, cb))
+        });
         if all {
             out.extend(n.handlers.iter().copied());
         }
@@ -272,6 +385,46 @@ mod tests {
         );
         // A run in a task (W0314) is not a note of the rule.
         assert!(reports(&b.program, &[(note, true)], &[note], |h| w0313(&b, h)).is_empty());
+    }
+
+    /// The clause of `run` in `b`.
+    fn run_clause(b: &crate::irbuild::Built) -> BodyId {
+        let run = handler_of(b, "Run");
+        b.program.handlers[run.index()].clauses[0].1
+    }
+
+    #[test]
+    fn the_rest_must_end_with_no_abort_past_the_handler() {
+        let b = built(FORM);
+        assert!(rest_ends(&b.program, &b.tys, run_clause(&b)));
+        // A clause of a handler outside with no `resume`, and a perform of
+        // its operation in the rest (review round 1, class (iii)).
+        let abort = FORM
+            .replace("effect Run", "effect Stop { fn stop() }\neffect Run")
+            .replace(
+                "    handle Run",
+                "    handle Stop { fn stop() { print(5) } } in {\n    handle Run",
+            )
+            .replace("in run(|| note(2))", "in { run(|| note(2)); stop() }")
+            .replace("    }\n}\n", "    }\n    }\n}\n");
+        let b = built(&abort);
+        assert!(!rest_ends(&b.program, &b.tys, run_clause(&b)), "{abort}");
+        // The handler with no perform of its operation: the rest ends.
+        let quiet = abort.replace("; stop() }", " }");
+        let b = built(&quiet);
+        assert!(rest_ends(&b.program, &b.tys, run_clause(&b)), "{quiet}");
+        // The standard `Fail`: a perform of it is a refusal.
+        let fail = FORM
+            .replace(
+                "    handle Run",
+                "    handle Fail { fn fail(m) { print(m) } } in {\n    handle Run",
+            )
+            .replace("in run(|| note(2))", "in { run(|| note(2)); fail(\"x\") }")
+            .replace("    }\n}\n", "    }\n    }\n}\n");
+        let b = built(&fail);
+        assert!(!rest_ends(&b.program, &b.tys, run_clause(&b)), "{fail}");
+        // A body that is not a clause.
+        assert!(!rest_ends(&b.program, &b.tys, BodyId(0)));
     }
 
     #[test]

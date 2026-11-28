@@ -8250,7 +8250,8 @@ Q01 as built (rule D, form 3: a capability closure that a clause keeps across it
 `docs/ir.md` 6.9, "As built (plan stage R0z Q01)"; the design: `weft-work/q01/design.md`,
 its reviews `q01/design-review.json` and the decisions `weft-work/decisions/q01.md`; the work
 files: `weft-work/q01/` outside the repository, binaries `q01/bin/weft-q01`,
-`weft-gate-q01`; main is 565a57e, `main/bin/weft-main`, `weft-gate-main`; the probes:
+`weft-gate-q01`; main is a52814d (after I94), `main2/bin/weft-main`, `weft-gate-main`;
+the first build was on 565a57e; the review of round 1: `q01/rev1/review.json`; the probes:
 `tests/gate/probes/fixes/r0zq01/`):
 
 - The cause on main. Row 25 of tier 1 (`fixes/r0kb2/q01_85_after_resume_bad`): with the
@@ -8306,6 +8307,21 @@ files: `weft-work/q01/` outside the repository, binaries `q01/bin/weft-q01`,
     function item value, a closure body), `q45` (a handler of a test block), `q46`,
     `q54` (the root handler of `log`), `q52` (library mode), `q53` (the site in a test
     block), and `q24` (a handler in a closure body; it faults already).
+  - R-KEPT-END (`kept::rest_ends`, the review of round 1, class (iii)): no code of the
+    program can abort the run of the clause or of the rest of the handled body of its
+    handler past that handler. If the rest always aborts (a clause of a handler outside
+    with no `resume`, the standard `Fail`, an abort in a callee), the `resume` never
+    returns and the node never runs, but the analysis gives the end of the handled body a
+    state all the same. The test is static and fail-closed, over each body of the
+    program: no perform of an operation whose clause can end with no `resume`
+    (`clause::lands`) of a handler that is not inside the handled body of the handler of
+    the clause (by effect and operation, not by handler); no perform of the standard
+    `Fail`, no call of a function with no body whose stated row is not empty or not
+    known, no terminator of a task or a scope, and no perform whose effect is not known.
+    The probes: `q60` to `q63` (the forms `a01`, `a09`, `a19`, `a25` of the red team; each
+    keeps the fallback of main) and their bad twins `q60` to `q63_..._bad` (no abort: W0313
+    in scope); `q60b` is the direct twin (clean; the old pipeline rejects it, as main).
+    `q09` (a `scope` in the clause) now keeps the fallback by this test.
   - Each note or none (`kept::reports`): each pending escape that no diagnostic reports
     must have no task flag and a handler that passes; each one gets its W0313 (one for one
     `handle` span), else none does. With one W0313 and a note that stays, the pending
@@ -8326,11 +8342,13 @@ files: `weft-work/q01/` outside the repository, binaries `q01/bin/weft-q01`,
   main gives to the old pipeline. Two classes of them were accepted by the old pipeline
   (the decisions): (i) the form of `a12_outer_keep_bad`, where the closure comes through
   the result of a perform (it faults; the entry `R0z8-OUTER-KEEP` goes); (ii) the twins
-  that are clean only by a run-time value (`crates/weft-check/tests/data/handlers/q01/q12`,
-  `q13`). Main rejects their twins before the `resume` in scope (`q12b`, `q13b`). These
-  four are not probes of the gate (their class is `new-fp` there, also on main for the `b`
-  twins), and nor are `q30` to `q32` (`lost-clean` on main too).
-- The probes, before the product code, in `fixes/r0zq01` (51 files), with the forms of the
+  that are clean only by a run-time value (`q12`, `q13`). Main rejects their twins before
+  the `resume` in scope (`q12b`, `q13b`). The four are probes with one `new-fp` entry,
+  reason class `stricter`, signed by the red team of round 1; a decision of the user
+  makes such a row not count toward the 0.1 % share (the gate commit before this stage,
+  2.5). `q30` to `q32` are probes with one `lost-clean` entry signed by both reviewers of
+  round 1 (`lost-clean` on main too).
+- The probes, before the product code, in `fixes/r0zq01` (67 files after review round 1), with the forms of the
   design and of its two reviews: the bad forms in scope (direct, a local of the clause, a
   loop, two closures, `multi` after and between the `resume`s, a field, the clause of the
   handler itself, a `resume` in a scope body, the result-of-perform channel `q10`, `q11`, a
@@ -8343,34 +8361,53 @@ files: `weft-work/q01/` outside the repository, binaries `q01/bin/weft-q01`,
   `q51`), the forms that main rejects in scope already (`q21`, `q27`), and `q29` (a call
   through the row with no copy: the view with no copies has one handler of `Note`). Each bad
   twin faults under the oracle. `q28` (the handlers in a clause of `Q` that resumes inside
-  the handled body of `Note`) leaves the fallback (it faults; the old pipeline misses it).
+  the handled body of `Note`) left the fallback in the first build; with R-KEPT-END it keeps
+  the fallback of main (it faults, and the old pipeline misses it: ledger
+  `R0zQ01-CLAUSE-REENTRY`).
   The corpus program `tests/programs/215_kept_closures.wf` (three bad forms and a clean
   case; one effect for each function, because of R-KEPT-RESCUE (b); `main` runs the clean
   case only, as the static corpus run asks). Tests:
   `crates/weft-check/tests/ir_kept.rs` (the codes of main are a part of the codes of the
   stage), `analysis_units` `r0zq01::`, and the unit tests of `factgen::kept`.
-- Census. Tier 1 (6478 files, `check` with both binaries): 352 fallbacks with main, 350
-  with Q01 (row 25 and `fixes/r0z8/a12_outer_keep_bad` leave it), and no other row changes
-  its codes, its lines or its scope. The 59 new files (the probes, the test data, the
-  corpus program): 45 fallbacks with main, 26 with Q01. Tier 2 (57393 files): 6
-  fallbacks with both, and no row changes (the only difference is a time-out of
-  `r3/quality/big/all.wf` on main under load).
+- Census (`check` with both binaries; main is a52814d). Tier 1: of the 6506 files of
+  main, 356 fallbacks with main and 354 with Q01 (row 25 and
+  `fixes/r0z8/a12_outer_keep_bad` leave it), and no other file changes its codes, its
+  lines or its scope. The 68 new files (the probes, the corpus program): 54 fallbacks with
+  main, 33 with Q01. Tier 2 (57393 files): 6
+  fallbacks with both, and no row changes (only a time-out of
+  `verify/s5/S5c_diff/scale/h8000.wf` on main under load).
 - Deviations from the reviewed design: (1) each note or none, in place of "give the W0313
   and keep the F17 note" of the review (that form loses the second W0313 of `q17` through
   the pending rule); (2) R-KEPT-SOLE reads the values of the run of the function, not of
   the facts of a clause body, where `FnVal::Param` is always a value (with it no form of
   the rule fires; it is not the loosening of section 10 of the design, which is not built);
-  (3) the class (ii) twins and the `lost-clean` twins are test data, not probes, because the
-  share of `new-fp` of the probes is at its limit; (4) K5 stays, and goes in stage DEADCAP.
-- Gates (binaries `q01/bin`): tier 1 0 blockers (6530 programs: same 4945, fixed 436,
-  new-fp 1, lost-clean 165, as main but the new rows), sigdiff 0 rows with no entry, the
-  fact oracle 0 failures; tier 2 0 blockers (the oracle cache of main: no change of the
-  interpreter). `ev.sh` on the 62 files of the stage: no new `HOLE`; the new `FP-IR` rows
-  are `q12`, `q13` (class (ii), test data); `fo.sh` (three configurations) on the 21 files
-  that leave the fallback: no failure of the fact oracle (each bad twin faults as it
-  should; the clean runs are `q12`, `q13`, `q14` and the corpus program). Ledger: `R0z8-OUTER-KEEP` goes; new entries: `changed` for `q16`, `sig` for row
-  25 (`pins`, `ret`, `ret_refs`, as its twin `q01b`) and for `q09` (`raises` of a scope
-  with no task), `open-old` `R0zQ01-CLOSURE-HANDLER` for `q24`. No `lost-clean` entry.
+  (3) R-KEPT-END is new (review round 1); (4) K5 stays, and goes in stage DEADCAP.
+- Gates (binaries `q01/bin`, on a52814d): tier 1 0 blockers (6574 programs: same 4978,
+  fixed 439, new-fp 5 (1 of main and the 4 signed `stricter` rows, which do not count
+  toward the share), lost-clean 168), sigdiff 0 rows with no entry, the fact oracle 0
+  failures; tier 2: GATE_T2. `ev.sh` with both binaries on the probes of the stage, rows 25,
+  a12, c15, the corpus program and the programs of review round 1 (`rev1/red`, `rev1/p`):
+  no new `HOLE`; the new `FP-IR` rows are `q12`, `q13` (class (ii)); the red-team rows
+  `a01`, `a09`, `a19`, `a25` keep the result of main; `a17`, `a18` (W0315 of main) get
+  W0313 in addition; `h03` leaves the fallback (it faults). `fo.sh` (three configurations)
+  on the 23 files that leave the fallback: no failure of the fact oracle. Ledger:
+  `R0z8-OUTER-KEEP` goes; new entries: `changed` for `q16`, `sig` for row 25 (`pins`,
+  `ret`, `ret_refs`, as its twin `q01b`), `open-old` `R0zQ01-CLOSURE-HANDLER` for `q24`
+  and `R0zQ01-CLAUSE-REENTRY` for `q28`, `lost-clean` `R0zQ01-KEPT-CLEAN` for `q30` to
+  `q32` (signed by both reviewers of round 1), `new-fp` `stricter` for `q12`, `q12b`,
+  `q13`, `q13b` (signed by the red team of round 1).
+- Holes that main has too (each one for its own fix stage; issue #78): `q28` (ledger
+  `R0zQ01-CLAUSE-REENTRY`, refused by R-KEPT-END); `q24` (a handler of
+  `GN` in a closure body inside the outer handled body, the a12 channel: fb-miss, ledger
+  `R0zQ01-CLOSURE-HANDLER`); `weft-work/q01/rev1/red/h01_unrelated_handler_bad.wf` (the
+  form of `q10` and a second handler of `GN` in a function `unrelated` that the program
+  calls before: R-KEPT-RESCUE (b) refuses, the old pipeline accepts it, it faults);
+  `rev1/red/h02_get_channel_unrelated_bad.wf` (the same with the form of `q11` and
+  `Note`). They close with stage DEADCAP (K5 goes) or with a finer R-KEPT-RESCUE (b).
+  False positives that main has too (issue #79): `rev1/red/a08_a12_abort_ok.wf`,
+  `rev1/red/a12_clause_local_closure_ok.wf`, `rev1/p/s04_site_ref_ok.wf` (and `s02`,
+  `s03`), `rev1/p/t05_a12_slot_after_ok.wf`; an engine difference of main
+  (`rev1/red/a20_return_simple.wf`: a `return` in a handled body, W0315 statically).
 - Open (each one for its own stage): R-KEPT-RESCUE (b) counts each handler of the effect
   in the program, also a handler in a function that cannot be on the stack (the corpus
   program needs one effect for each function); a handler in a closure body inside the

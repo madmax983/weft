@@ -1,8 +1,8 @@
 // Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
 // Class (ii), clean only by a run-time value: the clause of q10 runs `f`
 // after its `resume` under `if off()`. The old pipeline accepts it.
-// Expected: W0313 in scope. No fault. Not a probe of the gate:
-// the old pipeline accepts it, so the gate class is `new-fp`.
+// Expected: W0313 in scope (gate class `new-fp`, a signed `stricter`
+// entry). No fault.
 effect GN {
     fn get() -> fn()
     fn note(x: u64)

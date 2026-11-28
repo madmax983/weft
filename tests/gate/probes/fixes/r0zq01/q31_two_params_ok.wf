@@ -1,7 +1,7 @@
 // Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
 // The clause runs its second parameter, a print closure, after its `resume`.
 // Expected: in scope, no error. No fault.
-// Not a probe of the gate: the gate class is `lost-clean` (main too).
+// The gate class is `lost-clean` (main too; a signed entry).
 effect Note { fn note(x: u64) }
 effect Run { fn run(f: fn(), g: fn()) }
 fn main() {

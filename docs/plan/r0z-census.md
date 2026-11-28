@@ -421,13 +421,13 @@ the counts.
   pipeline). The open-old probe `fixes/r0z8/a12_outer_keep_bad` (the old pipeline misses
   it, and it faults) is rejected in scope too. No new language rule: the W0313 that main
   gives before the `resume`.
-- Tier 1: 352 fallbacks of 6478 files with main, 350 with Q01 (`check` with both binaries,
-  `weft-work/q01/build2/`); no other file changes its codes or its scope. The 59 new files
-  (51 probes of `fixes/r0zq01`, 7 files of `crates/weft-check/tests/data/handlers/q01`, the
-  corpus program `215_kept_closures`): 45 fallbacks with main, 26 with Q01 (the refusal
-  probes keep the note of main).
-- Tier 2: 6 fallbacks with main and with Q01 (all 57393 files); no row changes. The rows
-  that stay in tier 1 (11): 47, 48, 72, 73, 86, 87, 93, 94, 102, 103 and 105.
+- Tier 1 (main a52814d): 356 fallbacks of 6506 files with main, 354 with Q01 (`check` with
+  both binaries, `weft-work/q01/rev1fix/run/`); no other file changes its codes or its
+  scope. The 68 new files (67 probes of `fixes/r0zq01`, the corpus program
+  `215_kept_closures`): 54 fallbacks with main, 33 with Q01 (the refusal probes keep the
+  note of main).
+- Tier 2: 6 fallbacks with main and with Q01 (all 57393 files); no row changes. The rows that stay in tier 1 (11): 47, 48, 72, 73, 86, 87, 93, 94,
+  102, 103 and 105.
 
 ## Columns
 

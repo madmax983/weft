@@ -6443,12 +6443,16 @@ mod r0zq01 {
             "q06_multi_between_bad",
             "q07_field_bad",
             "q08_own_clause_bad",
-            "q09_scope_resume_bad",
             "q10_outer_keep_bad",
             "q11_get_channel_bad",
             "q14_cond_direct_ok",
             "q19_module_effect_bad",
             "q25_generic_bad",
+            "q29_copied_handler_bad",
+            "q60_abort_rest_bad",
+            "q61_abort_callee_bad",
+            "q62_abort_a12_bad",
+            "q63_std_fail_rest_bad",
         ] {
             paths.push(format!("fixes/r0zq01/{name}.wf"));
         }
@@ -6470,6 +6474,7 @@ mod r0zq01 {
     fn the_refusals_keep_the_note_of_main() {
         let mut paths = vec!["fixes/r0z8/c15_after_resume_bad.wf".to_string()];
         for name in [
+            "q09_scope_resume_bad",
             "q17_two_escapes_bad",
             "q20_callee_runs_bad",
             "q22_nested_app_bad",
@@ -6494,6 +6499,11 @@ mod r0zq01 {
             "q52_lib_ok",
             "q53_test_block_ok",
             "q54_std_direct_ok",
+            "q60_abort_rest_ok",
+            "q60b_abort_rest_direct_ok",
+            "q61_abort_callee_ok",
+            "q62_abort_a12_ok",
+            "q63_std_fail_rest_ok",
         ] {
             paths.push(format!("fixes/r0zq01/{name}.wf"));
         }

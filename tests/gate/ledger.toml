@@ -12123,7 +12123,7 @@ stage = "R0z"
 class = "changed"
 files = ["tests/gate/probes/fixes/r0zq01/q16_keep_plus_move_bad.wf"]
 codes = ["W0313"]
-reason = "plan stage R0z Q01: the form of `a12_outer_keep_bad` (the clause `keep` of the outer handler runs, after its `resume`, the closure that the inner clause gave back) and a W0302 in another function. Both pipelines give W0302 at line 15. The `ir` pipeline also gives W0313 at the `handle` of the inner handler (line 19): the closure performs through the inner handler after it ended, and the program faults there if it runs. The old pipeline does not follow a value through the result of a perform. Main has the program in scope through the pending rule with W0302 only"
+reason = "plan stage R0z Q01: the form of `a12_outer_keep_bad` (the clause `keep` of the outer handler runs, after its `resume`, the closure that the inner clause gave back) and a W0302 in another function. Both pipelines give W0302 at line 15. The `ir` pipeline also gives W0313 at the `handle` of the outer handler (line 19): the closure that the inner clause makes performs through the outer handler, after the outer handled body ended, and the program faults there if it runs. The old pipeline does not follow a value through the result of a perform. Main has the program in scope through the pending rule with W0302 only"
 stage = "R0z"
 
 [[entry]]
@@ -12134,15 +12134,40 @@ reason = "plan stage R0z Q01: row 25 of the census leaves the fallback (rejected
 stage = "R0z"
 
 [[entry]]
-class = "sig"
-parts = ["raises"]
-files = ["tests/gate/probes/fixes/r0zq01/q09_scope_resume_bad.wf"]
-reason = "plan stage R0z Q01: the program leaves the fallback (rejected in scope, W0313). A scope with no task in a clause does not raise (stage R0e fix 2); the old inference says `raises` for each scope. No check of the `ir` pipeline reads `raises` of `main`"
-stage = "R0z"
-
-[[entry]]
 class = "open-old"
 files = ["tests/gate/probes/fixes/r0zq01/q24_inside_closure_handler_bad.wf"]
 finding = "R0zQ01-CLOSURE-HANDLER"
 reason = "plan stage R0z Q01, a refusal probe of R-KEPT-RESCUE (b), which goes in stage DEADCAP: a second handler of `GN` is in a closure body inside the handled body of the outer handler, so the rule does not give W0313, and the program keeps the fallback of main (a function value that an operation gives to a handler, F14). The clause `keep` runs the closure after its `resume`, and it faults (no handler for `GN.note`). The old pipeline misses it: an old hole (issue #78), with main too"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zq01/q30_never_runs_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q31_two_params_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q32_rewritten_ok.wf",
+]
+finding = "R0zQ01-KEPT-CLEAN"
+reason = "plan stage R0z Q01: the clean twins of rule D, form 3, as on main. The old pipeline gives W0313 (its rule does not read the clause); the `ir` pipeline accepts them in scope: the clause never runs the closure of `Note` (q30), runs its print parameter (q31), or writes a print closure into its parameter before the run (q32). Each one runs clean on both engines with seeds and workers (1,1), (2,4), (3,2), and `fo.sh` has no failure"
+signed_by = "review agent, stage R0z Q01, round 1 (red team): the clause never runs the Note closure (q30), runs its print parameter (q31), writes a print closure into the parameter before the run (q32); clean on both engines in (1,1), (2,4), (3,2); fo passes. Review agent, stage R0z Q01, round 1 (build lens): the IR is more exact than the old rule, which does not read the clause, and no fault is lost"
+stage = "R0z"
+
+[[entry]]
+class = "new-fp"
+files = [
+    "tests/gate/probes/fixes/r0zq01/q12_cond_closure_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q12b_cond_closure_before_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q13_cond_run_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q13b_cond_run_before_ok.wf",
+]
+reason_class = "stricter"
+reason = "plan stage R0z Q01, class (ii) of the decisions: W0313 for a capability closure that a clause runs outside the handler of its capability (the rule that main applies before the `resume`: q12b and q13b are `new-fp` on main too). The programs are clean only by a run-time value (`if off()` around the perform or the run); the direct twin q14 is rejected by the old pipeline too. The old pipeline accepts these four because it does not follow a value through the result of a perform"
+signed_by = "review agent, stage R0z Q01, round 1 (red team): correct W0313 rejections that are clean only by a run-time value (`if off()`); the direct twin q14 is rejected by the old pipeline too; both engines clean in 3 configurations, evcmp nofault -> FP-IR"
+stage = "R0z"
+
+[[entry]]
+class = "open-old"
+files = ["tests/gate/probes/fixes/r0zq01/q28_clause_reentry_bad.wf"]
+finding = "R0zQ01-CLAUSE-REENTRY"
+reason = "plan stage R0z Q01, a refusal of R-KEPT-END (the review of round 1): the handlers of `Run` and `Note` are in a clause of `Q`, and the static test of R-KEPT-END finds code that can abort past the handler of the clause, so the rule does not give W0313, and the program keeps the fallback of main (a `resume` of a captured continuation, F16). The second run of the clause runs the kept closure after the handler of `Note` of the first run ended, and it faults. The old pipeline misses it: an old hole (issue #78), with main too"
 stage = "R0z"
