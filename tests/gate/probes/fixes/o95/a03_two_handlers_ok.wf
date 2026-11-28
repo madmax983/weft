@@ -1,0 +1,13 @@
+// o95 probe (ok, class R): the `multi` handler serves the perform itself, above a copy. Main fails A5 here.
+effect Tick { multi fn tick() -> u64 }
+effect Other { fn other() }
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Tick { fn tick() { resume(1) + resume(2) } } in {
+        let x = tick()
+        handle Other { fn other() { resume(()) } } in { let y = tick()
+            out.push(x + y) }
+        x
+    }
+    print(out)
+}

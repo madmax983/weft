@@ -18,6 +18,7 @@ use super::{
 use crate::code::{UnwindStep, VarRef};
 use crate::error::ErrorKind;
 use crate::heap::{take_moved, SlotKind};
+use crate::oracle::facts::{ClauseFrame, Over};
 use crate::trace::{SuspendReason, TraceEvent};
 use crate::value::{CellId, CodeId, ContId, HEnv, Place, TaskId, Value};
 
@@ -42,15 +43,34 @@ impl super::Machine<'_, '_> {
             .is_some_and(|o| o.multi);
         let frames = self.task().frames.split_off(idx);
         // A5 of the fact oracle: a node of the handled body runs the clause.
+        // Each code frame above the mark, also a copied frame of a `multi`
+        // continuation (stage O95, issue #95), with the IR location of the op
+        // that it waits at and the frame directly above it.
         if let Some(fo) = self.facts.as_mut() {
-            let uids: Vec<u64> = frames
+            let above: Vec<ClauseFrame> = frames
                 .iter()
-                .filter_map(|f| match f {
-                    Frame::Code(cf) if cf.uid != 0 => Some(cf.uid),
+                .enumerate()
+                .filter_map(|(i, f)| match f {
+                    Frame::Code(cf) => Some(ClauseFrame {
+                        uid: cf.uid,
+                        at: cf
+                            .pc
+                            .checked_sub(1)
+                            .and_then(|p| cf.code.locs.get(p))
+                            .map(|l| (l.body, l.block, l.stmt)),
+                        over: over(&frames, i),
+                    }),
                     _ => None,
                 })
                 .collect();
-            if let Err(m) = fo.clause_run(&uids, self.cur, op) {
+            let clause = self
+                .rt
+                .compiled
+                .codes
+                .get(code)
+                .and_then(|c| c.locs.first())
+                .map(|l| l.body);
+            if let Err(m) = fo.clause_run(&above, clause, self.cur, op) {
                 return Err(self.fault(m));
             }
         }
@@ -1597,6 +1617,20 @@ enum Below {
     /// Another frame (a scope, a marker of `sim.run` or `with_timeout`, a
     /// fork, an unwinding).
     Other,
+}
+
+/// The frame directly above frame `i` of `frames` (the frames above the mark
+/// of a handler, the bottom first), for A5 of the fact oracle (stage O95):
+/// for the mark of a clause, the `uid` of the clause frame above the mark.
+fn over(frames: &[Frame], i: usize) -> Over {
+    match frames.get(i + 1) {
+        None => Over::Top,
+        Some(Frame::Handle(_)) => Over::Handle,
+        Some(Frame::Code(_)) => Over::Code,
+        Some(Frame::Clause { .. }) => Over::Clause,
+        Some(Frame::Unwind(_)) => Over::Unwind,
+        Some(_) => Over::Other,
+    }
 }
 
 /// The kind of frame `f` for the walks of the fact oracle ([`nested_chain`],

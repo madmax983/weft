@@ -86,7 +86,11 @@
 //!   handler, or a perform through a captured capability that runs the
 //!   clause (`Emitted::cap_runs`), is not a failure of the escape check, but
 //!   only `performs_at` with the capability of the table of the component
-//!   runs the clause.
+//!   runs the clause. A copied frame of a `multi` continuation (stage O95,
+//!   issue #95) is a frame of the walk too: it has the nodes of the phase of
+//!   its IR location (the entry nodes on the normal path, the view of a
+//!   tracked frame that waits there; only positive evidence under an
+//!   unwinding), and the handler comes from the first frame above the mark.
 //!
 //! - **The task cover (plan stage R0z Z9a).** A task whose spawn has a
 //!   second node of the run (a node of kind `spawn task`: the task runs a
@@ -234,6 +238,16 @@ pub struct FactReport {
     /// capability that runs the clause (stage O97, cause C of issue #97):
     /// the escape check does not fail on them.
     pub clause_covered: u64,
+    /// The frames of A5 that are copies of a `multi` continuation (stage
+    /// O95, issue #95): A5 used the nodes of their IR location.
+    pub clause_copied: u64,
+    /// The A5 checks whose tracked first frame names another handler than
+    /// the code of the clause (stage O95): the check keeps the handler of
+    /// the frame. A test counter; it is 0 on the gate.
+    pub clause_handler_mismatch: u64,
+    /// The tracked frames of A5 whose nodes differ from the view of a copy
+    /// at the same place (stage O95). A test counter.
+    pub clause_loc_mismatch: u64,
 }
 
 /// What the IR of a run gives the fact oracle: the IR and the components.
@@ -294,6 +308,9 @@ struct Comp {
     loc: Vec<Option<(u32, u32)>>,
     /// The nodes of each location.
     at_loc: HashMap<(u32, u32), Vec<NodeId>>,
+    /// The entry nodes of each location on the normal path (phase `Main` or
+    /// `Overwrite`): the view of a copied frame there (stage O95).
+    entry_at: HashMap<(u32, u32), Vec<NodeId>>,
     /// True for a node whose location has no op.
     silent: Vec<bool>,
     uses: Vec<Vec<VarId>>,
@@ -455,6 +472,43 @@ struct FrameFacts {
     /// of the site), if the frame that ran the op is of the same component.
     site: Option<(usize, Vec<NodeId>)>,
 }
+
+/// A code frame above the mark of the handler of a perform, for A5 (stage
+/// O95, issue #95): a tracked frame or a copy of a `multi` continuation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClauseFrame {
+    /// The frame (0 for a copy).
+    pub uid: u64,
+    /// The IR location (body, block, statement) of the op that the frame
+    /// waits at: its last op.
+    pub at: Option<(u32, u32, u32)>,
+    /// The frame directly above it.
+    pub over: Over,
+}
+
+/// The frame directly above a code frame of [`ClauseFrame`] (stage O95).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// None: the frame performs.
+    Top,
+    /// The mark of a `handle`: the frame waits for its handled body.
+    Handle,
+    /// Another code frame: the frame waits at a call or a run node.
+    Code,
+    /// The mark of a clause: the frame waits at a `handle` while a clause
+    /// of its handler runs.
+    Clause,
+    /// An unwinding.
+    Unwind,
+    /// Another frame (a scope, a marker of `sim.run` or `with_timeout`, a
+    /// fork).
+    Other,
+}
+
+/// True if A5 uses the negative evidence of a copy (a node with no
+/// `performs_at`, a node with `escapes_at`; stage O95). The switch of the
+/// fallback: false keeps only the positive evidence of copies.
+const COPY_NEGATIVE: bool = true;
 
 /// The hand-off of a run line from [`FactOracle::clause_run`] to the clause
 /// frame that the perform starts next (stage O97, issue #97). Each clause run
@@ -736,6 +790,7 @@ impl Comp {
         let post = clause_post(built, c, body_id);
         let mut loc = vec![None; n];
         let mut at_loc: HashMap<(u32, u32), Vec<NodeId>> = HashMap::new();
+        let mut entry_at: HashMap<(u32, u32), Vec<NodeId>> = HashMap::new();
         for (k, &id) in c.emitted.table.iter() {
             if k.body != body_id {
                 continue;
@@ -744,6 +799,9 @@ impl Comp {
                 *x = Some((k.block.0, k.at));
             }
             at_loc.entry((k.block.0, k.at)).or_default().push(id);
+            if k.dest == NORMAL && matches!(k.phase, Phase::Main | Phase::Overwrite) {
+                entry_at.entry((k.block.0, k.at)).or_default().push(id);
+            }
         }
         // The locations with an op.
         let body = built.program.bodies.get(body_id.index());
@@ -918,6 +976,7 @@ impl Comp {
             succ,
             loc,
             at_loc,
+            entry_at,
             silent,
             uses,
             points,
@@ -1598,12 +1657,12 @@ impl FactOracle {
     /// clause runs.
     fn check_waits(
         &self,
-        starts: &[(u64, usize, Vec<NodeId>)],
+        last: Option<&(usize, Vec<NodeId>)>,
         outer: &[(u64, usize)],
         task: usize,
         handler: weft_ir::HandlerId,
     ) -> Result<(), String> {
-        let Some((_, ci, at)) = starts.last() else {
+        let Some((ci, at)) = last else {
             return Ok(());
         };
         let known = self.knows.get(&task);
@@ -2539,9 +2598,40 @@ impl FactOracle {
         self.add_wait(uid, w);
     }
 
+    /// The view of A5 of a code frame at its IR location (stage O95): the
+    /// component and the entry nodes of the location on the normal path,
+    /// with the nodes of the same location that they reach. This is the
+    /// view of a tracked frame that waits there (the frame does not step
+    /// while it waits), also under a clause that resumed: the `Post` nodes
+    /// hold the code of the clause after its `resume` in the terms of the
+    /// site, and the clause frame names that code itself. `None` if the
+    /// location has no component.
+    fn copy_view(&self, cf: &ClauseFrame) -> Option<(usize, Vec<NodeId>)> {
+        let (body, block, stmt) = cf.at?;
+        let &ci = self.by_body.get(&body)?;
+        let comp = self.comps.get(ci)?;
+        let n_stmts = self
+            .input
+            .built
+            .program
+            .bodies
+            .get(comp.body.index())
+            .and_then(|b| b.blocks.get(block as usize))
+            .map_or(0, |b| u32_of(b.stmts.len()));
+        let at = if stmt >= n_stmts { TERM } else { stmt };
+        let nodes = comp.entry_at.get(&(block, at))?;
+        Some((ci, comp.group(nodes)))
+    }
+
     /// A5 (plan stage F17.2): a clause of the local handler of the handled
     /// body of frame `frames[0]` runs; `frames` are the code frames above
-    /// the `handle`, the bottom first. The frames of the component of the
+    /// the `handle`, the bottom first, also the copies of a `multi`
+    /// continuation (stage O95, issue #95: a copy has the nodes of the phase
+    /// of its IR location), and `clause` is the body of
+    /// the code of the clause. The handler comes from the first frame: a
+    /// tracked frame keeps the check of main when the code of the clause
+    /// names another handler (and the report counts it); a copy gives no
+    /// check then. The frames of the component of the
     /// handled body wait at their nodes; one such node must have
     /// `performs_at` with the capability of the handler. If none does and
     /// one has `escapes_at` of the effect of the handler, the facts send
@@ -2554,31 +2644,53 @@ impl FactOracle {
     /// # Errors
     ///
     /// The message of the failure.
-    pub fn clause_run(&mut self, frames: &[u64], task: usize, op: usize) -> Result<(), String> {
+    pub fn clause_run(
+        &mut self,
+        frames: &[ClauseFrame],
+        clause: Option<u32>,
+        task: usize,
+        op: usize,
+    ) -> Result<(), String> {
         // The line of the next clause frame (stage O97): none unless this
         // run finds the handled body.
         self.clause_line.begin();
-        let Some((first, fr)) = frames
-            .iter()
-            .find(|u| tracked(**u))
-            .and_then(|uid| self.frames.get(uid).map(|f| (*uid, f)))
-        else {
+        // The handler comes from the mark (stage O95): the first code frame
+        // above it is the handled body of the handler, a tracked frame or a
+        // copy. The code of the clause names the handler too.
+        let Some(top) = frames.first() else {
             return Ok(());
         };
-        let Some(comp) = self.comps.get(fr.comp) else {
+        let first = top.uid;
+        let first_comp = if first == 0 {
+            self.copy_view(top).map(|(ci, _)| ci)
+        } else if tracked(first) {
+            self.frames.get(&first).map(|f| f.comp)
+        } else {
+            None
+        };
+        let Some(comp) = first_comp.and_then(|ci| self.comps.get(ci)) else {
             return Ok(());
         };
         let unit = comp.unit;
-        let Some(weft_ir::BodyKind::Handled(h)) = self
-            .input
-            .built
-            .program
-            .bodies
-            .get(comp.body.index())
-            .map(|b| b.kind)
+        let p = &self.input.built.program;
+        let Some(weft_ir::BodyKind::Handled(h)) = p.bodies.get(comp.body.index()).map(|b| b.kind)
         else {
             return Ok(());
         };
+        let of_clause = clause
+            .and_then(|b| p.bodies.get(b as usize))
+            .and_then(|b| match b.kind {
+                weft_ir::BodyKind::Clause(x, _) => Some(x),
+                _ => None,
+            });
+        if of_clause != Some(h) {
+            // A tracked first frame keeps the check of main and counts the
+            // mismatch; a copy gives no check.
+            if first == 0 {
+                return Ok(());
+            }
+            self.report.clause_handler_mismatch += 1;
+        }
         let effect = self
             .input
             .built
@@ -2679,7 +2791,69 @@ impl FactOracle {
         // The frames of the callees above the component (follow-up F19.5).
         let mut outer: Vec<(u64, usize)> = Vec::new();
         let mut beyond = false;
-        for uid in frames {
+        // The last frame of the unit that the walk saw (a copy too): the
+        // nodes of the task check of the call (follow-up F19.5).
+        let mut last_unit: Option<(usize, Vec<NodeId>)> = None;
+        for (i, cf) in frames.iter().enumerate() {
+            let uid = &cf.uid;
+            if *uid == 0 {
+                // A copy of a frame of a `multi` continuation (stage O95):
+                // the nodes of the phase of its IR location. A copy has no
+                // run line, and it does not go into the task checks.
+                let Some((ci, nodes)) = self.copy_view(cf) else {
+                    break;
+                };
+                if beyond {
+                    continue;
+                }
+                let Some(c) = self.comps.get(ci) else {
+                    break;
+                };
+                if c.unit != unit || (i > 0 && starts_run(c)) {
+                    beyond = true;
+                    continue;
+                }
+                self.report.clause_copied += 1;
+                let runs: Vec<NodeId> = nodes
+                    .iter()
+                    .copied()
+                    .filter(|&n| cap.is_some_and(|k| c.facts.performs_at.contains(&(n, k))))
+                    .collect();
+                if !runs.is_empty() {
+                    ran = true;
+                    last_unit = Some((ci, runs));
+                    continue;
+                }
+                // Under an unwinding, or with no known phase, or for a frame
+                // of a scope body, only positive evidence counts.
+                if c.light || !COPY_NEGATIVE || matches!(cf.over, Over::Unwind | Over::Other) {
+                    continue;
+                }
+                last_unit = Some((ci, nodes.clone()));
+                if let Some(&n) = nodes.first() {
+                    silent = Some((n, ci));
+                }
+                let covered = nodes.iter().any(|n| {
+                    cap_runs.contains(n)
+                        || others
+                            .iter()
+                            .any(|&k| c.facts.performs_at.contains(&(*n, k)))
+                });
+                if covered {
+                    self.report.clause_covered += 1;
+                    continue;
+                }
+                if let Some(&n) = nodes.iter().find(|&&n| {
+                    c.facts
+                        .escapes_at
+                        .iter()
+                        .any(|(m, e)| *m == n && *e == effect)
+                }) {
+                    escapes = Some((n, ci));
+                    break;
+                }
+                continue;
+            }
             if beyond {
                 if let Some(f) = self.frames.get(uid).or_else(|| self.light.get(uid)) {
                     outer.push((*uid, f.comp));
@@ -2704,7 +2878,9 @@ impl FactOracle {
                                 })
                                 .collect();
                             ran |= !runs.is_empty();
-                            starts.push((*uid, f.comp, if runs.is_empty() { group } else { runs }));
+                            let at = if runs.is_empty() { group } else { runs };
+                            last_unit = Some((f.comp, at.clone()));
+                            starts.push((*uid, f.comp, at));
                         }
                         Some(_) => outer.push((*uid, f.comp)),
                         None => {}
@@ -2727,6 +2903,22 @@ impl FactOracle {
                 continue;
             }
             let group = c.group(&f.cur);
+            // The view of a copy at the same place must be the view of the
+            // tracked frame (a test counter, stage O95).
+            if matches!(
+                cf.over,
+                Over::Top | Over::Handle | Over::Code | Over::Clause
+            ) {
+                if let Some((_, view)) = self.copy_view(cf) {
+                    let mut a = view.clone();
+                    let mut b = group.clone();
+                    a.sort();
+                    b.sort();
+                    if a != b {
+                        self.report.clause_loc_mismatch += 1;
+                    }
+                }
+            }
             let runs: Vec<NodeId> = group
                 .iter()
                 .copied()
@@ -2734,6 +2926,7 @@ impl FactOracle {
                 .collect();
             if !runs.is_empty() {
                 ran = true;
+                last_unit = Some((f.comp, runs.clone()));
                 starts.push((*uid, f.comp, runs));
                 continue;
             }
@@ -2743,6 +2936,7 @@ impl FactOracle {
             // A frame that does not run the clause (a closure that performs
             // through a capability that it captures) names the code of the
             // clause at its own nodes.
+            last_unit = Some((f.comp, group.clone()));
             starts.push((*uid, f.comp, group.clone()));
             let covered = group.iter().any(|n| {
                 cap_runs.contains(n)
@@ -2766,7 +2960,7 @@ impl FactOracle {
         }
         self.report.clause += 1;
         self.check_started(&starts, task, h)?;
-        self.check_waits(&starts, &outer, task, h)?;
+        self.check_waits(last_unit.as_ref(), &outer, task, h)?;
         // HENV-SHADOW: a closure runs with the handlers where it was made, so
         // the clause can run from a node that sends the effect to an inner
         // handler of the same effect. Then no node of the component has

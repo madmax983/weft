@@ -1,0 +1,13 @@
+// o95 probe (ok, class E): after the `multi` resume all frames above the mark of Look are copies; main checks nothing. The test removes `performs_at` of Look at the call of `work`, and A5 must fail.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn work() / Tick, Look {
+    tick()
+    look()
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        handle Look { fn look() { resume(()) } } in { work() }
+    }
+    print(1)
+}

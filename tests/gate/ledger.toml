@@ -12149,3 +12149,14 @@ files = [
 ]
 reason = "class F19-SIG-RAISES (stage F19), the probes of stage O96: the part `raises` of the IR: a scope with no spawn cannot fail at its `ScopeWait` (stage F18); the old inference gives `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
 stage = "O96"
+
+[[entry]]
+class = "sig"
+parts = ["raises"]
+files = [
+    "tests/gate/probes/fixes/o95/a10_scope_copy_ok.wf",
+    "tests/gate/probes/fixes/o95/a11_nest_scope_ok.wf",
+    "tests/gate/probes/fixes/o95/a13_timeout_ok.wf",
+]
+reason = "class F19-SIG-RAISES (stage F19), the probes of stage O95: the part `raises` of the IR: a scope with no spawn cannot fail at its `ScopeWait` (stage F18), and a `with_timeout` performs `Fail` through the row and does not raise; the old inference gives `raises` to each scope and each `with_timeout`. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+stage = "O95"

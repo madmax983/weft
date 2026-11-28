@@ -1,0 +1,14 @@
+// o95 probe (ok, review of O95): a callee copy runs a closure that performs an outer local operation. Main fails A5 here.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn apply(f: fn() -> () / Look) / Tick, Look {
+    tick()
+    f()
+}
+fn main() {
+    handle Look { fn look() { print(1); resume(()) } } in {
+        handle Tick { fn tick() { resume(()) } } in {
+            apply(|| look())
+        }
+    }
+}

@@ -1,0 +1,13 @@
+// o95 probe (ok, class F): the program of issue #95. `look` runs in a copy of the handled body of Tick after the `multi` resume. A5 checks the node of the copy at its IR location. Main fails A5 here.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn main() {
+    handle Look { fn look() { resume(()) } } in {
+        handle Tick { fn tick() {
+                resume(())
+            } } in {
+            tick()
+            look()
+        }
+    }
+}
