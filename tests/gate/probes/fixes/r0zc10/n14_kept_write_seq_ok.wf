@@ -1,0 +1,6 @@
+// c10 probe (the definition side, R-SELF-RO): the closure writes a `Kept` cell; the value runs it one time.
+fn y(n: u64, f: fn(fn())) / async {
+    let m = n
+    if n > 0 { f(|| { m = m - 1; y(m, f) }) }
+}
+fn main() / async { y(2, |g| g()) }

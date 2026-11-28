@@ -1,0 +1,4 @@
+// c10 probe (R-SELF-ONE, review round 1 of the stage, d02): the closure of the self form goes to the node through a struct field. The node keeps the note of main.
+struct H { h: fn() }
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { let b = H { h: || y(n - 1, f) }; f(b.h) } }
+fn main() / async { y(2, |g| g()) }

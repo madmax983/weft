@@ -1,0 +1,13 @@
+// c10 probe (R-SELF-AGREE, review round 1 of the stage): the self form next to the in-scope hole f02c_n01_direct of main. The facts of the self form are full and find no error, but the old pipeline rejects the program (W0312): the program keeps the fallback of main, and the old pipeline checks it.
+fn par(h: fn(), v: &Vec<u64>) / async {
+    let r = &v[0]
+    scope { s => s.spawn(h); () }
+    print(r)
+}
+fn main() / async {
+    y(2, |g| g())
+    let w = Vec.new()
+    w.push(1)
+    par(|| w.push(2), &w)
+}
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }

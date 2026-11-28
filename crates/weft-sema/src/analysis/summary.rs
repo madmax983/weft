@@ -627,6 +627,14 @@ pub struct Summary {
     /// that runs a local clause for each effect of the row lends only these
     /// (plan stage F15): it runs the clauses itself.
     pub code_lends: Vec<IPlace>,
+    /// The re-entrant parameters (plan stage R0z C10): the parameters of a
+    /// function item whose value gets, at a run node of the root body, a
+    /// closure that calls the function again with the same value (the self
+    /// form, `reentry::self_code`). The body has no note for the task run
+    /// of that closure. So a call of the function must give such a parameter
+    /// an inert value, or the call notes the reason of main
+    /// (`reentry::reentry_args`). Only a function item has this part.
+    pub reentry: BTreeSet<u32>,
 }
 
 /// The interface of one parameter.

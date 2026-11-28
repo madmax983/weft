@@ -1,0 +1,6 @@
+// c10 probe (the definition side, R-SELF-CALL): the closure spawns the self call in a scope of its own and writes a cell of `y` in it; the note of main stays.
+fn y(n: u64, f: fn(fn())) / async {
+    let m = n
+    if n > 0 { f(|| scope { s => s.spawn(|| y(m, f)); m = 0; () }) }
+}
+fn main() / async { y(2, |g| scope { s => s.spawn(g); s.spawn(g); () }) }

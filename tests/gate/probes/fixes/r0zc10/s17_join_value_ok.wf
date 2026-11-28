@@ -1,0 +1,3 @@
+// c10 probe (the self form, the use side, in scope): the value spawns `g`, joins it, and spawns it again.
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async { y(2, |g| scope { s => let t = s.spawn(g); t.join(); s.spawn(g); () }) }

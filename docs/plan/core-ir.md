@@ -1925,7 +1925,7 @@ that comes into scope changes its `ir` record. So stage R0z writes a new baselin
 | R0i-b | The other old inputs, part b: `ValueProps`, W0502 of `keep_modes`, W0303 (design in the R0i design note; R0i-b as built, R0i-b fix as built) | | done (d698a8b; the fix of the review: this stage) |
 | R0j | The task fallbacks: a task that runs a callback more than once, a function variable that gets a new value, or code of a caller; a function value that runs a value of its arguments as a task, or that a function value of a callee runs as a task; a spawn on one of more than one scope (R0j design note, R0j as built) | E (TASK_AGAIN, TASK_LATE, TASK_CODE, E3b), C (VALUE_TASKS, R0e fix 2) | done (cb44033) |
 | R0k | The operation fallbacks and the task leftovers of R0j: R0k-b (probes, ledger, design note), R0k-a (C2, D3: call-site copies of the callees, R0k-a as built), R0k-a2 (static closure-body copies at run nodes, generic callees, the closure guard; R0k-a2 as built), R0k-b1 (closure-body copies with an environment local, design note), R0k-b1' (copy regions: closure-body copies with the handler environment of the maker; R0k-b1' as built), R0k-b2 (the environment local `CopyEnv` of a copy region, a value in a field or a variant; R0k-b2 as built), R0k-c (D1, D5, C8: resume points and copied clause frames); D4, A and the task forms stay (R0k design note) | C2, D3, D1, D5, C8, D4, A, F18, E2, E4, E5, R0e fix 2 | R0k-b done (5d8106c); R0k-a done (66123df, 6077076); R0k-a2 done (f8463fe, fix 6bab2f8, 8402500); R0k-b1 not built: the handler environment of a closure blocks the copy (R0k-b1 design check; the direction B1' is for R0z; the B1' design review: GO WITH CHANGES); R0k-b1' done (copy regions with the handler environment of the maker, the six changes of the review; the local `CopyEnv`, a value in a field and the probe run stay pending: R0k-b1' as built); R0k-b2 done (the local `CopyEnv`, a value in a field, a tuple or a variant; a value in a `Vec` or a `Box`, a `once` closure, the probe run and form 5 stay pending: R0k-b2 as built); R0k-c1 done (0b425d7); R0k-c2 (D5, C8): design note after the review (a1fdcca; the cheap step R0k-c2a is not possible), done (R0k-c2 as built: D5 and C8 in scope, a row that only the analysis finds stays; fix 1: a parameter of a clause at the re-entry, R0k-c2 fix 1 as built); R0k-d1 done (8be4ab5); R0k-d2 done (f90d76e); R0k-d3 not built: design check (E2 M-L; R0e fix 2 and `VALUE_TASKS` one L design; `TASK_CODE` with F18); HENV-SHADOW fix done (the closure of a callee in an outer local handler; "HENV-SHADOW fix" below) |
-| R0z | 0 fallbacks; a new committed baseline of tiers 1 and 2 that R3 compares against. The census after R0k-b2 (tier 1 105 fallbacks, tier 2 60) and the stages to 0: "R0z plan (census after R0k-b2)" below, the rows in `docs/plan/r0z-census.md` | all that stay: C2, D1, D3, RC, D5, A, E2, E4, F18, TASK_CODE, VALUE_TASKS, R0e fix 2, the chain of F12 | Z0 S (done), Z1 M (rules A to G: tier 1 34 rows, tier 2 37; done: tier 1 33 rows, 105 to 72 fallbacks of the census rows; tier 2 37 rows, 60 to 23; "Z0 and Z1 as built"), Z2 M (done: tier 1 8 rows, 72 to 64 fallbacks of the census rows; tier 2 0 rows; the clause form of the false W0301 stays open; "Z2 as built"), Z3 M (done but part b: tier 1 11 rows, 64 to 53 fallbacks of the census rows; tier 2 0 rows; a value in a `Vec` stays open; "Z3 as built"), Z5 M (done: tier 1 4 rows, 53 to 49 fallbacks of the census rows; tier 2 0 rows; "Z5 as built"), Z7 M (done: tier 1 2 rows, 49 to 47 fallbacks of the census rows; tier 2 1 row, 23 to 22; "Z7 as built"), Z6 L (done but part C: tier 1 10 rows, 47 to 37 fallbacks of the census rows; tier 2 0 rows; `a03_put_fns` stays open; "Z6 as built"), Z4 L (done but Part B, Part C and Z4b: tier 1 10 rows, 37 to 27 fallbacks of the census rows; tier 2 1 row, 22 to 21; "Z4 as built"), Z4b M (done after Z10: tier 1 2 rows (88, 89), 16 to 14 fallbacks of the census rows; tier 2 2 rows (the copies of 88 and 89), 9 to 7; a runtime resume node with no copy, no new language rule; "Z4b as built"), Z4 Part B M (done after Z4b: tier 1 2 rows (82, 83), 14 to 12 fallbacks of the census rows; tier 2 1 row (24, `p7154`), 7 to 6; a record of a handled body with a resume point of the clause, no copy, no new language rule; "Z4 Part B as built"), Z8 M (done: tier 1 2 rows, 27 to 25 fallbacks of the census rows; tier 2 2 rows, 21 to 19; `q01_85` stays open; "Z8 as built"), Z9b S-M (done: tier 1 1 row, 25 to 24 fallbacks of the census rows; tier 2 0 rows, 19 stay; "Z9b as built"), Z9a M-L (done: tier 1 3 rows, 24 to 21 fallbacks of the census rows; tier 2 4 rows, 19 to 15; `c09_cc_during_ok` and `j01_again_ok` stay open (R-CODE); "Z9a as built"), Z9c L (part A done: change C1 of the design review, proof P1, the `with` check of the fact oracle; no row closes, eight old holes of main close; "Z9c-A as built"; part B done: late slots, capture slots, proof P2, the task cover of a late slot; tier 1 2 rows, 21 to 19 fallbacks of the census rows; tier 2 2 rows, 15 to 13; c16 stays open (R-VCODE); "Z9c-B as built"; part C done: the nested slots of a call; tier 1 2 rows, 19 to 17 fallbacks of the census rows; tier 2 0 rows, 13 stay; part 4 (c10) is out after review round 1, part 3 stays for Z9d; "Z9c-C as built"), Z9d M (done: part 3 of Z9c, the nested slot of a value that the run node knows and of a value of the callee; tier 1 1 row (99), 17 to 16 fallbacks of the census rows; tier 2 0 rows, 13 stay: rows 28, 29 and 31 keep `NESTED_TASK_RUN` (R-NREF of the locals); "Z9d as built"), Z10 M-L (done: the memo of the walk of a run node; tier 1 0 rows, 16 stay; tier 2 4 rows (32 to 35, `closure_chain_*`), 13 to 9 fallbacks of the census rows; the depth bound stays only as a limit of the resources (1024 levels, 4096 values at a run node of a chain deeper than 64); no W0706; "Z10 as built"), I94 S-M (done: the engine fix of issue #94, the IR engine copies the capture cells of a closure value at a `multi` resume; no row closes, rows 86 and 87 keep R-ROW-K until Z4 Part C; form D (a closure in a kept cell of a frame that ended) stays on both engines; "I94 as built"), C16 M (done after I94: the copies of the closure runs, a third view with the refusal R-WERR; tier 1 2 rows (102, 103), 12 to 10 fallbacks of the census rows; tier 2 0 rows; no new language rule; "C16 as built"); then the baseline S |
+| R0z | 0 fallbacks; a new committed baseline of tiers 1 and 2 that R3 compares against. The census after R0k-b2 (tier 1 105 fallbacks, tier 2 60) and the stages to 0: "R0z plan (census after R0k-b2)" below, the rows in `docs/plan/r0z-census.md` | all that stay: C2, D1, D3, RC, D5, A, E2, E4, F18, TASK_CODE, VALUE_TASKS, R0e fix 2, the chain of F12 | Z0 S (done), Z1 M (rules A to G: tier 1 34 rows, tier 2 37; done: tier 1 33 rows, 105 to 72 fallbacks of the census rows; tier 2 37 rows, 60 to 23; "Z0 and Z1 as built"), Z2 M (done: tier 1 8 rows, 72 to 64 fallbacks of the census rows; tier 2 0 rows; the clause form of the false W0301 stays open; "Z2 as built"), Z3 M (done but part b: tier 1 11 rows, 64 to 53 fallbacks of the census rows; tier 2 0 rows; a value in a `Vec` stays open; "Z3 as built"), Z5 M (done: tier 1 4 rows, 53 to 49 fallbacks of the census rows; tier 2 0 rows; "Z5 as built"), Z7 M (done: tier 1 2 rows, 49 to 47 fallbacks of the census rows; tier 2 1 row, 23 to 22; "Z7 as built"), Z6 L (done but part C: tier 1 10 rows, 47 to 37 fallbacks of the census rows; tier 2 0 rows; `a03_put_fns` stays open; "Z6 as built"), Z4 L (done but Part B, Part C and Z4b: tier 1 10 rows, 37 to 27 fallbacks of the census rows; tier 2 1 row, 22 to 21; "Z4 as built"), Z4b M (done after Z10: tier 1 2 rows (88, 89), 16 to 14 fallbacks of the census rows; tier 2 2 rows (the copies of 88 and 89), 9 to 7; a runtime resume node with no copy, no new language rule; "Z4b as built"), Z4 Part B M (done after Z4b: tier 1 2 rows (82, 83), 14 to 12 fallbacks of the census rows; tier 2 1 row (24, `p7154`), 7 to 6; a record of a handled body with a resume point of the clause, no copy, no new language rule; "Z4 Part B as built"), Z8 M (done: tier 1 2 rows, 27 to 25 fallbacks of the census rows; tier 2 2 rows, 21 to 19; `q01_85` stays open; "Z8 as built"), Z9b S-M (done: tier 1 1 row, 25 to 24 fallbacks of the census rows; tier 2 0 rows, 19 stay; "Z9b as built"), Z9a M-L (done: tier 1 3 rows, 24 to 21 fallbacks of the census rows; tier 2 4 rows, 19 to 15; `c09_cc_during_ok` and `j01_again_ok` stay open (R-CODE); "Z9a as built"), Z9c L (part A done: change C1 of the design review, proof P1, the `with` check of the fact oracle; no row closes, eight old holes of main close; "Z9c-A as built"; part B done: late slots, capture slots, proof P2, the task cover of a late slot; tier 1 2 rows, 21 to 19 fallbacks of the census rows; tier 2 2 rows, 15 to 13; c16 stays open (R-VCODE); "Z9c-B as built"; part C done: the nested slots of a call; tier 1 2 rows, 19 to 17 fallbacks of the census rows; tier 2 0 rows, 13 stay; part 4 (c10) is out after review round 1, part 3 stays for Z9d; "Z9c-C as built"), Z9d M (done: part 3 of Z9c, the nested slot of a value that the run node knows and of a value of the callee; tier 1 1 row (99), 17 to 16 fallbacks of the census rows; tier 2 0 rows, 13 stay: rows 28, 29 and 31 keep `NESTED_TASK_RUN` (R-NREF of the locals); "Z9d as built"), Z10 M-L (done: the memo of the walk of a run node; tier 1 0 rows, 16 stay; tier 2 4 rows (32 to 35, `closure_chain_*`), 13 to 9 fallbacks of the census rows; the depth bound stays only as a limit of the resources (1024 levels, 4096 values at a run node of a chain deeper than 64); no W0706; "Z10 as built"), I94 S-M (done: the engine fix of issue #94, the IR engine copies the capture cells of a closure value at a `multi` resume; no row closes, rows 86 and 87 keep R-ROW-K until Z4 Part C; form D (a closure in a kept cell of a frame that ended) stays on both engines; "I94 as built"), C16 M (done after I94: the copies of the closure runs, a third view with the refusal R-WERR; tier 1 2 rows (102, 103), 12 to 10 fallbacks of the census rows; tier 2 0 rows; no new language rule; "C16 as built"); C10 S-M (done after C16: part 4 of Z9c, the re-entrant parameter of a recursive higher-order function; tier 1 1 row (105), 10 to 9 fallbacks of the census rows; tier 2 1 row (the copy of 105); no new language rule; "C10 as built"); then the baseline S |
 
 Each stage gates as C3 did: tier 1 0 blockers; tier 2 (2 workers) 0 blockers and
 new-fp at most 0.1 %; fact oracle tier 1 0 failures; sigdiff tier 1 0 rows with no
@@ -8419,6 +8419,202 @@ a52814d (I94), `c16/main-bin/weft-main`; review round 1: `weft-work/c16/rev1/`; 
   x4e: a function that gives a parameter to its row with no served call), and the forms that
   keep a pending construct (`r07`, `r09`, `r10`, `r13`, `r14`); the census rows of the earlier
   stages.
+
+C10 as built (the re-entrant parameter of a recursive higher-order function, R-SELF;
+`docs/ir.md` 6.4, "As built (plan stage R0z C10)", and 6.7, the part `reentry`; the design:
+`weft-work/c10/design.md` (version 2; version 1 is `design-v1.md`), its review
+`weft-work/c10/design-review.json` and the decisions `weft-work/decisions/c10.md`; the
+work files: `weft-work/c10/` outside the repository; built on 565a57e and rebased on main
+a52814d (I94), `main2/bin/weft-main`, `weft-gate-main`; the probes:
+`tests/gate/probes/fixes/r0zc10/`):
+
+- The reason on main. Row 105 of tier 1 (`Core_S2/probes/crash/c10.wf`, `fn y(f:
+  fn(fn())) { f(|| y(f)) }`) and its copy in tier 2: at the node `f(g)` the worst way of
+  the code of a caller makes the self call in `g` a task of an item slot, the node has no
+  nested slot for it, and it notes `NESTED_TASK_RUN`. `y` alone gives the reason.
+- The model (no new language rule, no fact relation, no IR change, no change of the
+  interpreter, the oracle or `weft-verified`; the facts of each body are the facts of
+  main). A new module `analysis::reentry`. The definition side (`self_code`): one strict
+  form has no note, the conditions R-SELF-NOHANDLER, -ONCE, -ROOT, -PLAIN, -ONE, -CAP,
+  -CALL, -RO and -QUIET (`docs/ir.md` 6.4). The node notes the marker `clause::SELF_FORM`, and the
+  parameter goes into the summary part `reentry` (`Inferred::join` reports the growth;
+  `sig::build`, the declared branch of `callgraph::summary_of` and `callgraph::stated`
+  copy it; the thread-local of the notes is cleared at the start of `callgraph::infer` and
+  before each `emit_parts`, keyed by the function). The use side
+  (`reentry_args` in `transfer::call_out`): the self call of a self form of the same
+  fixpoint (rule A), or only inert values (rule B, `inert_value`, fail-closed), else
+  `NESTED_TASK_RUN` (R-SELF-VALUE). R-SELF-ESCAPE: a scan of the IR at the end of the
+  fixpoint notes `NESTED_TASK_RUN` for each `Const::Fn` operand and each `on abort` action
+  of a function with `reentry`. R-SELF-ALONE: `clause::take_pending` gives each reader the
+  list of main; only `factgen::run` after a first emit with no failed body, the first
+  program of `factgen::reasons` and of `factgen::components` (the fact oracle), and
+  `infer_rows` take the raw list, and there a list of markers only is empty
+  (`clause::alone`).
+- Deviations from design version 2: R-SELF-QUIET allows the effect `Async` in the part
+  `task_effects` of `y` and `g` (the worst way of the code of a caller gives it to a task;
+  with R-SELF-NOHANDLER the runtime handles it); the inert value needs an empty
+  `task_effects`. The inert test does not read `gives_frame` (a spawn of the value gives
+  its frame to the runtime; the part is for a clause of a local handler, and the program
+  has none) and reads only the groups of `row_refs`; it also needs no `uses`, `moves`,
+  `code_lends`, and only runs of its own parameters that are not `foreign`. R-SELF-RO
+  allows changes and puts only below the value of the capture of the code (none in the
+  probes). Rule A needs the closure of a self form that a node of the same fixpoint found
+  (not the form only): a second closure of `y` that calls `y` again keeps the note
+  (`n26`).
+- Step 0 (the smallest change and the fact oracle before the rest; `weft-work/c10/
+  fo-step0b.txt`): `fo2.sh` (seeds 1, 2, 3, 5, 7, 11, 42 and 1 to 4 workers) on `s01` to
+  `s10` and the review programs `a2` to `a7`, `g5`, `g8`, `g9`, `h2`, `h3`, `k2`: 28 of 28
+  runs pass on each of the 22. The first `s09` (`f(|m| y(m, f))` with the value `|g| { g(1);
+  g(0) }`) was an endless recursion (also with the AST engine of main); its fix is `f(|m|
+  y(m % n, f))`.
+- The probes (`fixes/r0zc10`, 101 files): 26 in scope with no error (the `s*` forms, also `sim.run`,
+  `with_timeout`, an abort, a loop of the caller, a task of the caller, a closure with a
+  parameter, a result, a branch, a value in a local, a value that joins, two tasks that
+  call `y`; `n16`, `n21` to `n24`, `r17`, `r24`, `r25`), and the refusals: the definition
+  side (`n*`: another callee, mutual recursion, a second run, two closures, two function
+  parameters, `sim.run` or a loop at the node, a wrapper, a reference parameter, a
+  `ByRef` capture, a `Kept` cell that `g` writes (`n14`, `n15`, the review form `h1`:
+  W0405 and W0403 as main), a user effect, `Clock`, `Par`, a `Vec` capture, a method, a
+  struct parameter), the use side (`r*`: a `once` value and its pass-on, wrapper and
+  pure-row forms with the W0502 of rule E, a `Kept` reader, a `ByRef` reader, writer
+  tasks, a scope of the maker, a value of a parameter, an extern function, a value in
+  `with_timeout`, a test block, the item as a value in a local, an argument, a field, a
+  `Vec`, a result, a spawn wrapper and an operation argument), and R-SELF-ALONE with
+  R-SELF-NOHANDLER (`c*`: a captured continuation, a perform whose rest the facts do not
+  find, a handler of `Async` in the function or above, an operation that takes a function
+  value, another nested task run).
+- R-SELF-ONCE (after review: the first build had `s11_with_old_hole_bad` from `held` to
+  `HOLE`, a lost W0502). `s11` has the self form and, in another function, the form of
+  two levels of issue #78 with a `once` value (`u_b6`, a hole of main in scope). Main
+  keeps the program pending for the note of `y`, and the old pipeline gives the W0502;
+  with only the note of `y` gone, the hole of the form of two levels showed. The fix is a
+  condition of `self_code`: the program has no `once` closure (the facts do not bound the
+  runs of a `once` value in each form). So `s11`, `s11b` (a wrapper, the form of `u_c5`),
+  `s11c` (the item as a value, `u_c6`), `s11e` (the form in the value of `y`) keep the
+  W0502 of main, and `s11d` (a `once` closure that runs one time elsewhere) keeps the
+  fallback of main. Stage ONCE (the user decided: the runs of a `once` value are counted
+  for each value, also through a returned value and through code that runs it again) can
+  remove R-SELF-ONCE.
+- Two false positives of main, fixed in stage LENDS, not in C10 (their probes are in
+  `weft-work/lends/p/` with the evidence; main and C10 give the same verdict: the node
+  keeps `NESTED_TASK_RUN`, and the `ir` facts of the pending program reject):
+  `fn y(n: u64, v: &Vec<u64>, f: fn(fn())) / async { print(v.len()); if n > 0 { f(|| y(n - 1, v, f)) } }`
+  with `y(2, &w, |g| g())` (W0405 two times, W0403), and
+  `impl S { fn y(self, f: fn(fn())) / async { if self.n > 0 { f(|| S { n: self.n - 1 }.y(f)) } } }`
+  with `S { n: 2 }.y(|g| g())` (W0405 at `promoted temporary.n`). The cause: a function
+  whose row has an effect with an operation that takes a reference (`Async`,
+  `sig::effect_lends`) lends each parameter in its summary; in the recursive self form the
+  closure that calls `y` applies that summary, so it is `task_unsafe`, and its task of the
+  value slot (and the item slot of the self call) writes the lent place. With no stated
+  row, or with no recursion, the same programs are clean.
+- No new false positive and no new hole. ev.sh with main (a52814d) and C10 on 309 rows
+  (`fixes/r0zc10`, `weft-work/c10/p/`, `review/`, `review/g/`, c10): only the 55 rows
+  that leave the fallback change: 54 `nofault` rows come into scope with no error, and
+  `p/c10_spawn_row` (the self form with no counter: `y(f)` spawns `y(f)` again, with no
+  end) goes from `fb-miss` to `HOLE`. Its runs stop with no verdict with both binaries and
+  both engines (exit 137; with a memory limit "memory allocation failed"): the program
+  makes tasks with no end, and no oracle reports a fault: a program that does not end,
+  accepted, and not a probe of a verdict, so it is not in the tiers of the gate. No row
+  goes from `held` to `HOLE`, and no row goes from `nofault` to `FP-IR`. `fo2.sh` (seeds 1, 2, 3, 5, 7, 11,
+  42, workers 1 to 4) and `fo.sh` (three configurations) with the final binary on each
+  new row in scope: 51 rows pass 28 of 28 runs and the three configurations; `y_only` and
+  `yonly` have no `main`. No failure of the fact oracle, the summary oracle or trace
+  conformance.
+- Gates on the tree rebased on a52814d (binaries `c10/bin/weft-c10`, `weft-gate-c10`; C10
+  changes no interpreter code, so the tier-1 oracle caches of main hold and only the new
+  probes run; tier 2 runs its oracle step again in the cache of the stage). Tier 1: 0
+  blockers, 6607 programs (5028 same, 63 open, 429 fixed, 1 new-fp, 0 lost-fault, 165
+  lost-clean, 151 moved, 770 changed): only the 101 new files change the counts. An
+  earlier run had 6 blockers, each a new probe: `s11` (`lost-fault`, closed by
+  R-SELF-ONCE), the two false positives of stage LENDS (`new-fp` and their share; moved to
+  that stage), and `c04`, `n09_ref_param_bad` (`changed`, as on main). Ledger entries for the probes: `changed` for `c04` (W0314) and `n09_ref_param_bad` (W0405), and a `sig` entry
+  (the parts of entry 150 and F19-SIG-PINS); sigdiff: 0 rows with no entry. The fact
+  oracle of tier 1: 0 failures (1909 pass, 13 faults, 22 timeouts).
+  Tier 2 (alone, in the cache of the stage; its oracle step ran again for the new
+  interpreter of I94, 54184 runs): 0 blockers, 57393 programs (the
+  counts of Z4 Part B: 39874 same, 6 open, 92 fixed, 12 new-fp, 0 lost-fault, 3490
+  lost-clean, 1859 moved, 12060 changed); 54721 in scope (Z4 Part B: 54719): the copy of
+  row 105 comes into scope.
+- Census (`check --reasons`, `weft-work/c10/r3/`, main a52814d): of the 6506 files of
+  tier 1 of main, 356 fallbacks with main and 355 with C10 (row 105); the census rows: 12
+  to 11. Of
+  the 101 new files (`fixes/r0zc10`), 70 with main and 44 with C10 (the refusal probes).
+  No file goes into the fallback.
+  Tier 2 (the 29 rows of the Z8 list): 6 fallbacks and 6 time-outs with main, 5 and 5
+  with C10 (the copy of row 105 leaves the fallback; one big generated program is a
+  time-out under the load of the run of main only).
+- Unit tests: `analysis_units` `r0zc10::` (the probes in scope have no reason; the part
+  `reentry` on the paths of `sig::build` and of a stated row; each refusal probe keeps
+  `NESTED_TASK_RUN`; the counts of `reentry::self_counts` tell the definition side, rule
+  A, rule B, R-SELF-VALUE and R-SELF-ESCAPE apart; a `once` value keeps the W0502 of rule
+  E; another reason keeps each note and no copy view opens). With the fix off (main) the
+  tests of the scope and of `reentry` fail. `r0z9cc::the_probes_of_review_round_1_keep_
+  the_reason_of_main` no longer lists c10. No corpus program: no verdict of a language
+  rule changes. No verified code changes.
+- Review round 1 (two reviewers, both SHIP-WITH-FIXES; `weft-work/c10/rev1-review.json`)
+  and the rebase on main 6224766 (C16). The fixes:
+  - Must-fix, R-SELF-AGREE: a program with the self form and an unrelated in-scope hole of
+    main went from `held` to `HOLE` (a lost diagnostic): `f02c` (W0312), `f04d` (W0312,
+    W0405), `f14` (W0312) and `f03` (W0204, W0301), each with `y(2, |g| g())` added. Before
+    C10 the note of `y` kept such a program pending, and the old pipeline rejected it. The
+    fix is the agreement guard of C16 in the form that fits the self form: a program whose
+    only notes are markers gets a pending record with the reason of main and
+    `Pending::self_form`; when its `ir` facts find no error, the check
+    (`driver::check_pending`) takes them only if the old pipeline accepts the program too.
+    Else the program keeps the fallback of main (`driver::SELF_ACCEPTS`, and an
+    `R-SELF-AGREE` line of `check --reasons`). When the `ir` facts find an error, the
+    program gets the result of each pending program, as on main. Probes `h01` to `h04`
+    (`held`, the errors of main), the test `ir_self_agree`, and the unit test
+    `r0zc10::the_self_form_alone_has_a_pending_record_for_the_check`. So the statement "no
+    row goes from `held` to `HOLE`" now holds for each in-scope hole of main, not only for
+    the `once` form (R-SELF-ONCE).
+  - R-SELF-ONE: `one_flow` let the closure reach the node through a field or a `Vec`
+    (`d01`: `f(v[0])`, `d02`: `f(b.h)`, `d09`: two nodes with one closure in a field,
+    `d10`: the node and two spawns of `b.h`). No fault was found, but invariant I1 ("`g`
+    goes only to the node") was not enforced. The check is now tight: the argument of the
+    node is the local of the literal itself, with no projection (`reentry::direct_arg`).
+    The four forms keep the note of main (they were in scope only with C10).
+  - Probes for R-SELF-ESCAPE with an inert value and no `once` value (a field, a result,
+    an argument, a `Vec`: `r13_escape_{field,result,spawn_arg,vec}_ok`), with
+    `escapes > 0` in `the_counts_tell_the_two_sides_apart`. The op-argument form needs a
+    handler, so R-SELF-NOHANDLER always decides it.
+  - The worklist re-run of R-SELF-VALUE with no `once` value: `n17_mutual_reader_value_
+    rev_ok` (`z` first) has `skips > 0` and `values > 0`. With `y` first
+    (`n17_mutual_reader_value_ok`, `n17_mutual_caller_ok`) the definition side refuses
+    first, a loss of precision only.
+  - The head comments of the probes name the refusal that decides them (R-SELF-ONCE for
+    each probe with a `once` closure; `n17_mutual_caller_ok`, `r19`, `n25` are pending;
+    `r20` is in scope as on main, with the W0301 of the `ir` facts). Stale doc paths in
+    `summary.rs` are fixed.
+  - `p/c10_spawn_row` (outside the gate) is a program that does not end (memory, exit
+    137), not a hole: it is not in the ev list of the stage.
+- Gates after the round-1 fixes, on the tree rebased on main 6224766 (C16; binaries built
+  in the session of the fixes; C10 changes no interpreter code). Tier 1: 0 blockers, 6693
+  programs (5113 same, 64 open, 429 fixed, 1 new-fp, 0 lost-fault, 165 lost-clean, 151
+  moved, 770 changed); sigdiff: 0 rows with no entry; the fact oracle: 0 failures. Tier 2
+  (alone, main's cache of the oracle): 0 blockers, the counts of main (39874 same, 6 open,
+  92 fixed, 12 new-fp, 0 lost-fault, 3490 lost-clean, 1859 moved, 12060 changed); 54722 in
+  scope (main: 54721, the copy of row 105). Census (`check --reasons`): of the 6578 files
+  of tier 1 of main, 385 fallbacks with main and 384 with C10 (row 105; the census rows: 10
+  to 9). Of the 115 files of `fixes/r0zc10`, 84 fallbacks with main and 58 with C10. No file
+  goes into the fallback. ev with main and C10 on 383 rows (`fixes/r0zc10`, `weft-work/c10/
+  p/`, `review/`, `rev1/`, c10; not `p/c10_spawn_row`): 72 `nofault` rows come into scope
+  with no error, `h01` to `h04` stay `held` with the errors of main, and nothing else
+  changes. No new `HOLE`, no new `FP-IR`. `fo.sh` on the 72 rows: 0 failures in the three
+  configurations.
+- Open: x04 of review round 1 (issue #78, main has it too): `struct H { h: fn(fn()) }`,
+  `fn k(f: fn(fn())) / async { f(|| f(|| ())) }`, and in `main` `let w = [1]; let b = H {
+  h: |g| scope { s => s.spawn(g); s.spawn(|| w.push(2)); () } }; k(b.h)`. The program is
+  pending (`NESTED_TASK_RUN`) on main and with C10, the old pipeline gives no error, and
+  both engines report a data race. With a local in place of the field the old pipeline
+  gives W0405 and W0403 (x03). The recursive twin (`y(2, b.h)`, x02) is `fb-miss` on main
+  and with C10. It needs its own stage with the #78 spawner-loan form.
+- Open: the old holes and false positives that the stage found (each needs its own
+  stage): the lost W0502 of the form of two levels (`u_b6`, `u_c5`, `u_c6`; stage ONCE,
+  which can then remove R-SELF-ONCE); the summary oracle A3 at the node of a value that the code runs again
+  (`u_c1`, issue #101); the W0405 of the `ir` facts of the two programs of stage LENDS
+  (issue #79). The refusals are wide: any `handle` in the program, a value with a
+  capture, an item with a row (TASK_RUN of main), a self call in a loop or in `sim.run`.
 
 R0k-c1 as built (copies of continuation closures in clauses, D1a and D1c; `docs/ir.md`
 6.1, "As built (plan stage R0k-c1)"):

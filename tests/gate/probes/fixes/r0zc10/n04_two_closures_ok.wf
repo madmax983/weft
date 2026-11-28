@@ -1,0 +1,3 @@
+// c10 probe (the definition side, R-SELF-ONE): the node gives two closures.
+fn y(n: u64, f: fn(fn(), fn())) / async { if n > 0 { f(|| y(n - 1, f), || y(n - 1, f)) } }
+fn main() / async { y(2, |g, h| g()) }

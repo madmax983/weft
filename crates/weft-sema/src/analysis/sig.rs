@@ -575,6 +575,8 @@ pub struct Inferred {
     /// operation of each effect that a handler of a caller handles
     /// (`Summary::waits`, follow-up F19.5).
     pub waits: BTreeMap<String, (BTreeSet<IPlace>, BTreeSet<IPlace>)>,
+    /// The re-entrant parameters (`Summary::reentry`, plan stage R0z C10).
+    pub reentry: BTreeSet<u32>,
 }
 
 /// True if interface place `a` is `b` or a place that holds `b`.
@@ -807,6 +809,11 @@ impl Inferred {
             for x in v {
                 grew |= mine.insert(x.clone());
             }
+        }
+        // A new re-entrant parameter is a growth: the callers in the
+        // component run again and check their values (plan stage R0z C10).
+        for &i in &o.reentry {
+            grew |= self.reentry.insert(i);
         }
         if grew {
             self.muts.sort();
@@ -1146,6 +1153,7 @@ pub fn build(
     s.abort_joins.clone_from(&inf.abort_joins);
     s.task_effects.clone_from(&inf.task_effects);
     s.waits = waits_part(inf);
+    s.reentry.clone_from(&inf.reentry);
     s.only_self = inf.named.is_empty()
         && inf.runs.is_empty()
         && !inf.multi

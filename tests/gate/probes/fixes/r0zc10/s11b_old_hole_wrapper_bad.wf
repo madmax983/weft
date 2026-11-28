@@ -1,0 +1,10 @@
+// c10 probe (R-SELF-ONCE, the result of main: W0502): s11 with a wrapper of the `once` closure (the form of u_c5).
+fn take(v: Vec<u64>) { print(v.len()) }
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn y2(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn main() / async {
+    y(2, |g| g())
+    let v = [1]
+    let h = || take(v)
+    y2(2, |g| { h(); g() })
+}

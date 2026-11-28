@@ -12112,6 +12112,28 @@ files = [
     "tests/gate/probes/fixes/r0zi94/r20_scope_body_ok.wf",
 ]
 reason = "classes F19-SIG-NAMED and F19-SIG-RAISES (stage F19), for the probes of issue #94: `with_timeout` performs `Fail` (not `Async`) through the row and does not raise (`b2_timeout_block_ok`); a scope with no spawn cannot fail at its `ScopeWait` (`r20_scope_body_ok`); the old inference gives `Async` and `raises` to each `with_timeout` and `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+
+# Plan stage R0z C10: the re-entrant parameter of a recursive higher-order
+# function (the self form). The probes of `fixes/r0zc10`.
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zc10/c04_async_handler_same_fn_bad.wf"]
+codes = ["W0314"]
+reason = "plan stage R0z C10, the probe of R-SELF-NOHANDLER: a user handler of `Async` in `main` writes `w`, `y` suspends, and the value spawns the closure two times. The program has a `handle`, so the node of `y` keeps `NESTED_TASK_RUN` (pending), as on main. Both pipelines give W0314: the old pipeline at the task of `y` and at the spawn, the `ir` pipeline once (the pending rule)"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zc10/n09_ref_param_bad.wf"]
+codes = ["W0405"]
+reason = "plan stage R0z C10, the probe of R-SELF-PLAIN: `y` gets a reference parameter `v` and pushes to it, and the value spawns the closure two times. The node of `y` keeps `NESTED_TASK_RUN` (pending), as on main. Both pipelines give W0405 and W0403 (the old pipeline at the call of the callee, the `ir` pipeline at the access of `v`, two times)"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "tasks", "task_runs", "pins", "repeats", "reaches", "reach_repeats", "task_effects", "multi"]
+files = ["tests/gate/probes/fixes/r0zc10/*.wf"]
+reason = "stage R0z (Z1), the parts of entry 150 (`passthrough`, `tasks`, `task_runs`, `repeats`), class F19-SIG-PINS, and the parts `reaches`, `reach_repeats`, `task_effects` and `multi`, for the probes of plan stage R0z C10 (the self form `fn y(f) { f(|| y(f)) }`): the summary of `y` has the worst way of the code of a caller at the node (a task run of the value, `pins`), as the old inference has it in another form. The probes in scope (`s*`) and the refusals (pending, the summaries of main) have the same differences as the probes of part 4 of Z9c-C (the entry of `c08_rec_ref` above)"
 stage = "R0z"
 
 # Plan stage R0z C16: the copies of the closure runs (a static copy of a closure run in the
