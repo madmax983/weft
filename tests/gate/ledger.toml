@@ -15,7 +15,9 @@
 #                        # The entry accepts a program only if each pipeline
 #                        # gives an error with a code that matches a pattern
 # reason = "STATE: the holder of the part rebinds at the new value"
-# signed_by = "review agent, stage F8"   # lost-clean: a reviewer, not the author
+# signed_by = "review agent, stage F8"   # lost-clean: a reviewer, not the author;
+#                        # new-fp "stricter": with a reviewer, the row does not
+#                        # count toward the 0.1 % share of the new-fp probes
 # stage = "F8"
 #
 # [[entry]]               # stage I5: a difference of the engine differential
