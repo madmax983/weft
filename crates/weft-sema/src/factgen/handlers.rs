@@ -3445,6 +3445,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .map(|r| (r.node, OwnRows::of(facts, Some(r.node))))
         .collect();
     let mut post_rec: HashMap<NodeId, Vec<(BodyId, OwnRows)>> = HashMap::new();
+    // The body and the block of each node, made at the first run node that
+    // needs it ([`slot_drops`]).
+    let mut slot_nodes: Option<HashMap<NodeId, (BodyId, BlockId)>> = None;
     for r in order {
         let Some((pre, post)) = regions.get(&r.clause) else {
             continue;
@@ -3472,7 +3475,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         };
         let empty = FnFacts::default();
         let part = parts.get(&r.clause).unwrap_or(&empty);
-        let new = copy_part(
+        let mut new = copy_part(
             facts,
             part,
             &m,
@@ -3480,6 +3483,12 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             (&s, &r.ins, r.given.as_deref()),
             (r.node, cap),
         );
+        // The slot filter (plan stage R0z Z3b): a use of a local of another
+        // region of the same slot is no use at this node.
+        if !r.post && !new.uses.is_empty() {
+            let drops = slot_drops(t, &mut slot_nodes, r);
+            new.uses.retain(|(v, _)| !drops.contains(v));
+        }
         if !hx.copy_groups.is_empty() {
             if r.post {
                 let between = before_a_resume(nodes, &resumes, &all_preds);
@@ -3687,7 +3696,127 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             .clause_performs
             .extend(escapes.into_iter().map(|e| (hid, e)));
     }
+    drop_slot_vecs(t, facts);
     late
+}
+
+thread_local! {
+    /// The mode of the slot filter ([`set_slot_filter`]).
+    static SLOT_FILTER: std::cell::Cell<SlotFilter> = const { std::cell::Cell::new(SlotFilter::On) };
+}
+
+/// The mode of the slot filter of [`project`] (plan stage R0z Z3b). A test
+/// hook: the tests show what the filter removes, and that a filter that
+/// removes more loses an error.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotFilter {
+    /// The filter of the stage.
+    On,
+    /// No filter: the facts of the join of the clause over its nodes.
+    Off,
+    /// A wrong filter (a mutation): it also removes each use of the `Vec` of
+    /// each slot, at each node of the frame.
+    DropsVec,
+}
+
+/// Sets the mode of the slot filter for this thread, and gives the mode
+/// before ([`SlotFilter`]).
+#[doc(hidden)]
+pub fn set_slot_filter(mode: SlotFilter) -> SlotFilter {
+    SLOT_FILTER.with(|f| f.replace(mode))
+}
+
+/// The variables whose uses the projection of a clause does not copy to the
+/// run node of `r` (the slot filter, plan stage R0z Z3b).
+///
+/// The node is in a slot region R of slot `v` (`weft_ir::CopyRegion::slot`,
+/// not a kont region). The facts of a clause join its parameters over the
+/// nodes that run it, so the uses of the argument that another region of the
+/// slot makes come to this node too. A variable is in the result if it is
+/// the variable of the value local or of the environment local of another
+/// region of the same slot with another value local, or of a local of the
+/// frame whose every mention is in the blocks of one such region
+/// (`instantiate::slot_region_locals`: a local of the copy of the closure
+/// body). The code of that region runs only between its entry and its exits,
+/// and it makes its own argument: no value at this node comes from such a
+/// local. A capture variable of a closure of the slot, the `Vec`, and a local
+/// that a block outside that region names are never in the result: the `Vec`
+/// and the value local of R have the references of each element, and their
+/// uses stay.
+fn slot_drops(
+    t: &Tables<'_>,
+    nodes: &mut Option<HashMap<NodeId, (BodyId, BlockId)>>,
+    r: &ClauseRun,
+) -> HashSet<VarId> {
+    let mut out = HashSet::new();
+    let mode = SLOT_FILTER.with(std::cell::Cell::get);
+    let p = t.p;
+    if mode == SlotFilter::Off
+        || !p
+            .regions
+            .iter()
+            .any(|x| x.slot.is_some() && x.kont.is_none())
+    {
+        return out;
+    }
+    let nodes = nodes.get_or_insert_with(|| {
+        t.table
+            .iter()
+            .map(|(k, &n)| (n, (k.body, k.block)))
+            .collect()
+    });
+    let Some(&(body, block)) = nodes.get(&r.node) else {
+        return out;
+    };
+    let Some(here) = p
+        .region_of(body, block)
+        .filter(|x| x.slot.is_some() && x.kont.is_none())
+    else {
+        return out;
+    };
+    let var = |l: weft_ir::LocalId| t.vars.get(&VarKey::S(body, l));
+    for o in &p.regions {
+        if o.body != body
+            || o.slot != here.slot
+            || o.kont.is_some()
+            || o.value.local == here.value.local
+        {
+            continue;
+        }
+        out.extend(var(o.value.local));
+        out.extend(o.env_local.and_then(var));
+        out.extend(
+            super::instantiate::slot_region_locals(p, o)
+                .into_iter()
+                .filter_map(var),
+        );
+    }
+    // The value local and the environment local of the region of the node
+    // are never in the set.
+    for l in std::iter::once(here.value.local).chain(here.env_local) {
+        if let Some(v) = var(l) {
+            out.remove(&v);
+        }
+    }
+    out
+}
+
+/// The mutation [`SlotFilter::DropsVec`]: removes each use of the `Vec` of
+/// each slot region of the C2 copies from `facts`. A test shows that the
+/// facts then lose the W0301 of the a02 bad twin, so the filter must never
+/// drop the `Vec`.
+fn drop_slot_vecs(t: &Tables<'_>, facts: &mut FnFacts) {
+    if SLOT_FILTER.with(std::cell::Cell::get) != SlotFilter::DropsVec {
+        return;
+    }
+    let vecs: HashSet<VarId> =
+        t.p.regions
+            .iter()
+            .filter(|r| r.kont.is_none())
+            .filter_map(|r| r.slot.and_then(|v| t.vars.get(&VarKey::S(r.body, v))))
+            .collect();
+    facts.uses.retain(|(v, _)| !vecs.contains(v));
 }
 
 /// The `UnwindExit` nodes of the block of a `with_timeout` call whose

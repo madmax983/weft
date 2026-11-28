@@ -38,6 +38,7 @@ fn probes() -> Vec<PathBuf> {
         fixes.join("r0kb1"),
         fixes.join("r0kb2"),
         fixes.join("r0z6"),
+        fixes.join("r0z3b"),
         here.join("tests/copies"),
     ] {
         let Ok(rd) = fs::read_dir(&dir) else {

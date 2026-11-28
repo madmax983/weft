@@ -11030,13 +11030,6 @@ reason = "stage R0k-b2 (probes of the design review of B1', in scope with the en
 stage = "R0k"
 
 [[entry]]
-class = "open-old"
-files = ["tests/gate/probes/fixes/r0kb2/a02_vec_same_id_bad.wf"]
-finding = "R0z3-HEAP-SLOT"
-reason = "plan stage R0z Z3 (part b, not built): the run of the closure gets no copy, and the program keeps the C2 fallback; the old pipeline misses the fault. The closure is in a `Vec` (a heap slot is not on the way of the value). A design of part b (each value that goes into the `Vec` is a copy of the same closure) gives the copies, but the clean twin `a02_vec_same_id_ok` then gets a false W0301: the parameter of the clause that runs at two nodes joins the values of both runs (the program with two locals, `r0z/z3/t/clause_join_fp.wf`, has that false W0301 with main too; issue #79). The R0k-b2 entry `R0kB2-STAYS` goes: e04b, u12 and u13 are rejected in scope (`docs/plan/core-ir.md`, \"Z3 as built\")"
-stage = "R0z"
-
-[[entry]]
 class = "sig"
 parts = ["op_fns", "op_effects", "pins", "raises", "named", "task_effects", "ret", "ret_refs", "task_runs", "repeats", "reaches", "reach_repeats", "tasks"]
 files = [
@@ -12112,4 +12105,14 @@ files = [
     "tests/gate/probes/fixes/r0zi94/r20_scope_body_ok.wf",
 ]
 reason = "classes F19-SIG-NAMED and F19-SIG-RAISES (stage F19), for the probes of issue #94: `with_timeout` performs `Fail` (not `Async`) through the row and does not raise (`b2_timeout_block_ok`); a scope with no spawn cannot fail at its `ScopeWait` (`r20_scope_body_ok`); the old inference gives `Async` and `raises` to each `with_timeout` and `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+stage = "R0z"
+
+# Plan stage R0z Z3b: a heap slot whose values are all one closure
+# (docs/plan/core-ir.md, "Z3b as built").
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/215_vec_slots.wf"]
+codes = ["W0301", "W0302"]
+reason = "plan stage R0z Z3b: the corpus program of the stage. In `clears_before_run` the `ir` pipeline gives W0301 at the read of the second element after the clear of `b` (line 28; the `Vec` points into `b[]`); the old pipeline misses the captures of a closure that a callee gives back and gives no error there. In `in_place` the old pipeline gives a false W0302 at the second read of `fs[0]` (line 64: it takes the read of an element of a `Vec` of closures as a move); the `ir` pipeline is in scope with no error there, and the program runs clean"
 stage = "R0z"

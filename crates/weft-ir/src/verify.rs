@@ -168,6 +168,10 @@ pub enum Rule {
     /// no `Resume` of the continuation of the clause is in the handled body or
     /// in a handled body of a record inside it.
     BadResumeHandle,
+    /// V24: a slot region (plan stage R0z Z3b) is not well formed: its value
+    /// is not a whole local, its slot is not a local of its body of a type
+    /// `Vec<F>` of the prelude, or `F` is not the type of the value.
+    BadSlot,
 }
 
 impl Rule {
@@ -196,6 +200,7 @@ impl Rule {
             Self::BadDispatch => 20,
             Self::BadResumeRun => 22,
             Self::BadResumeHandle => 23,
+            Self::BadSlot => 24,
         }
     }
 
@@ -247,6 +252,7 @@ impl Rule {
             Self::BadResumeHandle => {
                 "a handled body with a resume point of a clause is not well formed".to_string()
             }
+            Self::BadSlot => "a slot region is not well formed".to_string(),
         }
     }
 }
@@ -273,6 +279,7 @@ pub fn verify_program(p: &Program, tys: &TyTable) -> Vec<Broken> {
     }
     once_run(p, &mut out);
     regions(p, &mut out);
+    slots(p, tys, &mut out);
     dispatches(p, &mut out);
     resume_runs(p, &mut out);
     resume_handles(p, &mut out);
@@ -347,6 +354,36 @@ fn regions(p: &Program, out: &mut Vec<Broken>) {
                     bad(out, Some(from));
                 }
             }
+        }
+    }
+}
+
+/// V24: each slot region of program `p` (plan stage R0z Z3b,
+/// [`crate::CopyRegion::slot`]) is well formed. Its value is a whole local of
+/// its body, its slot is a local of its body of a type `Vec<F>` of the
+/// prelude, and `F` is the type of the value. The rule reads no other part of
+/// the region, so a slot region can also be a kont region.
+fn slots(p: &Program, tys: &TyTable, out: &mut Vec<Broken>) {
+    for r in &p.regions {
+        let Some(v) = r.slot else { continue };
+        let ok = p.body(r.body).is_some_and(|body| {
+            let elem = body
+                .local(v)
+                .and_then(|d| tys.lang(d.ty))
+                .and_then(|(l, args)| match (l, args) {
+                    (crate::ty::Lang::Vec, [t]) => Some(*t),
+                    _ => None,
+                });
+            let value = body.local(r.value.local).map(|d| d.ty);
+            r.value.is_local() && elem.is_some() && elem == value
+        });
+        if !ok {
+            out.push(Broken {
+                body: r.body,
+                block: None,
+                local: Some(v),
+                rule: Rule::BadSlot,
+            });
         }
     }
 }

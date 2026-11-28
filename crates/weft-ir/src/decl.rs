@@ -184,6 +184,12 @@ pub struct CopyRegion {
     /// resume point of the clause that made the closure. `None` for another
     /// region.
     pub kont: Option<u32>,
+    /// A slot region (plan stage R0z Z3b): the `Vec` local of
+    /// [`CopyRegion::body`] whose elements the value is a copy of. Each
+    /// element of the `Vec` is one of the closures of the region, and the
+    /// region reads each capture that is not a capability through
+    /// [`CopyRegion::env_local`]. `None` for another region.
+    pub slot: Option<crate::LocalId>,
 }
 
 impl CopyRegion {
