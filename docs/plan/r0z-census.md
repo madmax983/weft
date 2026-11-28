@@ -413,6 +413,16 @@ the counts.
   25, 47, 48, 72, 73, 86, 87, 93, 94, 102, 103 and 105, with the reasons of the earlier
   stages.
 
+## O97 part 1 (as built)
+
+- O97 part 1 (the fact oracle, issue #97, causes A and C) closes no row and opens none:
+  `docs/plan/core-ir.md`, "O97 part 1 as built". `weft-sema` exports two tables for the
+  oracle; no fact and no verdict changes. Cause B (a function value that a callee runs) is a
+  lost diagnostic in scope on main for stage O97B. R-REC stays.
+- Tier 1: the 32 probes of `fixes/o97` are in scope with main and with O97; no other file
+  changes. The rows that stay in tier 1 (12): 25, 47, 48, 72, 73, 86, 87, 93, 94, 102, 103
+  and 105.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a

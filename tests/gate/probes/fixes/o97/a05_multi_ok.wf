@@ -1,0 +1,20 @@
+// o97 probe (ok, cause A): a `multi` operation with two resumes, and the clause forwards. Main fails A5.
+effect Tick { multi fn tick() }
+fn run(n: u64) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            if n > 0 { tick() }
+            resume(())
+            resume(())
+            let z = v.len()
+        } } in {
+        if n > 0 { run(n - 1) }
+        tick()
+        print(n)
+    }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in { run(2) }
+}
+fn tramp(n: u64) { run(n) }

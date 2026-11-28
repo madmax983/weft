@@ -116,6 +116,10 @@ pub struct RunOptions {
     /// capability (the machine finds the handler of the capability) is off
     /// then. Off by default.
     pub site_henv_in_copies: bool,
+    /// A mutation for the tests of the fact oracle (stage O97): the oracle
+    /// does not read the performs of closure bodies through a captured
+    /// capability that run a clause (`Emitted::cap_runs`). Off by default.
+    pub no_cap_runs: bool,
     /// A mutation for the tests of the fact oracle (plan stage R0k-b2): each
     /// copy region of the program of the fact oracle names another closure
     /// than the one that it copies, so the check at the entry of the region
@@ -150,6 +154,7 @@ impl Default for RunOptions {
             fact_oracle: false,
             ir_trace: false,
             site_henv_in_copies: false,
+            no_cap_runs: false,
             wrong_closure_in_copies: false,
             wrong_arm_in_dispatch: false,
             no_slot_with: false,
@@ -385,6 +390,11 @@ fn runtime<'a>(
                     if let (Ok(cs), Some(edit)) = (&mut comps, edit) {
                         for c in cs {
                             edit(&mut c.facts);
+                        }
+                    }
+                    if let (Ok(cs), true) = (&mut comps, opts.no_cap_runs) {
+                        for c in cs {
+                            c.emitted.cap_runs.clear();
                         }
                     }
                     rt.facts = Some(std::rc::Rc::new(oracle::facts::FactInput { built, comps }));

@@ -1,0 +1,14 @@
+// o97 probe (ok, HENV-SHADOW): a closure `|| run(1)` of the handled body of the outer handler runs in the handled body of an inner handler of the same effect. Only the run node `c()` has `performs_at` with the capability of the outer handler (the mutation of the test removes it, and A5 must fail).
+effect Run { fn run(x: u64) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(x) { print(x)
+            resume(()) } } in {
+        let c = || run(1)
+        let r = &v[0]
+        handle Run { fn run(x) { resume(()) } } in { c() }
+        print(r + 0)
+    }
+}
+fn main() { outer() }

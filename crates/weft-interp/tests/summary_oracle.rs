@@ -1030,3 +1030,294 @@ fn a_clause_that_changes_a_place_after_a_resume_in_a_scope_body_is_checked_at_po
     assert!(m.contains("handle post"), "{m}");
     assert!(m.contains("write of `v`"), "{m}");
 }
+
+// Issue #97 (stage O97, part 1): the clause oracle A5 and a second run of
+// the function of a handler. Cause A: A5 walks only the frames of the run of
+// the handler (the run line of each frame, and a frame whose body starts a
+// run ends the walk, as a callee of another unit does). Cause C: a node with
+// another capability of the handler, or a perform of a closure body through a
+// captured capability that runs the clause, is not a failure of the escape
+// check, but it does not give `ran`. Cause B (a function value that a callee
+// runs) is a gap of the facts: A5 keeps that failure.
+
+/// The nodes of `f` of kind `call` whose label is `callee`.
+fn call_nodes(f: &FnFacts, callee: &str) -> Vec<weft_facts::NodeId> {
+    nodes_where(f, |k, l| k == "call" && l == callee)
+}
+
+/// Removes each `performs_at` fact of `f` at the nodes `ns`. Returns the
+/// count.
+fn drop_performs(f: &mut FnFacts, ns: &[weft_facts::NodeId]) -> usize {
+    let before = f.performs_at.len();
+    f.performs_at.retain(|(n, _)| !ns.contains(n));
+    before - f.performs_at.len()
+}
+
+/// The clean probes of `fixes/o97` pass the fact oracle, and A5 checks them.
+/// On main 15 of them fail A5 or the task start check.
+#[test]
+fn the_clauses_of_an_outer_run_pass_the_clause_cover() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes/o97");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| {
+            let n = e.unwrap().file_name().into_string().unwrap();
+            n.strip_suffix("_ok.wf").map(|x| format!("{x}_ok"))
+        })
+        .collect();
+    names.sort();
+    assert!(names.len() >= 20, "{names:?}");
+    for name in names {
+        let c = checked(&probe("o97", &name));
+        let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{name}: {m}"));
+        assert!(r.clause > 0, "{name}: A5 checked nothing: {r:?}");
+    }
+}
+
+/// Cause A, the mutation of the outer call node (`a01_direct_n2_ok`, the
+/// program of issue #97): the clause of the outer run runs from the call
+/// `run(n - 1)`. With no `performs_at` there, A5 fails and names that call,
+/// not the perform of the clause of the inner run (main names that one).
+#[test]
+fn a_clause_of_an_outer_run_is_checked_at_its_call_node() {
+    let c = checked(&probe("o97", "a01_direct_n2_ok"));
+    let m = fails(&c, |f| {
+        if f.name == "run" {
+            let ns = call_nodes(f, "run");
+            assert!(drop_performs(f, &ns) > 0, "no `performs_at` at `run`");
+        }
+    });
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("`run` (call"), "{m}");
+}
+
+/// Cause A, two activations (`a08_cap_down_ok`): the outer run gives
+/// `|| tick()` to the inner run. Only the call node `run` of the outer run
+/// has `performs_at`. With it removed, A5 fails with "no node of the frames".
+/// Main walks the frames of the inner run and finds `performs_at` at the
+/// node that runs `f()` there, so main passes these broken facts.
+#[test]
+fn a_node_of_another_run_does_not_run_the_clause_of_the_outer_run() {
+    let c = checked(&probe("o97", "a08_cap_down_ok"));
+    let m = fails(&c, |f| {
+        if f.name == "run" {
+            let ns = call_nodes(f, "run");
+            assert!(drop_performs(f, &ns) > 0, "no `performs_at` at `run`");
+        }
+    });
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("no node of the frames"), "{m}");
+}
+
+/// A sibling closure (`a11_sibling_closure_ok`): the `handle` is in a
+/// closure body `c`, and the closure `s` that `outer` made runs `|| tick()` in
+/// the handled body. A5 checks no frame above `s` (it is outside the run of
+/// `c`). The only `performs_at` of `outer` is at the run node `s(...)` of
+/// the handled body. With it removed, A5 still fails.
+#[test]
+fn a_sibling_closure_ends_the_walk_and_its_run_node_must_run_the_clause() {
+    let c = checked(&probe("o97", "a11_sibling_closure_ok"));
+    let m = fails(&c, |f| {
+        if f.name == "outer" {
+            assert_eq!(f.performs_at.len(), 1, "{:?}", f.performs_at);
+            f.performs_at.clear();
+        }
+    });
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+}
+
+/// HENV-SHADOW in one unit (`c05_henv_same_unit_ok`): a closure of the
+/// handled body of H runs in the handled body of an inner H2 of the same
+/// effect. Only the run node `c()` has `performs_at` with the capability of
+/// H. With it removed, A5 fails: a perform of a closure body through a
+/// captured capability (`cap_runs`) does not give `ran`.
+#[test]
+fn a_perform_through_a_captured_capability_does_not_run_the_clause_alone() {
+    let c = checked(&probe("o97", "c05_henv_same_unit_ok"));
+    let m = fails(&c, |f| {
+        if f.name == "outer" {
+            let ns = call_nodes(f, "c");
+            assert!(drop_performs(f, &ns) > 0, "no `performs_at` at `c`");
+        }
+    });
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("no node of the frames"), "{m}");
+}
+
+/// The clause does not forward, and a closure performs `tick` through its
+/// captured capability (`fwd2_nofwd` of the design).
+const NO_FORWARD_PERFORM: &str = "effect Tick { fn tick() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            resume(())
+            let z = v.len()
+        } } in {
+        let c = || tick()
+        c()
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }
+";
+
+/// The clause does not forward, and a closure calls a function with `tick`
+/// in its row: the facts give the closure node another capability of the
+/// handler (a non-forwarding `fwd1` of the design).
+const NO_FORWARD_CALL: &str = "effect Tick { fn tick() }
+fn work() { tick() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            resume(())
+            let z = v.len()
+        } } in {
+        let c = || work()
+        c()
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }
+";
+
+/// The run node `c()` must have `performs_at` with the capability of the
+/// table of `outer`, also when the closure node has `cap_runs` or another
+/// capability of the handler: with it removed, A5 fails (HENV-SHADOW), as on
+/// main.
+#[test]
+fn the_run_node_of_a_closure_must_run_the_clause() {
+    for src in [NO_FORWARD_PERFORM, NO_FORWARD_CALL] {
+        let c = checked(src);
+        let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{m}"));
+        assert!(r.clause > 0, "{r:?}");
+        let m = fails(&c, |f| {
+            if f.name == "outer" {
+                let ns = call_nodes(f, "c");
+                assert!(drop_performs(f, &ns) > 0, "no `performs_at` at `c`");
+            }
+        });
+        assert!(m.starts_with("clause oracle (A5)"), "{m}");
+        assert!(m.contains("no node of the frames"), "{m}");
+    }
+}
+
+/// Cause C (`c01_fwd_closure_perform_ok`): the closure node performs `tick`
+/// through its captured capability, and the clause forwards. The node is in
+/// `cap_runs`, so it is not a failure of the escape check. With the mutation
+/// `no_cap_runs` the oracle fails at the closure node, as main does.
+#[test]
+fn a_closure_that_performs_through_its_capture_runs_the_clause() {
+    let c = checked(&probe("o97", "c01_fwd_closure_perform_ok"));
+    let r = fo_run(&c, |_| {}).unwrap_or_else(|m| panic!("{m}"));
+    assert!(r.clause_covered > 0, "{r:?}");
+    let o = RunOptions {
+        no_cap_runs: true,
+        ..opts()
+    };
+    let m = match run_main_with_facts(&c, &o, |_| {}) {
+        Ok(_) => panic!("the run with no `cap_runs` passes"),
+        Err(e) => e.message,
+    };
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("`tick` (perform"), "{m}");
+    assert!(m.contains("escapes_at"), "{m}");
+}
+
+/// Cause C (`c03_closure_calls_ok`): a closure of the handled body calls
+/// `run(n - 1)`; the facts give that node the capability of the table of the
+/// closure body (and `cap_runs`). With the mutation `no_cap_runs` the other
+/// capability alone covers the node; with those facts removed too, A5 fails
+/// at the closure node.
+#[test]
+fn a_closure_node_with_another_capability_of_the_handler_is_covered() {
+    let c = checked(&probe("o97", "c03_closure_calls_ok"));
+    let o = RunOptions {
+        no_cap_runs: true,
+        ..opts()
+    };
+    let r = match run_main_with_facts(&c, &o, |_| {}) {
+        Ok(x) => x.fact_oracle.expect("a fact oracle report"),
+        Err(e) => panic!("{}", e.message),
+    };
+    assert!(r.clause_covered > 0, "{r:?}");
+    let broken = run_main_with_facts(&c, &o, |f| {
+        if f.name != "run" {
+            return;
+        }
+        // The capability of the table of `run` is the one at the perform of
+        // `tick` in the handled body; the closure node has another one.
+        let ticks = perform_nodes(f, "tick");
+        let main_cap: Vec<weft_facts::CapId> = f
+            .performs_at
+            .iter()
+            .filter(|(n, _)| ticks.contains(n))
+            .map(|&(_, k)| k)
+            .collect();
+        let before = f.performs_at.len();
+        f.performs_at.retain(|(_, k)| main_cap.contains(k));
+        assert!(f.performs_at.len() < before, "no other capability");
+    });
+    let m = match broken {
+        Ok(_) => panic!("the broken facts pass"),
+        Err(e) => e.message,
+    };
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("`run` (call"), "{m}");
+}
+
+/// Cause B stays a failure (the facts are wrong there, stage O97B): a callee
+/// runs a function item with `tick` in its row, and the facts send the effect
+/// past the function at the call `apply`.
+#[test]
+fn a_function_value_that_a_callee_runs_still_fails_the_clause_cover() {
+    let recursive = "effect Tick { fn tick() }
+fn run(n: u64) {
+    let u = Vec.new()
+    u.push(7)
+    let v = Vec.new()
+    v.push(1)
+    let keep = &u[0]
+    handle Tick { fn tick() {
+            if n > 0 { tick() }
+            resume(())
+            let z = v.len()
+        } } in {
+        if n > 0 { apply(run, n - 1) }
+        tick()
+        keep = &v[0]
+    }
+    print(keep + 1)
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in { run(2) }
+}
+fn apply(f: fn(u64), n: u64) { f(n) }
+";
+    let plain = "effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let z = v.len()
+            resume(())
+        } } in {
+        let r = &v[0]
+        apply(work, 1)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }
+fn apply(f: fn(u64), n: u64) { f(n) }
+";
+    for src in [recursive, plain] {
+        let c = checked(src);
+        let m = match fo_run(&c, |_| {}) {
+            Ok(r) => panic!("cause B passes: {r:?}"),
+            Err(m) => m,
+        };
+        assert!(m.starts_with("clause oracle (A5)"), "{m}");
+        assert!(m.contains("`apply`"), "{m}");
+    }
+}

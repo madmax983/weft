@@ -145,6 +145,10 @@ pub struct ClosureVal {
     pub henv: HEnv,
     /// The closure expression.
     pub span: Span,
+    /// With the fact oracle: the run line of the frame that made the
+    /// closure (stage O97, issue #97, `FactOracle::line_of`). `None` with no
+    /// fact oracle, or when the oracle does not know the line.
+    pub made_in: Option<Rc<[u64]>>,
 }
 
 /// A root capability or an opaque runtime handle.

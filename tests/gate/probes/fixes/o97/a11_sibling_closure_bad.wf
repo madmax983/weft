@@ -1,0 +1,19 @@
+// o97 probe (bad): as a11 ok, but the clause changes `v`. W0301.
+effect Tick { fn tick() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let s = |k: fn()| k()
+    let c = || {
+        handle Tick { fn tick() {
+                v.clear()
+                resume(())
+            } } in {
+            let r = &v[0]
+            s(|| tick())
+            print(r + 0)
+        }
+    }
+    c()
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

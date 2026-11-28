@@ -2103,3 +2103,35 @@ fn the_probes_of_the_scope_resumes_pass_the_fact_oracle() {
     assert!(checked >= 60, "{checked}");
     assert!(flips > 0, "no resume event of a clause frame");
 }
+
+/// The probes of issue #97 (stage O97, `fixes/o97`): each probe that the
+/// `ir` pipeline checks runs with no failure of the fact oracle, of the
+/// summary oracle or of the clause oracle (a bad probe can fault in the
+/// memory oracle). A5 checks them.
+#[test]
+fn the_probes_of_the_runs_of_a_handler_pass_the_fact_oracle() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes/o97");
+    let mut checked = 0;
+    let mut clause = 0;
+    for p in programs(&dir) {
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check(&src);
+        if c.ir.is_none() {
+            continue;
+        }
+        let r = run_main(&c, &opts());
+        let a5 = r
+            .as_ref()
+            .err()
+            .filter(|e| e.message.starts_with("clause oracle"))
+            .map(|e| e.message.clone());
+        assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+        assert!(a5.is_none(), "{}: {a5:?}", p.display());
+        if let Ok(o) = &r {
+            clause += o.fact_oracle.as_ref().map_or(0, |f| f.clause);
+        }
+        checked += 1;
+    }
+    assert!(checked >= 30, "{checked}");
+    assert!(clause > 0, "A5 checks nothing");
+}

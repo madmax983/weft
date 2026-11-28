@@ -577,6 +577,7 @@ impl Heap {
                         owned: c.owned.iter().map(m).collect(),
                         henv: c.henv.clone(),
                         span: c.span,
+                        made_in: c.made_in.clone(),
                     }))
                 } else {
                     Value::Closure(Rc::clone(c))
