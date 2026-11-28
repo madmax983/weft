@@ -557,14 +557,21 @@ fn werr_note(c: &Checked) -> String {
         .as_ref()
         .and_then(|s| s.fallback.as_deref())
         .unwrap_or("");
-    [
+    // The part view of plan stage R0z Z6 Part C has the same refusal
+    // (`weft_check::driver::part_refusal`), before the view of the closure
+    // runs.
+    let texts = [
         weft_check::driver::WEAK_ERROR,
         weft_check::driver::WEAK_ACCEPTS,
         weft_check::driver::WEAK_OTHER,
-    ]
-    .into_iter()
-    .find(|t| why.contains(t))
-    .map_or_else(String::new, |t| format!("note: --reasons: R-WERR: {t}\n"))
+    ];
+    texts
+        .iter()
+        .map(|t| weft_check::driver::part_refusal(t))
+        .chain(texts.iter().map(ToString::to_string))
+        .filter(|t| why.contains(t.as_str()))
+        .map(|t| format!("note: --reasons: R-WERR: {t}\n"))
+        .collect()
 }
 
 fn check(f: &Flags) -> Result<Output> {

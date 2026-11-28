@@ -1,0 +1,26 @@
+// R0z Z6C refusal probe (ok, R-PC-WHOLE): the first value is a closure of `mk_box`
+// that performs `run`, and `mk_box` performs too, so its call gets a copy, and the
+// whole write is a move of the struct of the copy. The program keeps the fallback.
+// No error.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn noop() {}
+fn mk_box() -> Bx { Bx { f: || run(noop) } }
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer(t: bool) {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        if t { put_fns(&b, || run(|| print(2))) }
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer(false) }

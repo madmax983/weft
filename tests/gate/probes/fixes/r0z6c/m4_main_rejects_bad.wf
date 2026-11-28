@@ -1,0 +1,36 @@
+// R0z Z6C main-first probe (bad): `late` has the form of the stage with the put
+// after the run, and `first` has a fault. In scope with the copies of main: W0301
+// two times. A part view first would send it to the old pipeline, which accepts it.
+struct H { f: fn() }
+fn noop() {}
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn late() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        let c = b.f
+        c()
+        put_fns(&b, || run(noop))
+    }
+}
+fn first() {
+    let v = Vec.new()
+    v.push(1)
+    let h = H { f: noop }
+    handle Run { fn run(g) { h.f = g
+        resume(()) } } in {
+        let r = &v[0]
+        let k = || run(|| print(0))
+        let t = v.len() > 0
+        if t { k = || run(|| print(r)) }
+        k()
+    }
+    v.clear()
+    let x = h.f
+    x()
+}
+fn main() { late()
+    first() }

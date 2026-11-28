@@ -1,0 +1,29 @@
+// R0z Z6C probe (bad): a direct write `b.f = ...` before the put. The plain arm of
+// the closure of `mk_box` is dead (the direct write is a strong update); a dead
+// plain arm is no error. The bad twin keeps the fallback: the part view has the
+// pending reason of a perform whose rest of the handled body the facts do not find
+// (REST_NOT_FOUND). The fallback rejects it (W0301). The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let b = mk_box()
+        b.f = || run(|| print(3))
+        put_fns(&b, || run(noop))
+        let r = &v[0]
+        handle Run { fn run(g) { g()
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

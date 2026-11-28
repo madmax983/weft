@@ -348,3 +348,48 @@ fn the_copies_of_the_closure_runs_do_not_change_the_runs() {
         "only {unrun} probes have a closure that no code runs"
     );
 }
+
+/// The part view of plan stage R0z Z6 Part C
+/// (`weft_sema::factgen::instantiate::instantiate_part`: the copies of the
+/// callees and the dispatch of a field value) does not change what a
+/// program does. Each probe of `fixes/r0z6c` and each row of the census of
+/// the stage with such a program runs with the same output and the same
+/// fault as the program of the builder.
+#[test]
+fn the_part_view_does_not_change_the_runs() {
+    let opts = RunOptions {
+        oracle: true,
+        workers: 1,
+        max_steps: Some(5_000_000),
+        ..RunOptions::default()
+    };
+    let fixes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut paths: Vec<PathBuf> = fs::read_dir(fixes.join("r0z6c"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    paths.push(fixes.join("r0kb2/a03_put_fns_bad.wf"));
+    paths.push(fixes.join("r0kb2/a03_put_fns_ok.wf"));
+    let mut copied = 0;
+    for p in paths {
+        let src = fs::read_to_string(&p).unwrap();
+        if !src.contains("fn main") {
+            continue;
+        }
+        let name = p.display().to_string();
+        let c = check_source(&name, &src, Options::default());
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let Some(inst) = weft_sema::factgen::instantiate::instantiate_part(&built) else {
+            continue;
+        };
+        assert!(inst.part_cells > 0, "{name}");
+        copied += 1;
+        let a = seen(run_main(&c, &opts));
+        let b = seen(run_kont_copied(&c, &inst.built, &opts));
+        assert_eq!(a, b, "{name}: the run of the part view differs");
+    }
+    assert!(copied >= 24, "only {copied} probes have the part view");
+}

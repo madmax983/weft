@@ -78,6 +78,11 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// if its result agrees with the result of the old pipeline (R-WERR,
 /// [`weak_view`]).
 ///
+/// The part view of plan stage R0z Z6 Part C
+/// (`weft_sema::factgen::Pending::part`) comes first, with the same guard
+/// ([`weak_view`]); a program with the part view has no view of the closure
+/// runs.
+///
 /// The rules of plan stage R0z (Z1) keep two rules here:
 ///
 /// 1. They change only a program that goes to the old pipeline without them.
@@ -98,6 +103,7 @@ fn check_pending(
 ) -> Checked {
     let z1_on = weft_sema::analysis::clause::z1_on();
     let weak = p.weak.take();
+    let part = p.part.take();
     if let Some(facts) = analysis.ir_facts.take() {
         let z1 = if z1_on { facts.z1 } else { Vec::new() };
         let mut view = analysis.clone();
@@ -141,9 +147,23 @@ fn check_pending(
             }
         }
     }
-    // The program goes to the old pipeline here. The view of the copies of
-    // the closure runs (plan stage R0z C16) checks it in place of the old
-    // pipeline, but for the refusal R-WERR.
+    // The program goes to the old pipeline here. The part view (plan stage
+    // R0z Z6 Part C) checks it in place of the old pipeline, with the guard
+    // of the view of the closure runs (R-WERR, [`weak_view`]). A program with
+    // the part view has no view of the closure runs.
+    if let Some(w) = part {
+        match weak_view(&analysis, files, *w) {
+            Ok(ir) => {
+                if let Some(s) = analysis.ir_scope.as_mut() {
+                    s.fallback = None;
+                }
+                return with_old(ir, analysis, files, p.ir_view);
+            }
+            Err(why) => p.reason = format!("{} ({})", p.reason, part_refusal(why)),
+        }
+    }
+    // The view of the copies of the closure runs (plan stage R0z C16) checks
+    // it in place of the old pipeline, but for the refusal R-WERR.
     if let Some(w) = weak {
         match weak_view(&analysis, files, *w) {
             Ok(ir) => {
@@ -178,6 +198,17 @@ pub const WEAK_ACCEPTS: &str =
 /// code and line).
 pub const WEAK_OTHER: &str =
     "with the copies of the closure runs: the facts are full, and the check finds errors other than the errors of the old pipeline";
+
+/// The text of the refusal R-WERR `why` of [`weak_view`] for the part view
+/// of plan stage R0z Z6 Part C (`weft_sema::factgen::Pending::part`): the
+/// name of the view is that of the part view.
+pub fn part_refusal(why: &str) -> String {
+    why.replacen(
+        weft_sema::factgen::WEAK_RUNS,
+        weft_sema::factgen::PART_VIEW,
+        1,
+    )
+}
 
 /// The check of the facts `w` of the view of the copies of the closure runs.
 ///
