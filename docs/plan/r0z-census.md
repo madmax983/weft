@@ -626,8 +626,8 @@ the counts.
 | 44 | `fixes/r0k2/a05_by_value_ok.wf` | D3 | a `ByMove` capture (clean twin) | clean | no fault | clean | yes | Z3 (closed) |
 | 45 | `fixes/r0k2/g26_weak_run_in_callee_bad.wf` | C2 | weak guard order: the weak value goes to `apply`, which the analysis runs before the maker | W0301, W0403, W0405 | fault | rejected | yes | Z3 (closed) |
 | 46 | `fixes/r0kb1/n03_clause_runs_ok.wf` | A | form 4 (a clause runs its parameter): the copy region exists, but copies apply only to C2 and D3 | clean | no fault | clean | yes | Z3 (closed) |
-| 47 | `fixes/r0kb2/a02_vec_same_id_bad.wf` | C2 | heap slot: one closure id two times in a `Vec`, other captures | clean | fault | oldmiss | yes | Z3 (open: part b not built; the clean twin gets a false W0301 of a clause that runs at two nodes, issue #79) |
-| 48 | `fixes/r0kb2/a02_vec_same_id_ok.wf` | C2 | heap slot (clean twin) | clean | no fault | clean | yes | Z3 (open: part b not built; the clean twin gets a false W0301 of a clause that runs at two nodes, issue #79) |
+| 47 | `fixes/r0kb2/a02_vec_same_id_bad.wf` | C2 | heap slot: one closure id two times in a `Vec`, other captures | clean | fault | oldmiss | yes | Z3b (closed: in scope; "Z3b as built") |
+| 48 | `fixes/r0kb2/a02_vec_same_id_ok.wf` | C2 | heap slot (clean twin) | clean | no fault | clean | yes | Z3b (closed: in scope; "Z3b as built") |
 | 49 | `fixes/r0kb2/e04b_field_read_bad.wf` | C2>A | form 3 with a read of another part: no `sole`, so the copy needs the rest of the handled body | clean | fault | oldmiss | yes | Z3 (closed) |
 | 50 | `fixes/r0kb2/o01_once_two_runs_bad.wf` | C2 | once: a copy of a `once` closure is refused; two runs | W0502 | fault | rejected | yes | Z3 (closed) |
 | 51 | `fixes/r0kb2/o01_once_two_runs_ok.wf` | C2 | once: one run (clean twin) | clean | no fault | clean | yes | Z3 (closed) |
