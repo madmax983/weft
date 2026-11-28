@@ -105,6 +105,14 @@
 //                            parameter type states a row.
 //   param_effect(P, I, E)    the row of the type of parameter I at P allows E (closed under
 //                            implication).
+//   fn_flow_effect(P, K, E)  at node P, the function value at receiving position K performs
+//                            E through its row. A receiving position is a function type
+//                            with a row at any depth of a declared type that gets a value
+//                            (a parameter, a result, a field, a payload, an element, an
+//                            operation argument, a resume value), or a row bound of a callee
+//                            (ADR 0014).
+//   flow_effect(P, K, E)     the row of receiving position K at P allows E (closed under
+//                            implication).
 //   ref_at(P, A)             node P gives a reference into A to a place that states where it
 //                            can point: the result of a function that states its returned
 //                            places, or a place field of a `!Move` struct.
@@ -304,6 +312,10 @@ shared_mutation(P, M)   :- mutates_at(P, M), shared_root(S), within(M, S).
 // W0705: a function argument performs only what the row of its parameter type
 // allows. This is `unauthorized_effect` at a parameter.
 arg_effect_outside(P, I, E) :- fn_arg_effect(P, I, E), !param_effect(P, I, E).
+
+// W0705 at every receiving position, at every depth (ADR 0014): the row of a
+// function type is a promise about the row performs of the value.
+flow_effect_outside(P, K, E) :- fn_flow_effect(P, K, E), !flow_effect(P, K, E).
 
 // ---------------------------------------------------------------------------
 // W0203, W0204, W0605: a reference points inside the place that its

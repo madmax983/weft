@@ -1,0 +1,107 @@
+// W0705 at each receiving position, at each depth of the declared type
+// (ADR 0014): the row of a function type is a promise about the row performs
+// of the value. A position of a type parameter and a `let` with a type are
+// no receiving positions. A perform through a captured local handler is no
+// row perform. The old lowering checks the top of each declared type, for
+// the values that it knows: the markers `old:` are its result (no deep
+// position, no row bound).
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+effect Give { fn give(f: fn(u64) / Aux) }
+effect Get { fn get() -> fn(u64) / Aux }
+
+struct S { f: fn(u64) / Aux }
+struct W<T> { f: T }
+struct P { a: fn(u64), b: fn(u64) }
+enum E { A(fn(u64) / Aux), B }
+
+fn work(n: u64) { tick() }
+fn helper(n: u64) / Aux { aux() }
+
+fn runo(o: Option<fn(u64) / Aux>) / Aux { match o { Some(g) => g(1), None => (), } }
+fn runv(fs: Vec<fn(u64) / Aux>) / Aux { let g = fs[0]
+    g(1) }
+fn runw(w: W<fn(u64) / Aux>) / Aux { let g = w.f
+    g(1) }
+
+// An `Option`, a `Vec` and a generic struct at depth 1. (A tuple with a
+// function value that a callee runs keeps the old pipeline: stage F18.)
+fn option_bad() { runo(Some(work)) }   //~ W0705 old:
+fn option_ok() { runo(Some(helper)) }
+fn vec_bad() {
+    let fs = Vec.new()
+    fs.push(work)
+    runv(fs)   //~ W0705 old:
+}
+fn vec_ok() {
+    let fs = Vec.new()
+    fs.push(helper)
+    runv(fs)
+}
+fn generic_struct_bad() { runw(W { f: work }) }   //~ W0705 old:
+
+// The stated result type, at depth 0 and at depth 1.
+fn result_bad() -> fn(u64) / Aux { work }   //~ W0705
+fn result_ok() -> fn(u64) / Aux { helper }
+fn nested_result_bad() -> Option<fn(u64) / Aux> { Some(work) }   //~ W0705 old:
+fn nested_result_ok() -> Option<fn(u64) / Aux> { Some(helper) }
+
+// A field and a payload of a literal, and a write into a field.
+fn field_bad() { let s = S { f: work }   //~ W0705
+    print(1) }
+fn field_ok() { let s = S { f: helper }
+    print(1) }
+fn payload_bad() { let e = E.A(work)   //~ W0705
+    print(1) }
+fn write_bad(s: &S) / mut(s) { s.f = work }   //~ W0705
+fn write_ok(s: &S) / mut(s) { s.f = helper }
+
+// The argument of an operation and a resume value.
+fn give_bad() { handle Give { fn give(f) { resume(()) } } in { give(work) } }   //~ W0705
+fn give_ok() { handle Give { fn give(f) { resume(()) } } in { give(helper) } }
+fn resume_bad() { handle Get { fn get() { resume(work) } } in {   //~ W0705
+    let g = get()
+    print(1) } }
+fn resume_ok() { handle Get { fn get() { resume(helper) } } in {
+    let g = get()
+    print(1) } }
+
+// A parameter with no row gets a row bound from the places that the body
+// gives it to: its callers keep the bound, at the path of the value.
+fn store(g: fn(u64)) -> S { S { f: g } }
+fn bound_bad() { let s = store(work)   //~ W0705 old:
+    print(1) }
+fn bound_ok() { let s = store(helper)
+    print(1) }
+fn store_a(p: P) -> S { let y = p.a
+    S { f: y } }
+fn field_bound_bad() { let s = store_a(P { a: work, b: helper })   //~ W0705 old:
+    print(1) }
+fn field_bound_ok() { let s = store_a(P { a: helper, b: work })
+    print(1) }
+fn store_elem(fs: Vec<fn(u64)>) -> S { S { f: fs[0] } }
+fn elem_bound_bad() {
+    let fs = Vec.new()
+    fs.push(work)
+    let s = store_elem(fs)   //~ W0705 old:
+    print(1)
+}
+
+// A perform through a captured local handler is no row perform.
+fn captured_ok() {
+    handle Tick { fn tick() { resume(()) } } in {
+        let s = S { f: |n| tick() }
+        print(1)
+    }
+}
+
+// No receiving position: a `let` with a type, a generic result, and a
+// parameter of a type parameter.
+fn id<T>(x: T) -> T { x }
+fn pick<T>(c: bool, a: T, b: T) -> T { if c { a } else { b } }
+fn let_ok() {
+    let g: fn(u64) / Aux = work
+    let h: fn(u64) / Aux = id(work)
+    let k = pick(false, helper, work)
+    print(1)
+}

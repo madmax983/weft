@@ -1,0 +1,11 @@
+// R0z W0705X (cost): `S { f: work }` with `f: fn(u64) / Aux`, never run: the run is clean,
+// main accepts it. The rule of the user rejects it (W0705), the decided cost.
+// From o97b/v3/cost1_false_row_never_run_ok.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn(u64) / Aux }
+fn work(n: u64) { tick() }
+fn main() {
+    let s = S { f: work }
+    print(1)
+}

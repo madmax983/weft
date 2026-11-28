@@ -195,6 +195,7 @@ fn stated(
     out.abort_joins.clone_from(&body.abort_joins);
     out.task_effects.clone_from(&body.task_effects);
     out.waits.clone_from(&body.waits);
+    out.row_bounds.clone_from(&body.row_bounds);
     out
 }
 
@@ -248,6 +249,7 @@ fn summary_of(
             sum.task_effects.clone_from(&inf.task_effects);
             sum.waits = sig::waits_part(inf);
             sum.forks.clone_from(&inf.forks);
+            sum.row_bounds.clone_from(&inf.row_bounds);
             sum.only_self &= inf.runs.is_empty()
                 && inf
                     .lends
@@ -551,6 +553,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         body.holds.clone_from(&e.holds);
                         body.forks.clone_from(&e.forks);
                         body.row_refs.clone_from(&e.row_refs);
+                        body.row_bounds.clone_from(&e.row_bounds);
                         add_steps(&mut steps, &facts);
                         let new = if sig.declared {
                             stated(sig, decl, tys, &body)

@@ -575,6 +575,8 @@ pub struct Inferred {
     /// operation of each effect that a handler of a caller handles
     /// (`Summary::waits`, follow-up F19.5).
     pub waits: BTreeMap<String, (BTreeSet<IPlace>, BTreeSet<IPlace>)>,
+    /// The row bounds of the parameters (`Summary::row_bounds`, ADR 0014).
+    pub row_bounds: super::summary::RowBounds,
 }
 
 /// True if interface place `a` is `b` or a place that holds `b`.
@@ -765,6 +767,7 @@ impl Inferred {
         for e in &o.task_effects {
             grew |= self.task_effects.insert(e.clone());
         }
+        grew |= super::summary::join_bounds(&mut self.row_bounds, &o.row_bounds);
         for (e, ps) in &o.waits {
             if !self.waits.contains_key(e) {
                 grew = true;
@@ -1069,6 +1072,7 @@ pub fn build(
         }
     }
     s.muts.clone_from(&inf.muts);
+    s.row_bounds.clone_from(&inf.row_bounds);
     for name in &inf.named {
         let perform = Perform {
             effect: name.clone(),

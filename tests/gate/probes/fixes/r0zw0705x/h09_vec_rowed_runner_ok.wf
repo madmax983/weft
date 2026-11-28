@@ -1,0 +1,21 @@
+// R0z W0705X (ok): `fs.push(work)` after `fs.push(calm)`, then `runall(fs)` with
+// `Vec<fn(u64) / Tick>`. Main: a false W0705 at the push; after: 0 errors.
+// From o97b/review3/fp14_vec_rowed_runner_ok.wf.
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+fn runall(fs: Vec<fn(u64) / Tick>) / Tick {
+    let i = 0
+    while i < fs.len() {
+        let f = fs[i]
+        f(1)
+        i = i + 1
+    }
+}
+fn fill() / Tick {
+    let fs = Vec.new()
+    fs.push(calm)
+    fs.push(work)
+    runall(fs)
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { fill() } }

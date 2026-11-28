@@ -1,0 +1,20 @@
+// R0z W0705X (ok): as d09, and `st` runs `.b`: no W0705 (main has the false W0805 of cause
+// B).
+// From o97b/review3/b3_bound_two_fields_ok.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct P { a: fn(u64), b: fn(u64) }
+struct S { f: fn(u64) / Aux }
+fn helper(n: u64) / Aux { aux() }
+fn work(n: u64) { tick() }
+fn st(p: P) -> S {
+    let x = p.b
+    x(1)
+    let y = p.a
+    S { f: y }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    let s = st(P { a: helper, b: work })
+    let g = s.f
+    g(2)
+    print(1) } } }

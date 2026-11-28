@@ -5842,9 +5842,19 @@ in the default set):
   argument `i` reaches. A function that gives back a closure has the effects of the closure in its
   row (W0701, W0702 at a caller, as the old inference). The summary of each closure goes into
   `Summaries` for the callers.
-- W0705: at a call, `param_effect` of the row of each parameter of a function type with a row, and
-  `fn_arg_effect` of the effects of each value of the argument (a closure, an item, or the row of
-  the type of a value that the body does not know).
+- W0705 (ADR 0014, plan stage R0z W0705X): at each receiving position, at each depth of a
+  declared type (a call argument, the stated result at `Return`, a field or a payload of a
+  literal, a write into a place below a field or a parameter, a perform argument, a resume
+  value), `factgen::flows` walks the declared type and the value tree together. A function type
+  with a row gives `flow_effect` of the row and `fn_flow_effect` of the row performs of the
+  values there (`param_effect` and `fn_arg_effect` for a function type at the top of a call
+  argument). An item or a closure counts the `CapIface::Row` performs of its summary. A value
+  of a parameter counts the declared row of the parameter at its path (the copies of the body
+  give the path); a position with no row gives a row bound (`Summary::row_bounds`), and a call
+  checks its argument against the bounds of the callee. A value that the body does not know
+  counts the row of the declared field that it comes from, or each effect of the program. A
+  position of a type parameter of the declaration is no receiving position, and the IR type of
+  a local is not a promise (a join keeps the first row).
 - A function with no body and a function value in its signature runs each function value of its
   parameters more than once and gives back `Unknown` and the values of its parameters
   (`sig::foreign_fn_parts`).

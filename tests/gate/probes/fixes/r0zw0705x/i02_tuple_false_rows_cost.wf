@@ -1,0 +1,18 @@
+// R0z W0705X (cost): `runt((work2, 1))` and `runt((work3, 1))`: `Tick` rows into `(fn(u64)
+// / Aux, u64)`, each effect handled; the run is clean, main accepts it. The rule rejects
+// it (W0705), the decided cost.
+// From o97b/review2/t_types.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn work2(n: u64) { work(n) }
+fn app(f: fn(u64), n: u64) { f(n) }
+fn work3(n: u64) { app(work, n) }
+fn runt(t: (fn(u64) / Aux, u64)) / Aux { let g = t.0
+    g(1) }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in {
+  runt((work2, 1))
+  runt((work3, 1))
+  runt((|n: u64| tick(), 1))
+  runt((|n: u64| work3(n), 1))
+} } }

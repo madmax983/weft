@@ -1,0 +1,20 @@
+// R0z W0705X (bad): `pass(g: fn(u64))` gives `g` to `call(f: fn/Aux)`: the row bound of
+// `pass` is `Aux`; W0705 at `pass(work)`.
+// From o97b/v2/x1_pass_open_to_row_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn call(f: fn(u64) / Aux, n: u64) / Aux { f(n) }
+fn pass(g: fn(u64)) / Aux { call(g, 1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        pass(work)
+        print(r + 0)
+    }
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

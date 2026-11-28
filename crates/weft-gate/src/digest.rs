@@ -216,6 +216,7 @@ pub fn violation_tuples(v: &Violations) -> Vec<(&'static str, Vec<Arg>)> {
         ref_outside,
         not_uniq,
         arg_effect_outside,
+        flow_effect_outside,
         sim_in_lib,
         unhandled_effect,
         embedded_effect,
@@ -286,6 +287,11 @@ pub fn violation_tuples(v: &Violations) -> Vec<(&'static str, Vec<Arg>)> {
             .iter()
             .map(|(a, i, e)| ("arg_effect_outside", vec![s(a), int(i), s(e)])),
     );
+    out.extend(
+        flow_effect_outside
+            .iter()
+            .map(|(a, k, e)| ("flow_effect_outside", vec![s(a), int(k), s(e)])),
+    );
     out.extend(sim_in_lib.iter().map(|a| ("sim_in_lib", vec![s(a)])));
     out
 }
@@ -315,6 +321,7 @@ pub fn violation_relations() -> Vec<&'static str> {
         "arg_outside",
         "not_uniq",
         "arg_effect_outside",
+        "flow_effect_outside",
         "sim_in_lib",
     ]
 }
@@ -349,6 +356,7 @@ mod tests {
             ref_outside: [(n, p)].into(),
             not_uniq: [(n, 5)].into(),
             arg_effect_outside: [(n, 5, e.clone())].into(),
+            flow_effect_outside: [(n, 6, e.clone())].into(),
             sim_in_lib: [n].into(),
             unhandled_effect: [(n, e.clone())].into(),
             embedded_effect: [(n, e)].into(),

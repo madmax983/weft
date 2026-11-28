@@ -1,0 +1,17 @@
+// R0z W0705X (ok): `|| run(h)` gives `h` to an operation: no bound. 0 errors.
+// From o97b/review2/bd1_bound_via_op_ok.wf.
+effect Run { fn run(g: fn()) }
+effect Log { fn log(m: i64) }
+struct Bx { f: fn() / Run, n: u64 }
+fn mk_box(h: fn()) -> Bx / Run { Bx { f: || run(h), n: 3 } }
+fn report() { log(1) }
+fn outer() / Log {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box(report)
+        let c = b.f
+        c()
+    }
+}
+fn main() { handle Log { fn log(m) { print(m)
+    resume(()) } } in { outer() } }

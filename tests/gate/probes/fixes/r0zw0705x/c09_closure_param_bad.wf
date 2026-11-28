@@ -1,0 +1,20 @@
+// R0z W0705X (bad): `k(work)` into a closure parameter `fn(u64) / Aux`: W0705 at the call,
+// as main. The closure runs `work` under a local `Tick` handler that clears `v`, so the run
+// faults.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn outer() / Aux {
+    let v = Vec.new()
+    v.push(1)
+    let k = |g: fn(u64) / Aux| {
+        handle Tick { fn tick() { v.clear(); resume(()) } } in {
+            let r = &v[0]
+            g(1)
+            print(r + 0)
+        }
+    }
+    k(work)
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    outer() } } }

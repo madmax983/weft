@@ -399,6 +399,7 @@ fn named_places(facts: &mut FnFacts, f: &mut dyn FnMut(&mut PlaceId)) {
         int_ops: _,
         arg_sites: _,
         ref_sites: _,
+        flow_sites: _,
         caps: _,
         cfg_edge: _,
         points_into,
@@ -449,6 +450,8 @@ fn named_places(facts: &mut FnFacts, f: &mut dyn FnMut(&mut PlaceId)) {
         arg_aliased: _,
         fn_arg_effect: _,
         param_effect: _,
+        fn_flow_effect: _,
+        flow_effect: _,
         sim_run_at: _,
         ref_at,
         ref_in,
@@ -608,6 +611,7 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
         int_ops: _,
         arg_sites,
         ref_sites,
+        flow_sites,
         caps: _,
         cfg_edge: _,
         points_into: _,
@@ -658,6 +662,8 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
         arg_aliased,
         fn_arg_effect,
         param_effect,
+        fn_flow_effect,
+        flow_effect,
         sim_run_at,
         ref_at,
         ref_in,
@@ -671,6 +677,7 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
     if !flow {
         out.extend(arg_sites.iter().map(|x| x.node));
         out.extend(ref_sites.iter().map(|x| x.node));
+        out.extend(flow_sites.iter().map(|x| x.node));
         out.extend(reads_at.iter().map(|x| x.0));
         for rel in [rebound_at, uses, empty_at] {
             out.extend(rel.iter().map(|x| x.1));
@@ -707,6 +714,8 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
     out.extend(arg_aliased.iter().map(|x| x.0));
     out.extend(fn_arg_effect.iter().map(|x| x.0));
     out.extend(param_effect.iter().map(|x| x.0));
+    out.extend(fn_flow_effect.iter().map(|x| x.0));
+    out.extend(flow_effect.iter().map(|x| x.0));
     out.extend(sim_run_at.iter().copied());
     out.extend(ref_at.iter().map(|x| x.0));
     out.extend(ref_in.iter().map(|x| x.0));

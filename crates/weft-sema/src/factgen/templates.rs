@@ -1196,6 +1196,9 @@ pub fn assign(
     rv: &Rvalue,
     pair: Option<VarId>,
 ) -> R {
+    // W0705 (ADR 0014): a field or a payload of a literal, and a write into a
+    // place with a declared type.
+    super::flows::assign(em, n, st, place, rv)?;
     let ret_local = em.p.bodies.get(em.body.index()).map(|b| b.ret);
     let to_result = place.proj.is_empty() && Some(place.local) == ret_local;
     let wholes = transfer::moved_wholes(rv);
@@ -2789,6 +2792,24 @@ pub fn ret(em: &mut Em<'_>, n: NodeId, st: &State, origin: weft_ir::Span) -> R {
             .map(|(_, _, v)| *v),
     );
     em.facts.uses.extend(vs.map(|v| (v, n)));
+    // W0705 (ADR 0014): the stated result type of a function.
+    if let Some(weft_ir::BodyKind::Fn(f)) = em.p.body(em.body).map(|x| x.kind) {
+        if let Some(d) = em.p.fns.get(f.index()) {
+            let (t, name) = (
+                d.ret,
+                d.name.rsplit('.').next().unwrap_or(&d.name).to_string(),
+            );
+            super::flows::flow(
+                em,
+                n,
+                st,
+                t,
+                super::flows::Source::Local(b.ret),
+                span(origin),
+                &format!("the type of the result of `{name}`"),
+            )?;
+        }
+    }
     // The `ByMove` captures end with the closure: a linear value that the
     // body does not consume on each path is dropped (W0601, as the end of a
     // local).
@@ -3224,8 +3245,27 @@ pub fn call(
     if !sum.task_effects.is_empty() {
         task_effects_at(em, &sum.task_effects, &callee, at);
     }
-    let ptys: Vec<weft_ir::TyId> = out.sigma.tys.clone();
-    fn_arg_effects(em, main, st, &ptys, args, &spans)?;
+    // W0705 (ADR 0014): the declared parameter types, with the type
+    // parameters of the callee, and the row bounds of the callee.
+    let names: Vec<String> = (0..decl.params.len())
+        .map(|i| {
+            decl.body.map_or_else(String::new, |b| {
+                transfer::param_name(p, b, u32::try_from(i).unwrap_or(u32::MAX))
+            })
+        })
+        .collect();
+    let bounds = sum.row_bounds.clone();
+    super::flows::call_args(
+        em,
+        main,
+        st,
+        &decl.params,
+        &names,
+        &callee,
+        Some(&bounds),
+        args,
+        &spans,
+    )?;
     // A callee that runs function values has the abort edges of each way
     // (`super::frames`): the node can abort if the callee can.
     if nodes.may_abort && sum.can_abort() {
@@ -4986,7 +5026,7 @@ fn value_run(
         }
         None => emit_apps(em, nodes, st, block, args, &out.apps, at, &spans, &bases)?,
     };
-    fn_arg_effects(em, main, st, fn_params, args, &spans)?;
+    super::flows::call_args(em, main, st, fn_params, &[], "", None, args, &spans)?;
     // The label of the node names the callee (`nodes::callee_names`).
     let name = em
         .facts
@@ -5524,92 +5564,6 @@ fn emit_apps(
         em.facts.may_abort.push(main);
     }
     Ok(frames)
-}
-
-/// W0705 (`docs/ir.md` 6.9): a function argument of a parameter whose
-/// function type states a row must perform only effects of the row. At the
-/// call node `n` with the parameter types `ptys`: `param_effect` of each
-/// effect of the row (closed under implication), `fn_arg_effect` of each
-/// effect that a value of the argument performs (a closure, an item, or the
-/// row of the type of a value that the body does not know), and the site of
-/// the argument.
-///
-/// # Errors
-///
-/// The errors of α.
-fn fn_arg_effects(
-    em: &mut Em<'_>,
-    n: NodeId,
-    st: &State,
-    ptys: &[weft_ir::TyId],
-    args: &[Operand],
-    spans: &[Span],
-) -> R {
-    let body = em.body;
-    let ident = |tys: &TyTable, e: &weft_ir::EffectId| {
-        tys.effects().get(e.index()).map(|d| d.identity.clone())
-    };
-    for (i, (op, &pt)) in args.iter().zip(ptys).enumerate() {
-        let Some(weft_ir::Ty::Fn(f)) = em.tys.try_get(pt) else {
-            continue;
-        };
-        let Some(row) = f.row.clone() else {
-            continue;
-        };
-        let allowed: std::collections::BTreeSet<String> =
-            row.iter().filter_map(|e| ident(em.tys, e)).collect();
-        let arg_row = match op {
-            Operand::Copy(q) | Operand::Move(q) => {
-                em.place_ty(q).and_then(|t| match em.tys.try_get(t) {
-                    Some(weft_ir::Ty::Fn(g)) => g.row.clone(),
-                    _ => None,
-                })
-            }
-            Operand::Const(_) => None,
-        };
-        let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
-        let mut performed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        for fv in &v.fns {
-            let sum = match fv {
-                FnVal::Closure(c) | FnVal::Made(c) => em.sums.closure(*c).ok(),
-                FnVal::Item(g, _) => em.sums.get(*g).ok(),
-                FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-                    if let Some(r) = &arg_row {
-                        performed.extend(r.iter().filter_map(|e| ident(em.tys, e)));
-                    }
-                    None
-                }
-            };
-            if let Some(sum) = sum {
-                performed.extend(sum.performs.iter().map(|pf| pf.effect.clone()));
-            }
-        }
-        if performed.is_empty() {
-            continue;
-        }
-        let index = u32::try_from(i).unwrap_or(u32::MAX);
-        let allowed = crate::effects::close(&allowed);
-        em.facts
-            .param_effect
-            .extend(allowed.into_iter().map(|e| (n, index, e)));
-        em.facts
-            .fn_arg_effect
-            .extend(performed.into_iter().map(|e| (n, index, e)));
-        let span = spans
-            .get(i)
-            .copied()
-            .unwrap_or_else(|| em.facts.node(n).span);
-        em.facts.arg_sites.push(weft_facts::ArgSite {
-            node: n,
-            index,
-            span,
-            callee: String::new(),
-            param: String::new(),
-            needs: String::new(),
-            via: None,
-        });
-    }
-    Ok(())
 }
 
 /// A callee whose result is a function value of a reference argument

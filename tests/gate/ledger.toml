@@ -12113,3 +12113,58 @@ files = [
 ]
 reason = "classes F19-SIG-NAMED and F19-SIG-RAISES (stage F19), for the probes of issue #94: `with_timeout` performs `Fail` (not `Async`) through the row and does not raise (`b2_timeout_block_ok`); a scope with no spawn cannot fail at its `ScopeWait` (`r20_scope_body_ok`); the old inference gives `Async` and `raises` to each `with_timeout` and `raises` to each scope. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
 stage = "R0z"
+
+# Plan stage R0z W0705X (ADR 0014; docs/plan/core-ir.md, "W0705X as built"): W0705
+# at each receiving position, at each depth of a declared type, in both
+# pipelines. The old lowering checks the top of each declared type for the
+# values that it knows; the `ir` pipeline also checks the deep positions and
+# the row bounds of the parameters.
+[[entry]]
+class = "changed"
+files = ["tests/programs/215_row_flows.wf"]
+codes = ["W0705"]
+reason = "stage R0z W0705X (ADR 0014): the corpus file of the receiving positions. The `ir` pipeline gives the markers: W0705 at each deep position (a payload, an element, a generic struct, a nested result) and at each call against a row bound of its callee. The old lowering checks the top of each declared type only (a field, a payload, a result, an operation argument, a resume value), so it gives fewer W0705; its markers are `old:`. Rejected in both"
+stage = "R0z W0705X"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zw0705x/a07_ret_direct_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a09_perform_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a13_callee_perform_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/b02_option_via_let_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/b03_generic_some_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/b04_option_direct_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/b06_generic_struct_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/b07_resume_value_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/b08_perform_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c01_vec_push_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c02_option_let_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c03_tuple_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c05_return_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c09_closure_param_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d01_pass_open_to_row_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d02_store_open_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d03_code_row_lie_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d04_code_row_lie_b_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d08_bound_two_fields_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/e01_index_write_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/e02_alias_index_write_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/i02_tuple_false_rows_cost.wf",
+    "tests/gate/probes/fixes/r0zw0705x/j04_cap_stash_fire_guard.wf",
+    "tests/gate/probes/fixes/r0zw0705x/j05_cap_closure_unknown_guard.wf",
+    "tests/gate/probes/fixes/r0zw0705x/l01_path_rewrite_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/l02_closure_store_bound_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/l03_callee_write_bound_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/l04_generic_wrap_bound_bad.wf",
+]
+codes = ["W0301", "W0313", "W0314", "W0702", "W0705", "W0805"]
+reason = "stage R0z W0705X (ADR 0014): the probes of the receiving positions. The `ir` pipeline gives W0705 at each deep position, at a perform argument, at a resume value and at a call against a row bound; the old lowering checks the top of each declared type only, and it gives W0301, W0313, W0314 or W0805 where the `ir` pipeline does not (its imprecision of handlers and of the values of callees). The cost probe `i02` (a stored false row: `o97b/review2/t_types`) is rejected in both: W0705 in the `ir` pipeline, the false W0805 of the old lowering. Rejected in both"
+stage = "R0z W0705X"
+
+[[entry]]
+class = "sig"
+parts = ["named", "reaches", "reach_repeats", "op_effects"]
+files = ["tests/gate/probes/fixes/r0zw0705x/*.wf", "tests/programs/215_row_flows.wf"]
+reason = "stage R0z W0705X: the probes of the receiving positions and their corpus file (`store(work)` and `give(work)`: the old inference names the effects of a function value that a callee stores or that a local clause gets; the `ir` summary does not, as each other body of the corpus). The old inference and the `ir` summary give other rows to their bodies: the `ir` pipeline names an effect that a function value with a false row performs where the body runs it under a handler (the false W0805 of cause B of design O97B, which O97B part 1 removes), and the old inference names the effects of rows that it trusts. W0705X changes no part of a signature: `Summary::row_bounds` is not a part of `to_effect_sig`"
+stage = "R0z W0705X"

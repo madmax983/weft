@@ -1925,7 +1925,7 @@ that comes into scope changes its `ir` record. So stage R0z writes a new baselin
 | R0i-b | The other old inputs, part b: `ValueProps`, W0502 of `keep_modes`, W0303 (design in the R0i design note; R0i-b as built, R0i-b fix as built) | | done (d698a8b; the fix of the review: this stage) |
 | R0j | The task fallbacks: a task that runs a callback more than once, a function variable that gets a new value, or code of a caller; a function value that runs a value of its arguments as a task, or that a function value of a callee runs as a task; a spawn on one of more than one scope (R0j design note, R0j as built) | E (TASK_AGAIN, TASK_LATE, TASK_CODE, E3b), C (VALUE_TASKS, R0e fix 2) | done (cb44033) |
 | R0k | The operation fallbacks and the task leftovers of R0j: R0k-b (probes, ledger, design note), R0k-a (C2, D3: call-site copies of the callees, R0k-a as built), R0k-a2 (static closure-body copies at run nodes, generic callees, the closure guard; R0k-a2 as built), R0k-b1 (closure-body copies with an environment local, design note), R0k-b1' (copy regions: closure-body copies with the handler environment of the maker; R0k-b1' as built), R0k-b2 (the environment local `CopyEnv` of a copy region, a value in a field or a variant; R0k-b2 as built), R0k-c (D1, D5, C8: resume points and copied clause frames); D4, A and the task forms stay (R0k design note) | C2, D3, D1, D5, C8, D4, A, F18, E2, E4, E5, R0e fix 2 | R0k-b done (5d8106c); R0k-a done (66123df, 6077076); R0k-a2 done (f8463fe, fix 6bab2f8, 8402500); R0k-b1 not built: the handler environment of a closure blocks the copy (R0k-b1 design check; the direction B1' is for R0z; the B1' design review: GO WITH CHANGES); R0k-b1' done (copy regions with the handler environment of the maker, the six changes of the review; the local `CopyEnv`, a value in a field and the probe run stay pending: R0k-b1' as built); R0k-b2 done (the local `CopyEnv`, a value in a field, a tuple or a variant; a value in a `Vec` or a `Box`, a `once` closure, the probe run and form 5 stay pending: R0k-b2 as built); R0k-c1 done (0b425d7); R0k-c2 (D5, C8): design note after the review (a1fdcca; the cheap step R0k-c2a is not possible), done (R0k-c2 as built: D5 and C8 in scope, a row that only the analysis finds stays; fix 1: a parameter of a clause at the re-entry, R0k-c2 fix 1 as built); R0k-d1 done (8be4ab5); R0k-d2 done (f90d76e); R0k-d3 not built: design check (E2 M-L; R0e fix 2 and `VALUE_TASKS` one L design; `TASK_CODE` with F18); HENV-SHADOW fix done (the closure of a callee in an outer local handler; "HENV-SHADOW fix" below) |
-| R0z | 0 fallbacks; a new committed baseline of tiers 1 and 2 that R3 compares against. The census after R0k-b2 (tier 1 105 fallbacks, tier 2 60) and the stages to 0: "R0z plan (census after R0k-b2)" below, the rows in `docs/plan/r0z-census.md` | all that stay: C2, D1, D3, RC, D5, A, E2, E4, F18, TASK_CODE, VALUE_TASKS, R0e fix 2, the chain of F12 | Z0 S (done), Z1 M (rules A to G: tier 1 34 rows, tier 2 37; done: tier 1 33 rows, 105 to 72 fallbacks of the census rows; tier 2 37 rows, 60 to 23; "Z0 and Z1 as built"), Z2 M (done: tier 1 8 rows, 72 to 64 fallbacks of the census rows; tier 2 0 rows; the clause form of the false W0301 stays open; "Z2 as built"), Z3 M (done but part b: tier 1 11 rows, 64 to 53 fallbacks of the census rows; tier 2 0 rows; a value in a `Vec` stays open; "Z3 as built"), Z5 M (done: tier 1 4 rows, 53 to 49 fallbacks of the census rows; tier 2 0 rows; "Z5 as built"), Z7 M (done: tier 1 2 rows, 49 to 47 fallbacks of the census rows; tier 2 1 row, 23 to 22; "Z7 as built"), Z6 L (done but part C: tier 1 10 rows, 47 to 37 fallbacks of the census rows; tier 2 0 rows; `a03_put_fns` stays open; "Z6 as built"), Z4 L (done but Part B, Part C and Z4b: tier 1 10 rows, 37 to 27 fallbacks of the census rows; tier 2 1 row, 22 to 21; "Z4 as built"), Z4b M (done after Z10: tier 1 2 rows (88, 89), 16 to 14 fallbacks of the census rows; tier 2 2 rows (the copies of 88 and 89), 9 to 7; a runtime resume node with no copy, no new language rule; "Z4b as built"), Z4 Part B M (done after Z4b: tier 1 2 rows (82, 83), 14 to 12 fallbacks of the census rows; tier 2 1 row (24, `p7154`), 7 to 6; a record of a handled body with a resume point of the clause, no copy, no new language rule; "Z4 Part B as built"), Z8 M (done: tier 1 2 rows, 27 to 25 fallbacks of the census rows; tier 2 2 rows, 21 to 19; `q01_85` stays open; "Z8 as built"), Z9b S-M (done: tier 1 1 row, 25 to 24 fallbacks of the census rows; tier 2 0 rows, 19 stay; "Z9b as built"), Z9a M-L (done: tier 1 3 rows, 24 to 21 fallbacks of the census rows; tier 2 4 rows, 19 to 15; `c09_cc_during_ok` and `j01_again_ok` stay open (R-CODE); "Z9a as built"), Z9c L (part A done: change C1 of the design review, proof P1, the `with` check of the fact oracle; no row closes, eight old holes of main close; "Z9c-A as built"; part B done: late slots, capture slots, proof P2, the task cover of a late slot; tier 1 2 rows, 21 to 19 fallbacks of the census rows; tier 2 2 rows, 15 to 13; c16 stays open (R-VCODE); "Z9c-B as built"; part C done: the nested slots of a call; tier 1 2 rows, 19 to 17 fallbacks of the census rows; tier 2 0 rows, 13 stay; part 4 (c10) is out after review round 1, part 3 stays for Z9d; "Z9c-C as built"), Z9d M (done: part 3 of Z9c, the nested slot of a value that the run node knows and of a value of the callee; tier 1 1 row (99), 17 to 16 fallbacks of the census rows; tier 2 0 rows, 13 stay: rows 28, 29 and 31 keep `NESTED_TASK_RUN` (R-NREF of the locals); "Z9d as built"), Z10 M-L (done: the memo of the walk of a run node; tier 1 0 rows, 16 stay; tier 2 4 rows (32 to 35, `closure_chain_*`), 13 to 9 fallbacks of the census rows; the depth bound stays only as a limit of the resources (1024 levels, 4096 values at a run node of a chain deeper than 64); no W0706; "Z10 as built"), I94 S-M (done: the engine fix of issue #94, the IR engine copies the capture cells of a closure value at a `multi` resume; no row closes, rows 86 and 87 keep R-ROW-K until Z4 Part C; form D (a closure in a kept cell of a frame that ended) stays on both engines; "I94 as built"); then the baseline S |
+| R0z | 0 fallbacks; a new committed baseline of tiers 1 and 2 that R3 compares against. The census after R0k-b2 (tier 1 105 fallbacks, tier 2 60) and the stages to 0: "R0z plan (census after R0k-b2)" below, the rows in `docs/plan/r0z-census.md` | all that stay: C2, D1, D3, RC, D5, A, E2, E4, F18, TASK_CODE, VALUE_TASKS, R0e fix 2, the chain of F12 | Z0 S (done), Z1 M (rules A to G: tier 1 34 rows, tier 2 37; done: tier 1 33 rows, 105 to 72 fallbacks of the census rows; tier 2 37 rows, 60 to 23; "Z0 and Z1 as built"), Z2 M (done: tier 1 8 rows, 72 to 64 fallbacks of the census rows; tier 2 0 rows; the clause form of the false W0301 stays open; "Z2 as built"), Z3 M (done but part b: tier 1 11 rows, 64 to 53 fallbacks of the census rows; tier 2 0 rows; a value in a `Vec` stays open; "Z3 as built"), Z5 M (done: tier 1 4 rows, 53 to 49 fallbacks of the census rows; tier 2 0 rows; "Z5 as built"), Z7 M (done: tier 1 2 rows, 49 to 47 fallbacks of the census rows; tier 2 1 row, 23 to 22; "Z7 as built"), Z6 L (done but part C: tier 1 10 rows, 47 to 37 fallbacks of the census rows; tier 2 0 rows; `a03_put_fns` stays open; "Z6 as built"), Z4 L (done but Part B, Part C and Z4b: tier 1 10 rows, 37 to 27 fallbacks of the census rows; tier 2 1 row, 22 to 21; "Z4 as built"), Z4b M (done after Z10: tier 1 2 rows (88, 89), 16 to 14 fallbacks of the census rows; tier 2 2 rows (the copies of 88 and 89), 9 to 7; a runtime resume node with no copy, no new language rule; "Z4b as built"), Z4 Part B M (done after Z4b: tier 1 2 rows (82, 83), 14 to 12 fallbacks of the census rows; tier 2 1 row (24, `p7154`), 7 to 6; a record of a handled body with a resume point of the clause, no copy, no new language rule; "Z4 Part B as built"), Z8 M (done: tier 1 2 rows, 27 to 25 fallbacks of the census rows; tier 2 2 rows, 21 to 19; `q01_85` stays open; "Z8 as built"), Z9b S-M (done: tier 1 1 row, 25 to 24 fallbacks of the census rows; tier 2 0 rows, 19 stay; "Z9b as built"), Z9a M-L (done: tier 1 3 rows, 24 to 21 fallbacks of the census rows; tier 2 4 rows, 19 to 15; `c09_cc_during_ok` and `j01_again_ok` stay open (R-CODE); "Z9a as built"), Z9c L (part A done: change C1 of the design review, proof P1, the `with` check of the fact oracle; no row closes, eight old holes of main close; "Z9c-A as built"; part B done: late slots, capture slots, proof P2, the task cover of a late slot; tier 1 2 rows, 21 to 19 fallbacks of the census rows; tier 2 2 rows, 15 to 13; c16 stays open (R-VCODE); "Z9c-B as built"; part C done: the nested slots of a call; tier 1 2 rows, 19 to 17 fallbacks of the census rows; tier 2 0 rows, 13 stay; part 4 (c10) is out after review round 1, part 3 stays for Z9d; "Z9c-C as built"), Z9d M (done: part 3 of Z9c, the nested slot of a value that the run node knows and of a value of the callee; tier 1 1 row (99), 17 to 16 fallbacks of the census rows; tier 2 0 rows, 13 stay: rows 28, 29 and 31 keep `NESTED_TASK_RUN` (R-NREF of the locals); "Z9d as built"), Z10 M-L (done: the memo of the walk of a run node; tier 1 0 rows, 16 stay; tier 2 4 rows (32 to 35, `closure_chain_*`), 13 to 9 fallbacks of the census rows; the depth bound stays only as a limit of the resources (1024 levels, 4096 values at a run node of a chain deeper than 64); no W0706; "Z10 as built"), I94 S-M (done: the engine fix of issue #94, the IR engine copies the capture cells of a closure value at a `multi` resume; no row closes, rows 86 and 87 keep R-ROW-K until Z4 Part C; form D (a closure in a kept cell of a frame that ended) stays on both engines; "I94 as built"), W0705X L (done: a language rule of the user, ADR 0014: W0705 at each receiving position, at each depth, in both pipelines, with row bounds of the parameters; no row closes; 14 holes of main close on the probes; the widening of a local past 32 items stays open (`a1_widen2`, `a7`) for a stage of its own; "W0705X as built"); then the baseline S |
 
 Each stage gates as C3 did: tier 1 0 blockers; tier 2 (2 workers) 0 blockers and
 new-fp at most 0.1 %; fact oracle tier 1 0 failures; sigdiff tier 1 0 rows with no
@@ -8244,6 +8244,85 @@ binaries `i94/bin/weft-i94`, `weft-gate-i94`; main is 565a57e; the probes:
 - Integration: I94 changes the `interp` column of each row of both tier-1 caches. A stage that
   rebases on I94 makes the caches again on the combined branch (no merge of the TSV files
   by hand).
+
+W0705X as built (a language rule that the user decided: W0705 at each receiving position,
+at each depth, in both pipelines; ADR 0014, `docs/ir.md` 6.7 "W0705"; the design:
+`weft-work/o97b/design.md` (v3) section 2, its reviews `design-review-v1.json` to
+`design-review-v3.json`, the decisions `weft-work/decisions/w0705x.md`; the work files:
+`weft-work/w0705x/` outside the repository, binaries `w0705x/bin/weft-w0705x`,
+`weft-gate-w0705x`; main is a52814d; the probes: `tests/gate/probes/fixes/r0zw0705x/`, and
+the corpus file `tests/programs/215_row_flows.wf`):
+
+- The rule. A function type with a row is a promise about the row performs of the value.
+  `factgen::flows` walks the declared type of each receiving position and the value tree
+  of the operand together: a call argument (the declared parameter type of the callee,
+  with its type parameters as no promise), the stated result at a `Return`, a field and a
+  payload of a literal, a write into a place below a field or a parameter (also through a
+  copy of a parameter: `let q = fs; q[0] = work`), a perform argument and a resume value.
+  A function type with a row at the top of a call argument keeps `arg_effect_outside`;
+  each other position gives `fn_flow_effect` and `flow_effect` (sink
+  `flow_effect_outside`, `FnFacts::flow_sites`). The steps of ADR 0002: the rule in
+  `spec/weft.dl` and `rules.rs`, `Violations::flow_effect_outside`, the bridge
+  (`each_fact`, `violations()`, `VIOLATION_RELATIONS`), the diagnostic, the text of
+  `weft explain W0705`, the corpus file with `//~` and `old:` markers, and the generator
+  of `agreement_random` (relations 43 and 44 make both kinds).
+- Row performs. An item and a closure count the `CapIface::Row` performs of their
+  summaries (also at the call argument of main's W0705): a perform through a captured
+  local handler, and a run of a captured value, do not count.
+- Values of a caller. `flows::chase` follows the copies of the body (assignments, the
+  parts of aggregates, references, upvar cells) from the operand to a parameter of the
+  entry body and its path. It stops with no path at a borrow of a local, a `Kept`
+  capture, a call result, and a write through a reference of a value with a function part
+  (or a callee that stores one). With a path, a value of parameter `i` counts the declared
+  row at the path, or gives the row bound `(i, path)` (`Summary::row_bounds`,
+  `summary::BoundStep`; the join intersects the effects of a key). With no path, it counts
+  the rows of each function position of the parameter and gives the bound
+  `(i, [Any])`. A call checks each bound of its callee against the value of the argument
+  at the path, so a bound goes up a chain of calls. The collection of the bounds is a
+  part of the emit of a function (`flows::begin`, `finish`); the summary of a closure
+  gives none.
+- Values that the checker does not know. A `FnVal::Unknown` value takes the row of the
+  declared field that the copies of the body read it from; else it counts each effect of
+  the program (`FlowSite::unknown`, its own text). The union of the row performs of the
+  items that a widening drops is not carried in `AbsVal`: tier 1 has no W0705 of this
+  kind (0 of 6560 files), so the sound form costs nothing there.
+- The old lowering checks the top of each declared type for the values that it knows (a
+  closure of the body, an item, the row of the type of a value): a field and a payload of
+  a literal, a write into a field, the result, a perform argument and a resume value. It
+  has no deep position and no row bound (the `old:` markers of `215_row_flows.wf`).
+- Not receiving positions: a `let` with a type (the IR does not keep it), a generic result
+  (`id(work)`), and a position of a type parameter of the declaration (`pick<T>`,
+  `Vec.push<T>`, `W<T> { f: T }`). So `fs.push(work)` into a `Vec` with a stated element
+  type is no site: the W0705 of `c01_vec_push_bad` moves from the push to `runall(fs)`.
+- Census: tier 1 354 fallbacks of 6560 files with main and with W0705X (the 29 rows of
+  `census-t2-fb.txt` keep their notes too) (no file changes its
+  pipeline). Verdicts on tier 1 (`check` with both binaries on each file): 2 files change
+  outside the probes of the stage, `fixes/r0f/c15_serve_handler.wf` and
+  `r3/interp/probe/k2_http_user_effect_closure.wf`: each loses its W0705 (a closure that
+  performs through a captured local handler) and keeps its W0314. No other file of tier 1
+  gets a new W0705.
+- ev (`ev.sh`, `evcmp.py`) on the 83 probes, the corpus file and the two changed files: 14
+  `HOLE` rows of main close (9 to `oldmiss`, 5 to `both-reject`), and no `HOLE` stays among
+  them; 6 `FP-IR` rows of main become `nofault` (`g03_closure_runs_capture_ok`,
+  `g04_cap_multi_rowed_ok`, and the false W0705 of a type parameter in `h01`, `h03`, `h09`,
+  `h10`). New `FP-IR`: the three cost probes only (below). fo (`fo.sh`, three
+  configurations) passes on each probe that the stage accepts (26 in scope; `g06`, `g07`
+  keep the fallback).
+- The cost that the user decided (a stored false row that never runs under a handler that
+  it does not expect): `i01_false_row_never_run_cost` (`o97b/v3/cost1`),
+  `i02_tuple_false_rows_cost` (`o97b/review2/t_types`) and
+  `k01_param_row_into_smaller_cost`. Tier 1 has no other.
+- New acceptances of the Row-only count: `g03` (`o97b/review3/c3`) and `g04`
+  (`o97b/review3/red/mu1`) on both engines run clean; the guards `j01` to `j08` keep their
+  W0313, W0314, W0301, W0502 or W0503. `c15_g_row_fwd_b` does not change (the prediction
+  of the design was wrong, review 3). The test data `c15/g_row_ask.wf` loses its W0705.
+- Open (a hole of main that W0705X does not close): a local that gets more than 32 function
+  items in a chain of `if`s (`o97b/review3/red/a1_widen2`, `a7`; the stage keeps them as
+  `weft-work/w0705x/holes/f01_widen_unknown_bad.wf` and `f02_widen_ret_unknown_bad.wf`,
+  not in the tier: the clause oracle (A5) fails on them, as on main). The analysis loses
+  the earlier values of the local: the value at the call has the last items only, and no
+  `FnVal::Unknown`, so no rule sees the item that performs. Both pipelines accept them, and
+  the run faults. The fix of that widening is a separate stage.
 
 R0k-c1 as built (copies of continuation closures in clauses, D1a and D1c; `docs/ir.md`
 6.1, "As built (plan stage R0k-c1)"):

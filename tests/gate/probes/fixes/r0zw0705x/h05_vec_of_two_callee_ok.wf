@@ -1,0 +1,14 @@
+// R0z W0705X (ok): tuples in an inferred `Vec`: 0 errors, as main.
+// From o97b/review3/red/g5_vec_of_two_callee_ok.wf.
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+fn inner() {
+    let fs = Vec.new()
+    fs.push((calm, 1))
+    fs.push((work, 2))
+    let t = fs[1]
+    let g = t.0
+    g(1)
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { inner() } }

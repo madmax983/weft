@@ -1,0 +1,9 @@
+// R0z W0705X (ok): `let g: fn(u64) / Aux = work`: a `let` with a type is no site. 0
+// errors, as main.
+// From o97b/v2/w4_let_annot.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn x() {}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { let g: fn(u64) / Aux = work
+    g(1) } } }

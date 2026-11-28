@@ -1,0 +1,10 @@
+// R0z W0705X (guard): the Row-only count drops W0705; W0314 stays.
+// From o97b/review3/r3_cap_task_rowed_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn spawnit(f: fn() / Aux) / async { scope { s => s.spawn(f); () } }
+fn main() / async { handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { print(7); resume(()) } } in {
+        spawnit(|| tick())
+    }
+} }

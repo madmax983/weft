@@ -1,0 +1,27 @@
+// R0z W0705X (ok): the clean twin of e02: the write gives `helper`. 0 errors.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn helper(n: u64) / Aux { aux() }
+fn put(fs: &Vec<fn(u64) / Aux>) / mut(fs) {
+    let q = fs
+    q[0] = helper
+}
+fn inner(fs: &Vec<fn(u64) / Aux>) / Aux {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = fs[0]
+        g(1)
+        print(r + 0)
+    }
+}
+fn outer() / Aux {
+    let fs: Vec<fn(u64) / Aux> = Vec.new()
+    fs.push(helper)
+    put(&fs)
+    inner(&fs)
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    outer() } } }

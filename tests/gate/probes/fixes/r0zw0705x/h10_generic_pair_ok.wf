@@ -1,0 +1,14 @@
+// R0z W0705X (ok): `pick(calm, work, false)` and a generic struct of two values. Main: a
+// false W0705 at the call of `pick`; after: 0 errors.
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+struct Two<T> { a: T, b: T }
+fn pick<T>(a: T, b: T, first: bool) -> T { if first { a } else { b } }
+fn inner() {
+    let g = pick(calm, work, false)
+    g(1)
+    let t = Two { a: Some(calm), b: Some(work) }
+    match t.b { Some(f) => f(2), None => print(0), }
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { inner() } }

@@ -1,0 +1,13 @@
+// R0z W0705X (ok): `fs.push(calm); fs.push(work)`: `Vec.push<T>` is no site. Main: a false
+// W0705 at the second push; after: 0 errors.
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+fn inner() {
+    let fs = Vec.new()
+    fs.push(calm)
+    fs.push(work)
+    let g = fs[1]
+    g(1)
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { inner() } }

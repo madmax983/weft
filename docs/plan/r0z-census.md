@@ -410,6 +410,16 @@ the counts.
   `multi_closure_caps` keep the fallback of group D). Tier 2 (the rows of the Z8 list): 6
   fallbacks and 5 time-outs with both binaries.
 
+## W0705X (as built)
+
+- W0705X (a language rule of the user: W0705 at each receiving position, at each depth of a
+  declared type, in both pipelines; ADR 0014; `docs/plan/core-ir.md`, "W0705X as built")
+  closes no row. It changes no construct group and no refusal, so no program changes its
+  pipeline: tier 1 has 354 fallbacks of 6560 files with main and with W0705X (the list of
+  the census and the 83 probes of the stage), and the rows of `census-t2-fb.txt` keep
+  their notes. The verdicts change on the probes of the stage and on two files of tier 1
+  that lose a W0705 and keep their W0314 (`c15_serve_handler`, `k2_http_user_effect_closure`).
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a

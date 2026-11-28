@@ -1,0 +1,12 @@
+// R0z W0705X (ok): `st(helper)` with `helper` in the bound: 0 errors.
+// From o97b/v2/x4_bound_ok.wf.
+effect Aux { fn aux() }
+struct S { f: fn(u64) / Aux }
+fn st(g: fn(u64)) -> S { S { f: g } }
+fn helper(n: u64) / Aux { aux() }
+fn inner() {
+    let s = st(helper)
+    let g = s.f
+    g(1)
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { inner() } }

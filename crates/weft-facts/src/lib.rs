@@ -412,6 +412,25 @@ pub struct ArgSite {
     pub via: Option<String>,
 }
 
+/// A receiving position of a function value whose type states a row, for the
+/// diagnostics of `flow_effect_outside` (W0705, ADR 0014). This is not a
+/// relation of the spec.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowSite {
+    /// The node of `fn_flow_effect` and `flow_effect`.
+    pub node: NodeId,
+    /// The key of the position at the node.
+    pub index: u32,
+    /// The value that flows.
+    pub span: Span,
+    /// What gets the value, for the text: "the parameter `f` of `call`",
+    /// "the field `f` of `S`", "the result of `mk`".
+    pub what: String,
+    /// The value is a value that the checker does not know: it counts each
+    /// effect of the program.
+    pub unknown: bool,
+}
+
 /// A place that states where a reference in it can point, for the diagnostics
 /// of `ref_outside` (W0204, W0605). This is not a relation of the spec.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -512,6 +531,9 @@ pub struct FactMark {
     arg_aliased: usize,
     fn_arg_effect: usize,
     param_effect: usize,
+    flow_sites: usize,
+    fn_flow_effect: usize,
+    flow_effect: usize,
     sim_run_at: usize,
     ref_at: usize,
     ref_in: usize,
@@ -572,6 +594,9 @@ pub struct FnFacts {
     /// The places that `ref_at` and `ref_in` name, for diagnostics. This is not
     /// a relation of the spec.
     pub ref_sites: Vec<RefSite>,
+    /// The receiving positions that `fn_flow_effect` and `flow_effect` name,
+    /// for diagnostics. This is not a relation of the spec.
+    pub flow_sites: Vec<FlowSite>,
     /// The number of local capabilities.
     pub caps: u32,
 
@@ -701,6 +726,14 @@ pub struct FnFacts {
     /// `param_effect(P, I, E)`: the row of the type of parameter `I` of the
     /// callee of the call at `P` allows `E` (closed under implication).
     pub param_effect: Vec<(NodeId, u32, String)>,
+    /// `fn_flow_effect(P, K, E)`: at node `P`, the function value at the
+    /// receiving position `K` performs `E` through its row. A receiving
+    /// position is a function type with a row in a declared type that gets a
+    /// value (at any depth), or a row bound of a callee (ADR 0014).
+    pub fn_flow_effect: Vec<(NodeId, u32, String)>,
+    /// `flow_effect(P, K, E)`: the row of the receiving position `K` at `P`
+    /// allows `E` (closed under implication).
+    pub flow_effect: Vec<(NodeId, u32, String)>,
     /// `sim_run_at(P)`: node `P` runs `sim.run`, or makes a value that can run it.
     pub sim_run_at: Vec<NodeId>,
     /// `ref_at(P, A)`: node `P` gives a reference into `A` to a place that
@@ -800,6 +833,9 @@ impl FnFacts {
             arg_aliased,
             fn_arg_effect,
             param_effect,
+            flow_sites,
+            fn_flow_effect,
+            flow_effect,
             sim_run_at,
             ref_at,
             ref_in,
@@ -864,6 +900,9 @@ impl FnFacts {
             arg_aliased: arg_aliased.len(),
             fn_arg_effect: fn_arg_effect.len(),
             param_effect: param_effect.len(),
+            flow_sites: flow_sites.len(),
+            fn_flow_effect: fn_flow_effect.len(),
+            flow_effect: flow_effect.len(),
             sim_run_at: sim_run_at.len(),
             ref_at: ref_at.len(),
             ref_in: ref_in.len(),
@@ -943,6 +982,9 @@ impl FnFacts {
             arg_aliased,
             fn_arg_effect,
             param_effect,
+            flow_sites,
+            fn_flow_effect,
+            flow_effect,
             sim_run_at,
             ref_at,
             ref_in,
@@ -1006,6 +1048,9 @@ impl FnFacts {
         arg_aliased.truncate(mark.arg_aliased);
         fn_arg_effect.truncate(mark.fn_arg_effect);
         param_effect.truncate(mark.param_effect);
+        flow_sites.truncate(mark.flow_sites);
+        fn_flow_effect.truncate(mark.fn_flow_effect);
+        flow_effect.truncate(mark.flow_effect);
         sim_run_at.truncate(mark.sim_run_at);
         ref_at.truncate(mark.ref_at);
         ref_in.truncate(mark.ref_in);
@@ -1257,6 +1302,8 @@ impl FnFacts {
         nd(&mut self.arg_aliased);
         nd(&mut self.fn_arg_effect);
         nd(&mut self.param_effect);
+        nd(&mut self.fn_flow_effect);
+        nd(&mut self.flow_effect);
         nd(&mut self.sim_run_at);
         nd(&mut self.ref_at);
         nd(&mut self.ref_in);
@@ -1307,6 +1354,8 @@ pub struct Violations {
     pub not_uniq: BTreeSet<(NodeId, u32)>,
     /// `arg_effect_outside(P, I, E)`: W0705.
     pub arg_effect_outside: BTreeSet<(NodeId, u32, String)>,
+    /// `flow_effect_outside(P, K, E)`: W0705 at a receiving position (ADR 0014).
+    pub flow_effect_outside: BTreeSet<(NodeId, u32, String)>,
     /// `sim_in_lib(P)`: W0802.
     pub sim_in_lib: BTreeSet<NodeId>,
     /// `unhandled_effect(P, E)`: W0805.
@@ -1340,6 +1389,7 @@ impl Violations {
             && self.ref_outside.is_empty()
             && self.not_uniq.is_empty()
             && self.arg_effect_outside.is_empty()
+            && self.flow_effect_outside.is_empty()
             && self.sim_in_lib.is_empty()
             && self.unhandled_effect.is_empty()
             && self.embedded_effect.is_empty()
