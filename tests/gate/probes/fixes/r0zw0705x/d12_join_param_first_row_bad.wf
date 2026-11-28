@@ -1,0 +1,25 @@
+// R0z W0705X (bad): a join of a parameter `fn/Aux` and an open parameter into `S.f`: the
+// IR type of the join is the first row, so the row comes from the declared type of each
+// parameter. W0705 at `st(helper, work, false)`.
+// From o97b/review3/x5_join_param_first_row_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn(u64) / Aux }
+fn work(n: u64) { tick() }
+fn helper(n: u64) / Aux { aux() }
+fn st(a: fn(u64) / Aux, b: fn(u64), c: bool) -> S {
+    let x = if c { a } else { b }
+    S { f: x }
+}
+fn inner(s: S) / Aux {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = s.f
+        g(1)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    inner(st(helper, work, false)) } } }

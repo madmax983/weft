@@ -1,0 +1,22 @@
+// R0z W0705X (bad): a callee writes an open parameter into `S.f` through a reference: W0705
+// at `put(&s, work)` (the bound of `put`).
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+struct S { f: fn(u64) / Aux }
+fn put(s: &S, g: fn(u64)) / mut(s) { s.f = g }
+fn inner(s: &S) / Aux {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = s.f
+        g(1)
+        print(r + 0)
+    }
+}
+fn helper(n: u64) / Aux { aux() }
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    let s = S { f: helper }
+    put(&s, work)
+    inner(&s) } } }

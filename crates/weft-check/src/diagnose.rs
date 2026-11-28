@@ -286,6 +286,7 @@ pub(crate) fn diagnose_marked(f: &FnFacts, r: &Report) -> Vec<Diagnostic> {
     ref_outside(f, v, &mut out);
     not_uniq(f, v, &mut out);
     arg_effect_outside(f, v, &mut out);
+    flow_effect_outside(f, v, &mut out);
     sim_in_lib(f, v, &mut out);
     root_effects(f, v, &mut out);
     // A stable sort: the errors at one place keep the order of the rules above.
@@ -1556,6 +1557,40 @@ fn arg_effect_outside(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
             )
             .with_facts(keys),
         );
+    }
+}
+
+/// W0705: a function value that performs an effect, through its row, that the
+/// row of the declared type that gets it does not allow (`flow_effect_outside`,
+/// ADR 0014). One error for each receiving position.
+fn flow_effect_outside(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
+    let mut by_site: BTreeMap<(NodeId, u32), Vec<&str>> = BTreeMap::new();
+    for (n, k, e) in &v.flow_effect_outside {
+        by_site.entry((*n, *k)).or_default().push(e);
+    }
+    for ((n, k), extra) in by_site {
+        let keys = extra
+            .iter()
+            .map(|e| fact_key("flow_effect_outside", &[&n, &k, e]));
+        let Some(site) = f.flow_sites.iter().find(|s| s.node == n && s.index == k) else {
+            out.extend(keys.map(|key| no_site(Code::W0705, f, n, key)));
+            continue;
+        };
+        let shown: Vec<&str> = extra.iter().map(|e| effects::shown(e)).collect();
+        let message = if site.unknown {
+            format!(
+                "this function value is not known here, so it can perform `{}`, which {} does not allow",
+                shown.join(", "),
+                site.what
+            )
+        } else {
+            format!(
+                "this function value performs `{}`, which {} does not allow",
+                shown.join(", "),
+                site.what
+            )
+        };
+        out.push(Diagnostic::error(Code::W0705, message, site.span).with_facts(keys));
     }
 }
 

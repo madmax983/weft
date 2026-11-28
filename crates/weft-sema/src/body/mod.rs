@@ -1240,6 +1240,10 @@ pub struct Lower<'p> {
     /// The effect of the handler behind each capability.
     cap_effects: BTreeMap<CapId, String>,
     ret_ty: Ty,
+    /// The declared type of the field of the last field place
+    /// (`Lower::field_of`), with the type parameters of its struct: the
+    /// receiving type of a write into the field (W0705, ADR 0014).
+    last_field_decl: Option<Ty>,
     in_test: bool,
     library: bool,
     self_fn: Option<FnId>,
@@ -1505,6 +1509,7 @@ impl<'p> Lower<'p> {
             local_performs: Vec::new(),
             cap_effects: BTreeMap::new(),
             ret_ty: Ty::Unit,
+            last_field_decl: None,
             in_test: false,
             library,
             self_fn: None,

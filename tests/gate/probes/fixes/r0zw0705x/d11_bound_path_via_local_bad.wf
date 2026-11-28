@@ -1,0 +1,28 @@
+// R0z W0705X (bad): the path `.h` through two locals: W0705 at `st(P { g: calm, h: work
+// })`. Main: 0 errors, and the run faults.
+// From o97b/review3/red/b1L_bound_path_via_local_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+struct P { g: fn(u64), h: fn(u64) }
+struct S { f: fn(u64) / Aux }
+fn st(p: P) -> S {
+    let x = p.h
+    let y = x
+    S { f: y }
+}
+fn runs(s: S) / Aux { let g = s.f
+    g(1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        runs(st(P { g: calm, h: work }))
+        print(r + 0)
+    }
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

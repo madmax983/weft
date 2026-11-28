@@ -1,0 +1,20 @@
+// R0z W0705X (guard): W0301 and W0313 stay.
+// From o97b/review3/red/c5_cap_stash_then_fire_rowed_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn() / Aux }
+fn calm() { }
+fn stash(c: Rc<S>, f: fn() / Aux) / mut(S) { c.f = f }
+fn fire(c: Rc<S>) / Aux { let g = c.f
+    g() }
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    let c = Rc.new(S { f: calm })
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        stash(c.clone(), || tick())
+        let r = &v[0]
+        fire(c.clone())
+        print(r + 0)
+    }
+} }

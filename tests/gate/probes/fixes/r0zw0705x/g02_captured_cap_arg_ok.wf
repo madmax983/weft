@@ -1,0 +1,13 @@
+// R0z W0705X (ok): as g01, at a call argument and a field. 0 errors.
+// From o97b/review2/rt/c1_captured_cap_arg_ok.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn call(f: fn(u64) / Aux, n: u64) / Aux { f(n) }
+struct S { f: fn(u64) / Aux }
+fn runs(s: S) / Aux { let g = s.f
+    g(1) }
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { resume(()) } } in {
+        call(|n| print(n), 1)
+        runs(S { f: |n| tick() })
+    } } }

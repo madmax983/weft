@@ -1,0 +1,12 @@
+// R0z W0705X (cost): a parameter `a: fn(u64) / Tick` goes into `S.f: fn(u64) / Aux`: the
+// declared row of the parameter is the row of the value. W0705 at `S { f: a }` in both
+// pipelines. The value is never run, so the run is clean: a stored false row, the cost
+// that the user decided (ADR 0014). Main accepts it.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn(u64) / Aux }
+fn work(n: u64) { tick() }
+fn st(a: fn(u64) / Tick) -> S / Tick { S { f: a } }
+fn main() { handle Tick { fn tick() { resume(()) } } in {
+    let s = st(work)
+    print(1) } }

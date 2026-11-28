@@ -1,0 +1,19 @@
+// R0z W0705X (bad): `work` into the stated result `fn(u64) / Aux`: W0705 at the result.
+// From o97b/review2/p0g_ret_direct_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn mk() -> fn(u64) / Aux { work }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = mk()
+        g(1)
+        print(r + 0)
+    }
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

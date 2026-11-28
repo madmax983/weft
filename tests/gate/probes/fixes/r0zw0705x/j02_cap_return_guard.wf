@@ -1,0 +1,12 @@
+// R0z W0705X (guard): the Row-only count drops W0705; W0313 stays.
+// From o97b/review3/r2_cap_return_rowed_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn keep(f: fn() / Aux) -> fn() / Aux { f }
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    let g = keep(|| aux())
+    handle Tick { fn tick() { print(7); resume(()) } } in {
+        g = keep(|| tick())
+    }
+    g()
+} }

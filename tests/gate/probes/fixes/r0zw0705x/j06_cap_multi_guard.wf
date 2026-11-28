@@ -1,0 +1,12 @@
+// R0z W0705X (guard): W0502 and W0503 stay.
+// From o97b/review3/red/mu2_cap_multi_into_rowed_bad.wf.
+effect Pick { multi fn pick() -> bool }
+effect Aux { fn aux() }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn runa(f: fn() / Aux, g: fn() / Aux) / Aux { f(); g() }
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let v = [1]
+        runa(|| { if pick() { print(1) } }, || print(take(v)))
+    }
+} }

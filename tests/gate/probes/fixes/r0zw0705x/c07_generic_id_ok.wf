@@ -1,0 +1,12 @@
+// R0z W0705X (ok): `let g: fn/Aux = id(work)`: no site (a generic result). 0 errors, as
+// main.
+// From o97b/v2/w7_generic_id.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn id<T>(x: T) -> T { x }
+fn inner() {
+    let g: fn(u64) / Aux = id(work)
+    g(1)
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { inner() } } }
