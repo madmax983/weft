@@ -1,0 +1,12 @@
+struct R { items: Vec<u64>, n: u64 }
+struct Node { items: Vec<u64>, next: Option<Rc<Node>> }
+struct G<T> { xs: Vec<T>, n: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let a = Rc.new(R { items: [1], n: 0 })
+    let hs = [Rc.clone(&a)]
+    let r = &a.items[0]
+    let h = || hs[0].items.push(1)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}

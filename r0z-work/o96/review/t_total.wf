@@ -1,0 +1,23 @@
+effect Tick { fn tick() }
+effect Dummy { fn dummy() }
+effect Log { fn log() }
+fn show(x: &Vec<u64>) { print(x.len()) }
+fn grow(x: &Vec<u64>) / mut(x) { x.push(9) }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    let total = 0
+    handle Log { fn log() { v.push(5)
+        resume(()) } } in {
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            handle Dummy { fn dummy() { resume(()) } } in { dummy() }
+            total = total + 1
+        } } in {
+        tick()
+    }
+    }
+    print(total + v.len())
+}

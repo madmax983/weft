@@ -1,0 +1,17 @@
+// The clause runs the kept closure before its `resume`, then writes a print
+// closure in the parameter in one branch only and runs the parameter in
+// that branch (a join of the branches is not at the node).
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn on() -> bool { true }
+fn main() {
+    handle Run { fn run(f) { resume(()); if on() { f = || print(3); f() } } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                run(f)
+            }
+        }
+    }
+}

@@ -1,0 +1,2 @@
+fn t(k: fn(fn(fn()))) / async { k(|g| scope { s => s.spawn(g); s.spawn(g); () }) }
+fn main() / async { t(|h| h(|| print(1))) }

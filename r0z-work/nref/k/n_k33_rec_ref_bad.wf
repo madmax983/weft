@@ -1,0 +1,14 @@
+struct C { k: u64, j: u64 }
+effect Ask { fn ask() -> u64 }
+effect Pick { multi fn pick() -> u64 }
+fn apply(f: fn()) { f() }
+fn twice(f: fn()) { f(); f() }
+fn rec(n: u64) {
+    let v = [1, 2]
+    let r = &v[0]
+    let h = || v.push(3)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+    if n > 0 { rec(n - 1) }
+}
+fn main() { rec(1) }

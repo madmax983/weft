@@ -1,0 +1,3 @@
+fn w(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn y2(f: fn(fn())) / async { let g = || w(1, f); g() }
+fn main() / async { y2(|h| scope { s => s.spawn(h); s.spawn(h); () }) }

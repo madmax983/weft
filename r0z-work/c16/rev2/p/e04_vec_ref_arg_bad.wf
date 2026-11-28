@@ -1,0 +1,15 @@
+// rev2: k gives a reference into a Vec of the maker; the clause reads after resume.
+effect Run { fn run(g: fn(), r: &i64) }
+fn give() / Run {
+    let w = Vec.new()
+    w.push(1)
+    let k = || run(|| print(0), &w[0])
+    k()
+}
+fn outer() {
+    handle Run { fn run(g, r) { resume(())
+        print(r) } } in {
+        give()
+    }
+}
+fn main() { outer() }

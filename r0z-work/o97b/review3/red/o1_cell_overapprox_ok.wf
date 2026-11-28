@@ -1,0 +1,12 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work() { tick() }
+fn calm() { }
+fn runa(f: fn() / Aux) / Aux { f() }
+fn inner() {
+    let g = work
+    let k = || g()
+    g = calm
+    runa(g)
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { inner() } } }

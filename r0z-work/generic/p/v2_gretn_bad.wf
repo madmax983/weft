@@ -1,0 +1,3 @@
+// concrete twin of gret
+fn y(k: fn() -> &u64, h: fn(), u: fn(&u64)) { let r = k(); h(); u(r) }
+fn main() { let w = [1]; y(|| w.get(0), || w.clear(), |r| print(r)) }

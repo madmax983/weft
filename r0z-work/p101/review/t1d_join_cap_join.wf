@@ -1,0 +1,14 @@
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let hs = Vec.new()
+    scope { s =>
+        let xa = |h: Task<()>| { h.join() }
+        let xb = |h: Task<()>| { hs.push(h) }
+        let x = if w.len() > 5 { xa } else { xb }
+        let g = || { let h = s.spawn(|| w.push(2)); x(h); print(w.len()) }
+        g()
+        let k = hs.pop()
+        match k { Some(t) => t.join(), None => print(0) }
+    }
+}

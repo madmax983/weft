@@ -1,0 +1,8 @@
+fn twice(x: fn()) { x(); x() }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| twice(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))
+    print(w.len())
+}

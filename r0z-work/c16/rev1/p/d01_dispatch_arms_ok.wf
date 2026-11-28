@@ -1,0 +1,17 @@
+// k is one of two closures with no capture (a dispatch); each gives a closure literal to run through the row.
+effect Run { fn run(g: fn()) }
+fn mk_cap(b: bool) -> fn() / Run { || { let k = if b { || run(|| print(1)) } else { || run(|| print(2)) }
+    k() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { print(3)
+        g()
+        resume(()) } } in {
+        let c = mk_cap(true)
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() { outer() }

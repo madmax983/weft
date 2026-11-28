@@ -1,0 +1,15 @@
+struct Bx { f: fn() }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let b = mk_box()
+    let b2 = mk_box()
+    let p = &b2
+    if v.len() > 0 { p = &b }
+    p.f = || v.clear()
+    let r = &v[0]
+    let c = b.f
+    c()
+    print(r)
+}

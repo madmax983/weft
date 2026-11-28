@@ -1,0 +1,16 @@
+effect Tick { fn tick(d: u64) }
+effect Z { multi fn z() }
+fn run(n: u64) / Z, Tick {
+    handle Tick { fn tick(d) {
+            if d > 0 { tick(d - 1) }
+            resume(())
+        } } in {
+        z()
+        if n > 0 { run(n - 1) } else { tick(1) }
+    }
+}
+fn main() {
+    handle Tick { fn tick(d) { resume(()) } } in {
+        handle Z { fn z() { resume(()) } } in { run(1) }
+    }
+}

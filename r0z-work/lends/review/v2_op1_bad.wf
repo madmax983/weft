@@ -1,0 +1,3 @@
+// T = Option<&Vec> at the call
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn main() { let w = [1]; let a = w.get(0); ap(Some(&w), |o| { match o { Some(r) => r.clear(), None => () } }); print(a) }

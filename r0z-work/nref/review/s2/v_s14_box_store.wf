@@ -1,0 +1,10 @@
+fn apply(f: fn()) { f() }
+fn main() {
+    let w = [1]
+    let u = [5]
+    let h = || w.push(2)
+    let bx = Box.new((&u[0], 1))
+    let g = || { bx.0 = &w[0]; scope { s => s.spawn(h) }; () }
+    g()
+    print(bx.0)
+}

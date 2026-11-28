@@ -1,0 +1,18 @@
+// Finding 12 (O96 probes nh_pre, v7_nh_write_ok, v8_nh_noperform_ok,
+// n04_fail_before_ok; this is a smaller form of v8). In scope on main, no
+// error, no fault. The summary oracle (A3) fails at the `handle post` node.
+// The mirror form of issue #96: the clause leaves a nested `handle` before
+// its `resume`, and then reads a local of the handler site. The facts have
+// the read at the perform node. The oracle looks at the `Post` node.
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() {
+    let v = [1]
+    handle Tick { fn tick() {
+            handle Log { fn log() { resume(()) } } in { print(7) }
+            print(v.len())
+            resume(())
+        } } in {
+        tick()
+    }
+}

@@ -1,0 +1,119 @@
+[
+ {
+  "type": "result",
+  "key": "v2:e99c3b3796fac02ce8e79d0d4c6b431816632ca6a8ac54884b061417d5f2d21f",
+  "agentId": "aa710bea00d974aa2",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "The monotone give-back argument fails for a closure that another function of the component makes (Made value): exposed stops before its fixpoint",
+     "detail": "Design 2.4 step 3 says: if the summary of g grows, the body that holds the Run runs again. In callgraph::infer, a body runs again only when the Inferred of a callee grows (`cur.join(&new)`). Closure summaries are replaced by `out.sums.insert_closure` (callgraph.rs, after emit_parts) and are not part of the change test. made_effects copies only performs and capture-held muts into the maker's Inferred, not puts. Program s1: mk returns `|q| w(n, v, q, f)`, w calls z, and z puts v into q at n == 0. Otherwise z runs `f(mk(n-1, v, f))`, and y holds `a = v.get(0)` across `z(1, v, &s0, f)`. The puts of c appear only after z has run: z puts, then w grows, then mk runs again. mk's Inferred does not grow (ret_fns {c} is the same), so z never runs again. z's Run[f].exposed stays {} from z's first round, y lends nothing, and the W0301 goes. Main rejects s1, s1b and s1c (all three declaration orders) with W0301 through M, which does not depend on the round. These rows are 'pending', so with no ir error they go to old, which gives 0 errors. Each run faults (a read of a freed cell). Prediction: at least 2 of the 3 orders become accepted, which is a new hole. The same staleness is a hole of main that I confirmed (s2b, s2c: both pipelines accept and the run faults; s2, the same program in another order, gets W0301 from ir). So the ir verdict depends on the order of declarations today.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review3/s1_stale_made_giveback_bad.wf, s1b_stale_made_giveback_bad.wf, s1c_stale_made_giveback_bad.wf; main's mechanism: s2b_stale_made_muts_main_bad.wf, s2c_stale_made_muts_main_bad.wf"
+    },
+    {
+     "title": "C1 needs more from ALIASRUN than rt09/rt09h: the alias is made by a middle caller whose value is a parameter",
+     "detail": "p1: z(u, v, h) { h(u, || print(v.len())) }; y(v, u, h) holds `a = v.get(0)` across `z(u, v, h)`; `top(w, h) { y(w, w, h) }`; main: `top(&w, |r, g| { g(); r.clear() })`. Main rejects it only through M (W0301 in y, 'z : gets v'). Old gives W0312 at top's call, and the run faults. With C1, y lends only *u. ALIASRUN's own_value_alias acts only for a known value (!app.code). At top's call, h is a parameter, so ALIASRUN does nothing there. At main's call, the provenance of position 0 is top's single parameter w, and there is only one call_arg row, so the rule `I != J` cannot match. LENDS + ALIASRUN then accept a faulty program that main rejects: a new hole. The ALIASRUN form p2 (rt07 with the alias made in the middle) is a hole of main today (in scope, 0 errors; old W0312; faults), and ALIASRUN as designed does not close it. ALIASRUN section 3 point 4 ('passes the obligation up ... the next caller applies its real value') is false when the middle caller merges two positions into one parameter.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review3/p1_rt09_alias_in_middle_bad.wf (main: W0301 through M; old: W0312; faults); p2_rt07_alias_in_middle_bad.wf (main has it too)"
+    }
+   ],
+   "changes": [
+    "Fix the fixpoint so that 2.4 step 3 holds: in callgraph::infer, a change of a closure summary that an emit inserts (e.closures) counts as growth of its maker, and the callers of the maker run again. To keep this monotone, join each closure summary with the earlier one instead of replacing it, or prove that closure_summary is monotone. The W0706 guard counts these growths. Correct the wrong claim in 2.4 step 3. This also closes main's hole s2b/s2c (no pipeline rejects it now), so record it as a hole that this stage closes.",
+    "Close p1/p2 in ALIASRUN (it merges first) or in LENDS. At a call node, for a Run of the callee whose value at this node is code of a caller (Param, Capture, ParamResult, Unknown), each exposed data place (a by_arg position of a data type, with its held places) gets call_mut(call node, q, root of the callee parameter that gave it), as a direct `mut` of that parameter. The existing W0312 then fires. This gives old's verdict on p1, p2 and on the reader twins p1r and p2r (old: W0312). For p2r, class it as 'matches old' in the evcmp. This is no new rule: old gives W0312 for all four.",
+    "Give-back test: a pure fn-typed argument with an empty reach_fns must fail closed (expose given_places). Do not expose nothing.",
+    "Held places (2.3): take held_at transitively, down to the SIG_PLACE_STEPS cut, with a wildcard below the cut, not one level. h2 (m4 with a slot of slots) is accepted by main in scope, old rejects it, and the run faults. The one-level rule of 2.3 leaves it open. h1 is the depth-0 form: both pipelines accept it, and it faults (main has it too). Its fix is the depth-0 held rule of code_of_caller. Name the stage for it, or do it here.",
+    "lostdiag (5, checks): (a) for each dropped line that the old pipeline also gives, require a hand-written reason or a fault witness. Do not class a row as 'FP removed' only because seeds 1-3 do not fault: a function that main does not call, a path that the run does not take, or a race that a schedule misses would be counted as a removed FP. (b) For (d), 'an error related to the fault' must be the same class of error at the place of the fault (W0301/W0312 for a use after an invalidation). A remaining W0405 that names the same variable is not enough. (c) Compare final verdicts, not only ir lines: a 'pending' row that loses all its ir errors takes old's verdict (s1). (d) Add the review programs of this round to the probe list. The corpus has no form of the order-dependent staleness or of the middle alias, so evcmp on tier 1 and tier 2 cannot find them."
+   ],
+   "probes": [
+    "s1_stale_made_giveback_bad / s1b / s1c (lends/review3): the give-back of a Made closure grows in a later round. All 3 declaration orders must stay rejected (main: W0301 through M, pending; old 0; faults).",
+    "s2_stale_made_muts_main_bad / s2b / s2c (lends/review3): main's closure-summary staleness. ir rejects s2 but accepts s2b and s2c; old accepts all three; all fault. After the callgraph fix, all 3 orders must be rejected.",
+    "p1_rt09_alias_in_middle_bad (lends/review3): the alias is made by a middle caller with a parameter value. Must stay rejected (main W0301, old W0312, faults).",
+    "p2_rt07_alias_in_middle_bad (lends/review3): the ALIASRUN form. Main accepts it in scope, old gives W0312, and it faults. It must become rejected.",
+    "p1r / p2r (lends/review3): the reader twins. Old gives W0312 for both. p1r keeps a rejection; for p2r, the new W0312 is in the class 'matches old'.",
+    "h2_held_two_levels_nested_bad (lends/review3): m4 with two levels of held places. Main accepts it in scope, old rejects it, and it faults. Must become rejected (transitive held).",
+    "h1_held_one_level_depth0_bad (lends/review3, in fact two levels at depth 0): both pipelines accept it and it faults. Record it, and name the stage that closes it.",
+    "t1_rt09_call_in_task_bad (lends/review3): rt09 with main's call inside a spawned closure. Main W0301, old W0312, faults. Must stay rejected; check that ALIASRUN's em.in_task test does not skip it.",
+    "t2_rt07_call_in_task_bad (lends/review3): rt07 inside a spawned closure. Main accepts it, old gives W0312, and it faults. It is an ALIASRUN row.",
+    "exposed_empty_reach unit: a pure fn-typed Run argument with no values exposes given_places.",
+    "closure_growth unit: in callgraph::infer, a changed closure summary of the maker puts the callers of the maker on the worklist (s1 order [w, mk, z])."
+   ],
+   "summary": "I checked the v3 claims about main. M is at transfer.rs:6125-6137. Apps::modes is at 2851, and it is used at about 6090 and in `fresh` at 5667. There are 3 Run literals. Closure summaries are made inner-first at factgen/mod.rs:859-884. v3 applies each round-2 change that belongs to C1: the component clause is dropped, Err gives back, the memo key includes exposed, 2.6.8 is dropped, only m4 closes here, and ALIASRUN keeps rt09/rt09h rejected.\n\nTwo design gaps remain. Each one gives a new hole against main.\n(1) The monotone argument fails for a Made closure, that is, a closure that another function of the component makes. Its summary can grow while its maker's Inferred does not grow, so the body that tests the closure never runs again (s1: main rejects it in all 3 orders, and it faults). The same staleness is a hole of main today: ir's verdict depends on the order of declarations (s2 is rejected; s2b and s2c are accepted and fault).\n(2) C1 needs ALIASRUN to cover code of a caller too: a middle caller that merges two positions with a parameter value (p1: main W0301, old W0312, faults). The p2 form is a hole of main that ALIASRUN does not close as designed.\nAlso: held places must be transitive (h2: main hole against old; h1: a depth-0 hole of both pipelines), and lostdiag classes rows by the oracle alone, which is too weak.\nEach fix is small and needs no new rule. The builder can start with the changes listed here.",
+   "wrong_claims": [
+    "2.4 step 3: 'If the summary of g grows in round k, the body that holds the Run runs again.' This is false for a Made value. callgraph::infer runs again only the callers of a function whose Inferred grew. insert_closure replaces a closure summary and is not part of the change test, and made_effects does not carry puts (s1; on main, s2b/s2c).",
+    "Section 3 and ALIASRUN 3.4: rt09 stays rejected 'because of ALIASRUN', and the obligation 'passes up' to the caller that knows the value. When a middle caller with a parameter value makes the alias (top(w, h) { y(w, w, h) }), no node has both a known writer and two call_arg positions (p1, p2).",
+    "2.3: the held places of m4 are 'held_at of a reference whose type has a pointee that holds references'. One level misses a slot of slots (h2), which main accepts and which faults.",
+    "5: lostdiag with 'a dropped line in a row with no fault is a false positive that the stage removes'. A no-fault result at seeds 1-3 does not show that the dropped error was false: a path that does not run, a function that main does not call, or a race that a schedule misses."
+   ],
+   "user_decisions": [
+    "p2r (the reader twin of the middle alias): main accepts it, and old and the proposed fix give W0312. Sign it as 'matches old' (as for the a01 class), or ask for a precise form through C2P's Run::kept.",
+    "h1 (two levels of held places at depth 0, a hole of both pipelines): close it in LENDS together with h2, or in a separate stage of the depth-0 held rule."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:9e08d39e311d02e1e3c8b450e10f3856bb438cae0a644d28f904cadfc62d7738",
+  "agentId": "aa3ca92db5fca4419",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "v3 fixes every round-2 blocker and change that belongs to C1. The component clause is gone, 2.6.8 is dropped, the memo key includes exposed, m3/m5 go to ALIASRUN, there are 3 Run literals (sig.rs:239, :440, summarize.rs:658), growth_limit is covered, and the size is L. The code points I checked are real on main and C10: transfer.rs 2319/2342/2821/2851/5668/6090/6125-6146, apply.rs:294, sig.rs:852, unknown.rs:165, and the callgraph worklist re-runs callers in the same component (callgraph.rs:598-604).\n(1) The monotone argument holds in its result, but its wording is wrong. Closure summaries are computed again each round and never joined (factgen/mod.rs:873-881), and they can shrink: I1 is an example. Soundness rests on this: the last round of each body runs with the final summaries, and the union only adds.\n(2) One blocker. ALIASRUN acts only for known values (`!app.code`). When a middle caller makes the alias (y2 gives w two times) and the value is code of its own caller, the positions collapse at main, so I != J fails. al2 is rejected on main only through M, and the old pipeline gives W0312. LENDS + ALIASRUN would accept it, and it faults. al1 is the same hole at depth 0 (main has it too, old W0312). The fix is small: ALIASRUN gets an arm for code of the caller, built on exposed with the root of each place. Another reviewer found the same thing (review3/p1, p2).\n(3) lostdiag sees only corpus rows. It also counts a dropped line in a row with no observed fault as a removed FP. That is not enough.\nFeasibility: 11 k rows plus n09, n18 and r10c are pending rows (NESTED_TASK_RUN; C10 R-SELF-PLAIN refuses them). After LENDS they fall back to the old pipeline (clean there). They do not close in scope, and the number of fallbacks grows.\nClean variant m4r: main accepts it, and LENDS is predicted to reject it (W0301). It is not in the ledger list.",
+   "blockers": [
+    {
+     "title": "New hole against main: an alias made by a middle caller whose value is code of its own caller (al2)",
+     "detail": "al2: z(u,v,h){ h(u, || print(v.len())) }; y(v,u,h){ let a = v.get(0); z(u,v,h); print(a) }; y2(w,h){ y(w,w,h) }; main: y2(&x, |r,g| { g(); r.clear() }). Main (binary): in scope, 1 error, W0301 in y only through M ('z : gets v, and it can mutate through it'). Old: W0312 at y2's call of y ('y mutates w while another argument points into w'). Both engines: a read of a freed cell. With C1, z's run of h exposes only *u (the closure gives nothing back), so y lends only *u and the W0301 goes. ALIASRUN's own_value_alias acts only if !app.code, so it does nothing at y2's node, where h is code of y2's caller. At main, y2's Run has by_arg [[*w],[*w]]: the provenance root of both positions is y2's parameter 0, so call_mut(main node, x, 0) meets only call_arg(main node, x, 0), and `I != J` (spec/weft.dl:341) never matches. LENDS + ALIASRUN accept it (prediction). al1 is the depth-0 form of the same gap (y2(w,k){ y(w,w,k) }, k clears u). Main accepts it in scope with 0 errors, old gives W0312, and it faults. Main has it too, and ALIASRUN as designed does not close it. Fix: in ALIASRUN, at the call node, for each run of the callee summary whose value there is code of the caller (Param, Capture, ParamResult, Unknown), emit call_mut(call node, sigma(q), j) for each q in Run::exposed (before LENDS: Run::args) whose root is Param(j) or Held(j). This is the old pipeline's verdict. Use exposed, not by_arg, so that al3 (the merge reaches only environment places) becomes clean.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review3ev/al2_mid_alias_env_bad.wf"
+    }
+   ],
+   "changes": [
+    "Add the arm for code of the caller to ALIASRUN (it must merge before LENDS, or LENDS adds it), as the blocker says. Probes: al1, al2 (bad), al1r, al2r, al3. Section 3 must also show al2 staying rejected, not only rt09 and rt09h.",
+    "Section 4/5 and the goal: k01-k08, k11, k12, k14, n09 (k01), n18 (k02) and r10c are in scope on main and C10 only because the ir rejects them (pending NESTED_TASK_RUN; `--reasons` on both binaries; C10 R-SELF-PLAIN refuses a reference parameter). When LENDS removes their errors, they fall back to the old pipeline, which accepts them. So they close as FPs but become fallback rows: the census fallback count grows. Say so, predict this census diff, and name the stage that brings them into scope (a follow-up of C10 R-SELF-PLAIN or of Z9d). Only k09, k10 and k13 close in scope. fo.sh does not apply to the pending rows.",
+    "Restate the 2.4 argument. Function summaries are joined (Inferred::join), but closure summaries are computed again in each emit (factgen/mod.rs:873-881) and can shrink between rounds (I1: summarize.rs drops lends at run nodes). The argument must rest on two points. The worklist runs each body again after the last growth of a callee in its component (callgraph.rs:598-604), so its last-round facts use the final summaries. The union in Run::exposed only adds. Also note this precision limit: Summaries::closure gives Err for a closure of another function in the same component that has no summary yet (summary.rs:740), so the result depends on the order, and a round-1 Err seed stays for good.",
+    "Ledger: m4r (the m4 reader: main is clean in scope, old gives W0405 and W0403) is predicted to get W0301 in y, because y lends the held *v for unknown code at depth 1. This is a new FP against main. Put it in the ledger as new-fp, reason_class stricter, signed. Its depth-0 twin m4d gets W0301 on main, and old accepts it. Record m4d as an FP of main for CALLERREAD (main has it too).",
+    "lostdiag: (a) Do not count a dropped line as a 'removed FP' only because no fault was seen at seeds 1-3. If the old pipeline gives an error in that function, or the row cannot run (--lib, no main, only test blocks), the row needs a faulting variant made by hand or a signed reason. (b) Run it on the final verdict, the fallback included, for each row that moves from pending-rejected to the fallback. (c) It sees only corpus rows, so add the al, m4r and gb probes to the gate probes.",
+    "2.6.4 (sites 6299-6306 and 6381): state that `data_places` (transfer.rs:6321-6332: gets_places, local_reads, as_tasks, TASK_RUN) stays based on reach_fns at depth 0. Only the exposed set given to nested values is decided by type. Otherwise 2.6.8 comes back without notice (X2).",
+    "Merge order: STATE.md fixes ALIASRUN, LENDS, GENERIC, C2P, but not where RCODE Run::held and O97B Run::handled go relative to them. Write that order down, because all of them touch summary::Run, join_run's `before` tuple and the 3 literals."
+   ],
+   "probes": [
+    "al1_mid_alias_depth0_bad (review3ev/): y2 gives w two times and k (code of y2's caller) clears it. Main: in scope, 0 errors. Old: W0312. Faults. Must become rejected (W0312 at y2's call).",
+    "al2_mid_alias_env_bad (review3ev/): rt09 with the merge in y2. Main: W0301 only through M. Old: W0312. Faults. Must stay rejected after LENDS.",
+    "al1r_mid_alias_reader (review3ev/): reader twin of al1. Main: clean in scope. Old: W0312. The new arm gives W0312: measure it as 'matches old' and sign it.",
+    "al2r_mid_alias_env_reader (review3ev/): reader twin of al2. Main: W0301 FP. Old: W0312. Stays rejected (W0312).",
+    "al3_mid_alias_envonly_ok (review3ev/): the merge reaches only environment places of values that give nothing back. Main: W0301 FP. Old: clean. Runs clean. Must become clean (the arm uses exposed).",
+    "m4r_held_local_nested_reader (review3ev/): m4 with a reader. Main: clean in scope. Old: W0405 and W0403. Predicted W0301 under LENDS: ledger new-fp stricter.",
+    "m4d_held_local_depth0_reader (review3ev/): main W0301 FP, old clean. Record it for CALLERREAD. LENDS must not change it.",
+    "gb1/gb2_value_runs_param_* (review3ev/): the value runs its own parameter with a place of its environment (|k| k(v)). Must stay rejected: the nested Unknown run exposes the data argument.",
+    "gv1_value_mut_env_bad (review3ev/): the value clears its own environment and gives nothing back. Must stay rejected through the value's own muts ('z : mut(v)').",
+    "rt02h/rt02i (review3ev/): an environment alias through a held capture of the caller's value. W0312 at main must stay when M's W0301 goes.",
+    "pending_census: a census diff entry for each pending row that moves to the fallback (k01-k08, k11, k12, k14, n09, n18, r10c), with old's verdict checked."
+   ],
+   "wrong_claims": [
+    "Sections 4 and 5: 'k01-k14, n09, n18, r10c ... close in LENDS / must be clean after LENDS' implies that they close in scope. 11 of the k rows, n09, n18 and r10c are pending rows (NESTED_TASK_RUN, also on C10). With no ir error they fall back to the old pipeline, so they become fallback rows. Only k09, k10 and k13 are in scope with 'no reason'.",
+    "2.4 points 2-3: 'when a part grows ... if the summary of g grows in round k'. Closure summaries are not joined: they are computed again in each emit (factgen/mod.rs:873-881) and can shrink (I1). The conclusion still holds, through the worklist and the final round, but not through the argument as it is written.",
+    "Section 3: 'rt09 and rt09h stay rejected (because of ALIASRUN)' is true only when the alias is made at the node where the value is known. When a middle caller makes the alias (al2), ALIASRUN's `!app.code` guard and the collapsed provenance at main leave no W0312.",
+    "Section 6 / 2.6 tail: 'The merge order is fixed in STATE.md'. STATE.md has the ALIASRUN, LENDS, GENERIC, C2P order, but nothing about RCODE Run::held or O97B Run::handled."
+   ],
+   "user_decisions": [
+    "The al1r class: in a program that passes one place two times to a callee that gives it to code of the caller, the new ALIASRUN arm gives W0312 (the old pipeline's verdict). Main accepts these programs. Accept this as 'matches old' and sign it, or ask for a precise pass-up of alias obligations (a new summary part, larger).",
+    "m4r (main clean, old rejects, LENDS predicted W0301): sign it as new-fp stricter, the same class as m3b in decisions/lends.md.",
+    "Accept that LENDS moves about 14 pending rows (n09, n18, most of the k series, r10c) from 'in scope, FP' to the fallback, or require the NESTED_TASK_RUN stage (C10 R-SELF-PLAIN with reference parameters) first, so that they close in scope."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

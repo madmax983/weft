@@ -1,0 +1,11 @@
+// A closure in a struct in a Box given to a callee that performs the multi op and runs it.
+effect C { multi fn c() -> bool }
+struct S { f: fn() -> usize }
+fn run(b: Box<S>) -> usize / C { let x = c(); let f = b.f; f() }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let r = run(Box.new(S { f: || { n.push(1); n.len() } }))
+        print(r)
+    }
+}

@@ -1,0 +1,3 @@
+// a foreign generic function that runs its function value with x (T = &Vec)
+extern fn ap<T>(x: T, k: fn(T))
+fn main() { let w = [1]; let a = w.get(0); ap(&w, |r| r.clear()); print(a) }

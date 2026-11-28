@@ -1,0 +1,39 @@
+struct H { f: fn() }
+fn noop() {}
+effect Run { fn run(g: fn()) }
+effect Rd { fn rd(x: &i64) }
+struct Bx { f: fn() / Rd }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn put_fns(b: &Bx, f: fn() / Rd) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let w = Vec.new()
+    w.push(2)
+    handle Rd { fn rd(x) { v.clear()
+        resume(()) } } in {
+        let b = mk_box()
+        put_fns(&b, || rd(&w[0]))
+        let r = &v[0]
+        let c = b.f
+        c()
+        print(r)
+    }
+}
+fn first() {
+    let v = Vec.new()
+    v.push(1)
+    let h = H { f: noop }
+    handle Run { fn run(g) { h.f = g
+        resume(()) } } in {
+        let r = &v[0]
+        let k = || run(|| print(0))
+        let t = v.len() > 0
+        if t { k = || run(|| print(r)) }
+        k()
+    }
+    let x = h.f
+    x()
+}
+fn main() { outer()
+    first() }

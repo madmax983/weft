@@ -1,0 +1,26 @@
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+effect Log { fn log(x: u64) }
+fn wt(c: fn() -> u64) -> u64 / async, fail { with_timeout(50.ms, c) }
+fn run() -> u64 / Choice, async, fail {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = choose()
+            let a = k(10)
+            let c = k(20)
+            a + c
+        }
+    } in {
+        let v = pick()
+        let c = || pick()
+        handle Log { fn log(x) { resume(()) } } in { wt(c) }
+    }
+}
+fn main() / async, fail {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        out.push(run())
+    }
+    print(out.len())
+}

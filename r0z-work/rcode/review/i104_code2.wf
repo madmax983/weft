@@ -1,0 +1,12 @@
+struct R { a: Option<&u64> }
+fn mid(g: fn(fn()), f: fn(), u: &Vec<u64>, r: &R) / async, mut(r) {
+    r.a = Some(&u[0])
+    scope { s => s.spawn(|| g(f)) }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let r = R { a: None }
+    mid(|x| x(), || w.push(2), &w, &r)
+    match r.a { Some(y) => print(y), None => print(0) }
+}

@@ -1,0 +1,16 @@
+effect Pick { multi fn pick() -> bool }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn chooser() { let b = pick()
+    print(b) }
+fn quiet(f: fn()) { handle Pick { fn pick() { resume(true) } } in { f() } }
+fn outer() {
+    handle Pick { fn pick() { resume(true)
+        resume(false) } } in {
+        let w = Vec.new()
+        w.push(1)
+
+        chooser()
+        print(take(w))
+    }
+}
+fn main() { outer() }

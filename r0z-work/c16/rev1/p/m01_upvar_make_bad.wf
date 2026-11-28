@@ -1,0 +1,18 @@
+// M2 attack: the make of k is an assignment to an upvar local in c; the parent clause runs k too.
+effect Run { fn run(g: fn()) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let h = || print(0)
+        let k = || print(1)
+        let c = || { k = || run(h)
+            k() }
+        handle Run { fn run(g) { let r = &v[0]
+            k()
+            print(r)
+            resume(()) } } in { c() }
+    }
+}
+fn main() { outer() }

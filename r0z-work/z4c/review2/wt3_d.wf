@@ -1,0 +1,18 @@
+effect Pick { multi fn pick() -> u64 }
+effect Log { fn log(x: u64) }
+fn wt(c: fn() -> u64) -> u64 / async, fail { with_timeout(50.ms, c) }
+fn body() -> u64 / Pick, async, fail {
+    let v = pick()
+    let c = || pick()
+    handle Log { fn log(x) { resume(()) } } in { wt(c) }
+}
+fn main() / async, fail {
+    let r = handle Pick {
+        fn pick() {
+            let a = resume(10)
+            let c = resume(20)
+            a + c
+        }
+    } in body()
+    print(r)
+}

@@ -1,0 +1,8 @@
+effect Run { fn run(f: fn()) }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle log { fn info(m) { print("local", m); resume(()) } fn warn(m) { resume(()) } } in {
+            run(|| log.info("x"))
+        }
+    }
+}

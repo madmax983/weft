@@ -1,0 +1,11 @@
+// Finding 5a (NREF design review, x1, the direct form). In scope on main.
+// A data race. The callee spawns its function argument and writes through
+// its `rc` handle argument while the task runs. The task writes the same
+// object through another handle. The old pipeline gives W0405.
+struct R { items: Vec<u64> }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn main() {
+    let a = Rc.new(R { items: [1] })
+    let a2 = a.clone()
+    evil(|| a.items.push(2), a2)
+}

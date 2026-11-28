@@ -1,0 +1,23 @@
+// The clause runs a handled body that performs the outer multi op and calls the Kont closure.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+effect D { fn d() -> u64 }
+fn run() -> u64 / Choice {
+    let acc: Vec<u64> = Vec.new()
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            handle D { fn d() { resume(4) } } in {
+                let b = choose()
+                if b { k(d()) } else { k(5); k(10) }
+            }
+        }
+    } in {
+        acc.push(pick())
+        print(acc)
+    }
+    0
+}
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in { let r = run() }
+}

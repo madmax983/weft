@@ -1,0 +1,3 @@
+fn y(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn ff(g: fn()) / async { g(); g() }
+fn main() / async { y(2, |g| ff(g)) }

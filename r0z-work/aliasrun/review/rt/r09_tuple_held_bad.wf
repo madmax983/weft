@@ -1,0 +1,3 @@
+// a by-value tuple with a reference, given to the value
+fn y(v: &Vec<u64>, h: (&Vec<u64>, u64), k: fn((&Vec<u64>, u64))) { let a = v.get(0); k(h); print(a) }
+fn main() { let w = [1, 2]; y(&w, (&w, 0), |x| x.0.clear()) }

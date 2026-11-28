@@ -1,0 +1,3 @@
+// ALIASRUN probe: the direct twin of a02 (rt05 with no live reference).
+fn y(v: &Vec<u64>, s: &Vec<&Vec<u64>>) { s[0].clear(); print(v.len()) }
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, &s) }

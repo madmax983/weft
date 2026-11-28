@@ -1,0 +1,2 @@
+fn ap(x: &Vec<u64>, get: fn(&&Vec<u64>) -> &u64, k: fn(&&Vec<u64>)) { let r = get(&x); k(&x); print(r) }
+fn main() { let w = [1, 2]; ap(&w, |p| p.get(0), |q| q.clear()) }

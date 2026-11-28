@@ -1,0 +1,21 @@
+struct R { items: Vec<u64>, n: u64 }
+struct C { k: u64, j: u64 }
+struct H { f: fn() }
+fn apply(f: fn()) / async { f() }
+fn apply2(f: fn(), r: &u64) { f(); print(r) }
+fn call_h(h: &H) { let g = h.f; g() }
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+fn take(v: Vec<u64>) { print(v.len()) }
+effect GetBox { fn get_box() -> Rc<R> }
+effect Peek { fn peek() -> &u64 }
+fn par() / Peek, async {
+    let v = [1, 2]
+    let r = peek()
+    let h = || v.push(3)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}
+fn main() / async {
+    let w = [1]
+    handle Peek { fn peek() { resume(&w[0]) } } in par()
+}

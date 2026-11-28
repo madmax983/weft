@@ -1,0 +1,12 @@
+// give makes a closure that reads its local w and gives it to run through k; the clause keeps it and runs it after give ends.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    run(|| print(w[0])) }
+fn outer() {
+    let saved = || print(1)
+    handle Run { fn run(g) { saved = g
+        resume(()) } } in { give() }
+    saved()
+}
+fn main() { outer() }

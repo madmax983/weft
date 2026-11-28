@@ -1,0 +1,3 @@
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn clr(r: &Vec<u64>) { r.clear() }
+fn main() { let w = [1]; let a = w.get(0); ap(&w, clr); print(a) }

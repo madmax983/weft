@@ -1,0 +1,3 @@
+// ALIASRUN probe: rt04 with no reference across the run: the program runs clean.
+fn y(v: &Vec<u64>, s: &Vec<&Vec<u64>>, k: fn(&Vec<&Vec<u64>>)) { k(s); print(v.len()) }
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, &s, |sl| sl[0].clear()) }

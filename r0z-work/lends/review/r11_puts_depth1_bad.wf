@@ -1,0 +1,3 @@
+fn z(v: &Vec<u64>, f: fn(fn(&Vec<&Vec<u64>>))) { f(|out| out.push(v)) }
+fn y(v: &Vec<u64>, f: fn(fn(&Vec<&Vec<u64>>))) { let a = v.get(0); z(v, f); print(a) }
+fn main() { let w = [1]; y(&w, |g| { let o = [&[5]]; g(&o); o[1].clear() }) }

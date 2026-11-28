@@ -1,0 +1,3 @@
+// y gives the value a frame Vec that holds u (Frame root, held place)
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<&Vec<u64>>)) { let s = [u]; let a = v.get(0); k(&s); print(a) }
+fn main() { let w = [1, 2]; y(&w, &w, |sl| sl[0].clear()) }

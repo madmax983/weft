@@ -1,0 +1,10 @@
+linear struct Token { id: u64 }
+fn spend(t: Token) { let Token(i) = t
+    print(i) }
+fn mint() -> Token { Token { id: 1 } }
+fn never(x: fn()) { print(0) }
+fn mid(f: fn()) / async { scope { s => s.spawn(|| never(f)) } }
+fn main() / async {
+    let t = mint()
+    mid(|| spend(t))
+}

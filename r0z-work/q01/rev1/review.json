@@ -1,0 +1,118 @@
+[
+ {
+  "verdict": "SHIP-WITH-FIXES",
+  "summary": "Verdict: SHIP-WITH-FIXES. There is one must-fix: a new class of false positive (FP-IR) against main. No new hole, no lost diagnostic, no fact-oracle failure, and no new engine difference.\n- Workspace test, run once through the slot on c3cfe58: 1741 pass, 0 fail, 5 ignored, rc 0. Log: /home/user/weft-work/q01/rev1/wstest.log.\n- ev.sh and evcmp.py, main against the stage, on 66 files (all r0zq01 probes, row 25, a12, c15, the test data, corpus 215). The result matches the builder: the only new FP-IR rows are q12 and q13. Each newly in-scope bad program now gets W0313 and faults on both engines in (1,1), (2,4) and (3,2). fo.sh on the 18 files newly in scope: 0 failures. These are rejected programs, so the fact oracle checks no frame.\n- My red-team programs are in /home/user/weft-work/q01/rev1/red/: about 30 files, plus rv.sh and ev_main.tsv / ev_stage.tsv. The other files in rev1/ (p/, v.sh, t1.out, test-ws.log) belong to a second reviewer who works in the same directory.\n- Must-fix, class (iii): when the rest of the handled body always aborts to a handler outside Run (Fail, std or user), the `resume` never returns and `f()` never runs. Main sends these programs to the old pipeline, which accepts them (the result-of-perform channel). The stage rejects them in scope (W0313). They are clean, and neither ship-rule exception applies: the reason is control flow, not a run-time value or the schedule. evcmp: 4 NEW FP-IR (a01, a09, a19, a25).\n- Deviation (b): I could not get a false W0313. a02, a05, a06, a10, a11, a13 and a16 each keep the fallback or do not change, and q34 to q38 cover the other channels. Reason: if the Note closure really reaches the node, the run faults. So a value that R-KEPT-SOLE misses gives an FP only where the Note path cannot run, and that is class (ii) or (iii).\n- Deviation (c): q12 and q13 are `new-fp` with reason_class `stricter`. I sign the classification. The coordinator decision asked for them as probes, so moving them to test data needs a coordinator decision. One of them fits under the 0.1 % share (about 2490 probes that `old` accepts, so at most 2; 1 is used). q30 to q32 are `lost-clean`, not `same` (on main too): they should be gate probes with a signed `lost-clean` entry.\n- Holes that main has too (listed under the user's rule): h01 and h02, and q24, which the builder already lists. Also the FP-IR rows a08 and a12_clause_local_closure_ok, and an engine difference for `return` in a handled body.",
+  "findings": [
+   {
+    "severity": "must-fix",
+    "title": "New FP-IR class (iii): the rest of the handled body always aborts, so the clause never gets past its resume",
+    "detail": "The rule fires when the rest of the handled body of the clause's handler always aborts to a handler outside it, a `fail` whose clause has no `resume`. Then the `resume` never returns and `f()` never runs. On main the program has a pending F17 escape and goes to the old pipeline. The old pipeline accepts it because it does not follow the result-of-perform channel (a Get clause or the a12 form). The stage rejects it in scope with W0313. The run is clean on both engines in all 3 configurations. evcmp main->stage: nofault->FP-IR for a01_abort_rest_ok (user Fail), a09_abort_callee_ok (the abort is in a callee), a19_abort_a12_inner_ok (a12 form) and a25_std_fail_rest_ok (std Fail, the usual exception form: `handle Fail {..} in { handle Run { fn run(f) { resume(()); f() } } in { ..Get channel..; run(f); fail(\"stop\") } }`). The reason the program is clean is not a run-time value or the schedule, so neither ship-rule exception covers it. The IR gap: `clause::rest_exit` gets an exit state of the handled body of Run even though its end can only be left by an abort that unwinds past Run. Fix: a narrow refusal, for example fire only if the end of the handled body of the clause's handler can be reached on a path that does not abort past it. The other option is a coordinator or user decision that accepts class (iii) with a signed new-fp entry. Add a01, a09, a19 and a25 as probes or as test data. The direct twin a01b is not new (the old pipeline rejects it too).",
+    "confirmed": true,
+    "program": "/home/user/weft-work/q01/rev1/red/a25_std_fail_rest_ok.wf"
+   },
+   {
+    "severity": "should-fix",
+    "title": "Deviation (c): q12 and q13 are new-fp 'stricter'; moving them out of the gate goes against the decision 'probes on purpose'",
+    "detail": "q12_cond_closure_ok and q13_cond_run_ok: old accepts, the IR rejects in scope, no fault, so the gate class is `new-fp`. They are correct rejections under the ship rule: they are clean only by a run-time value, and the direct twin q14 is rejected by the old pipeline too. The fitting entry is `new-fp` with reason_class `stricter`, and I sign that classification. q12b and q13b are new-fp on main already (main rejects them in scope). The share rule `new_fp_share` allows about 2 new-fp probes, because `old` accepts about 2490 probes (from baseline-tier1.jsonl); 1 is used now. So all four would block the gate, but one more fits. The coordinator decision said 'Probes on purpose', and the coordinator rule says a probe must never leave the gate to hide a class that would fail it. Proposal: make q12 (or q13) a gate probe with a signed new-fp 'stricter' entry, and keep the other three as test data with that reason written down. Otherwise the coordinator must decide on the share.",
+    "confirmed": true,
+    "program": "/home/user/weft-wt/q01/crates/weft-check/tests/data/handlers/q01/q12_cond_closure_ok.wf"
+   },
+   {
+    "severity": "should-fix",
+    "title": "Deviation (c): q30 to q32 are lost-clean (on main too), not same; they belong in the gate with a signed entry",
+    "detail": "The old pipeline rejects them (W0313). Main and the stage accept them in scope. They run clean on both engines in (1,1), (2,4) and (3,2), and fo.sh passes on 3 configurations (4 or 5 frames). The gate compares old with ir, so as probes their class is `lost-clean`: the IR is more exact than old. Against main nothing changes. A signed lost-clean entry makes them gate probes, and 135 such entries exist already. I sign it: the clause never runs the Note closure (q30), runs its print parameter (q31), or writes a print closure into the parameter before the run (q32).",
+    "confirmed": true,
+    "program": "/home/user/weft-wt/q01/crates/weft-check/tests/data/handlers/q01/q31_two_params_ok.wf"
+   },
+   {
+    "severity": "nit",
+    "title": "a12 head comment and the ledger reason for q16 name the wrong handle (inner, but the W0313 is at the outer handle)",
+    "detail": "fixes/r0z8/a12_outer_keep_bad.wf says 'W0313 in scope at the `handle` of the inner handler'. The diagnostic is at line 13:5, which is the OUTER `handle GN`. The ledger `changed` entry for q16 says 'W0313 at the `handle` of the inner handler (line 19)', but line 19 of q16 is the outer handle. The interpreter agrees with the outer handle: a closure made in a clause of the inner handler performs through the OUTER handler (red/a16_clause_value_other_ok prints 'outer 1'). The rule is still sound, because K5 is checked for h = outer and the inner handler is inside it. Only the text is wrong. Also: the head of q21_handle_resume_bad says 'Refusal', but main and the stage both have it in scope with W0313.",
+    "confirmed": true,
+    "program": "/home/user/weft-wt/q01/tests/gate/probes/fixes/r0z8/a12_outer_keep_bad.wf"
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Hole (main has it too): the a12 or Get channel plus any second handler of the effect, even one never on the stack, keeps the fallback, and old misses it",
+    "detail": "h01_unrelated_handler_bad: the q10 form plus `fn unrelated() { handle GN {..} in { note(9) } }`, called before. h02_get_channel_unrelated_bad: the same with the q11 form and Note. R-KEPT-RESCUE (b) counts every handler of the effect in the program, so the rule refuses and the program keeps the F17 fallback. The old pipeline accepts it (result-of-perform channel), and it faults: 'no handler for GN.note / Note.note'. This is fb-miss on main and on the stage. The family is broader than q24 (R0zQ01-CLOSURE-HANDLER). It closes with DEADCAP, when K5 goes, or with a finer K5(b): only handlers that can be in the lexical environment of the closure at the node. It needs a ledger entry or an issue as a hole to close.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/q01/rev1/red/h02_get_channel_unrelated_bad.wf"
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "FP-IR on main, the stage does not change it: the a12 form with an abort in the outer handled body, and a clause wrapper closure that never runs",
+    "detail": "red/a08_a12_abort_ok: `fail()` after the inner handle, inside the outer handled body. Main and the stage give W0313 in scope, old accepts, and the run is clean. This is the abort imprecision through the other branch: with no exit state, the capability looks live, so the rule of the run before the `resume` fires. red/a12_clause_local_closure_ok: the clause makes `let g = || f()` and never runs it, then runs a print closure after the `resume`. Main and the stage give W0313, old accepts, the run is clean. Both are precision gaps (#79 class) to list.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/q01/rev1/red/a08_a12_abort_ok.wf"
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Engine difference (main too): `return` in a handled body under a clause that resumes",
+    "detail": "red/a20_return_simple.wf (W0315 statically). With `run --unchecked --oracle`, the IR engine stops with 'runtime error: `return` cannot leave a handled body'. The AST engine continues and prints 2, 3, 5. In red/a17 the AST engine goes on to the kept closure ('no handler for Note.note'). The static check rejects these programs (W0315), so no verdict depends on it, but the two engines disagree on the meaning.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/q01/rev1/red/a20_return_simple.wf"
+   }
+  ],
+  "signatures": [
+   "new-fp, reason_class 'stricter', for crates/weft-check/tests/data/handlers/q01/q12_cond_closure_ok.wf and q13_cond_run_ok.wf (and q12b, q13b, which main has too): correct W0313 rejections that are clean only by a run-time value (`if off()`); the direct twin q14 is rejected by the old pipeline too. Verified: both engines in 3 configurations clean, evcmp nofault->FP-IR.",
+   "lost-clean for crates/weft-check/tests/data/handlers/q01/q30_never_runs_ok.wf, q31_two_params_ok.wf, q32_rewritten_ok.wf (if they become gate probes): the old pipeline rejects them (W0313), the IR accepts them in scope on main and on the stage, both engines run clean in (1,1), (2,4), (3,2), and fo.sh has 0 failures. The IR is more exact: the run node never runs the Note closure."
+  ]
+ },
+ {
+  "verdict": "SHIP-WITH-FIXES",
+  "summary": "I found no soundness hole and no new false positive against main. One change is needed before the push: the 7 programs of deviation (c) must not stay outside the gate without a recorded decision.\nThe commit is right. HEAD is c3cfe58 (tree 3c0a861c...) on 565a57e, the sha256 of `git diff 565a57e -- crates/*/src` is 09d84318...33a2 and it matches BUILT_FROM, and the worktree is clean.\nMy reruns:\n- `cargo test --workspace` (the run the builder skipped after its last fix): 1741 pass, 0 fail, 5 ignored, no warnings.\n- clippy -D warnings, `cargo doc` with -D warnings, and `fmt --check`: all rc 0.\n- The tier-1 gate with weft-gate-q01: 0 blockers, and the counts are the same as the builder's (6530 programs, new-fp 1, lost-clean 165). sigdiff has 0 rows with no entry, and the fact oracle has 0 failures on 5866 programs.\n- Tier-2 spot check: the code tables of the builder differ only at the main time-out of `r3/quality/big/all.wf`. The tier-1 code diff is row 25, a12 and the new probes only.\nCode: the rule only rejects and it fails closed. It reports each note or none, and it counts an escape as reported only when its W0313 is in the diagnostics. The kept sink is cleared at each entry point and the last round wins. `reentrant_in` is a pure extraction of the old code. There is no unwrap or unsafe in production code, and each new branch has a test.\nDeviation (b) is sound. If a closure c of the kept set really reaches the node and runs, the run faults. A value that the analysis does not see can only hide a clean run while the c path is dead (the run-time-value class that the ship rule allows). A false W0313 needs a stale c with the clean value lost. I tried 17 programs against this: two Run handlers, a12 with an inner keep, writes through a site local, a reference, a callee and a closure, a closure that a clause makes, resume-returned closures, and aborts after the resume. None is a new FP: each one keeps the verdict of main.\nThe old pipeline gives the CI agreement test and the coverage step. The builder ran the release agreement test before the corpus fix. Coverage was not run, but the risk is low.\nThe ledger entries have the right classes (removal of R0z8-OUTER-KEEP, changed for q16, sig for row 25 and q09, open-old for q24). The docs are true, and the handoff file is not changed.",
+  "findings": [
+   {
+    "severity": "must-fix",
+    "title": "Deviation (c): q30-q32 are lost-clean and must be gate probes with a signed entry",
+    "detail": "crates/weft-check/tests/data/handlers/q01/q30_never_runs_ok, q31_two_params_ok, q32_rewritten_ok: the `ir` pipeline accepts each one in scope, the old pipeline gives W0313, and each one runs clean. I ran ir and ast, configurations 1/1, 2/4 and 3/2: no fault. In gate terms the class is `lost-clean`, not `same`, on main and in the stage alike: the gate class compares old against ir for each program, and the stage does not change that. The design (section 7) planned them as probes. Taking them out of the gate only to avoid a signature goes against the coordinator rule: a probe must never leave the gate to hide a class that would fail it. The fix costs little: move them to tests/gate/probes/fixes/r0zq01, add one `lost-clean` entry for the three with signed_by set to the review agent of stage R0z Q01, round 1, and regenerate the manifest, baseline and oracle caches. I sign it (see signatures).",
+    "program": "crates/weft-check/tests/data/handlers/q01/q30_never_runs_ok.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "must-fix",
+    "title": "Deviation (c): q12, q13 (and q12b, q13b) hide a new-fp class that would trip the 0.1 percent share of the gate. Put them in the gate or record a decision",
+    "detail": "q12 and q13 run clean (only a run-time value keeps them clean), the old pipeline accepts them, and the stage rejects them in scope with W0313. The ledger class is `new-fp`, reason_class \"stricter\": the static W0313 rule does not read run-time values, and this is the exception of the ship rule. A new-fp entry needs no signature; I accept the classification. q12b and q13b are also `new-fp` on main. But by my count, from tests/gate/baseline-tier1.jsonl, the old pipeline accepts about 2489 probes and 1 new-fp is already there. So q12 and q13 alone give 3 x 1000 > 2489, and report.rs new_fp_share would block. The rows are excluded from the gate because they would fail it, which is the case the coordinator rule forbids. The design reviews and the decisions file accept this class as correct, so I do not block on the class itself. But the exclusion needs an explicit coordinator or user decision that is recorded in the ledger comments and in 'Q01 as built'. Today the docs only say 'the share of new-fp of the probes is at its limit'. The other way is to add them as probes with a new-fp entry and to take the share cap to the user.",
+    "program": "crates/weft-check/tests/data/handlers/q01/q12_cond_closure_ok.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Hole (main has it too): q24, a handler in a closure body, a12 channel; both pipelines accept it and it faults",
+    "detail": "tests/gate/probes/fixes/r0zq01/q24_inside_closure_handler_bad.wf: both pipelines accept it: main and the stage keep the F14 fallback, and the old pipeline gives 0. It faults with 'no handler for GN.note' at 18:38. It is correctly in the ledger as open-old R0zQ01-CLOSURE-HANDLER (issue #78). It must stay on the list of holes to close.",
+    "program": "tests/gate/probes/fixes/r0zq01/q24_inside_closure_handler_bad.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "FP (main has it too): W0313 'the local `s` keeps it' after a weak update through a reference",
+    "detail": "This is the a12 channel. The clause keep does `s.f = f; resume(()); let g = s.f; g()`, and the rest of the handled body writes `r.f = || print(1)` through `let r = &s`. The run prints 1 with no fault. The old pipeline accepts it. Main and the stage reject it in scope with W0313 at line 12: the end-of-handle check keeps the stale closure after the weak update. Variants: through a callee `set(&s)` (s02: W0301, W0313, W0301) and through a closure `w()` (s03: W0313, W0602, W0601). These are precision gaps for #79. They are not new: the stage verdict is the same as main.",
+    "program": "/home/user/weft-work/q01/rev1/p/s04_site_ref_ok.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "FP (main has it too): a clean program of the a12 channel that the static Given rule rejects",
+    "detail": "The outer keep stores `|| f()` in a site local and resumes. The outer handled body runs it after the inner handle, while the outer handler is live: it prints 'outer 1' and does not fault. The old pipeline accepts it (it does not follow the result-of-perform channel). Main and the stage reject it in scope with W0313 at line 10, 'the body gives it to code that can keep it'. This is the language rule that the old pipeline applies to the direct form (t01 is the direct twin, which both pipelines reject), so it is probably correct per the ADR. I list it for the decision on the a12 channel. It is not new.",
+    "program": "/home/user/weft-work/q01/rev1/p/t05_a12_slot_after_ok.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "The fo evidence for the corpus program is stale",
+    "detail": "/home/user/weft-work/q01/build2/fo.txt shows 215_kept_closures faulting in all 3 configurations. That run came before the corpus fix. Now main runs only the clean case: it prints 4 and 5, and `--fact-oracle` checks nothing because factgen::components refuses a pending escape. The 'Q01 as built' text ('the clean runs are q12, q13, q14 and the corpus program') is true now, but its evidence file is not. Re-run fo.sh on 215 and keep that output.",
+    "program": "tests/programs/215_kept_closures.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "The agreement test and coverage ran on an earlier tree, or not at all",
+    "detail": "The release agreement_random log (build2/prop.log, 19:33) is older than the commit (19:56). The product source is the same (BUILT_FROM matches), so the result holds. Coverage (85 percent) was not run. The new code has unit and probe tests (kept.rs units, analysis_units r0zq01, ir_kept.rs), so the risk is low, but CI will be the first real coverage check.",
+    "confirmed": false
+   }
+  ],
+  "signatures": [
+   "lost-clean for crates/weft-check/tests/data/handlers/q01/q30_never_runs_ok.wf, q31_two_params_ok.wf and q32_rewritten_ok.wf (once they become gate probes): the ir pipeline accepts each one in scope, the old pipeline gives W0313, and each one runs clean under the ir and ast oracles with seeds and workers 1/1, 2/4 and 3/2. The old W0313 comes from a rule that does not read the clause: q30 never runs the closure, q31 runs its print parameter, and q32 overwrites the parameter before the run. The IR is more exact here, and no fault is lost. Signer: review agent, stage R0z Q01, round 1 (build lens)."
+  ]
+ }
+]

@@ -1,0 +1,2 @@
+fn ap<T>(x: T, k: fn(T), j: fn()) / par { fork(|| k(x), || j()) }
+fn main() / par { let w = [1]; let p = (&w, 1); ap(p, |q| q.0.push(2), || print(w.len())) }

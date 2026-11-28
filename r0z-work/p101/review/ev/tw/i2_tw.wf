@@ -1,0 +1,12 @@
+fn consume(v: Vec<u64>) { print(v.len()) }
+fn mkv() -> Vec<u64> { let v = Vec.new()
+ v.push(1)
+ v }
+fn main() {
+    let v = mkv()
+    let w = mkv()
+    let c = true
+    let f = if c { || consume(v) } else { || consume(w) }
+    let k = || f()
+    k()
+}

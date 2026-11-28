@@ -1,0 +1,2 @@
+fn ap<T>(xs: Vec<T>, k: fn(&T)) { for x in xs { k(x) } }
+fn main() { let w = [1, 2]; let a = w.get(0); ap([&w], |r| r.clear()); print(a) }

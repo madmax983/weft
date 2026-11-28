@@ -1,0 +1,21 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn work0() { tick() }
+struct W { k: u64 }
+impl W { fn go(self) { tick() } }
+fn apply_w(f: fn(&W), w: &W) { f(w) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    
+    handle Tick { fn tick() {
+            let z = v.len()
+            resume(())
+        } } in {
+        let r = &v[0]
+        let w = W { k: 1 }
+        apply_w(W.go, &w)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

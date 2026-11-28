@@ -1,0 +1,26 @@
+// The a12 form; the rest of the outer handled body always aborts through an
+// outer `Fail` handler, so the clause `keep` never gets past its `resume`.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+effect Fail { fn fail() }
+fn main() {
+    handle Fail { fn fail() { print(5) } } in {
+        handle GN {
+            fn get() { resume(|| print(0)) }
+            fn note(x) { print("outer", x); resume(()) }
+            fn keep(f) { resume(()); f() }
+        } in {
+            handle GN {
+                fn get() { resume(|| note(1)) }
+                fn note(x) { print("inner", x); resume(()) }
+            } in {
+                let f = get()
+                keep(f)
+            }
+            fail()
+        }
+    }
+}

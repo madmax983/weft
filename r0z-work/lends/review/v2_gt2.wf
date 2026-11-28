@@ -1,0 +1,2 @@
+fn twice<T>(x: T, f: fn(T)) / async { scope { s => { s.spawn(|| f(x)); f(x) } } }
+fn main() / async { twice(1, |n| print(n)) }

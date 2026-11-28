@@ -1,0 +1,14 @@
+effect Tick { fn tick() }
+struct Box1 { f: fn() }
+fn run(n: u64, b: Box1) {
+    let v = Vec.new()
+    v.push(n)
+    handle Tick { fn tick() {
+            print(v.len())
+            resume(())
+        } } in {
+        if n > 0 { run(n - 1, Box1 { f: || tick() }) } else { let g = b.f
+            g() }
+    }
+}
+fn main() { run(1, Box1 { f: || print(7) }) }

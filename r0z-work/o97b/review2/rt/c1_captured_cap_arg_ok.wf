@@ -1,0 +1,11 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn call(f: fn(u64) / Aux, n: u64) / Aux { f(n) }
+struct S { f: fn(u64) / Aux }
+fn runs(s: S) / Aux { let g = s.f
+    g(1) }
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { resume(()) } } in {
+        call(|n| print(n), 1)
+        runs(S { f: |n| tick() })
+    } } }

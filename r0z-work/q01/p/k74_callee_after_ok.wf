@@ -1,0 +1,8 @@
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn user(a: fn()) { handle Run { fn run(f) { resume(())
+    f() } } in run(a) }
+fn main() {
+    handle Note { fn note(x) { print(x)
+        resume(()) } } in { user(|| note(2)) }
+}

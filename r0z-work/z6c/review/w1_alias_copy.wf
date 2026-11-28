@@ -1,0 +1,17 @@
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn noop() {}
+fn use2(b: &Bx, m: &i64, f: fn() / Run) / mut(b), Run { b.n = 5
+    f()
+    print(m) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = Bx { n: 1 }
+        use2(&b, &b.n, || run(noop))
+        print(v.len())
+    }
+}
+fn main() { outer() }

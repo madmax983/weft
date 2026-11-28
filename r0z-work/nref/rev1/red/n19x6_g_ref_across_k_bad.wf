@@ -1,0 +1,7 @@
+// red: the closure holds a reference across a call of a local closure that spawns the known value.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = || { scope { s => s.spawn(h); () } }; let r = &v[0]; k(); print(r) })
+}

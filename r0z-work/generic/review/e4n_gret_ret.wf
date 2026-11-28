@@ -1,0 +1,2 @@
+fn y(k: fn() -> &u64, h: fn()) -> &u64 { let r = k(); h(); r }
+fn main() { let w = [1]; let r = y(|| w.get(0), || w.clear()); print(r) }

@@ -1,0 +1,10 @@
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let g: fn() -> u64 = || 1
+        let set = || { g = || 2 }
+        let b = c()
+        if b { set() }
+        print(g())
+    }
+}

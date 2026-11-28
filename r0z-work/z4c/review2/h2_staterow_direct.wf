@@ -1,0 +1,27 @@
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+effect Aux { fn aux() -> u64 }
+fn call(f: fn() -> bool / Aux) -> bool / Aux { f() }
+fn run(f: fn() -> bool / Aux) -> u64 / Aux {
+    let r0 = call(f)
+    handle Pick {
+        fn pick() {
+            let a = resume(10)
+            let c = resume(20)
+            a + c
+        }
+    } in {
+        let h = call(f)
+        pick() + 1
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Aux { fn aux() { resume(1) } } in {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let c = || choose()
+        out.push(run(c))
+    }
+    }
+    print(out.len())
+}

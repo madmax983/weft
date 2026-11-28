@@ -1,0 +1,21 @@
+// R-SLOT-ORDER: the read of an element is in the block of the second push (before
+// the push). The block of the push "dominates" the block of the read: the same block.
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk(&b[0])
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        let f0 = fs[0]
+        fs.push(c)
+        f0()
+        let f1 = fs[1]
+        f1()
+    }
+}

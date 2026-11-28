@@ -1,0 +1,104 @@
+[
+ {
+  "verdict": "SHIP-WITH-FIXES",
+  "summary": "Commit verified. HEAD is 427156a on main 565a57e. The sha256 of `git diff 565a57e -- crates/*/src` is 6f0a4bfd\u20260b97, the same as bin/BUILT_FROM. The worktree is clean and `cargo fmt --check` passes. No source changed after the builder's clippy and doc runs (exit 0).\nSource diff (driver.rs R-WERR, factgen weak_inst/weak_view/weak_or_rule_g, instantiate weak_run/unrun_closures, IR unrun/V24, interp NeverRuns trap): correct and fail-closed. No unwrap() in production code, no unsafe, comments in ASD-STE100. unrun_closures uses sole_runs on the local of the make in the final program. Region::starts is the only reader. components_built matches run, because components() turns pending notes and escapes into Err.\nRed team: 45 programs (/home/user/weft-work/c16/rev1/build) attack M1, M2, the view and R-WERR. They cover aliases, reassignment, loops, if, early return, generics, three levels, two sites, ref and fn results, escapes past the handle, a run twice or outside H2, and inner closures in k. Every bad program the view takes into scope is rejected. No new HOLE, no new FP-IR from nofault, no fact-oracle failure, and the never-run trap never fired.\n(1) The 6 fb-reject to FP-IR rows are confirmed from the ev tsv: same codes and lines (a03 13, p03 17, p05 17, p07 15, 215 28/53). a17 has W0405 in both pipelines (old at line 17, IR at line 7): a moved diagnostic, not a lost one.\n(2) I sign l01. The program has no tasks, so the run is deterministic. It is clean on 60 configurations of each engine and passes the fact oracle. The clause clears v only after resume returns. Escape variants are caught in scope.\nTier 2 spot check: the counts match the main docs (39874 same and so on). The oracle-ir cache against main's has exactly 10 flips, all among timeout, benign, clean and not-runnable. Tier-1 census confirmed: 352 to 350 on the old files, none goes into the fallback.\nCI: coverage on main is 93.18 % (CI run 45753969749), so 85 % holds. CI stays red until l01 is signed (tier1_has_no_blocker).\nNOT DONE (queued behind another stage's slot-all tier-2 run): my own gates-t1 run on a git-archive copy, release agreement_random with PROPTEST_CASES=2048, and cargo test --workspace. Their outputs will be in /home/user/weft-work/c16/rev1/{t1,agree.out,test-ws.out}. The coordinator must confirm them before the push.",
+  "findings": [
+   {
+    "severity": "must-fix",
+    "title": "lost-clean entry for l01 has no signed_by: tier1_has_no_blocker fails, so CI is red",
+    "detail": "The new entry for fixes/r0zc16/l01_old_fp_after_resume_ok.wf in tests/gate/ledger.toml has no signed_by. I sign it (see signatures). Add for example signed_by = \"review agent, stage R0z C16 review round 1 (independent)\", then run tier1_has_no_blocker again.",
+    "confirmed": true,
+    "program": "/home/user/weft-wt/c16/tests/gate/probes/fixes/r0zc16/l01_old_fp_after_resume_ok.wf"
+   },
+   {
+    "severity": "must-fix",
+    "title": "The CI checks that were not run (release agreement_random, a full cargo test after the signature) must be confirmed before the push",
+    "detail": "The builder did not run the release agreement_random test. My runs (agreement_random --release with PROPTEST_CASES=2048, cargo test --workspace, gates-t1 on an archive copy of HEAD) were queued but had not got a slot when I finished. The results will be in /home/user/weft-work/c16/rev1/agree.out, test-ws.out and t1/. The coordinator must check them: expect 0 failures after the l01 signature, and a t1 gate with 0 blockers, sigdiff with 0 rows that have no entry, and 0 fact-oracle failures.",
+    "confirmed": false
+   },
+   {
+    "severity": "should-fix",
+    "title": "No direct test of the refusal R-WERR in weft-check, and no test of the CLI --reasons R-WERR line",
+    "detail": "The tests check R-WERR only through the tier-1 gate test (w01 and w02 would become new FPs). The_three_users_of_the_view_agree checks the factgen side of w01 but not the decision in driver::check_pending. Add a weft-check test that fails without R-WERR: w01 keeps the fallback, the reason contains WEAK_ERROR and there is no error. Also add a cli test for the 'note: --reasons: R-WERR:' line in crates/weft-cli/src/lib.rs. Coverage is not at risk (93 % on main).",
+    "confirmed": true
+   },
+   {
+    "severity": "should-fix",
+    "title": "As-built does not report the rv_g*_ok check that the decisions asked for",
+    "detail": "decisions/c16.md asks for a check that R-WERR keeps tests/gate/probes/fixes/r0z/rv_g0{1,2,3}_ok in the fallback, and for a report of what they do. I checked: the view does not apply to them (no 'with the copies of the closure runs' line), they stay in the fallback on both binaries, and they have no error and no fault. Add one line to 'C16 as built'.",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Nested closure gives a closure that reads a local of the giver; the clause runs it after the giver returns: fb-miss",
+    "detail": "Main has it too. This is the same class as w03 (R0z-C16-SPAWN-NESTED, #78), with no spawn and no struct: `fn give() / Run { let w = Vec.new(); w.push(1); let k = || run(|| print(w[0])); k() }` and `handle Run { fn run(g) { resume(()); g() } } in { give() }`. Both pipelines accept it, it stays in the fallback, and both engines fault. The flat form (z05) is W0405 in scope. A variant that stores g in a struct field and runs it later (x01) behaves the same. Add both to the w03 ledger entry and issue #78, as the smallest programs for the fix stage.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/c16/rev1/build/z04_clause_runs_g_after_body_bad.wf"
+   },
+   {
+    "severity": "nit",
+    "title": "More files in the lost-clean class come into scope with the view (not in the tiers)",
+    "detail": "x10_k_alias_ok (`let j = k; k(); j()`) is rejected by main through the fallback with an old W0502 FP. The stage accepts it in scope, it does not fault, and the fact oracle passes. Main already accepts the plain form (x10_once_plain) in scope. l01_two_ok (two runs of c) is a second v17 form. Neither is in a tier, so no ledger entry is needed now. Name the W0502 alias form in the as-built list of lost-clean classes.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/c16/rev1/build/x10_k_alias_ok.wf"
+   },
+   {
+    "severity": "nit",
+    "title": "The stage is built on main 565a57e, not on I94",
+    "detail": "The decisions say that I94 lands first. The interpreter change is a new op, Op::NeverRuns, in code.rs, compile_ir.rs and exec.rs, away from MakeClosureIr and copy_frames. The text conflict risk is small, but the oracle caches and the tier-1 gate must run again after the rebase onto I94.",
+    "confirmed": true
+   }
+  ],
+  "signatures": [
+   "lost-clean tests/gate/probes/fixes/r0zc16/l01_old_fp_after_resume_ok.wf: SIGNED. The program has no tasks, so the run is deterministic. It is clean on 20 seeds x 3 worker counts on each engine (120 runs) and passes the fact oracle in 3 configurations. The old W0301 puts the clause's v.clear() at the perform, but the clear runs only after resume(()) returns, after the rest of the handled body (the only use of r) has ended, so it is a false positive. The flat form `|| run(h)` is in scope on main with no error. The escape variant (a reference that leaves the handled body, l01_escape2_bad) is W0301 in scope with the stage, so the class is not a hole."
+  ]
+ },
+ {
+  "verdict": "SHIP-WITH-FIXES",
+  "findings": [
+   {
+    "severity": "must-fix",
+    "title": "R-WERR takes the view with no error even where the old pipeline rejects: a lost true diagnostic, a NEW HOLE against main",
+    "detail": "crates/weft-check/src/driver.rs weak_view: `if ir.ok() || z1_rejects(..)`. When the view finds no error, it replaces the old pipeline even if the old pipeline rejects. R-WERR guards only the FP direction. The view's facts are IR facts for the WHOLE program, so any in-scope IR miss of main (holes/REPORT.md: f06a ONCE-a W0502, f14 R2 slot order W0312, also f02c/f02d/f03/f04d-f, f05c) next to a nested maker becomes a new hole. Main sends the program to the fallback, where the old pipeline rejects it. The stage accepts it, and both engines fault in (1,1), (2,4) and (3,2). k01: a01 maker + f06a, old W0502 -> stage 0, 'a value is used after it was moved'. k02: a01 maker + f14, old W0312 -> stage 0, dangling. evcmp main vs stage gives 'held->HOLE' for both. The root gaps are main's in-scope gaps, but each program is newly accepted and its diagnostic is lost. Narrow fix: take the view only if its verdict agrees with the old pipeline (view ok AND old ok, or view errors AND old rejects). In the stage's ev the only change is that l01 (and my l01y) stay in the fallback with the old W0301. Rows 102/103, the 21 nofault rows, the 14 held->both-reject rows and the 6 fb-reject->FP-IR rows keep their result. The other choice is a user decision to accept the class. Add k01/k02 as probes (bad twins), each with a clean twin.",
+    "program": "/home/user/weft-work/c16/rev1/p/k01_combo_once_bad.wf, /home/user/weft-work/c16/rev1/p/k02_combo_slot_bad.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "The clause keeps the given closure in an outer cell and runs it after the handle: fb-miss in both pipelines (a sibling of w03, store instead of spawn)",
+    "detail": "The clause does `saved = g; resume(())`, and `saved()` runs after the handle. In f2, `give` has the nested closure `let k = || run(|| print(w[0])); k()`. In f1, the site closure reads a handled-body local through a nested maker. Main and stage both fall back (VALUE_TASKS stays), the old pipeline accepts, and both engines fault (ast: moved; ir: dangling) in all 3 configs. The flat form f2_give_store_flat_bad is in scope on main and rejected (W0405), and the direct form holes-style g1 is rejected in scope (W0301). f1_store_g_flat_bad is fb-miss too. Not new against main; list it with w03 under #78 (R0z-C16-SPAWN-NESTED / WVIEW).",
+    "program": "/home/user/weft-work/c16/rev1/p/f2_give_store_bad.wf, /home/user/weft-work/c16/rev1/p/f1_store_g_nested_bad.wf, /home/user/weft-work/c16/rev1/p/f1_store_g_flat_bad.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "should-fix",
+    "title": "With 'old rejects too', the result has only the view's codes: old codes go away while the program stays rejected",
+    "detail": "l01z_g_reads_bad: old gives 2xW0301 and W0312. The stage gives W0301 only, the same as the flat form gives in scope on main. The program is still rejected, but the gate 'lost diagnostic' wording should name this case. Write a ledger 'changed' note if such a file comes into a tier. The same applies to a17 (W0405 moves from the call c() at line 17 into the body of mk_cap at line 7, a line in another function). I confirmed a17 as moved, not lost: the twin with no reader and the twin with no clear are both clean.",
+    "program": "/home/user/weft-work/c16/rev1/p/l01z_g_reads_bad.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "Probe head comments: r07 and r16",
+    "detail": "r07_three_levels_ok says the site keeps 'two constructs' (a nested task run and a pending escape). --reasons on the view shows three: NESTED_TASK_RUN, VALUE_TASKS and the F17 escape. r16_stored_too_ok names R-WLIVE as 'the net behind it', but no probe reaches R-WLIVE: r16 gets no static copy at all, so the view is never built. Only the unit test a_closure_whose_value_goes_to_code_is_not_unrun exercises R-WLIVE.",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "components_built takes the view where R-WERR refuses it",
+    "detail": "For w01/w02, `run --fact-oracle` runs the program of the view while the check uses the old pipeline. fo.sh skips fallbacks, so no fact-oracle result is wrong, but the run tests a program that the check did not use. A guard or a comment would make this clear.",
+    "confirmed": false
+   },
+   {
+    "severity": "nit",
+    "title": "CI checks: agreement_random passes; coverage not run",
+    "detail": "PROPTEST_CASES=2048 release agreement_random in the worktree: 6 passed, 0 failed (/home/user/weft-work/c16/rev1/agree2.log). cargo llvm-cov is not installed on this machine, so the 85 % coverage gate is NOT checked. My full ev of all 63 probes through the slot did not start: the machine was full of other jobs, and it timed out waiting for a slot. I ran ev on 20 refusal/lost/w/z probes without the slot, and ran t.sh by hand on the 6 FP-IR rows, a17, b01, r16, r07, r09 and w01-w03.",
+    "confirmed": true
+   }
+  ],
+  "signatures": [
+   "lost-clean tests/gate/probes/fixes/r0zc16/l01_old_fp_after_resume_ok.wf: signed. The old W0301 is a false positive. The clause resumes first, so the read of r runs before v.clear(). The program has no task and its output is the same for each schedule. I made 96 runs (main and stage, ast and ir engines, seeds 1-12, workers 1/2/4/8): all clean, output '1 0'. --fact-oracle passes for (1,1) and (2,4). The bad twins l01x (read after the handle) and l01z (the given closure reads after the clear) stay rejected with W0301 and fault. If the must-fix agreement guard is adopted, l01 goes back to the fallback and the entry is not needed."
+  ],
+  "summary": "Verdict: SHIP-WITH-FIXES. BUILT_FROM matches the diff of 427156a; release agreement_random (2048 cases) passes; llvm-cov is not installed, so coverage is not checked.\nCheck (1): the 6 fb-reject->FP-IR rows (a03, p03, p05, p07, a17, corpus 215) have the same codes and none faults. a03/p03/p05/p07/215 also keep the same lines. a17's W0405 moves from line 17 (the call c()) to line 7 (the perform in mk_cap). It is a real race: both twins without the reader or the clear are clean. So a17 is moved, not lost.\nCheck (2): l01 is signed. The old W0301 is an FP; 96 runs across both binaries and both engines are clean.\nCheck (3): M2 (sole_runs on a single make local) is fail-closed against upvar and env-field writes, captures, dispatches and inner closures; the inner closures get fresh ids with correct parents. M1 matches the flat form in the variants I tried: linear/abort, two makers, a call of a nested fn, a kept rewrite in a region, a library maker. I found no view-specific hole.\nMUST-FIX: R-WERR accepts the view when the view has no error even if the old pipeline rejects. Any in-scope IR miss of main next to a nested maker then becomes a new HOLE with a lost diagnostic. k01 (f06a: lost W0502, use after move) and k02 (f14: lost W0312, dangling) show it; evcmp gives held->HOLE, both engines, all configs.\nFix: take the view only when its verdict agrees with the old pipeline. In the stage's ev this changes only l01 (it stays in the fallback); rows 102/103 still close.\nGap, main has it too: a clause that stores g in an outer cell and runs it after the handle is fb-miss in both pipelines (f1, f2; a sibling of w03, #78).\nNits: r07/r16 head comments; components_built gives the view to the fact oracle where R-WERR refuses it; the view's codes replace the old codes when both reject (l01z drops W0312).\nNo fact-oracle failure, engine difference or trap fire in my 37 programs.\nPrograms and outputs: /home/user/weft-work/c16/rev1/p/, mine-*.tsv, mine-cmp.txt, sub-*.tsv, agree2.log. Another reviewer also writes into rev1 (build/, tree/); my files are t.sh, evboth.sh, p/, mine*, sub*, agree2.log.\nMemory: none used."
+ }
+]

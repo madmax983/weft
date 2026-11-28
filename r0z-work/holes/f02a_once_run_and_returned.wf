@@ -1,0 +1,10 @@
+// Finding 2a (census C, B2 `b2_r12`, the plain form). In scope on main.
+// A `once` value runs two times. `par` runs its parameter and also gives it
+// back. The caller runs the result.
+fn take(v: Vec<u64>) { print(v.len()) }
+fn par(h: fn()) -> fn() { h(); h }
+fn main() {
+    let v = [1]
+    let k = par(|| take(v))
+    k()
+}

@@ -1,0 +1,5 @@
+fn y(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn main() / async {
+    let w = [1]
+    y(2, |g| { let r = &w[0]; g(); print(r) })
+}

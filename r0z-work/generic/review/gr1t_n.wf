@@ -1,0 +1,3 @@
+// gr1 concrete twin with a valid type: a by-value tuple that holds a reference, given behind a reference.
+fn ap(x: (u64, &Vec<u64>), k: fn(&(u64, &Vec<u64>))) { k(&x) }
+fn main() { let w = [1]; let a = w.get(0); ap((1, &w), |p| p.1.clear()); print(a) }

@@ -1,0 +1,11 @@
+// An engine difference: a `return` inside a handled body inside a clause
+// after its `resume` (W0315 statically).
+effect Run { fn run() }
+fn work() {
+    handle Run { fn run() { resume(()); print(2) } } in {
+        run()
+        return
+    }
+    print(3)
+}
+fn main() { work(); print(5) }

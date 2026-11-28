@@ -1,0 +1,13 @@
+effect C { multi fn c() -> bool }
+effect D { fn d(r: &Vec<u64>) -> u64 }
+fn bump(v: &mut Vec<u64>) -> usize { v.push(1); v.len() }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        handle D { fn d(r: &Vec<u64>) { let x = r.len(); resume(7); print(x) } } in {
+            let v = d(&n)
+            let b = c()
+            print(bump(&mut n))
+        }
+    }
+}

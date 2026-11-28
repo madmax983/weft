@@ -1,0 +1,25 @@
+// Review: the shape of row 86 with a third handler (Log) that the rest installs after the
+// multi perform. Clean program.
+effect Choice { fn choose() -> bool }
+effect Pick { fn pick() -> u64 }
+effect Log { fn log(x: u64) }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let z = 0
+            resume(10)
+        }
+    } in {
+        let b = choose()
+        handle Log { fn log(x) { resume(()) } } in {
+            let v = pick()
+            log(v)
+            if b { v } else { v + 1 }
+        }
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true) } } in out.push(run())
+    print(out)
+}

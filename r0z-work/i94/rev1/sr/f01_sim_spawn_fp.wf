@@ -1,0 +1,12 @@
+// The IR rejects (W0301) a closure that a task in sim.run runs, joined in the scope. No handler.
+fn main() {
+    let n: Vec<u64> = Vec.new()
+    let f = || { n.push(1); n.len() }
+    sim.run(seed: 2) {
+        scope { s =>
+            let t = s.spawn(f)
+            print(t.join())
+        }
+    }
+    print(n)
+}

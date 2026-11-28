@@ -1,0 +1,15 @@
+// The clause keeps g in a cell of outer and runs it after the handle; g reads a local of the handled body.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { run(h) } }
+fn outer() {
+    let saved = || print(1)
+    handle Run { fn run(g) { saved = g
+        resume(()) } } in {
+        let w = Vec.new()
+        w.push(5)
+        let c = mk_cap(|| print(w[0]))
+        c()
+    }
+    saved()
+}
+fn main() { outer() }

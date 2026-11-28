@@ -1,0 +1,3 @@
+// GENERIC probe: the T = u64 twin of review v2_gret_bad: clean.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); h(); u(r) }
+fn main() { let w = [1]; y(|| 7, || w.clear(), |r| print(r)) }

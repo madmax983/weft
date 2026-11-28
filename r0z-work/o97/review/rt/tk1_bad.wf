@@ -1,0 +1,19 @@
+effect Tick { fn tick() }
+fn run(n: u64, f: fn(), k: fn()) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            v.clear()
+            resume(())
+        } } in {
+        if n > 0 {
+            run(n - 1, || print(v.len()), || tick())
+        } else {
+            scope { s =>
+                s.spawn(|| f())
+                k()
+            }
+        }
+    }
+}
+fn main() { run(1, || print(1), || print(2)) }

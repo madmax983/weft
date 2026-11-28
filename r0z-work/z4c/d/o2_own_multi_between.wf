@@ -1,0 +1,17 @@
+// the multi op between is of the handler of the clause itself (q3 family); handle in main
+effect Pick { multi fn pick() -> u64, multi fn choose() -> bool }
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let n = handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            k(10) + k(20)
+        }
+        fn choose() { resume(true); resume(false) }
+    } in { let c = choose()
+           let x = pick()
+           out.push(x)
+           if c { x } else { x + 1 } }
+    print(out)
+    print(n)
+}

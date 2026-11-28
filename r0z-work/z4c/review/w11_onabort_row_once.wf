@@ -1,0 +1,31 @@
+// Review: a once kont closure. The multi row is in an `on abort` function that runs when a
+// local Fail handler of the clause aborts its body.
+effect Choice { multi fn choose() -> bool }
+effect Pick { fn pick() -> u64 }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(tx: Tx) / Choice {
+    let Tx(id) = tx
+    let b = choose()
+    if b { print(id) }
+}
+fn done(tx: Tx) { let Tx(id) = tx }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let r = handle Fail { fn fail(m) { 0 } } in {
+                let tx = Tx { id: 7 }
+                fail("x")
+                done(tx)
+                1
+            }
+            k(r)
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

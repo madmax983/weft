@@ -1,0 +1,20 @@
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn(), go: bool)
+}
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f, go) { if go { f() }; resume(()); if !go { print(7) } else { f() } }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f, false)
+        }
+    }
+}

@@ -1,0 +1,20 @@
+effect Tick { fn tick() }
+fn boom() / fail { fail("boom") }
+fn main() / async, fail {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    scope { s =>
+        let t = s.spawn(|| boom())
+        handle Tick { fn tick() {
+                handle fail { fn fail(m) { print(m) } } in {
+                    t.join()
+                    resume(())
+                }
+                v.clear()
+            } } in {
+            let r = &v[0]
+            tick()
+            print(r + 1)
+        }
+    }
+}

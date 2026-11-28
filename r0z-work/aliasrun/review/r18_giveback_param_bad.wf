@@ -1,0 +1,3 @@
+// review: the callee gives back u through a closure (no held place); the value clears it.
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(fn() -> &Vec<u64>)) { let a = v.get(0); k(|| u); print(a) }
+fn main() { let w = [1, 2]; y(&w, &w, |g| g().clear()) }

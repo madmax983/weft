@@ -1,0 +1,4 @@
+struct S { f: fn(), n: Vec<u64> }
+fn z(s: &S, h: fn(&S)) { h(s) }
+fn y(s: &S, h: fn(&S)) { let a = s.n.get(0); z(s, h); print(a) }
+fn main() { let s = S { f: || (), n: [1] }; y(&s, |t| print(t.n.len())) }

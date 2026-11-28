@@ -1,0 +1,19 @@
+// R-KEPT-SOLE (deviation b): a function item given by the caller performs
+// `run` with a print closure.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn off() -> bool { false }
+fn act() / Run { run(|| print(7)) }
+fn work(p: fn() / Run) {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                if off() { run(f) }
+                p()
+            }
+        }
+    }
+}
+fn main() { work(act) }

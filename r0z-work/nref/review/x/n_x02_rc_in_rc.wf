@@ -1,0 +1,12 @@
+struct R { items: Vec<u64>, n: u64 }
+struct Node { items: Vec<u64>, next: Option<Rc<Node>> }
+struct G<T> { xs: Vec<T>, n: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let a = Rc.new(Node { items: [1], next: None })
+    let b = Rc.new(Node { items: [2], next: Some(Rc.clone(&a)) })
+    let r = &a.items[0]
+    let h = || { match b.next { Some(n) => n.items.push(3), None => {} } }
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}

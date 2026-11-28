@@ -1,0 +1,6 @@
+// review: rt07 where the callee is a local closure of main.
+fn main() {
+    let w = [1, 2]
+    let y = |v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)| { let a = v.get(0); k(u); print(a) }
+    y(&w, &w, |r| r.clear())
+}

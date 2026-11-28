@@ -1,0 +1,6 @@
+fn nop() { }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    with_timeout(50.s) { let k = |f: fn(), w: &Vec<u64>| { let r = &w[0]; scope { s => s.spawn(f); () }; print(r) }; k(h, &v) }
+}

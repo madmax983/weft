@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+effect Aux { fn aux() }
+fn work() { log(1) }
+fn calm() { }
+fn choose(n: u64) -> fn() { if n == 1 { work } else { calm } }
+fn runa(f: fn() / Aux) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        f()
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Log { fn log(m) { resume(()) } } in {
+    let g = scope { s => let t = s.spawn(|| choose(1)); t.join() }
+    runa(g) } } }

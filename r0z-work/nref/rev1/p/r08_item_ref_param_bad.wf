@@ -1,0 +1,9 @@
+// rev1: a local closure with a reference parameter calls an item that runs the known value (captured) as a task. The local closure holds the reference.
+fn apply(f: fn()) { f() }
+fn par0(f: fn()) { scope { s => s.spawn(f); () } }
+fn hold(w: &Vec<u64>, k: fn()) { let r = &w[0]; k(); print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { hold(&v, || par0(h)) })
+}

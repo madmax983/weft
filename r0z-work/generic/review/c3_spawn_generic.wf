@@ -1,0 +1,2 @@
+fn sp<T>(x: T, k: fn(T)) / async { scope { s => s.spawn(|| k(x)) } }
+fn main() / async { let w = [1]; sp(&w, |r| r.push(2)); print(w.len()) }

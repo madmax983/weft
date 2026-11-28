@@ -1,0 +1,7 @@
+struct B { xs: Vec<u64> }
+fn y(r: Rc<B>, h: fn(fn())) {
+    let a = r.xs.get(0)
+    h(|| print(r.xs.len()))
+    print(a)
+}
+fn main() { let a0 = Rc.new(B { xs: [1, 2] }); let b = a0.clone(); y(b, |g| { a0.xs.clear(); g() }) }

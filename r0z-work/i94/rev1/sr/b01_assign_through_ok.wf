@@ -1,0 +1,13 @@
+// A closure assigns a ByRef-captured int and reassigns a captured Vec; a multi op between.
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let x: u64 = 0
+        let n: Vec<u64> = Vec.new()
+        let f = || { x = x + 1; n = Vec.new(); n.push(x); n.len() }
+        let a = f()
+        let b = c()
+        let d = f()
+        print(x, n, a, d)
+    }
+}

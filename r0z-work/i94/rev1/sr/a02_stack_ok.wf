@@ -1,0 +1,10 @@
+// A closure on the operand stack at the multi op (an argument before the perform).
+effect C { multi fn c() -> bool }
+fn two(f: fn() -> usize, b: bool) -> usize { f() + f() }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let r = two(|| { n.push(1); n.len() }, c())
+        print(r)
+    }
+}

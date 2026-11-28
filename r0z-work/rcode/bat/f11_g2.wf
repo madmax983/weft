@@ -1,0 +1,9 @@
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+struct Box2 { data: Vec<u64> }
+fn main() / async, mut(Box2.data) {
+    let b = Rc.new(Box2 { data: [1, 2] })
+    let c = b.clone()
+    let r = &b.data[0]
+    mid(|x| { x(); x() }, || c.data.push(3))
+    print(r)
+}

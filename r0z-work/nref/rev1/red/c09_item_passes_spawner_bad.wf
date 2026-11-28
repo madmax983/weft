@@ -1,0 +1,8 @@
+// red: an item with plain locals runs a spawner value with the known value; the spawner (a local closure of the closure) holds a reference across its task.
+fn apply(f: fn()) { f() }
+fn via(sp: fn(fn()), f: fn()) { sp(f) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; via(k, h) })
+}

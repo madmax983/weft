@@ -1,0 +1,3 @@
+fn r(v: &Vec<u64>) / async { print(v.len()) }
+fn y(v: &Vec<u64>, f: fn(fn())) / async { f(|| r(v)) }
+fn main() / async { let w = [1]; y(&w, |g| g()) }

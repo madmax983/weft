@@ -1,0 +1,2 @@
+extern fn pick(x: &u64) -> &u64 in x
+fn main() { let w = [1]; let r = pick(w.get(0)); w.clear(); print(r) }

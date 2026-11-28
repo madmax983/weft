@@ -1,0 +1,124 @@
+[
+ {
+  "type": "result",
+  "key": "v2:285ae2058e64dbc397c08e803401988c6b8490f8112543b77621fd0b80732ae7",
+  "agentId": "ace20bfa30df81bc9",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "Rule (b) as written (all nodes of at_loc) gives a false A5 failure on a clean in-scope program that main passes",
+     "detail": "at_loc[(block,at)] holds every node of the location: all phases and all dests. At a `handle M` terminator that includes the Post nodes, which carry the facts of M's clause code after its resume, in the terms of the site. A tracked frame never gets them: `reach` stops at the first nodes of the location (Main), and `group(Main)` does not reach Post. Probe o95/review/ev/fp1_post_escape.wf: H = local Look in `work`; a closure `f` made outside H performs Look through the row; after the multi `tick()`, `handle Mid { fn mid() { resume(()); f() } } in { mid(); look() }`. `lint --rules esc.dl` puts escapes_at(main.Look) at 8:9, the `handle Mid` location of H's handled body (b2 bb1 TERM). Checked on main: 0 errors, in scope, `--reasons: no reason`. The multi form passes the fact oracle (class E: the first tracked frame is Mid's clause frame). The once twin passes too, and the run prints 2 then 1. My reasoned prediction for the design: the copy of H's body is the first frame of the walk. Its node set has no performs_at and has the Post escapes_at, so the walk sets `escapes` and breaks, and A5 fails with the escapes_at message even though Mid's body has performs_at(n34,c0). Fix: give a copy only the entry nodes of its location, then group() them (see changes). The redteam reviewer's p1/p2 probes in o95/review/ point at the same hole.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o95/review/ev/fp1_post_escape.wf"
+    }
+   ],
+   "changes": [
+    "2.1(b): a copy's nodes = group(entry nodes of the location), not all of at_loc. Entry nodes are the nodes of the location with phase Overwrite or Main, over every dest, so cleanup-block copies still get nodes. Build an `entry_at_loc` map in Comp::new from emitted.table (k.phase is available there). Do not filter dest == NORMAL: cleanup blocks would lose all nodes. This excludes the Post, Exit, Landing, AbortValue and Copy nodes and the R0k-c2 later-row Copy copies. Then the stated rule 'A5 on copies = A5 on the once twin' really holds. Delete the sentence 'a larger set can only help the frame'.",
+    "Mutation test a01 (i95, no performs_at at `look`) must assert that the message names the `look` node, not only `main.Look` and 'no node of the frames'. Or it must first assert that the unmutated run passes. As written it passes on main: main fails i95 with exactly that message at `resume` n33.",
+    "Add probes: fp1_post_escape_ok (above) and m1_post_mask_ok (o95/review/ev/m1_post_mask.wf). In m1 a Post node at `handle Mid` has performs_at(c_Look) (lint: 8:13). With all-nodes, a mutation that removes performs_at at the real `look` node would be masked; with entry nodes it fails, as on the once twin. Make that mutation a test. Also add l1_closure_above_callee_copy_ok (o95/review/ev/l1_closure_above_callee_copy.wf). It is a new class-F form: a callee copy runs a closure, and the visible closure frame is legitimately silent. Main fails A5 at the closure's look n73; the once twin passes.",
+    "Section 2.2, row 'a copy of another unit sets beyond': state the real effect. A tracked closure frame of the unit above a callee copy goes to `outer`, so its silent/escapes test stops. l1 shows that on main this test is a false failure, not a catch: in the row form the closure's `look` has no performs_at. List it as consistent with the once twin, not as lost cover.",
+    "#97 inside multi forms: (a) can make visible a tracked frame of another activation in programs that are blind today. O97 cannot fix that when the first frame is a copy (no run line). Plan B does not help, because the extra frame is tracked. Write down the fail-safe before the build: if a walk whose first frame is a copy meets a tracked entry frame of a function body of the same unit (BodyKind::Fn: necessarily another activation), that frame ends the walk (beyond). Or name the program and file it under #97. Do not let the gate stay red.",
+    "Build Plan B as a single switch (a const or an Options field used only by tests), so that a fallout class in step 0 of the gate can be turned off without a redesign.",
+    "Section 4, R-A5': it says 'not needed: build Z4C with no static A5 rule'. That holds only if O95 lands, with a green tier-1 fact-oracle gate, before Z4C. The current Z4C design builds R-A5' for O95 to remove later. Keep that order unless the user picks O95 first.",
+    "Section 5: tier 2 has no fact-oracle step in gates-t2.sh, but `weft-gate fact-oracle --tier 2` exists. Make the tier-2 sample differential and filter it to accepted programs (check errors = 0). fo.sh runs --unchecked, so rejected programs (W0313 forms such as c2) would show up as noise."
+   ],
+   "probes": [
+    "fp1_post_escape_ok: a Post escapes_at at the `handle M` location of a copied handled body; must pass (false-failure guard for rule b)",
+    "m1_post_mask_ok + mutation: remove performs_at at the `look` node of Mid's body; must fail A5 naming main.Look (masking guard: Post performs_at must not give `ran`)",
+    "l1_closure_above_callee_copy_ok: a callee copy runs a closure that performs an outer local op; main fails A5 at the closure node, the stage passes",
+    "loc_vs_group invariant (test-only counter clause_loc_mismatch): at each A5 check, for each TRACKED frame, compute the location view and compare it with group(cur); assert 0 mismatches over the corpus and the six probe-set tests. This proves that the copy view equals the tracked view",
+    "a01 mutation with the node assertion (`look` in the message, not `resume`)",
+    "tier-2 one-time sample: a fixed list (sort the paths by sha256, take the first 1500) from tier-2 files with `multi fn` and >= 2 `handle` (about 6.9k candidates of 31k multi files), plus 300 with `multi fn` and `spawn`, `sim.run`, `with_timeout` or a closure argument; keep only accepted, in-scope programs; tools/gate/work/fo.sh with main and with the stage; report each row whose first failure changes and classify it (fixed #95 / real facts gap with issue / rule defect = fix)"
+   ],
+   "summary": "Evidence checks out. Each code fact the design names is real: effects.rs 46-52 passes only uid != 0; clause_run 2391 takes the first tracked frame; every multi resume copies (300) with uid 0 (1369); Op::Handle pushes the mark and then the handled body; copies keep code and pc; IrLoc is Copy; at_loc and by_body exist. On main I confirmed: class R (x1d, n5, t4d, n6, n7d), class F (i95, n2, n3, n4, j2d, r01_one, a13, a17), class E pass (n8, x3, n1_nest, a16, n9). Every once twin I tried passes. performs_at and escapes_at are equal for the multi and once forms of i95, x1d and a10; n7d has the extra Copy n10. c2_deadcap: multi passes, once twin fails.\nOne real defect: rule (b) as written takes all nodes of the location. At a `handle` location these include Post nodes, which tracked frames never see. Their escapes_at would give a false failure on clean in-scope fp1, which main passes (the failure is a prediction from code; the premises are checked). Their performs_at masks a mutation (m1). Fix: entry-phase nodes plus group(). With that fix the 'same as the once twin' rule holds and the mechanism needs nothing more: there is no IR, sema or verifier change, the oracle caches stay byte-equal (all behind self.facts), and the AST engine does not matter (the fact oracle runs IR only).\nMutation test a01 as described does not fail on main: it must assert the node.\n'Checks that stop': the M check and the wrong-frame WaitTask check catch nothing real. The closure-above-callee check is a false failure on main (l1), not a catch.\nMain risk: unmeasured fallout on 667 tier-1 multi files, including the #97 form that (a) makes visible and that O97 cannot cover for copies. Write the fail-safe now and keep Plan B as a switch.\nOpinion: A5 by location with entry nodes is better than no check at a copy. It catches c2, and with the fix it is no weaker than the once twin. Plan B would lose c2, the class-E mutation (a20) and the escapes mutation (a12).\nO95b: feasible (copy_wait, cf.wait and the exec.rs:266 end exist). It is more likely 60-100 lines than 40: a fresh copy key and a wait set on the top copy frame, with the nested and runtime variants excluded. Whether it comes before Z4C is the user's call; I lean yes if Z4C wants A4 evidence for rows 86 and 87.\nSize S-M is honest for the code. The risk is in the gates.",
+   "wrong_claims": [
+    "Section 2.1: 'at_loc holds all nodes of the location ... a larger set can only help the frame, as it helps a tracked frame'. Wrong. A tracked frame's cur is the first nodes that `reach` finds and group() adds only same-location successors, so it never holds the Post, Exit or Landing nodes of a `handle` location. Post nodes carry the clause's post-resume performs_at and escapes_at (lint: fp1 8:9 escapes, m1 8:13 performs). The larger set can fail a clean program (escapes_at) and can mask a missing fact (performs_at).",
+    "Section 2.3: 'each fails on main' does not hold for a01 as specified. Main already fails i95 with 'main.Look ... no node of the frames' (at resume n33), so a mutation test that checks only the handler name and that text passes on main.",
+    "Section 5: 'Tier 2 has no fact-oracle gate'. Only partly true: gates-t2.sh does not run it, but `weft-gate fact-oracle --tier 2` is implemented (main.rs run_fact_oracle).",
+    "Section 4: 'R-A5' not needed: build Z4C with no static A5 rule'. This is an order assumption, not a fact: the current z4c/design.md builds R-A5' so that O95 removes it later.",
+    "Section 5: '679 tier-1 files have multi fn'. I count 667 under tests/gate/probes (minor; the scope of the count may differ)."
+   ],
+   "user_decisions": [
+    "Order of O95 and Z4C: O95 first (Z4C drops R-A5') or Z4C with R-A5' first (O95 removes it later).",
+    "O95b (the A4 wait of a copied clause frame, by location) before Z4C, to give rows 86 and 87 real A4 cover, or the replacement evidence of the Z4C review v2.",
+    "One merged oracle-cache and gate run for O95, O96 and O97, or one run each.",
+    "A5 by location (entry nodes) as the default, with Plan B as the fallback switch. I think this is a technical choice the builder can make, but it is listed as a user decision; I recommend by location."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:844e3e06d2e2e331bb282c5b112568bc19c0431cd6ec7d6080c73a992f3dab53",
+  "agentId": "a97188c8456662970",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "I checked the diagnosis on main 565a57e and it holds. Copies have uid 0, and clause_run takes its handler from the first tracked frame. i95 (class F), x1d (class R), and n8, n9, a16 and c2_deadcap_multi (class E, blind) behave as the design says. The facts of the multi forms and their once twins match, apart from node numbers and the extra n10 Copy node in n7d.\nFix (a), the handler from the mark, is sound. It adds only the check of the handler that serves the perform. The M check that it drops only ever passed by accident.\nFix (b) is wrong as written. A copy gets ALL nodes of its IR location: every phase and every abort destination. That is not what a tracked frame gets, and the escapes test also runs over that larger set. Example: a copy that waits at `handle Tx` while the Tx body runs also gets the Post node of that `handle`. That node carries the clause's code after `resume`, and here it has escapes_at of H's effect. A5 then reports a false failure. This is a new fact-oracle failure on a clean in-scope program that main passes today: review/rt/post2.wf, and the other reviewer's review/p2_post_escape_all_copies.wf (lint puts the escapes_at node on the `handle Tx` span). In the other direction, Post or abort-destination nodes can give a copy false `ran`, which is weaker than the once twin. So the claim \"a larger set can only help\" is false. The fix: choose the nodes by phase (the Main group, the Post group when Clause frames are above the copy, positive evidence only under an Unwind).\nSecond gap: O95 and O97 each leave copies to the other. review/rt/r97m2.wf is clean, in scope and blind on main, and its once twin fails #97. O95 makes it fail. O97 gives copies no \"line\", so O97 does not fix it either. O95 needs a stateless rule: a frame (copy or tracked) whose body is the entry body of H's unit, seen after the first frame of that unit, starts another activation and sets `beyond`.\nThe checker does not change, so there is no new soundness hole and no lost diagnostic. t1_task_template is a pre-existing task-start failure on main that the design leaves as it is.\nWith the listed changes the builder can start. Step 0 (the tier-1 fact-oracle run with the stage binary) stays mandatory.",
+   "blockers": [
+    {
+     "title": "The union of all location nodes gives a false A5 escapes failure on clean in-scope programs that pass on main",
+     "detail": "Design 2.1(b): a copy gets every node in at_loc[(block, at)]: every phase (Main, Ret, Exit, Post, Landing, Copy, Task) and every dest. The walk then runs the escapes_at test and the break on that whole set. Shape: a copy of H's handled body waits at a `handle Tx` terminator while the Tx body runs (Main phase). After its resume, Tx's clause runs a closure that sends H's effect through the row. The Post node of `handle Tx` then has escapes_at(E_H) (factgen mod.rs 4117, handle_post with out.after), and the Main node has no performs_at(cap_H). The copy has no runs, so `escapes` fires and the walk breaks before it reaches the Tx body copy, whose node has performs_at. In the once twin the frame is tracked: group(Main) does not hold Post, and the twin passes. Programs: /home/user/weft-work/o95/review/rt/post2.wf (clean in both pipelines, in scope, passes the whole fact oracle on main because it is class E; its once twin post2_once.wf passes). Lint puts the escapes_at node at post2.wf:10:13, the `handle Tx` span. Also /home/user/weft-work/o95/review/p2_post_escape_all_copies.wf. Prediction from the code; not built.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o95/review/rt/post2.wf"
+    },
+    {
+     "title": "O95 and O97 leave the #97 class in copies uncovered: a program that is blind today fails after O95, and O97 does not fix it",
+     "detail": "O95 says: 'O95 first, then O97, whose rule must also read a copy'. O97 design 2.1 says a copy has no line and keeps today's unit rule ('O95 owns the copies'). /home/user/weft-work/o95/review/rt/r97m2.wf is clean and in scope, and passes the fact oracle on main: class E, because the first tracked frame is a clause frame. Its once twin r97m2_once.wf fails A5 with #97 (escapes_at at the `look` node of the clause of the inner instance). With (a), h comes from the copied body of the outer instance. The walk then takes the copy of run(1), the same unit but another activation, and then the clause frame, whose node has escapes_at. A5 fails after O95 and stays failed after O97. If such a shape is in tier 1, the fact-oracle gate turns red. Fix in O95 (stateless): a frame (copy or tracked) whose body is the entry body (BodyKind::Fn) of H's unit, seen after the first frame of that unit, starts another activation: set beyond.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o95/review/rt/r97m2.wf"
+    }
+   ],
+   "changes": [
+    "(b) Choose a copy's nodes by phase, not as the union of the whole location. Build a map from the emitted table: (block, at, phase, dest) to node. For a copy that waits under a Frame::Handle mark, or for the top (performing) frame: group(Main node, dest NORMAL), the same set that a tracked frame has. For a copy that waits at a `handle` while Frame::Clause / clause frames are directly above it: group(Post node). For a copy with a Frame::Unwind above it, or with a dest that is not known: positive evidence only (ran, no silent, no escapes). The hook must pass, for each code frame, the kind of the frame directly above it.",
+    "Delete the sentence 'a larger set can only help the frame'. Restate the rule as 'a copy has the node group of the phase where it waits'. Add a test: a copy in the Main phase at `handle M`, where the only performs_at(cap_H) is on the Post node of that `handle` (mutation: remove it at the perform node). A5 must fail.",
+    "Add to the O95 walk the stateless activation rule: a frame of H's unit whose body is the unit's entry body, seen after the first frame of the unit, sets beyond (the same test for a copy). Or decide explicitly, before the build, that O95 and O97 are built by one builder with a copy rule. r97m2 must pass after O95+O97.",
+    "The cross-check of (a) (clause code body = BodyKind::Clause(h, op)) must not drop a check that main makes today. When the first frame is tracked, keep today's h if the two disagree, and count the mismatches (FactReport). Assert 0 mismatches on the corpus and the tier-1 gate.",
+    "A copy whose body has no component (not in by_body): use `break`, as for a tracked frame with no record, not `skip`. Then unit frames above an unfollowed callee copy are not walked as if they followed on directly.",
+    "Add regression probes (clean, must pass the whole fact oracle after the stage): review/rt/post2.wf, review/p2_post_escape_all_copies.wf, review/rt/post1.wf (a copy in the Post state, where positive evidence from Post must still count), review/rt/r97m2.wf. Record review/t1_task_template.wf as a pre-existing task-start failure on main: the design keeps copies out of `starts`, so it stays. Do not list it as fixed.",
+    "Section 2.2: add the check that stops with (b) beyond. On main, a closure frame of H's unit above an invisible callee copy gets the escapes test, which can fail even when ran is true. After the fix it goes to outer, where only F19.5 checks it. This matches the once twin, but say it, and keep a counter of the frames that move to outer this way.",
+    "Plan B text: say exactly what is lost. Negative evidence (silent, escapes) when all frames of the unit are copies is lost: the a20 and a12 mutations, and n8 / a16 stay blind. c2_deadcap_multi is still caught, because its closure frame is tracked. Plan B does not remove the false-pass weakness of the union. Plan B with phase-precise nodes is the safe fallback."
+   ],
+   "probes": [
+    "a23_post_escape_ok: rt/post2.wf. A Log body copy waits at `handle Tx`; Tx's clause runs a row closure after resume. Must pass (no false escapes from the Post node).",
+    "a24_post_escape_all_copies_ok: review/p2_post_escape_all_copies.wf, the same Post-escapes form with tick inside the inner body.",
+    "a25_copy_in_post_ok: rt/post1.wf. A copy waits at `handle M` while M's clause runs after its resume and performs tick. Post-phase nodes must count.",
+    "a26_rec_multi_blind_ok: rt/r97m2.wf. #97 in copies, blind on main. Must pass with the activation rule (or after O97 with a copy rule).",
+    "mutation a_copy_in_main_phase_does_not_take_post_nodes: on a23/a25, remove performs_at(cap_H) at the body perform node, so that only the Post node has it. A5 must fail.",
+    "mutation a_copy_without_component_breaks_the_walk: a unit closure frame above an unfollowed callee copy is not walked as a unit frame.",
+    "counter test: clause_handler_mismatch == 0 over the corpus and the fixes/o95 probes.",
+    "tier-2 one-time sample (not a gate): from target/gate/probes-tier2, take the files with `multi fn`, >=2 `handle`, 0 errors and no fallback note. Order them by a fixed hash of the path and take the first 150. Add up to 50 files where a clause has a call after `resume` inside a handled body that holds a multi op (the Post form). Run `run --unchecked --fact-oracle --oracle --seed 1 --workers 1` with main and with the stage binary, one file at a time, 20 s timeout. Report each row whose verdict or first message changes, and triage each new failure as a facts gap (open an issue) or a rule defect (fix before the merge)."
+   ],
+   "wrong_claims": [
+    "2.1: 'The check takes performs_at over all nodes of the location first, so a larger set can only help the frame.' Wrong: the escapes_at test and the break also run over the larger set. A Post node of a `handle` (it holds the clause code after resume) can have escapes_at of H's effect: post2.wf, p2_post_escape_all_copies.wf. The larger set also gives false `ran` from Post and abort-destination nodes.",
+    "2.1 rule 'on a run with copies, A5 does what it does on the once twin'. Wrong in three ways: the phase (post2: the once-twin frame has group(Main), the copy has the union), the activation (r97m2: the once twin fails #97, which shows the multi form after O95 also fails), and the task start (t1_task_template: the once twin passes, the multi form fails F19.4 on main, and the design leaves it as it is).",
+    "2.2: 'On a run where no copy is above the mark, nothing changes'. This is only true if the new Clause(h, op) cross-check never disagrees on such runs. The design does not show that, and it gives no fallback to today's h.",
+    "7: the order 'O95 first, then O97, whose rule must also read a copy' is not consistent with the O97 design: copies have no line and keep the unit rule. Each design leaves copies to the other.",
+    "Section 2.4, row 'recursion ... fails as its once twin ... builder: step 0' treats a new failure on a blind in-scope program as acceptable gate fallout. It is a regression of the tier-1 fact-oracle gate, and the stage must design for it."
+   ],
+   "user_decisions": [
+    "A5 by location on copies (my recommendation, with phase-precise nodes and the activation rule) or Plan B (positive evidence only from copies): Plan B is safe, but n8, a16 and the all-copies forms stay blind to negative evidence.",
+    "O95 and O97: one builder, or a strict order with an explicit copy rule. Today each design leaves copies to the other.",
+    "O95b (the A4 wait of a copied clause frame by location) before Z4C: yes, I recommend it, because Z4C's main class has no A4 oracle cover without it. It is plausible at S size: wait_end of a copy is already called at its first op (exec.rs 268), so its own accesses are not counted. But the wait key must be a fresh copy_keys value, because uid 0 is shared. It needs its own tier-1 fact-oracle run, because it adds A4 checks on old programs.",
+    "One merged interp_hash gate run for O95, O96 and O97, or one run each."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

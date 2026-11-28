@@ -1,0 +1,17 @@
+effect Tick { fn tick() -> u64 }
+effect Look { fn look(x: u64) }
+fn main() / async {
+    let out: Vec<u64> = Vec.new()
+    handle Look { fn look(x) { out.push(x)
+        resume(()) } } in {
+        scope { s =>
+            handle Tick { fn tick() { resume(1) } } in {
+                let t = s.spawn(|| 5)
+                let a = tick()
+                look(a)
+                let b = t.join()
+            }
+        }
+    }
+    print(out)
+}

@@ -1,0 +1,18 @@
+// Finding 10b (Q01, the class of k04, k50, k90; this is the in-scope form of
+// the comment on issue #95). In scope on main. Both pipelines give W0313 (line
+// 13), and the run is clean ("outer 7"): a false W0313 of both pipelines.
+// The clause oracle (A5) fails (a rejected program, so the gate does not count it).
+// The closure performs `note` through the capability of the inner handler.
+// It runs after the inner `handle` ended. The interpreter finds the handler
+// by the effect on the stack, so the outer handler serves the perform
+// ("outer 7"). The facts name the inner handler.
+effect N { fn note(x: u64) }
+fn main() {
+    let keep = || print(0)
+    handle N { fn note(x) { print("outer", x); resume(()) } } in {
+        handle N { fn note(x) { print("inner", x); resume(()) } } in {
+            keep = || note(7)
+        }
+        keep()
+    }
+}

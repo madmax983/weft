@@ -1,0 +1,21 @@
+// One closure with a Kont capture and a ByRef capture of a clause local.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> usize }
+fn run() -> u64 / Choice {
+    let acc: Vec<usize> = Vec.new()
+    handle Pick {
+        fn pick() {
+            let v: Vec<u64> = Vec.new()
+            let k = |x: u64| { v.push(x); resume(v.len()) }
+            let b = choose()
+            if b { k(1) } else { k(5); k(10) }
+        }
+    } in {
+        acc.push(pick())
+        print(acc)
+    }
+    0
+}
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in { let r = run() }
+}

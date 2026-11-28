@@ -1,0 +1,31 @@
+// The a12 form (q10) and a second handler of `GN` in a function that is never
+// on the stack of the run node. R-KEPT-RESCUE (b) refuses; the old pipeline
+// misses the result-of-perform channel. It faults: a hole on main too.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn unrelated() {
+    handle GN {
+        fn get() { resume(|| print(7)) }
+        fn note(x) { print("other", x); resume(()) }
+        fn keep(f) { resume(()) }
+    } in { note(9) }
+}
+fn main() {
+    unrelated()
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}

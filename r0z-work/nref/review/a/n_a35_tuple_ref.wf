@@ -1,0 +1,12 @@
+struct R { items: Vec<u64>, n: u64 }
+struct W { ns: Vec<u64>, score: u64 }
+struct Bx { rc: Rc<R> }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let t = (&v[0], 1)
+    let h = || v.push(2)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    let (x, _) = t
+    print(x)
+}

@@ -1,0 +1,9 @@
+// LENDS v3 review: control, depth 0, two levels of held references.
+fn y(v: &Vec<u64>, f: fn(&Vec<&Vec<&Vec<u64>>>)) {
+    let s0 = [v]
+    let s1 = [&s0]
+    let a = v.get(0)
+    f(&s1)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |sl| sl[0][0].clear()) }

@@ -1,0 +1,3 @@
+// review: rt07 with an extern callee (by_arg None).
+extern fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>))
+fn main() { let w = [1, 2]; y(&w, &w, |r| r.clear()) }

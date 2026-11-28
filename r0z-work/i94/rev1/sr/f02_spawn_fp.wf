@@ -1,0 +1,10 @@
+// As f01 with no sim.run.
+fn main() {
+    let n: Vec<u64> = Vec.new()
+    let f = || { n.push(1); n.len() }
+    scope { s =>
+        let t = s.spawn(f)
+        print(t.join())
+    }
+    print(n)
+}

@@ -1,0 +1,8 @@
+fn apply(f: fn()) { f() }
+fn make_pusher(v: &Vec<u64>) -> fn() { || v.push(1) }
+fn make_reader(v: &Vec<u64>) -> fn() { || print(v.len()) }
+fn main() {
+    let v = [1, 2]
+    let h = make_pusher(&v)
+    apply(|| { scope { s => s.spawn(h); print(v[0]) }; () })
+}

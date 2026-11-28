@@ -1,0 +1,18 @@
+effect Choice { multi fn choose() -> u64 }
+effect Pick { fn pick() -> u64 }
+struct S { f: fn(u64) -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let s = S { f: |x: u64| resume(x) }
+            let c = choose()
+            let g = s.f
+            g(c)
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(1); resume(2) } } in out.push(run())
+    print(out)
+}

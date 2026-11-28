@@ -1,0 +1,11 @@
+// Plan stage R0z Z9c-B (R-VREF): the clean twin of b13. `h` only reads.
+fn par(h: fn(), v: &Vec<u64>) / async {
+    let r = &v[0]
+    with_timeout(50.s) { scope { s => s.spawn(h); () } }
+    print(r)
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    par(|| print(w.len()), &w)
+}

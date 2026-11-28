@@ -1,0 +1,9 @@
+// rt09 with the alias made in the middle: y2 gives w two times; h is code of y2's caller.
+fn z(u: &Vec<u64>, v: &Vec<u64>, h: fn(&Vec<u64>, fn())) { h(u, || print(v.len())) }
+fn y(v: &Vec<u64>, u: &Vec<u64>, h: fn(&Vec<u64>, fn())) {
+    let a = v.get(0)
+    z(u, v, h)
+    print(a)
+}
+fn y2(w: &Vec<u64>, h: fn(&Vec<u64>, fn())) { y(w, w, h) }
+fn main() { let x = [1, 2]; y2(&x, |r, g| { g(); print(r.len()) }) }

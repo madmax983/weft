@@ -1,0 +1,12 @@
+// o95 probe (ok, review of O95): a copy waits at `handle M` while the clause of M runs after its resume and performs `tick`: the `Post` nodes count. Passes on main.
+effect Tick { multi fn tick() }
+effect M { fn m() }
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        tick()
+        handle M { fn m() { resume(()); tick() } } in {
+            m()
+            print(1)
+        }
+    }
+}

@@ -1,0 +1,15 @@
+effect Log { fn log(m: i64) }
+linear struct Tok { n: u64 }
+fn eat(t: Tok) { let Tok(n) = t }
+fn report() { log(1) }
+fn quiet(f: fn()) { handle Log { fn log(m) { resume(()) } } in { f() } }
+fn outer() -> u64 {
+    handle Log { fn log(m) { 7 } } in {
+        let t = Tok { n: 1 }
+        let q = quiet
+        quiet(report)
+        eat(t)
+        0
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { print(outer()) } }

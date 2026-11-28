@@ -1,0 +1,16 @@
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn push_it(c: Rc<R>) { c.items.push(1) }
+fn read_it(c: Rc<R>) { print(c.items[0]) }
+fn push_ref(c: &Rc<R>) { c.items.push(1) }
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+fn spawn_push(c: Rc<R>) { scope { s => s.spawn(|| c.items.push(1)) } }
+fn run_with(f: fn(), k: fn()) { scope { s => s.spawn(f); k() } }
+fn main() {
+    let a = Rc.new(R { items: [1], n: 0 })
+    let a2 = Rc.clone(&a)
+    let h = || a.items.push(2)
+    let g = || { scope { s => s.spawn(h); push_ref(&a2) }; () }
+    g()
+
+}

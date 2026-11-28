@@ -1,0 +1,14 @@
+effect Tick { fn tick() }
+fn main() / clock, fail {
+    let w = Vec.new()
+    w.push(5)
+    handle Tick { fn tick() {
+            sleep(5.ms)
+            with_timeout(0.ms) { resume(()) }
+            w.clear()
+        } } in {
+        let r = &w[0]
+        tick()
+        print(r + 1)
+    }
+}

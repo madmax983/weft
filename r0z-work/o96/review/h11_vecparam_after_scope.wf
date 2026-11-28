@@ -1,0 +1,17 @@
+effect Peek { fn peek(e: &Vec<u64>) }
+fn main() {
+    handle Peek {
+        fn peek(e) {
+            let q = &e[0]
+            scope { s =>
+                resume(())
+            }
+            print(q + 1)
+        }
+    } in {
+        let local: Vec<u64> = Vec.new()
+        local.push(4)
+        peek(&local)
+        local.clear()
+    }
+}

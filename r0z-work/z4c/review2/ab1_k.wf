@@ -1,0 +1,31 @@
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+linear struct T { id: u64 }
+    on abort = wipe
+fn wipe(t: T) { let T(i) = t }
+fn done(t: T) { let T(i) = t }
+fn body(w: &Vec<u64>) -> u64 / Pick, mut(w) {
+    let t = T { id: 1 }
+    let v = pick()
+    w.clear()
+    done(t)
+    v + 1
+}
+fn run(w: &Vec<u64>) -> u64 / Choice, mut(w) {
+    handle Pick {
+        fn pick() {
+            let p = &w[0]
+            let k = |x: u64| resume(x)
+            let b = choose()
+            if b { let a = k(10)
+                a } else { p + 0 }
+        }
+    } in body(w)
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(&w))
+    print(out)
+}

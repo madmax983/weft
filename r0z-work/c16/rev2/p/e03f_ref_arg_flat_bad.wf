@@ -1,0 +1,12 @@
+effect Run { fn run(g: fn(), r: &u64) }
+fn give() / Run {
+    let x = 5
+    run(|| print(0), &x)
+}
+fn outer() {
+    handle Run { fn run(g, r) { resume(())
+        print(r) } } in {
+        give()
+    }
+}
+fn main() { outer() }

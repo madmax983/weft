@@ -1,0 +1,11 @@
+effect Tick { fn tick() }
+effect Look { fn look() }
+fn g() / Tick {
+    handle Look { fn look() { resume(()) } } in {
+        tick()
+        look()
+    }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in { g() }
+}

@@ -1,0 +1,25 @@
+// Review (ok): a once kont closure; the rest performs the multi op of the caller while the
+// clause waits at the run. Code of the clause after the run reads a clause local.
+effect Choice { multi fn choose() -> bool }
+effect Pick { fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let c: Vec<u64> = Vec.new()
+            c.push(5)
+            let z = 0
+            let a = resume(1)
+            c.push(a)
+            a + c[0] + c[1]
+        }
+    } in {
+        let x = pick()
+        let b = choose()
+        if b { x } else { x + 4 }
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run())
+    print(out)
+}

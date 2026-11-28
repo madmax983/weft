@@ -1,0 +1,19 @@
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Log { fn log() { print(v.len())
+            resume(()) } } in {
+        handle Tick { fn tick() {
+                scope { s =>
+                    resume(())
+                }
+                log()
+            } } in {
+            let r = &v[0]
+            tick()
+            print(r + 1)
+        }
+    }
+}

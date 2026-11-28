@@ -1,0 +1,2 @@
+fn y(v: &Vec<u64>, f: fn(fn())) { print(v.len()); f(|| print(v.len())) }
+fn main() { let w = [1]; y(&w, |g| { w.push(2); g() }) }

@@ -1,0 +1,15 @@
+effect Log { multi fn log(msg: String) }
+effect Run { fn run(u: u64) }
+fn main() {
+    let f = || print(0)
+    handle Run { fn run(u) { resume(())
+        f() } } in {
+        handle Log { fn log(m) { resume(())
+            resume(()) } } in {
+            f = || log("x")
+            f()
+            f = || print(1)
+        }
+        run(1)
+    }
+}

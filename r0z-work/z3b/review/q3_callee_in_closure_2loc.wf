@@ -1,0 +1,18 @@
+// Two locals. The closure body calls a callee that performs `run` through its row. Clean: prints 1, then 2.
+effect Run { fn run(g: fn()) }
+fn helper(v: &Vec<u64>) / Run { let q = &v[0]
+    run(|| print(q)) }
+fn mk(v: &Vec<u64>) -> fn() / Run { || helper(v) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let f0 = mk(&a)
+        let f1 = mk(&b)
+        f0()
+        f1()
+    }
+}

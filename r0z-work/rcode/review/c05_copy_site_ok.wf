@@ -1,0 +1,13 @@
+effect Run { fn run(h: fn()) }
+struct C { k: u64 }
+fn mid(g: fn(fn()), f: fn(), h: fn()) / async, Run {
+    run(h)
+    scope { s => s.spawn(|| g(f)) }
+}
+fn main() / async {
+    let c = C { k: 0 }
+    handle Run { fn run(h) { h()
+ resume(()) } } in {
+        mid(|x| { x(); x() }, || print(c.k), || print(7))
+    }
+}

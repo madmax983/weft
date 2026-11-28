@@ -1,0 +1,13 @@
+effect Peek { fn peek() -> &u64 }
+fn bump_n(r: &u64) { r += 1 }
+fn apply(f: fn()) / async { f() }
+fn par() / Peek, async {
+    let r = peek()
+    let h = || bump_n(r)
+    apply(|| { scope { s => s.spawn(h); print(r) }; () })
+}
+fn main() / async {
+    let w = [1]
+    handle Peek { fn peek() { resume(&w[0]) } } in par()
+    print(w[0])
+}

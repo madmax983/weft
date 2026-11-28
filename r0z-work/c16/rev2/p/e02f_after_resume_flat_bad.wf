@@ -1,0 +1,13 @@
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || run(h) }
+fn outer() {
+    handle Run { fn run(g) { resume(())
+        g() } } in {
+        let w = Vec.new()
+        w.push(1)
+        let r = &w[0]
+        let c = mk_cap(|| print(r))
+        c()
+    }
+}
+fn main() { outer() }

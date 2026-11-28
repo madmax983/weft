@@ -1,0 +1,4 @@
+// a handler clause of the caller changes a place that the callee gives to the operation
+effect E { fn op(r: &Vec<u64>) }
+fn y(v: &Vec<u64>, u: &Vec<u64>) / E { let a = v.get(0); op(u); print(a) }
+fn main() { let w = [1, 2]; handle E { fn op(r) { r.clear(); resume(()) } } in y(&w, &w) }

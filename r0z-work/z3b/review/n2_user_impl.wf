@@ -1,0 +1,9 @@
+impl<T> Vec<T> {
+    fn shove(self, x: T) / mut(self) { self.push(x) }
+    extern fn sneak(self, x: T) / mut(self)
+}
+fn main() {
+    let a = Vec.new()
+    a.shove(1)
+    print(a[0])
+}

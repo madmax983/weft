@@ -1,0 +1,7 @@
+// LENDS probe: a method gives a closure that calls another method with `self`; no recursion; the closure reads a local.
+struct S { n: u64 }
+impl S {
+    fn z(self, f: fn(fn())) / async { f(|| print(self.n)) }
+    fn y(self, f: fn(fn())) / async { let c = [0]; f(|| { print(c.len()); self.z(f) }) }
+}
+fn main() / async { let s = S { n: 2 }; s.y(|g| scope { x => x.spawn(g); x.spawn(g); () }) }

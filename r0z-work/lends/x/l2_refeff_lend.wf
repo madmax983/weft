@@ -1,0 +1,3 @@
+effect E { fn go(x: &Vec<u64>) }
+fn s(v: &Vec<u64>) / E { () }
+fn main() { let w = [1]; handle E { fn go(x) { resume(()) } } in { let r = w.get(0); s(&w); print(r) } }

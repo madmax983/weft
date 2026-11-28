@@ -1,0 +1,12 @@
+effect Mid { fn mid() }
+effect Look { fn look() }
+fn main() {
+    handle Look { fn look() { resume(()) } } in {
+        handle Mid { fn mid() {
+                resume(())
+                look()
+            } } in {
+            mid()
+        }
+    }
+}

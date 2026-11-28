@@ -1,0 +1,2 @@
+fn hold_call<T>(x: T, f: fn()) -> T { f(); x }
+fn main() { let w = [1]; let r = hold_call(&w, || print(1)); print(r.len()) }

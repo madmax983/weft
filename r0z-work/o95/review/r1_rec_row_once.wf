@@ -1,0 +1,13 @@
+effect Look { fn look() }
+fn rec(n: u64) / Look {
+    if n > 0 {
+        handle Look { fn look() { print("in", n)
+            resume(()) } } in { rec(n - 1) }
+    } else {
+        look()
+    }
+}
+fn main() {
+    handle Look { fn look() { print("out")
+        resume(()) } } in rec(1)
+}

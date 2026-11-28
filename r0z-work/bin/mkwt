@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# mkwt STAGE [BASE]: make the worktree and the work dir of a stage.
+set -eu
+S=$1; B=${2:-565a57e}
+cd /home/user/weft
+mkdir -p /home/user/weft-wt /home/user/weft-work/$S/bin
+git worktree add -q -b wt/$S /home/user/weft-wt/$S $B
+mkdir -p /home/user/weft-wt/$S/target/gate
+ln -s /home/user/weft/target/gate/probes-tier2 /home/user/weft-wt/$S/target/gate/probes-tier2
+echo "made /home/user/weft-wt/$S on wt/$S at $(git -C /home/user/weft-wt/$S rev-parse --short HEAD)"

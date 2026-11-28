@@ -1,0 +1,4 @@
+// the direct form at the middle: m passes v twice to y, which itself changes u
+fn y(v: &Vec<u64>, u: &Vec<u64>) / mut(u) { let a = v.get(0); u.clear(); print(a) }
+fn m(v: &Vec<u64>) / mut(v) { y(v, v) }
+fn main() { let w = [1, 2]; m(&w) }

@@ -1,0 +1,179 @@
+[
+ {
+  "type": "result",
+  "key": "v2:a2ffa6a78fd249e58b8a879cfdce3ff0b2c55c9d4e6f52c95aab2ed8622af689",
+  "agentId": "aa59c9d83caa2a885",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "I checked the gap on main and it is real. nr2_bad: ir gives 0 errors, old gives W0301, both engines fault, and the facts of outer have only escapes_at(n35, Tick), with no performs_at and no clause run. f01_ok fails A5 today. s16 (with_timeout), the struct forms and the f04 group-C F18 refusal behave as the design says. The named functions are real and at the stated lines: reach 956, value_effects 1146, run_handlers 3035, note_cap_apps 3050 (it is called next to check_cap_apps in note_multi_apps), apply.rs 1411, join_run 852, runs_of 609, summary_of and stated. to_effect_sig does not read runs.\nThe must-fixpoint of Run::handled is sound. A run entry is made at its first run node, after that intersection can only shrink it, and a shrink sends the callers to the worklist again. The result is a post-fixpoint, and induction on the chain of run nodes gives soundness. The attacks on (b) pass: one path, after the handle, no clause, a clause that forwards (c1_forward_bad: the callee's own row perform gives the clause run), recursion, closure before or inside the handle, multi, task, with_timeout.\nAs written, the design has three defects that I found with real programs on main:\n(1) a NEW HOLE: the design does not limit the escape removal (app.handled) to function items or code of a caller. b1_row_closure_bad is a closure made where no handler is, with a row perform, given to a callee that handles Log. Main rejects it with W0301 through the escape in mid. Under the design that escape is removed.\n(2) NEW FALSE POSITIVES from the static destinations, through landing edges. g1_alias_landing_ok (an alias of a callee that handles the effect, so (a3) applies no handled) and g2_struct_landing_ok (a struct field that holds a pure item; arg_effects reads only the type) both run clean and main accepts both. Both get W0302 from the new landing edge. Main already rejects the direct twin of each.\n(3) A hole is left open: a closure that a callee made under the handler, and that a runner then runs (a3, a2). Main accepts both and the run faults, with the cause-B signature. The (a4) skip of a.closure keeps them open.\nThese are bounded changes to (a). The approach holds, and the size L is honest. Part (b) can ship alone first: it is precision only and removes the false W0805/W0702. Part (a) needs (b).",
+   "blockers": [
+    {
+     "title": "Escape removal by Run::handled also on closure apps: new hole",
+     "detail": "Design 2.2 sets Applied::handled from the callee entry for every app of apply_runs, and templates.rs removes escapes_at for app.handled. It does not check the kind of value. A closure runs with the handlers where it was made, so a callee handler does not stop its effect. In b1, `c = || log(1)` is made in mid, which has no handler, and mid calls quiet(c), where quiet handles Log. Main has escapes_at(n15, Log) in mid, so top gets W0301 (old pipeline: W0301 too). The run faults. Under the design the escape is removed, mid no longer performs Log, and top's W0301 is lost.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review/b1_row_closure_bad.wf"
+    },
+    {
+     "title": "(a3) Callee::Value static destinations ignore handled: new W0302 false positive",
+     "detail": "For `let q = quiet; q(report)` under a handler h0 whose clause does not resume, (a3) adds to(Log) for arg_effects(report)={Log} with no handled filter. destinations() then gives a landing edge (frames.rs 1934, handler_lands). `w` is moved before the call and given a new value after it, so W0302. Main ir accepts and the run is clean. Old gives W0302 (an old false positive). The item form g1_item_landing_ok stays clean, because (a2) skips handled effects.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review/g1_alias_landing_ok.wf"
+    },
+    {
+     "title": "(a1) arg_effects reads only the type: new false positive from landing edges for aggregates with no row",
+     "detail": "runs(S { f: calm }) under a handler that does not resume: the type of field f is fn() with no row, so arg_effects gives every local effect. The callee does not handle Log, so the static Handler destination stays, and the landing edge gives W0302 on a clean program. Main ir and old both accept it. Main ir already rejects the direct twin (`let g = s.f; g()`). Static destinations are also read by R-NCLAUSE (transfer.rs 1805, a group-C refusal: the program goes to the fallback), R-VCLAUSE (3370), inner_call_clauses (3127), factgen/mod.rs 3783 local_code, handlers.rs spares, clause.rs 2635 and note_past 2197, and summarize.rs 312 and 1705. The design lists none of these.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review/g2_struct_landing_ok.wf"
+    }
+   ],
+   "changes": [
+    "Applied::handled is empty for every app whose value is not a function item or code of a caller (a.closure.is_some(), FnVal::Made, given_back and Opaque apps). Remove escapes only from the range that this apply::main call pushed (record the length of escapes_at before the call), not by value: another app at the same node can add the same (n, E).",
+    "Make arg_effects value-aware, using the writer scan of made_under and closure_only. A Const item gives the row of the item. An aggregate or a copy recurses into its operands. A parameter or an unknown value (call result, field of a parameter) gives the stated row, or every local effect when there is no row. Mark the args that can hold a closure a callee made: for them the r.handled skip does not apply.",
+    "(a3) Callee::Value: when the callee local can hold only function items (the same scan), apply (a2) for each item with its sum.runs and r.handled. Use to(E) for every local effect only when the callee value is unknown.",
+    "(a4): also activate for apps of closures that a callee made (FnVal::Made) and that have CapIface::Row performs. Use run_dests (HENV-SHADOW) and ignore handled. This closes a2 and a3 and matches the direct form a4_mk_closure_direct_bad, which main rejects. Keep the skip for closures of this function (closure_only && plain_closures).",
+    "List every consumer of reach(full=true) and say for each one what the new destinations do there: destinations/landing edges, Frames::runs re-entry, R-NCLAUSE, R-VCLAUSE, inner_call_clauses, local_code, spares, clause 2635, note_past, summarize raises. The gate must report how many R-NCLAUSE and R-VCLAUSE refusals change on tier 1 and tier 2. A program that main checks in scope and that moves into the fallback, where old misses the fault, is a new hole.",
+    "multi_at: drop the multi_at that an item app adds when every multi effect that the item performs through its row is in app.handled. Today d3_item_multi_ok keeps multi_at(n35) after the escape goes, and outer stays multi.",
+    "made_under is a private fn in frames.rs: make it pub(crate) for the served_at filter of closure runs. Construct Run in sig.rs 239 and summarize.rs 658 with handled empty.",
+    "Build and gate (b) first, as its own commit: escape removal plus the handled-aware static skip. It is precision only and is sound alone, so it can ship alone. Then build (a). The design says the two parts must ship together, but that is true in one direction only: (a) needs (b), (b) does not need (a).",
+    "Ship order: Q01 changes the apps that note_multi_apps receives (call_value gives the callee operand values), so merge Q01 first or rebase on it and run the O97B probes again. RCODE (on hold) adds Run::held: join_run and the Run constructors conflict. C10 edits apply_value (Param branch) and apply_runs: they conflict in the text only."
+   ],
+   "probes": [
+    "b1_row_closure_bad / b1_row_closure_ok: a row closure made in mid, run by a callee that handles the effect; must stay W0301, and the ok twin must pass the fact oracle (A5 at top)",
+    "b2_row_closure_code_bad: the same closure given through mid2(g: fn() / Log) { quiet(g) }; the code app may remove the escape, the closure app at the caller must not",
+    "b3_mixed_same_node_bad: both(report, c) where the callee handles Log around both runs; the escape removal must keep the closure's escape",
+    "a2_mk_closure_bad / a3_mk_closure_apply_bad: a closure that a callee made under h0, run by quiet or apply; must be W0301 (main: 0 errors, the run faults)",
+    "a5_mk_outside_routed_ok: a callee-made closure made outside the handler and routed to apply; record the verdict (the direct twin a5 is a false W0301 on main)",
+    "g1_alias_landing_ok / g1_item_landing_ok / g1_direct_landing_bad: the alias callee and the landing edge; the ok twins must stay 0 errors",
+    "g2_struct_landing_ok / g2_struct_landing_bad (field = work): the landing edge with a struct field that holds a pure item",
+    "h1_param_norow_calm_ok: an open-row parameter given to apply under h0, where main passes a pure item; predicted new W0301 (main and old accept): the test of decision U1",
+    "c1_forward_bad: the callee clause forwards log to the outer handler; must stay W0301",
+    "c2_clause_runs_value_bad: the callee runs f in its handled body and also inside its own clause of E; handled must be empty",
+    "d3_item_multi_ok / d3_alias_multi_ok: multi re-entry with a callee that handles Pick; after the fix 0 errors (main: false W0805)",
+    "refusal-delta: the count of R-NCLAUSE and R-VCLAUSE refusals, main vs. the build, on tier 1 and tier 2"
+   ],
+   "wrong_claims": [
+    "Design 5 (row 'made by a callee ... unchanged, a.closure is skipped'), and the claim that every hole variant has the cause-B signature and is closed: a3 and a2 (a closure that a callee made and that a runner runs) have the same signature (escapes_at at Ret, handler, no performs_at). The design leaves them open.",
+    "Design 2.1 (a3), 'the activation below decides': activation decides only the clause runs. Landing edges (destinations, frames.rs 1934), Frames::runs, R-NCLAUSE and spares read the static reach, so g1 gets a new edge.",
+    "Design 3 and 7, 'the scans found only rejected programs of that kind': esc.py measures only active destinations of an item that performs E today. It cannot see the static-edge false positives (g1, g2) or the removal risk (b1), because b1's escape is in a function with no local handler.",
+    "Design 7.2: the design says s5b's new W0301 equals its direct twin on main. The old pipeline also gives W0301 on s5b (checked), so the verdict is consistent with old too: a lost-clean row against main only.",
+    "Design 1.3 / 3.2: the design calls the static over-approximation of open-row values a risk 'only for edges'. It also gives new active clause runs for open-row parameters (h1: main and old accept, predicted W0301)."
+   ],
+   "user_decisions": [
+    "U1, not in the design: an open-row parameter given to a runner under a local handler with a footprint gets rejected, as its direct run already is on main (D-FNVAL-ROW). h1_param_norow_calm_ok is clean, and main and old accept it. Old accepts the direct twin too. Any sound modular fix of c1_param_norow_bad needs this extension. My lean: accept, with a ledger entry.",
+    "U2, s5b (design 7.2): my opinion is that per-operation performs is NOT a small extension of (b). Summary::Perform and Abort::Perform hold an effect only. A per-operation handled is useless until the value's summary names its operations, and that touches performs, aborts, from_signature, apply::main and serving_paths across all summaries. Keep it out of O97B. File a precision stage: Perform gets an operation set (None = all, joined by union), Run::handled becomes a set of (effect, operation), and served_at reads serving_path per operation. That stage also fixes s5c, which is a false positive on main. Accept the s5b row as lost-clean against main; old rejects it too.",
+    "U3: g1_alias-type programs (main accepts, old rejects). With the changes above they stay accepted. Without the changes they are a new false positive, so this is not a decision if the changes go in.",
+    "Leftovers, with what fixes each: (iii) tuple f04: the stage that removes the group-C F18 refusal for tuples (arg_effects already covers tuples); (iv) W0705 through aggregates (t_row2): the row check of an argument must walk the fields, its own issue or the Z4C record; (v) false W0805 at fork in m3a/m3b: the fork destinations of a handle in a branch, a new issue; also the false W0301 on main for a direct run of a callee-made closure made outside the handler (a5_mk_outside_direct_ok): use made_under in value_effects; multi_at without handled: the change above.",
+    "O97 part 1 is not designed or approved yet: the O97 review failed and was not resumed. h2_helper_norow keeps failing A5 until it lands. It is in scope on main today, so it is not ship-rule (3), but the order must be stated."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:34ebf2a4948dd7381b57f10838115a368c15192897e2bc782cbdaecff33e84b9",
+  "agentId": "a9907e1f1e326f043",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "The gap is real and confirmed on main 565a57e. nr2_bad: ir 0 errors, old W0301, oracle fault. Its outer facts have only escapes_at(n35, Tick), may_abort(n34) and handler(h0); there is no performs_at. The core of part (b) is sound. In callgraph::infer, cur.join(&new) calls join_run on a summary that starts with no runs entry. The first entry is pushed, and later entries can only shrink it by intersection. A missing entry acts as \"all effects handled\", every fixpoint is sound for finite run chains, and the declared-row branch uses the inferred runs, not the empty worst case. The forward, no-clause, own-clause and handle-before variants (r01, r21, r22) are covered, and so are one path, after the handle, recursion at the base, three levels and nested callees (r08, r09b, r13 to r15). (a) and (b) must ship together: (a) alone gives false W0301 on q1, s6 and f14, which main accepts.\nI found no new hole that the design as written causes. Three parts are under-specified, and a natural reading of each opens or keeps a hole. First, Applied::handled can take served_at of the caller's own node, which cancels the fix. Second, handled can be given to closure apps. Third, the escape removal can be done by (node, effect) instead of by the app's own pushes.\nThe design also leaves holes of the same root open. These programs are in scope on main, get 0 errors from ir, and fault at run time:\n- r05, r25b, r25: a value that the callee gives on to code of a caller. (a2) skips these entries because their via_only runs have task=true, and the item runner's row is empty.\n- r16: a result run of an item maker. arg_effects gives the maker's empty row.\n- r16c, r26b: a closure that a callee made in its own frame. (a4) skips apps with a.closure set.\n- r23, r23b: a stated row in a struct field is not checked (W0705 checks only direct arguments, in both pipelines). value_effects and arg_effects trust a false row. This is gap (iv), and it is a memory hole, not only a row rule.\nThe fact oracle A5 catches each of these, so it can guard them.\nOn s5b: answering per operation is NOT a small extension of (b). A per-operation Run::handled is cheap, but it gains nothing without per-operation performs in every summary and per-operation clause footprints in call_clauses. s5c shows that main already charges the whole handler footprint. It needs its own stage, which fixes s5c and s5b together.\nVerdict: GO-WITH-CHANGES. The builder can start once the changes below are in the design. r05 and r16 are the same cause-B root and are small extensions, so I ask for them in this stage. r16c, r26b and r23 need follow-ups, and r23 also needs a decision of the user.",
+   "blockers": [
+    {
+     "title": "Applied::handled must not include served_at of the caller's own call node",
+     "detail": "Design 2.2 builds RunOf::handled for apply_runs as the callee entry's handled united with served_at of the call node, and sets Applied::handled 'from the rules above'. (a4) and templates.rs use Applied::handled. In nr2 the caller's node is under h0, so served_at = {Tick}. If that value goes into Applied::handled, (a4) skips Tick and templates removes the escape: the hole stays and the escape is gone too. Fix: keep two values. Applied::handled (used for activation and removal) = callee entry handled only, with the nested rule. RunOf::handled (the summary of the body) = Applied::handled united with served_at. The nr2_bad probe catches this mistake.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97/p/nr2_bad.wf"
+    },
+    {
+     "title": "Escape removal must be limited to item and code apps, and to the escapes that the app pushed",
+     "detail": "templates.rs removes escapes for app.handled after apply::main with kind Run/RunShared, and does not exclude closure apps. A closure that a callee made, or a closure of a caller that captures a row capability, performs through its lexical chain, past a callee that handles E. Examples: r17 (mk-made closure through apply_h, from mid), r18/r18b (a closure made in outer2 through apply_h), r24 (a closure made before a handle). Main rejects each one, and the oracle faults at run time. Today another escape saves each one (the make node n2 in r17, the island node n15 in r18). So this is fragile, not a confirmed new hole. Also, summarize.rs builds performs and named from escapes_at. Removal by (node, effect), as call_clauses does with retain, can take away a forwarded perform of the callee itself (r10: a forward clause, two levels). Fix: Applied::handled = empty when a.closure is Some, for Made closures, and for task runs. Remove only the escapes_at entries that this apply::main call pushed (truncate or filter from the saved index, as the code already does for multi_at).",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review/r17_made_closure_mid_bad.wf"
+    },
+    {
+     "title": "Left open, same root: a value that the callee gives on to code of a caller (via_only)",
+     "detail": "quiet(f, runner) { handle Log { runner(f) } } is called with report and a runner. The runner is either a closure that mkr made (r05: rn = mkr(), |g: fn()| g()) or an item (r25b give(work, runit), r25 generic hold<T>). Main: ir 0 errors, the escape signature, an oracle fault; A5 fails in r05. In transfer.rs (about lines 6425 to 6431) the code-branch app of f is marked with r.task = true, r.via_only = true and r.maybe = true. runs_of copies task into Run, so (a2) 'for each entry r with !r.task' skips it. The runner's entry has arg_effects = the empty row of the item runit, or E is in handled. So no static Dest exists, and run_handlers drops what (a4) activates (it keeps only handlers that are in the full reach). This is not new against main, but it is cause B and it stays open. Also, the design does not say what handled the depth-1 Given::Opaque RunOf of f gets. If it gets served_at, then r05 is wrong even with a static Dest, because the closure from mkr runs g with h0.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review/r05_runner_from_callee_bad.wf"
+    },
+    {
+     "title": "Left open: a result run of an item maker",
+     "detail": "rr(m: fn() -> fn(u64)) { let g = m(); g(1) } with rr(mk), where fn mk() -> fn(u64) { work }. Main: ir 0, old 0, a fault, A5 fails. (a1) says that a Const item operand gives the row of the item. The row of mk is empty, but the result entry (result=true) runs what mk gives back (work, Tick). So there is no static Dest and the hole stays. Fix: for a result entry, arg_effects must walk the return types of function types. For a Const item, it must take the row of the item united with the effects of its ret.fns, or local when the return type holds open function types.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review/r16_result_run_item_bad.wf"
+    },
+    {
+     "title": "Left open: a closure that a callee made in the run's frame (a.closure skip)",
+     "detail": "r16c: mk makes |n| work(n) inside rr, and rr runs it. r26b: mkw is run under the handler of quiet and gives back a closure, and outer gives that closure to runk. Main: ir 0, a fault, A5 fails. Both have the cause-B signature. (a4) skips every app with a.closure set, so the Row performs of a Made closure whose maker ran in the callee's frame (and resolves to the run-node handlers) are never activated. The clean guards q01_mk_row_plain_ok and n02_row_pass_on_ok (tier 1) show that a blanket activation is wrong: the place where the maker ran decides (made_under or HENV). Needs a follow-up mechanism.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review/r16c_result_run_made_closure_bad.wf"
+    },
+    {
+     "title": "Left open, and it defeats arg_effects: a stated row of a function type in an aggregate is not checked",
+     "detail": "r23: struct S { f: fn(u64) / Aux } with S { f: work }, where work performs Tick. W0705 is given only for a direct argument (r23c gets W0705 in both pipelines). The struct form and even the direct run let g = s.f; g(1) (r23b) get 0 errors in BOTH pipelines and fault. value_effects and the planned arg_effects take row \u2229 local and so lose Tick. This is gap (iv), shown with an item and not only with a closure (t_row2). It is a memory hole, not only an effect-type rule. Fix (decision of the user): extend arg_effect_outside (W0705) to every place where a value of a stated-row function type is made (struct, enum and tuple fields, Vec.push, field assignment, return). That rejects programs that the old pipeline accepts. Or: the facts stop trusting stated rows and let the activation decide, which costs precision for direct runs (value_effects is in the non-full reach).",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review/r23b_row_lie_direct_bad.wf"
+    },
+    {
+     "title": "New false positives against main that match old (gate classification)",
+     "detail": "s5b (the designer's): a callee handler that serves only another operation of E gives a new false W0301, equal to old and to s5c. r09_rec_handled_above_ok: a recursive callee handles above, and the base run is reachable only through the handle by value (n=2). Main gives 0, old gives W0301, the run is clean. After the design it gets a path-insensitive W0301. Both need signed lost-clean entries if they go into a tier, and a decision of the user under ship rule (2).",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review/r09_rec_handled_above_ok.wf"
+    }
+   ],
+   "changes": [
+    "Split Applied::handled (callee-internal: the entry's handled plus the nested rule, used by (a4) and the templates escape removal) from RunOf::handled (Applied::handled united with served_at of the caller's node, used for the summary). Never put the caller's own served_at into the activation or the removal.",
+    "Applied::handled = empty for every app with a.closure set (closures of the component and Made closures), for task_run, task_how and nested apps. State that Run::handled holds only for values that run with the handlers of the run node.",
+    "In templates.rs, remove only the escapes_at entries that this app's apply::main call pushed (filter from the saved length). Never use retain by (node, effect), because a forwarded perform of the callee itself is at the same nodes (r10).",
+    "Specify RunOf::handled for a value given to code of a caller (the code branch of apply_value, depth > 0, Given::Opaque, via_only): it is empty. The code can be a closure with its own lexical handlers (r05).",
+    "(a2): do not skip via_only entries (task && how.foreign && via_only are worst-way task runs that apply_runs makes plain through via_plain). Also take arg_effects over every argument whose function values can reach a run of the callee (the values in `via`, and Const items whose parameter or return types hold open function types), not only args[r.param]. The activation in (a4) stays value-based. Give the via app its handled from the code value: for an item, its runs[g].handled united with the handled of the runner entry; for a closure or unknown code, empty. This closes r05, r25 and r25b and keeps r04c clean.",
+    "(a1): for a result entry (Run::result) and for a Const item operand, include the effects of the values that the operand gives back (walk the return types of function types; for an item, its row united with the effects of ret.fns). This closes r16.",
+    "Write in the design, as open gaps with a follow-up: r16c and r26b (a closure that a callee made in the run's frame: the activation needs a made-site rule, guarded by q01_mk_row_plain_ok and n02_row_pass_on_ok); r23 and r23b (decision 7.4 must say that it is a memory hole in both pipelines, also for items and direct runs, and that the fix is a W0705 extension or untrusted rows); (iii) tuple f04 (closes when its group-C or F18 refusal goes, since arg_effects already walks tuples); (v) the false W0805 on m3a/m3b fork (its own issue; the files are already rejected by W0102).",
+    "Decision 7.2 (s5b): record that per-operation answers need per-operation performs in summaries and per-operation clause footprints in call_clauses (s5c is a false W0301 on main today). Plan it as its own stage that fixes s5c and s5b, not inside O97B.",
+    "Add r09_rec_handled_above_ok to the lost-clean list (path-insensitive; old gives W0301 too).",
+    "Optional cut: (b) alone changes no run_handlers and only removes escapes, so it could land first with the M3 guards and sigdiff. (a) alone must not land (new false W0301 on q1, s6, f14)."
+   ],
+   "probes": [
+    "r05_runner_from_callee_bad: a value given by quiet to a runner closure that mkr made, under the handler of quiet; must be W0301 (main: 0, a fault).",
+    "r04c_runner_item_ok: the same with an item runner (apply) that runs under the handler of quiet; must stay clean.",
+    "r25b_give_to_item_bad and r25_generic_hold_bad: give(work, runit) and hold<T>(work, runit); must be W0301.",
+    "r16_result_run_item_bad and r16_result_run_item_ok: rr(mk), where mk gives back work or calm; bad must be W0301 and ok must stay clean.",
+    "r17_made_closure_mid_bad: a closure that mk made goes through apply_h, from mid; must stay W0301 (the escape-removal guard).",
+    "r18_row_closure_through_code_bad and r18b: a closure made in outer2 that captures the row, given to a handling callee; must stay W0301.",
+    "r10_forward_two_levels_bad: a callee whose handler forwards log(m), two levels up; must stay W0301 (removal must not take away the callee's own escape).",
+    "r24_closure_before_handle_two_up_bad: a closure made before a handle and given to a handling callee; must stay W0301.",
+    "r21_run_in_own_clause_bad: the callee runs f in the clause of its own handler; must be W0301 (served_at is empty in the clause env).",
+    "r22_handle_before_bad and r08_after_handle_bad: the callee runs f after its handle; must be W0301.",
+    "r07_timeout_in_callee_bad and r07b_timeout_in_callee_handled_ok: with_timeout inside the callee, with and without a handler; bad must be W0301 and ok clean.",
+    "r09b_rec_base_bad (must be W0301) and r09_rec_handled_above_ok (lost-clean, signed).",
+    "r26b_result_closure_to_runner_bad, r16c_result_run_made_closure_bad, r23_row_lie_struct_bad, r23b_row_lie_direct_bad: record as known open (lost-fault) until their follow-ups.",
+    "M6 mutation: on a clean twin of r05 (the clause reads v.len()), give the via app handled = {Log}; A5 must fail."
+   ],
+   "wrong_claims": [
+    "Design 1.4 and 7.4: 'W0705 through an aggregate is a different root, not a memory hole of this form'. r23 and r23b show that the unchecked stated row is a memory hole (0 errors in both pipelines, an oracle fault), also for items and for a direct run. It also makes arg_effects (row \u2229 local) and value_effects miss the effect.",
+    "Design 2.1 (a2) and the adversarial table (the 'code of a caller that runs the value again' row and the 'aliases' rows) suggest that every value that a callee runs gets a destination. Entries for values given on to code of a caller have Run.task = true (transfer.rs, about lines 6425 to 6431), and (a2) skips !r.task. So r05, r25 and r25b keep the hole.",
+    "Design 2.1 (a1): 'A Const item operand gives the row of the item' is wrong for result runs (r16: a maker with an empty row whose result performs Tick).",
+    "Design 2.2: 'Applied::handled: set in apply_runs from the rules above'. Read literally, it takes served_at of the caller's own node, and it covers closure apps. Both are wrong for activation and escape removal (see the changes)."
+   ],
+   "user_decisions": [
+    "s5b: accept a signed lost-clean (equal to old and to the direct twin s5c on main) and plan a separate per-operation stage that fixes s5c and s5b. My opinion: per-operation answers are not a small extension of part (b). They need per-operation performs in all summaries and per-operation clause footprints.",
+    "r23 (gap iv, a memory hole in both pipelines): extend W0705 to every place where a value of a stated-row function type is made. That is a rule that rejects programs the old pipeline accepts, so it needs a decision of the user. Or the facts stop trusting stated rows, at a cost in precision.",
+    "r09_rec_handled_above_ok and the s5b class: new false W0301 against main (main accepts them only through the hole). They match the old pipeline. Accept them as signed lost-clean entries under ship rule (2)?",
+    "Whether the via_only extension (r05, r25b) and the result-run extension (r16) go into O97B (my recommendation: yes, same root, small) or into a follow-up O97C."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

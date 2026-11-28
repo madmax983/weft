@@ -1,0 +1,14 @@
+effect N { fn note(x: u64) }
+effect T { fn tick() }
+fn main() {
+    let keep = || print(0)
+    handle T { fn tick() { resume(()) } } in {
+        handle N { fn note(x) { print("outer", x); resume(()) } } in {
+            handle N { fn note(x) { print("inner", x); resume(()) } } in {
+                keep = || note(7)
+            }
+            tick()
+            keep()
+        }
+    }
+}

@@ -1,0 +1,6 @@
+fn y(n: u64, f: fn(fn())) / async {
+    let c = n
+    if n > 0 { f(|| { c += 1; y(n - 1, f) }) }
+    print(c)
+}
+fn main() / async { y(2, |g| scope { s => s.spawn(g); s.spawn(g); () }) }

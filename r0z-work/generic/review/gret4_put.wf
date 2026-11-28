@@ -1,0 +1,3 @@
+// gret with the result put into a place of the caller, then the other run.
+fn y<T>(k: fn() -> T, h: fn(), s: &Vec<T>) / mut(s) { s.push(k()); h() }
+fn main() { let w = [1]; let z = [7]; let s = [z.get(0)]; y(|| w.get(0), || w.clear(), &s); print(s[1]) }

@@ -1,0 +1,26 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The bad twin of q62: no code performs `fail`. Expected: W0313 in scope
+// (the old pipeline misses it). It faults.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+effect Fail { fn fail() }
+fn main() {
+    handle Fail { fn fail() { print(5) } } in {
+        handle GN {
+            fn get() { resume(|| print(0)) }
+            fn note(x) { print("outer", x); resume(()) }
+            fn keep(f) { resume(()); f() }
+        } in {
+            handle GN {
+                fn get() { resume(|| note(1)) }
+                fn note(x) { print("inner", x); resume(()) }
+            } in {
+                let f = get()
+                keep(f)
+            }
+        }
+    }
+}

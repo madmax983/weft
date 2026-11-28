@@ -1,0 +1,16 @@
+// Finding 4d (RCODE review/redteam/old2_main_hole_78_item: the first
+// program of part 2 of issue #78, with no effect rows). In scope on main.
+// A data race. A closure `k` of the callee starts a task that clears `v`.
+// A second task runs the parameter `f`, and `f` reads the same vector.
+// The old pipeline gives W0312 and W0405.
+fn call_with(f: fn(), v: &Vec<u64>) {
+    scope { s =>
+        let k = || s.spawn(|| v.clear())
+        k()
+        s.spawn(|| f())
+    }
+}
+fn main() {
+    let w = [1]
+    call_with(|| print(w.len()), &w)
+}

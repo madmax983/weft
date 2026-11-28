@@ -1,0 +1,163 @@
+[
+ {
+  "type": "result",
+  "key": "v2:695fb1228b76f2b7d9791d4219e4e7c0e46ef65b9716e8ab20b2a5cf6d06541d",
+  "agentId": "a2dd1d84ab0dae62e",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "The removed note opens the copy views for programs that have the self form (not in the design)",
+     "detail": "The pending notes are no part of the summaries, but the driver reads the SET of notes: `factgen/mod.rs` takes `kont_view` only if all notes are KONT_CAPTURED, `rest_view` only if all are copy reasons, and after a failed first emit it keeps the R0k-a copies only if the second emit has no note. On main the NESTED_TASK_RUN note of `y` blocks all three. Shown on main: q1.wf (a captured continuation alone) is in scope through the kont view; q2.wf (the same plus `y(2, |g| g())`) falls back with the two reasons NESTED and KONT_CAPTURED. With the stage q2 has only KONT_CAPTURED, so the copy facts decide it. q4.wf (an operation with a function parameter, `y` called in the callee under the handler) has NESTED as its only reason and also comes into scope. Section 4.3 claims that each row that comes into scope has the two-level form as evidence; that does not cover these. I found no faulty program here, but a new hole, a new FP of the weak copy form, or a fact-oracle failure is possible and nobody analysed it.",
+     "program": "/home/user/weft-work/c10/review/q2.wf",
+     "confirmed": true
+    },
+    {
+     "title": "Invariants I3 and I4 of the soundness argument are false; the safety comes from the facts of main, not from the R-SELF conditions",
+     "detail": "I3 says that nothing writes a `Kept` cell after the capture. A `Kept` cell is a shared cell that a closure can write: in k1.wf the closure `|| { m = m + 1 }` has `captures [Kept _3]`. h1.wf (`f(|| { m = m - 1; y(m, f) })`, value `|g| scope { s => s.spawn(g); s.spawn(g); () }`) passes each R-SELF condition as written (R-SELF-CALL limits terminators only, an `Assign` below the environment is a statement) and the value is inert; the oracle reports a data race on `m`. Main rejects it with W0405 and W0403 from the IR facts while pending (the worst way of a closure with `muts`), so the verdict stays both-reject. I4 says that no clause of a caller runs in the tree. A user can handle `Async` locally (b1.wf runs and prints 3). In e2r.wf `y` calls `suspend()`, a handler of `Async` one level above writes `w`, NESTED is the only reason, and the value is inert; the IR facts give W0314 at the call (also in the two-level form e2u.wf, in scope). So no hole today, but the proof must name these two fact rules as its base, or add conditions that make I3 and I4 true.",
+     "program": "/home/user/weft-work/c10/review/h1.wf",
+     "confirmed": true
+    },
+    {
+     "title": "The fact oracle on the self form is not checked and cannot be checked on main",
+     "detail": "On main `run --fact-oracle` says `the oracle checks nothing: the program is not in scope` for each r_* draft, and `facts --facts=both` prints no IR facts for a pending program. The two-level drafts pass (u_a1, u_c2, u_c8, u_d2, u_d4, u_d5, u_d6: ok in 3 configurations), but with `0 summary check(s)` and most accesses not checked, so that evidence is weak. My reading of the A3 rule (oracle/facts.rs near 3800: names are of the cells of one frame) predicts a pass for an inert value: the value has no capture, so the frame of the value that waits at `g()` names no cell that a re-entry reads (this is what fails in u_c1), and a frame of `y` names only its own cells. The trace and task parts, and the item slot of the capture in the closure body (`call y(move _2, copy _1.1)`), are a prediction only. A failure there blocks the row by rule 3.",
+     "program": "/home/user/weft-work/c10/p/r_c2_spawn_g_ok.wf",
+     "confirmed": false
+    },
+    {
+     "title": "R-SELF-ESCAPE depends on `transfer::operand` seeing each `Const::Fn(Y)`",
+     "detail": "The design notes the item as a value where `transfer::operand` makes it. Other code makes or reads the same operand without `operand`: transfer.rs 1986 (`FnVal::Item` from an argument), 4165 and 6986 (`RetFn::Item`), tasks.rs 449, factgen/templates.rs 1243, nodes.rs 245, generic.rs 219, and `UnwindAction::OnAbort`. If one path gives `FnVal::Item(Y)` or `Unknown` for Y with no note, a caller can run Y through a function value with a value that is not inert, and the W0502 of rule E is lost (the H2 class). Not shown with a program; it is a risk of the build.",
+     "program": "/home/user/weft-work/c10/p/v_10_value.wf",
+     "confirmed": false
+    }
+   ],
+   "changes": [
+    "R-SELF-ALONE (fail-closed): the skip of the note counts only if the program has no other reason. Record each skip in a thread-local. Put the NESTED_TASK_RUN note back (a) after the second emit when the first emit failed and the R0k-a copies ran, and (b) at the final `take_pending` in the scope function when another pending note is there, before the `kont` and `rest` tests. Then q2.wf and each program with a second reason keep the result of main. The other choice is a full analysis and fact-oracle probes for each copy view with the self form (kont_view, rest_view, the R0k-a copies, the DYN_ROW_RUNS runs); I do not recommend it for this stage.",
+    "Make R-SELF-ESCAPE a scan of the IR, not an effect of `transfer::operand`: for each function with a non-empty `reentry`, each `Const::Fn(Y, _)` operand in a statement, in the arguments or the callee value of a terminator, and each `UnwindAction::OnAbort(Y)` in any body notes NESTED_TASK_RUN. The scan of `callgraph::infer` (lines 386 to 437) already visits these operands.",
+    "Correct section 4.1. I3: a `Kept` cell can be written. Add to R-SELF-CALL: no `Assign`, `Drop`, `Consume` or `Uninit` of a place below the environment local in the body of `g`, and say that the worst way of main (W0405) is the second guard. I4: a clause of a caller for `Async` can run when Y performs `Async`; state that the W0314 of the part `task_effects` rejects it, or require that the summary of `g` has no perform through the row when a handler of `Async` is local to a caller. Keep h1.wf, e1r.wf, e2r.wf, e3r.wf, e5r.wf and e6r.wf as probes: their verdicts must not change.",
+    "`inert_value` must be fail-closed in the code: a summary that is not there (`sums.closure(c)` or `sums.get(f)` is an error) is not inert; `FnVal::Made` is not inert; test the captures of the closure declaration (each mode, also `Cap` and `Kont`), not only the summary. Add `unknown_runs`, `caller_muts` and a non-empty `task_effects` to the list of what makes a value not inert (they are empty for each planned in-scope probe).",
+    "The part `reentry` in each path of the summary: `Inferred::join` returns true when it grows; `sig::build`, the declared branch of `callgraph::summary_of` and `callgraph::stated` copy it (each r_* draft has a declared row `/ async`, so a miss there loses the use-side check for all of them). Clear the thread-local of `note_reentry` before each `emit_parts`, at the start of `infer`, and in each run of `infer_rows`; key it by the function, so a call of `emit_body` outside `infer` cannot give the part to another function.",
+    "Run the fact oracle first, before the rest of the build: `fo.sh` on s01 to s09 and on the review programs a2, a3, a4, a5, a6, a7, g5, g8, g9, h2, h3, k2 (all nofault with NESTED as the only reason on main), with more seeds and 1 to 4 workers. If one fails, stop and report: the row does not close this way.",
+    "The use-side note and the definition-side note have the same text, and `--reasons` sorts and removes equal texts. The unit tests must tell them apart with the part `reentry` and a counter of each refusal, not with the reason text."
+   ],
+   "probes": [
+    "s_fo_all: the fact oracle (3 configurations and more seeds) on each clean in-scope probe; a failure stops the stage",
+    "n_kept_write_bad (review/h1.wf): g writes a Kept cell and two tasks run g; W0405 and W0403 by both pipelines, never accepted",
+    "n_kept_write_seq_ok: the same g with the value `|g| g()`; the verdict of main does not change",
+    "r_async_handler_above_bad (review/e2r.wf): y suspends, a handler of Async one level above writes; W0314 stays",
+    "r_async_handler_same_fn (review/e1r.wf, e3r.wf): the handler in the function of the call; TASK_RUN and W0314 stay",
+    "n_user_effect_bad (review/e5r.wf) and n_clock (review/e6r.wf): y performs E or Clock; R-SELF-QUIET keeps the note",
+    "c_kont_view (review/q2.wf): the self form with a captured continuation; the result of main (fallback) stays with R-SELF-ALONE",
+    "c_fn_op_under_handler (review/q4.wf): y called under a handler whose operation takes a function value; state the verdict and run the fact oracle if it comes into scope",
+    "c_rest_view: the self form with a REST_NOT_FOUND program; fallback stays",
+    "e_item_as_arg, e_item_in_field, e_item_returned, e_item_in_vec, e_item_spawn_wrapper: each form of Y as a value notes R-SELF-ESCAPE, each with a once value that must get W0502",
+    "u_item_value_suspends (review/c11r.wf) and u_value_calls_scope_item (review/g2.wf, g3.wf): the value is task_unsafe on main; TASK_RUN stays",
+    "u_same_scc_caller: y calls z, z calls y with a once value; W0502 stays (the worklist runs z again when `reentry` grows)",
+    "u_declared_row_once (p/r_b6_once_bad.wf with and without `/ async` on y): W0502 in both; a test of `stated` and `summary_of`",
+    "u_test_block_caller: a `test` block calls y with a once value; the path of `emit_body` outside `infer` keeps the note",
+    "n_two_self_nodes_ok and n_self_node_plus_spawned_closure: a second closure of the form of g that y spawns or gives at a second node; state the verdict of each",
+    "u_value_local_once_ok (review/g5.wf, g9.wf) and u_value_ref_across_g_bad (review/g7.wf): errors and no errors inside the inert value stay as on main"
+   ],
+   "summary": "No hole found: I could not make a faulty program that the design would accept. The inert rule is strong enough that Y, g and the value share no place with a caller.\nVerified on main: c10 has one reason (y alone gives it); u_b6, u_c5, u_c6 are HOLE and u_c1 fails the summary oracle A3; r_b6 is both-reject; the v_* table holds; the seven u_* drafts pass the fact oracle.\nH1 and H2 probes (read each one): all have two function parameters and no self call, or the note is at a call of an item; R-SELF-PLAIN, -ONE, -CALL fail as the design says.\nFixpoint: notes are a thread-local list that adds up over all rounds and are no part of the state. A condition that holds in round 2 and fails in round 3 gives a note, so it is fail-closed. `reentry` only adds notes.\nW0502: a once value has a capture, so it is never inert; rule E stays. The #78 hole of the two-level form is not easier to reach.\nNo program in scope on main changes: `reentry` needs a skip at a site where main notes.\nMust change: (1) the note set also steers the copy views; q2.wf comes into scope through kont_view, which the design did not see. (2) I3 and I4 are false (h1.wf, e2r.wf); only W0405 and W0314 of the facts of main hold these cases. (3) R-SELF-ESCAPE must be a scan.\nNot checkable on main: the fact oracle on the self form. Run it first.\n24 run-time attacks tried (review/a*, c*, e*, g*, h*, k*, q*): each is nofault, rejected by the IR facts, or kept by TASK_RUN. Other reviewers also write in review/; my files are the short names listed here.",
+   "wrong_claims": [
+    "I3 (section 4.1): `g` reads the `Kept` cells of its maker frame, which nothing writes after the capture. Wrong: a closure can write a `Kept` cell (/home/user/weft-work/c10/review/k1.wf: the writer closure has `captures [Kept _3]`), and R-SELF-CALL lets `g` do it (/home/user/weft-work/c10/review/h1.wf: a data race at run time; only W0405 of the worst way rejects it).",
+    "I4 (section 4.1): no clause of a caller runs in the tree, because only `Async` is performed. Wrong: a user can handle `Async` locally (/home/user/weft-work/c10/review/b1.wf), and R-SELF-QUIET lets Y perform `Async` (/home/user/weft-work/c10/review/e2r.wf; W0314 of the facts rejects it).",
+    "Section 4.3: each row that comes into scope has the two-level form in scope on main as evidence. Incomplete: programs with the self form and a second construct come into scope through kont_view, rest_view or the R0k-a copies (/home/user/weft-work/c10/review/q2.wf, q4.wf).",
+    "Section 1: `--reasons` lists each note. It sorts and removes equal texts (factgen/mod.rs near 5045), so it cannot show that the caller adds no NESTED note. The claim about z is true, but from the code: the value of the parameter is `Unknown` and the run is not busy (transfer.rs 5570).",
+    "R-SELF-PLAIN: Y gets no type parameter. The test reads the parameter and result types only, so a type parameter that no parameter uses passes. No harm follows.",
+    "Section 3: no change of the driver is necessary. The driver decisions that read the note set (the copy views) change for programs with a second reason."
+   ],
+   "user_decisions": [
+    "None is necessary for the row: the design adds no language rule and no W code.",
+    "For information: the three HOLE programs of the two-level form (p/u_b6_once_bad.wf, u_c5_wrap_once_bad.wf, u_c6_value_once_bad.wf) and the A3 failure of p/u_c1_kept_reader_ok.wf are confirmed on main. They are old gaps (#78, #101) outside this stage; a comment on #78 can name this form."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:eaf3fd97ef1ddad668ec6ff71ae05b2b586c630f2c1420723d73c17c97891fc8",
+  "agentId": "a3c412430182b05a4",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "The inert test as written refuses `|g| g()`, so row 105 does not close",
+     "detail": "The design says an inert value is `not local_reads (no reads)`. On main, `local_reads` is true for a closure with no capture that runs its parameter. Evidence: `fn t(v: &Vec<u64>, k: fn(&Vec<u64>, fn(fn()))) { k(v, |g| g()) }` gets a value slot (2 `spawned_at` facts in `t`, and a W0405 with `a task reads v..`), the twin with `|g| ()` gets none, and the form with no data argument (k11) gets none. The only source of that slot is `task_unsafe(g) || (gets_places && local_reads(g))` (transfer.rs 6339), and `task_unsafe` is false (k11). So the summary of `|g| g()` has `reads` (the run of its own parameter gives them). The value of `z` in c10 is `|g| g()`: with the stated rule, `z` gets the R-SELF-VALUE note and c10 stays pending. The same holds for `|g| { g(); g() }` and `|g| scope { s => s.spawn(g); () }` (k03, k04). This is not a soundness problem. The rule must change before the build (change 1).",
+     "confirmed": true,
+     "program": "/home/user/weft-work/c10/review/g/k01.wf"
+    },
+    {
+     "title": "Invariant I3 is false: a `Kept` capture can be written, and R-SELF-CALL does not stop it",
+     "detail": "The design says that `g` only reads the `Kept` cells and that nothing writes them after the capture. The IR of `f(|| { c = c - 1; y(c, f) })` has `captures [Kept _3, Kept _2]`: the closure writes a `Kept` cell. R-SELF-CALL limits the terminators only, R-SELF-CAP asks only for `Kept`, and R-SELF-QUIET does not read `muts` or `rebinds`. So `self_code` holds, the note goes, and an inert value that spawns `g` two times gives two tasks that write `c`. On main the `ir` facts reject each form that I tried (g12, h01 to h06: W0405 and W0403, the same codes as the old pipeline, also with a pure row and with a struct field), and the facts do not change in this stage, so I found no hole. But the proof then depends on the facts of the value slot (the how), which lesson L1 forbids. Add the condition of change 2.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/c10/review/g/g12.wf"
+    },
+    {
+     "title": "No evidence for the fact oracle on the self form",
+     "detail": "The design uses the form of two levels as evidence. The facts are not the same. `facts --facts=ir` on main: `y` of `p/u_a1_plain_ok.wf` has no task and no place. `y` of `p/r_a1_plain_ok.wf` has two tasks (`t1` the value slot of the node, `t0` the item slot in the closure, `spawns_in(t1, t0)`, `opaque`, `fork_task`), places `p0` and `p1`, `kept` and `task_reads`. `main` of r_a1 has a slot at two nodes and a place; `main` of u_a1 has a slot at one node. No program in scope on main has an item slot of a capture in a closure that code of a caller runs. I read the facts of r_a1: each read of `n` and `f` has a `reads_at` (n2, n4, n9, n10, n12, n13), and there is no write, so the step checks should pass. The task, `with` and summary checks of the new slot form are not predictable without the build. A failure there is blocker (3) of the ship rule for each runnable probe.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/c10/p/r_a1_plain_ok.wf"
+    }
+   ],
+   "changes": [
+    "1. Define the inert value again. Do not use `transfer::local_reads`. A closure of the component with no capture and not `once`, or an item with a body in the IR (not an extern function, not a summary of `from_declaration`) with an empty `reentry`. Its summary: no `muts`, `lends`, `puts`, `put_fns`, `stores`, `rebinds`; `reads` only with a root of its own parameters (`Param`, `Held`) or `Caller..`; `tasks` empty; each `performs` of `Async`; `waits` empty; not `multi`, `unknown_multi`, `unknown_runs`, `pins`. A value with no summary is not inert. An empty value set is not inert.",
+    "2. Add a condition R-SELF-RO to `self_code`: `g` writes no place of its environment. Check the body (no statement with a destination, drop, consume or uninit of a place of the `Env` local) and the summary of `g` (`muts`, `rebinds`, `moves`, `late_muts`, `puts`, `put_fns`, `stores` empty). Change the text of I3: the maker can write a `Kept` cell after the node (g02 is clean), and I1 makes that safe.",
+    "3. Evaluate R-SELF-QUIET on the summary of `Y` of now too, not only on the summary of `g`.",
+    "4. Carry `reentry` on each path: `Inferred::join` (must report the growth), `callgraph::stated`, the declared branch of `callgraph::summary_of`, and `sig::build` (sig.rs near 1130; the design calls it `summary_of`). c10 has no stated row and the `r_*` probes have one: test both. A lost `reentry` on one path removes R-SELF-VALUE and makes `r_b6` a HOLE.",
+    "5. The thread-local of `note_reentry`: clear it before each `emit_parts` in `callgraph::infer` (as `take_errors`), and drain it after the other callers (`emit_body` at factgen/mod.rs 198, `components_of` at 3138). Or carry the set in `Emitted`, as `drops`, `holds` and `forks`.",
+    "6. R-SELF-ESCAPE must not depend on the order of the components. Make it a scan of each operand of each body after the fixpoint, or keep it in `transfer::operand` and treat a missing summary as a note. Test each position: `let yy = y`, an argument, a field, a closure capture, an argument of an operation (`review/e1_perform_arg.wf`), a result.",
+    "7. First step of the build, before the docs and the gate pins: the fact oracle (`fo.sh`, three configurations, both engines) on the runnable probes s01 to s09. A failure stops the stage. Do not add a ledger entry for it and do not change the oracle in this stage.",
+    "8. Show with the build that a caller adds no `NESTED_TASK_RUN` note of its own (s02, s03, s04, s06). `--reasons` on main cannot show it: `note_pending` removes a second note with the same text.",
+    "9. Run `ev.sh` with main and the build on each row of tiers 1 and 2 that leaves the fallback. A row that goes from held or fb-reject to HOLE blocks, unless the faulty construct alone is a hole of main (the form of two levels of #78, the A3 form of #101). List those rows in the as-built text.",
+    "10. Integration: NREF, C16 and RCODE change the same code (`apply_runs` near 5549 to 5582, the `Param` branch of `apply_value`, `nested_how`). Put C10 after them and run its probes again. Run the `r11` probes again after Z3b (a known value from a `Vec` becomes an input of the inert test), and all C10 probes after a fix of #101."
+   ],
+   "probes": [
+    "s10_runs_g_ok: c10 with `fn main() { y(|g| g()) }` and the counter form; in scope; unit test that `|g| g()`, `|g| { g(); g() }`, `|g| ()` and `|g| scope { s => s.spawn(g); () }` are inert",
+    "n15_g_writes_kept_bad: `f(|| { c = c - 1; y(c, f) })`, `c += 1`, a struct field, the parameter `n` itself, with a value that spawns `g` two times; keeps the note; W0405 and W0403 by both pipelines (review/g/g12, h01 to h06)",
+    "n16_maker_writes_kept_after_ok: `c = 0` after the node (review/g/g02); clean; in scope",
+    "r12_once_pure_row_bad: `r_b6` with no stated row on `y`; W0502 by both (the `sig::build` path of `reentry`)",
+    "r13_escape_positions_bad / _ok: the item as a value in a local, an argument, a field, an operation argument, a result; each keeps the note; the `once` twin keeps W0502",
+    "r14_async_handler_bad: a user handler of `Async` in a caller, the value spawns `g` or has a scope (review/c1_r_scope_spawn, g/../d1_rp_spawn, d2_rp_plain_scope); W0314 by both after the stage, from the facts",
+    "r15_extern_item_value: `extern fn ext(g: fn())`, `y(2, ext)`; keeps the note",
+    "r16_local_handler_value: the value is made in a `handle` body (it has a `Cap` capture, review/f2_rp_local_plain); keeps the note",
+    "n17_mutual_caller: `y` calls `z`, `z` calls `y` with an inert value, and a twin with a `once` value; both orders of the declarations",
+    "n18_method_ref_self: review/g/g09.wf; main rejects this clean program today (W0405 `promoted temporary`, only the `ir` facts); the verdict must not change",
+    "s11_with_old_hole: the self form and `p/u_b6_once_bad` in one file; record the verdict (held on main, HOLE after: the hole of #78)",
+    "r17_dead_call: a call of `y` after `assert(false)`; no new note from an empty value set",
+    "fo_s01_to_s09: the fact oracle on each runnable clean probe, both engines, three configurations"
+   ],
+   "summary": "GO-WITH-CHANGES. The idea is sound, but the design as written does not close its own row.\n1. The inert test (`not local_reads`) refuses `|g| g()`, the value of `z` in c10: main's `local_reads` is true for it (k01, k02, k11). Fix: change 1.\n2. I3 is false: a `Kept` capture can be written by `g` (g12: `captures [Kept _3, Kept _2]`). Main's `ir` facts reject the forms that I tried, so I found no hole, but the proof is not free of the how. Fix: change 2.\n3. The fact oracle on the self form has no evidence: the facts of the recursive form are not those of the form of two levels. Run it first.\nNo new false positive is possible: a pending program that the `ir` facts reject is rejected on main already (`check_pending`), and the facts do not change.\nVerified on main: the cause and the note site (transfer.rs 5567); notes add up over all rounds, so a condition that fails in a later round gives the note; the 21 H1 and H2 probes fail R-SELF by reading; u_b6, u_c5, u_c6 are HOLE and u_c1 fails A3 on main; rule E stays for a `once` value.\nThe stage makes the old holes of #78 and #101 easier to hit: a program with a self form and such a hole elsewhere goes from held to HOLE.\nSize: M, not S. No user decision is necessary to start.\nMemory: the store is empty; nothing from memory is in this report.",
+   "wrong_claims": [
+    "`inert_value` accepts `|g| g()` (table 4.3, rows r_a1, r_d5, c10): with `not local_reads (no reads)` it does not; the summary of a closure that runs its parameter has `reads`.",
+    "I3: `g` reads the `Kept` cells, which nothing writes after the capture (R-SELF-CAP, R-SELF-CALL): a closure can write a `Kept` capture, and the maker can write the cell after the node.",
+    "The soundness argument uses no how: for a `g` that writes a capture, only the facts of the value slot (W0403, W0405) reject the program.",
+    "The form of two levels shows that no row gets a fact-oracle failure: its facts have no task and no place in `y`; the recursive form has two tasks, `spawns_in`, places and another slot form in the caller.",
+    "I4: no clause of a caller runs in the tree: R-SELF-QUIET lets `Y` perform `Async`, and a user handler of `Async` in a caller then runs its clause. The facts give W0314 for each form with a task or a scope that I tried, so I found no hole.",
+    "`--reasons` lists each note, so `z` adds no reason: `note_pending` drops a note with the same reason text. For c10 the claim is true by the code (the run in `z` is plain), not by `--reasons`.",
+    "`summary_of` near sig.rs 1130: that code is `sig::build`; `summary_of` is callgraph.rs 207."
+   ],
+   "user_decisions": [
+    "Optional: add a comment to issue #78 that names the form of two levels (`p/u_b6_once_bad`, `u_c5`, `u_c6`: HOLE on main), and accept that C10 makes it reachable for a program that also has a self form.",
+    "Optional: open an issue for the false positive of main on `review/g/g09.wf` (a clean recursive method with `self`, W0405 `promoted temporary` from the `ir` facts of a pending program; the old pipeline gives no error).",
+    "Only if the fact oracle fails on the self form: row 105 then needs a change of the facts or of the oracle, which is outside this stage."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "mcp__memory__memory_list",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

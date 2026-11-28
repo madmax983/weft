@@ -1,0 +1,8 @@
+// rev1: direct form of r06.
+fn call_with(k: fn(&Vec<u64>), w: &Vec<u64>) { k(w) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |w: &Vec<u64>| { let r = &w[0]; scope { s => s.spawn(h); () }; print(r) }
+    call_with(k, &v)
+}

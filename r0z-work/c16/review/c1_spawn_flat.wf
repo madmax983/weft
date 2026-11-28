@@ -1,0 +1,11 @@
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    run(|| print(w.len())) }
+fn outer() / async {
+    scope { s =>
+        handle Run { fn run(g) { s.spawn(g)
+            resume(()) } } in { give() }
+        () }
+}
+fn main() / async { outer() }

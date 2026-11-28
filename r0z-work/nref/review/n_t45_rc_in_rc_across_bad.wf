@@ -1,0 +1,11 @@
+struct R { items: Vec<u64>, n: u64 }
+struct Outer { inner: Rc<R>, k: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let a = Rc.new(Outer { inner: Rc.new(R { items: [1], n: 0 }), k: 0 })
+    let b = Rc.clone(&a.inner)
+    let r = &b.items[0]
+    let h = || a.inner.items.push(1)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}

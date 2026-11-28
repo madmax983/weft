@@ -1,0 +1,166 @@
+[
+ {
+  "type": "result",
+  "key": "v2:22b4547f23756cae5a5cde0ca9ecf3135cbf727ab5e1f579c14dc3598ae3decb",
+  "agentId": "a84424de63533d56d",
+  "result": {
+   "verdict": "NO-GO",
+   "blockers": [
+    {
+     "title": "Part 0 is defined on IR place types, but the IR types a value by its true row: the lie sits at a deep argument or return position that part 0 does not check, and part 1 then removes main's rejection",
+     "detail": "In the IR, `let t = (work, 1)` is `(fn(u64) / Tick, u64)`. `let o: Option<fn(u64)/Aux> = Some(work)` (the designer's own w2) is `Option<fn/Tick>`, with `Option<fn/Tick>::Some(..)`. `let g: fn(u64)/Aux = work` (w4) and `id(work)` (w7) are `fn/Tick`. `some<fn/Tick>(work)` is instantiated with Tick. In s5, `_0: Option<fn/Aux>` gets `_0 = Option<fn/Tick>::Some(move _1)`. So the checks of 0a (an aggregate operand against its instantiated field type, an Assign into a place whose type is a function type with a row, a Call destination whose type is one) see true rows. They find no lie in w2, w3, w4, w7, s1, s4, s5 or s6. The row lies only where a value of type T<fn/Tick> goes into a declared T<fn/Aux> at depth > 0: a tuple, Option or generic-struct parameter, or an Option return type. fn_arg_effects checks only parameters that are function types. Main rejects s1, s4, s5 and s6 with the same cause-B false W0805 as x3b (old: s1 0, s5 0, s4 and s6 W0805). All four fault in both engines. Under part 1, inner's Run::handled = {Tick} (it serves Tick around g(1)), so the item app at main removes the escape, the way the design says x3b is accepted without part 0. Nothing in 0a or 0b reaches these sites, so the stage accepts four faulty programs that main rejects. This is ship rule (1). It also shows that 'part 1 is precision only, sound alone' is wrong.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review2/rt/s1_tuple_via_let_bad.wf"
+    },
+    {
+     "title": "Made-site rule (3.4) removes destinations; with the polarity of made_under's writer scan, a borrow writer gives a new hole",
+     "detail": "3.4 drops a local handler h as the destination of a Made value 'if each maker node (the writer scan of made_under) is outside the handled body of h'. That is a must-'made outside' property, so it is the reverse polarity of made_under. made_under returns false on an unknown writer (a Ref of the owner, a projection write, shares_cell, a writer that is not a call). If the builder takes 'not made under' as 'made outside', or scans only the Assign and call writers of the local, then an unknown writer removes h. m1 shows the danger: `let s = S { f: mk() }` is outside h (mk makes || print(0)), and inside h `fill(&s)` writes `s.f = || log(1)` through a borrow. Then `let g = s.f; g()`. Main ir gives W0301 (correct), old gives 0 errors, and the run faults. The only maker call node of s is outside h, and the real writer is the borrow inside h. If the rule removes h, the stage accepts the program, and the fallback cannot save it.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review2/rt/m1_made_by_callee_write_bad.wf"
+    }
+   ],
+   "changes": [
+    "Part 0, redefine the store check as a type-flow check in IR terms. At each IR flow of a value from a source type into a destination type, walk both types in parallel at every depth: an Assign of a Use or Aggregate into a place, an aggregate operand against the declared field or variant type, a call argument against the INSTANTIATED declared parameter type (also deep: tuple, Option, Vec, struct and enum arguments), the assignment to _0 against the declared result type, a resume value against the result type of the operation, and a perform argument against the parameter type of the operation. At each function-type position where the destination states a row R: if the source position has a row R' (items and closures carry their inferred row in the IR), require the Row performs of the values there (or R') to be in R. If the source has no row (a parameter or a capture), give that parameter a row bound (0b). Drop the claim that 'one level is enough'. Re-predict w1 to w9 and x1 to x4 from the `weft ir` types: w4 and w7 are not lies in the IR, and the old lowering must not give W0705 there alone, or the corpus 2NN_row_stores.wf disagrees.",
+    "Part 0 probes: s1_tuple_via_let_bad, s4_option_direct_arg_bad, s5_option_return_bad, s6_generic_struct_bad and s3_generic_some_bad must get W0705 (each faults; main gives a false W0805, which part 1 removes). The order rule: part 1 must not land before the complete part 0. Strike 'Part 1 can ship alone' from sections 0 and 10.",
+    "Part 0 performed set: count only Row performs (perform through the runner's handlers), not Cap performs (a captured capability), or ask the user. As written ('all their performs, as W0705 counts today'), c2_captured_cap_field_ok gets a new W0705. In c2, runs(S { f: |n| tick() }) is under a local Tick handler. It is in scope, main and old accept it, and it runs clean. Routing needs only the Row part to be true. A run after the captured handler is gone is the business of W0313.",
+    "Part 0b: make a row bound only from the runs of a parameter (Summary::runs of the closure for that capture), not from a capture. In e04, || run(h) gives h to a perform, and the clause runs it. The bound {Run} on h is over-strict: e1_bound_capture_ok (mk_box(|| tick()); main and old accept it, and it runs clean) would get W0705. Today e1 is in the fallback (F14). Say whether the old lowering applies 0b.",
+    "Part 1 and part 2: Applied::handled is non-empty only for apps whose value is FnVal::Item, or an interface value (Param, Capture, ParamResult) whose caller applies the entry again. It is EMPTY for FnVal::Unknown apps (transfer.rs apply_value 6097: code=true, closure=None, run=None; a value read from an rc object, a place of a caller or of a callee frame), for closure and Made apps, and for task runs. Section 3.2 says 'an item app or a code app', and that covers Unknown apps. In 4.1, arg_effects must set made=true (no handled skip) for every value that can be Unknown. In 4.4, activate Unknown apps with each local effect, and ignore handled.",
+    "Made-site rule (3.4): write it as its own must scan, fail-closed. h is dropped only if EVERY writer of the local (followed through copies and aggregates, with COPY_DEPTH) is a call node that gives back Made or Item, and every such node is outside the handled body of h (in_run_of over parent chains: a clause body of a handler nested inside h is inside h). The scan must also see no Ref of the owner or of any part of it, no projection write, no shares_cell, no put_fns or reference-argument writer, and no writer in another body (clause, closure, task). Otherwise h stays. Probes: m1 (must stay W0301), m2_made_two_paths_bad, m3_made_in_loop_bad, a5 (accepted), m4 (inner clause maker).",
+    "Part 2 writer scan (4.1): state each fail-closed case: a borrow of the local or of a part (w1_alias_write_bad: p = &s; p.f = work), a write by a callee through a reference (w3_callee_write_bad, r12), a write in a clause body (w2_clause_write_bad), a closure that shares the cell, a task or scope body, and an rc object. Each of w1, w2 and w3 is in scope on main, gets 0 errors in both pipelines, and faults. They must get W0301 after part 2.",
+    "Via app (3.3): if k.runs[g] is a task run (or nested, or how.foreign), Applied::handled of the via app is empty. Do not apply run(k).handled.",
+    "Refusal delta (4.3): measure both directions on tier 1, tier 2 and every probe and review program of the stage. (a) A program that moves INTO the fallback: its old verdict must hold every diagnostic of main's ir verdict (same code and line), not only 'old rejects', or it is a lost diagnostic. (b) A program that moves OUT of the fallback (part 1 removes escapes and destinations, so R-NCLAUSE and R-VCLAUSE can stop firing): it must pass the fact oracle, and it must keep each diagnostic of old unless the run is clean (then a signed lost-clean entry). Today 4.3 checks only (a), and in a weaker form.",
+    "Leftover holes that must each get a named stage or issue (they are in scope on main, get 0 errors in both pipelines and fault, except f04, which is in the fallback): t4, t5, t6 (a closure made by a callee, kept in an rc object, run by a callee that handles the effect: the O97B signature with an Unknown value; the Unknown changes above close it in this stage); m5_clause_writes_item_bad (a clause writes a function item into a local of the handled body, and a direct run after the resume misses it: the abstract state after a resume does not take the writes of the clause, a separate root); f04 (no census row or stage removes this F18 group-C refusal: the F18 rows of r0z-census are all closed, and old gives 0 errors, so file one)."
+   ],
+   "probes": [
+    "s1_tuple_via_let_bad: `let t = (work, 1); inner(t)` with inner(t: (fn(u64)/Aux, u64)) running t.0 under its own Tick handler; must be W0705 (main: false W0805; old: 0; faults)",
+    "s4_option_direct_arg_bad: inner(Some(work)) into an Option<fn(u64)/Aux> parameter; must be W0705 (main and old: W0805)",
+    "s5_option_return_bad: fn mk() -> Option<fn(u64)/Aux> { Some(work) }; must be W0705 at the return (main: W0805; old: 0)",
+    "s6_generic_struct_bad: Bx { x: work } into a Bx<fn(u64)/Aux> parameter; must be W0705",
+    "s3_generic_some_bad: `let o: Option<fn/Aux> = some(work)` with a generic some<T>; must be W0705 at inner(o)",
+    "s7_resume_value_bad: resume(work) for an operation that returns fn(u64)/Aux; record the verdict (main ir: W0805, scope only with the copies; old: 0; faults); must not become accepted",
+    "c2_captured_cap_field_ok: a closure that performs Tick through a captured local handler, in an S.f: fn(u64)/Aux; main and old accept it, and it runs clean: must stay 0 errors, or be recorded as an accepted cost",
+    "e1_bound_capture_ok: mk_box(|| tick()) where mk_box gives h to a perform; must stay accepted (row bounds come from runs only)",
+    "m1_made_by_callee_write_bad: a Made value whose only call writer is outside h, written inside h through fill(&s); must stay W0301 (main W0301, old 0, faults)",
+    "m2_made_two_paths_bad, m3_made_in_loop_bad, m4_made_in_inner_clause_bad: the made-site rule with a maker inside h on one path, through a pass-on callee, and in the clause of an inner handler; m2 and m3 must stay W0301, and m4 (main 0, old W0301) must become W0301",
+    "t4_rc_maker_closure_bad, t5_rc_param_bad, t6_rc_two_up_bad: an Unknown value (an rc field) given to a callee that handles the effect; must be W0301 (main and old: 0, faults); guard t3_rc_unknown_closure_bad and t7_rc_direct_run_bad (must stay W0301)",
+    "w1_alias_write_bad, w2_clause_write_bad, w3_callee_write_bad: writer-scan fail-closed cases (alias write, clause write, callee write); must be W0301 (main and old: 0, faults)",
+    "M9 mutation: on a clean twin of t4, give the Unknown app handled = {Log}; A5 must fail",
+    "refusal-delta-both: the count and the list of programs that move into and out of the R-NCLAUSE and R-VCLAUSE fallback, main against the build, on tier 1, tier 2 and the stage probes, with the diagnostic comparison of change 9"
+   ],
+   "summary": "I checked each v1 review item against v2 section 9. These fixes are in the text and hold: escape removal only for item and code apps, only in their own pushed range; the caller's served_at kept out of Applied::handled; via_only and result runs; Made activation; the reader list. The intersection fixpoint of Run::handled is still sound: it only shrinks, a shrink queues the callers again, and it is the greatest fixpoint over finite run chains.\nNew against main (blocker 1): part 0 checks IR place types, but the IR types aggregates, lets and generic instances by the value's TRUE row. Even the designer's own w2, w4 and w7 have Tick in the IR. The lie stays at a deep parameter or return type, which no part-0 site checks. s1, s4, s5 and s6 are in scope on main and fault. Main rejects each one with the cause-B false W0805 (as x3b), and part 1 removes that rejection. So part 1 is not sound alone, and part 0 must be redefined as a deep type-flow check.\nBlocker 2 (predicted): the made-site rule removes destinations. If the builder uses made_under's polarity, m1 (a borrow writer inside h) loses main's W0301, and old misses it.\nUnknown apps (rc values) must get handled = empty, or t4, t5 and t6 stay open.\nHoles in both pipelines that the design leaves open or does not name: t4, t5, t6, w1, w2, w3, m5, f04 (no F18 stage is left to name).\nThe refusal delta checks only one direction and does not compare diagnostics.\nPart 0 cost: c2 (a captured-capability closure in a rowed field; clean, both pipelines accept) and the e04-style bound (e1).\nThe sample of 15 tier-1 files shows no other cost. m3a/m3b is correct (k2: a W0102 body gives the declared worst case). P-OP is sound in outline; its size is L, not M.\nNot built (design only); the s* and m1 outcomes are predictions. From memory: the user's rule that a found hole is in scope to fix.",
+   "wrong_claims": [
+    "2.1 and 2.3: 'w2, w3, w4, w7 get W0705 at the aggregate, the let, or the generic result'. `weft ir` types `Some(work)`, `(work, 1)`, `let g: fn/Aux = work` and `id(work)` with the item's row Tick (for example `_2: Option<fn(u64) -> () / main.Tick>` in w2). The checks of 0a find no lie there.",
+    "2.2: 'A type that holds such a function type deeper (Option<S>) is checked where its inner value is made, so one level is enough'. The inner value is made with its true type. The lie is at the deep flow into a declared type (s1, s4, s5, s6).",
+    "0 and 10: 'Part 1 can ship alone (precision only)'. Without a complete part 0, part 1 removes main's only rejection of s1, s4, s5, s6 and x3b, and each faults.",
+    "3.2: 'an item app or a code app' as the kind of app that removal covers. A FnVal::Unknown app is a code app (code=true, closure=None) and can hold a closure (rc). It must get an empty handled.",
+    "2.2, 0b: '|| run(h) into fn() / Run' is a closure that runs h. It gives h to a perform. The clause runs h, so the bound {Run} is over-strict (e1).",
+    "6: 'The stage that removes the group-C F18 refusal for value aggregates (its R0z census row) closes f04'. No such row is open in r0z-census.md (the F18 rows 16 to 20 and 101 are closed). f04 is a hole of old (0 errors, a fault), and no stage owns it.",
+    "Section 0: 'each [hole] has escapes_at(n, E) at the call node ... all in this version'. The same signature with an Unknown (rc) value (t4: escapes_at(n39, Log), no performs_at) is not covered."
+   ],
+   "user_decisions": [
+    "The definition of the W0705 extension: a deep type-flow check at call arguments and returns (needed for soundness; it rejects more programs than the site list, with the same principle). Confirm that the user's decision covers deep parameter types such as Option<fn() / R> and tuples.",
+    "Row performs only, or all performs (with captured capabilities), for the store check. All performs rejects c2_captured_cap_field_ok: clean, and accepted by both pipelines today. W0705 at a direct argument already counts all performs on main (c1 form).",
+    "The cost of Unknown (rc) values in part 2: a function item kept in an rc field and given to a callee that handles the effect gets W0301 (its direct twin is already rejected on main). This is a lost-clean row against main; count it on the tiers."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:416e32da389fa716a488ae0a6e9d1f71e6d7ba3725cd503197154eea126bf0bc",
+  "agentId": "a106e95142bab2d02",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "I checked the review items against main 565a57e. The named code is real and sits at the stated lines: fn_arg_effects at templates.rs 5540, check_fn_arg_effects at call.rs 1859, join_run at sig.rs 852, stated and summary_of in callgraph.rs, made_under at frames.rs 1356, the transfer.rs 6425-6431 entries, R-NCLAUSE and R-VCLAUSE, apply::main pushing escapes at apply.rs 1411, and A5 in oracle/facts.rs. The fixes of R1 and R2 are in v2. Parts 1 and 2 hold in principle.\nPart 0 does not work on the IR as written. I printed the IR with `weft ir`. Tuples, `Option`, generic structs and enums, `Vec<T>` and generic results all take their type from the operand. So `(work, 1)` has type `(fn(u64) -> () / main.Tick, u64)`, `Some(work)` builds `Option<fn/Tick>`, `W { f: work }` builds `W<fn/Tick>`, and `id(work)` calls `id<fn/Tick>`. A `let` annotation is lost: `let g: fn(u64)/Aux = work` gives `g` the type `fn/Tick`. The row lie only shows where a declared type receives the value, and at any depth: a call argument, a declared field, `_0`, a perform argument, a resume value. Seven new holes, each in scope on main with 0 ir errors and a run fault, stay open under the design's \"one level\" rule (p0a to p0f). Perform arguments and resume values are not in its list of sites (p0i: ir misses, old rejects; p0j: both miss). 0b is keyed by parameter and acts only on arguments of function type, so b1 and b2 (a struct or Vec parameter) stay open. The design's own example of a bound, e04 `|| run(h)`, would give a false W0705 (bd2b on main). The tier-1 count of 0 left out the 0b surface: 89 files have rowed parameters. c15_g_row_fwd_b gets a new W0705 (bad file). None of this is new against main, but part 2 trusts these rows.\nPart 1: nr_ok, nr3_row_ok and r19b cannot be fixed by part 1, because `apply` has no handler. The multi_at removal rule is vacuously true when no performed effect has a multi operation. Unknown values must not count as code apps.\nPart 2: its fail-closed static defaults (a reference to a local, a call result, a Vec built by push, a Made closure with no made-site filter) predict new W0302 on clean programs that main accepts: fp1 to fp3 and m4. The made-site rule must not cover an Item that the maker can return (m1 and m2: main rejects both, and both fault).\nThe refusal-delta check is not exact. census-t2-fb.txt holds only the 29 tier-2 fallbacks, so it cannot show a program that moves out of scope. And \"old rejects\" does not rule out a lost diagnostic.\nVerdict: the builder can start part 1 now. Part 0 needs a new definition: a structural row check at every coercion site. Part 2 needs static values as precise as the apps, before it is built.",
+   "blockers": [
+    {
+     "title": "Part 0 site rule cannot see the lie in the IR: aggregate and generic types carry the operand's row",
+     "detail": "Design 2.2 0a checks an Aggregate operand against its 'instantiated field or element type', and an Assign or Call destination whose type is a rowed fn type, and says one level is enough. The IR of main shows that tuples, Option and generic enums and structs, Vec<T> and generic calls take their types from the operand: `_2 = (move _3, const 1u64)` with `_2: (fn(u64) -> () / main.Tick, u64)`; `_0 = Option<fn(u64) -> () / main.Tick>::Some(move _1)` with `_0: Option<fn/Aux>`; `_6 = W<fn/Tick> { move _7 }`; `call wrap<fn/Tick>`; `Vec.push<fn/Tick>`. The declared row (Aux) appears only in the type of the place that receives the value: a callee parameter, a declared non-generic field, `_0`. The mismatch can be at any depth. So the design's rule passes all of these. p0a (tuple argument), p0b (Option argument), p0c (generic wrap result), p0d (nested return Option), p0e (Vec built by push given to Vec<fn/Aux>) and p0f (generic struct literal) each get ir 0 errors and old 0 errors on main, and each run faults; p0g (a direct fn return) is the only one the design's rule catches. Not new against main, but this is the user-decided rule, and part 2 relies on it ('Part 0 makes the trusted stated rows true'). Fix: at every coercion site, walk the declared type of the receiving place structurally and compare each rowed fn position with the operand's IR type row (items carry full inferred rows). Use the closure or param value or the bound only where the operand type has no row (closures have none: `fn(u64) -> ()`).",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review2/p0a_tuple_arg_bad.wf"
+    },
+    {
+     "title": "Part 0 misses perform arguments and resume values; 0b misses parameters inside aggregates",
+     "detail": "p0i: `give(work)` to `effect Give { fn give(f: fn(u64) / Aux) }` in a handled body. The clause runs f under the Tick handler. ir gives 0 errors, old gives W0301, and the run faults: in scope on main. p0j: `resume(work)` for `fn get() -> fn(u64) / Aux`. Both pipelines give 0 errors and the run faults. With no row (p0i2, p0j2) main gives W0301, so these are row lies, in part 0's domain, but sites 0a list neither. b1 (`fn st(p: P) -> S { S { f: p.g } }`) and b2 (a Vec<fn(u64)> parameter stored into S): both pipelines give 0 errors and the runs fault. The 0b bound is a BTreeMap<u32, ..> per parameter, and it acts through fn_arg_effects, which skips every argument that is not of type Ty::Fn. So `st(P { g: work })` is never checked. The bound needs a path inside the parameter, and it must act at a call whose argument holds the value at that path.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review2/p0i_perform_arg_bad.wf"
+    },
+    {
+     "title": "Part 2 static defaults predict new false W0302 on clean programs that main accepts",
+     "detail": "4.1 makes these values open: a value that is a call result, a field of an unknown value, a local with an unknown writer (a reference taken, a Vec filled through its receiver), or a Made closure (made=true, no made-site filter: 3.4 is applied only in value_effects and 4.4). With no row that means every local effect. (a2) then gives a static Dest, and frames.rs 1934 gives a landing edge. fp1 (runs(&s), s = S { f: calm }), fp2 (runs(mks())), fp3 (a Vec of calm items given to runall) and m4 (a Made closure made outside the handler, given to apply, with a non-resuming clause) are each clean (they print 0) and give 0 errors in both pipelines on main. Each direct twin already gets a false W0302 on main (g2_struct_landing_direct_ok, m4b_direct). By the design's own rules these become new W0302: ship rule (2). Fix: build arg_effects from the same abstract values that apply_runs gives to the apps (transfer::operand or reach_fns, with an explicit unknown flag), and apply the made-site rule on the static side too. Or list these classes as lost-clean for the user to sign.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review2/fp2_call_result_landing_ok.wf"
+    }
+   ],
+   "changes": [
+    "Part 0, new definition: W0705 at every coercion site: call arguments, intrinsic and method arguments, perform arguments (op parameter types), resume values (op result types), declared struct and enum fields, `_0` against the declared result type, field writes, and annotated closure parameters. The check walks the declared type of the receiving place at any depth. For each rowed fn position, take the effects from the operand's IR type row (items), else from the closure or Made summary, else from the bound of the parameter. Drop the claim that one level is enough.",
+    "Part 0: the IR keeps no `let` annotation, and generic results are typed by the operand (w4: `g: fn/Tick`; w7: `id<fn/Tick>`). In ir these are no trust sites. Either take the annotation from sema into the facts, or have the user confirm that the rule is defined at declared types only. The old lowering must use the same definition.",
+    "Part 0b: key row_bounds by (parameter, path inside the parameter), and apply a bound at a call whose argument holds the value at that path (b1, b2). A bound comes only from a store into a rowed place or from passing to a rowed or bounded parameter. A value that is given to an operation (`|| run(h)`, an F14 form) gives no bound (bd2b). Correct the e04 example.",
+    "Part 0: measure the 0b surface on tier 1 (89 files with rowed fn parameters; 36 also have open fn parameters). c15_g_row_fwd_b gets a new W0705: a snapshot and ledger change. Fix the claim that e04 is in scope: e04_field_ok is in the fallback (F14).",
+    "Part 1: correct 3.5. nr_ok, nr3_row_ok and r19b_multi_apply_local_item_picker have no handler in the callee, so Applied::handled is empty, and only part 2's activation fixes them. List them under part 2. The part-1 probe set must not expect them clean.",
+    "Part 1: remove multi_at only when the set of performed Row effects that have a multi operation is non-empty and is a subset of Applied::handled. apply::main pushes multi_at from the boolean sum.multi, so an empty set must keep it.",
+    "Part 1: limit 'code app' to FnVal::Param (callers apply it again through runs). FnVal::Unknown, ParamResult and Capture-of-a-closure apps get an empty Applied::handled.",
+    "Made-site rule (3.4): apply it only when every value of the local is a Made closure and every writer is a maker call outside h's handled body (the parent chain, so that a clause of a handler nested inside h counts as inside). An Item that the maker returns keeps the run-node handlers (m1, m2 must stay W0301). Apply the same rule in arg_effects (m4).",
+    "Part 2 4.4: say what an Unknown app activates: the row of its type \u2229 local, or every local effect, with no handled filter. Closing u1 and u2 (a callee-made closure in a Vec or a struct field, given to a handling callee; a hole in both pipelines) must not depend on transfer tracking Made values through aggregates. Coordinate with Z3b.",
+    "4.3 refusal delta: run census.sh on the full tier-1 manifest and the full tier-2 list (census-t2-fb.txt holds only the 29 current fallbacks). The stop condition: each moved program keeps every diagnostic that main ir gives (no lost diagnostic), and has no new fb-miss row in ev.sh/evcmp or in the tier-2 gate. 'Old rejects' alone is not enough.",
+    "Fact oracle and gate: part 1 and part 2 change performs/named through escapes_at, so to_effect_sig changes. Plan sig ledger entries for the o97b probes that move into tier 1, and rebuild the oracle caches. Run the d2/d3 multi probes with both engines (they print 1 on main with ir and ast), because I94 is open.",
+    "Section 6 interplay: add C16 (R-VCODE beside R-VCLAUSE in transfer.rs: the refusal delta depends on it), Z3b (Vec values: u1, fp3, p0e), Z6C (put_fns: r12 and the reference case of the writer scan) and I94.",
+    "f04: r0z-census.md has no row for a group-C F18 refusal of an aggregate. F18 rows 16-20 and 101 are task and sim forms, all closed. f04_tuple_bad is an fb-miss hole on main. File it as its own stage, for example 'lift the F18 refusal for a fn value in a tuple given to a callee that only runs it'.",
+    "Size: part 0, redefined, is L by itself (both pipelines, all sites, positional bounds, ADR 0002 steps 1-8). Make it its own PR and review. Order: part 1, then part 0, then part 2."
+   ],
+   "probes": [
+    "p0a_tuple_arg_bad: runt((work, 1)) to (fn(u64)/Aux, u64); must be W0705 (main: 0/0, fault)",
+    "p0b_option_arg_bad: runo(Some(work)); must be W0705 (main: 0/0, fault)",
+    "p0c_generic_wrap_bad: runw(wrap(work)), wrap<T> -> W<T>; must be W0705 (main: 0/0, fault)",
+    "p0d_nested_return_bad: fn mk() -> Option<fn(u64)/Aux> { Some(work) }; must be W0705 at the return (main: 0/0, fault)",
+    "p0e_vec_arg_bad: a Vec filled by push(work), given to Vec<fn(u64)/Aux>; must be W0705 (main: 0/0, fault)",
+    "p0f_generic_struct_bad: runw(W { f: work }); must be W0705 (main: 0/0, fault)",
+    "p0i_perform_arg_bad: give(work) to an op parameter of row Aux; must be W0705 (main: ir 0, old W0301, fault)",
+    "p0j_resume_value_bad: resume(work) for an op result of row Aux; must be W0705 (main: 0/0, fault)",
+    "b1_bound_struct_param_bad and b2_bound_vec_param_bad: an open fn inside a struct or Vec parameter stored into a rowed field; must be W0705 at the call (main: 0/0, fault)",
+    "bd2_bound_via_op_scope_ok: mk_box(report), where || run(h) gives h to an operation; must stay 0 errors (clean, prints 1)",
+    "fp1_ref_struct_landing_ok, fp2_call_result_landing_ok, fp3_vec_landing_ok: calm items given through a reference, a call result or a Vec under a non-resuming handler; must stay 0 errors (main 0/0, clean)",
+    "m1_mk_item_or_closure_outside_bad and m2_mk_item_outside_bad: a maker outside the handler that can return an Item; must stay W0301 (main W0301/W0301, fault)",
+    "m4_mk_outside_routed_landing_ok: a Made closure made outside the handler and given to apply under a non-resuming handler; must stay 0 errors (main 0/0, clean)",
+    "u1_unknown_vec_closure_bad and u2_unknown_field_closure_bad: a callee-made closure in a Vec or a struct field, given to a callee that handles the effect; must be W0301 (main 0/0, fault)",
+    "part1_ships_alone: run the part-1 commit with nr_ok, nr3_row_ok and r19b expected unchanged (W0805/W0702), and s2_item_direct, d2 and d3 expected clean",
+    "refusal-delta-full: census.sh on the full tier-1 manifest and the full tier-2 list, main vs build, with a lost-diagnostic and fb-miss check on each moved file"
+   ],
+   "wrong_claims": [
+    "2.2 0a: 'a type that holds such a function type deeper is checked where its inner value is made, so one level is enough'. In the IR the made value is typed by its operand (`Option<fn/Tick>::Some`, `(fn/Tick, u64)`, `W<fn/Tick> {..}`). The lie is only where a declared type receives the value, at any depth (p0a-p0f).",
+    "2.1 table rows w4 (let with a type) and w7 (generic result): the IR has no trace of the annotated row (`_2: fn(u64) -> () / main.Tick (User g)`, `call id<fn/Tick>`), so ir facts built from IR types cannot give W0705 there as 0a says.",
+    "3.5: 'Accepted after part 1: nr_ok, nr3_row_ok, r19b_multi_apply_local_item_picker'. In each, the callee (apply) has no handler, so Applied::handled is empty and the part-1 removal does nothing. Main gives W0805/W0702, and only part 2's activation removes them.",
+    "2.3: 'Predicted 0 new rejections in tier 1'. The 0b bound surface was not measured. c15_g_row_fwd_b (tier 1) gets a new W0705: its twin with the bound written as a stated row gives W0705 on main (review2/b0_c15b_as_rowed.wf).",
+    "2.3: r0kb2/e04 listed among the 6126 in-scope files: e04_field_ok is in the fallback (group C, F14).",
+    "0b: '|| run(h) into fn() / Run' as 'a closure that runs such a parameter'. The closure gives h to an operation; its row {Run} is true. A bound {Run} on h would give a false W0705 (bd2b_as_rowed on main: W0705 for report).",
+    "4.3: 'the build reports the refusal delta on tier 1 and tier 2 (census.sh)'. The tier-2 census list census-t2-fb.txt has only the 29 current fallbacks, so it cannot show a program that moves out of scope.",
+    "6: f04 closes with 'the stage that removes the group-C F18 refusal for value aggregates (its R0z census row)'. No such row exists in r0z-census.md."
+   ],
+   "user_decisions": [
+    "The exact definition of the W0705 extension: at the declared type of every receiving place, at any depth, including perform arguments and resume values. Are `let` annotations and generic results sites as well? The IR does not keep the annotation, and nothing in ir trusts it there.",
+    "0b: a bound must not come from a value that is given to an operation (an F14 form, `|| run(h)`). Confirm that a row is about what the stored value performs when it runs, not about what the operation's clause later does with its argument.",
+    "The cost of part 0 that I found: (a) a stored false row that is never run (clean, accepted by both pipelines, rejected after); (b) c15_g_row_fwd_b, a bad tier-1 file, gets a new W0705. I found no clean tier-1 program among the 15 store-site files I sampled (h01_vec_ok, h03_field_ok, p14_box_new_ok, e05_option_ok, z38, g4_stored_ok, b2_call_fp, c2_test_field_ok, e1_call_multi, d4_field_fn, fd1_v1_fnfield, n56_made_b, r19_extern_rowed, t06_two_paths_ok, ip7_e). The exact list for the 0b path needs the build.",
+    "If part 2 keeps type-level defaults for references, call results and Vec values (fp1-fp3, m4), these are new lost-clean classes against main (W0302 from landing edges). Sign them, or require the value-precise fix.",
+    "s5b, r09_rec_handled_above_ok and each U1 row: these remain lost-clean signatures that only the user can give (ship rule 2). The designer cannot decide them.",
+    "Whether part 0 ships as its own stage and PR (my advice: yes; it is a language rule in both pipelines)."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

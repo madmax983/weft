@@ -1,0 +1,26 @@
+// R-KEPT-SOLE: the clause of `Get` of the inner handler gives the Note
+// closure, and a second `get` of the outer handler (after the inner one
+// ended) gives a print closure; `keep` of the outer gets the print closure.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        let g = || print(9)
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            f()
+        }
+        g = get()
+        keep(g)
+    }
+}

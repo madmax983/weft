@@ -1,0 +1,15 @@
+// Finding 11 (Z4C review: t4d, x4d, x5d, n7, x2, n1, n5, n6, n7d; this is the
+// smallest form of n5). In scope on main, no error, no fault.
+// The clause oracle (A5) fails, and it names the handler of `Other`. No
+// code performs `other`. The second `tick()` goes to the handler of `Tick`.
+// The handled body of `Tick` runs in a copy (a `multi` resume), and the
+// `handle Other` that the copy installs is the first frame that the oracle
+// follows. With a plain (not `multi`) `tick` the oracle passes.
+effect Tick { multi fn tick() }
+effect Other { fn other() }
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        tick()
+        handle Other { fn other() { resume(()) } } in { tick() }
+    }
+}

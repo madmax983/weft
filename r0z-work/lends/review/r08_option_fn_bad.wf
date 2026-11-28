@@ -1,0 +1,3 @@
+fn z(v: &Vec<u64>, h: fn(Option<(fn(), &Vec<u64>)>)) { h(Some((|| (), v))) }
+fn y(v: &Vec<u64>, h: fn(Option<(fn(), &Vec<u64>)>)) { let a = v.get(0); z(v, h); print(a) }
+fn main() { let w = [1]; y(&w, |o| match o { Some(s) => { let (g, r) = s; r.clear() }, None => () }) }

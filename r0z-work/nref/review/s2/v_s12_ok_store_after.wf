@@ -1,0 +1,10 @@
+fn apply(f: fn()) { f() }
+fn main() {
+    let w = [1]
+    let u = [5]
+    let h = || w.push(2)
+    let rs = [&u[0]]
+    let g = || { scope { s => s.spawn(h) }; rs.push(&w[0]) }
+    g()
+    print(rs[1])
+}

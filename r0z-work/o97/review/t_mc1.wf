@@ -1,0 +1,22 @@
+effect Tick { fn tick() }
+effect Amb { multi fn amb() }
+fn run(n: u64) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            if n > 0 { tick() }
+            resume(())
+            let z = v.len()
+        } } in {
+        handle Amb { fn amb() { resume(())
+                resume(()) } } in {
+            amb()
+            if n > 0 { tramp(n - 1) }
+            tick()
+        }
+    }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in { run(2) }
+}
+fn tramp(n: u64) { run(n) }

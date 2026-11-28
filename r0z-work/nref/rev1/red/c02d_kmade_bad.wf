@@ -1,0 +1,8 @@
+// red: direct form of c02.
+fn mkk(v: &Vec<u64>) -> fn(fn()) { |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) } }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = mkk(&v)
+    k(h)
+}

@@ -1,0 +1,91 @@
+// R0z W0705X (open): as f01, with the widened value as the result of `get`. Expected after
+// the fix of the widening: W0705 at `runa(g)`. Main and this stage: 0 errors, and the run
+// faults.
+// From o97b/review3/red/a7_widen_ret_unknown_rowed_param_bad.wf.
+effect Log { fn log(m: i64) }
+effect Aux { fn aux() }
+fn work() { log(1) }
+fn calm0() { }
+fn calm1() { }
+fn calm2() { }
+fn calm3() { }
+fn calm4() { }
+fn calm5() { }
+fn calm6() { }
+fn calm7() { }
+fn calm8() { }
+fn calm9() { }
+fn calm10() { }
+fn calm11() { }
+fn calm12() { }
+fn calm13() { }
+fn calm14() { }
+fn calm15() { }
+fn calm16() { }
+fn calm17() { }
+fn calm18() { }
+fn calm19() { }
+fn calm20() { }
+fn calm21() { }
+fn calm22() { }
+fn calm23() { }
+fn calm24() { }
+fn calm25() { }
+fn calm26() { }
+fn calm27() { }
+fn calm28() { }
+fn calm29() { }
+fn calm30() { }
+fn calm31() { }
+fn calm32() { }
+fn calm33() { }
+fn get(n: u64) -> fn() {
+    let g = calm0
+    if n == 40 { g = work }
+    if n == 1 { g = calm1 }
+    if n == 2 { g = calm2 }
+    if n == 3 { g = calm3 }
+    if n == 4 { g = calm4 }
+    if n == 5 { g = calm5 }
+    if n == 6 { g = calm6 }
+    if n == 7 { g = calm7 }
+    if n == 8 { g = calm8 }
+    if n == 9 { g = calm9 }
+    if n == 10 { g = calm10 }
+    if n == 11 { g = calm11 }
+    if n == 12 { g = calm12 }
+    if n == 13 { g = calm13 }
+    if n == 14 { g = calm14 }
+    if n == 15 { g = calm15 }
+    if n == 16 { g = calm16 }
+    if n == 17 { g = calm17 }
+    if n == 18 { g = calm18 }
+    if n == 19 { g = calm19 }
+    if n == 20 { g = calm20 }
+    if n == 21 { g = calm21 }
+    if n == 22 { g = calm22 }
+    if n == 23 { g = calm23 }
+    if n == 24 { g = calm24 }
+    if n == 25 { g = calm25 }
+    if n == 26 { g = calm26 }
+    if n == 27 { g = calm27 }
+    if n == 28 { g = calm28 }
+    if n == 29 { g = calm29 }
+    if n == 30 { g = calm30 }
+    if n == 31 { g = calm31 }
+    if n == 32 { g = calm32 }
+    if n == 33 { g = calm33 }
+    g
+}
+fn runa(f: fn() / Aux) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        f()
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Log { fn log(m) { resume(()) } } in {
+    let g = get(40)
+    runa(g) } } }

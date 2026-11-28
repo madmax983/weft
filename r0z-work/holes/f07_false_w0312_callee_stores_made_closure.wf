@@ -1,0 +1,17 @@
+// Finding 7 (Z6c found/c08_callee_makes_ok, reduced). In scope on main.
+// A false W0312 of the `ir` pipeline. The run is clean, and the old pipeline
+// gives no error. `put_default` stores a closure that it makes into a field
+// of its reference argument. The closure performs `run` with a function
+// argument, and the clause of the local handler runs that argument.
+// The program does not run the stored closure.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn noop() {}
+fn put_default(b: &Bx) / mut(b), Run { b.f = || run(noop) }
+fn main() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = Bx { f: || print(1) }
+        put_default(&b)
+    }
+}

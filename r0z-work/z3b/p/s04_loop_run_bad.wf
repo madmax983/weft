@@ -1,0 +1,22 @@
+// Plan stage R0z Z3b (draft): the bad twin of s04. The loop clears `b` after each run.
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        let i = 0
+        while i < 2 {
+            let f = fs[i]
+            f()
+            b.clear()
+            i = i + 1
+        }
+    }
+}

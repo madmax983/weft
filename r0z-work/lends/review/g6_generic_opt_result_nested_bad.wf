@@ -1,0 +1,8 @@
+fn z<T>(xs: &Vec<T>, f: fn(fn() -> Option<T>)) { f(|| xs.pop()) }
+fn y(v: &Vec<u64>, f: fn(fn() -> Option<&Vec<u64>>), h: fn(fn())) {
+    let a = v.get(0)
+    let xs = [v]
+    h(|| z(&xs, f))
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |g| { match g() { Some(r) => r.clear(), None => () } }, |k| k()) }

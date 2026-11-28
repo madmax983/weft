@@ -1,0 +1,14 @@
+// A user type named `Vec` with `new` and `push`.
+extern type Vec<T>
+extern fn vnew<T>() -> Vec<T>
+extern fn vget<T>(v: &Vec<T>, i: u64) -> T
+impl<T> Vec<T> {
+    fn new() -> Vec<T> { vnew() }
+    fn push(self, x: T) { }
+}
+fn main() {
+    let fs: Vec<u64> = Vec.new()
+    fs.push(1)
+    let x = fs[0]
+    print(x)
+}

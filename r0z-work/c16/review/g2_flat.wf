@@ -1,0 +1,23 @@
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    u.push(5)
+    let q = &u[0]
+    q = &w[0]
+    run(h)
+    w.clear()
+    print(q)
+}
+fn flat(h: fn()) / Run { run(h) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}

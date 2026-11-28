@@ -1,0 +1,16 @@
+effect Log { fn log(m: i64) }
+effect Aux { fn aux() }
+struct S { f: fn() }
+fn work() { log(1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let c = Rc.new(S { f: work })
+        let r = &v[0]
+        let g = c.f
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Log { fn log(m) { resume(()) } } in { outer() } } }

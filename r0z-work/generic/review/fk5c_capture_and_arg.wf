@@ -1,0 +1,3 @@
+// fk5 where the single writer value also captures w (it reads it): one task, no conflict, no fault.
+fn ap<T>(x: T, k: fn(T)) / par { fork(|| k(x), || print(1)) }
+fn main() / par { let w = [1]; ap(&w, |r| { r.push(2); print(w.len()) }) }

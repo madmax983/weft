@@ -1,0 +1,16 @@
+// Form D as a fault: r = &n[0] lives across the copy; the copy of g clears the n of the frame
+// before the copy, and the next copy reads r.
+effect C { multi fn c() -> bool }
+fn mk(f: fn() -> usize) -> fn() -> usize { || f() + 0 }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        n.push(5)
+        let f = || { n.clear(); n.len() }
+        let g = mk(f)
+        let r = &n[0]
+        let b = c()
+        print(r)
+        print(g())
+    }
+}

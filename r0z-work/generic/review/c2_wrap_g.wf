@@ -1,0 +1,4 @@
+struct Box1<T> { x: T }
+fn mk<T>(x: T) -> Box1<T> { Box1 { x: x } }
+fn get<T>(b: Box1<T>) -> T { b.x }
+fn main() { let b = mk(3); print(get(b)) }

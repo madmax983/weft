@@ -1,0 +1,6 @@
+// review: the value gives the place back to a clause of the callee, which clears it.
+effect E { fn op(r: &Vec<u64>) }
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>) / E) {
+    handle E { fn op(r) { r.clear(); resume(()) } } in { let a = v.get(0); k(u); print(a) }
+}
+fn main() { let w = [1, 2]; y(&w, &w, |r| op(r)) }

@@ -1,0 +1,13 @@
+effect Choice { fn choose() -> bool }
+struct S { f: fn() -> bool / io }
+fn calls(s: S) -> bool / io {
+    let g = s.f
+    g()
+}
+fn main() {
+    handle Choice { fn choose() { resume(true) } } in {
+        let s = S { f: || choose() }
+        let x = calls(s)
+        print(x)
+    }
+}

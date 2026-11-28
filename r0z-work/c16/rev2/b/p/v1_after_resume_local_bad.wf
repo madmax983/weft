@@ -1,0 +1,14 @@
+// rev2 w03 family: the clause resumes, then runs g; g reads w, a local of the handled body that ended.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn outer() {
+    handle Run { fn run(g) { resume(())
+        g() } } in {
+        let w = Vec.new()
+        w.push(5)
+        let c = mk_cap(|| print(w[0]))
+        c()
+    }
+}
+fn main() { outer() }

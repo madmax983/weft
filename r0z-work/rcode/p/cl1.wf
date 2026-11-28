@@ -1,0 +1,11 @@
+effect Run { fn run(g: fn()) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { let r = &v[0]
+        g()
+        print(r)
+        resume(()) } } in {
+        run(|| v.push(3))
+    }
+}

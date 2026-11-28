@@ -1,0 +1,7 @@
+fn mid3(g: fn(fn()), v: &Vec<u64>) / mut(v) { v.push(3)
+    g(|| print(1)) }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    mid3(|x| { let r = &w[0]; x(); print(r) }, &w)
+}

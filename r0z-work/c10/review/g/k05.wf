@@ -1,0 +1,3 @@
+fn y(n: u64, f: fn(fn())) { f(|| f(|| print(n))) }
+fn ff(g: fn()) { g(); g() }
+fn main() { y(2, ff) }

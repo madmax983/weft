@@ -1,0 +1,18 @@
+// o96 probe (ok, form 1): the scope body spawns a task and resumes, and the clause writes `v` after the scope. Main fails A3 at the perform node here.
+effect Tick { fn tick() }
+fn main() / async {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                s.spawn(|| print(v.len()))
+                resume(())
+            }
+            v.clear()
+            print(v.len())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

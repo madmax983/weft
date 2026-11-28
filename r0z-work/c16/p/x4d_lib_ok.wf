@@ -1,0 +1,4 @@
+// weft: library
+// X4c: a plain function that gives its parameter to an operation; not called.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { run(h) }

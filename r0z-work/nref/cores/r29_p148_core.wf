@@ -1,0 +1,18 @@
+// Row 29 of tier 2 (r3/oracle/runs/t3/p148.wf), the small core. No fault; the old pipeline gives W0312.
+// R-NREF triggers: the capture temporaries, the struct `H` with a function field, the `&H` temporary.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let r3 = || two2.b[0]
+    apply(|| {
+        let hhh4 = H { f: || {
+            two2.b.push(5)
+        } }
+        call_h(&hhh4)
+        scope { s4 => s4.spawn(|| print(r3())) }
+        print(0)
+    })
+}

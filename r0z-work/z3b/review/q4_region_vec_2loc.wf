@@ -1,0 +1,19 @@
+// Two locals. The closure body has its own `Vec`, and its inner closure reads a reference into it. Clean: prints 1, then 2.
+effect Run { fn run(g: fn()) }
+fn mk(v: &Vec<u64>) -> fn() / Run { || { let w = Vec.new()
+    w.push(v[0])
+    let q = &w[0]
+    run(|| print(q)) } }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let f0 = mk(&a)
+        let f1 = mk(&b)
+        f0()
+        f1()
+    }
+}

@@ -1,0 +1,3 @@
+// GENERIC probe: fk2 with T = u64: clean.
+fn ap<T>(x: T, k: fn(T)) / par { fork(|| k(x), || k(x)) }
+fn main() / par { ap(1, |r| print(r)) }

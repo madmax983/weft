@@ -1,0 +1,10 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn keep(f: fn() / Aux) -> fn() / Aux { f }
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    let g = keep(|| aux())
+    handle Tick { fn tick() { print(7); resume(()) } } in {
+        g = keep(|| tick())
+    }
+    g()
+} }

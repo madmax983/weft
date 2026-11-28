@@ -1,0 +1,3 @@
+// depth 0: the same, in a tuple (fn(), &Vec)
+fn y(v: &Vec<u64>, h: fn((fn(), &Vec<u64>))) { h((|| print(v.len()), v)) }
+fn main() { let w = [1]; y(&w, |t| { let (g, r) = t; print(r.len()); g() }) }

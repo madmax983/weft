@@ -1,0 +1,9 @@
+fn apply(f: fn()) { f() }
+fn par6(f: fn(), v: &Vec<u64>) { scope { s => s.spawn(f); print(v[0]) } }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let g = || { par6(h, &v) }
+    g()
+
+}

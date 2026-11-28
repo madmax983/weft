@@ -1,0 +1,16 @@
+effect Get { fn get() -> u64 }
+fn work(n: u64) -> u64 { get() + n }
+fn apply(f: fn(u64) -> u64, n: u64) -> u64 { f(n) }
+fn outer() -> u64 {
+    let v = Vec.new()
+    v.push(1)
+    handle Get { fn get() {
+            v.clear()
+            resume(3)
+        } } in {
+        let r = &v[0]
+        let x = apply(work, 1)
+        r + x
+    }
+}
+fn main() { handle Get { fn get() { resume(0) } } in { print(outer()) } }

@@ -1,0 +1,32 @@
+// Finding 10d (Q01 precedent k50b_a12_outermost_before). In scope on main. A false
+// W0313 of the `ir` pipeline (FP-IR): the old pipeline gives no error, and the run
+// is clean ("outermost 1"). The clause of `keep` of the middle handler runs `f`
+// before its `resume`. `f` performs `note` through the capability of the inner
+// handler, which ended. The interpreter finds the handler by the effect, so the
+// outermost handler serves the perform.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+  handle GN {
+        fn get() { resume(|| print(9)) }
+        fn note(x) { print("outermost", x); resume(()) }
+        fn keep(f) { resume(()) }
+  } in {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { f(); resume(()) }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+  }
+}

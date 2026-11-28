@@ -1,0 +1,21 @@
+effect Run { fn run(g: fn()) }
+effect Tick { fn tick() }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        handle Tick { fn tick() { resume(()) } } in {
+            let f = mk(&a[0])
+            f()
+            let x = &a[0]
+            let c = || { tick()
+                print(x) }
+            let fs = Vec.new()
+            fs.push(c)
+            let t0 = fs[0]
+            t0()
+        }
+    }
+}

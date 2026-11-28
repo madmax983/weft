@@ -1,0 +1,17 @@
+effect Choice { fn choose() -> bool }
+struct S { f: fn() -> bool / io }
+fn calls(s: S) -> bool / io {
+    let g = s.f
+    g()
+}
+fn main() {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { w.clear()
+        resume(true) } } in {
+        let s = S { f: || choose() }
+        let p = &w[0]
+        let x = calls(s)
+        print(p + 0)
+    }
+}

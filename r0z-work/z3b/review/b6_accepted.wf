@@ -1,0 +1,15 @@
+// As cj_late_make_ok, but the references point at plain locals: no change
+// of `x` or `y` comes before the first run. Main accepts it in scope.
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let x = 1
+    let y = 2
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let f0 = mk(&x)
+        f0()
+        let f1 = mk(&y)
+        f1()
+    }
+}

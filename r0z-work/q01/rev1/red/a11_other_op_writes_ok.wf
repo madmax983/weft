@@ -1,0 +1,20 @@
+// R-KEPT-SOLE: the clause of `set` (a handler outside) writes a print closure
+// into a local of the site that held the Note closure.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+effect Set { fn set() }
+fn main() {
+    let slot = || print(0)
+    handle Set { fn set() { slot = || print(6); resume(()) } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in {
+                handle Get { fn get() { resume(|| note(1)) } } in {
+                    slot = get()
+                    set()
+                    run(slot)
+                }
+            }
+        }
+    }
+}

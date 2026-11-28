@@ -1,0 +1,9 @@
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn par(h: fn()) { apply(|| { scope { s => s.spawn(h) }; () }) }
+fn main() {
+    let b = Rc.new(R { items: [1], n: 0 })
+    let d = Rc.clone(&b)
+    par(|| d.items.push(2))
+    print(b.items.len())
+}

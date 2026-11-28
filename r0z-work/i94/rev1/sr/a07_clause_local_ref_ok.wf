@@ -1,0 +1,21 @@
+// A clause-local closure by reference of a clause local; the clause performs an outer multi.
+effect Choice { multi fn choose() -> bool }
+effect Pick { fn pick() -> usize }
+fn run() -> usize / Choice {
+    handle Pick {
+        fn pick() {
+            let v: Vec<usize> = Vec.new()
+            let f = || { v.push(1); v.len() }
+            let b = choose()
+            let x = f()
+            resume(7 + x)
+        }
+    } in {
+        let y = pick()
+        print(y)
+        y
+    }
+}
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in { let r = run() }
+}

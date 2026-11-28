@@ -1,0 +1,15 @@
+struct Two { a: Vec<u64>, b: Vec<u64> }
+struct H { f: fn() }
+fn mk_v() -> Vec<u64> { let v = Vec.new(); v.push(1); v }
+fn call_h(h: &H) { let g = h.f; g() }
+fn main() {
+    let two2 = Two { a: mk_v(), b: mk_v() }
+    let r3 = || two2.b[0]
+    let g = || {
+        let hhh4 = H { f: || { two2.b.push(5) } }
+        call_h(&hhh4)
+        scope { s4 => s4.spawn(|| print(r3())) }
+        print(0)
+    }
+    g()
+}

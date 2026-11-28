@@ -1,0 +1,13 @@
+struct R { items: Vec<u64>, n: u64 }
+struct Node { items: Vec<u64>, next: Option<Rc<Node>> }
+struct G<T> { xs: Vec<T>, n: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let t = 0
+    for x in v[] {
+    apply(|| { scope { s => s.spawn(h) }; () })
+    t += x }
+    print(t)
+}

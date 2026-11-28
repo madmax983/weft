@@ -1,0 +1,17 @@
+// R2 sc (k: k = kont closure, d = direct resume; bad): multi; a run in a scope body, then post code, then a second run.
+effect Tick { multi fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            v.clear()
+            resume(())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

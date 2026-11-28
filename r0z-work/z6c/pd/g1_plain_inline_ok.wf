@@ -1,0 +1,21 @@
+effect Tick { fn tick() }
+struct Bx { f: fn() / Tick }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { print(5)
+        resume(()) } } in {
+        let b = mk_box()
+        let p = &b
+        p.f = || tick()
+        let r = &v[0]
+        handle Tick { fn tick() { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

@@ -1,0 +1,11 @@
+struct R { items: Vec<u64>, n: u64 }
+struct C { k: u64, j: u64 }
+fn apply(f: fn()) { f() }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || print(v.len())
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}

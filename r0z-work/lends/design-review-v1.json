@@ -1,0 +1,162 @@
+[
+ {
+  "type": "result",
+  "key": "v2:ed279f8369e5282682e03c6f30443abc0f23469231398a2378b8ca39a2d24d0f",
+  "agentId": "a8e6658be19411b49",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "The diagnosis holds. Mechanism M is real: transfer.rs 6125-6137 (Given::Opaque) gives code_of_caller one Ref parameter that is lent and stands for sigma(Run::args). Run::args is given_places (2821) of all arguments, so it includes places that only a closure environment reaches. effect_lends(Async) is false (sig.rs 478). At depth 0, the worst-way task writes only data_places (6299-6320). own_lends and the run-node lend filter (templates.rs 5402, summarize.rs 1579-1592) work as the design says. k09, k10 and k13 are FP-IR in scope on main. n09 and n18 are pending FPs on C10.\nBUT rule 3.1 is unsound as written. It calls an argument 'data' only if it reaches no function value. So an argument whose type holds BOTH a function value and data loses its data places at depth >= 1. Three such programs are rejected by main and by the old pipeline, and each faults at run time: a &S with a fn field (r15), a tuple (fn(), &Vec) (r04) and an Option of that tuple (r08). M is the only source of their W0301 (z's own lend is a Param run, so it is not an own_lend). C1 as specified accepts them: new holes, blocker 1. The fix is type-based and keeps all the target rows (their arguments have a pure fn type).\nNew hole found, main has it too, both pipelines accept, in scope: a generic pass-through fn ap<T>(x: T, k: fn(T)) { k(x) } with T = &Vec. The callee's run gets no places, so nothing is lent (r06d, r14 with a fn item, r06/r07 at depth 1). Read of a freed cell. The design's claim on t5 ('as today for data') is wrong. LENDS as designed does not close this.\nC2: no precise variant inside the present summaries. y cannot know what f does with the result, and catching it in the caller needs a new summary part (refs held across a run). Rejecting u2 is consistent with u1, but it rejects a program that the old pipeline accepts. By the brief, that is a new language rule: the user must decide.\nThe size estimate is optimistic. It counts only 'a task mutates' rows, but M also gives W0301 at item calls (r04, r12). r12 is an oldmiss that the ir pipeline catches only through M. The full tier-1 and tier-2 evcmp is the real measure.",
+   "blockers": [
+    {
+     "title": "Rule 3.1 drops the data places of an argument that also holds a function value (depth >= 1)",
+     "detail": "data_places keeps an argument only if reach_fns is empty (transfer.rs 6310-6320). For a mixed argument, 3.1 then exposes reach_refs only 'if g can give a reference back'. For a &S argument, reach_refs leaves out v.refs (is_ref_ty), and a fn behind a param is FnVal::Param, not Closure. Main and old reject each program with W0301 ('z : gets v/s, and it can mutate through it'); that lend comes only from the Opaque code_of_caller at y's item call, because z's own node lend is a Param run and goes to runs, not own_lends. Each run faults (read of a freed cell, oracle). C1 as written gives E = {} (the closure returns () and has no puts), so it accepts them: a new hole against main. Programs: r15 `struct S { f: fn(), n: Vec<u64> }; fn z(s: &S, h: fn(&S)) { h(s) }; fn y(s: &S, h: fn(&S)) { let a = s.n.get(0); z(s, h); print(a) }; main: y(&s, |t| t.n.clear())`; r04 `h((|| (), v))`; r08 `h(Some((|| (), v)))`.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review/r15_ref_struct_fnfield_bad.wf, /home/user/weft-work/lends/review/r04_tuple_direct_bad.wf, /home/user/weft-work/lends/review/r08_option_fn_bad.wf (main and old verdicts and the run faults confirmed with the binary; the stage verdict is predicted from 3.1 and the code)"
+    },
+    {
+     "title": "Hole in both pipelines (main has it too): a generic argument given to a function value gives no places to the run",
+     "detail": "`fn ap<T>(x: T, k: fn(T)) { k(x) }; fn main() { let w = [1]; let a = w.get(0); ap(&w, |r| r.clear()); print(a) }`. Main gives 0 errors in scope ('no reason'), old gives 0 errors, and both engines fault (read of a freed cell). The same happens with a fn item (r14), with T = a tuple (r07), and at depth 1 (r06). The non-generic twin r06n is rejected by both. Cause (code reading): given_places of a T-typed operand has no refs, so Run::args is empty and nothing is lent. The design's t5 row ('as today for data') is wrong. LENDS as designed does not close it. It is in the same code (Run::args / exposed of a T-typed argument): the fix gives a T-typed argument its param root (byval_refs-like for mentions_param), and the call's sigma maps it to the refs of the instantiation. Not a blocker for this stage (it is not new), but it must get a stage.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/lends/review/r06d_generic_depth0_bad.wf"
+    },
+    {
+     "title": "C2 rejects u2, which main and the old pipeline accept: a new language rule by the brief's definition",
+     "detail": "There is no precise variant with the present summaries. y cannot see what f does with the result of `|| v`. Catching it in the caller would need a new summary part (refs that y holds across the run of f) and a check of the caller's value against it: that is a new mechanism and arguably a new rule. The design's own argument (consistent with u1, which is rejected today) is right, but it is still a rule that rejects programs that the old pipeline accepts (u2). So it needs the user's decision. It is not 'not a new rule'.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/lends/x/u2_ret_live_ref.wf"
+    }
+   ],
+   "changes": [
+    "3.1: make the 'data' test type-based. Only an argument whose type is a pure function type (fn(...) -> ..) gets the environment-only rule. Any other argument (tuple, Option, Vec, struct, enum, &T, Rc, type parameter) exposes ALL its refs (given_places of that argument), even when it also reaches a function value. This keeps n09, n18, k09, k10 and k13 (their arguments have a fn type) and keeps r04, r08 and r15 rejected.",
+    "3.1: the result-type test for 'can give back' must also count cx.tys.mentions_param(ret), and a ret type that holds an rc handle or a type parameter. Use the same test for puts and put_fns, and for a Made or Item value whose summary is missing or partial (round k of a fixpoint): expose everything.",
+    "3.2 point 7: every Run { .. } literal outside the RunOf path (23 sites; sig::build / from_signature, declared and extern summaries, joins, tests) must default to exposed = args (conservative), never Vec::new(). State this in the design. Also make sure that the fixpoint change test of the component sees `exposed` (Run derives PartialEq, but check that join_run returns true when only `exposed` grows).",
+    "Section 4 table: replace the t5 row. Today the generic pass-through is a hole of main (r06d, r14), not 'as today'. Either add the generic fix (a part C0: a T-typed argument gives its param root to Run::args and exposed) to this stage, or name the stage that does it. That is the user's decision; record it on the hole list or issue #78.",
+    "Section 6: 'the fallback count does not change' is a prediction. Fewer lends can make a value task-safe (task_unsafe reads s.lends), and that changes the TASK_RUN and NESTED_TASK_RUN paths. Run the tier-1 census diff and fo.sh on every file that is newly in scope.",
+    "Section 6 estimate: M also gives W0301 and W0312 at plain item calls whose callee runs a parameter with an argument that holds a function value (r04, r12), not only 'a task mutates' rows from fn(fn( types. Measure every changed row with evcmp on all of tier 1 and tier 2. Also list the oldmiss rows (rows where only the ir pipeline rejects, such as r12 and t2): each must stay rejected.",
+    "Section 9 R5: sigdiff compares the lowered old signatures (weft-gate sigdiff.rs), so Run::exposed will not show there. Use a unit test or a summary dump instead.",
+    "Step 4 / fo.sh: on a rejected program, an A3 failure at a node of code of a caller is expected (main already fails A3 on x/q1 at depth 0, and l08 will fail A3 in y after C1). Ask for 'ok' only on accepted probes. The fact-oracle gate counts rejected programs apart.",
+    "Section 5: present C2 to the user as a rule that rejects programs the old pipeline accepts (u2). Give three options: (A) C2 with u2 as a stated conservative verdict, (B) a precise caller-side check (a new summary part, size L), (C) a follow-up stage for t3/u3. Do not build C2 without that decision.",
+    "The line numbers are main's. On the C10 worktree, transfer.rs has +22 lines and sig.rs about +6: re-anchor them before the build."
+   ],
+   "probes": [
+    "r15_ref_struct_fnfield_bad: a &S with a fn field given to code at depth 1, with a live ref into s.n; must keep W0301 (main and old reject; the run faults)",
+    "r15b_ref_struct_fnfield_ok: the reader twin; record its verdict (main gives W0301 and an extra W0405 FP-IR; the old pipeline gives W0301)",
+    "r04_tuple_direct_bad: h((|| (), v)) in a callee, live ref across the item call; must keep W0301",
+    "r08_option_fn_bad: h(Some((|| (), v))); must keep W0301",
+    "r02_mixed_tuple_bad: the tuple form under a task at depth 1 (W0405 and W0403 on main); must stay rejected",
+    "r12_retfn_depth1_bad: z gives code `|| (|| v)`; an oldmiss that main catches only through M; must keep W0301 (the t7 form)",
+    "r06d_generic_depth0_bad: fn ap<T>(x: T, k: fn(T)) { k(x) } with &w and a clear; a hole in both pipelines, record it (and make it reject if the generic part is put in this stage)",
+    "r14_generic_item_bad: the same with the fn item clr",
+    "r06_generic_data_bad / r07_generic_tuple_bad: the generic hole at depth 1",
+    "r06e_generic_ok: the generic reader twin (clean on main); must stay clean if the generic part is built",
+    "l09_stored_fn_race_bad and x/s1: an oldmiss that only the ir pipeline catches; confirm it stays rejected and find where its W0312 comes from (step 0)",
+    "r10c_async_self_lib: n09 with no main (library); FP-IR pending; must become clean in the ir facts"
+   ],
+   "wrong_claims": [
+    "Section 4, t5 row 'generic pass-through: as today for data': today a T-typed argument gives no places to the run, and both pipelines accept a faulty program (r06d, r14).",
+    "Section 3.1 'It is sound': not with the data test as written. An argument that holds a function value and data (a &S with a fn field, a tuple, an Option) loses its data places (r04, r08, r15).",
+    "Section 6, the 40-75 rows estimate: it is scaled only from fn(fn( types and 'a task mutates' errors. M also makes W0301 at item calls with a mixed argument or a closure argument (r04, r12), so the count is incomplete.",
+    "Section 9 R5 'the sigdiff gate shows each changed runs part': sigdiff compares the lowered old signatures, not the Summary::runs parts.",
+    "Section 5 'It is not a new W code ... it applies the rule': true, but C2 still rejects u2, which the old pipeline accepts. By the brief, that is a new language rule that needs the user."
+   ],
+   "user_decisions": [
+    "C2: accept the u2 FP as a stated conservative verdict (it is consistent with u1), build a precise caller-side mechanism (a new summary part, size L), or move t3/u3 to a follow-up stage.",
+    "The generic pass-through hole (r06d, r14, r06, r07; both pipelines, in scope on main): put it in LENDS as part C0 or in its own stage. Record it as a hole that this work fixes (from the stored feedback note in memory: no pre-existing class).",
+    "t4 (a value that returns a reference exposes its whole environment; FP-IR on main) and r15b (an extra W0405 on main): accept them as coarse-rule limits, or plan a precision stage."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:e8091aad841b52049907cd57d86a46837561e77034ec019f6580b06a191ed53d",
+  "agentId": "a2a98e9672cecdf2a",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "Mechanism M is real. In transfer.rs, the Given::Opaque arm calls code_of_caller(&[&()]), which lends parameter 0, and given_sigma maps parameter 0 to all of \u03c3(Run::args). k10 confirms it on main: in scope, W0405 and W0403. The idea of C1 is sound in principle: what a caller's code changes, it changes through its arguments, through Caller.. or through a value that gives a reference back, and the caller applies `runs` and W0312 for its own values.\nBut the 'exposed' rule as written has a hole that is new against main. It counts as data only \"arguments that reach no function value\". So an argument that holds both a function value and a reference (a tuple `(|| (), v)`) exposes nothing. Two probes show it: e1 (a read of a freed cell) and i2 (a data race). Both are in scope on main, main rejects each only through the lend of M at the outer run node, and the old pipeline rejects both. After C1, y loses that lend and main's own body has no error, so both would be accepted.\nM is also incomplete: \u03c3(Run::args) has no held places (the places that references stored in a data argument point into). So main accepts, in scope, m3, m4 and m5 (reads of a freed cell). The summary oracle (A3) already fails on m3 on main, and the old pipeline rejects m3 and m4. C1's exposed set is a subset of Run::args, so it keeps this hole. Fix it in this stage.\nI found two more holes that main has too, and the design does not close either. (1) A by-value generic T given to code of a caller is not lent (g4 depth 0, g3 nested): the design's t5 row says byval_refs covers this, and main shows that it does not. (2) The caller's code clears an rc group through its own handle while y holds a reference into it (n3).\nC2 rejects u2, which the old pipeline accepts. By the brief's definition that is a new language rule, so it needs the user's decision. A precise caller-side variant exists (L).\nI1: n09 and n18 close for the right reason (M). I1 stays as a precision and scope gap (the round-1 Caller.. lend keeps c0 task_unsafe), and it is not unsound.\nQ4: n1 shows a predicted LOST true W0301. Its verdict stays only through W0401.\nVerdict: the builder can start C1 with the changes below: define exposed by type, add the held places, and treat a type parameter as able to hold references.",
+   "blockers": [
+    {
+     "title": "Mixed argument (function value + reference in one value) at depth >= 1: new hole against main",
+     "detail": "Design 3.1/3.2 define the data part of 'exposed' as the given places of arguments with empty reach_fns (data_places of transfer.rs:6310-6320). A tuple `(|| (), v)` reaches a known closure that gives nothing back, so `v` is not exposed and the depth-2 code of a caller lends only Caller... e1: `let a = v.get(0); f(|| h((|| (), v))); print(a)`, with main `h = |t| { let (g, r) = t; r.clear() }` and `f = |k| k()`. On main it is in scope ('no reason') and gives W0301 only through lends_mut(f@line3, v) from M. The old pipeline rejects it (4 errors). The oracle shows a read of a freed cell. i2 (the task form, with y's spawn reading v) is the same: in scope, main's only error is W0405 from lends_mut(f@line2, v), the old pipeline rejects it, and the oracle shows a data race. c1's run of h has app.run = Some, so its lends never become own_lends of c1 (templates.rs:5402). Nothing else lends *v. Predicted after C1: 0 errors, accepted. Main's own body has no error for either program today. a2 (the tuple nested race) keeps the rejection through main's own `h` summary but loses y's W0405 and W0403, which the old pipeline also gives.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review/e1_tuple_live_ref_nested_bad.wf"
+    },
+    {
+     "title": "Held places missing at depth >= 1 (main has it too; the old pipeline rejects; in scope; summary oracle A3 already fails)",
+     "detail": "Code of a caller at depth 0 lends Held(k), the pointees of references stored behind a reference argument (m1: main W0301). At depth >= 1, the Opaque summary has one `&()` parameter with no Held part, and \u03c3(Run::args) (given_places = flat refs) lacks the held pointees. m3 (`slot: &Vec<&Vec<u64>>` param, `h(|| f(slot))`, f clears slot[0]) and m4 (a local slot through `let r = &slot`) are in scope on main with 0 errors and give a read of a freed cell. The old pipeline rejects both. `run --fact-oracle` on m3: 'summary oracle (A3): ... a callee makes a write of `v` or `*slot`, and the run node has no `mutates_at` or `lends_mut` that covers it'. m5 (give-back of a held, `f(|| slot)`, with `g()[0].clear()`): both pipelines accept, in scope, a read of a freed cell. C1's exposed set is a subset of args, so it keeps all three. This design must close them: the Held places of data and of exposed environments go into Run::args/exposed. Cost: the reader twin m3b becomes rejected. Main accepts m3b, the old pipeline rejects it, and main already rejects the depth-0 twin m1b.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/lends/review/m3_held_param_nested_bad.wf"
+    },
+    {
+     "title": "Generic by-value T given to code of a caller is not lent (main has it too, both pipelines, in scope)",
+     "detail": "g4: `fn z<T>(x: T, f: fn(T)) { f(x) }` with `let a = v.get(0); z(v, f); print(a)` and `f = |r| r.clear()`: in scope, 0 errors on both pipelines, a read of a freed cell. g3 (the same through `h(|| z(v, f))`) is the same; M does not catch it either, because Run::args for a T-typed argument is empty. code_of_caller (unknown.rs) lends a parameter only if is_ref || byval_refs, and both are false for a type parameter. The design's t5 row ('a by-value T argument is data if it holds references (byval_refs)') is wrong. The design does not close it. Fix it here (code_of_caller and given_places treat Props::generic as able to hold references) or in a named stage. The give-back rule of 3.1 must also count a result type that mentions a type parameter.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/lends/review/g4_generic_data_flat_bad.wf"
+    },
+    {
+     "title": "Rc group changed through a handle of the caller (main has it too, both pipelines, in scope)",
+     "detail": "n3: `fn y(r: Rc<B>, h: fn()) { let a = r.xs.get(0); h(); print(a) }`, with main keeping `a0` and giving `b = a0.clone()` and `|| a0.xs.clear()`: 0 errors on both pipelines, in scope, a read of a freed cell. Neither the Caller.. lend nor W0312 covers the rc group of a parameter. Not this design's mechanism: a separate stage (callee side: code of a caller lends the rc-group places that the body reaches; or caller side: W0312 sees rc aliasing). In n1 (the nested form), main's only fault-related error, W0301 through M, is predicted LOST after C1. The program stays rejected only through W0401 (nonportable capture), which is not the fault.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/lends/review/n3_rc_group_caller_handle_bad.wf"
+    },
+    {
+     "title": "C2 rejects u2, which main and the old pipeline accept: a new language rule by the brief's definition",
+     "detail": "The design says C2 is 'not a new W code'. But the brief defines a new language rule as a rule that rejects programs that the old pipeline accepts, and u2 is one. So C2 cannot ship without the user's decision. A precise alternative exists, and it does not reject u2. t3: the caller maps a change through a ParamResult (the Caller.. of its closure) onto the places that the run's values give back (a new Run part, the same E set), then checks them against Run::during with the existing W0312 path. u3: add a Run part with the places that a reference of the body keeps across the run, checked by the caller against the same changes. Or: an R0k-style call-site copy of a callee that gets a known closure. Size L.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/lends/x/u2_ret_live_ref.wf"
+    }
+   ],
+   "changes": [
+    "Redefine the data part of 'exposed' (3.1, exposed_places, and the Given::Opaque values at transfer.rs:6299-6306/6381) by type, not by reach_fns. An argument whose type is not a function type exposes all its given places. This includes function-value environments inside it, which is conservative, as code_of_caller does at depth 0 with is_ref || byval_refs. Only an argument of function type uses the give-back test. This closes e1 and i2, and it keeps the main verdict on the a2b/e1b reader twins (main already rejects them).",
+    "Add the held places to Run::args and to exposed: the pointees of references stored in a data argument and in an exposed environment (Held(k) as at depth 0). Then depth >= 1 lends match depth 0. This closes the main holes m3, m4 and m5. Tell the user that the m3b reader twin becomes rejected (main accepts it; the old pipeline rejects it; main already rejects m1b at depth 0).",
+    "Give-back test: also count a result type for which Props::generic (mentions_param) is true. exposed must be part of summary equality and the component fixpoint, so that a puts/put_fns/ret.flows that appears only in round 2 or later (a recursive Item or closure) still exposes. Add a probe for it.",
+    "Close the generic hole g3/g4 here or in a named stage: code_of_caller and given_places treat a parameter type that mentions a type parameter as able to hold references. This rejects the reader twin of g4 (a user decision, the same rule that main applies to &Vec at depth 0).",
+    "Do not build C2 as written without the user's decision. Present the precise caller-side variant C2' (ParamResult changes mapped onto the give-back places, checked against Run::during; plus a 'kept across the run' part for u3) as the alternative that keeps u2.",
+    "R2 (lost diagnostics): classify each changed row of evcmp.py by (a) whether the old pipeline gives the dropped line, and (b) whether the dropped line is the only fault-related error. n1 is the model of a lost diagnostic: its true W0301 goes and only W0401 remains. With the by-type and held fixes, a2 must keep y's W0405 and W0403.",
+    "Record in issue #78 the holes found here (g3/g4 generic, n3/n1 rc group, m3-m5 held if they are not closed here) and the k01-class FP. I1 (the round-1 Caller.. lend keeps c0 task_unsafe) is a precision and scope gap: record it, and confirm in step 0 that runs[].how and task of y in k01 are the same with and without the fix."
+   ],
+   "probes": [
+    "e1_tuple_live_ref_nested_bad: tuple (fn, &v) given to h at depth 2, live ref in y; must keep W0301 (main rejects through M; oracle: read of a freed cell)",
+    "i2_tuple_live_ref_depth0_task: the same tuple, y's spawn reads v; must keep W0405 (main: lends_mut(f, v) only; oracle: data race)",
+    "a2_tuple_nested_bad: tuple nested race; must keep y's W0405 and W0403 at 3:5 and 3:7 (the old pipeline gives them)",
+    "e1b_tuple_live_ref_nested_ok and a2b_tuple_nested_ok: reader twins; main rejects them; the verdict must not change",
+    "m3_held_param_nested_bad / m4_held_local_nested_bad: held pointee behind a data argument at depth >= 1; must be rejected (main hole; A3 failure on main)",
+    "m5_held_giveback_nested_bad: a give-back closure returns slot, the code clears slot[0]; must be rejected",
+    "m3b_held_param_nested_ok and m1b_held_depth0_ok: reader twins; record the verdict for the user's decision",
+    "g3_generic_data_nested_bad / g4_generic_data_flat_bad: generic by-value T to the caller's code; must be rejected (both pipelines accept today)",
+    "k2_puts_nested_bad: puts give-back at depth >= 1; must keep W0301 (the old pipeline misses it)",
+    "rec_puts_round2: a recursive closure whose puts appears only in round 2 of the fixpoint; exposed must grow",
+    "n1_rc_group_nested_bad: check whether W0301 stays (it is lost if it does not); n3_rc_group_caller_handle_bad: record as a hole of main",
+    "l08_caller_alias_bad: main-level W0405 at 3:26 and W0403 at 3:35 must stay (the old pipeline gives them too)",
+    "j2_stored_result_later_bad / j1_stored_value_run_later_bad: the caller keeps a given-back value or reference for a later run; must stay rejected",
+    "fo.sh (fact and summary oracle) on e1, i2, m3, m4 and m5 after the build: the A3 failure on m3 must go"
+   ],
+   "wrong_claims": [
+    "3.1, the soundness sentence: 'a reference that code of a caller holds comes from data (the references of an argument with no function value), from Caller.., or from a value that gives it back' is wrong as implemented. An argument that has both a function value and a reference (e1, i2) gives the code its references directly, and so do held pointees behind a data argument (m3, m4, m5).",
+    "Table in section 4, row t5: 'a by-value T argument is data if it holds references (byval_refs)'. Main accepts g4 and g3 (0 errors, in scope), and they read a freed cell, because byval_refs is false for a type parameter.",
+    "1.2 treats M as lending 'all the places of a run'. \u03c3(Run::args) has no held pointees, so M itself misses m3, m4 and m5. The old pipeline rejects m3 and m4.",
+    "Section 5: C2 is presented as not a new rule because it has no new W code. By the brief's definition, a rule that rejects a program that the old pipeline accepts (u2) is a new language rule."
+   ],
+   "user_decisions": [
+    "C2 as designed (rejects u2, which main and the old pipeline accept), or the precise caller-side C2' (L size), or a later stage.",
+    "The held-places fix closes m3, m4 and m5 but rejects the reader twin m3b. Main accepts m3b; the old pipeline rejects it, and main already rejects m1b at depth 0.",
+    "The generic T fix (g3/g4) rejects the reader twin of g4, which the old pipeline accepts. It is the rule that main applies to &Vec at depth 0 (m1b, u1), extended to generics: in this stage or in a separate stage?",
+    "The rc-group hole n3 (both pipelines): which stage closes it, and on the callee side or the caller side (W0312)?"
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

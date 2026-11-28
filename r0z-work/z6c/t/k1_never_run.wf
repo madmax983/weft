@@ -1,0 +1,11 @@
+effect Run { fn run(g: fn()) }
+fn noop() {}
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let k2 = || run(noop)
+        print(v.len())
+    }
+}

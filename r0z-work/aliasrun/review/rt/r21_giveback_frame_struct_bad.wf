@@ -1,0 +1,4 @@
+// y gives the value a reference to a frame struct whose fn field gives back u
+struct Bx { g: fn() -> &Vec<u64> }
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Bx)) { let b = Bx { g: || u }; let a = v.get(0); k(&b); print(a) }
+fn main() { let w = [1, 2]; y(&w, &w, |b| { let g = b.g; g().clear() }) }

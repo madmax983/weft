@@ -1,0 +1,14 @@
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn main() {
+    handle Look { fn look() { print(1); resume(()) } } in {
+        handle Tick { fn tick() { resume(()) } } in {
+            let k = || look()
+            tick()
+            handle Look { fn look() { print(2); resume(()) } } in {
+                k()
+                look()
+            }
+        }
+    }
+}

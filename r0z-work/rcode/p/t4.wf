@@ -1,0 +1,8 @@
+struct C { k: u64 }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let c = C { k: 0 }
+    let d = C { k: 0 }
+    mid(|x| { d.k += 1; x() }, || c.k += 1)
+    print(c.k + d.k)
+}

@@ -1,0 +1,174 @@
+[
+ {
+  "type": "result",
+  "key": "v2:b5da18012b5bfbe7da5a684e82a5e0353470fe14da813ab1d42da84507444006",
+  "agentId": "aeb418ec3465ccc97",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "Verdicts: W0705X GO-WITH-CHANGES (changes 1 to 6 must be in the design before the build). O97B GO-WITH-CHANGES (only after a W0705X that closes x5; changes 7 to 11). P-OP GO-WITH-CHANGES (change 12).\nReview-2 fixes: present and checked against the code. Deep type flow at declared positions, perform arguments and resume values, value-driven destinations in place of static defaults, the made-site must-scan, Unknown with empty handled, the writer scan, the refusal delta in both directions, and the Applied::handled limits. The Row-only relaxation is sound on my probes: main gives W0313 on r1 and r2 and W0314 on r3 without W0705. c3 and c4 show that a closure binds every effect, including the runs of its captures, at the place where it is made.\nNew problems in v3, found with the binary and the code:\n(a) R' of a caller value comes from the operand's IR type. The IR gives a join the FIRST row: `if c {a} else {b}` has type fn/Aux, and `fs.push(calm); fs.push(work)` gives Vec<fn/()>. x5 is accepted after W0705X plus part 1, but main rejects it, and it faults. This is a new hole.\n(b) The row bounds of 2.3 are keyed by (param, path), but FnVal::Param(u32) and Run.param have no path (transfer.rs fns_of_role). The design does not say where the path comes from.\n(c) The 2.3 bound from a closure that runs a capture is wrong, because a closure binds its effects where it is made (e2 runs clean). It rejects e4, which is clean and which main and old accept.\n(d) Generic instantiations from inference become receiving positions: fp10 and fp15 are new W0705 on clean programs. rowstore.py is a text scan, so it cannot count them.\n(e) fresh_handlers resets cap_active on each run, and widening at FNS_MAX can replace items with an Unknown whose IR row is a first row. Then value_dests keeps an edge that has no clause run: the loop is not monotone.\n(f) P-OP leaves s5bs (a stated row, accepted by main) rejected. The rc-item lost-clean probe and M9 are vacuous: the rc values are known (t4i, t8p, t8q).\nMemory used: the user's rule that every found hole gets a fix (so u6d, a pre-existing ir hole, is listed). Worth saving (from probes): IR joins take the first row; closures bind effects where they are made; FnVal::Param has no path. Programs: /home/user/weft-work/o97b/review3/.",
+   "blockers": [
+    {
+     "title": "x5: R' from the operand's IR type misses a row lie through a join; after part 1 a program that main rejects is accepted and faults",
+     "detail": "Design 2.1: 'for a value of a caller ... with a row R' in S at that position, R''. S is the IR type of the operand. In the IR a join takes the type of its FIRST operand: in x5 `let x = if c { a } else { b }` has `_4: fn(u64) -> () / main.Aux` (shown with `weft ir`), and x holds Param(0) (a: fn/Aux) and Param(1) (b: fn(u64), open). Both get R' = Aux, so there is no W0705 and no bound on b. main calls `inner(st(helper, work, false))`, and inner runs s.f under its own Tick handler. Main ir: only the cause-B false W0805. Old: 0 errors. Both engines fault (a read of a freed cell). This has the same signature as s1..s6, which part 1 removes. So W0705X plus part 1 accept x5: ship rule (1). Fix: take R' of a Param(i) value (and of a Capture or ParamResult value) from the DECLARED type of that parameter at the path of the value, never from the operand type. Without a path (blocker 2), count the union of the rows of every rowed function position of the parameter as performed, and put a bound on every open position.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review3/x5_join_param_first_row_bad.wf"
+    },
+    {
+     "title": "Row bounds keyed by (param, path) need a path that the analysis does not have",
+     "detail": "2.3 keys Summary::row_bounds by (u32, Vec<PathStep>), and b1 and b2 depend on the path. But FnVal::Param(u32) carries no path (domain.rs 47: 'a value that parameter i holds, or that is inside the value of the parameter'). transfer.rs fns_of_role 2676 inserts Param(i) for any place under the root of a parameter. Run.param is a u32 too (summary.rs 174). After `let y = p.a; S { f: y }` nothing tells the builder that the value is at [.a]. A whole-parameter bound (path []) is sound but rejects b3b_bound_two_fields_ok (clean; main and old accept it). The design must name the source of the path: a path in FnVal::Param, which changes the domain, every match on FnVal and Run, the join and the widening, or a syntactic operand path with copy following and a fail-closed whole-parameter fallback. It must also count the false positives of the fallback. Neither is in the size of 'L'.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97b/review3/b3b.wf"
+    },
+    {
+     "title": "The 2.3 bound from a closure that runs a capture gives a new false W0705 (e4)",
+     "detail": "Bullet 2 of 2.3: 'a closure that RUNS that value ... the closure's row then includes the runs of the capture'. A closure binds every effect, also the runs of its captures, where it is made. e2 (`mk(h) -> S { S { f: |n| h(n) } }`, run by inner under a local Tick handler that clears v) runs clean on both engines: main's handler prints 7 and no cell is freed. c3 and c4 (`inner(|| w(1))`) run clean too. So the Row performs of such a closure are {}, and its row Aux is true. With the bullet, mk gets the bound Aux on parameter 0. Then e4 (`let s = mk(work); print(1)`) gets W0705, but main and old accept e4 and it runs clean: ship rule (2). This contradicts 2.1 (closures: Row performs of the summary). Drop the bullet. A bound comes only from the value of the parameter itself at a flow (or from a callee bound).",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review3/e4_closure_runs_param_stored_ok.wf"
+    },
+    {
+     "title": "Instantiated generic positions are not declared rows: new W0705 on clean programs, outside the cost list",
+     "detail": "The IR instantiates calls from the first use: fp10 has `Vec.push<(fn(u64) -> () / (), u64)>` for `fs.push((work, 2))` after `fs.push((calm, 1))`. fp15 has `w: W<fn/()>`, then `w.f = work`. The user wrote no row. Main and old accept both, and both are clean. 2.1 makes 'the declared parameter type, instantiated with the type arguments of the call, every depth' and 'the declared field type' (field writes, with no type-parameter exception) receiving positions. So both get a new W0705: ship rule (2), unless the user signs. The depth-0 form already differs on main: ty_join gives ir W0705 and old 0. So the claim 'both pipelines agree' is already false at depth 0. rowstore.py is a text regex, so the counts '174 files, 0 found' and 'tier-2 0' do not cover this class.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review3/fp10_vec_tuple_first_row_unrun_ok.wf"
+    },
+    {
+     "title": "Part 2 loop: cap_active is reset on each run, so a destination can lose its clause run",
+     "detail": "fresh_handlers (mod.rs 1671) keeps only dyn_rows, real_rows and escapes, so cap_active and no_clause are computed again on each run. value_dests accumulates (design 4.1). A new landing edge or re-entry edge joins more states. Above FNS_MAX (32) widen_fns removes the Items and inserts Unknown. Per 4.4 the Unknown app then activates 'the row of its type \u2229 local', and that row can be a first row (u6d: `g: fn/()` holds work). So in the last run the landing edge from value_dests is there, but call_clauses gets no clause run: unsound facts. The loop terminates, but it is not monotone in what produces the facts.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review3/u6d_widened_local_direct_bad.wf"
+    }
+   ],
+   "changes": [
+    "1 (W0705X 2.1): R' of a Param, Capture or ParamResult value comes from the declared type of that parameter or capture at the path of the value, not from the operand's IR type. An Unknown value never uses an IR type row unless the root of the place is a declared parameter or a declared field of a non-generic type. Otherwise it performs every effect (or refusal R-UNKNOWN-ROW, fail-closed). Probes x5 and u6-into-rowed.",
+    "2 (W0705X 2.3): specify the path source of row_bounds: a path in FnVal::Param and Run, or a syntactic operand path with COPY_DEPTH and a fail-closed whole-parameter bound. Count the false positives of the fallback on the tiers (b3b class), and correct the size.",
+    "3 (W0705X 2.3): delete the bound from 'a closure that RUNS that value'. A closure binds its effects where it is made (e2, c3, c4 run clean). Keep e4 and e5 as clean probes that stay accepted.",
+    "4 (W0705X 2.1): state one rule for positions whose uninstantiated declared type is a type parameter, at any depth, for call arguments, method receivers, field writes and aggregates: not receiving positions (typed by the operand). Keep today's depth-0 fn_arg_effects as it is. If the user wants instantiated positions checked, list fp10, fp15 and the ty_join class as a cost for the user to sign.",
+    "5 (W0705X 2.1): writes into a place whose type comes from a declared root through an Index projection or a deref (`(*fs)[i] = work`, `let q = fs; q[0] = work`) are receiving positions. i1 has main ir and old W0805 (cause B), and it faults. If W0705X misses the index write, part 1 opens it as x5. Add i1 and an alias variant.",
+    "6 (W0705X 2.5 and 10): measure the surface with the IR, not with rowstore.py: every flow into a declared or instantiated rowed position at depth >= 1. Remove c15_g_row_fwd_b from the predicted costs: its closure performs `pick` through the captured local Pick handler, so Row-only gives no W0705, and the W0705 of b0_c15b_as_rowed also goes away (W0502 and W0503 stay). Correct 'the pipelines agree': ty_join already differs (ir W0705, old 0).",
+    "7 (O97B 4.1): seed cap_active with value_dests on each run, and do not let no_clause hold a pair that is in value_dests. Or, after the last run, require that the activation of that run includes value_dests (else a named refusal).",
+    "8 (O97B 4.1): with the new re-entry and landing edges, also update `cycles` (row_cycles and add_handlers, as the new_rows loop does today) and the frames-based landing edges (Frames::add is static before the loop). Say how this nests in infer_rows (Z7, DYN_ROW_RUNS = 4) and in the C10 changes to factgen/mod.rs.",
+    "9 (O97B 4.4): an Unknown app does not use the IR type row when the type can come from a join or a first use (widening: u6d, u6). Count it as every local effect. Name u6d and u6 as holes of main ir that this stage closes (old rejects both).",
+    "10 (O97B 4.5 and 6): the rc-item lost-clean entry and mutation M9 are vacuous: t4i, t8p, t8q and a3 show that rc values made by a callee or passed through `pass` are known Items or Made values (W0705 fires). Find a real FnVal::Unknown probe (widening with more than 32 items), or drop the entry. Base M9 on that probe. The tier pattern for the Unknown cost must be 'an Unknown value run (directly or by a callee) in the handled body of a conflicting local handler', not 'a callee that handles the effect', because 4.3 adds direct nodes.",
+    "11 (order): O97B part 1 lands only after a W0705X that rejects x5 and i1. Add both to the part-1 guards.",
+    "12 (P-OP 2.1): the ops of a function with a stated row and a body come from its body (as `stated` already copies runs, reads and put_fns), and All only for a function with no body or a worst case. Else s5bs (`fn rep_other() / Log { other() }`; main accepts it, it runs clean) stays a lost-clean after P-OP. Treat the ops of intrinsic handlers (with_timeout, sim.run) as All."
+   ],
+   "probes": [
+    "x5_join_param_first_row_bad: a join of a rowed parameter and an open parameter into S.f: fn/Aux; must be W0705 at `st(helper, work, false)`",
+    "x5c_join_param_first_row_ok: the same with calm for b; stays 0 errors",
+    "i1_index_write_rowed_bad: `(*fs)[0] = work` into a &Vec<fn/Aux> parameter; must be W0705 (main: cause-B W0805 only)",
+    "i2_alias_index_write_bad: `let q = fs; q[0] = work`; must be W0705",
+    "e4_closure_runs_param_stored_ok: mk(work) with S { f: |n| h(n) }; must stay 0 errors",
+    "e2_closure_runs_param_bound_ok: lexical binding; record the main false W0805, and no W0705 after",
+    "b3b_bound_two_fields_ok: P { a, b } where only .a goes into fn/Aux; must stay 0 errors (path precision)",
+    "b4_bound_two_fields_bad: the .a value performs Tick; W0705 at the call",
+    "fp10_vec_tuple_first_row_unrun_ok and fp15_generic_field_write_ok: instantiated first rows; 0 errors, or a cost signed by the user",
+    "u6d_widened_local_direct_bad and u6_widened_local_apply_bad: more than 32 items, IR type fn/(); must be W0301 after O97B (main ir 0, old W0301)",
+    "u5_widened_unknown_into_rowed_bad: guard (main W0705 at the push stays)",
+    "s5bs_passon_other_stated_ok and s5cs_direct_other_stated_ok: P-OP with a stated row; 0 errors after P-OP",
+    "r1_cap_stash_rc_rowed_bad, r2_cap_return_rowed_bad, r3_cap_task_rowed_bad: the Row-only relaxation keeps W0313 or W0314",
+    "t4i_rc_item_quiet_ok: an rc item with a handling callee; expected accepted after part 1 (an Item app), not lost-clean"
+   ],
+   "wrong_claims": [
+    "1: 'the IR types a value by its TRUE row'. Only one value has its true row. A join (if/else, reassignment, Vec pushes, generic instantiation) takes the FIRST row (`x: fn/Aux` in x5, `Vec<fn/()>` in ty_join, `Vec.push<(fn/(), u64)>` in fp10).",
+    "2.1: 'with a row R' in S at that position, R'' is sound for values of a caller (x5).",
+    "2.3: a bound from 'a closure that RUNS that value'. A closure binds the runs of its captures where it is made (e2 runs clean), so its row is true (e4).",
+    "2.3: row_bounds keyed by (param, path) can be built from the analysis values. FnVal::Param has no path.",
+    "2.4 and 2.5: c15_g_row_fwd_b gets a new W0705. Under Row-only its closure performs `pick` through the captured local Pick handler.",
+    "2.5: 'the old lowering changes the same way, so the pipelines agree'. ty_join already differs today (ir W0705, old 0).",
+    "2.5: tier counts of 0 from rowstore.py. A text regex cannot see instantiated or inferred rows.",
+    "4.4 and 4.5: t4, t5, t6 and the rc-item case are Unknown apps. The rc values are known (t4i, t8p, t8q and a3 give W0705 on main).",
+    "design-pop.md: 'P-OP fixes s5b' holds only when rep_other has no stated row (s5bs stays rejected).",
+    "4.1: the loop 'grows monotonically': value_dests does, but cap_active is reset by fresh_handlers on each run, and widening can remove Items."
+   ],
+   "user_decisions": [
+    "Are instantiated generic positions (Vec.push<(fn/(), u64)>, W<fn/()>.f) receiving positions of W0705X? If yes, fp10, fp15 and the ty_join class are new rejections that the user must sign.",
+    "If the path of a parameter value is not built (a domain change), sign the whole-parameter bound and its false-positive class (b3b), or ask for the path.",
+    "U1 (h1): it closes only with call-site copies of `outer` for each known argument (the R0k-a instantiate mechanism with a new trigger), and with no check of the generic body when every caller is copied (a private fn only). Cost L. Rare in natural code; its direct form is already rejected by main ir (old accepts it, and old misses the faulty h1w). Sign it or schedule it.",
+    "r09: it closes only with a value-sensitive (constant n) unrolling of the recursion. Not realistic in natural code. Old rejects r09 too, and main accepts it only through the hole (main also accepts r09b, which faults). Sign it as a precision limit.",
+    "s5bs after P-OP: take ops from the body of a function with a stated row (my advice), or sign it."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:cd75ef4a385b1cf0a5a495f629737839e8d10582cab140cd5765c988687fd96a",
+  "agentId": "a74e919ae82e30dc7",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "The review-2 blockers are fixed in the v3 text: the deep type flow, perform arguments and resume values, bounds from runs only, Applied::handled limited to Item and Param apps, the made-site must-scan, the writer scan, no type-level defaults, and the refusal delta in both directions. The probes I ran on main agree with what v3 says about main.\nThe Row-only relaxation held: c5, c6, mu2 and mu3 (captured-capability and multi forms) are still rejected on main by W0301, W0313, W0314 or W0502/W0503 without the W0705.\nW0705X, verdict GO-WITH-CHANGES:\n(a) New false positives. The rule checks rows that sema infers for type arguments, not only rows that a user wrote. g4 (`pick(false, Some(calm), Some(work))`) and g5 (a Vec of `(fn, i64)` tuples) are clean, main accepts both, and neither has a written row. Under the rule they get W0705.\n(b) Unknown values do not fail closed. A widened value or an unknown callee result uses the inferred row of its IR type, or counts nothing when there is no row (a1_widen2, a7: both pipelines accept them, and they fault).\n(c) FnVal::Param has no path, so the (param, path) bound is lost when the value goes through a local (b1L faults on main).\n(d) The c15_g_row_fwd_b prediction is wrong under the Row-only count.\nO97B, verdict GO-WITH-CHANGES:\n(a) As written it opens a new hole: pr2. A closure body runs a captured parameter under its own handler. Main rejects it only by the cause-B W0805. The stage removes that W0805, and 4.4 has no Capture app.\n(b) The activation routes Made and Unknown apps to the innermost handler. md1 and t4s stay open, but main's direct run already gets them right.\n(c) value_dests must go into Frames for all three analysis loops, the emitter and the cycles.\nP-OP is sound and complete for s5b and s5c. r09 and U1 cannot close without new analysis or a new rule.",
+   "blockers": [
+    {
+     "title": "O97B 4.4 has no Capture (or ParamResult) app: pr2 becomes a new hole against main",
+     "detail": "pr2_capture_apply_bad: outer(w: fn()) makes k = || { handle Log { v.clear() } in { let r = &v[0]; apply(w); print(r) } }; k(). On main: ir gives only W0805 in main (escapes_at(n12, Log) inside main's own Log handler with no performs_at: the cause-B signature), old gives 0, and both engines fault. outer has no escapes_at and no performs_at, so the run of the captured parameter inside k's handler has no destination. After the stage, part 2 routes the app of `work` at main's outer(work) (or part 1 removes it through Run::handled = {Log} from k's handler), so the W0805 goes away. But 4.4 activates only Item/Param, Unknown, Made and closure apps. A FnVal::Capture app in the closure body gets nothing, so outer gets no W0301: the stage accepts a faulty program that main rejects (ship rule 1). The direct twin pr2d (w() in k's handler) gets W0301 on main, so only the via-callee route is missing.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review3/red/pr2_capture_apply_bad.wf"
+    },
+    {
+     "title": "W0705X checks rows that sema inferred for type arguments: new W0705 on clean programs that main accepts",
+     "detail": "2.1 checks a call argument against 'the declared parameter type, instantiated with the type arguments of the call, every depth'. The IR instantiates a type argument with the row of the FIRST argument, not the join. g4: `pick<T>(c, a: T, b: T)` called as pick(false, Some(calm), Some(work)) is `call pick<Option<fn(u64) -> () / ()>>`, so Some(work) (Option<fn/Tick>) flows into a position with row () and gets W0705. g5: fs.push((calm, 1)); fs.push((work, 2)) is `Vec.push<(fn(u64) -> () / (), i64)>` twice, so the second push gets W0705. Both are clean (they print 7), main gives 0 errors in both pipelines, and no row is written anywhere. The tier scan (rowstore.py: rowed types that a user wrote) cannot see this class. At depth 0 main already has it: g1 and g3 get W0705 on main, and old accepts them. A table of (name, handler) tuples whose first handler performs less than a later one is natural code.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97b/review3/red/g5_vec_of_two_callee_ok.wf"
+    }
+   ],
+   "changes": [
+    "W0705X 2.1: a receiving row is a row that a declaration writes (a parameter, field, payload, result or operation type, and a let annotation where the IR keeps it as the type argument of Vec.new). A row that comes into D only through a type argument that sema inferred from another operand is no promise: do not check it (g4, g5 stay 0 errors). Alternatively, make the lowering instantiate a type argument with the join of the argument rows; that also removes main's g1 and g3 false W0705. Either way, no consumer may trust such a row. Ask the user if the rule is meant to cover inferred instantiations.",
+    "W0705X 2.1 and O97B 4.3/4.4: an Unknown value must not take its row from the IR type of a local or temporary, because that type is the first write (a1_widen2 and a2_widen2: `_2: fn() -> () / ()` holds work after widening). Use the row of the declared type of the place it was read from (an rc field, a parameter), and W0705X checks every flow into that place. For a widened value, carry the union of the Row performs of the dropped items in AbsVal, or in RetFn for a callee result (a7). With neither, an Unknown value counts as performing every effect, both for W0705X and for the activation. Measure the false W0705 and W0301 that this gives.",
+    "W0705X 2.3: FnVal::Param(i) carries no path, so `let x = p.h; let y = x; S { f: y }` loses the key (i, path). Either add the path to the value (Param(i, path)), or apply a bound that has no path to every function position of argument i at the call. Probe: b1L_bound_path_via_local_bad (both pipelines accept it on main, and it faults).",
+    "W0705X 2.4/2.5: correct the c15_g_row_fwd_b row. Its closures perform Pick through a captured local handler (Cap), so the Row-only count gives no new W0705. b0_c15b_as_rowed and similar direct-argument W0705 rows on captured capabilities lose their W0705: list them with the programs that the Row-only change accepts more.",
+    "O97B 4.4: add FnVal::Capture and FnVal::ParamResult apps, with the rule for interface values (an open row gives each local effect, minus Applied::handled; Applied::handled is empty as part 1 says). Probes: pr2_capture_apply_bad (must get W0301), pr2d (stays W0301), pr1 (stays W0301).",
+    "O97B 4.4: route Made and Unknown apps as main's direct run does, not only to run_dests (the innermost handler). A Made closure performs through the capability of its maker node, which can be an outer local handler that a nearer handler of the same effect shadows at the run node. Activate every local handler of E whose handled body holds the run node, minus the handlers that the made-site rule drops. md1 (via apply) and t4s (rc Unknown via quiet) stay 0 errors on main and fault, while their direct twins md1d and t4sd get W0301 on main with performs_at for both handlers. The design's claim that every callee-made and rc route closes is wrong without this.",
+    "O97B 4.1: put value_dests into Frames itself (dests per block), not into an argument of reach. Then emit_blocks (FrameEnd landing, may_abort), scope_run may_abort, clause_row_edges, late_slot_nodes, cycles.add_handlers/row_cycles and reentry_root all see it. Do the same in all three analysis loops of factgen/mod.rs: the function at about 964, the closure body at about 2028 (where pr2 happens) and the unit at about 2541. Recompute the widening cycles for each new multi re-entry pair.",
+    "O97B 4.1 loop: stop when value_dests is the same at the start and the end of a run. Keep stale entries: that is sound, the cost is only extra clause runs. Say that widening is not monotone in rows (Items become Unknown with a smaller type row). So a later run can lose a row that an earlier run had: value_dests keeps it, but W0705X and value_effects do not, which is one more reason for the Unknown change above. Key value_dests by effect, and by operation once P-OP lands.",
+    "O97B 4.5: the lost-clean list must say that h1 (U1) is rejected against BOTH pipelines. Old accepts h1, but old is unsound there: h1w_apply_work_bad and h1w_direct_work_bad get 0 errors in old and fault. The rc Unknown class (handled ignored) also covers Unknown from Rc<Vec<fn>> and from widened locals, which the 29-file filter (an rc of a struct with a function field) does not see. The user, not the coordinator, must sign each of these new false-positive classes (ship rule 2).",
+    "Section 10, open point 4: the readers in summarize.rs 312 and 1705 are Join/ScopeWait/Fork Fail destinations, not runs of function values. Summaries come from factgen's escapes_at (summarize.rs 1593), so the value_dests loop feeds them. Correct the reader list."
+   ],
+   "probes": [
+    "pr2_capture_apply_bad: a closure body runs a captured parameter through apply under its own clearing handler; main has only the cause-B W0805; must get W0301 after O97B",
+    "pr2d_capture_direct_bad: the direct twin; W0301 on main; must stay",
+    "md1_made_inside_h_run_inside_h2_bad: a closure made inside h is run through apply inside a nearer h2; main ir 0, old W0301, faults; must get W0301",
+    "t4s_rc_made_shadowed_bad: the t4 rc closure run by quiet inside a nearer local handler; 0/0 on main, faults; must get W0301",
+    "a1_widen2_unknown_rowed_param_bad: 35 items widen to Unknown with IR row (), the value goes into runa(f: fn()/Aux), and runa has a clearing Tick handler; 0/0, faults; must be rejected",
+    "a2_widen2_unknown_direct_bad: the direct run of a widened value under a local handler; ir 0, old W0301 (a lost diagnostic on main); must get W0301",
+    "a7_widen_ret_unknown_rowed_param_bad: an unknown callee result with no row into a rowed parameter; 0/0, faults; must be rejected",
+    "b1L_bound_path_via_local_bad: a bound path through two locals inside a struct parameter; 0/0, faults; must get W0705",
+    "g4_generic_two_opts_callee_ok: Option arguments of a generic with an inferred instantiation row; clean, 0/0; must stay 0 errors",
+    "g5_vec_of_two_callee_ok: tuples of (item, i64) pushed into an inferred Vec; clean, 0/0; must stay 0 errors",
+    "g6_pair_struct_callee_ok: a generic struct literal (a position that is a type parameter); clean; must stay 0 errors",
+    "f1_callee_forwards_bad and f2_callee_forwards_once_bad: a callee clause forwards log to the caller's clearing handler; W0301 on main; must stay after part 1 (the escape removal must not take the callee's own entry)",
+    "c5_cap_stash_then_fire_rowed_bad, c6_cap_closure_to_unknown_code_rowed_bad, mu2/mu3 rowed: guards of the Row-only relaxation; each must keep W0301, W0313, W0314 or W0502/W0503 without the W0705",
+    "h1w_apply_work_bad: the bad twin of U1; ir W0805 only, old 0, faults; must get W0301 in outer after part 2"
+   ],
+   "wrong_claims": [
+    "2.4/2.5: 'c15_g_row_fwd_b gets a new W0705 (a changed row)'. Its closures perform Pick through a captured local handler (CapIface::Cap), and W0705X counts Row performs only. By the design's own c2 logic there is no new W0705. The b0_c15b_as_rowed W0705 on main comes from today's all-performs count, which v3 removes.",
+    "2.5: 'tier 1: 0 found' covers rows that a user wrote, not rows that sema infers for type arguments. g4 and g5 are clean programs that main accepts, and the rule as written rejects them.",
+    "2.1: 'the values come from the abstract state, so the check is complete'. For FnVal::Unknown with no row and no parameter root (widening past FNS_MAX, a RetFn::Unknown result), the rule counts nothing. With a row, it uses the first-write row of the IR type, which is not a bound (a1_widen2, a7).",
+    "2.3: a bound keyed by (parameter, path) where the value from the abstract state is FnVal::Param(i) with no path. The path is lost through a local (b1L).",
+    "9 and 4.5: 'a value that a callee runs, every route (... rc Unknown, callee-made closure ...)' closes in part 2. The shadowed forms md1 and t4s stay open, because 4.4 uses run_dests (the innermost handler) where the maker's handler is outer.",
+    "4.5: 'U1 stays (inherent to a modular check)' is described as signed 'as the old pipeline'. Old accepts h1, and old is unsound for its bad twin (h1w: old 0 errors, faults). So h1 is a new rejection against both pipelines.",
+    "4.1: 'The loop of factgen/mod.rs 964'. There are three analysis loops (function, closure body, unit). Several readers of the static Frames (emit_blocks FrameEnd, clause_row_edges, cycles.add_handlers, late_slot_nodes) run outside reach and are not in the reader list."
+   ],
+   "user_decisions": [
+    "W0705X: does 'declared type' include a row that sema infers for a type argument (Vec.push<(fn/(), i64)>, pick<Option<fn/()>>)? If yes, natural clean programs get W0705 (g4, g5). If no, the rule must skip those positions (recommended), or the lowering must join the rows.",
+    "W0705X / O97B: an Unknown value with no trusted row: count every effect (sound, with new false W0705/W0301 to be measured), or carry the widened row in the domain (more work, no new false positives).",
+    "O97B lost-clean classes that need the user's own signature (ship rule 2): the rc and widened Unknown apps with handled ignored; h1 (U1), which is rejected against both pipelines; r09; s5b until P-OP.",
+    "U1 can close only with a new rule. The summary of outer would carry an inferred 'lacks E' bound for its open-row parameter that runs under a local handler with a footprint, and the error would move from outer's body to its callers (W0705 at outer(work)). The cost is L, and the direct form h1_direct (already W0301 on main) would change too. It is realistic only for callbacks that run under a local handler while the caller holds a borrow that the clause invalidates: uncommon but possible.",
+    "r09 can close only with path sensitivity. Run::handled would need the values of the arguments at the call (n > 0 at the first frame), through context-sensitive summaries or constant propagation. The cost is L+, the forms are rare (a handler at each recursion level, the callback only at the base), and old rejects r09 too. Recommend: keep it as a signed lost-clean."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

@@ -1,0 +1,21 @@
+// Review: two handlers only. main calls a helper that performs the multi op, then `run`.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            resume(10) + resume(20)
+        }
+    } in {
+        let c = choose()
+        if c { pick() + 1 } else { 2 }
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let b = choose()
+        out.push(run())
+    }
+    print(out)
+}

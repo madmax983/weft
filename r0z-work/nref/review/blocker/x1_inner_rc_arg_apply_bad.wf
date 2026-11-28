@@ -1,0 +1,9 @@
+fn apply(f: fn()) { f() }
+struct R { items: Vec<u64>, n: u64 }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn main() {
+    let a = Rc.new(R { items: [1], n: 0 })
+    let a2 = Rc.clone(&a)
+    let h = || a.items.push(2)
+    apply(|| { evil(h, Rc.clone(&a2)) })
+}

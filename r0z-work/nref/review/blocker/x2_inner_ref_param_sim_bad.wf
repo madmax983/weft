@@ -1,0 +1,6 @@
+fn par2(f: fn(), v: &Vec<u64>) { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    sim.run(seed: 1) { par2(|| h(), &v) }
+}

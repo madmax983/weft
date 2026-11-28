@@ -1,0 +1,17 @@
+// A clean program: the dead capability is of a local handler of the standard
+// effect `log`. The root handler of the runtime serves the perform.
+effect GN {
+    fn get() -> fn()
+    fn keep(f: fn())
+}
+fn main() {
+    handle log { fn info(m) { print("local", m); resume(()) } fn warn(m) { resume(()) } } in {
+        handle GN {
+            fn get() { resume(|| log.info("x")) }
+            fn keep(f) { resume(()) }
+        } in {
+            let f = get()
+            f()
+        }
+    }
+}

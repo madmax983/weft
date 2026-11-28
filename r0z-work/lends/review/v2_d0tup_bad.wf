@@ -1,0 +1,3 @@
+// depth 0: the code spawns a writer of the data and runs the reader closure at the same time
+fn y(v: &Vec<u64>, h: fn((fn(), &Vec<u64>))) { h((|| print(v.len()), v)) }
+fn main() / async { let w = [1]; y(&w, |t| { let (g, r) = t; scope { s => { s.spawn(|| r.push(2)); g() } } }) }

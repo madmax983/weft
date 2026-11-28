@@ -1,0 +1,11 @@
+effect P { fn pick() -> &Vec<&Vec<u64>> }
+fn y(v: &Vec<u64>, h: fn(fn() / P) / P, f: fn(fn() / P) / P) / P {
+    let a = v.get(0)
+    f(|| h(|| { let s = pick(); s.push(v) }))
+    print(a)
+}
+fn main() {
+    let w = [1, 2]
+    let o: Vec<&Vec<u64>> = []
+    handle P { fn pick() { resume(&o) } } in { y(&w, |g| { g(); o[0].clear() }, |k| k()) }
+}

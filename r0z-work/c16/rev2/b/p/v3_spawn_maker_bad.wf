@@ -1,0 +1,15 @@
+// rev2 w03 family: the clause spawns g; g reads a local of give made through the maker.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let c = mk_cap(|| print(w.len()))
+    c() }
+fn outer() / async {
+    scope { s =>
+        handle Run { fn run(g) { s.spawn(g)
+            resume(()) } } in { give() }
+        () }
+}
+fn main() / async { outer() }

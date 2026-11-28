@@ -1,0 +1,8 @@
+// rev1: g holds a reference from a call result across its scope that spawns the known value.
+fn apply(f: fn()) { f() }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let r = first(&v); scope { s => s.spawn(h) }; print(r) })
+}

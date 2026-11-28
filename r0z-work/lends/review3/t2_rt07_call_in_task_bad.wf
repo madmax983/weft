@@ -1,0 +1,3 @@
+// LENDS v3 review: rt07 (ALIASRUN row) with the call of `main` in a task.
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn main() { let w = [1, 2]; scope { s => s.spawn(|| y(&w, &w, |r| r.clear())) } }

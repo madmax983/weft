@@ -1,0 +1,4 @@
+fn main() / async {
+    scope { s => let t = s.spawn(|| { suspend(); suspend(); print(1) }); t.detach(); () }
+    print(2)
+}

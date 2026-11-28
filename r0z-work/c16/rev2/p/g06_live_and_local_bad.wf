@@ -1,0 +1,17 @@
+// rev2: give is called with a local handler and from a body that has no local handler (live maker), bad: the first clause clears v.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { let k = || run(h)
+    k() }
+fn mid() / Run { give(|| print(3)) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let r = &v[0]
+        give(|| print(0))
+        print(r)
+    }
+    handle Run { fn run(g) { g()
+        resume(()) } } in { mid() }
+}

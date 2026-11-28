@@ -1,0 +1,8 @@
+fn mid2(g: fn(fn()), v: &Vec<u64>) / mut(v) { g(|| v.push(3)) }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }
+    g(|| print(7))
+    mid2(g, &w)
+}

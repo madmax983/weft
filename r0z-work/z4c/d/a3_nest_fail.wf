@@ -1,0 +1,9 @@
+effect Tick { multi fn tick() -> u64 }
+fn main() {
+    let r = handle Fail { fn fail(m) { 99 } } in {
+        handle Tick { fn tick() { resume(1) + resume(2) } } in { let x = tick()
+            if x == 2 { fail("two") }
+            x }
+    }
+    print(r)
+}

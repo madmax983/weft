@@ -1,0 +1,3 @@
+// gret where the result and the other run are runs of the same value.
+fn y<T>(k: fn() -> T, u: fn(T)) { let r = k(); let s = k(); u(r) }
+fn main() { let w = [1]; y(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r)) }

@@ -1,0 +1,15 @@
+// with_timeout in a closure body in a with_timeout block.
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        with_timeout(1.s) {
+            let f = || {
+                with_timeout(1.s) { let b = c(); n.push(1); print(n.len()) }
+            }
+            f()
+            n.push(2)
+            print(n.len())
+        }
+    }
+}

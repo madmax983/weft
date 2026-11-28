@@ -1,0 +1,11 @@
+fn mk(u: &Vec<u64>, f: fn()) -> &u64 / async {
+    let r = &u[0]
+    scope { s => s.spawn(f) }
+    r
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let r = mk(&w, || w.push(2))
+    print(r)
+}

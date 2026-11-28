@@ -1,0 +1,4 @@
+// weft: library
+effect E { fn go(x: &Vec<u64>) }
+fn z(n: u64, v: &Vec<u64>, f: fn(fn())) / E { print(v.len()) }
+fn y(n: u64, v: &Vec<u64>, f: fn(fn())) / E { print(v.len()); if n > 0 { f(|| z(n - 1, v, f)) } }

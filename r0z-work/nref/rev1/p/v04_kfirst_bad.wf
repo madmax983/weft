@@ -1,0 +1,8 @@
+// rev1: as v08, the reference comes from a call result.
+fn apply(f: fn()) { f() }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { let r = first(&v); scope { s => s.spawn(f); () }; print(r) }; k(h) })
+}

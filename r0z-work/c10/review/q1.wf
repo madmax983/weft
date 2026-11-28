@@ -1,0 +1,5 @@
+effect E { fn op() -> u64 }
+fn main() / async {
+    let r = handle E { fn op() { let k = || resume(1); k() } } in { op() + 1 }
+    print(r)
+}

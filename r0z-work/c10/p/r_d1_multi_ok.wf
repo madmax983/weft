@@ -1,0 +1,6 @@
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+effect E { multi fn op() -> u64 }
+fn main() / async {
+    let r = handle E { fn op() { resume(1) + resume(2) } } in { y(2, |g| { let a = op(); g() }); 1 }
+    print(r)
+}

@@ -1,0 +1,20 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+struct S { f: fn(u64) }
+impl S { fn go(self) { let g = self.f
+        g(1) } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let z = v.len()
+            resume(())
+        } } in {
+        let r = &v[0]
+        let s = S { f: work }
+        s.go()
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

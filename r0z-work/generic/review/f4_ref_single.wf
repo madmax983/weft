@@ -1,0 +1,2 @@
+fn ap(x: &Vec<u64>, k: fn(&Vec<u64>)) / par { fork(|| k(x), || print(1)) }
+fn main() / par { let w = [1]; ap(&w, |r| r.push(2)) }

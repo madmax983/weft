@@ -1,0 +1,2 @@
+fn y(v: &Vec<u64>, f: fn(fn() -> &Vec<u64>)) { let a = v.get(0); f(|| v); print(a) }
+fn main() { let w = [1]; y(&w, |g| { let r = g(); r.clear() }) }

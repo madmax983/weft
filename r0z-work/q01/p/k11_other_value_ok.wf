@@ -1,0 +1,13 @@
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn mk() -> fn(fn()) / Run { |g: fn()| run(g) }
+fn main() {
+    handle Run { fn run(f) { resume(())
+        f() } } in {
+        let c = mk()
+        c(|| print(1))
+        handle Note { fn note(x) { print(x)
+            resume(()) } } in { let g = || note(2)
+            g() }
+    }
+}

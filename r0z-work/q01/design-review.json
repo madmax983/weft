@@ -1,0 +1,169 @@
+[
+ {
+  "type": "result",
+  "key": "v2:cc385545b4bf252f0cd67e010d97a6fea96da18ce60902ddd3a7487ab0cba6bf",
+  "agentId": "a3c63a83dbde7e50e",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "D3 only rejects, and I found no program that passes K0 to K5 and runs clean for a reason other than run-time values. No hole and no false positive is confirmed; the builder can start with the listed changes.\n- K5 is sound against the interpreter. A perform looks up the handlers of the lexical handler environment of the closure (innermost first) whose mark is on the stack of the task, not any handler of the effect on the stack. Only handlers around the site of `h`, handlers of callers, and an outer activation of `h` can rescue; K5(b) and K5(c) cover each one.\n- K5 carries the load: s07 (recursion through a function value), s08 (through a closure body) and s09 (handler of the caller) run clean, the old pipeline accepts them, and main keeps them in the fallback (F17). Keep K5.\n- K6 is not inert byte for byte. The errors of the checker do not exist yet in `emit_each`. r01 (a pending escape and a W0301) is in scope on main with W0301 only; D3 adds W0313. The verdict does not change, and the old pipeline gives both codes.\n- Run-time values: in the direct form the old pipeline always rejects. In the result-of-perform channel it accepts (s02 runs clean, old 0, main fallback); D3 will reject it. Main already rejects the before-resume twin in scope (s05), and the ship rule calls this correct.\n- No program that main accepts in scope can change verdict: an unreported pending escape never ends in an in-scope accept on main (`run`, `rest_view`, `kont_view`, `check_pending` read).\n- a12 and c15 should fire as stated (not built, so a prediction). b09 fails K3 (the node is in a handled body). c25 notes `(h, true)` in `handlers.rs`, which D3 does not touch.\n- Fail-closed gaps to fix: `cap_escapes` can return no diagnostic; the K1 loosening of section 10 must not be built.\nNothing from memory was used (the index was empty). My programs are in /home/user/weft-work/q01/review/.",
+   "blockers": [
+    {
+     "title": "A weak K5(c) gives a new false positive (blocks only if K5(c) is not the full re-entry test)",
+     "detail": "s07 and s08 run clean ('outer 1 1'), the old pipeline accepts them, and main keeps them in the fallback with pending F17. They pass K0 to K4 as a12 does. Only K5(c) refuses them. The test must be `reentrant` of instantiate.rs in full: direct recursion, a function value that names the function or a function that reaches it, and a closure body that calls such a function. It lives in the instantiate context (it needs `Needs`), so the analysis must get the same test, not a shorter one. s09 (handler of the caller) and s06 (handler of a test block, which is in `Program::handlers`) need K5(b) on the whole program of the view.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/q01/review/s07_rec_fnvalue_rescue_ok.wf"
+    },
+    {
+     "title": "The K1 loosening of section 10 breaks the must property (blocks only if it is built)",
+     "detail": "Section 10 says: if K1 fails on the row, count only the values that have an app at the node. Then a `Param`, `Unknown`, `Item`, `Made` or `Capture` value is ignored, and it can be the clean value that runs. A variant of p/k51_a12_vec_ok with a function parameter in the `Vec` in place of the print closure would be clean, accepted by the old pipeline (result-of-perform channel), and rejected by D3. K1 must fail for each value that is not a closure with a dead-capability app of `h`.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/q01/p/k51_a12_vec_ok.wf"
+    },
+    {
+     "title": "A pending escape can count as reported with no diagnostic (blocks only if not guarded)",
+     "detail": "`checks::cap_escapes` skips a handler with no entry or no span (`continue`) and returns an empty list. K6 says the escape 'gets the diagnostic and counts as reported'. If the list is empty, the F17 note is dropped and the view is kept with no error: the program is accepted in scope with a run through a dead capability. Count the escape as reported only after an error W0313 is in the diagnostics of the view; else call `note_pending`, as main.",
+     "confirmed": false,
+     "program": ""
+    },
+    {
+     "title": "K6 is not inert byte for byte (not a blocker under the ship rule; the claim and the inert test must change)",
+     "detail": "`check_pending` puts a program in scope when the check of its facts finds an error. Those errors (W0301 and the other rule violations) come from `check_bodies`, after `emit_each`. So 'no error in the diagnostics of the view' cannot see them. Also `inf.diags` and W0701 join the diagnostics after the pending step. r01 on main: in scope, W0301 only, note 'pending: F17'. With D3: W0301 and W0313. The old pipeline gives both. The verdict is the same.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/q01/review/r01_pending_plus_w0301.wf"
+    }
+   ],
+   "changes": [
+    "K6: remove the claim 'byte for byte'. State that a program in scope through the pending rule with an error of the checker gets W0313 in addition (r01). Write the inert test for this: same verdict, and the codes of main are a subset. Put `changed` entries in the ledger for such rows.",
+    "K6: count a pending escape as reported only if `cap_escapes` gave an error diagnostic and it is in the diagnostics of the view. Else `note_pending(F17)`.",
+    "K1: do not build the loosening of section 10. If K1 fails on the row itself, stop and bring the cause back to a review.",
+    "K5 stays. K5(c) uses the full `reentrant` test on the program of the view. K5(b) reads `Program::handlers` of the view (copies and test blocks included). K5(a) is exactly `is_std == false` of the effect.",
+    "Clear the `kept` sink at the start of each `emit_each` (beside `take_pending_escapes` at line 169) and at each run of `infer_rows`. Handler ids belong to one view; build the diagnostic with the program of that view.",
+    "State what 'h kept' means: one node with `kept == true` is sufficient, and a node of the same `h` that fails K1 is no veto. State what happens when one unreported escape is kept and another is not: give the W0313 and keep the F17 note.",
+    "Emit the W0313 of two handlers with one `handle` span (copies of one callee) one time: check each escape against the diagnostics after each push.",
+    "Correct section 9 and the K5 text: the interpreter uses the lexical handler environment of the closure (`find_handler`, `HEnv::handlers_for`), not each handler of the effect on the stack. A handler that a wrapper closure installs does not rescue (s04 faults).",
+    "Record in the design and the ledger that D3 rejects programs of the result-of-perform channel that the old pipeline accepts: a12 (faulty) and the run-time-values twins (s02).",
+    "Do not trust the list of 5 files: `--reasons` shows only the first pending note of a view, and `emit_each` adds the escape note last. Compare the full gate rows of both tiers before and after."
+   ],
+   "probes": [
+    "r01_pending_plus_w0301: a pending escape and a W0301 of the checker; expect W0301 and W0313, verdict as main",
+    "s02_a12_off_ok: the form of a12 with `if off() { f() }` after the `resume`; runs clean, old 0; expect W0313 (run-time values), with its before-resume twin s05",
+    "s07_rec_fnvalue_rescue_ok: the function of `h` runs again through a function item value; must keep the fallback with 0 errors (K5c)",
+    "s08_rec_closure_rescue_ok: the function of `h` runs again through a closure body that calls it; must keep the fallback (K5c)",
+    "s09_caller_rescue_ok: a handler of the caller serves the perform; must keep the fallback (K5b)",
+    "s06_test_rescue: a handler in a test block serves the perform; must keep the fallback (K5b), and `weft test` passes",
+    "s04_direct_wrap_rescue_ok: a wrapper closure installs a handler of the effect and runs the kept closure; it faults; expect a rejection or the fallback, never an accept",
+    "k51_param_vec_ok: p/k51 with a function parameter in the `Vec` in place of the print closure; must keep the fallback (K1 fails on `Param`)",
+    "two_copies_one_span_bad: a callee with the form, copied at two calls; expect one W0313 for the span",
+    "kept_no_diag unit test: a kept handler for which `cap_escapes` returns nothing keeps the F17 note",
+    "kept_and_unkept_bad: one function with a kept escape and a second escape that fails K1 (a `Vec` join); expect a rejection, not an accept in scope",
+    "stale_sink unit test: a kept handler of the first view does not fire in the view with the copies when K1 fails there"
+   ],
+   "user_decisions": [
+    "Keep K5 (my opinion: yes). Without K5, s07, s08, s09 and p/k50 become new false positives: they run clean, the old pipeline accepts them, and main accepts them through the fallback. That is a language rule for the user. Main already has this false positive before the `resume` (p/k50b, in scope with W0313); it can go to issue #79.",
+    "For information, or to restrict: on the result-of-perform channel D3 rejects programs that the old pipeline accepts. a12 faults (the open entry R0z8-OUTER-KEEP closes). s02 is clean only by run-time values. Main already rejects the before-resume twins in scope (s05, p/a12b), and the ship rule calls this correct. The other choice is the 'net' option of the design (reject only if the old pipeline rejects too); then a12 stays open."
+   ],
+   "wrong_claims": [
+    "K6, 'a program in scope on main keeps its output byte for byte': wrong. r01 is in scope on main with W0301 only; D3 adds W0313, because the errors of the checker do not exist yet in `emit_each`.",
+    "Section 9 and K5, 'the interpreter looks a handler up by the effect on the stack of the task': not exact. It looks up the lexical handler environment of the closure and takes the first handler whose mark is on the stack. s04 faults with a handler of `Note` on the stack around the run. K5 stays sound; it refuses more than is necessary.",
+    "Section 4, the clean programs that D3 rejects are those where 'the old pipeline rejects too': true only for the direct form. For the result-of-perform channel the old pipeline accepts s02 (clean by run-time values).",
+    "Section 1, '5 files with the F17 reason (first or later reason)': `--reasons` gives only the first pending note of a view, and the escape note comes last. The count is a lower bound for the programs where D3 can act.",
+    "Section 3 K6, the escape 'gets the diagnostic and counts as reported': `cap_escapes` can return no diagnostic, so the two steps are not one step."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:d10b78f1fe33afa5b61b5765d029ce449af750ea30163952d6ae52ab9c8ea119",
+  "agentId": "a251ecf9858c3542f",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "GO-WITH-CHANGES. The real cause is right (the `resume`, not the function value): q01, b02 (direct form), c15 and a12 all give \"pending ... F17\" on main; q01b is in scope with W0313.\nI found no clean program that the old pipeline accepts and that passes K0 to K5 as written. K5 is load-bearing: without it k50 and review/g03_std_log_get.wf (a root handler serves `log`) become new false positives. Keep K5.\nAttacks that failed: a handler around the `resume` in a clause (f01 faults), a later instance of the same handler (h01 faults, main rejects it in scope), an effect of the same name in a module (r04 faults).\nThe interpreter does not look a handler up \"by effect on the stack\": it follows the handler environment (`henv`, `HandleMark::outer`). K5 is conservative for that.\nFour points must change before the build:\n1. K5 cannot be computed in transfer.rs: `Cx` has no `Analysis` (binary_main), and `reentrant` is a private method of `Inst` with private `Needs`.\n2. K6 \"byte for byte\" is false: emit_each sees only fact-generation diagnostics. review/k6_direct_plus_move.wf is in scope on main with W0302 only and gets W0313 too. No accept becomes a reject.\n3. The K1 relaxation of section 10 is not allowed (it can reject a clean program).\n4. K5(a) has no probe.\nD3 with no net rejects the a12 family that the old pipeline accepts; review/r02_a12_cond_ok.wf (clean by a run-time value) is accepted by main today. The user must see this.\nNot checked (no build): that K1 and K4 hold on q01, c15 and a12. Size is M, not S-M. All test programs: /home/user/weft-work/q01/review/ (v.sh prints main, old, both engines).",
+   "blockers": [
+    {
+     "title": "K5 cannot be evaluated where the design puts it (transfer.rs, `rescue_free(cx, h)`)",
+     "detail": "`analysis::transfer::Cx` (transfer.rs line 38) holds p, tys, facts, roots, sums, cycles, hx only. K5(d) needs `binary_main(a: &Analysis)` (factgen/mod.rs 5110), and `hx.no_runtime` is set only after the analysis (mod.rs 1002). K5(c) names `reentrant` (instantiate.rs 4219): it is a private method of `Inst` and reads `self.needs` (`struct Needs`, private, built by `Needs::of(p, tys)`). So the helper needs data that the transfer functions do not have. K5 is a property of (program, handler) only: it must be computed in factgen (the last step of `emit_each`, where `input.analysis` and `input.built` are at hand), with `Needs::of` and the reentrant test made reachable. `factgen/instantiate.rs` is then a changed file (not in section 6), and it is a file that C10, Z4C, NREF and RCODE can touch.",
+     "confirmed": true,
+     "program": ""
+    },
+    {
+     "title": "K6 is not inert as stated: a program in scope on main gets a new W0313",
+     "detail": "At the last step of `emit_each` (mod.rs 223 to 248) `input.diags` holds only the fact-generation diagnostics of the bodies (W0204, kept_escapes, cap_escapes, W0314). The errors of the Datalog check come later in weft-check; `inf.diags`, W0701 and the typeck errors are added later too. So \"no error in the diagnostics of the view\" does not see them. Shown on main: k6_direct_plus_move.wf is IN SCOPE (pending rule, `check_pending`: the ir view has W0302) and prints W0302 only; the old pipeline prints W0302 + W0313. With D3 it prints W0302 + W0313. k6_a12_plus_move.wf: main and old print W0302; D3 adds a W0313 that the old pipeline does not give. For the form with copies, the result moves from the rule G view to the view with the copies. No accepted program changes (a program with an unreported pending escape is accepted on main only through the fallback: the F17 reason is not a `copy_reasons` reason, so `Pending::copy` is None). So this is not a ship-rule blocker by itself, but the claim \"byte for byte\" and the planned inert test (as `ir_z1_inert.rs`) are wrong, and gate baselines of probes that are in scope through the pending rule can change. The design must restate K6 (see changes).",
+     "confirmed": true,
+     "program": "/home/user/weft-work/q01/review/k6_direct_plus_move.wf"
+    },
+    {
+     "title": "K5(a) is load-bearing and has no probe: a root handler serves the dead capability",
+     "detail": "g03_std_log_get.wf: a local `handle log`, a clause of `Get` inside it makes `|| log.info(\"x\")`, the clause of `Run` outside runs it after its `resume`. Run on both engines: clean (\"info: x\", the root handler). Old pipeline: 0 errors. Main: 0 errors through the fallback (pending F17). It passes K0 to K4, K5(b), K5(c), K5(d). Only K5(a) stops D3. If K5(a) is left out or reads the wrong flag, this is a new false positive. The probe list of section 7 has no standard-effect program. The interpreter flag is `is_std` of the effect (weft-interp machine/effects.rs 1412); the builder must find the same property in the IR.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/q01/review/g03_std_log_get.wf"
+    },
+    {
+     "title": "The K1 fallback of section 10 (\"count only the values that have an app at the node\") can reject a clean program",
+     "detail": "A value with no app at the node (`Param`, `Unknown`, `Capture`, an item) can be the value that runs at run time. Then the node is clean and D3 would fire. Strict K1 (each value of the callee operand is a `Closure` with a passing app) is the only form that the soundness claim covers. If strict K1 fails on the row (the copy of `mk` keeps closure c2 and its body b9 with `perform Local(_1.0).run(copy _2)` of a parameter in the copied program; I saw it with WEFT_INST_PRINT=1), the row stays open and the design comes back for review. No relaxation in the build.",
+     "confirmed": false,
+     "program": "/home/user/weft/tests/gate/probes/fixes/r0kb2/q01_85_after_resume_bad.wf"
+    }
+   ],
+   "changes": [
+    "Move K5 out of the transfer functions. The analysis records per node (body, block) only: pass or fail of K0 to K4, and the set of handlers of the values. The last step of `emit_each` computes K5 once per handler (program, `Needs::of`, the reentrant test, `binary_main(input.analysis)`), only when an unreported pending escape (h, false) exists. Add `factgen/instantiate.rs` to the changed files and tell the stages C10, Z4C, NREF and RCODE.",
+    "K5(c): refuse (fail-closed) when the site of h has no function (`top_fn` gives None: a test body). Put a doc comment on `reentrant` that Q01 depends on its conservative arms (a function value that names the function, a closure body that calls it), so that C10 does not relax it silently.",
+    "K5(b): keep the count over `Program::handlers` with the originals and the copies (the copies push new handler decls, instantiate.rs 4712 to 4715, and the originals stay, so a copied handler always refuses: keep that, do not add a 'this body never runs' exception). Narrow the exemption: a handler inside the handled body of h is exempt only if the way from its site to the handled body of h has no closure body. a12 still passes.",
+    "K5(a): refuse each standard effect (the property behind `is_std`), also with `no_runtime`. Add the probe g03.",
+    "K1 stays strict. No 'values with an app' form. An app whose closure is not a value of the callee operand (c15: the nested app of f1 under g) is ignored for K1: it must not set the flag to false, and it must not be enough by itself.",
+    "Restate K6 with what the code can do: (1) a program that main accepts in scope has no unreported pending escape, so it does not change; (2) a program that main rejects in scope stays rejected, and can get one more W0313 (and, with copies, the diagnostics of the view with the copies in place of the rule G view); (3) all other changes are programs that go to the old pipeline on main. Scope the inert test to (1) and (2). Either keep the filter on `input.diags` and document that it sees fact-generation diagnostics only, or drop it.",
+    "Exit criterion for the build: an ev diff of tier 1 and tier 2 over ALL files (not only the 5 F17 fallbacks: also the files in scope through the pending rule). Each file whose IR codes change must fault, or the old pipeline must reject it, or it has a ledger entry that names the run-time value. The tier-2 evidence of the design is weak: `t2-fb.tsv` has 9 timeouts (exit 124) and only the first note.",
+    "Keep the order of the `caps.is_empty()` branch of `check_cap_apps`: the `hx.escapes` early `continue` first, then `note_pending_escape(h, false)` as main, then the record of D3. The `Err(later)` for a.closure None or `capture_handler` None stays.",
+    "Say in the design that D3 fires in each caller of `emit_each`: the view with the copies in `factgen::run`, `kont_view`, `rest_view`, the `--reasons` path. In `rule_g` the diagnostic is dropped (it is not in `body_diags`): say so. `components` still refuses each pending escape (mod.rs 3045), so the fact oracle checks nothing: confirm with fo.sh on q01, c15, a12 that the result is a skip, not a failure.",
+    "Do K1 in `call_value` with a small helper after `value_out` if possible, not through a new parameter of `note_multi_apps` and `check_cap_apps` (4 call sites; RCODE and C16 work on the same functions).",
+    "Evaluate K4 against the final `kept_caps` at the end of the run (the table only grows in a run), not at each visit: it does not depend on the order of `post_seeds` and the visits then. `fresh_handlers` must not carry `kept` or `kept_caps` to the next run (it carries `escapes`, `dyn_rows`, `real_rows` only: keep that).",
+    "Rename the rule. 'D3' is already a fallback reason (a clause that gives a function value back) and a decision label in docs/ir.md. Use 'rule D, form 3 (kept across the resume)' or the names R-KEPT-*.",
+    "Ledger: expect `sig` entries too (a program that leaves the fallback takes the signatures of the `ir` inference, as Z8 had), and an FP-IR entry for each run-time-value twin. Remove `R0z8-OUTER-KEEP` only if a12 really closes. Size: M."
+   ],
+   "probes": [
+    "q22_std_effect_ok (review/g03_std_log_get.wf): a dead capability of a local `handle log`; the root handler serves it; clean; old 0; must stay a fallback (K5a).",
+    "q23_a12_cond_ok (review/r02_a12_cond_ok.wf): the a12 channel, the closure performs under `if off()`; clean; old 0; main 0 (fallback); expected W0313 in scope: pin it and give it a ledger entry (run-time value).",
+    "q24_get_channel_bad (review/r01_get_variant_bad.wf): the closure comes from a clause of another effect `Get`; faults; old 0 (an old miss as a12); expected W0313 in scope.",
+    "q25_plus_error_bad (review/k6_direct_plus_move.wf and k6_a12_plus_move.wf): the row form and the a12 form with a W0302 in another function; pins the new K6 text (main: in scope, W0302 only).",
+    "q26_later_instance_bad (review/h01_later_instance_ok.wf, it faults): the clause keeps `|| f()` in a local of the site and the next turn of the loop runs it under a new instance of the handler; main: W0313 in scope, old 0; must not change.",
+    "q27_clause_reentry_bad (review/f01_clause_reentry_ok.wf, it faults): the handlers are in a clause that resumes inside the handled body of `Note`; main: fallback (KONT, then F17); old 0; pin the result (no rescue by a handler around a `resume`).",
+    "q28_test_body_ok: the form in a `test` block, or with a `test` block that installs a handler of the effect; refusal (K5c with no function, K5b).",
+    "q29_copied_handler_ok: the function of h gets a copy at its call (two handler decls of the effect); refusal K5(b), result of main.",
+    "q30_rec_value_rescue_ok: k90 with the a12 channel where the second run of the function comes through a function value and through a closure body (the two other arms of `reentrant`); clean; refusal K5(c).",
+    "q31_inside_closure_handler_ok: a handler of the effect in a closure body inside the handled body of h; refusal with the narrowed exemption.",
+    "q32_generic_bad (review/g04_generic_direct.wf): the direct form in a generic function called with two types; faults; pin: rejected in scope or refusal, never accepted.",
+    "q33_nested_app_bad: c15 where g runs f1 and a print closure; faults; K1 reads only the values of the callee operand.",
+    "q34_kont_first_view: the first view is pending for KONT and the view with the copies has the kept escape (b16 after Z4C); pins D3 in `kont_view`.",
+    "unit r0zq01::and_over_visits: a node whose value set grows from the `Note` closure to the `Note` closure and a print closure in a later visit; no W0313.",
+    "fo check: fo.sh on q01, c15, a12 after the build gives 'not checked' (a pending escape), no failure."
+   ],
+   "wrong_claims": [
+    "Section 9: \"The interpreter looks a handler up by the effect on the stack of the task\". Wrong. review/h01_later_instance_ok.wf faults on both engines while a live instance of the same handler is on the stack. The lookup follows the handler environment (`henv` of the frame, `HandleMark::outer`, weft-interp machine/effects.rs): the outer chain of the dead handler at its install. k04, k50, k90 fit that. K5(b) is more conservative than needed, which is safe.",
+    "K6: \"a program in scope on main keeps its output byte for byte\". Wrong: review/k6_direct_plus_move.wf (in scope on main, W0302 only) gets W0313 too. `emit_each` cannot see the errors of the Datalog check.",
+    "Section 5, row 'run-time values': \"rejected in scope (old rejects too)\". True for the row-25 channel (k07, k81). False for the a12 channel: review/r02_a12_cond_ok.wf is clean, old 0 errors, main 0 errors, and D3 rejects it.",
+    "Section 8: \"No decision of the user is necessary\". By the scout brief, a rule that rejects programs that the old pipeline accepts goes to the user. D3 with no net does that for a12, r01 (they fault) and r02 (clean by a run-time value).",
+    "Section 6: `rescue_free(cx, h)` in `analysis/transfer.rs`. Not possible with `Cx` as it is; `factgen/instantiate.rs` is missing from the changed files.",
+    "Section 1: \"Tier 2: none of the 29 census files has F17 as its first note\". The evidence does not carry it: 9 of the 29 rows of t2-fb.tsv are timeouts (exit 124), only the first note is read (q01 has F17 as a later note), and files in scope through the pending rule are not in the list.",
+    "Size S-M (about 200 lines). With K5 in factgen, `Needs` made reachable, the sinks at the emit sites, the restated inert test and about 30 probes it is M."
+   ],
+   "user_decisions": [
+    "D3 with no Z1 net rejects in scope the a12 family, which the old pipeline accepts: a12_outer_keep_bad and review/r01_get_variant_bad.wf fault (old holes, ledger R0z8-OUTER-KEEP closes); review/r02_a12_cond_ok.wf is clean only by a run-time value and main accepts it today. My recommendation: accept. The ship rule calls that rejection correct, and main applies the same rule before the `resume` (a12b, review/r03_a12_node_cond_ok.wf: old 0, IR W0313, clean run). The other choice is the 'net' option of section 8: then a12 stays open.",
+    "Drop K5: my opinion is NO, keep K5. Without it k50_a12_outermost and review/g03_std_log_get.wf are rejected. Both are clean with no run-time-value excuse, and the old pipeline and main accept both. That is a new false positive under the ship rule unless the user changes the language rule.",
+    "For R3, not for this stage: a program that K5 refuses (a perform through a dead capability that an outer handler or a root handler serves) can never get full facts, because the facts name the handler of the capture and the interpreter follows the handler environment. To reach 0 fallbacks the user must choose: W0313 for these programs (a rule that rejects clean programs), or a runtime that faults at a perform through a dead capability, or facts that model the outer chain."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

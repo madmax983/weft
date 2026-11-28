@@ -1,0 +1,11 @@
+// Finding 4h (RCODE root/made_bad, root R1m). In scope on main. Both pipelines
+// accept it, and the run reads a dangling reference. The code is a closure that
+// the callee `mkc` makes. It holds `&v[0]` across `x()`, and `x` pushes to the
+// same vector. The facts of the closure body are in `mkc`, which cannot name `w`.
+fn mkc(v: &Vec<u64>) -> fn(fn()) { |x: fn()| { let r = &v[0]; x(); print(r) } }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = mkc(&w)
+    g(|| w.push(3))
+}

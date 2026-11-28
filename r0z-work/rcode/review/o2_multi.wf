@@ -1,0 +1,15 @@
+effect Pick { multi fn pick() -> bool }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let b = pick()
+        mid(|x| x(), || {
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+            w.push(2)
+        })
+    }
+}

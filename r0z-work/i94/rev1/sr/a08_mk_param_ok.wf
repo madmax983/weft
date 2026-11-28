@@ -1,0 +1,12 @@
+// A closure made by a callee from its reference parameter, returned to the body.
+effect C { multi fn c() -> bool }
+fn mk(v: &Vec<u64>) -> fn() -> usize { || v.len() }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let g = mk(&n)
+        let b = c()
+        n.push(1)
+        print(g())
+    }
+}

@@ -1,0 +1,8 @@
+// red: the known value takes a reference into its capture from a call and the closure pushes to the capture while the task reads.
+fn apply(f: fn()) { f() }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || { let r = first(&v); print(r) }
+    apply(|| { scope { s => s.spawn(h); v.push(4) }; () })
+}

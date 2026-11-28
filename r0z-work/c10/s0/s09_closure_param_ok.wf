@@ -1,0 +1,3 @@
+// c10 probe (the self form, in scope): the closure of `y` has a parameter.
+fn y(n: u64, f: fn(fn(u64))) / async { if n > 0 { f(|m| y(m % n, f)) } }
+fn main() / async { y(2, |g| { g(1); g(0) }) }

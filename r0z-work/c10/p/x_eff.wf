@@ -1,0 +1,4 @@
+effect Log { fn log(x: u64) }
+fn y(n: u64, f: fn(fn() / Log) / Log) / Log { f(|| f(|| log(n))) }
+fn main() / async { let c = [0]
+ handle { y(2, |g| scope { s => s.spawn(g); () }) } with Log { log(x) => { c.push(x); resume(()) } } }

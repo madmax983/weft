@@ -1,0 +1,15 @@
+// The clean twin of w3 with one read: main accepts it (the fallback, old 0 errors?).
+effect Run { fn run(g: fn()) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &a[0]
+        let fs = Vec.new()
+        fs.push(|| run(|| print(r)))
+        let f0 = fs[0]
+        f0()
+        a.clear()
+    }
+}

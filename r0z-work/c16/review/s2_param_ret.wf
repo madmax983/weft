@@ -1,0 +1,19 @@
+effect Run { fn run(g: fn()) }
+fn main() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let n = 1
+        let k = |x: i64| { if x > 1 { return x + n }
+            run(|| print(0))
+            x }
+        print(k(5))
+        n = 10
+        print(k(1))
+        let i = 0
+        while i < 3 {
+            let n = i
+            print(k(n + 1))
+            i += 1
+        }
+    }
+}

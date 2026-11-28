@@ -1,0 +1,18 @@
+struct R { items: Vec<u64>, n: u64 }
+effect GetBox { fn get_box() -> Rc<R> }
+effect PeekR { fn peek_r() -> &Vec<u64> }
+fn apply(f: fn()) / async { f() }
+fn par() / GetBox, PeekR, mut(R), async {
+    let m = peek_r()
+    let c = get_box()
+    let h = || c.items.push(2)
+    let g = || { scope { s => s.spawn(h) }; () }
+    g()
+    print(m[0])
+}
+fn main() / mut(R), async {
+    let b = Rc.new(R { items: [1], n: 0 })
+    handle GetBox { fn get_box() { resume(Rc.clone(&b)) } } in {
+        handle PeekR { fn peek_r() { resume(&b.items) } } in par()
+    }
+}

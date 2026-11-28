@@ -1,0 +1,14 @@
+effect Get { fn get(g: fn()) -> fn() }
+fn give(h: fn()) -> fn() / Get { let k = || get(h)
+    k() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Get { fn get(g) { resume(|| v.clear()) } } in {
+        let r = &v[0]
+        let f = give(|| print(0))
+        f()
+        print(r)
+    }
+}
+fn main() { outer() }

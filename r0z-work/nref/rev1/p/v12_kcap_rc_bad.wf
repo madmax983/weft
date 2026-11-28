@@ -1,0 +1,8 @@
+// rev1: as v08 with an rc handle that the local closure makes, and a known value that pushes to the Vec.
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { let c = Rc.new(R { items: [1] }); let r = &v[0]; scope { s => s.spawn(f); c.items.push(1) }; print(r) }; k(h) })
+}

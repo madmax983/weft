@@ -1,0 +1,16 @@
+// One closure whose body calls a callee that performs (no perform in the closure body).
+effect Run { fn run(g: fn()) }
+fn helper(r: &u64) / Run { run(|| print(r)) }
+fn mk(r: &u64) -> fn() / Run { || helper(r) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let keep = || print(0)
+    handle Run { fn run(g) { keep()
+        keep = g
+        resume(()) } } in {
+        let f0 = mk(&a[0])
+        f0()
+        f0()
+    }
+}

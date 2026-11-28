@@ -1,0 +1,20 @@
+effect Dummy { fn dummy() }
+effect Tick { fn tick() }
+fn run(v: &Vec<u64>) {
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            handle Dummy { fn dummy() { resume(()) } } in { dummy() }
+            print(v.len())
+        } } in {
+        tick()
+        print(v[0])
+    }
+}
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    run(&v)
+    run(&v)
+}

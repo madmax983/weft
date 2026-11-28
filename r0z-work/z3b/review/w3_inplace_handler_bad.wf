@@ -1,0 +1,17 @@
+// One closure made in place (no callee), in a `Vec`, in a handled body. The
+// referent changes before the run. Main: the fallback, and the OLD pipeline
+// rejects it (it knows the captures of a closure made in place).
+effect Run { fn run(g: fn()) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &a[0]
+        let fs = Vec.new()
+        fs.push(|| run(|| print(r)))
+        let f0 = fs[0]
+        a.clear()
+        f0()
+    }
+}

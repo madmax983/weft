@@ -1,0 +1,2 @@
+fn st<T>(x: T, out: &Vec<T>) { out.push(x) }
+fn main() { let v = [1]; st(5, &v); print(v.len()) }

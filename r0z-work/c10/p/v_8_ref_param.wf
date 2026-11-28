@@ -1,0 +1,3 @@
+fn y(v: &mut Vec<u64>, f: fn(fn())) { v.push(1); f(|| y(v, f)) }
+fn main() { let w = [1]
+ y(&mut w, |g| ()) }

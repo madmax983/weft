@@ -1,0 +1,15 @@
+effect Tick { multi fn tick(b: bool) }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick(b) {
+            let f = if b { || resume(()) } else { || print(0) }
+            f()
+            print(v.len())
+            resume(())
+        } } in {
+        let r = &v[0]
+        tick(true)
+        print(r + 1)
+    }
+}

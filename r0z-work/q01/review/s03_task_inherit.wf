@@ -1,0 +1,8 @@
+effect Note { fn note(x: u64) }
+fn main() {
+    handle Note { fn note(x) { print("h", x); resume(()) } } in {
+        scope |s| {
+            s.spawn(|| note(1))
+        }
+    }
+}

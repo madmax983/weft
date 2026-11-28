@@ -1,0 +1,16 @@
+// Finding 1b (census D, R-VIFACE, the plain `rc` form). In scope on main.
+// A dangling reference. The callee has no task and no closure.
+// `par` holds a reference into the `rc` object while it runs `h`. `h`
+// pushes to the same object through a clone of the handle.
+// Both pipelines accept the program. The summary oracle (A3) fails.
+struct Cache { w: Vec<u64> }
+fn par(h: fn(), c: Rc<Cache>) {
+    let r = &c.w[0]
+    h()
+    print(r)
+}
+fn main() {
+    let c = Rc.new(Cache { w: [1] })
+    let d = c.clone()
+    par(|| d.w.push(2), c)
+}

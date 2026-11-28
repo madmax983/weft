@@ -1,0 +1,22 @@
+// Kont closures in a Vec in a clause frame that an outer multi copies.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let acc: Vec<u64> = Vec.new()
+    handle Pick {
+        fn pick() {
+            let ks: Vec<fn(u64) -> ()> = Vec.new()
+            ks.push(|x: u64| resume(x))
+            let b = choose()
+            let k = ks[0]
+            if b { k(1) } else { k(5); k(10) }
+        }
+    } in {
+        acc.push(pick())
+        print(acc)
+    }
+    0
+}
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in { let r = run() }
+}

@@ -1,0 +1,20 @@
+// o95 probe (ok, class R): a task lives while the clause runs. Main fails A5 here.
+effect Tick { multi fn tick() -> u64 }
+effect Look { fn look(x: u64) }
+effect Mid { fn mid() }
+fn main() / async {
+    let out: Vec<u64> = Vec.new()
+    handle Tick { fn tick() { resume(1) } } in {
+        handle Look { fn look(x) { out.push(x)
+            resume(()) } } in {
+            let a = tick()
+            scope { s =>
+                let t = s.spawn(|| 5)
+                handle Mid { fn mid() { resume(()) } } in { look(a) }
+                let b = t.join()
+            }
+            a
+        }
+    }
+    print(out)
+}

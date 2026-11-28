@@ -1,0 +1,20 @@
+// Two locals. The clause keeps the RESULT of the run of its parameter. The
+// kept value runs after the handled body, after the clear of `b`.
+effect Run { fn run(g: fn() -> fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| || print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    let keep = || print(0)
+    handle Run { fn run(g) { keep = g()
+        resume(()) } } in {
+        let f0 = mk(&a[0])
+        let f1 = mk(&b[0])
+        f0()
+        f1()
+    }
+    b.clear()
+    keep()
+}

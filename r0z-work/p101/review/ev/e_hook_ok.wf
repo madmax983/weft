@@ -1,0 +1,9 @@
+struct Hook { f: fn(), d: &Vec<u64> }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    u.push(1)
+    let g = |h: Hook| { let r = &h.d[0]; let k = h.f; k(); print(r) }
+    g(Hook { f: || u.push(3), d: &w })
+}

@@ -1,0 +1,90 @@
+[
+ {
+  "verdict": "SHIP-WITH-FIXES",
+  "findings": [
+   {
+    "severity": "should-fix",
+    "title": "Probes named for R-SELF-ESCAPE (field, Vec, result, wrapper) only exist with a once value, so R-SELF-ONCE refuses them first",
+    "detail": "R-SELF-ONCE refuses every program that has a `once` closure. So in r13_escape_{field,vec,result,wrapper,op_arg,local,arg}_once_bad, `self_code` returns None, `reentry` stays empty and `escape_scan` never runs. The unit test agrees: it lists these probes under 'the definition side refuses: no skip'. Design v2 section 5 asked for an escape probe for each form, each with a once twin. Only local and arg have a probe without a once value (r13_escape_local_ok, r13_escape_arg_ok). So R-SELF-ESCAPE through a field, a Vec, a result and a tuple has no probe and no counter test. I wrote twins with an inert value and no once value: rev1/rt/m/m05_field_inert.wf, m06_result_inert.wf, m07_spawn_arg_inert.wf, rev1/rt/e/e09_inert_via_vec_ok.wf, plus capturing-value forms e01..e08. All stay pending on the stage (fail-closed), and the e* forms are 'held' as on main. Fix: add these as probes, and add them to `the_counts_tell_the_two_sides_apart` with `escapes > 0`. The op-arg form needs a handler, so R-SELF-NOHANDLER always covers it; say that in its comment.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/c10/rev1/rt/m/m05_field_inert.wf"
+   },
+   {
+    "severity": "should-fix",
+    "title": "The worklist re-run of R-SELF-VALUE (n17) is tested only with once values, which R-SELF-ONCE refuses",
+    "detail": "n17_mutual_caller_once_bad and n17_mutual_caller_once_rev_bad say they test R-SELF-VALUE through the worklist ('the worklist runs z again'). Both have a once closure, so R-SELF-ONCE refuses them, and the growth of `reentry` in `Inferred::join` that makes the callers in the component run again has no test. Twins with a non-inert value that is not once: rev1/rt/m/m01_mutual_reader_value.wf and m02_mutual_reader_value_rev.wf (z calls y with `|g| { print(c); g() }`, in the same component). Both are pending on the stage (fail-closed), but no counter shows which note does it. Add them as probes with a `values > 0` count test.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/c10/rev1/rt/m/m01_mutual_reader_value.wf"
+   },
+   {
+    "severity": "nit",
+    "title": "Probe head comments that do not match the verdict or the mechanism",
+    "detail": "(a) n17_mutual_caller_ok says '(the definition side, in scope)', but it is pending: it is not in IN_SCOPE, and --reasons gives NESTED_TASK_RUN. (b) r19_value_local_task_ok says 'the use side, in scope', but it is pending. (c) These probes have a once value and name R-SELF-VALUE or R-SELF-ESCAPE, but R-SELF-ONCE decides them: r01_once_bad, r01_once_one_run, r06_pass_on_once_bad, r07_wrap_once_bad, r12_once_pure_row_bad, r13_*_once_bad, r18_test_block_once_bad, r23_inner_once_value_bad, n17_mutual_caller_once_bad, n17_mutual_caller_once_rev_bad. (d) n25 ('in scope or R-SELF-CAP') and r20 ('in scope or as main') do not state one expected verdict; both are pending. Fix the comments so each one names the refusal that actually decides the probe.",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "c10_spawn_row: the HOLE row in ev comes from memory exhaustion, not a fault; the ending variants are clean",
+    "detail": "The claim checks out. `fn y(f) { f(|| y(f)) }` with `|g| scope { s => s.spawn(g); () }` never ends, and each level allocates a task. Under `ulimit -v 4000000` the IR engine aborts with 'memory allocation of 161412 bytes failed' (exit 134). Without a limit, ev records exit 137 (SIGKILL from the OOM killer, not timeout's 124), and the ev script reads that as 'the run stopped with no verdict'. In the earlier runs of the builder the same row was nofault/timeout on both binaries, so the verdict depends on the memory and load of the machine. Variants that end are clean on both engines and pass the fact oracle in all 3 configurations: rev1/rt/t/t01_spawn_row_ending.wf (40 levels, one spawn), rev1/rt/p/b01_deep_spawn_ok.wf (6 levels, two spawns). Mark the row as not-runnable, or take it out of the ev list, so that it does not show as a HOLE.",
+    "confirmed": true,
+    "program": "/home/user/weft-work/c10/p/c10_spawn_row.wf"
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Main has it too: the fallback misses a race when a capturing value goes through a struct field to code that runs it at two levels",
+    "detail": "x04: `struct H { h: fn(fn()) }; fn k(f: fn(fn())) / async { f(|| f(|| ())) }`; main: `let w = [1]; let b = H { h: |g| scope { s => s.spawn(g); s.spawn(|| w.push(2)); () } }; k(b.h)`. Both binaries are pending (NESTED_TASK_RUN), and the old pipeline gives 0 errors. Both engines report a data race at (1,1) and in the other configurations. With a local in place of the field, the old pipeline gives W0405 and W0403 (x03). The recursive twin x02/a07 (`y(2, b.h)`) is fb-miss on main and on C10. Not new and not blocking, but it is a hole that must be fixed (#78).",
+    "confirmed": true,
+    "program": "/home/user/weft-work/c10/rev1/rt/x/x04_field_nonrec_two_levels.wf"
+   }
+  ],
+  "signatures": [],
+  "summary": "Red team on the built binaries (weft-c10 against weft-main at a52814d). About 75 adversarial programs in /home/user/weft-work/c10/rev1/rt/{p,e,m,t,x,r}. Areas: Kept-cell writes and loans across the node; a mutable borrow held across the node; detach; inner closures that capture g; values with locals, tasks, sim.run, with_timeout and abort; joins; deep recursion; two callers on tasks; linear values with on abort across the node; rc and Box; methods; nested twins; mutual recursion; escapes through Vec, field, tuple, result, argument, local and a spawned closure; test blocks.\nI ran ev.sh with both binaries on 52 of them, and fo.sh (3 configurations) on the ones that come into scope. Results: no new HOLE, no new FP-IR, no lost diagnostic, no difference between the engines, 0 fact-oracle failures (about 25 programs newly in scope, up to 380 frames). Each refusal I reached was fail-closed: the stage stays pending as main does.\nCode review of reentry.rs, the transfer and callgraph hooks, clause::alone and the factgen readers. The conditions match the design. kont_view and rest_view read the main list. The thread-locals are safe: FORMS is cleared at each infer, NOTES before each emit_parts and taken per function. The whole analysis runs on one thread (on_large_stack), and a mismatch between threads could only add notes, never drop them.\nc10_spawn_row: the HOLE is memory exhaustion (OOM, exit 137 / allocation failure); the variants that end are clean and pass the fact oracle.\nFixes: probes for R-SELF-ESCAPE (field, Vec, result) and for the n17 worklist re-run, with no once value (today R-SELF-ONCE decides all of them first); correct head comments (n17_mutual_caller_ok and r19 say in scope but are pending; the once probes name the wrong rule). One gap that main has too: x04, a capturing value in a struct field that runs at two levels; the fallback misses the race.\nNo ledger entry needs a signature. Memory used: the user rule that every hole found is a gap to list, also when main has it (note close-found-holes)."
+ },
+ {
+  "verdict": "SHIP-WITH-FIXES",
+  "findings": [
+   {
+    "severity": "must-fix",
+    "title": "A program with the self form and an unrelated in-scope hole of main moves from held to HOLE (a lost diagnostic); only the `once` form of this class is closed or listed",
+    "detail": "Before C10, the NESTED note of `y` kept the program pending, the IR found no error, and the old pipeline rejected it. With C10 the program is in scope, and main's own in-scope hole elsewhere in the program shows. R-SELF-ONCE closes only the W0502 form (s11). I confirmed the same move for four other main holes from /home/user/weft-work/holes (f02c lost W0312, f04d lost W0312+W0405, f14 lost W0312, f03 lost W0204+W0301). Each one is `y(2, |g| g())` with the self form, added to the hole program. ev main->c10 gives held->HOLE for all four. The holes alone are HOLE on both binaries. Programs: /home/user/weft-work/c10/rev1/h/h01_self_plus_f02c.wf, h02_self_plus_f04d.wf, h03_self_plus_f14.wf, h04_self_plus_f03.wf (ev: /home/user/weft-work/c10/rev1/ev-h-main.tsv, ev-h-c10.tsv). Under decisions/c10.md this is 'an old hole in another place: list it', so it does not block. But the docs say 'No new false positive and no new hole' and 'No row goes from held to HOLE', and issue-78-note.md lists only the `once` form. Fix: say in 'C10 as built', r0z-census and the #78 note that each lost-diagnostic hole of main that is in scope (holes/REPORT.md 2c, 2d, 3, 4b, 4d-4g, 5c and others) becomes reachable in a program that also has a self form. List these four programs. The coordinator must decide if R-SELF-ONCE stays a one-class exception, or if these combinations get probes. A probe would be a lost-fault blocker of the gate, as s11 was.",
+    "program": "/home/user/weft-work/c10/rev1/h/h01_self_plus_f02c.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "should-fix",
+    "title": "R-SELF-ONE and invariant I1 ('g goes only to the node') do not hold for a closure in a struct field or a Vec",
+    "detail": "one_flow refuses a local `g` that goes to two nodes (d03), but it accepts `g` through an aggregate. d01 (`f(v[0])` with `v = [|| y(..)]`) and d02 (`f(b.h)`) are in scope. So are d09 (`f(b.h); f(b.h)`, two nodes with the same closure) and d10 (`f(b.h)`, then `y` spawns `b.h` two times in its own scope). I found no fault. fo.sh passes 3 of 3 configurations on d01, d02, d09 and d10. d06 and d08 (y writes the Kept cell while its own task runs g) get a correct W0405, as on main. But the design proof (I1), docs/ir.md 6.4 ('its literal goes into one local whose one read is the node') and the reentry.rs doc of R-SELF-ONE state a condition that the code does not enforce. Fix: tighten the check (a direct local only), or correct the proof and the docs (the proof must then cover runs of g by Y outside the node). Add d09 and d10 as probes. Programs: /home/user/weft-work/c10/rev1/d/",
+    "program": "/home/user/weft-work/c10/rev1/d/d10_field_node_and_spawn.wf",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "Stale paths in doc comments",
+    "detail": "The doc of `Summary::reentry` in summary.rs names `transfer::self_code` and `transfer::reentry_args`, but both are in `analysis::reentry`. The design names `transfer::self_counts`, but the code has `reentry::self_counts`. The first line of the doc of `reentry_args` is about 190 characters long (rustfmt does not wrap it). rustdoc passes, because the paths are not links.",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "The thread-local FORMS is cleared only at the start of callgraph::infer",
+    "detail": "`note_skip` also adds forms during the final emit, and `is_self_call` reads FORMS outside infer. Each emit path I found (run, emit_each, components_of, reasons, rule G) calls infer_rows/infer first, so no stale form leaks between programs or between the check and the fact oracle. NOTES are keyed by FnId and cleared before each emit_parts. A clear at the end of factgen::run, or a key per program, would make this robust against a future emit path that does not call infer.",
+    "confirmed": false
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Lost-diagnostic holes of main in scope (they are the root of finding 1)",
+    "detail": "main has it too. The smallest programs: /home/user/weft-work/holes/f02c_n01_direct.wf (W0312), f04d_callee_closure_starts_task.wf (W0312, W0405), f14_slot_order_old1.wf (W0312), f03_scope_cap_leaves_fn.wf (W0204, W0301). Each is HOLE on main and on C10. holes/REPORT.md lists them and their stages, so C10 does not need to change them. They are listed again because C10 makes them reachable in more programs.",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "Process: the gate binary writes to its compiled-in worktree path, not the working directory",
+    "detail": "I ran gates-t1.sh from an export copy (rev1/wt) so that the worktree would not change. The binary wrote manifest-tier1.tsv, oracle-ast.tsv, oracle-ir.tsv and baseline-tier1.jsonl into /home/user/weft-wt/c10/tests/gate. The content was byte-identical: `git status` stays clean, and only the mtimes changed. Later reviewers must know this.",
+    "confirmed": true
+   }
+  ],
+  "signatures": [
+   "No signature is needed: the stage ledger diff (tests/gate/ledger.toml) has no lost-clean entry. It has 'changed' entries for c04 (W0314: old 2x, ir 1x) and n09_ref_param_bad (W0405/W0403), and one 'sig' glob entry for fixes/r0zc10. Each entry has the right class, and each matches the gate report rows 661-663."
+  ],
+  "summary": "Verdict: SHIP-WITH-FIXES. Both must-fix items are documentation or design statements. I found no new hole in the self-form mechanism.\n(a) The commit checks out: HEAD dc4f80c, tree 0cca496, parent a52814d, the right trailer. sha256 of `git diff a52814d -- crates/*/src` = adb7205c...7cbb = BUILT_FROM. The last amend (01:59) changed only docs and the gate TSVs after the build; the source is the same as the gated tree 3d390f1.\n(b) Source diff: no unwrap, unsafe or expect. self_code, inert_value and escape_scan fail closed. escape_scan covers every StmtKind and TermKind operand, and Const::Fn cannot nest. reentry reaches each summary path. R-SELF-ALONE gives main's list to each reader except the 4 decision points. Unit tests r0zc10 (6) separate the two sides with counters.\n(c) I re-ran gates-t1 through the slot: identical to the builder's report. 0 blockers, all = 5028/63/429/1/0/165/151/770 of 6607. sigdiff: 0 with no entry. Fact oracle: 0 failures (1909 pass). t2 counts are the same as main (i94); 54721 programs in scope against 54719. The tier-2 copy of c10.wf comes into scope (checked). The census diff is the 26 probes plus c10.wf only.\n(d) The ledger is right. It has no lost-clean entry, so there is nothing to sign.\n(e) The docs are mostly true and complete. The handoff and the ADRs did not change. They need the two corrections: finding 1 (the held->HOLE class) and finding 2 (R-SELF-ONE and I1).\n(f) CI: fmt, clippy, doc and test (1750 pass, 5 ignored) ran on the identical source after the gate wrote the TSVs, so exports_parity saw the new manifest rows. weft-check did not change, so the release agreement test is not affected. I did not measure coverage; risk is low.\np/c10_spawn_row: `y` has no base case and calls itself with no end, so the runs are killed (exit 137) and ev reads that as a fault. It is not a hole. The ending variants a01 and a02 are nofault and pass fo.\nAttacks with no fault: values in a field, a Vec or an inner closure; item values; a method form; nested twins; mutual recursion; test blocks; a library package; Kept readers; results.\nMy programs: /home/user/weft-work/c10/rev1/{a,b,d,h,pkg}."
+ }
+]

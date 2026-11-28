@@ -1,0 +1,6 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |d: &Vec<u64>, x: fn()| { let r = &d[0]; x(); print(r) }
+    g(&w, || w.push(3))
+}

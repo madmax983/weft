@@ -1,0 +1,7 @@
+effect Grow { fn grow() }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let w = |h: fn()| { let r = &v[0]; h(); print(r) }
+    handle Grow { fn grow() { v.push(2); resume(()) } } in w(|| grow())
+}

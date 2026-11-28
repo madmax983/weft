@@ -1,0 +1,16 @@
+// R-KEPT-SOLE: the value of `run` is a function parameter of a caller.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn off() -> bool { false }
+fn work(p: fn()) {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                if off() { run(f) } else { run(p) }
+            }
+        }
+    }
+}
+fn main() { work(|| print(3)) }

@@ -1,0 +1,14 @@
+effect Pick { multi fn pick() -> bool }
+effect Aux { fn aux() }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn runa(f: fn()) {
+    let v = [1]
+    let g = || print(take(v))
+    f()
+    g()
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        runa(|| { if pick() { print(1) } })
+    }
+} }

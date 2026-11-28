@@ -1,0 +1,2 @@
+fn pick<T>(c: bool, a: T, b: T) -> T { if c { a } else { b } }
+fn main() { let w = [1, 2]; let r = pick(true, &w, &w); print(r.len()) }

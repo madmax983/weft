@@ -1,0 +1,11 @@
+effect C { multi fn c() -> bool }
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let f = || { out.push(1); n.push(2); out.len() + n.len() }
+        let b = c()
+        print(f())
+    }
+    print(out)
+}

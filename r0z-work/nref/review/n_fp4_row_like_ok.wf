@@ -1,0 +1,13 @@
+fn apply(f: fn()) { f() }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let v1 = [1, 2, 3]
+    let r = first(&v1)
+    let w = || v1.push(4)
+    apply(|| {
+        print(r)
+        scope { s3 => s3.spawn(|| w()) }
+        print(0)
+    })
+    print(v1.len())
+}

@@ -1,0 +1,7 @@
+// red: n19 with a plain parameter; the local closure takes the reference from its capture.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |i: u64| { let r = &v[0]; scope { s => s.spawn(h); () }; print(r + i) }; k(0) })
+}

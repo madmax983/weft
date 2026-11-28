@@ -1,0 +1,4 @@
+// The value runs its own parameter (a value of the code) with a place of its environment.
+fn z(v: &Vec<u64>, h: fn(fn(fn(&Vec<u64>)))) { h(|k| k(v)) }
+fn y(v: &Vec<u64>, h: fn(fn(fn(&Vec<u64>)))) { let a = v.get(0); z(v, h); print(a) }
+fn main() { let w = [1, 2]; y(&w, |g| g(|r| r.clear())) }

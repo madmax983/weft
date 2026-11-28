@@ -1,0 +1,21 @@
+// Finding 11a (O97 side finding a4_nr_bad, the family of issue #60). In scope
+// on main. Both pipelines accept it, and the run reads a freed cell (line 16).
+// The clause of `look` gets a reference into a local of `inner`. The closure that
+// performs `look` (a captured capability) is run by `inner`. The clause resumes,
+// `inner` returns and frees `w`, then the clause reads `r`. The fact oracle (A4)
+// fails on the clean twin `a4_nr` (the clause reads `r` before its `resume`).
+effect E { fn look(r: &u64) }
+fn inner(f: fn(&u64)) {
+    let w = Vec.new()
+    w.push(3)
+    f(&w[0])
+    print(w.len())
+}
+fn outer() {
+    handle E {
+        fn look(r: &u64) { resume(()); print(r + 0) }
+    } in {
+        inner(|r: &u64| look(r))
+    }
+}
+fn main() { outer() }

@@ -1,0 +1,19 @@
+// Finding 9a (Z3b review, b6_accepted). In scope on main (with the copies
+// of the callees), no error, no fault, and the fact oracle passes.
+// The lint proofs/link/lints/unbound_use.dl (hypothesis B6,
+// `bound_before_use`) fires on the `ir` facts: the perform node of the first
+// closure has a `uses` row of `f1`, which has no value there.
+// With the old facts the lint gives nothing.
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let x = 1
+    let y = 2
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let f0 = mk(&x)
+        f0()
+        let f1 = mk(&y)
+        f1()
+    }
+}

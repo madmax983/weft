@@ -1,0 +1,4 @@
+// clean: one parameter k run two times with u and with v; the value clears only when the vector is long.
+// Here: two values at one param through if: k is f or g. Simpler form: two runs, two positions.
+fn y(v: &Vec<u64>, u: &Vec<u64>, t: &Vec<u64>, k: fn(&Vec<u64>, bool)) { let a = t.get(0); k(u, true); k(v, false); print(a) }
+fn main() { let w = [1, 2]; let x = [3]; y(&w, &x, &w, |r, c| if c { r.clear() } else { print(r.len()) }) }

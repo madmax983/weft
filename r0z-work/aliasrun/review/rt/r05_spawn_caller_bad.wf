@@ -1,0 +1,3 @@
+// rt07 inside a task of the caller
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn main() / async { scope { s => s.spawn(|| { let w = [1, 2]; y(&w, &w, |r| r.clear()) }); () } }

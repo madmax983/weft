@@ -1,0 +1,11 @@
+// Finding 2b (census C, B3). A `once` value runs in a task of a `sim.run`
+// block, and then as plain code.
+fn take(v: Vec<u64>) { print(v.len()) }
+fn par(h: fn()) {
+    sim.run(seed: 1) { scope { s => s.spawn(h); () } }
+    h()
+}
+fn main() {
+    let v = [1]
+    par(|| take(v))
+}

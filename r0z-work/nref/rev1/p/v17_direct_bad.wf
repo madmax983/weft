@@ -1,0 +1,8 @@
+// rev1: the direct form of v17 (no nesting).
+fn par7(f: fn(), n: u64) { scope { s => s.spawn(f); () }; print(n) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; par7(f, 1); print(r) }
+    k(h)
+}

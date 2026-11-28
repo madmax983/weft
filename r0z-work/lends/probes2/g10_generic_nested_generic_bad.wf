@@ -1,0 +1,4 @@
+// LENDS v2 probe: T of an enclosing generic function with no instance at the inner call (fail closed).
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn mid<U>(x: U, k: fn(U)) { ap(x, k) }
+fn main() { let w = [1]; let a = w.get(0); mid(&w, |r| r.clear()); print(a) }

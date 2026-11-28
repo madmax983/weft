@@ -1,0 +1,7 @@
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn y(v: &Vec<u64>, s: &Vec<&Vec<u64>>, k: fn(&Vec<&Vec<u64>>)) {
+    let a = v.get(0)
+    ap(s, k)
+    print(a)
+}
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, &s, |sl| print(sl[0].len())) }

@@ -1,0 +1,26 @@
+// The form of `a03` with a third argument that points into `b`: the old
+// pipeline gives W0312 at the call of `put3`.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run, n: i64 }
+fn mk_box() -> Bx { Bx { f: || print(1), n: 1 } }
+fn noop() {}
+fn put3(b: &Bx, m: &i64, f: fn() / Run) / mut(b) { b.f = f
+    b.n = 7
+    print(m) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        put3(&b, &b.n, || run(noop))
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

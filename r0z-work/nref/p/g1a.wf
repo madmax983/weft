@@ -1,0 +1,10 @@
+struct C { k: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let c = C { k: 0 }
+    let r2 = || c.k
+    apply(|| {
+        scope { s3 => s3.spawn(|| print(r2())) }
+        print(0)
+    })
+}

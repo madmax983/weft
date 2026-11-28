@@ -1,0 +1,9 @@
+effect Note { fn note(x: u64) }
+fn apply1(k: fn()) { k() }
+fn user() {
+    handle Note { fn note(x) { resume(()) } } in {
+        let f = || note(1)
+        apply1(|| f())
+    }
+}
+fn main() { user() }

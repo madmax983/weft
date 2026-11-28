@@ -1,0 +1,12 @@
+effect Pick { multi fn pick() -> u64 }
+struct Holder { f: fn(u64) -> u64, n: u64 }
+fn main() {
+    let r = handle Pick {
+        fn pick() {
+            let h = Holder { f: |x: u64| resume(x), n: 3 }
+            let k = h.f
+            k(10) + k(20)
+        }
+    } in { pick() + 1 }
+    print(r)
+}

@@ -1,0 +1,13 @@
+// LENDS v3 review: the value gives a place of its environment to the code of a caller
+// through an operation that this code handles (a perform, not puts/ret/stores).
+effect Bump { fn bump(v: &Vec<u64>) }
+fn z(v: &Vec<u64>, f: fn(fn() / Bump)) { f(|| bump(v)) }
+fn y(v: &Vec<u64>, f: fn(fn() / Bump)) {
+    let a = v.get(0)
+    z(v, f)
+    print(a)
+}
+fn main() {
+    let w = [1, 2]
+    y(&w, |g| { handle Bump { fn bump(x) { x.clear(); resume(()) } } in g() })
+}

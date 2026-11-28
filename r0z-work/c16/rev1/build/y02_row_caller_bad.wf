@@ -1,0 +1,15 @@
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { let k = || run(h)
+    k() }
+fn mid(h: fn()) / Run { give(h) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        mid(|| v.clear())
+        print(r)
+    }
+}
+fn main() { outer() }

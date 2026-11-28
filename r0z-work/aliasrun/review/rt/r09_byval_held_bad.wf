@@ -1,0 +1,4 @@
+// a by-value struct with a reference field, given to the value
+struct H { r: &Vec<u64> }
+fn y(v: &Vec<u64>, h: H, k: fn(H)) { let a = v.get(0); k(h); print(a) }
+fn main() { let w = [1, 2]; y(&w, H { r: &w }, |x| x.r.clear()) }

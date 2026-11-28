@@ -1,0 +1,5 @@
+struct Q<X, Y> { x: X, y: Y }
+impl<A, B> Q<B, A> {
+    fn run(self: Q<B, A>, k: fn(A)) { let Q(b, a) = self; k(a) }
+}
+fn main() { let w = [1, 2]; let a = w.get(0); let q = Q { x: 5, y: &w }; q.run(|r| r.clear()); print(a) }

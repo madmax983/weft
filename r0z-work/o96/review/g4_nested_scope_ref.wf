@@ -1,0 +1,17 @@
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { a =>
+                let q = &v[0]
+                scope { b =>
+                    resume(())
+                }
+                print(q + 1)
+            }
+        } } in {
+        tick()
+        v.clear()
+    }
+}

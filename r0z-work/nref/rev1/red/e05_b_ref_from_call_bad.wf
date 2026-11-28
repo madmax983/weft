@@ -1,0 +1,11 @@
+// red: the body takes a reference from a call into a field of a struct; the value pushes to the field; the body reads after the call.
+struct S { a: Vec<u64>, b: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let s = S { a: [1], b: [2] }
+    let r = first(&s.a)
+    let h = || s.a.push(4)
+    apply(|| { scope { t => t.spawn(h) }; () })
+    print(r)
+}

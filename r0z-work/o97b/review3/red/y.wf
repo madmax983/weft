@@ -1,0 +1,10 @@
+effect Log { fn log(m: i64) }
+struct S { f: fn() }
+fn work() { log(1) }
+fn mid(c: Rc<S>) {
+        let g = c.f
+        g()
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in {
+    let c = Rc.new(S { f: work })
+    mid(c) } }

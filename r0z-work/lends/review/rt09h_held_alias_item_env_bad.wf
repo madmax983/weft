@@ -1,0 +1,7 @@
+fn z(s: &Vec<&Vec<u64>>, v: &Vec<u64>, h: fn(&Vec<&Vec<u64>>, fn())) { h(s, || print(v.len())) }
+fn y(v: &Vec<u64>, s: &Vec<&Vec<u64>>, h: fn(&Vec<&Vec<u64>>, fn())) {
+    let a = v.get(0)
+    z(s, v, h)
+    print(a)
+}
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, &s, |sl, g| { g(); sl[0].clear() }) }

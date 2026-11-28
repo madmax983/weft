@@ -1,0 +1,4 @@
+struct S { f: fn() }
+fn k(s: &S) { let g = s.f; g() }
+fn y(s: &S, f: fn(fn())) { f(|| k(s)) }
+fn main() / async { let c = [0]; let s = S { f: || c.push(1) }; y(&s, |g| scope { x => x.spawn(g); x.spawn(g); () }) }

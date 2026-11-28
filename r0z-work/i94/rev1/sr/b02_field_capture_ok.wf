@@ -1,0 +1,13 @@
+// A closure reads a field of a struct local; the struct field changes after the copy.
+effect C { multi fn c() -> bool }
+struct P { v: Vec<u64>, k: usize }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let p = P { v: Vec.new(), k: 3 }
+        let f = || p.v.len() + p.k
+        let b = c()
+        p.v.push(1)
+        p.k = p.k + 1
+        print(f())
+    }
+}

@@ -1,0 +1,14 @@
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let f = || resume(())
+            f()
+            v.clear()
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

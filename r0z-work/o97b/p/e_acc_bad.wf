@@ -1,0 +1,9 @@
+fn clr(v: &Vec<i64>) { v.clear() }
+fn apply_r(f: fn(&Vec<i64>), v: &Vec<i64>) { f(v) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let r = &v[0]
+    apply_r(clr, &v)
+    print(r + 0)
+}

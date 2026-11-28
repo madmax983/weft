@@ -1,0 +1,14 @@
+effect Tick { multi fn tick() -> u64 }
+effect Look { fn look(x: u64) }
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Tick { fn tick() { resume(1) + resume(2) } } in {
+        handle Look { fn look(x) { out.push(x)
+            resume(()) } } in {
+            let a = tick()
+            look(a)
+            a
+        }
+    }
+    print(out)
+}

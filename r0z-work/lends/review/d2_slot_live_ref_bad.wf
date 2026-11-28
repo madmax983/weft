@@ -1,0 +1,7 @@
+fn y(v: &Vec<u64>, f: fn(fn(), &Vec<&Vec<u64>>)) {
+    let slot: Vec<&Vec<u64>> = []
+    let a = v.get(0)
+    f(|| slot.push(v), &slot)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |g, sl| { g(); sl[0].clear() }) }

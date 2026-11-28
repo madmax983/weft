@@ -1,0 +1,17 @@
+effect Tick { fn tick() }
+fn run(n: u64, fs: Vec<fn()>) {
+    let v = Vec.new()
+    v.push(n)
+    handle Tick { fn tick() {
+            print(v.len())
+            resume(())
+        } } in {
+        if n > 0 {
+            let gs = Vec.new()
+            gs.push(|| tick())
+            run(n - 1, gs)
+        } else { let f = fs[0]
+            f() }
+    }
+}
+fn main() { run(1, Vec.new()) }

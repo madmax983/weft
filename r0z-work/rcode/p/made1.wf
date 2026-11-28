@@ -1,0 +1,6 @@
+fn run2(f: fn(fn()), v: &Vec<u64>) / mut(v) { f(|| v.push(3)) }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    run2(|x| { let r = &w[0]; x(); print(r) }, &w)
+}

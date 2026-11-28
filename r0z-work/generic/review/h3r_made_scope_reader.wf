@@ -1,0 +1,3 @@
+fn mk<T>(g: fn() -> T, f: fn(fn() -> T)) -> fn() { || f(|| g()) }
+fn y<A>(v: &Vec<u64>, q: A, f: fn(fn() -> &Vec<u64>)) { let a = v.get(0); let h = mk(|| v, f); h(); print(a) }
+fn main() { let w = [1, 2]; y(&w, 7, |g| { let r = g(); print(r.len()) }) }

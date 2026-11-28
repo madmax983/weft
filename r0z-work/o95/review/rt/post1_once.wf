@@ -1,0 +1,11 @@
+effect Tick { fn tick() }
+effect M { fn m() }
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        tick()
+        handle M { fn m() { resume(()); tick() } } in {
+            m()
+            print(1)
+        }
+    }
+}

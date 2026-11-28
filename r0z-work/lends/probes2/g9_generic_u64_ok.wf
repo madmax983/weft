@@ -1,0 +1,4 @@
+// LENDS v2 probe: T = u64 gives no place: clean (the concrete twin takes a u64).
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn y(v: &Vec<u64>, h: fn(u64)) { let a = v.get(0); ap(3, h); print(a) }
+fn main() { let w = [1]; y(&w, |n| print(n)) }

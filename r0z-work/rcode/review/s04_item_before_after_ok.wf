@@ -1,0 +1,11 @@
+fn twice(x: fn()) { x(); x() }
+fn mid(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    v.clear()
+    scope { s => s.spawn(|| twice(f)) }
+    v.push(4)
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    mid(|| print(w.len()), &w)
+}

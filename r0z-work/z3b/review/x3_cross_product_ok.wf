@@ -1,0 +1,24 @@
+// Each closure changes one `Vec` and reads another one. Each single run is clean
+// and this order is clean. The join of the slot gives `v` in {a, c} and `r` in
+// {c[], d[]}: a change of `c`, then a read through `r`, in ONE run.
+effect Run { fn run(g: fn()) }
+fn mk(v: &Vec<u64>, r: &u64) -> fn() / Run { || run(|| { v.push(7)
+    print(r) }) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let c = Vec.new()
+    c.push(3)
+    let d = Vec.new()
+    d.push(4)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&c, &d[0]))
+        fs.push(mk(&a, &c[0]))
+        let f1 = fs[1]
+        f1()
+        let f0 = fs[0]
+        f0()
+    }
+}

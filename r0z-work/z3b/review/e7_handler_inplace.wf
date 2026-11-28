@@ -1,0 +1,21 @@
+// As e4, but the closures are made in place (no callee): a `Vec` of closures in a handled body.
+effect Run { fn run(g: fn()) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &a[0]
+        let q = &b[0]
+        let fs = Vec.new()
+        fs.push(|| run(|| print(r)))
+        fs.push(|| run(|| print(q)))
+        let f0 = fs[0]
+        f0()
+        a.clear()
+        let f1 = fs[1]
+        f1()
+    }
+}

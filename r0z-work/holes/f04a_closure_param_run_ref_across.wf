@@ -1,0 +1,11 @@
+// Finding 4a (RCODE p/e1b, p/e1c; this is e1c). In scope on main.
+// A dangling reference. Both pipelines accept the program.
+// A local closure `g` has a function parameter `x`. It holds a reference
+// into `w` across `x()`. The argument pushes to `w`.
+// The summary oracle (A3) fails at the run node of `x`: no `mutates_at`
+// for `w` (the root of issue #101, in the direct form `g(f)`).
+fn main() {
+    let w = [1]
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }
+    g(|| w.push(3))
+}

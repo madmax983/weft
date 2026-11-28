@@ -1,0 +1,21 @@
+// The clause only RUNS its parameter, but it keeps the RESULT of the run (a
+// function value that holds the reference of the closure). The second run
+// runs the result of the first run after the clear of `a`.
+effect Run { fn run(g: fn() -> fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| || print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    let keep = || print(0)
+    handle Run { fn run(g) { keep()
+        keep = g()
+        resume(()) } } in {
+        let f0 = mk(&a[0])
+        let f1 = mk(&b[0])
+        f0()
+        a.clear()
+        f1()
+    }
+}

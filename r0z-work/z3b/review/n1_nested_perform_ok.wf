@@ -1,0 +1,25 @@
+// The closure of the second element holds a closure of the same maker. The
+// clause runs its parameter, and the parameter performs `run` again (a nested
+// run of the clause from a node that is no region of the slot).
+effect Run { fn run(g: fn()) }
+fn mk(h: fn()) -> fn() / Run { || run(h) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &a[0]
+        let q = &b[0]
+        let c0 = mk(|| print(q))
+        let fs = Vec.new()
+        fs.push(mk(|| print(r)))
+        fs.push(mk(c0))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+        b.clear()
+    }
+}

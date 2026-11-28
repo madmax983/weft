@@ -1,0 +1,9 @@
+// Finding 1a (census D, the sibling of R-VARG). In scope on main. A data race.
+// A local closure has a function parameter `x`. Its body spawns a literal
+// task that reads `n`, and runs `x` while the task runs. `x` writes `n`.
+// Both pipelines accept the program.
+fn main() {
+    let n = 0
+    let f = |x: fn()| scope { s => s.spawn(|| print(n)); x(); () }
+    f(|| n += 1)
+}

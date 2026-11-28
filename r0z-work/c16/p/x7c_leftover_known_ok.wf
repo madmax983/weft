@@ -1,0 +1,16 @@
+// X7c: X7, and the nested closure gives a known closure with no capture.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let k = || run(|| print(7))
+    k() }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}
+fn main() { outer() }

@@ -1,0 +1,12 @@
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn mkv(v: &Vec<u64>) -> fn() { || v.push(2) }
+fn take(v: Vec<u64>) { print(v[0]) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    take(v)
+    let g = || { v = [9]; scope { s => s.spawn(h) }; () }
+    g()
+    print(v[0])
+}

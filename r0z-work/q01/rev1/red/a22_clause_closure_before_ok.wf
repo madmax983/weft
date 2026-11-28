@@ -1,0 +1,15 @@
+// The clause wraps `f` in a closure, runs it before its `resume` (the
+// handler is live), and runs a print closure after it.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Run { fn run(f) { let g = || f(); g(); resume(()); g = || print(3); g() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                run(f)
+            }
+        }
+    }
+}

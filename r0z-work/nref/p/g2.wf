@@ -1,0 +1,18 @@
+struct R { items: Vec<u64>, n: u64 }
+fn mk_v() -> Vec<u64> {
+    let v = Vec.new()
+    v.push(1)
+    v
+}
+fn mk_r() -> Rc<R> { Rc.new(R { items: mk_v(), n: 0 }) }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v1 = [1, 2, 3]
+    let r2 = || v1[0]
+    apply(|| {
+        scope { s3 => s3.spawn(|| print(r2())) }
+        print(0)
+    })
+    let rc5 = mk_r()
+    print(rc5.n)
+}

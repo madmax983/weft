@@ -1,0 +1,14 @@
+effect Run { fn run(x: u64) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(x) { print(x)
+            resume(()) } } in {
+        let c = || run(1)
+        let s = |f: fn()| f()
+        let r = 0
+        handle Run { fn run(x) { resume(()) } } in { s(c) }
+        print(r + 0)
+    }
+}
+fn main() { outer() }

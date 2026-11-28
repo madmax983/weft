@@ -1,0 +1,7 @@
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    mid(|x| { x(); print(v.len()) }, || take(v))
+}

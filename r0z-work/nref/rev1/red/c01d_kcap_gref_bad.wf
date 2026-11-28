@@ -1,0 +1,8 @@
+// red: direct form of c01 (no nesting).
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let r = &v[0]
+    let k = |f: fn()| { scope { s => s.spawn(f); () }; print(r) }
+    k(h)
+}

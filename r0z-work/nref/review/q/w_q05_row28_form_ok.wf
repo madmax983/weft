@@ -1,0 +1,8 @@
+fn apply(f: fn()) { f() }
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+fn main() {
+    let v = [1, 2, 3]
+    let rd = || v[0]
+    with_timeout(50.s) { spawn_join(|| print(rd())) }
+    v.push(4)
+}

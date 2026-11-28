@@ -1,0 +1,4 @@
+struct Buf { items: Vec<u64> }
+fn mkbuf() -> Buf { let b = Buf { items: Vec.new() }; b.items.push(1); b }
+fn eat(b: Buf) { print(b.items.len()) }
+fn main() { let b = mkbuf(); let m = || || eat(b); let k = || { let g = m(); g() }; let c = true; if c { k() } }

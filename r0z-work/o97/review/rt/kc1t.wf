@@ -1,0 +1,20 @@
+effect Tick { fn tick() }
+fn run(n: u64) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let k = || {
+                if n > 0 { tick() }
+                resume(())
+            }
+            k()
+            let z = v.len()
+        } } in {
+        if n > 0 { tramp(n - 1) }
+        tick()
+    }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in { run(2) }
+}
+fn tramp(n: u64) { run(n) }

@@ -1,0 +1,4 @@
+// a generic item as a function value (T = &Vec), run by a callee
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn run(g: fn(&Vec<u64>, fn(&Vec<u64>)), v: &Vec<u64>, k: fn(&Vec<u64>)) { g(v, k) }
+fn main() { let w = [1]; let a = w.get(0); run(ap, &w, |r| r.clear()); print(a) }

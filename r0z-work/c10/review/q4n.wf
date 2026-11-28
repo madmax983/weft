@@ -1,0 +1,5 @@
+effect E { fn op(h: fn()) }
+fn user() / E, async { op(|| print(1)) }
+fn main() / async {
+    handle E { fn op(h) { h(); resume(()) } } in { user() }
+}

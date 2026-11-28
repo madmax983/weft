@@ -1,0 +1,17 @@
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) -> i64 / Run { let n = 1
+    let k = || { run(h)
+        n + 1 }
+    k() }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}
+fn main() { outer() }

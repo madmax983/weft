@@ -1,0 +1,14 @@
+effect Run { fn run(h: fn()) }
+fn mid(g: fn(fn()), f: fn(), k: fn()) / async, Run {
+    run(k)
+    scope { s => s.spawn(|| g(f)) }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let n = 1
+    handle Run { fn run(h) { h()
+ resume(()) } } in {
+        mid(|x| x(), || w.push(3), || print(n))
+    }
+}

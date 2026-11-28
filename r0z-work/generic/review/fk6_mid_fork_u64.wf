@@ -1,0 +1,3 @@
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn mid<U>(x: U, k: fn(U)) / par { fork(|| ap(x, k), || print(1)) }
+fn main() / par { mid(1, |r| print(r)) }

@@ -1,0 +1,13 @@
+struct R { items: Vec<u64>, n: u64 }
+struct C { k: u64, j: u64 }
+effect GetBox { fn get_box() -> Rc<R> }
+fn apply(f: fn()) { f() }
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+
+fn both(f: fn(), k: fn()) { scope { s => s.spawn(f); k() } }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let q = || print(v[0])
+    apply(|| { both(|| h(), || q()) })
+}

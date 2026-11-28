@@ -1,0 +1,19 @@
+effect Tick { multi fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let i = 0
+            while i < 2 {
+                scope { s =>
+                    resume(())
+                }
+                v.clear()
+                i = i + 1
+            }
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

@@ -1,0 +1,2 @@
+fn y(v: &Vec<u64>, f: fn(fn())) / async { f(|| print(v.len())) }
+fn main() / async { let w = [1]; y(&w, |g| scope { s => s.spawn(g); w.push(2); () }) }

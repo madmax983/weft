@@ -1,0 +1,13 @@
+struct R { items: Vec<u64>, n: u64 }
+struct W { ns: Vec<u64>, score: u64 }
+fn apply(f: fn()) { f() }
+fn show(v: &Vec<u64>) { print(v[0]) }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let w = W { ns: [1, 2], score: 0 }
+    let rd = || w.ns[0]
+    w.ns = [4, 5]
+    let g = || { scope { s => s.spawn(|| print(rd())) }; print(0) }
+    g()
+    w.ns.push(1)
+}

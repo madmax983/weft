@@ -1,0 +1,3 @@
+fn id<T>(x: T) -> T { x }
+fn ap(x: &Vec<u64>, k: fn(&Vec<u64>)) { let y = id(x); k(y) }
+fn main() { let w = [1, 2]; let a = w.get(0); ap(&w, |r| r.clear()); print(a) }

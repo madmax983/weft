@@ -1,0 +1,19 @@
+// a01 with the standard `Fail` effect: the rest of the handled body of
+// `Run` fails, the handler of `Fail` outside catches it, so the `resume` of
+// the clause never returns. The usual exception form.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Fail { fn fail(m) { print("caught {m}") } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in {
+                handle Get { fn get() { resume(|| note(1)) } } in {
+                    let f = get()
+                    run(f)
+                    fail("stop")
+                }
+            }
+        }
+    }
+}

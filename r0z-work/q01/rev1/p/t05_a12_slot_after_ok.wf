@@ -1,0 +1,24 @@
+// As t04; the slot runs in the outer handled body after the inner handle.
+// The closure performs through the outer handler, which is live. Clean.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    let slot = || print(0)
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { slot = || f(); resume(()) }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+        slot()
+    }
+}

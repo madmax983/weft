@@ -1,0 +1,5 @@
+// the recursive call makes the alias (the value is code of the caller there)
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>), n: u64) {
+    if n == 0 { let a = v.get(0); k(u); print(a) } else { y(v, v, k, n - 1) }
+}
+fn main() { let w = [1, 2]; let x = [3]; y(&w, &x, |r| r.clear(), 1) }

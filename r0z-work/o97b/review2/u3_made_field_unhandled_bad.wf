@@ -1,0 +1,9 @@
+effect Log { fn log(m: i64) }
+struct S { f: fn() }
+fn mks() -> S { S { f: || log(1) } }
+fn quiet(f: fn()) { handle Log { fn log(m) { resume(()) } } in { f() } }
+fn outer() / Log {
+    let s = mks()
+    quiet(s.f)
+}
+fn main() { outer() }

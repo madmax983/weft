@@ -1,0 +1,4 @@
+// LENDS probe: a recursive method that changes `self`; the value spawns the closure two times.
+struct S { n: u64 }
+impl S { fn y(self, f: fn(fn())) / async, mut(self) { self.n = self.n - 1; if self.n > 0 { f(|| self.y(f)) } } }
+fn main() / async { let s = S { n: 3 }; s.y(|g| scope { x => x.spawn(g); x.spawn(g); () }) }

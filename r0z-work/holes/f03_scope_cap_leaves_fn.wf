@@ -1,0 +1,21 @@
+// Finding 3 (census G, the root of R-ESCAPE). In scope on main. A data race.
+// `mk` gives back a closure that holds the capability of a scope of `mk`.
+// The caller runs it after `mk` returns. The task runs in the caller and
+// writes `x.count` while the caller reads it.
+// The old pipeline gives W0204 (the result captures `s`) and W0301.
+struct Stats { count: u64 }
+fn mk(x: &Stats) -> fn() / async {
+    let g = || print(0)
+    scope { s =>
+        g = || { s.spawn(|| x.count += 1); () }
+    }
+    g
+}
+fn main() / async {
+    let x = Stats { count: 0 }
+    let g = mk(&x)
+    g()
+    print(x.count)
+    scope { s2 => s2.spawn(|| print(7)) }
+    print(x.count)
+}

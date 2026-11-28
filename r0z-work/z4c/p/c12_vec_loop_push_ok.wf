@@ -1,0 +1,23 @@
+// Z4C (ok): the same closure pushed in a loop, a run of a slot by a variable index.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            let i = 0
+            while i < 3 {
+                v.push(|x: u64| resume(x + i))
+                i = i + 1
+            }
+            let b = choose()
+            let k = v[if b { 0 } else { 2 }]
+            k(10)
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

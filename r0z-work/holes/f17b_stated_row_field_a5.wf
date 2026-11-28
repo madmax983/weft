@@ -1,0 +1,34 @@
+// Finding 12c (Z4C review 2, h3_field_fn_direct). In scope on main, no error in
+// both pipelines, a clean run. The clause oracle (A5) fails at the call `calls(s)`.
+// The field type states `/ fail`, but the closure in the field performs `choose`
+// (no W0705, finding 12b). The facts trust the stated row of the value, so the
+// call has no `performs_at` for the handler of `Pick` that the value reaches.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+struct S { f: fn() -> bool / fail }
+fn calls(s: S) -> bool / fail {
+    let g = s.f
+    g()
+}
+fn body() -> u64 / Pick { pick() + 1 }
+fn run(s: S) -> u64 / Choice, fail {
+    let r0 = choose()
+    handle Pick {
+        fn pick() {
+            let a = resume(10)
+            let c = resume(20)
+            a + c
+        }
+    } in {
+        let h = calls(s)
+        body()
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let s = S { f: || choose() }
+        out.push(run(s))
+    }
+    print(out.len())
+}

@@ -1,0 +1,15 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn mk() -> Option<fn(u64) / Aux> { Some(work) }
+fn inner(o: Option<fn(u64) / Aux>) / Aux {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        match o { Some(g) => g(1), None => print(0), }
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    inner(mk()) } } }

@@ -1,0 +1,180 @@
+[
+ {
+  "type": "result",
+  "key": "v2:6968a0ba0935e1531d53845ecff7b12c07cf92b8147dd863ff7a3e6fb88b8ada",
+  "agentId": "ac3dc6516370945e5",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "Lost W0301 (and fact-oracle gap): the positional sigma is not in the Apps::modes key",
+     "detail": "apply_value returns early when (FnVal, Given::places()) is already in Apps::modes (transfer.rs:6090; the same key drives `fresh` at :5668). Given::places() is the flat place list. One closure c given to two parameters k1, k2 that the callee runs as k1(u, x); k2(x, u) has the same flat places for both runs, so the second application is skipped. Today opaque_sigma maps every place to every parameter, so the first application already writes w. With point 6 the first application writes only position 0 (z), and the write of w is lost. Main rejects r25 (W0301 on b, and it faults). ALIASRUN would accept it. r24 (the W0312 form) also stays open for the same reason. Fix: put by_arg (and prov) into Given::places() and into the modes/fresh key, as LENDS does for `exposed` (rt11).",
+     "confirmed": false,
+     "program": "/home/user/weft-work/aliasrun/review/r25_lost_w0301_bad.wf"
+    },
+    {
+     "title": "New false W0312: provenance is not composed through depth",
+     "detail": "Point 5 takes the root of Param(j)/Held(j) from sum.params[j].root of the summary that owns `runs`. At depth >= 1 (in apply_runs over the runs of a value), that is the value's own parameter root, not the callee parameter that gave the place. r05: y(&w, &x, |r| c(r)), where c = |r| r.clear(). The design gives c the provenance (x, 0) instead of (x, 1), so call_mut(call, x, 0) meets call_arg(call, x, 1): a false W0312. Main's facts already show the depth-2 root 0 (call_mut(n14, p1, 0)). Main and old accept r05, and it runs clean. r23r (value via value: h(k, u) with h = |kk, uu| kk(uu)) gets the same false W0312. Main accepts it and old gives only W0405. Fix: carry provenance per position in the Given/Sigma, and at depth >= 1 take the root from the incoming provenance of sigma.args[j]/helds[j]. Use callee.params[j].root only at depth 0.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/aliasrun/review/r05_depth2_fp_ok.wf"
+    },
+    {
+     "title": "New false W0312: own_value_alias uses all writes of the app, including main's wide writes",
+     "detail": "own_value_alias takes places_since(marks, |_| true). r12: the value only reads r, and it clears what an op of main's handler gives back (get().clear()). Main's facts already have mutates_at(n46, w) for that run (a wide approximation of the result). Every prov place then matches, so the call gets W0312. The caller_muts arm (if V.caller_muts is set) also fires on every position. Main and old accept r12, and it runs clean. Fix: use the position-precise writes, that is Applied::muts whose root is the value's parameter i, mapped to prov of position i. Fire the caller_muts arm only for positions that can give back a value (a type with fns, or a held function) and not for caller_muts from op results. Keep r12 as a clean probe.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/aliasrun/review/r12_callermuts_fp_ok.wf"
+    }
+   ],
+   "changes": [
+    "Prov per position, composed through depth: Given::Opaque carries prov_by_arg: Vec<Vec<(PlaceId, u32)>>. At depth 0 the root is callee.params[j].root. At depth >= 1 the root of Param(j)/Held(j) is the incoming prov of sigma.args[j]/sigma.helds[j] of the outer value (lookup by place is acceptable: a place at two roots gives both). Probes r05 (clean), r23r (clean), r06 and r23 (bad).",
+    "Add by_arg (and prov) to the Apps::modes key and the fresh test (Given::places(), transfer.rs:6090 and :5668). Probes r24 (bad), r24r (clean), r25 (must keep W0301).",
+    "own_value_alias: drop places_since(|_| true). For each (q, root_i) in app.muts where root_i is the value's parameter i, emit call_mut(call, q, r) for each (p, r) in prov_by_arg[i] where q and p overlap. Keep the env W0312 as it is.",
+    "caller_muts fail-closed arm: only for positions whose given value can give back a reference (a function-typed position, or a held function value). Also make it independent of depth: if any app reached from V writes the sigma image of a Caller/ParamResult place of an outer run, fail closed for V's give-back positions. Otherwise r27 stays open: the change is made by a captured closure c, so V has no caller_muts. Main and old accept r27, and it faults.",
+    "Held places per position: compute them at the caller from each by_arg place with held_at (as opaque_sigma does today), with the same root. Do not decide 'held' by the type of the operand: m5 and r18 give a function value whose environment holds the reference, and r26 gives a local holder. Main's m5 facts show the value's write lands on p2, not w, so prov must contain w for the fail-closed arm to give W0312.",
+    "Positions get the nested-slot places too: apply_runs appends apps.nest.args to `places` for Unknown values (transfer.rs:5594-5600). Add them to every position of by_arg, or set by_arg None there.",
+    "summarize.rs:658 must set by_arg = Some(mapped by position) (point 4). Only sig.rs:239 and sig.rs:440 get None. Section 4.1 says all 3 literals get None: fix the text.",
+    "by_arg None (foreign functions, arity mismatch, via_only): keep today's all-places sigma. State that these get no new call_mut. r20 (extern) stays rejected by W0405.",
+    "Section 6.4 is wrong: positional sigma removes mutates_at, lends_mut and reads_at rows. The evcmp must list removed diagnostic lines, not only new W0312 lines. Run lostdiag and fo.sh (facts and trace conformance) on each changed row, and on r25, r05, r12, m5 and r27b. Add an A3 coverage check that each trace access through value parameter i is in sigma(by_arg[i]).",
+    "The diagnose note: diagnose.rs sees only FnFacts, not Em. Either add a metadata field to FnFacts in crates/weft-facts (old pipeline empty) and list the file, or drop the note: the existing W0312 text is already correct with the callee's parameter root.",
+    "r01 (the alias is made inside a middle function that does not know the value: fn m(w, k) { y(w, w, k) }): main accepts it in scope, old gives W0312 at m's call, and it faults. The design does not close it: at main both positions have root 0. Choose and record one: (a) count the callee's code_lends at a call node as call_mut with the parameter root (old's rule; stricter than main only where old rejects, the a01 class); or (b) assign it to C2P with Run::kept checked against by_arg writes. Do not leave it unassigned.",
+    "Rename the probe class 'a02' in the ledger and notes (for example ar_a02): Z3b's tier-1 rows 47, 48 are also called a02.",
+    "Size: L, not L-. The changes above add composed provenance, the modes key, per-position helds, nested args, position-precise writes and a full lostdiag/fo run."
+   ],
+   "probes": [
+    "r05_depth2_fp_ok: a05 with the change one value deeper (|r| c(r)). Must stay clean (main and old accept).",
+    "r06_depth2_bad: rt07 with |r| c(r). Must get W0312 (old W0312, faults).",
+    "r07_item_inner_bad: |r| clr(r) with an item that clears. W0312.",
+    "r23_via_bad: the callee gives k to h with u (h(k, u)). W0312 (old W0312, faults).",
+    "r23r_via_ok: r23 with the positions swapped and no alias. Must get no W0312 (main accepts).",
+    "r24_fresh_key_bad: one closure through k1(u, x) and k2(x, u). W0312 (old W0312, faults).",
+    "r24r_fresh_key_ok: k1(u, x); k2(u, x). Clean.",
+    "r25_lost_w0301_bad: the r24 shape with main holding b into w. Must keep W0301.",
+    "r12_callermuts_fp_ok: the value reads r and clears an op result of main's handler. Must stay clean.",
+    "r03_field_bad: the callee stores k in a struct field and a helper runs it. W0312 (old W0312, faults).",
+    "r04_vec_bad: the callee puts k in a Vec and runs ks[0]. W0312.",
+    "r16_vec_of_vals_bad: main gives a Vec of values. W0312.",
+    "r14_stored_later_bad: main stores the value in a struct, and run2 runs it with aliased places. W0312.",
+    "r10_method_bad: the held place is the receiver (s.y(&s.v, ...)). W0312 (old W0312, faults).",
+    "r11_struct_arg_bad / r11b_struct_arg_ok: k(&p.b) against v = &p.b (bad), and k(&p.a) (clean).",
+    "r13_parent_field_ok: old gives W0312, main accepts. Expect W0312 (class: matches old).",
+    "r22_two_runs_ok: two runs with a flag. Old gives W0312. Expect W0312 (class: matches old).",
+    "r18_giveback_param_bad: k(|| u) and g().clear() (no held place). W0312 (main and old accept, faults).",
+    "r26_local_holder_bad: let s = [u]; k(&s), and the value clears sl[0]. W0312 (main and old accept, faults).",
+    "r27_giveback_deeper_bad: m5 where a captured closure clears through g(). Must get W0312, or be assigned to C2P.",
+    "r27b_giveback_item_bad: the same with an item clr(g()). W0312 through caller_muts.",
+    "r21_closure_callee_bad: the callee is a local closure of main. W0312 (old W0312, faults).",
+    "r01_mid_alias_bad: the alias is made in m, which does not know k. Close it here or assign it to C2P (old W0312, faults).",
+    "c10_alias_self: the C10 self form with an alias, fn y(v, u, f) { f(u, || y(v, u, f)) }. Expect a refusal (R-SELF-VALUE) or W0312, never acceptance."
+   ],
+   "summary": "The mechanism (call_mut at the call node with the callee parameter's root, positional sigma from Run::by_arg) fits the code. During_check, opaque_sigma, the 3 Run literals, the sigma arms at apply.rs:424/:523, Applied::muts and the call_arg rows of the call node (also the held ones) are real and do what the design says. The row verdicts in main-verdicts.tsv match the binary.\nThe three blockers below are predictions from the code and from main's facts. No build exists. Their fixes are local, so this is GO-WITH-CHANGES:\n(1) Apps::modes dedupes by flat places (transfer.rs:6090), so positional sigma loses writes. r25: main gives W0301, ALIASRUN would accept it.\n(2) Provenance taken from sum.params[j].root is wrong at depth >= 1. False W0312 on r05 (main and old accept it) and on r23r.\n(3) own_value_alias uses all writes since the marks. Main's wide write for an op result gives a false W0312 on r12. The caller_muts arm is too wide in the same way.\nToo narrow: r27, a give-back changed by a captured closure, so V has no caller_muts. Main and old accept it, and it faults.\nHoles that the design does not close (main has each one too): r01, the alias made in a middle function. Old rejects it; assign it here (old's code_lends rule) or to C2P. r09 and r09b generic go to GENERIC. r08 rc goes to the RC-HELD/HELD stage.\nHoles the design plausibly closes, to add as probes: r03, r04, r06, r07, r10, r11, r14, r16, r18, r21, r24, r26, r27b.\nWrong claims: section 6.4 'no lost diagnostic is possible'; '6299' is not a construction site; 'summarize.rs:658 gets None'; the Em side table cannot reach diagnose without a FnFacts field. Size is L.\nAll review programs are in /home/user/weft-work/aliasrun/review/. From memory (the repo's close-found-holes note): every hole is reported with the stage that must close it, even when main has it too.",
+   "wrong_claims": [
+    "Section 6.4: 'No lost diagnostic is possible: ALIASRUN only adds call_mut rows.' Point 6 (positional opaque/closure/made sigma) narrows the places that each parameter gets. That removes mutates_at, lends_mut and reads_at rows (r25 loses main's W0301 through the modes dedupe).",
+    "Section 3.4 / point 5: 'Param(j) and Held(j) give sum.params[j].root.' This is right only at depth 0. At depth >= 1, sum is the value's own summary (main's r05 facts show the depth-2 root 0), so the rule gives wrong roots and false W0312.",
+    "Section 3.4: 'A value that the caller does not know passes the obligation up' (a09). This is not true when the alias is made in the middle function: r01, fn m(w, k) { y(w, w, k) }. At main both positions have root 0, so there is no call_mut/call_arg pair. Main accepts r01, old gives W0312, and it faults.",
+    "Section 3.5: changes through a result are recorded 'only as caller_muts'. A change by a value that V runs (a captured closure c, r27) is not in V's caller_muts.",
+    "Point 5: 'The other Given::Opaque sites (3677, 6299, 6381)'. The construction sites are 3677, 5707 and 6381. 6299/6306 is a match arm.",
+    "Point 1: 'The 3 production Run literals (... summarize.rs:658) set None.' This contradicts point 4: summarize.rs:658 must set by_arg from the mapped positions, or nothing works.",
+    "Point 9: 'Keep the rows in an Em side table, and let diagnose find the node.' diagnose.rs reads FnFacts only, so this needs a new metadata field in crates/weft-facts that the design does not list.",
+    "Section 6.5: 'The summary oracle gets no new check, because by_arg is a refinement of args.' Positional sigma changes the facts at run nodes and the summaries of callers (a09), so fact-oracle trace conformance and A3 must cover by_arg."
+   ],
+   "user_decisions": [
+    "r01 (the alias made inside a function that does not know the value): close it in ALIASRUN by counting the callee's code_lends as call_mut at the call node (old's rule; new rejections only where old also rejects, the a01 class), or assign it to C2P with Run::kept checked against by_arg writes.",
+    "The a01 class (old gives W0312, main accepts, clean at run time: a01, r13, r22) is classed 'matches old' by the evcmp plan. Confirm that the coordinator accepts these rejections, which are new against main, the same way as the signed a02 class.",
+    "r27 (a give-back changed by a deeper value): close it here with a fail-closed rule that does not depend on depth, or move it to C2P (result_muts with composition through captures)."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:81f280de25c239ea4628707b92b721c2208a3d40ffbd9ba938251ff9321abd95",
+  "agentId": "a27a86579fcf2b0d6",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "Task-run values are skipped: a08 and r26 stay open, and the design's claim about a08 is wrong",
+     "detail": "When the callee runs the value as a task (Applied::task_run), the value's apps are emitted at the task start node `s`, inside emit_apps, with em.in_task = Some (templates.rs:4583-4589). The new guard `em.in_task.is_none()` therefore skips them, and in that call `main` is the task start node, which has no call_arg rows. So a08 does not get old's W0312. r26 is the case with no W0405 to fall back on: y holds `a` across `scope { s => s.spawn(|| k(u)) }` and the value clears r. Main gives 0 errors, old gives W0312, and the run faults. Fix: for task-run apps, emit the new call_mut at the call node (nodes.main of the call, where the call_arg rows are), not at the task node. Main has this hole too.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/aliasrun/review/rt/r26_task_run_held_bad.wf"
+    },
+    {
+     "title": "Provenance at depth >= 1 takes its root from the wrong summary (predicted new false positive)",
+     "detail": "Point 5 records the root of Param(j)/Held(j) as sum.params[j].root. apply_runs is called at every depth (transfer.rs:1670, 6534, 6766, 6797) and has no `sum` argument. At depth >= 1 the run is a run of the value's own summary, so j is a parameter of that value, not of the callee y. r06: y gives u at position 0 of k's run, k = |r, g| g(r), and c clears x. As designed, prov becomes (x, root 0 of k) while u has root 1, so call_mut(main, x, 0) meets call_arg(main, x, 1) and gives a false W0312. The program is clean, and main accepts it. A wrong root only adds false positives; it never hides a conflict, because a real conflict always has two overlapping roots. Fix: at depth >= 1, take the provenance of each place from the enclosing Given's prov (through \u03c3), never from the current summary. The other reviewer's probe r05_depth2_fp_ok is the same class.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/aliasrun/review/rt/r06_depth1_root_ok.wf"
+    },
+    {
+     "title": "Narrowing \u03c3 to positions can lose existing facts: the 'no lost diagnostic is possible' claim is wrong",
+     "detail": "Point 6 changes opaque_sigma and the Opaque arms of closure_sigma and made_sigma for every Given::Opaque application. That changes mutates_at, lends_mut, reads_at and the task places of every known value that a callee runs, not only the new call_mut rows. Some places are in the flat `places` but in no position: the nested-slot extras of Z9d (`places.extend(n.args)`, transfer.rs:5591-5595), the Caller places that summarize's `place` map keeps, and the places from via and join_via. A narrowed \u03c3 drops these, so existing true errors can be lost (fail-open). Also, by_arg adds held places that RunOf.places / Run::args do not have (given_places is flat refs only, transfer.rs:2821). So 'by_arg is a refinement of args' and the planned unit test 'each by_arg place is in args' are both wrong. Required invariant: union(by_arg) \u2287 args, and each place that has no position goes into every position. Run lostdiag on every changed row, not only the W0312 rows. The summary oracle must cover the held places of by_arg.",
+     "confirmed": true,
+     "program": ""
+    }
+   ],
+   "changes": [
+    "Task-run apps (Applied::task_run): run own_value_alias at the call node for them too. Do not gate it on em.in_task. Pass the call node into the task-slot emission (templates.rs:4583). Add r26 and a08 as must-reject probes.",
+    "Provenance at depth >= 1: compose it through the enclosing Given's prov (each place keeps the root of the parameter of the depth-0 callee that gave it). Never use sum.params[j] of a value's own summary. With an arity mismatch or by_arg None, prov = every place of every position with its own root (fail closed). Say this explicitly: today the text gives no prov at all for by_arg None.",
+    "Apps::modes (transfer.rs:2851, 6090) and the `fresh` key (5668): add by_arg (and prov) to the key. Today the second application of the same value with the same flat places is skipped, so its writes are lost (r17: main 0, old W0312, faults). Coordinate this with LENDS, which adds `exposed` to the same key.",
+    "\u03c3 invariant: union(by_arg) must cover Run::args. The Z9d nested extras, the Caller places and every other place with no position go into each position. Replace the unit test with 'args \u2286 union(by_arg)', and add held places to the oracle check. Remove the claim in section 6.4 that no lost diagnostic is possible.",
+    "caller_muts fail-closed is too wide: as written, r14 (clean, accepted by main and old) gets W0312. Use only the positions whose argument can give back a reference (a function value, or data that holds one, by type), and keep the fail-closed rule for give-backs of a local clause of the callee (hx.back). Measure it with r14, m5, m5r and r13.",
+    "caller_muts fail-closed is too narrow for give-backs through a frame aggregate of the callee (r21: struct with an fn field `|| u`; r22: Vec of `|| u`). by_arg holds only the Frame place, so prov is empty and nothing is emitted. Main and old both accept these, and they fault. Either put the captured interface places of the function values that a position reaches into by_arg (as held places), or record r21 and r22 as gaps that C2P closes.",
+    "Code of a caller at the middle frame: r04 / r01_mid_alias (m(v,k) { y(v, v, k) }) and r19 (the recursive call makes the alias). Main gives 0 errors, old gives W0312, and both fault. The design does not close them, because pass-up loses the alias that m makes. Either emit call_mut at m's call node for a code value, for each place of \u03c3(by_arg) with its root (old's verdict; this also rejects the reader twin r04r, as old does), or add a precise pass-up obligation (a new summary part). This is a user decision; see user_decisions.",
+    "Fix the inconsistency: summarize.rs:658 is the main Run builder from RunOf (point 4 maps by_arg there). It must not get `by_arg: None` as the 'three literals' list says. Only sig.rs:239 and sig.rs:440 are worst-case literals.",
+    "Run is joined per parameter: two function fields of one struct parameter (r24), or two runs of one parameter, union their positions. So a value's change maps to the places of the other run. r24 is clean: main accepts it, old rejects it (W0312). As designed it becomes a new W0312 against main. Either key by_arg by the fn-value path (field) or have it signed as 'matches old' in evcmp.",
+    "Add the probes listed below to the probe list of section 5, with the main/old verdicts that were measured."
+   ],
+   "probes": [
+    "r26_task_run_held_bad: callee spawns k(u) in a scope and holds a across the join; must get W0312 (main 0, old W0312, faults)",
+    "r26r_task_run_held_reader: reader twin of r26; must stay clean (main 0, old 0)",
+    "r06_depth1_root_ok: k=|r,g| g(r) runs c with the place of u at depth 1; clean; must stay clean (main 0)",
+    "r06b_depth1_root_bad: aliased twin of r06; must get W0312 (main 0, old W0312, faults)",
+    "r17_same_value_two_params_bad: one closure given at two parameters, same flat places in other positions; must get W0312 (main 0, old W0312, faults)",
+    "r17r_same_value_two_params_ok: clean twin of r17; must stay clean",
+    "r14_giveback_otherpos_ok: value reads aliased r and clears what g gives back (not aliased); must stay clean (main 0, old 0)",
+    "r13_giveback_d0_bad: m5 at depth 0 (k(|| u), value g().clear()); must get W0312 (main 0, old 0, faults)",
+    "r21_giveback_frame_struct_bad / r22_giveback_frame_vec_bad: give-back through a frame struct/Vec of closures; main 0, old 0, fault; close or record for C2P",
+    "r23_frame_held_bad: y gives &[u] (a frame Vec holding u); must get W0312 (main 0, old 0, faults)",
+    "r04_passup_alias_bad (= review r01_mid_alias_bad) and r19_recursive_alias_bad: alias made where the value is code; main 0, old W0312, fault",
+    "r04r_passup_alias_reader: reader twin; main 0, old W0312: shows the cost of the fail-closed choice",
+    "r01_vecfn_bad / r02_structfn_bad: the caller's value inside a Vec / struct that the caller gives; main 0, old W0312, fault; must get W0312",
+    "r03_resultfn_bad: the callee runs the result of mk() (Run::result); main 0, old W0312, faults; must get W0312",
+    "r09_tuple_held_bad: by-value tuple (&Vec, u64) given to the value; main 0, old W0312, faults; must get W0312",
+    "r11_method_bad: the receiver aliases the given place; main 0, old W0312, faults; must get W0312",
+    "r28_capture_value_bad / r28r reader: the value is a capture of the callee closure (Run::capture); main 0, old W0312, faults / clean",
+    "r05_spawn_caller_bad: rt07 inside a task of the caller; main 0, old W0312, faults; must get W0312",
+    "r24_two_fields_join_ok / r24b_two_fields_join_bad: struct with two callbacks (join per param); r24 clean (main 0, old W0312), r24b faults (main 0, old W0312)",
+    "r27_extern_reader_ok: an extern reader item as the value at an aliased call (caller_muts of bodyless items, sig.rs:365/1013); must stay clean (main 0, old 0)",
+    "r10_generic_bad: T = &Vec; main 0, old 0, faults; record whether ALIASRUN or GENERIC closes it"
+   ],
+   "summary": "Lens: soundness red team. I ran main2 on single files and read the code points. All probes are in /home/user/weft-work/aliasrun/review/rt/ (another reviewer writes to review/; my files are only in rt/).\nThe direction is right: W0312 at the call node, with the root of the callee parameter. Many rt07 siblings that main accepts and that fault (Vec or struct of fns, Run::result, a tuple holding a reference, a method receiver, a capture value, a held frame Vec, and the depth-0 give-back r13) should close if by_arg and the provenance are built as specified. They must be added as probes.\nThree blockers if the design is built as written:\n(1) Values that the callee runs as a task are emitted at the task node with em.in_task set (templates.rs:4583-4589), so own_value_alias never acts on them. a08 and r26 stay open: r26 has main 0, old W0312, and faults.\n(2) At depth >= 1 the provenance root comes from the summary of the value, not of the callee. This gives a false W0312 on a clean program that main accepts (r06).\n(3) Point 6 narrows \u03c3 for all facts, not only for call_mut. Places with no position (the Z9d extras, Caller places) are dropped, so the claim 'no lost diagnostic is possible' is wrong.\nAlso: Apps::modes dedup on flat places loses a second application (r17). caller_muts is too wide (r14, a new false positive) and too narrow (r21 and r22, give-backs through a frame aggregate). The code-of-caller middle frame (r04, r19) is not closed. Run is joined per parameter (r24).\nHoles outside this mechanism, which both pipelines have: r18e/r18f (a closure callee's capture aliases its argument, also in the direct form) need their own stage. r15r is a false positive of main (CALLERREAD).\nMemory used: the repository note 'no pre-existing class' (every gap is reported with the stage that closes it).",
+   "wrong_claims": [
+    "Section 4.8 / 5: 'A task run also gets W0312 at the call, so a08 gets the W0312 of old.' False. Task-run apps are emitted at the task node with em.in_task = Some (templates.rs:4583-4589), so the guard `em.in_task.is_none()` skips them.",
+    "Section 6.4: 'No lost diagnostic is possible: ALIASRUN only adds call_mut rows.' False. Point 6 changes opaque_sigma, closure_sigma and made_sigma for every Opaque application, so the existing mutates_at, lends_mut, reads_at and task facts of the value's run change.",
+    "Section 6.5: 'by_arg is a refinement of args' / 'each by_arg place is in args'. False. by_arg adds held places, and RunOf.places (given_places, transfer.rs:2821) and Run::args do not have them. The opposite direction (args \u2286 union by_arg) is the one that soundness needs, and the Z9d extras break it.",
+    "Section 4.1: 'The 3 production Run literals (sig.rs:239, sig.rs:440, summarize.rs:658) set None.' summarize.rs:658 is the Run built from each RunOf, which point 4 maps. With None there, nothing closes.",
+    "Section 4.5: 'Param(j) and Held(j) give sum.params[j].root.' This is correct only at depth 0. apply_runs is also called at depth >= 1 (transfer.rs:6534, 6766, 6797), and there j is a parameter of the value's own summary.",
+    "Section 3.4: 'A value that the caller does not know passes the obligation up ... the next caller applies its real value.' This does not hold when the middle frame makes the alias (r04: m(v,k) { y(v, v, k) }; r19: a recursive y(v, v, k)). Main's call sees one argument only, so no conflict appears. Main 0, old W0312, faults.",
+    "Section 7: 'm5r stays clean only because a reader has no caller_muts' is true, but the fail-closed rule also rejects r14, a clean value that has caller_muts through a different position (main 0, old 0)."
+   ],
+   "user_decisions": [
+    "Code of a caller at the middle frame (r04, r19): choose between (a) fail-closed: a code value run by a known callee counts as a change of each place that the callee gives it. This is old's verdict: it closes r04 and r19 and rejects the reader twin r04r, which main accepts and old rejects. Or (b) a precise pass-up obligation, a new summary part (a 'must not change' mark per position, like C2P's kept part), which leaves r04r clean.",
+    "r24 (two callbacks in one struct parameter): sign it as 'matches old' (old W0312, main clean, as designed it becomes a new W0312 against main), or require by_arg to be keyed by the fn-value path."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

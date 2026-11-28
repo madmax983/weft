@@ -1,0 +1,20 @@
+// Finding 9b (Z3b review: q2_region_local_2loc, q3_callee_in_closure_2loc,
+// t/cj_late_make_ok; this is a smaller form). In scope on main. A false
+// W0301 of the `ir` pipeline: "`f0` used after it was invalidated".
+// The run is clean, and the old pipeline gives no error.
+// `f0` runs before `a.clear()`. Only `f1` runs after it, and `f1` does not
+// read `a`. The node of the second run has a `uses` row of `f0`.
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = [1]
+    let x = 2
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let f0 = mk(&a[0])
+        f0()
+        a.clear()
+        let f1 = mk(&x)
+        f1()
+    }
+}

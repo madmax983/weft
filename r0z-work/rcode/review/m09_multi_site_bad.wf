@@ -1,0 +1,12 @@
+effect Choice { fn pick() -> bool }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let v = Vec.new()
+    v.push(1)
+    handle Choice { fn pick() { resume(true)
+ resume(false) } } in {
+        let b = pick()
+        mid(|x| x(), || take(v))
+    }
+}

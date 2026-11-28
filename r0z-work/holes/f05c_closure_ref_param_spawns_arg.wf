@@ -1,0 +1,9 @@
+// Finding 5c (NREF design review, x3, the direct form). In scope on main.
+// A dangling reference. A local closure has a reference parameter and a
+// function parameter. It holds a reference into the first across a scope
+// whose task runs the second. The old pipeline gives W0312, W0405, W0403.
+fn main() {
+    let v = [1]
+    let k = |f: fn(), w: &Vec<u64>| { let r = &w[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(|| v.push(2), &v)
+}

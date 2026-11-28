@@ -1,0 +1,3 @@
+// review: the callee runs the value on two places; the value clears the one that no other argument aliases: clean.
+fn y(v: &Vec<u64>, u: &Vec<u64>, x: &Vec<u64>, k: fn(&Vec<u64>, bool)) { let a = v.get(0); k(x, true); k(u, false); print(a) }
+fn main() { let w = [1, 2]; let z = [3]; y(&w, &w, &z, |r, c| if c { r.clear() } else { print(r.len()) }) }

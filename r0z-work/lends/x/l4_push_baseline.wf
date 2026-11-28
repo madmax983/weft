@@ -1,0 +1,2 @@
+fn s(v: &Vec<u64>) / mut(v) { v.push(1) }
+fn main() { let w = [1]; let r = w.get(0); s(&w); print(r) }

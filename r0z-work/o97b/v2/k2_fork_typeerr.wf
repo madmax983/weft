@@ -1,0 +1,7 @@
+effect Deep { fn deep() -> u64 }
+fn h() -> u64 / Deep { deep() }
+fn hn() -> u64 {
+    let _ = fork(|| { handle Deep { fn deep() { resume(7) } } in h() }, || print(0))
+
+}
+fn main() { print(hn()) }

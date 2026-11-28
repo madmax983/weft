@@ -1,0 +1,22 @@
+// Two operations of `Run`: the clause of `run2` runs its parameter after
+// its `resume`; only `run` gets the Note closure.
+effect Note { fn note(x: u64) }
+effect Run {
+    fn run(f: fn())
+    fn run2(f: fn())
+}
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Run {
+        fn run(f) { f(); resume(()) }
+        fn run2(f) { resume(()); f() }
+    } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                run(f)
+                run2(|| print(4))
+            }
+        }
+    }
+}

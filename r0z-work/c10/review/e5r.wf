@@ -1,0 +1,10 @@
+effect E { fn op() }
+fn y(n: u64, f: fn(fn())) / async, E { op(); if n > 0 { f(|| y(n - 1, f)) } }
+fn mid() / async, E { y(2, |g| scope { s => s.spawn(g); s.spawn(g); () }) }
+fn main() / async {
+    let w = [1]
+    handle E { fn op() { w.push(1); resume(()) } } in {
+        mid()
+    }
+    print(w.len())
+}

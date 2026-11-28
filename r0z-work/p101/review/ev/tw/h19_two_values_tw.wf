@@ -1,0 +1,9 @@
+fn take(v: Vec<u64>) { print(v.len()) }
+fn run2(g: fn()) { g(); g() }
+fn main() {
+    let v = [1]
+    let c = true
+    let f = if c { || take(v) } else { || print(2) }
+    let g = || f()
+    run2(g)
+}

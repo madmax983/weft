@@ -1,0 +1,10 @@
+struct Box2 { data: Vec<u64> }
+fn mid(g: fn(fn(), fn()), f: fn(), c: Rc<Box2>) / mut(Box2.data) {
+    g(f, || c.data.push(2))
+}
+fn main() / mut(Box2.data) {
+    let b = Rc.new(Box2 { data: [1, 2] })
+    let a: Option<&u64> = None
+    mid(|x, y| { x(); y(); x() }, || { match a { Some(r) => print(r), None => print(0) }
+        a = Some(&b.data[0]) }, b.clone())
+}

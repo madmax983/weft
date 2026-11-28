@@ -1,0 +1,27 @@
+// rev2: the e7 nested give that no code calls (IR-only W0405, an FP) and the
+// f02d race (old W0405 only, the IR misses it in scope on main). Same code
+// counts, other locations: the view shows only the FP.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let f = || print(w.len())
+    let k = || run(f)
+    k() }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        flat(|| print(0))
+    }
+}
+struct Box1 { n: Vec<u64> }
+effect GetBox { fn get_box() -> Rc<Box1> }
+fn par(h: fn()) / GetBox, mut(Box1), async {
+    let c = get_box()
+    scope { s => s.spawn(h); c.n.push(3); () }
+}
+fn main() {
+    outer()
+    let b = Rc.new(Box1 { n: [1] })
+    handle GetBox { fn get_box() { resume(b.clone()) } } in par(|| b.n.push(2))
+}

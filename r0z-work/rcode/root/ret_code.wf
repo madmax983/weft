@@ -1,0 +1,7 @@
+fn id(g: fn(fn())) -> fn(fn()) { g }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = id(|x| { let r = &w[0]; x(); print(r) })
+    g(|| w.push(3))
+}

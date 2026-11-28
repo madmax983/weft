@@ -1,0 +1,25 @@
+effect Run { fn run(g: fn()) }
+effect Log { fn log(n: i64) }
+fn give(h: fn()) / Run {
+    let w = Vec.new()
+    w.push(1)
+    let q = &w[0]
+    handle Log { fn log(n) { w.clear()
+        resume(()) } } in {
+        let k = || run(h)
+        k()
+        log(1)
+    }
+    print(q)
+}
+fn flat(h: fn()) / Run { run(h) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}

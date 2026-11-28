@@ -1,0 +1,15 @@
+struct Two { a: u64, b: u64 }
+struct H { f: fn() }
+fn call_h(h: &H) { let g = h.f; g() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let two2 = Two { a: 1, b: 2 }
+    let r3 = || two2.b
+    let g = || {
+        let hhh4 = H { f: || { two2.b += 5 } }
+        call_h(&hhh4)
+        scope { s4 => s4.spawn(|| print(r3())) }
+        print(0)
+    }
+    g()
+}

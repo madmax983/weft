@@ -1,0 +1,17 @@
+// R-KEPT-SOLE: a closure (run by a callee) performs `run` with a print closure.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn off() -> bool { false }
+fn call(g: fn() / Run) / Run { g() }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                if off() { run(f) }
+                call(|| run(|| print(7)))
+            }
+        }
+    }
+}

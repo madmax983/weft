@@ -1,0 +1,3 @@
+// y gives the value a reference to a frame Vec of closures that give back u
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<fn() -> &Vec<u64>>)) { let gs = [|| u]; let a = v.get(0); k(&gs); print(a) }
+fn main() { let w = [1, 2]; y(&w, &w, |gs| { let g = gs[0]; g().clear() }) }

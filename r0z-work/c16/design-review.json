@@ -1,0 +1,116 @@
+[
+ {
+  "type": "result",
+  "key": "v2:cb428296909436547951e0ed0e4fe4a1fc568a2ce788957a3f92561b377bd952",
+  "agentId": "a524e4992776edac7",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "New false positive: the flat form has an IR-only W0405 that the old pipeline does not give on the nested form",
+     "detail": "The design gives the nested form the facts of the flat form. On main the flat form of a function that gives a closure that borrows its own local to a row operation is rejected by the IR in scope (W0405 'this code frees `w` while a task reads `w`'), and the old pipeline accepts it. The nested form is a fallback on main: the old pipeline accepts it and the run is clean. So with the third view as designed (taken when it is full) the nested program changes from accepted to rejected. Checked on main: e7_fp_nested.wf is a fallback (pending VALUE_TASKS only), old pipeline 0 errors, `run --oracle` clean; e7_fp_flat.wf and e1.wf (the exact form after M1: the dead closure `k` stays, the perform is flat) are in scope ('with the copies: no reason') with W0405. p4_nested.wf / p4_flat.wf are the same with two runs (2 W0405). The part that is a prediction: that the third view is full for the nested file (e1 is that program by hand, and it is full). The class needs a function that no served call reaches: when the function is called below the handler, the site copy keeps VALUE_TASKS from the dead closure body (f1_site_nested.wf, g1_site_lit.wf, d1_called_nested.wf), so the program keeps the fallback. The W0405 is right for the function alone (c1_spawn_nested.wf faults at run time with a handler that spawns the closure, and main misses it through the fallback), but the ship rule (2) and its exception ask for a narrow refusal for a new FP from an old IR gap. Fix: change 1.",
+     "program": "/home/user/weft-work/c16/review/pairs/e7_fp_nested.wf",
+     "confirmed": false
+    }
+   ],
+   "changes": [
+    "1. Gate of the third view (named refusal R-WERR): take the view only if it is full AND (its check finds no error OR the old pipeline rejects the program too). The check result is not known in factgen::run, so carry the view as Pending.copy does (keep the rule_g result of step 2, add the facts of the third view) and decide in crates/weft-check/src/driver.rs check_pending (z1_rejects is the existing test). This file is not in the file list of the design. Add a --reasons line for the refusal.",
+    "2. M2 must not depend on a record made at the static copy. In x6 the static copy is made in the closure body b4 before the region copies that body, so the closure of the region (c3, origin c2) has no record and stays not `unrun`. Take as candidates each closure whose origin (Inst::origin) got a static copy (or each closure), find its make statements in the final program, and call sole_runs with the local of the make as the chain. Keep it fail-closed.",
+    "3. Keep D1 = the third view. Use one helper for the choice of the view in run, components_built and reasons. Before the third emit reset facts, emitted, effects, on_abort, the Z1 sink and the pending notes, as the second emit does.",
+    "4. Say what `unrun` means for the two other readers of `sole`: transfer::weak_values_stay (transfer.rs 3976) and the `copied` set of instantiate::weak_ok. Default: a closure with a static copy does not go into Inst::copied and is not exempt in weak_values_stay.",
+    "5. The oracle trap for a never_runs body: only with the fact oracle. If it fires for a `sole` closure of a program that is in scope on main, that is an old gap (an issue), not a reason to drop the trap for `unrun`.",
+    "6. If a v17 form (old FP: the old pipeline rejects, the view is clean, no fault) comes into a tier, it needs a lost-clean ledger entry with a signature. Add v17 as a probe on purpose, do not leave the class out of the tiers.",
+    "7. Order of integration: instantiate.rs (sole_runs, finish_inst) is also changed by Z3b (new Link kinds) and Z6C (new steps of the way); the point after the second emit in factgen::run is also changed by Q01 (its 'net' option is the same rule_g gate). After the merge run the M2 tests again: M2 needs 'sole_runs true means that no code reads the value' for a chain with only the local of the make.",
+    "8. Correct the text: `run --engine=ir` with no --fact-oracle runs the plain program (weft-interp lib.rs 346 to 399); only the fact oracle runs the program of the view."
+   ],
+   "probes": [
+    "w01_uncalled_borrow_ok (review/pairs/e7_fp_nested.wf): a nested closure gives a closure that reads a local to the row; no call. Must stay accepted (R-WERR).",
+    "w02_uncalled_borrow_two_runs_ok (review/pairs/p4_nested.wf): the same with two runs and a reference between them. Must stay accepted.",
+    "w03_spawn_handler_bad (review/c1_spawn_nested.wf): a real fault that main misses through the fallback (fb-miss). Record the verdict; it must not become a new HOLE in scope.",
+    "b01_two_handlers_local_{bad,ok} (p/x6): M2 on a region that copies a body with the static copy already in it. In scope only with change 2.",
+    "r09_site_borrow_ok (review/f1_site_nested.wf, g1_site_lit.wf): the dead closure body of the site keeps VALUE_TASKS. Stays a fallback with its note.",
+    "z01_in_scope_nested_known_ok (review/pairs/p3_nested.wf, p/x7c): in scope and clean on main. The third view must not be used: no change of facts or verdict.",
+    "r10_called_borrow_ok (review/d1_called_nested.wf, d4_natural_ok.wf): clean, called below a handler. Verdict as main.",
+    "v17_after_resume pair: the lost-clean class, with a signed ledger entry.",
+    "A unit test: the view that run, components_built and reasons choose is the same for each probe of the stage.",
+    "sigdiff on rows 102 and 103: the signature of `mk_cap` from the flat body against the old inference (c10 is the model)."
+   ],
+   "summary": "Causes: confirmed with the binary and the code. Both rows have two pending notes; x2/x5/x7/x7b isolate cause 1 (the run `k()` in the body of `mk_cap` that the copy leaves) and x6/x6a/x6b/x6c isolate cause 2 (Region::starts, the body b12 of the dead closure c5). All named functions and flags exist. My hand form of M1 on the row (review/b1_emul_m1_ok.wf) loses VALUE_TASKS and keeps only REST_NOT_FOUND, as predicted.\nM1 is the R0k-a2 static copy with a new trigger; map_term keeps a Row perform that the environment does not bind; the site copy stays the one of main (callee copies read `orig`). M2 is sound (sole_runs is fail-closed) and works for the rows, but not for x6 as designed (change 2).\nOne blocker to fix before the build ends: the view gives IR-only W0405 to clean programs that main accepts through the fallback (e7, p4). Fix with the gate R-WERR (change 1), or a user decision.\nD1: the third view, not always on. Evidence: p3_nested is in scope and clean on main, and its flat form has W0405, so always-on makes a new FP in scope. D2: keep R-WREGION a refusal. Both are calls of the designer/coordinator, not of the user.\nThe finding outside the rows is real: x4b/x4c/x4d/x4e give 'no copy' (finish_inst returns None with 0 copies, so the weak form is never tried), x3b keeps C2. The tier-1 census has 0 such rows.\nSize: M is honest for the design as written; with changes 1 and 2 and the gate files it is M to M-L.\nFiles: /home/user/weft-work/c16/review/ (my programs), /home/user/weft/crates/weft-sema/src/factgen/instantiate.rs, mod.rs, handlers.rs, /home/user/weft/crates/weft-check/src/driver.rs. Nothing came from memory.",
+   "wrong_claims": [
+    "Section 3: 'the only verdict changes are fallback to in scope, with full facts' and the table with only v17 as a difference. The table compares old(nested) with IR(flat) only for lost diagnostics. The other direction exists: IR(flat) has W0405 where old(nested) has none (e7_fp, p4, p3 pairs in /home/user/weft-work/c16/review/pairs/).",
+    "Section 4: b01_two_handlers_local (x6) as 'M2 alone'. With M2 by a record of the static copy, x6 keeps REST_NOT_FOUND: WEFT_INST_PRINT on p/x6 shows the static copy in b4 (closure c1) and the region in b6 with 11 blocks copied from the flat body; closure c3 of the region never has a static copy.",
+    "Section 2 M2: 'The only reader is handlers::Region::starts'. True for never_runs, but `sole` has a second reader (transfer::weak_values_stay), and weak_ok reads Inst::copied. The design does not say what `unrun` is for them.",
+    "Section 2: 'the fact oracle and `run --engine=ir` run the program of the view'. Only the fact oracle does (components_built); `run --engine=ir` alone runs the plain IR.",
+    "Section 1 table, x1 'the nested closure in the site: no reason': true only when the given closure has no capture. With a closure that reads a local of the site (review/f1_site_nested.wf, g1_site_lit.wf) the site keeps VALUE_TASKS from the dead closure body: a third source of the note, outside the rows."
+   ],
+   "user_decisions": [
+    "Only if the coordinator does not want the refusal R-WERR of change 1: accept the IR-only W0405 (the worst way of code of a caller) on nested forms that come into scope, as main does for the flat form. This rejects programs that the old pipeline accepts and that run clean (e7 class), and it closes real misses of the fallback (c1_spawn_nested). That is a rule decision of the user. With R-WERR no user decision is necessary; D1 and D2 are not user decisions."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:c08b61708ca27087b3fcdc283c67fe42f9617773d6a500529257a4cd96b13cae",
+  "agentId": "ad3ab09cec949902f",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [],
+   "changes": [
+    "M2: derive `unrun` in `finish_inst` from the uses in the final program, not from a record of static copy events. A closure is `unrun` if its one make statement writes a whole local and `sole_runs` holds for the chain of that local. Reason: in x6 the dead closure c3 is the copy that the region makes of a body that already has the inline (sweep in body order; `copy` of `What::Closure` takes `self.p.clone()`, instantiate.rs 4585-4588). c3 gets no static copy event, so `REST_NOT_FOUND` stays. Rows 102 and 103 have the event only because b7 is swept before b10.",
+    "Keep `Program::unrun` with one reader (`handlers::Region::starts`). Do not put the M1 copies into `Inst::copied`, and do not change the structural check of `weak_ok` (instantiate.rs 5851-5855, 5913-5923). Then a maker that stays live (one call with no local handler) keeps the fallback. State this limit in the design. A later exemption is sound only for a closure that is `unrun`.",
+    "One function must choose the view (second or third program) for `factgen::run`, `components_built` and `reasons`. A test must compare the three on each new probe. `copies.rs` and the fact oracle must run the program of the third view.",
+    "The gate report must list each file of tier 1 and tier 2 whose verdict goes from rejected to accepted. This includes programs that rule G rejects in scope on main (Z1 errors and the old pipeline, `driver.rs` `check_pending`): they have no full second emit, so they also go through step 3. Each such file needs oracle runs on both engines with more than one seed and worker count. A fault there is a blocker. A simple guard is possible: the third view does not accept a program that rule G rejects in scope.",
+    "The trap of `never_runs` must be in the IR engine only (the AST engine runs the closure body of the source). It also covers `sole`. If it fires on a program in scope on main, that is a bug of main: stop and report, do not make the trap weaker.",
+    "Write the M1 condition exactly: only after the `env_caps` loop of `plan_run` with `region == false`, not in the kont mode, not for an arm of a dispatch. Say which environment the test `does not bind` uses in a copy region (the environment of the region, or `body.cap_env`, which only refuses more).",
+    "Probe `r08_source_rewritten`: a new value in the same cell is not refused (a `Kept` capture shares the cell). Make it a full-facts probe with an output check on both engines, and use a new cell or an ended source for the refusal probe.",
+    "List the class of old-only errors with no fault that the stage removes: v17 (W0301) and a `once` closure that the clause runs one time (W0502: `o1_nested.wf`). The flat forms are already in scope with no error on main."
+   ],
+   "probes": [
+    "b01_two_handlers_local_{bad,ok} (x6): must close with the use-based `unrun`; it fails with the event record",
+    "q2_known_{bad,ok}: a maker whose nested closure gives a known value (only REST_NOT_FOUND on main): in scope, W0301 / clean, fact oracle on both engines",
+    "s4_N: two regions of the maker closure (`c()` and `d = c`, `d()`), a reference between the runs: W0301 in scope",
+    "e1_N, e2_N, e3_N: the given closure writes a Vec (`|| w.clear()`): the site keeps VALUE_TASKS, so the program keeps the fallback",
+    "a2_alias_nocopy_nested: the maker stays live through a call with no local handler: keeps the fallback (C2 at `give`)",
+    "a1_alias_nested: `give(h, v: &Vec)` with the alias in a local handler: rejected in scope, the run faults",
+    "o1_nested / o2_nested: a `once` closure through the nested form; the clause runs it one time (clean, old W0502) and two times (W0502, fault)",
+    "s1_kept_new_value in the M1 form: the source of a `Kept` capture gets a new value before the run: same output on both engines",
+    "t1, t2, t3 and g1 to g4 as leftover parity probes: the make and the run in a scope body, in a handled body of another effect, a loop, a store before the perform: same codes as the old pipeline",
+    "s1_N: the run in a scope body while a task reads `v` and the clause clears `v`: W0405 in scope",
+    "w1_timeout_nested: the run in a `with_timeout` block: keeps the fallback",
+    "fact_oracle mutation: a closure that runs is marked `unrun`, and a closure of a `sole` region is run: both must fail the trap"
+   ],
+   "wrong_claims": [
+    "`x6` is `M2 alone` and `b01_two_handlers_local` closes: wrong with M2 as written. The IR of x6 on main shows that region r0 copied the body of c1 after the inline (locals `_6`, `_7` come before the upvars `_8`, `_9`; in c16 the copy locals `_8`, `_9` come after `CopyEnv _6`). The closure c3 has no static copy event, so it is not `unrun`.",
+    "`The view makes the stage zero-change for each program in scope today`: true for a program with a full second emit. Not shown for a program that rule G rejects in scope on main, and the new oracle check on `sole` runs on programs in scope today.",
+    "`r08_source_rewritten` as a refusal probe: main copies when the source gets a new value in the same cell (`s1_kept_rewrite.wf`: no reason, both engines print 2 8, the fact oracle passes).",
+    "`After the stage: full facts` is true only if the maker is not live after the copies. With one call that has no local handler, `weak_ok` is false and the program keeps C2 (`a2_alias_nocopy_nested.wf` on main; M1 does not change it).",
+    "`x7d_leftover_known_ref_ok` is not a clean program: both pipelines reject it (W0405, W0403). It is in scope, but it is not an `ok` twin.",
+    "v17 is not the only kind of old-only error: a `once` closure that the clause runs one time has old W0502 and no error in the flat form on main (`o1_flat.wf`)."
+   ],
+   "user_decisions": [
+    "D1: take the third view. M1 changes the facts of programs in scope (x7c, x7d), and M2 always on can change `reruns` and the pending escapes of R-DEAD for programs with a pending view. The view limits each change to a program that is a fallback today.",
+    "D2: R-WREGION stays a refusal. The region form with a row perform needs the extent rule and the agreement rule, and the rows do not need it.",
+    "Old-only errors with no fault (v17 W0301, `once` W0502 in the nested form) go away, as they did for the flat forms on main. Confirm that this class is accepted for the nested forms too.",
+    "The finding outside the rows is real: x4b, x4c, x4d, x4e fall back with `no copy`, and x3b with C2 at `mk_cap` and `main`. It needs its own stage (the weak form with no copy); decide if that is before R3."
+   ],
+   "summary": "No ship blocker found; nothing was built, so each statement about the stage is a prediction.\nChecked on main: both causes (x1, x2, x6, x6a to x6c, x7, x7b, x8, x9), the copied IR of c16, and the finding outside the rows (real).\nM1 is the R0k-a2 static copy with a wider trigger, so its result is the hand-made flat form. In 30 pairs (leftover, site, tasks, abort, loops, `once`, alias, recursion) the flat form on main has the verdict of the old pipeline on the nested form, and each faulty one is rejected.\nA weak row perform runs only in a copy: `weak_ok` keeps a live maker in the fallback (a2, r1 to r3).\nM2 is sound: `sole_runs` on the final program fails closed for each other use, and `starts` only skips a body that never runs.\nM2 as written is wrong for x6: the dead closure comes from a region copy of a body that already has the inline, so no event is recorded. Use the uses of the final program.\nSites where the given closure writes (e1 to e3) keep VALUE_TASKS in the flat form too: they stay fallbacks.\nThe site form of c16 (a static copy in a region that reads a `CopyEnv` field) never passed the fact oracle on main, because each nested maker is a fallback today. q2 is the nearest probe.\nThe new trap also tests `sole` on programs in scope today.\nD1: third view. D2: refusal stays.\nMy test programs: /home/user/weft-work/c16/review/ (scripts pair.sh and t.sh). Memory had no notes."
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Read",
+   "Bash",
+   "Grep",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

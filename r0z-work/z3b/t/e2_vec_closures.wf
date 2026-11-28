@@ -1,0 +1,14 @@
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    let ra = &a[0]
+    let rb = &b[0]
+    let fs = Vec.new()
+    fs.push(|| print(ra))
+    fs.push(|| print(rb))
+    a.clear()
+    let f1 = fs[1]
+    f1()
+}

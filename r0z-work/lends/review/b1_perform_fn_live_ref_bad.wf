@@ -1,0 +1,3 @@
+effect E { fn give(k: fn() -> &Vec<u64>) }
+fn y(v: &Vec<u64>) / E { let a = v.get(0); give(|| v); print(a) }
+fn main() { let w = [1, 2]; handle E { fn give(k) { let r = k(); r.clear(); resume(()) } } in { y(&w) } }

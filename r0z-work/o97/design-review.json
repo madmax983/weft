@@ -1,0 +1,133 @@
+[
+ {
+  "type": "result",
+  "key": "v2:69814ddf827090336fc21315e7ab44d94c23c34f89b354234003778b0da95e83",
+  "agentId": "a6101ad495bc88b0a",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "I checked the evidence on main with the binary. All of it holds. Cause A: d97, d97_n3, fwd4, d97_fnval and d_multi fail A5, d_task fails the task start check, and x1 fails A5. The twins t_d97_n3, t_fwd4, t_multi, t_task and d97_helper pass. Cause C: fwd2, fwd1, c3 and t_c3 fail, fwd2_nofwd passes. In the facts of fwd1 there is a second pair h1/c1 for the same static handler, and c1 has no clause wiring.\nCause B is confirmed as a facts hole and a lost diagnostic in scope on main. nr2_bad, h2_bad, v5_bad, v7_bad and b3_param_bad: the ir pipeline gives 0 errors with no reason, the old pipeline gives W0301, and the run is a dangling read. The facts have only escapes_at at the apply call. frames::reach, arm Callee::Fn, has no row destination for the value. Width: two more natural forms lose the diagnostic too, w1 (a helper calls a helper) and w2 (a helper with a return that runs f twice). Two forms are holes of BOTH pipelines, so they are pre-existing: a fn item in a struct field (w3) or in a Vec (w4). w5 (a returned fn) and w6 (a closure) are rejected.\nThe side findings hold: a4_nr_bad is accepted by both pipelines and faults. h2_post_bad: ir gives W0301, old gives 0 errors.\nPart 1 changes no checker result, so it cannot add a hole or a false positive by itself. The risks are in the oracle.\n(1) Copies. O95 gives copies no uid: they enter the walk by their IR location. So the run lines never reach them, and r97m2 (from the O95 review) stays failing. A stateless rule is necessary: a frame whose body is the function body of the unit, or a closure body that encloses the handle, ends the walk. Copies use the same rule.\n(2) Part 1b makes HENV-SHADOW weaker. A closure node with c1, or a node in cap_runs, sets `ran` by itself, so a missing performs_at at the node that runs the closure is no longer found. Main finds it.\n(3) The claim \"one run of each function: the same walk\" is wrong when the handle is in a closure body. Then a sibling closure frame leaves the walk (sib_ok, sib_fwd_ok).\nClosureVal::made_in is safe: ClosureVal has only Clone and Debug (no PartialEq or Hash), it has three constructors that the compiler enforces, the field is None with no fact oracle, and Value's size does not change. I prefer the field to a weak map, which would grow with each closure.\nSize: M, not S-M.",
+   "blockers": [
+    {
+     "title": "Cause B is a lost diagnostic in scope on main (not caused by this stage)",
+     "detail": "nr2_bad, h2_bad, v5_bad, v7_bad, b3_param_bad and the new variants w1_two_level and w2_ret: `check` gives 0 errors with 'no reason' (the ir pipeline decides), `check --facts=old` gives W0301, and `run --oracle` reads a freed cell. In the facts of `outer` there is only escapes_at(n35, main.Tick) and no performs_at at the apply call. This does not block part 1, which changes no checker result. It is an open hole of main for stage O97B, and the user must be told about it. Its probes cannot go into tier 1 before that fix lands, or each one is a lost-fault row.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/o97/review/w1_two_level.wf"
+    },
+    {
+     "title": "The run lines do not cover copies after O95, which lands first",
+     "detail": "O95 (o95/design.md 2.1b) keeps copies at uid 0 and walks them by IR location, with the unit rule. The O97 design assumes that O95 gives copies a uid (section 5). Then a copy of the entry frame of the inner activation stays in the walk and mixes the two runs again. r97m2.wf (o95/review/rt) passes on main, fails after O95, and stays failing after O97 as designed. The coordinator's decisions/oracle.md already asks for a stateless activation rule. If part 1 is built as written on top of O95, the result is a new fact-oracle failure on a clean program that is in scope.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o95/review/rt/r97m2.wf"
+    }
+   ],
+   "changes": [
+    "Add a STATELESS rule before the run lines, in clause_run and in the scope-body branch. A frame above the mark ends the walk, as a frame of another unit does (beyond, and the frame goes to outer), if its body is (a) the function body of the unit, or (b) a closure body that lexically encloses the handled body of the first frame. The frame can be tracked, or a copy that O95's view reads by IR location. The run of the handler always has these frames BELOW the mark, so a frame of such a body above the mark is another run. This rule alone fixes d97, d97_n3, fwd4, d97_fnval, d_multi (also its copies after O95), d_task and c3 (after 1b), and it needs no state. Keep ClosureVal::made_in and the lines only for closure frames that a run of another activation made (x1).",
+    "Build on top of O95, in the same worktree (decisions/oracle.md), and make r97m2.wf pass with the two fixes together. Replace the sentence of section 5 ('If O95 gives copies a uid') with the real interface of O95: a copy has uid 0 and an IR location.",
+    "Part 1b: a node found only through an extra capability id (c1...) or through cap_runs must not set `ran` by itself. It only frees its frame from the silent and escapes failures. `ran` must come from performs_at with a capability that clause_run already has today. Otherwise A5 no longer finds a missing performs_at at the node that runs the closure (non-forwarding clause: main fails through HENV-SHADOW, the design passes). If the builder keeps the design's rule, show with a mutation that performs_at(n, c1) is wired to the clause the same way as c0. The facts of fwd1 show that it is not: c1 has no resumes_at and no clause_performs.",
+    "clause_line: set it to None at the START of each clause_run, before each early return, and take() it in enter. A clause frame of an early-return path must never inherit a stale line.",
+    "Correct section 3. When the handle is in a closure body, R is the run of that closure. A closure frame that the enclosing function run made (a sibling) then leaves the walk and becomes a callee. Main walks it. Write this narrowing in the docs and pin it with a probe, plus a mutation: remove performs_at at the run node of the sibling in the handled body, and A5 must still fail.",
+    "Gate: part 1b changes crates/weft-sema/src/factgen and analysis. Also run the checker snapshot and sigdiff gates of tier 1, and the tier-2 ir check, and require each result to be the same. Do not only re-key the interp caches.",
+    "Refusal step 2a: R-REC also guards #94 (a multi resume of the outer instance copies the clause frame of the inner one) and the A4 gap of r04d (core-ir.md 6098-6101). So 2a needs I94 and O95 landed, and for each file that leaves the fallback, a check whether it has a multi resume or a reference clause parameter (the a4_nr_bad family). 'Needs: part 1' is not enough.",
+    "Optional (not required): in enter, a clause frame whose performer is outside R could take as its site the nodes of the last frame of R in the walk (starts.last()), not None. That keeps the A3 check of the clause.",
+    "Size: change it to M (the stateless rule, the copy interface with O95, and the extra mutations)."
+   ],
+   "probes": [
+    "sib_ok / sib_bad / sib_fwd_ok (o97/review): the handle is in a closure body, and a sibling closure that the function body made runs in the handled body. On main: sib_ok passes, sib_bad gives W0301 in both pipelines, sib_fwd_ok fails A5 (cause C). After the stage: sib_ok and sib_fwd_ok pass, plus a mutation (performs_at removed at the s(...) run node) that must still fail.",
+    "mut_fwd2_nofwd_runnode: fwd2_nofwd with performs_at removed at the run node c(). A5 must fail through HENV-SHADOW, as on main, with part 1b on.",
+    "mut_fwd1_nofwd_c0: a non-forwarding fwd1 with performs_at(_, c0) removed at the run node and c1 kept. A5 must fail.",
+    "r97m2 (o95/review/rt): must pass with O95 and O97 together. A copy of the entry frame of another activation ends the walk.",
+    "d_multi_copies: d_multi with O95 on, the second resume performing from copies of the inner run. It must pass through the stateless rule.",
+    "stale_clause_line: a perform whose clause_run returns early (the first tracked frame is not a handled body), followed by a clause entry. The clause frame must get no line (a unit test with the oracle API).",
+    "f3_vec_down_ok and s1_struct_down_ok (o97/review): clean recursive forms where only the outer call node can give `ran`. They pass on main and must pass after the stage. The bad twins f3_vec_down_bad and s1_struct_down_bad stay W0301.",
+    "w1_two_level, w2_ret (o97/review): more probes of cause B for O97B (ir 0 errors, old W0301, the run faults).",
+    "w3_struct, w4_vec (o97/review): holes of BOTH pipelines on main (a fn item in a struct field or a Vec, run by a callee). Record them with the family of #48 / D-FNVAL-ROW. They are not probes of tier 1 until they are fixed."
+   ],
+   "wrong_claims": [
+    "Section 3: 'With one run of each function (each program that passes today with frames of one run), the walk is the same'. This is false when the handle is in a closure body: a sibling closure frame of the same function run does not hold R (R is the last element of the line), so it leaves the walk. Main walks it (sib_ok, sib_fwd_ok).",
+    "Section 3: 'Part 1b adds ids of the SAME handler only'. True, but the claim that the oracle does not get weaker is wrong for 1b. c1 and cap_runs set `ran`, so the HENV-SHADOW failure of main for a missing performs_at at the run node of a closure is lost.",
+    "Section 5: 'If O95 gives copies a uid ...'. O95's design gives copies no uid: they keep uid 0 and are walked by IR location. So the run lines do not reach copies, and r97m2 stays failing.",
+    "Section 6, step 2a: 'Needs: part 1'. R-REC also covers #94 and the A4 gap of r04d (core-ir.md 6098-6101), so 2a also needs I94, O95 and a per-file A4 check.",
+    "Section 7: 'Each oracle row gets a new interp hash' as the full gate cost. Part 1b changes weft-sema/factgen, so the checker snapshot gates must run too (likely, but I did not check the cache key code).",
+    "Section 9: size 'S to M' for part 1. With the copy rule and the 1b correction it is M."
+   ],
+   "user_decisions": [
+    "Cause B (nr2_bad and its family, including w1 and w2) is a lost diagnostic in scope on main. The fix gives the old pipeline's W0301 back, so it is not a new language rule. Putting it in its own stage (O97B) is the coordinator's choice, but the user must be told that main has this hole.",
+    "w3_struct and w4_vec (a fn item in a struct field or a Vec, run by a callee) and a4_nr_bad are accepted by BOTH pipelines and fault. They are pre-existing holes: the user decides whether to file issues (the family of #48 / #60).",
+    "These are NOT user decisions (the coordinator or the builder makes them): the made_in field or a weak map (I recommend the field), and one cache run for O95, O96 and O97 (already decided in decisions/oracle.md)."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:548f1e5fa7d504ffe3ad1ac85cd59b8f02c9fb16a7e86d4a1748f058419dd041",
+  "agentId": "ad0b140cbac370180",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "Part 1b as designed weakens the HENV-SHADOW check for a closure of the same unit",
+     "detail": "The design counts a node in cap_runs, or a node with a second capability id of h, as 'ran'. In /home/user/weft-work/o97/review/rt/hs2_same_unit.wf the closure `|| run(1)` is made in the handled body of H and runs in the handled body of the inner H2 of the same effect. The program is in scope on main, passes the fact oracle, and its facts are right: the only fact is performs_at(n58, c0), at the run node c(). The closure node has no performs_at. Now take the HENV-SHADOW mutation, the same one as a_clause_that_no_node_runs_fails_the_clause_cover: drop performs_at(n58, c0). On main every frame is then silent and A5 fails with 'no node of the frames'. With part 1b the closure node is in cap_runs(n, H), so 'ran' is true and the broken facts pass. The run node in the handled body is the node that applies the clause footprint to the references of the handled body, and no check then covers it. The existing test uses mk(), a closure of another unit, so it does not see this. The bad twin hs2_bad.wf is rejected today (W0301): the generator is correct today, and only the guard is lost.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97/review/rt/hs2_same_unit.wf"
+    },
+    {
+     "title": "With O95, cause A comes back for copies of an inner run after a multi resume",
+     "detail": "Under O95, copies (uid 0) are walked by their location under the unit rule. Under O97, frames with no line also keep the unit rule. In /home/user/weft-work/o97/review/rt/dm3_copy_fwd.wf the clause always forwards twice and the handler is multi. On main A5 fails at the first forward (cause A). The trampoline twin dm3t_copy_fwd.wf passes on main, because copies are not seen. With O97 alone, dm3 passes. With O95 added, the second forward comes from the copy of the clause frame of the inner run. The walk then goes through the copy of the entry frame of the inner run and reaches escapes_at at the copied perform, so cause A comes back. The design's table row 'O95 owns the copies' leaves this gap.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/o97/review/rt/dm3_copy_fwd.wf"
+    }
+   ],
+   "changes": [
+    "Part 1b: a node with another capability id of h, or a node in cap_runs, must NOT set `ran`. It only becomes exempt from the escape failure: it is covered, not silent-with-escape. fwd1, fwd2, c3 and t_c3 all get `ran` from the run node in the handled body anyway: performs_at(n27|n68, c0) on main. So the fix of cause C stays, and HENV-SHADOW stays as strong as on main.",
+    "Add a mutation test: hs2_same_unit with performs_at at the `c` call node removed must fail A5 with 'no node of the frames'. It goes beside a_clause_that_no_node_runs_fails_the_clause_cover.",
+    "Fix the claim in section 3, 'with one run of each function the walk is the same'. It is false. R is the last element of the line, so a sibling closure of the same function run ends the walk when the handle is in a closure body. In review/rt/gl3.wf, g is made in `outer` and runs in the handled body of closure c: A5 fails on main (cause C at n122), and part 1 passes it because the walk ends at g, not because of 1b. In m2_cap_down, the closure frame of R above the inner run S is no longer checked. Write the rule as built: A5 checks no frame above the first frame that is outside the run, which is the same as for a callee of another unit. Pin gl3 and gl3_bad (rejected W0301 today) as probes.",
+    "Make line assignment fail-closed. A handled-body, scope-body or clause frame whose site is unknown (prev is None, or clause_run returned early) gets NO line, not [uid]. A closure-body frame entered on any path other than closure_frame gets NO line, not [uid]. Reset clause_line at the entry of every clause_run, the early returns included, and consume it in the next enter. Never key a line by uid 0. Compute made_in only when self.facts is Some, so that no new `?` or fault path appears in MakeClosureIr.",
+    "Joint rule with O95: a copy (uid 0) of the entry frame of a function body of the unit above the first frame ends the walk. The function frame of the handled body's run is below the mark and is never copied, so such a copy is always another run. Add dm3_copy_fwd and its tramp twin as probe a05b. One builder does O97, then O95, and adds this rule. O96 can follow on the same head, with one cache run.",
+    "Part 2 (cause B, stage O97B) must cover the Callee::Value arm too, not only Callee::Fn. `let a = apply; a(work, 1)` (review/rt/bw3_alias_callee.wf) is accepted in scope, the old pipeline gives W0301, and the run is a dangling read. value_effects reads only the row of the callee value, not of an argument that the callee runs.",
+    "Do the steps of section 6 in this order. Land O97B before step 2a, and put cause-B shapes inside kont regions into the checks of 2a: recursive cause-B forms are already in scope on main (review/rt/r2a_bad.wf: ir 0 errors, old W0301). 2b stays after O97B, as the design says."
+   ],
+   "probes": [
+    "o97/c05_henv_same_unit_ok (hs2_same_unit) and its bad twin (hs2_bad, W0301): add the mutation 'drop performs_at at the run node c(), A5 must fail with no node of the frames'",
+    "o97/a10_sibling_closure_in_closure_handler (gl3 ok, gl3_bad W0301): records that the walk ends at a sibling closure",
+    "o97/a05b_multi_copy_forward_ok (dm3_copy_fwd, with dm3t_copy_fwd as its trampoline twin): the O95 interplay",
+    "o97/b08_alias_callee_bad (bw3_alias_callee: `let a = apply; a(work, 1)`): part 2, the Callee::Value arm",
+    "o97/b09_value_op_bad (bw2_get_op: an operation that returns a value through apply)",
+    "o97/b10_loop_push_bad (bw5_loop_mut: a loop in the callee, push in place of clear)",
+    "o97/b11_multi_op_bad (bw4_multi: a multi operation through apply)",
+    "o97/b12_recursive_item_arg_bad (r2a_bad: a recursive function in scope on main with apply(work, 1))"
+   ],
+   "summary": "Cause B is real. I confirmed it with the binary on all five named programs: `ir` gives 0 errors with no reason, `--facts=old` gives W0301, and the memory oracle reports a dangling read on both engines. The form is wide. My variants bw2-bw5 under review/rt: an operation that returns a value, `let a = apply; a(work,1)` (the Callee::Value arm too), a multi operation, a loop with push. The other agent's b1-b8 and b_v* in review/: two-level helper, generic, method, loop, conditional. All are lost diagnostics in scope on main. Struct-field forms (b4_struct, b_v5_field) are accepted by BOTH pipelines and fault: a hole that both pipelines already have.\nCauses A and C are confirmed on main. d97, fwd4, d_multi, d97_fnval and x1 fail A5, and d_task fails the task-start check. Their trampoline twins pass, and m2_cap_down and d97_helper pass. fwd2, fwd1, c3 and t_c3 fail at the closure node. The bad twins are rejected (W0301/W0312; cm1 W0503). frames::reach (Callee::Fn) has no destination for the row of an argument value, as the design says.\nPart 1a is sound in the main direction. Lines keyed by the uid of the function-body frame hold across copies: the run below the mark is never copied. Part 1a changes no checker verdict. The oracle caches do not run the fact oracle. ClosureVal derives no PartialEq or Hash, has 3 constructors, and a remap must copy made_in. I accept the field over the weak map.\nTwo weakenings need changes before the build. (1) 1b sets `ran` from closure nodes, which hides a same-unit HENV-SHADOW mutation (hs2). (2) The 'last element' rule ends the walk at a sibling closure (gl3), so the claim 'the walk is the same with one run' is wrong. Neither is a ship-rule blocker: both are oracle-only. But the oracle guards step 2a.\nThe O95 interplay brings cause A back for copied inner-run frames (dm3). Use one builder and the copy-of-entry-frame rule.\nSide findings are confirmed. a4_nr_bad: 0 errors in both pipelines and a dangling read. h2_post_bad: `ir` W0301, old 0 errors.\nThe second shape of the issue (a kont closure in the clause, review/rt/kc1.wf) is out of scope on main today ('pending group D').\nThe probe files b*.wf in /home/user/weft-work/o97/review/ were already there, written by another agent. Mine are in /home/user/weft-work/o97/review/rt/.",
+   "wrong_claims": [
+    "Section 3, 'With one run of each function ... the walk is the same': false. R is the last element of the line, so a closure made by the same function run outside the handler-owning closure ends the walk (gl3.wf: main fails A5 at n122; part 1 passes it only because the walk ends at g).",
+    "Section 3, 'Part 1b adds ids of the SAME handler only, and nodes of cap_runs of the same handler', given as a reason that the oracle does not get weaker: wrong. Counting them as `ran` hides the HENV-SHADOW mutation of a same-unit closure (hs2_same_unit.wf).",
+    "Section 4 table, 'a multi operation ... copied frames have uid 0 and no line: the rule of today; O95 owns the copies': once O95 walks copies, the rule of today is cause A again for copied inner-run frames (dm3_copy_fwd.wf).",
+    "Section 1.4, 'the arm Callee::Value has it (value_effects, D-FNVAL-ROW)': this holds only for the row of the callee value. A callee VALUE that runs an argument has the same hole (bw3_alias_callee.wf: ir 0 errors, old W0301, dangling read)."
+   ],
+   "user_decisions": [
+    "Cause B is a confirmed lost diagnostic in scope on main, with no recursion needed. Should it get its own issue and stage O97B (recommended), covering both the Callee::Fn and Callee::Value arms and the precision field of #48 so that q1_callee_handles stays accepted?",
+    "Struct-field function values (b4_struct, b_v5_field): both pipelines accept them and the run faults. Should this get a new issue, as part of the family of #60 and #48?",
+    "a4_nr_bad: both pipelines accept it and the run faults. Should this get a new issue?",
+    "Build order: should one builder do O97 (with the changes) and then O95 with the joint copy rule, then O96, with one cache run for the three?",
+    "ClosureVal::made_in or the weak map: I recommend the field, gated on the fact oracle and copied in Heap::remap."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

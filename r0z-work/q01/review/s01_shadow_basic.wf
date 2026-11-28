@@ -1,0 +1,9 @@
+effect Note { fn note(x: u64) }
+fn main() {
+    handle Note { fn note(x) { print("h", x)
+        resume(()) } } in {
+        let c = || note(2)
+        handle Note { fn note(x) { print("h3", x)
+            resume(()) } } in { c() }
+    }
+}

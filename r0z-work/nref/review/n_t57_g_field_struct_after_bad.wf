@@ -1,0 +1,12 @@
+struct R { items: Vec<u64>, n: u64 }
+struct P { v: Vec<u64>, k: u64 }
+fn apply(f: fn()) { f() }
+fn keep(rs: &Vec<&u64>, r: &u64) { rs.push(r) }
+fn show(r: &u64) { print(r) }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let p = P { v: [1, 2], k: 0 }
+    let r = &p.v[0]
+    let h = || p.v.push(3)
+    apply(|| { scope { s => s.spawn(h) }; print(r) })
+}

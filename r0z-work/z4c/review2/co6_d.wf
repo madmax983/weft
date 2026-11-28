@@ -1,0 +1,20 @@
+effect Pick { multi fn pick() -> u64 }
+effect Log { fn log(x: u64) }
+struct Holder { f: fn() -> u64 / io }
+fn runh(h: &Holder) -> u64 / io { let f = h.f
+    f() }
+fn body() -> u64 / Pick, io {
+    let v = pick()
+    let h = Holder { f: || pick() }
+    handle Log { fn log(x) { resume(()) } } in { runh(&h) }
+}
+fn main() / io {
+    let r = handle Pick {
+        fn pick() {
+            let a = resume(10)
+            let c = resume(20)
+            a + c
+        }
+    } in body()
+    print(r)
+}

@@ -1,0 +1,12 @@
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn mkw() -> World { let w = World { entities: Vec.new() }; w.entities.push(Entity { hp: 1 }); w }
+fn main() {
+    let w = mkw()
+    let o = None
+    let first = &w.entities[0]
+    let m = || || { o = Some(first) }
+    let ap = || { let g = m(); g() }
+    ap()
+    match o { Some(e) => { print(w.entities.len()); print(e.hp) }, None => {} }
+}

@@ -1,0 +1,25 @@
+// Review (bad): a fault across two copies. In copy 1 the clause runs k, and the rest clears
+// the shared vector of main. Copy 2 does not run k and reads the reference from before the row.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run(w: &Vec<u64>) -> u64 / Choice, mut(w) {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let p = &w[0]
+            let b = choose()
+            if b { k(1) } else { p + 0 }
+        }
+    } in {
+        let x = pick()
+        w.clear()
+        x
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(&w))
+    print(out)
+}

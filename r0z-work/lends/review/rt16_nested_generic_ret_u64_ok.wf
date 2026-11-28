@@ -1,0 +1,8 @@
+fn w<U>(v: &Vec<u64>, x: U, f: fn(fn() -> U)) { f(|| { print(v.len()); x }) }
+fn z<T>(v: &Vec<u64>, x: T, f: fn(fn() -> T)) { w(v, x, f) }
+fn y(v: &Vec<u64>, f: fn(fn() -> u64), h: fn(fn())) {
+    let a = v.get(0)
+    h(|| z(v, 3, f))
+    print(a)
+}
+fn main() { let q = [1, 2]; y(&q, |g| { let n = g(); print(n) }, |k| k()) }

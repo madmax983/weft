@@ -1,0 +1,26 @@
+// a12 channel: the clause keeps the Note closure in a site local; the rest
+// of the handled body writes a print closure there. Clean if the write is seen.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+struct S { f: fn() }
+fn set(s: &S) / mut(s) { s.f = || print(1) }
+fn main() {
+    let s = S { f: || print(0) }
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { s.f = f; resume(()); let g = s.f; g() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+        set(&s)
+    }
+}

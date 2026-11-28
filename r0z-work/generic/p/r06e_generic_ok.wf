@@ -1,0 +1,2 @@
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn main() { let w = [1]; let a = w.get(0); ap(&w, |r| print(r.len())); print(a) }

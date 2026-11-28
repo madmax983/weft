@@ -1,0 +1,17 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn apply(f: fn(u64) / Tick, n: u64) { f(n) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    
+    handle Tick { fn tick() {
+            let z = v.len()
+            resume(())
+        } } in {
+        let r = &v[0]
+        apply(work, 1)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

@@ -1,0 +1,7 @@
+// Finding 4b (RCODE p/fo12, the program of issue #101). In scope on main.
+// A dangling reference. The old pipeline gives W0312, W0405 and W0403.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))
+}

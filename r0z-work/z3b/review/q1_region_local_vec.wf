@@ -1,0 +1,20 @@
+// As q1_region_local_2loc, with a `Vec` (the form of a02_ok). Clean: prints 1, then 2.
+effect Run { fn run(g: fn()) }
+fn mk(v: &Vec<u64>) -> fn() / Run { || { let q = &v[0]
+    run(|| print(q)) } }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a))
+        fs.push(mk(&b))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+    }
+}

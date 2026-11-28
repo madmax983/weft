@@ -1,0 +1,14 @@
+struct R { items: Vec<u64>, n: u64 }
+struct C { k: u64, j: u64 }
+effect GetBox { fn get_box() -> Rc<R> }
+fn apply(f: fn()) { f() }
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+
+fn helper() / GetBox, mut(R) { let c = get_box(); c.items.push(1) }
+fn apply_evil(f: fn()) / GetBox, mut(R), async { scope { s => s.spawn(helper); f() } }
+fn par(h: fn()) / GetBox, mut(R), async { apply_evil(|| { scope { s => s.spawn(h) }; () }) }
+fn main() / mut(R), async {
+    let b = Rc.new(R { items: [1], n: 0 })
+    let d = Rc.clone(&b)
+    handle GetBox { fn get_box() { resume(Rc.clone(&b)) } } in par(|| d.items.push(2))
+}

@@ -1,0 +1,160 @@
+[
+ {
+  "type": "result",
+  "key": "v2:ca5998ae5c0303cb3fd06e3af27238f8d027620016a561537184ac276a305f6a",
+  "agentId": "a2125091cc9082d21",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "The core of the design is consistent with main's code: T roots in factgen/decls.rs:93/:205 plus the `placed` test in sigma_of (apply.rs:352). One correction: `placed` uses byval_refs(DECLARED) today, so T = &Vec is already placed. The holes are real only because the body gives the T value no refs. The code points that the design names are real (line numbers drift a little). The targs order [impl, method] is confirmed in the `ir` of rt15s. fk3 at main uses the existing task_conflict rule at the call's task nodes (f1_cap_fork shows main does this for captured values). It is not a new rule.\nSix gaps must be closed before or while it is built:\n(1) The fact oracle A3: when a frame can name a place through a by-value Param root, and a run of code of a caller writes that place with no lends_mut, A3 fails. o1 shows this on main. After the stage, the generic frame names the T root but has no lend (by design), so o2/r06d-class writers still fail fo, now in the generic frame. The design does not mention the oracle.\n(2) Each emit_parts clones the TyTable (factgen/mod.rs:848), and intern only appends (ty.rs:404). So a TyId that subst makes fresh, stored in exposed_if or held_results and read in another component, is meaningless or wrong.\n(3) Sigma::targs is not defined for runs of closures or Made values. Passing a type up as 'a param of the caller' mixes up the maker's T with the host's A (x1, a hole on main).\n(4) held_results, as specified (the liveness of the result local, then W0312 through call_arg/call_mut with I != J), misses gret3 (tuple), gret4 (put; its concrete twin is a hole too), gret5 (capture) and gret6 (two runs of the same value; both pipelines accept it).\n(5) gr1 depends on ALIASRUN by_arg held places. The concrete tuple twin gr1t_n is a hole in both pipelines.\n(6) \"Body facts are never instantiated\" is wrong: instantiate.rs:4581 copies generic callees with subst_program.\nThe size is underestimated: 525 of 6656 tier-1 probes have generic functions.",
+   "blockers": [
+    {
+     "title": "Fact oracle A3 is not handled in the generic frame (T root named, no lend at the run node)",
+     "detail": "The oracle anchors parameter targets by their run-time value (oracle/facts.rs:1770-1790, param_targets). It names them through the alpha root of the parameter. A3 says that a write that a frame can name, while the frame waits at a run node, needs a mutates_at or lends_mut at or above it. On main, o1_byval_root_a3.wf (a by-value tuple param with a Param root, and code of a caller k() that writes its target) fails: 'summary oracle (A3): in `ap` at n2 `k` ... a callee makes a write of `x`, and the run node has no mutates_at or lends_mut'. GENERIC gives every T param a Param root, and by design code_of_caller does not lend it. So in r06d/g4/r07/rt14 and in the clean writer o2_clean_writer.wf, the A3 failure moves from the caller's frame (where it is today on main: o2 fails fo on main) into the generic frame. o2 is accepted and in scope, so the fo gate runs it. Reads pass (o5_byval_root_read.wf passes on main, probably through overlap with Caller..), so r06e should stay fo-clean. The design must choose one of two ways: (a) an A3 rule like the existing task-cover exemption ('a place behind a parameter does not count: the caller checks it'): at a run of code of a caller, a place that the frame names only through a T root does not count; or (b) body lends with the body rules guarded, which is a spec change under ADR 0002. Without one of them, o2-class clean programs stay fo failures (main has it too).",
+     "confirmed": false,
+     "program": "/home/user/weft-work/generic/review/o1_byval_root_a3.wf"
+    },
+    {
+     "title": "TyIds stored in summaries are local to a component's TyTable clone",
+     "detail": "emit_parts clones built.tys for each component (factgen/mod.rs:848; also :1967). TyTable::intern only appends (weft-ir/src/ty.rs:404). exposed_if: Vec<(IPlace, TyId)> and HeldResult.ty hold subst results. On pass-up these are often new types (for example (U, u64)). Another component reads them in its own clone, where the same id is another type or out of range. An out-of-range id gives try_get None, so holds_refs and mentions_param are false: 'not exposed' or 'nothing held'. That fails open. Required: store only TyIds that built.tys has (an id below the base length), or a structural type, and treat any other id as able to hold references.",
+     "confirmed": false,
+     "program": ""
+    },
+    {
+     "title": "Sigma::targs for runs of closures and Made values is not defined: the maker's T is taken for the host's T",
+     "detail": "Point 5 and point 7 pass a type up when subst(ty, sigma.targs) still names 'a type parameter of the caller'. The design takes targs only from Callee::Fn. A closure made by mk<B>, run in a generic host top<A>, has types in mk's terms. With empty or identity targs, Param(0) (B) is read as A. A = u64 at main then drops a real B = &u64 entry. x1_made_gret_top.wf: main (in scope) accepts it, old gives W0312, and it faults ('a read of a freed cell'). Required: a Param in a summary part of a closure or Made value from another generic body is unresolved. Apply it in full at the node, and never pass it up as a param of the caller. Or carry the maker's targs in the Made value.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/generic/review/x1_made_gret_top.wf"
+    },
+    {
+     "title": "held_results misses the gret forms where the result is not in a plain local, or where both runs are of the same value",
+     "detail": "These were checked on main. gret3_tuple (the result is moved into a tuple), gret4_put (the result is pushed into a caller place, then h()), and gret5_capture (the result is captured by a closure that runs after h): main (in scope) accepts each one, old gives W0312, and each faults. gret6_same (let r = k(); let s = k(); u(r)): BOTH pipelines accept it and it faults. Its concrete twin is W0301 on main. 'The liveness of the local that holds a run's result' misses 3 and 5 unless it follows moves and captures. It misses 4 by construction: the value lives in the caller after the call. The concrete twin gret4n_put is also a hole on main, so it belongs to C2P. alias_conflict needs I != J (spec line 341), so gret6 (from = across = the same root) cannot fire. Required: follow the FnVal::ParamResult(from) marker that with_fns already puts on run results (transfer.rs around 6250) through aggregates, captures and puts at each across node. Give gret6 a separate index for the second run, or another rule path. Or move point 7 into C2P (the same part as Run::kept / Run::held).",
+     "confirmed": true,
+     "program": "/home/user/weft-work/generic/review/gret6_same.wf"
+    },
+    {
+     "title": "gr1 depends on held places in Run args that main does not give even for concrete types",
+     "detail": "gr1t_n.wf (concrete: x: (u64, &Vec), k: fn(&(u64, &Vec)), k(&x), the value clears p.1): main and old both accept it and it faults. The body lends p0 and p1, but the Run carries only given_places (the frame place of x), so main gets no lend. gr1t_g (T = the tuple) behaves the same. Point 3 ('its held place is the T root of x; sigma maps it to w') needs ALIASRUN's by_arg with held_at. The design does not state this dependency. gr1t_n must be listed as an ALIASRUN or LENDS row, and GENERIC's gr1 must come after it.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/generic/review/gr1t_n.wf"
+    }
+   ],
+   "changes": [
+    "Add a section on the fact oracle. Say how A3 is satisfied in the generic frame for a run of code of a caller that gets a T value. Preferred: an A3 exemption modeled on the task-cover rule ('a place behind a parameter does not count; the caller checks the value'), limited to places named only through T roots (and the new &T Held roots), with a doc update in docs/ir.md 8.5. The alternative (body lends plus guarded rules) is a spec change. Run fo on o2_clean_writer, r06e, o3_capture_writer, o5 and on the closed rows' clean twins.",
+    "Never store a subst-made TyId in a summary part (exposed_if, HeldResult.ty). Store only ids below built.tys' base length, or a structural type. An unknown id counts as able to hold references (fail closed). Add a unit test with a pass-up of (U, u64).",
+    "Define Sigma::targs for each sigma constructor (sigma_of, sigma_with for FnVal::Item with its targs, closure_sigma, made_sigma, opaque_sigma). For a closure or Made value whose body is in another generic function, or with unknown targs, every Param in its exposed_if and held_results is unresolved: apply it in full, never pass it up as the caller's param. x1_made_gret_top must be rejected.",
+    "Specify how held_results tracks the value: follow FnVal::ParamResult(from) (or the ret flows) through moves into aggregates, captures and puts to interface places. Give gret6 (from and across are the same value) a second callee-root index, or a W0301 path, because alias_conflict needs I != J. Better: build point 7 as the generic case of C2P's Run::kept (the coordinator's C2P/RCODE joint part), not as a separate HeldResult part. gret4_put and its concrete twin gret4n_put go to C2P.",
+    "State the dependency of gr1 (point 3) on ALIASRUN by_arg held places. List gr1t_n (a concrete hole in both pipelines) as an ALIASRUN or LENDS row that must close first.",
+    "Correct section 2: main already makes substituted copies of generic callees (instantiate.rs:4581 subst_program, R0k-a2). Say that a copied call is concrete, and that a probe pair (copied and not copied, through a local handler) gives the same verdict.",
+    "Point 1 edits arg_params, which closure_params AND clause_params share. Say so. Extend the body guard unit test beyond mutates_at, lends_mut and task_writes: also escapes, call_mut, task_reads, and no new Later refusal (TASK_RUN, `busy` in apply_runs) on fk1g, gt3g, sg1g, sg2g and fk3. A new fallback where old rejects counts as a new FP.",
+    "Size: replace 'L, about 300 lines' with an estimate that includes the oracle change, Sigma::targs for all sigma kinds, the TyId handling and the held_results tracking (more like 600-900 lines). 525 of 6656 tier-1 probes have a generic fn or impl (grep `fn x<T` / `impl<T`): plan the evcmp, census and fo runs for this set first.",
+    "Fix the claim in 2.2: for T = &Vec, `placed` is already true on main (is_ref(ty) uses the instantiated type). The change only matters for tuple, Option, struct and Param instantiations (byval_refs(ty) in place of byval_refs(declared))."
+   ],
+   "probes": [
+    "o2_clean_writer: T = &Vec, a writer value, no live reference. Accepted; fo must pass in both frames (main fails A3 today).",
+    "o3_capture_writer: T = &z, the value reads r and writes w through a capture. Clean; fo must stay clean.",
+    "o1_byval_root_a3: concrete by-value tuple, code of a caller with no argument writes its target. A3 fails on main (main has it too); this is the reference for the A3 decision.",
+    "x1_made_gret_top: a held result inside a closure that mk<B> makes, run in top<A> with A = u64. Main accepts, old W0312, faults; it must be rejected.",
+    "gret3_tuple: the result is moved into a tuple across h. Main accepts, old W0312, faults.",
+    "gret4_put / gret4n_put: the result is pushed into a caller place, then h. Generic and concrete are both holes on main (C2P).",
+    "gret5_capture: the result is captured by a closure that runs after h. Main accepts, old W0312, faults.",
+    "gret6_same: two runs of the same value; the first result is used after the second run. Both pipelines accept; faults.",
+    "gr1t_n / gr1t_g: a by-value tuple behind a reference to code of a caller that clears the inner reference. Both pipelines accept both; faults.",
+    "fk5c_capture_and_arg: the single fork writer value also captures w (reads it). Clean; main accepts; it must stay clean (no W0403 at the instantiation).",
+    "tyid_passup: a nested generic with exposed_if or held_results of type (U, u64), passed up two levels: the verdict must equal its concrete twin's.",
+    "copy_twin: a generic ap<T> call served by a local handler (copied by instantiate.rs) and the same call not copied: the same verdict.",
+    "gret_multi: gret with a multi effect at the call node: the new call_arg facts must not give a live_across_multi error on a clean twin."
+   ],
+   "wrong_claims": [
+    "'Body facts are never instantiated': instantiate.rs (R0k-a2, subst_program at :4581) makes substituted copies of generic callees at handler-served calls, and closure copies.",
+    "2.2 'T = &Vec ... placed (r06d)' as a change: on main, sigma_of already sets placed = is_ref(ty) with the instantiated ty. r06d is a hole only because the body gives x no refs.",
+    "v2_gr1's concrete twin v2_gr1n_bad is ill-typed (W0102). A valid concrete twin (gr1t_n) is ACCEPTED by main and old and faults. So 'the verdict of the concrete twin' for gr1 is a hole, and point 3 relies on ALIASRUN held places that main lacks.",
+    "Point 7 'W0312 fires, as on the old pipeline' does not hold for two runs of the same value (gret6_same): alias_conflict needs I != J, and old accepts that form too.",
+    "Line references: apply_runs starts at transfer.rs:5459 on a52814d (the design cites 5587). This is minor; the other code points are real (decls.rs:93/:205, unknown.rs:135/:183, sig.rs:196, apply.rs:252/:352)."
+   ],
+   "user_decisions": [
+    "How the fact oracle A3 treats T roots in a generic frame: an oracle exemption (it weakens the A3 hypothesis of the proof link B6, like the existing task-cover exemption) or body lends with guarded spec rules (a rule change under ADR 0002). Each one changes a checked hypothesis or a rule, so the user should sign it.",
+    "Whether point 7 (gret, gret2 and the variants found here) stays in GENERIC or merges into C2P's Run::kept part (the coordinator's planned C2P/RCODE joint part). gret4n_put is a concrete C2P hole in either case."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:318e35a90e01780071e8b2a949b9195ea20582545ada8c1519fb6bf7d2add17d",
+  "agentId": "a7845ddaad0d594bd",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "fk6: new false positive on a T = u64 form, because a passed-up T root becomes a body lend in the generic caller",
+     "detail": "fn ap<T>(x: T, k: fn(T)) { k(x) }  fn mid<U>(x: U, k: fn(U)) / par { fork(|| ap(x, k), || print(1)) }  main: mid(1, |r| print(r)). Main and old accept it, and it runs clean. With the design, ap's Run[k].args gets the T root. In mid, sigma marks it as placed (T = U), so it maps to mid's U root. k is unknown in mid, so the depth>=1 opaque code of a caller lends the exposed places (LENDS exposes every type parameter), and that lend lands in a fork branch. The existing rule then gives W0403 ('a fork branch mutates through x'), the same mechanism as the concrete fk6c (W0403 on main). This brings back the C0 point 2 rejection one level up, which the user's decision forbids. The guard in the design checks only the body that owns the T parameter. Fix: a lend whose place is the current body's own T root (a Param root of a by-value parameter whose type names a type parameter) stays summary-only. It goes into Inferred lends and Run args, so the caller instantiates it, but it is never emitted as lends_mut, mutates_at or task_writes in the body facts.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/generic/review/fk6_mid_fork_u64.wf"
+    },
+    {
+     "title": "Point 7 (held_results) is open as designed: liveness per local and a W0312 with I != J miss real faults",
+     "detail": "Old W0312, main ir accepts, and each faults: e1 (let s = r: a move to another local), e2 (Some(k())), e4 (the result is returned), e5 (the result comes back through a generic callee call_k(k)), e6 (h runs in a spawned task), e7 (h runs inside a callee call(h)), e8 (a perform whose handler clause clears w). In the T body, a run result of type T has no places (code_of_caller ret: holds_refs(T) = false), so 'the local that holds the result' does not follow the value. 'across: BTreeSet<RunKey>' does not contain performs or task runs. e3 (let r = k(); let q = k(); u(r)): from == across is the same parameter, and alias_conflict needs I != J (spec/weft.dl:341), so W0312 cannot fire. Main ir rejects the concrete e3n (W0301). Point 7 must change before it is built: track provenance with a summary-only RunResult root that follows moves, aggregates, returns and callee ret flows, or use a fail-closed check by type in the F20 'holds' style; include performs, tasks and nested runs in 'across'; use a distinct root (C2P's KEPT) for from == across. Better: fold it into the joint C2P/RCODE 'kept' part.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/generic/review/e3_gret_same.wf"
+    }
+   ],
+   "changes": [
+    "Point 1 is not enough: a value of type T loses its refs on every path that is not a move path, because the gate is ir_props(T).holds_refs = false. Use the summary-side may_hold_refs test (or the existing pr.generic precedent at transfer.rs:7402) at these places: factgen/mod.rs:1893-1916 (env_value, the ByMove and Kept capture roots: closes b5 and the claimed fk3); transfer.rs:565 and :519-558 (place_value through a deref or an element); :816 (next_value); :646 and :680 (copy_env_value); apply.rs:1002 (ret_value flows, for a generic call inside a generic body: m1, b3 Vec.pop on Vec<T>); transfer.rs:6173 (env of ret); transfer.rs:3616 (kept_value_risk: a T capture must count as a risk, fail closed). Audit every other holds_refs/byval_refs site listed by grep in analysis/ and factgen/ and record each decision.",
+    "Keep the lends of the body's own T roots out of the body facts (blocker fk6): they are summary-only (Inferred lends, Run args, task writes in TaskHow). This also applies to the extern path (point 4) when an extern generic runs a value of a generic caller.",
+    "Sigma.targs must be Option<Vec<TyId>>, set on every sigma builder: apply::sigma (Callee::Fn), the item-value path (transfer.rs:6456 given_sigma/sigma_with), opaque_sigma, and made/closure sigma (FnVal::Made has no targs of its maker). Ty::Param(u32) has no owner, and subst(t, []) returns t unchanged. So the design's 'unresolved -> expose' cannot be told apart from 'still names a parameter of the caller -> pass up'. Rule: pass up exposed_if or held_results only when targs is Some and complete. Otherwise expose or check at the node (fail closed).",
+    "Replace point 7 as described in the blocker, or move it into the joint C2P/RCODE design. Do not build it as 'liveness of the local that holds a run's result'.",
+    "Point 3: may_hold_refs for Held roots must apply to any reference parameter whose pointee type names a type parameter (&Vec<T>, &(T, u64), &Option<T>, slices), not only &T.",
+    "The fk3 W0405 needs the capture fix. Then check that the W0405 comes from the existing rule on main's applied value at the task node. It is not a new rule.",
+    "Gate: run `run --unchecked --fact-oracle --oracle` on every probe. The summary oracle (A3) of main flags each of these holes at the calling frame (checked: r06d, b3, b5, m1, d1, f2, fk6n, a1n, a2n, h3n, b4n, k1n). After the build, A3 must pass on each probe that the stage claims to close. Note: the oracle does not name the T roots inside the generic body (it names only targets of reference parameters, and C1 is gated on props.holds_refs), so A3 at the callers is the only conformance check of the new facts.",
+    "Ledger: also add fk6n (concrete mid calling generic ap with T = &Vec in a fork, single writer, clean, no fault). Main accepts it, but the fact oracle flags main's facts there. With correct facts the existing W0403 fires, as on its concrete twin fk6c. List it as a new rejection that needs a signature (see user_decisions).",
+    "rt16 prediction: with point 1, `|| { print(v.len()); x }` gets ret.flows from the U root. So LENDS's give-back test by summary fires whatever exposed_if says, unless that test reads ret.flows through sigma. Check rt16 before you claim it is clean.",
+    "g1 and r13 do not test exposed_if: main and old already reject both through W0502 (a `once` closure is called twice). Use x1 (`f(|| g())` with g: fn() -> T) as the unmasked probe. Main and old accept x1 and its concrete twin x1n today (C2P class), so x1 can close only after C2P."
+   ],
+   "probes": [
+    "b3_pop: fn ap<T>(xs: Vec<T>, k: fn(T)) { let v = xs; match v.pop() {Some(x) => k(x), None => {}} } with T = &Vec and a clearing k: main accepts and faults; b3n rejected (review/b3_pop.wf)",
+    "b5_capture: fn ap<T>(x: T, k: fn(T)) { let c = || k(x); c() }: main accepts and faults; b5n rejected (review/b5_capture.wf)",
+    "m1_id_in_generic: let y = id(x); k(y) inside ap<U>: main accepts and faults; m1n rejected (review/m1_id_in_generic.wf)",
+    "f2_item_value: let f = ap; f(&w, |r| r.clear()), a generic item as a value: main accepts and faults; f2n rejected (review/f2_item_value.wf)",
+    "d1_impl_swap: impl<A, B> Q<B, A>, receiver Q<u64, &Vec>; pins the impl-order targs (main IR: Q.run<&Vec<i64>, i64>); main accepts and faults; d1n rejected (review/d1_impl_swap.wf)",
+    "fk6_mid_fork_u64: generic mid forwards through a generic ap in a fork, T = u64: must stay clean (review/fk6_mid_fork_u64.wf)",
+    "fk6n_mid_fork_ref and fk6c_concrete_inner: the clean single writer one level down; verdict needs a decision (review/)",
+    "e1_gret_move, e2_gret_some, e4_gret_ret, e5_gret_via_callee, e6_gret_task, e7_gret_nested_h, e8_gret_perform: old W0312, main ir accepts, each faults (review/)",
+    "e3_gret_same: one value run twice and the first result held: both pipelines accept and it faults; main ir rejects e3n (review/e3_gret_same.wf)",
+    "x1_exposed_if_nonce / x1n: a give-back value that is not `once`, forwarded through z<T>; both forms accepted today (C2P first, then GENERIC exposed_if) (review/)",
+    "h3_made_scope / h3n / h3r: a made closure of a generic maker runs a give-back value, inside a generic caller y<A> (the targs scope trap); both forms accepted today (review/)",
+    "a1_mk_generic / a1n, a2_mk_y_generic / a2n: the result of one caller value given to another caller value; both forms accepted and fault (review/)",
+    "b4_for_ref / b4n: for x in xs { k(x) } with k: fn(&T) or fn(&&Vec); both forms accepted and fault (review/)",
+    "k1n_kept_concrete: a closure that captures &u64, kept by a caller value in a Vec and run after the buffer is freed; both pipelines accept and it faults (review/k1n_kept_concrete.wf)",
+    "unit test: the facts of mid<U> in fk6 have no lends_mut, mutates_at or task_writes of the U root; Inferred has it",
+    "unit test: Sigma.targs is Some on the item-value path and None on the made path; an exposed_if entry with targs None is exposed, not passed up"
+   ],
+   "summary": "Soundness red team on GENERIC. The direction holds: the instantiation is on the summary side, and the T roots feed sigma. I checked on main that the targs order puts the impl parameters first (impl<A,B> Q<B,A> gives Q.run<&Vec,i64>). But the design misses many paths and has one predicted new false positive.\n(1) fk6: the T root that passes up into a generic caller becomes a depth>=1 lend of that caller's own U root inside a fork. The result is W0403 on a T = u64 program that main accepts. This is the forbidden C0 point 2, one level up. Fix: lends of the body's own T roots stay summary-only.\n(2) The T refs drop wherever the analysis gates on holds_refs(T). That covers closure captures (env_value), derefs, elements, iterators, ret_value of a generic call inside a generic body, and Vec.pop. So fk3, b5, m1 and b3 stay open as designed. The fk3 claim is wrong.\n(3) Ty::Param has no owner. So 'unresolved -> expose' versus 'pass up' for exposed_if and held_results is not decidable without Option targs on every sigma (made closures carry none).\n(4) As designed, held_results misses moves, Some(..), returns, results through callees, tasks, nested runs and performs (e1-e8: old W0312, main ir accepts, each faults). It cannot fire when from == across (I != J). Redesign it, or fold it into C2P 'kept'.\nHoles of main found that are outside this stage, and the stage that must close each: a1/a2 (a run result passed to another value), h3/x1 (a forwarded give-back value) for C2P; b4n (held through a by-value Vec of references) for LENDS/ALIASRUN; k1n (a kept closure value) for the stored-value stage.\nThe summary oracle (A3) on main flags each hole at the caller. Use it as the gate.\nMemory used: feedback note close-found-holes (report every hole, with no pre-existing class).",
+   "user_decisions": [
+    "fk6n (a concrete mid calls a generic ap with T = &Vec inside a fork, single writer, clean, no fault). Main accepts it, but main's fact oracle (A3) already flags its facts. With correct facts the existing W0403 fires, as on its concrete twin fk6c. Choose: sign it as a new-fp in the stricter class (the concrete-twin verdict, like g4r/g10e), or list it with fk5 as a precision gap and ask CALLERREAD to relax W0403. Leaving the facts wrong to keep it clean is not an option.",
+    "Whether point 7 (held_results) stays in GENERIC or moves into the joint C2P/RCODE design. They are the same 'kept across a run' part. The e1-e8 forms are old-W0312 rows that main already accepts, so moving the part delays their fix but adds no new hole."
+   ],
+   "wrong_claims": [
+    "'Point 1 puts the T root into the Run of k, which runs as a task of the fork' (fk3): wrong. `|| k(x)` reads x through a ByMove capture, and env_value gives a CaptureHeld root only if ir_props(capture ty).holds_refs (factgen/mod.rs:1893-1902). For T that test is false, so the closure summary's run of k gets no places. b5 shows the same shape: main accepts it, it faults, and its concrete twin is rejected.",
+    "'These roots ... flow into given_places, RunOf.places, ALIASRUN by_arg, LENDS exposed, and the stores and ret flows': true only on move paths. place_value (transfer.rs:565), next_value (:816), copy_env_value (:646, :680) and ret_value (apply.rs:1002) drop the refs of a T-typed value. m1 (id inside a generic body) and b3 (Vec.pop on Vec<T>) stay open.",
+    "'A type that cannot be resolved (subst gives it back unchanged at the top) is exposed (fail closed)': not detectable. Ty::Param(u32) has no owner (weft-ir ty.rs:164), and subst returns t unchanged for empty or short targs (irbuild/unset.rs:75, :85). In a generic caller, an unresolved callee T0 reads as the caller's T0 and would be passed up.",
+    "'Guard: no body rule may fire from a T root alone' holds only in the owning body. Through the pass-up (point 2, 'T = a type parameter of the caller: placed'), the caller's opaque run lends its own U root, so W0403 fires (fk6).",
+    "'g1 / r13 with T = &Vec are rejected' as evidence for exposed_if: main and old already reject both through W0502 (a `once` closure is called twice). They do not test exposed_if.",
+    "'code_of_caller does not change (unknown.rs:135, :183)': line 135 is param_places (the result of op_of_caller), not code_of_caller. It is a separate site, and it also gates on byval_refs(T).",
+    "Point 7: 'W0312 fires, as on the old pipeline' fails when from and across are the same parameter (alias_conflict needs I != J, spec/weft.dl:341: e3). It also fails for any result that moves away from its first local (e1, e2), comes back through a callee (e5), or is held across a perform (e8)."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

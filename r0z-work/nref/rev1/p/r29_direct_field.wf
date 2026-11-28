@@ -1,0 +1,17 @@
+// nref probe (refusal R-AGAIN; clean, old W0312): the form of row 29 of tier 2 (p148): the closure runs a function field through `call_h(&hhh4)`, then spawns a reader of a closure of main. The two runs of the closure (see n16_bad) keep `NESTED_TASK_RUN`; the old pipeline gives W0312 (no fault), as on main.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let r3 = || two2.b[0]
+    apply(|| {
+        let hhh4 = H { f: || {
+            two2.b.push(5)
+        } }
+        let gg = hhh4.f; gg()
+        scope { s4 => s4.spawn(|| print(r3())) }
+        print(0)
+    })
+}

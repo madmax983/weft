@@ -1,0 +1,23 @@
+// a12 channel: the outer keep gives back a closure that runs `f`; the inner
+// handled body runs it while the outer handler is live. Clean.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn()) -> fn()
+}
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(|| f()) }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            let g = keep(f)
+            g()
+        }
+    }
+}

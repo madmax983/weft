@@ -1,0 +1,13 @@
+struct Bx { f: fn() }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn main() {
+    let b = mk_box()
+    let w = || { b.f = || print(2) }
+    w()
+    let c = b.f
+    c()
+    let rd = || { let g = b.f
+        g() }
+    b.f = || print(3)
+    rd()
+}

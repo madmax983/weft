@@ -1,0 +1,10 @@
+// Finding 5b (NREF design review, x2, the direct form). In scope on main.
+// A dangling reference. The callee holds a reference from an argument
+// across its scope. The task of the scope runs the function argument, and
+// that value pushes to the vector. The old pipeline gives W0312.
+// This is the same program as f02c_n01_direct.wf, without the effect rows.
+fn par2(f: fn(), v: &Vec<u64>) { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+fn main() {
+    let v = [1]
+    par2(|| v.push(2), &v)
+}

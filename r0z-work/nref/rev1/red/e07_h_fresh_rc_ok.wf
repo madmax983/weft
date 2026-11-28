@@ -1,0 +1,11 @@
+// red: the known value makes a fresh rc object of the type of an object of main and pushes to it in the task; main holds a reference into its own object across the call (clean).
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn main() {
+    let b = Rc.new(R { items: [1] })
+    let r = &b.items[0]
+    let n = 4
+    let h = || { let c = Rc.new(R { items: [n] }); c.items.push(6) }
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}

@@ -1,0 +1,19 @@
+// q11 (the Get channel) and a second handler of `Note` in a function that
+// is never on the stack of the run node. A hole on main too.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn unrelated() {
+    handle Note { fn note(x) { print("other", x); resume(()) } } in { note(9) }
+}
+fn main() {
+    unrelated()
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                run(f)
+            }
+        }
+    }
+}

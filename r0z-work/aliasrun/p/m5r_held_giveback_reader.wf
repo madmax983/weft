@@ -1,0 +1,7 @@
+// ALIASRUN probe: the reader twin of review m5.
+fn y(v: &Vec<u64>, slot: &Vec<&Vec<u64>>, f: fn(fn() -> &Vec<&Vec<u64>>), h: fn(fn())) {
+    let a = v.get(0)
+    h(|| f(|| slot))
+    print(a)
+}
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, &s, |g| print(g()[0].len()), |k| k()) }

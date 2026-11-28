@@ -1,0 +1,4 @@
+// review: a clause of main gives the callee a known value; the callee runs it with an aliased place.
+effect E { fn op() -> fn(&Vec<u64>) }
+fn y(v: &Vec<u64>, u: &Vec<u64>) / E { let a = v.get(0); let f = op(); f(u); print(a) }
+fn main() { let w = [1, 2]; handle E { fn op() { resume(|r: &Vec<u64>| r.clear()) } } in { y(&w, &w) } }

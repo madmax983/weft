@@ -1,0 +1,20 @@
+// o95 probe (ok): a copy of a copy (two `multi` handlers). Passes on main and after.
+effect Tick { multi fn tick() -> u64 }
+effect Tock { multi fn tock() -> u64 }
+effect Look { fn look(x: u64) }
+effect Mid { fn mid() }
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Look { fn look(x) { out.push(x)
+        resume(()) } } in {
+        handle Tick { fn tick() { resume(1) + resume(2) } } in {
+            handle Tock { fn tock() { resume(10) + resume(20) } } in {
+                let a = tick()
+                let b = tock()
+                handle Mid { fn mid() { resume(()) } } in { look(a + b) }
+                a + b
+            }
+        }
+    }
+    print(out)
+}

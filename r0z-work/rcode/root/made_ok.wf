@@ -1,0 +1,7 @@
+fn mkc(v: &Vec<u64>) -> fn(fn()) { |x: fn()| { x(); print(v.len()) } }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = mkc(&w)
+    g(|| w.push(3))
+}

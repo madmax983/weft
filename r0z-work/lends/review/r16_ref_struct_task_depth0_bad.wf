@@ -1,0 +1,3 @@
+struct S { f: fn(), n: Vec<u64> }
+fn y(s: &S, h: fn(&S, fn())) / async { h(s, || print(s.n.len())) }
+fn main() / async { let s = S { f: || (), n: [1, 2] }; y(&s, |t, g| scope { x => x.spawn(g); t.n.clear(); () }) }

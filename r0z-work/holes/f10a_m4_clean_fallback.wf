@@ -1,0 +1,19 @@
+// Finding 10a (Q01, t/m4.wf). A clean fallback that no census row has.
+// The closure of the maker `mk` runs in the handled body of `Run`. The
+// `handle Run` is in the handled body of another local handler (`Other`, an
+// effect that the program does not perform). With the copies of the callees
+// the reason is: group A, "a perform whose rest of the handled body the
+// facts do not find" (F17). Without the handler of `Other` the program is in
+// scope.
+effect Run { fn run(f: fn()) }
+fn mk() -> fn(fn()) / Run { |g: fn()| run(g) }
+effect Other { fn other(x: u64) }
+fn main() {
+    handle Other { fn other(x) { resume(()) } } in {
+        handle Run { fn run(f) { f()
+            resume(()) } } in {
+            let c = mk()
+            c(|| print(2))
+        }
+    }
+}

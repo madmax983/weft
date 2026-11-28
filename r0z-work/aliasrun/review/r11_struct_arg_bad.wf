@@ -1,0 +1,4 @@
+// review: rt07 where the callee gives the value a field of a struct parameter.
+struct P { a: Vec<u64>, b: Vec<u64> }
+fn y(v: &Vec<u64>, p: &P, k: fn(&Vec<u64>)) { let x = v.get(0); k(&p.b); print(x) }
+fn main() { let p = P { a: [1], b: [1, 2] }; y(&p.b, &p, |r| r.clear()) }

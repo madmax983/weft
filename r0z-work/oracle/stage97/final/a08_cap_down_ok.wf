@@ -1,0 +1,13 @@
+// o97 probe (ok, cause A): the outer run gives `|| tick()` to the inner run, which runs it in its handled body. Only the call node `run` of the outer run gives `ran`.
+effect Tick { fn tick() }
+fn run(n: u64, f: fn()) {
+    let v = Vec.new()
+    v.push(n)
+    handle Tick { fn tick() {
+            print(v.len())
+            resume(())
+        } } in {
+        if n > 0 { run(n - 1, || tick()) } else { f() }
+    }
+}
+fn main() { run(1, || print(7)) }

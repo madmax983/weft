@@ -1,0 +1,21 @@
+effect Tick { fn tick() }
+effect Dummy { fn dummy() }
+fn go(n: u64, v: &Vec<u64>) {
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            handle Dummy { fn dummy() { resume(()) } } in { dummy() }
+            print(v.len())
+        } } in {
+        let r = &v[0]
+        tick()
+        if n > 0 { go(n - 1, v) }
+        print(r + 1)
+    }
+}
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    go(2, &v)
+}

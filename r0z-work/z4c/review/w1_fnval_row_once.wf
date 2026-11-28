@@ -1,0 +1,20 @@
+// Review: a once kont closure; the multi row is behind a function value.
+effect Choice { multi fn choose() -> bool }
+effect Pick { fn pick() -> u64 }
+fn run(c: fn() -> bool) -> u64 {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = c()
+            if b { 0 } else { k(10) }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in {
+        let c = || choose()
+        out.push(run(c))
+    }
+    print(out)
+}

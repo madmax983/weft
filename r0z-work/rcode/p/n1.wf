@@ -1,0 +1,7 @@
+struct C { k: u64 }
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let c = C { k: 0 }
+    mid(|x| x(), || print(c.k))
+    print(c.k)
+}

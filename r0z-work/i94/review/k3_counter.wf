@@ -1,0 +1,9 @@
+effect C { multi fn c() -> bool }
+fn mk() -> fn() -> u64 { let count = 0; || { count += 1; count } }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let f = mk()
+        let b = c()
+        print(f())
+    }
+}

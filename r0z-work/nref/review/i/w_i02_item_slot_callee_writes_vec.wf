@@ -1,0 +1,12 @@
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn evil2(f: fn(), w: &Vec<u64>) { scope { s => s.spawn(f); w.push(1) } }
+fn evil3(f: fn(), w: &Vec<u64>) { scope { s => s.spawn(f); print(w[0]) } }
+fn fine(f: fn(), w: &Vec<u64>) { scope { s => s.spawn(f) }; w.push(1) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    with_timeout(50.s) { evil2(|| h(), &v) }
+
+}

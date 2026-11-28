@@ -1,0 +1,11 @@
+fn it(f: fn(), w: &Vec<u64>) -> &u64 / async {
+    let r = &w[0]
+    scope { s => s.spawn(|| f()) }
+    r
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let r = it(|| w.push(2), &w)
+    print(r)
+}

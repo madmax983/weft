@@ -1,0 +1,8 @@
+fn main() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in {
+        suspend()
+        suspend()
+    }
+    print(w.len())
+}

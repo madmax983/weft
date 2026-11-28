@@ -1,0 +1,8 @@
+fn add(v: Vec<u64>) / mut(v) { v.push(1) }
+fn rd(v: Vec<u64>) -> u64 { v.len() }
+fn main() {
+    let v = [1]
+    add(v)
+    print(rd(v))
+    print(v.len())
+}

@@ -1,0 +1,112 @@
+[
+ {
+  "verdict": "BLOCK",
+  "findings": [
+   {
+    "severity": "blocker",
+    "title": "R-NKINNER hole: a local closure in g gets the known value as a function parameter and spawns it while holding a loan of a captured place",
+    "program": "/home/user/weft-work/nref/rev1/p/v08_kcap_ref_bad.wf",
+    "detail": "Smallest program: `fn apply(f: fn()) { f() }  fn main() { let v = [1, 2, 3]; let h = || v.push(2); apply(|| { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) }) }`. ev.sh: main gives held (old W0405, W0403 in the fallback, NESTED_TASK_RUN). The stage gives HOLE (ir 0 errors, `--reasons: no reason`, `<dangling>` in all 3 oracle configs). No VALUE_TASKS here: k(h) has a function-value operand, so it gets an argument slot. All seven refusals pass. R-NKINNER checks only the operand types of a value callee (`fn()` is ref_free). For an item callee it also checks plain_bodies, but not for a value callee. The view of k's body cannot see what its parameter f writes. Other forms that go from held to HOLE: v04_kfirst_bad (the reference comes from `first(&v)`), v12_kcap_rc_bad (k also has an rc handle), v14_kcap_g_after_bad (the block of `with_timeout`, no apply), v17_k_item_inside_bad (k passes f to an item `par7(f, 1)` with plain operands and holds the reference), v23_kstruct_arg_bad (h goes to k inside a struct field). All files are in /home/user/weft-work/nref/rev1/p/. The clean twins v08_kcap_ref_ok and v19_k_ok are fb-reject to nofault, with fact oracle ok. Proposed fix: in inner_task_calls_plain, refuse a `Callee::Value` with a non-empty value_task_args unless the bodies inside root are plain (or refuse that case outright). Then re-run ev on the 60 changed rows and the 939-file set. Add a probe for each form above.",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Main hole: a local closure with a function parameter spawns it (or gives it to a spawning item) while it holds a loan of a captured place",
+    "program": "/home/user/weft-work/nref/rev1/p/v08_kcap_ref_direct_bad.wf",
+    "detail": "Direct form: `let v = [1,2,3]; let h = || v.push(2); let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h)`. It is HOLE on main and on the stage (old W0405/W0403, ir 0, dangling). Same for v17_direct_bad (via par7), and for the capture form v20_capture_form_bad (`let g = || {..k(h)..}; g()`). This is a new sub-form of #78 that issue-78-note.md does not list. Form 3 of the note has a reference parameter; here the loan comes from a capture of the closure. It must go into the #78 note, and a fix stage must be scheduled for it. It does not block this stage by itself, but its nested twin is the blocker above.",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "fb-miss on main: a local closure of g holds a loan and plain-runs an argument that spawns the known value",
+    "program": "/home/user/weft-work/nref/rev1/p/v10_kplain_bad.wf",
+    "detail": "`apply(|| { let k = |f: fn()| { let r = &v[0]; f(); print(r) }; k(|| { scope { s => s.spawn(h) }; () }) })`, with h = || v.push(2). Both pipelines give 0 errors and it faults (dangling). On main it stays in the fallback (F18 reason), and the same with the stage. Both pipelines miss it, so it is a hole of the old pipeline as well. List it and schedule a fix.",
+    "confirmed": true
+   },
+   {
+    "severity": "must-fix",
+    "title": "Sign the lost-clean entry for p25005 and a10 (CI tier1_has_no_blocker is red until signed)",
+    "detail": "I sign it. The old W0405 at line 113 of p25005 (`let _ = v1.get(0)`) is a false positive: t4 comes out of the tuple pattern and is joined before the read (O3-9 class), so the join orders the read after the task. I ran 72 runs of each file (engines ast and ir, seeds 1-12, workers 1/2/4) with --unchecked --oracle: 0 faults on p25005, 0 faults on a10_tuple_join_and_slot_ok. The stage gives 0 errors with no reason. The entry is correct and its class is right. The signature applies only to these two files. It must be re-checked if the amend for the blocker changes the verdict of p25005 or a10.",
+    "confirmed": true
+   },
+   {
+    "severity": "must-fix",
+    "title": "Row 29 stays open without a named closing stage",
+    "detail": "The reason is confirmed. In p148, `call_h(&hhh4)` (a fn field run through a &H parameter, by a closure that captures two2) gives the summary of g a second run, so R-AGAIN applies. Proof with rev1/p variants: if I delete the call (r29_nocall), use `let gg = hhh4.f; gg()` (r29_direct_field), or make the field closure not touch two2 (r29_noplace), each one comes into scope with no reason, and the fact oracle is ok. Under the user's rule the census row and 'NREF as built' must name a stage that closes it. Proposal: a stage that resolves a run through a reference-to-struct argument to the known closure local of g (or one that lets R-AGAIN accept a plain run of another capture of g next to the task run, ordered by the closure body view), with n16_bad as the guard. Today the docs only say 'open: R-AGAIN'.",
+    "confirmed": true
+   },
+   {
+    "severity": "should-fix",
+    "title": "R-NKMOVE has no probe or test; the guard branches of known_refs_apps are not tested",
+    "detail": "The design asked for `n06_bymove`. The built n06 is h_env_ref. No probe reaches R-NKMOVE, and no test fails without it. R-NKIFACE and R-NKSTORE are documented as guards behind R-NKUSE (with R-NKUSE off, n01 shows R-NKSTORE). Add a probe for R-NKMOVE, or a note on why it cannot be reached. Coverage is not at risk: about 10 uncovered lines out of about 230.",
+    "confirmed": true
+   },
+   {
+    "severity": "should-fix",
+    "title": "Docs: update the R-NKINNER text and the risk note after the fix",
+    "detail": "docs/ir.md 6.4 and the 'NREF as built' text describe R-NKINNER as built. That text is true today, but it presents the value-callee case as covered by the operand types only. The 'least sure' note names only n19 (VALUE_TASKS). Update both with the fix and with the v08 family. The handoff file is not changed (correct). ADRs: no change needed (no new rule, no W code).",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "Shared review directory",
+    "detail": "/home/user/weft-work/nref/rev1/ is also used by another reviewer of round 1 (red/, t.sh, the r0*.wf files in p/). My files are p/v*.wf and p/r29_*.wf.",
+    "confirmed": true
+   }
+  ],
+  "summary": "Commit verified: HEAD 644854c, tree 28c73ea3. sha256 of `git diff 565a57e -- crates/*/src` is eb3c881a..., which matches BUILT_FROM. The source diff is transfer.rs only (+236): known_refs, known_refs_apps, inner_task_calls_plain, data_only. It fails closed: every None path refuses, and a missing summary counts as tasks. No unwrap, no unsafe. The comments follow ASD-STE100. rustfmt --check is clean. Builder logs: clippy rc=0, cargo doc built after the last source change, tests 1736 pass and 1 fail (tier1_has_no_blocker: only the unsigned lost-clean).\nBLOCKER (check 1, the n19 gap): R-NKINNER does not check the locals of a value callee. A local closure k in g that gets the known value as a fn parameter, spawns it (or passes it to an item that does) and holds a loan of a captured place goes from held on main to HOLE with the stage. Smallest program: rev1/p/v08_kcap_ref_bad.wf. Other forms: v04, v12, v14 (with_timeout), v17, v23. VALUE_TASKS does not refuse these, because the call has a fn operand and so gets an argument slot. The direct and capture forms are HOLE on main too (v08_direct, v17_direct, v20): a new #78 sub-form that the note does not list. v10 is an fb-miss on main. Fix: refuse a Callee::Value with value_task_args in g or h unless the bodies inside g are plain. Then re-run ev and fo.\nLost-clean p25005 + a10: I sign it. The old W0405 is the tuple-join FP (O3-9). 72 oracle runs each (ast and ir, 12 seeds, workers 1/2/4) show 0 faults.\nRow 29: the R-AGAIN reason is confirmed. call_h(&hhh4) adds the second run; my three variants without that run all come into scope. The docs must name a closing stage; I propose run resolution through a &struct field to the known closure, or R-AGAIN for a plain run of another capture.\nGates: I checked the builder's logs. T1 run2: 1 blocker (the lost-clean). sigdiff2: 0 with no entry. Fact oracle: 0 failures. T2: 1 blocker (the same entry). The full t2 census differs from main in exactly 3 rows (p25005, gen3_18180, h8000 TIMEOUT->no reason). The ev tsv shows 5 fb-reject->nofault and no held->HOLE in the builder's 939 files. fo on 127 files: no fact-oracle failures. My own t1 gate re-run did not run: a c10 tier-2 job held all 3 slots for 20+ min with about 10 jobs queued. Because the commit must be amended for the blocker, I cancelled it. fo on my programs shows no fact-oracle failures, only race and memory faults on the bad programs.\nCI: fmt is OK. agreement_random is not affected (no change in weft-check or weft-facts). Coverage: only a few guard lines are uncovered. CI is red until the lost-clean entry is signed.\nFor the main session, possible memory items (from this review): the shared rev1 directory is used by more than one reviewer, and slot-all starves the queue.",
+  "signatures": [
+   "lost-clean [r3/oracle/runs/g4p/p25005.wf, tests/gate/probes/fixes/r0znref/a10_tuple_join_and_slot_ok.wf]: signed by the round-1 build reviewer (independent). The old W0405 at line 113 is a false positive: the task from the tuple pattern is joined before v1.get(0) (O3-9). 72 oracle runs each (ast and ir, seeds 1-12, workers 1/2/4): 0 faults. The stage gives 0 errors with no reason. Re-check after the amend for the R-NKINNER blocker."
+  ]
+ },
+ {
+  "verdict": "BLOCK",
+  "findings": [
+   {
+    "severity": "blocker",
+    "title": "R-NKINNER does not check the body or the captures of a value callee: a local spawner closure that holds a loan across its task of the known value goes from held to HOLE",
+    "program": "/home/user/weft-work/nref/rev1/red/c01_kcap_gref_bad.wf (also c02_kmade_bad, c04_kwrap_bad, c10_struct_spawner_bad, c12_spawner_join_after_bad, c13_spawner_sim_bad; and /home/user/weft-work/nref/rev1/p/v08_kcap_ref_bad.wf, v04_kfirst_bad.wf, which another round-1 reviewer wrote in the shared rev1/p and I re-ran)",
+    "detail": "Smallest form (v08): `fn apply(f: fn()) { f() }  fn main() { let v = [1, 2, 3]; let h = || v.push(2); apply(|| { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) }) }`. In c01 `r = &v[0]` is a local of g that k captures. In c02 k is `mkk(&v)`, a closure that an item made. In c10 k is read from a struct field. NREF: in scope, `--facts=ir` gives 0 errors, `--reasons: no reason`. Main: fallback, old W0405,W0403. ev.sh gives held->HOLE. Both engines show `<dangling>` in (1,1), (2,4) and (3,2). The fact oracle passes, so the gap is in the rules (#78), not in the facts. The cause is in `inner_task_calls_plain`. For `Callee::Value` it checks only that the operands and the destination are `ref_free`. The operand here is `h: fn()`, which is ref-free. Unlike the item branch (`plain_bodies(F)`), it does not check the locals or the captures of the value that is called. Fix: for a value callee with `value_task_args` not empty, resolve the value to a closure literal of the component and require `plain_bodies` of its body and `data_only` for each of its captures. Refuse when the value cannot be resolved (Made, a field, a parameter). The simpler fix is to refuse every such call. Rows 28 and 31 do not call a value with a function operand in g: row 31 calls `h3()` with no operand, row 28 calls the item `spawn_join`. So the rows should still close, but this must be checked after the rebuild. Add bad and clean probes (v08, c01, c02, c10, with c01_kcap_gref_ok and c16_kcap_gref_ok_vs as clean twins) and re-run ev on them. The 939-file ev set has no program of this form, which is why the builder's run showed no held->HOLE.",
+    "confirmed": true
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "Main hole: a local spawner closure holds a loan into a place across its task of a function argument that writes the place",
+    "program": "/home/user/weft-work/nref/rev1/red/c01d_kcap_gref_bad.wf, c02d_kmade_bad.wf, c08_capform_bad.wf, /home/user/weft-work/nref/rev1/p/v08_kcap_ref_direct_bad.wf",
+    "detail": "The direct form and the capture form (`let g = ..; g()`) of the blocker are in scope on main with 0 errors and `<dangling>` in the oracle. Main has it too. The old pipeline gives W0405,W0403. The form is not in the builder's issue-78 note: forms 1 to 3 there pass the reference or the rc handle as an argument. Here the loan is in the frame of the spawner (its own local, or a capture of it), and the spawned value is a parameter of the spawner. It needs its own fix stage under #78: the alias or loan rule must see the task writes of an interface value that runs while a loan of the frame is live.",
+    "confirmed": true
+   },
+   {
+    "severity": "must-fix",
+    "title": "Row 29: the reason R-AGAIN is confirmed, but the explanation in the commit and as-built note is too narrow; the row needs a named stage",
+    "program": "/home/user/weft-work/nref/rev1/red/r29a_ok.wf .. r29h_ok.wf",
+    "detail": "An instrumented binary (weft-instr) shows that p148 is refused at the R-AGAIN/R-MAKER/R-NBUSY return of `nested_how` (nh9), not by a refusal of the stage. The cause is not that a plain run 'reaches the place of two2'. r29b, where the field closure pushes another Vec `z`, is also refused. r29g, `call_f(k)` with an item callee and a local closure that pushes, is refused. r29h, `call_h` after the scope, is refused. Without `call_h` (r29a), with a direct push (r29d), with a direct `k()` (r29e), or with a field closure that captures nothing (r29f), the row is in scope and clean, and fo is ok. So the refusal fires when g runs a capture of g through an ITEM callee (a `via` or second run entry) next to the task run. Fix the text of the commit, asbuilt and r0z-census to say this. Stage to close it: a precise R-AGAIN for nested slots, where a plain run through an item callee of a closure of g that ends before the scope (or after it) is ordered against the task in the summary of g, and is not counted as `many`. Give it its own probes (r29b, r29g, r29h) and run ev with bad twins where the run is in the scope (n16_bad).",
+    "confirmed": true
+   },
+   {
+    "severity": "nit",
+    "title": "n14_loop_bad: the head comment says R-AGAIN; the refusal fires in nested_slots; no clean twin",
+    "program": "tests/gate/probes/fixes/r0znref/n14_loop_bad.wf",
+    "detail": "weft-instr prints `DBGNREF nested_slots` (the cycle check), not the R-AGAIN return of nested_how. The verdict is correct (pending, W0301). Name the check precisely, or add a clean twin. All the other probe head comments match the refusal that fires first (checked with weft-instr and the builder's ev stage.tsv, which was made with the same binary hash).",
+    "confirmed": true
+   },
+   {
+    "severity": "should-fix",
+    "title": "CI checks not shown: release agreement_random (PROPTEST_CASES=2048) and the 85% llvm-cov gate",
+    "detail": "The builder's test.log has only the debug agreement_random (6 pass). My release run was queued on a slot for more than 25 minutes: the c10 tier-2 gate held slot-all. I stopped it, so it did not run. cargo-llvm-cov is not installed in the container, so the coverage gate cannot be run here. The stage cannot change the result of agreement_random: the test reads only `weft_sema::factgen::prune`, and the stage changes neither prune nor weft-check. Both checks must be run on the rebuilt commit after the fix.",
+    "confirmed": false
+   },
+   {
+    "severity": "gap-main-too",
+    "title": "rc places grouped by type: a fresh rc object of the same type in g or h gives W0301 or W0405 against a loan of main (FP-IR, both pipelines)",
+    "program": "/home/user/weft-work/nref/rev1/red/e06_g_fresh_rc_ok.wf, e07_h_fresh_rc_ok.wf, e08_g_reads_b_rc_type_ok.wf",
+    "detail": "These are FP-IR on main and on NREF with the same codes (old and ir). This is the user's rc-by-type decision, a precision gap (#79/#91, planned stage RCTYPE). It is not new and does not block.",
+    "confirmed": true
+   }
+  ],
+  "signatures": [
+   "lost-clean r3/oracle/runs/g4p/p25005.wf + tests/gate/probes/fixes/r0znref/a10_tuple_join_and_slot_ok.wf: I sign it for the reviewer of the build. 320 oracle runs on each file (ast and ir engines, seeds 1..40, workers 1/2/4/8) with 0 faults. fo.sh is ok in (1,1), (2,4) and (3,2). The old W0405 (line 113 of p25005, line 12 of a10) is the access `v1.get(0)` after `t4.join()`, where t4 comes out of the tuple pt4. The only task that writes v1 is joined before the access, so the old W0405 is a false positive (O3-9). The signature stays valid after the R-NKINNER fix only if p25005 is still in scope with 0 errors."
+  ],
+  "summary": "BLOCK. One finding is a new hole against main. R-NKINNER checks only the operand types of a value callee: it does not check the body or the captures of that value. A spawner closure in g, `k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f) }; print(r) }`, is called as `k(h)` with the known pusher h. It also passes with the loan in a capture of k (c01), with k made by an item (c02), with k read from a struct field (c10), and with a join or a struct field place (c12, c13). Each of these goes from held on main to HOLE with NREF: 0 errors, `<dangling>` on both engines in all three configurations. The coordinator's rule makes the nested twin of an open hole a blocker. The direct and capture forms are holes on main too (c01d, c02d, c08, v08_direct). That is a new #78 form that the issue-78 note does not list. Fix: in the `Callee::Value` branch, require a resolved closure literal with `plain_bodies` and `data_only` captures, or refuse every value call with function operands. Rows 28 and 31 do not need that path; check them again after the fix.\n(1) n19 itself is held. Every variant with no function operand that I tried is held by VALUE_TASKS or rejected in scope by the capture slot: n19x1 (aliased local), r07 (item spawner in k), r03, v01, n19x2, n19x6 (a loan in k's capture or in g: W0301). The gap is the sibling case with a function operand, above.\n(2) I sign the lost-clean entry for p25005 and a10: 320 oracle runs each with 0 faults, fo ok, and the old W0405 is the tuple-join false positive.\n(3) Row 29: confirmed at the R-AGAIN return of nested_how (nh9). The real trigger is any run of a capture of g through an item callee (call_h, call_f), before or after the scope, next to the task run, whatever place it touches. The as-built text is too narrow. Stage to close it: a precise R-AGAIN that orders such runs in the summary of g.\n(4) Release agreement_random was not run: no free slot in 25 minutes, and the stage cannot affect it (only `factgen::prune` is used). The coverage gate could not be run (no cargo-llvm-cov). Both must run on the rebuilt commit.\nOther checks: the probe head comments match the refusal that fires (one nit, n14). fo is ok on all of my clean twins in scope. No engine difference. The rc-by-type FP-IR is the same on main and NREF.\nFiles: /home/user/weft-work/nref/rev1/red/ (my programs, t.sh). Another round-1 reviewer shares /home/user/weft-work/nref/rev1/ (p/v*.wf, wt/, gates-t1.out). I did not change those files. The worktree is clean (git status empty)."
+ }
+]

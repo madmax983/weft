@@ -1,0 +1,2 @@
+fn y(f: fn(fn())) { f(|| y(f)) }
+fn main() / async { y(|g| scope { s => s.spawn(g); () }) }

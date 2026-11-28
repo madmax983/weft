@@ -1,0 +1,24 @@
+// Slot form of k4: the clause only RUNS its parameter (R-SLOT-JOIN of the design
+// passes), but it keeps the RESULT of the run. The second run runs the result of
+// the first run after the clear of `a`. Must be rejected (or keep the fallback).
+effect Run { fn run(g: fn() -> fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| || print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    let keep = || print(0)
+    handle Run { fn run(g) { keep()
+        keep = g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        let f0 = fs[0]
+        let f1 = fs[1]
+        f0()
+        a.clear()
+        f1()
+    }
+}

@@ -1,0 +1,15 @@
+// flat twin of n01_linear_abort_bad.
+effect Run { fn run(g: fn()) }
+linear struct Lock { id: u64 }
+fn take() -> Lock { Lock { id: 1 } }
+fn release(l: Lock) { let Lock(i) = l }
+fn mk_cap(h: fn()) -> fn() / Run { || { let l = take()
+        run(h)
+        release(l) } }
+fn outer() {
+    handle Run { fn run(g) { g() } } in {
+        let c = mk_cap(|| print(0))
+        c()
+    }
+}
+fn main() { outer() }

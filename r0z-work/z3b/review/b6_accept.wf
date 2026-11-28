@@ -1,0 +1,15 @@
+// Two locals, no `Vec`, no change of a referent: the second closure is made
+// after the first run. Clean.
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = 1
+    let b = 2
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let f0 = mk(&a)
+        f0()
+        let f1 = mk(&b)
+        f1()
+    }
+}

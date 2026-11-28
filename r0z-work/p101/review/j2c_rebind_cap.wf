@@ -1,0 +1,11 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let v = Vec.new()
+    v.push(1)
+    let a: Option<&u64> = None
+    a = Some(&w[0])
+    let f1 = || { a = Some(&v[0]) }
+    let g = || { w.push(2); f1(); match a { Some(y) => print(y), None => print(0) } }
+    g()
+}

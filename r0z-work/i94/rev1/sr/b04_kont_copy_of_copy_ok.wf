@@ -1,0 +1,22 @@
+// The clause performs the outer multi op two times: a copy of a copy of the clause frame.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let acc: Vec<u64> = Vec.new()
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let a = choose()
+            let b = choose()
+            if a { k(1) } else { k(5) }
+            if b { k(2) } else { k(6) }
+        }
+    } in {
+        acc.push(pick())
+        print(acc)
+    }
+    0
+}
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in { let r = run() }
+}

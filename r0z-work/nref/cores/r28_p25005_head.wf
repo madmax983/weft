@@ -1,0 +1,16 @@
+// Row 28, the other part of main (no nested run): in scope with main, no error with the ir
+// pipeline. The old pipeline gives W0405 at `v1.get(0)`: it does not see the join through the tuple.
+// In the full row this closure body is a body inside main: its locals `(Task<()>, i64)` and
+// `Option<&i64>` are R-NREF triggers too.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v1 = [1, 2, 3]
+    apply(|| {
+        scope { s3 =>
+            let pt4 = (s3.spawn(|| { apply(|| v1.push(2)) }), 1)
+            let (t4, _) = pt4
+            t4.join()
+            let _ = v1.get(0)
+        }
+    })
+}

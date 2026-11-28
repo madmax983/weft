@@ -1,0 +1,18 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn all(fs: Vec<fn(u64)>) { for f in fs { f(1) } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            v.clear()
+            resume(())
+        } } in {
+        let r = &v[0]
+        let fs = Vec.new()
+        fs.push(work)
+        all(fs)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

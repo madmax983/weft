@@ -1,0 +1,4 @@
+// The value that z gives clears its own environment; it gives nothing back.
+fn z(v: &Vec<u64>, h: fn(fn())) { h(|| v.clear()) }
+fn y(v: &Vec<u64>, h: fn(fn())) { let a = v.get(0); z(v, h); print(a) }
+fn main() { let w = [1, 2]; y(&w, |g| g()) }

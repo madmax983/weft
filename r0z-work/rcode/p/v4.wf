@@ -1,0 +1,8 @@
+fn run3(h: fn(), f: fn()) / async { scope { s => s.spawn(|| { f(); h(); f() }) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    run3(|| w.push(2), || { match a { Some(y) => print(y), None => print(0) }
+              a = Some(&w[0]) })
+}

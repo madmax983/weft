@@ -1,0 +1,20 @@
+// Plan stage R0z Z4 (ok, refusal R-ROW-K): a `multi` operation of a caller lies between the make and the runs. The program keeps the fallback.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn picresume() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn picresume() {
+            
+            let b = choose()
+            if b { resume(1) } else { resume(10) }
+        }
+    } in {
+        let x = picresume()
+        x
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run())
+    print(out)
+}

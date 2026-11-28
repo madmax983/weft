@@ -1,0 +1,16 @@
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn noop() {}
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = Bx { f: || print(1) }
+        let c = b.f
+        let p = &b
+        p.f = || run(noop)
+        c()
+        print(v.len())
+    }
+}

@@ -1,0 +1,9 @@
+// red: n19 with an rc parameter: the local closure pushes through it while its task pushes the same Vec? (the value captures data only, so the rc object is another place: expect clean or refusal).
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |c: Rc<R>| { scope { s => s.spawn(h); c.items.push(1) } }; k(Rc.new(R { items: [1] })) })
+    print(v.len())
+}

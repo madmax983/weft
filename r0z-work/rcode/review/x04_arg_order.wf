@@ -1,0 +1,7 @@
+fn take(v: Vec<u64>) { print(v.len()) }
+fn mid(g: fn(u64, fn()), f: fn()) / async { scope { s => s.spawn(|| g(1, f)) } }
+fn main() / async {
+    let v = Vec.new()
+    v.push(1)
+    mid(|n, x| { x(); x() }, || take(v))
+}

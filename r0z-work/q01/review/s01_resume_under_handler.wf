@@ -1,0 +1,14 @@
+effect Q { fn op() }
+effect Note { fn note(x: u64) }
+fn body() / Q, Note { op(); note(5) }
+fn main() {
+    handle Note { fn note(x) { print("outer", x); resume(()) } } in {
+        handle Q {
+            fn op() {
+                handle Note { fn note(x) { print("in clause", x); resume(()) } } in { resume(()) }
+            }
+        } in {
+            body()
+        }
+    }
+}

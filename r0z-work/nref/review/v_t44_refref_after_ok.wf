@@ -1,0 +1,11 @@
+struct R { items: Vec<u64>, n: u64 }
+struct Outer { inner: Rc<R>, k: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2]
+    let rv = &v
+    let rrv = &rv
+    let h = || rrv.push(2)
+    let g = || { scope { s => s.spawn(h) }; print(v[0]) }
+    g()
+}

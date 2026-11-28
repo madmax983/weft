@@ -1,0 +1,5 @@
+// ALIASRUN probe (position provenance): the value changes its parameter 0 (`x`, not aliased); the env of the
+// value at position 1 points into `w`, which `v` aliases: clean; it must not get W0312.
+fn z(u: &Vec<u64>, v: &Vec<u64>, h: fn(&Vec<u64>, fn())) { h(u, || print(v.len())) }
+fn y(v: &Vec<u64>, u: &Vec<u64>, h: fn(&Vec<u64>, fn())) { let a = v.get(0); z(u, v, h); print(a) }
+fn main() { let w = [1, 2]; let x = [3]; y(&w, &x, |r, g| { g(); r.clear() }) }

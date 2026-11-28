@@ -1,0 +1,9 @@
+effect Note { fn note(x: u64) }
+fn known_closure() {
+    handle Note { fn note(x) { resume(()) } } in {
+        let f = || note(1)
+        let w = || f()
+        w()
+    }
+}
+fn main() { known_closure() }

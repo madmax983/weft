@@ -1,0 +1,16 @@
+effect Tick { fn tick() }
+fn mk() -> fn() / Tick { || tick() }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+        resume(()) } } in {
+        let k = mk()
+        let r = &v[0]
+        handle Tick { fn tick() { print(9)
+            resume(()) } } in {
+            k()
+        }
+        print(r)
+    }
+}

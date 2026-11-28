@@ -1,0 +1,4 @@
+// an extern item that only reads its argument (no mut) given as the value at an aliased call
+extern fn peek(r: &Vec<u64>) / blocking
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>) / blocking) / blocking { let a = v.get(0); k(u); print(a) }
+fn main() / blocking { let w = [1, 2]; y(&w, &w, peek) }

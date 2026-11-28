@@ -1,0 +1,22 @@
+struct W { ns: Vec<u64>, score: u64 }
+fn apply(f: fn()) { f() }
+fn mk_v() -> Vec<u64> { [4, 5] }
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+fn main() {
+    let v1 = [1, 2, 3]
+    apply(|| {
+        scope { s3 =>
+            let pt4 = (s3.spawn(|| { apply(|| v1.push(2)) }), 1)
+            let (t4, _) = pt4
+            t4.join()
+            let _ = v1.get(0)
+        }
+    })
+    let w5 = W { ns: [1, 2], score: 0 }
+    let r6 = || w5.ns[0]
+    w5.ns = mk_v()
+    let g = || {
+        spawn_join(|| print(r6()))
+    }
+    g()
+}

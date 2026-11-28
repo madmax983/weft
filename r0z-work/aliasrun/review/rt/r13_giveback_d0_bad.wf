@@ -1,0 +1,3 @@
+// give-back at depth 0: y gives the value a function that gives back u
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(fn() -> &Vec<u64>)) { let a = v.get(0); k(|| u); print(a) }
+fn main() { let w = [1, 2]; y(&w, &w, |g| g().clear()) }

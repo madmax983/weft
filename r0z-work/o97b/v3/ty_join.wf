@@ -1,0 +1,17 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+fn helper(n: u64) / Aux { aux() }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in {
+    let fs = Vec.new()
+    fs.push(calm)
+    fs.push(work)
+    let g = calm
+    g = work
+    let h = if true { calm } else { work }
+    let t = (|n: u64| tick(), 1)
+    let c = |n: u64| helper(n)
+    let o = Some(c)
+    print(fs.len())
+} } }

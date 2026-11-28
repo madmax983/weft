@@ -1,0 +1,10 @@
+fn y(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn v(g: fn()) / async { scope { s => s.spawn(g); s.spawn(g); () }; suspend() }
+fn mid() / async { y(2, v) }
+fn main() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in {
+        mid()
+    }
+    print(w.len())
+}

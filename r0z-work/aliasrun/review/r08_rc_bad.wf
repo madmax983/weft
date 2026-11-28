@@ -1,0 +1,4 @@
+// review: rt07 through two rc handles of one object.
+struct D { xs: Vec<u64> }
+fn y(c1: Rc<D>, c2: Rc<D>, k: fn(Rc<D>)) { let a = c1.xs.get(0); k(c2); print(a) }
+fn main() { let d = Rc.new(D { xs: [1, 2] }); y(d.clone(), d.clone(), |e| e.xs.clear()) }

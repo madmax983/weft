@@ -1,0 +1,3 @@
+fn q() / async { }
+fn y3(f: fn(fn())) { f(|| f(|| ())) }
+fn z3() { y3(|g| { q(); g() }) }

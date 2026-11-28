@@ -1,0 +1,26 @@
+// A clean program: the callee `put2` first stores a closure that it makes
+// (it clears the `Vec` of the parameter `w`), then it stores `f`. The run
+// of `b.f` always runs `f`.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn noop() {}
+fn put2(b: &Bx, w: &Vec<i64>, f: fn() / Run) / mut(b), mut(w) { b.f = || w.clear()
+    b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        put2(&b, &v, || run(noop))
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

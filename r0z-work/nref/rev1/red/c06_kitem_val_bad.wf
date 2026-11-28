@@ -1,0 +1,8 @@
+// red: v08 with the spawner a function item held in a local (a value callee).
+fn apply(f: fn()) { f() }
+fn par0(f: fn()) { scope { s => s.spawn(f); () } }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let r = &v[0]; let k = par0; k(h); print(r) })
+}

@@ -1,0 +1,10 @@
+linear struct Tx { id: u64 }
+    on abort = tx_abort
+fn tx_abort(t: Tx) { let Tx(id) = t; print("abort", id) }
+fn commit(t: Tx) { let Tx(id) = t; print("commit", id) }
+fn never(x: fn()) { print(0) }
+fn mid(f: fn()) / async { scope { s => s.spawn(|| never(f)) } }
+fn main() / async {
+    let t = Tx { id: 1 }
+    mid(|| commit(t))
+}

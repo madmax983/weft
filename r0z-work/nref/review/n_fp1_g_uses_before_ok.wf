@@ -1,0 +1,7 @@
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    apply(|| { print(r); scope { s => s.spawn(h) }; () })
+}

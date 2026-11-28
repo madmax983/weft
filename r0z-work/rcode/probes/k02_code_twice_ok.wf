@@ -1,0 +1,13 @@
+// Plan stage R0z RCODE: transparent code runs `f` two times on the task.
+fn show(v: &Vec<u64>) { print(v.len()) }
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let v = Vec.new()
+    v.push(1)
+    mid(|x| { x(); x() }, || show(&v))
+    v.push(2)
+}

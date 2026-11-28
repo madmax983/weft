@@ -1,0 +1,9 @@
+effect Tick { fn tick() }
+effect Look { fn look() }
+fn run(f: fn()) / Look { handle Tick { fn tick() { resume(()) } } in { tick()
+            f()
+            look() } }
+fn main() {
+    let n = 0
+    handle Look { fn look() { resume(()) } } in { run(|| print(n)) }
+}

@@ -1,0 +1,10 @@
+// red: the known value pushes to a fresh rc object in the task; the closure reads its own fresh object of the same type in the scope (clean).
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn main() {
+    let b = Rc.new(R { items: [1] })
+    let n = 4
+    let h = || { let c = Rc.new(R { items: [n] }); c.items.push(6) }
+    apply(|| { let d = Rc.new(R { items: [1] }); scope { s => s.spawn(h); print(d.items.len()) }; () })
+    print(b.items.len())
+}

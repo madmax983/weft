@@ -1,0 +1,12 @@
+// As g01, with the closure made before an inner handle and called in a callee.
+effect C { multi fn c() -> bool }
+effect D { fn d() -> usize }
+fn call(f: fn() -> usize) -> usize / C { let b = c(); f() }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        handle D { fn d() { n.push(1); resume(n.len()) } } in {
+            print(call(|| d() + n.len()))
+        }
+    }
+}

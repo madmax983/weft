@@ -1,0 +1,8 @@
+// rev1: n19 with the task through an item that the local closure calls.
+fn apply(f: fn()) { f() }
+fn par0(f: fn()) { scope { s => s.spawn(f); () } }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |w: &Vec<u64>| { let r = &w[0]; par0(h); print(r) }; k(&v) })
+}

@@ -1,0 +1,8 @@
+// rev1: clean twin of v08: the reference is into another Vec.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let u = [7]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { let r = &u[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) })
+}

@@ -1,0 +1,12 @@
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn off() -> bool { false }
+fn work(p: fn()) {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            run(p)
+            if off() { run(|| note(2)) }
+        }
+    }
+}
+fn main() { work(|| print(1)) }

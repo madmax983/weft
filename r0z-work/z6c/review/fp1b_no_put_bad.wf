@@ -1,0 +1,11 @@
+struct Bx { f: fn() }
+fn mk_box(v: &Vec<i64>) -> Bx { Bx { f: || v.clear() } }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let b = mk_box(&v)
+    let r = &v[0]
+    let c = b.f
+    c()
+    print(r)
+}

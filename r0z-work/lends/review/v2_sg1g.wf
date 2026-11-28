@@ -1,0 +1,3 @@
+// generic: a stated row, T = u64
+fn ap<T>(x: T, k: fn(T)) / async { k(x) }
+fn main() / async { ap(1, |r| print(r)) }

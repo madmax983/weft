@@ -1,0 +1,8 @@
+// rev1: g holds a reference into v across a call that runs the known value as a task (plain operands).
+fn apply(f: fn()) { f() }
+fn par7(f: fn(), n: u64) { scope { s => s.spawn(f); () }; print(n) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let r = &v[0]; par7(h, 3); print(r) })
+}

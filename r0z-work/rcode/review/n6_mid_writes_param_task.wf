@@ -1,0 +1,11 @@
+fn mid(g: fn(fn()), f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        s.spawn(|| g(f))
+        v.push(2)
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| x(), || print(w.len()), &w)
+}

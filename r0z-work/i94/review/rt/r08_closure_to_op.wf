@@ -1,0 +1,10 @@
+effect C { multi fn c(f: fn() -> usize) -> fn() -> usize }
+fn main() {
+    handle C { fn c(f) { resume(f); resume(f) } } in {
+        let n: Vec<u64> = Vec.new()
+        let f = || n.len()
+        let g = c(f)
+        n.push(1)
+        print(g(), f())
+    }
+}

@@ -1,0 +1,3 @@
+// gret with the result moved into a tuple before the other run.
+fn y<T>(k: fn() -> T, h: fn(), u: fn((T, u64))) { let p = (k(), 1); h(); u(p) }
+fn main() { let w = [1]; y(|| w.get(0), || w.clear(), |q| { let (r, n) = q; print(r) }) }

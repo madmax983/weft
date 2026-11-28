@@ -1,0 +1,13 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn() / Aux }
+fn calm() { }
+fn stash(c: Rc<S>, f: fn() / Aux) / mut(S) { c.f = f }
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    let c = Rc.new(S { f: calm })
+    handle Tick { fn tick() { print(7); resume(()) } } in {
+        stash(c.clone(), || { tick(); aux() })
+    }
+    let g = c.f
+    g()
+} }

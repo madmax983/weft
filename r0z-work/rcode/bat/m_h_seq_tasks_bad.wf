@@ -1,0 +1,13 @@
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => let t = s.spawn(|| g(f))
+    t.join()
+    s.spawn(|| g(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    mid(|x| x(), || {
+        match a { Some(y) => print(y), None => print(0) }
+        a = Some(&w[0])
+        w.push(2)
+    })
+}

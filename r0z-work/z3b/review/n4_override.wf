@@ -1,0 +1,8 @@
+impl<T> Vec<T> {
+    fn push(self, x: T) / mut(self) { }
+}
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    print(a.len())
+}

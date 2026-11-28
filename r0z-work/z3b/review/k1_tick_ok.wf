@@ -1,0 +1,19 @@
+effect Tick { fn tick() }
+fn mk(r: &u64) -> fn() / Tick { || { tick()
+    print(r) } }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Tick { fn tick() { resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+        b.clear()
+    }
+}

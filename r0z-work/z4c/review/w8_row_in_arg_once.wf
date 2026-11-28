@@ -1,0 +1,16 @@
+// Review: a once kont closure; the multi row is in the argument of the run.
+effect Choice { multi fn choose() -> bool }
+effect Pick { fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            k(if choose() { 1 } else { 2 })
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

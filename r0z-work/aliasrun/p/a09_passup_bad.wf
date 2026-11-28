@@ -1,0 +1,4 @@
+// ALIASRUN probe (pass-up): `m` gets the value from its own caller and gives it on; main knows it.
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn m(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { y(v, u, k) }
+fn main() { let w = [1, 2]; m(&w, &w, |r| r.clear()) }

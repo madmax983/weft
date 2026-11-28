@@ -1,0 +1,35 @@
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+effect Amb { multi fn flip() -> bool
+    fn note(x: u64) }
+fn sub() -> u64 { handle Amb { fn flip() { let p = resume(true)
+            let q = resume(false)
+            p + q }
+        fn note(x) { resume(()) } } in { note(1)
+        if flip() { 1 } else { 2 } } }
+fn body() -> u64 / Pick { let a = pick()
+    let s = sub()
+    let c = pick()
+    a + s + c }
+fn ask() -> bool / Choice { choose() }
+fn mid() -> u64 / Choice { run() + 1 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = ask()
+            let a = k(10)
+            let b2 = ask()
+            let c = k(20)
+            a + c
+        }
+    } in body()
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        out.push(mid())
+        out.push(mid())
+    }
+    print(out.len())
+}

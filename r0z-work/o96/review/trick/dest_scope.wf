@@ -1,0 +1,9 @@
+effect Dummy { fn dummy() }
+effect Get { fn get() -> u64 }
+fn main() {
+    let total = 0
+    let h = handle Get { fn get() { total = scope { s => resume(1) }
+            handle Dummy { fn dummy() { resume(()) } } in { dummy() }
+            7 } } in { get() + 1 }
+    print(total + h)
+}

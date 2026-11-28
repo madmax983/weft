@@ -1,0 +1,24 @@
+// o95 probe (ok, class R): the direct form of `fd2` with a handler of Log after `choose`. Main fails A5 here.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+effect Log { fn log(x: u64) }
+fn body() -> u64 / Pick, Choice {
+    let a = pick()
+    handle Log { fn log(x) { print(x)
+        resume(()) } } in { if choose() { log(a) } }
+    a + 1
+}
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            
+            let b = choose()
+            if b { 0 } else { resume(10) + resume(20) }
+        }
+    } in body()
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run())
+    print(out)
+}

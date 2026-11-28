@@ -1,0 +1,11 @@
+effect Tick { fn tick() }
+effect Look { fn look() }
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        handle Look { fn look() { resume(()) } } in {
+            tick()
+            handle Fail { fn fail(m) { () } } in { look() }
+        }
+    }
+    print(1)
+}

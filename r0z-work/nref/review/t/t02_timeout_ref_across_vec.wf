@@ -1,0 +1,10 @@
+fn par() / async {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || { sleep(100.ms); v.push(2) }
+    with_timeout(10.ms) { scope { s => s.spawn(h) }; () }
+    print(r)
+}
+fn main() {
+    par()
+}

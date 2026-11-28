@@ -1,0 +1,7 @@
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    scope { s => s.spawn(h) }
+    print(r)
+}

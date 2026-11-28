@@ -1,0 +1,9 @@
+effect Tick { fn tick() }
+struct W<T> { f: T }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+fn main() {
+    let w = W { f: calm }
+    w.f = work
+    print(1)
+}

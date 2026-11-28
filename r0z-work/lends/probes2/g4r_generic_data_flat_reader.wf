@@ -1,0 +1,8 @@
+// LENDS v2 probe: the reader twin of review g4 (y cannot know that f only reads; its concrete twin u1 is rejected).
+fn z<T>(x: T, f: fn(T)) { f(x) }
+fn y(v: &Vec<u64>, f: fn(&Vec<u64>)) {
+    let a = v.get(0)
+    z(v, f)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |r| print(r.len())) }

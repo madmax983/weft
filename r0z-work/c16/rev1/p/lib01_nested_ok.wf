@@ -1,0 +1,15 @@
+// weft: library
+// A public maker with the nested closure, and a local caller under a handler.
+effect Run { fn run(g: fn()) }
+pub fn give(h: fn()) / Run { let k = || run(h)
+    k() }
+pub fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        give(|| print(0))
+        print(r)
+    }
+}

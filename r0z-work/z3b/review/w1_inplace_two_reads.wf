@@ -1,0 +1,12 @@
+// No handler: a closure made in place, in a `Vec`, read two times.
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let ra = &a[0]
+    let fs = Vec.new()
+    fs.push(|| print(ra))
+    let f0 = fs[0]
+    f0()
+    let f1 = fs[0]
+    f1()
+}

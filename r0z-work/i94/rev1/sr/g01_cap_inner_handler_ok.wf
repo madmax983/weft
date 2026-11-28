@@ -1,0 +1,14 @@
+// A closure captures the capability of a handler that is inside the copied frames; the clause
+// of that handler writes a body local by reference.
+effect C { multi fn c() -> bool }
+effect D { fn d() -> usize }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        handle D { fn d() { n.push(1); resume(n.len()) } } in {
+            let f = || d() + n.len()
+            let b = c()
+            print(f())
+        }
+    }
+}

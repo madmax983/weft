@@ -1,0 +1,21 @@
+// Finding 12b (Z4C review 2, t_row2). In scope on main. A gap of the static
+// rule W0705 in both pipelines; the run is clean.
+// The parameter type of `call` and the field type of `S` both state the row
+// `Aux`. A closure that performs `Choice` goes to both. The `ir` pipeline
+// gives W0705 only for the argument of `call` (line 18). The field of `S`
+// (line 16) gets no W0705. The old pipeline has no W0705 at all.
+// A tuple or an enum element is the same as the field.
+effect Choice { fn choose() -> bool }
+effect Aux { fn aux() -> u64 }
+struct S { f: fn() -> bool / Aux }
+fn calls(s: S) -> bool / Aux { let g = s.f; g() }
+fn call(f: fn() -> bool / Aux) -> bool / Aux { f() }
+fn main() {
+    handle Aux { fn aux() { resume(1) } } in {
+    handle Choice { fn choose() { resume(true) } } in {
+        let x = calls(S { f: || choose() })
+        let c = || choose()
+        let y = call(c)
+    }
+    }
+}

@@ -1,0 +1,15 @@
+effect Tick { fn tick() }
+fn work() { tick() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            tick()
+            resume(())
+            let z = v.len()
+        } } in {
+        let c = || tick()
+        c()
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

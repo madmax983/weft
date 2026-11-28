@@ -1,0 +1,23 @@
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+linear struct L { id: u64 }
+    on abort = undo
+fn undo(l: L) { let L(id) = l; print("undo", id) }
+fn done(l: L) { let L(id) = l }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = choose()
+            if b { k(1) } else { k(5) }
+        }
+    } in {
+        let l = L { id: 7 }
+        let v = pick()
+        done(l)
+        v
+    }
+}
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in { print(run()) }
+}

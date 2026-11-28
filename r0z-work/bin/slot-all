@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# slot-all CMD...: run CMD alone (it holds all heavy-work slots). Use it for the
+# tier-2 gate.
+L=/home/user/weft-work/locks
+exec {a}>"$L/slot1"; flock "$a"
+exec {b}>"$L/slot2"; flock "$b"
+exec {c}>"$L/slot3"; flock "$c"
+"$@"

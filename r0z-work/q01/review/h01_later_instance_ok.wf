@@ -1,0 +1,28 @@
+// A clean program. The clause of the outer handler makes `|| f()` after its
+// `resume` and keeps it in a local of the site. The second turn of the loop
+// runs it in the handled body of the next instance of the outer handler,
+// which serves `note`.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    let later = || print(0)
+    for i in 0..2 {
+        handle GN {
+            fn get() { resume(|| print(0)) }
+            fn note(x) { print("outer", x); resume(()) }
+            fn keep(f) { resume(()); later = || f() }
+        } in {
+            later()
+            handle GN {
+                fn get() { resume(|| note(1)) }
+                fn note(x) { print("inner", x); resume(()) }
+            } in {
+                let f = get()
+                keep(f)
+            }
+        }
+    }
+}

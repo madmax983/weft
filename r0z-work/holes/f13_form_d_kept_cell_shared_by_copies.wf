@@ -1,0 +1,17 @@
+// Finding 13 (I94 review, form D: k4, k9, k2, k7; this is k4). In scope on
+// main, no error from both pipelines, no fault. Both engines print 1, then 2.
+// The copy semantics of a `multi` resume (ADR 0005) gives 1, then 1.
+// `mk` keeps `f` in a kept cell of its frame, and that frame ended. The
+// copies of the handled body share the cell, so `f` still writes the `n` of
+// the frame before the copy.
+effect C { multi fn c() -> bool }
+fn mk(f: fn() -> usize) -> fn() -> usize { || f() + 0 }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let f = || { n.push(1); n.len() }
+        let g = mk(f)
+        let b = c()
+        print(g())
+    }
+}

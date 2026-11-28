@@ -1,0 +1,10 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+struct P<T> { a: T, b: T }
+fn inner() {
+    let p = P { a: calm, b: work }
+    let g = p.b
+    g(1)
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { inner() } }

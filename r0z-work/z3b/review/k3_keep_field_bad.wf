@@ -1,0 +1,20 @@
+effect Run { fn run(g: fn()) }
+struct St { k: fn() }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    let st = St { k: || print(0) }
+    handle Run { fn run(g) { let k = st.k
+        k()
+        st.k = g
+        resume(()) } } in {
+        let f0 = mk(&a[0])
+        let f1 = mk(&b[0])
+        f0()
+        a.clear()
+        f1()
+    }
+}

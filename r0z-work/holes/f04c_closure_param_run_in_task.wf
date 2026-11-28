@@ -1,0 +1,9 @@
+// Finding 4c (RCODE review/c02_direct_task_bad, reduced). A miss of the
+// fallback. The program of finding 4a, with the call `g(..)` in a task.
+// It keeps the fallback (group E, "a task that runs code of a caller"), and
+// the old pipeline accepts it. The run reads a dangling reference.
+fn main() {
+    let w = [1]
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }
+    scope { s => s.spawn(|| g(|| w.push(3))) }
+}

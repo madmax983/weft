@@ -1,0 +1,8 @@
+// rev1: direct form of r01.
+fn run_then(k: fn(), w: &Vec<u64>) { let r = &w[0]; k(); print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = || { scope { s => s.spawn(h); () } }
+    run_then(k, &v)
+}

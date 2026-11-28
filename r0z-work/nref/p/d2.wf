@@ -1,0 +1,8 @@
+fn spawn_it(f: fn()) { scope { s => s.spawn(f) } }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    spawn_it(h)
+    print(r)
+}

@@ -1,0 +1,5 @@
+// X4e: `give` is called only where no local handler serves the effect.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { run(h) }
+fn mid() / Run { give(|| print(1)) }
+fn main() { print(1) }

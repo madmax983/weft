@@ -1,0 +1,3 @@
+// ALIASRUN probe: the value changes its own capture `w`, which another argument points into (today W0312 through the env).
+fn y(v: &Vec<u64>, k: fn()) { let a = v.get(0); k(); print(a) }
+fn main() { let w = [1, 2]; y(&w, || w.clear()) }

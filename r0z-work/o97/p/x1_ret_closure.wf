@@ -1,0 +1,12 @@
+effect Tick { fn tick() }
+fn run(n: u64) -> fn() / Tick {
+    handle Tick { fn tick() { print(n); resume(()) } } in {
+        if n > 0 { let g = run(n - 1)
+            g() }
+    }
+    || tick()
+}
+fn main() {
+    handle Tick { fn tick() { print(99); resume(()) } } in { let g = run(1)
+        g() }
+}

@@ -1,0 +1,14 @@
+effect C { multi fn c() -> bool }
+fn work() -> usize / C {
+    let n: Vec<u64> = Vec.new()
+    let f = || n.len()
+    let b = c()
+    n.push(1)
+    if b { n.push(2) }
+    f()
+}
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        print(work())
+    }
+}

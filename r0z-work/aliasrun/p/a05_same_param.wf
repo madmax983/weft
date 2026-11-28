@@ -1,0 +1,3 @@
+// ALIASRUN probe: the value changes the place of the same parameter that it gets; no other argument aliases: clean.
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn main() { let w = [1, 2]; let x = [3]; y(&w, &x, |r| r.clear()) }

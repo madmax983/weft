@@ -1,0 +1,6 @@
+struct P { g: fn(), d: Vec<u64> }
+fn y(h: fn(&P), f: fn(fn())) {
+    let p = P { g: || (), d: [1] }
+    f(|| { print(p.d.len()); h(&p) })
+}
+fn main() / async { y(|q| q.d.push(2), |k| scope { s => s.spawn(k); s.spawn(k); () }) }

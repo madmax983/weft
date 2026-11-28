@@ -1,0 +1,2 @@
+fn t(v: &Vec<u64>, k: fn(&Vec<u64>, fn(fn()))) / async { k(v, |g| scope { s => s.spawn(g); () }) }
+fn main() / async { let v = [1]; t(&v, |x, h| h(|| print(x.len()))) }

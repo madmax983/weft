@@ -1,0 +1,14 @@
+// A consuming loop over a Vec of closures; the multi op runs in the loop body.
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let fs: Vec<fn() -> usize> = Vec.new()
+        fs.push(|| { n.push(1); n.len() })
+        for g in fs {
+            let b = c()
+            let h: fn() -> usize = g
+            print(h())
+        }
+    }
+}

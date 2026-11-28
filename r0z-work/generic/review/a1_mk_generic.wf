@@ -1,0 +1,2 @@
+fn ap<T>(mk: fn() -> T, k: fn(T)) { k(mk()) }
+fn main() { let w = [1, 2]; let a = w.get(0); ap(|| &w, |r| r.clear()); print(a) }

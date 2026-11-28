@@ -1,0 +1,2 @@
+fn fr(x: &Vec<u64>) / par { fork(|| print(x.len()), || print(1)) }
+fn main() / par { let w = [1]; fr(&w) }

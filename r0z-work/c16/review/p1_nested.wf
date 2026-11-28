@@ -1,0 +1,16 @@
+effect Get { fn get(r: &Vec<i64>) }
+fn rec(n: i64) / Get {
+    let u = Vec.new()
+    u.push(n)
+    let k = || get(&u)
+    k()
+    if n > 0 { rec(n - 1) }
+}
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let keep = &w
+    handle Get { fn get(r) { keep = r
+        resume(()) } } in { rec(1) }
+    print(keep.len())
+}

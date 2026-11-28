@@ -1,0 +1,18 @@
+// R-KEPT-SOLE: a callee performs `run` with a print closure; the Note closure
+// goes to `run` only under a false condition.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn off() -> bool { false }
+fn give() / Run { run(|| print(7)) }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                if off() { run(f) }
+                give()
+            }
+        }
+    }
+}

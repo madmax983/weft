@@ -1,0 +1,17 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn runt(t: (fn(u64) / Aux, u64)) / Aux { let g = t.0
+    g(1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        runt((|n: u64| work(n), 1))
+        print(r + 0)
+    }
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

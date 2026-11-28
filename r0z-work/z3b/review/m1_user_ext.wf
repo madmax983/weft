@@ -1,0 +1,11 @@
+// A user extern type with an extern method-like function. Is the name `Vec.push` possible?
+extern type Bag<T>
+extern fn bnew<T>() -> Bag<T>
+extern fn bpush<T>(b: &Bag<T>, x: T)
+impl Bag<T> {
+    fn push(self, x: T) { bpush(&self, x) }
+}
+fn main() {
+    let fs: Bag<u64> = bnew()
+    fs.push(1)
+}

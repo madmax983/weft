@@ -1,0 +1,13 @@
+effect Tick { multi fn tick() -> u64 }
+effect Stop { fn stop(x: u64) }
+effect Mid { fn mid() }
+fn main() {
+    let r = handle Stop { fn stop(x) { x } } in {
+        handle Tick { fn tick() { resume(1) + resume(2) } } in {
+            let a = tick()
+            handle Mid { fn mid() { resume(()) } } in { if a > 1 { stop(a) } }
+            a
+        }
+    }
+    print(r)
+}

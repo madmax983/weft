@@ -1,0 +1,2 @@
+fn push<T>(v: &Vec<T>, x: T) / mut(v) { v.push(x) }
+fn main() { let v = [1]; push(&v, 2); print(v.len()) }

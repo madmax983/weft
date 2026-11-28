@@ -1,0 +1,4 @@
+// depth 0: y gives a closure that clears v to a clause of its caller (op param: a pure fn type)
+effect E { fn give(k: fn()) }
+fn y(v: &Vec<u64>) / E { let a = v.get(0); give(|| v.clear()); print(a) }
+fn main() { let w = [1, 2]; handle E { fn give(k) { k(); resume(()) } } in { y(&w) } }

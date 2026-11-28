@@ -1,0 +1,7 @@
+// rev1: the direct form of v08 (no nesting).
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(h)
+}

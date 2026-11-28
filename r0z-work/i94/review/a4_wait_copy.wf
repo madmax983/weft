@@ -1,0 +1,15 @@
+effect C { multi fn c() -> bool }
+effect D { fn d(r: &Vec<u64>) -> u64 }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let f = || n.len()
+        handle D { fn d(r: &Vec<u64>) { let x = r.len(); resume(7); print(r.len() + x) } } in {
+            let v = d(&n)
+            let b = c()
+            print(f())
+        }
+        n.push(1)
+        print(f())
+    }
+}

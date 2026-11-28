@@ -1,0 +1,17 @@
+// weft: library
+effect Amb { multi fn flip() -> bool }
+effect Run { fn run(g: fn() / Amb) }
+fn mk(r: &u64) -> fn() / Run { || run(|| { let c = flip()
+    print(r) }) }
+pub fn lib(a: &Vec<u64>, b: &Vec<u64>) / Amb {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+    }
+}

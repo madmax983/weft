@@ -1,0 +1,4 @@
+effect E { fn go(x: &Vec<u64>) }
+fn r(v: &Vec<u64>) / E { print(v.len()) }
+fn y(v: &Vec<u64>, f: fn(fn())) / E { f(|| r(v)) }
+fn main() { let w = [1]; handle E { fn go(x) { resume(()) } } in { y(&w, |g| g()) } }

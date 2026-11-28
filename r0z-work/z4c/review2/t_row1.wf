@@ -1,0 +1,22 @@
+effect Choice { multi fn choose() -> bool }
+effect Aux { fn aux() -> u64 }
+struct S { f: fn() -> bool / Aux }
+fn mk(f: fn() -> bool) -> fn() -> bool / Aux { f }
+fn call(f: fn() -> bool / Aux) -> bool / Aux { f() }
+fn main() {
+    handle Aux { fn aux() { resume(1) } } in {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let c = || choose()
+        let d: fn() -> bool / Aux = c
+        let s = S { f: || choose() }
+        let v: Vec<fn() -> bool / Aux> = Vec.new()
+        v.push(|| choose())
+        let e = mk(c)
+        let g = s.f
+        let x = call(d)
+        let y = call(g)
+        let z = call(e)
+        let w = call(v[0])
+    }
+    }
+}

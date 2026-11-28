@@ -1,0 +1,12 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    u.push(1)
+    let f1 = || u.push(2)
+    let f2 = || w.push(2)
+    let c = true
+    let f = if c { f1 } else { f2 }
+    let g = |v: &Vec<u64>| { let r = &v[0]; f(); print(r) }
+    g(&w)
+}

@@ -1,0 +1,13 @@
+effect C { multi fn c() -> bool }
+effect D { fn d() -> u64 }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let acc: Vec<u64> = Vec.new()
+        handle D { fn d() { resume(3) } } in {
+            let f = || d()
+            let b = c()
+            acc.push(f())
+            print(acc)
+        }
+    }
+}

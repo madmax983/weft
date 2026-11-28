@@ -1,0 +1,27 @@
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+effect Log { fn log(x: u64) }
+fn sp(c: fn() -> u64) -> u64 { let r = 0
+    scope { s => s.spawn(c) }
+    r }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let b = choose()
+            let a = resume(10)
+            let c = resume(20)
+            a + c
+        }
+    } in {
+        let v = pick()
+        let c = || pick()
+        handle Log { fn log(x) { resume(()) } } in { sp(c) }
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        out.push(run())
+    }
+    print(out.len())
+}

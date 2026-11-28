@@ -1,0 +1,3 @@
+// A by-value param with a Param root; code of a caller with no argument reads its target: clean.
+fn ap(x: (u64, &Vec<u64>), k: fn()) { k(); let (a, r) = x; print(r.len()) }
+fn main() { let w = [1]; ap((1, &w), || print(w.len())) }

@@ -1,0 +1,12 @@
+// A closure captures a reference variable r = &n.
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let r = &n
+        let f = || r.len()
+        let b = c()
+        n.push(1)
+        print(f())
+    }
+}

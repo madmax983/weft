@@ -1,0 +1,16 @@
+effect Tick { fn tick(b: bool) }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick(b) {
+            scope { s =>
+                if b { resume(()) }
+            }
+            v.push(3)
+            print(v.len())
+        } } in {
+        tick(false)
+        print(v.len())
+    }
+    print(v.len())
+}

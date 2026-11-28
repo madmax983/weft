@@ -1,0 +1,9 @@
+fn mid(g: fn(fn(), fn())) / async {
+    let v = Vec.new()
+    v.push(1)
+    let a: Option<&u64> = None
+    let f = || { match a { Some(r) => print(r), None => print(0) }
+        a = Some(&v[0]) }
+    scope { s => s.spawn(|| g(f, || v.push(2))) }
+}
+fn main() / async { mid(|x, y| { y(); x() }) }

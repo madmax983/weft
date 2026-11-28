@@ -1,0 +1,9 @@
+linear struct Token { id: u64 }
+fn spend(t: Token) { let Token(i) = t
+    print(i) }
+fn mint() -> Token { Token { id: 1 } }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let t = mint()
+    mid(|x| { print(0) }, || spend(t))
+}

@@ -1,0 +1,5 @@
+fn give(h: fn()) { let k = || h()
+    let j = k
+    k()
+    j() }
+fn main() { give(|| print(0)) }

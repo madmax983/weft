@@ -1,0 +1,15 @@
+effect C { multi fn c() -> bool }
+effect D { fn d() -> usize }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<usize> = Vec.new()
+        let f = || {
+            handle D { fn d() { resume(n.len()) } } in {
+                let b = c()
+                n.push(1)
+                d() + n.len()
+            }
+        }
+        print(f())
+    }
+}

@@ -1,0 +1,15 @@
+// In scope on main: an element copy that is older than the clear of the referent
+// of ANOTHER element. Clean at run time; the join of the slot rejects it.
+fn mk(r: &u64) -> fn() { || print(r) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    let fs = Vec.new()
+    fs.push(mk(&a[0]))
+    fs.push(mk(&b[0]))
+    let f1 = fs[1]
+    a.clear()
+    f1()
+}

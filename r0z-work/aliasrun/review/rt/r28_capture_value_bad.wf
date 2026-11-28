@@ -1,0 +1,7 @@
+// the value is a capture of the callee closure (Run::capture); the callee gives it u
+fn main() {
+    let w = [1, 2]
+    let k = |r: &Vec<u64>| r.clear()
+    let cl = |v: &Vec<u64>, u: &Vec<u64>| { let a = v.get(0); k(u); print(a) }
+    cl(&w, &w)
+}

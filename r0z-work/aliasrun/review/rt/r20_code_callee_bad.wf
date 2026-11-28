@@ -1,0 +1,4 @@
+// the callee is code of a caller (f = y): m gives it aliased places and a value that clears
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn m(f: fn(&Vec<u64>, &Vec<u64>, fn(&Vec<u64>))) { let w = [1, 2]; f(&w, &w, |r| r.clear()) }
+fn main() { m(y) }

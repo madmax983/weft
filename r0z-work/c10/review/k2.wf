@@ -1,0 +1,8 @@
+struct P { a: u64 }
+fn y(p: P, f: fn(fn())) / async {
+    let v = [p.a]
+    if p.a > 0 { f(|| y(P { a: v[0] - 1 }, f)) }
+    v.push(1)
+    p.a = 0
+}
+fn main() / async { y(P { a: 2 }, |g| scope { s => s.spawn(g); s.spawn(g); () }) }

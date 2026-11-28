@@ -1,0 +1,17 @@
+// Finding 4f (RCODE review/p78_2b_twice_item). In scope on main. A data race.
+// The second program of part 2 of issue #78, with an item between
+// (`twice(f)`): a task of the value is joined, then another task clears `v`
+// while the value runs as plain code. The old pipeline gives W0312.
+fn twice(x: fn()) { x(); x() }
+fn call_with(f: fn(), v: &Vec<u64>) {
+    scope { s =>
+        let t = s.spawn(|| twice(f))
+        t.join()
+        s.spawn(|| v.clear())
+        twice(f)
+    }
+}
+fn main() {
+    let w = [1]
+    call_with(|| print(w.len()), &w)
+}

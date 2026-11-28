@@ -1,0 +1,17 @@
+// The rest of the handled body returns from the function, so the `resume`
+// of the clause never returns and `f()` never runs.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn work() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Get { fn get() { resume(|| note(1)) } } in {
+                let f = get()
+                run(f)
+                return
+            }
+        }
+    }
+}
+fn main() { work(); print(5) }

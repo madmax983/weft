@@ -1,0 +1,13 @@
+// The clause keeps the given closure in a cell of outer; the run after the handle reads a dead local.
+effect Run { fn run(g: fn()) }
+fn outer() {
+    let saved = || print(1)
+    handle Run { fn run(g) { saved = g
+        resume(()) } } in {
+        let w = Vec.new()
+        w.push(5)
+        run(|| print(w[0]))
+    }
+    saved()
+}
+fn main() { outer() }

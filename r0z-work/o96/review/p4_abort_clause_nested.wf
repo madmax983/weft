@@ -1,0 +1,17 @@
+effect Log { fn log() }
+fn work(n: u64) -> u64 / fail {
+    if n > 0 { fail("big") }
+    n
+}
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    let x = handle fail { fn fail(m) {
+            handle Log { fn log() { resume(()) } } in { log() }
+            v.push(7)
+            0
+        } } in {
+        work(v[0])
+    }
+    print(x + v[1])
+}

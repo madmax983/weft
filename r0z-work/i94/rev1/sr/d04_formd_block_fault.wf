@@ -1,0 +1,16 @@
+// Form D (a block local, k9 shape) as a fault: r = &n[0] lives across the copy.
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        n.push(5)
+        let g = {
+            let f = || { n.clear(); n.len() }
+            || f() + 0
+        }
+        let r = &n[0]
+        let b = c()
+        print(r)
+        print(g())
+    }
+}

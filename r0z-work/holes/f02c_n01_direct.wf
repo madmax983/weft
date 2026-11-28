@@ -1,0 +1,13 @@
+// Finding 2c (census C, the direct form of `n01_ref_param_bad`). In scope on
+// main. `par` holds a reference from a parameter across its scope. The task
+// of the scope runs the parameter `h`, and `h` pushes to the vector.
+fn par(h: fn(), v: &Vec<u64>) / async {
+    let r = &v[0]
+    scope { s => s.spawn(h); () }
+    print(r)
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    par(|| w.push(2), &w)
+}

@@ -1,0 +1,17 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+fn runall(fs: Vec<fn(u64) / Tick>) / Tick {
+    let i = 0
+    while i < fs.len() {
+        let f = fs[i]
+        f(1)
+        i = i + 1
+    }
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in {
+    let fs = Vec.new()
+    fs.push(calm)
+    fs.push(work)
+    runall(fs)
+} }

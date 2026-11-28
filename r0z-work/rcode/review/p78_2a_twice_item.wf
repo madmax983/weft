@@ -1,0 +1,13 @@
+fn twice(x: fn()) { x(); x() }
+fn call_with(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        let k = || s.spawn(|| v.clear())
+        k()
+        s.spawn(|| twice(f))
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    call_with(|| print(w.len()), &w)
+}

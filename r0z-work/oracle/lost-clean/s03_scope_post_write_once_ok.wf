@@ -1,0 +1,17 @@
+// o96 probe (ok, form 1): the clause clears `v` after a scope body that resumes a `once` continuation: the rest ended. Main fails A3 at the perform node here.
+effect Tick {  fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            v.clear()
+            print(v.len())
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

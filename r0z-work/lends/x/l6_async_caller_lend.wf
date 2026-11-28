@@ -1,0 +1,3 @@
+fn s() / async { () }
+fn t(v: &Vec<u64>) / async { let r = v.get(0); s(); print(r) }
+fn main() / async { let w = [1]; t(&w) }

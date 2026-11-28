@@ -1,0 +1,3 @@
+// T = U of the enclosing generic, recursion
+fn ap<T>(n: u64, x: T, k: fn(T)) { if n == 0 { k(x) } else { ap(n - 1, x, k) } }
+fn main() { let w = [1]; let a = w.get(0); ap(2, &w, |r| r.clear()); print(a) }

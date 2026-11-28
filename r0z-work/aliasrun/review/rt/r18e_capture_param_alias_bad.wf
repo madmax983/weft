@@ -1,0 +1,7 @@
+// the callee closure captures p (into w) and gets u = &w; main's value clears u
+fn main() {
+    let w = [1, 2]
+    let p = &w
+    let cl = |u: &Vec<u64>, k: fn(&Vec<u64>)| { let a = p.get(0); k(u); print(a) }
+    cl(&w, |r| r.clear())
+}

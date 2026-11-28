@@ -1,0 +1,8 @@
+fn apply(f: fn()) { f() }
+fn nop() { }
+fn par2(f: fn(), w: &Vec<u64>) { let r = &w[0]; scope { s => s.spawn(f); () }; print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || par2(nop, &v)
+    apply(|| { scope { s => s.spawn(h); () }; () })
+}

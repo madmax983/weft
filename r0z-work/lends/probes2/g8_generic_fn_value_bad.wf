@@ -1,0 +1,3 @@
+// LENDS v2 probe: T = a closure that clears `w`; code of a caller runs it; a reference into `w` lives across.
+fn z<T>(x: T, f: fn(T)) { f(x) }
+fn main() { let w = [1]; let a = w.get(0); z(|| w.clear(), |g| g()); print(a) }

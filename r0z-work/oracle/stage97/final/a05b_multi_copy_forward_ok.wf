@@ -1,0 +1,20 @@
+// o97 probe (ok, cause A with copies): a `multi` clause forwards two times, so the second forward comes from copies of the frames of the inner run. Main fails A5 at the first forward. Stage O95 walks copies; this probe pins the joint rule of O95 and O97.
+effect Tick { multi fn tick() }
+fn run(n: u64) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            tick()
+            tick()
+            resume(())
+            resume(())
+            let z = v.len()
+        } } in {
+        if n > 0 { run(n - 1) }
+        else { tick() }
+        print(n)
+    }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in { run(1) }
+}

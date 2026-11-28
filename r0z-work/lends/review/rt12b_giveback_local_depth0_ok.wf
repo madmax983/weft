@@ -1,0 +1,7 @@
+fn y(f: fn(fn() -> &Vec<u64>)) {
+    let mine: Vec<u64> = [1, 2]
+    let a = mine.get(0)
+    f(|| &mine)
+    print(a)
+}
+fn main() { y(|g| { let r = g(); print(r.len()) }) }

@@ -1,0 +1,8 @@
+struct H { h: fn(fn()) }
+fn k(f: fn(fn())) / async { f(|| f(|| ())) }
+fn main() / async {
+    let w = [1]
+    let b = H { h: |g| scope { s => s.spawn(g); s.spawn(|| w.push(2)); () } }
+    k(b.h)
+    print(w.len())
+}

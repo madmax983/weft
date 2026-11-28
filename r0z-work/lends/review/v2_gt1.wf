@@ -1,0 +1,2 @@
+fn twice<T>(x: T, f: fn(T)) { f(x); f(x) }
+fn main() { twice(1, |n| print(n)) }

@@ -1,0 +1,17 @@
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+linear struct Tok { id: u64 }
+fn eat(t: Tok) { let Tok(i) = t }
+fn other() {
+    let t = Tok { id: 1 }
+    eat(t)
+    eat(t)
+}
+fn main() {
+    other()
+    handle Run { fn run(f) { resume(())
+        f() } } in {
+        handle Note { fn note(x) { print(x)
+            resume(()) } } in run(|| note(2))
+    }
+}

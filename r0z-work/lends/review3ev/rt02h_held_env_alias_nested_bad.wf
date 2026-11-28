@@ -1,0 +1,7 @@
+// rt02 with the alias held by the environment of the caller's value: h clears s[0], which is w.
+fn y(v: &Vec<u64>, h: fn(fn()), f: fn(fn())) {
+    let a = v.get(0)
+    f(|| h(|| print(v.len())))
+    print(a)
+}
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, |g| { g(); s[0].clear() }, |k| k()) }

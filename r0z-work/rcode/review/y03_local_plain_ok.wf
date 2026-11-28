@@ -1,0 +1,8 @@
+fn mid(g: fn(fn())) / async {
+    let w = Vec.new()
+    w.push(1)
+    let f = || w.push(2)
+    scope { s => s.spawn(|| g(f)) }
+    print(w.len())
+}
+fn main() / async { mid(|x| x()) }

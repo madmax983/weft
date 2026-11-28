@@ -1,0 +1,10 @@
+extern type Vec<T> { elem: unstable }
+impl<T> Vec<T> {
+    extern fn new() -> Vec<T>
+    extern fn push(self, x: T) / mut(self)
+}
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    print(a[0])
+}

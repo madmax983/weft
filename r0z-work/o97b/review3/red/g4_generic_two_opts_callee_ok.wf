@@ -1,0 +1,9 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+fn pick<T>(c: bool, a: T, b: T) -> T { if c { a } else { b } }
+fn inner() {
+    let o = pick(false, Some(calm), Some(work))
+    match o { Some(g) => g(1), None => () }
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { inner() } }

@@ -1,0 +1,16 @@
+// rev2: k runs in one branch only.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn(), b: bool) -> fn() / Run { || { let k = || run(h)
+    if b { k() } else { print(3) } } }
+fn outer(b: bool) {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0), b)
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() { outer(true) }

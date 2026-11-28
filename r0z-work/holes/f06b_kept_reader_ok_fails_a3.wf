@@ -1,0 +1,9 @@
+// Finding 6b (C10 probe u_c1_kept_reader_ok, reduced). In scope on main,
+// no error, no fault. The summary oracle (A3) fails: the run node of the
+// parameter `g` in the code of the caller has no `reads_at` for `k`
+// (issue #101).
+fn y(f: fn(fn())) { f(|| f(|| print(1))) }
+fn main() {
+    let k = 5
+    y(|g| { print(k); g() })
+}

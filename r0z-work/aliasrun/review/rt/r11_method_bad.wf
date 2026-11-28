@@ -1,0 +1,4 @@
+// method: the receiver aliases the given place
+struct S { v: Vec<u64> }
+impl S { fn y(self, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = self.v.get(0); k(u); print(a) } }
+fn main() { let s = S { v: [1, 2] }; s.y(&s.v, |r| r.clear()) }

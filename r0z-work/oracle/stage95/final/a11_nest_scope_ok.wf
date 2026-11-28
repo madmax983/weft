@@ -1,0 +1,11 @@
+// o95 probe (ok, class F): a scope body below the copy that performs. Main fails A5 here.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn main() / async {
+    handle Look { fn look() { resume(()) } } in {
+        scope { s =>
+            handle Tick { fn tick() { resume(()) } } in { tick()
+                look() }
+        }
+    }
+}

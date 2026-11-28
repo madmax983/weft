@@ -1,0 +1,12 @@
+// The clause of Run gives back, through its resume, a closure that runs `f`.
+// The handled body runs it while Note is live. Clean.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) -> fn() }
+fn main() {
+    handle Run { fn run(f) { resume(|| f()) } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            let g = run(|| note(2))
+            g()
+        }
+    }
+}

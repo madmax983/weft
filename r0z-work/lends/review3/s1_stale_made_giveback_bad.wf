@@ -1,0 +1,14 @@
+// LENDS v3 review: the give-back of a closure that another function of the component makes
+// grows in a later round; the maker's own summary does not grow, so the body that tests it does not run again.
+fn mk(n: u64, v: &Vec<u64>, f: fn(fn(&Vec<&Vec<u64>>))) -> fn(&Vec<&Vec<u64>>) { |q| w(n, v, q, f) }
+fn w(n: u64, v: &Vec<u64>, q: &Vec<&Vec<u64>>, f: fn(fn(&Vec<&Vec<u64>>))) / mut(q) { z(n, v, q, f) }
+fn z(n: u64, v: &Vec<u64>, q: &Vec<&Vec<u64>>, f: fn(fn(&Vec<&Vec<u64>>))) / mut(q) {
+    if n == 0 { q.push(v) } else { let g = mk(n - 1, v, f); f(g) }
+}
+fn y(v: &Vec<u64>, f: fn(fn(&Vec<&Vec<u64>>))) {
+    let a = v.get(0)
+    let s0 = []
+    z(1, v, &s0, f)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |k| { let s = []; k(&s); s[0].clear() }) }

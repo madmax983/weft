@@ -1,0 +1,10 @@
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn main() {
+    let a = Rc.new(R { items: [1] })
+    let a2 = Rc.clone(&a)
+    let n = [0]
+    let h = || n.push(1)
+    let h2 = || a.items.push(2)
+    apply(|| { let k = |c: Rc<R>| { scope { s => s.spawn(h2); c.items.push(1) } }; k(Rc.clone(&a2)) })
+}

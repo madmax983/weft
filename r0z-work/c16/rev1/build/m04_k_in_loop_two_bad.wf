@@ -1,0 +1,18 @@
+effect Run { fn run(g: fn()) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let h = || print(0)
+        let c = || { let i = 0
+            while i < 2 { let k = || run(h)
+                k()
+                i = i + 1 } }
+        let r = &v[0]
+        handle Run { fn run(g) { g()
+            resume(()) } } in { c() }
+        print(r)
+    }
+}
+fn main() { outer() }

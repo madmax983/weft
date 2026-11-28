@@ -1,0 +1,4 @@
+// LENDS v3 review: rt07 (ALIASRUN row) with the alias made by a middle caller whose value is a parameter.
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn top(w: &Vec<u64>, k: fn(&Vec<u64>)) { y(w, w, k) }
+fn main() { let w = [1, 2]; top(&w, |r| print(r.len())) }

@@ -1,0 +1,15 @@
+struct Entity { hp: i32 }
+effect Peek { fn peek(e: &Entity) }
+fn main() {
+    handle Peek {
+        fn peek(e) {
+            scope { s =>
+                resume(())
+            }
+            print(e.hp)
+        }
+    } in {
+        let local = Entity { hp: 1 }
+        peek(&local)
+    }
+}

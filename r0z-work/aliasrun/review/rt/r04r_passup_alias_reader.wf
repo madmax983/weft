@@ -1,0 +1,4 @@
+// reader twin of r04: the middle frame makes the alias; main's value only reads
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn m(v: &Vec<u64>, k: fn(&Vec<u64>)) { y(v, v, k) }
+fn main() { let w = [1, 2]; m(&w, |r| print(r.len())) }

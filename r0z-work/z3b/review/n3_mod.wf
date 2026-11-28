@@ -1,0 +1,9 @@
+struct Vec { n: u64 }
+impl Vec {
+    fn new() -> Vec { Vec { n: 0 } }
+    fn push(self, x: fn()) { x() }
+}
+fn main() {
+    let a = Vec.new()
+    a.push(|| print(1))
+}

@@ -1,0 +1,9 @@
+// rev1: clean: a local closure of g spawns its argument and reads another Vec.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let u = [1]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { scope { s => s.spawn(f); print(u.len()) } }; k(h) })
+    print(v.len())
+}

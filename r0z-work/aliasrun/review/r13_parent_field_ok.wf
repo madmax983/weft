@@ -1,0 +1,4 @@
+// review: the callee holds into p.a; the value clears p.b through u: clean at run time.
+struct P { a: Vec<u64>, b: Vec<u64> }
+fn y(p: &P, u: &Vec<u64>, k: fn(&Vec<u64>)) { let x = p.a.get(0); k(u); print(x) }
+fn main() { let p = P { a: [1], b: [1, 2] }; y(&p, &p.b, |r| r.clear()) }

@@ -1,0 +1,2 @@
+fn ap<T>(x: T, get: fn(&T) -> &u64, k: fn(&T)) { let r = get(&x); k(&x); print(r) }
+fn main() { ap(5, |p| p, |q| print(q)) }

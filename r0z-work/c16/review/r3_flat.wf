@@ -1,0 +1,17 @@
+effect Run { fn run(g: fn()) }
+fn flat(h: fn()) / Run { run(h) }
+fn rec(n: i64) / Run {
+    let u = Vec.new()
+    u.push(n)
+    run(|| print(u[0]))
+    if n > 0 { rec(n - 1) }
+}
+fn main() {
+    let fs = Vec.new()
+    handle Run { fn run(g) { g()
+        resume(()) } } in { flat(|| print(5)) }
+    handle Run { fn run(g) { fs.push(g)
+        resume(()) } } in { rec(1) }
+    let f = fs[0]
+    f()
+}

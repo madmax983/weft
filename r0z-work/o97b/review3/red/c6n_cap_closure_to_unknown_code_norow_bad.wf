@@ -1,0 +1,13 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn runa(f: fn()) { f() }
+fn outer(k: fn(fn())) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        k(|| tick())
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { outer(runa) } }

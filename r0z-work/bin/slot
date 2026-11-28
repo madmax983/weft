@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# slot CMD...: run CMD while holding one of the 3 heavy-work slots of the machine.
+# Use it for each cargo command and each gate, ev or fo run of more than a few files.
+L=/home/user/weft-work/locks
+while :; do
+  for i in 1 2 3; do
+    exec {fd}>"$L/slot$i"
+    if flock -n "$fd"; then
+      "$@"; rc=$?
+      exit $rc
+    fi
+    exec {fd}>&-
+  done
+  sleep 3
+done

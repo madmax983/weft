@@ -1,0 +1,16 @@
+// sim.run in the body; a task in the simulation runs a closure; the multi op before the sim.
+effect C { fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true) } } in {
+        let n: Vec<u64> = Vec.new()
+        let f = || { n.push(1); n.len() }
+        let b = c()
+        sim.run(seed: 2) {
+            scope { s =>
+                let t = s.spawn(f)
+                print(t.join())
+            }
+        }
+        print(n)
+    }
+}

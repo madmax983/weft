@@ -1,0 +1,19 @@
+effect Run { fn run(g: fn()) }
+fn give(h: fn(), v: &Vec<i64>) / Run, async {
+    scope { s =>
+        s.spawn(|| print(v.len()))
+        run(h)
+        ()
+    }
+}
+fn flat(h: fn()) / Run { run(h) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}

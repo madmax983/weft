@@ -1,0 +1,15 @@
+// Finding 4e (RCODE review/p78_2a_twice_item). In scope on main. A data race.
+// Finding 4d, but the second task runs the parameter through an item
+// (`twice(f)`). The old pipeline gives W0312 and W0405.
+fn twice(x: fn()) { x(); x() }
+fn call_with(f: fn(), v: &Vec<u64>) {
+    scope { s =>
+        let k = || s.spawn(|| v.clear())
+        k()
+        s.spawn(|| twice(f))
+    }
+}
+fn main() {
+    let w = [1]
+    call_with(|| print(w.len()), &w)
+}

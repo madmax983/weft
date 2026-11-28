@@ -1,0 +1,10 @@
+// LENDS v3 review: rt09 where the alias is made by a middle caller `top`, whose value `h` is a
+// parameter (not a known value at the aliasing call); `main` gives the writer.
+fn z(u: &Vec<u64>, v: &Vec<u64>, h: fn(&Vec<u64>, fn())) { h(u, || print(v.len())) }
+fn y(v: &Vec<u64>, u: &Vec<u64>, h: fn(&Vec<u64>, fn())) {
+    let a = v.get(0)
+    z(u, v, h)
+    print(a)
+}
+fn top(w: &Vec<u64>, h: fn(&Vec<u64>, fn())) { y(w, w, h) }
+fn main() { let w = [1, 2]; top(&w, |r, g| { g(); r.clear() }) }

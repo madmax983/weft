@@ -1,0 +1,3 @@
+// generic: the same with T = u64 only
+fn ap<T>(x: T, k: fn(T)) / par { fork(|| k(x), || print(1)) }
+fn main() / par { ap(1, |r| print(r)) }

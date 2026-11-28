@@ -1,0 +1,2 @@
+fn ap<T>(o: Option<T>, k: fn(T)) { match o { Some(x) => k(x), None => () } }
+fn main() { let w = [1, 2]; let a = w.get(0); ap(Some(&w), |r| r.clear()); print(a) }

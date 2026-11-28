@@ -1,0 +1,19 @@
+effect Tick { fn tick() }
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        let c = |g: fn()| {
+            let v = Vec.new()
+            v.push(1)
+            handle Tick { fn tick() {
+                    let k = || resume(())
+                    tick()
+                    k()
+                    let z = v.len()
+                } } in {
+                g()
+                tick()
+            }
+        }
+        c(|| c(|| print(0)))
+    }
+}

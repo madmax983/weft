@@ -1,0 +1,15 @@
+effect Run { fn run(g: fn()) }
+fn noop() {}
+fn use3(w: &Vec<i64>, m: &i64, f: fn() / Run) / mut(w), Run { w.clear()
+    f()
+    print(m) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        use3(&v, &v[0], || run(noop))
+        print(v.len())
+    }
+}
+fn main() { outer() }

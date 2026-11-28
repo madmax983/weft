@@ -1,0 +1,4 @@
+// depth 1: the value that the code runs performs; the clause of main runs the closure
+effect E { fn give(k: fn()) }
+fn y(v: &Vec<u64>, h: fn(fn() / E) / E) / E { let a = v.get(0); h(|| give(|| v.clear())); print(a) }
+fn main() { let w = [1, 2]; handle E { fn give(k) { k(); resume(()) } } in { y(&w, |g| g()) } }

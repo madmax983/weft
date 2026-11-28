@@ -1,0 +1,8 @@
+// red: v08 with the spawner an item whose body holds a reference from a call result (plain_bodies of the item refuses).
+fn apply(f: fn()) { f() }
+fn par(f: fn(), w: u64) { let x = [w]; let r = &x[0]; scope { s => s.spawn(f); () }; print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { par(h, 1) })
+}

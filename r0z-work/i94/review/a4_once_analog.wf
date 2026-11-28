@@ -1,0 +1,9 @@
+effect D { fn d(r: &Vec<u64>) -> u64 }
+fn main() {
+    let n: Vec<u64> = Vec.new()
+    let f = || { n.push(1); n.len() }
+    handle D { fn d(r: &Vec<u64>) { let x = r.len(); resume(7); print(x) } } in {
+        let v = d(&n)
+        print(f())
+    }
+}

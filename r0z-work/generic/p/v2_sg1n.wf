@@ -1,0 +1,3 @@
+// concrete: a stated row, code of a caller gets the reference
+fn ap(x: &Vec<u64>, k: fn(&Vec<u64>)) / async { k(x) }
+fn main() / async { let w = [1]; ap(&w, |r| print(r.len())) }

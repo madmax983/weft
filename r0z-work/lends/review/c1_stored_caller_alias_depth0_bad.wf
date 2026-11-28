@@ -1,0 +1,3 @@
+struct S { f: fn(fn()) }
+fn y(v: &Vec<u64>, s: &S) / async { scope { sp => sp.spawn(|| print(v.len())); let k = s.f; k(|| ()) } }
+fn main() / async { let w = [1]; let s = S { f: |g| { w.push(2); g() } }; y(&w, &s) }

@@ -1,0 +1,10 @@
+fn y(n: u64, f: fn(fn())) / async { if n > 0 { f(|| y(n - 1, f)) } }
+fn v(g: fn()) / async { suspend(); g() }
+fn main() / async {
+    let w = [1]
+    let r = handle Async { fn suspend() { 7 } } in {
+        y(2, v)
+        1
+    }
+    print(r)
+}

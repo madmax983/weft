@@ -1,0 +1,10 @@
+effect Run { fn run(g: fn()) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let f = || print(1)
+        let k = || run(f)
+        run(f)
+    }
+}
+fn main() { outer() }

@@ -1,0 +1,32 @@
+// Finding 10c (Q01 p/k50_a12_outermost). The class "a perform through a dead
+// capability is served by an outer handler". The program keeps the fallback
+// (group D, F17), the old pipeline accepts it, and the run is clean: it
+// prints "outermost 1". The closure `|| note(1)` has the capability of the
+// innermost handler. The clause of `keep` runs it after `resume`, when the
+// innermost `handle` ended. The handler of the outermost `handle` serves it.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+  handle GN {
+        fn get() { resume(|| print(9)) }
+        fn note(x) { print("outermost", x); resume(()) }
+        fn keep(f) { resume(()) }
+  } in {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+  }
+}

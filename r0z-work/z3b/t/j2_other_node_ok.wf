@@ -1,0 +1,18 @@
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let x = Vec.new()
+        x.push(7)
+        let rx = &x[0]
+        run(|| print(rx))
+        x.clear()
+        let f0 = mk(&a[0])
+        f0()
+    }
+}

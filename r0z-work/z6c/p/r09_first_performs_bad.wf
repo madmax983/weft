@@ -1,0 +1,22 @@
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn noop() {}
+fn mk_box() -> Bx { Bx { f: || run(noop) } }
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer(t: bool) {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let b = mk_box()
+        if t { put_fns(&b, || run(|| print(2))) }
+        let r = &v[0]
+        handle Run { fn run(g) { g()
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer(false) }

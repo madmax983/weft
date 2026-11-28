@@ -1,0 +1,11 @@
+// red: the closure makes a fresh rc object of the type of an object of main and pushes to it; main holds a reference into its own object across the call (clean).
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn main() {
+    let b = Rc.new(R { items: [1] })
+    let r = &b.items[0]
+    let v = [1, 2, 3]
+    let h = || print(v[0])
+    apply(|| { let c = Rc.new(R { items: [5] }); c.items.push(6); scope { s => s.spawn(h) }; () })
+    print(r)
+}

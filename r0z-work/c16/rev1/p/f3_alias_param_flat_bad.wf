@@ -1,0 +1,12 @@
+// give holds a reference into its parameter v across k(); the clause clears the same Vec.
+effect Run { fn run(g: fn()) }
+fn give(v: &Vec<i64>) / Run { let q = &v[0]
+    run(|| print(0))
+    print(q) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in { give(&v) }
+}
+fn main() { outer() }

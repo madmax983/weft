@@ -1,0 +1,16 @@
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() / clock, fail {
+    let w = Vec.new()
+    w.push(5)
+    handle Tick { fn tick() {
+            handle Log { fn log() { resume(()) } } in { log() }
+            w.push(6)
+            with_timeout(50.ms) { resume(()) }
+            w.clear()
+        } } in {
+        tick()
+        let r = &w[0]
+        print(r + 1)
+    }
+}

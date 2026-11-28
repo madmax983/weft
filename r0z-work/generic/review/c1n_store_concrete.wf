@@ -1,0 +1,2 @@
+fn st(x: &Vec<u64>, out: &Vec<&Vec<u64>>) { out.push(x) }
+fn main() { let w = [5]; let v = [&w]; st(&w, &v); print(v.len()) }

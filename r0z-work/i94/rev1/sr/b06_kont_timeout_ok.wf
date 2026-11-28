@@ -1,0 +1,22 @@
+// The Kont closure runs in a with_timeout block in the clause; the outer multi op in the block.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice, Fail {
+    let acc: Vec<u64> = Vec.new()
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            with_timeout(1.s) {
+                let b = choose()
+                if b { k(1) } else { k(5); k(10) }
+            }
+        }
+    } in {
+        acc.push(pick())
+        print(acc)
+    }
+    0
+}
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in { let r = run() }
+}

@@ -1,0 +1,147 @@
+[
+ {
+  "type": "result",
+  "key": "v2:aed2e9a8ff438a619fc34b9b52e02cf842d9eaa9b340797fac3452e9bc43474a",
+  "agentId": "a95d5d44f242ff3c8",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "R-A5 by cause (Inst::a5_nest) misses a second A5 failure class: a `handle` that starts in a copied frame",
+     "detail": "`FactOracle::clause_run` (oracle/facts.rs 2391) takes the handler from the first tracked frame above the mark, not from the mark. After a `multi` resume the handled-body frame of H is a copy (uid 0, effects.rs 1369) and is filtered out (effects.rs 49). If a copied frame then runs `handle h'` (a new, tracked frame) and its body performs an operation of H, the oracle checks h' and fails A5 (the message names h'). No lexical nest is needed: the `multi` handler can be the outer one, or H itself, or in another function. Measured on main, in scope, 0 errors, A5 failure in each configuration tried: n1 (outer multi Tick, Look inside, `handle Other` after `tick()`), n5 (two handlers only: multi Tick in `main`, `handle Other` in its body after a `tick()`), n6 (the `handle Other` is in a callee, in a plain function body), n7d (the exact form of row 86 with a `Log` handler in `body()` after `pick()`). For each kont twin (n1k, n5k, n6k, n7k: fallback on main, reason KONT_CAPTURED only, old pipeline 0 errors, clean run on both engines) a5_nest is false (no `multi` handler site inside a handled body of another handler) and single_live is true, so the design gives a region and the program comes into scope. By the design's own argument (the facts of the direct twin) it fails A5 there: ship rule 3. The old wide R-A5 and R-ROW-K covered this class by accident. Pre-existing on main, for issue #95: n1, n5, n6, n7d, and n5c (an R0k-c1 kont copy, in scope on main, fails A5).",
+     "confirmed": true,
+     "program": "/home/user/weft-work/z4c/review/n7k_fd2_like.wf (direct twin n7d_fd2_like_direct.wf; also n5_two_handlers.wf, n5k_two_handlers_kont.wf, n1_outer_multi_inner_handle.wf, n6_callee_handle.wf, n5c_r0kc1_copy.wf)"
+    },
+    {
+     "title": "The fact-oracle evidence and the mutation test for case (a) cannot work as stated",
+     "detail": "Each resume of a `multi` continuation copies the frames (effects.rs 300 to 303) and each copied frame has uid 0. So after a `multi` row between the make and the run, no later run is followed, whatever the order of the resumes. The design says that the followed run of the rows takes `b = true` and that the twin `a13_first_false` (`resume(false); resume(true)`) puts the region on a followed run. Measured on the direct twin: d1 has 29 steps and 9 checks; with `resume(false); resume(true)` it has 26 steps and 8 checks (fewer, not more). So for rows 86 and 87 and each case (a) probe the fact oracle passes with no check of the region, and the planned mutation `no_resume_region` on `a13` will not fail A4. This is not a ship-rule failure, but the stage has no oracle evidence for its main class: the evidence must come from bad twins (ev.sh) and from a comparison of the facts with the direct twins.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/z4c/review/a13d_first_false_direct.wf"
+    },
+    {
+     "title": "Row 87: the design does not match the Z3b design that now exists",
+     "detail": "`/home/user/weft-work/z3b/design.md` is written. It does not change `walk_from`: it adds `Inst::walk_slot` with `Walk::slot`, `CopyRegion::slot` and verifier rule V22, and `plan_run` refuses a slot walk in a clause body (R-SLOT-OWNER) and in a program with a `multi` operation (R-SLOT-MULTI). `kont_region_with` calls `plan_run` with the walk, so row 87 is refused unless Z4C changes `plan_run` under the kont flag. Z4C says \"IR: nothing, verifier: nothing, analysis: no change\". Z3b lists four points that Z4C must decide itself (the slot steps in `kont_region_ok`, `nested_uses`, `sole_runs`; the analysis of a push of a closure with a `Kont` capture; I94 for a closure in a buffer; R-SLOT-LOOP). Z4C answers only a part. On main a kont closure that is made or pushed and never run already notes KONT_CAPTURED (va, vc, vd), so it is not measured that the push leaves no pending reason once the run has a region. Row 87 can stay open; row 86 does not depend on this.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/z4c/review/vd_push_no_row.wf"
+    }
+   ],
+   "changes": [
+    "Replace Inst::a5_nest. Either (user decision 1) fix issue #95 in `clause_run`, or use a fail-closed allow-list in place of the nest test: in a program with a `multi` operation and more than one handler, a kont region is given only if each handled body of the program is closed. Closed means: the handled body and each body inside it perform only the effect of their own handler, each direct callee has a known row (not `Needs::unknown`) that holds no effect of another local handler, and no function value runs there. Rows 86 and 87 pass (`body()` has row Pick only, `out.push(run())` has row Choice only). n1k, n5k, n6k, n7k and the #95 nests are refused. The builder must measure this predicate too: it comes from reading `clause_run` and 10 programs, as a5_nest came from 6.",
+    "Compute each program-level predicate (the A5 rule, single_live) on the original program, and check it again on the final program in `finish_inst`. `once_site` reads `self.p`, which changes during the sweep: a callee copy of the kont mode (`kont_wants`) can put a `handle` site or a call of the site function into a clause body. If the final check fails, give no kont region at all.",
+    "Correct the evidence plan: drop the claim about `a13`. Put the mutation test `no_resume_region` on a case (b) program, where a followed clause frame waits at the region while the rest performs the outer `multi` operation (the form of o1 or rev_r02). For case (a) state that the fact oracle checks nothing, and add a test that compares the facts of each kont probe with the facts of its direct twin, and bad twins that fault in the memory oracle.",
+    "Split the stage: Z4C-a (row 86: the gates, after I94) and Z4C-b (row 87, after Z3b). Rewrite section 2.5 against the Z3b design: call `walk_slot`; say what `plan_run` does with `Walk::slot` in the kont mode (no R-SLOT-MULTI and R-SLOT-OWNER there, with an own argument for a clause frame and a re-entry); keep R-SLOT-LOOP and R-SLOT-ORDER (so the variant c12, a push in a loop, stays in the fallback); decide if the region sets `CopyRegion::slot` (then V22 and the slot filter apply: \"IR and verifier: nothing\" is wrong); measure the push site in `analysis/apply.rs` and `clause.rs`.",
+    "Keep R-ROW-ONCE as a rule in the first build, not a reserve. On main no `once` kont region ever was in a program with a `multi` operation (R-ROW-K), so the region of a `once` continuation next to copies is not measured. Remove it only after step 0 passes on o1 and its bad twin.",
+    "R-SITE: for a function other than `main`, measure the site in a scope body under an outer `multi` handler (a `Scope` frame in a copied continuation) before it is allowed; the old rule allowed scope bodies of `main` only, and `main` is never copied. The direct twin s1 passes on main.",
+    "Send to issue #95 the second failure form (n1, n5, n6, n7d) and n5c (an R0k-c1 copy that is in scope on main and fails A5 today). Do not add these direct twins to the tier-1 fact-oracle set.",
+    "State the size as M (not S-M), and L if the user chooses the oracle fix inside this stage. If the oracle fix is chosen, put it in I94: I94 already runs both oracle caches again (tier 2 about 4 core-hours)."
+   ],
+   "probes": [
+    "r13_a5_copy_handle_ok (n5k): multi Tick in main, `handle Other` after `tick()` in its body, kont closure with two runs; must keep the fallback",
+    "r14_a5_outer_multi_ok (n1k): outer multi handler, inner Look, `handle Other` in the copied rest performs `look`; must keep the fallback",
+    "r15_a5_callee_handle_ok (n6k): the `handle Other` is in a callee with rows Tick and Look; must keep the fallback",
+    "r16_a5_fd2_log_ok (n7k): row 86 with a `Log` handler in `body()` after `pick()` that performs `choose`; must keep the fallback",
+    "a16_closed_bodies_ok: row 86 with a second handler whose handled body performs only its own effect; in scope, fact oracle passes",
+    "a17_run_twice (bad/ok): `out.push(run() + run())`; the second Pick instance starts in a copy (a followed clause frame under copied callers); in scope, fact oracle passes",
+    "a18_once_rest_multi (bad/ok, o1): a `once` kont region whose clause waits at the region while the rest performs the outer `multi` operation; the mutation `no_resume_region` must fail A4 here",
+    "a19_site_scope_ok (s1k): the `handle` of h in a scope body of `run` under an outer `multi` handler",
+    "a20_closure_nest_kont_ok: the shape of d/a4 (the nest goes through a closure body) in a program that is in the kont mode; a4 was measured in the normal mode only",
+    "r17_once_row_in_closure_bad (o2), r18_once_callee_row_bad (o3), r19_once_arg_row_bad (o4): W0503 from the facts without the copies, in both pipelines",
+    "facts-twin test: for each case (a) probe, the facts of the clause with the region equal the facts of the direct twin but for the nodes of the environment local"
+   ],
+   "wrong_claims": [
+    "Section 2.2: \"the A5 failure of #95 needs this nest\" and \"Why it is enough\". Wrong: n1, n5, n6 and n7d fail A5 on main with no `multi` handler site inside a handled body of another handler.",
+    "Section 9 and section 5: the twin `a13` (`resume(false); resume(true)`) puts the region on a followed run, and `no_resume_region` fails A4 on it. Wrong: each `multi` resume copies, and each copy has uid 0.",
+    "Section 9: \"in fd2_v2 and fd2_v3 the followed run takes b = true\". Wrong: no frame after `choose()` is followed in any of the three resumes.",
+    "Section 2.7: \"IR: nothing. Verifier: nothing\" for row 87, and section 6: Z3b gives a step of `walk_from`. Not as the Z3b design states it (`walk_slot`, `Walk::slot`, `CopyRegion::slot`, V22, R-SLOT-OWNER and R-SLOT-MULTI in `plan_run`).",
+    "Section 4, variant c12 (the same closure pushed in a loop): \"in scope if Z3b takes it\". Z3b refuses it (R-SLOT-LOOP), and says that the kont mode needs that rule too.",
+    "Section 9: \"Decisions of the user: none is necessary\". Issue #95 says that the choice between the facts and the oracle \"needs to be decided\", and the narrow R-A5 as designed does not hold.",
+    "Section 1, measurement a5: the program is rejected with W0503 in both pipelines, so it is weak evidence (it does fail A5). The clean form with a `multi` Mid (review n2) fails A5 too, so the conclusion holds."
+   ],
+   "user_decisions": [
+    "Issue #95: fix the fact oracle (`clause_run` takes the handler from the mark, and makes no A5 check when the handled-body frame or the frame that performs is a copy, as the oracle follows no copied frame), or keep a fail-closed refusal (the closed-handled-bodies rule above). The oracle fix removes R-A5, repairs n1, n5, n6, n7d, n5c and a1 on main, and fits in I94 (the oracle caches run again there). It changes what A5 checks, so it is the user's choice.",
+    "Whether row 86 can close alone (Z4C-a after I94) if Z3b or the slot work of the kont mode is late, with row 87 open by a named refusal (R-WAY)."
+   ],
+   "summary": "The design is feasible for row 86, but its R-A5 rule is wrong and must change before the gates are final.\nChecked and true: the single reason KONT_CAPTURED of both rows; the gates at instantiate.rs 3720, 3723, 3731; the engines differ on rev_r01, r02, r04, r06, r05, rev1_r03 and agree on t02 and the rows; the kont-region check reads the frame list; `resume_term` takes the `Resume` of a region, so `clause_rows` works by form; `Kont` gives the closure value no place.\nBlocker: a5_nest misses a second A5 class (a `handle` that starts in a copied frame; `clause_run` then checks the wrong handler). Four kont programs pass a5_nest and single_live, come into scope, and their direct twins fail A5 on main (n1, n5, n6, n7d). Rows 86 and 87 pass a wider fail-closed rule (closed handled bodies), so they can still close.\nThe fact oracle checks nothing after a `multi` row (each resume is a copy, uid 0): the `a13` twin and its mutation test do not work.\nRow 87 depends on a Z3b design that differs from what section 6 asks for; split the stage.\nsingle_live: I found no program with two live instances; the direct twins with `run` called twice or with the site in a scope body pass on main.\nOnce closure in a copied frame: none found that W0503 accepts (o2 to o5 are W0503 or W0502 in both pipelines, from the facts without the copies; o1 waits at the region and equals its direct twin). No `once` region was ever next to a `multi` operation on main: keep R-ROW-ONCE as a rule at first.\nCase (b), a faulty program that the facts miss: none found; the bad twins that I tried are rejected by both pipelines at the caller. Not provable without the build.\nSize: M, not S-M. All test programs: /home/user/weft-work/z4c/review/. Nothing came from memory."
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:e987a3deba49c03f44f248b578ea48707b5eb73a2c5e554d7815f90568f032af",
+  "agentId": "a16f9fa31c4de7e3f",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "R-A5 by cause (Inst::a5_nest) misses a second A5 mechanism: programs in the exact shape of rows 86/87 come into scope and fail the fact oracle",
+     "detail": "FactOracle::clause_run (crates/weft-interp/src/oracle/facts.rs 2391) takes the handler from the FIRST TRACKED frame above the handle (`frames.iter().find(tracked)`), not from frames[0]. Each resume of a `multi` continuation copies its frames with uid 0 (machine/effects.rs 300, 1369). So when the handled body of the target handler H is a copy and a fresh handled body of another handler M is above it, the oracle checks M's capability and M's clause, and fails A5. No lexical nest is needed, and H can be the multi handler itself. Shown on main with direct forms that are in scope today, all three configurations (1,1), (2,4), (3,2): t4d (TWO handlers only, Choice multi in main, Pick in `run`, as rows 86/87: `run` performs `choose` before its `handle` and again in the handled body), x4d (row 86 plus a `Log` handler that the rest installs after `choose`), x5d (three handlers in main, the multi one outermost), n7 (the third handler in a callee), x2. The kont twins t4k, x4k, x5k are clean (old pipeline 0 errors, both engines run clean), are in the fallback today with only KONT_CAPTURED, and pass each gate as the design states it: a5_nest is false (no multi handler site is inside a handled body), single_live is true, no R-PC, no R-REC. By the design's own argument (a kont region gives the facts of the direct resume) they fail A5 when in scope: ship rule (3). The kont twins are a prediction; the direct twins are measured. The six measurements of the design all had frames[0] tracked, so they saw only the forward nest. This is also an old gap of main (issue #95 is wider than its text): the direct forms, and the kont form x1k_rev_nest_kont_tick (in scope today through the ungated R0k-c1 copy), fail the fact oracle on main now.",
+     "program": "/home/user/weft-work/z4c/review/t4k_two_handlers_row_twice.wf (direct twin t4d_two_handlers_row_twice.wf; also x4k_log_after_choose.wf / x4d_log_after_choose.wf, x5k_rev_nest_two_runs.wf / x5d_rev_nest_two_runs.wf, n7_three_callee.wf, x2_rev_nest_callee.wf)",
+     "confirmed": true
+    },
+    {
+     "title": "The test plan claims A4 cover that cannot exist: the region of rows 86/87 is never on a followed frame",
+     "detail": "Design sections 5 and 9 say that the twins `a13_first_false` (`resume(false); resume(true)`) put the region on the followed run and that the mutation `no_resume_region` fails A4 there. Wrong: `Machine::resume` copies the frames on EVERY resume of a multi continuation, the first one too, and each copied frame has uid 0 (\"The fact oracle does not follow a copied frame\"). After `choose()` returns, the clause frame of `Pick` is always a copy. So for case (a) of 2.1 (the case of both rows) A4 never checks the region, in any order of the resume values, and \"the fact oracle passes on the direct twins d1..d7, dd_*\" says nothing about the code after the row. Not a ship-rule failure by itself, but the stage would ship with no A4 evidence for its main new class, and the planned mutation test will pass (show nothing). Also the bad twins dd_c01, dd_c02, dd_c03 fault inside ONE copy (the vector `w` is a local of `run`, which the Choice resume copies): they do not test the re-entry facts across copies.",
+     "program": "/home/user/weft-work/z4c/d/d1_fd2v2_direct.wf",
+     "confirmed": true
+    }
+   ],
+   "changes": [
+    "Do not build Inst::a5_nest as designed. Replace it by one of: (A, a decision of the user) fix issue #95 in the oracle: clause_run returns Ok when frames[0] is not tracked, and when the performing frame is a copy (or it takes the handler from the mark that the perform goes to); then R-A5 goes. (B, no decision needed) a static rule R-A5' on the source program: no kont region if the program has a `multi` operation and the handled extent of some handler M (its handled body, the bodies inside it, the clauses of handlers installed in it, its callees by row, each closure or function value that it can run: the predicate of R-INNER of Part B) can perform an operation of another handler of the program. Rows 86 and 87 pass B (the handled body of Pick performs only `pick`; the handled body of Choice performs only `choose`). B refuses t4k, x4k, x5k, n7, the forward nest, and also rev_r02, rev_r04, rev_r06 (case (b); they are not census rows). R-ROW-REST is then part of B.",
+    "Step 0 must not rest on the 92 KONT_CAPTURED files and hand probes only. Generate direct twins and kont twins over: 2 and 3 handlers, each site in main / a callee / a handled body, the multi op performed before a handle, in a handled body, in a clause, twice; run the fact oracle on the direct twins with main FIRST (they are in scope today), then on the kont twins with the build.",
+    "Compute a5 (or R-A5'), single_live and the handler counts on the source program, not on `self.p` during the pass: the call-site copies push copies of handlers into `self.p.handlers` (instantiate.rs 4715) and copies of bodies with calls, so a program-wide predicate changes with the order of the copies. Say what a copied handler, site and call count as.",
+    "single_live: state the call-site rule as a chain rule, as for the site: from the body of each call of f up to a function body through scope bodies and handled bodies only. The text \"in a function body, a handled body or a scope body\" lets a builder test the kind of the innermost body only; then a call in a handled body inside a clause body, or in a scope body inside a closure body, passes. A call from a test body (top_fn gives None) must give false.",
+    "Remove the claim about a13 and the followed run. Add real A4 cover: twins where the multi row of the other handler is on a path that the run does not take (the clause frame stays tracked while the static facts hold the re-entry), and case (b) twins for the first run before the row. Point the mutation `no_resume_region` at these. State in the as-built text that the oracle does not follow copies, so the region after a row has only the frame-list check \"fact oracle (kont region)\" and the bad twins.",
+    "Add bad twins whose fault needs two copies of the clause frame (a place below the mark of the outer multi handler, reached through a reference parameter): the five forms in probes below. Main rejects the kont forms today in the first sweep (W0301 from the facts without the copies); the old pipeline accepts three of them. The stage must keep these W0301 (no lost diagnostic), and the build must show them at the lines of main.",
+    "I94 dependency: add to the list for I94 a clean program where a `once` kont closure sits in a clause frame that a multi resume copies and each copy DROPS it without a run (w10: W0503 accepts it, the closure is not live across the row). The shared `CapHold::Moved` cell then has one record and N drops. Engines must agree and an `on abort` of the rest must run as on the AST engine.",
+    "Row 87 cannot be reviewed now: R-SLOT rests on the Z3b design, which is not written. Build and gate row 86 first; review S1 to S4 again with the Z3b design in hand (value-based: each write of a slot, each path).",
+    "Correct the text of 2.2: `d/a5_nest_clause.wf` is rejected with W0503 (Mid is `once` and its `resume` is live across `tick`); it is not a clean measurement."
+   ],
+   "probes": [
+    "r13_a5_row_twice_ok (review/t4k_two_handlers_row_twice.wf): two handlers as row 86, `choose` before the handle and in the handled body; fallback by R-A5' (or fo passes after an oracle fix)",
+    "r14_a5_third_handler_ok (review/x4k_log_after_choose.wf): row 86 plus a Log handler installed after the row; fallback by R-A5'",
+    "r15_a5_rev_nest_main_ok (review/x5k_rev_nest_two_runs.wf): three handlers in main, the multi one outermost, two runs of k; fallback by R-A5'",
+    "r16_a5_third_in_callee_ok (kont form of review/n7_three_callee.wf): the third handler in a callee that performs the multi op first; fallback by R-A5'",
+    "a16_cross_clause_clear bad/ok (review/xa_cross_clause_clear_k.wf): copy 1 of the clause clears a vector of main, copy 2 runs k and reads its reference; W0301",
+    "a17_cross_rest_clear bad/ok (review/xd_cross_rest_clear_k.wf): copy 1 runs k and the rest clears the shared vector, copy 2 reads the reference; W0301 (old pipeline: 0 errors)",
+    "a18_cross_after_handle bad/ok (review/xb_cross_after_handle_k.wf): `run` clears the shared vector after the handle in copy 1; W0301 (old pipeline: 0 errors)",
+    "a19_cross_outer_clause_clear bad/ok (review/xc_cross_choice_clause_clear_k.wf): the clause of the outer multi handler clears between its two resumes; W0301 at the call of `run`",
+    "a20_cross_captured_ref bad/ok (review/xe_cross_captured_ref_k.wf): the reference is a capture of k, copy 1 clears; W0301 (old pipeline: 0 errors)",
+    "a21_once_dropped_in_copies_ok (review/w10_once_dead_after_row.wf): a once kont closure dropped, not run, in each copy; W0503 does not fire; in scope, engines agree, fo passes; add a variant with an `on abort` value that the checker accepts",
+    "a22_row_not_taken_ok: the multi row of the other handler is on a branch that the run does not take, then k runs; the clause frame is tracked; target of the mutation no_resume_region",
+    "a23_once_rest_row_ok (review/o4_once_rest_row.wf, two-run-free once form with a perform between make and run): the rest performs the outer multi op while the clause waits at the region",
+    "r17_once_row_in_closure (review/w7_row_in_closure_once.wf), r18_once_row_in_arg (w8), r19_once_fnval_row (w1), r20_once_callee_row (w6): W0503 or W0502 must stay in the kont view, at the lines of main",
+    "r08b_site_call_in_handled_in_clause_ok: a call of the site function in a handled body inside a clause of a caller; fallback by R-SITE (the chain rule)",
+    "r08c_site_call_in_scope_in_closure_ok and r08d_site_call_from_test_ok: a call in a scope body inside a closure body; a call from a test body; fallback by R-SITE"
+   ],
+   "summary": "GO-WITH-CHANGES, but a5_nest must not be built as designed.\n1. Blocker (measured): R-A5 by cause is too narrow. The oracle takes the handler of an A5 check from the first tracked frame; when the handled body of the target handler is a copy and a fresh handled body of another handler is above it, A5 fails. t4d (two handlers, the configuration of rows 86/87), x4d (row 86 plus a Log handler), x5d, n7, x2 fail on main in all three configurations. Their clean kont twins t4k, x4k, x5k are in the fallback today, pass a5_nest and single_live as stated, and would fail in scope. Fix: an oracle fix of #95 (user decision) or the wider static rule R-A5'. Rows 86 and 87 pass both.\n2. Wrong claim: every multi resume copies frames with uid 0, so the region after the row is never under A4 (a13 does not help). The designer's bad twins fault inside one copy only.\n3. Soundness attack (b): no hole found. Five cross-copy faults (xa, xb, xc, xd, xe) are rejected with W0301 by the ir facts in the direct form and by the first sweep of the kont form on main; the old pipeline misses three. The stage must keep them.\n4. W0503: no accepted program RUNS a once kont closure in a copied frame (tried a function value, a callee, a field, a row in the closure body, a row in the argument, an `on abort` function: W0503, W0502 or W0118). w10 is accepted and clean: the closure is DROPPED in each copy; a probe for I94.\n5. single_live: no break found; the call-site rule is ambiguous (kind of the innermost body or the chain), and the predicates must run on the source program, not on `self.p` with handler copies.\n6. Confirmed: rows have KONT_CAPTURED only; the engines differ today on rev_r01, r02, r04, r06, rev1_r03 and agree on t02; a1 fails, a2, a3, a4, a6 pass; the gates are monotone (no program in scope on main changes).\n7. Row 87 rests on Z3b, not yet designed: not reviewable.\nNothing in this report came from memory (the index was empty). Test programs: /home/user/weft-work/z4c/review/.",
+   "user_decisions": [
+    "Issue #95: fix the oracle (clause_run skips the check when the handled body frame of the handler, or the performing frame, is a copied frame; or it takes the handler from the mark) in place of a static R-A5. Without the fix the static rule must be the wide R-A5' (it keeps rev_r02, rev_r04, rev_r06 in the fallback). The fix weakens a check only where the oracle already follows nothing.",
+    "Issue #95 is wider than its text and is live on main: clean programs in scope today fail the fact oracle (t4d, x4d, x5d, n7, x2, and the kont form x1k through the R0k-c1 copy). Decide if this goes into the issue and into tier 1 as known-failure probes.",
+    "Accept, or not, that the kont region after a row of another multi handler has no A4 cover (the oracle does not follow copied frames): the evidence for the main new class of the stage is then bad twins and the frame-list check only. The other way is an oracle that follows copies (a larger stage)."
+   ],
+   "wrong_claims": [
+    "2.2: \"Why it is enough: the A5 failure of #95 needs ... the nest.\" Wrong: a second mechanism needs no nest (the first tracked frame gives the wrong handler when frames[0] is a copy). t4d, x4d, x5d, n7, x2 fail A5 on main with a5_nest false.",
+    "9 and 5: \"The twins a13 put the region on the followed run\" and \"the mutation no_resume_region fails A4 on a13_first_false_ok\". Wrong: each resume of a multi continuation copies its frames with uid 0 (machine/effects.rs 300 to 303, 1369); the first resume too.",
+    "1: \"So the re-entry facts of R0k-c2 ... are right for a resume after or around a row\" from dd_c01, dd_c02, dd_c03. Not shown by these: each one faults inside one copy (the vector is a local of `run`, which the outer resume copies). The claim itself held on my cross-copy twins (xa to xe).",
+    "1 and 2.2: \"a5 (nest through a clause of a handler inside the handled body) fails\". The program d/a5_nest_clause.wf is rejected with W0503; it is not a clean program in scope.",
+    "2.7: \"Fact oracle ... New tests only\" and section 3 point 2 \"With the fact oracle the machine checks it at each resume of a clause frame, also in a copy\": true only for the frame-list check; A4 and the facts of the region are not checked in a copy.",
+    "Implied in 1 (\"check --reasons gives one reason\" as the scope test): `--reasons: pending` alone does not mean fallback. Programs with that line and without the note \"the old pipeline checks the program\" are in scope (v05s, v15s, c09_field_ok, x1k). The designer's row readings are still right (both rows have the note)."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

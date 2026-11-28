@@ -1,0 +1,6 @@
+fn y(v: &Vec<u64>, f: fn(fn(&Vec<&Vec<u64>>)), h: fn(fn())) {
+    let a = v.get(0)
+    h(|| f(|out| out.push(v)))
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |g| { let o: Vec<&Vec<u64>> = []; g(&o); o[0].clear() }, |k| k()) }

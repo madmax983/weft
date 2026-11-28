@@ -1,0 +1,9 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+fn main() {
+    let fs = Vec.new()
+    fs.push((calm, 1))
+    fs.push((work, 2))
+    print(fs.len())
+}

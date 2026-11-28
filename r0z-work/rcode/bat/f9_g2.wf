@@ -1,0 +1,11 @@
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+effect Log { log(m: u64) }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    handle {
+        mid(|x| { x(); x() }, || log(1))
+    } with Log {
+        log(m) => { w.push(m); resume(()) }
+    }
+}

@@ -1,0 +1,14 @@
+struct H { r: Option<&u64> }
+fn it(f: fn(), h: &H, w: &Vec<u64>) / async, mut(h) {
+    h.r = Some(&w[0])
+    scope { s => s.spawn(|| f()) }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    u.push(5)
+    let h = H { r: None }
+    it(|| u.push(2), &h, &u)
+    match h.r { Some(y) => print(y), None => print(0) }
+}

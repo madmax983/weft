@@ -1,0 +1,23 @@
+// Review (bad): the clause of the outer multi handler clears the shared vector between its
+// two resumes. Copy 2 of the inner clause frame runs k and reads its reference.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run(w: &Vec<u64>) -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let p = &w[0]
+            let b = choose()
+            if b { 0 } else { k(10) + p }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { resume(true)
+            w.clear()
+            resume(false) } } in out.push(run(&w))
+    print(out)
+}

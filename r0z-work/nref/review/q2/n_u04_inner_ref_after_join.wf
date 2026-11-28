@@ -1,0 +1,8 @@
+fn apply(f: fn()) { f() }
+fn par2j(f: fn(), v: &Vec<u64>) { let r = &v[0]; scope { s => let t = s.spawn(f); t.join(); print(r) } }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { par2j(h, &v) })
+
+}

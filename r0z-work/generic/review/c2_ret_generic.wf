@@ -1,0 +1,3 @@
+struct P<T> { a: T }
+fn mk<T>(x: T) -> P<T> { P { a: x } }
+fn main() { let w = [1]; let p = mk(&w); w.clear(); let P(r) = p; print(r.len()) }

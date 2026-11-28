@@ -1,0 +1,22 @@
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn body() -> u64 / Pick { pick() + 1 }
+fn run(out2: &Vec<fn(u64) -> u64>) -> u64 / Choice, mut(out2) {
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let b = choose()
+            let j = v[0]
+            out2.push(j)
+            0
+        }
+    } in body()
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let out2: Vec<fn(u64) -> u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(&out2))
+    let f = out2[0]
+    print(f(5))
+}

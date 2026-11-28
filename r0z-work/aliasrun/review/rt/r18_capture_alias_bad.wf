@@ -1,0 +1,8 @@
+// the callee is a closure whose two captures p, q point into w; main's value clears what q gives
+fn main() {
+    let w = [1, 2]
+    let p = &w
+    let q = &w
+    let cl = |k: fn(&Vec<u64>)| { let a = p.get(0); k(q); print(a) }
+    cl(|r| r.clear())
+}

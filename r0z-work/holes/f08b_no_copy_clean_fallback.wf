@@ -1,0 +1,7 @@
+// Finding 8b (C16 probes x4b to x4e and x3b; this is x4c). A clean fallback.
+// A function gives its function parameter to an operation of its row. No
+// call of the program gets a copy of the function, so the weak form is off
+// and the program keeps the fallback (C2, F14: "no copy").
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { run(h) }
+fn main() { print(1) }

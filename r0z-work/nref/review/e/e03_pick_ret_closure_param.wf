@@ -1,0 +1,8 @@
+fn pick(f: fn(), k: fn()) -> fn() { f(); k }
+fn par(h: fn(), k: fn()) -> fn() { pick(|| { scope { s => s.spawn(h) }; () }, k) }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let k3 = par(|| v.push(2), || print(r))
+    k3()
+}

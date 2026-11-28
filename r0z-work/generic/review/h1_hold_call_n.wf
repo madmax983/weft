@@ -1,0 +1,2 @@
+fn hold_call(x: &Vec<u64>, f: fn()) -> usize { f(); x.len() }
+fn main() { let w = [1]; print(hold_call(&w, || print(1))) }

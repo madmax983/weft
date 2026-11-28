@@ -1,0 +1,7 @@
+// rev1: a local closure of g reads v while its task of the known value pushes to v (a race).
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { scope { s => s.spawn(f); print(v.len()) } }; k(h) })
+}

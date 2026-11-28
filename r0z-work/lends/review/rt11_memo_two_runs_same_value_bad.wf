@@ -1,0 +1,10 @@
+fn z(v: &Vec<u64>, h1: fn(fn(&Vec<&Vec<u64>>)), h2: fn(fn(&Vec<&Vec<u64>>))) {
+    h1(|o| print(v.len()))
+    h2(|o| o.push(v))
+}
+fn y(v: &Vec<u64>, h: fn(fn(&Vec<&Vec<u64>>))) {
+    let a = v.get(0)
+    z(v, h, h)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |g| { let s: Vec<&Vec<u64>> = []; g(&s); if s.len() > 0 { s[0].clear() } }) }

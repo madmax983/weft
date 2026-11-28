@@ -1,0 +1,12 @@
+// Plan stage R0z RCODE: transparent code runs `f` in a loop on the task.
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { let i = 0; while i < 3 { x(); i += 1 } }, || print(w.len()))
+    w.push(2)
+}

@@ -1,0 +1,22 @@
+effect Log { fn log(x: u64) }
+effect Tick { multi fn tick() -> u64 }
+effect Tx { fn commit() }
+fn work() / Log {
+    let note = |x: u64| log(x)
+    handle Tick { fn tick() { resume(1)
+        resume(2) } } in {
+        handle Log { fn log(x) { print("local", x)
+            resume(()) } } in {
+            handle Tx { fn commit() { resume(())
+                note(99) } } in {
+                let a = tick()
+                log(a)
+                commit()
+            }
+        }
+    }
+}
+fn main() {
+    handle Log { fn log(x) { print("outer", x)
+        resume(()) } } in work()
+}

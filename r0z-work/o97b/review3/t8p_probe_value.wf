@@ -1,0 +1,12 @@
+effect Log { fn log(m: i64) }
+effect Aux { fn aux() }
+struct S { f: fn() }
+fn inner(f: fn() / Aux) / Aux { f() }
+fn pass(c: Rc<S>) -> Rc<S> { c }
+fn x() / Aux {
+    let c = Rc.new(S { f: || log(1) })
+    let c2 = pass(c)
+    let g = c2.f
+    inner(g)
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in { x() } } }

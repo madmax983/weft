@@ -1,0 +1,14 @@
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { let k = if true { || run(h) } else { || print(2) }
+    k() }
+fn outer() / async {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        give(|| print(0))
+        print(r)
+    }
+}
+fn main() / async { outer() }

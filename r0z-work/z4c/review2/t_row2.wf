@@ -1,0 +1,33 @@
+effect Choice { multi fn choose() -> bool }
+effect Aux { fn aux() -> u64 }
+struct S { f: fn() -> bool / Aux }
+enum E { A(fn() -> bool / Aux), B }
+fn calls(s: S) -> bool / Aux {
+    let g = s.f
+    g()
+}
+fn calle(e: E) -> bool / Aux {
+    match e {
+        E.A(g) => g(),
+        E.B => true,
+    }
+}
+fn callt(t: (fn() -> bool / Aux, u64)) -> bool / Aux {
+    let g = t.0
+    g()
+}
+fn id<T>(x: T) -> T { x }
+fn call(f: fn() -> bool / Aux) -> bool / Aux { f() }
+fn main() {
+    handle Aux { fn aux() { resume(1) } } in {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let s = S { f: || choose() }
+        let x = calls(s)
+        let e = E.A(|| choose())
+        let y = calle(e)
+        let z = callt((|| choose(), 1))
+        let c = || choose()
+        let w = call(id(c))
+    }
+    }
+}

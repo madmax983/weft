@@ -1,0 +1,15 @@
+effect C { multi fn c() -> bool }
+struct E { hp: u64 }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let e = E { hp: 7 }
+        let n: Vec<&E> = Vec.new()
+        let g = {
+            let f = |r: &E| n.push(r)
+            |r: &E| f(r)
+        }
+        let b = c()
+        g(&e)
+        if b { print(0) } else { print(n[0].hp) }
+    }
+}

@@ -1,0 +1,9 @@
+fn ap<T>(x: T, keep: fn(fn() -> T)) { keep(|| x) }
+fn main() {
+    let w = [1, 2]
+    let slot: Vec<fn() -> &u64> = Vec.new()
+    ap(w.get(0), |g| slot.push(g))
+    w.clear()
+    w.push(9)
+    match slot.pop() { Some(g) => print(g()), None => {} }
+}

@@ -1,0 +1,18 @@
+// rev2 f06_k_reassigned_after (ok twin)
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k()
+    k = || print(1)
+    k() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() { outer() }

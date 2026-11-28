@@ -1,0 +1,16 @@
+effect Log { fn log(m: i64) }
+struct S { f: fn() }
+fn mkrc() -> Rc<S> { Rc.new(S { f: || print(5) }) }
+fn apply(f: fn()) { f() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let c = mkrc()
+        let r = &v[0]
+        let g = c.f
+        apply(g)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

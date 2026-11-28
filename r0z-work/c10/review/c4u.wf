@@ -1,0 +1,7 @@
+fn y(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn v(g: fn()) / async { suspend(); g() }
+fn main() / async {
+    handle Async { fn suspend() { resume(()) } } in {
+        y(2, v)
+    }
+}

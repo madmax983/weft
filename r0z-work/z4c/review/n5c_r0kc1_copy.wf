@@ -1,0 +1,13 @@
+effect Tick { multi fn tick() -> u64 }
+effect Other { fn other() }
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Tick { fn tick() { let k = |v: u64| resume(v)
+        k(1) } } in {
+        let x = tick()
+        handle Other { fn other() { resume(()) } } in { let y = tick()
+            out.push(x + y) }
+        x
+    }
+    print(out)
+}

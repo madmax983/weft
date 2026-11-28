@@ -1,0 +1,9 @@
+struct W { ns: Vec<u64>, score: u64 }
+fn apply(f: fn()) { f() }
+fn take(v: Vec<u64>) { print(v[0]) }
+fn main() {
+    let w = W { ns: [1, 2], score: 0 }
+    let h = || w.ns.push(2)
+    sim.run(seed: 1) { scope { s => s.spawn(h) }; w.ns = [9] }
+    print(w.ns[0])
+}

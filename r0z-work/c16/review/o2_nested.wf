@@ -1,0 +1,15 @@
+effect Run { fn run(g: fn()) }
+fn take(v: Vec<i64>) { print(v.len()) }
+fn give(h: fn()) / Run {
+    let k = || run(h)
+    k()
+}
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        g()
+        resume(()) } } in {
+        give(|| take(v))
+    }
+}

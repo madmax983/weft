@@ -1,0 +1,3 @@
+fn w(f: fn(fn())) { f(|| f(|| ())) }
+fn y(f: fn(fn())) { f(|| w(f)) }
+fn z() { y(|g| g()) }

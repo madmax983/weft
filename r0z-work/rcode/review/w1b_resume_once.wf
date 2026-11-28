@@ -1,0 +1,11 @@
+effect Go { fn go() }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    handle Go { fn go() { mid(|x| x(), || resume(())) } } in {
+        go()
+        w.push(2)
+    }
+    print(w.len())
+}

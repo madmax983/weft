@@ -1,0 +1,12 @@
+effect PeekV { fn peekv(r: &Vec<u64>) }
+fn z(u: &Vec<u64>, v: &Vec<u64>, h: fn(&Vec<u64>, fn() / PeekV)) { h(u, || peekv(v)) }
+fn y(v: &Vec<u64>, u: &Vec<u64>, h: fn(&Vec<u64>, fn() / PeekV)) {
+    let a = v.get(0)
+    z(u, v, h)
+    print(a)
+}
+fn main() {
+    let w = [1, 2]
+    let x = [3]
+    y(&w, &x, |r, g| { handle PeekV { fn peekv(q) { q.clear(); resume(()) } } in g() })
+}

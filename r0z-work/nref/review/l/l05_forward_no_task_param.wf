@@ -1,0 +1,13 @@
+struct R { items: Vec<u64>, n: u64 }
+effect GetBox { fn get_box() -> Rc<R> }
+fn inner_ok(f: fn()) / GetBox, mut(R), async { let c = get_box(); c.items.push(1); f() }
+fn apply_ok(f: fn()) / GetBox, mut(R), async { inner_ok(f) }
+fn inner(f: fn()) / GetBox, mut(R), async { let c = get_box(); scope { s => s.spawn(|| c.items.push(1)); f() } }
+fn apply(f: fn()) / GetBox, mut(R), async { inner(f) }
+fn par(h: fn()) / GetBox, mut(R), async {
+    apply_ok(|| { scope { s => s.spawn(h) }; () })
+}
+fn main() / mut(R), async {
+    let b = Rc.new(R { items: [1], n: 0 })
+    handle GetBox { fn get_box() { resume(Rc.clone(&b)) } } in par(|| print(1))
+}

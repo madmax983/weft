@@ -1,0 +1,3 @@
+struct H { g: fn() }
+fn y(v: &Vec<u64>, f: fn(fn()), h: fn()) { f(|| v.push(1)); let a = v.get(0); h(); print(a) }
+fn main() { let w = [1]; let cell = Rc.new(H { g: || () }); let c2 = cell.clone(); y(&w, |g| { cell.g = g }, || { let k = c2.g; k() }) }

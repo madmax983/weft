@@ -1,0 +1,26 @@
+// rev2: k01 (old W0502 at main, ir misses it) plus an uncalled `give` whose
+// nested closure gives the view an IR-only W0405. Both reject: does the
+// W0502 survive?
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let f = || print(w.len())
+    let k = || run(f)
+    k() }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn y(f: fn(fn())) { f(|| f(|| print(1))) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        c()
+    }
+}
+fn main() {
+    outer()
+    let v = [1]
+    y(|g| { take(v)
+        g() })
+}

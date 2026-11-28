@@ -1,0 +1,2 @@
+fn ap(x: (u64, &Vec<u64>), k: fn()) { k(); let (a, r) = x; print(r.len()) }
+fn main() { let w = [1]; ap((1, &w), || w.push(2)) }

@@ -1,0 +1,10 @@
+struct W { ns: Vec<u64>, score: u64 }
+fn apply(f: fn()) { f() }
+fn take(v: Vec<u64>) { print(v[0]) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let g = || { scope { s => s.spawn(h) }; let q = &v[0]; print(q) }
+    g()
+
+}

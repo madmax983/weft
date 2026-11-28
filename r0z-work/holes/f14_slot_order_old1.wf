@@ -1,0 +1,15 @@
+// Finding 4g (RCODE review/redteam/old1, root R2 of the #101 design, the slot
+// order). In scope on main. A dangling reference. `mid` spawns `f`, the scope
+// ends, then it spawns `h`. The caller orders the task slots by the parameter
+// order (h, then f), so the facts read `a` before the push. The old pipeline
+// gives W0312. The `ir` pipeline gives no error.
+fn mid(h: fn(), f: fn()) / async {
+    scope { s => s.spawn(f) }
+    scope { s => s.spawn(h) }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a = &w[0]
+    mid(|| print(a), || w.push(2))
+}

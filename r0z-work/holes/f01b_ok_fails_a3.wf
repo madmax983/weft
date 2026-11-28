@@ -1,0 +1,14 @@
+// Finding 1b, the clean twin. In scope on main, no error, no fault.
+// The summary oracle (A3) fails: the run node of `h` in `par` has no
+// `mutates_at` for the write of `Cache.w`.
+struct Cache { w: Vec<u64> }
+fn par(h: fn(), c: Rc<Cache>) {
+    let r = c.w.len()
+    h()
+    print(r)
+}
+fn main() {
+    let c = Rc.new(Cache { w: [1] })
+    let d = c.clone()
+    par(|| d.w.push(2), c)
+}

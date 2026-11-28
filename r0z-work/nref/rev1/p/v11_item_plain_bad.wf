@@ -1,0 +1,8 @@
+// rev1: an item callee in g holds a reference from its argument and runs its function argument as plain code; the argument spawns the known value.
+fn apply(f: fn()) { f() }
+fn par9(f: fn(), w: &Vec<u64>) { let r = &w[0]; f(); print(r) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { par9(|| { scope { s => s.spawn(h) }; () }, &v) })
+}

@@ -1,0 +1,3 @@
+// gb1 at depth 1 in y: y gives the value inside another value.
+fn y(v: &Vec<u64>, h: fn(fn(fn(&Vec<u64>))), f: fn(fn())) { let a = v.get(0); f(|| h(|k| k(v))); print(a) }
+fn main() { let w = [1, 2]; y(&w, |g| g(|r| r.clear()), |q| q()) }

@@ -1,0 +1,11 @@
+// red: clean twin of e05: the value pushes to the other field.
+struct S { a: Vec<u64>, b: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn main() {
+    let s = S { a: [1], b: [2] }
+    let r = first(&s.a)
+    let h = || s.b.push(4)
+    apply(|| { scope { t => t.spawn(h) }; () })
+    print(r)
+}

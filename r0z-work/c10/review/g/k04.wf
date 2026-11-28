@@ -1,0 +1,2 @@
+fn t(v: &Vec<u64>, k: fn(&Vec<u64>, fn(fn()))) { k(v, |g| { print(1); g(); g() }) }
+fn main() { let v = [1]; t(&v, |x, h| h(|| print(x.len()))) }

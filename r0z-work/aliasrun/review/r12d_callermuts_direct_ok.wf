@@ -1,0 +1,9 @@
+// review: the direct twin of r12: the callee itself changes what get gives back.
+effect Get { fn get() -> &Vec<u64> }
+fn y(v: &Vec<u64>, u: &Vec<u64>) / Get { let a = v.get(0); print(u.len()); get().clear(); print(a) }
+fn main() {
+    let w = [1, 2]
+    let z = [3]
+    handle Get { fn get() { resume(&z) } } in { y(&w, &w) }
+    print(z.len())
+}

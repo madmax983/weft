@@ -1,0 +1,3 @@
+// generic T = &Vec
+fn y<T>(v: &Vec<u64>, u: T, k: fn(T)) { let a = v.get(0); k(u); print(a) }
+fn main() { let w = [1, 2]; y(&w, &w, |r| r.clear()) }

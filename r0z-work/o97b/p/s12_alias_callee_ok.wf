@@ -1,0 +1,18 @@
+effect Log { fn log(m: i64)
+    fn other() }
+fn report() { log(1) }
+fn quiet(f: fn()) { handle Log { fn log(m) { resume(()) }
+        fn other() { resume(()) } } in { f() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        let q = quiet
+        q(report)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) }
+        fn other() { resume(()) } } in { outer() } }

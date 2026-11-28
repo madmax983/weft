@@ -1,0 +1,29 @@
+// a12 form: the outer keep runs f after its resume, but the rest of the
+// handled body always ends with an abort of Stop, so the resume never
+// returns and f never runs. Clean.
+effect Stop { fn stop() }
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn work() / Stop {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            f()
+            keep(f)
+        }
+        stop()
+    }
+}
+fn main() {
+    handle Stop { fn stop() { print("stopped") } } in { work() }
+}

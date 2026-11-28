@@ -1,0 +1,17 @@
+// rev2: the clause keeps g in an outer cell; the site value reads a handled-body ref; run after clear.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || run(h) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let saved = || print(0)
+    handle Run { fn run(g) { saved = g
+        resume(()) } } in {
+        let r = &v[0]
+        let c = || run(|| print(r))
+        c()
+    }
+    v.clear()
+    saved()
+}
+fn main() { outer() }

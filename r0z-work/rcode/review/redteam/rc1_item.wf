@@ -1,0 +1,8 @@
+struct B { n: u64 }
+fn twice(x: fn()) { x(); x() }
+fn mid(f: fn()) / async { scope { s => s.spawn(|| twice(f)) } }
+fn main() / async {
+    let b = Rc.new(B { n: 1 })
+    mid(|| print(b.n))
+    print(b.n)
+}

@@ -1,0 +1,11 @@
+effect Pick { multi fn pick() -> u64 }
+fn apply(f: fn(u64) -> u64, x: u64) -> u64 { f(x) }
+fn main() {
+    let r = handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            apply(k, 10) + apply(k, 20)
+        }
+    } in { pick() + 1 }
+    print(r)
+}

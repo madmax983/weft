@@ -1,0 +1,15 @@
+// o95 probe (ok, class R): a callee installs a handler after the resume; the handler of `main` serves. Main fails A5 here.
+effect Tick { multi fn tick() -> u64 }
+effect Look { fn look() }
+effect Other { fn other() }
+fn helper() -> u64 / Tick, Look {
+    let x = tick()
+    handle Other { fn other() { resume(()) } } in { look() }
+    x
+}
+fn main() {
+    let r = handle Tick { fn tick() { resume(1) + resume(2) } } in {
+        handle Look { fn look() { resume(()) } } in { helper() }
+    }
+    print(r)
+}

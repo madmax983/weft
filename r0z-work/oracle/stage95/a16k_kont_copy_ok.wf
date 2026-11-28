@@ -1,0 +1,15 @@
+// Review: the reverse nest. The multi handler is the outer one. A third handler is
+// installed after the multi perform, in the copied frame. Kont closure in the multi clause.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+effect Mid { fn mid() }
+fn main() {
+    handle Tick { fn tick() { let k = || resume(())
+            k() } } in {
+        handle Look { fn look() { resume(()) } } in {
+            tick()
+            handle Mid { fn mid() { resume(()) } } in { look() }
+        }
+    }
+    print(1)
+}

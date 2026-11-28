@@ -1,0 +1,13 @@
+// Plan stage R0z RCODE (R-CODE stays: the code has captures). The clean twin
+// of r01: `f` only reads.
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    mid(|x| { a = Some(&w[0]); x(); match a { Some(y) => print(y), None => print(0) } }, || print(w.len()))
+}

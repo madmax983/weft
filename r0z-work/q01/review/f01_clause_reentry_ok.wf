@@ -1,0 +1,31 @@
+// A clean program. The clause of `Q` holds the handlers of `Run` and `Note`.
+// The first run of the clause resumes inside the handled body of `Note`, so
+// its handler of `Note` stays on the stack while the rest of the handled body
+// of `Q` runs. The second run of the clause runs the row form: the clause of
+// `Run` runs `f` after its `resume`, and the first handler of `Note` serves it.
+effect Q { fn op(n: u64) }
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Q {
+        fn op(n) {
+            handle Run { fn run(f) { resume(()); f() } } in {
+                handle Note { fn note(x) { print(n, x); resume(()) } } in {
+                    if n == 0 {
+                        resume(())
+                    } else {
+                        handle Get { fn get() { resume(|| note(2)) } } in {
+                            let f = get()
+                            run(f)
+                        }
+                        resume(())
+                    }
+                }
+            }
+        }
+    } in {
+        op(0)
+        op(1)
+    }
+}

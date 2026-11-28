@@ -1,0 +1,17 @@
+effect Run { fn run(g: fn()) }
+fn noop() {}
+fn outer(i: i64) {
+    let v = Vec.new()
+    v.push(1)
+    let n = 0
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let c = || print(1)
+        if i > 0 { c = || { if n == 0 { n = 1
+            c() } else { run(noop) } } }
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() { outer(1) }

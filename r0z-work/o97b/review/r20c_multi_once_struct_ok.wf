@@ -1,0 +1,19 @@
+effect Pick { multi fn pick() -> bool }
+struct Buf { items: Vec<u64> }
+fn eat(b: Buf) { print("eat") }
+fn calm(n: u64) { }
+fn apply(f: fn(u64), n: u64) { f(n) }
+struct S { f: fn(u64) }
+fn runs(s: S) { let g = s.f
+    g(1) }
+fn outer() {
+    handle Pick { fn pick() { resume(true)
+        resume(false) } } in {
+        let b = Buf { items: Vec.new() }
+        let k = || eat(b)
+        let g = calm
+        runs(S { f: g })
+        k()
+    }
+}
+fn main() { outer() }

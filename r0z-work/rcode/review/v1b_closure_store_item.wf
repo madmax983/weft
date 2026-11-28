@@ -1,0 +1,12 @@
+fn one(x: fn()) { x() }
+fn mid(f: fn()) / async { scope { s => s.spawn(|| one(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    u.push(5)
+    let r = &u[0]
+    let k = || { r = &w[0]; mid(|| w.push(2)) }
+    k()
+    print(r)
+}

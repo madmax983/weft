@@ -1,0 +1,7 @@
+effect Poke { fn poke() }
+fn y<T>(k: fn() -> T, u: fn(T)) / Poke { let r = k(); poke(); u(r) }
+fn main() {
+    let w = [1]
+    handle Poke { fn poke() { w.clear(); resume(()) } }
+    in y(|| w.get(0), |r| print(r))
+}

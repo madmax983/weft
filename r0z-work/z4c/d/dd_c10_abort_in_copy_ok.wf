@@ -1,0 +1,23 @@
+// Z4C (ok): the rest of the second copy fails to a Fail handler of the function.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let r = handle Fail { fn fail(m) { 99 } } in {
+        handle Pick {
+            fn pick() {
+                let b = choose()
+                if b { resume(1) } else { resume(2) }
+            }
+        } in {
+            let x = pick()
+            if x == 2 { fail("two") }
+            x
+        }
+    }
+    r
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

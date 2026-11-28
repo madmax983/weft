@@ -1,0 +1,10 @@
+// The multi op runs in a closure called by a closure: both closure frames are in the copy.
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let f = || { let b = c(); n.push(1); n.len() }
+        let g = || { n.push(2); f() + n.len() }
+        print(g())
+    }
+}

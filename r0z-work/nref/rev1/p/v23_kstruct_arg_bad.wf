@@ -1,0 +1,8 @@
+// rev1: as v08, the known value goes to the local closure in a struct field.
+struct H { f: fn() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |x: H| { let r = &v[0]; let g = x.f; scope { s => s.spawn(g); () }; print(r) }; k(H { f: h }) })
+}

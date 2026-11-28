@@ -1,0 +1,4 @@
+// GENERIC probe: gret one level down: `m<U>` gives its own values to `y<U>`; T = &u64 only at main.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); h(); u(r) }
+fn m<U>(k: fn() -> U, h: fn(), u: fn(U)) { y(k, h, u) }
+fn main() { let w = [1]; m(|| w.get(0), || w.clear(), |r| print(r)) }

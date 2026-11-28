@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+struct S { f: fn() }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn calm() { }
+fn runs(s: S) { let g = s.f
+    g() }
+fn outer() {
+    let w = Vec.new()
+    w.push(1)
+    handle Log { fn log(m) { () } } in {
+        print(take(w))
+        runs(S { f: calm })
+        w = Vec.new()
+    }
+    print(w.len())
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

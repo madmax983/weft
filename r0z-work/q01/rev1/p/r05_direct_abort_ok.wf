@@ -1,0 +1,11 @@
+// The direct form with an abort after the handled body of Note: f never runs.
+effect Stop { fn stop() }
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn work() / Stop {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+        stop()
+    }
+}
+fn main() { handle Stop { fn stop() { print("stopped") } } in { work() } }

@@ -1,0 +1,13 @@
+effect C { multi fn c() -> bool }
+fn call(r: &fn() -> usize) -> usize { let k = r; k() }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let f = || n.len()
+        let g = || call(&f) + 10
+        let b = c()
+        n.push(1)
+        let y = g()
+        print(y)
+    }
+}

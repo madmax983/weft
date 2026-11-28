@@ -1,0 +1,14 @@
+// Form D: the copy pops the template; the next copy indexes n[0] that the facts think exists.
+effect C { multi fn c() -> bool }
+fn mk(f: fn() -> usize) -> fn() -> usize { || f() + 0 }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        n.push(5)
+        let f = || { n.clear(); n.len() }
+        let g = mk(f)
+        let b = c()
+        let x = n[0]
+        print(x, g())
+    }
+}

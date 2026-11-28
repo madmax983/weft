@@ -1,0 +1,12 @@
+fn apply(f: fn()) { f() }
+fn main() {
+    let v1 = [1, 2, 3]
+    apply(|| {
+        scope { s3 =>
+            let pt4 = (s3.spawn(|| { apply(|| v1.push(2)) }), 1)
+            let (t4, _) = pt4
+            t4.join()
+            let _ = v1.get(0)
+        }
+    })
+}

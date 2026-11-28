@@ -1,0 +1,19 @@
+// Z4C variant v16_box
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let bx = Box.new(|x: u64| resume(x))
+            let b = choose()
+            let k = *bx
+            if b { 0 } else { k(10) }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

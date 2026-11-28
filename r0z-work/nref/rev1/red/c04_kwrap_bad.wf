@@ -1,0 +1,7 @@
+// red: v08 with a wrapper closure as the argument.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(|| h()) })
+}

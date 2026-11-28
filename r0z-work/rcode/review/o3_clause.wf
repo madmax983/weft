@@ -1,0 +1,12 @@
+effect Go { fn go() }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let v = Vec.new()
+    v.push(1)
+    let f = || take(v)
+    handle Go { fn go() { mid(|x| x(), f); resume(()) } } in {
+        go()
+        go()
+    }
+}

@@ -1,0 +1,22 @@
+effect Pick { multi fn pick() -> u64 }
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Pick { fn pick() {
+            resume(1)
+            resume(2)
+        } } in {
+        handle Tick { fn tick() {
+                let n = pick()
+                scope { s =>
+                    resume(())
+                }
+                print(v.len())
+                print(n)
+            } } in {
+            tick()
+            print(v[0])
+        }
+    }
+}

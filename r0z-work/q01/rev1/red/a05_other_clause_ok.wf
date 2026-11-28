@@ -1,0 +1,21 @@
+// R-KEPT-SOLE: the clause `run2` of the same handler performs `run` (served
+// by the outer Run2? no: by itself is not possible); here the clause of an
+// outer handler gives the clean value through `resume` of `pick`.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Pick { fn pick() -> fn() }
+effect Get { fn get() -> fn() }
+fn off() -> bool { false }
+fn main() {
+    handle Pick { fn pick() { resume(|| print(8)) } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in {
+                handle Get { fn get() { resume(|| note(1)) } } in {
+                    let f = get()
+                    let g = pick()
+                    if off() { run(f) } else { run(g) }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,25 @@
+// Z4C (bad): the closure in the Vec captures a local of the clause by reference and pushes to it after its resume; a reference of the clause into that local is read after the run.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let c: Vec<u64> = Vec.new()
+            c.push(5)
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| { let r = resume(x)
+                c.push(r)
+                r })
+            let b = choose()
+            let p = &c[0]
+            let k = v[0]
+            let a = if b { 0 } else { k(10) }
+            p + a
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

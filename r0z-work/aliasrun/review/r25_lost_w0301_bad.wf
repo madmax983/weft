@@ -1,0 +1,10 @@
+// review: one value through two parameters with the same places in swapped positions; main holds b into w.
+fn y(u: &Vec<u64>, x: &Vec<u64>, k1: fn(&Vec<u64>, &Vec<u64>), k2: fn(&Vec<u64>, &Vec<u64>)) { k1(u, x); k2(x, u) }
+fn main() {
+    let w = [1, 2]
+    let z = [3]
+    let b = w.get(0)
+    let c = |p: &Vec<u64>, q: &Vec<u64>| { print(q.len()); p.clear() }
+    y(&z, &w, c, c)
+    print(b)
+}

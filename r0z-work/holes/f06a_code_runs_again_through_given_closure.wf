@@ -1,0 +1,10 @@
+// Finding 6a (C10 probes u_b6, u_c5, u_c6, reduced). In scope on main.
+// A `once` value runs two times. `y` runs its code parameter `f`, and gives
+// it a closure that runs `f` again. The code moves `v` on each run.
+// The old pipeline gives W0502. The `ir` pipeline gives no error.
+fn y(f: fn(fn())) { f(|| f(|| print(1))) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn main() {
+    let v = [1]
+    y(|g| { take(v); g() })
+}

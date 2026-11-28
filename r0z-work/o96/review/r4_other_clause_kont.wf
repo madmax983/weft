@@ -1,0 +1,21 @@
+effect Tick { fn tick() }
+effect Go { fn go(f: fn()) }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Go { fn go(f) {
+            scope { s =>
+                f()
+            }
+            print(v.len())
+            resume(())
+        } } in {
+        handle Tick { fn tick() {
+                go(|| resume(()))
+                print(v.len())
+            } } in {
+            tick()
+            print(v.len())
+        }
+    }
+}

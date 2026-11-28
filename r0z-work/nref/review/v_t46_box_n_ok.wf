@@ -1,0 +1,11 @@
+struct R { items: Vec<u64>, n: u64 }
+struct Outer { inner: Rc<R>, k: u64 }
+fn apply(f: fn()) { f() }
+fn main() {
+    let bx = Box.new(R { items: [1], n: 0 })
+    let r = &bx.items[0]
+    let h = || bx.n += 1
+    let g = || { scope { s => s.spawn(h) }; () }
+    g()
+    print(r)
+}

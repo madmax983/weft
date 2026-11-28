@@ -1,0 +1,16 @@
+struct Box1 { n: Vec<u64> }
+effect GetBox { fn get_box() -> Rc<Box1> }
+fn helper(g: fn()) / GetBox, mut(Box1), async {
+    let c = get_box()
+    scope { s => s.spawn(|| c.n.push(3)); g(); () }
+}
+fn run_t(g: fn()) / GetBox, mut(Box1), async { helper(g) }
+fn par(h: fn()) / GetBox, mut(Box1), async {
+    run_t(|| scope { s => s.spawn(h); () })
+}
+fn main() / mut(Box1), async {
+    let b = Rc.new(Box1 { n: [1] })
+    let b2 = Rc.clone(&b)
+    handle GetBox { fn get_box() { resume(Rc.clone(&b2)) } } in par(|| b.n.push(2))
+    print(b.n.len())
+}

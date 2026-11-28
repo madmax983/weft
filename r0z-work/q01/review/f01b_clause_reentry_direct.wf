@@ -1,0 +1,22 @@
+effect Q { fn op(n: u64) }
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() {
+    handle Q {
+        fn op(n) {
+            handle Run { fn run(f) { resume(()); f() } } in {
+                handle Note { fn note(x) { print(n, x); resume(()) } } in {
+                    if n == 0 {
+                        resume(())
+                    } else {
+                        run(|| note(2))
+                        resume(())
+                    }
+                }
+            }
+        }
+    } in {
+        op(0)
+        op(1)
+    }
+}

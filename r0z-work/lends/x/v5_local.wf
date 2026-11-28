@@ -1,0 +1,2 @@
+fn y(n: u64, v: &Vec<u64>) / async { print(v.len()); if n > 0 { let c = || y(n - 1, v); c() } }
+fn main() / async { let w = [1]; y(2, &w) }

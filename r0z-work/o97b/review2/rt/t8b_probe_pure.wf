@@ -1,0 +1,20 @@
+effect Log { fn log(m: i64) }
+struct S { f: fn() }
+fn quiet(f: fn()) { handle Log { fn log(m) { resume(()) } } in { f() } }
+fn pass(c: Rc<S>) -> Rc<S> { c }
+fn x() {
+    let c = Rc.new(S { f: || print(1) })
+    let c2 = pass(c)
+    let g = c2.f
+    quiet(g)
+}
+fn top() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        x()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { top() } }

@@ -1,0 +1,3 @@
+struct S { f: fn(fn()) }
+fn y(s: S) { (s.f)(|| y(s)) }
+fn z() { y(S { f: |g| g() }) }

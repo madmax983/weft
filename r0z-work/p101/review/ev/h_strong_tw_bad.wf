@@ -1,0 +1,14 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    u.push(7)
+    let a = &u[0]
+    let c1 = || { a = &u[0] }
+    let c2 = || ()
+    let c = false
+    let f = if c { c1 } else { c2 }
+    a = &w[0]
+    let g = || { f(); let r2 = a; w.push(9); print(r2) }
+    g()
+}

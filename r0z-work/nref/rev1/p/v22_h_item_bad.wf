@@ -1,0 +1,7 @@
+// rev1: as v08 with a function item as the known value.
+fn apply(f: fn()) { f() }
+fn hv() { print(1) }
+fn main() {
+    let v = [1, 2, 3]
+    apply(|| { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; v.push(1); print(r) }; k(hv) })
+}

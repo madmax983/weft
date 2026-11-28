@@ -1,0 +1,15 @@
+effect Log { fn log(m: i64) }
+fn work() { log(1) }
+fn apply(f: fn()) { f() }
+fn outer() {
+    let w = work
+    let v = Vec.new()
+    v.push(1)
+    let k = || apply(w)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        k()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

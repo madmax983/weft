@@ -1,0 +1,2 @@
+fn y(f: fn(fn())) { sim.run(seed: 1) { f(|| y(f)) } }
+fn z() { y(|g| g()) }

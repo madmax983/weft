@@ -1,0 +1,9 @@
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() / clock, fail {
+    handle Run { fn run(f) { let r = with_timeout(5.ms) { resume(()) }
+        f() } } in {
+        handle Note { fn note(x) { print(x)
+            resume(()) } } in run(|| note(2))
+    }
+}

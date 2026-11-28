@@ -1,0 +1,14 @@
+// A clean program: `each` gives a closure that reads its local to the handler.
+effect Visit { fn visit(g: fn()) }
+fn each(n: i64) / Visit {
+    let acc = Vec.new()
+    acc.push(n)
+    let show = || print(acc.len())
+    let step = || visit(show)
+    step()
+    step()
+}
+fn main() {
+    handle Visit { fn visit(g) { g()
+        resume(()) } } in { each(3) }
+}

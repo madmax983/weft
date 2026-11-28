@@ -1,0 +1,5 @@
+// A held result T inside a closure that a generic maker makes; a generic host runs it (A = u64).
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); h(); u(r) }
+fn mk<B>(k: fn() -> B, h: fn(), u: fn(B)) -> fn() { || y(k, h, u) }
+fn top<A>(a: A) { let w = [1]; let g = mk(|| w.get(0), || w.clear(), |r| print(r)); g() }
+fn main() { top(5) }

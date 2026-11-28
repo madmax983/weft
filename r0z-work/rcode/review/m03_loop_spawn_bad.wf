@@ -1,0 +1,11 @@
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        let i = 0
+        while i < 2 { s.spawn(|| g(f)); i += 1 }
+    }
+}
+fn main() / async {
+    let v = Vec.new()
+    v.push(1)
+    mid(|x| x(), || v.push(3))
+}

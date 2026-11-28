@@ -1,0 +1,13 @@
+// Three resumes, writes before and after the perform, two closures on one variable.
+effect C { multi fn c() -> u64 }
+fn main() {
+    handle C { fn c() { resume(1); resume(2); resume(3) } } in {
+        let n: Vec<u64> = Vec.new()
+        let w = |x: u64| n.push(x)
+        let r = || n.len()
+        w(0)
+        let x = c()
+        w(x)
+        print(r(), n)
+    }
+}

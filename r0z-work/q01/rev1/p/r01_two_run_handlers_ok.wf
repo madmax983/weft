@@ -1,0 +1,14 @@
+// R1 keeps f across its resume. The Note closure goes through `give` to R2
+// (inside the handled body of Note), which runs it before its resume. R1
+// gets only a print closure through the same callee. Clean.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn give(g: fn()) / Run { run(g) }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            handle Run { fn run(f) { f(); resume(()) } } in { give(|| note(2)) }
+        }
+        give(|| print(1))
+    }
+}

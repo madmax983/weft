@@ -1,0 +1,10 @@
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn main() / async {
+    handle Tick { fn tick() { resume(()) } } in {
+        handle Look { fn look() { resume(()) } } in {
+            tick()
+            sim.run(1, 1, || look())
+        }
+    }
+}

@@ -1,0 +1,11 @@
+struct C { k: u64, j: u64 }
+effect Ask { fn ask() -> u64 }
+effect Pick { multi fn pick() -> u64 }
+fn apply(f: fn()) { f() }
+fn twice(f: fn()) { f(); f() }
+fn main() {
+    let v = [1, 2]
+    let h = || v.push(3)
+    twice(|| { scope { s => s.spawn(h) }; () })
+    print(v[0])
+}

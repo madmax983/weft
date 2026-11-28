@@ -1,0 +1,3 @@
+// clean: c clears x (only u points into x); a points into w. Depth-1 provenance root.
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>, fn(&Vec<u64>)), c: fn(&Vec<u64>)) { let a = v.get(0); k(u, c); print(a) }
+fn main() { let w = [1, 2]; let x = [3]; y(&w, &x, |r, g| g(r), |q| q.clear()) }

@@ -1,0 +1,17 @@
+effect Look { fn look() }
+effect Tick { multi fn tick() }
+fn rec(n: u64) / Look, Tick {
+    if n > 0 {
+        handle Look { fn look() { print("in", n)
+            resume(()) } } in { rec(n - 1) }
+    } else {
+        tick()
+        look()
+    }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        handle Look { fn look() { print("out")
+            resume(()) } } in rec(1)
+    }
+}

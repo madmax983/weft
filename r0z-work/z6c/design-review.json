@@ -1,0 +1,157 @@
+[
+ {
+  "type": "result",
+  "key": "v2:2435544e581c838debe98e817145fb006854e71843ac0d763a4cf23a2bfd86bc",
+  "agentId": "a36b7634a9ed06308",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "New false positive: a first value that a callee makes with a capture (the form of the rows themselves)",
+     "detail": "The design takes the closure of `mk_box` as a call leaf and a plain arm if `closure_uses` is empty. It has no rule for captures (`ret_closure` allows them; R-PC-CALLARM does not look at them). In fp1 the maker is `mk_box(v: &Vec<i64>) -> Bx { Bx { f: || v.clear() } }`, and `put_fns(&b, || run(noop))` always replaces that value before the run. Measured with main: the program is clean (both engines print 1), it keeps the fallback (OP_KEPT), the old pipeline gives 0 errors, so main accepts it. The IR after the copies has exactly the form of a03 (`_2 = call mk_box(move _3)`, `_6 = &_2`, `(*_12).0 = move _14`), so no refusal of the design applies. In scope the plain arm of `Made(c0)` is live (the weak update), and its run clears `v`: W0301 at `print(r)`. The inline analog that is in scope on main today shows this result: review/m1_made_captures.wf gives W0301 on main, and the old pipeline accepts it. The cause: the old pipeline does not see a closure in a struct that a callee gives back (review/fp1b_no_put_bad.wf: old 0 errors, the run faults). So claim 3.4 of the design (\"the old pipeline joins all the values of a field\") is true only for a closure that the owner function makes (review/fp2: old W0301; fp4, fp5: old rejects). The premises are shown with the binary and the code; the W0301 of the stage is a prediction. Fix (cheap, the rows still close: `|| print(1)` has no capture): a call leaf must have no capture. fp3 (the closure pushes) is the same. fp7 (the maker has a row and gets a call-site copy, `_2 = move _11` of an aggregate temp) is safe only because R-PC-WHOLE refuses a move of another struct: keep that rule.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/z6c/review/fp1_first_made_clears_ok.wf"
+    }
+   ],
+   "changes": [
+    "R-PC-CALLARM: the closure of a call leaf has NO capture (`ClosureDecl::captures` is empty). Then `Made(c)` holds no reference and its run changes no place of the site, so the old pipeline and the plain arm agree. Probes fp1, fp3 must stay with no error (fallback).",
+    "R-PC-WHOLE stays as written: a whole write `l = move t` or `l = copy t` of another struct local refuses, also when `t` is the aggregate temp of a copied maker (fp7). Do not widen it to follow a moved temp. If a plain arm from a `Source::Made` leaf is kept (c06), add a rule: its origin closure (`Inst::origin`) is made in the function of the owner, else no capture.",
+    "Write the call-arm test as new code, not as `closure_uses(..).is_empty()`: `closure_uses` counts only performs through the row and the rows of calls. It does not see a perform through a capability local, a task terminator, or a call of a function value with a stated empty row. The test: no `Perform`, no `Spawn`/`Fork`/`Join`/`Detach`/`Scope`/`Handle`, no `Callee::Value` call, each `Callee::Fn` call with empty `needs.row`/`needs.any` and not in `needs.unknown`; not `once`; no capture; the body and each body inside it.",
+    "A group with a call leaf never goes to `plan_run`. Say what a group does that mixes a call leaf and a `Source::Made` leaf of the same origin (the maker has one plain call and one copied call): refuse, or plain only.",
+    "`part_set`: each terminator destination with `dest.local == l` is a write, also a destination with a projection (`l.q`). Only the whole call-leaf form is a leaf; each other one refuses. The rule \"one write\" of a local of R counts statements, terminator destinations and writes in bodies inside the owner (m3: `_4 = &_3` then `_4 = move _8`).",
+    "`sole_runs`, `Link::Ref`: after the one `Deref(Ref)` the target has only `Proj::Field` steps; `t = &l` only for the whole local; check statements, terminators and upvar locals of `t`. Keep the check independent of `part_set` (it must refuse `t = &other`).",
+    "Do not rely on an accident for the self capture: a put closure that captures `b` (Kept) and gives or runs `b.f` (s1). Today `env_capture_ok` refuses it for an arm (`cell_constant` is false for a borrowed cell, and the body reads below the field), but the make statement is a `step` of `sole_runs` whatever its operands are. Add an explicit refusal in `part_set` (a closure aggregate in the owner that names `l` or a part of it as an operand) and a probe.",
+    "Section 3.4 and row 29 of 3.5: correct the claim about the old pipeline (true for closures of the owner function only). Section 11: the finding c08 is not #91 (form-a rows of a `multi` operation) and not the clause join of #79; give it its own note or issue.",
+    "Section 8: add Z4C and C16 (both change or call `sole_runs`; C16 extends `never_runs`) and Q01 (`instantiate.rs`) to the merge order. The new rules stay keyed by `Link::Ref` and `Link::Other`, so a chain of another stage does not change its result.",
+    "ev must show the W0312 form: review/w2_alias_put.wf (old W0312 at the put call, no fault) goes from fb-reject to no error in scope, as main does today for a copied call (review/w1_alias_copy.wf: in scope with the copies, 0 errors, old W0312). Add a faulty twin and show that it is rejected in scope (main does it for review/w3: W0301). Record the class as main does.",
+    "Step 4 of the build order is a stop point: the value `{Made(c0), Closure(c1)}` at the first test and `sole` of c1 are predictions (OP_KEPT stops the analysis, so a second reason can be behind it). If `DISPATCH_MISS` or another reason stays, report it; no change of the analysis without a review.",
+    "Clear each new cache of part sets where `cell_writes` is cleared (after each copy). Show that the pre-scan `clause_callees` gives the same result on `t05` and `u10`. Measure the time of `check` on `big/all` (the hook makes `cell_writes_of` accept more cells)."
+   ],
+   "probes": [
+    "fp1_first_made_clears_ok: the maker closure captures `&v` and clears it, the put always replaces it; clean, main accepts; must stay with no error",
+    "fp3_first_made_pushes_ok: the same with a push and a put on both branches; must stay with no error",
+    "fp7_copied_maker_ok: the maker has a row and gets a call-site copy, its closure has a capture; must stay with no error (R-PC-WHOLE)",
+    "fp1b_first_made_bad: the maker closure clears `v` and no put on one path; old pipeline misses it; must not be worse than main",
+    "fp2_first_agg_clears_ok: the first value is an aggregate of the owner; the old pipeline rejects it (W0301); the stage must give the same code",
+    "s1_self_capture: the put closure captures `b` and gives `b.f` to the operation; keeps the fallback",
+    "a1_capture_ref: a closure captures the reference local `p` and writes `p.f`; refusal R-PC-REF",
+    "a2_closure_puts: a closure borrows `b` (ByRef) and calls `put_fns`; refusal R-PC-REF and R-PC-NESTED",
+    "m3_ref_two_targets: `p = &b2`, then `p = &b` on a branch, then the put through `p`; refusal (two writes of a local of R); the bad twin faults",
+    "m4_whole_through_ref: `*p = Bx { .. }` after the put; refusal R-PC-PART (an empty path)",
+    "m5_ref_to_part: `setf(&b.f, k)` and `&b.inner`; refusal R-PC-REF",
+    "w2_alias_put_{ok,bad}: a third argument points into `b` (old W0312); the clean twin shows the class of main, the faulty twin is rejected in scope",
+    "g1_mixed_group: the maker has one plain call and one copied call (a call leaf and a Made leaf of one origin)",
+    "d1_term_dest_part: a terminator whose destination is `b.f` or `b` on a second path; refusal",
+    "c10_plain_arm_runs_{bad,ok}: the plain arm of a `Made` closure runs under the fact oracle in 3 configurations (trace conformance of a plain arm with a closure of a callee)",
+    "sole unit tests by hand: a second borrow that is not a `Link::Ref`, a read `copy (*t).0` into a local that is not of the way, `(*t).0[i] = x`, `t = &other`"
+   ],
+   "wrong_claims": [
+    "3.4 and 3.5 row 29: \"the old pipeline joins all the values of a field, so a program that the old pipeline accepts and that the dispatch rejects because the first value is live is not expected\". Wrong for a first value that a callee makes: review/fp1 and fp3 are clean, main accepts them, and the plain arm would give W0301 (the analog m1 on main).",
+    "2.3 R-PC-CALLARM: \"`closure_uses` is empty\" is not the listed condition. `closure_uses` (instantiate.rs 5404) ignores performs through a capability local and task terminators, and a value call with a stated empty row adds nothing. It says nothing about captures.",
+    "11: \"a precision gap for #79 or #91\". Issue #91 is about form-a clause rows of a `multi` operation. The W0312 of c08 comes from `alias_conflict(call_mut(put_default, b.., 1000000), call_arg(b, 0))`: the store of the closure of the callee against its own reference argument. The finding itself is correct (in scope on main, old 0 errors, clean run).",
+    "8: \"Z3b ... edits the same functions\" is not the full list: Z4C and C16 also change or call `sole_runs`, and Q01 edits `instantiate.rs`.",
+    "2.3: \"it matches `Source::Made` only today, three places\": four places in `dispatch_plan` (2562, 2584, 2603, 2611). Minor."
+   ],
+   "user_decisions": [
+    "W0312 at a put call that gets a call-site copy: the stage accepts a clean program that main rejects through the fallback (review/w2_alias_put.wf). Main does the same in scope today (review/w1_alias_copy.wf), and a faulty one is rejected in scope (w3). Confirm that this class (fb-reject to no error, no fault) stays accepted for the programs that come into scope.",
+    "The finding outside the stage (found/c08_callee_makes_ok.wf, and review/m1_made_captures.wf of the same family: in scope on main, false W0312 / W0301, old pipeline accepts, clean run): open an issue of its own, or add it to #79. A program that this stage brings into scope and that also has such a call would show the old false positive."
+   ],
+   "summary": "Verdict GO-WITH-CHANGES. The real cause is as the design says (checked: one reason OP_KEPT in both views; the copied IR has `_4 = &_2`, `_11 = move _4`, `(*_11).0 = move _13`; q1/q2/q3, w1/w2, v4, k1, n1, h02 give the stated results on main). The named functions exist and do what the design says; V20, the engines and the analysis need no change.\nOne blocker in the design, cheap to fix: a call leaf with a capture gives a new false W0301 on a clean program that main accepts (review/fp1, fp3). Fix: a call leaf has no capture; the rows still close.\nCompleteness: I found no write of `l.path` that the refusals miss (capture of the reference, ByRef capture, two targets of one reference local, part and prefix borrows, whole write through the reference, struct moves, reads in the callee, recursion). The static set has the second check of `DISPATCH_MISS`; with one top write `killable` is false, so a dead arm is the fallback. `sole_runs` checks `t = &l` itself, so it does not depend on `part_set`.\nNot blockers: W0312 is lost at a copied put call, as on main today (w1, w2; faulty form rejected, w3). The finding c08 is a real FP-IR of main, not of this stage, and not issue #91.\nSize M is fair, M-L with the review rounds. The first-test value and `sole` of c1 are predictions: step 4 is a stop point.\nMy programs: /home/user/weft-work/z6c/review/. Memory held no notes; nothing from memory is used."
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:8d9eb93613786ebffaa5400e2fc023eff39bc97c68b144c11c386e9a2ed681fc",
+  "agentId": "a5bb2ce2590f3a098",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "The design as written is blocked. Its invariant 3.3 (\"each program of the new form keeps the fallback on main\") is false.\nOn main, the pending reason comes from the run node whose value holds the closure, not from \"not sole\". If the put cannot reach the run, main is IN SCOPE with the copies.\nThe static part cell is not path-sensitive and claims no kill, so the stage gives such a program a dispatch with a dead arm: DISPATCH_MISS, then the fallback.\nResult 1: three clean programs that main accepts in scope get the false W0301 of the old pipeline (m2, m5, m6). Main side measured; stage side from the design text and `killable`/`dispatch_checks`.\nResult 2: m4_hole_bad.wf faults, main rejects it in scope (2x W0301), the old pipeline accepts it. The stage sends it to the fallback, so it is accepted.\nFix (bounded, rows 72 and 73 still close): a main-first view. The part-cell step runs only if main's copies leave a pending reason; if the new view is not full, keep main's result.\nWith that fix I found no hole in a program newly in scope. Completeness holds on paper: default-deny on R, `cell_of` for bodies inside, `env_capture_ok` for a self-capture, R-JOIN for other runs.\nThe weak-update claim holds in main's code (`transfer::assign`): a wrong or dead arm is DISPATCH_MISS, never a silent fact. The `sole` rules hold if the chains stay per group.\nChecked and correct: the real cause, the IR of the copy, q1/q2/q3, k1, v4, w1, h02, n1. The old pipeline rejects each \"first value replaced\" clean form I tried (f1, f2, f3), so 3.4 holds there.\nThe finding in found/ is real and older than the stage: c08_callee_makes_ok is in scope on main with a false W0312 (`call_mut` index 1000000 against `call_arg` 0); the bad twin is an old miss.\nMy test programs: /home/user/weft-work/z6c/review/. Memory had no notes. Worth saving: on main, \"not sole\" does not mean fallback; OP_KEPT with the copies comes only from a call node whose value holds the closure.",
+   "blockers": [
+    {
+     "title": "New soundness hole: a program that main rejects in scope goes to the fallback, and the old pipeline accepts it",
+     "detail": "m4_hole_bad.wf has two functions. `late` has the stage form with the put AFTER the run: `let b = mk_box(); let c = b.f; c(); put_fns(&b, || run(noop))`. `first` is the body of r0z6/t01_if_branch_bad (a Z6 dispatch; the old pipeline misses its fault). Measured on main: in scope (\"with the copies of the callees: no reason\"), 2x W0301; `--facts=old` gives 0 errors; the run faults under the oracle with both engines (dangling read at 25:30). Under the design, `late` passes each named refusal: the top write is `_6 = copy _2.0`, the call leaf is mk_box, the reference leaf is `(*_12).0 = move _14` with closure c1, R-PC-NEED holds, there is one run, no loop, and no other node runs the clause. So it gets a dispatch. The analysis has only Made(c0) at the run, so the c1 arm is dead. `killable` is false because both groups share the one top write (instantiate.rs 2872-2876). `dispatch_checks` notes DISPATCH_MISS (factgen/mod.rs 1748-1754). The design says the same in 2.3 and in row 22. The facts of the copies are then not full, the whole program keeps the fallback, and the old pipeline accepts the faulty program. The main side is measured; the stage side follows from the design text and the code of main.",
+     "program": "/home/user/weft-work/z6c/review/m4_hole_bad.wf",
+     "confirmed": true
+    },
+    {
+     "title": "New false positives: three clean programs in scope on main fall back to the old pipeline, which rejects them",
+     "detail": "Each program is one function, in scope on main with the copies, 0 errors, clean under the oracle and the fact oracle. `--facts=old` gives a false W0301 for each. m2: the put comes after the run. m5: `put_fns(&b, || run(noop)); b.f = || print(7); let c = b.f; c()`, a strong direct write between the put and the read (the mirror of the designer's r07). m6: the put and the run are in two branches of one `if`. Each has the stage form (the copied IR of m2 was read: `_6 = copy _2.0`, `_9 = &_2`, `_12 = move _9`, `(*_12).0 = move _14`). The static set holds c1, the analysis finds its arm dead, nothing is killable, so DISPATCH_MISS, then the fallback, then the false W0301 of the old pipeline. The designer's rows r07 and r12 show \"FB on main\" only because those drafts have other reasons (r12 has W0313 from its inner handler).",
+     "program": "/home/user/weft-work/z6c/review/m2_put_after_run_clear_ok.wf",
+     "confirmed": true
+    },
+    {
+     "title": "A program in scope on main gets a new dispatch with each arm live (reference-argument operation)",
+     "detail": "R-PC-NEED uses the test of `weak_arg`, which is `risky_op(..).0`: a function value OR a reference. Main supports a closure that gives a reference to an operation through a captured capability at a plain call node. n2_ref_op_live_ok.wf: `outer` has `put_fns(&b, || rd(&w[0]))` and one run of `b.f`; `first` has an OP_KEPT first reason, so `instantiate` runs. Measured on main: in scope with the copies, 0 errors, the fact oracle passes, the put is copied (`(*_14).0 = move _16`), and the run is a plain call. Under the design the run of `outer` gets a dispatch with both arms live. So the stage changes the facts of a program in scope on main, against 3.3. The verdict after the change is not known without a build (possible results: the same, a false error of the issue #79 class, or a pending reason). This is a prediction.",
+     "program": "/home/user/weft-work/z6c/review/n2_ref_op_live_ok.wf",
+     "confirmed": false
+    },
+    {
+     "title": "The Part B pre-scan (`clause_callees`) calls `walk_set` too, and 3.3 does not cover it",
+     "detail": "`Inst::clause_callees` (instantiate.rs 2398-2433) runs `walk_set` on the original program for each run of a local. With part cells it can return a set where main returns None: the inline form `let p = &b; p.f = k` plus a clause write of the top cell. Then `clause_calls` adds copies of callees to a program that main has in scope with other copies. R-PC-NEED is only in `dispatch_plan`, so it does not guard this. Not shown with a program; a prediction from the code.",
+     "program": "",
+     "confirmed": false
+    }
+   ],
+   "changes": [
+    "MAIN-FIRST VIEW (required; it removes blockers 1 to 4 by construction). Put the part-cell step behind a flag of `Inst`: the `Use(Copy(l.path))` case of `cell_writes_of`, `part_set`, `Link::Ref`, `Link::Other`, and the fix of `clause_param_runs_nowhere`. Run `instantiate` as main first. If its facts are full, use them without change. Only if they keep a pending reason, run `instantiate` again with the flag on. If that view is not full (DISPATCH_MISS, DISPATCH_ROW, any reason), keep the result of main.",
+    "Each consumer must take the same program: `check`, `--reasons`, `factgen::components_built` (the fact oracle runs that program), and the views of `run` and `test`. Add a test that the fact oracle runs the program that `check` used.",
+    "Delete the argument of 3.3 (bullets 2 and 3) and the phrase in 2.3 that R-PC-NEED gives the invariant. On main the pending reason comes from the call node whose value holds the closure, not from `sole`. Correct row 22 of 3.5: put-after-read and put-then-direct-write are in scope on main (m2, m5, m6).",
+    "With the flag off, `clause_callees`, `arm_join_refused` and `clause_param_runs_nowhere` must give exactly the results of main: no part sets, no change of the call-leaf handling. Add a unit test: `walk_set` gives None for `c = copy b.f` with the flag off.",
+    "`sole_runs`, rule `Link::Ref`: in `(*t).fields = move x | copy x`, x is a whole local of the way, or it names no local of the way, no reference name and no upvar local of either. Check the statement for EACH name in it (a read `copy (*t2).f` must fail for t2). Any `Drop`, `Bounds`, `Mention`, `UnwindValue` or terminator that names a reference name gives not sole.",
+    "Keep the chain of a group to its own leaves plus the part-cell chain (the local l, its upvar locals, R, the call-leaf terminators). Never merge the chains of the leaves of another group. The step rule of main accepts ANY aggregate into a local of the way, so with a merged chain `k0 = closure(copy b)` would be a step and a plain-arm closure could run c1.",
+    "State in the note that the self-capture of the part cell rests on `env_capture_ok` (`copy_reads_only` and `cell_constant`) for copy arms, and on `sole` for plain arms. A `Kept` capture is an alias of the cell (measured: i2_kept.wf prints 2 then 3). Add R-PC-KEPT to `part_set`: an operand `copy l` or `copy l.q` of a closure aggregate in the owner or in a body inside refuses. It is cheap and takes the dependence away.",
+    "`part_set` is default-deny for terminators and for places of l. A terminator whose destination has the local l refuses in any form but the whole call leaf (also a destination with a projection). `IterNext`, `ScopeWait`, `Spawn`, `Fork`, `Join` and `Resume` that name l or a local of R refuse. `Drop((*r).q)` refuses.",
+    "Each part-cell leaf carries in `bodies` the owner o and each body of the upvar chain from the read to o, so that `extent_ok` and the `Cap` rule of `direct_capture` see them. Add a unit test with the read two bodies below the owner.",
+    "Put the block of each call leaf into `no_copy` (or prove that no later sweep copies it). A later copy of the maker call changes the closure id; then the analysis gives DISPATCH_MISS (fail-closed), and at run time the miss block faults.",
+    "Say in the note what a direct-write leaf (R-PC-PART, `l.path = move x`) does to `sole`: the rules of main make the closure not sole (the target names l with a function part and is not a whole step). Either add a step rule for it or record that such forms keep the fallback.",
+    "R-PC-CALLARM must read: a group with ANY call leaf has only call leaves of one closure id and is a plain arm. A group that mixes a call leaf with a `Made` copy of the same origin refuses."
+   ],
+   "probes": [
+    "m2_put_after_run_ok (review/m2_put_after_run_clear_ok.wf): stays in scope with no error, as main; not a fallback.",
+    "m5_strong_between_ok (review/m5_strong_between_ok.wf): put, then a direct write, then the read; stays in scope with no error.",
+    "m6_branch_excl_ok (review/m6_branch_excl_ok.wf): put and run in two branches; stays in scope with no error.",
+    "m4_two_fns_bad (review/m4_hole_bad.wf): stays rejected in scope (2x W0301); never the fallback.",
+    "n2_ref_op_live_ok and a bad twin (review/n2_ref_op_live_ok.wf, n1_ref_op_bad.wf as the model): the same facts and verdict as main.",
+    "s1_self_capture: the put closure captures `b` and reads `b.f` in its body; no dispatch (env_capture_ok or R-PC-KEPT), keeps the fallback.",
+    "s2_plain_arm_reads_cell: an aggregate-first closure captures `b` and runs `b.f`; c1 is not sole, keeps the fallback.",
+    "r18_put_and_run: the callee does `b.f = f; f()`; R-JOIN refuses (a second node runs the clause).",
+    "r19_callee_scope_body: the callee writes `b.f = f` in a `scope` or `handle` body; refused (an upvar local of R in a body inside).",
+    "r20_callee_closure_ref: the callee makes `|| { b.f = f }` and runs it; refused (R as an operand of a closure).",
+    "r21_two_refs: `put_fns(&b, k1)` and `let p = &b; p.f = k2`; both leaves are in the set (three arms), with a bad and a clean twin.",
+    "r22_reader_closure: `let rd = || { let g = b.f; g() }; rd()` beside the put; R-JOIN or `sole` keeps the fallback.",
+    "r23_struct_arg: `run_box(b)` by value after the put; R-JOIN (`fn_runs_values`) refuses.",
+    "r24_prescan: the inline form `p.f = k` plus a clause write of `c` and a callee that performs the effect; no new callee copy when main's view is full.",
+    "f1_two_puts_kept_ok (review/f1_two_puts_kept_ok.wf): the old pipeline rejects it; ev must show fb-reject to FP-IR at most, never nofault to FP-IR.",
+    "fo_c05: the fact oracle in 3 configurations on c05_kept and on c02+c05 together (summary conformance A3 at the late run of the kept value).",
+    "unit: with the flag off, `walk_set`, `arm_join_refused` and `clause_callees` give the results of main on a03 and on m2."
+   ],
+   "wrong_claims": [
+    "3.3, bullet 2: \"a new dispatch of this stage is only in a program that keeps the fallback on main\". False: m2, m5, m6 and m4 are in scope on main with the copies and have the stage form.",
+    "3.3, bullet 3: \"each program of the new form keeps the fallback on main\" because the closure is never sole. False: not sole does not give a pending reason. OP_KEPT with the copies comes from `note_weak_call` at a call node whose value holds the closure (transfer.rs 4007); `sole` is read only by `never_runs` and `weak_values_stay`.",
+    "2.3: \"R-PC-NEED gives the invariant of 3.3: no program that is in scope on main gets a new dispatch\". False in two ways: a dead risky closure (m2), and a reference-argument operation that main supports at a plain call (n2, in scope on main with the closure live).",
+    "3.5 row 22, column \"main today: FB\" for put-after-read and direct-write forms. True only for the drafts r07 and r12, which have other reasons; the plain forms are in scope on main.",
+    "3.3, bullet 4 lists `arm_join_refused` and `clause_param_runs_nowhere` as the other callers of `walk_set`. It misses `clause_callees` (the Part B pre-scan, instantiate.rs 2420).",
+    "2.3: \"no arm of them is killable by a write of the part cell\" is presented as only a loss of scope. With the no-kill policy it is the mechanism that turns programs in scope on main into fallbacks."
+   ],
+   "user_decisions": [
+    "No language rule is needed. One engineering point to confirm: the main-first view adds a second `instantiate` and analysis run for programs that keep a pending reason with main's copies (fallback programs only). Is that cost accepted?"
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

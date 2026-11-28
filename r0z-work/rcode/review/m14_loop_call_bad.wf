@@ -1,0 +1,15 @@
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s => s.spawn(|| g(f)) }
+}
+fn rep(f: fn()) / async {
+    let i = 0
+    while i < 2 { mid(|x| x(), f); i += 1 }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    rep(|| { match a { Some(y) => print(y), None => print(0) }
+        a = Some(&w[0])
+        w.push(2) })
+}

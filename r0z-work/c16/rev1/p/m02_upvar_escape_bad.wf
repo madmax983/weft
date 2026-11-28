@@ -1,0 +1,14 @@
+// M2 attack: the closure made into an upvar local in c escapes to the parent and runs after the handle.
+effect Run { fn run(g: fn()) }
+fn outer() {
+    let k = || print(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let h = || print(0)
+        let c = || { k = || run(h)
+            k() }
+        c()
+    }
+    k()
+}
+fn main() { outer() }

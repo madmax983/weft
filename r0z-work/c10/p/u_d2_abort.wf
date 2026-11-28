@@ -1,0 +1,4 @@
+fn y(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn main() / async {
+    y(2, |g| { g(); assert(1 == 2) })
+}

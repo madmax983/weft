@@ -1,0 +1,12 @@
+// rev2 (z04 family): give gives a closure that reads its ref parameter; the clause runs it after resume.
+effect Run { fn run(g: fn()) }
+fn give(r: &i64) / Run { let k = || run(|| print(r))
+    k() }
+fn main() {
+    handle Run { fn run(g) { resume(())
+        g() } } in {
+        let w = Vec.new()
+        w.push(1)
+        give(&w[0])
+    }
+}

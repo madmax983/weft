@@ -1,0 +1,3 @@
+// the callee's own closure changes u; the caller's value runs it
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(fn())) { let a = v.get(0); k(|| u.clear()); print(a) }
+fn main() { let w = [1, 2]; y(&w, &w, |g| g()) }

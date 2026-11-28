@@ -1,0 +1,15 @@
+// Review: the reverse nest in main. Two runs of the kont closure (no copy of R0k-c1).
+effect Tick { multi fn tick() -> u64 }
+effect Look { fn look() }
+effect Mid { fn mid() }
+fn main() {
+    let r = handle Tick { fn tick() { let z = 0
+            resume(1) } } in {
+        handle Look { fn look() { resume(()) } } in {
+            let t = tick()
+            handle Mid { fn mid() { resume(()) } } in { look() }
+            t
+        }
+    }
+    print(r)
+}

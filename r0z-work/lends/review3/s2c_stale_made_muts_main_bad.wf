@@ -1,0 +1,7 @@
+// LENDS v3 review: is a closure summary of another maker of the component stale on main?
+fn z(n: u64, q: &Vec<u64>) {
+    if n == 0 { q.clear() } else { let t = [1]; let r = t.get(0); let g = mk(n - 1); g(&t); print(r) }
+}
+fn mk(n: u64) -> fn(&Vec<u64>) { |q| w(n, q) }
+fn w(n: u64, q: &Vec<u64>) { z(n, q) }
+fn main() { let s = [1]; z(1, &s) }

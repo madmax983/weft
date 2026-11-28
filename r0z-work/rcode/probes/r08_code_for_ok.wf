@@ -1,0 +1,12 @@
+// Plan stage R0z RCODE (R-CODE stays: an iterator local in the code).
+struct C { k: u64 }
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let c = C { k: 0 }
+    mid(|x| { for i in 0..3 { x() } }, || print(c.k))
+    print(c.k)
+}

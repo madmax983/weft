@@ -1,0 +1,7 @@
+// GENERIC probe: rt15 with the impl parameter = &Vec and the method parameter = u64 (the order of the targs).
+struct Wrap<T> { x: T }
+impl<T> Wrap<T> {
+    fn run2<U>(self: Wrap<T>, u: U, k: fn(T)) { let Wrap(x) = self; k(x) }
+}
+fn y(v: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); let w = Wrap { x: v }; w.run2(7, k); print(a) }
+fn main() { let w = [1, 2]; y(&w, |r| r.clear()) }

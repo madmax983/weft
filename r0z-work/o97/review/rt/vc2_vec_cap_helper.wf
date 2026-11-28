@@ -1,0 +1,16 @@
+effect Tick { fn tick() }
+fn go(fs: Vec<fn()>) { let f = fs[0]
+    f() }
+fn run() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            print(v.len())
+            resume(())
+        } } in {
+        let gs = Vec.new()
+        gs.push(|| tick())
+        go(gs)
+    }
+}
+fn main() { run() }

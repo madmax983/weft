@@ -1,0 +1,22 @@
+struct R { items: Vec<u64>, n: u64 }
+fn mk_r() -> Rc<R> { Rc.new(R { items: [1, 2, 3], n: 0 }) }
+fn clear_v(v: &Vec<u64>) { v.clear() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v1 = [1, 2, 3]
+    let r2 = || v1[0]
+    let g = || {
+        let h3 = || {
+            clear_v(&v1)
+            v1.push(4)
+        }
+        h3()
+        scope { s3 => s3.spawn(|| print(r2())) }
+        print(0)
+    }
+    g()
+    let rc5 = mk_r()
+    let r6 = &rc5.items
+    let _ = rc5.items.pop()
+    print(r6.len() + 1)
+}

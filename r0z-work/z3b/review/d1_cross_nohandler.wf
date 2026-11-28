@@ -1,0 +1,17 @@
+fn mk(v: &Vec<u64>, r: &u64) -> fn() { || { v.push(7)
+    print(r) } }
+fn main() {
+    let p = Vec.new()
+    p.push(1)
+    let q = Vec.new()
+    q.push(2)
+    let t = Vec.new()
+    t.push(3)
+    let fs = Vec.new()
+    fs.push(mk(&p, &q[0]))
+    fs.push(mk(&q, &t[0]))
+    let f0 = fs[0]
+    f0()
+    let f1 = fs[1]
+    f1()
+}

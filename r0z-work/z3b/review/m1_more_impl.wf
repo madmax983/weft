@@ -1,0 +1,9 @@
+// A user method on the prelude `Vec`, and a second `push`.
+impl<T> Vec<T> {
+    fn push2(self, x: T) / mut(self) { self.push(x) }
+}
+fn main() {
+    let a = Vec.new()
+    a.push2(1)
+    print(a[0])
+}

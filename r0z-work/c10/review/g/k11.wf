@@ -1,0 +1,2 @@
+fn t(k: fn(fn(fn()))) { k(|g| g()) }
+fn main() { t(|h| h(|| print(1))) }

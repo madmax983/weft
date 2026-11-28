@@ -1,0 +1,8 @@
+// direct twin of r18: the closure clears q itself
+fn main() {
+    let w = [1, 2]
+    let p = &w
+    let q = &w
+    let cl = || { let a = p.get(0); q.clear(); print(a) }
+    cl()
+}

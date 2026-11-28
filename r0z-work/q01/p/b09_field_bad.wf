@@ -1,0 +1,11 @@
+effect Note { fn note(x: u64) }
+struct P { f: fn() }
+effect Run { fn run(p: P) }
+fn main() {
+    handle Run { fn run(p) { resume(())
+        let g = p.f
+        g() } } in {
+        handle Note { fn note(x) { print(x)
+            resume(()) } } in run(P { f: || note(2) })
+    }
+}

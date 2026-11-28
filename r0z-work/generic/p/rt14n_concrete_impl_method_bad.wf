@@ -1,0 +1,11 @@
+struct WrapV { x: &Vec<u64> }
+impl WrapV {
+    fn run(self: WrapV, k: fn(&Vec<u64>)) { let WrapV(x) = self; k(x) }
+}
+fn y(v: &Vec<u64>, k: fn(&Vec<u64>)) {
+    let a = v.get(0)
+    let w = WrapV { x: v }
+    w.run(k)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |r| r.clear()) }

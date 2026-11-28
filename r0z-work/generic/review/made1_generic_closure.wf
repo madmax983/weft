@@ -1,0 +1,3 @@
+// a closure that a generic maker makes; main runs it with T = &Vec.
+fn mk<T>(k: fn(T)) -> fn(T) { |y| k(y) }
+fn main() { let w = [1]; let a = w.get(0); let f = mk(|r: &Vec<u64>| r.clear()); f(&w); print(a) }

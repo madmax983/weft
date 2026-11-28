@@ -1,0 +1,3 @@
+// concrete twin with a by-value tuple holding a reference
+fn y(x: (u64, &Vec<u64>), k: fn((u64, &Vec<u64>)), j: fn()) / async { scope { s => { s.spawn(|| k(x)); j() } } }
+fn main() / async { let w = [1]; y((1, &w), |r| print(r.0), || print(2)) }

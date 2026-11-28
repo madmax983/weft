@@ -1,0 +1,11 @@
+// as f2_give_store_bad, but the kept closure runs inside the handled body only.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let k = || run(|| print(w[0]))
+    k() }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in { give() }
+}
+fn main() { outer() }

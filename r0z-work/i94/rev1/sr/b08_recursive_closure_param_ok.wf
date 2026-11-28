@@ -1,0 +1,10 @@
+// A closure is passed down a recursion; the deepest frame performs the multi op.
+effect C { multi fn c() -> bool }
+fn down(i: u64, f: fn() -> usize) -> usize / C { if i == 0 { let b = c(); f() } else { down(i - 1, f) + f() } }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let r = down(2, || { n.push(1); n.len() })
+        print(r, n)
+    }
+}

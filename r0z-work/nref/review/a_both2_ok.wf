@@ -1,0 +1,6 @@
+fn both2(f: fn(), g: fn()) { g(); scope { s => s.spawn(f) } }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    both2(|| v.push(2), || print(r))
+}

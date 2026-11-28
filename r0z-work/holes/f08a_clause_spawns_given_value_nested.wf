@@ -1,0 +1,20 @@
+// Finding 8a (C16 review, c1_spawn_nested, reduced). A miss of the fallback.
+// `give` performs `run` in a local closure. The argument of `run` reads a
+// local of `give`. The clause spawns the argument on a scope of `main`, so
+// the task runs after the frame of `give` ended.
+// The program keeps the fallback (C2, F14), and the old pipeline accepts it.
+// The flat form (`run(|| print(w.len()))` with no closure `k`) is in scope,
+// and the `ir` pipeline gives W0405.
+effect Run { fn run(g: fn()) }
+fn give() / Run {
+    let w = [1]
+    let k = || run(|| print(w.len()))
+    k()
+}
+fn main() {
+    scope { s =>
+        handle Run { fn run(g) { s.spawn(g)
+            resume(()) } } in { give() }
+        ()
+    }
+}

@@ -1,0 +1,163 @@
+[
+ {
+  "type": "result",
+  "key": "v2:11643b1aed89944fcfa96385e0ccd9bdf74a6b664199d8d33947fec19b22d914",
+  "agentId": "a9e4c47f7e96f4f89",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "v2 fixes every blocker and change of both v1 reviews: data by type, held places, C0, C2 moved to C2P, Run literals default to exposed = args, join_run grows on exposed, census diff, oracle only on accepted programs. The cause claims hold on C10 dc4f80c. These are real: Given::Opaque calling code_of_caller(&[&()]) at transfer.rs:6146, given_places at 2824, sigma_of's byval_refs(declared) at apply.rs:331, join_run at sig.rs:859, decls.rs:93/205, data_places at 6336.\nThree defects remain. Each has a small fix.\n(1) The 2.5 rule \"gives back if the value is in the component of the body\" defeats the stage's goal. A closure is part of its function's component (callgraph.rs, factgen::component). The self-form closure `|| y(n-1, v, f)` (n09, n18, the recursive k rows) is also in y's call SCC. The union join then makes the round-1 fail-closed result permanent. Fix: rely on the monotone fixpoint.\n(2) C0 point 2 (code_of_caller lends a T parameter) feeds body-level rules that are never instantiated. v2_fk1g, a generic fork with T = u64 that main and old accept, is predicted to get W0403, because the &Vec twin gets W0403 in the body. That is a new FP and breaks the user rule for T = u64. Point 2 is not needed for any target row.\n(3) 2.6.8 (depth-0 data_places by type) closes nothing: main already rejects a3 (W0405 at 5:87, in main's closure). It is predicted to reject v2_d0tup_ok, which main and old accept.\nC0 also misses generic holes that main has (gr1, ex1, gret). Size is L, not M+.",
+   "blockers": [
+    {
+     "title": "The give-back test treats a value in the component of the body as giving back, so n09, n18 and the self-form k rows stay FPs",
+     "detail": "Design 2.5, bullet 2: a value gives back if 'cx.sums.closure(c) or cx.sums.get(f) gives Err, or the value is in the component of the body'. In the code, a closure is part of the component of its function (callgraph.rs header 'a closure is a part of the component of its function'; factgen::component(built, body) at factgen/mod.rs:5354 returns every body entry of the function). In n09 (`f(|| y(n - 1, v, f))`) the closure also calls y, so it is in y's call SCC in either reading. It then gives back permanently and exposes reach_refs = *v. So y's Run for f gets exposed = [*v], and M at depth >= 1 still lends v: the W0405 and W0403 stay. If 'component' means factgen::component, every closure that y makes gives back, and k09, k10 and k13 stay FPs too. With the union join of 2.6.2, a fail-closed result from round 1 also stays forever. rp1 does not need the clause. Closures are summarized inner-first in the same emit from the current function summaries (factgen/mod.rs:859-884). A puts that appears in round 2 grows y's exposed, so y's Inferred grows and y runs again (it is its own caller). The fixpoint converges because the IPlace sets are finite. Fix: remove the 'in the component' condition. Keep Err as a refusal or as gives-back, but only for a summary that is really missing. Add a unit test: n09's y has runs[f].exposed empty at the fixpoint, and rp1's exposed holds *v. This design flaw is confirmed by reading the code; the stage verdicts are predicted.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/p/n09_ref_param_ok.wf"
+    },
+    {
+     "title": "C0 point 2 makes generic bodies with a fork reject T = u64 (new FP against main and the old pipeline)",
+     "detail": "`fn ap<T>(x: T, k: fn(T)) / par { fork(|| k(x), || print(1)) }` with `ap(1, |r| print(r))` is clean on main (in scope, no reason) and on the old pipeline, and it runs clean. Its concrete &Vec twin v2_fk1n gets W0403 IN THE BODY of ap ('a fork branch mutates through x, a shared-mutable reference'). C0 point 1 gives x: T the root Param(0), and point 2 makes code_of_caller lend Param(0) in the fork branch. Then the same W0403 fires in the generic body for every instance, T = u64 too. The body facts are never instantiated, so 'T = u64 lends nothing' fails. Point 2 is not needed for the target rows. g4, r06d, r14 and g3 close through point 1 (the Run.args root) and point 3 (sigma_of on the instantiated type), because code of a caller at the call site uses Given::Opaque and not the declared parameter types. Fix: drop point 2's lends of T roots in the body (keep the read if you want). Or show that no body diagnostic can come from a T root. The precision gap that is left (a generic with T = &Vec in a fork branch is accepted, but its concrete twin gets W0403, and there is no run-time fault) needs the user's decision and a stage.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review/v2_fk1g.wf"
+    },
+    {
+     "title": "2.6.8 (depth-0 data_places by type) rejects a clean program that main and old accept, and closes no hole",
+     "detail": "data_places only drives gets_places, local_reads and as_tasks (transfer.rs:6336-6372). At depth 0 the code_of_caller summary already lends a mixed tuple (is_ref || byval_refs), so r05, r09 and a2c are rejected today. The design's case, a3, is already rejected by main: the W0405 is at 5:87, in main's own closure h, not in y. v2_d0tup_ok (`h((|| print(v.len()), v))`, h only reads) is in scope and clean on main and old. Its twin with separate arguments, v2_d0sep_ok, gets W0405 in y. With data by type at depth 0, the tuple form takes the same path: gets_places and local_reads make g a task, and the result is predicted to be W0405, a new FP against old. It also sends more depth > 0 runs to Later(TASK_RUN), so fewer programs are in scope. Fix: remove 2.6.8. Or keep it only for a hole shown with a program, with the user's decision (it rejects programs that the old pipeline accepts).",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review/v2_d0tup_ok.wf"
+    }
+   ],
+   "changes": [
+    "2.5: remove 'or the value is in the component of the body'. The give-back test uses the summary of the current round. exposed is computed again in each round and joined. State why this is sound: the parts are finite, the parts only grow, and a body runs again when its exposed grows (Inferred::join -> join_run). Add to join_run's `before` tuple both exposed and exposed_if (the design names only exposed).",
+    "C0 point 2: do not lend Param roots of by-value T parameters in the generic body's own facts (unknown.rs:135/183). Keep C0 on the summary side only: points 1 and 3, RunOf.places, exposed, exposed_if. Probe v2_fk1g must stay clean. Record the case where a generic with T = &Vec gets no W0403 in a fork branch but its concrete twin does, and send it to the user and a stage.",
+    "Remove 2.6.8, or justify it with a hole program and get the user's decision. Probe v2_d0tup_ok must stay clean. Fix the wrong claim about a3: main already rejects it, in main's closure.",
+    "C0, complete the list of type tests that fail closed (sig::may_hold_refs on the pointee too). (a) apply::pointee_refs, used at code_of_caller and caller_reads (Held(k)), in the RunOf held places of 2.3, and in decls Held roots. Without it, v2_gr1_bad (`fn ap<T>(x: T, k: fn(&T)) { k(&x) }`, T = &Vec) stays a hole of both pipelines. (b) sig::foreign_fn_parts (sig.rs:196). v2_ex1_bad (`extern fn ap<T>(x: T, k: fn(T))`) is in scope on main with 0 errors, and the old pipeline rejects it. Either close both here or name the stage.",
+    "Name a stage for v2_gret_bad (`fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); h(); u(r) }`, T = &u64). main accepts it in scope with a fault; the old pipeline rejects it. code_of_caller gives ret.places Caller.. only when holds_refs(ret) is true, and transfer.rs ~6185 adds env refs only on the same test. A fix in the body would reject T = u64, so it needs a deferred part like `holds`, checked at the instantiation (the F20 pattern). This is design work, so a follow-up stage C0b with the user's choice.",
+    "Ledger: put g4r and g10e (main and old accept them; LENDS rejects them as the concrete twin rule) in the ledger as new-fp, class 'stricter-generic', each signed under the user decision. Do not leave them only under 'stated limit'.",
+    "5.2/5.3: for each row that newly comes into scope, compare LENDS's ir errors with the OLD pipeline's errors (main's verdict on a fallback row), not with main's ir errors. Run lostdiag on these rows too. A row that the old pipeline rejects and LENDS accepts is a new hole.",
+    "2.6.1 / R5: there are 3 production Run literals (sig.rs:239 join in foreign_fn_parts, sig.rs:440, summarize.rs:658), not about 23. The other matches in weft-gate, weft-interp and the tests are other types, or effects named Run. Keep the rule exposed = args at each one.",
+    "Order and interplay: RCODE's root fix of #101 plans Run::held, and O97B v2 plans Run::handled. Both touch summary::Run, join_run and the same literals as exposed and exposed_if. Fix the merge order, and apply each stage's conservative default at every literal. C2P's Run::kept is the same part as RCODE's Run::held (references live across the run node, with liveness). Design them once, together. RCODE (#101) and LENDS both change unknown.rs code_of_caller.",
+    "Size: re-estimate as L. Count C1, the held places, C0 with the extra type tests and the foreign path, code_of_caller_opaque, opaque_sigma, the summarize mapping, the unit tests, about 40 probe files, and the full tier-1 and tier-2 evcmp, lostdiag, census and fo measurement. 220 production lines is not credible once the changes above are in.",
+    "C2P outline: (a) the --lib conservative lend rejects u2 as a library, and the old pipeline accepts it. By the brief that is a new language rule: put it to the user, with the option of a refusal instead. (b) result_muts must fail closed when the known value F stores the result (puts/put_fns), gives it to a task or to code of its own caller, or returns it. A change through the result is not only a direct change in F's body."
+   ],
+   "probes": [
+    "v2_fk1g (review/v2_fk1g.wf): generic fork, T = u64 gives x to code of a caller in a fork branch; clean on main and old; must stay clean",
+    "v2_d0tup_ok (review/v2_d0tup_ok.wf): depth-0 tuple (reader fn, &v) to code that only reads; clean on main and old; must stay clean (its separate-argument twin v2_d0sep_ok is rejected on both)",
+    "v2_d0tup_bad (review/v2_d0tup_bad.wf): the writer twin; main rejects it in main's closure (W0405); must stay rejected",
+    "n09_exposed_unit: a summary dump or unit test: in n09 and k01, runs[f].exposed of y is empty at the fixpoint; in rp1 it holds *v after round 2",
+    "v2_gr1_bad (review/v2_gr1_bad.wf): T behind a reference, k: fn(&T), k(&x), T = &Vec; both pipelines accept it, faults (read of a freed cell); close with pointee_refs fail-closed or record it for a stage",
+    "v2_ex1_bad (review/v2_ex1_bad.wf): extern fn ap<T>(x: T, k: fn(T)); main accepts in scope, the old pipeline rejects (W0301, W0405); close in foreign_fn_parts or record it",
+    "v2_gret_bad (review/v2_gret_bad.wf): result T of code of a caller held across another run; main accepts in scope, old rejects, faults; record it for stage C0b; the T = u64 twin must stay clean",
+    "v2_op1_bad (review/v2_op1_bad.wf): T = Option<&Vec>; both pipelines accept, faults; must become rejected (C0 point 3, byval_refs of the instantiated type)",
+    "v2_rc1_bad (review/v2_rc1_bad.wf): a recursive generic ap<T> calls itself with the same T; both pipelines accept, faults; must become rejected (\u03c3 at the self call is mentions_param, then the fixpoint)",
+    "v2_tp1g_ok (review/v2_tp1g_ok.wf): a FP of main (W0301 with T = u64; the old pipeline accepts); record it for a precision stage (main has it too); LENDS must not add errors to it",
+    "v2_gt3g_u64 / v2_sg1g / v2_sg2g (review/): generic bodies with tasks and stated rows, T = u64; clean on main; must stay clean (guards for C0 body facts)"
+   ],
+   "wrong_claims": [
+    "2.5: 'a value in the component of the body gives back' is described as fail-closed precision. With factgen::component, each closure that y makes is in it, and the self-form closure is in y's call SCC. The rule keeps the FPs that the stage must close (n09, n18, k01-k08, k11, k12, k14), and possibly k09, k10 and k13.",
+    "2.6.8: 'This closes the oldmiss a3 at depth 0'. main already rejects a3 with W0405 at 5:87, inside main's closure. y's data_places plays no part. The change adds a predicted FP (v2_d0tup_ok).",
+    "R1: 'At a call site where T holds no references, \u03c3 maps that root to nothing, so the summaries of non-generic callers do not change ... the concrete twin with &Vec gives the same verdict'. Body diagnostics of the generic body (W0403 in a fork branch, v2_fk1g) are not instantiated, so the T = u64 form is rejected and its concrete u64 twin is not.",
+    "2.4: the list of C0 code points is complete. It misses apply::pointee_refs (the Held places of &T, v2_gr1_bad), sig::foreign_fn_parts (v2_ex1_bad), and the result-type tests of code_of_caller and transfer.rs ~6185 (ret T, v2_gret_bad).",
+    "2.6.1: 'about 23 sites' of Run literals outside the RunOf path. There are 3 production sites in weft-sema; the other matches are other types.",
+    "Section 8: 'Size: M+ ... C1 is about 160 lines, C0 about 60 lines'. It leaves out the fail-closed type tests, the foreign path, the deferred-part design that gret needs, and the measurement work."
+   ],
+   "user_decisions": [
+    "A generic in a fork branch with T = &Vec: its concrete twin gets W0403 in the body, but there is no run-time fault. Should W0403 be given at the instantiation (a new call-site check: precision and consistency, a follow-up stage), or recorded as a stated difference? (If C0 point 2 is built as designed, the T = u64 form is rejected instead, which breaks the user rule.)",
+    "2.6.8: drop it (recommended), or accept that depth-0 tuple readers (v2_d0tup_ok, which old accepts) are rejected so that they match the separate-argument rule (a new language rule).",
+    "v2_gret_bad class (the result T of code of a caller, held across another run: main accepts, old rejects, faults): this needs a deferred generic part (the `holds` pattern). Which stage: C0b after LENDS, or inside LENDS (size grows)?",
+    "v2_gr1_bad (&T held) and v2_ex1_bad (a generic extern function): close them in LENDS C0 (small: the same may_hold_refs test), or in C0b.",
+    "C2P: the --lib conservative lend rejects u2 as a library, which the old pipeline accepts. Accept it as a stated limit (a new rule), or use a named refusal (the library program stays in the fallback)?",
+    "C2P Run::kept and RCODE root-fix Run::held are one part (live references across a run): one design for both stages?",
+    "v2_tp1g_ok (a FP of main: W0301 on a generic body with T = u64; old accepts): which precision stage (CALLERREAD or a generic-body stage)?"
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:736afa6c3d3ad7d3acca968e0ef675426282af3817325773aac25a3a656ee16b",
+  "agentId": "a8991d7c22f51d063",
+  "result": {
+   "verdict": "NO-GO",
+   "summary": "v2 fixes the v1 findings on paper: data by type (r04, r08, r15, e1, i2), held places, C0, a Run literal default of exposed = args, join_run, evcmp with lostdiag, and a census diff with fo.sh. But C1 still relies on a caller-side W0312 check, and on main that check does not exist for runs of the caller's own values. On main, `during_check` (templates.rs:3890-3960) says that the places a callee gives to a run \"are the places of the callee: its body checks them\". A body cannot see that two of its parameters alias. rt07 shows this: main's ir accepts it in scope with 0 errors, the old pipeline gives W0312, and the run faults. In main's facts, call_mut is only at the run node n10, never at the call node n9.\nToday M hides this gap at depth >= 1. When C1 takes M away, rt09 and rt09h become new holes: main rejects each only through M, and each faults.\nThe same gap means m3 and m5 do not close by adding held places. rt04, the depth-0 form, already lends Held(k), and main and old both accept it (it faults).\nRule 2.5 says a value \"in the component of the body\" gives back. Every closure belongs to its function's component (callgraph.rs:8; factgen/mod.rs:859-883 builds closure summaries in the maker's emit). So C1 would narrow nothing, and the target rows would not close, unless the builder silently drops that clause.\nC0 holds for the forms I tried, but the probe list has no impl methods (rt14, and rt15 for the order of the targs). The memo key Apps::modes must include exposed (rt11).\nC2P misses two forms: a give-back of a frame place (rt12) and a forwarded value (rt10n). Its --lib conservative lend is a new rule that needs the user.\nSize: L, not M+.",
+   "blockers": [
+    {
+     "title": "New hole against main: an env place given to code of a caller that aliases a data argument (rt09, rt09h)",
+     "detail": "rt09: z(u, v, h) { h(u, || print(v.len())) }; y holds a = v.get(0) across z(u, v, h); main calls y(&w, &w, |r, g| { g(); r.clear() }). On main, the ir pipeline rejects only through M ('z : gets v'). The old pipeline gives W0312. The run faults (a read of a freed cell, both engines). Under C1, `|| print(v.len())` passes every give-back test, so exposed = {*u}, y lends only u, and y's W0301 goes. The caller's W0312 does not fire for a write that the caller's own value makes through a place the callee gives it (rt07, confirmed). So LENDS accepts a faulty program that main rejects. rt09h is the held form: s = [&w], and h clears sl[0]. Main rejects it through M, and old accepts it. LENDS predicted: accepted. The reader twins (rt09b) are main FP-IR rows, and they become clean.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review/rt09_alias_item_env_bad.wf, /home/user/weft-work/lends/review/rt09h_held_alias_item_env_bad.wf"
+    },
+    {
+     "title": "Hole of main, lost against old: the caller's W0312 misses changes that its own value makes through a place the callee gives it (rt07; main has it too)",
+     "detail": "fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }; main: y(&w, &w, |r| r.clear()). The ir pipeline accepts it in scope ('no reason', 0 errors). The old pipeline gives W0312. The oracle reports a read of a freed cell on both engines. Main's facts have call_mut(n10, p0, 0) and call_arg(n10, p0, 0) at the run node of the closure, and only call_arg at the call node n9, so alias_conflict cannot match. The cause is in templates.rs during_check ('the places that the callee gives to the run ... are the places of the callee: its body checks them'). C1's soundness argument (2.1, 'the caller applies that summary separately') depends on this check, so LENDS must close it, or a stage before LENDS must. The same gap covers rt04 and rt06 (held, depth 0, both pipelines accept, faults).",
+     "confirmed": true,
+     "program": "/home/user/weft-work/lends/review/rt07_alias_param_code_bad.wf"
+    },
+    {
+     "title": "m3 and m5 do not close by adding held places to Run::args and exposed (wrong claim; main has the hole at depth 0 too)",
+     "detail": "In m3 and m5, `slot` is a parameter. Its held places are the root Held(slot), which is not Param(v). So in y, a lend of Held(slot) does not invalidate `a` (into v). Only the caller can see that s[0] aliases v. rt04 is the depth-0 form: y lends p1 and p4 (the held place) at n9, which is the depth-0 lend that 2.3 copies. Main and old still accept it, and it faults. rt06 (fn item) is the same. Only m4 (a local slot whose held place is *v of y) is closed by 2.3. m3 and m5 need the rt07 fix.",
+     "confirmed": false,
+     "program": "/home/user/weft-work/lends/review/rt04_held_param_depth0_bad.wf"
+    },
+    {
+     "title": "Give-back rule 2.5: 'the value is in the component of the body' means every local closure gives back, so the target rows cannot close",
+     "detail": "callgraph.rs:8 says 'a closure is a part of the component of its function'. factgen/mod.rs:859-883 builds each closure summary inside the maker's emit, before the body. So each closure that y makes is in the component, and by 2.5 it gives back. Then exposed = args, and n09, n18, k09, k10 and k13 keep their FPs. If the builder drops the clause, the soundness argument must change: test against the summary of this round, and make the result sound through the monotone join of exposed and the worklist. The give-back predicate (puts, put_fns, ret, stores) only grows with the summary, so that is sound. A 'summary not there' (Err) seed stays forever in the union, which is acceptable. The design must state this; the builder must not choose silently.",
+     "confirmed": false,
+     "program": ""
+    }
+   ],
+   "changes": [
+    "Add part C3 to LENDS (or a stage that merges before it): the caller-side W0312 for runs of the caller's own known values. A change that a value of the call node makes through a place that the callee gives it (\u03c3 of Run::exposed, by the callee parameter that gave it) is call_mut(call node, q, root of that callee parameter), so alias_conflict with call_arg of the other arguments fires. The old pipeline gives W0312 for rt07, and the existing W0312 rule does not change. Probes: rt07, rt04, rt06, rt09, rt09h, m3 and m5 (bad); their reader twins (clean, or with the old pipeline's verdict). Measure the new W0312 rows with evcmp against the old pipeline.",
+    "Exposed needs provenance per callee parameter: at the caller, a known value's writes through its parameters must map to \u03c3(exposed) of the parameter that gave each place, not to all the places of the run. Today opaque_sigma gives each parameter all places, so the root that W0312 needs is lost.",
+    "Replace the clause of 2.5 'or the value is in the component of the body' with the monotone argument: the summary of this round, plus the union join of exposed and the worklist. Keep Err (no summary) as gives-back. Add the argument and a unit test: a self-form closure (k01) whose exposed is empty at the fixpoint.",
+    "Apps::modes and the `fresh` test in apply_runs key on (value, places). Given::Opaque now carries exposed, so the key must include it. Else a second run of the same value with a larger exposed set is skipped (rt11: z runs h1 with a no-give-back value and h2 with a puts value, and y passes one h to both).",
+    "Correct section 3, 'holes that LENDS closes': only m4 closes through 2.3. m3 and m5 close only with C3.",
+    "C0: add impl-method forms. self: Wrap<T> with a destructured field given to code of a caller (rt14). A method generic U on a generic impl with impl T = u64 and U = &Vec (rt15): check the order of the targs of Callee::Fn for methods (impl parameters vs method parameters) before subst. A wrong order maps U to u64 and places nothing, which is not fail closed.",
+    "C0, item 5 (exposed_if): in apply_runs of a generic caller, keep an entry whose substituted type still names a type parameter of the caller as exposed_if, with the substituted type. Do not turn it into exposed. Then the outer call site is exact, as the user's PRECISE decision requires. As written, a nested generic with T = u64 at the top is over-exposed.",
+    "Places in exposed and the held places in args must go through the same SIG_PLACE_STEPS cut as args. Check that crate::infer::growth_limit counts the new parts (exposed, held args), or a long ring can get a new W0706.",
+    "Name the stage that closes rt10n/rt10, a value forwarded through a callee to code of a caller (ap(x, k) { k(x) } with x = || v), which is a hole of both pipelines. LENDS rule (v) with a Param value is fail closed only on paper: reach_refs of a fn parameter value in the callee is empty. The fix belongs at the caller through Run::via (y knows x), in LENDS or in C2P.",
+    "C2P outline: add frame places (rt12: f(|| &mine) with `a` into a local, a hole of both pipelines, in scope). gives and kept with only interface places cannot express it, so it needs a Frame marker in gives and kept, or a local lend in y. Add the forwarded-value form (rt10n). State what 'apply the lend at the node' means at the caller for a stored value (j2): the caller cannot invalidate y's own reference.",
+    "Size: L. C3, provenance for exposed, the memo key and the impl-method C0 cases come on top of the 220 lines."
+   ],
+   "probes": [
+    "rt09_alias_item_env_bad: a data argument that aliases the env of a no-give-back value at an item call; must stay rejected (W0312 at main or W0301)",
+    "rt09h_held_alias_item_env_bad: the same through a held place of a data argument; must stay rejected",
+    "rt09b_alias_item_env_ok: the reader twin (main FP-IR); record that it becomes clean",
+    "rt07_alias_param_code_bad: depth 0, two aliased parameters, the caller's closure clears one; must be rejected with W0312 (old gives it, ir misses it)",
+    "rt04_held_param_depth0_bad and rt06_held_param_item_bad: a held alias at depth 0 (closure, fn item); must be rejected",
+    "rt02_caller_alias_nested_bad: h clears its own capture w at depth 1; it must keep an error that names w (today W0312, W0403 and W0301)",
+    "rt08_alias_data_plus_env_nested_bad: the task form of rt09; it must keep an error related to the fault",
+    "rt11_memo_two_runs_same_value_bad: one value through two runs that have the same args and different exposed sets; must keep its W0301",
+    "rt14_generic_impl_method_bad: an impl<T> method gives self.x to code of a caller; must be rejected after C0",
+    "rt15_generic_impl_method_targs_bad: a method generic U on impl<T> with T = u64 and U = &Vec; must be rejected (order of the targs)",
+    "rt10n_concrete_fnret_bad / rt10_generic_fnret_bad: a give-back value forwarded through a callee; record it as a hole and name its stage",
+    "rt12_giveback_local_depth0_bad / rt12b: a give-back of a frame place at depth 0; a C2P probe pair",
+    "k01_selfform_exposed_unit: a unit test that the exposed set of the self-form closure (n09) is empty at the fixpoint (2.5 clause)"
+   ],
+   "wrong_claims": [
+    "Section 3 / section 9: 'the held places: m3, m4, m5 close'. Only m4 closes. m3 and m5 (slot is a parameter) need a caller-side alias check that main does not have (rt04: depth 0, Held lent, accepted, faults).",
+    "2.1: 'The caller applies that summary separately' (and the W0312 path for its own values). Main's W0312 does not see changes by the caller's own values through places that the callee gives them (rt07: ir 0 errors, old W0312, faults; call_mut only at the run node).",
+    "2.5: 'or the value is in the component of the body -> gives back', next to the claim that the k series closes. Every closure is in its maker's component, so the two claims cannot both hold.",
+    "2.5 / 2.4: 'Param, ParamResult, Capture, Unknown give back (fail closed)'. For a function parameter value, reach_refs in the callee has no environment places, so exposing it exposes nothing (rt10n stays a hole). This is not new against main.",
+    "Section 4 table, 'T = a closure value: no change (g8)': the give-back form T = fn() -> &Vec (rt10) is a hole of both pipelines, and LENDS does not close it.",
+    "Section 8: 'Size M+ (about 220 lines)'. With the caller-side W0312 part and the fixes above, it is L."
+   ],
+   "user_decisions": [
+    "C2P, the --lib 'stated limit' (a conservative lend for an exported function, which rejects the u2 form as a library). The old pipeline accepts it, so by the brief it is a new language rule and needs the user. Note that LENDS and the existing W0312 already rely on caller-side checks in --lib, so treating --lib like other caller obligations (no extra lend) is the consistent option.",
+    "Where the caller-side W0312 fix for runs (rt07 class) goes: as part C3 of LENDS (required for C1 to be sound), or as its own stage merged before LENDS. It adds W0312 on rows where the old pipeline already gives it (rt07). It also adds W0312 on faulty rows that the old pipeline misses (rt04, rt09h)."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "mcp__memory__memory_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

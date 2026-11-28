@@ -1,0 +1,13 @@
+// A closure captures the scope s and a local by reference; the multi op runs in the scope body.
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        scope { s =>
+            let f = || { n.push(1); let t = s.spawn(|| 3); t.join() + n.len() }
+            let b = c()
+            print(f())
+        }
+        print(n)
+    }
+}

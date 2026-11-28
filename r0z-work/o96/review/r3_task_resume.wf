@@ -1,0 +1,14 @@
+effect Tick { fn tick() }
+fn main() / async {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                s.spawn(|| resume(()))
+            }
+            print(v.len())
+        } } in {
+        tick()
+        print(v.len())
+    }
+}

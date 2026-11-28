@@ -1,0 +1,8 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let f = || w.push(3)
+    let g = || { f(); print(w.len()) }
+    g()
+    print(w.len())
+}

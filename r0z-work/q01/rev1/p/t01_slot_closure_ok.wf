@@ -1,0 +1,14 @@
+// The clause of Run makes a closure that runs `f`, gives it to the handled
+// body through a site local, and resumes. The handled body runs it while
+// Note is live. Clean.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() {
+    let slot = || print(0)
+    handle Run { fn run(f) { slot = || f(); resume(()) } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            run(|| note(2))
+            slot()
+        }
+    }
+}

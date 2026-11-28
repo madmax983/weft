@@ -1,0 +1,3 @@
+// T = &Vec; the value writes w through its capture, not through its parameter.
+fn ap<T>(x: T, k: fn(T)) { k(x) }
+fn main() { let w = [1]; let z = [5]; ap(&z, |r| { w.push(2); print(r.len()) }); print(w.len()) }

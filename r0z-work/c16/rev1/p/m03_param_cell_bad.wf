@@ -1,0 +1,12 @@
+// M2 attack: the make of k writes the cell of a parameter in a handled body; the run after the handle runs it.
+effect Run { fn run(g: fn()) }
+fn go(k: fn()) {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let h = || print(0)
+        k = || run(h)
+        k()
+    }
+    k()
+}
+fn main() { go(|| print(1)) }

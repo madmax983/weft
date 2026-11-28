@@ -1,0 +1,24 @@
+// a12 channel. The outer keep is performed by a callee with a print closure;
+// the Note closure goes to an inner keep that runs it before its resume.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn give(g: fn()) / GN { keep(g) }
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+            fn keep(f) { f(); resume(()) }
+        } in {
+            give(get())
+        }
+        give(|| print(7))
+    }
+}

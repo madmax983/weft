@@ -1,0 +1,3 @@
+// generic T behind a reference given to code of a caller (T = &Vec)
+fn ap<T>(x: T, k: fn(&T)) { k(&x) }
+fn main() { let w = [1]; let a = w.get(0); ap(&w, |r| r.clear()); print(a) }

@@ -1,0 +1,10 @@
+effect C { multi fn c() -> bool }
+fn main() {
+    handle C { fn c() { resume(true); resume(false) } } in {
+        let n: Vec<u64> = Vec.new()
+        let o: Option<fn() -> usize> = Some(|| n.len())
+        let b = c()
+        n.push(1)
+        match o { Some(g) => print(g()), None => print(99) }
+    }
+}

@@ -1,0 +1,7 @@
+// direct twin of r18e: the closure clears u itself while its capture p points into w
+fn main() {
+    let w = [1, 2]
+    let p = &w
+    let cl = |u: &Vec<u64>| { let a = p.get(0); u.clear(); print(a) }
+    cl(&w)
+}

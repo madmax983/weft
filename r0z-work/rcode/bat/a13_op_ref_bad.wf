@@ -1,0 +1,9 @@
+effect Ask { fn ask() -> &u64 }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    handle Ask { fn ask() { resume(&w[0]) } } in {
+        mid(|x| { let r = ask(); x(); print(r) }, || w.push(3))
+    }
+}

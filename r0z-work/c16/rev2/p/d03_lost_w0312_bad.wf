@@ -1,0 +1,26 @@
+// rev2: a01_bad (W0301) and the f14 miss of k02 (old W0312 only, real).
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn mid(h: fn(), f: fn()) / async {
+    scope { s => s.spawn(f) }
+    scope { s => s.spawn(h) }
+}
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        let r = &v[0]
+        c()
+        print(r)
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a = &w[0]
+    mid(|| print(a), || w.push(2))
+    outer()
+}

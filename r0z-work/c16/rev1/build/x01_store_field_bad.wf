@@ -1,0 +1,14 @@
+effect Run { fn run(g: fn()) }
+struct H { f: fn() }
+fn noop() {}
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let k = || run(|| print(w[0]))
+    k() }
+fn main() {
+    let h = H { f: noop }
+    handle Run { fn run(g) { h.f = g
+        resume(()) } } in { give() }
+    let x = h.f
+    x()
+}

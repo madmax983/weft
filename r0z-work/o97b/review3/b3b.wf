@@ -1,0 +1,13 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct P { a: fn(u64), b: fn(u64) }
+struct S { f: fn(u64) / Aux }
+fn helper(n: u64) / Aux { aux() }
+fn work(n: u64) { tick() }
+fn st(p: P) -> S {
+    let y = p.a
+    S { f: y }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    let s = st(P { a: helper, b: work })
+    print(1) } } }

@@ -1,0 +1,15 @@
+// rev2 w03 family: the clause stores g in an outer cell; g reads a local of give (maker form); run after the handle.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let c = mk_cap(|| print(w[0]))
+    c() }
+fn outer() {
+    let saved = || print(1)
+    handle Run { fn run(g) { saved = g
+        resume(()) } } in { give() }
+    saved()
+}
+fn main() { outer() }

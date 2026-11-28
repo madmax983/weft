@@ -1,0 +1,170 @@
+[
+ {
+  "type": "result",
+  "key": "v2:ea9721c5ab8ee5cd300f33fdb78f99e62ef01a03063e8fd4d21c0075749090f3",
+  "agentId": "ab7dd5070c7b60955",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "summary": "As written, R-CODE' is blocked: six programs pass S1-S4, C1-C3 and T1-T6, fault at run time, and are held on main only because R-CODE keeps the old pipeline in charge (four confirmed with the main binary, two predicted).\nThe cause is not in the code g. It is in the frame around the spawn: the item form `s.spawn(|| twice(f))` has open holes on main, and the claim \"g(f) equals the item form\" imports them.\nTransparent code itself held: I found no state that T1-T6 let through, and the IR statement, rvalue and terminator kinds are covered.\nWith a strict frame refusal (S5 in the changes) the rows 93 and 94 still close: `mid` of c09, j01, e03 and g05 is exactly that frame.\nI ran about 50 faulty programs with that minimal frame; the IR facts of main reject each one.\nRisk 1 is nil for the caller: `two_runs` is called only from `templates::task_start`, and no summary reads it, so the caller facts on main today are the caller facts of the stage. Only the second node in `mid` is new.\nRisk 2 is real: the emit contexts with copies use a program in which a copied call of F is gone, so C1 can pass with no site left. Today only TASK_CODE at the copy keeps such a program pending.\nDesigner findings confirmed: P2 (`p/b6_t`) is held on main; `p/e1b` is accepted by both pipelines and faults.\nD2 confirmed: `k05_value_writes_ok` runs clean, and the old W0403/W0405 is the worst way of two function arguments. The class also loses old W0401 and W0312 on clean programs.\nNot checked: the fact oracle on programs newly in scope (the main binary checks nothing for a pending program), and new errors at the second node in `mid`.\nMy files are in /home/user/weft-work/rcode/review/ (shared with other reviewers); the key ones are in /home/user/weft-work/rcode/review/redteam/.",
+   "blockers": [
+    {
+     "title": "B1: another task of a function parameter in mid (slot order by parameter index)",
+     "detail": "`fn mid(g, h, f) { scope { s => s.spawn(f) }; scope { s => s.spawn(|| g(h)) } }` with `let a = &w[0]; mid(|x| x(), || print(a), || w.push(2))`. At run time f pushes first, then h reads `a`: the oracle reports a read of a freed cell on both engines. `facts main` puts the task slots in parameter order (t1 for h at n23..n25, t2 for f at n26..n27), so the read comes before the write and the IR facts find no error. The old pipeline rejects it (W0301, W0312), so main holds it. The second spawn passes S1-S4, and the one site is the transparent literal `|x| x()`, so the stage accepts it. The same happens when the other task comes through a callee (`par(f)`, file b1b). With the parameters in run order the IR gives W0301 (review/s5e_same_order.wf), which confirms the cause.",
+     "program": "/home/user/weft-work/rcode/review/redteam/b1a_slot_order_plain_then_code_bad.wf",
+     "confirmed": true
+    },
+    {
+     "title": "B1 variant: the other task starts in a callee of mid",
+     "detail": "`fn par(f: fn()) / async { scope { s => s.spawn(f) } }` and `mid(g, h, f) { par(f); scope { s => s.spawn(|| g(h)) } }`. mid has one Spawn terminator, so a count of spawns in mid does not catch it. Main: fallback, IR facts no error, old W0301 and W0312, oracle dangling read.",
+     "program": "/home/user/weft-work/rcode/review/redteam/b1b_slot_order_callee_task_bad.wf",
+     "confirmed": true
+    },
+    {
+     "title": "B2: a task that a closure of mid starts writes while the value runs (issue #78 item 2 in the g(f) form)",
+     "detail": "`mid(g, f, v: &Vec<u64>) / async, mut(v) { scope { s => let k = || s.spawn(|| v.clear()); k(); s.spawn(|| g(f)) } }` with `mid(|x| x(), || print(w.len()), &w)`. Oracle: data race. Main: fallback, IR facts no error, old W0312 and W0405. The spawn of `|| g(f)` passes S1-S4 (the other spawn is in closure k), and the site is transparent. The item form (`s.spawn(|| f())`) is still an open hole on main in scope (redteam/old2_main_hole_78_item.wf), so the stage would move this program from held to HOLE.",
+     "program": "/home/user/weft-work/rcode/review/redteam/b2a_closure_task_writes_bad.wf",
+     "confirmed": true
+    },
+    {
+     "title": "B2 variant: the task is joined, then another task writes while mid runs g(f) directly",
+     "detail": "`scope { s => let t = s.spawn(|| g(f)); t.join(); s.spawn(|| v.clear()); g(f) }`. S2 looks only at the task closure, so the direct `g(f)` in the scope body is not seen. Main: fallback, IR facts no error, old W0312 and W0405, oracle data race.",
+     "program": "/home/user/weft-work/rcode/review/redteam/b2b_join_then_direct_bad.wf",
+     "confirmed": true
+    },
+    {
+     "title": "B3: a scope with a writing task inside the task closure c0",
+     "detail": "`s.spawn(|| { scope { s2 => s2.spawn(|| v.clear()); g(f) } })`, and the same with a closure `k` that spawns (file b3b). Main: fallback, IR facts no error, old W0312 and W0405, oracle data race. The design puts T2 (no body inside) on the code g, but not on c0. I could not check whether S2 or R-INNER refuses these two; the design text does not exclude them, so this is a prediction.",
+     "program": "/home/user/weft-work/rcode/review/redteam/b3a_inner_scope_in_task_bad.wf",
+     "confirmed": false
+    }
+   ],
+   "changes": [
+    "S5 (new, mandatory; closes B1, B2, B3): the frame of the spawn. Let U be each body whose unit root is F. R-CODE stays unless all of these hold. (a) U is only the root body of F, scope bodies, and the body of c0: no other closure, no handled body, no clause, no `sim.run` or `with_timeout` block, and no body inside c0. (b) The spawn is the only Spawn terminator in U, and U has no Fork, Join or Detach. (c) The only Call in the body of c0 is the call of the code. Each other Call in U is an extern function with no function-typed parameter (or U has no other Call: the rows need none). (d) F has exactly two parameters whose type can hold a function (`props::ir_has_fns`): pg and the value parameter pf. Neither is used in U but as an operand of the closure literal c0. Test by the summary where possible, not only by syntax: b1b has the second task in a callee.",
+    "S2 stronger (mandatory): the value of capture kf at the node is exactly `{FnVal::Param(pf)}` with pf a parameter of F and pf != pg. A local closure of mid as the value keeps R-CODE, so its facts on main today (review/m1_*, m2_*: W0302, W0403, W0405 from the IR) do not change.",
+    "Copies (mandatory, risk 2): `code_clear` returns false in each emit on an instantiated program: the second emit after OP_KEPT or GIVES_BACK in `factgen/mod.rs`, `rest_view`, `kont_view`, and the second pass of `components_built`. `Inst.p` is a clone of the original with each copied call replaced in place, so the C1 walk does not see a copied site. This equals main today, where R-CODE always refuses. Do not rely on TASK_CODE at the copy.",
+    "T3: add the rule that the result type of the code is plain data. Section 4 cites it, but T3 does not state it. T6 stops `|x| x`, but not a `Const::Fn` item as the result.",
+    "T6: also refuse `UnwindValue` with `OnAbort` and `UnwindKont` in the code. A linear plain parameter with `on abort` runs an item when the frame of the code unwinds, and T5 lists only terminators.",
+    "Section 4 item 3: remove the argument \"the item form is in scope, so the facts are full\". The item form has open holes on main (#78 item 2, the slot order of two task parameters, #104). The argument must be: the minimal frame of S5, plus the caller facts of main.",
+    "Section 5 table: the row \"the call of mid in a multi handled body: full facts\" is wrong. It is a refusal (T1). Add a refusal probe for it.",
+    "D2 and the ledger: the lost-clean class is wider than W0403 and W0405. Old W0401 (an `rc` capture, review/redteam/rc1_code.wf) and old W0312 (review/redteam/lc2_lost_clean_w0312_ref_param.wf passes S5; lc1_lost_clean_w0312.wf does only without S5) also go away on clean programs. Each needs a signed entry.",
+    "Gate: run each file of /home/user/weft-work/rcode/review/redteam/ and the about 50 minimal-frame bad programs of /home/user/weft-work/rcode/review/ (a*, b*, n*, o*, p*, q*, s*, u*, v*, x1_ to x4_) with ev.sh against main. None may go from held or rejected to accepted."
+   ],
+   "probes": [
+    "r10_other_task_param_bad / _ok: redteam/b1a (a plain task of another parameter before the code task); R-CODE stays by S5(b,d); the bad twin stays held.",
+    "r11_callee_task_param_bad: redteam/b1b (`par(f)` then the code task); R-CODE stays by S5(c,d).",
+    "r12_closure_task_writes_bad / _ok: redteam/b2a (#78 item 2 in the g(f) form); R-CODE stays by S5(a).",
+    "r13_join_then_direct_bad: redteam/b2b (task joined, another task, then a direct `g(f)`); R-CODE stays by S5(b,d).",
+    "r14_inner_scope_in_task_bad, r15_inner_closure_task_bad: redteam/b3a, b3b (a body inside c0); R-CODE stays by S5(a).",
+    "r16_local_value_ok / _bad: review/m1_local_once_*, m2_local_ref_* (the value is a local closure of mid); R-CODE stays by the stronger S2; the verdicts of main do not change.",
+    "r17_copied_site_bad / _ok: redteam/c1_copied_site_caps_bad, c2_copied_site_transparent (mid performs an operation that the handler of main gets as a function value, so the call is copied); the program keeps the fallback with and without TASK_CODE.",
+    "r18_handled_site_ok: `handle .. in { mid(|x| x(), f) }`; the literal has a `Cap` capture, so R-CODE stays.",
+    "r19_code_result_fn_ok: the code gives back a function item (`g: fn(fn()) -> fn()`); R-CODE stays by T3.",
+    "k09_ref_param_ok / _bad: review/u5_clean_ref_param (mid writes `v` after the task; old W0312, lost-clean) and review/n6_mid_writes_param_task (the write is in the scope; W0405 in scope).",
+    "k10_value_before_write_bad: review/u1_mid_mut_before (mid pushes through `&w` before the task, f reads a reference into `w`); W0301 and W0312 in scope.",
+    "k11_rec_literal_bad: review/p2_rec_lit_once, p2b_rec_lit_ref (mid calls itself with a literal); W0502 and W0301 in scope.",
+    "k12_outer_bad: review/o4_outer_once, o5_outer_ref (`outer(f) { mid(|x| { x(); x() }, f) }`); W0502 and W0301 in scope.",
+    "k13_on_task_bad: review/a12_on_task, x1_two_calls_par (the call of mid on a task of main); W0405 in scope.",
+    "k14_chain_bad: review/q3_chain_code (four runs, a fault that needs three); W0301 in scope.",
+    "k15_abort_between_bad: review/o6_abort (the code aborts after the first run; a linear value with `on abort` reads a dangling reference); W0301 in scope.",
+    "k16_rc_ok: redteam/rc1_code (an `rc` capture on the task; old W0401, lost-clean); it must run clean on several worker counts with the facts of the stage."
+   ],
+   "wrong_claims": [
+    "Sections 3.1 and 4 item 3: \"g(f) on the task is the same as the item form, which is in scope since Z9a, so the facts are full\". The item form has open holes on main in scope: #78 item 2 (redteam/old2_main_hole_78_item.wf, review/i78_2b_item.wf) and the slot order of two task parameters (redteam/old1_main_hole_slot_order_item.wf). B1 to B3 are these holes in the g(f) form.",
+    "Section 2: \"each P1 to P4 program has code g that has captures, or more than one value, or code that the call site does not know\". True, but P1 to P4 is not the whole list: B1 to B3 have transparent code and one value.",
+    "Section 5 table: \"the call of mid in a multi handled body: full facts\". A closure literal in a handled body gets a `Cap` capture even if it performs nothing (`weft-main ir review/o2_multi.wf`: `closure c1 .. captures [Cap _1]`), so T1 fails and R-CODE stays. This is fail-closed.",
+    "Section 3.1: \"the test reads only the IR program, so it is the same in each emit context\". The contexts with copies use the instantiated program, where a copied call of F is gone. C1 can then pass with no site left (`instantiate::instantiate_mode`: `p: orig.clone()`; `factgen/mod.rs`: the second emit, `rest_view`, `kont_view`, `components_built`).",
+    "Section 4 item 2 cites \"T3: unit or plain result\" for the code. T3 as written has no rule for the result type of the code.",
+    "Section 4 last paragraph, risk 1: the designer could not prove that the caller facts stay the same. They do: `two_runs` is used only at templates.rs 7578, and the summaries do not read it. (This one is in the design's favour.)"
+   ],
+   "user_decisions": [
+    "D1 (from the design): keep #101 open and keep R-CODE for code with captures. With S5 the stage closes the two rows only for the minimal frame of mid. Is that enough, or is the root work wanted first (#101, #78 item 2, the slot order)?",
+    "D2 (from the design, wider): the lost-clean entries need a reviewer's signature, and the class includes old W0401 and old W0312, not only W0403 and W0405.",
+    "D3 (new): a hole of main in scope that I did not find in the issues: two tasks of two function parameters, one after the other, in the reverse order of the parameters (`fn mid(h, f) { scope { s => s.spawn(f) }; scope { s => s.spawn(h) } }`, redteam/old1_main_hole_slot_order_item.wf). Main accepts it, the old pipeline gives W0312, and both engines fault. Does it get its own issue, or go to #78?",
+    "D4 (new): `redteam/old3_main_hole_code_literal_on_task.wf` (the form of `p/e1b` on a task: a literal with a reference across `x()` inside the task closure) is in scope on main, both pipelines accept it, and it faults. It has the root of #101; note it there or file it with `p/e1b`."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:6a2d4a0f536496b334212c454a8d66bbd3d8f0a356f2b4e0eb60ad609f12f901",
+  "agentId": "af3dcf8882901e646",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [
+    {
+     "title": "Issue #78 item 2a in the g(f) form goes from held to HOLE (a closure of mid starts a second task on the scope)",
+     "detail": "Program: mid(g, f, v: &Vec) / mut(v) { scope { s => let k = || s.spawn(|| v.clear()); k(); s.spawn(|| g(f)) } }, main: mid(|x| x(), || print(w.len()), &w). Shown with the main binary: the only reason is TASK_AGAIN (R-CODE); the ir facts find no error (the errors shown are the old ones, W0312 and W0405); the run is a data race. So main rejects it through the fallback. S1 to S4, C1 to C3 and T1 to T6 hold by reading (they look only at the spawn of g(f), its closure and the call site). The two-node item twin (/home/user/weft-work/rcode/review/p78_2a_twice_item.wf: s.spawn(|| twice(f)) after k()) is in scope on main with no error and faults, so the second node does not find it. The last step (the stage accepts) is a reading of the conditions, not a run. The root is old (#78 item 2, `tasks::task_hows` has no task of k), but the ship rule counts the program: main rejects, the stage accepts.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/rcode/review/v78_2a_code_bad.wf"
+    },
+    {
+     "title": "Issue #78 item 2b in the g(f) form goes from held to HOLE (the task of g(f) is joined, then another task runs while mid runs g(f) as plain code)",
+     "detail": "Program: scope { s => let t = s.spawn(|| g(f)); t.join(); s.spawn(|| v.clear()); g(f) } with the same main. Main binary: only TASK_AGAIN, no ir error, old W0312 and W0405, data race. The conditions hold by reading (S2 reads only the closure of the spawn; the plain g(f) is another node). The two-node item twin (/home/user/weft-work/rcode/review/p78_2b_twice_item.wf) is in scope on main with no error and faults. The design names only item 1 of #78 (S2, `via_only`); item 2 is not covered. General cause: section 4 point 3 says that g(f) equals the item form that is in scope since Z9a, but that form has open holes on main, and today the worst way of the old pipeline (W0312, W0403, W0405) hides each of them in the g(f) twin.",
+     "confirmed": true,
+     "program": "/home/user/weft-work/rcode/review/v78_2b_code_join_bad.wf"
+    }
+   ],
+   "changes": [
+    "Add S5: in F (each body of it), the code parameter pg and the value are used only as the captures of spawn closures of the form || g(f). No plain run, no other call argument, no store. This refuses the #78 item 2b twin, the item 1 forms and the recursion forms. Rows 93 and 94 keep the form.",
+    "Add S6: the scope capability local of the scope of the spawn is used only by the Spawn and ScopeWait terminators of that scope body. No closure captures it (in the 2a twin the closure k has `Kept _1`, the ScopeCap). A stronger form is also good: F has no closure other than the spawn closures of the form.",
+    "Before the build, make the twin table with the main binary: each open hole of the family 'a callee whose task runs its parameter' (#78 items 1 and 2, #104 x04 and x05, the late-timeout class, #101) in the g(f) form with transparent code. Each row must be 'the ir facts of main reject it' or 'refused by a named condition'. I tried about 45 twins (files in rcode/review); only the two blockers were lost.",
+    "`code_sites::clear` must not walk the program of a view. In the second emit (`factgen::run`, mod.rs 4641 to 4679) `em.p` is `inst.built`, where a copied call of F is no `Callee::Fn(F)` terminator. Walk the base program, or count each copied call site of F (`Instantiated::sites`, `body_sites`) as not clear. Today only TASK_CODE of the copy keeps c04_copy_site_bad in the fallback; the stage must not depend on that. This needs plumbing from `run` to `Em` (more than the 40 lines of templates.rs). Agree it with C16 (third view) and with Z3b, Z6C, Z4C (instantiate.rs).",
+    "Write T5 and T6 as a whitelist of terminator, statement and rvalue kinds (today `Assert`, `IterNext`, `StmtKind::OnAbort(FnId)`, `Consume`, `Rvalue::Iter`, `ClosureIs` are not named). Add: the result type of the code is plain data; the code has exactly one parameter of function type (the one that gets the value); a constant argument is not `Const::Fn`. The last two close P3 with a literal of mid as a second value at the door (x01, x20, n01 to n03: main rejects them today only by W0403, W0405, W0312, W0401).",
+    "The summary of mid is made again from the facts with the second node (callgraph.rs 502 to 504 calls `factgen::emit_parts`; templates.rs 5484 adds the second node to `run_nodes`). So the build must compare, for each k probe and both rows, the signature of mid (`weft-gate sigdiff`) and `facts FILE main` between the main binary and the stage binary, and explain each difference.",
+    "Pending notes stay over the iterations of the summary fixpoint (thread-local `UNMODELED` in clause.rs; callgraph.rs does not clear it). `code_clear` must be true in each iteration where R-CODE matches, or the rows do not close. Check `check --reasons` on rows 93 and 94: no note.",
+    "Ledger: the stage has two lost-clean classes, not one: old W0403 and W0405 (k05) and old W0312 for a value that reads what mid changes before or after the scope (s03_before_scope_write_ok). Both exist on main for the sibling forms (k05_plain_call, s04, s05: in scope, no ir error, the same old codes, clean runs; ledger lines 9846 and 9960 are the signed class of R0f). Each entry needs the signature of a reviewer.",
+    "Correct the text: the T rules refuse `x(a + 1)` (see wrong claims), and section 3.3 'no change of the analysis' is a statement about the code only. Size is M, not S to M."
+   ],
+   "probes": [
+    "r10_scope_closure_task_bad (v78_2a_code_bad): a closure of mid starts a second task on the scope; S6 refuses it; the old pipeline rejects it, data race",
+    "r11_join_then_plain_bad (v78_2b_code_join_bad): the task of g(f) is joined, another task starts, mid runs g(f) again; S5 refuses it",
+    "r12_copy_site_bad, r12_copy_site_ok (c04, c05): a local handler serves an operation of mid, so the call gets a copy; the bad twin keeps the fallback and the old errors",
+    "r13_code_computed_arg_ok (t01_print_code): the code calls x(a + 1); refused by T (a `Temp(Callee)` copy of the parameter)",
+    "r14_own_literal_second_value_bad (x01, n01): mid gives its own literal as a second function argument; refused by the one-function-parameter rule",
+    "k09_task_calls_code_twice_ok and _bad (x02, x03): the task closure is { g(f); g(f) } with the code |x| x(); W0301 and W0502 in scope",
+    "k10_arg_order_bad (x04): g(1, f) with |n, x| { x(); x() } and a `once` f; W0502",
+    "k11_outer_value_ok and _bad (m06, m07, m08): outer(f) calls mid(literal, f); main gives a `once` f or a value with state; W0502, W0301 at main",
+    "k12_loop_spawn_bad (m03) and k13_on_task_bad (m05): a spawn in a loop in mid; mid on a task of main with a write of main; W0405",
+    "k14_multi_outer_bad (q01): the call of mid after a `multi` perform in a handled body of outer; W0301, W0405",
+    "k15_before_after_write_ok (s03): mid clears v before the scope and pushes after it, f reads; in scope, no error, lost-clean (old W0312), fo.sh must pass",
+    "k16_inner_item_bad (x06) and k17_wrap_literal_bad (x16, x17): s.spawn(|| inner(g, f)) and s.spawn(|| g(|| { f(); f() })); in scope with the error or refused, never accepted",
+    "sig_mid_same: for each k probe, the signature of mid and the facts of main are the same on main and on the stage, or each difference has a reason",
+    "rows_no_note: `check --reasons` on c09_cc_during_ok and j01_again_ok gives no note; both pass fo.sh with the task cover on both engines"
+   ],
+   "wrong_claims": [
+    "Section 4 point 3: 'g(f) with transparent code is the item form s.spawn(|| twice(f)), in scope since Z9a, so the facts are full'. The item form has open holes on main (#78 item 2a and 2b: p78_2a_twice_item.wf and p78_2b_twice_item.wf are in scope, no error, data race). The old pipeline rejects their g(f) twins today, so the stage loses them.",
+    "S2: 'issue #78 item 1 stays behind R-CODE' is true, but item 2 of #78 passes S1 to S4.",
+    "Section 3.3: 'No change: the analysis ... The caller side stays as it is'. The summary of a function body is made from the emitted facts in the fixpoint (callgraph.rs 502 to 504), so the summary of mid is made again with the second node. The runs part does not read the second node (templates.rs 5449 to 5486), but `run_nodes` gets it. It is a prediction, as section 4 says, not a fact.",
+    "Section 3.2: 'calls of its function parameters with plain arguments'. `x(a + 1)` lowers to `_7 = copy _2` (a `Temp(Callee)` local of function type) and `call (copy _7)(move _8)` (`weft-main ir` on review/t01_print_code.wf). T4, T5 and T6 refuse it. Only a local or a constant as argument passes.",
+    "Risk 2: 'the build must check that em.p is the whole program'. It is not, in the second emit: `inst.built` has copies in place of calls (`check --reasons` on c04_copy_site_bad.wf gives 'with the copies of the callees: pending: ... TASK_AGAIN' and TASK_CODE).",
+    "D2 is not a decision of the user. The class (the worst way of the old pipeline for code of a caller that the node knows) is signed on main (ledger lines 9846, 9960); it needs a reviewer signature. And k05 is not the only kind: old W0312 is lost too (s03).",
+    "Section 5, the library row: 'with no body of mid it has the worst way of a foreign function'. A package is analyzed with the units of its dependencies as one program (`weft_sema::analyze(&pkg.units, ..)`, weft-cli lib.rs 391), so the body is there and the walk sees each call site. The result of the row is still correct.",
+    "T3 does not state the result type of the code. T6 covers it only in an indirect way (a copy of the parameter into `_0`)."
+   ],
+   "user_decisions": [
+    "D1 (the designer is correct that it is the user's): this stage closes rows 93 and 94 with a whole-program test and keeps #101 open. Code with captures (`i01_code_ref_across_param_ok`, the natural 'policy parameter' form of census2/out-G.md) keeps the fallback, so R-CODE still stands between R0z and 0 fallbacks. The census planned the root fix (SUPPORT-L), which closes the rows, the no-task hole fo12 and makes this stage's code dead. Narrow stage now, or the root fix first?",
+    "With S5 and S6 the stage accepts only a thin mid (the scope, the spawn of g(f), and own code around the scope). Is a refusal that narrow acceptable for two census rows? The other choice is to close #78 item 2 first.",
+    "For information, no language rule: the pipeline that decides a function now depends on each call site in the program. A user closure with a capture at one call puts the whole program back to the old pipeline, where the old worst way (W0403, W0405, W0312) can reject a call that was accepted before."
+   ],
+   "summary": "GO-WITH-CHANGES. The stage needs two more conditions (S5, S6) before the build; without them two programs go from held to HOLE.\nCause: confirmed. Both rows have only TASK_AGAIN from R-CODE (templates.rs 7587, 7808 to 7823). Each function, flag and file that the design names is real.\nDesigner's finds: confirmed with the binary. P2 (b6_t) is held on main; e1b and e1c are accepted by both pipelines and fault; fo12 is a HOLE on main. A new one: c02_direct_task_bad (the task form of e1b) falls back, the old pipeline accepts it, it faults.\nBlockers: the g(f) twins of #78 item 2a and 2b pass S1 to S4, C1 to C3, T1 to T6. Main rejects them only through the old pipeline (W0312, W0405); the ir facts find nothing; their two-node item twins are in scope on main and fault. The stage's verdict is my reading of the conditions; no stage binary exists.\nTransparent code: about 45 other attacks are all rejected by the ir facts of main (loop bound, zero runs, `once`, two tasks, recursion, outer chain, `multi`, own literals, Rc, #104 forms, linear values). I found no hole in T1 to T6.\nRisk 1 is real: the summary of mid is made again from the facts with the second node. The build must compare signatures and caller facts.\nRisk 2 is real: the second emit runs on a program with copies. Today only TASK_CODE keeps c04 in the fallback; `clear` must use the base program.\nFalse positives: none found. Local values of mid that write are already rejected by the ir facts on main (W0403, W0405, W0302).\nD2: the old W0403 and W0405 on k05 is a false positive (clean on 3 configurations; sibling forms are accepted on main). A second lost-clean class exists (old W0312).\nInterplay: no other stage changes `two_runs` or `task_start`. The shared point is the views (C16, Z3b, Z6C, Z4C in instantiate.rs and `factgen::run`).\nSize is M. The fact oracle on the rows cannot be checked before the build. Other reviewers also write in rcode/review; my files are x*, y*, z*, c0*, e01, m03 to m14, n01 to n04, o*, q*, s*, t01, h01 to h03, k05_*, p78_*, v78_*. Memory had no notes."
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Read",
+   "Bash",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

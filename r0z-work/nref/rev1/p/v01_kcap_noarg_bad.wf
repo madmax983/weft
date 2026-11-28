@@ -1,0 +1,7 @@
+// rev1: a local closure of g captures h and v, holds a reference into v across its task of h.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = || { let r = &v[0]; scope { s => s.spawn(h); () }; print(r) }; k() })
+}

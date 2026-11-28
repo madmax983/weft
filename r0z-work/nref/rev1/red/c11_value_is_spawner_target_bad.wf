@@ -1,0 +1,7 @@
+// red: the spawner value does not hold a reference; it pushes the Vec itself while its task (the known value) reads.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || print(v[0])
+    apply(|| { let k = |f: fn()| { scope { s => s.spawn(f); v.push(5) }; () }; k(h) })
+}

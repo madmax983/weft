@@ -1,0 +1,9 @@
+// red: the closure takes an rc handle from a call (a clone of a body handle through a reference param is refused: use an item that returns the handle the body gives as a value? no: through a by-value copy of n). The value pushes to a body Vec through a ref param of an item.
+struct R { items: Vec<u64> }
+fn apply(f: fn()) { f() }
+fn push_to(v: &Vec<u64>) { v.push(9) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || push_to(&v)
+    apply(|| { scope { s => s.spawn(h); print(v[0]) }; () })
+}

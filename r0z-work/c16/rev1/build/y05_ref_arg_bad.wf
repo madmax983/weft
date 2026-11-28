@@ -1,0 +1,15 @@
+effect Look { fn look(x: &i64) }
+fn give(w: &Vec<i64>) / Look { let k = || look(&w[0])
+    k() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let keep = Vec.new()
+    handle Look { fn look(x) { v.clear()
+        resume(()) } } in {
+        let r = &v[0]
+        give(&v)
+        print(r)
+    }
+}
+fn main() { outer() }

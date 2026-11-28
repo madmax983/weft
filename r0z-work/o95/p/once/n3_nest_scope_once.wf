@@ -1,0 +1,10 @@
+effect Tick { fn tick() }
+effect Look { fn look() }
+fn main() / async {
+    handle Look { fn look() { resume(()) } } in {
+        scope { s =>
+            handle Tick { fn tick() { resume(()) } } in { tick()
+                look() }
+        }
+    }
+}

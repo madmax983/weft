@@ -1,0 +1,8 @@
+// rev1: a local closure of g captures the known value and gives it to an item that spawns it, while it holds a reference into v.
+fn apply(f: fn()) { f() }
+fn par7(f: fn(), n: u64) { scope { s => s.spawn(f); () }; print(n) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = || { let r = &v[0]; par7(h, 1); print(r) }; k() })
+}

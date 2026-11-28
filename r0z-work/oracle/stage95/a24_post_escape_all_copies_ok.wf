@@ -1,0 +1,21 @@
+effect E { fn e(x: u64) }
+effect M { fn m() }
+effect Tick { multi fn tick() }
+fn work() / E {
+    let g = || e(9)
+    handle Tick { fn tick() { resume(()) } } in {
+        handle E { fn e(x) { print("in", x)
+            resume(()) } } in {
+            handle M { fn m() { resume(())
+                g() } } in {
+                tick()
+                e(1)
+                m()
+            }
+        }
+    }
+}
+fn main() {
+    handle E { fn e(x) { print("out", x)
+        resume(()) } } in work()
+}

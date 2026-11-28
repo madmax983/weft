@@ -1,0 +1,3 @@
+// generic: a reference that code of a caller gives back from one part of a T pair, then code of a caller gets the other part (T = u64)
+fn ap<T>(p: (T, T), g: fn(&T) -> &u64, k: fn(T)) { let (a, b) = p; let r = g(&a); k(b); print(r) }
+fn main() { ap((1, 2), |x| x, |n| print(n)) }

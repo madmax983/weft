@@ -1,0 +1,12 @@
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn keep(rs: &Vec<&u64>, x: &u64) { rs.push(x) }
+fn main() {
+    let w = [1]
+    let u = [5]
+    let h = || w.push(2)
+    let q0 = &u[0]
+    let k = || print(q0)
+    apply(|| { let q = &w[0]; k = || print(q); scope { s => s.spawn(h) }; () })
+    k()
+}

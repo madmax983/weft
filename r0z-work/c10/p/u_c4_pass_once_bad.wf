@@ -1,0 +1,7 @@
+fn y(n: u64, f: fn(fn())) / async { f(|| f(|| print(n))) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn mid(f: fn(fn())) / async { y(2, f) }
+fn main() / async {
+    let v = [1]
+    mid(|g| { take(v); g() })
+}

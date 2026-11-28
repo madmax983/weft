@@ -1,0 +1,9 @@
+struct C { k: u64 }
+fn mid(g: fn()) { g() }
+fn main() {
+    let c = C { k: 0 }
+    let x = || c.k += 1
+    let y = || print(c.k)
+    mid(|| { x(); y() })
+    print(c.k)
+}

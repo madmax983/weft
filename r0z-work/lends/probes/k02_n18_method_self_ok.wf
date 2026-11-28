@@ -1,0 +1,5 @@
+// LENDS probe (clean twin).
+// c10 probe (the definition side, the verdict of main stays): a recursive method with `self` (main rejects this clean program today, from the `ir` facts).
+struct S { n: u64 }
+impl S { fn y(self, f: fn(fn())) / async { if self.n > 0 { f(|| S { n: self.n - 1 }.y(f)) } } }
+fn main() / async { S { n: 2 }.y(|g| g()) }

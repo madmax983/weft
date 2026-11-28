@@ -1,0 +1,5 @@
+// The merge in the middle gives w only to the environments of values that give nothing back: no W0312 expected.
+fn z(u: &Vec<u64>, v: &Vec<u64>, h: fn(fn(), fn())) { h(|| print(u.len()), || print(v.len())) }
+fn y(v: &Vec<u64>, u: &Vec<u64>, h: fn(fn(), fn())) { let a = v.get(0); z(u, v, h); print(a) }
+fn y2(w: &Vec<u64>, h: fn(fn(), fn())) { y(w, w, h) }
+fn main() { let x = [1, 2]; y2(&x, |p, q| { p(); q() }) }

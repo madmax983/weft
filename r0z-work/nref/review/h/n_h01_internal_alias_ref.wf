@@ -1,0 +1,10 @@
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn both(a: &Vec<u64>, b: &Vec<u64>) { let q = &a[0]; b.push(1); print(q) }
+fn main() {
+    let v = [1, 2, 3]
+    let m = &v
+    let h = || { let q = &m[0]; v.push(1); print(q) }
+    apply(|| { scope { s => s.spawn(h) }; () })
+
+}

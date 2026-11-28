@@ -1,0 +1,110 @@
+[
+ {
+  "type": "result",
+  "key": "v2:00af4b39875bd871f046b4334d5cad8020ed69efc1024a35976330c7928d9431",
+  "agentId": "a721bb21844a23ff6",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [],
+   "changes": [
+    "Name D4 as affected, not only A3. `FrameFacts::site` is read by `check_abort` (facts.rs:3571, through `passed_down`) and by `enter` (facts.rs:1825, `site_of(last)` for a clause that the clause frame starts). Add D4 probes for both forms: /home/user/weft-work/o96/review/d4_f1_post_abort.wf (the clause performs an aborting operation after the scope; a linear value is live in the site frame) and /home/user/weft-work/o96/review/d4_f2_pre_abort_nh.wf (the same after a quiet nested handle, before the resume). Both are in scope on main and fail A3 today. Add two mutations: `may_abort` removed at `Post` (form 1) and at the perform node (form 2) must fail D4 after the fix.",
+    "Keep Part 2 (A4 at a resume in a scope body) out of this stage. Build it as its own commit after O95 and O97, with the step that lifts R-MAKER. Reasons: (1) the path of a frame that the oracle does not follow (exec.rs:235 to 289) has no `fo.leave` for a light frame, so 'the wait is dropped when the frame ends' needs a new hook, and the 80-line estimate is low; (2) O95 changes the same path (`cf.wait` of copies); (3) a new A4 failure on a Z5 program would be a facts gap that needs a checker change, which this stage excludes. Record the blind spot in 'O96 as built' and in the handoff.",
+    "Add a pin for a clause whose site is `None` at `enter`: /home/user/weft-work/o96/review/l1_light_performer.wf (a scope body of the handled body performs; the clause resumes in a scope). On main it is in scope and passes with 0 summary checks, because the site never becomes `Post`. After the fix A3 checks it at `Post` (`reads_at(n15, v)` is in the facts). Assert `report.summary > 0`, and that `reads_at(Post, v)` removed fails A3 (it passes on main).",
+    "State the opposite case too: /home/user/weft-work/o96/review/r1b_callee_perform_nh.wf (form 2 with the perform in a callee) fails A3 on main at `handle post`. After the fix its site stays `None`, so A3 skips that code (`summary_skipped`). This is the old limit of a perform from another component, not a weaker check. Write it in the 'as built' text.",
+    "Add a one-time proof that the oracle is not weaker. For the bounded lists (`fixes/r0z5`, `r0z4`, `r0z4b`, `r0z4pb`, `r0kc`, `o96`, and the 499 files of `t1-scope-resume.list`), compare the `--fact-oracle` note of the main binary and of the stage binary: summary checks, summary accesses not checked, abort checks not made. Explain each program whose count of summary checks goes down. The expected set is only form 2 with a `None` site.",
+    "Each pin mutation must be shown red on main before the fix (M5, M6, M7 must fail on main with the mutated facts; for M7 confirm that no `lends_mut` row still covers the write of `w`). M1 and M3 are distinguishing only by the node in the message, so the tests must assert the node text (`handle post`, the perform node).",
+    "Pin the one op of the direct form whose compare node changes: the store of the result after the event at the `resume` location. Today the builder gives the result to a temporary (`_2 = resume _1(...)`, checked with `weft-main ir` on `p/dest.wf` and on /home/user/weft-work/o96/review/dest_site.wf), so nothing changes. Add `dest.wf` (direct) beside `s04_scope_result_ok`.",
+    "Keep the existing fault 'a clause frame resumes a continuation that is not the continuation of its activation' unchanged. Add a unit test of `clause_owner` for a copied clause frame (`uid` 0 above a remapped `Clause` mark): the result must give no flip.",
+    "Order: I94 first, then O96, then O95 and O97 (the same two files). O95 must copy `FrameFacts::site` if it gives a copied frame a state, and must keep the continuation map of `copy_frames` (`kmap`): the search by `k` is exact only because a copied `Clause` mark gets a new continuation id (effects.rs:1258 to 1322).",
+    "Integration with the checker stages (Z3b, Z6C, Q01, RCODE, C16, C10, NREF, Z4C): no shared source file. The shared files are generated (`manifest-tier1.tsv`, `oracle-ir.tsv`, `oracle-ast.tsv`, `baseline-tier1.jsonl`): regenerate them on the integrated branch, do not merge them. `cargo test -p weft-gate --test claims` reads `oracle-ir.tsv` with the new interp hash, so the regenerated caches must be in the same commit. Run `fo.sh` again on the new probes of each stage with the O96 oracle (it checks more, and it stops the false form-2 failures).",
+    "Correct the evidence of section 1.5: 20 of the 62 rows of `t2-sample-fo.txt` are runs of rejected programs with `--unchecked` (for example `p10772.wf` has 13 errors, `p44200.wf` has 6). The memory oracle stops them, so they are no evidence. Filter the sample to accepted programs in scope.",
+    "In 'O96 as built' and `docs/ir.md` 8.5, state that issue #96 names the facts as the cause and that the cause is the oracle: the access is after the rest of the handled body, and a read at the perform node would make clean programs such as `b3_once_clear_ok` false W0301."
+   ],
+   "probes": [
+    "d4_scope_post_abort_ok: the clause performs an operation that aborts after its scope resumed, with a live linear value in the site frame (D4 at `Post`).",
+    "d4_handle_before_abort_ok: the clause aborts after a quiet nested `handle` and before its `resume` (D4 at the perform node).",
+    "s14_light_performer_ok: a scope body of the handled body performs and the clause resumes in a scope; A3 must check the code after the scope at `Post`.",
+    "n05_callee_perform_handle_before_ok: form 2 with the perform in a callee; it must pass, and the test notes that A3 skips it.",
+    "n06_handle_then_scope_ok: a quiet nested `handle`, a write, a scope with the resume, a write (review/n5_nh_then_scope.wf); it passes on main only because two wrong flips cancel.",
+    "n07_multi_scope_then_handle_ok: a `multi` clause resumes in a scope, then a quiet nested `handle`, then a read and a direct `resume` (review/n6_multi_scope_then_nh.wf).",
+    "s15_outer_once_scope_ok: the clause performs to an outer `once` handler before and after its scope (review/c2_once_outer_scope.wf; fails A3 on main); the started clause takes the site of the clause at each perform.",
+    "s16_recursive_scope_ok: the `handle` in a recursive function with the resume in a scope (review/r5_recursive.wf; fails A3 on main). Admit it to tier 1 only if it passes after the fix; else report the second failure with O97.",
+    "dest_direct_ok: `st.total = resume(1)` in the direct form; pins the store of the result after the event.",
+    "tier-2 one-time sample: take each 30th line of `t2-scope-resume.list` (about 470 files) and about 400 tier-2 files with a `handle` inside a clause; keep the files with 0 errors and no fallback note; run seed 1 workers 1 with both binaries (the first 100 also with 2/4 and 3/2); class each as ok-ok, fail-ok (the text of #96 or `handle post`), ok-fail (stop and report), fail-fail with another text (report). Put the table in 'O96 as built'."
+   ],
+   "wrong_claims": [
+    "Section 1.6 says the state `FrameFacts::site` is used by `step` and `check_summary` (A3 only). It is also used by `check_abort` (D4, facts.rs:3571) and by `enter` (facts.rs:1825). The fix changes the node of D4 too, and the design has no D4 test or probe.",
+    "Section 1.5 says a sample of 62 tier-2 files passes `fo.sh` on main. Only 42 rows are `ok`. 20 rows are runtime errors of rejected programs that `fo.sh` runs with `--unchecked`; the tier-1 gate does not run rejected programs.",
+    "Section 2.2 gives about 80 lines for Part 2 and says the wait of a light frame is dropped when the frame ends. No hook exists for the end of a light frame: `fo.leave` is called only in `after_op` (exec.rs:365), which the path of a light frame does not reach.",
+    "Section 3 says a perform in a callee with the scope form is like the plain case. On main such a program (review/r1_callee_perform_scope.wf) keeps the fallback (`SCOPE_RESUME_AGAIN`), so that row is not in scope. The in-scope case with a `None` site is a perform from a scope body (review/l1_light_performer.wf), which the design does not list."
+   ],
+   "user_decisions": [
+    "No new language rule and no checker change is needed for Part 1; nothing here needs a rule decision.",
+    "Form 2 (the site moves to `Post` when the clause leaves a nested `handle` that did not resume) is a new finding on main: a comment on #96 or a new issue. This is a write to GitHub, so the user or the main session decides.",
+    "The A4 blind spot at a resume in a scope body (Part 2) and the limit of A5 for a clause whose only resume is in a scope body (facts.rs:2525 looks only at `Resume` terminators of the clause body) should each get an issue. My advice: Part 2 later, not in this stage.",
+    "If the tier-1 fact-oracle gate or the tier-2 sample shows an ok-to-fail program after the fix, it is a facts gap of Z5 or of Part B on main. The stage must stop and report it; the fix would be a checker stage."
+   ],
+   "summary": "Verdict: GO-WITH-CHANGES. Part 1 is correct, small, and needs nothing in the checker; no blocker found. I could not run the fix; all results are from the main binary and the code.\nCause confirmed: the facts put the access at `handle post` (i96: `reads_at(n15, v)`, none at perform n32); `FactOracle::step` (facts.rs:3349) flips the site only when the clause frame itself leaves a `handle`, `resume` or runtime-resume call. All 17 clean programs of the design fail A3 on main as stated; the bad twins are W0301 in scope.\nMechanism checked: `perform` gives each activation a new continuation id and `copy_frames` remaps the ids of copies, so the search by `k` finds one frame. A copy has `uid` 0 and gets no flip. A task resume is W0314. A kont region and a callee that runs the closure are copied into the clause frame (3 frames on main), so the clause frame runs the `Resume`.\nNo false failure found for the old forms: the block of Z4b has no wait before its resume (`resumer`), and R-INNER lets no clause of a record handler run, so 'leaves the node' and 'the event' agree except where the body lands, and there the facts have both parts.\nMain gaps of the design: D4 (`check_abort`) also reads the site and has no test; the `None`-site cases; Part 2 is larger than stated and belongs after O95 and O97.\nTier 2 has no fact-oracle gate: the gates cannot show a weaker oracle, only the mutation tests and a counter diff can. The designer's sample is weak (20 of 62 rows are rejected programs). I give a bounded sample and a counter diff as one-time checks.\nSize S for Part 1 is honest; the cost is the cache runs. Order: I94, O96, O95, O97.\nReview programs: /home/user/weft-work/o96/review/. Memory: empty, nothing used."
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "ToolSearch",
+   "Read",
+   "mcp__github__issue_read",
+   "mcp__memory__memory_list",
+   "Grep",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ },
+ {
+  "type": "result",
+  "key": "v2:be9bb4216565a8896096ba3e72849cef7a755ba6d27c27c790f936dfea34788a",
+  "agentId": "ae678f109054872f2",
+  "result": {
+   "verdict": "GO-WITH-CHANGES",
+   "blockers": [],
+   "changes": [
+    "Name every reader of FrameFacts::site in the design, not only A3. There are three: (1) A3 through begin_summary/site_of and check_summary/passed_down; (2) D4, because check_abort calls passed_down, so for a clause frame that does not wait, the frame below it at `handle` uses site for its may_abort check; (3) FactOracle::enter, which gives site_of(last) to a clause frame that a clause frame starts (v2_post_perform_ok). Section 2.4 argues only A3. Add the D4 argument: after the event, an abort in the post part of a scope body is checked against may_abort(Post). Facts of main for review/rt/r1_scope_abort_after_resume_ok: may_abort(n14), and n14 is Post, so it passes.",
+    "Add pins for the two other readers. D4: review/rt/r1_scope_abort_after_resume_ok (an abort after `resume` in the scope body, with a live linear value in the site frame), with mutation `may_abort(Post)` removed. It must fail D4 after the fix; on main it passes because the perform node has may_abort. enter: v2_post_perform_ok, with the read at Post of the outer clause removed. It must fail A3 at Post.",
+    "Number the mutation list without gaps. M4 is missing: add it as v7_nh_write_ok with `mutates_at(perform, v)` removed (A3 must name the perform node; main does not see this mutation).",
+    "clause_resumed and clause_owner must be no-op, never fault, in each case where no owner is found: no Clause{k} mark on the stack of the current task (a resume on a task stack, which W0314 rejects; a closure that runs after the clause ended), a frame above the mark with uid 0 or LIGHT, or a frame that has no FrameFacts or whose comp is not a clause. Call it after the three existing fault checks and after rec.k.resume() is Ok, as written. The flip is monotone and idempotent.",
+    "Add a report counter for flips where the owner clause frame's current group is neither `waits` nor a `scope` node. In tier 1 the counter must be 0. It is the evidence that no unknown resume form moves the site, because the 'window' argument (between the event and the leave, the clause frame waits, so site is not read) holds only for those node kinds.",
+    "Part 2: build it as a separate commit with its own fact-oracle verdict, or move it to the R-MAKER step. A Part 2 failure must not hold back Part 1. If it is built: put the wait key in the light frame's CodeFrame::wait. Do not add a new wait_end call in exec.rs. The untracked path of Machine::step already ends cf.wait, and copy_list already copies a wait by cf.wait for an untracked frame, so an outer `multi` copy of a waiting clause and its light frame is handled as it is for a direct wait. If the scope chain from the top does not end at a Frame::Clause mark (for example a scope in a closure body), do no check and raise no fault.",
+    "Replace the tier-2 evidence. t2-sample-fo.txt has 42 of 62 files ok; the other 20 fault in the memory oracle first. The list was selected by grepping `resume(` and `scope {` anywhere in the file, not for a scope or handle inside a clause. So it does not show that form 1 or form 2 passes. Run once with the main binary and the stage binary: select tier-2 files that `check --facts=ir` accepts in scope and whose `weft ir` output has a scope body or handled body with a clause body as parent (cap at about 500 files). Run `weft-gate fact-oracle --tier 2` on a probes dir with that sample (--probes or WEFT_GATE_PROBES), or fo.sh limited to accepted files. Each pass-to-fail row must be classified as a facts gap (report it and stop) or an oracle error. Fail-to-pass rows are expected."
+   ],
+   "probes": [
+    "rt_r1_scope_abort_after_resume_ok: an abort (a non-resuming outer clause) after `resume` in the scope body, with a live linear value that has `on abort` in the site frame. It passes on main and must pass after; it pins D4 at Post (mutation: may_abort(Post) removed fails D4).",
+    "rt_r1_scope_abort_after_resume_bad: the same without `on abort`. Rejected in scope on main (W0602 at line 16).",
+    "rt_h9_scope_local_ref_bad: a scope-body local reference across `resume`, used after it while the rest clears v. W0301 on main; a pin for the light-frame blind spot that A3 and Part 2 still do not check.",
+    "rt_h10_clause_ref_in_scope_bad: a clause reference across the scope resume, read in the scope body. W0301 on main; the target of Part 2 A4.",
+    "rt_h1_nested_clause_clears_bad: a nested Log clause clears v after its own resume, before the tick resume. W0301 on main; pins that only the owner of k flips (form 2).",
+    "rt_h4_loop_branch_scope_bad: a scope in a loop that resumes only at i == 1, with a clear at i == 0. Rejected on main (W0501, W0301); pins the dynamic flip in a loop.",
+    "rt_pb2_handled_resume_then_clear_ok: Part B direct form, in scope on main, passes; must pass after (the flip at the event equals the flip at the leave)."
+   ],
+   "summary": "The stage changes only the oracle. No facts, verdict or pipeline changes, and a run without --fact-oracle is identical, so ship rules (1) and (2) cannot be broken. I could not find a weakening of the oracle and I found no blocker.\n\nChecked on main (565a57e):\n- i96 and the 15 other programs fail A3 exactly as stated.\n- Post has the access: i96 reads_at(n15,p0); a4_clause_ref_dead_ok reads_at(n15,p0); p1_post_after_scope_ok reads_at(n5,p1); b3 mutates_at(n15,p0); nh_pre reads_at(n26,p0) at the perform node. So the \"pass by luck\" claim is true, and these cases pass after the fix.\n\nThe design changes the site of a clause frame in only three places:\n- Form 1: main compared post code with the perform node, which says nothing about Post.\n- Form 2: main compared pre code with Post.\n- The window from the resume event to leaving the resume location: the clause frame waits there, so A3 and D4 use `above` or `unwound`, not site.\n\nSo the oracle gets stronger and does not get weaker.\n\nThe search by k is exact:\n- Continuation ids are unique. copy_list remaps Clause marks. perform pushes the mark and then the clause frame, so the frame directly above the mark is the owner.\n- Each resume goes through Machine::resume (call_value with Value::Cont).\n- The forms where static facts and the event can differ keep the fallback or are rejected: pb1 (a perform before resume in a nested body) keeps the fallback under R-INNER; a resume in a task is W0314; kont regions in a scope body and R-PB-CHAIN keep the fallback.\n\nO95 keeps uid 0, so the contact with O95 and O97 is only textual.\n\nGaps in the design:\n- D4 and enter also read site.\n- M4 is missing from the mutation list.\n- Part 2 has risks (the wait key and copies).\n- The tier-2 sample is weak evidence.",
+   "wrong_claims": [
+    "'Tier 2 has no fact-oracle gate' is true only for gates-t2.sh. `weft-gate fact-oracle --tier 2` exists (crates/weft-gate/src/main.rs run_fact_oracle), and a bounded probes dir can be given through --probes or WEFT_GATE_PROBES. So a tier-2 check is a small run of the existing tool.",
+    "'A sample of 62 tier-2 files passes fo.sh on main': only 42 are ok. 20 stop at a memory-oracle fault (fo.sh runs --unchecked, so rejected programs are included). The list was selected by grepping `resume(`/`scope {` anywhere in the file, so the sample does not show that it covers form 1 or 2.",
+    "Section 2.4 ('the oracle does not get weaker') and the change list treat site as an A3 state only. check_abort (D4) also reads it through passed_down, and enter copies it to nested clause frames. The claim stays true, but the argument and the tests are not complete.",
+    "The mutation list 'M1 to M8' has no M4.",
+    "Issue #96 puts the root in the facts (Z5 D1b). The designer's opposite claim (the facts are right and the oracle is wrong) is CORRECT by my checks of the Post facts. This corrects the issue text, not the design."
+   ],
+   "user_decisions": [
+    "D1: Part 2 in this stage as a separate commit with its own verdict, or deferred to the R-MAKER step. My advice: defer it, or build it only with the cf.wait reuse. It adds checks to the Z5 programs and is needed mainly by step 2.",
+    "D2: report form 2 (a nested handle with no resume before the clause's resume moves the site too early) as a comment on #96 and correct the root cause stated in #96 (the oracle, not the facts).",
+    "D3: whether to pay for the one-time bounded tier-2 fact-oracle run (both binaries, about 500 files) before the merge of O95, O96, O97."
+   ]
+  },
+  "remoteControlDeviceReport": false,
+  "toolsUsed": [
+   "Bash",
+   "Read",
+   "ToolSearch",
+   "mcp__github__issue_read",
+   "StructuredOutput"
+  ],
+  "sessionId": "77edf4bd-c873-5559-acc9-985fb8edd249"
+ }
+]

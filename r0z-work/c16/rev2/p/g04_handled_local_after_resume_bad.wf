@@ -1,0 +1,13 @@
+// rev2: a03-type through a function: the clause runs g after resume; give gives h from its param; h reads a ref.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { let k = || run(h)
+    k() }
+fn main() {
+    handle Run { fn run(g) { resume(())
+        g() } } in {
+        let w = Vec.new()
+        w.push(1)
+        let r = &w[0]
+        give(|| print(r))
+    }
+}

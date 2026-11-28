@@ -1,0 +1,6 @@
+fn main() {
+    let w = [1, 2]
+    let h = || w.push(3)
+    let k = with_timeout(50.s) { let q = &w[0]; scope { s => s.spawn(h) }; || print(q) }
+    k()
+}

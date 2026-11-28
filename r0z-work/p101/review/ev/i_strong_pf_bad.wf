@@ -1,0 +1,11 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    u.push(7)
+    let v = &u
+    let g = |x: fn()| { x(); let r = &v[0]; w.push(9); print(r) }
+    g(|| { v = &u })
+    v = &w
+    g(|| ())
+}

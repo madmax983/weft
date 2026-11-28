@@ -1,0 +1,2 @@
+fn y<T>(k: fn() -> T, h: fn()) -> T { let r = k(); h(); r }
+fn main() { let w = [1]; let r = y(|| w.get(0), || w.clear()); print(r) }

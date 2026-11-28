@@ -1,0 +1,11 @@
+// Row 31 of tier 2 (r3/oracle/seeds3/gen3_18180.wf), the small core. Clean.
+// R-NREF trigger: the `&Vec` temporary of the by-reference capture of `r2` (a local of main).
+fn apply(f: fn()) { f() }
+fn main() {
+    let v1 = [1, 2, 3]
+    let r2 = || v1[0]
+    apply(|| {
+        scope { s3 => s3.spawn(|| print(r2())) }
+        print(0)
+    })
+}

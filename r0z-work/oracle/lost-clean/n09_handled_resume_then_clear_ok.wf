@@ -1,0 +1,17 @@
+// o96 probe (ok): the handled body of a nested handler resumes `tick` (plan stage R0z Z4 Part B), then the clause clears `v`. The site changes at the resume event, as it did when the clause frame left the `handle`.
+effect Tick { fn tick() }
+effect Bail { fn bail() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            handle Bail { fn bail() { print(7) } } in {
+                resume(())
+            }
+            v.clear()
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

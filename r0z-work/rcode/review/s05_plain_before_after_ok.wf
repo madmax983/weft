@@ -1,0 +1,10 @@
+fn mid(g: fn(fn()), f: fn(), v: &Vec<u64>) / mut(v) {
+    v.clear()
+    g(f)
+    v.push(4)
+}
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { x(); x() }, || print(w.len()), &w)
+}

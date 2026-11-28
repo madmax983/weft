@@ -1,0 +1,3 @@
+// GENERIC probe: x: &T, both fork branches run k(x); T = Vec<u64>; k pushes: two branches change `w` at once.
+fn ap<T>(x: &T, k: fn(&T)) / par { fork(|| k(x), || k(x)) }
+fn main() / par { let w = [1]; ap(&w, |r| r.push(2)) }

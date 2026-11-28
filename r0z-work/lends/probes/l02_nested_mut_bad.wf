@@ -1,0 +1,4 @@
+// LENDS probe: a closure of a callee changes `v`; the value spawns the outer closure two times.
+fn z(v: &Vec<u64>, f: fn(fn())) / mut(v) { f(|| v.push(1)) }
+fn y(v: &Vec<u64>, f: fn(fn())) / mut(v) { let c = [0]; f(|| { print(c.len()); z(v, f) }) }
+fn main() / async { let w = [1]; y(&w, |g| scope { s => s.spawn(g); s.spawn(g); () }) }

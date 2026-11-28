@@ -1,0 +1,13 @@
+linear struct Tx { r: &u64 }
+    on abort = tx_abort
+fn tx_abort(t: Tx) { let Tx(r) = t; print(r) }
+fn done(t: Tx) { let Tx(r) = t; print(r) }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let z = 0
+    let t = Tx { r: &w[0] }
+    mid(|x| { x(); let q = 1 / 0; print(q) }, || w.push(2))
+    done(t)
+}

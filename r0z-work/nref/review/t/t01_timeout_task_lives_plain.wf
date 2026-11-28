@@ -1,0 +1,10 @@
+struct C { k: u64, j: u64 }
+fn main() {
+    let c = C { k: 0, j: 0 }
+    let h = || { sleep(100.ms); c.k += 1; sleep(100.ms); c.k += 1 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        with_timeout(10.ms) { scope { s => s.spawn(h) }; () }
+    }
+    c.k += 2
+    print(c.k)
+}

@@ -1,0 +1,12 @@
+fn mid(g: fn(fn(u64) -> u64) -> u64, f: fn(u64) -> u64) / async { scope { s => s.spawn(|| { g(f); }) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    mid(|x| { let k = x(0); x(k) }, |i| {
+        match a { Some(y) => print(y), None => print(0) }
+        a = Some(&w[0])
+        w.push(2)
+        i + 1
+    })
+}

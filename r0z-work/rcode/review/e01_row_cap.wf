@@ -1,0 +1,15 @@
+effect Log { fn log(m: u64) }
+fn logit() / Log { log(1) }
+fn mid(g: fn(fn() / Log) / Log, f: fn() / Log) / async, Log { scope { s => s.spawn(|| g(f)) } }
+fn outer() / async, Log {
+    mid(|x| { x(); x() }, logit)
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    handle Log { fn log(m) { w.push(m)
+        resume(()) } } in {
+        outer()
+    }
+    print(w.len())
+}

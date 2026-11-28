@@ -1,0 +1,18 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn work0() { tick() }
+
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    
+    handle Tick { fn tick() {
+            v.clear()
+            resume(())
+        } } in {
+        let r = &v[0]
+        sim.run(seed: 1) { work0() }
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

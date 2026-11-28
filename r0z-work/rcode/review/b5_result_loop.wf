@@ -1,0 +1,12 @@
+fn mid(g: fn(fn() -> bool), f: fn() -> bool) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    mid(|x| { while x() { } }, || {
+        match a { Some(y) => print(y), None => print(0) }
+        a = Some(&w[0])
+        w.push(2)
+        w.len() < 3
+    })
+}

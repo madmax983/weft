@@ -1,0 +1,15 @@
+// red: row 29 form with no call_h.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let z = [9]
+    let r3 = || two2.b[0]
+    apply(|| {
+        let hhh4 = H { f: || { two2.b.push(5) } }
+        scope { s4 => s4.spawn(|| print(r3())) }
+        print(0)
+    })
+}

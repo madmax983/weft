@@ -1,0 +1,7 @@
+effect Get { fn get() -> &Vec<u64> }
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn() / Get) {
+    let a = v.get(0)
+    handle Get { fn get() { resume(u) } } in k()
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, &w, || print(get().len())) }

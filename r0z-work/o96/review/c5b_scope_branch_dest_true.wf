@@ -1,0 +1,17 @@
+effect Tick { fn tick(b: bool) -> u64 }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    let total: u64 = 0
+    let h = handle Tick { fn tick(b) {
+            total = scope { s =>
+                if b { resume(1) } else { 7 }
+            }
+            v.push(total)
+            total
+        } } in {
+        tick(true) + 1
+    }
+    print(h + total)
+    print(v.len())
+}

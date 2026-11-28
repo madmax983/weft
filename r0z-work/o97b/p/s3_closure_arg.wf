@@ -1,0 +1,8 @@
+effect Log { fn log(m: i64) }
+fn report() { log(1) }
+fn quiet(f: fn()) {
+    handle Log { fn log(m) { print(100)
+        resume(()) } } in { f() }
+}
+fn main() { handle Log { fn log(m) { print(200)
+    resume(()) } } in { quiet(|| report()) } }
