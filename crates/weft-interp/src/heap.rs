@@ -759,6 +759,7 @@ mod tests {
             owned: vec![moved],
             henv: crate::value::HEnv::default(),
             span: weft_syntax::ast::Span::default(),
+            made_in: None,
         }));
         // The closure is in a tuple in a buffer: the walk finds it there.
         let buf = h.alloc(

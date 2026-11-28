@@ -1,0 +1,18 @@
+// o95 probe (ok, review of O95): issue #97 in copies. A copy of the entry frame of another run of the function ends the walk (the joint rule of O95 and O97). Passes on main (no check), and its once twin fails on main.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn run(n: u64) / Tick, Look {
+    handle Look { fn look() {
+            if n == 1 { look() }
+            resume(())
+        } } in {
+        tick()
+        if n > 0 { run(n - 1) }
+        look()
+    }
+}
+fn main() {
+    handle Look { fn look() { resume(()) } } in {
+        handle Tick { fn tick() { resume(()) } } in { run(2) }
+    }
+}

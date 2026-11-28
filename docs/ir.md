@@ -7653,6 +7653,43 @@ facts (cause B below).
   (`the_probes_of_the_runs_of_a_handler_pass_the_fact_oracle`), and the unit test
   `a_clause_frame_never_takes_a_stale_run_line`.
 
+**As built (stage O95, issue #95): A5 sees the copies of a `multi` continuation.** After a
+`multi` operation each `resume` runs copies of the frames of the continuation (`uid` 0), and
+the A5 hook gave the oracle only the frames with a `uid`. So the oracle read the handler
+from a later tracked frame (class R: the handled body of the serving handler is a copy, and
+the copy installed another `handle`), missed the node of a copy with `performs_at` (class F),
+or checked nothing (class E: all frames above the mark are copies). The facts are right in
+each shape (the `once` twin of each program passes the whole oracle).
+
+- The hook (`Machine::perform`) gives each code frame above the mark
+  (`oracle::facts::ClauseFrame`): its `uid` (0 for a copy), the IR location of the op that it
+  waits at (`code.locs[pc - 1]`), and the frame directly above it (`Over`), and the body of
+  the code of the clause.
+- The handler comes from the mark: the first code frame above it is the handled body of the
+  serving handler, a tracked frame or a copy. The code of the clause names the handler too
+  (`BodyKind::Clause(h, _)`). If they do not agree, a tracked first frame keeps its handler
+  (the check of main) and the report counts it (`FactReport::clause_handler_mismatch`); a
+  copy gives no check.
+- A copy has the view of a tracked frame that waits at the same place: the entry nodes of
+  its location on the normal path (phase `Main` or `Overwrite`, `Comp::entry_at`) with the
+  nodes of the same location that they reach. Never the union of the location: the `Post`
+  nodes of a `handle` hold the code of a clause after its `resume` in the terms of the site,
+  and their `escapes_at` gave false failures (`fixes/o95/a23`, `a27`); their `performs_at`
+  masked a missing fact (`a28`). Under an unwinding or another mark frame, a copy gives only
+  positive evidence (`ran`). A copy of another unit ends the walk (a callee); a copy whose
+  body has no component ends it too (`break`). A copy (or a tracked frame) whose body is the
+  function body of the unit, or a closure body that holds the handled body, starts another
+  run and ends the walk (the joint rule with stage O97: `a26_rec_multi_blind_ok`,
+  `fixes/o97/a05b`). Copies are not in the task start checks (a copy has no run); the task
+  check of the call uses the last frame of the unit, also a copy.
+- Test counters: `clause_copied` (the A5 frames that are copies), `clause_handler_mismatch`
+  and `clause_loc_mismatch` (a tracked frame whose view differs from the view of a copy at
+  its place); the note of `weft run --fact-oracle` prints the first two. `COPY_NEGATIVE` is
+  the switch of the fallback (only positive evidence of copies).
+- Gaps that stay, each for its own stage: A4 does not wait for a copied clause frame (stage
+  O95b); the task start check does not see copies (`t1_task_template` of the review fails it
+  on main).
+
 **As built (F17.1): A4 of copies (ORACLE-GAP-2 of the second review of group D).** When a
 `multi` operation takes frames into its continuation, each frame `g` of the continuation
 that the frame `f` below it runs (a callee or a closure) gets a wait too

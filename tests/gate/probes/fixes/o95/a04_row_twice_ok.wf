@@ -1,0 +1,21 @@
+// o95 probe (ok, class R): the handler is in a caller and serves through the row, two resumes. Main fails A5 here.
+// Review: two handlers only, as rows 86 and 87 (the multi handler in main, the other in a
+// callee). The callee performs the multi op before its handle and again in the handled body.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let b = choose()
+    handle Pick {
+        fn pick() {
+            resume(10) + resume(20)
+        }
+    } in {
+        let c = choose()
+        if c { pick() + 1 } else { 2 }
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run())
+    print(out)
+}

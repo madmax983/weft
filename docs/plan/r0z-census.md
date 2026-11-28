@@ -529,6 +529,15 @@ the counts.
   changes. The rows that stay in tier 1 (12): 25, 47, 48, 72, 73, 86, 87, 93, 94, 102, 103
   and 105.
 
+## O95 (as built)
+
+- O95 (the fact oracle, issue #95: A5 sees the copies of a `multi` continuation) closes no
+  row and opens none: `docs/plan/core-ir.md`, "O95 as built". The refusals that name #95
+  (R-A5, R-A5-MULTI, R-ROW/N1, R-RT-MULTI, R-PB-MULTI) stay; each needs its own step.
+- Tier 1: the 29 probes of `fixes/o95` are in scope with main and with O95; no other file
+  changes. The rows that stay in tier 1 (12): 25, 47, 48, 72, 73, 86, 87, 93, 94, 102, 103
+  and 105.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a

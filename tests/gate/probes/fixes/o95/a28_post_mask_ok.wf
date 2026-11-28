@@ -1,0 +1,13 @@
+// o95 probe (ok, review of O95): the `Post` node of `handle Mid` has `performs_at` of Look; the test removes the `performs_at` of the `look` nodes, and A5 must still fail. Main fails A5 here.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+effect Mid { fn mid() }
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        handle Look { fn look() { resume(()) } } in {
+            tick()
+            handle Mid { fn mid() { resume(()); look() } } in { look() }
+        }
+    }
+    print(1)
+}

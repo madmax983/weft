@@ -1,0 +1,16 @@
+// o95 probe (ok, review of O95): a `Post` escape at the `handle M` location of a copied handled body. Passes on main.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+effect Mid { fn mid() }
+fn work() / Tick, Look {
+    let f = || look()
+    handle Look { fn look() { print(2); resume(()) } } in {
+        tick()
+        handle Mid { fn mid() { resume(()); f() } } in { mid(); look() }
+    }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        handle Look { fn look() { print(1); resume(()) } } in { work() }
+    }
+}
