@@ -1,0 +1,17 @@
+// R0z C16 refusal probe (bad, R-WREGION): The bad twin of r02_scope_run_ok:
+// the clause clears `v`. The program keeps the fallback, and the old pipeline
+// rejects it (W0301). The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / async, Run { let k = || run(h)
+    scope { s => k() } }
+fn outer() / async {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let r = &v[0]
+        give(|| print(0))
+        print(r)
+    }
+}
+fn main() / async { outer() }

@@ -123,6 +123,12 @@ pub struct Instantiated {
     /// No run applies their summary, so the facts of their bodies need no
     /// resume point (`analysis::clause::KontCovered`).
     pub covered: BTreeSet<ClosureId>,
+    /// The number of static copies of closure bodies that only the mode of
+    /// the closure runs makes (plan stage R0z C16, [`instantiate_weak_runs`]):
+    /// a run of a closure that performs through its row in the weak form.
+    pub weak_runs: usize,
+    /// The number of closures that no code runs (`weft_ir::Program::unrun`).
+    pub unrun: usize,
 }
 
 /// The effects that the code of a function can perform through its row
@@ -428,6 +434,26 @@ struct Inst<'a> {
     cell_writes: std::cell::RefCell<CellWrites>,
     /// The number of dispatches.
     dispatches: usize,
+    /// The mode of the closure runs (plan stage R0z C16,
+    /// [`instantiate_weak_runs`]): the state of the weak run copies.
+    weak: WeakRuns,
+}
+
+/// The state of the mode of the closure runs (plan stage R0z C16,
+/// [`instantiate_weak_runs`]).
+#[derive(Clone, Debug, Default)]
+struct WeakRuns {
+    /// The mode is on: a run of a closure that performs through its row in
+    /// the weak form gets a static copy ([`Inst::weak_run`]), and a closure
+    /// that no code runs goes into `weft_ir::Program::unrun`
+    /// ([`unrun_closures`]).
+    on: bool,
+    /// The number of static copies that only this mode makes.
+    copies: usize,
+    /// The closures of the original program with a static copy of their
+    /// body, or of the body of a copy of them, at a run: the closures that
+    /// [`unrun_closures`] looks at.
+    origins: BTreeSet<ClosureId>,
 }
 
 /// The writes of each cell of [`Inst::walk_set`]: the body and the local of
@@ -522,6 +548,10 @@ struct RunPlan {
     /// the `Kont` capture that the region reads through its environment
     /// local ([`weft_ir::CopyRegion::kont`]).
     kont: Option<u32>,
+    /// Only the mode of the closure runs gives the plan (plan stage R0z C16,
+    /// [`Inst::weak_run`]): no local handler serves an operation of the
+    /// closure.
+    weak: bool,
 }
 
 /// Why [`Inst::plan_run`] gives no plan.
@@ -1068,7 +1098,11 @@ impl Inst<'_> {
         }
         // A kont region is the copy for its `resume` (plan stage R0z Z4), not
         // for a served operation.
-        if !kont && !self.served(decl, &inner, region, run_env) {
+        // A weak run copy (plan stage R0z C16): a static copy only, after
+        // the captures gave no region.
+        let served = kont || self.served(decl, &inner, region, run_env);
+        let weak = !served && !region && self.weak_run(decl, &inner, env, run_env);
+        if !served && !weak {
             return Err(NoPlan::No);
         }
         if region
@@ -1106,7 +1140,84 @@ impl Inst<'_> {
             moves,
             size,
             kont: None,
+            weak,
         })
+    }
+
+    /// True if a run of the closure `decl` (its body and the bodies `inner`
+    /// inside it) gets a static copy in the mode of the closure runs (plan
+    /// stage R0z C16, part M1). The code of the closure performs an operation
+    /// with a function value or a reference through the row, or calls a
+    /// function that performs one through its row, and no local handler
+    /// serves the effect: the environment `env` where the closure is made
+    /// and the environment `run_env` of the body of the run do not bind it.
+    ///
+    /// The facts of such a perform have the weak form
+    /// (`analysis::transfer::WeakRowOps`). At a run of the closure they need a
+    /// task slot for a capture of the closure, which the facts do not have
+    /// for a value of the interface (the pending reason "a function value
+    /// that runs a value of its arguments as a task"). The copy puts the
+    /// perform into the body of the run: its facts are the facts of a perform
+    /// of that body.
+    fn weak_run(
+        &self,
+        decl: &weft_ir::ClosureDecl,
+        inner: &[BodyId],
+        env: CapEnvId,
+        run_env: CapEnvId,
+    ) -> bool {
+        if !self.weak.on || self.kont {
+            return false;
+        }
+        let free = |e: EffectId, at: CapEnvId| {
+            !env_binds(&self.p, at, e)
+                && !env_binds(&self.p, env, e)
+                && !env_binds(&self.p, run_env, e)
+        };
+        for x in std::iter::once(decl.body).chain(inner.iter().copied()) {
+            let Some(xb) = self.p.body(x) else { continue };
+            for blk in &xb.blocks {
+                let yes = match &blk.term.kind {
+                    TermKind::Perform {
+                        cap: CapOperand::Row(e),
+                        op,
+                        ..
+                    } => risky_op(&self.tys, *e, *op).0 && free(*e, xb.cap_env),
+                    TermKind::Call {
+                        callee: Callee::Fn(g, _),
+                        caps: CapArgs::Lexical(e),
+                        ..
+                    } => self
+                        .needs
+                        .any
+                        .get(g)
+                        .is_some_and(|s| s.iter().any(|&x| free(x, *e))),
+                    _ => false,
+                };
+                if yes {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Notes the copy of a closure body that [`Inst::copy`] made from the
+    /// plan [`Inst::run_plan`], in the mode of the closure runs (plan stage
+    /// R0z C16): a static copy (not a copy region) makes the closures with
+    /// the origin of its closure candidates of `weft_ir::Program::unrun`.
+    fn note_static_copy(&mut self) {
+        if !self.weak.on {
+            return;
+        }
+        let Some(r) = self.run_plan.as_ref().filter(|r| !r.region) else {
+            return;
+        };
+        let origin = self.origin.get(&r.closure).copied().unwrap_or(r.closure);
+        if r.weak {
+            self.weak.copies += 1;
+        }
+        self.weak.origins.insert(origin);
     }
 
     /// True if the code of the closure `decl` (its body and the bodies
@@ -5498,7 +5609,7 @@ pub fn instantiate(built: &Built) -> Option<Instantiated> {
 
 /// [`instantiate`] with the bounds `bounds`.
 pub fn instantiate_with(built: &Built, bounds: Bounds) -> Option<Instantiated> {
-    instantiate_mode(built, bounds, false, false)
+    instantiate_mode(built, bounds, false, false, false)
 }
 
 /// The copies of stage R0k-c1 (`docs/ir.md` 6.1).
@@ -5519,15 +5630,33 @@ pub fn instantiate_kont(built: &Built) -> Option<Instantiated> {
 /// `main` the runtime starts (not a library: code outside the program can
 /// call the `main` of a library many times).
 pub fn instantiate_kont_for(built: &Built, binary: bool) -> Option<Instantiated> {
-    instantiate_mode(built, Bounds::default(), true, binary)
+    instantiate_mode(built, Bounds::default(), true, binary, false)
 }
 
-/// [`instantiate_with`], or [`instantiate_kont`] with `kont`.
+/// The copies of plan stage R0z C16 (`docs/ir.md` 6.1): the copies of
+/// [`instantiate`], and with them
+///
+/// - a static copy of the body of a closure at its run in the body that
+///   makes it, if the closure performs through its row in the weak form
+///   (`Inst::weak_run`), and
+/// - the closures that no code runs (`weft_ir::Program::unrun`,
+///   `unrun_closures`).
+///
+/// `None` if [`instantiate`] gives `None`, or if the program is the program
+/// of [`instantiate`] (no such copy and no such closure).
+pub fn instantiate_weak_runs(built: &Built) -> Option<Instantiated> {
+    instantiate_mode(built, Bounds::default(), false, false, true)
+        .filter(|i| i.weak_runs + i.unrun > 0)
+}
+
+/// [`instantiate_with`], or [`instantiate_kont`] with `kont`, or
+/// [`instantiate_weak_runs`] with `weak`.
 fn instantiate_mode(
     built: &Built,
     bounds: Bounds,
     kont: bool,
     binary: bool,
+    weak: bool,
 ) -> Option<Instantiated> {
     let orig = &built.program;
     let needs = Needs::of(orig, &built.tys);
@@ -5562,6 +5691,10 @@ fn instantiate_mode(
         clause_callees: BTreeSet::new(),
         cell_writes: std::cell::RefCell::new(HashMap::new()),
         dispatches: 0,
+        weak: WeakRuns {
+            on: weak && !kont,
+            ..WeakRuns::default()
+        },
     };
     // The pre-scan of plan stage R0z Z6, Part B.
     if !inst.kont {
@@ -5670,6 +5803,9 @@ fn sweep(inst: &mut Inst<'_>) {
                     let save_d = (inst.no_copy.clone(), inst.dispatches);
                     inst.skip_mention = plan.as_ref().is_some_and(|x| !x.removals.is_empty());
                     let done = inst.copy(b, blk, what);
+                    if done.is_ok() && matches!(what, What::Closure(_)) {
+                        inst.note_static_copy();
+                    }
                     inst.dplan = None;
                     inst.cell_writes.borrow_mut().clear();
                     if done.is_err() && std::env::var_os("WEFT_INST_DEBUG").is_some() {
@@ -5750,6 +5886,10 @@ fn finish_inst(mut inst: Inst<'_>, orig: &Program, built: &Built) -> Option<Inst
         // Z3) does not make its closure sole.
         r.sole = sole.contains(&r.closure) && r.also.is_empty();
     }
+    // The closures that no code runs (plan stage R0z C16, part M2).
+    if inst.weak.on {
+        inst.p.unrun = unrun_closures(&inst.p, &inst.tys, &inst.weak.origins, &inst.origin);
+    }
     let tys = &inst.tys;
     let before = weft_ir::verify::verify_program(orig, &built.tys).len();
     // The cleanup chain of a copy ends the values of the callee first, then
@@ -5785,6 +5925,7 @@ fn finish_inst(mut inst: Inst<'_>, orig: &Program, built: &Built) -> Option<Inst
     if std::env::var_os("WEFT_INST_DEBUG").is_some() {
         eprintln!("instantiate: weak_ok {weak_ok}");
     }
+    let unrun = inst.p.unrun.len();
     let mut out = built.clone();
     out.program = inst.p;
     out.tys = inst.tys;
@@ -5798,7 +5939,75 @@ fn finish_inst(mut inst: Inst<'_>, orig: &Program, built: &Built) -> Option<Inst
         sites: inst.sites,
         body_sites: inst.body_sites,
         covered: inst.covered,
+        weak_runs: inst.weak.copies,
+        unrun,
     })
+}
+
+/// The closures of program `p` that no code runs (plan stage R0z C16, part
+/// M2, `weft_ir::Program::unrun`), sorted.
+///
+/// A closure is in the result if
+///
+/// - its origin (`origin`: the closure of the original program that it
+///   copies, or the closure itself) is in `origins`: a run of the closure, or
+///   of a copy of it, got a static copy of the body;
+/// - it is not a closure of a copy region (a region has
+///   `weft_ir::CopyRegion::sole`);
+/// - one statement of `p` makes it, into a whole local; and
+/// - each use of that local is the make, a `Mention`, the start or the end
+///   of the cell, or a value of a cleanup chain ([`sole_runs`] with the local
+///   as the way): no terminator runs the value, and no code gives it to code
+///   that can run it.
+///
+/// The test reads the uses in `p`, the program after each copy. It does not
+/// use a record of the copies: a copy region can copy a body that has the
+/// static copy in it, and the closure that it makes then has no copy of its
+/// own.
+fn unrun_closures(
+    p: &Program,
+    tys: &TyTable,
+    origins: &BTreeSet<ClosureId>,
+    origin: &BTreeMap<ClosureId, ClosureId>,
+) -> Vec<ClosureId> {
+    if origins.is_empty() {
+        return Vec::new();
+    }
+    // The make statements of each candidate.
+    let mut makes: BTreeMap<ClosureId, Vec<Option<Link>>> = BTreeMap::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let id = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        for blk in &b.blocks {
+            for st in &blk.stmts {
+                let StmtKind::Assign(q, Rvalue::Aggregate(weft_ir::AggKind::Closure(c), _)) =
+                    &st.kind
+                else {
+                    continue;
+                };
+                if !origins.contains(&origin.get(c).copied().unwrap_or(*c)) {
+                    continue;
+                }
+                makes
+                    .entry(*c)
+                    .or_default()
+                    .push(q.is_local().then_some(Link::Local(id, q.local)));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (c, at) in makes {
+        let [Some(link)] = at.as_slice() else {
+            continue;
+        };
+        if p.regions.iter().any(|r| r.closures().any(|x| x == c)) {
+            continue;
+        }
+        let chain: BTreeSet<Link> = std::iter::once(*link).collect();
+        if sole_runs(p, tys, c, &chain, false) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// True if no code of program `p` can run a callee that gives a function
@@ -7747,5 +7956,91 @@ mod tests {
         let fns2 = body_fns(&p);
         assert_eq!(fns2.get(first.index()), fns.get(first.index()));
         assert_eq!(fns2.get(new.index()), fns.get(first.index()));
+    }
+
+    /// R-WLIVE (plan stage R0z C16, part M2): [`unrun_closures`] reads each
+    /// use of the local of the make in the final program. In
+    /// `b01_two_handlers_local_ok` each closure of `unrun` has the make and
+    /// `Mention`s only. When a terminator of the body of the make gives the
+    /// value of the local to code (a new argument), the closure is not in the
+    /// result.
+    #[test]
+    fn a_closure_whose_value_goes_to_code_is_not_unrun() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes/r0zc16/b01_two_handlers_local_ok.wf");
+        let src =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let opts = crate::Options {
+            facts: crate::FactGen::Old,
+            ..crate::Options::default()
+        };
+        let a = crate::analyze_source(&src, opts)
+            .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
+        let built = crate::irbuild::build(&a);
+        let Some(inst) = instantiate_weak_runs(&built) else {
+            panic!("no copies of the closure runs");
+        };
+        let p = inst.built.program;
+        let tys = inst.built.tys;
+        assert!(!p.unrun.is_empty());
+        // Each closure is a candidate: the result holds `unrun`.
+        let all: BTreeSet<ClosureId> = (0..p.closures.len())
+            .map(|i| ClosureId(u32::try_from(i).unwrap_or(u32::MAX)))
+            .collect();
+        let found = unrun_closures(&p, &tys, &all, &BTreeMap::new());
+        for c in &p.unrun {
+            assert!(found.contains(c), "c{}: {found:?}", c.0);
+        }
+        for &c in &p.unrun {
+            // The make of `c`, and a terminator of its body with arguments.
+            let mut q = p.clone();
+            let mut make = None;
+            for (bi, b) in q.bodies.iter().enumerate() {
+                for blk in &b.blocks {
+                    for st in &blk.stmts {
+                        if let StmtKind::Assign(
+                            x,
+                            Rvalue::Aggregate(weft_ir::AggKind::Closure(y), _),
+                        ) = &st.kind
+                        {
+                            if *y == c {
+                                make = Some((bi, x.local));
+                            }
+                        }
+                    }
+                }
+            }
+            let Some((bi, l)) = make else {
+                panic!("no make of c{}", c.0);
+            };
+            let value = Operand::Copy(Place {
+                local: l,
+                proj: Vec::new(),
+            });
+            let mut given = false;
+            if let Some(b) = q.bodies.get_mut(bi) {
+                for blk in &mut b.blocks {
+                    match &mut blk.term.kind {
+                        TermKind::Call { args, .. } | TermKind::Perform { args, .. } => {
+                            args.push(value.clone());
+                            given = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert!(
+                given,
+                "no call or perform in the body of the make of c{}",
+                c.0
+            );
+            let after = unrun_closures(&q, &tys, &all, &BTreeMap::new());
+            assert!(
+                !after.contains(&c),
+                "c{} is unrun with a use: {after:?}",
+                c.0
+            );
+        }
     }
 }

@@ -3,230 +3,215 @@
 This is the handoff for a new session. Paste the prompt of section 0 into the new
 session; it tells the session to read this file.
 
-Date: 2026-11-26. Repo: `madmax983/weft`. Branch: `claude/epic-dirac-31neay`.
+Date: 2026-11-28. Repo: `madmax983/weft`. Branch: `claude/optimistic-ramanujan-wd0rdk`.
 
 ## 0. Prompt for the new session
 
-> Read docs/plan/handoff.md. Continue the Weft core IR migration (ADR 0012,
-> docs/plan/core-ir.md), Phase R stage R0z, from that handoff. Read CLAUDE.md,
-> docs/plan/core-ir.md ("Z4 Part B as built" and the R0z rows) and
-> docs/plan/r0z-census.md first. Build the binaries of section 5 (the scripts are
-> in tools/gate/work). Then do the first item of section 3. Follow the rules of
-> section 2 exactly.
+> Read docs/plan/handoff.md on the branch claude/optimistic-ramanujan-wd0rdk. Continue the
+> Weft core IR migration (ADR 0012, docs/plan/core-ir.md), Phase R stage R0z, from that
+> handoff. Read CLAUDE.md and docs/plan/r0z-census.md first. Restore the work environment
+> (section 6). Then do the first item of section 3. Follow the rules of section 2 exactly.
 
 ## 1. State now
 
-- **PR open:** [madmax983/weft#110](https://github.com/madmax983/weft/pull/110),
-  "IR R0z Z4 Part B". Base main `280b634`. The stage commit is `ad048e2`; the
-  commit after it adds only this handoff and `tools/gate/work`.
-  - The old session watches it and has a check-in trigger `trig_01WDaSLyfCdTyZYcUsn3Szwe`
-    (2026-11-26 03:51Z). If the old session is closed, the new session must
-    subscribe to #110 (`subscribe_pr_activity`) and own it until it merges.
-  - If CI goes red, fix it. CI on a PR that this work opened is always ours to fix.
-- **Merged so far:** #45, #70, #75, #80–#90, #92, #93, #98–#100, #102, #103,
-  #105–#109. Main is `280b634` (#109, Z4b).
-- **When #110 merges:**
-  1. Fast-forward the branch to main and push.
-  2. Delete any pending check-in trigger, and unsubscribe.
-  3. Start the next stage (section 3).
-- **Z4 Part B, in short:** a `resume` in the handled body of a local handler, inside
-  a clause, is a resume point of the clause.
-  - The record is `weft_ir::ResumeHandle` (`Program::resume_handles`), checked by V23.
-  - The conditions to get a record: R-PB-ONCE, R-PB-MULTI, R-PB-CHAIN, R-INNER,
-    R-REC, R-PB-CLOCK and R-PB-UNWIND.
-  - The fact-oracle hook keys on the IR records and is strict in both directions
-    (`nested_check` and `runtime_check` in `weft-interp/src/machine/effects.rs`).
-  - Tier-1 census rows went from 14 to 12; the tier-2 fallbacks from 7 to 6.
-  - There were 3 review rounds. All said SHIP.
+- **Main** is `a52814d` (PR #111, stage I94: a multi resume copies the capture cells of a
+  closure value of the IR engine).
+- **PR open:** stage C16 on `claude/optimistic-ramanujan-wd0rdk` (commit `c4f405a`, the same
+  tree as the reviewed `2e313f0`). It has had 2 review rounds; the round-2 must-fix is in.
+  Watch it (`subscribe_pr_activity`) and fix CI if it goes red.
+- **The user merges with merge commits** (not squash). After a merge, merge main into the
+  branch (or fast-forward), then push. Never force-push.
+- **Usage:** the session that wrote this used 91 % of the weekly limit in one day with
+  about 10 agents at a time. Run fewer agents at the same time (3 to 4), and stop agents that
+  wait for a heavy slot.
 
 ## 2. Rules (from the user; follow exactly)
 
 **What the user wants**
-- Scope: "Close all gaps, then delete". Run the R0z stages until there are 0
-  fallbacks, then the R0z baseline, then R1–R5.
-- "WHEN AUTO-FIX CI IS ON, FIX CI. DO NOT WORRY IF IT WAS SOMETHING YOU DIDN'T
-  BREAK. GET IT GREEN."
-- Pace: "Continue as before". The user says "merged, next" after each merge.
+- Scope: "Close all gaps, then delete". Run the R0z stages until there are 0 fallbacks, then
+  the R0z baseline, then R1–R5.
+- "WHEN AUTO-FIX CI IS ON, FIX CI. DO NOT WORRY IF IT WAS SOMETHING YOU DIDN'T BREAK. GET IT
+  GREEN."
+- Correctness is first. Work in parallel where it is safe.
+- **There is no "pre-existing" class.** Every soundness hole and every false positive that
+  is found is a gap that this work closes, also when main or both pipelines have it today.
+  Never call a hole "out of scope". Give each one a stage.
+- **Precise over fail-closed.** When a hole fix would also reject clean programs that main
+  accepts, build the precise mechanism (even a larger stage). This holds even when the old
+  pipeline rejects those programs with the same code ("matches old"). Ask the user only if no
+  precise variant exists.
+- Big decisions go to the user: a new language rule (a rule that rejects programs that the
+  old pipeline accepts), a lost static rule, a change of an oracle hypothesis.
 
 **The flow of each stage**
-1. A builder agent writes the probes first (`tests/gate/probes/fixes/r0z<stage>/`).
-2. It does the build, the full gates, and ev and fo, and makes one local commit.
-3. I verify the commit. Then up to 3 independent review rounds (new reviewer agents;
-   each round gets the earlier reports so it does not repeat them). The builder fixes
-   the findings between rounds and amends the unpushed commit.
-4. My own check.
-5. Push, PR (ready, not draft), subscribe, and a `send_later` check-in 50 minutes
-   later, then about every 4 hours. Stop after 3 empty check-ins in a row, or at once
-   if the user has not written since the PR went up and the first check-in found
-   nothing.
-- Review rounds: stop at 2–3. If a 4th round still finds large bugs, file an issue.
+1. Design scout, then a design review (2 lenses: redteam, evidence), up to 3 design rounds.
+2. A builder writes the probes first (`tests/gate/probes/fixes/r0z<stage>/`), builds, runs
+   the full gates, ev and fo, and makes ONE local commit.
+3. I verify the commit (section 5). Then up to 3 build-review rounds (new reviewers each
+   round; they get the earlier reports). The builder fixes and amends the unpushed commit.
+4. My own check. Push, PR (ready, not draft, merge commit), subscribe, `send_later`
+   check-in 50 minutes later, then about every 4 hours. Stop after 3 empty check-ins.
 
 **What blocks a stage (the ship rule)**
-- A realistic soundness HOLE that is new against main, or a lost diagnostic.
+- A realistic soundness HOLE that is new against main, or a lost diagnostic (also when both
+  pipelines reject: a view must not replace the old errors unless they are the same by code
+  and line).
 - A new FP on a clean program that main accepted.
-- A fact-oracle failure (facts, summary or trace conformance) on a program newly in
-  scope.
+- A fact-oracle failure (facts, summary or trace conformance) on a program newly in scope.
+- Exceptions: a new FP from an old IR gap gets a narrow refusal; a rejection that is clean
+  only because of run-time values or the schedule is correct.
+- Never move a probe out of the gate to avoid a failing class.
 
-Exceptions:
-- A new FP from an old IR gap gets a narrow refusal.
-- A rejection that is clean only because of run-time values or the schedule is
-  correct.
-
-**Where gaps go**
-- Pre-existing holes go to #78. Precision gaps go to #79 and #91.
-- Old fact-oracle gaps: #95, #96, #97.
-- #101 is the A3 gap. #104 is the store/result-at-Ret root. #94 is the engine fix that
-  Z4 Part C needs.
-- The late-timeout class (ADR 0010) is pre-existing on main and tracked in #78. It has
-  three sub-forms: `sim.clock.advance`; a cut deferred to the end of an unwinding; a
-  linear value on the operand stack at a perform.
-
-**Big decisions go to the user.** Examples: a new language rule such as W0706 or
-W0314 (it needs an ADR); static rules that are lost and not already covered by
-signed classes.
+**Gate rule (user decision 2026-11-27):** a new-fp row whose ledger entry has
+`reason_class = "stricter"` AND a reviewer's `signed_by` does not count toward the 0.1 %
+new-fp share. It is built as its own commit `3e42c5d` ("IR R0z gate: a signed stricter
+new-fp entry does not count toward the new-fp share") on the Q01 WIP branch. It must merge
+before (or with) Q01.
 
 **Git and posting**
-- Push only reviewed, gated commits. Hold stop-hook push requests and give the reason
-  each time.
-- Push only to `claude/epic-dirac-31neay`. Never merge. Never rewrite pushed history.
-  Amending an unpushed local commit is OK.
+- Push only reviewed, gated commits to `claude/optimistic-ramanujan-wd0rdk`. WIP goes to
+  `claude/optimistic-ramanujan-wd0rdk-wip-<stage>` only.
+- Never merge. Never rewrite pushed history. Amending an unpushed local commit is OK.
 - Commit trailer, exact:
   ```
   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   Claude-Session: <the new session's URL>
   ```
-- The PR body ends with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`,
-  a blank line, then the session URL.
+- The PR body ends with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`, a
+  blank line, then the session URL.
 - GitHub comments and issues end with `\n---\n_Generated by [Claude Code](https://claude.ai/code)_`.
-- No model identifiers in commits, PRs or code. Never skip or disable tests.
-- The user's email is private.
+- No model identifiers in commits, PRs or code. Never skip or disable tests. The user's email
+  is private.
 
-**CLAUDE.md**
-- TDD and the 8-step rule-change list of ADR 0002.
-- No `unwrap()` in production code, no `unsafe`. Docs in ASD-STE100.
-- Before a commit, all clean:
-  - `cargo fmt --all`
-  - `cargo clippy --workspace --all-targets -- -D warnings`
-  - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
-  - `cargo test --workspace` (1733 pass, 5 ignored at `ad048e2`)
-- Verified code: no assume, admit or external_body. Run `proofs/verify-all.sh`. Verus
-  was built from source in `/home/user/verus-src`:
-  ```
-  export PATH=/home/user/verus-src/source/target-verus/release:$PATH
-  export VERUS_Z3_PATH=/home/user/verus-src/source/z3
-  ```
-  A new container does not have it, so rebuild Verus if a stage touches
-  `weft-verified`.
+**CLAUDE.md:** TDD and the 8-step rule-change list of ADR 0002. No `unwrap()` in production
+code, no `unsafe`. Docs in ASD-STE100. Before a commit: `cargo fmt --all`,
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, `cargo test --workspace`.
+Verified code: run `proofs/verify-all.sh` (Verus must be built from source in a new
+container).
 
-**Machine limits**
-- Disk: keep at least 8 GB free.
-- Builds: `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`
-  and `-j 2`. Run one cargo at a time.
-- Use release builds for the gates, and run tier 2 alone.
+**Machine limits:** keep at least 8 GB of disk free. Builds:
+`CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0` and `-j 2`. All
+heavy work (cargo, gates, ev/fo on many files) through the `slot` helper (3 slots). Each
+worktree has its own target dir. Run tier 2 alone in a slot.
 
 ## 3. What is left (in order)
 
-**R0z census rows still open** (the rows are in docs/plan/r0z-census.md).
+### 3.1 Stages that are built (WIP branches; `B = claude/optimistic-ramanujan-wd0rdk`)
 
-Tier 1:
-- 25: `q01_85`.
-- 47 and 48: **Z3 part b**. Do this next. Z4 Part C needs it.
-- 72 and 73: **Z6 part C** (`a03_put_fns`).
-- 86 and 87: **Z4 Part C** (`fd2_v2`, `fd2_v3`). It needs #94 and Z3 part b first.
-- 93 and 94: `c09`, `j01` (R-CODE).
-- 102 and 103: `c16`.
-- 105: `c10`.
+| Stage | Branch | State | Next step |
+|---|---|---|---|
+| C16 (rows 102, 103) | `B` (PR) | 2 review rounds; round-2 must-fix in (`2e313f0`) | Watch the PR; merge is the user's |
+| C10 (row 105) | `B-wip-c10` `dc4f80c` | Review round 1: SHIP-WITH-FIXES | Fixes (below), then review round 2 |
+| NREF (rows 28, 31) | `B-wip-nref` `e6904ca` | Round 1 BLOCK; R-NKINNER fix done, gated | Review round 2 |
+| Q01 (row 25) | `B-wip-q01` `3e42c5d` + `7704539` + WIP `ec602ee` | Round-1 fixes half done | Finish fixes, rebase, round 2 |
+| ORACLE (O96, O97 p1, O95) | `B-wip-oracle` `9a6fde8`, `c660ed7`, `c701d3d` | On 565a57e; the rebase onto a52814d had a conflict in O96 | Rebase, gates, review |
+| W0705X | `B-wip-w0705x` WIP `893ea46` | Build not finished (ADR 0014 draft) | Finish build, one commit |
+| Z3b (rows 47, 48) | `B-wip-z3b` WIP `534540a` | Build not finished | Finish build |
+| Z6C (rows 72, 73) | `B-wip-z6c` WIP `801d9b0` | On the old C16 `2a5fce0` | Rebase onto C16, compose with its guard, finish |
 
-Tier 2:
-- 6 fallbacks: rows 28, 29 and 31 (R-NREF locals), and others.
-- 6 edge timeouts.
+C10 round-1 fixes (in `r0z-work/c10/rev1-review.json`):
+- MUST: the self form plus an unrelated in-scope hole of main moves held to HOLE (holes f02c,
+  f04d, f14, f03 with `y(2, |g| g())`). Use the agreement guard of C16 (the view only when
+  its verdict agrees with the old pipeline; when both reject, only when the errors are the
+  same by code and line).
+- Probes for R-SELF-ESCAPE through a field, Vec, result or wrapper with no `once` value; the
+  n17 worklist twins m01, m02; fix the I1/R-SELF-ONE text for aggregates (d01, d02, d09, d10);
+  list x04 (#78).
 
-**After 0 fallbacks:** the R0z baseline, then R1–R5 (docs/plan/core-ir.md).
+Each WIP build must be rebased onto main (after C16 merges, onto main with C16), the gate
+pins regenerated (the oracle caches pin an interp hash), and `BUILT_FROM` written again.
 
-**Follow-ups from the Z4 Part B reviews (not blocking, not filed):**
-- R-REC misses re-entry through a clause in a caller. Main is the same, and the
-  verdicts are correct.
-- V23 checks form only and is weaker than R-MAKER.
-- The `choice-a` evaluation-order label: in `r + resume(4)` the AST engine reads `r`
-  late. If that shape enters a tier, it needs a `choice-a` ledger entry.
+### 3.2 Stages that are designed (in `r0z-work`, notes branch)
 
-## 4. How to verify a builder's commit
+- **LENDS:** 3 design rounds done (`lends/design.md` v3, `lends/design-review-v3.json`,
+  `decisions/lends.md`). Builds after ALIASRUN, on C10.
+- **ALIASRUN:** design v1 and review round 1 (`aliasrun/`). USER DECISION: precise only, so it
+  joins one joint design with C2P and the RCODE root fix (the same "must not change across a
+  run" part: Run::kept = Run::held). Write that joint design next.
+- **GENERIC:** design v1 and review round 1 (`generic/`). Open user questions (below).
+- **O97B** (3 design rounds; part 0 is W0705X), **P-OP**, **Z4C-a/b**, **P101 P1..P5**
+  (RCODE root fix), **C2P**: see `r0z-work/STATE.md` and the stage dirs.
+
+### 3.3 Stages planned, not designed
+
+R29, SELFREF (C10 R-SELF-PLAIN with reference parameters: brings back the ~14 pending rows that
+LENDS sends to the fallback), F18T, GROUPC-F18-AGG, PATHH (L+), LACKS (L), DEADCAP (a perform
+through a capability whose handler ended is a run-time fault: ADR + interpreter change; then
+Q01 K5 goes), FORMD (#94 form D; user option pending, lean: copy the kept cells), HELD, RCTYPE
+(rc group by type; also n3), ESCAPE, ONCE, PROJ, FNARG, WVIEW, NOCOPY, F17-OUTER,
+CLAUSE-REFARG, CALLERREAD (precision: t4, r15b, c10 k01/k03/k04, fk5's W0403, v2_tp1g_ok),
+the #78 spawner-loan form, the w03 family (C16 gaps), h01/h02/q24, the 340 refusal probes of
+the census (end-game decision for the user: support all / stated limit / middle).
+
+### 3.4 Open questions for the user
+
+1. GENERIC: how the fact oracle A3 treats T roots in a generic frame: an oracle exemption
+   (weakens the A3 hypothesis of proof link B6) or body lends with guarded spec rules (a rule
+   change under ADR 0002).
+2. GENERIC: fk6n (a generic call with T = &Vec in a fork, one writer, clean): with correct
+   facts the existing W0403 fires (as on its concrete twin). Precise path: relax W0403 for a
+   single writer first (CALLERREAD), which is a change of a static rule.
+3. FORMD option; the end-game for the 340 refusal probes; tier-2 edge time-outs at the
+   baseline.
+
+Coordinator decisions already taken for GENERIC: point 7 (held results: gret*) moves into the
+joint C2P/RCODE/ALIASRUN design.
+
+## 4. User decisions so far (all in `r0z-work/STATE.md` and `decisions/`)
+
+DEADCAP is a run-time fault; Rc places grouped by type; ONCE counts runs per value (W0502 on
+exclusive branches accepted); W0705 extended to fields, tuples, enum payloads and Vec
+elements, counting row performs only, at all depths; r09 (PATHH) and U1 (LACKS) closed now;
+the signed-stricter gate rule; LENDS C2 → precise C2P; generic T instantiated precisely at the
+call site; ALIASRUN "matches old" class → precise only.
+
+## 5. How to verify a builder's commit
 
 ```bash
 git cat-file -p HEAD | head -1                 # tree
-git diff <main-sha> -- crates/*/src | sha256sum  # UNQUOTED glob; quoted gives an empty diff
+git diff <main-sha> -- crates/*/src | sha256sum  # UNQUOTED glob
 cat <work>/bin/BUILT_FROM                      # must hold the same sha
 ```
 
-The gate binary is the release `weft-gate`, built from the same source.
+## 6. Restore the work environment
 
-## 5. Work tools
-
-The scripts are in `tools/gate/work/` (see its README). The work dir
-`/home/user/weft-work` is not in the repo, so a new container must make it again.
-
-**Binaries**
 ```bash
 cd /home/user/weft
-export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-git checkout <sha> && cargo build --release -j 2 -p weft-cli -p weft-gate
-mkdir -p /home/user/weft-work/<stage>/bin
-cp target/release/weft      /home/user/weft-work/<stage>/bin/weft-<stage>
-cp target/release/weft-gate /home/user/weft-work/<stage>/bin/weft-gate-<stage>
+git fetch origin claude/optimistic-ramanujan-wd0rdk-notes
+git worktree add /home/user/weft-notes FETCH_HEAD
+cp -r /home/user/weft-notes/r0z-work /home/user/weft-work && mkdir -p /home/user/weft-work/locks
+# one worktree per stage:
+git fetch origin claude/optimistic-ramanujan-wd0rdk-wip-c10
+git worktree add -b wt/c10 /home/user/weft-wt/c10 FETCH_HEAD
 ```
-- Build one binary for main (the base) and one for the stage. Put
-  `sha256(git diff <main> -- crates/*/src)` in `BUILT_FROM`.
-- Tier 2 probes: `tests/gate/probes-tier2.tar.zst`, unpacked into
-  `target/gate/probes-tier2` (the gate does this).
 
-**Gates.** Run these in the root of the repo:
-- `bash tools/gate/work/gates-t1.sh <weft-gate> <out>`: 0 blockers, sigdiff 0 rows
-  with no entry, fact oracle 0 failures.
-- `bash tools/gate/work/gates-t2.sh <weft-gate> <out>`: run it alone; 0 blockers.
+- The review workflow scripts are in `r0z-work/workflows/` (args: see their heads). They
+  default to base `a52814d` and main binaries in `/home/user/weft-work/main2/bin/`.
+- Build main's binaries once (section 7) into `/home/user/weft-work/main2/bin/` as
+  `weft-main` and `weft-gate-main`, and main's tier-2 cache with
+  `WEFT_GATE_CACHE=/home/user/weft-work/main2/gate-cache bash tools/gate/work/gates-t2.sh ...`
+  (about 20 minutes).
+- The briefs (`r0z-work/briefs/`) still name base `565a57e` and `main/bin`: tell each agent
+  the new base and binaries.
 
-**The ledger** is tests/gate/ledger.toml.
-- A `lost-clean` entry needs `signed_by` from an independent reviewer.
-- The probe hashes are pinned in tests/gate/oracle-ir.tsv, oracle-ast.tsv,
-  baseline-tier1.jsonl and manifest-tier1.tsv.
+## 7. Work tools
 
-**`weft check --reasons FILE`** says whether the IR or the old pipeline (the fallback)
-decides, and why. Other flags: `--facts=old|ir|both`.
+The scripts are in `tools/gate/work/` (see its README).
 
-**Census**
-- Tier 1: `bash tools/gate/work/census.sh <weft> . <list> <out.tsv>`, with the list
-  from the README.
-- Tier 2: `bash tools/gate/work/census.sh <weft> target/gate/probes-tier2
-  tools/gate/work/census-t2-fb.txt <out.tsv>`.
-- Run each one with the main binary and with the stage binary.
-- At `ad048e2`: tier 1 has 406 fallbacks on main and 352 with the stage. In
-  `census-t2-fb.txt`, main has 7 fallbacks and 6 timeouts; the stage has 6 and 6,
-  because p7154 left the fallback.
+```bash
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo build --release -j 2 -p weft-cli -p weft-gate
+```
 
-**ev and fo**
-- `WEFT=<weft> bash tools/gate/work/ev.sh FILE... > x.tsv` with each binary, then
-  `python3 tools/gate/work/evcmp.py main.tsv stage.tsv`.
-- `WEFT=<stage weft> bash tools/gate/work/fo.sh FILE...` on every file that is newly
-  in scope.
-
-## 6. Briefs that worked
-
-**Builder brief** (one agent per stage):
-- The goal: the census rows to close.
-- No new language rule.
-- Write the probes first, in `tests/gate/probes/fixes/r0z<x>/`, with bad and clean
-  twins.
-- Keep fail-closed refusals.
-- Run fo.sh in 3 configurations on every in-scope probe.
-- Run the full gates.
-- Build into `<work>/bin` with `BUILT_FROM`.
-- Make one local commit, not pushed.
-- Report in under 40 lines.
-
-**Reviewer brief** (one agent per round):
-- Give it the diff range, the binaries of the stage and of main, the ship rule, the
-  known old classes, and the reports of the earlier rounds.
-- Ask for adversarial probes, ev and fo on everything newly in scope, a check of the
-  ledger entries (and a signature for any `lost-clean` entry), and a check of the docs
-  and code style.
-- Ask for a verdict (SHIP or BLOCK) in under 40 lines.
-- The reviewer must not change the repo.
+- Gates: `bash tools/gate/work/gates-t1.sh <weft-gate> <out>` (0 blockers, sigdiff 0 rows with
+  no entry, fact oracle 0 failures); `bash tools/gate/work/gates-t2.sh <weft-gate> <out>` alone.
+- The ledger is tests/gate/ledger.toml. A `lost-clean` entry needs `signed_by` from an
+  independent reviewer.
+- Census: `bash tools/gate/work/census.sh <weft> . <list> <out.tsv>` (tier 1) and with
+  `target/gate/probes-tier2 tools/gate/work/census-t2-fb.txt` (tier 2). At main a52814d: 356
+  fallbacks on the 6506 tier-1 files (12 census rows open), and 6 fallbacks + 6 time-outs in
+  tier 2.
+- ev and fo: `WEFT=<weft> bash tools/gate/work/ev.sh FILE...` with each binary, then
+  `python3 tools/gate/work/evcmp.py main.tsv stage.tsv`; `WEFT=<stage weft> bash
+  tools/gate/work/fo.sh FILE...` on every file newly in scope.

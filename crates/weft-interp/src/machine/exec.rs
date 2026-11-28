@@ -1096,6 +1096,15 @@ impl super::Machine<'_, '_> {
                     fr.saved_henv.clone_from(&saved.next);
                 }
             }
+            // The copies say that this body never runs (plan stage R0z C16),
+            // and the facts have no run of a clause for its performs.
+            Op::NeverRuns => {
+                if self.facts.is_some() {
+                    return Err(self.fault(
+                        "fact oracle (copy): the body of a closure that never runs ran".to_string(),
+                    ));
+                }
+            }
         }
         Ok(Flow::Continue)
     }

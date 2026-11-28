@@ -1,0 +1,25 @@
+// R0z C16 probe (bad): part M1, the static copy of a closure run in the weak
+// form. As a03_leftover_uncalled_ok, but the closure `k` of `give` clears `w`,
+// and `give` reads the reference `q` into `w` after `k()`. No code calls
+// `give`, so the run has no fault; the error of the function must stay. In
+// scope: W0301 (the old pipeline gives it too).
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run { let w = Vec.new()
+    w.push(1)
+    let q = &w[0]
+    let k = || { w.clear()
+        run(h) }
+    k()
+    print(q) }
+fn flat(h: fn()) / Run { run(h) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}
+fn main() { outer() }

@@ -1,0 +1,23 @@
+// R0z C16 refusal probe (bad, R-WERR): part M1. The run of the closure of the
+// maker is in a scope body while a task reads `v`, and the clause clears `v`.
+// Both pipelines give W0405, but at other lines: the view at the perform in
+// the copy (line 8), the old pipeline at the run `c()` (line 18). The errors
+// are not the same, so the program keeps the fallback and the old W0405. The
+// seeds of the gate show no fault.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn outer() / async {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        scope { s =>
+            s.spawn(|| print(v[0]))
+            c()
+            ()
+        }
+    }
+}
+fn main() / async { outer() }

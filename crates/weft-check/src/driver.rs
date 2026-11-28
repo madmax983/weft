@@ -70,6 +70,14 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// scope. Else the facts can miss an error, so the old pipeline checks the
 /// program: the scope gets the reason of the fallback.
 ///
+/// A program whose facts with the copies of the callees are not full can
+/// have the facts of the view of the copies of the closure runs (plan stage
+/// R0z C16, `weft_sema::factgen::Pending::weak`). The view is the last
+/// choice: it applies only where the program goes to the old pipeline, so a
+/// program that rule G rejects keeps that result. It checks the program only
+/// if its result agrees with the result of the old pipeline (R-WERR,
+/// [`weak_view`]).
+///
 /// The rules of plan stage R0z (Z1) keep two rules here:
 ///
 /// 1. They change only a program that goes to the old pipeline without them.
@@ -86,9 +94,10 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 fn check_pending(
     mut analysis: Analysis,
     files: &[SourceFile],
-    p: weft_sema::factgen::Pending,
+    mut p: weft_sema::factgen::Pending,
 ) -> Checked {
     let z1_on = weft_sema::analysis::clause::z1_on();
+    let weak = p.weak.take();
     if let Some(facts) = analysis.ir_facts.take() {
         let z1 = if z1_on { facts.z1 } else { Vec::new() };
         let mut view = analysis.clone();
@@ -132,10 +141,107 @@ fn check_pending(
             }
         }
     }
+    // The program goes to the old pipeline here. The view of the copies of
+    // the closure runs (plan stage R0z C16) checks it in place of the old
+    // pipeline, but for the refusal R-WERR.
+    if let Some(w) = weak {
+        match weak_view(&analysis, files, *w) {
+            Ok(ir) => {
+                if let Some(s) = analysis.ir_scope.as_mut() {
+                    s.fallback = None;
+                }
+                return with_old(ir, analysis, files, p.ir_view);
+            }
+            Err(why) => p.reason = format!("{} ({why})", p.reason),
+        }
+    }
     if let Some(s) = analysis.ir_scope.as_mut() {
         s.fallback = Some(p.reason);
     }
     check_bodies(analysis, files)
+}
+
+/// The text of the refusal R-WERR in the reason of a fallback (plan stage R0z
+/// C16, `weak_view`): the check of the view finds an error, and the old
+/// pipeline accepts the program.
+pub const WEAK_ERROR: &str =
+    "with the copies of the closure runs: the facts are full, and the check finds an error that the old pipeline does not give";
+
+/// The text of the refusal R-WERR in the reason of a fallback (plan stage R0z
+/// C16, `weak_view`): the check of the view finds no error, and the old
+/// pipeline rejects the program.
+pub const WEAK_ACCEPTS: &str =
+    "with the copies of the closure runs: the facts are full, and the check finds no error, but the old pipeline rejects the program";
+
+/// The text of the refusal R-WERR in the reason of a fallback (plan stage R0z
+/// C16, `weak_view`): both checks reject the program, with other errors (by
+/// code and line).
+pub const WEAK_OTHER: &str =
+    "with the copies of the closure runs: the facts are full, and the check finds errors other than the errors of the old pipeline";
+
+/// The check of the facts `w` of the view of the copies of the closure runs.
+///
+/// The facts come from plan stage R0z C16 (`weft_sema::factgen::Pending::weak`),
+/// for a program that goes to the old pipeline without the view.
+///
+/// The facts of the view are full. The view checks the program only if its
+/// result agrees with the result of the old pipeline: no error and the old
+/// pipeline accepts, or the same errors (by code and line) as the old
+/// pipeline. Else (the refusal R-WERR) the result is the text of the
+/// refusal, and the old pipeline checks the program, as without the view:
+///
+/// - An error that the old pipeline does not give. The facts of the view
+///   have the worst way of code of a caller, which can reject a program that
+///   the old pipeline accepts and that runs with no fault.
+/// - No error where the old pipeline rejects. The facts of the view are the
+///   facts of the `ir` pipeline for each body of the program, so a miss of
+///   the `ir` pipeline in another body (a body that main checks in scope)
+///   would become a lost diagnostic: the program is in the fallback without
+///   the view (review round 1 of the stage, `k01_combo_once_bad`).
+/// - Errors other than the errors of the old pipeline. A true error of the
+///   old pipeline can go, and a false positive of the view can be the only
+///   error (review round 2 of the stage, `d01_lost_w0502_bad`,
+///   `d02_fp_hides_real_bad`, `d05_same_code_moved_bad`).
+fn weak_view(
+    analysis: &Analysis,
+    files: &[SourceFile],
+    w: weft_sema::factgen::IrFacts,
+) -> Result<Checked, &'static str> {
+    let mut view = analysis.clone();
+    view.bodies = w.bodies;
+    view.diags = w.diags;
+    view.sigs = w.sigs;
+    if let Some(s) = view.ir_scope.as_mut() {
+        s.fallback = None;
+    }
+    let ir = check_bodies(view, files);
+    let old = check_bodies(analysis.clone(), files);
+    match (ir.ok(), old.ok()) {
+        (true, true) => Ok(ir),
+        (false, true) => Err(WEAK_ERROR),
+        (true, false) => Err(WEAK_ACCEPTS),
+        (false, false) if error_lines(&ir, files) == error_lines(&old, files) => Ok(ir),
+        (false, false) => Err(WEAK_OTHER),
+    }
+}
+
+/// The errors of check `c`, by code and by unit and line, sorted: the
+/// errors that the gate compares for its class `same`. With no source text
+/// for the unit, the start of the span stands for the line.
+fn error_lines(c: &Checked, files: &[SourceFile]) -> Vec<(Code, usize, usize)> {
+    let mut out: Vec<(Code, usize, usize)> = c
+        .diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| {
+            let line = files
+                .get(d.unit)
+                .map_or(d.span.lo as usize, |f| f.line(d.span));
+            (d.code, d.unit, line)
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// The result of the check `ir` of the `ir` pipeline: alone (`ir_view`),

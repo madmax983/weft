@@ -546,12 +546,36 @@ fn diag_json_in(file: Option<&weft_syntax::SourceFile>, d: &Diagnostic) -> Strin
     )
 }
 
+/// The line of `check --reasons` for the refusal R-WERR of plan stage R0z
+/// C16 (`weft_check::driver::weak_view`), or an empty text: the check of the
+/// view of the copies of the closure runs does not agree with the old
+/// pipeline, so the program keeps the fallback.
+fn werr_note(c: &Checked) -> String {
+    let why = c
+        .analysis
+        .ir_scope
+        .as_ref()
+        .and_then(|s| s.fallback.as_deref())
+        .unwrap_or("");
+    [
+        weft_check::driver::WEAK_ERROR,
+        weft_check::driver::WEAK_ACCEPTS,
+        weft_check::driver::WEAK_OTHER,
+    ]
+    .into_iter()
+    .find(|t| why.contains(t))
+    .map_or_else(String::new, |t| format!("note: --reasons: R-WERR: {t}\n"))
+}
+
 fn check(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
     let (pkg, c, note) = check_flags(f)?;
     let mut stderr = note + &both_notes(&pkg, &c);
     if f.reasons {
         stderr.push_str(&reasons_notes(f, &pkg));
+        // The refusal R-WERR of plan stage R0z C16: the check decides it, not
+        // the fact generator.
+        stderr.push_str(&werr_note(&c));
     }
     let mut text = String::new();
     for d in &c.diags {

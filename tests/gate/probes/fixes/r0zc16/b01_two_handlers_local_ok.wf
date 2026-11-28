@@ -1,0 +1,22 @@
+// R0z C16 probe (ok): part M2, a closure that no code runs. The closure `c` of
+// the site makes `k` and runs it; `c` runs in the handled body of an inner
+// handler H2 of the same effect, whose clause runs its parameter. The copy
+// region of `c` copies a body that has the static copy of `k` in it, so the
+// closure that the region makes has no run. Its body is no run of the clause
+// of H. In scope, no error.
+effect Run { fn run(g: fn()) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let h = || print(0)
+        let c = || { let k = || run(h)
+            k() }
+        let r = &v[0]
+        handle Run { fn run(g) { g()
+            resume(()) } } in { c() }
+        print(r)
+    }
+}
+fn main() { outer() }

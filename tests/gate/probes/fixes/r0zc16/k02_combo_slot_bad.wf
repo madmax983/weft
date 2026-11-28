@@ -1,0 +1,28 @@
+// R0z C16 refusal probe (bad, R-WERR, review round 1): the nested maker
+// `mk_cap` keeps the program in the fallback on main, and `main` gives `mid` a
+// reader of `w[0]` and a writer of `w` that `mid` spawns in two scopes. The
+// old pipeline rejects it (W0312); the facts of the `ir` pipeline of main miss
+// it in scope (the order of the slots), so the facts of the view find no
+// error. The verdicts do not agree, so the program keeps the fallback and the
+// old error. The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+fn mk_cap(h: fn()) -> fn() / Run { || { let k = || run(h)
+    k() } }
+fn mid(h: fn(), f: fn()) / async {
+    scope { s => s.spawn(f) }
+    scope { s => s.spawn(h) }
+}
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk_cap(|| print(0))
+        c()
+    }
+}
+fn main() / async {
+    outer()
+    let w = Vec.new()
+    w.push(1)
+    let a = &w[0]
+    mid(|| print(a), || w.push(2))
+}

@@ -3114,6 +3114,24 @@ pub fn components_built(
             .then(crate::analysis::transfer::WeakRowOps::enter);
         components(a, &inst.built)
     };
+    // The view of the copies of the closure runs (plan stage R0z C16), as
+    // `run` takes it: only for a reason of the copies of the callees whose
+    // facts with those copies are not full, and only if its facts are full.
+    // The check can still refuse the view (R-WERR, `weft_check::driver`),
+    // and then the old pipeline checks the program. The fact oracle then
+    // runs a program that the check does not use; no verdict reads that run
+    // (the gate and `fo.sh` run the fact oracle only on programs in scope).
+    if second.is_err() && instantiate::wanted(u) {
+        if let Some(w) = weak_inst(&built) {
+            let third = {
+                let _weak = w.weak_ok.then(crate::analysis::transfer::WeakRowOps::enter);
+                components(a, &w.built)
+            };
+            if third.is_ok() {
+                return (w.built, third);
+            }
+        }
+    }
     (inst.built, second)
 }
 
@@ -4480,6 +4498,14 @@ pub struct Pending {
     /// an error of a rule of Z1, so it closes the fallback only if the old
     /// pipeline rejects the program too.
     pub rule_g: bool,
+    /// The facts of the program with the copies of the closure runs (plan
+    /// stage R0z C16, `instantiate::instantiate_weak_runs`), if the facts of
+    /// the program with the copies of the callees are not full and these are.
+    /// The check uses them only if the program goes to the old pipeline
+    /// without them, and only if they find no error or the old pipeline
+    /// rejects the program too (the refusal R-WERR,
+    /// `weft_check::check_analysis`).
+    pub weak: Option<Box<IrFacts>>,
 }
 
 impl PartialEq for Pending {
@@ -4488,6 +4514,7 @@ impl PartialEq for Pending {
             && self.ir_view == other.ir_view
             && self.rule_g == other.rule_g
             && self.copy.is_some() == other.copy.is_some()
+            && self.weak.is_some() == other.weak.is_some()
     }
 }
 
@@ -4666,7 +4693,7 @@ pub(crate) fn run(
         };
         if let Err(u2) = second {
             let _ = crate::analysis::clause::take_pending();
-            return rule_g(a, &built, s, u2.to_string(), kept, no_runtime);
+            return weak_or_rule_g(a, &built, s, u2.to_string(), kept, no_runtime);
         }
         // A copy that brings in a construct with no full facts (stage R0g,
         // `Scope::pending`): the weak form of that construct can reject a
@@ -4674,7 +4701,7 @@ pub(crate) fn run(
         // and the program keeps its fallback.
         if let Some(p2) = crate::analysis::clause::take_pending().first() {
             let why = format!("{u} (with the copies of the callees: {p2})");
-            return rule_g(a, &built, s, why, kept, no_runtime);
+            return weak_or_rule_g(a, &built, s, why, kept, no_runtime);
         }
         built = inst.built;
     }
@@ -4705,6 +4732,7 @@ pub(crate) fn run(
             ir_view: false,
             copy,
             rule_g: false,
+            weak: None,
         });
     }
     let out = finish(
@@ -4716,6 +4744,108 @@ pub(crate) fn run(
         no_runtime,
     );
     (s, Some(out))
+}
+
+/// The program of `built` with the copies of the closure runs (plan stage
+/// R0z C16, `instantiate::instantiate_weak_runs`), if the view with these
+/// copies can apply: the one choice of the view for [`run`],
+/// [`components_built`] and [`reasons`].
+///
+/// The view is the third one. It applies only to a program whose first
+/// facts stop with a reason of the copies of the callees
+/// (`instantiate::wanted`), and whose facts with those copies are not full.
+/// The callers test both. So no program that is in scope without the view
+/// changes.
+fn weak_inst(built: &Built) -> Option<instantiate::Instantiated> {
+    instantiate::instantiate_weak_runs(built)
+}
+
+/// The facts of the program `built` with the copies of the closure runs
+/// ([`weak_inst`]), if they are full: the emit has no error, no construct
+/// with no full facts and no pending escape (plan stage R0z C16).
+fn weak_view(
+    a: &Analysis,
+    built: &Built,
+    s: &Scope,
+    no_runtime: bool,
+    kept: Vec<Diagnostic>,
+) -> Option<Box<IrFacts>> {
+    let inst = weak_inst(built)?;
+    let _ = crate::analysis::clause::take_pending();
+    let _ = crate::analysis::clause::take_z1_sink();
+    let _weak = inst
+        .weak_ok
+        .then(crate::analysis::transfer::WeakRowOps::enter);
+    let mut facts: Vec<FnFacts> = a.decls.iter().map(seed).collect();
+    let emitted = std::cell::RefCell::new(Vec::new());
+    let effects = std::cell::RefCell::new(Vec::new());
+    let on_abort = std::cell::RefCell::new(None);
+    let third = {
+        let input = Input {
+            analysis: a,
+            built: &inst.built,
+            scope: s,
+            diags: &emitted,
+            effects: &effects,
+            no_runtime,
+            on_abort: &on_abort,
+        };
+        emit(&input, &mut facts)
+    };
+    let left = crate::analysis::clause::take_pending();
+    // The view gives the program full facts or nothing: the check uses no
+    // error of Z1 there.
+    let z1 = crate::analysis::clause::take_z1_sink();
+    if third.is_err() || !left.is_empty() {
+        return None;
+    }
+    let out = finish(
+        a,
+        &inst.built,
+        facts,
+        (kept, z1),
+        (emitted, effects, on_abort),
+        no_runtime,
+    );
+    let _ = crate::analysis::clause::take_pending();
+    Some(Box::new(out))
+}
+
+/// [`rule_g`] for a program whose facts with the copies of the callees are
+/// not full (the reason `why`), with the facts of the view of the closure
+/// runs ([`weak_view`], [`Pending::weak`]) if they are full (plan stage R0z
+/// C16).
+///
+/// The result is the result of [`rule_g`]: the program keeps the fallback
+/// `why`, and the errors of rule G reject it as before. The check takes the
+/// view only if rule G does not reject the program
+/// (`weft_check::check_analysis`). With Z1 off [`rule_g`] gives no facts: the
+/// scope then gets a pending record that has only the view.
+fn weak_or_rule_g(
+    a: &Analysis,
+    built: &Built,
+    s: Scope,
+    why: String,
+    kept: Vec<Diagnostic>,
+    no_runtime: bool,
+) -> (Scope, Option<IrFacts>) {
+    let weak = weak_view(a, built, &s, no_runtime, kept.clone());
+    let (mut s, out) = rule_g(a, built, s, why.clone(), kept, no_runtime);
+    if let Some(w) = weak {
+        match s.pending.as_mut() {
+            Some(p) => p.weak = Some(w),
+            None => {
+                s.pending = Some(Pending {
+                    reason: why,
+                    ir_view: false,
+                    copy: None,
+                    rule_g: true,
+                    weak: Some(w),
+                });
+            }
+        }
+    }
+    (s, out)
 }
 
 /// Rule G of plan stage R0z (Z1): the errors that do not need a body that
@@ -4865,6 +4995,7 @@ fn rule_g(
         ir_view: false,
         copy: None,
         rule_g: true,
+        weak: None,
     });
     (s, Some(out))
 }
@@ -5078,6 +5209,21 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
                     }
                     if f2.is_empty() && p2.is_empty() {
                         out.push("with the copies of the callees: no reason".to_string());
+                    } else if first == Some(true) {
+                        // The view of the copies of the closure runs (plan
+                        // stage R0z C16), as `run` takes it.
+                        if let Some(w) = weak_inst(&built) {
+                            let (f3, p3) = each(&w.built, w.weak_ok);
+                            for (i, u) in &f3 {
+                                out.push(format!("{WEAK_RUNS}: `{}`: {u}", name(*i)));
+                            }
+                            for u in &p3 {
+                                out.push(format!("{WEAK_RUNS}: pending: {u}"));
+                            }
+                            if f3.is_empty() && p3.is_empty() {
+                                out.push(format!("{WEAK_RUNS}: no reason"));
+                            }
+                        }
                     }
                 }
             }
@@ -5087,6 +5233,10 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
     let _ = crate::analysis::clause::take_pending();
     out
 }
+
+/// The start of each line of [`reasons`] for the view of the copies of the
+/// closure runs (plan stage R0z C16).
+pub const WEAK_RUNS: &str = "with the copies of the closure runs";
 
 /// True if the pending reason `why` (its text, or the text of its
 /// [`Unsupported`]) can go with the call-site copies of stage R0k-a

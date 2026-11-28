@@ -1,0 +1,27 @@
+// R0z C16 probe (bad): part M1, the static copy of a closure run in the weak
+// form. A loop of `give` runs `k`, which clears `w` at the second run; `q` is
+// read after the loop. No code calls `give`. In scope: W0301, as the old
+// pipeline; the run has no fault.
+effect Run { fn run(g: fn()) }
+fn give(h: fn()) / Run {
+    let w = Vec.new()
+    w.push(1)
+    let q = &w[0]
+    let i = 0
+    let k = || { if i > 0 { w.clear() }
+        run(h) }
+    while i < 2 { k()
+        i += 1 }
+    print(q)
+}
+fn flat(h: fn()) / Run { run(h) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &v[0]
+        flat(|| print(0))
+        print(r)
+    }
+}

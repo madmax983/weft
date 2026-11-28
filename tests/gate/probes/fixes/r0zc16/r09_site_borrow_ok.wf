@@ -1,0 +1,16 @@
+// R0z C16 refusal probe (ok): the nested closure is in the site, and the
+// closure that it gives reads a local of the site. The copy of the site keeps
+// VALUE_TASKS in the body of the closure that no code runs, also with the
+// copies of the closure runs. The program keeps the fallback. No error.
+effect Run { fn run(g: fn()) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let w = Vec.new()
+        w.push(1)
+        let f = || print(w.len())
+        let k = || run(f)
+        k()
+    }
+}
+fn main() { outer() }

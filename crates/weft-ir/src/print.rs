@@ -180,6 +180,10 @@ impl<'a> Printer<'a> {
                 bs.join(", ")
             );
         }
+        if !self.p.unrun.is_empty() {
+            let cs: Vec<String> = self.p.unrun.iter().map(|c| format!("c{}", c.0)).collect();
+            let _ = writeln!(out, "unrun [{}]", cs.join(", "));
+        }
         for d in &self.p.dispatches {
             let arms: Vec<String> = d
                 .arms

@@ -1,0 +1,18 @@
+// R0z C16 refusal probe (bad): the clause of the local handler spawns the
+// closure that the nested closure of `give` gives, and that closure reads a
+// local of `give`, which ends first. The facts of the site are not full with
+// the copies of the closure runs, so the program keeps the fallback, and the
+// old pipeline accepts it: a miss of the fallback (a hole of main and of the
+// old pipeline; it needs its own fix stage, issue #78). The run faults.
+effect Run { fn run(g: fn()) }
+fn give() / Run { let w = Vec.new()
+    w.push(1)
+    let k = || run(|| print(w.len()))
+    k() }
+fn outer() / async {
+    scope { s =>
+        handle Run { fn run(g) { s.spawn(g)
+            resume(()) } } in { give() }
+        () }
+}
+fn main() / async { outer() }

@@ -1,0 +1,18 @@
+// R0z C16 refusal probe (bad): as l02_once_one_run_ok, but the clause runs the
+// `once` closure two times. The program keeps the fallback, and the old
+// pipeline rejects it (W0502). The run uses a moved value.
+effect Run { fn run(g: fn()) }
+fn take(v: Vec<i64>) { print(v.len()) }
+fn give(h: fn()) / Run {
+    let k = || run(h)
+    k()
+}
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        g()
+        resume(()) } } in {
+        give(|| take(v))
+    }
+}
