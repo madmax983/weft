@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use crate::baseline::{self, Comparison};
 use crate::classify::{self, Class};
-use crate::ledger::{self, Ledger};
+use crate::ledger::{self, Ledger, ReasonClass};
 use crate::manifest::{self, Entry, Manifest, Options};
 use crate::oracle::{self, Cache, Engine, Verdict};
 use crate::snapshot::{self, Kind, Pipeline, Record, Settings};
@@ -236,7 +236,7 @@ impl Report {
             }
             report.rows.push(row);
         }
-        report.new_fp_share();
+        report.new_fp_share(ledger);
         for (k, e) in ledger.entries.iter().enumerate() {
             let Some(program_class) = e.class.program_class() else {
                 // An `engine` or a `sig` entry: the engine differential or
@@ -260,13 +260,27 @@ impl Report {
 
     /// The rule of §2.5 on the share of `new-fp` in the probes: at most 0.1 %
     /// of the programs of the probe sets that `old` accepts.
-    fn new_fp_share(&mut self) {
+    ///
+    /// A row whose entry has the reason class `stricter` and a `signed_by`
+    /// (a reviewer agrees that the rule of the ADR is right for the program)
+    /// does not count. A row of a precision loss, and a `stricter` row with
+    /// no signature, count.
+    fn new_fp_share(&mut self, ledger: &Ledger) {
         let probe = |r: &&Row| !STRICT_SETS.contains(&r.set.as_str());
+        let signed_stricter = |r: &&Row| {
+            r.entry
+                .and_then(|k| ledger.entries.get(k))
+                .is_some_and(|e| {
+                    e.reason_class == Some(ReasonClass::Stricter)
+                        && e.signed_by.as_ref().is_some_and(|t| !t.trim().is_empty())
+                })
+        };
         let new_fp = self
             .rows
             .iter()
             .filter(probe)
             .filter(|r| r.class == Class::NewFp)
+            .filter(|r| !signed_stricter(r))
             .count();
         let accepted = self
             .rows

@@ -437,6 +437,97 @@ reason = "ADR 0012: a stricter rule"
 }
 
 #[test]
+fn a_signed_stricter_new_fp_does_not_count_toward_the_share() {
+    // 2 000 accepted probes and 3 new-fp: more than 0.1 % if each counts.
+    let mut inputs = accepted_probes(2000);
+    for k in 0..3 {
+        inputs.push(pair(
+            &format!("fp/{k}.wf"),
+            PROBES,
+            &[],
+            &[("W0301", 3)],
+            Verdict::Clean,
+        ));
+    }
+    let share = |r: &Report| r.blockers.iter().any(|b| b.contains("0.1 %"));
+    // A signed `stricter` entry: the rows do not count.
+    let signed = r#"
+[[entry]]
+class = "new-fp"
+files = ["fp/*.wf"]
+reason_class = "stricter"
+signed_by = "review agent, stage X, round 1"
+reason = "ADR 0012: a stricter rule"
+"#;
+    let r = build(&inputs, signed);
+    assert!(r.passes(), "{:?}", r.blockers);
+    // An unsigned `stricter` entry: the rows count.
+    let unsigned = r#"
+[[entry]]
+class = "new-fp"
+files = ["fp/*.wf"]
+reason_class = "stricter"
+reason = "ADR 0012: a stricter rule"
+"#;
+    assert!(share(&build(&inputs, unsigned)));
+    // A blank signature is no signature.
+    assert!(share(&build(
+        &inputs,
+        &unsigned.replace("reason_class", "signed_by = \"  \"\nreason_class")
+    )));
+    // A signed precision entry: the rows count.
+    let precision = r#"
+[[entry]]
+class = "new-fp"
+files = ["fp/*.wf"]
+reason_class = "precision"
+issue = 41
+signed_by = "review agent, stage X, round 1"
+reason = "a precision loss"
+"#;
+    assert!(share(&build(&inputs, precision)));
+    // Two signed rows and two unsigned rows: only the unsigned rows count,
+    // and 2 of 2 004 is less than 0.1 %.
+    let mixed = |unsigned_files: &str| {
+        format!(
+            r#"
+[[entry]]
+class = "new-fp"
+files = ["fp/0.wf", "fp/1.wf"]
+reason_class = "stricter"
+signed_by = "review agent, stage X, round 1"
+reason = "ADR 0012: a stricter rule"
+
+[[entry]]
+class = "new-fp"
+files = [{unsigned_files}]
+reason_class = "stricter"
+reason = "ADR 0012: a stricter rule"
+"#
+        )
+    };
+    inputs.push(pair(
+        "fp/3.wf",
+        PROBES,
+        &[],
+        &[("W0301", 3)],
+        Verdict::Clean,
+    ));
+    let r = build(&inputs, &mixed(r#""fp/2.wf", "fp/3.wf""#));
+    assert!(r.passes(), "{:?}", r.blockers);
+    // A third unsigned row: 3 of 2 005 is more than 0.1 %.
+    inputs.push(pair(
+        "fp/4.wf",
+        PROBES,
+        &[],
+        &[("W0301", 3)],
+        Verdict::Clean,
+    ));
+    let r = build(&inputs, &mixed(r#""fp/2.wf", "fp/3.wf", "fp/4.wf""#));
+    assert!(share(&r), "{:?}", r.blockers);
+}
+
+#[test]
 fn lost_clean_needs_an_entry_that_a_reviewer_signed() {
     let i = || pair("a.wf", PROBES, &[("W0301", 3)], &[], Verdict::Clean);
     assert!(!one(i(), "").passes(), "no entry");

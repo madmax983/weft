@@ -109,7 +109,9 @@ pub struct Entry {
     #[serde(default)]
     pub reason: Option<String>,
     /// The reviewer (class `lost-clean`): a person or a review agent that is
-    /// not the author of the stage.
+    /// not the author of the stage. On a `new-fp` entry with the reason class
+    /// `stricter`, a reviewer agrees with the reason, and the rows of the
+    /// entry do not count toward the share of `new-fp` in the probes.
     #[serde(default)]
     pub signed_by: Option<String>,
     /// The stage that added the entry.
