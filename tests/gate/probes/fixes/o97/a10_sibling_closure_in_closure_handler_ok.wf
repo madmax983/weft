@@ -1,0 +1,18 @@
+// o97 probe (ok, cause A and C): the `handle` is in a closure body `c`; a sibling closure `g` that `outer` made runs in the handled body. A5 checks no frame above the first frame that is outside the run of `c` (`g`). Main fails A5 at the perform of the closure.
+effect Tick { fn tick() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let g = |h: fn()| h()
+    let c = || {
+        handle Tick { fn tick() {
+                tick()
+                resume(())
+                let z = v.len()
+            } } in {
+            g(|| tick())
+        }
+    }
+    c()
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

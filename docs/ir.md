@@ -7605,6 +7605,54 @@ frame).
   the oracle does not follow (Part 2 of the design of O96, deferred to the step that lifts
   R-MAKER for a scope body).
 
+**As built (stage O97 part 1, issue #97): A5 walks the run of the handler.** Issue #97 has
+three causes. Two are defects of A5, and this stage fixes them; the third is a gap of the
+facts (cause B below).
+
+- Cause A. A5 took each frame of the unit above the mark of the handler as a frame of the
+  handled body. A frame of another run of the function (recursion, a function value, a
+  closure that another run made) is a callee of the run of the handler, and its nodes are in
+  the terms of that other run. The oracle now keeps a run line for each frame
+  (`FactOracle::lines`): the frames of the function body and of the closure bodies whose
+  code the frame is inside, the outermost first. A function body (or a test body) starts a
+  line; a handled body and a scope body take the line of the frame of their site; a clause
+  frame takes the line of the handled body of its handler (`FactOracle::clause_run` hands it
+  to the next frame, and each clause run clears it first, `LineHandoff`); a closure frame
+  takes the line of the frame that made the closure value (`ClosureVal::made_in`, set only
+  with the fact oracle, kept by `Heap::remap`) and its own `uid`
+  (`FactOracle::closure_frame`). A frame with an unknown site, or entered on another path,
+  gets no line. The run of the handler is the last frame of the line of the handled body. A5
+  checks no frame above the first frame of the unit that is outside the run: its line is
+  known and does not hold the run, or its body is the function body of the unit or a closure
+  body that holds the handled body (a rule with no state: the frame of that body for the run
+  of the handler is below the mark). Such a frame and the frames above it are callees
+  (`outer` of the task checks), as for a frame of another unit. The same test applies to a
+  frame of a scope body, and to the site of a clause frame in `FactOracle::enter` (a
+  performer outside the run gives no site). With the `handle` in a closure body, the run is
+  the run of that closure, so a sibling closure that the function body made also ends the
+  walk (`fixes/o97/a10_*`, `a11_*`).
+- Cause C. A5 knew one capability of a handler. A closure body with its own table of
+  handlers gives the handler another capability, and a perform of a closure body through a
+  captured capability runs the clause with no `performs_at` at its node. `weft-sema` now
+  gives each capability of each handler (`Emitted::handler_caps`, the capability of the
+  table of the component first) and the nodes of such performs with the handlers whose
+  clauses they can run (`Emitted::cap_runs`, from `clause::capture_handler` and
+  `clause::serving_all`). Only the oracle reads them; no fact changes. A node with one of
+  them is not a failure of the escape check (`FactReport::clause_covered`), but it does not
+  give `ran`: only `performs_at` with the capability of the table of the component runs the
+  clause, so the run node of the closure must still have it (HENV-SHADOW stays as strong:
+  `fixes/o97/c05_henv_same_unit_ok` with no `performs_at` at the run node fails).
+- Cause B (a gap of the facts, kept). A callee that runs a function value with the effect in
+  its row (`apply(work, 1)` with `fn apply(f: fn(u64), n: u64)`): the facts send the effect
+  past the function at the call and do not run the clause of the local handler there. A5
+  fails, correctly; the test `a_function_value_that_a_callee_runs_still_fails_the_clause_cover`
+  pins it. The bad form is a lost diagnostic in scope on main (stage O97B).
+- Tests: `summary_oracle.rs` (the clean probes of `fixes/o97` pass; the mutations at the call
+  node of the outer run, of two runs, of a sibling closure, of the run node of a closure,
+  `no_cap_runs`, and the other capability; cause B), `fact_oracle.rs`
+  (`the_probes_of_the_runs_of_a_handler_pass_the_fact_oracle`), and the unit test
+  `a_clause_frame_never_takes_a_stale_run_line`.
+
 **As built (F17.1): A4 of copies (ORACLE-GAP-2 of the second review of group D).** When a
 `multi` operation takes frames into its continuation, each frame `g` of the continuation
 that the frame `f` below it runs (a callee or a closure) gets a wait too

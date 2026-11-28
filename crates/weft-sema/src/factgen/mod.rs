@@ -810,9 +810,16 @@ pub struct Emitted {
     /// The summary of each closure of the component: a caller of the
     /// function applies it to a closure that the function gives back.
     pub closures: Vec<(weft_ir::ClosureId, crate::analysis::Summary)>,
-    /// The capability of each local handler of the component in the facts
-    /// (`performs_at`). The fact oracle reads it (plan stage F17.2).
+    /// Each capability of each local handler of the component in the facts
+    /// (`performs_at`). The first entry of a handler is the capability of
+    /// the table of the component; a closure body with its own table gives
+    /// more (stage O97, issue #97). The fact oracle reads it (plan stage
+    /// F17.2).
     pub handler_caps: Vec<(weft_ir::HandlerId, weft_facts::CapId)>,
+    /// Each node of a perform of a closure body through a captured
+    /// capability, with each handler whose clause the perform can run
+    /// (stage O97, issue #97). The fact oracle reads it (A5).
+    pub cap_runs: Vec<(weft_facts::NodeId, weft_ir::HandlerId)>,
     /// The task handle parameters that the entry body joins on each path
     /// (part `joins` of the summary, plan stage F18).
     pub joins: Vec<u32>,
@@ -1418,7 +1425,14 @@ pub fn emit_parts(
             n.detail = format!("c{}", c.0);
         }
     }
-    let handler_caps = hx.ids.iter().map(|(&h, &(_, c))| (h, c)).collect();
+    let mut handler_caps: Vec<(weft_ir::HandlerId, weft_facts::CapId)> =
+        hx.ids.iter().map(|(&h, &(_, c))| (h, c)).collect();
+    for x in &hx.all_caps {
+        if !handler_caps.contains(x) {
+            handler_caps.push(*x);
+        }
+    }
+    let cap_runs = std::mem::take(&mut hx.cap_runs);
     let row_refs = match &hx.row_refs {
         crate::analysis::summary::RowRefs::Unset => crate::analysis::summary::RowRefs::none(),
         x => x.clone(),
@@ -1458,6 +1472,7 @@ pub fn emit_parts(
         }),
         closures: closure_sums,
         handler_caps,
+        cap_runs,
         joins,
         abort_joins,
         then_runs: fn_then,
@@ -2736,6 +2751,23 @@ fn emit_closure(
     }
     fhx.scope_waits.append(&mut hx.scope_waits);
     fhx.scope_unwinds.append(&mut hx.scope_unwinds);
+    // The capabilities of the handlers in the table of this body, and the
+    // handlers whose clauses its performs through a captured capability can
+    // run (stage O97, issue #97): the fact oracle reads them (A5). No fact
+    // and no check changes.
+    fhx.all_caps
+        .extend(hx.ids.iter().map(|(&h, &(_, c))| (h, c)));
+    if let Some(weft_ir::BodyKind::Closure(c)) = p.bodies.get(cb.index()).map(|b| b.kind) {
+        for &(n, k, _) in &hx.cap_performs {
+            if let Some(h) = crate::analysis::clause::capture_handler(p, c, k) {
+                for s in crate::analysis::clause::serving_all(p, out.tys, h).0 {
+                    if !fhx.cap_runs.contains(&(n, s)) {
+                        fhx.cap_runs.push((n, s));
+                    }
+                }
+            }
+        }
+    }
     if nested {
         merge_handlers(fhx, hx);
     }
@@ -2778,6 +2810,8 @@ fn merge_handlers(
     into.cap_performs.append(&mut from.cap_performs);
     into.cap_callers.append(&mut from.cap_callers);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
+    into.all_caps.append(&mut from.all_caps);
+    into.cap_runs.append(&mut from.cap_runs);
 }
 
 /// The bodies of each closure body of the component `comp` (stage R0d):

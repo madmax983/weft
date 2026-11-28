@@ -78,6 +78,15 @@
 //!   handler of the same effect, and the clause runs at no node. This
 //!   check is only for a clause with a resume point: a clause with none
 //!   aborts to its handler, and trace conformance checks the abort edge.
+//!   The frames of the walk are the frames of the run of the handler (stage
+//!   O97, issue #97): a frame whose run line does not hold the run of the
+//!   handled body, or whose body is the function body of the unit or a
+//!   closure body that holds the handled body, is code of another run, a
+//!   callee, and ends the walk. A node with another capability of the
+//!   handler, or a perform through a captured capability that runs the
+//!   clause (`Emitted::cap_runs`), is not a failure of the escape check, but
+//!   only `performs_at` with the capability of the table of the component
+//!   runs the clause.
 //!
 //! - **The task cover (plan stage R0z Z9a).** A task whose spawn has a
 //!   second node of the run (a node of kind `spawn task`: the task runs a
@@ -220,6 +229,11 @@ pub struct FactReport {
     /// `handle`, a `resume`, a runtime resume node or a `scope`: a form of a
     /// resume point that no stage names.
     pub site_flips_other: u64,
+    /// The frames of A5 that do not give `ran` and that have a node with
+    /// another capability of the handler or a perform through a captured
+    /// capability that runs the clause (stage O97, cause C of issue #97):
+    /// the escape check does not fail on them.
+    pub clause_covered: u64,
 }
 
 /// What the IR of a run gives the fact oracle: the IR and the components.
@@ -442,6 +456,30 @@ struct FrameFacts {
     site: Option<(usize, Vec<NodeId>)>,
 }
 
+/// The hand-off of a run line from [`FactOracle::clause_run`] to the clause
+/// frame that the perform starts next (stage O97, issue #97). Each clause run
+/// clears it first, also when it returns early, and the next frame takes it,
+/// so a clause frame never gets the line of an older clause run.
+#[derive(Clone, Debug, Default)]
+struct LineHandoff(Option<Rc<[u64]>>);
+
+impl LineHandoff {
+    /// A clause run starts: no line yet.
+    fn begin(&mut self) {
+        self.0 = None;
+    }
+
+    /// The clause run found the line of its handled body.
+    fn set(&mut self, line: Option<Rc<[u64]>>) {
+        self.0 = line;
+    }
+
+    /// A frame starts: it takes the line, and the hand-off is empty.
+    const fn take(&mut self) -> Option<Rc<[u64]>> {
+        self.0.take()
+    }
+}
+
 /// The base of a cell in the heap index: a local or an anchor.
 #[derive(Clone, Debug)]
 enum Base {
@@ -527,6 +565,13 @@ pub struct FactOracle {
     light: HashMap<u64, FrameFacts>,
     /// The frame of the last op, if it is a frame of a scope body.
     light_last: Option<u64>,
+    /// The run line of each frame (stage O97, issue #97): the frames of the
+    /// function body and of the closure bodies whose code the frame is
+    /// lexically inside, the outermost first ([`Self::line_of`]).
+    lines: HashMap<u64, Rc<[u64]>>,
+    /// The run line that the next clause frame gets: the line of the
+    /// handled body of the last [`Self::clause_run`].
+    clause_line: LineHandoff,
     /// The run of a function or closure body that each frame is part of
     /// (the frame of that body): a handled body and a scope body run in the
     /// run of their site.
@@ -1185,6 +1230,8 @@ impl FactOracle {
             copy_invalid: HashMap::new(),
             light: HashMap::new(),
             light_last: None,
+            lines: HashMap::new(),
+            clause_line: LineHandoff::default(),
             activation: HashMap::new(),
             knows: HashMap::new(),
             instances: HashMap::new(),
@@ -1727,6 +1774,9 @@ impl FactOracle {
         caps: &[CellId],
         heap: &Heap,
     ) {
+        // The line of a clause frame comes from the last clause run, and only
+        // the next frame can take it (stage O97).
+        let clause_line = self.clause_line.take();
         let Some(&ci) = code.locs.first().and_then(|l| self.by_body.get(&l.body)) else {
             return;
         };
@@ -1757,6 +1807,37 @@ impl FactOracle {
             _ => uid,
         };
         self.activation.insert(uid, run);
+        // The run line (stage O97): a function body starts a run; a handled
+        // body and a scope body are in the run of their site; a clause is in
+        // the run of the handled body of its handler. A closure body gets its
+        // line from the closure value ([`Self::closure_frame`]). An unknown
+        // site gives no line.
+        let kind = self
+            .input
+            .built
+            .program
+            .bodies
+            .get(comp.body.index())
+            .map(|b| b.kind);
+        let line: Option<Rc<[u64]>> = match kind {
+            _ if uid == 0 => None,
+            Some(weft_ir::BodyKind::Fn(_) | weft_ir::BodyKind::Test(_)) => {
+                Some(Rc::from(vec![uid]))
+            }
+            Some(weft_ir::BodyKind::Handled(_) | weft_ir::BodyKind::Scope(_)) => {
+                prev.and_then(|p| self.lines.get(&p).cloned())
+            }
+            Some(weft_ir::BodyKind::Clause(..)) => clause_line.clone(),
+            _ => None,
+        };
+        match line {
+            Some(l) => {
+                self.lines.insert(uid, l);
+            }
+            None => {
+                self.lines.remove(&uid);
+            }
+        }
         if comp.light {
             self.light.insert(
                 uid,
@@ -1829,9 +1910,13 @@ impl FactOracle {
         }
         // A clause frame: the frame of the last op runs the clause (plan
         // stage F14).
+        // A frame of another run of the function (stage O97) is a callee of
+        // the run of the handler: its nodes are not the nodes of the site.
         let site = if comp.clause {
             let unit = comp.unit;
+            let run = clause_line.as_ref().and_then(|l| l.last().copied());
             self.last
+                .filter(|&l| !self.outside(l, run))
                 .and_then(|l| self.site_of(l))
                 .filter(|(u, _)| *u == unit)
         } else {
@@ -2124,10 +2209,43 @@ impl FactOracle {
         self.above = None;
     }
 
+    /// The run line of frame `uid` (stage O97, issue #97), if the oracle
+    /// knows it. A closure value keeps the line of the frame that made it.
+    pub fn line_of(&self, uid: u64) -> Option<Rc<[u64]>> {
+        self.lines.get(&uid).cloned()
+    }
+
+    /// Frame `uid` of a closure body starts from a closure value that a frame
+    /// with the run line `made_in` made (stage O97): its line is that line
+    /// and `uid`. With no line of the maker, the frame has no line.
+    pub fn closure_frame(&mut self, uid: u64, made_in: Option<Rc<[u64]>>) {
+        if uid == 0 || (!self.frames.contains_key(&uid) && !self.light.contains_key(&uid)) {
+            return;
+        }
+        match made_in {
+            Some(m) => {
+                let mut l = m.to_vec();
+                l.push(uid);
+                self.lines.insert(uid, Rc::from(l));
+            }
+            None => {
+                self.lines.remove(&uid);
+            }
+        }
+    }
+
+    /// True if the line of frame `uid` is known and does not hold the run
+    /// `run` (stage O97): the frame is code of another run, a callee of the
+    /// run. False if the line or the run is not known.
+    fn outside(&self, uid: u64, run: Option<u64>) -> bool {
+        run.is_some_and(|r| self.lines.get(&uid).is_some_and(|l| !l.contains(&r)))
+    }
+
     /// The frame `uid` ended.
     pub fn leave(&mut self, uid: u64) {
         self.frames.remove(&uid);
         self.light.remove(&uid);
+        self.lines.remove(&uid);
         self.activation.remove(&uid);
         self.drop_wait(uid);
         for k in self.linked.remove(&uid).unwrap_or_default() {
@@ -2437,10 +2555,13 @@ impl FactOracle {
     ///
     /// The message of the failure.
     pub fn clause_run(&mut self, frames: &[u64], task: usize, op: usize) -> Result<(), String> {
-        let Some(fr) = frames
+        // The line of the next clause frame (stage O97): none unless this
+        // run finds the handled body.
+        self.clause_line.begin();
+        let Some((first, fr)) = frames
             .iter()
             .find(|u| tracked(**u))
-            .and_then(|uid| self.frames.get(uid))
+            .and_then(|uid| self.frames.get(uid).map(|f| (*uid, f)))
         else {
             return Ok(());
         };
@@ -2467,15 +2588,82 @@ impl FactOracle {
             .and_then(|d| comp.tys.effects().get(d.effect.index()))
             .map(|e| e.identity.clone())
             .unwrap_or_default();
-        let cap = self.input.comps.as_ref().ok().and_then(|cs| {
-            cs.get(unit).and_then(|c| {
-                c.emitted
-                    .handler_caps
-                    .iter()
-                    .find(|(x, _)| *x == h)
-                    .map(|&(_, k)| k)
-            })
+        let emitted = self
+            .input
+            .comps
+            .as_ref()
+            .ok()
+            .and_then(|cs| cs.get(unit))
+            .map(|c| &c.emitted);
+        // The capability of the table of the component: only a node with it
+        // runs the clause (`ran`).
+        let cap = emitted.and_then(|e| {
+            e.handler_caps
+                .iter()
+                .find(|(x, _)| *x == h)
+                .map(|&(_, k)| k)
         });
+        // The other capabilities of the handler (the table of a closure
+        // body) and the performs of a closure body through a captured
+        // capability that can run the clause (stage O97, cause C). A node
+        // with one of them is not a failure of the escape check, but it does
+        // not give `ran`: the run node of the closure must still have
+        // `performs_at` with `cap` (HENV-SHADOW).
+        let others: Vec<weft_facts::CapId> = emitted
+            .map(|e| {
+                e.handler_caps
+                    .iter()
+                    .filter(|&&(x, k)| x == h && Some(k) != cap)
+                    .map(|&(_, k)| k)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let cap_runs: Vec<NodeId> = emitted
+            .map(|e| {
+                e.cap_runs
+                    .iter()
+                    .filter(|&&(_, x)| x == h)
+                    .map(|&(n, _)| n)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // The run of the handler (stage O97, cause A): the last frame of the
+        // line of the handled body. A frame of the unit whose line is known
+        // and does not hold it is code of another run: a callee.
+        let line = self.lines.get(&first).cloned();
+        let run = line.as_ref().and_then(|l| l.last().copied());
+        self.clause_line.set(line);
+        // The bodies that start another run when a frame of them is above the
+        // mark (stage O97, a rule with no state): the function body of the
+        // unit, and each closure body that holds the handled body. Their
+        // frame of the run of the handler is below the mark.
+        let p = &self.input.built.program;
+        let mut enclosing: Vec<weft_ir::BodyId> = Vec::new();
+        let mut b = p.bodies.get(comp.body.index()).and_then(|x| x.parent);
+        for _ in 0..p.bodies.len() {
+            let Some(id) = b else { break };
+            let Some(x) = p.bodies.get(id.index()) else {
+                break;
+            };
+            if matches!(
+                x.kind,
+                weft_ir::BodyKind::Closure(_)
+                    | weft_ir::BodyKind::Fn(_)
+                    | weft_ir::BodyKind::Test(_)
+            ) {
+                enclosing.push(id);
+            }
+            b = x.parent;
+        }
+        let starts_run = |c: &Comp| {
+            enclosing.contains(&c.body)
+                || p.bodies.get(c.body.index()).is_some_and(|x| {
+                    matches!(
+                        x.kind,
+                        weft_ir::BodyKind::Fn(_) | weft_ir::BodyKind::Test(_)
+                    )
+                })
+        };
         // The frames of the component from the handled body up: a frame of
         // another component (a callee) ends them. A frame whose node sends
         // the effect past the function and does not run the clause is a
@@ -2502,6 +2690,10 @@ impl FactOracle {
                 // A frame of a scope body: the task start check only.
                 if let Some(f) = self.light.get(uid) {
                     match self.comps.get(f.comp) {
+                        Some(c) if c.unit == unit && self.outside(*uid, run) => {
+                            beyond = true;
+                            outer.push((*uid, f.comp));
+                        }
                         Some(c) if c.unit == unit => {
                             let group = c.group(&f.cur);
                             let runs: Vec<NodeId> = group
@@ -2526,7 +2718,10 @@ impl FactOracle {
             let Some(c) = self.comps.get(f.comp) else {
                 break;
             };
-            if c.unit != unit {
+            // A frame of another unit, or of another run of the unit (stage
+            // O97: its line does not hold the run, or its body starts a run),
+            // is a callee: the frames above it are callees too.
+            if c.unit != unit || (*uid != first && (starts_run(c) || self.outside(*uid, run))) {
                 beyond = true;
                 outer.push((*uid, f.comp));
                 continue;
@@ -2549,6 +2744,16 @@ impl FactOracle {
             // through a capability that it captures) names the code of the
             // clause at its own nodes.
             starts.push((*uid, f.comp, group.clone()));
+            let covered = group.iter().any(|n| {
+                cap_runs.contains(n)
+                    || others
+                        .iter()
+                        .any(|&k| c.facts.performs_at.contains(&(*n, k)))
+            });
+            if covered {
+                self.report.clause_covered += 1;
+                continue;
+            }
             if let Some(&n) = group.iter().find(|&&n| {
                 c.facts
                     .escapes_at
@@ -4860,4 +5065,29 @@ fn runtime_resume_nodes(comp: &Comp, cur: &[NodeId]) -> Vec<NodeId> {
             comp.kind_of(n) == "call" && comp.facts.resumes_at.iter().any(|(m, _)| *m == n)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LineHandoff;
+    use std::rc::Rc;
+
+    /// The run line of a clause frame (stage O97): a clause run that
+    /// returns early leaves no line, and a line goes to one frame only.
+    #[test]
+    fn a_clause_frame_never_takes_a_stale_run_line() {
+        let mut h = LineHandoff::default();
+        let line: Rc<[u64]> = Rc::from(vec![3, 7]);
+        // A clause run finds the line, and the clause frame takes it.
+        h.begin();
+        h.set(Some(Rc::clone(&line)));
+        assert_eq!(h.take().as_deref(), Some(&[3, 7][..]));
+        // The next frame gets no line.
+        assert!(h.take().is_none());
+        // A clause run that returns early (no handled body) clears an older
+        // line that no frame took.
+        h.set(Some(line));
+        h.begin();
+        assert!(h.take().is_none());
+    }
 }

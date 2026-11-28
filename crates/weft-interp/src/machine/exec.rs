@@ -767,6 +767,7 @@ impl super::Machine<'_, '_> {
                     owned: own,
                     henv,
                     span: *span,
+                    made_in: None,
                 })))?;
             }
             Op::MakeClosureIr { code, holds, span } => {
@@ -810,12 +811,21 @@ impl super::Machine<'_, '_> {
                     }
                 }
                 let henv = self.fr()?.henv.clone();
+                // The run line of the maker (stage O97): only with the fact
+                // oracle, and with no new failure path.
+                let made_in = self.facts.as_ref().and_then(|fo| {
+                    match self.tasks.get(self.cur).and_then(|t| t.frames.last()) {
+                        Some(Frame::Code(cf)) => fo.line_of(cf.uid),
+                        _ => None,
+                    }
+                });
                 self.push(Value::Closure(Rc::new(ClosureVal {
                     code: *code,
                     cells,
                     owned: own,
                     henv,
                     span: *span,
+                    made_in,
                 })))?;
             }
             Op::FnValue(f) => self.push(Value::FnItem(*f))?,
@@ -1516,6 +1526,9 @@ impl super::Machine<'_, '_> {
                 let (caps, owned) = self.take_captures(&c);
                 let mut f = self.code_frame(c.code, args, caps, c.henv.clone())?;
                 f.owned = owned;
+                if let Some(fo) = self.facts.as_mut() {
+                    fo.closure_frame(f.uid, c.made_in.clone());
+                }
                 self.task().frames.push(Frame::Code(f));
                 Ok(Flow::Continue)
             }
@@ -1740,6 +1753,9 @@ impl super::Machine<'_, '_> {
                 let (caps, owned) = self.take_captures(&c);
                 let mut frame = self.code_frame(c.code, Vec::new(), caps, c.henv.clone())?;
                 frame.owned = owned;
+                if let Some(fo) = self.facts.as_mut() {
+                    fo.closure_frame(frame.uid, c.made_in.clone());
+                }
                 Ok(frame)
             }
             Value::FnItem(f) => {
