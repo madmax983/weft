@@ -2,8 +2,10 @@
 // of `mk` goes into a `Vec` two times, with other captures. The second run
 // comes after the source of the capture of the first one changed: `b` is
 // cleared, and the second closure reads `rb`, a reference into `b`. A copy
-// that took the captures of the first value would read `ra`. A value in a
-// `Vec` keeps the fallback.
+// that took the captures of the first value would read `ra`. From plan stage
+// R0z Z3b each run gets a slot region that reads the captures of the element
+// through its environment local; the program is W0301 in scope (the use of
+// `fs` at the read of the second element).
 effect Run { fn run(g: fn()) }
 fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
 fn main() {

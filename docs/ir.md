@@ -589,6 +589,7 @@ to V17; the others need the type table.
 | V22 | (Plan stage R0z Z4b.) Each runtime resume node (`Program::resume_runs`, 6.1) names a block of a clause body whose terminator is a call of `sim.run` or `with_timeout` with an `unwind` block. The last argument of the call is a move of a whole local `t`, and the last statement of the block that is not `Live` or `Dead` is `t = closure c(move k)`, with `c` the closure of the record and `k` the continuation local of the clause, which is `once`. The clause body is the maker of `c`, and `c` has one capture, `kont` (index 0), a `Kont` capture of `k`. Two records do not name one block. (The form of the block, R-RESUMER of 6.1, is a rule of the fact generator at the one maker of `c`, not of V22.) Else the rule `BadResumeRun` breaks. | the runtime runs the block at the call, on this task (8.4) |
 | V23 | (Plan stage R0z Z4 Part B.) Each handled body with a resume point of a clause (`Program::resume_handles`, 6.1) names a handler whose `handle` is in the clause body of the record, or in the handled body of another record of the same clause, so the chain from the handled body up to the clause has only handled bodies of records. The clause body has a `once` continuation. At least one `Resume` of that continuation is in the handled body, or in a handled body of a record inside it: its place is an upvar local whose chain of `Upvar` kinds ends at the continuation local, or field `i` of the environment of a kont region of its body whose closure has a `Kont` capture `i` of such a place. One handler has one record. (The cause of a record, that no clause of the handler can run, is a rule of the fact generator, R-INNER of 6.1, not of V23.) Else the rule `BadResumeHandle` breaks. | the handled body runs in the run of the clause (8.1) |
 | V24 | (Plan stage R0z C16.) The closures that no code runs (`Program::unrun`, 6.1) are sorted, with no id two times. Each id names a closure that is not the closure of a copy region. One statement of the program makes the closure, into a whole local, and no terminator of that body names the local (no call runs the value or gets it as an argument, and no perform, `resume`, spawn or fork gets it). (Each other use of the value, also in the bodies inside, is a rule of the fact generator, `sole_runs` of 6.1, not of V24.) Else the rule `BadUnrun` breaks. | the body of the closure never runs (8.1) |
+| V25 | (Plan stage R0z Z3b.) Each slot region (`CopyRegion::slot`, 6.1) has a whole local of its body as its value, and its slot is a local of its body of the type `Vec<F>` of the prelude, with `F` the type of the value. The rule reads no other part of the region, so a slot region can also be a kont region. Else the rule `BadSlot` breaks. | the value of the run is a copy of an element of the `Vec` (6.1) |
 
 ---
 ## 5. Lowering rules: typed tree to IR
@@ -2597,12 +2598,76 @@ As built (plan stage R0z Z3, the small steps of the way; `factgen/instantiate.rs
 - Fix 1 (the review of Z3): `spared_at` for a function value outside the handled body
   of a local `multi` handler (`handlers::project`, the candidates of `spare`). See 6.5,
   the parts of stage F15 in a first form.
-- Not built: a heap slot (part b, a value in a `Vec`). A design (each value that goes
-  into the `Vec` is a copy of the same closure, and no other value can reach a slot)
-  gives the copies, but the facts of the clean twin `a02_vec_same_id_ok` then have a
-  false W0301 of the join of the parameter of a clause that runs at two nodes (the same
-  error as the program with two locals, which the `ir` pipeline gives before this
-  stage). So a value in a heap slot keeps the fallback.
+- A heap slot (part b, a value in a `Vec`): built in plan stage R0z Z3b. See "As built
+  (plan stage R0z Z3b)" below.
+
+As built (plan stage R0z Z3b, a heap slot whose values are all one closure;
+`factgen/instantiate.rs`, `Inst::walk_slot`; `factgen/handlers.rs`, `slot_drops`):
+
+- The way. A run `call (copy l)()` of the C2 copies whose local `l` gets its value from
+  an element of a `Vec` (`l = copy v[i]`, through whole `copy` and `move` steps of locals
+  of the body of the run; no upvar local, no parameter, one write over all bodies) gets a
+  slot region if each element of `v` is a closure of one origin (`Inst::slot_ways`):
+  - `v` is a variable or a temporary of the body, of the type `Vec<F>` of the prelude
+    (`Lang::Vec` of the type table) with a function type `F`. Its one write is a call of
+    `Vec.new` of the prelude (extern, no body, the name, `Lang::Vec` in its result).
+  - Each borrow of `v` is `&v` into a receiver temporary, whose one other use is the
+    first argument of a call of `Vec.push` of the prelude in the same block; the value is
+    a whole local with an exact way to a closure that the body makes. Each other mention
+    of `v` is `Live`, `Dead`, `UnwindValue`, `Bounds`, or a copy of an element into a
+    whole local. No body inside names `v` (R-SLOT-FORM).
+  - R-SLOT-LOOP: the call of `Vec.new`, each push, each make and each step of a way are
+    on no cycle. R-SLOT-ORDER: no path from the entry reaches a read of an element before
+    a push (also a read in the block of the push). R-SLOT-FRESH: between the call of
+    `Vec.new` and a push, each terminator is a `Goto` or a push, and each statement is
+    `Live`, `Dead`, `Bounds`, `Mention`, `Print`, or the first write of a whole local. The
+    facts give the `Vec` each place that a value points into with no node, so a change of
+    a referent of a later push before that push would invalidate the `Vec` (a false
+    W0301, the `Vec` rule of 6.6).
+  - R-SLOT-WAY: one origin, of a function with no type parameters; a `once` closure and a
+    `move` run refuse.
+  These rules are in `slot_ways` and `walk_slot`, which read no rule of the mode of the
+  caller.
+- The rules of the C2 copies (`Inst::slot_c2_ok`; a caller in the kont mode turns them off
+  with one test): the weak form (the code of the closure performs an operation with a
+  function value in an argument through a captured capability: only such a run keeps a
+  program out of scope, so no program in scope without the slot gets a region);
+  R-SLOT-MULTI (the program declares no `multi` operation: a `multi` resume copies the
+  frame); R-SLOT-OWNER (the run is not in or inside a closure body or a clause body); and
+  R-SLOT-JOIN (`Inst::slot_join_ok`). R-SLOT-JOIN: the code of the closure has no run of
+  a function value, no call of a callee that can perform an effect or that gets a
+  function value, and no `spawn`, `fork`, `scope`, `handle`, `join` or `resume`; a perform
+  of an operation with a function value or a reference is in the closure body, through a
+  `Cap` capture of a local handler H, with a result that holds no function value and no
+  reference, and each such argument is a closure that the closure body makes; the clause
+  of the operation only runs its parameters before its `resume`, and the result of such a
+  run holds no function value and no reference (`Inst::clause_runs_only`); no other node
+  can run the clause (`Inst::slot_other_node`), but a run of an element of the same `Vec`
+  and a block of a slot region of the same `Vec`.
+- The region. The first closure, `CopyRegion::also` (the other closures, empty for one
+  closure), and `CopyRegion::slot` (the `Vec` local). It reads each capture but `Cap`
+  through its environment local, as a region with `also`; `env_fns` is empty. A slot
+  region is never `sole`. The printer shows `, slot _N`. V25 checks the form.
+- The slot filter (`handlers::project`, `slot_drops`). At the run node of a clause in a
+  slot region R of a C2 copy (`kont` is `None`), the projection does not copy a use (the
+  relation `uses`, and so `late.uses`) of: the value local and the environment local of
+  another slot region of the same `Vec` with another value local, and each local of the
+  frame whose every mention is in the blocks of one such region
+  (`instantiate::slot_region_locals`). Never the `Vec`, a capture source of a closure of
+  the body, the value local or the environment local of R, or a local that a block
+  outside that region names. The soundness argument does not need R-SLOT-JOIN (a rule of
+  precision): each element copy and the `Vec` have the places of each element of the
+  slot (one summary value), and their uses stay. A removed use `uses(l_i, N_j)` is
+  implied by the use of the `Vec` at the read of region `j` if the change is before that
+  read, or by the kept use of the value local `l_j` at `N_j` if the change is after it. A
+  value that the clause keeps has its own variable (a local of the site, a field), whose
+  uses stay. The tests turn the filter off (`a02_ok`, `q2_ok`, `q3_ok` get the false
+  W0301), turn R-SLOT-JOIN off (each bad twin of its refusals is still rejected), and
+  make the filter drop the `Vec` (the bad twin of `a02` loses its W0301: the `Vec` rule
+  rejects it).
+- The `Vec` rule (6.6) stays: the slot is one summary value, so a clean program whose
+  `Vec` has a closure with a stale reference, and that then uses the `Vec` or an element
+  copy, is W0301 (`weft-work/z3b/decision1/`, user decision 1 of the stage).
 
 As built (plan stage R0z Z6, dispatches; `factgen/instantiate.rs`, `Inst::dispatch_plan`):
 

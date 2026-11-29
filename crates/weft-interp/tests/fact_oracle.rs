@@ -1731,6 +1731,64 @@ fn a_copy_region_that_names_another_closure_fails_the_fact_oracle() {
     }
 }
 
+/// The probes of plan stage R0z Z3b (`fixes/r0z3b` and rows 47 and 48 of the
+/// census): each clean program in scope passes the fact oracle, with one
+/// worker and with four.
+#[test]
+fn the_slot_probes_pass_the_fact_oracle() {
+    let fixes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut paths = programs(&fixes.join("r0z3b"));
+    paths.push(fixes.join("r0kb2/a02_vec_same_id_ok.wf"));
+    let mut checked = 0;
+    for p in paths {
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check(&src);
+        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) || !src.contains("fn main") {
+            continue;
+        }
+        for workers in [1, 4] {
+            let o = RunOptions { workers, ..opts() };
+            let r = run_main(&c, &o);
+            assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+        }
+        checked += 1;
+    }
+    assert!(checked >= 12, "{checked}");
+}
+
+/// The closure identity of a slot region (plan stage R0z Z3b), the mutation.
+/// With `wrong_closure_in_copies` each region names another closure, and the
+/// check at the entry of the region fails.
+#[test]
+fn a_slot_region_that_names_another_closure_fails_the_fact_oracle() {
+    for (dir, name) in [
+        ("r0kb2", "a02_vec_same_id_ok.wf"),
+        ("r0z3b", "s01_one_push_ok.wf"),
+    ] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes")
+            .join(dir)
+            .join(name);
+        let c = check(&fs::read_to_string(&p).unwrap());
+        assert!(
+            c.ir.as_ref().is_some_and(|ir| ir.ok()),
+            "{name}: {:?}",
+            c.diags
+        );
+        let r = run_main(&c, &opts());
+        assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
+        let wrong = RunOptions {
+            wrong_closure_in_copies: true,
+            ..opts()
+        };
+        let m = match run_main(&c, &wrong) {
+            Ok(_) => panic!("{name}: a region that names another closure passes"),
+            Err(e) => e.message,
+        };
+        assert!(m.starts_with("fact oracle (copy)"), "{name}: {m}");
+    }
+}
+
 /// The dispatches of plan stage R0z Z6, the mutation: with
 /// `wrong_arm_in_dispatch` the first two arms of each dispatch test the
 /// closures of each other, so the run takes the arm of the other closure. The
