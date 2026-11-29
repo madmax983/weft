@@ -1,0 +1,25 @@
+// R0z Z6C probe (ok): the put goes through two callees (`put2` calls `put_fns`);
+// each call has a copy. In scope with the part view, no error.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn put2(b: &Bx, f: fn() / Run) / mut(b), Run { put_fns(b, f) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        put2(&b, || run(noop))
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

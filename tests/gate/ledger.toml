@@ -12386,8 +12386,36 @@ reason = "plan stage R0z Z3b: one closure made in place, read from the `Vec` two
 stage = "R0z"
 
 [[entry]]
+class = "open-old"
+files = ["tests/gate/probes/fixes/r0z6c/h1_late_and_callee_put_bad.wf"]
+finding = "R0z6c-LATE-CALLEE-PUT"
+reason = "plan stage R0z Z6 Part C, a gap probe: `outer` runs a closure that `put_default` writes into `b.f`, and the clause of H clears `v`; `late` has the put after the run. The part view keeps a pending dispatch reason, so the program keeps the fallback of main (a function value that an operation gives to a handler, F14). The run faults, and the old pipeline misses it: an old hole of main (issue #78), the same with main"
+stage = "R0z"
+
+[[entry]]
 class = "lost-clean"
 files = ["tests/gate/probes/fixes/r0z3b/w2_inplace_two_reads_ok.wf"]
 reason = "plan stage R0z Z3b: clean on every run (no input, a constant index, and the clear after both runs; it prints `1 1` on both engines and with the fact oracle). The old W0302 is the closure-copy false positive of docs/ir.md (a second copy of a function value that is not `once` is no move). Its bad twin faults and gets W0301 in scope"
 signed_by = "review agent, stage R0z Z3b (independent)"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z6c/m2_put_after_run_ok.wf"]
+reason = "plan stage R0z Z6 Part C: The run reads b.f before put_fns writes it, so it always runs the non-performing mk_box closure, and the stored run(noop) closure never runs. It is clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle, and a small change of it faults. The old W0301 is a false positive (the join of the field values has no order). Main has it in scope and accepts it too"
+signed_by = "review agent, stage R0z Z6 Part C (independent)"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z6c/m5_strong_between_ok.wf"]
+reason = "plan stage R0z Z6 Part C: The direct write b.f = || print(7) always replaces the put closure before the read (the output is always 7 1), so the run never performs Run. It is clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle, and a small change of it faults. The old W0301 is a false positive (the join of the field values has no order). Main has it in scope and accepts it too"
+signed_by = "review agent, stage R0z Z6 Part C (independent)"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z6c/m6_branch_excl_ok.wf"]
+reason = "plan stage R0z Z6 Part C: The put and the run are in exclusive arms of an if, and main runs both arms, so the run sees only the mk_box closure, and put_fns (an empty row) performs nothing. It is clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle, and a small change of it faults. The old W0301 is a false positive (the join of the field values has no order). Main has it in scope and accepts it too"
+signed_by = "review agent, stage R0z Z6 Part C (independent)"
 stage = "R0z"

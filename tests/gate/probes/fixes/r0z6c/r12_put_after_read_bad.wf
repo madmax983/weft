@@ -1,0 +1,25 @@
+// R0z Z6C refusal probe (bad, the dispatch check of Z6): the read of `b.f` comes
+// before the second put, so the analysis finds a value at the test that is not in
+// the static set or an arm dead (`a dispatch whose value can be a value that its
+// tests do not know`). The program keeps the fallback, which rejects it (W0301).
+// The run reads a freed cell.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let b = mk_box()
+        put_fns(&b, || run(noop))
+        let r = &v[0]
+        let c = b.f
+        put_fns(&b, || run(|| print(4)))
+        c()
+        print(r)
+    }
+}
+fn main() { outer() }

@@ -2512,6 +2512,79 @@ fn a_dead_capability_that_runs_in_a_copied_frame_fails_a5() {
     }
 }
 
+/// Each probe of plan stage R0z Z6 Part C (`fixes/r0z6c`) that the `ir`
+/// pipeline accepts runs with no failure of the fact oracle, and so does the
+/// clean row of the census that the stage brings into scope
+/// (`a03_put_fns_ok`). For a program of the part view the fact oracle runs
+/// the program of the part view (`weft_sema::factgen::components_built`),
+/// with its dispatch: the plain arm of a closure of a callee runs in
+/// `c10_plain_arm_runs_ok`.
+#[test]
+fn the_probes_of_the_part_view_pass_the_fact_oracle() {
+    let probes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut paths = programs(&probes.join("r0z6c"));
+    paths.push(probes.join("r0kb2/a03_put_fns_ok.wf"));
+    let (mut checked, mut part) = (0, 0);
+    for p in paths {
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check(&src);
+        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+            continue;
+        }
+        let r = run_main(&c, &opts());
+        let m = r
+            .as_ref()
+            .err()
+            .map(|e| e.message.clone())
+            .unwrap_or_default();
+        assert!(failure(&r).is_none(), "{}: {m}", p.display());
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, _) = weft_sema::factgen::components_built(&c.analysis, built);
+        part += usize::from(!prog.program.dispatches.is_empty());
+        checked += 1;
+    }
+    assert!(
+        checked >= 12,
+        "only {checked} probes are in scope with no error"
+    );
+    assert!(
+        part >= 8,
+        "only {part} probes run a dispatch of the part view"
+    );
+}
+
+/// The dispatch of the part view (plan stage R0z Z6 Part C), the mutation:
+/// with `wrong_arm_in_dispatch` the two arms of the dispatch of `b.f` test
+/// the closures of each other. The fact oracle or trace conformance fails.
+#[test]
+fn a_dispatch_of_the_part_view_with_swapped_arms_fails_the_fact_oracle() {
+    for path in ["r0kb2/a03_put_fns_ok.wf", "r0z6c/c10_plain_arm_runs_ok.wf"] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes")
+            .join(path);
+        let c = check(&fs::read_to_string(&p).unwrap());
+        assert!(
+            c.ir.as_ref().is_some_and(|ir| ir.ok()),
+            "{path}: {:?}",
+            c.diags
+        );
+        let r = run_main(&c, &opts());
+        assert!(r.is_ok(), "{path}: {:?}", r.err().map(|e| e.message));
+        let wrong = RunOptions {
+            wrong_arm_in_dispatch: true,
+            ..opts()
+        };
+        let m = match run_main(&c, &wrong) {
+            Ok(_) => panic!("{path}: a dispatch with swapped arms passes"),
+            Err(e) => e.message,
+        };
+        assert!(
+            m.starts_with("fact oracle") || m.starts_with("trace conformance"),
+            "{path}: {m}"
+        );
+    }
+}
+
 /// The probes of stage O95b (`fixes/r0zo95b`: a copy of a clause frame in a
 /// `multi` continuation waits at its `resume`). Each clean probe passes the
 /// fact oracle, and A4 makes waits of copies. The view of a copy at the

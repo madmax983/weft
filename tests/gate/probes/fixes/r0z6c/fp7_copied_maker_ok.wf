@@ -1,0 +1,26 @@
+// R0z Z6C probe of the design review (ok, R-PC-WHOLE): the maker performs `run`, so
+// its call gets a copy, and its closure clears `v`. The whole write is a move of
+// the struct of the copy. The program keeps the fallback. No error.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn noop() {}
+fn mk_box(v: &Vec<i64>) -> Bx / Run, mut(v) { run(noop)
+    Bx { f: || v.clear() } }
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box(&v)
+        put_fns(&b, || run(noop))
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

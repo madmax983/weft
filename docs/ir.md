@@ -2778,6 +2778,19 @@ As built (plan stage R0z Z6, dispatches; `factgen/instantiate.rs`, `Inst::dispat
   ("fact oracle (dispatch)"), a run into a dead arm fails trace conformance (no edge), and
   the closure check of `PushHenv` holds at each copy arm.
 
+As built (plan stage R0z Z6 Part C, the value set of a part of a local;
+`factgen/instantiate/part.rs`, `Inst::part_set`):
+
+- The form. A run `c = copy l.path; c()` reads its closure out of a field of a local
+  `l`. A write of `l`, of `l.path`, or of `(*r).path` where the one value of `r` is `&l`
+  can put a closure in the part cell `(l, path)`. `Inst::part_set` gives each closure
+  that one of these writes can put there. The set does not use the order of the writes
+  and claims no kill. The run then gets the dispatch of Z6.
+- The view. The part-cell step is on only in the view of
+  `instantiate::instantiate_part`. The fact generator runs main first and takes the part
+  view only if main keeps a pending reason and the part view is full. The check takes
+  the part view before the view of the closure runs of C16, with the same guard (R-WERR).
+
 As built (plan stage R0z Z4, kont regions; `factgen/instantiate.rs`, `Inst::kont_region`):
 
 - The form. In the mode of R0k-c1 (`instantiate_kont`), a run `call (op l)(args)` in a
