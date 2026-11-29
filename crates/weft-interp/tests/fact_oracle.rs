@@ -2756,3 +2756,33 @@ fn a_kont_region_of_the_new_class_with_no_region_of_its_resume_fails_a4() {
         assert!(failed.iter().any(|f| f == name), "{name}: {failed:?}");
     }
 }
+
+/// The parameter seeds (stage RCODE-P1, issue #101). A closure `g` runs its
+/// parameter `x` at one place, and the code `f` reads or writes a local of
+/// the maker. With the seeds, the run node of `x()` has the accesses of `f`,
+/// and A3 passes. The mutation `no_param_seed` takes the seeds away, as on
+/// main before P1: A3 must fail at the run node of `x()`.
+#[test]
+fn a_parameter_seed_gives_the_run_node_the_accesses_of_the_code() {
+    for name in ["e1e.wf", "pf_b6ok.wf"] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes/r0zrcode")
+            .join(name);
+        let c = check(&fs::read_to_string(&p).unwrap());
+        assert!(
+            c.ir.as_ref().is_some_and(|ir| ir.ok()),
+            "{name}: not in scope and clean"
+        );
+        let r = run_main(&c, &opts());
+        assert!(failure(&r).is_none(), "{name}: {:?}", failure(&r));
+        let wrong = RunOptions {
+            no_param_seed: true,
+            ..opts()
+        };
+        let m = match run_main(&c, &wrong) {
+            Ok(_) => panic!("{name}: the facts with no parameter seed pass"),
+            Err(e) => e.message,
+        };
+        assert!(m.starts_with("summary oracle (A3)"), "{name}: {m}");
+    }
+}

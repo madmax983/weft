@@ -57,6 +57,7 @@ pub mod kernel;
 pub mod nodes;
 pub mod prune;
 pub mod rels;
+pub mod seeds;
 pub mod templates;
 pub mod vars;
 
@@ -955,6 +956,16 @@ pub fn emit_parts(
         facts.cfg_edge.push((entry_node, first));
     }
     let mut hx = crate::analysis::clause::Handlers::default();
+    // The closures that get parameter seeds (stage RCODE-P1).
+    let seed_sites = seeds::sites(p, &comp, entry);
+    hx.seed_ok = (
+        seed_sites.direct.keys().copied().collect(),
+        seed_sites.via.clone(),
+    );
+    let site_states: std::collections::BTreeMap<
+        (weft_ir::BodyId, weft_ir::BlockId),
+        Option<crate::analysis::State>,
+    >;
     let sig = a
         .decls
         .get(index)
@@ -1099,6 +1110,7 @@ pub fn emit_parts(
             last: (!closures.is_empty()).then(crate::analysis::State::new),
             aborts: std::collections::BTreeSet::new(),
             union: (!closures.is_empty()).then(crate::analysis::State::new),
+            sites: Some(seed_sites.direct.values().map(|&k| (k, None)).collect()),
             temp_src: std::collections::HashMap::new(),
             hx: &mut hx,
         };
@@ -1134,6 +1146,7 @@ pub fn emit_parts(
             &em.hx.iface_joins,
             true,
         );
+        site_states = em.sites.take().unwrap_or_default();
         (
             em.stored,
             em.aborts,
@@ -1236,18 +1249,25 @@ pub fn emit_parts(
         unions.insert(cb, n.2);
     }
     let escapes = hx.escapes.clone();
+    // R-SEED-ORDER (stage RCODE-P1): the seeds of each closure at its emit.
+    let mut seeded: Vec<(weft_ir::ClosureId, SeedSnap)> = Vec::new();
     for &cb in &closures {
         let unit = units.get(&cb).map_or(&[][..], Vec::as_slice);
+        if let Some((c, _)) = p.closure_of(cb) {
+            seeded.push((c, seed_snap(&hx, c)));
+        }
         let (n, st, inner) = emit_closure(
             &ClosureCx {
                 a,
                 p,
                 sums,
                 cycles: &cycles,
-                seed: p
-                    .closure_of(cb)
-                    .and_then(|(_, d)| unions.get(&handlers::splice_root(p, d.maker)))
-                    .cloned()
+                seed: site_seed(p, cb, &seed_sites, &site_states, &hx)
+                    .or_else(|| {
+                        p.closure_of(cb)
+                            .and_then(|(_, d)| unions.get(&handlers::splice_root(p, d.maker)))
+                            .cloned()
+                    })
                     .unwrap_or_default(),
                 escapes: &escapes,
                 task_ids: &task_ids_all,
@@ -1271,6 +1291,11 @@ pub fn emit_parts(
             &mut hx,
         )
         .map_err(|e| unsupported(&e))?;
+        // A closure body that gives a new seed to a closure that is in the
+        // facts already: that island has no run of the new value.
+        if seeded.iter().any(|(c, snap)| seed_snap(&hx, *c) != *snap) {
+            return Err(unsupported(&alpha::AlphaError::Later(SEED_ORDER)));
+        }
         closure_entries.push((cb, n));
         unions.insert(cb, st);
         // The clauses inside the closure body: a closure that a clause makes
@@ -1733,6 +1758,7 @@ fn fresh_handlers(hx: &mut crate::analysis::clause::Handlers) -> crate::analysis
     out.dyn_rows = std::mem::take(&mut hx.dyn_rows);
     out.real_rows = std::mem::take(&mut hx.real_rows);
     out.escapes = std::mem::take(&mut hx.escapes);
+    out.seed_ok = std::mem::take(&mut hx.seed_ok);
     out
 }
 
@@ -1857,6 +1883,47 @@ fn handled_entries(
         }
     }
     out
+}
+
+/// Why a program keeps its fallback (stage RCODE-P1, R-SEED-ORDER).
+///
+/// A closure body runs a closure whose facts come before it in the component, and
+/// gives a parameter of that closure a new function value. The facts of the
+/// first closure have no run of that value at the run node of its parameter.
+pub const SEED_ORDER: &str = "a closure body gives a function value to a parameter of a closure whose facts come before it (stage RCODE-P1, R-SEED-ORDER)";
+
+/// The state where S-direct closure body `cb` runs (stage RCODE-P1): the
+/// state before its one call, if the closure has a parameter seed and the
+/// facts of the maker reached the call. Else `None`, and the closure starts
+/// from the join of the states of its maker, as on main.
+fn site_seed(
+    p: &weft_ir::Program,
+    cb: weft_ir::BodyId,
+    sites: &seeds::Sites,
+    states: &std::collections::BTreeMap<
+        (weft_ir::BodyId, weft_ir::BlockId),
+        Option<crate::analysis::State>,
+    >,
+    hx: &crate::analysis::clause::Handlers,
+) -> Option<crate::analysis::State> {
+    let (c, _) = p.closure_of(cb)?;
+    let at = sites.direct.get(&c)?;
+    if !hx.param_seeds.keys().any(|(x, _)| *x == c) {
+        return None;
+    }
+    states.get(at)?.clone()
+}
+
+/// The parameter seeds of one closure (`Handlers::param_seeds`).
+type SeedSnap = Vec<(u32, std::collections::BTreeSet<crate::analysis::FnVal>)>;
+
+/// The parameter seeds of closure `c` in `hx` (R-SEED-ORDER).
+fn seed_snap(hx: &crate::analysis::clause::Handlers, c: weft_ir::ClosureId) -> SeedSnap {
+    hx.param_seeds
+        .iter()
+        .filter(|((x, _), _)| *x == c)
+        .map(|((_, k), v)| (*k, v.clone()))
+        .collect()
 }
 
 /// What the facts of a closure body read ([`emit_closure`]).
@@ -2212,6 +2279,7 @@ fn closure_summary(
             last: Some(crate::analysis::State::new()),
             aborts: std::collections::BTreeSet::new(),
             union: Some(crate::analysis::State::new()),
+            sites: None,
             temp_src: std::collections::HashMap::new(),
             hx: &mut hx,
         };
@@ -2600,9 +2668,26 @@ fn emit_closure(
     clause_row_edges(
         out.table, p, out.tys, cx.sums, out.facts, &frames, cb, &spliced,
     );
-    let params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
+    let mut params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
+    // The parameter seeds (stage RCODE-P1, issue #101): a parameter of
+    // function type starts with the values that the run sites of the
+    // closure give it, as a capture starts with the value of its source.
+    if let Some((c, _)) = p.closure_of(cb) {
+        for (l, v) in &mut params.entry {
+            let Some(i) = body.params.iter().position(|x| x == l) else {
+                continue;
+            };
+            let Some(k) = i.checked_sub(1).and_then(|k| u32::try_from(k).ok()) else {
+                continue;
+            };
+            if let Some(fns) = fhx.param_seeds.get(&(c, k)) {
+                v.top.fns.extend(fns.iter().cloned());
+            }
+        }
+    }
     let mut hx = crate::analysis::clause::Handlers::default();
     hx.escapes = cx.escapes.to_vec();
+    hx.seed_ok = fhx.seed_ok.clone();
     let mut cycles = cx.cycles.clone();
     if nested {
         cycles.add_handlers(p, unit, &frames);
@@ -2689,6 +2774,7 @@ fn emit_closure(
         last: None,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
+        sites: None,
         temp_src: std::collections::HashMap::new(),
         hx: &mut hx,
     };
@@ -2759,6 +2845,10 @@ fn emit_closure(
     }
     fhx.scope_waits.append(&mut hx.scope_waits);
     fhx.scope_unwinds.append(&mut hx.scope_unwinds);
+    // The parameter seeds that the runs in this body give (stage RCODE-P1).
+    for (key, fns) in std::mem::take(&mut hx.param_seeds) {
+        fhx.param_seeds.entry(key).or_default().extend(fns);
+    }
     // The capabilities of the handlers in the table of this body, and the
     // handlers whose clauses its performs through a captured capability can
     // run (stage O97, issue #97): the fact oracle reads them (A5). No fact
@@ -3045,6 +3135,7 @@ fn emit_clause(
         last: None,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
+        sites: None,
         temp_src: std::collections::HashMap::new(),
         hx,
     };
@@ -3825,6 +3916,14 @@ fn emit_block(
     };
     if let Some(u) = em.union.as_mut() {
         u.join(&st);
+    }
+    if let Some(slot) = em.sites.as_mut().and_then(|m| m.get_mut(&(bid, block))) {
+        match slot {
+            Some(u) => {
+                u.join(&st);
+            }
+            None => *slot = Some(st.clone()),
+        }
     }
     let Some(n) = table.get(at(Phase::Main, dest)) else {
         return Ok(st);

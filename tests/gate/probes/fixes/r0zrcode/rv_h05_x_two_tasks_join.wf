@@ -1,0 +1,9 @@
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    scope { s =>
+        let g = |x: fn()| { x(); u.push(1) }
+        g(|| { let t = s.spawn(|| print(u.len())); t.join() })
+    }
+}

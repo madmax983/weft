@@ -1,0 +1,10 @@
+effect E { fn op() }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }
+    handle E { fn op() { let loc = Vec.new()
+            loc.push(1)
+            g(|| loc.push(2))
+            resume(()) } } in { op() }
+}

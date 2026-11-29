@@ -4258,6 +4258,15 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   keeps the rule of R0j. The value of the task is read at `Main` and moves at the second
   node (`operand_move_only`), and the `Ret` parts of an app that runs once go to `Main`.
 
+As built (stage RCODE-P1, issue #101): the instantiated facts of a closure body start a
+  parameter of function type with the interface value and with the values of its one run
+  site (`Handlers::param_seeds`, `factgen::seeds`): S-direct, the closure is the callee of
+  one call of the function body, and its facts start from the state before that call;
+  S-via, a closure with no captures is one argument of one call, and the callee gives it
+  the values of its `Run::via` entries. The run node of the parameter then applies those
+  values. A closure body that records a seed for a closure that was already emitted makes
+  the program pending (R-SEED-ORDER). The summaries come from the emit with no seed.
+
 As built (plan stage R0g: continuations and capabilities in closures):
 
 - A program that the facts do not model whole. Some constructs have no complete
