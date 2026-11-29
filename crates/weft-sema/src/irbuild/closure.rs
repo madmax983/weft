@@ -970,7 +970,7 @@ pub(super) fn push_children<'e>(e: &'e Expr, stack: &mut Vec<Node<'e>>) {
 }
 
 /// Calls `f` on each operand of right side `rv`.
-fn each_operand_rv(rv: &Rvalue, f: &mut impl FnMut(&Operand)) {
+pub fn each_operand_rv(rv: &Rvalue, f: &mut impl FnMut(&Operand)) {
     match rv {
         Rvalue::Use(o) | Rvalue::Unary(_, _, o) => f(o),
         Rvalue::Binary(_, _, a, b) | Rvalue::Iter(IterSource::Range(a, b)) => {
@@ -987,7 +987,7 @@ fn each_operand_rv(rv: &Rvalue, f: &mut impl FnMut(&Operand)) {
 }
 
 /// Calls `f` on each operand of terminator `k`.
-fn each_operand_term(k: &TermKind, f: &mut impl FnMut(&Operand)) {
+pub fn each_operand_term(k: &TermKind, f: &mut impl FnMut(&Operand)) {
     match k {
         TermKind::Switch { on, .. } => f(on),
         TermKind::Call { callee, args, .. } => {

@@ -557,6 +557,9 @@ the counts.
   new refusal R-VDEST: a chain of 40 locals needs more than 32 runs; an `open-old` row).
   The other 201 probes of `fixes/r0zo97b` are in scope. Tier 2: no file changes its
   pipeline (the gate: 0 blockers). No row of the tables below changes.
+- The fixes of the classes s5b, U1 and r09 (P-OP narrow, `param_row_ops`,
+  `const_run_handled`) add no refusal: the 51 probes of `fixes/r0zpop`, `fixes/r0zu1` and
+  `fixes/r0zr09` and the corpus file 219 are in scope. No row changes.
 
 ## Columns
 

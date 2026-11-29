@@ -188,6 +188,37 @@ thread_local! {
         const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
+thread_local! {
+    /// The function items that only code of the program can call, while a
+    /// [`ClosedFns`] is live. Each other function (a function of a library,
+    /// a copy) can get each value from code outside the program.
+    static CLOSED_FNS: std::cell::RefCell<std::collections::BTreeSet<weft_ir::FnId>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// While a value of this type is live, [`param_row_ops`] knows which
+/// function items only code of the program can call (plan stage R0z O97B,
+/// class U1). With no live value, no function is closed.
+#[derive(Debug)]
+pub struct ClosedFns {
+    old: std::collections::BTreeSet<weft_ir::FnId>,
+}
+
+impl ClosedFns {
+    /// Starts with the function items `closed`.
+    pub fn enter(closed: std::collections::BTreeSet<weft_ir::FnId>) -> Self {
+        let old = CLOSED_FNS.with(|c| c.replace(closed));
+        Self { old }
+    }
+}
+
+impl Drop for ClosedFns {
+    fn drop(&mut self) {
+        let old = std::mem::take(&mut self.old);
+        CLOSED_FNS.with(|c| c.replace(old));
+    }
+}
+
 /// While a value of this type is live, the triples of [`ValueDests::add`]
 /// are destinations of their run nodes (plan stage R0z O97B, part 2).
 ///
@@ -1332,16 +1363,388 @@ pub fn served_at(p: &Program, tys: &TyTable, t: &TermKind) -> std::collections::
 }
 
 /// [`served_at`] for the capability environment `env`.
+///
+/// The set also has the key [`op_key`](crate::analysis::summary::op_key)
+/// of each operation that a local handler serves (plan stage R0z O97B,
+/// P-OP): a value that performs only those operations of the effect runs
+/// with them served.
 pub fn served_in(p: &Program, tys: &TyTable, env: CapEnvId) -> std::collections::BTreeSet<String> {
-    local_effects(p, tys, env)
-        .into_iter()
-        .filter(|e| match resolve(p, tys, env, e, true) {
-            Dest::Handler { handler, .. } => clause::serving_paths(p, tys, handler)
+    let mut out = std::collections::BTreeSet::new();
+    for e in local_effects(p, tys, env) {
+        let Dest::Handler { handler, .. } = resolve(p, tys, env, &e, true) else {
+            continue;
+        };
+        let n = p
+            .handlers
+            .get(handler.index())
+            .and_then(|d| tys.effects().get(d.effect.index()))
+            .map_or(0, |x| x.ops.len());
+        let mut all = true;
+        for i in 0..n {
+            let op = u32::try_from(i).unwrap_or(u32::MAX);
+            if matches!(
+                clause::serving_path(p, handler, weft_ir::OpIdx(op)),
+                clause::Served::Local(_)
+            ) {
+                out.insert(crate::analysis::summary::op_key(&e, op));
+            } else {
+                all = false;
+            }
+        }
+        if all {
+            out.insert(e);
+        }
+    }
+    out
+}
+
+/// The operations of each effect that a call of function item `f` can
+/// perform to the handlers of its caller (plan stage R0z O97B, P-OP).
+///
+/// A walk of the bodies of `f` (not its closures) and of the function items
+/// that they call: a perform through the row, a perform through a local
+/// handler that passes the operation on, and an operation of a callee that
+/// no local handler at the call serves. `None` if the walk does not know
+/// (a call of a function value, a task, an item with no body and no row,
+/// a captured capability).
+pub fn item_row_ops(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    let mut visiting = std::collections::BTreeSet::new();
+    item_ops_walk(p, tys, f, &mut visiting)
+}
+
+/// The operations of each effect that the values of parameter `i` of
+/// function item `f` can perform to the handlers of the frame that runs
+/// them (plan stage R0z O97B, the class U1 of the review).
+///
+/// A whole-program walk: `f` is never a function value (only direct calls),
+/// and the argument `i` of each direct call is a function item, a local
+/// whose only writes are copies of such operands, or a parameter of the
+/// caller with the same property. The result is the union of
+/// [`item_row_ops`] of these items. `None` if the walk does not know, if `f`
+/// has no direct call, or if code outside the program can call `f` or a
+/// caller whose parameter it gets (not in [`ClosedFns`]: a library).
+pub fn param_row_ops(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    i: u32,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    let mut visiting = std::collections::BTreeSet::new();
+    param_ops_walk(p, tys, f, i, &mut visiting)
+}
+
+fn param_ops_walk(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    i: u32,
+    visiting: &mut std::collections::BTreeSet<(weft_ir::FnId, u32)>,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    use weft_ir::{Const, Operand, StmtKind};
+    if visiting.len() >= ITEM_OPS_DEPTH {
+        return None;
+    }
+    // Code outside the program can call `f` with each value.
+    if !CLOSED_FNS.with(|c| c.borrow().contains(&f)) {
+        return None;
+    }
+    // A recursive call gives the parameter its own values again: nothing new.
+    if !visiting.insert((f, i)) {
+        return Some(BTreeMap::new());
+    }
+    let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+    let mut value_use = false;
+    let mut args: Vec<(BodyId, Operand)> = Vec::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        let mut see = |o: &Operand| {
+            if matches!(o, Operand::Const(Const::Fn(g, _)) if *g == f) {
+                value_use = true;
+            }
+        };
+        for blk in &b.blocks {
+            for st in &blk.stmts {
+                match &st.kind {
+                    StmtKind::Assign(_, rv) => {
+                        crate::irbuild::closure::each_operand_rv(rv, &mut see);
+                    }
+                    StmtKind::Print(ops) => ops.iter().for_each(&mut see),
+                    StmtKind::Bounds(_, o) => see(o),
+                    _ => {}
+                }
+            }
+            crate::irbuild::closure::each_operand_term(&blk.term.kind, &mut see);
+            if let TermKind::Call {
+                callee: Callee::Fn(g, _),
+                args: a,
+                ..
+            } = &blk.term.kind
+            {
+                if *g == f {
+                    args.push((bid, a.get(i as usize)?.clone()));
+                }
+            }
+        }
+    }
+    // A function with no call is checked for each caller (no call gives
+    // its parameter no value, but the rules are modular).
+    if value_use || args.is_empty() {
+        return None;
+    }
+    for (b, o) in args {
+        for (e, ops) in operand_row_ops(p, tys, b, &o, visiting, 0)? {
+            out.entry(e).or_default().extend(ops);
+        }
+    }
+    visiting.remove(&(f, i));
+    Some(out)
+}
+
+/// The row operations of the function values of operand `o` of body `b`
+/// ([`param_row_ops`]).
+fn operand_row_ops(
+    p: &Program,
+    tys: &TyTable,
+    b: BodyId,
+    o: &weft_ir::Operand,
+    visiting: &mut std::collections::BTreeSet<(weft_ir::FnId, u32)>,
+    depth: usize,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    use weft_ir::{Const, LocalKind, Operand, Rvalue, StmtKind};
+    if depth > ITEM_OPS_DEPTH {
+        return None;
+    }
+    let place = match o {
+        Operand::Const(Const::Fn(g, _)) => return item_row_ops(p, tys, *g),
+        Operand::Const(_) => return Some(BTreeMap::new()),
+        Operand::Copy(pl) | Operand::Move(pl) => pl,
+    };
+    if !place.proj.is_empty() {
+        return None;
+    }
+    let root = super::alpha::owner_local(p, b, place.local).ok()?;
+    let rb = p.body(root.0)?;
+    // A parameter of the caller: its values are the arguments of the calls
+    // of the caller, if no code writes it (the scan below).
+    let param = match rb.local(root.1)?.kind {
+        LocalKind::Param(j) => {
+            let BodyKind::Fn(g) = rb.kind else {
+                return None;
+            };
+            Some((g, j))
+        }
+        LocalKind::User | LocalKind::Temp(_) => None,
+        _ => return None,
+    };
+    // Each write of the local in the program: a copy of an operand, in the
+    // body of the local, with no projection. No reference to it, no write
+    // through a closure environment, and no terminator writes it.
+    let owner = |bid: BodyId, pl: &weft_ir::Place| -> Option<bool> {
+        let d = p.body(bid)?.local(pl.local)?;
+        if matches!(d.kind, LocalKind::Env | LocalKind::CopyEnv(_)) {
+            return None;
+        }
+        Some(super::alpha::owner_local(p, bid, pl.local).ok()? == root)
+    };
+    let mut sources: Vec<weft_ir::Operand> = Vec::new();
+    for (bi, x) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        for blk in &x.blocks {
+            for st in &blk.stmts {
+                let (pl, rv) = match &st.kind {
+                    StmtKind::Assign(pl, rv) => (pl, Some(rv)),
+                    StmtKind::Drop(pl) | StmtKind::Uninit(pl) => (pl, None),
+                    _ => continue,
+                };
+                if let Some(Rvalue::Ref(r)) = rv {
+                    if owner(bid, r) != Some(false) {
+                        return None;
+                    }
+                }
+                match owner(bid, pl) {
+                    Some(false) => {}
+                    None => {
+                        // A write below a closure environment: it can write
+                        // the local only through a capture of it.
+                        if rv.is_some() && captures_root(p, bid, root) {
+                            return None;
+                        }
+                    }
+                    Some(true) => match rv {
+                        Some(Rvalue::Use(src)) if pl.proj.is_empty() && bid == root.0 => {
+                            sources.push(src.clone());
+                        }
+                        _ => return None,
+                    },
+                }
+            }
+            let dest = match &blk.term.kind {
+                TermKind::Call { dest, .. }
+                | TermKind::Perform { dest, .. }
+                | TermKind::Resume { dest, .. }
+                | TermKind::Handle { dest, .. }
+                | TermKind::Scope { dest, .. }
+                | TermKind::Join { dest, .. }
+                | TermKind::Fork { dest, .. }
+                | TermKind::IterNext { dest, .. } => Some(dest),
+                TermKind::Spawn { dest, .. } => dest.as_ref(),
+                _ => None,
+            };
+            if let Some(d) = dest {
+                if owner(bid, d) != Some(false) {
+                    return None;
+                }
+            }
+        }
+    }
+    if let Some((g, j)) = param {
+        // A write of the parameter gives it a value that is not an
+        // argument of a call (the review of the fix of class U1).
+        if !sources.is_empty() {
+            return None;
+        }
+        return param_ops_walk(p, tys, g, j, visiting);
+    }
+    let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+    for src in sources {
+        for (e, ops) in operand_row_ops(p, tys, root.0, &src, visiting, depth + 1)? {
+            out.entry(e).or_default().extend(ops);
+        }
+    }
+    Some(out)
+}
+
+/// True if the closure body `b` (or a closure body that it is in) has a
+/// capture whose source is local `root` ([`operand_row_ops`]).
+fn captures_root(p: &Program, b: BodyId, root: (BodyId, weft_ir::LocalId)) -> bool {
+    p.closures.iter().any(|d| {
+        clause::inside(p, b, d.body)
+            && d.captures
                 .iter()
-                .all(|s| matches!(s, clause::Served::Local(_))),
-            Dest::Past => false,
-        })
-        .collect()
+                .any(|c| super::alpha::owner_local(p, d.maker, c.source.local).ok() == Some(root))
+    })
+}
+
+/// The most levels of [`item_row_ops`].
+const ITEM_OPS_DEPTH: usize = 64;
+
+fn item_ops_walk(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    if visiting.len() >= ITEM_OPS_DEPTH {
+        return None;
+    }
+    // A recursive call adds no operation that the walk of the first visit
+    // does not add (a handler only takes operations away).
+    if !visiting.insert(f) {
+        return Some(BTreeMap::new());
+    }
+    let decl = p.fns.get(f.index())?;
+    let Some(root) = decl.body.filter(|_| decl.intrinsic.is_none()) else {
+        // An item with no body: its stated row names each operation.
+        let row = decl.stated_row.as_ref()?;
+        let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+        for e in row {
+            let d = tys.effects().get(e.index())?;
+            let n = u32::try_from(d.ops.len()).unwrap_or(u32::MAX);
+            out.entry(d.identity.clone()).or_default().extend(0..n);
+        }
+        visiting.remove(&f);
+        return Some(out);
+    };
+    let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        // A body of `f`: `f` itself, or a clause, handled or scope body in it
+        // (not a closure body: a closure runs where its value goes).
+        let mut at = Some(bid);
+        let mut mine = false;
+        for _ in 0..=p.bodies.len() {
+            let Some(x) = at else { break };
+            if x == root {
+                mine = true;
+                break;
+            }
+            let Some(xb) = p.body(x) else { break };
+            if matches!(
+                xb.kind,
+                BodyKind::Closure(_) | BodyKind::Fn(_) | BodyKind::Test(_)
+            ) {
+                break;
+            }
+            at = xb.parent;
+        }
+        if !mine {
+            continue;
+        }
+        for blk in &b.blocks {
+            match &blk.term.kind {
+                TermKind::Perform { cap, op, .. } => match cap {
+                    CapOperand::Row(e) => {
+                        let id = identity(tys, *e)?.to_string();
+                        out.entry(id).or_default().insert(op.0);
+                    }
+                    CapOperand::Local(place) => {
+                        // The handler of the capability local: it serves the
+                        // operation, or passes it on to the caller.
+                        let (hb, _) = super::alpha::owner_local(p, bid, place.local).ok()?;
+                        let BodyKind::Handled(h) = p.body(hb)?.kind else {
+                            return None;
+                        };
+                        match clause::serving_path(p, h, *op) {
+                            clause::Served::Local(_) => {}
+                            clause::Served::Caller => {
+                                let e = p.handlers.get(h.index())?.effect;
+                                let id = identity(tys, e)?.to_string();
+                                out.entry(id).or_default().insert(op.0);
+                            }
+                            clause::Served::Capture(..) => return None,
+                        }
+                    }
+                },
+                TermKind::Call {
+                    callee: Callee::Fn(g, _),
+                    caps: CapArgs::Lexical(env),
+                    ..
+                } => {
+                    let sub = item_ops_walk(p, tys, *g, visiting)?;
+                    for (e, ops) in sub {
+                        match resolve(p, tys, *env, &e, true) {
+                            Dest::Past => out.entry(e).or_default().extend(ops),
+                            Dest::Handler { handler, .. } => {
+                                for op in ops {
+                                    match clause::serving_path(p, handler, weft_ir::OpIdx(op)) {
+                                        clause::Served::Local(_) => {}
+                                        clause::Served::Caller => {
+                                            out.entry(e.clone()).or_default().insert(op);
+                                        }
+                                        clause::Served::Capture(..) => return None,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                TermKind::Call { .. }
+                | TermKind::Spawn { .. }
+                | TermKind::Fork { .. }
+                | TermKind::Scope { .. }
+                | TermKind::ScopeWait { .. }
+                | TermKind::Join { .. }
+                | TermKind::Detach { .. } => return None,
+                _ => {}
+            }
+        }
+    }
+    visiting.remove(&f);
+    Some(out)
 }
 
 /// The identities of the effects that a handled body on the chain of

@@ -9376,10 +9376,8 @@ then b43f0bd (Z3b); the probes: `tests/gate/probes/fixes/r0zo97b/`, and the corp
   (`a1_widen2`, `a2_widen2`, `a7`) stays open for a stage of its own, as after W0705X.
 - ev (`ev.sh`, `evcmp.py`) on the 405 programs of `r0z-work/o97b/` (the build before the
   merge with Z3b and the fixes of the reviews): 75 `HOLE` rows of main,
-  3 with the stage (the widening rows above); no new `HOLE`. New `FP-IR` rows: `h1`
-  (an open-row parameter run by a callee under a local clause; the rule of stage C1, issue
-  57: signed `stricter`), and `s5b`, `s5bs`, `r09`, which the old pipeline rejects too
-  (`both-reject` with main). The false W0805 of cause B goes on each probe of the family.
+  3 with the stage (the widening rows above); no new `HOLE`. New `FP-IR` rows of the first build: `h1`, `s5b`, `s5bs` and `r09`; the fixes below
+  remove each of them. The false W0805 of cause B goes on each probe of the family.
 - Review round 1 (two agents: a code lens and a gate lens). The code lens found that a chain
   of 3 locals got R-VDEST, and the old pipeline accepts it (a hole of main): fixed by the
   bound above, with the probes `r4_k3`, `r4_k8`, `r4_k40`. It found no soundness regression
@@ -9402,6 +9400,38 @@ then b43f0bd (Z3b); the probes: `tests/gate/probes/fixes/r0zo97b/`, and the corp
   12, as main).
 - Census: `check --reasons` with main (b43f0bd) and with this tree on each of the 7259 file paths of the tier-1 manifest: the same fallbacks, but the new probe `r4_k40` (R-VDEST). No row of `docs/plan/r0z-census.md` closes or opens; the probes of the stage are in scope.
 - `cargo test --workspace`: 1829 pass, 5 ignored. `summary_oracle` now checks that cause B passes the clause cover (A5): the test of O97 part 1 that kept it as a failure is now a pass test.
+- The fixes of the 4 new false W0301 classes (Mark: no `lost-clean` signature for them, make
+  the fix). Each one is precise for its class and keeps the old result for each other form.
+  - P-OP, narrow (s5b, s5bs: a callee handler serves only `other`, the value performs only
+    `other`). `frames::served_in` also gives the key `Effect#op` (`summary::op_key`) for each
+    operation that a local handler serves. `Applied::ops` of an item app is
+    `frames::item_row_ops`: a walk of the bodies of the item and of the items that it calls
+    (a row perform, a local handler that passes the operation on, an operation of a callee
+    that no local handler at the call serves). A value call, a task or a captured capability
+    gives `None` (each operation). `summary::handles` is the test of `handled_escapes` and of
+    `note_value_dests`. The full P-OP (the clause runs of the analysis per operation, s5c of
+    main, `r0zpop/a11`) is not in this stage.
+  - U1 (h1: a parameter with no row that a callee runs). `frames::param_row_ops` gives the
+    operations of the values of the parameter from each direct call of the function, in a
+    closed program: the function is never a value, it has a call, and it is not a function
+    of a library (`frames::ClosedFns`, from `factgen::run` and `components_with`, so the
+    fact oracle sees the same set). Each argument is a function item, a local whose only
+    writes are copies in its own body, or a parameter of the caller with the same property
+    and no write (review round 1: `v_01`, `v_03`, `v_05`). Else the rule of stage C1 stays:
+    `u10` (a library) and `u11` (no call) are signed `stricter` (issue 57).
+  - r09 (a recursion that adds a local handler for each count above 0).
+    `construn::const_run_handled` walks the blocks of the callee with the constant
+    arguments of the call (`transfer::const_handled` in `call_out`) and follows the
+    recursive calls that pass the parameter on. It gives the intersection of the served
+    effects at each run of the parameter that it reaches, and `Run::handled` gets the union
+    with it (two must sets). The walk stops on a loop, a repeated argument list, a closure
+    made in the function, a `multi` handler, a parameter value in a body that the walk does
+    not follow (a clause, a scope body), and it keeps no constant of a local that another
+    body writes or that a body takes a reference to (`Scan`, review round 1: `b_01` to
+    `b_12`).
+  - Review: round 1 (two agents) found 4 hole forms in r09 and 1 in U1, all fixed and kept
+    as probes; round 2 (one agent, 28 probes) found none. The gate lens signed the 13
+    `lost-clean` rows and the 2 `stricter` rows.
 
 R0k-c1 as built (copies of continuation closures in clauses, D1a and D1c; `docs/ir.md`
 6.1, "As built (plan stage R0k-c1)"):

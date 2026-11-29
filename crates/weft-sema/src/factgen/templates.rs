@@ -8444,9 +8444,10 @@ fn handled_escapes(em: &mut Em<'_>, app: &transfer::Applied, escapes: usize, mul
         .facts
         .escapes_at
         .split_off(escapes.min(em.facts.escapes_at.len()));
-    em.facts
-        .escapes_at
-        .extend(new.into_iter().filter(|(_, e)| !app.handled.contains(e)));
+    em.facts.escapes_at.extend(
+        new.into_iter()
+            .filter(|(_, e)| !handles(&app.handled, e, app_ops(app, e))),
+    );
     let multi_row: Vec<&str> = app
         .summary
         .performs
@@ -8461,7 +8462,23 @@ fn handled_escapes(em: &mut Em<'_>, app: &transfer::Applied, escapes: usize, mul
         })
         .collect();
     let only_row = !app.summary.unknown_multi && app.summary.runs.iter().all(|r| !r.multi);
-    if only_row && !multi_row.is_empty() && multi_row.iter().all(|e| app.handled.contains(*e)) {
+    if only_row
+        && !multi_row.is_empty()
+        && multi_row
+            .iter()
+            .all(|e| handles(&app.handled, e, app_ops(app, e)))
+    {
         em.facts.multi_at.truncate(multi);
     }
 }
+
+/// The operations of effect `e` that app `app` performs, if it knows them
+/// (plan stage R0z O97B, P-OP).
+fn app_ops<'a>(
+    app: &'a crate::analysis::transfer::Applied,
+    e: &str,
+) -> Option<&'a std::collections::BTreeSet<u32>> {
+    app.ops.as_ref().and_then(|m| m.get(e))
+}
+
+use crate::analysis::summary::handles;

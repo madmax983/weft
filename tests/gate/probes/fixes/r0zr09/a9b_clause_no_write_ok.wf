@@ -1,0 +1,19 @@
+effect Log { fn log(m: i64) }
+fn report() { log(1) }
+fn quiet(f: fn(), n: u64) {
+    let k = n
+    if k > 0 {
+        handle Log { fn log(m) { resume(()) } } in { log(0) }
+        if k == 0 { f() } else { handle Log { fn log(m) { resume(()) } } in { f() } }
+    } else { handle Log { fn log(m) { resume(()) } } in { f() } }
+}
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        quiet(report, 2)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

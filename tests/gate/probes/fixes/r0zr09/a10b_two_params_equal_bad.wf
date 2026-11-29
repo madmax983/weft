@@ -1,0 +1,13 @@
+effect Log { fn log(m: i64) }
+fn report() { log(1) }
+fn quiet(f: fn(), n: u64, m: u64) { if n > m { handle Log { fn log(x) { resume(()) } } in { quiet(f, n - 1, m) } } else { f() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        quiet(report, 3, 3)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }
