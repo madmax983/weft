@@ -3442,6 +3442,7 @@ fn note_value_dests(
         // The effects, and true if `Applied::handled` does not count (a
         // closure that a callee made, and a value that the analysis does not
         // know).
+        let mut known = None;
         let (effects, chain): (Vec<String>, bool) = match (a.closure, a.code, a.run.is_some()) {
             (Some(_), _, _) if a.made => (row(a), true),
             (Some(_), _, _) => continue,
@@ -3457,11 +3458,20 @@ fn note_value_dests(
             {
                 continue
             }
-            (None, true, true) if a.open_row => (local.clone(), false),
+            (None, true, true) if a.open_row => match open_param_ops(p, cx.tys, body, a) {
+                // The values that the callers give (class U1 of the review).
+                Some(m) => {
+                    let es = m.keys().cloned().collect();
+                    known = Some(m);
+                    (es, false)
+                }
+                None => (local.clone(), false),
+            },
             (None, _, _) => (row(a), false),
         };
         for e in effects {
-            if !local.contains(&e) || (!chain && a.handled.contains(&e)) {
+            let ops = a.ops.as_ref().or(known.as_ref()).and_then(|m| m.get(&e));
+            if !local.contains(&e) || (!chain && super::summary::handles(&a.handled, &e, ops)) {
                 continue;
             }
             // HENV-SHADOW: a value whose handler environment the facts do
@@ -3487,6 +3497,31 @@ fn note_value_dests(
             }
         }
     }
+}
+
+/// The row operations of the values that the callers of the function of
+/// body `body` give to the parameter that app `a` runs (class U1 of the
+/// review of plan stage R0z O97B; [`frames::param_row_ops`]).
+///
+/// `None` for a capture, a result, a body in a closure, and a walk that
+/// does not know.
+fn open_param_ops(
+    p: &Program,
+    tys: &weft_ir::TyTable,
+    body: BodyId,
+    a: &super::transfer::Applied,
+) -> Option<BTreeMap<String, BTreeSet<u32>>> {
+    let r = a.run.as_ref().filter(|r| !r.capture && !r.result)?;
+    let mut at = Some(body);
+    for _ in 0..=p.bodies.len() {
+        let b = p.body(at?)?;
+        match b.kind {
+            BodyKind::Fn(f) => return crate::factgen::frames::param_row_ops(p, tys, f, r.param),
+            BodyKind::Closure(_) | BodyKind::Test(_) => return None,
+            _ => at = b.parent,
+        }
+    }
+    None
 }
 
 /// True if each value of capture `k` of the closure that body `body` is in

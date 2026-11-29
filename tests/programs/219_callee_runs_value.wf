@@ -74,3 +74,96 @@ fn calm_ok() {
         print(r + 0)
     }
 }
+
+// A callee that serves only one operation of an effect around the run
+// (plan stage R0z O97B, P-OP): a value that performs only that operation
+// performs nothing to the local handler. The old lowering does not know
+// which operations a value performs.
+effect Note { fn note()
+    fn other() }
+
+fn noted() { other() }
+fn loud() { note() }
+fn only_other(f: fn()) { handle Note { fn other() { resume(()) } } in { f() } }
+
+fn op_other_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Note { fn note() { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        only_other(noted)
+        print(r + 0)   //~ old: W0301
+    }
+}
+
+fn op_note_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Note { fn note() { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        only_other(loud)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A recursion that adds a handler for each count above 0 (plan stage R0z
+// O97B, class r09): with the constant count of the call, each run of the
+// value is below a handler of the callee.
+fn deep(f: fn(u64), n: u64) {
+    if n > 0 { handle Tick { fn tick() { resume(()) } } in { deep(f, n - 1) } } else { f(1) }
+}
+
+fn deep_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        deep(work, 2)
+        print(r + 0)   //~ old: W0301
+    }
+}
+
+fn deep_zero_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        deep(work, 0)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A parameter with no row whose values are all known (plan stage R0z
+// O97B, class U1): each call of `open_run` gives it a function item. The
+// value that performs nothing makes no clause run at the call.
+fn open_run(g: fn(u64)) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        apply(g, 1)
+        print(r + 0)
+    }
+}
+
+fn open_calm() { open_run(calm) }
+
+fn open_run_work(g: fn(u64)) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        apply(g, 1)
+        print(r + 0)   //~ W0301 old:
+    }
+}
+
+fn open_work() { open_run_work(work) }

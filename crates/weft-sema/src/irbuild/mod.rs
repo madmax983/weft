@@ -27,7 +27,7 @@ mod branch;
 mod call;
 mod caps;
 mod cleanup;
-mod closure;
+pub(crate) mod closure;
 mod expr;
 mod frame;
 mod handle;

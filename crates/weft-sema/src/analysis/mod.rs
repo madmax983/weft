@@ -25,6 +25,7 @@
 pub mod apply;
 pub mod callgraph;
 pub mod clause;
+pub mod construn;
 pub mod domain;
 pub mod reentry;
 pub mod sig;

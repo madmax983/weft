@@ -3167,6 +3167,18 @@ pub fn components(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsuppo
     components_with(a, built, true)
 }
 
+/// The function items of the IR of `built` that only code of the program
+/// can call: a function of the root unit that is not a library (plan stage
+/// R0z O97B, class U1). A copy of a function (an id that the builder did not
+/// give) is not in the set.
+fn closed_fns(a: &Analysis, built: &Built) -> std::collections::BTreeSet<weft_ir::FnId> {
+    a.decls
+        .iter()
+        .filter(|d| !d.library)
+        .filter_map(|d| d.func.and_then(|f| built.fns.get(&f).copied()))
+        .collect()
+}
+
 /// The components of [`components`]. With `first` (the program of the
 /// builder) a program whose only notes are the markers of the self form of
 /// plan stage R0z C10 is in scope, as in [`run`] (R-SELF-ALONE,
@@ -3179,6 +3191,7 @@ fn components_with(
 ) -> Result<Vec<Component>, Unsupported> {
     let _ = crate::analysis::clause::take_pending();
     let _ = crate::analysis::clause::take_pending_escapes();
+    let _closed = frames::ClosedFns::enter(closed_fns(a, built));
     let out = components_of(a, built);
     // A construct that the facts do not model (stage R0g): the fact oracle
     // checks nothing.
@@ -4762,6 +4775,7 @@ pub(crate) fn run(
 ) -> (Scope, Option<IrFacts>) {
     let _ = crate::analysis::clause::take_z1_sink();
     let built = irbuild::build(a);
+    let _closed = frames::ClosedFns::enter(closed_fns(a, &built));
     let bodies = scope::groups(&built);
     let used = bodies.iter().fold(Groups::NONE, |g, b| g.union(*b));
     let mut s = Scope {

@@ -1590,6 +1590,40 @@ pub struct CallOut {
     pub late: Vec<SlotKey>,
 }
 
+/// Adds to `Run::handled` of each plain run of a parameter of `f` the
+/// effects that [`super::construn::const_run_handled`] gives for the
+/// constant arguments `args` (plan stage R0z O97B, class r09).
+fn const_handled(
+    cx: &Cx<'_>,
+    f: weft_ir::FnId,
+    args: &[Operand],
+    runs: &mut [super::summary::Run],
+) {
+    let vals: Vec<Option<i128>> = args
+        .iter()
+        .map(|o| match o {
+            Operand::Const(weft_ir::Const::Int(v, _)) => Some(*v),
+            Operand::Const(weft_ir::Const::Bool(x)) => Some(i128::from(*x)),
+            _ => None,
+        })
+        .collect();
+    if vals.iter().all(Option::is_none) {
+        return;
+    }
+    let mut memo: BTreeMap<u32, Option<BTreeSet<String>>> = BTreeMap::new();
+    for run in runs.iter_mut() {
+        if run.capture || run.result || run.task || run.via_only {
+            continue;
+        }
+        let more = memo.entry(run.param).or_insert_with(|| {
+            super::construn::const_run_handled(cx.p, cx.tys, f, run.param, &vals)
+        });
+        if let Some(more) = more {
+            run.handled.extend(more.iter().cloned());
+        }
+    }
+}
+
 /// The run node of a `Call` of function item `f` of block `block`, in state
 /// `st` before it (`docs/ir.md` 6.7).
 ///
@@ -1621,6 +1655,11 @@ pub fn call_out(
     if p.resume_run_at(body, block).is_some() {
         summary.runs.clear();
     }
+    // The effects that a local handler of the callee serves around each
+    // run of a parameter, for the constant arguments of this call (plan
+    // stage R0z O97B, class r09: a recursion that adds a handler for some
+    // values of an argument). Both sets are must sets, so their union is.
+    const_handled(cx, f, args, &mut summary.runs);
     let decl = p
         .fns
         .get(f.index())
@@ -2633,6 +2672,11 @@ pub struct Applied {
     /// plan stage R0z O97B, part 2): the callee itself, or the run node
     /// through another app, applies the values that it can be.
     pub stand_in: bool,
+    /// The operations of each effect that the value can perform to the
+    /// handlers of the frame that runs it (a function item:
+    /// [`crate::factgen::frames::item_row_ops`], plan stage R0z O97B,
+    /// P-OP). `None`: each operation of each effect of its row.
+    pub ops: Option<std::collections::BTreeMap<String, BTreeSet<u32>>>,
 }
 
 /// A late slot of a run node (plan stage R0z Z9c-B, S1).
@@ -6860,6 +6904,7 @@ fn apply_value_at(
                 stand_in: matches!(fv, FnVal::Unknown)
                     && matches!(given, Given::Opaque(..))
                     && depth > 1,
+                ops: None,
             });
             let places = match given {
                 Given::Args(args) => {
@@ -7107,6 +7152,7 @@ fn apply_value_at(
                 made: false,
                 open_row: false,
                 stand_in: false,
+                ops: crate::factgen::frames::item_row_ops(cx.p, cx.tys, *f),
             });
             apply_runs(
                 cx,
@@ -7330,6 +7376,7 @@ fn apply_value_at(
                 made,
                 open_row: false,
                 stand_in: false,
+                ops: None,
             });
             // A closure that a callee made holds the values that it runs in
             // its own value: a run of a capture runs each value of the callee
