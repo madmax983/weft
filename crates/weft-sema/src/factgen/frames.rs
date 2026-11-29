@@ -1190,7 +1190,9 @@ fn reach(
             caps: CapArgs::Lexical(e),
             ..
         } => {
-            let to = |effect: &str| run_dests(p, tys, sums, (body, t), *e, effect);
+            // The made-site rule (issue #120): a closure that the facts know
+            // performs through the environment where it was made.
+            let to = |effect: &str| value_run_dests(p, tys, sums, (body, t), *e, effect);
             out.push(Dest::Past);
             if full {
                 out.extend(to(FAIL));
@@ -1733,6 +1735,367 @@ pub fn made_outside(
         }
     }
     any
+}
+
+/// The made-site rule of a run of a function value (issue #120).
+///
+/// A closure runs with the handlers of the capability environment where it
+/// was made (`ClosureDecl::cap_env`), not with the handlers of the run node.
+/// This gives the destinations of the effect with identity `effect` of call
+/// `at` (a body and its call of a function value) in the capability
+/// environment `env`, if the facts know where each value that the call can
+/// run was made ([`made_envs`]), and each such environment is on the chain
+/// of `env`: [`resolve_all`] in each such environment, and past the
+/// function, less each handler that [`run_dests`] does not give.
+/// Else `None`, and the caller uses [`run_dests`] (fail-closed).
+///
+/// A handler of the run node whose handled body starts after the closure
+/// was made is not on the chain of the environment of the closure, so it
+/// is no destination (`pr4`, `m4b` of stage O97B).
+pub fn made_site_dests(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    at: (BodyId, &TermKind),
+    env: CapEnvId,
+    effect: &str,
+) -> Option<Vec<Dest>> {
+    let (body, t) = at;
+    let TermKind::Call { callee, args, .. } = t else {
+        return None;
+    };
+    let b = p.body(body)?;
+    let mut envs = std::collections::BTreeSet::new();
+    match callee {
+        // The call runs the closure, and the closure runs the arguments in
+        // its own frame.
+        Callee::Value(weft_ir::Operand::Copy(f) | weft_ir::Operand::Move(f))
+            if f.proj.is_empty() =>
+        {
+            if !made_envs(p, tys, sums, (body, f.local), 0, &mut envs)
+                || !args
+                    .iter()
+                    .all(|op| arg_made(p, tys, sums, body, op, 0, &mut envs))
+            {
+                return None;
+            }
+        }
+        Callee::Value(_) => return None,
+        // The callee runs the arguments. A function item, or a value of a
+        // caller, runs with the handlers of the call. The summary must say
+        // that the callee runs only the arguments themselves: not a value
+        // that a run of an argument gives back (a function item there runs
+        // with the handlers of the call), and no value that it does not
+        // know (for example a closure that a clause gives).
+        Callee::Fn(g, _) => {
+            let only_args = sums
+                .get(*g)
+                .is_ok_and(|s| !s.unknown_runs && s.runs.iter().all(|r| !r.result && !r.capture));
+            if !only_args {
+                return None;
+            }
+            for op in args {
+                let fns = match op {
+                    weft_ir::Operand::Const(weft_ir::Const::Fn(..)) => true,
+                    weft_ir::Operand::Const(_) => false,
+                    weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) => b
+                        .local(q.local)
+                        .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty)),
+                };
+                if !fns {
+                    continue;
+                }
+                let known = match op {
+                    weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) if q.proj.is_empty() => {
+                        if entry_param(p, body, q.local) {
+                            envs.insert(env);
+                            true
+                        } else {
+                            made_envs(p, tys, sums, (body, q.local), 0, &mut envs)
+                        }
+                    }
+                    weft_ir::Operand::Const(_) => {
+                        envs.insert(env);
+                        true
+                    }
+                    weft_ir::Operand::Copy(_) | weft_ir::Operand::Move(_) => false,
+                };
+                if !known {
+                    return None;
+                }
+            }
+        }
+    }
+    if envs.is_empty() || !envs.iter().all(|m| on_chain(p, env, *m)) {
+        return None;
+    }
+    // Each local handler of the effect on the chain of each such
+    // environment ([`resolve_all`]), not only the first one: a value made in
+    // an earlier run of a handled body performs past the handler of that
+    // run, which has ended.
+    let mut out: Vec<Dest> = envs
+        .iter()
+        .flat_map(|m| resolve_all(p, tys, *m, effect, true))
+        .collect();
+    // Both this set and [`run_dests`] (with past the function) hold each
+    // destination, so their intersection does too. [`run_dests`] knows a
+    // value that was made in this run of the handled body of the innermost
+    // handler (`made_under`): then the outer handlers go (`fp01`, `fp03` of
+    // HENV-SHADOW).
+    let old = run_dests(p, tys, sums, at, env, effect);
+    out.retain(|d| *d == Dest::Past || old.contains(d));
+    out.push(Dest::Past);
+    out.sort();
+    out.dedup();
+    Some(out)
+}
+
+/// The destinations of an effect of a function value that a call runs.
+///
+/// `effect` is the identity of the effect, `at` the call, and `env` its
+/// capability environment. It is [`made_site_dests`] if the facts know
+/// where each value was made, else [`run_dests`].
+pub fn value_run_dests(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    at: (BodyId, &TermKind),
+    env: CapEnvId,
+    effect: &str,
+) -> Vec<Dest> {
+    made_site_dests(p, tys, sums, at, env, effect)
+        .unwrap_or_else(|| run_dests(p, tys, sums, at, env, effect))
+}
+
+/// True if capability environment `m` is `env` or an environment around it.
+fn on_chain(p: &Program, env: CapEnvId, m: CapEnvId) -> bool {
+    let mut at = Some(env);
+    for _ in 0..=p.cap_envs.len() {
+        match at {
+            Some(x) if x == m => return true,
+            Some(x) => at = p.cap_envs.get(x.index()).and_then(|e| e.parent),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// True if the function values of operand `op` of body `body` are known for
+/// the made-site rule (issue #120), and adds their environments to `out`.
+///
+/// A constant (a function item runs with the handlers of the closure that
+/// runs it, or of the call that makes a closure), a value with no function
+/// part, a parameter that gets no other value (`entry_param`: a value of a
+/// caller, made outside each local handler), or a local of [`made_envs`].
+fn arg_made(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    body: BodyId,
+    op: &weft_ir::Operand,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    match op {
+        weft_ir::Operand::Const(_) => true,
+        weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) => {
+            let fns = p
+                .body(body)
+                .and_then(|b| b.local(q.local))
+                .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty));
+            !fns || (q.proj.is_empty()
+                && (entry_param(p, body, q.local)
+                    || made_envs(p, tys, sums, (body, q.local), depth + 1, out)))
+        }
+    }
+}
+
+/// True if each value that local `at.1` of body `at.0` can hold is a
+/// closure whose capability environment the facts know (issue #120), and
+/// adds each such environment to `out`. It is a must scan, fail-closed.
+///
+/// Each write of the local is:
+///
+/// - a new closure: its environment is `ClosureDecl::cap_env`. Each capture
+///   with a function part must be known too ([`arg_made`]), and no body
+///   writes it (`writes_capture`): the closure runs that value, which
+///   performs through its own environment;
+/// - a copy of a local with the same property (up to `COPY_DEPTH`);
+/// - the result of a call of a function item with an IR body whose result
+///   gives back only closures that it made (`RetFn::Made`): a closure that
+///   the call made has the environment of the call around its own
+///   environment. Each argument with a function part must be known too.
+///
+/// No write in a clause, no reference to the local, no write of a part of
+/// it, and no closure that shares its cell (`shares_cell`).
+fn made_envs(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    at: (BodyId, weft_ir::LocalId),
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    let Ok(owner) = super::alpha::owner_local(p, at.0, at.1) else {
+        return false;
+    };
+    if shares_cell(p, owner) {
+        return false;
+    }
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        let clause = matches!(b.kind, BodyKind::Clause(..));
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return false;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if clause || !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                let ok = match rv {
+                    weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(c), _) => {
+                        made_closure(p, tys, sums, *c, depth, out)
+                    }
+                    weft_ir::Rvalue::Use(
+                        weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
+                    ) if src.proj.is_empty() => {
+                        made_envs(p, tys, sums, (bid, src.local), depth + 1, out)
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if let Some(q) = term_dest(&blk.term.kind).filter(|q| is_owner(bid, q)) {
+                if clause || !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                if !made_by_call(p, tys, sums, bid, &blk.term.kind, depth, out) {
+                    return false;
+                }
+            }
+        }
+    }
+    any
+}
+
+/// [`made_envs`] for a new closure `c`.
+fn made_closure(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    c: weft_ir::ClosureId,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    let Some(decl) = p.closures.get(c.index()) else {
+        return false;
+    };
+    out.insert(decl.cap_env);
+    decl.captures
+        .iter()
+        .enumerate()
+        .all(|(k, cap)| match cap.mode {
+            weft_ir::CaptureMode::Cap | weft_ir::CaptureMode::Kont => true,
+            _ => {
+                let op = weft_ir::Operand::Copy(cap.source.clone());
+                let fns = p
+                    .body(decl.maker)
+                    .and_then(|b| b.local(cap.source.local))
+                    .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty));
+                !fns || (!writes_capture(p, decl, k)
+                    && arg_made(p, tys, sums, decl.maker, &op, depth, out))
+            }
+        })
+}
+
+/// [`made_envs`] for the result of terminator `t` of body `body`.
+fn made_by_call(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    body: BodyId,
+    t: &TermKind,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    let TermKind::Call {
+        callee: Callee::Fn(f, _),
+        args,
+        caps: CapArgs::Lexical(env),
+        ..
+    } = t
+    else {
+        return false;
+    };
+    if !p
+        .fns
+        .get(f.index())
+        .is_some_and(|d| d.body.is_some() && d.intrinsic.is_none())
+    {
+        return false;
+    }
+    let Ok(sum) = sums.get(*f) else {
+        return false;
+    };
+    if sum.ret.fns.is_empty() {
+        return false;
+    }
+    for x in &sum.ret.fns {
+        match x {
+            crate::analysis::summary::RetFn::Made(_) => {}
+            // The result can be the value of argument `i` itself (or a
+            // closure that captures it): it must be a closure whose
+            // environment the facts know. A function item there would run
+            // with the handlers of the run node.
+            crate::analysis::summary::RetFn::Param(i) => {
+                // `RetFn::Param` also stands for a value that a run of the
+                // argument gives back (`FnVal::ParamResult`): the result
+                // type of the argument must have no function part.
+                let known = match args.get(*i as usize) {
+                    Some(weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q))
+                        if q.proj.is_empty() =>
+                    {
+                        let plain_ret = p
+                            .body(body)
+                            .and_then(|b| b.local(q.local))
+                            .and_then(|d| tys.try_get(d.ty))
+                            .is_some_and(|t| match t {
+                                weft_ir::Ty::Fn(fty) => !crate::props::ir_has_fns(tys, fty.ret),
+                                _ => false,
+                            });
+                        plain_ret && made_envs(p, tys, sums, (body, q.local), depth + 1, out)
+                    }
+                    _ => false,
+                };
+                if !known {
+                    return false;
+                }
+            }
+            crate::analysis::summary::RetFn::Item(..)
+            | crate::analysis::summary::RetFn::Capture(_)
+            | crate::analysis::summary::RetFn::Unknown => return false,
+        }
+    }
+    out.insert(*env);
+    args.iter()
+        .all(|op| arg_made(p, tys, sums, body, op, depth, out))
 }
 
 /// True if a capture of mode `mode` shares the cell of its variable.

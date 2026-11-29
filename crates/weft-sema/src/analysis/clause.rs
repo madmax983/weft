@@ -3323,7 +3323,7 @@ pub fn note_cap_apps(
     if let (true, Some(e), Some(t)) = (fails, env, term) {
         // A value whose handler environment the facts do not know fails to
         // each local `Fail` handler of the chain (HENV-SHADOW).
-        let ds = crate::factgen::frames::run_dests(p, cx.tys, cx.sums, (body, t), e, fail);
+        let ds = crate::factgen::frames::value_run_dests(p, cx.tys, cx.sums, (body, t), e, fail);
         for d in ds {
             if let crate::factgen::frames::Dest::Handler { handler, .. } = d {
                 cx.hx.cap_active.insert((body, block, handler));
@@ -3467,7 +3467,9 @@ fn note_value_dests(
             // HENV-SHADOW: a value whose handler environment the facts do
             // not know goes to each local handler of the chain
             // (`frames::run_dests`, `frames::henv_unknown`).
-            let ds = frames::run_dests(p, cx.tys, cx.sums, (body, t), env, &e);
+            // The made-site rule (issue #120): at a run of a closure whose
+            // environment the facts know, the effect goes there.
+            let ds = frames::value_run_dests(p, cx.tys, cx.sums, (body, t), env, &e);
             for d in ds {
                 let frames::Dest::Handler { handler, .. } = d else {
                     continue;
