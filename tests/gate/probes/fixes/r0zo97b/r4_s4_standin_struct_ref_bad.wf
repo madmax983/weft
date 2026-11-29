@@ -1,0 +1,18 @@
+effect Log { fn log(m: i64) }
+struct S { f: fn() }
+fn work() { log(1) }
+fn noop() { }
+fn runner(h: fn()) { h() }
+fn quiet(g: fn(fn()), s: &S) { g(s.f) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let s = S { f: noop }
+    s.f = work
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        quiet(runner, &s)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

@@ -300,7 +300,13 @@ const DYN_ROW_RUNS: usize = 4;
 
 /// The most runs of the analysis of a program in [`infer_rows`] that add
 /// destinations of function values (plan stage R0z O97B, part 2).
-const VALUE_DEST_RUNS: usize = 4;
+///
+/// Each run adds destinations only, and a program has a finite set of
+/// them, so the runs stop. One run can find a destination that only the
+/// destinations of the run before show (a clause that moves function
+/// values from local to local: a chain of N locals needs N + 1 runs). The
+/// bound is a limit of the resources: a longer chain gets R-VDEST.
+const VALUE_DEST_RUNS: usize = 32;
 
 /// Why a program whose function values reach a local handler that the last
 /// run of the analysis did not have as a destination stays out of scope,

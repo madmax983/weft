@@ -12502,3 +12502,10 @@ files = ["tests/gate/probes/fixes/r0z3b/w2_inplace_two_reads_ok.wf"]
 reason = "plan stage R0z Z3b: clean on every run (no input, a constant index, and the clear after both runs; it prints `1 1` on both engines and with the fact oracle). The old W0302 is the closure-copy false positive of docs/ir.md (a second copy of a function value that is not `once` is no move). Its bad twin faults and gets W0301 in scope"
 signed_by = "review agent, stage R0z Z3b (independent)"
 stage = "R0z"
+
+[[entry]]
+class = "open-old"
+files = ["tests/gate/probes/fixes/r0zo97b/r4_k40_clause_shifts_past_bound_bad.wf"]
+finding = "R0zO97B-VDEST-BOUND"
+reason = "plan stage R0z O97B, the refusal R-VDEST at the bound of the runs (the review of round 1): a local clause moves function values along a chain of 40 locals (`g40 = g39`, .., `g2 = g1`), and each run of the analysis finds one more destination, so the program needs 41 runs and the bound is 32. The program keeps the fallback of main (the old pipeline), which misses the run of `work` by `apply` under the local clause (cause B, issue #97): an old hole, with main too. The chains of 3 and 8 locals (`r4_k3`, `r4_k8`) are in scope and rejected"
+stage = "R0z O97B"
