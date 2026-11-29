@@ -1,0 +1,22 @@
+// R0z Z6C main-first probe (ok): the put comes after the run. In scope with the
+// copies of main, no error: the part view is not made, so the program keeps the
+// facts of main.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let b = mk_box()
+        let r = &v[0]
+        let c = b.f
+        c()
+        put_fns(&b, || run(noop))
+        print(r)
+    }
+}
+fn main() { outer() }

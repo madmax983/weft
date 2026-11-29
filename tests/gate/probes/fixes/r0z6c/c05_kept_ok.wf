@@ -1,0 +1,26 @@
+// R0z Z6C probe (ok): the closure of the put keeps a reference (`print(r)`), and
+// the clause of H keeps the closure in `h.f`. The view gives W0301 two times (lines
+// 20 and 21), the old pipeline one time (line 21). In scope with the part view, no
+// error.
+effect Run { fn run(g: fn()) }
+struct H { f: fn() }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let h = H { f: noop }
+    handle Run { fn run(g) { h.f = g
+        resume(()) } } in {
+        let r = &v[0]
+        let b = mk_box()
+        put_fns(&b, || run(|| print(r)))
+        let c = b.f
+        c()
+    }
+    print(8)
+    let x = h.f
+    x()
+}
