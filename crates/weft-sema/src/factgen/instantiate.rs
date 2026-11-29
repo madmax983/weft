@@ -3723,6 +3723,11 @@ impl Inst<'_> {
     ///   or code names it): a second instance of
     ///   the same static handler can be live (recursion, a nested run through
     ///   a function value), and R-ROW-K and R-A5 see static handlers only.
+    ///
+    ///   R-ROW-K, R-A5 and R-SITE are not refusals now: they find the class of
+    ///   plan stage R0z Z4C-a ([`Inst::old_gates`]), and in that class the
+    ///   rules of [`Inst::part_c`] decide (after the fixes of issues #94 and
+    ///   #95).
     /// - R-REC: the `handle` of the handler of the clause (`once` or `multi`)
     ///   is in a function that can run again while it runs
     ///   ([`Inst::reentrant`]: a direct recursion, a function value that names
@@ -3820,41 +3825,38 @@ impl Inst<'_> {
                 return None;
             }
         }
-        // R-ROW-K and R-A5 (first cut: by handler, in the whole program).
-        let others = self
-            .p
-            .handlers
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != h.index());
-        let mut others = others.peekable();
-        if multi && others.peek().is_some() {
-            return None;
-        }
-        if others.any(|(_, d)| d.multi) {
-            return None;
-        }
-        // R-SITE (the review of Z4, round 1): a handler of a `multi` effect
-        // runs its `handle` only in `main`. R-ROW-K and R-A5 compare static
-        // handlers, so they do not see a second instance of the same handler:
-        // a `multi` resume of the outer instance copies the clause frame of
-        // the inner one, which holds the closure value (issue #94).
-        if self.p.handlers.get(h.index()).is_none_or(|d| d.multi)
-            && !(self.binary && once_site(&self.p, h))
-        {
+        // The gates of main (R-ROW-K, R-A5, R-SITE): they find the class of
+        // plan stage R0z Z4 Part C ("the new class"). A clause of that class
+        // gets a region only by the rules of [`Inst::part_c`].
+        let new_class = self.old_gates(h, multi);
+        if new_class && !self.part_c(h, multi) {
             return None;
         }
         // R-REC (the review of Z4, round 3): for each handler, `once` or
         // `multi`, no kont region if its `handle` is in a function that can
         // call itself. A clause of an inner instance can perform the effect
         // of the handler, which reaches the outer instance of the same static
-        // handler, and the clause oracle A5 fails there (issue #97).
-        let site_fn = self
-            .p
-            .handlers
-            .get(h.index())
-            .and_then(|d| top_fn(&self.p, d.site));
-        if site_fn.is_some_and(|f| self.reentrant(f)) {
+        // handler, and the clause oracle A5 fails there (issue #97). In the
+        // new class the test reads the source program.
+        let site_fn = if new_class {
+            self.orig
+                .handlers
+                .get(h.index())
+                .and_then(|d| top_fn(self.orig, d.site))
+        } else {
+            self.p
+                .handlers
+                .get(h.index())
+                .and_then(|d| top_fn(&self.p, d.site))
+        };
+        let reentrant = |f: FnId| {
+            if new_class {
+                reentrant_in(self.orig, &self.needs, f)
+            } else {
+                self.reentrant(f)
+            }
+        };
+        if site_fn.is_some_and(reentrant) {
             return None;
         }
         // R-AFTER.
@@ -3870,6 +3872,83 @@ impl Inst<'_> {
         }
         plan.kont = Some(ki);
         Some(plan)
+    }
+
+    /// True if a gate of main refuses the kont region of a clause of handler
+    /// `h` (`multi` if its continuation is `multi`). These gates find the
+    /// class of plan stage R0z Z4 Part C (`docs/ir.md` 6.1, "As built (plan
+    /// stage R0z Z4C-a)"). They read the program of the pass, as on main.
+    ///
+    /// - R-ROW-K: a handler of the program other than `h` has a `multi`
+    ///   operation. A `multi` resume of such a handler can copy a frame that
+    ///   holds the closure value (issue #94).
+    /// - R-A5: a `multi` continuation and another handler in the program
+    ///   (issue #95).
+    /// - R-SITE: `h` has a `multi` operation, and its `handle` is not in the
+    ///   `main` of a binary (or `main` has parameters, or code names it): a
+    ///   second instance of the same static handler can be live.
+    fn old_gates(&self, h: HandlerId, multi: bool) -> bool {
+        let mut others = self
+            .p
+            .handlers
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != h.index())
+            .peekable();
+        if multi && others.peek().is_some() {
+            return true;
+        }
+        if others.any(|(_, d)| d.multi) {
+            return true;
+        }
+        self.p.handlers.get(h.index()).is_none_or(|d| d.multi)
+            && !(self.binary && once_site(&self.p, h))
+    }
+
+    /// The rules of the new class of plan stage R0z Z4 Part C (Z4C-a): the
+    /// kont region of a clause of handler `h` that a gate of main refuses
+    /// ([`Inst::old_gates`]). After issue #94 (stage I94) a frame copy maps
+    /// the frame, the capture cells of each closure value in it and the
+    /// continuation record together, so the cell of the `Kont` capture holds
+    /// the continuation of the activation that runs the region, in each copy.
+    /// After issue #95 (stage O95) the fact oracle checks A5 in copies, so
+    /// no static A5 rule is necessary (path A of the design). Each predicate
+    /// reads the source program (the copies of the kont mode only repeat its
+    /// call paths). True if no rule refuses:
+    ///
+    /// - R-SITE: the program is a binary; `h` is a handler of the source
+    ///   program (not of a copy of a callee); its site is the body of a
+    ///   function, or a scope body of `main` through scope bodies
+    ///   ([`site_ok`]); and the function of the site is live one time at
+    ///   most ([`single_live`]).
+    /// - R-ROW-ONCE: the continuation is `multi`. A copy keeps a `Moved` cell
+    ///   of a `once` closure shared between copies.
+    /// - R-PC-CLOCK, R-PC-UNWIND: the program has no extern function
+    ///   `advance`, and no `on abort` function that can wait (the predicates
+    ///   of R-RT-CLOCK and R-RT-UNWIND of [`Inst::resume_run`]; the
+    ///   late-timeout class of issue #78).
+    fn part_c(&self, h: HandlerId, multi: bool) -> bool {
+        let orig = self.orig;
+        if !self.binary || h.index() >= orig.handlers.len() {
+            return false;
+        }
+        let Some(d) = orig.handlers.get(h.index()) else {
+            return false;
+        };
+        if !site_ok(orig, d.site) {
+            return false;
+        }
+        let live = top_fn(orig, d.site)
+            .is_some_and(|f| single_live(orig, &self.needs, f, &mut BTreeSet::new()));
+        if !live || !multi {
+            return false;
+        }
+        let clock = orig.fns.iter().any(|x| {
+            x.body.is_none()
+                && x.intrinsic.is_none()
+                && x.name.rsplit('.').next() == Some("advance")
+        });
+        !clock && !unwind_can_wait(orig, &self.tys)
     }
 
     /// The runtime resume node at the terminator of block `k` of body `b`
@@ -7686,6 +7765,88 @@ fn top_fn(p: &Program, b: BodyId) -> Option<FnId> {
         }
     }
     None
+}
+
+/// True if the site `site` of a handler is a function body, or a scope body
+/// of `main` through scope bodies only (plan stage R0z Z4C-a, R-SITE). A
+/// site in a scope body of another function, in a handled body, a clause
+/// body, a closure body or a test body is a refusal.
+fn site_ok(p: &Program, site: BodyId) -> bool {
+    let mut at = site;
+    let mut scoped = false;
+    for _ in 0..=p.bodies.len() {
+        let Some(x) = p.body(at) else {
+            return false;
+        };
+        match (x.kind, x.parent) {
+            (BodyKind::Fn(f), _) => {
+                return !scoped || p.fns.get(f.index()).is_some_and(|d| d.name == "main");
+            }
+            (BodyKind::Scope(_), Some(up)) => {
+                scoped = true;
+                at = up;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// True if at most one activation of function `f` is on a stack at a time
+/// (plan stage R0z Z4C-a, R-SITE): `f` is `main` with no parameters and no
+/// code names it ([`once_site`]); or `f` cannot run again while it runs
+/// ([`reentrant_in`]), no operand names `f` as a value, `f` has a call, and
+/// for each call the chain of bodies from the body of the call up to a
+/// function body has only scope bodies and handled bodies, and ends at the
+/// body of a function `g` with `single_live(g)`. A chain that meets a clause
+/// body, a closure body or a test body gives false. `seen` holds the
+/// functions on the path: a cycle gives false. A frame copy is not a second
+/// live activation: it runs with its own mark, record and closure cells.
+fn single_live(p: &Program, needs: &Needs, f: FnId, seen: &mut BTreeSet<FnId>) -> bool {
+    if !seen.insert(f) {
+        return false;
+    }
+    let Some(fd) = p.fns.get(f.index()) else {
+        return false;
+    };
+    let named = |b: &Body| {
+        body_operands(b)
+            .iter()
+            .any(|o| matches!(o, Operand::Const(weft_ir::Const::Fn(g, _)) if *g == f))
+    };
+    let mut calls: Vec<BodyId> = Vec::new();
+    for (i, b) in p.bodies.iter().enumerate() {
+        if named(b) {
+            return false;
+        }
+        let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+        for blk in &b.blocks {
+            if matches!(&blk.term.kind, TermKind::Call { callee: Callee::Fn(g, _), .. } if *g == f)
+            {
+                calls.push(id);
+            }
+        }
+    }
+    if fd.name == "main" && fd.params.is_empty() {
+        return calls.is_empty();
+    }
+    if calls.is_empty() || reentrant_in(p, needs, f) {
+        return false;
+    }
+    calls.into_iter().all(|b| {
+        let mut at = b;
+        for _ in 0..=p.bodies.len() {
+            let Some(x) = p.body(at) else {
+                return false;
+            };
+            match (x.kind, x.parent) {
+                (BodyKind::Fn(g), _) => return single_live(p, needs, g, &mut seen.clone()),
+                (BodyKind::Scope(_) | BodyKind::Handled(_), Some(up)) => at = up,
+                _ => return false,
+            }
+        }
+        false
+    })
 }
 
 /// True if the `handle` of handler `h` runs at most once at a time (plan

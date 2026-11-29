@@ -1,0 +1,18 @@
+// Plan stage R0z Z4C-a (bad): a `once` continuation across a `multi` row. Rejected at the lines of main (R-ROW-ONCE).
+// Review: a once kont closure performs the multi row in its body before the resume.
+effect Choice { multi fn choose() -> bool }
+effect Pick { fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| { let b = choose()
+                if b { 0 } else { resume(x) } }
+            k(10)
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

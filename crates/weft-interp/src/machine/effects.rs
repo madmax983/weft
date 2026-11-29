@@ -1325,6 +1325,11 @@ impl super::Machine<'_, '_> {
             }
         }
         owned.extend(extra);
+        // The mutation of the tests (plan stage R0z Z4C-a): no copy of the
+        // capture cells (as before the fix of issue #94).
+        if self.opts.no_capture_copies {
+            owned.retain(|c| !self.heap.is_capture(*c));
+        }
         // Each nested continuation gets a record of its own, in the same state.
         let mut kmap: BTreeMap<ContId, ContId> = BTreeMap::new();
         for (k, _) in &nested {

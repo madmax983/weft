@@ -2530,3 +2530,98 @@ fn a_copied_clause_frame_with_no_region_of_its_resume_fails_a4() {
     }
     assert!(n >= 3, "{n}");
 }
+
+/// The probes of plan stage R0z Z4C-a (`fixes/r0z4c`) and row 86 of the
+/// census: each clean probe in scope passes the fact oracle with the clause
+/// oracle. A5 checks the clauses (also by copies), and A4 makes waits of
+/// copied clause frames at the `Resume` of a kont region (stage O95b).
+#[test]
+fn the_probes_of_the_kont_regions_of_the_new_class_pass_the_fact_oracle() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes");
+    let mut paths = programs(&root.join("fixes/r0z4c"));
+    paths.push(
+        root.join("verify/s5/R2c: effects, continuations, on abort and drops/p")
+            .join("fd2_v2_closure_resume.wf"),
+    );
+    let mut checked = 0;
+    let (mut clause, mut waits) = (0, 0);
+    for p in paths {
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check(&src);
+        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+            continue;
+        }
+        let r = run_main(&c, &opts());
+        assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+        if let Some(f) = r.as_ref().ok().and_then(|o| o.fact_oracle.as_ref()) {
+            assert_eq!(f.clause_handler_mismatch, 0, "{}: {f:?}", p.display());
+            assert_eq!(f.clause_loc_mismatch, 0, "{}: {f:?}", p.display());
+            assert_eq!(f.wait_loc_mismatch, 0, "{}: {f:?}", p.display());
+            clause += f.clause;
+            waits += f.copy_waits;
+        }
+        checked += 1;
+    }
+    assert!(checked >= 20, "{checked}");
+    assert!(clause > 0, "A5 checks nothing");
+    assert!(waits > 0, "A4 makes no wait of a copy");
+}
+
+/// The cell of the `Kont` capture in a copied frame (plan stage R0z Z4C-a),
+/// the mutation. With the fix of issue #94 off, a frame copy of the `multi`
+/// resume of `choose` keeps the old capture cells of `k`, so the region of
+/// row 86 resumes the continuation of another activation of the clause: the
+/// frame-list check of the kont region fails.
+#[test]
+fn a_kont_region_in_a_copy_with_no_capture_copies_fails_the_kont_check() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p")
+        .join("fd2_v2_closure_resume.wf");
+    let c = check(&fs::read_to_string(&p).unwrap());
+    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    let r = run_main(&c, &opts());
+    assert!(r.is_ok(), "{:?}", r.err().map(|e| e.message));
+    let o = RunOptions {
+        no_capture_copies: true,
+        ..opts()
+    };
+    let m = match run_main(&c, &o) {
+        Ok(_) => panic!("the run with no capture copies passes"),
+        Err(e) => e.message,
+    };
+    assert!(m.contains("kont region"), "{m}");
+}
+
+/// A4 at a kont region of the new class (plan stage R0z Z4C-a), the
+/// mutation. The region runs after a `multi` row, so its `Resume` runs in a
+/// copy of the clause frame, and the copy waits there (stage O95b). In these
+/// probes a reference of the clause points into a place that the rest of
+/// the handled body changes or frees. With no region at the `resume` nodes
+/// A4 fails at the copy.
+#[test]
+fn a_kont_region_of_the_new_class_with_no_region_of_its_resume_fails_a4() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes/r0z4c");
+    let mut failed = Vec::new();
+    for p in programs(&dir) {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with("_ok.wf") {
+            continue;
+        }
+        let c = check(&fs::read_to_string(&p).unwrap());
+        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+            continue;
+        }
+        if let Err(e) = run_main_with_facts(&c, &opts(), no_resume_region) {
+            if e.message.contains("A4") {
+                failed.push(name);
+            }
+        }
+    }
+    for name in [
+        "a01_row_ref_ok.wf",
+        "a02_two_runs_shared_ok.wf",
+        "a03_rest_row_ok.wf",
+    ] {
+        assert!(failed.iter().any(|f| f == name), "{name}: {failed:?}");
+    }
+}
