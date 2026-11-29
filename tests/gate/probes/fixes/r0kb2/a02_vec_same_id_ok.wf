@@ -1,6 +1,6 @@
 // Plan stage R0k-b2 (an acceptance probe of the B1 note), the clean twin:
 // the second run comes before the clear of `b`. The program prints 1, then
-// 2.
+// 2. From plan stage R0z Z3b it is in scope with no error (the slot filter).
 effect Run { fn run(g: fn()) }
 fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
 fn main() {

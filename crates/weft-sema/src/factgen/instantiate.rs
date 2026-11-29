@@ -552,6 +552,10 @@ struct RunPlan {
     /// [`Inst::weak_run`]): no local handler serves an operation of the
     /// closure.
     weak: bool,
+    /// A slot region (plan stage R0z Z3b, [`Inst::walk_slot`]): the `Vec`
+    /// local whose elements the value is a copy of
+    /// ([`weft_ir::CopyRegion::slot`]).
+    slot: Option<LocalId>,
 }
 
 /// Why [`Inst::plan_run`] gives no plan.
@@ -606,6 +610,9 @@ struct Walk {
     /// The locals of the way, and the performs that give the value to a
     /// clause.
     chain: Vec<Link>,
+    /// The `Vec` local whose elements the value is a copy of (plan stage R0z
+    /// Z3b, [`Inst::walk_slot`]). `None` for each other way.
+    slot: Option<LocalId>,
 }
 
 /// The maps of one copy.
@@ -955,10 +962,15 @@ impl Inst<'_> {
         // parts d and e): the run is the one read of the value there.
         let moves = matches!(op, Operand::Move(_));
         let except = moves.then_some((k, usize::MAX));
+        let multi = || {
+            self.multi
+                .then(|| self.walk_multi((b, k), callee.local))
+                .flatten()
+        };
         let (w, also) = match self.walk_from(b, callee.local, except) {
             Some(w) => (w, Vec::new()),
-            None if self.multi => self.walk_multi((b, k), callee.local)?,
-            None => return None,
+            // A value of a heap slot (plan stage R0z Z3b).
+            None => multi().or_else(|| self.slot_walk_c2((b, k), callee.local, moves))?,
         };
         self.plan_run((b, k), moves, w, also, false).ok()
     }
@@ -1024,8 +1036,21 @@ impl Inst<'_> {
         if decl.once && !self.once_ok(decl) {
             return Err(NoPlan::No);
         }
+        // A value of a heap slot (plan stage R0z Z3b): the rules of a slot
+        // region. The copy is always a region that reads each capture but
+        // `Cap` through its environment local.
+        let slot = w.slot;
+        if slot.is_some_and(|v| !self.slot_plan_ok((b, k), v, moves, cid, &also)) {
+            return Err(NoPlan::No);
+        }
         let kont = self.kont_region.get();
-        let mut region = kont || arm || maker != b || made.is_none() || !also.is_empty() || moves;
+        let mut region = kont
+            || arm
+            || maker != b
+            || made.is_none()
+            || !also.is_empty()
+            || moves
+            || slot.is_some();
         let cb = self.p.body(decl.body).ok_or(NoPlan::No)?;
         let envl = *cb.params.first().ok_or(NoPlan::No)?;
         let inner = inner_bodies(&self.p, decl.body);
@@ -1052,7 +1077,8 @@ impl Inst<'_> {
                     // environment local (plan stage R0z Z4).
                     Source::Made { .. } if kont && cap.mode == weft_ir::CaptureMode::Kont => false,
                     Source::Made { .. }
-                        if (also.is_empty() && !arm) || cap.mode == weft_ir::CaptureMode::Cap =>
+                        if (also.is_empty() && !arm && slot.is_none())
+                            || cap.mode == weft_ir::CaptureMode::Cap =>
                     {
                         self.direct_capture(cap, region, maker, made, (b, k), &w)
                     }
@@ -1119,7 +1145,7 @@ impl Inst<'_> {
             .filter_map(|x| self.p.body(x))
             .map(|x| x.blocks.len())
             .sum();
-        let env_fns = if also.is_empty() && !arm {
+        let env_fns = if also.is_empty() && !arm && slot.is_none() {
             self.env_fns(&w.source, decl, &env_caps, b)
         } else {
             Vec::new()
@@ -1141,6 +1167,7 @@ impl Inst<'_> {
             size,
             kont: None,
             weak,
+            slot,
         })
     }
 
@@ -1392,7 +1419,9 @@ impl Inst<'_> {
                 return false;
             }
         }
-        self.one_clause_node(decl, (b, k))
+        // A slot region has R-SLOT-JOIN in its place (plan stage R0z Z3b,
+        // `Inst::slot_plan_ok`).
+        w.slot.is_some() || self.one_clause_node(decl, (b, k))
     }
 
     /// True if each operation with a function value or a reference that the
@@ -2154,6 +2183,7 @@ impl Inst<'_> {
                     bodies,
                     jumped,
                     chain,
+                    slot: None,
                 });
             }
             let skip: BTreeSet<(BlockId, usize)> = self
@@ -2185,6 +2215,7 @@ impl Inst<'_> {
                         bodies,
                         jumped,
                         chain,
+                        slot: None,
                     });
                 }
                 One::Copy(next) => {
@@ -2380,6 +2411,7 @@ impl Inst<'_> {
                             bodies: vec![x],
                             jumped: false,
                             chain: Vec::new(),
+                            slot: None,
                         },
                         write: (x, blk, si),
                     });
@@ -3311,6 +3343,7 @@ impl Inst<'_> {
                     bodies: vec![x],
                     jumped: false,
                     chain: Vec::new(),
+                    slot: None,
                 },
                 Rvalue::Use(Operand::Move(t)) => self.walk_from(x, t.local, Some((blk, si)))?,
                 Rvalue::Use(Operand::Copy(t)) => self.walk_from(x, t.local, None)?,
@@ -5339,6 +5372,7 @@ impl Inst<'_> {
                 env_fns: r.env_fns.clone(),
                 also: r.also.clone(),
                 kont: r.kont,
+                slot: r.slot,
             });
             // The way of a value that the copy moves goes through the new
             // local.
@@ -5516,6 +5550,1046 @@ impl Inst<'_> {
         }
         out
     }
+}
+
+thread_local! {
+    /// True if R-SLOT-JOIN applies ([`set_slot_join`]).
+    static SLOT_JOIN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Turns R-SLOT-JOIN (plan stage R0z Z3b) on or off for this thread, and
+/// gives the mode before. A test hook (a mutation): with the rule off, the
+/// tests show that each bad twin that the rule refuses is still rejected,
+/// so the slot filter does not need the rule for soundness.
+#[doc(hidden)]
+pub fn set_slot_join(on: bool) -> bool {
+    SLOT_JOIN.with(|f| f.replace(on))
+}
+
+/// Plan stage R0z Z3b: a heap slot whose values are all one closure (the way
+/// of a value through an element of a `Vec`, `docs/ir.md` 6.1, "As built
+/// (plan stage R0z Z3b)").
+impl Inst<'_> {
+    /// True if function `f` is `Vec.new` (`push` false) or `Vec.push` (`push`
+    /// true) of the prelude: an extern function with no body and no run-time
+    /// meaning of its own, with that name, one type parameter, and the type
+    /// `Vec` of the prelude (`Lang::Vec`) as its result or behind its receiver.
+    /// A user type named `Vec` has no prelude definition, so its functions do
+    /// not match.
+    fn slot_vec_fn(&self, f: FnId, push: bool) -> bool {
+        let Some(d) = self.p.fns.get(f.index()) else {
+            return false;
+        };
+        let is_vec =
+            |t: weft_ir::TyId| matches!(self.tys.lang(t), Some((weft_ir::ty::Lang::Vec, [_])));
+        if d.body.is_some() || d.intrinsic.is_some() || d.generics != 1 {
+            return false;
+        }
+        if push {
+            let recv = match d.params.as_slice() {
+                [r, _] => match self.tys.try_get(*r) {
+                    Some(weft_ir::Ty::Ref(x)) => Some(*x),
+                    _ => None,
+                },
+                _ => None,
+            };
+            d.name == "Vec.push" && recv.is_some_and(is_vec)
+        } else {
+            d.name == "Vec.new" && d.params.is_empty() && is_vec(d.ret)
+        }
+    }
+
+    /// The ways of the values of the slot of local `v` of body `o`: one way
+    /// for each push, and the receiver local of each push. `None` if a rule
+    /// does not hold (R-SLOT-FORM, R-SLOT-WAY, R-SLOT-LOOP, R-SLOT-ORDER).
+    ///
+    /// - `v` is a variable or a temporary of `o` of a type `Vec<F>` of the
+    ///   prelude, and `F` is a function type.
+    /// - `v` has one write: the destination of one call of `Vec.new`.
+    /// - Each borrow of `v` is `t = &v` into a receiver temporary with this
+    ///   one write, and the one other use of `t` is `move t`, the first
+    ///   argument of the terminator of the same block, a call of `Vec.push`
+    ///   whose value is a whole local.
+    /// - Each other statement that names `v` is `Live`, `Dead`,
+    ///   `UnwindValue`, `Bounds`, or a copy of an element into a whole local.
+    /// - No body inside `o` names `v`.
+    /// - The value of each push has an exact way to a closure that `o` makes
+    ///   ([`Inst::walk_from`]), and the way stays in `o`.
+    /// - R-SLOT-LOOP: the call of `Vec.new`, each push, each make and each
+    ///   step of a way are on no cycle of `o`. So one instance of each closure
+    ///   is in the slot in one activation of the frame.
+    /// - R-SLOT-ORDER: each push comes before each read of an element on each
+    ///   path from the entry of `o`.
+    ///
+    /// The function has no rule of the mode of the caller: a caller in the
+    /// kont mode can use it.
+    fn slot_ways(&self, o: BodyId, v: LocalId) -> Option<(Vec<Walk>, Vec<LocalId>)> {
+        let body = self.p.body(o)?;
+        if !matches!(body.local_kind(v)?, LocalKind::User | LocalKind::Temp(_)) {
+            return None;
+        }
+        let elem = match self.tys.lang(body.local(v)?.ty)? {
+            (weft_ir::ty::Lang::Vec, [t]) => *t,
+            _ => return None,
+        };
+        if !matches!(self.tys.try_get(elem)?, weft_ir::Ty::Fn(_)) {
+            return None;
+        }
+        if nested_uses(&self.p, o, v) {
+            return None;
+        }
+        let names = |ps: &[Place], l: LocalId| {
+            ps.iter()
+                .any(|q| q.local == l || q.proj.contains(&Proj::Index(l)))
+        };
+        let whole = Place::local(v);
+        let mut news = 0usize;
+        let mut new_blocks: Vec<BlockId> = Vec::new();
+        // The pushes: the block, the receiver local and the value.
+        let mut pushes: Vec<(BlockId, LocalId, Operand)> = Vec::new();
+        let mut reads: Vec<BlockId> = Vec::new();
+        for (bi, blk) in body.blocks.iter().enumerate() {
+            let id = BlockId(u32::try_from(bi).ok()?);
+            for st in &blk.stmts {
+                let mut ps = Vec::new();
+                stmt_places(st, &mut ps);
+                if !names(&ps, v) {
+                    continue;
+                }
+                match &st.kind {
+                    StmtKind::Live(_) | StmtKind::Dead(_) => {}
+                    StmtKind::UnwindValue(q, _) | StmtKind::Bounds(q, _) if *q == whole => {}
+                    StmtKind::Assign(d, Rvalue::Ref(q)) if *q == whole && d.is_local() => {
+                        // The receiver of a push.
+                        let t = d.local;
+                        if body.local_kind(t) != Some(LocalKind::Temp(TempKind::Receiver)) {
+                            return None;
+                        }
+                        let TermKind::Call {
+                            callee: Callee::Fn(f, _),
+                            args,
+                            ..
+                        } = &blk.term.kind
+                        else {
+                            return None;
+                        };
+                        let [Operand::Move(r), x @ (Operand::Move(y) | Operand::Copy(y))] =
+                            args.as_slice()
+                        else {
+                            return None;
+                        };
+                        if !self.slot_vec_fn(*f, true)
+                            || *r != Place::local(t)
+                            || !y.is_local()
+                            || y.local == v
+                            || y.local == t
+                        {
+                            return None;
+                        }
+                        pushes.push((id, t, x.clone()));
+                    }
+                    StmtKind::Assign(d, Rvalue::Use(Operand::Copy(q)))
+                        if d.is_local()
+                            && d.local != v
+                            && q.local == v
+                            && matches!(q.proj.as_slice(), [Proj::Index(_)]) =>
+                    {
+                        reads.push(id);
+                    }
+                    _ => return None,
+                }
+            }
+            let mut ps = Vec::new();
+            term_places(&blk.term.kind, &mut ps);
+            if names(&ps, v) {
+                let made = matches!(
+                    &blk.term.kind,
+                    TermKind::Call { callee: Callee::Fn(f, _), args, dest, .. }
+                        if args.is_empty() && *dest == whole && self.slot_vec_fn(*f, false)
+                );
+                if !made {
+                    return None;
+                }
+                news += 1;
+                new_blocks.push(id);
+            }
+        }
+        if news != 1 || pushes.is_empty() {
+            return None;
+        }
+        // Each receiver local: its one write, its one move, `Live` and `Dead`.
+        for &(k, t, _) in &pushes {
+            let mut uses = 0usize;
+            for (bi, blk) in body.blocks.iter().enumerate() {
+                let id = BlockId(u32::try_from(bi).ok()?);
+                for st in &blk.stmts {
+                    let mut ps = Vec::new();
+                    stmt_places(st, &mut ps);
+                    if !names(&ps, t) {
+                        continue;
+                    }
+                    match &st.kind {
+                        StmtKind::Live(_) | StmtKind::Dead(_) => {}
+                        StmtKind::Assign(d, Rvalue::Ref(q))
+                            if id == k && *d == Place::local(t) && *q == whole =>
+                        {
+                            uses += 1;
+                        }
+                        _ => return None,
+                    }
+                }
+                let mut ps = Vec::new();
+                term_places(&blk.term.kind, &mut ps);
+                if names(&ps, t) {
+                    if id != k {
+                        return None;
+                    }
+                    uses += ps.iter().filter(|q| q.local == t).count();
+                }
+            }
+            // One borrow and one move.
+            if uses != 2 {
+                return None;
+            }
+        }
+        // The way of each value.
+        let mut ways: Vec<Walk> = Vec::new();
+        let mut steps: BTreeSet<BlockId> = new_blocks.iter().copied().collect();
+        for (k, _, x) in &pushes {
+            let (y, except) = match x {
+                Operand::Move(y) => (y.local, Some((*k, usize::MAX))),
+                Operand::Copy(y) => (y.local, None),
+                Operand::Const(_) => return None,
+            };
+            let w = self.walk_from(o, y, except)?;
+            let Source::Made { body: m, blk, .. } = w.source else {
+                return None;
+            };
+            if m != o || w.jumped || w.bodies.as_slice() != [o] {
+                return None;
+            }
+            steps.insert(*k);
+            steps.insert(blk);
+            for link in &w.chain {
+                let Link::Local(x, l) = *link else {
+                    return None;
+                };
+                if x != o {
+                    return None;
+                }
+                for (bi, b2) in body.blocks.iter().enumerate() {
+                    if b2.stmts.iter().any(|st| stmt_writes(st, l).0) {
+                        steps.insert(BlockId(u32::try_from(bi).ok()?));
+                    }
+                }
+            }
+            ways.push(w);
+        }
+        // R-SLOT-LOOP.
+        for &k in &steps {
+            let cyc = body
+                .block(k)?
+                .term
+                .kind
+                .successors()
+                .into_iter()
+                .any(|s| reach(body, s, true).get(k.index()).copied().unwrap_or(true));
+            if cyc {
+                return None;
+            }
+        }
+        // R-SLOT-ORDER: a read is in no block that a path from the entry
+        // reaches before the push (a push is a terminator, so a read in the
+        // block of the push is before it).
+        for &(k, _, _) in &pushes {
+            let before = reach_before(body, k);
+            if reads
+                .iter()
+                .any(|r| before.get(r.index()).copied().unwrap_or(true))
+            {
+                return None;
+            }
+        }
+        // R-SLOT-FRESH.
+        let push_blocks: Vec<BlockId> = pushes.iter().map(|&(k, _, _)| k).collect();
+        if !new_blocks
+            .iter()
+            .all(|&n| slot_fresh(body, n, &push_blocks))
+        {
+            return None;
+        }
+        let recvs = pushes.iter().map(|&(_, t, _)| t).collect();
+        Some((ways, recvs))
+    }
+
+    /// The local `v` if local `l` of body `body` has one value, a copy of an
+    /// element of `v` (`l = copy v[i]`), and no statement or terminator
+    /// moves, borrows or writes `l` in another way but `except` (the one read
+    /// of the value, as in [`single_value`]).
+    fn slot_elem(body: &Body, l: LocalId, except: Option<(BlockId, usize)>) -> Option<LocalId> {
+        let mut found: Option<LocalId> = None;
+        let mut writes = 0usize;
+        for (bi, blk) in body.blocks.iter().enumerate() {
+            let id = BlockId(u32::try_from(bi).ok()?);
+            for (si, st) in blk.stmts.iter().enumerate() {
+                if stmt_writes(st, l).0 {
+                    writes += 1;
+                    found = match &st.kind {
+                        StmtKind::Assign(d, Rvalue::Use(Operand::Copy(q)))
+                            if d.is_local()
+                                && q.local != l
+                                && matches!(q.proj.as_slice(), [Proj::Index(_)]) =>
+                        {
+                            Some(q.local)
+                        }
+                        _ => None,
+                    };
+                }
+                if stmt_borrows_or_moves(st, l) && except != Some((id, si)) {
+                    return None;
+                }
+            }
+            if blk.term.kind.dest().is_some_and(|d| d.local == l)
+                || (term_moves(&blk.term.kind, l) && except != Some((id, usize::MAX)))
+            {
+                return None;
+            }
+        }
+        if writes == 1 {
+            found
+        } else {
+            None
+        }
+    }
+
+    /// The `Vec` local that the value of local `l` of body `b` is a copy of
+    /// an element of, with the locals of the chain from `l` to the element
+    /// copy: whole `copy` and `move` steps through locals of `b`. Each local
+    /// of the chain is a variable or a temporary of `b` (no upvar local, no
+    /// parameter) with one write, and no body inside `b` writes, moves or
+    /// borrows it.
+    fn slot_of(
+        &self,
+        b: BodyId,
+        l: LocalId,
+        except: Option<(BlockId, usize)>,
+    ) -> Option<(LocalId, Vec<LocalId>)> {
+        let body = self.p.body(b)?;
+        let (mut at, mut except) = (l, except);
+        let mut chain = Vec::new();
+        let skip: BTreeSet<(BlockId, usize)> = self
+            .run_moves
+            .iter()
+            .filter(|(y, _, _)| *y == b)
+            .map(|&(_, k, i)| (k, i))
+            .collect();
+        for _ in 0..32 {
+            if !matches!(body.local_kind(at)?, LocalKind::User | LocalKind::Temp(_))
+                || nested_writes_but(&self.p, b, at, &self.run_moves)
+            {
+                return None;
+            }
+            chain.push(at);
+            if let Some(v) = Self::slot_elem(body, at, except) {
+                return Some((v, chain));
+            }
+            match single_value_but(body, at, except, &skip)? {
+                One::Copy(n) => {
+                    at = n;
+                    except = None;
+                }
+                One::Moved(n, pos) => {
+                    at = n;
+                    except = Some(pos);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The way of the value of local `l` of body `b`, the callee of the run
+    /// at block `k`, if the value is a copy of an element of a `Vec` of `b`
+    /// whose elements are all closures of one origin ([`Inst::slot_of`],
+    /// [`Inst::slot_ways`]). The result is the way of the first closure with
+    /// [`Walk::slot`], and the other closures of the slot (empty if each push
+    /// gives the same closure). Its chain has the locals from `l` to the
+    /// element copy, the `Vec`, the receiver local of each push, and the
+    /// steps of the way of each push.
+    ///
+    /// The function has no rule of the mode of the caller (the weak form,
+    /// R-SLOT-MULTI, R-SLOT-OWNER and R-SLOT-JOIN are rules of
+    /// [`Inst::plan_run`]), and it does not read `Inst::multi`: a caller in
+    /// the first sweep, or in the kont mode, can use it.
+    fn walk_slot(
+        &self,
+        (b, _k): (BodyId, BlockId),
+        l: LocalId,
+        except: Option<(BlockId, usize)>,
+    ) -> Option<(Walk, Vec<ClosureId>)> {
+        let (v, locals) = self.slot_of(b, l, except)?;
+        let (ways, recvs) = self.slot_ways(b, v)?;
+        // One origin, of a function with no type parameters (as
+        // `Inst::walk_multi`).
+        let origin = |c: ClosureId| self.origin.get(&c).copied().unwrap_or(c);
+        let closure_of = |w: &Walk| match w.source {
+            Source::Made { closure, .. } => Some(closure),
+            Source::Call { .. } => None,
+        };
+        let first = ways.first().and_then(closure_of)?;
+        let o0 = origin(first);
+        let od = self.orig.closures.get(o0.index())?;
+        let generic = fn_of(self.orig, od.body)
+            .and_then(|f| self.orig.fns.get(f.index()))
+            .is_none_or(|d| d.generics != 0);
+        if generic {
+            return None;
+        }
+        let mut also: Vec<ClosureId> = Vec::new();
+        for w in &ways {
+            let c = closure_of(w)?;
+            if origin(c) != o0 {
+                return None;
+            }
+            if c != first && !also.contains(&c) {
+                also.push(c);
+            }
+        }
+        let mut main = ways.first()?.clone();
+        let mut chain: Vec<Link> = locals.iter().map(|&x| Link::Local(b, x)).collect();
+        chain.push(Link::Local(b, v));
+        chain.extend(recvs.iter().map(|&t| Link::Local(b, t)));
+        for w in &ways {
+            chain.extend(w.chain.iter().copied());
+        }
+        main.bodies = vec![b];
+        main.jumped = false;
+        main.chain = chain;
+        main.slot = Some(v);
+        Some((main, also))
+    }
+
+    /// The slot way of a run of the C2 copies ([`Inst::closure_copy`]): the
+    /// run copies the value (no `once` closure), and a slot with more than
+    /// one closure gets its region in the second sweep, when each maker has
+    /// its copy. Not in the kont mode: a program whose only reason is a
+    /// captured continuation does not change in plan stage R0z Z3b.
+    fn slot_walk_c2(
+        &self,
+        at: (BodyId, BlockId),
+        l: LocalId,
+        moves: bool,
+    ) -> Option<(Walk, Vec<ClosureId>)> {
+        if self.kont || moves {
+            return None;
+        }
+        let (w, also) = self.walk_slot(at, l, None)?;
+        if !also.is_empty() && !self.multi {
+            return None;
+        }
+        Some((w, also))
+    }
+
+    /// True if the plan of a slot region for the run at block `k` of body `b`
+    /// is allowed, for the closure `cid` and the other closures `also` of the
+    /// slot `v` ([`Inst::plan_run`]).
+    ///
+    /// For each caller: the run copies the value, and no closure of the slot
+    /// is `once`.
+    ///
+    /// The rules of the C2 copies ([`Inst::slot_c2_ok`]) apply if the caller
+    /// is not in the kont mode. This is the one test that a caller in the
+    /// kont mode turns off (plan stage R0z Z4C).
+    fn slot_plan_ok(
+        &self,
+        (b, k): (BodyId, BlockId),
+        v: LocalId,
+        moves: bool,
+        cid: ClosureId,
+        also: &[ClosureId],
+    ) -> bool {
+        let all: Vec<ClosureId> = std::iter::once(cid).chain(also.iter().copied()).collect();
+        let decls: Option<Vec<&weft_ir::ClosureDecl>> =
+            all.iter().map(|c| self.p.closures.get(c.index())).collect();
+        let Some(decls) = decls else {
+            return false;
+        };
+        if moves || decls.iter().any(|d| d.once) {
+            return false;
+        }
+        self.kont_region.get() || self.slot_c2_ok((b, k), v, &decls, &all)
+    }
+
+    /// The rules of a slot region of the C2 copies (plan stage R0z Z3b): the
+    /// run at block `k` of body `b`, the slot `v`, the closures `all` of the
+    /// slot and their declarations `decls`.
+    ///
+    /// - The weak form ([`Inst::slot_weak`]): only such a run keeps a program
+    ///   out of scope (`transfer::note_weak_call`), so no program that is in
+    ///   scope without the slot gets a region.
+    /// - R-SLOT-MULTI: the program declares no `multi` operation. A `multi`
+    ///   resume copies the frames, and a second run of the rest can push a
+    ///   second instance of a closure.
+    /// - R-SLOT-OWNER: `b` is not a closure body or a clause body, and is not
+    ///   inside one.
+    /// - R-SLOT-JOIN ([`Inst::slot_join_ok`]).
+    fn slot_c2_ok(
+        &self,
+        (b, k): (BodyId, BlockId),
+        v: LocalId,
+        decls: &[&weft_ir::ClosureDecl],
+        all: &[ClosureId],
+    ) -> bool {
+        let weak = decls.iter().all(|d| self.slot_weak(d));
+        let multi = self
+            .tys
+            .effects()
+            .iter()
+            .any(|e| e.ops.iter().any(|o| o.multi));
+        let mut owner_ok = true;
+        let mut at = Some(b);
+        for _ in 0..=self.p.bodies.len() {
+            let Some(x) = at.and_then(|y| self.p.body(y)) else {
+                break;
+            };
+            if matches!(x.kind, BodyKind::Closure(_) | BodyKind::Clause(..)) {
+                owner_ok = false;
+            }
+            at = x.parent;
+        }
+        let join = !SLOT_JOIN.with(std::cell::Cell::get)
+            || decls.iter().all(|d| self.slot_join_ok(d, (b, k), v, all));
+        weak && !multi && owner_ok && join
+    }
+
+    /// True if the code of closure `decl` (its body and the bodies inside it)
+    /// performs an operation with a function value in an argument through a
+    /// captured capability (plan stage R0z Z3b). This is the condition of the
+    /// weak form of the summary of the closure (`transfer::op_fn_args`): the
+    /// summary does not apply at a run where a local handler serves the
+    /// effect, and the program keeps the fallback.
+    fn slot_weak(&self, decl: &weft_ir::ClosureDecl) -> bool {
+        std::iter::once(decl.body)
+            .chain(inner_bodies(&self.p, decl.body))
+            .filter_map(|x| self.p.body(x))
+            .any(|xb| {
+                xb.blocks.iter().any(|blk| match &blk.term.kind {
+                    TermKind::Perform {
+                        cap: CapOperand::Local(q),
+                        op,
+                        ..
+                    } => weft_ir::print::cap_effect(&self.p, &self.tys, xb, q)
+                        .is_some_and(|e| risky_op(&self.tys, e, *op).1),
+                    _ => false,
+                })
+            })
+    }
+
+    /// R-SLOT-JOIN (plan stage R0z Z3b): true if the code of closure `decl`
+    /// of the slot `v` gives a function value or a reference to a clause only
+    /// in a form whose facts do not join other values over the nodes of the
+    /// clause. `all` is each closure of the slot; the run is at block `k` of
+    /// body `b`.
+    ///
+    /// - The code of the closure (its body and the bodies inside it) has no
+    ///   run of a function value, no call of a callee that can perform an
+    ///   effect through its row or that gets a function value, and no
+    ///   `spawn`, `fork`, `scope`, `handle`, `join` or `resume`.
+    /// - A perform of an operation with a function value or a reference is
+    ///   in the closure body itself, through a `Cap` capture of a local
+    ///   handler H. The result of the operation holds no function value and no
+    ///   reference. Each argument that holds one is a closure that the closure
+    ///   body makes (not a captured value).
+    /// - The clause of the operation only runs its parameters
+    ///   ([`Inst::clause_runs_only`]).
+    /// - No other node can run the clause, but a node of the same slot
+    ///   ([`Inst::slot_other_node`]).
+    fn slot_join_ok(
+        &self,
+        decl: &weft_ir::ClosureDecl,
+        (b, k): (BodyId, BlockId),
+        v: LocalId,
+        all: &[ClosureId],
+    ) -> bool {
+        let Some(envl) = self
+            .p
+            .body(decl.body)
+            .and_then(|cb| cb.params.first().copied())
+        else {
+            return false;
+        };
+        let holds = |t| {
+            crate::props::ir_props(&self.tys, t).holds_refs
+                || crate::props::ir_has_fns(&self.tys, t)
+        };
+        let mut own: BTreeSet<BodyId> = BTreeSet::new();
+        for c in all {
+            let Some(d) = self.p.closures.get(c.index()) else {
+                return false;
+            };
+            own.insert(d.body);
+            own.extend(inner_bodies(&self.p, d.body));
+        }
+        for x in std::iter::once(decl.body).chain(inner_bodies(&self.p, decl.body)) {
+            let Some(xb) = self.p.body(x) else {
+                return false;
+            };
+            for (ki, blk) in xb.blocks.iter().enumerate() {
+                let kid = BlockId(u32::try_from(ki).unwrap_or(u32::MAX));
+                match &blk.term.kind {
+                    TermKind::Call {
+                        callee: Callee::Fn(g, _),
+                        args,
+                        ..
+                    } => {
+                        let rows = |m: &BTreeMap<FnId, BTreeSet<EffectId>>| {
+                            m.get(g).is_some_and(|s| !s.is_empty())
+                        };
+                        if self.needs.unknown.contains(g)
+                            || rows(&self.needs.row)
+                            || rows(&self.needs.any)
+                            || (!self.slot_vec_fn(*g, true) && self.fn_runs_values(*g, xb, args))
+                        {
+                            return false;
+                        }
+                    }
+                    TermKind::Perform { cap, op, args, .. } => {
+                        let e = match cap {
+                            CapOperand::Local(q) => {
+                                weft_ir::print::cap_effect(&self.p, &self.tys, xb, q)
+                            }
+                            CapOperand::Row(e) => Some(*e),
+                        };
+                        let Some(e) = e else { return false };
+                        if !risky_op(&self.tys, e, *op).0 {
+                            continue;
+                        }
+                        let CapOperand::Local(q) = cap else {
+                            return false;
+                        };
+                        let cap_of = match q.proj.as_slice() {
+                            [Proj::Field(f)] if x == decl.body && q.local == envl => decl
+                                .captures
+                                .get(f.index())
+                                .filter(|c| c.mode == weft_ir::CaptureMode::Cap),
+                            _ => None,
+                        };
+                        let Some(c) = cap_of else { return false };
+                        let Some((hb, capl)) = root_place(&self.p, decl.maker, &c.source) else {
+                            return false;
+                        };
+                        let Some(h) = crate::analysis::clause::cap_handler(&self.p, hb, &capl)
+                        else {
+                            return false;
+                        };
+                        let Some(o) = self
+                            .tys
+                            .effects()
+                            .get(e.index())
+                            .and_then(|d| d.ops.get(op.index()))
+                        else {
+                            return false;
+                        };
+                        if holds(o.ret) || o.params.len() != args.len() {
+                            return false;
+                        }
+                        for (a, &t) in args.iter().zip(&o.params) {
+                            if !holds(t) {
+                                continue;
+                            }
+                            // A closure that the closure body makes.
+                            let made = match a {
+                                Operand::Move(y) if y.is_local() => matches!(
+                                    single_value(xb, y.local, Some((kid, usize::MAX))),
+                                    Some(One::Closure(..))
+                                ),
+                                _ => false,
+                            };
+                            if !made {
+                                return false;
+                            }
+                        }
+                        let Some(cl) = crate::analysis::clause::clause_of(&self.p, h, *op) else {
+                            return false;
+                        };
+                        if !self.clause_runs_only(cl)
+                            || self.slot_other_node((hb, &capl), (e, *op), (b, k), v, &own)
+                        {
+                            return false;
+                        }
+                    }
+                    TermKind::Call {
+                        callee: Callee::Value(_),
+                        ..
+                    }
+                    | TermKind::Spawn { .. }
+                    | TermKind::Fork { .. }
+                    | TermKind::Scope { .. }
+                    | TermKind::Handle { .. }
+                    | TermKind::Join { .. }
+                    | TermKind::Detach { .. }
+                    | TermKind::ScopeWait { .. }
+                    | TermKind::Resume { .. } => return false,
+                    _ => {}
+                }
+            }
+        }
+        true
+    }
+
+    /// True if the clause body `cl` only runs its parameters (R-SLOT-JOIN).
+    /// Each parameter whose type holds a function value or a reference is a
+    /// function value whose result holds no function value and no reference
+    /// (so the clause cannot keep a part of the argument through the result
+    /// of its run). The clause body names it only as the whole callee `copy g`
+    /// of a call, and in `Live` and `Dead`. No body inside the clause names
+    /// it. No path from a `resume` of the clause reaches such a call.
+    fn clause_runs_only(&self, cl: BodyId) -> bool {
+        let Some(cb) = self.p.body(cl) else {
+            return false;
+        };
+        if !matches!(cb.kind, BodyKind::Clause(..)) {
+            return false;
+        }
+        let holds = |t| {
+            crate::props::ir_props(&self.tys, t).holds_refs
+                || crate::props::ir_has_fns(&self.tys, t)
+        };
+        for &g in &cb.params {
+            let Some(t) = cb.local(g).map(|d| d.ty) else {
+                return false;
+            };
+            if !holds(t) {
+                continue;
+            }
+            match self.tys.try_get(t) {
+                Some(weft_ir::Ty::Fn(f)) if !holds(f.ret) => {}
+                _ => return false,
+            }
+            if nested_uses(&self.p, cl, g) {
+                return false;
+            }
+            let whole = Place::local(g);
+            let mut runs: Vec<BlockId> = Vec::new();
+            for (bi, blk) in cb.blocks.iter().enumerate() {
+                for st in &blk.stmts {
+                    let mut ps = Vec::new();
+                    stmt_places(st, &mut ps);
+                    let named = ps
+                        .iter()
+                        .any(|q| q.local == g || q.proj.contains(&Proj::Index(g)));
+                    if named && !matches!(st.kind, StmtKind::Live(_) | StmtKind::Dead(_)) {
+                        return false;
+                    }
+                }
+                let mut ps = Vec::new();
+                term_places(&blk.term.kind, &mut ps);
+                let n = ps.iter().filter(|q| q.local == g).count();
+                if n == 0 {
+                    continue;
+                }
+                let run = matches!(
+                    &blk.term.kind,
+                    TermKind::Call { callee: Callee::Value(Operand::Copy(q)), .. } if *q == whole
+                );
+                if !run || n != 1 {
+                    return false;
+                }
+                runs.push(BlockId(u32::try_from(bi).unwrap_or(u32::MAX)));
+            }
+            // No run of the parameter after a `resume`.
+            for blk in &cb.blocks {
+                if !matches!(blk.term.kind, TermKind::Resume { .. }) {
+                    continue;
+                }
+                for s in blk.term.kind.successors() {
+                    let seen = reach(cb, s, true);
+                    if runs
+                        .iter()
+                        .any(|r| seen.get(r.index()).copied().unwrap_or(true))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// True if a node that is not of the slot `v` can run the clause of
+    /// operation `op` of effect `e` of the local handler whose handled body
+    /// is `hb` and whose capability is `cap` (R-SLOT-JOIN; the scan of R-JOIN
+    /// of plan stage R0z Z6, [`Inst::arm_join_refused`], with no exemption
+    /// for a run of a function value). The run is at block `k` of body `b`;
+    /// `own` is the bodies of the closures of the slot (their code runs at
+    /// the regions).
+    ///
+    /// Such a node is: a perform of the operation through the capability of
+    /// the handler, in any body; and, in the handled body or in a body inside
+    /// it, a perform of the effect through the row, a call of a callee whose
+    /// row can have the effect or that gets a function value (but
+    /// `Vec.push`), a run of a function value, a `spawn` and a `fork`.
+    ///
+    /// A node of the slot is not such a node: a run in `b` of a copy of an
+    /// element of `v` ([`Inst::slot_of`]: it gets its own region, or the
+    /// program keeps the fallback by the weak guard), and each block of a
+    /// copy region of `b` with the slot `v` (each terminator of the code of
+    /// such a region).
+    fn slot_other_node(
+        &self,
+        (hb, cap): (BodyId, &Place),
+        (e, op): (EffectId, OpIdx),
+        (b, k): (BodyId, BlockId),
+        v: LocalId,
+        own: &BTreeSet<BodyId>,
+    ) -> bool {
+        for (bi, x) in self.p.bodies.iter().enumerate() {
+            let id = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+            let under = inside(&self.p, id, hb) && !own.contains(&id);
+            for (ki, blk) in x.blocks.iter().enumerate() {
+                let kid = BlockId(u32::try_from(ki).unwrap_or(u32::MAX));
+                if (id, kid) == (b, k)
+                    || (id == b && self.p.region_of(b, kid).is_some_and(|r| r.slot == Some(v)))
+                {
+                    continue;
+                }
+                match &blk.term.kind {
+                    TermKind::Perform {
+                        cap: CapOperand::Local(q),
+                        op: o2,
+                        ..
+                    } => {
+                        let root = root_place(&self.p, id, q);
+                        let to_h = root
+                            .as_ref()
+                            .is_some_and(|(a, pl)| *a == hb && pl.local == cap.local);
+                        // A perform through the environment of a closure runs
+                        // where the closure runs: a run of a function value.
+                        let env = root.as_ref().is_some_and(|(a, pl)| {
+                            body_kind_of(&self.p, *a, pl.local) == Some(LocalKind::Env)
+                        });
+                        let same = weft_ir::print::cap_effect(&self.p, &self.tys, x, q)
+                            .is_none_or(|e2| e2 == e);
+                        if (to_h && *o2 == op) || (under && same && !to_h && !env) {
+                            return true;
+                        }
+                    }
+                    TermKind::Perform {
+                        cap: CapOperand::Row(e2),
+                        ..
+                    } if under && *e2 == e => return true,
+                    TermKind::Call {
+                        callee: Callee::Fn(g, _),
+                        args,
+                        ..
+                    } if under => {
+                        if self.needs.unknown.contains(g)
+                            || self.needs.row.get(g).is_some_and(|r| r.contains(&e))
+                            || (!self.slot_vec_fn(*g, true) && self.fn_runs_values(*g, x, args))
+                        {
+                            return true;
+                        }
+                    }
+                    TermKind::Call {
+                        callee: Callee::Value(o),
+                        ..
+                    } if under => {
+                        let of_slot = id == b
+                            && matches!(o, Operand::Copy(q) if q.is_local()
+                                && self.slot_of(b, q.local, None).is_some_and(|(v2, _)| v2 == v));
+                        if !of_slot {
+                            return true;
+                        }
+                    }
+                    TermKind::Spawn { .. } | TermKind::Fork { .. } if under => return true,
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+}
+
+/// The locals of the frame of slot region `r` of program `p` whose every
+/// mention is in the blocks of `r` (plan stage R0z Z3b, the slot filter of
+/// `handlers::project`): the locals of the copy of the closure body, and of
+/// the copies of the callees in it.
+///
+/// A local is in the result if it is a variable or a temporary of the body
+/// of the region, at least one statement or terminator of a block of the
+/// region names it, no statement or terminator of another block names it
+/// (also as an index), no body inside the body of the region has an upvar
+/// local of it, and each closure of the body that captures it is made in the
+/// blocks of the region.
+pub(crate) fn slot_region_locals(p: &Program, r: &weft_ir::CopyRegion) -> BTreeSet<LocalId> {
+    let mut out = BTreeSet::new();
+    let Some(body) = p.body(r.body) else {
+        return out;
+    };
+    let mut inside_r: BTreeSet<LocalId> = BTreeSet::new();
+    let mut outside: BTreeSet<LocalId> = BTreeSet::new();
+    // The closures that the blocks of the region make, and the other ones.
+    let mut made_in: BTreeSet<ClosureId> = BTreeSet::new();
+    let mut made_out: BTreeSet<ClosureId> = BTreeSet::new();
+    for (bi, blk) in body.blocks.iter().enumerate() {
+        let id = BlockId(u32::try_from(bi).unwrap_or(u32::MAX));
+        let here = r.blocks.binary_search(&id).is_ok();
+        let mut ps = Vec::new();
+        for st in &blk.stmts {
+            stmt_places(st, &mut ps);
+            if let StmtKind::Assign(_, Rvalue::Aggregate(weft_ir::AggKind::Closure(c), _)) =
+                &st.kind
+            {
+                if here {
+                    made_in.insert(*c);
+                } else {
+                    made_out.insert(*c);
+                }
+            }
+        }
+        term_places(&blk.term.kind, &mut ps);
+        let set = if here { &mut inside_r } else { &mut outside };
+        for q in &ps {
+            set.insert(q.local);
+            for x in &q.proj {
+                if let Proj::Index(l) = x {
+                    set.insert(*l);
+                }
+            }
+        }
+    }
+    // A local that a body inside names, or that a closure captures that the
+    // region does not make.
+    for x in &p.bodies {
+        if x.parent == Some(r.body) {
+            for d in &x.locals {
+                if let LocalKind::Upvar(l) = d.kind {
+                    outside.insert(l);
+                }
+            }
+        }
+    }
+    for (ci, d) in p.closures.iter().enumerate() {
+        let c = ClosureId(u32::try_from(ci).unwrap_or(u32::MAX));
+        let of_body = d.maker == r.body;
+        if of_body && (made_out.contains(&c) || !made_in.contains(&c)) {
+            for cap in &d.captures {
+                outside.insert(cap.source.local);
+                for x in &cap.source.proj {
+                    if let Proj::Index(l) = x {
+                        outside.insert(*l);
+                    }
+                }
+            }
+        }
+    }
+    for l in inside_r {
+        if !outside.contains(&l)
+            && matches!(
+                body.local_kind(l),
+                Some(LocalKind::User | LocalKind::Temp(_))
+            )
+        {
+            out.insert(l);
+        }
+    }
+    out
+}
+
+/// R-SLOT-FRESH (plan stage R0z Z3b): true if no code between the call of
+/// `Vec.new` at the terminator of block `n` of body `b` and a push (the
+/// terminators of the blocks `pushes`) can change a place.
+///
+/// The facts give the `Vec` each place that a value of the slot points into,
+/// with no node (`points_into`). So a change of a referent of a later push,
+/// after the `Vec.new` and before that push, invalidates the `Vec` before its
+/// next use, also if no element points there yet: a false W0301 (the `Vec`
+/// rule of main, in both pipelines for a `Vec` of references). The rule
+/// refuses each such form, and the program keeps the fallback.
+///
+/// A block is between if a path from block `n` reaches it and a path from it
+/// reaches a push. Its terminator is a `Goto` or a push. Each of its
+/// statements is `Live`, `Dead`, `Bounds`, `Mention`, `Print`, or a write of
+/// a whole local that is a variable or a temporary with one write in `b`
+/// (a first value: nothing can borrow the local before it).
+fn slot_fresh(b: &Body, n: BlockId, pushes: &[BlockId]) -> bool {
+    let after = reach(b, n, true);
+    let mut before = vec![false; b.blocks.len()];
+    for &k in pushes {
+        for (i, x) in reach(b, k, false).into_iter().enumerate() {
+            if x {
+                if let Some(v) = before.get_mut(i) {
+                    *v = true;
+                }
+            }
+        }
+    }
+    let writes = |l: LocalId| {
+        b.blocks
+            .iter()
+            .map(|blk| {
+                blk.stmts.iter().filter(|st| stmt_writes(st, l).0).count()
+                    + usize::from(blk.term.kind.dest().is_some_and(|d| d.local == l))
+            })
+            .sum::<usize>()
+    };
+    for (i, blk) in b.blocks.iter().enumerate() {
+        let id = BlockId(u32::try_from(i).unwrap_or(u32::MAX));
+        if id == n
+            || !after.get(i).copied().unwrap_or(true)
+            || !before.get(i).copied().unwrap_or(true)
+        {
+            continue;
+        }
+        let term_ok = matches!(blk.term.kind, TermKind::Goto(_)) || pushes.contains(&id);
+        if !term_ok {
+            return false;
+        }
+        for st in &blk.stmts {
+            let ok = match &st.kind {
+                StmtKind::Live(_)
+                | StmtKind::Dead(_)
+                | StmtKind::Bounds(..)
+                | StmtKind::Mention(_)
+                | StmtKind::Print(_) => true,
+                StmtKind::Assign(d, _) => {
+                    d.is_local()
+                        && matches!(
+                            b.local_kind(d.local),
+                            Some(LocalKind::User | LocalKind::Temp(_))
+                        )
+                        && writes(d.local) == 1
+                }
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// For each block of body `b`: true if a path from the entry of `b` reaches
+/// the block with no pass through the terminator of block `k` (plan stage
+/// R0z Z3b, R-SLOT-ORDER). Block `k` itself is true if a path reaches it: its
+/// statements run before its terminator.
+fn reach_before(b: &Body, k: BlockId) -> Vec<bool> {
+    let mut seen = vec![false; b.blocks.len()];
+    let mut work = vec![b.entry.index()];
+    while let Some(x) = work.pop() {
+        match seen.get_mut(x) {
+            Some(v) if !*v => *v = true,
+            _ => continue,
+        }
+        if x == k.index() {
+            continue;
+        }
+        if let Some(blk) = b.blocks.get(x) {
+            work.extend(blk.term.kind.successors().iter().map(|s| s.index()));
+        }
+    }
+    seen
 }
 
 /// The stated row of the function value of operand `o` of body `body`, or
@@ -5697,7 +6771,9 @@ fn sweep(inst: &mut Inst<'_>) {
                 None
             } else if old {
                 // The first sweep tried each kind of copy at this block.
-                let run = inst.closure_copy(b, blk).filter(|x| !x.also.is_empty());
+                let run = inst
+                    .closure_copy(b, blk)
+                    .filter(|x| !x.also.is_empty() || x.slot.is_some());
                 let w = run.as_ref().map(|x| What::Closure(x.closure));
                 inst.run_plan = run;
                 // A run whose value can be closures of more origins: a
@@ -5849,7 +6925,9 @@ fn finish_inst(mut inst: Inst<'_>, orig: &Program, built: &Built) -> Option<Inst
     for r in &mut inst.p.regions {
         // A region whose value can be more than one closure (plan stage R0z
         // Z3) does not make its closure sole.
-        r.sole = sole.contains(&r.closure) && r.also.is_empty();
+        // A region of a heap slot (plan stage R0z Z3b) is never sole: the
+        // `Vec` holds the value too.
+        r.sole = sole.contains(&r.closure) && r.also.is_empty() && r.slot.is_none();
     }
     // The closures that no code runs (plan stage R0z C16, part M2).
     if inst.weak.on {
@@ -7949,6 +9027,70 @@ fn kont_region_ok(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The program with the copies of probe `name` of
+    /// `tests/gate/probes/fixes/<dir>`.
+    fn copied(dir: &str, name: &str) -> Program {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes")
+            .join(dir)
+            .join(name);
+        let src =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let a = crate::analyze_source(&src, crate::Options::default())
+            .unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        let b = crate::irbuild::build(&a);
+        instantiate(&b)
+            .unwrap_or_else(|| panic!("{name}: no copy"))
+            .built
+            .program
+    }
+
+    /// The slot filter (plan stage R0z Z3b) never drops the `Vec`, a capture
+    /// source of a closure of the slot, or a local that a block outside the
+    /// region names (`slot_region_locals`). For `q2` it drops the
+    /// copy of the local `q` of the closure body.
+    #[test]
+    fn the_locals_of_a_slot_region_are_named_only_in_the_region() {
+        for (dir, name, some) in [
+            ("r0kb2", "a02_vec_same_id_ok.wf", false),
+            ("r0z3b", "q2_region_local_ok.wf", true),
+            ("r0z3b", "q3_callee_in_closure_ok.wf", true),
+        ] {
+            let p = copied(dir, name);
+            let mut found = false;
+            for r in p.regions.iter().filter(|r| r.slot.is_some()) {
+                let set = slot_region_locals(&p, r);
+                found |= !set.is_empty();
+                let body = p.body(r.body).unwrap_or_else(|| panic!("{name}"));
+                assert!(r.slot.is_some_and(|v| !set.contains(&v)), "{name}: the Vec");
+                for c in std::iter::once(r.closure).chain(r.also.iter().copied()) {
+                    let d = p
+                        .closures
+                        .get(c.index())
+                        .unwrap_or_else(|| panic!("{name}"));
+                    for cap in &d.captures {
+                        assert!(!set.contains(&cap.source.local), "{name}: a capture source");
+                    }
+                }
+                for (bi, blk) in body.blocks.iter().enumerate() {
+                    let id = BlockId(u32::try_from(bi).unwrap_or(u32::MAX));
+                    if r.blocks.contains(&id) {
+                        continue;
+                    }
+                    let mut ps = Vec::new();
+                    for st in &blk.stmts {
+                        stmt_places(st, &mut ps);
+                    }
+                    term_places(&blk.term.kind, &mut ps);
+                    for q in &ps {
+                        assert!(!set.contains(&q.local), "{name}: named outside");
+                    }
+                }
+            }
+            assert!(found || !some, "{name}: no local of a region");
+        }
+    }
 
     /// A program with a closure inside a closure inside `main`.
     fn nested() -> Program {

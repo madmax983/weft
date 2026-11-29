@@ -1,0 +1,25 @@
+// Plan stage R0z Z3b (a refusal, R-SLOT-JOIN), the bad twin of r03: the kept value runs
+// after the clear of `b`. The fallback (the old pipeline misses the fault, or rejects the
+// program).
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    let keep = || print(0)
+    handle Run { fn run(g) { keep = g
+        g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+    }
+    b.clear()
+    keep()
+}
