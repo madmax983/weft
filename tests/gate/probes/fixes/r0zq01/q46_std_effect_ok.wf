@@ -1,0 +1,16 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-RESCUE (a): the dead capability is of a local handler of
+// the standard effect `log`. The root handler of the runtime serves the
+// perform. Expected: the fallback with no error, as main. No fault.
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle log { fn info(m) { print("local", m); resume(()) } fn warn(m) { resume(()) } } in {
+            handle Get { fn get() { resume(|| log.info("x")) } } in {
+                let f = get()
+                run(f)
+            }
+        }
+    }
+}

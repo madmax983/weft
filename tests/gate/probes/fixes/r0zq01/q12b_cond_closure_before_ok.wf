@@ -1,0 +1,25 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The before-resume twin of q12: main rejects it in scope (W0313), and the
+// old pipeline accepts it. No fault.
+// The gate class is `new-fp` (main too; a signed `stricter` entry).
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn off() -> bool { false }
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { f(); resume(()) }
+    } in {
+        handle GN {
+            fn get() { resume(|| { if off() { note(1) } }) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}

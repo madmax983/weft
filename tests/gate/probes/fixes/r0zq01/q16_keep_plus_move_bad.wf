@@ -1,0 +1,32 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The form of q10 and a W0302 in another function. Main has it in scope
+// through the pending rule with W0302 only, as the old pipeline.
+// Expected: W0302 and W0313. It faults.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+linear struct Tok { id: u64 }
+fn eat(t: Tok) { let Tok(i) = t }
+fn other() {
+    let t = Tok { id: 1 }
+    eat(t)
+    eat(t)
+}
+fn main() {
+    other()
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}

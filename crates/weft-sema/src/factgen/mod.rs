@@ -51,6 +51,7 @@ pub mod generic;
 pub mod handlers;
 pub mod holders;
 pub mod instantiate;
+mod kept;
 pub mod kernel;
 pub mod nodes;
 pub mod prune;
@@ -167,8 +168,12 @@ pub struct EachOut {
 pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachOut {
     let mut out = EachOut::default();
     let _ = crate::analysis::clause::take_pending_escapes();
+    let _ = crate::analysis::clause::take_kept();
     let rows = frames::ClauseDynRows::enter();
     let mut inf = infer_rows(input.analysis, input.built, &rows);
+    // The run nodes of rule D, form 3 (plan stage R0z Q01) of the bodies
+    // that the fact generator supports, from their last emit.
+    let mut kept: Vec<crate::analysis::clause::KeptNode> = Vec::new();
     for (i, e) in input.built.entries.iter().enumerate() {
         let Outcome::Built(entry) = e.outcome else {
             continue;
@@ -182,6 +187,7 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
                 let z1 = inf.z1.remove(&i).unwrap_or_default();
                 crate::analysis::clause::sink_z1(z1.clone());
                 out.body_z1.push((i, z1));
+                kept.extend(inf.kept.remove(&i).unwrap_or_default());
                 ds
             }
             Some(Err(u)) => {
@@ -197,8 +203,10 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
                 let _ = crate::analysis::clause::take_errors();
                 let r = emit_body(input.analysis, input.built, &inf.sums, i, entry, f);
                 let errors = crate::analysis::clause::take_errors();
+                let nodes = crate::analysis::clause::take_kept();
                 match r {
                     Ok(ds) => {
+                        kept.extend(nodes);
                         crate::analysis::clause::sink_z1(errors.clone());
                         out.body_z1.push((i, errors));
                         ds
@@ -222,24 +230,17 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
     // pipeline checks it.
     let pending = crate::analysis::clause::take_pending_escapes();
     if !pending.is_empty() {
+        // Rule D, form 3 (plan stage R0z Q01): W0313 for a run outside a
+        // handler that no diagnostic reports, where a clause keeps the
+        // closure across its `resume`.
+        kept::report(input, &kept, &pending);
         // A run outside a handler whose W0313 (or W0314) the fact
         // generator does not give: the check decides.
         let diags = input.diags.borrow();
-        let w0314 = diags
-            .iter()
-            .any(|d| d.code == weft_syntax::diag::Code::W0314);
-        let reported = |(h, task): (weft_ir::HandlerId, bool)| {
-            (task && w0314)
-                || checks::handle_span(&input.built.program, h).is_some_and(|sp| {
-                    diags.iter().any(|d| {
-                        d.code == weft_syntax::diag::Code::W0313
-                            && d.unit == sp.unit as usize
-                            && d.span.lo == sp.lo
-                            && d.span.hi == sp.hi
-                    })
-                })
-        };
-        if !pending.into_iter().all(reported) {
+        if !pending
+            .into_iter()
+            .all(|e| escape_reported(&input.built.program, &diags, e))
+        {
             crate::analysis::clause::note_pending(Unsupported {
                 group: Group::D,
                 reason: "a capability that leaves its handler (stage F17)".to_string(),
@@ -259,6 +260,28 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
     }
     input.effects.borrow_mut().extend(inf.effects);
     out
+}
+
+/// True if the diagnostics `diags` report the run outside a handler `e` of
+/// `crate::analysis::clause::note_pending_escape` (stage R0g): a W0313 at
+/// the `handle` of the handler, or a W0314 for a run in a task.
+fn escape_reported(
+    p: &weft_ir::Program,
+    diags: &[Diagnostic],
+    (h, task): (weft_ir::HandlerId, bool),
+) -> bool {
+    (task
+        && diags
+            .iter()
+            .any(|d| d.code == weft_syntax::diag::Code::W0314))
+        || checks::handle_span(p, h).is_some_and(|sp| {
+            diags.iter().any(|d| {
+                d.code == weft_syntax::diag::Code::W0313
+                    && d.unit == sp.unit as usize
+                    && d.span.lo == sp.lo
+                    && d.span.hi == sp.hi
+            })
+        })
 }
 
 /// The most runs of the analysis of a program in [`infer_rows`].
@@ -287,6 +310,7 @@ fn infer_rows(
     // stay, in their order.
     // The marker of plan stage R0z C10 stays a marker (`take_pending_raw`).
     let before = crate::analysis::clause::take_pending_raw();
+    let _ = crate::analysis::clause::take_kept();
     let mut inf = crate::analysis::callgraph::infer(a, built, None);
     for _ in 1..DYN_ROW_RUNS {
         let mut found = frames::take_clause_dyn_found();
@@ -301,6 +325,7 @@ fn infer_rows(
         let _ = crate::analysis::clause::take_pending();
         let _ = crate::analysis::clause::take_errors();
         let _ = crate::analysis::clause::take_pending_escapes();
+        let _ = crate::analysis::clause::take_kept();
         inf = crate::analysis::callgraph::infer(a, built, None);
     }
     let _ = frames::take_clause_dyn_found();
@@ -1151,6 +1176,13 @@ pub fn emit_parts(
     let mut fn_clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
     let mut fn_clause_inherited: Vec<(u32, bool, PlaceId, bool)> = Vec::new();
     for &cb in &clause_bodies {
+        // In the facts of a clause, a parameter of the clause also holds the
+        // value `FnVal::Param` of `decls::clause_params`. It stands for the
+        // values that the nodes that run the clause give, and the run of the
+        // function has those values themselves. So R-KEPT-SOLE (plan stage
+        // R0z Q01, `Handlers::run_values`) reads only the run of the
+        // function.
+        let run_values = std::mem::take(&mut hx.run_values);
         let n = emit_clause(
             &ClosureCx {
                 a,
@@ -1178,8 +1210,9 @@ pub fn emit_parts(
             },
             (&mut hx, &frames, &splices),
             cb,
-        )
-        .map_err(|e| unsupported(&e))?;
+        );
+        hx.run_values = run_values;
+        let n = n.map_err(|e| unsupported(&e))?;
         clause_entries.push((cb, n.0));
         clause_stored.extend(n.1.into_iter().map(|x| (cb, x)));
         runs.extend(n.3);
@@ -1299,6 +1332,9 @@ pub fn emit_parts(
     let handled_entries = handled_entries(p, &comp, &table);
     let mut diags = stored_behind(p, &tys, facts, &roots, body, &stored);
     diags.extend(kept_escapes(p, &tys, facts, &roots, entry, &returns));
+    // The run nodes of rule D, form 3 (plan stage R0z Q01), from the tables
+    // of the last run of the analysis: the caller of the emit takes them.
+    crate::analysis::clause::sink_kept(crate::analysis::clause::kept_nodes(p, &hx));
     let mut escapes = hx.escapes.clone();
     for e in closure_escapes {
         if !escapes
@@ -3057,6 +3093,7 @@ fn components_with(
         crate::analysis::clause::main_list(raw)
     };
     let escapes = crate::analysis::clause::take_pending_escapes();
+    let _ = crate::analysis::clause::take_kept();
     let out = out?;
     if let Some(u) = pending.into_iter().next() {
         return Err(u);

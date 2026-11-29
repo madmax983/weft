@@ -1,0 +1,20 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The bad twin of q60: the handler of `Fail` is there, but no code
+// performs `fail`, so the rest ends and the clause runs `f()`. Expected:
+// W0313 in scope (the old pipeline misses it). It faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Get { fn get() -> fn() }
+effect Fail { fn fail() }
+fn main() {
+    handle Fail { fn fail() { print(5) } } in {
+        handle Run { fn run(f) { resume(()); f() } } in {
+            handle Note { fn note(x) { print(x); resume(()) } } in {
+                handle Get { fn get() { resume(|| note(1)) } } in {
+                    let f = get()
+                    run(f)
+                }
+            }
+        }
+    }
+}

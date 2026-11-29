@@ -1,0 +1,18 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal (the value of the run node is a local of the site, with an old
+// value of the weak update of R-A5-MULTI): the clause of `Run` runs the local
+// `f` of the site after its `resume`. Expected: the fallback with no error,
+// as main. No fault.
+effect Log { multi fn log(msg: String) }
+effect Run { fn run(u: u64) }
+fn main() {
+    let f = || print(0)
+    handle Run { fn run(u) { resume(()); f() } } in {
+        handle Log { fn log(m) { resume(()); resume(()) } } in {
+            f = || log("x")
+            f()
+            f = || print(1)
+        }
+        run(1)
+    }
+}

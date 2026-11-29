@@ -1,0 +1,15 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-SOLE over the visits of the node: the local `g` of the
+// clause holds the closure of `Note` at the first visit of the run node, and
+// a print closure too at the next visit of the loop. Expected: the fallback,
+// as main (the old pipeline rejects it). It faults at the first turn.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn main() {
+    handle Run { fn run(f) { resume(())
+        let g = f
+        let i = 0
+        while i < 2 { g(); g = || print(1); i = i + 1 } } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}

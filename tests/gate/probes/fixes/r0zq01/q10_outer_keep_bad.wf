@@ -1,0 +1,26 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Class (i), an old hole (the form of `fixes/r0z8/a12_outer_keep_bad`): the
+// closure comes from a clause of the inner handler (the result of a perform),
+// so the old pipeline does not follow it. The clause `keep` of the outer
+// handler runs it after its `resume`. Expected: W0313 in scope (the old
+// pipeline accepts the program). It faults.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let f = get()
+            keep(f)
+        }
+    }
+}

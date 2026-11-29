@@ -1,0 +1,30 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-RESCUE (c): the function of the handler runs again through
+// a closure body that calls it. Expected: the fallback with no error, as
+// main. No fault.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn call(g: fn()) { g() }
+fn work(n: u64) {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", n, x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        if n > 0 {
+            call(|| work(n - 1))
+        } else {
+            handle GN {
+                fn get() { resume(|| note(1)) }
+                fn note(x) { print("inner", x); resume(()) }
+            } in {
+                let f = get()
+                keep(f)
+            }
+        }
+    }
+}
+fn main() { work(1) }

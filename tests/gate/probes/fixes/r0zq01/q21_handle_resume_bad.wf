@@ -1,0 +1,14 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The `resume` is in the handled body of a handler inside the clause (plan
+// stage R0z Z4 Part B). Main and the stage reject it in scope (W0313). It
+// faults.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+effect Other { fn other() }
+fn main() {
+    handle Run { fn run(f) {
+        handle Other { fn other() { resume(()) } } in { resume(()) }
+        f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}

@@ -74,6 +74,10 @@ pub struct Inference {
     /// fact generator supports found in its last round, by the index of the
     /// body: apart from the diagnostics of the body.
     pub z1: HashMap<usize, Vec<Diagnostic>>,
+    /// The run nodes of rule D, form 3 (plan stage R0z Q01,
+    /// `super::clause::kept_nodes`) of a body that the fact generator
+    /// supports, from its last round, by the index of the body.
+    pub kept: HashMap<usize, Vec<super::clause::KeptNode>>,
 }
 
 /// One function whose summary comes from its body: a node of the graph.
@@ -507,10 +511,12 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                 super::reentry::clear_notes();
                 let run = factgen::emit_parts(a, built, &out.sums, n.index, n.body, &mut facts);
                 let errors = super::clause::take_errors();
+                let kept = super::clause::take_kept();
                 match run {
                     Ok(e) => {
                         let diags = e.diags;
                         out.z1.insert(n.index, errors);
+                        out.kept.insert(n.index, kept);
                         // A caller can apply the summary of a closure that
                         // the function gives back (stage F12).
                         for (c, s) in &e.closures {
@@ -593,6 +599,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                             .insert(n.f, sig::from_declaration(prog, n.sema, decl, tys));
                         out.facts.insert(n.index, Err(u));
                         out.later.insert(n.index, errors);
+                        out.kept.remove(&n.index);
                     }
                 }
             }
@@ -611,6 +618,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         // The facts of the last round do not hold with the
                         // summaries of now.
                         out.facts.remove(&n.index);
+                        out.kept.remove(&n.index);
                     }
                 }
                 break;

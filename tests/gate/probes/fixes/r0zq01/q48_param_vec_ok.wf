@@ -1,0 +1,30 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-SOLE: the `Vec` of q47 holds a function parameter in place
+// of the print closure. A value of a caller is no closure of the handler.
+// Expected: the fallback with no error, as main. No fault.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn work(p: fn()) {
+    handle GN {
+        fn get() { resume(|| print(0)) }
+        fn note(x) { print("outer", x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in {
+        handle GN {
+            fn get() { resume(|| note(1)) }
+            fn note(x) { print("inner", x); resume(()) }
+        } in {
+            let v: Vec<fn()> = Vec.new()
+            v.push(get())
+            v.push(p)
+            let a = v[0]
+            a()
+            let b = v[1]
+            keep(b)
+        }
+    }
+}
+fn main() { work(|| print(1)) }

@@ -1,0 +1,14 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The clause `keep` of the handler itself keeps a closure that performs
+// `note` of the same handler, and runs it after its `resume`: a clause runs
+// outside its own handler. Expected: rejected (W0313). It faults.
+effect Note {
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    handle Note {
+        fn note(x) { print(x); resume(()) }
+        fn keep(f) { resume(()); f() }
+    } in keep(|| note(1))
+}

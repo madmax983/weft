@@ -1,0 +1,10 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// A `multi` operation: the clause runs `f` after its two `resume`s.
+// Expected: W0313 in scope. It faults.
+effect Note { fn note(x: u64) }
+effect Run { multi fn run(f: fn()) }
+fn main() {
+    handle Run { fn run(f) { resume(()); resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in run(|| note(2))
+    }
+}

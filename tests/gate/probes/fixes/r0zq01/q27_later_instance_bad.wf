@@ -1,0 +1,29 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// The clause keeps `|| f()` in a local of the site after its `resume`. The
+// next turn of the loop runs it under a new instance of the handler, which
+// does not serve the perform. Main rejects it in scope (W0313); the result
+// must not change. It faults.
+effect GN {
+    fn get() -> fn()
+    fn note(x: u64)
+    fn keep(f: fn())
+}
+fn main() {
+    let later = || print(0)
+    for i in 0..2 {
+        handle GN {
+            fn get() { resume(|| print(0)) }
+            fn note(x) { print("outer", x); resume(()) }
+            fn keep(f) { resume(()); later = || f() }
+        } in {
+            later()
+            handle GN {
+                fn get() { resume(|| note(1)) }
+                fn note(x) { print("inner", x); resume(()) }
+            } in {
+                let f = get()
+                keep(f)
+            }
+        }
+    }
+}

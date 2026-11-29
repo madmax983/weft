@@ -1,0 +1,18 @@
+// Plan stage R0z Q01 (rule D, form 3: a closure kept across the `resume`).
+// Refusal R-KEPT-SOLE: a callee performs `run` with its parameter, a print
+// closure. The value goes to the clause of `Run` too, so the run node can run
+// a closure that does not perform; the closure of `Note` goes there only
+// under `if off()`. Expected: the fallback, as main (the old pipeline rejects
+// it). No fault.
+effect Note { fn note(x: u64) }
+effect Run { fn run(f: fn()) }
+fn off() -> bool { false }
+fn other(g: fn()) / Run { run(g) }
+fn main() {
+    handle Run { fn run(f) { resume(()); f() } } in {
+        handle Note { fn note(x) { print(x); resume(()) } } in {
+            other(|| print(1))
+            if off() { run(|| note(2)) }
+        }
+    }
+}
