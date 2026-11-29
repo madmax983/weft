@@ -5348,6 +5348,7 @@ fn emit_apps(
             let lent = em.facts.lends_mut.len();
             let read = em.facts.reads_at.len();
             let multi = em.facts.multi_at.len();
+            let escapes = em.facts.escapes_at.len();
             let changed = crate::analysis::apply::main(
                 &mut em.cx(),
                 n,
@@ -5356,6 +5357,7 @@ fn emit_apps(
                 &site,
                 kind,
             )?;
+            handled_escapes(em, app, escapes, multi);
             // A task runs on a stack of its own: a `multi` resume there does
             // not run the code of this task again (W0314 rejects a task that
             // performs through a handler of this task; O3-10, plan stage
@@ -8422,4 +8424,44 @@ pub fn task_ends(em: &mut Em<'_>) {
     em.facts.task_reads.dedup();
     em.facts.task_writes.sort();
     em.facts.task_writes.dedup();
+}
+
+/// Removes the escapes that app `app` added at its run node (from index
+/// `escapes` of `escapes_at`) for an effect that a local handler of a
+/// callee serves around the run (`Applied::handled`, plan stage R0z O97B,
+/// part 1). Only a function item and code of a caller (a value of the
+/// interface) perform with the handlers of the frame that runs them; a
+/// closure performs with the handlers where it was made.
+///
+/// The `multi_at` entry of the app (from index `multi`) goes too if each
+/// effect with a `multi` operation that the app performs through the row is
+/// served so, and nothing else of the app can resume more than once.
+fn handled_escapes(em: &mut Em<'_>, app: &transfer::Applied, escapes: usize, multi: usize) {
+    if app.handled.is_empty() || app.closure.is_some() || (app.code && app.run.is_none()) {
+        return;
+    }
+    let new = em
+        .facts
+        .escapes_at
+        .split_off(escapes.min(em.facts.escapes_at.len()));
+    em.facts
+        .escapes_at
+        .extend(new.into_iter().filter(|(_, e)| !app.handled.contains(e)));
+    let multi_row: Vec<&str> = app
+        .summary
+        .performs
+        .iter()
+        .filter(|pf| matches!(pf.cap, crate::analysis::summary::CapIface::Row))
+        .map(|pf| pf.effect.as_str())
+        .filter(|e| {
+            em.tys
+                .effects()
+                .iter()
+                .any(|d| d.identity == *e && d.ops.iter().any(|o| o.multi))
+        })
+        .collect();
+    let only_row = !app.summary.unknown_multi && app.summary.runs.iter().all(|r| !r.multi);
+    if only_row && !multi_row.is_empty() && multi_row.iter().all(|e| app.handled.contains(*e)) {
+        em.facts.multi_at.truncate(multi);
+    }
 }

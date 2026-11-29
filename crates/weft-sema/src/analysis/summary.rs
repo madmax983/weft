@@ -237,6 +237,12 @@ pub struct Run {
     /// (with `via_only`): a caller that knows these values counts how many
     /// times their summaries run the argument (W0502 for a `once` value).
     pub via: Vec<Via>,
+    /// The identities of the effects that a local handler of the body
+    /// serves around each run of the value (plan stage R0z O97B, part 1). A
+    /// function item, or code of a caller that is an item, performs such an
+    /// effect to that handler, not to a handler of a caller. A must part:
+    /// the join keeps the effects that both runs have.
+    pub handled: std::collections::BTreeSet<String>,
 }
 
 /// A run of a value of the interface that gets another value of the

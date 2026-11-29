@@ -1181,6 +1181,40 @@ fn value_effects(
     }
 }
 
+/// The effects that a local handler serves at call `t` (plan stage R0z
+/// O97B, part 1).
+///
+/// An effect E of [`local_effects`] of the environment of the call whose
+/// innermost local handler serves each operation of E with a clause of a
+/// local handler (`clause::serving_paths`, each one `Served::Local`).
+///
+/// A function item, or code of a caller that is an item, that the call
+/// runs (also through a callee) performs E to that handler, not to a
+/// handler of a caller (`Run::handled`).
+pub fn served_at(p: &Program, tys: &TyTable, t: &TermKind) -> std::collections::BTreeSet<String> {
+    let TermKind::Call {
+        caps: CapArgs::Lexical(env),
+        ..
+    } = t
+    else {
+        return std::collections::BTreeSet::new();
+    };
+    served_in(p, tys, *env)
+}
+
+/// [`served_at`] for the capability environment `env`.
+pub fn served_in(p: &Program, tys: &TyTable, env: CapEnvId) -> std::collections::BTreeSet<String> {
+    local_effects(p, tys, env)
+        .into_iter()
+        .filter(|e| match resolve(p, tys, env, e, true) {
+            Dest::Handler { handler, .. } => clause::serving_paths(p, tys, handler)
+                .iter()
+                .all(|s| matches!(s, clause::Served::Local(_))),
+            Dest::Past => false,
+        })
+        .collect()
+}
+
 /// The identities of the effects that a handled body on the chain of
 /// capability environment `env` handles, and that no inner environment of
 /// the chain adds first.
