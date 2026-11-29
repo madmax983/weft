@@ -12395,13 +12395,13 @@ stage = "R0z O97B"
 
 [[entry]]
 class = "sig"
-parts = ["named", "reaches", "reach_repeats", "raises", "multi", "passthrough", "op_effects"]
+parts = ["named", "reaches", "reach_repeats", "raises", "multi", "passthrough", "op_effects", "pins", "tasks", "stores", "repeats"]
 files = [
     "tests/gate/probes/fixes/r0zo97b/*.wf",
     "tests/gate/probes/fixes/c1/n57_param_fails_b.wf",
     "tests/gate/probes/fixes/c1/n57_param_in_handle_b.wf",
 ]
-reason = "stage R0z O97B: the probes of the runs of a function value by a callee. A value that a callee runs under a local handler of the caller performs to that handler (part 2), and an effect that a local handler of the callee serves around the run does not leave the callee (part 1), so the `ir` summary does not name it (`outer` of the `pf` probes, `main` of n57). The old inference names the effects of the function values that it sees, and it gives `raises` to each scope and each `with_timeout` (stage O95: `p_vk`, `p_s16`, `p_so`, `r1_r07`). `r1_r19b` (`runs` is never called) and the `op_effects` of `r2_p0k` are as each other new file of the `ir` summary. `p_s9_simrun_bad` has a type error (W0103, W0102: `sim.run` takes a block), so its summaries do not count"
+reason = "stage R0z O97B: the probes of the runs of a function value by a callee. A value that a callee runs under a local handler of the caller performs to that handler (part 2), and an effect that a local handler of the callee serves around the run does not leave the callee (part 1), so the `ir` summary does not name it (`outer` of the `pf` probes, `main` of n57). The old inference names the effects of the function values that it sees, and it gives `raises` to each scope and each `with_timeout` (stage O95: `p_vk`, `p_s16`, `p_so`, `r1_r07`). `r1_r19b` (`runs` is never called) and the `op_effects` of `r2_p0k` are as each other new file of the `ir` summary. `p_s9_simrun_bad` has a type error (W0103, W0102: `sim.run` takes a block), so its summaries do not count. The probes `r4_s1`, `r4_s3` and `r4_s4` (the review of round 1) give a `Vec` or a struct through a reference to a callee that runs its values: the `pins`, `tasks`, `stores` and `repeats` of the reference parameter are as each other new file of the `ir` summary with references"
 stage = "R0z O97B"
 
 [[entry]]
@@ -12508,4 +12508,11 @@ class = "open-old"
 files = ["tests/gate/probes/fixes/r0zo97b/r4_k40_clause_shifts_past_bound_bad.wf"]
 finding = "R0zO97B-VDEST-BOUND"
 reason = "plan stage R0z O97B, the refusal R-VDEST at the bound of the runs (the review of round 1): a local clause moves function values along a chain of 40 locals (`g40 = g39`, .., `g2 = g1`), and each run of the analysis finds one more destination, so the program needs 41 runs and the bound is 32. The program keeps the fallback of main (the old pipeline), which misses the run of `work` by `apply` under the local clause (cause B, issue #97): an old hole, with main too. The chains of 3 and 8 locals (`r4_k3`, `r4_k8`) are in scope and rejected"
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zo97b/r4_s3_standin_item_ok.wf"]
+reason = "stage R0z O97B, a guard of the review of round 1 (the stand-in skip): the item `work` goes only through items and a `Vec` (`k`, `fs[0]`, `runner`, `h`), so it runs with the handlers of the call (D-FNVAL-ROW) and its `log` goes to the calm `Log` handler in `quiet`, not to the clause of `outer` that clears `v`. The old pipeline gives a false W0301; main accepts it with the `ir` pipeline"
+signed_by = "review agent, stage R0z O97B (gate lens): the item `work` goes only through items and a Vec (`k`, `fs[0]`, `runner`, `h`), so by D-FNVAL-ROW its `log` runs with the handlers of the call and goes to the calm `Log` handler in `quiet`, never to the clearing clause in `outer`, so old's W0301 is false; seeds 1-4 x workers 1,2,4 print `1` under --oracle; twins with no handler in `quiet`, with `c` as a closure made in `outer`, and with `g` as a closure made in `outer` get W0301 from ir and fault (dangling read)"
 stage = "R0z O97B"

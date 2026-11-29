@@ -3447,6 +3447,16 @@ fn note_value_dests(
             (Some(_), _, _) => continue,
             (None, true, false) if a.stand_in => continue,
             (None, true, false) => (local.clone(), true),
+            // A capture whose values are all closures that the maker of the
+            // closure makes: each one runs with the handlers where it was
+            // made, outside the local handlers of this node.
+            (None, true, true)
+                if a.run
+                    .as_ref()
+                    .is_some_and(|r| r.capture && capture_only_closures(p, body, r.param)) =>
+            {
+                continue
+            }
             (None, true, true) if a.open_row => (local.clone(), false),
             (None, _, _) => (row(a), false),
         };
@@ -3475,6 +3485,121 @@ fn note_value_dests(
             }
         }
     }
+}
+
+/// True if each value of capture `k` of the closure that body `body` is in
+/// is a closure that the maker of that closure makes (plan stage R0z O97B,
+/// the review of tier 2: `p32947`).
+///
+/// The capture names a local `L` of a body `M` (through its upvar locals).
+/// Each write of `L` in the program is an `Assign` in `M` of a new closure
+/// with no projection, no body takes a reference to `L`, and no closure
+/// body writes a capture whose source is `L`. A parameter, an upvar local
+/// that the walk does not resolve, and each other write give false.
+fn capture_only_closures(p: &Program, body: BodyId, k: u32) -> bool {
+    use weft_ir::{AggKind, Proj, Rvalue, StmtKind};
+    // The closure that `body` is in: the body itself, or a parent of it.
+    let mut at = Some(body);
+    let mut c = None;
+    for _ in 0..=p.bodies.len() {
+        let Some(b) = at else { break };
+        if let Some(i) = p.closures.iter().position(|d| d.body == b) {
+            c = Some(i);
+            break;
+        }
+        at = p.body(b).and_then(|x| x.parent);
+    }
+    let Some(decl) = c.and_then(|i| p.closures.get(i)) else {
+        return false;
+    };
+    let Some(cap) = decl.captures.get(k as usize) else {
+        return false;
+    };
+    if !matches!(
+        cap.mode,
+        weft_ir::CaptureMode::ByRef | weft_ir::CaptureMode::ByMove | weft_ir::CaptureMode::Kept
+    ) || !cap.source.proj.is_empty()
+    {
+        return false;
+    }
+    let Ok(root) = crate::factgen::alpha::owner_local(p, decl.maker, cap.source.local) else {
+        return false;
+    };
+    let user = p
+        .body(root.0)
+        .and_then(|b| b.local(root.1))
+        .is_some_and(|d| matches!(d.kind, LocalKind::User | LocalKind::Temp(_)));
+    if !user {
+        return false;
+    }
+    // The owner of the place `pl` of body `b`: `Some(true)` if it is `L`,
+    // `None` if the walk does not know it.
+    let is_root = |b: BodyId, pl: &Place| -> Option<bool> {
+        let d = p.body(b)?.local(pl.local)?;
+        if matches!(d.kind, LocalKind::Env) {
+            // A write below the environment of a closure body: the source of
+            // the capture of its first field.
+            let Some(Proj::Field(j)) = pl.proj.first() else {
+                return None;
+            };
+            let cd = p.closures.iter().find(|x| x.body == b)?;
+            let src = &cd.captures.get(j.index())?.source;
+            let o = crate::factgen::alpha::owner_local(p, cd.maker, src.local).ok()?;
+            return Some(o == root);
+        }
+        if matches!(d.kind, LocalKind::CopyEnv(_)) {
+            return None;
+        }
+        let o = crate::factgen::alpha::owner_local(p, b, pl.local).ok()?;
+        Some(o == root)
+    };
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        for blk in &b.blocks {
+            for st in &blk.stmts {
+                let (pl, rv) = match &st.kind {
+                    StmtKind::Assign(pl, rv) => (pl, Some(rv)),
+                    StmtKind::Drop(pl) | StmtKind::Uninit(pl) => (pl, None),
+                    _ => {
+                        continue;
+                    }
+                };
+                if let Some(Rvalue::Ref(r)) = rv {
+                    if is_root(bid, r) != Some(false) {
+                        return false;
+                    }
+                }
+                match is_root(bid, pl) {
+                    Some(false) => {}
+                    None => return false,
+                    Some(true) => {
+                        let closure = matches!(rv, Some(Rvalue::Aggregate(AggKind::Closure(_), _)));
+                        if bid != root.0 || !pl.proj.is_empty() || !closure {
+                            return false;
+                        }
+                    }
+                }
+            }
+            let dest = match &blk.term.kind {
+                TermKind::Call { dest, .. }
+                | TermKind::Perform { dest, .. }
+                | TermKind::Resume { dest, .. }
+                | TermKind::Handle { dest, .. }
+                | TermKind::Scope { dest, .. }
+                | TermKind::Join { dest, .. }
+                | TermKind::Fork { dest, .. }
+                | TermKind::IterNext { dest, .. } => Some(dest),
+                TermKind::Spawn { dest, .. } => dest.as_ref(),
+                _ => None,
+            };
+            if let Some(d) = dest {
+                if is_root(bid, d) != Some(false) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// True if clause body `cb` has a resume point.

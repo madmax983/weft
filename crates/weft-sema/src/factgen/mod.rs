@@ -308,9 +308,11 @@ const DYN_ROW_RUNS: usize = 4;
 /// bound is a limit of the resources: a longer chain gets R-VDEST.
 const VALUE_DEST_RUNS: usize = 32;
 
-/// Why a program whose function values reach a local handler that the last
+/// The reason of the refusal R-VDEST (plan stage R0z O97B, part 2).
+///
+/// A program whose function values reach a local handler that the last
 /// run of the analysis did not have as a destination stays out of scope,
-/// unless the facts reject it (R-VDEST, plan stage R0z O97B, part 2).
+/// unless the facts reject it.
 pub const VALUE_DEST_MISS: &str =
     "a function value that a callee runs reaches a local handler that the facts do not have as a destination of the run node (plan stage R0z O97B, R-VDEST)";
 

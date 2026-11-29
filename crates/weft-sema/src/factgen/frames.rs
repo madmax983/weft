@@ -232,9 +232,10 @@ impl Drop for ValueDests {
     }
 }
 
-/// Notes that a function value of the run node at block `block` of body
-/// `body` performs to local handler `h` (plan stage R0z O97B, part 2). A
-/// triple that is not a destination yet goes to [`take_value_found`].
+/// Notes a value destination (plan stage R0z O97B, part 2).
+///
+/// A function value of the run node at block `block` of body `body`
+/// performs to local handler `h`. A triple that is not a destination yet goes to [`take_value_found`].
 pub fn note_value_dest(body: BodyId, block: BlockId, h: HandlerId) {
     let known = VALUE_DESTS.with(|c| c.borrow().contains(&(body, block, h)));
     if !known {
@@ -271,7 +272,7 @@ fn value_dests_of(p: &Program, body: BodyId, t: &TermKind) -> Vec<HandlerId> {
         let blocks: Vec<BlockId> = match b
             .blocks
             .iter()
-            .position(|blk| std::ptr::eq(&blk.term.kind, t))
+            .position(|blk| std::ptr::eq(&raw const blk.term.kind, t))
         {
             Some(i) => vec![BlockId(u32::try_from(i).unwrap_or(u32::MAX))],
             None => b
@@ -1613,9 +1614,11 @@ fn made_under(
     any
 }
 
+/// The made-site rule of plan stage R0z O97B, part 2.
+///
 /// True if each value that local `at.1` of body `at.0` can hold is a
-/// closure that a callee made outside the handled body of local handler `h`
-/// (the made-site rule of plan stage R0z O97B, part 2). Such a closure
+/// closure that a callee made outside the handled body of local handler `h`.
+/// Such a closure
 /// performs with the handlers of the call that made it, so `h` is no
 /// destination of its effects.
 ///
