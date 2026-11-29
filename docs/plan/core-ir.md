@@ -9425,7 +9425,8 @@ the probes: `tests/gate/probes/fixes/r0zrcode/`):
 - Gaps that stay: a closure with captures that runs through `Run::via` (`fo12`, `l8`,
   `n2`: A3 still fails there, as on main), a
   closure with two run sites (`k6`), a closure that a callee made (`made_bad`, R1m), and the
-  code in a struct or a `Vec` (`s3`, `s4`). These keep the A3 failure of main and are not
+  code in a struct or a `Vec` (`s3`, `s4`), and a captured reference that gets a new value in a
+  loop (`review-p1/red/a01_loop_reassign`, also `k4_one_writer_param`). These keep the A3 failure of main and are not
   in the gate. Rows 93 and 94 keep the fallback: P3 finds that R-ORDER refuses them too
   (the task `|| g(f)` runs two keys, so the app of `g` is `again` with `order`), so P3 needs
   a design for R-ORDER as well as R-CODE.
