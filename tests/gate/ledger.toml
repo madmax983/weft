@@ -12421,6 +12421,46 @@ signed_by = "review agent, stage R0z Z6 Part C (independent)"
 stage = "R0z"
 
 [[entry]]
+class = "moved"
+files = [
+    "tests/gate/probes/fixes/r0z4c/a02_two_runs_shared_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a03_rest_row_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a05_rest_clear_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a11_if_k_bad.wf",
+]
+codes = ["W0301"]
+reason = "plan stage R0z Z4C-a: a kont region after a `multi` row of another handler. Both pipelines give W0301. The `ir` pipeline gives it at the read of the reference after the run (the line where the run faults), the old pipeline one line later (the end of the clause body). Main has `a02`, `a03` and `a11` in the fallback with the W0301 of the old pipeline; `a05` is in scope on main with the same line of the `ir` pipeline"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z4c/a04_cap_ref_after_choose_bad.wf"]
+codes = ["W0301"]
+reason = "plan stage R0z Z4C-a: the closure captures a reference after the row, and the rest of the handled body changes its target. Both pipelines give W0301. The `ir` pipeline gives two W0301 at line 9 (the closure that captures the reference, which each run reads; the run faults there), the old pipeline one W0301 at line 11 (the second run). Main has the program in the fallback with the W0301 of the old pipeline"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z4c/a19_cross_outer_clause_clear_bad.wf"]
+codes = ["W0301", "W0312"]
+reason = "plan stage R0z Z4C-a, a cross-copy twin (`z4c/review/xc`): the clause of the outer `multi` handler clears the vector between its two resumes. The old pipeline gives W0312 at line 22 (the clear in the clause while `run(&w)` holds the vector), the `ir` pipeline W0301 at line 22. Main gives the same W0301 at the same line (the program is in scope on main): the stage keeps the line of main"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["raises"]
+files = ["crates/weft-interp/tests/programs/multi_closure_caps.wf"]
+reason = "class F19-SIG-RAISES (stage F19), in scope after plan stage R0z Z4C-a: the part `raises` of the IR: a `with_timeout` performs `Fail` through the row and does not raise; the old inference gives `raises` to each `with_timeout`. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["multi", "reach_repeats", "reaches"]
+files = ["tests/gate/probes/fixes/r0z4c/a09_field_row_ok.wf"]
+reason = "`multi` of a run of a function value that the body reads from a field (`let k = h.f`), in scope after plan stage R0z Z4C-a. The old inference marks the function `multi`. The `ir` summary has the run as a kont region of the clause (a resume point), so no unknown function value runs: `sig::to_effect_sig` gives `multi` only for an unknown function value in the body. The rows `reaches` and `reach_repeats` of `run` come from the same region"
+stage = "R0z"
+
+[[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/r0e/h19_g_twice_inside.wf"]
 codes = ["W0502"]

@@ -1,0 +1,25 @@
+// Plan stage R0z Z4C-a (ok, refusal R-PC-UNWIND): the program has an `on abort` function that can
+// wait. The program keeps the fallback.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+linear struct U { id: u64 }
+    on abort = slow
+fn slow(u: U) / clock { sleep(1.ms); let U(i) = u }
+fn fin(u: U) { let U(i) = u }
+fn body() -> u64 / Pick { pick() + 1 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = choose()
+            if b { 0 } else { k(10) + k(20) }
+        }
+    } in body()
+}
+fn main() / clock {
+    let out: Vec<u64> = Vec.new()
+    let u = U { id: 1 }
+    fin(u)
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run())
+    print(out)
+}

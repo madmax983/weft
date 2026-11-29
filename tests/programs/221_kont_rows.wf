@@ -1,0 +1,72 @@
+// A closure that resumes the continuation of a `multi` clause, run after a
+// `multi` operation of another handler (plan stage R0z Z4C-a, the new class
+// of the kont regions). After the row each `resume` runs in a copy of the
+// clause frame, and the copy of the closure holds the continuation of that
+// copy (issue #94). The run is a resume point of the clause: the facts see
+// the rest of the handled body across it.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+effect Peek { multi fn peek() -> u64 }
+effect Tock { multi fn tock() -> u64 }
+
+fn body() -> u64 / Pick { pick() + 1 }
+
+// Two runs after the row.
+fn twice() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = choose()
+            if b { 0 } else { k(10) + k(20) }
+        }
+    } in body()
+}
+
+// The rest of the handled body clears a vector that a reference of the
+// clause points into. The clause does not read the reference after the run.
+fn rest_ok() -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Peek {
+        fn peek() {
+            let k = |x: u64| resume(x)
+            let p = &w[0]
+            let b = choose()
+            let a = if b { 0 } else { k(10) }
+            a
+        }
+    } in {
+        let x = peek()
+        if x == 10 { w.clear() }
+        x
+    }
+}
+
+// The same, but the clause reads the reference after the run.
+fn rest_bad() -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Tock {
+        fn tock() {
+            let k = |x: u64| resume(x)
+            let p = &w[0]
+            let b = choose()
+            let a = if b { 0 } else { k(10) }
+            p + a   //~ W0301
+        }
+    } in {
+        let x = tock()
+        if x == 10 { w.clear() }
+        x
+    }
+}
+
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        out.push(twice())
+        out.push(rest_ok())
+        out.push(rest_bad())
+    }
+    print(out)
+}

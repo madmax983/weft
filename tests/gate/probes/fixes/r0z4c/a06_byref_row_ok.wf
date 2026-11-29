@@ -1,0 +1,26 @@
+// Plan stage R0z Z4C-a (ok): a `ByRef` capture of a local of the clause (issue #94), a row between two runs.
+// Z4C (ok): the closure captures a local of the clause by reference (issue 94), a multi row between two runs.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let c: Vec<u64> = Vec.new()
+            let k = |x: u64| {
+                let r = resume(x)
+                c.push(r)
+                r
+            }
+            let a = k(1)
+            let b = choose()
+            let d = if b { k(2) } else { k(3) }
+            print(c)
+            a + d
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

@@ -2837,7 +2837,8 @@ As built (plan stage R0z Z4, kont regions; `factgen/instantiate.rs`, `Inst::kont
   oracle A5 fails there, issue #97); R-AFTER (a `once` continuation, and
   the closure body names its environment after the `resume`: the facts move the whole
   environment local at the `resume`, because α of `e.i` is the root of `e`); and the rules
-  of each copy region.
+  of each copy region. After plan stage R0z Z4C-a (below), R-ROW-K, R-A5 and R-SITE find a
+  class that has rules of its own, and are no refusals.
 - The fact oracle runs the program with the region: the `Resume` is an op of the clause
   frame, so the clause frame waits there (A4) and A5 sees the clause run. New: with the
   fact oracle on, a clause frame resumes only the continuation of its own activation
@@ -2845,6 +2846,52 @@ As built (plan stage R0z Z4, kont regions; `factgen/instantiate.rs`, `Inst::kont
 - Not built: a dispatch in the mode of R0k-c1, a `multi` re-entry of a kont region. The
   runtime runs of `sim.run` and `with_timeout` are stage Z4b, and a resume point in a
   handled body inside the clause is stage Z4 Part B (below).
+
+As built (plan stage R0z Z4C-a, the new class of the kont regions; `factgen/instantiate.rs`,
+`Inst::old_gates`, `Inst::part_c`, `site_ok`, `single_live`):
+
+- The class. R-ROW-K, R-A5 and R-SITE of Z4 are not refusals now. They stay in the code
+  (`Inst::old_gates`, on the program of the pass, as on main) as the test of a class: a
+  clause for which one of them fires is in the new class. For each other clause the code of
+  main decides, with no change. The causes of the three gates are gone: after I94 a frame
+  copy maps the frame, the capture cells of each closure value in it and the continuation
+  record together, so the cell of the `Kont` capture holds the continuation of the
+  activation that runs the region in each copy; after O95 and O95b the fact oracle checks
+  A5 and A4 in copies. So no static A5 rule is built (path A of the design).
+- The rules of the new class (`Inst::part_c`, each on the source program `Inst::orig`; the
+  copies of the kont mode only repeat its call paths):
+  - R-SITE: the program is a binary; the handler is a handler of the source program (not
+    of a copy of a callee); its site is the body of a function, or a scope body of `main`
+    through scope bodies (`site_ok`; a site in a scope body of another function, a handled
+    body, a clause body, a closure body or a test body is a refusal); and the function of
+    the site is live one time at most (`single_live`: `main` with no parameters that no
+    code names; or a function that cannot run again while it runs, that no operand names
+    as a value, with a call, and each call in a chain of scope bodies and handled bodies
+    up to the body of a function that is `single_live` too; a clause body, a closure body,
+    a test body or a cycle in a chain is a refusal). A frame copy is not a second live
+    activation: it runs with its own mark, record and closure cells.
+  - R-ROW-ONCE: the continuation is `multi`. A copy shares the `Moved` cell of a `once`
+    closure, and W0503 rejects each program that runs such a closure after the row.
+  - R-PC-CLOCK, R-PC-UNWIND: no extern function `advance`, and no `on abort` function that
+    can wait (the predicates of R-RT-CLOCK and R-RT-UNWIND of Z4b; the late-timeout class of
+    issue #78).
+  - R-REC reads the source program in the new class.
+- Then R-AFTER and the rules of each copy region, as main. Census row 86
+  (`fd2_v2_closure_resume`, both tiers) gets a region and is in scope with no error.
+- The fact oracle. The region runs after a row of another handler, so each `resume` of it
+  runs in a copy of the clause frame. The frame-list check "fact oracle (kont region)"
+  tests the record at each `resume`, also in a copy (with the fix of I94 off,
+  `RunOptions::no_capture_copies`, it fails on row 86). A4 waits for the copy at the
+  `Resume` of the region (stage O95b, 8.5): with no region at the `resume` nodes A4 fails
+  on `fixes/r0z4c/a01`, `a02`, `a03`. A5 sees the copies (O95).
+- Probes (`fixes/r0z4c`): the bad and clean twins of a row between the make and the run,
+  two runs, the rest that performs the operation of the other handler (class 2 of issue
+  #95), a captured reference, the cross-copy twins (`a16` to `a20`: the bad twins keep the
+  W0301 of main at the same line; the clean twins come into scope with no error), the
+  forms of issue #95 (`a21` to `a27`, in scope with no static A5 rule); the `once` forms
+  (`r01` to `r05`, rejected at the lines of main); the refusals (`f01` to `f09`).
+- Not in this stage: a closure in a `Vec` (row 87, Z4C-b after Z3b); a site in a handled
+  body (`fixes/r0z4/rev_j2`, R-SITE).
 
 As built (plan stage R0z Z4b, runtime resume nodes; `factgen/instantiate.rs`,
 `Inst::resume_run`, `analysis::clause::runtime_resume`):
@@ -7784,8 +7831,36 @@ each shape (the `once` twin of each program passes the whole oracle).
   its place); the note of `weft run --fact-oracle` prints the first two. `COPY_NEGATIVE` is
   the switch of the fallback (only positive evidence of copies).
 - Gaps that stay, each for its own stage: A4 does not wait for a copied clause frame (stage
-  O95b); the task start check does not see copies (`t1_task_template` of the review fails it
-  on main).
+  O95b, built: below); the task start check does not see copies (`t1_task_template` of the
+  review fails it on main).
+
+**As built (stage O95b): A4 waits for a copied clause frame.** After a `multi` operation of
+another handler, the clause frame of a `multi` clause is a copy (`uid` 0), and the oracle
+does not follow a copy. Before the stage a copy waited at its `resume` only if its template
+waited when the continuation was taken (`FactOracle::copy_wait`). A copy that ran its own
+`resume` later did not wait, so A4 did not check the rest of the handled body across that
+`resume`. This is the whole run of a kont region after a row of another handler (plan stage
+R0z Z4C-a, 6.1).
+
+- The hook (`Machine::resume`): if the top frame at a `resume` is a copy, the oracle starts
+  its wait by the view of its IR location (`FactOracle::copy_wait_begin`): the clause
+  component of the body of the op `code.locs[pc - 1]`, and the `resume` nodes of the entry
+  nodes of that location (`copy_view`, the view of a tracked frame at the same place, as
+  O95). The key is a fresh value of `copy_keys` (copies share `uid` 0). The key goes to
+  `CodeFrame::wait`; the next op of the copy ends the wait and checks it
+  (`FactOracle::wait_end`), as for a tracked frame. An old key of the frame (from its
+  template) ends with no check: the frame went on since then.
+- Not for a runtime resume node (the top frame is the frame of the block) or a resume point
+  in a handled body (the top frame is the frame of the handled body): the component is not
+  a clause, so no wait starts. Each keeps its own hook.
+- Test counters: `copy_waits` (the waits of copies; the note of `weft run --fact-oracle`
+  prints it) and `wait_loc_mismatch` (a tracked clause frame at its `resume` whose `resume`
+  nodes differ from the view of a copy at its place: 0 on the probe sets).
+- Tests (`fact_oracle.rs`): the probes of `fixes/r0zo95b` (a reference of the clause into a
+  vector of an outer handled body, one or two rows before the `resume`, a copy that resumes
+  two times) make waits of copies and pass; with no region at the `resume` nodes
+  (`no_resume_region`) A4 fails at the copy. With the hook off both tests fail. The same
+  mutation fails A4 on the kont regions of Z4C-a (`fixes/r0z4c/a01`, `a02`, `a03`).
 
 **As built (F17.1): A4 of copies (ORACLE-GAP-2 of the second review of group D).** When a
 `multi` operation takes frames into its continuation, each frame `g` of the continuation

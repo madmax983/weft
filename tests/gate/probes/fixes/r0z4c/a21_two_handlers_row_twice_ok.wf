@@ -1,0 +1,22 @@
+// Plan stage R0z Z4C-a (ok): a form of issue #95. No static A5 rule (path A): the fact oracle checks A5 in copies (O95).
+// Review: two handlers only, as rows 86 and 87 (the multi handler in main, the other in a
+// callee). The callee performs the multi op before its handle and again in the handled body.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let b = choose()
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            k(10) + k(20)
+        }
+    } in {
+        let c = choose()
+        if c { pick() + 1 } else { 2 }
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run())
+    print(out)
+}

@@ -1,4 +1,4 @@
-// Plan stage R0z Z4 (ok, refusal R-ROW-K): a `multi` operation of a caller lies between the make and the runs. The program keeps the fallback.
+// Plan stage R0z Z4 (ok, refusal R-ROW-K of Z4): a `multi` operation of a caller lies between the make and the runs. After plan stage R0z Z4C-a the region is in the new class, and the `ir` pipeline checks the program.
 effect Choice { multi fn choose() -> bool }
 effect Pick { multi fn pick() -> u64 }
 fn run() -> u64 / Choice {
