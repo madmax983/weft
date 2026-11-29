@@ -12443,3 +12443,13 @@ files = ["tests/gate/probes/fixes/r0f/c27_cc_rc_thread.wf"]
 codes = ["W0401"]
 reason = "stage RCODE-P1 (issue #101, the parameter seeds): code of a caller runs its parameter in a `fork` branch, and the value captures an `Rc`. Both pipelines give W0401 at the value. The `ir` pipeline now also gives W0401 at the `fork` in the body of the code (line 6, column 28), because the instantiated facts of the closure body start the parameter with the value of its one call. The rejection of main stays"
 stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrcode/rv_g05_task_in_x_joined.wf",
+    "tests/gate/probes/fixes/r0zrcode/rv_h05_x_two_tasks_join.wf",
+]
+reason = "stage RCODE-P1, review probes: the code value `x` spawns a task on a scope of the maker and joins it, then `g` writes what the task read. The task ends before the write. Both are clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle; with the join dropped, the oracle reports a data race on each seed. The old W0312 is a false positive. Main has them in scope and accepts them too; a value that starts a task gives no parameter seed, so the verdict of main stays"
+signed_by = "review agent, stage RCODE-P1 (independent)"
+stage = "R0z"

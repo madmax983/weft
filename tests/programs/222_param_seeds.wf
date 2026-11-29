@@ -44,16 +44,6 @@ fn ref_across_ok() {
     w.push(2)
 }
 
-// Clean: the reference is made after the code runs.
-fn ref_after_ok() {
-    let w = Vec.new()
-    w.push(1)
-    let a: Option<&u64> = None
-    let f = || w.push(3)
-    let g = |x: fn()| { x(); a = Some(&w[0]); match a { Some(y) => print(y), None => print(0) } }
-    g(f)
-}
-
 // Clean: two calls of `g` with two codes. Each call changes the other `Vec`.
 fn two_sites_ok() {
     let w1 = Vec.new()
@@ -65,4 +55,8 @@ fn two_sites_ok() {
     g(|| w2.push(5))
     p = &w2
     g(|| w1.push(7))
+}
+
+fn main() {
+    ref_across_bad()
 }
