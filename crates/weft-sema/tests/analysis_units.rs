@@ -2477,7 +2477,7 @@ mod copy_env {
     }
 
     /// The refusals: a closure that a callee gives back on one of two paths
-    /// (`a01`), a closure in a `Vec` (`a02`), a field that a callee can write
+    /// (`a01`), a field that a callee can write
     /// through a borrow (`a03`), a local that a scope body, a clause or a
     /// task writes (`u12` to `u14`), a `once` closure (`o01`), and a closure
     /// that writes its capture. Each run keeps the summary of the closure.
@@ -2504,11 +2504,9 @@ mod copy_env {
         // of the same closure) and `o01` (a `once` closure) get a copy:
         // `a_second_write_with_a_copy_of_the_same_closure_gets_a_region`. From
         // plan stage R0z Z6, `a01` gets a dispatch (`r0z6::`).
-        for name in [
-            "a02_vec_same_id_bad.wf",
-            "a03_put_fns_bad.wf",
-            "u14_task_bad.wf",
-        ] {
+        // From plan stage R0z Z3b, `a02` (a `Vec` of one closure) gets slot
+        // regions (`r0z3b::`).
+        for name in ["a03_put_fns_bad.wf", "u14_task_bad.wf"] {
             srcs.push((name.to_string(), probe("fixes/r0kb2", name)));
         }
         for (name, src) in srcs {
@@ -2702,6 +2700,209 @@ mod r0z3 {
         assert_eq!(u.reason, weft_sema::factgen::handlers::REST_NOT_FOUND);
         let (_, ok) = full(&a, &b);
         assert!(ok);
+    }
+}
+
+/// Plan stage R0z Z3b: a heap slot whose values are all one closure
+/// (`docs/ir.md` 6.1, "As built (plan stage R0z Z3b)").
+mod r0z3b {
+    use weft_ir::verify::{verify_program, Rule};
+    use weft_ir::Program;
+    use weft_sema::factgen::instantiate::instantiate;
+    use weft_sema::irbuild::Built;
+
+    /// The analysis of `src` and its IR.
+    fn built(src: &str) -> (weft_sema::Analysis, Built) {
+        let prelude = weft_sema::prelude_unit().unwrap_or_else(|e| panic!("{}", e.message));
+        let file = weft_syntax::parse_file(src).unwrap_or_else(|e| panic!("{}", e.message));
+        let units = vec![
+            prelude,
+            weft_sema::Unit {
+                name: String::new(),
+                file,
+                is_std: false,
+            },
+        ];
+        let a = weft_sema::analyze(&units, weft_sema::Options::default());
+        let b = weft_sema::irbuild::build(&a);
+        (a, b)
+    }
+
+    /// The text of probe `name` of `dir` in `tests/gate/probes/fixes`.
+    fn probe(dir: &str, name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes")
+            .join(dir)
+            .join(name);
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    /// The program with the copies of `b`, and true if it has full facts
+    /// (with the weak form if the copies allow it).
+    fn full(a: &weft_sema::Analysis, b: &Built) -> (Program, weft_ir::TyTable, bool) {
+        let inst = instantiate(b).expect("a copy");
+        let _weak = inst
+            .weak_ok
+            .then(weft_sema::analysis::transfer::WeakRowOps::enter);
+        let ok = weft_sema::factgen::components(a, &inst.built).is_ok();
+        (inst.built.program, inst.built.tys, ok)
+    }
+
+    /// True if the copies of `src` make no slot region.
+    fn no_slot(src: &str) -> bool {
+        let (_, b) = built(src);
+        instantiate(&b).is_none_or(|i| i.built.program.regions.iter().all(|r| r.slot.is_none()))
+    }
+
+    /// Rows 47 and 48: each run of an element of the `Vec` of `a02` gets a
+    /// slot region that names both copies of the closure of `mk`. Each region
+    /// reads the captures through its environment local, is not `sole`, and
+    /// names the `Vec` local; the program verifies (V25) and has full facts.
+    #[test]
+    fn each_run_of_an_element_of_a02_gets_a_slot_region_with_both_closures() {
+        for name in ["a02_vec_same_id_ok.wf", "a02_vec_same_id_bad.wf"] {
+            let (a, b) = built(&probe("r0kb2", name));
+            let (p, tys, ok) = full(&a, &b);
+            let slots: Vec<_> = p.regions.iter().filter(|r| r.slot.is_some()).collect();
+            assert_eq!(slots.len(), 2, "{name}");
+            for r in &slots {
+                assert_eq!(r.also.len(), 1, "{name}");
+                assert!(
+                    r.env_local.is_some() && !r.sole && r.kont.is_none(),
+                    "{name}"
+                );
+                assert_eq!(r.slot, slots[0].slot, "{name}");
+                assert!(r.env_fns.is_empty(), "{name}");
+            }
+            assert_ne!(slots[0].value.local, slots[1].value.local, "{name}");
+            let broken = verify_program(&p, &tys);
+            assert!(
+                broken.iter().all(|x| x.rule == Rule::UnwindOrder),
+                "{name}: {broken:?}"
+            );
+            assert!(ok, "{name}: no full facts");
+        }
+    }
+
+    /// One push (`s01`), and one closure read two times (`w2`): a slot region
+    /// with no other closure.
+    #[test]
+    fn a_vec_of_one_closure_value_gets_a_slot_region_with_no_other_closure() {
+        for name in ["s01_one_push_ok.wf", "w2_inplace_two_reads_ok.wf"] {
+            let (a, b) = built(&probe("r0z3b", name));
+            let (p, _, ok) = full(&a, &b);
+            let slots: Vec<_> = p.regions.iter().filter(|r| r.slot.is_some()).collect();
+            assert!(!slots.is_empty(), "{name}");
+            assert!(slots.iter().all(|r| r.also.is_empty()), "{name}");
+            assert!(ok, "{name}");
+        }
+    }
+
+    /// Each refusal of the stage makes no slot region: R-SLOT-LOOP (`r01`),
+    /// R-SLOT-JOIN (`r02`, `r03`, `r09`, `r11`, `n3`), R-SLOT-MULTI (`r04`,
+    /// `m2`), R-SLOT-FORM (`r05`, `r06`, `r12`, the user type `Vec` of `m1`),
+    /// R-SLOT-ORDER (`r07`, `r08`, `x4`), R-SLOT-FRESH (`s03_ok`, `r13`).
+    #[test]
+    fn a_refused_slot_gets_no_slot_region() {
+        for name in [
+            "r01_loop_push_ok.wf",
+            "r02_perform_between_ok.wf",
+            "r03_clause_keeps_ok.wf",
+            "r04_multi_ok.wf",
+            "r05_borrow_ok.wf",
+            "r06_scope_names_ok.wf",
+            "r07_push_after_run_ok.wf",
+            "r08_branch_push_ok.wf",
+            "r09_two_vecs_ok.wf",
+            "r11_result_kept_ok.wf",
+            "r12_len_loop_ok.wf",
+            "x4_same_block_order_ok.wf",
+            "s03_change_before_ok.wf",
+            "r13_change_between_pushes_ok.wf",
+            "m1_user_vec_ok.wf",
+            "m2_lib_multi_ok.wf",
+            "n3_nested_perform_ok.wf",
+        ] {
+            assert!(no_slot(&probe("r0z3b", name)), "{name}");
+        }
+    }
+
+    /// The weak form: the closure in the `Vec` of `k2` performs only an
+    /// operation with no function value, so main checks the program in
+    /// scope. The stage makes no slot region, so its IR does not change.
+    #[test]
+    fn a_closure_with_no_weak_form_in_a_vec_gets_no_slot_region() {
+        let (_, b) = built(&probe("r0z3b", "k2_inscope_tick_ok.wf"));
+        let inst = instantiate(&b).expect("a copy");
+        assert!(inst.built.program.regions.iter().all(|r| r.slot.is_none()));
+        let text = weft_ir::print::print_program(&inst.built.program, &inst.built.tys);
+        assert!(!text.contains(", slot _"));
+    }
+
+    /// No program of the kont mode changes in this stage: the clause of
+    /// `fd2_v3` (census row 87) keeps a closure that resumes in a `Vec`. It
+    /// gets no slot region.
+    #[test]
+    fn a_kont_program_gets_no_slot_region() {
+        let src = "effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn body() -> u64 / Pick { pick() + 1 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let b = choose()
+            let k = v[0]
+            if b { 0 } else { k(10) }
+        }
+    } in body()
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}
+";
+        assert!(no_slot(src));
+    }
+
+    /// V25: a slot region whose slot is not a `Vec` of the type of the value
+    /// breaks the rule `BadSlot`.
+    #[test]
+    fn a_slot_region_with_a_bad_slot_breaks_v25() {
+        let (a, b) = built(&probe("r0kb2", "a02_vec_same_id_ok.wf"));
+        let (mut p, tys, _) = full(&a, &b);
+        let r = p
+            .regions
+            .iter_mut()
+            .find(|r| r.slot.is_some())
+            .expect("a slot region");
+        r.slot = Some(r.value.local);
+        let broken = verify_program(&p, &tys);
+        assert!(broken.iter().any(|x| x.rule == Rule::BadSlot), "{broken:?}");
+        assert_eq!(Rule::BadSlot.number(), 25);
+    }
+
+    /// V25: a slot region whose value is not a whole local breaks the rule
+    /// `BadSlot`.
+    #[test]
+    fn a_slot_region_whose_value_has_a_projection_breaks_v25() {
+        let (a, b) = built(&probe("r0kb2", "a02_vec_same_id_ok.wf"));
+        let (mut p, tys, _) = full(&a, &b);
+        assert!(!verify_program(&p, &tys)
+            .iter()
+            .any(|x| x.rule == Rule::BadSlot));
+        let r = p
+            .regions
+            .iter_mut()
+            .find(|r| r.slot.is_some())
+            .expect("a slot region");
+        r.value
+            .proj
+            .push(weft_ir::Proj::Field(weft_ir::FieldIdx(0)));
+        let broken = verify_program(&p, &tys);
+        assert!(broken.iter().any(|x| x.rule == Rule::BadSlot), "{broken:?}");
     }
 }
 

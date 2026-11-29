@@ -1,0 +1,73 @@
+// Plan stage R0z Z3b: a run of an element of a `Vec` whose elements are all
+// closures of one function. Each run gets a slot region: a copy of the
+// closure body that reads the captures of the element through its
+// environment local. The facts of the clause of `Run` at the run node of one
+// region do not get the uses of the locals of another region of the same
+// `Vec` (the slot filter). The probes `tests/gate/probes/fixes/r0z3b/` run
+// these forms with `main`.
+
+effect Run { fn run(g: fn()) }
+
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+
+// The second closure reads `b`. The program clears `b` before the read of
+// the second element: the `Vec` points into `b[]`.
+fn clears_before_run() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        let f0 = fs[0]
+        f0()
+        b.clear()
+        let f1 = fs[1] //~ W0301 old:
+        f1()
+    }
+}
+
+// Both runs come before the clear of `b`. The local of the second region has
+// no value at the first run: no error.
+fn clears_after_runs() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+        b.clear()
+    }
+}
+
+// One closure made in place, read two times.
+fn in_place() {
+    let a = Vec.new()
+    a.push(3)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let r = &a[0]
+        let fs = Vec.new()
+        fs.push(|| run(|| print(r)))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[0]   //~ old: W0302
+        f1()
+    }
+    a.clear()
+}
+
+fn main() {
+    clears_after_runs()
+    in_place()
+}

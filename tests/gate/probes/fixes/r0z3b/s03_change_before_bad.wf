@@ -1,0 +1,22 @@
+// Plan stage R0z Z3b, the bad twin of s03: the change of `b` comes after the pushes, so
+// R-SLOT-FRESH does not refuse the slot. W0301 in scope.
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Vec.new()
+    b.push(2)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&b[0]))
+        b.clear()
+        b.push(5)
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+    }
+}

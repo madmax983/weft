@@ -11029,13 +11029,6 @@ reason = "stage R0k-b2 (probes of the design review of B1', in scope with the en
 stage = "R0k"
 
 [[entry]]
-class = "open-old"
-files = ["tests/gate/probes/fixes/r0kb2/a02_vec_same_id_bad.wf"]
-finding = "R0z3-HEAP-SLOT"
-reason = "plan stage R0z Z3 (part b, not built): the run of the closure gets no copy, and the program keeps the C2 fallback; the old pipeline misses the fault. The closure is in a `Vec` (a heap slot is not on the way of the value). A design of part b (each value that goes into the `Vec` is a copy of the same closure) gives the copies, but the clean twin `a02_vec_same_id_ok` then gets a false W0301: the parameter of the clause that runs at two nodes joins the values of both runs (the program with two locals, `r0z/z3/t/clause_join_fp.wf`, has that false W0301 with main too; issue #79). The R0k-b2 entry `R0kB2-STAYS` goes: e04b, u12 and u13 are rejected in scope (`docs/plan/core-ir.md`, \"Z3 as built\")"
-stage = "R0z"
-
-[[entry]]
 class = "sig"
 parts = ["op_fns", "op_effects", "pins", "raises", "named", "task_effects", "ret", "ret_refs", "task_runs", "repeats", "reaches", "reach_repeats", "tasks"]
 files = [
@@ -12462,3 +12455,50 @@ files = ["tests/gate/probes/fixes/r0zo97b/r1_h1_param_norow_calm_ok.wf"]
 reason = "stage R0z O97B, the rule of stage C1 (issue 57, group N2): `outer` runs the parameter `g: fn(u64)` with no row through `apply` under a local clause of Tick that clears a borrowed vector. A function item runs with the handlers of the call (D-FNVAL-ROW), so a caller that gives `work` faults (the bad twins `r3_h1w_*`, `r3red_h1w_*`, which main misses through `apply`). Main gives the same W0301 on the direct form `g(1)`. The caller gives `calm`, so the run is clean"
 signed_by = "review agent, stage R0z O97B (gate lens): `outer` runs the open-row parameter `g` through `apply` under a local Tick clause that clears the borrowed `v`; by D-FNVAL-ROW a caller that gives `work` faults (h1w twins: dangling read in all 12 runs, W0301 from ir); main gives the same W0301 on the direct `g(1)` form; an existing W0301, not a precision loss (precedent C1, issue 57, group N2); `calm` runs clean with seeds 1-4 x workers 1,2,4"
 stage = "R0z O97B"
+
+# Plan stage R0z Z3b: a heap slot whose values are all one closure
+# (docs/plan/core-ir.md, "Z3b as built").
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/218_vec_slots.wf"]
+codes = ["W0301", "W0302"]
+reason = "plan stage R0z Z3b: the corpus program of the stage. In `clears_before_run` the `ir` pipeline gives W0301 at the read of the second element after the clear of `b` (line 28; the `Vec` points into `b[]`); the old pipeline misses the captures of a closure that a callee gives back and gives no error there. In `in_place` the old pipeline gives a false W0302 at the second read of `fs[0]` (line 64: it takes the read of an element of a `Vec` of closures as a move); the `ir` pipeline is in scope with no error there, and the program runs clean"
+stage = "R0z"
+
+[[entry]]
+class = "open-old"
+files = [
+    "tests/gate/probes/fixes/r0z3b/r01_loop_push_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r02_perform_between_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r07_push_after_run_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r08_branch_push_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r09_two_vecs_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r11_result_kept_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r13_change_between_pushes_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/x4_same_block_order_bad.wf",
+]
+finding = "R0z3b-SLOT-REFUSAL"
+reason = "plan stage R0z Z3b, the bad twins of the refusal probes of the slot rules (R-SLOT-LOOP r01, R-SLOT-JOIN r02, r09, r11, R-SLOT-ORDER r07, r08, x4, R-SLOT-FRESH r13): the rule refuses the slot region, so the program keeps the fallback of main (a function value that an operation gives to a handler, F14). The run faults, and the old pipeline misses it: an old hole of main (issue #78), the same with main. Each form closes when its refusal gets a precise rule"
+stage = "R0z"
+
+[[entry]]
+class = "moved"
+files = ["tests/gate/probes/fixes/r0z3b/w1_inplace_bad.wf"]
+codes = ["W0301"]
+reason = "plan stage R0z Z3b: a closure made in place in the push, and its referent changes before the run. Both pipelines give W0301. The old pipeline gives it at line 14 (the run of the element), the `ir` pipeline at line 11 (the change of the referent, where the run faults). Main has the program in the fallback with the W0301 of the old pipeline"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z3b/w2_inplace_two_reads_bad.wf"]
+codes = ["W0302"]
+reason = "plan stage R0z Z3b: one closure made in place, read from the `Vec` two times, and its referent changes between the runs. Both pipelines give W0301: the old pipeline at line 16 (the second run), the `ir` pipeline at line 15 (the read of `fs` after the change). The old pipeline also gives W0302 (`fs` used after it was moved) at line 15, the same false W0302 that it gives on the clean twin `w2_inplace_two_reads_ok` (a second copy of one element): the `ir` pipeline does not give it. Main has the program in the fallback with the codes of the old pipeline"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z3b/w2_inplace_two_reads_ok.wf"]
+reason = "plan stage R0z Z3b: clean on every run (no input, a constant index, and the clear after both runs; it prints `1 1` on both engines and with the fact oracle). The old W0302 is the closure-copy false positive of docs/ir.md (a second copy of a function value that is not `once` is no move). Its bad twin faults and gets W0301 in scope"
+signed_by = "review agent, stage R0z Z3b (independent)"
+stage = "R0z"

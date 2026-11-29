@@ -1,0 +1,25 @@
+// Plan stage R0z Z3b (a refusal, R-SLOT-FORM: the identity of the prelude `Vec`): a user
+// extern type named `Vec` with extern `new` and `push` and the a02 form. It is not the
+// `Vec` of the prelude (`Lang::Vec`), so the run gets no slot region. The type check
+// accepts it; the run fails at the read of an element (the user type has no elements).
+extern type Vec<T> { elem: unstable }
+impl<T> Vec<T> {
+    extern fn new() -> Vec<T>
+    extern fn push(self, x: T)
+}
+effect Run { fn run(g: fn()) }
+fn mk(r: &u64) -> fn() / Run { || run(|| print(r)) }
+fn main() {
+    let a = 1
+    let b = 2
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a))
+        fs.push(mk(&b))
+        let f0 = fs[0]
+        f0()
+        let f1 = fs[1]
+        f1()
+    }
+}
