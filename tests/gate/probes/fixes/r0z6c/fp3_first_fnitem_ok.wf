@@ -1,0 +1,25 @@
+// R0z Z6C probe of the design review (ok, R-PC-CALLARM): the first value is a
+// closure of `mk_box` that pushes to the `Vec` of its parameter; a put on each
+// branch replaces it. The program keeps the fallback. No error.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box(w: &Vec<i64>) -> Bx { Bx { f: || w.push(2) } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box(&v)
+        if v.len() > 5 { put_fns(&b, || run(noop)) } else { put_fns(&b, || run(noop)) }
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

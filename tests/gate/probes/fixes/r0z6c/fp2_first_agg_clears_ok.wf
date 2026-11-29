@@ -1,0 +1,26 @@
+// R0z Z6C probe of the design review (ok, an old false positive): the first value
+// of `b.f` is a closure of `outer` that clears `v`, and the put always replaces it.
+// The write through the reference is a weak update, so both values reach the run.
+// The old pipeline gives W0301 (a false positive), and the part view gives the same
+// W0301 in scope. The run has no fault.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = Bx { f: || v.clear() }
+        put_fns(&b, || run(noop))
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

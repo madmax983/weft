@@ -1,0 +1,24 @@
+// R0z Z6C refusal probe (bad, R-PC-MOVE: a closure that names the local): the
+// closure of the put captures `b` and gives `b.f` to `run`. The program keeps the
+// fallback, which rejects it (W0301).
+effect Run { fn run(g: fn() / Run) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { v.clear()
+        resume(()) } } in {
+        let b = mk_box()
+        put_fns(&b, || run(b.f))
+        let r = &v[0]
+        handle Run { fn run(g) { g()
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

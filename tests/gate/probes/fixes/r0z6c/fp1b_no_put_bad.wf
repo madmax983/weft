@@ -1,0 +1,13 @@
+// R0z Z6C probe of the design review (bad): the closure of `mk_box` clears `v`,
+// with no put. In scope on main: W0301 (the old pipeline misses it); no change.
+struct Bx { f: fn() }
+fn mk_box(v: &Vec<i64>) -> Bx { Bx { f: || v.clear() } }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let b = mk_box(&v)
+    let r = &v[0]
+    let c = b.f
+    c()
+    print(r)
+}

@@ -1,0 +1,27 @@
+// R0z Z6C probe (ok): one put through `put_fns` and one write through a local
+// reference `p`. The dispatch has three arms. In scope with the part view, no
+// error.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box() -> Bx { Bx { f: || print(1) } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        put_fns(&b, || run(noop))
+        let p = &b
+        p.f = || run(|| print(2))
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }
