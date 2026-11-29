@@ -1,0 +1,23 @@
+// Stage O95b (ok): a copy of a `multi` clause frame resumes two times after the `multi` operation of
+// the outer handler. The copy waits at each `resume`. The second `resume` runs a copy of the
+// continuation of `peek` again; it clears its copy of the vector.
+struct Entity { hp: u64 }
+effect Peek { multi fn peek(e: &Entity) }
+effect Choice { multi fn choose() -> bool }
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let local: Vec<Entity> = Vec.new()
+        local.push(Entity { hp: 3 })
+        handle Peek { fn peek(e) {
+                print(e.hp)
+                let b = choose()
+                resume(())
+                resume(())
+                print(b)
+            } } in {
+            peek(&local[0])
+            local.clear()
+            print(local.len())
+        }
+    }
+}

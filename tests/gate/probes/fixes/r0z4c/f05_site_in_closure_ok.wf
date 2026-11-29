@@ -1,0 +1,22 @@
+// Plan stage R0z Z4C-a (ok, refusal R-SITE, `single_live`): a closure body calls the site function
+// `run`. The chain of the call meets a closure body. The program keeps the fallback.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn body() -> u64 / Pick { pick() + 1 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = choose()
+            if b { 0 } else { k(10) + k(20) }
+        }
+    } in body()
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let g = || run()
+        out.push(g())
+    }
+    print(out)
+}

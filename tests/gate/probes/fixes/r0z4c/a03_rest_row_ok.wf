@@ -1,0 +1,27 @@
+// Plan stage R0z Z4C-a (ok): the twin of `a03_rest_row_bad`.
+// Z4C (ok): the rest performs the multi op of the caller while the clause waits at its first run; the second run is in the copy. The rest of the second run clears a vector of the function that a reference of the clause points into.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let p = &w[0]
+            let a = k(1)
+            let b = k(2)
+            a * 10 + b
+        }
+    } in {
+        let x = pick()
+        let c = choose()
+        if x == 2 { w.clear() }
+        if c { x } else { x + 4 }
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

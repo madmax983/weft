@@ -1,0 +1,26 @@
+// Plan stage R0z Z4C-a (bad): a `multi` row of a caller between the make and the run. W0301.
+// Z4C (bad): a multi row between the make and the run; the rest clears a vector of the function (a shared place) that a reference of the clause points into.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let p = &w[0]
+            let b = choose()
+            let a = if b { 0 } else { k(10) }
+            p + a
+        }
+    } in {
+        let x = pick()
+        if x == 10 { w.clear() }
+        x
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

@@ -548,6 +548,21 @@ the counts.
   their notes. The verdicts change on the probes of the stage and on two files of tier 1
   that lose a W0705 and keep their W0314 (`c15_serve_handler`, `k2_http_user_effect_closure`).
 
+## O95b and Z4C-a (as built)
+
+- O95b (the fact oracle: a copy of a clause frame waits at its `resume`, A4) closes no row
+  and changes no pipeline: `docs/plan/core-ir.md`, "O95b as built".
+- Z4C-a (the kont regions of the class that R-ROW-K, R-A5 and R-SITE find) closes row 86
+  (`fd2_v2_closure_resume`) in tier 1 and its copy in tier 2: `docs/plan/core-ir.md`,
+  "Z4C-a as built". In scope, no error, the fact oracle passes.
+- Tier 1 (`check --reasons` on the list of the manifest of main and the new files): of the
+  7150 files of main (18ca973), 575 fallbacks with main and 564 with the stage. The 11 files that
+  leave: row 86, `fixes/r0z4` `t02`, `rev_r01`, `rev_r02`, `rev_r04`, `rev_r05` (two),
+  `rev_r06`, `fixes/r0zi94` `e01`, `r30`, and `multi_closure_caps`. No file goes into the
+  fallback. Of the new files, the probes `a*` of `fixes/r0z4c`, `tests/programs/221` and the
+  probes of `fixes/r0zo95b` are in scope; the probes `f*` keep the fallback.
+- Row 87 (`fd2_v3`) stays: a closure in a `Vec` in the kont mode (Z4C-b).
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -665,7 +680,7 @@ the counts.
 | 83 | `fixes/r0kc/c08_nested_ok.wf` | D1 | D1a refusal: a body inside the clause (clean twin) | clean | no fault | clean | yes | Z4 Part B (closed) |
 | 84 | `fixes/r0kc/c09_field_bad.wf` | D1 | D1a refusal: the closure goes through a field | W0301 | fault | rejected | yes | Z4 (closed) |
 | 85 | `fixes/r0kc/c09_field_ok.wf` | D1 | D1a refusal: a field (clean twin) | clean | no fault | clean | yes | Z4 (closed) |
-| 86 | `verify/s5/R2c: .../p/fd2_v2_closure_resume.wf` | D1 | D1a in a `multi` clause: a perform between, two runs | clean | no fault | clean | no | Z4 (open: R-ROW-K; I94 removes the engine cause, "I94 (as built)") |
+| 86 | `verify/s5/R2c: .../p/fd2_v2_closure_resume.wf` | D1 | D1a in a `multi` clause: a perform between, two runs | clean | no fault | clean | no | Z4C-a (closed: in scope, no error; "Z4C-a (as built)") |
 | 87 | `verify/s5/R2c: .../p/fd2_v3_vec_of_closures.wf` | D1 | D1a through a `Vec` (heap slot), a perform between | clean | no fault | clean | no | Z4 (open: R-ROW-K and Z3 part b; I94 removes the engine cause, "I94 (as built)") |
 | 88 | `verify/s5/R2c: .../p/rr3_v19_sim_run_closure.wf` | D1 | runtime run: `resume` in the block of `sim.run` | clean | no fault | clean | no | Z4b (closed) |
 | 89 | `verify/s5/R2c: .../p/rr3_v20_with_timeout.wf` | D1 | runtime run: `resume` in the block of `with_timeout` | clean | no fault | clean | no | Z4b (closed) |

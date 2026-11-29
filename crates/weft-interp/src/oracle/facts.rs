@@ -248,6 +248,13 @@ pub struct FactReport {
     /// The tracked frames of A5 whose nodes differ from the view of a copy
     /// at the same place (stage O95). A test counter.
     pub clause_loc_mismatch: u64,
+    /// The copies of clause frames that wait at their `resume` by the view
+    /// of their IR location (A4, stage O95b).
+    pub copy_waits: u64,
+    /// The tracked clause frames at their `resume` whose `resume` nodes
+    /// differ from the view of a copy at the same place (stage O95b). A test
+    /// counter.
+    pub wait_loc_mismatch: u64,
 }
 
 /// What the IR of a run gives the fact oracle: the IR and the components.
@@ -2567,22 +2574,7 @@ impl FactOracle {
         if !comp.clause || nodes.is_empty() {
             return;
         }
-        let mut refs = Vec::new();
-        for (s, cell) in slots.iter().enumerate() {
-            let (Some(cell), Some(&l)) = (cell, code.slot_locals.get(s)) else {
-                continue;
-            };
-            let l = LocalId(l);
-            if !comp.of_local.contains_key(&l) {
-                continue;
-            }
-            let Ok(x) = heap.slot(*cell) else {
-                continue;
-            };
-            let mut out = Vec::new();
-            refs_of(heap, &x.val, &mut Vec::new(), &[], false, 0, &mut out);
-            refs.extend(out.into_iter().map(|t| (t, l)));
-        }
+        let refs = local_refs(comp, code, slots, heap);
         if refs.is_empty() {
             return;
         }
@@ -2596,6 +2588,105 @@ impl FactOracle {
             names: None,
         };
         self.add_wait(uid, w);
+    }
+
+    /// The `resume` nodes of A4 for a copied clause frame whose last op is at
+    /// `pc - 1` of `code` (stage O95b): the component and the `resume` nodes
+    /// of the entry nodes of the IR location. `None` if the location has no
+    /// clause component or no `resume` node.
+    fn copy_wait_view(&self, code: &Code, pc: usize) -> Option<(usize, Vec<NodeId>)> {
+        let loc = pc.checked_sub(1).and_then(|p| code.locs.get(p))?;
+        let (ci, nodes) = self.copy_view(&ClauseFrame {
+            uid: 0,
+            at: Some((loc.body, loc.block, loc.stmt)),
+            over: Over::Top,
+        })?;
+        let comp = self.comps.get(ci)?;
+        let nodes: Vec<NodeId> = nodes
+            .into_iter()
+            .filter(|&n| comp.kind_of(n) == "resume" && comp.label_of(n) == "resume")
+            .collect();
+        (comp.clause && !nodes.is_empty()).then_some((ci, nodes))
+    }
+
+    /// The test of the view of O95b on a tracked clause frame `uid` at its
+    /// `resume`, whose last op is at `pc - 1` of `code`: the view of a copy
+    /// at that place must have the component and the `resume` nodes of the
+    /// frame. Each difference counts in `wait_loc_mismatch`.
+    pub fn check_wait_view(&mut self, uid: u64, code: &Code, pc: usize) {
+        let Some(fr) = self.frames.get(&uid) else {
+            return;
+        };
+        let Some(comp) = self.comps.get(fr.comp) else {
+            return;
+        };
+        if !comp.clause {
+            return;
+        }
+        let mut mine: Vec<NodeId> = comp
+            .group(&fr.cur)
+            .into_iter()
+            .filter(|&n| comp.kind_of(n) == "resume" && comp.label_of(n) == "resume")
+            .collect();
+        if mine.is_empty() {
+            return;
+        }
+        mine.sort();
+        let view = self.copy_wait_view(code, pc).map(|(ci, mut ns)| {
+            ns.sort();
+            (ci, ns)
+        });
+        if view != Some((fr.comp, mine)) {
+            self.report.wait_loc_mismatch += 1;
+        }
+    }
+
+    /// A4 of a copied clause frame (stage O95b): a copy (no `uid`) of a
+    /// clause frame in a `multi` continuation runs its `resume`, and waits
+    /// there while the rest of the handled body runs. The frame has the code
+    /// `code`, its last op is at `pc - 1`, and it has the cells `slots`.
+    /// The oracle does not follow the copy, so the view comes from the IR
+    /// location of the op, as the view of a tracked frame at the same place
+    /// (`copy_view`): the `resume` nodes of the entry nodes of the
+    /// location. The old key `old` of the frame (a wait that the copy got
+    /// from its template, [`Self::copy_wait`]) ends with no check: the frame
+    /// went on since then. Returns the new key (a fresh value: copies share
+    /// the `uid` 0), or 0 if the frame does not wait (no clause component,
+    /// no `resume` node, or no reference in a local).
+    pub fn copy_wait_begin(
+        &mut self,
+        old: u64,
+        (code, pc, slots): (&Code, usize, &[Option<CellId>]),
+        heap: &Heap,
+        task: usize,
+    ) -> u64 {
+        if old != 0 {
+            self.drop_wait(old);
+        }
+        let Some((ci, nodes)) = self.copy_wait_view(code, pc) else {
+            return 0;
+        };
+        let Some(comp) = self.comps.get(ci) else {
+            return 0;
+        };
+        let refs = local_refs(comp, code, slots, heap);
+        if refs.is_empty() {
+            return 0;
+        }
+        self.report.copy_waits += 1;
+        self.copy_keys += 1;
+        let key = self.copy_keys;
+        let w = Wait {
+            comp: ci,
+            nodes,
+            task,
+            uid: 0,
+            refs,
+            hits: Vec::new(),
+            names: None,
+        };
+        self.add_wait(key, w);
+        key
     }
 
     /// The view of A5 of a code frame at its IR location (stage O95): the
@@ -4889,6 +4980,34 @@ fn part_value<'v>(v: &'v Value, steps: &[weft_sema::analysis::PathStep]) -> Opti
         };
     }
     Some(v)
+}
+
+/// The references that the locals of a frame of component `comp` hold: for
+/// each slot of `code` whose local the component knows, the references in
+/// the value of its cell in `heap`, with the local (A4).
+fn local_refs(
+    comp: &Comp,
+    code: &Code,
+    slots: &[Option<CellId>],
+    heap: &Heap,
+) -> Vec<(Target, LocalId)> {
+    let mut refs = Vec::new();
+    for (s, cell) in slots.iter().enumerate() {
+        let (Some(cell), Some(&l)) = (cell, code.slot_locals.get(s)) else {
+            continue;
+        };
+        let l = LocalId(l);
+        if !comp.of_local.contains_key(&l) {
+            continue;
+        }
+        let Ok(x) = heap.slot(*cell) else {
+            continue;
+        };
+        let mut out = Vec::new();
+        refs_of(heap, &x.val, &mut Vec::new(), &[], false, 0, &mut out);
+        refs.extend(out.into_iter().map(|t| (t, l)));
+    }
+    refs
 }
 
 /// The references in value `v` (the move path of `v` is `at`), not in the

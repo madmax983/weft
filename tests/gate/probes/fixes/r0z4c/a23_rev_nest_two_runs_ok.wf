@@ -1,0 +1,16 @@
+// Plan stage R0z Z4C-a (ok): a form of issue #95. No static A5 rule (path A): the fact oracle checks A5 in copies (O95).
+// Review: the reverse nest in main. Two runs of the kont closure (no copy of R0k-c1).
+effect Tick { multi fn tick() -> u64 }
+effect Look { fn look() }
+effect Mid { fn mid() }
+fn main() {
+    let r = handle Tick { fn tick() { let k = |x: u64| resume(x)
+            k(1) + k(2) } } in {
+        handle Look { fn look() { resume(()) } } in {
+            let t = tick()
+            handle Mid { fn mid() { resume(()) } } in { look() }
+            t
+        }
+    }
+    print(r)
+}
