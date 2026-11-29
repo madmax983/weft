@@ -1,0 +1,21 @@
+// o96 probe (bad, form 1): as s08 ok, but the outer clause clears `v` while the rest of the inner handled body holds a reference. W0301.
+effect Tick { multi fn tick() }
+effect Log { fn log() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Log { fn log() { v.clear()
+            resume(()) } } in {
+        handle Tick { fn tick() {
+                scope { s =>
+                    resume(())
+                }
+                log()
+                resume(())
+            } } in {
+            let r = &v[0]
+            tick()
+            print(r + 1)
+        }
+    }
+}

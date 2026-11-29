@@ -2176,3 +2176,280 @@ fn a_closure_body_that_runs_and_never_runs_for_the_facts_fails_the_fact_oracle()
         );
     }
 }
+
+/// The probes of the scope resumes (plan stage R0z Z5, `fixes/r0z5`) and of
+/// issue #96 (`fixes/o96`). Each probe that the `ir` pipeline checks runs
+/// with no failure of the fact oracle (a bad probe can fault in the memory
+/// oracle). The site of a clause frame changes at the resume event (stage
+/// O96), and each event is at a `handle`, a `resume`, a runtime resume node
+/// or a `scope`. In `n05_callee_perform_handle_before_ok` a callee of the
+/// handled body performs, so the clause frame has no known site and A3 does
+/// not check its code (an old limit).
+#[test]
+fn the_probes_of_the_scope_resumes_pass_the_fact_oracle() {
+    let probes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut checked = 0;
+    let mut flips = 0;
+    for set in ["r0z5", "o96"] {
+        for p in programs(&probes.join(set)) {
+            let src = fs::read_to_string(&p).unwrap();
+            let c = check(&src);
+            if c.ir.is_none() {
+                continue;
+            }
+            let r = run_main(&c, &opts());
+            assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+            if let Ok(o) = &r {
+                let f = o.fact_oracle.as_ref().unwrap();
+                assert_eq!(f.site_flips_other, 0, "{}: {f:?}", p.display());
+                flips += f.site_flips;
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 60, "{checked}");
+    assert!(flips > 0, "no resume event of a clause frame");
+}
+
+/// The probes of issue #97 (stage O97, `fixes/o97`): each probe that the
+/// `ir` pipeline checks runs with no failure of the fact oracle, of the
+/// summary oracle or of the clause oracle (a bad probe can fault in the
+/// memory oracle). A5 checks them.
+#[test]
+fn the_probes_of_the_runs_of_a_handler_pass_the_fact_oracle() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes/o97");
+    let mut checked = 0;
+    let mut clause = 0;
+    for p in programs(&dir) {
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check(&src);
+        if c.ir.is_none() {
+            continue;
+        }
+        let r = run_main(&c, &opts());
+        let a5 = r
+            .as_ref()
+            .err()
+            .filter(|e| e.message.starts_with("clause oracle"))
+            .map(|e| e.message.clone());
+        assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+        assert!(a5.is_none(), "{}: {a5:?}", p.display());
+        if let Ok(o) = &r {
+            clause += o.fact_oracle.as_ref().map_or(0, |f| f.clause);
+        }
+        checked += 1;
+    }
+    assert!(checked >= 30, "{checked}");
+    assert!(clause > 0, "A5 checks nothing");
+}
+
+/// The probes of issue #95 (stage O95, `fixes/o95`: a clause runs while
+/// frames of a `multi` continuation run as copies). Each probe passes the
+/// fact oracle with the clause oracle, and A5 checks them; A5 uses the
+/// nodes of copies. The handler of the first frame and the code of the
+/// clause agree, and the view of a copy at the place of a tracked frame is
+/// the view of that frame (`clause_handler_mismatch`, `clause_loc_mismatch`).
+#[test]
+fn the_clean_programs_of_issue_95_pass_the_fact_oracle() {
+    let probes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut checked = 0;
+    let mut copied = 0;
+    for set in ["o95", "o96", "o97", "r0kb1", "r0kc", "r0z4", "r0z8"] {
+        for p in programs(&probes.join(set)) {
+            let src = fs::read_to_string(&p).unwrap();
+            let c = check(&src);
+            if c.ir.is_none() {
+                continue;
+            }
+            let r = run_main(&c, &opts());
+            let a5 = r
+                .as_ref()
+                .err()
+                .filter(|e| e.message.starts_with("clause oracle"))
+                .map(|e| e.message.clone());
+            assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+            assert!(a5.is_none(), "{}: {a5:?}", p.display());
+            if let Ok(o) = &r {
+                let f = o.fact_oracle.as_ref().unwrap();
+                assert_eq!(f.clause_handler_mismatch, 0, "{}: {f:?}", p.display());
+                assert_eq!(f.clause_loc_mismatch, 0, "{}: {f:?}", p.display());
+                if set == "o95" {
+                    copied += f.clause_copied;
+                }
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 100, "{checked}");
+    assert!(copied > 0, "A5 uses no node of a copy");
+}
+
+/// The text of probe `name` of `fixes/o95`.
+fn o95(name: &str) -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/gate/probes/fixes/o95")
+        .join(format!("{name}.wf"));
+    fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The nodes of `f` whose kind starts with `kind` and whose label is `label`.
+fn labelled(f: &FnFacts, kind: &str, label: &str) -> Vec<weft_facts::NodeId> {
+    f.nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind.starts_with(kind) && n.label == label)
+        .map(|(i, _)| weft_facts::NodeId(u32::try_from(i).unwrap()))
+        .collect()
+}
+
+/// The capability of the handler of effect `effect` in `f`: the handlers and
+/// the capabilities of a body get their ids in the same order.
+fn cap_of(f: &FnFacts, effect: &str) -> weft_facts::CapId {
+    let i = f
+        .handlers
+        .iter()
+        .position(|h| h.effect == effect)
+        .unwrap_or_else(|| panic!("no handler of `{effect}`"));
+    weft_facts::CapId(u32::try_from(i).unwrap())
+}
+
+/// The run of `name` of `fixes/o95` passes, and with the facts that `edit`
+/// changes it fails A5. Returns the message.
+fn o95_broken(name: &str, edit: fn(&mut FnFacts)) -> String {
+    let c = check(&o95(name));
+    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    let r = run_main(&c, &opts());
+    assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
+    match run_main_with_facts(&c, &opts(), edit) {
+        Ok(_) => panic!("{name}: the broken facts pass"),
+        Err(e) => e.message,
+    }
+}
+
+/// Removes each `performs_at` of `main` at the perform nodes of `look`.
+fn no_look(f: &mut FnFacts) {
+    if f.name == "main" {
+        let ns = labelled(f, "perform", "look");
+        let before = f.performs_at.len();
+        f.performs_at.retain(|(n, _)| !ns.contains(n));
+        assert!(f.performs_at.len() < before, "no `performs_at` at `look`");
+    }
+}
+
+/// The issue (`a01_issue_ok`): `look` runs in a copy of the handled body of
+/// Tick. With no `performs_at` at `look`, A5 fails and names the `look`
+/// node of the copy (main names the `resume` node of the clause of Tick).
+#[test]
+fn a_perform_of_a_copied_frame_is_checked_at_the_node_of_its_location() {
+    let m = o95_broken("a01_issue_ok", no_look);
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("main.Look"), "{m}");
+    assert!(m.contains("`look`"), "{m}");
+    assert!(!m.contains("`resume`"), "{m}");
+}
+
+/// Class R (`a02_rev_nest_ok`): the handled body of Look is a copy, and a
+/// copy installs `handle Mid` above it. The handler comes from the mark, so
+/// the check is of Look, not of Mid.
+#[test]
+fn a_clause_run_above_a_copied_handled_body_checks_the_handler_of_the_mark() {
+    let m = o95_broken("a02_rev_nest_ok", no_look);
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("main.Look"), "{m}");
+    assert!(!m.contains("main.Mid"), "{m}");
+}
+
+/// Class E (`a20_all_copies_ok`): after the `multi` resume all frames above
+/// the mark of Look are copies. With no `performs_at` of the capability of
+/// Look at the call of `work`, A5 fails. Main checks nothing there.
+#[test]
+fn a_copied_handled_body_with_no_performs_at_at_its_call_fails_a5() {
+    let m = o95_broken("a20_all_copies_ok", |f| {
+        if f.name == "main" {
+            let look = cap_of(f, "main.Look");
+            let ns = labelled(f, "call", "work");
+            let before = f.performs_at.len();
+            f.performs_at
+                .retain(|&(n, k)| !(ns.contains(&n) && k == look));
+            assert!(f.performs_at.len() < before, "no `performs_at` of Look");
+        }
+    });
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("main.Look"), "{m}");
+}
+
+/// Class F (`a12_callee_nest_ok`): a copy of the handled body of Tick waits
+/// at the call of `inner`, whose copy performs `look`. With `escapes_at` of
+/// Look in place of its `performs_at` at that call, A5 fails with the
+/// message of the escape check at the node of the copy.
+#[test]
+fn a_copied_frame_that_sends_the_effect_past_fails_a5() {
+    let m = o95_broken("a12_callee_nest_ok", |f| {
+        if f.name == "main" {
+            let look = cap_of(f, "main.Look");
+            let ns = labelled(f, "call", "inner");
+            let before = f.performs_at.len();
+            f.performs_at
+                .retain(|&(n, k)| !(ns.contains(&n) && k == look));
+            assert!(f.performs_at.len() < before, "no `performs_at` of Look");
+            for n in ns {
+                f.escapes_at.push((n, "main.Look".to_string()));
+            }
+        }
+    });
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("escapes_at"), "{m}");
+    assert!(m.contains("`inner`"), "{m}");
+}
+
+/// The phase of a copy (review of O95, `a23_post_escape_ok`): a copy of the
+/// handled body of Log waits at `handle Tx` while the body of Tx runs (the
+/// `Main` phase). The `Post` node of that `handle` has `performs_at` of Log
+/// for the code of the clause of Tx after its `resume`. With no
+/// `performs_at` at the perform `log` of the body of Tx, A5 fails: the copy
+/// takes the nodes of its phase, not the `Post` node.
+#[test]
+fn a_copy_in_the_main_phase_does_not_take_post_nodes() {
+    let m = o95_broken("a23_post_escape_ok", |f| {
+        if f.name == "work" {
+            let log = cap_of(f, "main.Log");
+            let ns = labelled(f, "perform", "log");
+            let before = f.performs_at.len();
+            f.performs_at
+                .retain(|&(n, k)| !(ns.contains(&n) && k == log));
+            assert!(f.performs_at.len() < before, "no `performs_at` at `log`");
+        }
+    });
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+}
+
+/// The mask of the review of O95 (`a28_post_mask_ok`): the `Post` node of
+/// `handle Mid` has `performs_at` of Look (the clause of Mid performs `look`
+/// after its `resume`). With no `performs_at` at the perform nodes of `look`,
+/// A5 fails at the first `look` (in the body of Mid): the `Post` node does
+/// not run that clause.
+#[test]
+fn a_post_node_does_not_mask_a_missing_performs_at_of_a_copy() {
+    let m = o95_broken("a28_post_mask_ok", no_look);
+    assert!(m.starts_with("clause oracle (A5)"), "{m}");
+    assert!(m.contains("main.Look"), "{m}");
+}
+
+/// A capability that left its handler (W0313, `tests/a5_copies`): the closure
+/// keeps the capability of an inner handler of `N` and runs in a copy after
+/// a `multi` resume. A5 fails (the facts name the inner capability, and the
+/// outer handler runs). Main does not see the copy and passes. The form with
+/// no copy fails as on main.
+#[test]
+fn a_dead_capability_that_runs_in_a_copied_frame_fails_a5() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a5_copies");
+    for name in ["c1_deadcap.wf", "c2_deadcap_multi.wf"] {
+        let c = check(&fs::read_to_string(dir.join(name)).unwrap());
+        let m = match run_main(&c, &opts()) {
+            Ok(_) => panic!("{name}: the run passes A5"),
+            Err(e) => e.message,
+        };
+        assert!(m.starts_with("clause oracle (A5)"), "{name}: {m}");
+        assert!(m.contains("main.N"), "{name}: {m}");
+    }
+}

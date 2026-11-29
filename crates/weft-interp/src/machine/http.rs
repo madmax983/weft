@@ -260,7 +260,12 @@ impl super::Machine<'_, '_> {
     ) -> R<super::CodeFrame> {
         match f {
             Value::Closure(c) => {
-                self.code_frame(c.code, args, Rc::from(c.cells.as_slice()), c.henv.clone())
+                let f =
+                    self.code_frame(c.code, args, Rc::from(c.cells.as_slice()), c.henv.clone())?;
+                if let Some(fo) = self.facts.as_mut() {
+                    fo.closure_frame(f.uid, c.made_in.clone());
+                }
+                Ok(f)
             }
             Value::FnItem(f) => {
                 let Some(code) = self.rt.compiled.fn_code.get(f.index()).copied().flatten() else {

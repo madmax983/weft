@@ -1,0 +1,20 @@
+// o96 probe (ok, D4): the clause resumes in a scope body, then performs `stop`, and the clause of Stop aborts. The handled body of Stop holds a linear value with `on abort`. D4 checks the frame of the handled body of Stop with the nodes that run the clause after the resume event: `Post` of the `handle`. Main fails A3 here (issue #96, form 1).
+effect Stop { fn stop() }
+linear struct T { id: u64 }
+    on abort = fin
+fn fin(t: T) { let T(i) = t }
+fn done(t: T) { let T(i) = t }
+effect Tick { fn tick() }
+fn main() {
+    handle Stop { fn stop() { print(9) } } in {
+        let t = T { id: 1 }
+        handle Tick { fn tick() {
+                scope { s => resume(()) }
+                stop()
+            } } in {
+            tick()
+            print(1)
+        }
+        done(t)
+    }
+}

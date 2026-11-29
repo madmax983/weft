@@ -1,0 +1,13 @@
+// o97 probe (ok, cause A): `run(0)` gives back `|| tick()`, and the handled body of `run(1)` runs it. The closure frame is of another run: its run line does not hold the run of the handler. Main fails A5.
+effect Tick { fn tick() }
+fn run(n: u64) -> fn() / Tick {
+    handle Tick { fn tick() { print(n); resume(()) } } in {
+        if n > 0 { let g = run(n - 1)
+            g() }
+    }
+    || tick()
+}
+fn main() {
+    handle Tick { fn tick() { print(99); resume(()) } } in { let g = run(1)
+        g() }
+}

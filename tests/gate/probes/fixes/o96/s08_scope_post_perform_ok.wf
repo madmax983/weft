@@ -1,0 +1,20 @@
+// o96 probe (ok, form 1): the clause performs an operation of an outer handler after a scope body that resumes. The outer clause starts with the site `Post` of the inner `handle` (FactOracle::enter). Main fails A3 at the perform node here.
+effect Tick { fn tick() }
+effect Log { fn log() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Log { fn log() { print(v.len())
+            resume(()) } } in {
+        handle Tick { fn tick() {
+                scope { s =>
+                    resume(())
+                }
+                log()
+            } } in {
+            let r = &v[0]
+            tick()
+            print(r + 1)
+        }
+    }
+}

@@ -1,0 +1,14 @@
+// o95 probe (ok, class R): three levels of callees, the handler of `main` serves. Main fails A5 here.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+effect Mid { fn mid() }
+fn work() / Tick, Look {
+    tick()
+    handle Mid { fn mid() { resume(()) } } in { look() }
+}
+fn main() {
+    handle Tick { fn tick() { resume(()) } } in {
+        handle Look { fn look() { resume(()) } } in { work() }
+    }
+    print(1)
+}

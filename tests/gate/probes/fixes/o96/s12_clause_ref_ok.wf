@@ -1,0 +1,16 @@
+// o96 probe (ok): the clause holds a reference into `v` across a scope body that resumes, and the rest does not change `v`.
+effect Tick { fn tick() }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            let q = &v[0]
+            scope { s =>
+                resume(())
+            }
+            print(q)
+        } } in {
+        tick()
+        print(v.len())
+    }
+}

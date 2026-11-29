@@ -1,0 +1,17 @@
+// o96 probe (ok, form 1): a callee of the clause reads `v` after a scope body that resumes. A3 checks it with `Post`. Main fails A3 at the perform node here.
+effect Tick { fn tick() }
+fn show(w: &Vec<u64>) { print(w.len()) }
+fn main() {
+    let v: Vec<u64> = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() {
+            scope { s =>
+                resume(())
+            }
+            show(&v)
+        } } in {
+        let r = &v[0]
+        tick()
+        print(r + 1)
+    }
+}

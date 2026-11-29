@@ -1,0 +1,17 @@
+// o97 probe (ok): the `handle` is in a closure body; a sibling closure `s` of `outer` runs `|| tick()` in the handled body. Passes on main and after.
+effect Tick { fn tick() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let s = |k: fn()| k()
+    let c = || {
+        handle Tick { fn tick() {
+                print(v.len())
+                resume(())
+            } } in {
+            s(|| tick())
+        }
+    }
+    c()
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

@@ -585,6 +585,7 @@ impl Heap {
                         owned: c.owned.iter().map(m).collect(),
                         henv: c.henv.clone(),
                         span: c.span,
+                        made_in: c.made_in.clone(),
                     }))
                 } else {
                     Value::Closure(Rc::clone(c))
@@ -758,6 +759,7 @@ mod tests {
             owned: vec![moved],
             henv: crate::value::HEnv::default(),
             span: weft_syntax::ast::Span::default(),
+            made_in: None,
         }));
         // The closure is in a tuple in a buffer: the walk finds it there.
         let buf = h.alloc(

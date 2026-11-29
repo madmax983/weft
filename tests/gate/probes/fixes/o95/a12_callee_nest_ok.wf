@@ -1,0 +1,10 @@
+// o95 probe (ok, class F): a copy of the handled body of Tick waits at the call of `inner`, whose copy performs `look`. Main fails A5 here.
+effect Tick { multi fn tick() }
+effect Look { fn look() }
+fn inner() / Tick, Look { tick()
+    look() }
+fn main() {
+    handle Look { fn look() { resume(()) } } in {
+        handle Tick { fn tick() { resume(()); resume(()) } } in { inner() }
+    }
+}

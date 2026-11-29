@@ -197,6 +197,16 @@ pub struct Handlers {
     /// capability of the maker of the closure body (plan stage R0z Z8, part
     /// c, [`maker_cap_of`]): their runs of clauses are [`ClauseRun::maker`].
     pub maker_cap_nodes: BTreeSet<weft_facts::NodeId>,
+    /// Each capability of each local handler in the facts of a closure body
+    /// of the component (stage O97, issue #97): a closure body with its own
+    /// table of handlers gives a handler a capability of its own. Only the
+    /// fact oracle reads them (A5).
+    pub all_caps: Vec<(HandlerId, weft_facts::CapId)>,
+    /// Each node of [`Self::cap_performs`] of a closure body, with each
+    /// handler whose clause the perform can run ([`capture_handler`] and
+    /// [`serving_all`]; stage O97, issue #97). Only the fact oracle reads
+    /// them (A5).
+    pub cap_runs: Vec<(weft_facts::NodeId, HandlerId)>,
     /// The callee frames whose heap slots hold while the clauses that their
     /// calls run are running, with the body of the call, the innermost last
     /// (`run_clause`).
