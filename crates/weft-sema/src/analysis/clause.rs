@@ -3330,6 +3330,151 @@ pub fn note_cap_apps(
             }
         }
     }
+    if let (Some(e), Some(t)) = (env, term) {
+        note_value_dests(cx, (body, block), t, e, apps);
+    }
+}
+
+/// True if each operand of call `t` of body `body` that can hold a function
+/// value is a local whose values are closures that a callee made outside the
+/// handled body of handler `h` (`crate::factgen::frames::made_outside`), and
+/// one such operand exists (plan stage R0z O97B, part 2).
+fn made_outside_all(cx: &Cx<'_>, body: BodyId, t: &TermKind, h: HandlerId) -> bool {
+    let TermKind::Call { callee, args, .. } = t else {
+        return false;
+    };
+    let Some(b) = cx.p.body(body) else {
+        return false;
+    };
+    let ops = match callee {
+        weft_ir::Callee::Value(f) => std::iter::once(f).chain(args.iter()).collect::<Vec<_>>(),
+        weft_ir::Callee::Fn(..) => args.iter().collect(),
+    };
+    let mut any = false;
+    for op in ops {
+        match op {
+            weft_ir::Operand::Const(weft_ir::Const::Fn(..)) => return false,
+            weft_ir::Operand::Const(_) => {}
+            weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) => {
+                let fns = b
+                    .local(q.local)
+                    .is_none_or(|d| crate::props::ir_has_fns(cx.tys, d.ty));
+                if !fns {
+                    continue;
+                }
+                if !q.proj.is_empty()
+                    || !crate::factgen::frames::made_outside(cx.p, cx.sums, (body, q.local), h, 0)
+                {
+                    return false;
+                }
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// Notes the local handlers that the function values of the run node at
+/// block `block` of body `body` reach with their effects (plan stage R0z
+/// O97B, part 2, `crate::factgen::frames::ValueDests`).
+///
+/// `t` is the call and `env` its capability environment. For each app of a
+/// value that a callee runs (kind `Run`), or of a value that the call
+/// itself runs (`Callee::Value`), that is not a task run:
+///
+/// - a function item: its effects through the row, less the effects that a
+///   handler of a callee serves around the run (`Applied::handled`);
+/// - code of a caller (a parameter, a capture, a result of a run of one):
+///   the effects of its stated row, or each local effect if its type states
+///   no row, less `Applied::handled`;
+/// - a value that the analysis does not know (not one that only stands for
+///   a value that a callee gives, `Applied::stand_in`): each local effect;
+/// - a closure that a callee made: its effects through the row, less the
+///   handlers outside whose handled body each such closure was made (the
+///   made-site rule, `made_outside_all`);
+/// - a closure of the component: none (it performs through its captured
+///   capabilities, or past the function from where it was made).
+///
+/// The effects go to the destinations of
+/// [`crate::factgen::frames::run_dests`]: the handler of the node, or each
+/// local handler of the chain if the node can run a value whose handler
+/// environment the facts do not know (HENV-SHADOW).
+fn note_value_dests(
+    cx: &Cx<'_>,
+    (body, block): (BodyId, BlockId),
+    t: &TermKind,
+    env: weft_ir::CapEnvId,
+    apps: &[super::transfer::Applied],
+) {
+    use crate::factgen::frames;
+    let p = cx.p;
+    let direct = matches!(
+        t,
+        TermKind::Call {
+            callee: weft_ir::Callee::Value(_),
+            ..
+        }
+    );
+    let local = frames::local_effects(p, cx.tys, env);
+    if local.is_empty() {
+        return;
+    }
+    for a in apps {
+        let run = a.kind == super::apply::RunKind::Run;
+        if !(run || direct) || a.kind == super::apply::RunKind::OnAbort {
+            continue;
+        }
+        let task = a.task_run.is_some()
+            || a.task_how.is_some()
+            || a.nested.is_some()
+            || a.run.as_ref().is_some_and(|x| x.task || x.in_task);
+        if task {
+            continue;
+        }
+        let row = |a: &super::transfer::Applied| -> Vec<String> {
+            a.summary
+                .performs
+                .iter()
+                .filter(|pf| matches!(pf.cap, super::summary::CapIface::Row))
+                .map(|pf| pf.effect.clone())
+                .collect()
+        };
+        // The effects, and true if `Applied::handled` does not count (a
+        // closure that a callee made, and a value that the analysis does not
+        // know).
+        let (effects, chain): (Vec<String>, bool) = match (a.closure, a.code, a.run.is_some()) {
+            (Some(_), _, _) if a.made => (row(a), true),
+            (Some(_), _, _) => continue,
+            (None, true, false) if a.stand_in => continue,
+            (None, true, false) => (local.clone(), true),
+            (None, true, true) if a.open_row => (local.clone(), false),
+            (None, _, _) => (row(a), false),
+        };
+        for e in effects {
+            if !local.contains(&e) || (!chain && a.handled.contains(&e)) {
+                continue;
+            }
+            // HENV-SHADOW: a value whose handler environment the facts do
+            // not know goes to each local handler of the chain
+            // (`frames::run_dests`, `frames::henv_unknown`).
+            let ds = frames::run_dests(p, cx.tys, cx.sums, (body, t), env, &e);
+            for d in ds {
+                let frames::Dest::Handler { handler, .. } = d else {
+                    continue;
+                };
+                // The made-site rule: a closure that a callee made outside
+                // the handled body of the handler does not perform to it.
+                if a.made && made_outside_all(cx, body, t, handler) {
+                    continue;
+                }
+                for s in serving_paths(p, cx.tys, handler) {
+                    if let Served::Local(h) = s {
+                        frames::note_value_dest(body, block, h);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// True if clause body `cb` has a resume point.
@@ -3855,7 +4000,10 @@ pub fn call_clauses(
                 .get(h.index())
                 .and_then(|d| cx.tys.effects().get(d.effect.index()))
                 .is_some_and(|e| e.identity == crate::factgen::frames::FAIL);
-            if fail || call_performs(cx, body, &from, t, h)? {
+            if fail
+                || crate::factgen::frames::value_dest(body, block, h)
+                || call_performs(cx, body, &from, t, h)?
+            {
                 cx.hx.no_clause.remove(&(body, block, h));
                 keep.push(h);
             } else {

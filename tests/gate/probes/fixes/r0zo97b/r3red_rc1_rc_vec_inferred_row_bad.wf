@@ -1,0 +1,20 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work() { tick() }
+fn calm() { }
+struct B { fs: Vec<fn()> }
+fn runa(f: fn() / Aux) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        f()
+        print(r + 0)
+    }
+}
+fn fill(b: Rc<B>) / mut(B) { b.fs.push(calm); b.fs.push(work) }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in {
+    let b = Rc.new(B { fs: Vec.new() })
+    fill(b.clone())
+    let g = b.fs[1]
+    runa(g) } } }

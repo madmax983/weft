@@ -1,0 +1,30 @@
+effect Log { fn log(m: i64) }
+effect Aux { fn aux() }
+fn work() { log(1) }
+fn calm0() { }
+fn calm1() { }
+fn calm2() { }
+fn pick(n: u64) {
+    let g = calm0
+    if n == 1 { g = calm1 }
+    if n == 2 { g = calm2 }
+    if n == 40 { g = work }
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        g()
+        print(r + 0)
+    }
+}
+fn runa(f: fn() / Aux) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        f()
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Log { fn log(m) { resume(()) } } in {
+    pick(40) } } }

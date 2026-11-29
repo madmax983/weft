@@ -1,0 +1,76 @@
+// A function value that a callee runs performs with the handlers of the
+// frame that runs it (plan stage R0z O97B, issue #97 cause B). An effect
+// that the callee does not serve itself goes to the local handler around
+// the call: the clause runs at the call, and a reference that lives across
+// the call and that the clause invalidates is W0301. An effect that a
+// handler of the callee serves around the run does not leave the callee.
+effect Tick { fn tick() }
+
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+
+fn apply(f: fn(u64), n: u64) { f(n) }
+fn quiet(f: fn(u64), n: u64) { handle Tick { fn tick() { resume(()) } } in { f(n) } }
+fn pass(f: fn(u64), n: u64) { apply(f, n) }
+
+// The callee runs the item: its `tick` goes to the local handler.
+fn item_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        apply(work, 1)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// Two callees on the way.
+fn two_levels_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        pass(work, 1)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A parameter with no row that a callee runs: the code of the caller can
+// perform each effect of the local handlers. The old lowering misses it.
+fn param_bad(g: fn(u64)) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        apply(g, 1)
+        print(r + 0)   //~ W0301 old:
+    }
+}
+
+// The callee serves `Tick` around the run: no clause of the local handler
+// runs. The old lowering does not know where the callee serves an effect.
+fn callee_handles_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        quiet(work, 1)
+        print(r + 0)   //~ old: W0301
+    }
+}
+
+// The value performs nothing.
+fn calm_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        apply(calm, 1)
+        print(r + 0)
+    }
+}

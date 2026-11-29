@@ -2621,6 +2621,18 @@ pub struct Applied {
     /// perform with the handlers of the frames of the callees: `handled`
     /// does not grow, and the run node does not add its own handlers.
     pub sealed: bool,
+    /// The value is a closure that a callee made (`FnVal::Made`, plan stage
+    /// R0z O97B, part 2).
+    pub made: bool,
+    /// The value is code of a caller whose function type states no row
+    /// (plan stage R0z O97B, part 2): its effects pass through, so it can
+    /// perform each effect of the handlers of the node.
+    pub open_row: bool,
+    /// The value stands for a value that a callee gives to a value that it
+    /// runs (an unknown value of `Given::Opaque` below the first depth,
+    /// plan stage R0z O97B, part 2): the callee itself, or the run node
+    /// through another app, applies the values that it can be.
+    pub stand_in: bool,
 }
 
 /// A late slot of a run node (plan stage R0z Z9c-B, S1).
@@ -6843,6 +6855,11 @@ fn apply_value_at(
                 // An unknown value can be a closure: it performs with the
                 // handlers where it was made (plan stage R0z O97B).
                 sealed: matches!(fv, FnVal::Unknown),
+                made: false,
+                open_row: row.is_none(),
+                stand_in: matches!(fv, FnVal::Unknown)
+                    && matches!(given, Given::Opaque(..))
+                    && depth > 1,
             });
             let places = match given {
                 Given::Args(args) => {
@@ -7087,6 +7104,9 @@ fn apply_value_at(
                 task_how: None,
                 handled: BTreeSet::new(),
                 sealed: false,
+                made: false,
+                open_row: false,
+                stand_in: false,
             });
             apply_runs(
                 cx,
@@ -7307,6 +7327,9 @@ fn apply_value_at(
                 task_how: None,
                 handled: BTreeSet::new(),
                 sealed: false,
+                made,
+                open_row: false,
+                stand_in: false,
             });
             // A closure that a callee made holds the values that it runs in
             // its own value: a run of a capture runs each value of the callee

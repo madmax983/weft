@@ -1,0 +1,6 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn mk() -> fn(u64) / Aux { work }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { let g = mk()
+    g(1) } } }

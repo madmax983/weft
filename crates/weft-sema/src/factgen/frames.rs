@@ -174,6 +174,121 @@ impl Drop for ClauseDynRows {
     }
 }
 
+thread_local! {
+    /// The local handlers that a function value of a run node reaches, that
+    /// an earlier run of the analysis of the program found (plan stage R0z
+    /// O97B, part 2): `(body, block, handler)`. While a [`ValueDests`] is
+    /// live, [`reach`] gives them as destinations of the terminator of the
+    /// block.
+    static VALUE_DESTS: std::cell::RefCell<std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// The triples that the analysis found and that are not in
+    /// [`VALUE_DESTS`] ([`note_value_dest`]).
+    static VALUE_FOUND: std::cell::RefCell<std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// While a value of this type is live, the triples of [`ValueDests::add`]
+/// are destinations of their run nodes (plan stage R0z O97B, part 2).
+///
+/// A callee that runs a function value of the node performs the effects of
+/// the value that it does not serve itself to the handlers of the node
+/// (`Run::handled`). The analysis knows the values of a node only when it
+/// runs, after the frames, the landing edges and the cycles exist. So the
+/// fact generator runs the analysis of the program again with the new
+/// destinations (`super::infer_rows`), as for the rows of a clause
+/// ([`ClauseDynRows`]).
+#[derive(Debug)]
+pub struct ValueDests {
+    old: std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>,
+    found: std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>,
+}
+
+impl ValueDests {
+    /// Starts with no such destination.
+    pub fn enter() -> Self {
+        let old = VALUE_DESTS.with(|c| c.replace(std::collections::BTreeSet::new()));
+        let found = VALUE_FOUND.with(|c| c.replace(std::collections::BTreeSet::new()));
+        Self { old, found }
+    }
+
+    /// Adds the triples `ds`. Returns true if one of them is new.
+    pub fn add(&self, ds: &std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>) -> bool {
+        VALUE_DESTS.with(|c| {
+            let mut c = c.borrow_mut();
+            let n = c.len();
+            c.extend(ds.iter().copied());
+            c.len() > n
+        })
+    }
+}
+
+impl Drop for ValueDests {
+    fn drop(&mut self) {
+        let old = std::mem::take(&mut self.old);
+        let found = std::mem::take(&mut self.found);
+        VALUE_DESTS.with(|c| c.replace(old));
+        VALUE_FOUND.with(|c| c.replace(found));
+    }
+}
+
+/// Notes that a function value of the run node at block `block` of body
+/// `body` performs to local handler `h` (plan stage R0z O97B, part 2). A
+/// triple that is not a destination yet goes to [`take_value_found`].
+pub fn note_value_dest(body: BodyId, block: BlockId, h: HandlerId) {
+    let known = VALUE_DESTS.with(|c| c.borrow().contains(&(body, block, h)));
+    if !known {
+        VALUE_FOUND.with(|c| {
+            c.borrow_mut().insert((body, block, h));
+        });
+    }
+}
+
+/// The triples of [`note_value_dest`] since the last call.
+pub fn take_value_found() -> std::collections::BTreeSet<(BodyId, BlockId, HandlerId)> {
+    VALUE_FOUND.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
+/// True if handler `h` is a destination of the run node at block `block`
+/// of body `body` that an earlier run of the analysis found ([`ValueDests`]).
+pub fn value_dest(body: BodyId, block: BlockId, h: HandlerId) -> bool {
+    VALUE_DESTS.with(|c| c.borrow().contains(&(body, block, h)))
+}
+
+/// The handlers of [`ValueDests`] for terminator `t` of body `body`.
+fn value_dests_of(p: &Program, body: BodyId, t: &TermKind) -> Vec<HandlerId> {
+    VALUE_DESTS.with(|c| {
+        let c = c.borrow();
+        if c.is_empty() {
+            return Vec::new();
+        }
+        let Some(b) = p.body(body) else {
+            return Vec::new();
+        };
+        // The block of the terminator: the same value in the program, else
+        // an equal terminator (each one counts: one more clause run is
+        // sound).
+        let blocks: Vec<BlockId> = match b
+            .blocks
+            .iter()
+            .position(|blk| std::ptr::eq(&blk.term.kind, t))
+        {
+            Some(i) => vec![BlockId(u32::try_from(i).unwrap_or(u32::MAX))],
+            None => b
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, blk)| blk.term.kind == *t)
+                .map(|(i, _)| BlockId(u32::try_from(i).unwrap_or(u32::MAX)))
+                .collect(),
+        };
+        c.iter()
+            .filter(|(x, k, _)| *x == body && blocks.contains(k))
+            .map(|(_, _, h)| *h)
+            .collect()
+    })
+}
+
 /// True if block `block` of body `body` is a row of its clause that an
 /// earlier run of the analysis found ([`ClauseDynRows`]).
 pub fn clause_dyn_row(body: BodyId, block: BlockId) -> bool {
@@ -1094,6 +1209,19 @@ fn reach(
             .flat_map(|d| served_dests(p, tys, d))
             .collect();
     }
+    // A local handler that a function value of the node reaches through a
+    // callee, or through its own run (plan stage R0z O97B, part 2): an
+    // earlier run of the analysis found it ([`ValueDests`]).
+    if matches!(t, TermKind::Call { .. }) {
+        out.extend(
+            value_dests_of(p, body, t)
+                .into_iter()
+                .map(|handler| Dest::Handler {
+                    handler,
+                    value: true,
+                }),
+        );
+    }
     // A run of a function value can run a closure that performs through a
     // captured capability of a local handler: the node runs the clauses of
     // the handler (plan stage F16).
@@ -1218,7 +1346,7 @@ pub fn served_in(p: &Program, tys: &TyTable, env: CapEnvId) -> std::collections:
 /// The identities of the effects that a handled body on the chain of
 /// capability environment `env` handles, and that no inner environment of
 /// the chain adds first.
-fn local_effects(p: &Program, tys: &TyTable, env: CapEnvId) -> Vec<String> {
+pub fn local_effects(p: &Program, tys: &TyTable, env: CapEnvId) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
     let mut at = Some(env);
@@ -1468,6 +1596,125 @@ fn made_under(
                 let ok = match rv {
                     weft_ir::Rvalue::Aggregate(_, ops) => ops.iter().all(&part_ok),
                     weft_ir::Rvalue::Use(op) => part_ok(op),
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if let Some(q) = term_dest(&blk.term.kind).filter(|q| is_owner(bid, q)) {
+                if !q.proj.is_empty() || !maker(&blk.term.kind) {
+                    return false;
+                }
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// True if each value that local `at.1` of body `at.0` can hold is a
+/// closure that a callee made outside the handled body of local handler `h`
+/// (the made-site rule of plan stage R0z O97B, part 2). Such a closure
+/// performs with the handlers of the call that made it, so `h` is no
+/// destination of its effects.
+///
+/// It is a must scan, fail-closed: each write of the local (through copies
+/// of locals with the same property, up to [`COPY_DEPTH`]) is the result of
+/// a call of a function item with a body whose result gives back only
+/// closures that it made, in a body that is not inside the handled body of
+/// `h` and is not a clause. No reference to the local, no write of a part of
+/// it, and no closure that shares its cell.
+pub fn made_outside(
+    p: &Program,
+    sums: &Summaries,
+    at: (BodyId, weft_ir::LocalId),
+    h: HandlerId,
+    depth: usize,
+) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    let Ok(owner) = super::alpha::owner_local(p, at.0, at.1) else {
+        return false;
+    };
+    let Some(handled) = p.handlers.get(h.index()).map(|d| d.handled) else {
+        return false;
+    };
+    if shares_cell(p, owner) {
+        return false;
+    }
+    // True if body `b` is the handled body of `h` or a body inside it.
+    let inside = |b: BodyId| {
+        let mut x = Some(b);
+        for _ in 0..=p.bodies.len() {
+            match x {
+                Some(y) if y == handled => return true,
+                Some(y) => x = p.body(y).and_then(|d| d.parent),
+                None => return false,
+            }
+        }
+        true
+    };
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let maker = |t: &TermKind| match t {
+        TermKind::Call {
+            callee: Callee::Fn(f, _),
+            ..
+        } => {
+            p.fns
+                .get(f.index())
+                .is_some_and(|d| d.body.is_some() && d.intrinsic.is_none())
+                && sums.get(*f).is_ok_and(|s| {
+                    !s.ret.fns.is_empty()
+                        && s.ret
+                            .fns
+                            .iter()
+                            .all(|x| matches!(x, crate::analysis::summary::RetFn::Made(_)))
+                })
+        }
+        _ => false,
+    };
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        let wrote = b.blocks.iter().any(|blk| {
+            blk.stmts.iter().any(|s| match &s.kind {
+                weft_ir::StmtKind::Assign(q, rv) => {
+                    is_owner(bid, q)
+                        || matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src))
+                }
+                _ => false,
+            }) || term_dest(&blk.term.kind).is_some_and(|q| is_owner(bid, q))
+        });
+        if !wrote {
+            continue;
+        }
+        if inside(bid) || matches!(b.kind, BodyKind::Clause(..)) {
+            return false;
+        }
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return false;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                let ok = match rv {
+                    weft_ir::Rvalue::Use(
+                        weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
+                    ) if src.proj.is_empty() => {
+                        made_outside(p, sums, (bid, src.local), h, depth + 1)
+                    }
                     _ => false,
                 };
                 if !ok {
