@@ -12503,3 +12503,11 @@ files = [
 ]
 reason = "stage RCODE-P1, review probes: `main` starts a task through a value that the closure `g` runs, on a scope of `main`. The old pipeline rejects the program (W0312), so its signature is not one of an accepted program; the `ir` inference has `main` in scope with the same part `pins` as on main (a value that starts a task gives no parameter seed)"
 stage = "R0z"
+
+[[entry]]
+class = "open"
+verdict = "stays"
+files = ["tests/gate/probes/fixes/r0zrcode/k4_one_writer_param.wf"]
+finding = "issue #101"
+reason = "stage RCODE-P1: the closure `g` reads the captured reference `a` after it runs its parameter, and the value pushes to `w`. Both pipelines accept it, and it faults (a hole of main, issue #101). `a` gets two values in `main` (`None`, then `Some(&w[0])`), so `g` gets no S-direct seed: with one set of places for the whole function, a seed gives a false W0301 to the forms where the reference gets a new value before the call (review of RCODE-P1, class B). The hole stays until the facts of a reference follow its values"
+stage = "R0z"

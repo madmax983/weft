@@ -9393,7 +9393,10 @@ the probes: `tests/gate/probes/fixes/r0zrcode/`):
   join of the states of the maker); S-via, a closure with no captures whose one use is one
   argument of one call (the callee gives it the values of its `Run::via` entries). An
   S-direct body must be plain: no body inside it, no closure literal, no perform, and a
-  summary with no performs. Else a clause of the maker can change a capture while it runs,
+  summary with no performs, and no capture from a local that gets more than one value
+  (the facts of a reference have one set of places for the whole function, so a seed
+  gives a false W0301 where the reference gets a new value before the call: review class
+  B). Else a clause of the maker can change a capture while it runs,
   or a closure that it makes runs after the call with later values of the maker (the
   review found these holes: `review-p1/red` classes A and B, `code/m6`). A value that
   holds a `Cap` or `Kont` capture, performs, or starts a task in a scope that it does not
@@ -9402,8 +9405,9 @@ the probes: `tests/gate/probes/fixes/r0zrcode/`):
 - R-SEED-ORDER: a closure body that records a seed for a closure that was already emitted,
   and that seed adds a value, makes the program pending (the fallback of main). No file
   of tier 1 gets it.
-- The holes `e1b`, `e1c`, `item_code_rc` and `k4_one_writer_param` (in scope on main,
-  accepted by both pipelines, they fault) get W0301 in scope (gate class `fixed`).
+- The holes `e1b`, `e1c` and `item_code_rc` (in scope on main, accepted by both
+  pipelines, they fault) get W0301 in scope (gate class `fixed`). `k4_one_writer_param`
+  stays a hole of main (`open`): its captured reference gets two values.
   `e1e` and `pf_b6ok` (clean) pass A3 of the fact oracle; on main A3 fails at `x()`. The
   mutation `RunOptions::no_param_seed` (`seeds::NoParamSeed`) takes the seeds away, and A3
   fails on them again. `tests/programs/222_param_seeds.wf` has the bad and clean forms.
@@ -9413,11 +9417,11 @@ the probes: `tests/gate/probes/fixes/r0zrcode/`):
   W0502 marker; c10 and f3 are covered by existing entries).
 - The review (three agents: a red team, a hunt for false positives, a read of the code)
   found 10 holes of the first build (the S-direct site state with a perform or an inner
-  closure) and 2 false W0405 (a value that starts a task); the rules above close them. 7
-  probes of the review that main accepts get W0301 and run clean (`review-p1/fp` classes A
-  and B: no link between branches, a reference that gets a new value keeps its old
-  places). Their inline forms are rejected on main too, so the closure body is now as
-  precise as inline code.
+  closure), 2 false W0405 (a value that starts a task) and 5 false W0301 (a captured
+  reference that gets a new value); the rules above close them. Two probes of the review
+  that main accepts get W0301 (`review-p1/fp/a01`, `a02`): the value of the code comes
+  from a branch on a flag, and the body branches on the same flag. They are clean only by
+  the run-time value of the flag, as their inline forms, which main rejects too.
 - Gaps that stay: a closure with captures that runs through `Run::via` (`fo12`, `l8`,
   `n2`: A3 still fails there, as on main), a
   closure with two run sites (`k6`), a closure that a callee made (`made_bad`, R1m), and the

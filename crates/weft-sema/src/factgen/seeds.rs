@@ -12,7 +12,8 @@
 //! - S-direct: the closure value is in one local of the body of the
 //!   function (or of a body that splices into it), and the only use of that local is the callee of one call in
 //!   that body. The closure body is plain: it has no body inside it, makes
-//!   no closure and performs nothing. Then the closure runs only there. Its facts start from the
+//!   no closure and performs nothing. No capture comes from a local that gets
+//!   more than one value. Then the closure runs only there. Its facts start from the
 //!   state before that call, not from the join of the states of the maker.
 //! - S-via: the closure has no captures, and the only use of its local is one
 //!   argument of one call. Then the values of the maker do not go into its
@@ -70,7 +71,11 @@ pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
             continue;
         };
         match how {
-            Use::Callee if super::handlers::splice_root(p, d.maker) == entry && plain(p, cb) => {
+            Use::Callee
+                if super::handlers::splice_root(p, d.maker) == entry
+                    && plain(p, cb)
+                    && !rebound_capture(p, d) =>
+            {
                 out.direct.insert(c, (d.maker, block));
             }
             Use::Arg if d.captures.is_empty() => {
@@ -106,6 +111,42 @@ fn plain(p: &Program, cb: BodyId) -> bool {
                     StmtKind::Assign(_, Rvalue::Aggregate(AggKind::Closure(_), _))
                 )
             })
+    })
+}
+
+/// True if a capture of closure `d` comes from a local of the maker that
+/// gets more than one value, or that another body can name (an upvar local).
+///
+/// The facts of a reference have one set of places for the whole function
+/// (`points_into`), so a reference that gets a new value keeps the places of
+/// its old value. With a seed, the run of the parameter in the closure body
+/// then changes a place that the capture had only before, and the body gets
+/// a false W0301 that main does not give (review of RCODE-P1, class B:
+/// `review-p1/fp/d01` to `d06`). Such a closure gets no S-direct seed.
+fn rebound_capture(p: &Program, d: &weft_ir::ClosureDecl) -> bool {
+    let Some(b) = p.body(d.maker) else {
+        return true;
+    };
+    d.captures.iter().any(|cap| {
+        let l = cap.source.local;
+        let Some(kind) = b.locals.get(l.index()).map(|x| x.kind) else {
+            return true;
+        };
+        if matches!(kind, LocalKind::Upvar(_)) || upvar_names(p, l) {
+            return true;
+        }
+        let stmt_writes = b
+            .blocks
+            .iter()
+            .flat_map(|blk| blk.stmts.iter())
+            .filter(|st| matches!(&st.kind, StmtKind::Assign(q, _) if q.local == l))
+            .count();
+        let term_writes = b
+            .blocks
+            .iter()
+            .filter(|blk| blk.term.kind.dest().is_some_and(|q| q.local == l))
+            .count();
+        stmt_writes + term_writes > 1
     })
 }
 
