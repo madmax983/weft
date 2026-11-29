@@ -2757,7 +2757,7 @@ mod r0z3b {
     /// Rows 47 and 48: each run of an element of the `Vec` of `a02` gets a
     /// slot region that names both copies of the closure of `mk`. Each region
     /// reads the captures through its environment local, is not `sole`, and
-    /// names the `Vec` local; the program verifies (V24) and has full facts.
+    /// names the `Vec` local; the program verifies (V25) and has full facts.
     #[test]
     fn each_run_of_an_element_of_a02_gets_a_slot_region_with_both_closures() {
         for name in ["a02_vec_same_id_ok.wf", "a02_vec_same_id_bad.wf"] {
@@ -2882,6 +2882,27 @@ fn main() {
         let broken = verify_program(&p, &tys);
         assert!(broken.iter().any(|x| x.rule == Rule::BadSlot), "{broken:?}");
         assert_eq!(Rule::BadSlot.number(), 25);
+    }
+
+    /// V25: a slot region whose value is not a whole local breaks the rule
+    /// `BadSlot`.
+    #[test]
+    fn a_slot_region_whose_value_has_a_projection_breaks_v25() {
+        let (a, b) = built(&probe("r0kb2", "a02_vec_same_id_ok.wf"));
+        let (mut p, tys, _) = full(&a, &b);
+        assert!(!verify_program(&p, &tys)
+            .iter()
+            .any(|x| x.rule == Rule::BadSlot));
+        let r = p
+            .regions
+            .iter_mut()
+            .find(|r| r.slot.is_some())
+            .expect("a slot region");
+        r.value
+            .proj
+            .push(weft_ir::Proj::Field(weft_ir::FieldIdx(0)));
+        let broken = verify_program(&p, &tys);
+        assert!(broken.iter().any(|x| x.rule == Rule::BadSlot), "{broken:?}");
     }
 }
 
