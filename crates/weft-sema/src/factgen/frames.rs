@@ -1623,7 +1623,7 @@ fn made_under(
 /// destination of its effects.
 ///
 /// It is a must scan, fail-closed: each write of the local (through copies
-/// of locals with the same property, up to [`COPY_DEPTH`]) is the result of
+/// of locals with the same property, up to `COPY_DEPTH`) is the result of
 /// a call of a function item with a body whose result gives back only
 /// closures that it made, in a body that is not inside the handled body of
 /// `h` and is not a clause. No reference to the local, no write of a part of
