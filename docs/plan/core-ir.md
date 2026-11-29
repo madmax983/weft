@@ -9425,6 +9425,12 @@ the probes: `tests/gate/probes/fixes/r0zrcode/`):
   in the gate. Rows 93 and 94 keep the fallback: P3 finds that R-ORDER refuses them too
   (the task `|| g(f)` runs two keys, so the app of `g` is `again` with `order`), so P3 needs
   a design for R-ORDER as well as R-CODE.
+- A call that both changes the referent of a reference and gives the reference a new
+  value (`pf_b6ok`: `g(f)` where `f` pushes to `w` and `g` sets `a = Some(&w[0])`) has
+  `invalidated_at` and `rebound_at` of `a` at the call node, on main too: the B6 lint
+  `gen_and_kill` of `hypotheses.rs`. So that form is a probe and not part of
+  `tests/programs/222_param_seeds.wf`. A value that detaches a task on a scope of the maker
+  is a missed race on main (`review-p1/fp/rv_g05_bad_detach`).
 
 R0k-c1 as built (copies of continuation closures in clauses, D1a and D1c; `docs/ir.md`
 6.1, "As built (plan stage R0k-c1)"):
