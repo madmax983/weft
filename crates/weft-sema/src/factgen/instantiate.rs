@@ -7444,6 +7444,18 @@ fn op_place(o: &Operand, out: &mut Vec<Place>) {
     }
 }
 
+/// Adds each place that statement `st` names to `out` ([`stmt_places`], for
+/// the seeds of stage RCODE-P1).
+pub(crate) fn stmt_places_of(st: &Stmt, out: &mut Vec<Place>) {
+    stmt_places(st, out);
+}
+
+/// Adds each place that terminator `t` names to `out` ([`term_places`], for
+/// the seeds of stage RCODE-P1).
+pub(crate) fn term_places_of(t: &TermKind, out: &mut Vec<Place>) {
+    term_places(t, out);
+}
+
 /// Adds each place that statement `st` names to `out`.
 fn stmt_places(st: &Stmt, out: &mut Vec<Place>) {
     match &st.kind {

@@ -143,6 +143,12 @@ pub struct RunOptions {
     /// body of a closure that runs is a body that never runs, and the trap at
     /// its entry fails. Off by default.
     pub closures_never_run: bool,
+    /// A mutation for the tests of the fact oracle (stage RCODE-P1): the
+    /// fact generator of the program of the fact oracle gives no parameter
+    /// seeds (`weft_sema::factgen::seeds::NoParamSeed`), as on main before
+    /// P1. A3 then fails at the run node of a parameter whose value makes an
+    /// access. Off by default.
+    pub no_param_seed: bool,
 }
 
 impl Default for RunOptions {
@@ -164,6 +170,7 @@ impl Default for RunOptions {
             wrong_closure_in_copies: false,
             wrong_arm_in_dispatch: false,
             no_slot_with: false,
+            no_param_seed: false,
             closures_never_run: false,
         }
     }
@@ -390,7 +397,11 @@ fn runtime<'a>(
             let mutation = opts
                 .no_slot_with
                 .then(weft_sema::analysis::tasks::NoSlotWith::enter);
+            let seeds = opts
+                .no_param_seed
+                .then(weft_sema::factgen::seeds::NoParamSeed::enter);
             let (b, c) = weft_sema::factgen::components_built(analysis, built);
+            drop(seeds);
             drop(mutation);
             built = b;
             if opts.site_henv_in_copies {

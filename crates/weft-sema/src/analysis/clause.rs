@@ -353,6 +353,19 @@ pub struct Handlers {
     /// block of the node. A union over the visits of the node, so a value
     /// of a later visit stays (R-KEPT-SOLE reads each one).
     pub run_values: BTreeMap<(BodyId, BlockId), BTreeSet<super::FnVal>>,
+    /// The parameter seeds of the closures (stage RCODE-P1, issue #101): the
+    /// function values that the run sites of a closure give to its argument
+    /// `k`, by the closure and `k`. A run node whose callee value is the
+    /// closure gives the value of its argument (S-direct). A node that
+    /// applies a summary whose value runs through code of the caller
+    /// (`Run::via`) gives the value to each closure of that code (S-via).
+    /// The instantiated facts of the closure body start each parameter of
+    /// function type with these values too (`factgen::emit_closure`).
+    pub param_seeds: BTreeMap<(weft_ir::ClosureId, u32), BTreeSet<super::FnVal>>,
+    /// The closures that can get parameter seeds (`factgen::seeds`): S-direct
+    /// closures for `Handlers::param_seeds` from a run node, S-via closures
+    /// from a `via` entry.
+    pub seed_ok: (BTreeSet<weft_ir::ClosureId>, BTreeSet<weft_ir::ClosureId>),
 }
 
 /// How a closure that captures the capability of a handler leaves the

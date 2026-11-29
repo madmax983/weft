@@ -206,6 +206,13 @@ pub struct Em<'a> {
     /// a borrow or a copy (`receiver_ref`), made at the first use (stage
     /// C1.4: a search of the body for each call was quadratic).
     pub temp_src: std::collections::HashMap<BodyId, std::collections::HashMap<LocalId, Place>>,
+    /// The state before the one call of each S-direct closure of the
+    /// component (stage RCODE-P1, `super::seeds`), by the body and the block
+    /// of the call: its instantiated facts start from it. `None` in the
+    /// facts of a closure body or a clause.
+    pub sites: Option<
+        std::collections::BTreeMap<(BodyId, weft_ir::BlockId), Option<crate::analysis::State>>,
+    >,
 }
 
 /// The tasks of a call that stand for the tasks that can run while a clause

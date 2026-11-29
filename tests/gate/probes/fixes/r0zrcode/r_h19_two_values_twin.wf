@@ -1,0 +1,10 @@
+fn take(v: Vec<u64>) { print(v.len()) }
+fn main() {
+    let v = [1]
+    let f = || take(v)
+    let h = || print(2)
+    let g1 = || f()
+    let g2 = || h()
+    g1()
+    g2()
+}

@@ -9378,6 +9378,54 @@ Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "
   that of C16. `p13_two_fns_old_miss_bad` of the review is a form of `h1`: the part view
   finds the fault, the old pipeline misses it, so R-WERR refuses the view (issue #78).
 
+RCODE-P1 as built (the parameter seeds of a closure body, issue #101; `docs/ir.md` 6.4,
+"As built (stage RCODE-P1)"; the design: `rcode/design-p1p3.md` (P101 stage P1, narrowed);
+the probes: `tests/gate/probes/fixes/r0zrcode/`):
+
+- The rule. The instantiated facts of a closure body start a parameter of function type
+  with the interface value (`FnVal::Param`) and also with the values that a run site of
+  the closure gives (`Handlers::param_seeds`). The run node of the parameter (`x()`) then
+  applies those values, as for a capture. The summaries and the exported signatures come
+  from the emit with no seed, so they do not change (`weft-gate sigdiff`).
+- The seeds are exact only for a closure that runs at one place (`factgen::seeds::sites`):
+  S-direct, the one use of the local of the closure is the callee of one call in the
+  function body (the facts of the body start from the state before that call, not from the
+  join of the states of the maker); S-via, a closure with no captures whose one use is one
+  argument of one call (the callee gives it the values of its `Run::via` entries). An
+  S-direct body must be plain: no body inside it, no closure literal, no perform, and a
+  summary with no performs. Else a clause of the maker can change a capture while it runs,
+  or a closure that it makes runs after the call with later values of the maker (the
+  review found these holes: `review-p1/red` classes A and B, `code/m6`). A value that
+  holds a `Cap` or `Kont` capture, performs, or starts a task in a scope that it does not
+  own gives no seed (the last one gives a false W0405: the run node does not see a join
+  inside the value). Each other closure keeps the facts of main.
+- R-SEED-ORDER: a closure body that records a seed for a closure that was already emitted,
+  and that seed adds a value, makes the program pending (the fallback of main). No file
+  of tier 1 gets it.
+- The holes `e1b`, `e1c`, `item_code_rc` and `k4_one_writer_param` (in scope on main,
+  accepted by both pipelines, they fault) get W0301 in scope (gate class `fixed`).
+  `e1e` and `pf_b6ok` (clean) pass A3 of the fact oracle; on main A3 fails at `x()`. The
+  mutation `RunOptions::no_param_seed` (`seeds::NoParamSeed`) takes the seeds away, and A3
+  fails on them again. `tests/programs/222_param_seeds.wf` has the bad and clean forms.
+- 7 files of tier 1 change their codes, and no file changes its verdict or its reasons.
+  Each is rejected on main and gets more codes in the body of the code (ledger `changed`
+  for h19, c05, c11 and c27; `tests/programs/193_value_runs_once_value.wf` gets a second
+  W0502 marker; c10 and f3 are covered by existing entries).
+- The review (three agents: a red team, a hunt for false positives, a read of the code)
+  found 10 holes of the first build (the S-direct site state with a perform or an inner
+  closure) and 2 false W0405 (a value that starts a task); the rules above close them. 7
+  probes of the review that main accepts get W0301 and run clean (`review-p1/fp` classes A
+  and B: no link between branches, a reference that gets a new value keeps its old
+  places). Their inline forms are rejected on main too, so the closure body is now as
+  precise as inline code.
+- Gaps that stay: a closure with captures that runs through `Run::via` (`fo12`, `l8`,
+  `n2`: A3 still fails there, as on main), a
+  closure with two run sites (`k6`), a closure that a callee made (`made_bad`, R1m), and the
+  code in a struct or a `Vec` (`s3`, `s4`). These keep the A3 failure of main and are not
+  in the gate. Rows 93 and 94 keep the fallback: P3 finds that R-ORDER refuses them too
+  (the task `|| g(f)` runs two keys, so the app of `g` is `again` with `order`), so P3 needs
+  a design for R-ORDER as well as R-CODE.
+
 R0k-c1 as built (copies of continuation closures in clauses, D1a and D1c; `docs/ir.md`
 6.1, "As built (plan stage R0k-c1)"):
 

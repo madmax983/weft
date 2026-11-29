@@ -1,0 +1,9 @@
+struct W { v: Vec<u64> }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }
+    let f = || print(w.len())
+    g(f)
+    w.push(2)
+}

@@ -1,0 +1,11 @@
+struct S { r: &Vec<u64>, o: fn() }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |s: S| { let e = &s.r[0]; (s.o)(); print(e) }
+    g(S { r: &w, o: || print(7) })
+    let gs = Vec.new()
+    gs.push(g)
+    let h = gs[0]
+    h(S { r: &w, o: || w.push(3) })
+}

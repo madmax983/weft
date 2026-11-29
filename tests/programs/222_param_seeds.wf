@@ -1,0 +1,68 @@
+// Stage RCODE-P1 (issue #101): the parameter seeds. A closure `g` takes code
+// `x` and runs it at one place. The code reads or writes a local of the
+// maker. The instantiated facts of the body of `g` start the parameter `x`
+// with the value that the one call of `g` gives, so the run node of `x()`
+// has the accesses of that value. The old pipeline does not see the write
+// in the code, and accepts the bad forms. They fault at runtime. The probes
+// `tests/gate/probes/fixes/r0zrcode/` have these forms with `main`.
+
+fn twice(x: fn()) { x(); x() }
+
+// The body of `g` holds a reference into `w` across the run of the code,
+// and the code pushes to `w`.
+fn ref_across_bad() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }   //~ W0301 old:
+    let f = || w.push(3)
+    g(f)
+}
+
+// The code is a literal argument of the one call.
+fn ref_across_literal_bad() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }   //~ W0301 old:
+    g(|| w.push(3))
+}
+
+// The body gives the code to an item that runs it two times.
+fn ref_across_item_bad() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; twice(x); print(r) }   //~ W0301 old:
+    g(|| w.push(3))
+}
+
+// Clean: the code only reads `w`.
+fn ref_across_ok() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }
+    let f = || print(w.len())
+    g(f)
+    w.push(2)
+}
+
+// Clean: the reference is made after the code runs.
+fn ref_after_ok() {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    let f = || w.push(3)
+    let g = |x: fn()| { x(); a = Some(&w[0]); match a { Some(y) => print(y), None => print(0) } }
+    g(f)
+}
+
+// Clean: two calls of `g` with two codes. Each call changes the other `Vec`.
+fn two_sites_ok() {
+    let w1 = Vec.new()
+    w1.push(1)
+    let w2 = Vec.new()
+    w2.push(1)
+    let p = &w1
+    let g = |x: fn()| { let r = &p[0]; x(); print(r) }
+    g(|| w2.push(5))
+    p = &w2
+    g(|| w1.push(7))
+}
