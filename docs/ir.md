@@ -7697,8 +7697,36 @@ each shape (the `once` twin of each program passes the whole oracle).
   its place); the note of `weft run --fact-oracle` prints the first two. `COPY_NEGATIVE` is
   the switch of the fallback (only positive evidence of copies).
 - Gaps that stay, each for its own stage: A4 does not wait for a copied clause frame (stage
-  O95b); the task start check does not see copies (`t1_task_template` of the review fails it
-  on main).
+  O95b, built: below); the task start check does not see copies (`t1_task_template` of the
+  review fails it on main).
+
+**As built (stage O95b): A4 waits for a copied clause frame.** After a `multi` operation of
+another handler, the clause frame of a `multi` clause is a copy (`uid` 0), and the oracle
+does not follow a copy. Before the stage a copy waited at its `resume` only if its template
+waited when the continuation was taken (`FactOracle::copy_wait`). A copy that ran its own
+`resume` later did not wait, so A4 did not check the rest of the handled body across that
+`resume`. This is the whole run of a kont region after a row of another handler (plan stage
+R0z Z4C-a, 6.1).
+
+- The hook (`Machine::resume`): if the top frame at a `resume` is a copy, the oracle starts
+  its wait by the view of its IR location (`FactOracle::copy_wait_begin`): the clause
+  component of the body of the op `code.locs[pc - 1]`, and the `resume` nodes of the entry
+  nodes of that location (`copy_view`, the view of a tracked frame at the same place, as
+  O95). The key is a fresh value of `copy_keys` (copies share `uid` 0). The key goes to
+  `CodeFrame::wait`; the next op of the copy ends the wait and checks it
+  (`FactOracle::wait_end`), as for a tracked frame. An old key of the frame (from its
+  template) ends with no check: the frame went on since then.
+- Not for a runtime resume node (the top frame is the frame of the block) or a resume point
+  in a handled body (the top frame is the frame of the handled body): the component is not
+  a clause, so no wait starts. Each keeps its own hook.
+- Test counters: `copy_waits` (the waits of copies; the note of `weft run --fact-oracle`
+  prints it) and `wait_loc_mismatch` (a tracked clause frame at its `resume` whose `resume`
+  nodes differ from the view of a copy at its place: 0 on the probe sets).
+- Tests (`fact_oracle.rs`): the probes of `fixes/r0zo95b` (a reference of the clause into a
+  vector of an outer handled body, one or two rows before the `resume`, a copy that resumes
+  two times) make waits of copies and pass; with no region at the `resume` nodes
+  (`no_resume_region`) A4 fails at the copy. With the hook off both tests fail. The same
+  mutation fails A4 on the kont regions of Z4C-a (`fixes/r0z4c/a01`, `a02`, `a03`).
 
 **As built (F17.1): A4 of copies (ORACLE-GAP-2 of the second review of group D).** When a
 `multi` operation takes frames into its continuation, each frame `g` of the continuation

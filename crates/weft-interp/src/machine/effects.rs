@@ -285,7 +285,22 @@ impl super::Machine<'_, '_> {
             self.tasks.get(self.cur).and_then(|t| t.frames.last()),
         ) {
             if crate::oracle::facts::tracked(cf.uid) {
+                fo.check_wait_view(cf.uid, &cf.code, cf.pc);
                 fo.wait_begin(cf.uid, &cf.code, &cf.slots, &self.heap, self.cur);
+            }
+        }
+        // A4 of a copied clause frame (stage O95b): a copy of a clause frame
+        // in a `multi` continuation waits at its `resume` too, by the view of
+        // its IR location, with a fresh key. Its next op ends the wait.
+        if let (Some(fo), Some(Frame::Code(cf))) = (
+            self.facts.as_mut(),
+            self.tasks
+                .get_mut(self.cur)
+                .and_then(|t| t.frames.last_mut()),
+        ) {
+            if cf.uid == 0 {
+                cf.wait =
+                    fo.copy_wait_begin(cf.wait, (&cf.code, cf.pc, &cf.slots), &self.heap, self.cur);
             }
         }
         // A4 at a runtime resume node (plan stage R0z Z4b): the clause frame

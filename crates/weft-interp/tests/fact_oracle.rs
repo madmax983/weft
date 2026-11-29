@@ -2453,3 +2453,80 @@ fn a_dead_capability_that_runs_in_a_copied_frame_fails_a5() {
         assert!(m.contains("main.N"), "{name}: {m}");
     }
 }
+
+/// The probes of stage O95b (`fixes/r0zo95b`: a copy of a clause frame in a
+/// `multi` continuation waits at its `resume`). Each clean probe passes the
+/// fact oracle, and A4 makes waits of copies. The view of a copy at the
+/// place of a tracked clause frame at its `resume` is the view of that frame
+/// (`wait_loc_mismatch`), on these probes and on the probe sets of O95.
+#[test]
+fn the_waits_of_copied_clause_frames_pass_the_fact_oracle() {
+    let probes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes");
+    let mut checked = 0;
+    let mut waits = 0;
+    for set in ["r0zo95b", "o95", "o96", "r0kc", "r0kc2", "r0z4", "r0z4pb"] {
+        for p in programs(&probes.join(set)) {
+            let src = fs::read_to_string(&p).unwrap();
+            let c = check(&src);
+            if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+                continue;
+            }
+            let r = run_main(&c, &opts());
+            assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
+            if let Some(f) = r.as_ref().ok().and_then(|o| o.fact_oracle.as_ref()) {
+                assert_eq!(f.wait_loc_mismatch, 0, "{}: {f:?}", p.display());
+                if set == "r0zo95b" {
+                    waits += f.copy_waits;
+                }
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 100, "{checked}");
+    assert!(waits >= 6, "A4 makes {waits} waits of copies");
+}
+
+/// A4 of a copied clause frame (stage O95b), the mutation. In each probe of
+/// `fixes/r0zo95b` the copy of the clause frame waits at its `resume`, and
+/// the rest of the handled body clears the copy of the vector that the
+/// reference of the copy points into. With no region at the `resume` nodes
+/// A4 fails at the copy. Main does not follow the copy and passes.
+#[test]
+fn a_copied_clause_frame_with_no_region_of_its_resume_fails_a4() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes/r0zo95b");
+    let mut n = 0;
+    for p in programs(&dir) {
+        if !p.to_string_lossy().ends_with("_ok.wf") {
+            continue;
+        }
+        let c = check(&fs::read_to_string(&p).unwrap());
+        assert!(
+            c.ir.as_ref().is_some_and(|ir| ir.ok()),
+            "{}: {:?}",
+            p.display(),
+            c.diags
+        );
+        let r = run_main(&c, &opts());
+        assert!(
+            r.is_ok(),
+            "{}: {:?}",
+            p.display(),
+            r.err().map(|e| e.message)
+        );
+        let m = match run_main_with_facts(&c, &opts(), no_resume_region) {
+            Ok(_) => panic!(
+                "{}: the facts with no region at the resume pass",
+                p.display()
+            ),
+            Err(e) => e.message,
+        };
+        assert!(m.starts_with("summary oracle (A4)"), "{}: {m}", p.display());
+        assert!(
+            m.contains("the clause waits at its `resume`"),
+            "{}: {m}",
+            p.display()
+        );
+        n += 1;
+    }
+    assert!(n >= 3, "{n}");
+}
