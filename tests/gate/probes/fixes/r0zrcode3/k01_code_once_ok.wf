@@ -1,0 +1,15 @@
+// Plan stage R0z RCODE: code of a caller with no captures (transparent
+// code) runs `f` one time on the task of the callee. The callee writes
+// `w.k` after the task ends.
+struct C { k: u64 }
+fn mid(g: fn(fn()), f: fn(), w: &C) / async, mut(w) {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+    w.k += 1
+}
+fn main() / async {
+    let c = C { k: 0 }
+    mid(|x| x(), || print(c.k), &c)
+    print(c.k)
+}

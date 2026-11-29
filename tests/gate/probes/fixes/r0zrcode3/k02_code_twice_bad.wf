@@ -1,0 +1,13 @@
+// Plan stage R0z RCODE: the bad twin of k02. `f` is a `once` closure, and
+// the code runs it two times.
+fn take(v: Vec<u64>) { print(v.len()) }
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let v = Vec.new()
+    v.push(1)
+    mid(|x| { x(); x() }, || take(v))
+}

@@ -12511,3 +12511,23 @@ files = ["tests/gate/probes/fixes/r0zrcode/k4_one_writer_param.wf"]
 finding = "issue #101"
 reason = "stage RCODE-P1: the closure `g` reads the captured reference `a` after it runs its parameter, and the value pushes to `w`. Both pipelines accept it, and it faults (a hole of main, issue #101). `a` gets two values in `main` (`None`, then `Some(&w[0])`), so `g` gets no S-direct seed: with one set of places for the whole function, a seed gives a false W0301 to the forms where the reference gets a new value before the call (review of RCODE-P1, class B). The hole stays until the facts of a reference follow its values"
 stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/programs/223_code_task_frame.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_a04_other_task_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f11_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f11_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f13_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f13_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f2_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f2_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f4_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f4_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k03_code_loop_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k05_value_writes_bad.wf",
+]
+codes = ["W0401", "W0403", "W0405"]
+reason = "stage RCODE-P3 (the frame rule of the code of a caller): `mid(g, f)` spawns `|| g(f)` in a clear frame, so the `ir` facts now check the program. Both pipelines reject it at the same place with the real fault (W0301, or W0405 for the sibling task of `bat_a04`, or W0502 in corpus 223). The old pipeline also gives W0403, W0405 or W0401 at the call of `mid`: its worst way for two function arguments. The `ir` facts see the one run order of the frame, so they do not give these codes. The rejection of main stays"
+stage = "R0z"

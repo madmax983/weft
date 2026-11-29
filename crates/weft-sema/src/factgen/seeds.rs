@@ -87,6 +87,27 @@ pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
     out
 }
 
+/// True if closure `c` gets an S-via seed where it is made (stage RCODE-P3).
+///
+/// It has no captures, the program has one literal of it, into a local that
+/// is written one time, and the one use of that local is one argument of one
+/// call ([`sites`]).
+pub fn via_closure(p: &Program, c: ClosureId) -> bool {
+    let Some(d) = p.closures.get(c.index()) else {
+        return false;
+    };
+    if !d.captures.is_empty() {
+        return false;
+    }
+    let Some(l) = literal_local(p, d.maker, c) else {
+        return false;
+    };
+    if upvar_names(p, l) || region_names(p, d.maker, l) {
+        return false;
+    }
+    matches!(one_use(p, d.maker, l), Some((_, Use::Arg)))
+}
+
 /// True if closure body `cb` has no body inside it (no closure, scope,
 /// handled body or clause), makes no closure and performs nothing itself.
 ///

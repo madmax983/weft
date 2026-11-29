@@ -1,0 +1,44 @@
+// Stage RCODE-P3 (issue #101, census rows 93 and 94): a function spawns the
+// task `|| g(f)`. The task runs code `g` of the caller, and `g` gets the
+// value `f`. At each call the code is a closure with no captures that only
+// runs its parameter, so its facts have the accesses of `f` (the S-via seed
+// of RCODE-P1), and the frame of the spawn has no other task, closure or
+// call. The spawn then has the second node of a run again (plan stage Z9a).
+// The probes `tests/gate/probes/fixes/r0zrcode3/` have more forms.
+
+struct C { k: u64 }
+
+fn take(v: Vec<u64>) { print(v.len()) }
+
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+
+// Clean: the code runs the value two times, and the value reads `c`.
+fn twice_reads_ok() / async {
+    let c = C { k: 0 }
+    mid(|x| { x(); x() }, || print(c.k))
+    print(c.k)
+}
+
+// The value is `once`, and the code runs it two times.
+fn twice_once_bad() / async {
+    let v = Vec.new()
+    v.push(1)
+    mid(|x| { x(); x() }, || take(v))   //~ W0502
+}
+
+// `main` holds a reference into `w` across the call, and the value pushes.
+fn ref_across_bad() / async {
+    let w = Vec.new()
+    w.push(1)
+    let r = &w[0]
+    mid(|x| { x(); x() }, || w.push(3))   //~ old: W0405 W0403
+    print(r)   //~ W0301
+}
+
+fn main() / async {
+    twice_reads_ok()
+}

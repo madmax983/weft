@@ -619,6 +619,11 @@ pub fn ir_has_fns(table: &TyTable, t: TyId) -> bool {
     ir_has(table, t, TyProp::Fns)
 }
 
+/// Returns true if IR type `t` has a reference in it (stage RCODE-P3).
+pub fn ir_has_refs(table: &TyTable, t: TyId) -> bool {
+    ir_has(table, t, TyProp::Refs)
+}
+
 thread_local! {
     /// A type parameter is linear in [`ir_props`] ([`GenericBody`]).
     static PARAMS_LINEAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

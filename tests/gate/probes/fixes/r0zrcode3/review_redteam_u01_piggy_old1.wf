@@ -1,0 +1,14 @@
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn mid2(h: fn(), f: fn()) / async {
+    scope { s => s.spawn(f) }
+    scope { s => s.spawn(h) }
+}
+fn main() / async {
+    let n = Vec.new()
+    n.push(1)
+    mid(|x| { x(); x() }, || n.push(2))
+    let w = Vec.new()
+    w.push(1)
+    let a = &w[0]
+    mid2(|| print(a), || w.push(2))
+}

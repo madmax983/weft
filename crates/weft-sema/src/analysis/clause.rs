@@ -2277,14 +2277,14 @@ pub fn note_kont_pending(p: &Program, body: BodyId) {
 }
 
 /// The constructs of [`note_pending`] since the last call, which clears
-/// them, as main has them: each marker ([`is_marker`]) is the reason
-/// `transfer::NESTED_TASK_RUN` ([`main_list`]).
+/// them, as main has them: each marker ([`is_marker`]) is the note of main
+/// ([`main_list`]).
 pub fn take_pending() -> Vec<crate::factgen::Unsupported> {
     main_list(take_pending_raw())
 }
 
 /// The constructs of [`note_pending`] since the last call, with the marker
-/// [`SELF_FORM`] and [`NREF_FORM`] (plan stages R0z C10 and NREF). It clears them.
+/// markers ([`is_marker`]: plan stages R0z C10, NREF and RCODE-P3). It clears them.
 ///
 /// Only a reader that decides R-SELF-ALONE ([`alone`]) or that puts the
 /// notes back takes this list.
@@ -2306,27 +2306,51 @@ pub const SELF_FORM: &str = "the run node of a self form (plan stage R0z C10, an
 pub const NREF_FORM: &str =
     "the run node of a known value with a nested slot (plan stage R0z NREF, an internal marker)";
 
-/// True if `reason` is a marker: [`SELF_FORM`] or [`NREF_FORM`]. A marker
-/// is the reason `transfer::NESTED_TASK_RUN` of main at a node that now has
-/// full facts.
+/// The marker of a spawn of plan stage R0z RCODE-P3 (`crate::factgen::code_frame`).
+///
+/// The task runs code of a caller again, and only the frame rule of the
+/// stage lets the run node have a second node. The spawn of main notes the
+/// reason `TASK_AGAIN` of group E there (`crate::factgen::templates`). An
+/// internal text: no reader shows it.
+pub const CODE_FRAME: &str =
+    "the spawn of a task that runs code of a caller again in a clear frame (plan stage R0z RCODE-P3, an internal marker)";
+
+/// The reason of main at the spawn of a [`CODE_FRAME`] marker. It is the
+/// text `TASK_AGAIN` of `crate::factgen::templates`.
+pub const CODE_FRAME_MAIN: &str = "a task that runs a callback more than once";
+
+/// True if `reason` is a marker: [`SELF_FORM`], [`NREF_FORM`] or
+/// [`CODE_FRAME`]. A marker is a reason of main at a node that now has full
+/// facts ([`main_of`]).
 pub fn is_marker(reason: &str) -> bool {
-    reason == SELF_FORM || reason == NREF_FORM
+    reason == SELF_FORM || reason == NREF_FORM || reason == CODE_FRAME
 }
 
-/// The list `raw` as main has it: each marker ([`is_marker`]) is the reason
-/// `transfer::NESTED_TASK_RUN` of group C, at its place; equal entries are
+/// The note of main for the marker `reason` ([`is_marker`]).
+///
+/// It is the reason [`CODE_FRAME_MAIN`] of group E for [`CODE_FRAME`], else the reason
+/// `transfer::NESTED_TASK_RUN` of group C. For a reason that is not a
+/// marker, `None`.
+pub fn main_of(reason: &str) -> Option<crate::factgen::Unsupported> {
+    if reason == CODE_FRAME {
+        return Some(crate::factgen::Unsupported {
+            group: crate::irbuild::scope::Group::E,
+            reason: CODE_FRAME_MAIN.to_string(),
+        });
+    }
+    is_marker(reason).then(|| crate::factgen::Unsupported {
+        group: crate::irbuild::scope::Group::C,
+        reason: super::transfer::NESTED_TASK_RUN.to_string(),
+    })
+}
+
+/// The list `raw` as main has it: each marker ([`is_marker`]) is the note
+/// of main ([`main_of`]), at its place; equal entries are
 /// removed, and the order stays.
 pub fn main_list(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::Unsupported> {
     let mut out: Vec<crate::factgen::Unsupported> = Vec::with_capacity(raw.len());
     for u in raw {
-        let u = if is_marker(&u.reason) {
-            crate::factgen::Unsupported {
-                group: crate::irbuild::scope::Group::C,
-                reason: super::transfer::NESTED_TASK_RUN.to_string(),
-            }
-        } else {
-            u
-        };
+        let u = main_of(&u.reason).unwrap_or(u);
         if !out.contains(&u) {
             out.push(u);
         }
