@@ -72,6 +72,9 @@ fn clear_of(p: &Program, tys: &TyTable, body: BodyId, task: &Operand) -> Option<
                 }
             }
         }
+        if blk.term.kind.dest().is_some_and(|q| q.local == t.local) {
+            return None;
+        }
     }
     let c0 = c0?;
     if writes != 1 {

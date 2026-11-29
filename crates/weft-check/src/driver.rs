@@ -79,8 +79,9 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// [`weak_view`]).
 ///
 /// A program that has full facts only by the marker forms of plan stages
-/// R0z C10 and NREF (`weft_sema::factgen::Pending::markers_only`: the self
-/// form, or the nested slot of a known value) is a pending program with
+/// R0z C10, NREF and RCODE-P3 (`weft_sema::factgen::Pending::markers_only`:
+/// the self form, the nested slot of a known value, or a clear frame of code
+/// of a caller) is a pending program with
 /// the reason of main. If its `ir` facts find an error, it gets the result
 /// of each pending program. If they find no error, they check it only if the
 /// old pipeline accepts it too (R-SELF-AGREE, [`SELF_ACCEPTS`]).
@@ -151,7 +152,7 @@ fn check_pending(
                 add_z1(&mut ir, z1);
                 return with_old(ir, analysis, files, p.ir_view);
             }
-            // The marker forms of plan stages R0z C10 and NREF: the facts
+            // The marker forms of plan stages R0z C10, NREF and RCODE-P3: the facts
             // are full and find no error. They check the program only if the old pipeline
             // accepts it too (R-SELF-AGREE).
             if p.markers_only {

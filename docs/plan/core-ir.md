@@ -9392,10 +9392,22 @@ RCODE-P3 as built (rows 93 and 94; the design: `rcode/design-p3.md`; the code:
   S-via seed (RCODE-P1) that only runs its parameter (transparent code: no captures, no
   references, no other call). Then R-ORDER skips the apps of code of a caller, and R-CODE
   is off. The other refusals stay.
+- The guard. A spawn that gets its second node only by the frame notes the marker
+  `clause::CODE_FRAME` (the reason of main there is `TASK_AGAIN` of group E). The marker
+  goes with the markers of C10 and NREF: a program with another reason keeps each note of
+  main, and a program with only markers is in scope with `Pending::markers_only`. If the
+  `ir` facts then find no error, they check the program only if the old pipeline accepts
+  it too (R-SELF-AGREE). The red team of the stage found the cause: the fallback applies
+  to the whole program, so a clear frame took the old pipeline from the known `ir` holes
+  of main in another body (`review_redteam_u01_piggy_old1`, slot order;
+  `review_redteam_u02_piggy_old2`, issue #78 item 2). Both fault and now keep the result
+  of main.
 - Rows 93 and 94 leave the fallback with no error. They pass the fact oracle. The e03 and
   g05 pairs of `r0z9a` leave it too, with the verdict of main. A sweep of 7735 files
-  against main found no new hole. Six review programs that run clean (the old worst way of
-  two function arguments) are `lost-clean`.
+  against main found no new hole. The price of the guard: six review programs that run
+  clean (`k05_value_writes_ok`, `p_t1`, `p_t2`, `p_t5`, `review_k05_once_code`,
+  `review_redteam_rc1_code`) get the old W0403, W0405 or W0401 (the worst way of two
+  function arguments) and keep the fallback of main.
 - The forms that keep R-CODE: code with captures (`fo11`, `b6_t`, `i01_bad`), two values
   (`v1` to `v3`), and the frames of the review (B1 to B3, #78 item 2). The P4 forms (an
   item that forwards the code) need P2.

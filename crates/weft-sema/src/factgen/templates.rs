@@ -6709,7 +6709,7 @@ const FAIL: &str = "Fail";
 
 /// Why a task that runs a function value more than once is not in scope:
 /// a spawn has no node for the second run (plan stage F19).
-const TASK_AGAIN: &str = "a task that runs a callback more than once";
+const TASK_AGAIN: &str = crate::analysis::clause::CODE_FRAME_MAIN;
 
 /// Why a task that runs the function value of a shared variable that gets
 /// a new value is not in scope (plan stage F19).
@@ -7544,6 +7544,18 @@ fn task_start(
     } else {
         None
     };
+    // The frame alone gave the second node: the spawn notes the marker of the
+    // stage (`clause::CODE_FRAME`). The program is in scope only if it has no
+    // other reason, and then the check uses the `ir` facts only if they find
+    // an error or the old pipeline accepts the program too (R-SELF-AGREE).
+    // So the frame cannot take the old pipeline from a known gap of the `ir`
+    // facts in another body (review of the stage, `u01`, `u02`).
+    if second.is_some() && frame && !two_runs(em.p, em.tys, &out.apps, false) {
+        crate::analysis::clause::note_pending(super::Unsupported {
+            group: crate::irbuild::scope::Group::E,
+            reason: crate::analysis::clause::CODE_FRAME.to_string(),
+        });
+    }
     // Plan stage R0j: else the facts have no node for the second run, so
     // the program is in scope only if the `ir` pipeline rejects it
     // (`Scope::pending`, the rule of stage R0g); the run at `n` stays.

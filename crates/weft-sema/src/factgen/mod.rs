@@ -4742,11 +4742,12 @@ pub struct Pending {
     /// rejects the program too (the refusal R-WERR,
     /// `weft_check::check_analysis`).
     pub weak: Option<Box<IrFacts>>,
-    /// The program is in scope only by the markers of plan stages R0z C10
-    /// and NREF (R-SELF-ALONE and R-NKALONE, `clause::alone`): each note of
-    /// the program is a marker (`clause::is_marker`: the self form, or the
-    /// nested slot of a known value in a body with a local that is not
-    /// plain), and [`Pending::reason`] is the reason of main. The `ir` facts are full. The check uses them in the same way as
+    /// The program is in scope only by the markers of plan stages R0z C10,
+    /// NREF and RCODE-P3 (R-SELF-ALONE and R-NKALONE, `clause::alone`): each
+    /// note of the program is a marker (`clause::is_marker`: the self form,
+    /// the nested slot of a known value in a body with a local that is not
+    /// plain, or a clear frame of code of a caller), and [`Pending::reason`]
+    /// is the reason of main of the first marker (`clause::main_of`). The `ir` facts are full. The check uses them in the same way as
     /// for each pending program, but when they find no error it uses them
     /// only if the old pipeline accepts the program too (the refusal
     /// R-SELF-AGREE, `weft_check::check_analysis`). So a marker form cannot
@@ -5004,16 +5005,23 @@ pub(crate) fn run(
     // check takes the `ir` facts only if they agree with the old pipeline
     // (R-SELF-AGREE). Else each marker is the reason of main, so the copy
     // views below and the fallback are those of main.
+    // The reason of the record is the note of main of the first marker
+    // (`clause::main_of`).
     let (pend, self_alone) = if first_ok {
         let raw = crate::analysis::clause::take_pending_raw();
-        let only = crate::analysis::clause::only_markers(&raw);
+        let only = crate::analysis::clause::only_markers(&raw)
+            .then(|| {
+                raw.first()
+                    .and_then(|u| crate::analysis::clause::main_of(&u.reason))
+            })
+            .flatten();
         (crate::analysis::clause::alone(raw), only)
     } else {
-        (crate::analysis::clause::take_pending(), false)
+        (crate::analysis::clause::take_pending(), None)
     };
-    if self_alone {
+    if let Some(main) = self_alone {
         s.pending = Some(Pending {
-            reason: crate::analysis::transfer::NESTED_TASK_RUN.to_string(),
+            reason: main.reason,
             ir_view: false,
             copy: None,
             rule_g: false,
