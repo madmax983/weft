@@ -12453,3 +12453,13 @@ files = [
 reason = "stage RCODE-P1, review probes: the code value `x` spawns a task on a scope of the maker and joins it, then `g` writes what the task read. The task ends before the write. Both are clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle; with the join dropped, the oracle reports a data race on each seed. The old W0312 is a false positive. Main has them in scope and accepts them too; a value that starts a task gives no parameter seed, so the verdict of main stays"
 signed_by = "review agent, stage RCODE-P1 (independent)"
 stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["pins"]
+files = [
+    "tests/gate/probes/fixes/r0zrcode/rv_g05_task_in_x_joined.wf",
+    "tests/gate/probes/fixes/r0zrcode/rv_h05_x_two_tasks_join.wf",
+]
+reason = "stage RCODE-P1, review probes: `main` starts a task through a value that the closure `g` runs, on a scope of `main`. The old pipeline rejects the program (W0312), so its signature is not one of an accepted program; the `ir` inference has `main` in scope with the same part `pins` as on main (a value that starts a task gives no parameter seed)"
+stage = "R0z"
