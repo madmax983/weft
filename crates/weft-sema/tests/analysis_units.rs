@@ -4754,10 +4754,13 @@ mod r0z9a {
     }
 
     /// Review round 3: the refusals R-CODE (code of a caller that gets a
-    /// value of the body runs it again on the task: `g(f)`, also the census
-    /// rows `j01_again_ok` and `c09_cc_during_ok`), R-ORDER (a value that runs
-    /// one time beside a run again) and R-MULTI (a run again that only the
-    /// re-entry of a `multi` operation makes) keep the rule of R0j.
+    /// value of the body runs it again on the task: `g(f)`), R-ORDER (a value
+    /// that runs one time beside a run again) and R-MULTI (a run again that
+    /// only the re-entry of a `multi` operation makes) keep the rule of R0j.
+    /// The census rows `j01_again_ok` and `c09_cc_during_ok` and the e03 and
+    /// g05 pairs have a clear frame (stage RCODE-P3, `factgen::code_frame`):
+    /// their spawn notes only the marker `clause::CODE_FRAME`, so the program
+    /// gets a record of markers with the reason of main (R-SELF-AGREE).
     #[test]
     fn the_refusals_of_review_round_3_keep_the_rule_of_r0j() {
         for name in [
@@ -4765,6 +4768,17 @@ mod r0z9a {
             "fixes/r0f/c09_cc_during_ok.wf",
             "fixes/r0z9a/e03_param_g_ok.wf",
             "fixes/r0z9a/g05_param_code_ref_ok.wf",
+        ] {
+            let s = analysis(name).ir_scope.expect("a scope");
+            assert_eq!(s.fallback, None, "{name}");
+            let p = s.pending.expect("a record of markers");
+            assert!(
+                p.markers_only && again(Some(&p.reason)),
+                "{name}: {}",
+                p.reason
+            );
+        }
+        for name in [
             "fixes/r0z9a/i01_code_ref_across_param_ok.wf",
             "fixes/r0z9a/i03_task_multi_after_ok.wf",
             "fixes/r0z9a/i04_once_beside_twice_ok.wf",
