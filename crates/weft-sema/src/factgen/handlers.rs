@@ -1201,6 +1201,8 @@ pub fn resume(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> R
         return Ok(());
     };
     let n = nodes.main;
+    // W0705 (ADR 0014): the declared result type of the operation.
+    super::flows::resume(em, n, st, cb, arg)?;
     operand_moves(em, n, st, arg, false, true)?;
     // The `resume` reads the continuation, and a `once` continuation moves
     // (W0501).

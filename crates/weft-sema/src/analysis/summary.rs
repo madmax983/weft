@@ -635,6 +635,56 @@ pub struct Summary {
     /// an inert value, or the call notes the reason of main
     /// (`reentry::reentry_args`). Only a function item has this part.
     pub reentry: BTreeSet<u32>,
+    /// The row bounds of the parameters (ADR 0014, W0705): for a function
+    /// position with no row in a parameter, the path to it from the
+    /// parameter, and the effects that the value there can perform through
+    /// its row. The body gives such a value to a place whose declared type
+    /// states a row. A call checks the argument at the path against the
+    /// bound. A path with a [`BoundStep::Any`] step stands for each function
+    /// position below it.
+    pub row_bounds: RowBounds,
+}
+
+/// One step of the path of a row bound (ADR 0014).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BoundStep {
+    /// A field of a struct, or a part of a tuple.
+    Field(u32),
+    /// A variant of an enum: the next step is a field of its payload.
+    Variant(u32),
+    /// The target of a reference, a `Box` or an `Rc`.
+    Deref,
+    /// An element of a `Vec`, an array or a slice.
+    Elem,
+    /// Each function position at or below the place (a path that the body
+    /// does not know).
+    Any,
+}
+
+/// The row bounds of a summary: a key is a parameter and a path in it.
+pub type RowBounds = BTreeMap<(u32, Vec<BoundStep>), BTreeSet<String>>;
+
+/// Joins the row bounds `o` into `out`. Returns true if `out` changed.
+///
+/// A key of `o` that `out` does not have comes in, and the effects of a key
+/// of both are the intersection. The join only makes the bounds stronger,
+/// and a bound has a finite set of effects, so a fixpoint ends.
+pub fn join_bounds(out: &mut RowBounds, o: &RowBounds) -> bool {
+    let mut grew = false;
+    for (k, es) in o {
+        match out.get_mut(k) {
+            None => {
+                out.insert(k.clone(), es.clone());
+                grew = true;
+            }
+            Some(mine) => {
+                let before = mine.len();
+                mine.retain(|e| es.contains(e));
+                grew |= mine.len() != before;
+            }
+        }
+    }
+    grew
 }
 
 /// The interface of one parameter.
@@ -759,5 +809,29 @@ impl Summaries {
     /// True if a closure has a summary.
     pub fn has_closures(&self) -> bool {
         !self.by_closure.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(es: &[&str]) -> BTreeSet<String> {
+        es.iter().map(|e| (*e).to_string()).collect()
+    }
+
+    #[test]
+    fn a_join_of_row_bounds_keeps_the_common_effects() {
+        let key = (0, vec![BoundStep::Field(1)]);
+        let mut a = RowBounds::new();
+        a.insert(key.clone(), set(&["Aux", "Tick"]));
+        let mut b = RowBounds::new();
+        b.insert(key.clone(), set(&["Aux"]));
+        b.insert((1, vec![BoundStep::Any]), set(&[]));
+        assert!(join_bounds(&mut a, &b));
+        assert_eq!(a.get(&key), Some(&set(&["Aux"])));
+        assert_eq!(a.get(&(1, vec![BoundStep::Any])), Some(&set(&[])));
+        // The bounds are stable now: a second join changes nothing.
+        assert!(!join_bounds(&mut a, &b));
     }
 }

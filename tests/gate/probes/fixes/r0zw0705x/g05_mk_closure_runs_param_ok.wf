@@ -1,0 +1,11 @@
+// R0z W0705X (ok): `mk(h) -> S { S { f: |n| h(n) } }`: the closure binds the run of `h`
+// where it is made, so no bound. 0 errors.
+// From o97b/review3/e4_closure_runs_param_stored_ok.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn(u64) / Aux }
+fn work(n: u64) { tick() }
+fn mk(h: fn(u64)) -> S { S { f: |n| h(n) } }
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in {
+    let s = mk(work)
+    print(1) } }

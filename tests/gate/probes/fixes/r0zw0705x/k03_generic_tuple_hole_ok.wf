@@ -1,0 +1,10 @@
+// R0z W0705X (ok): `run2<T>(t: (T, u64))`: the type parameter at depth 1 is no site,
+// also when the call instantiates it with a first row. 0 errors.
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+fn run2<T>(t: (T, u64)) -> u64 { t.1 }
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in {
+    let a = run2((calm, 1))
+    let b = run2((work, 2))
+    print(a + b) } }

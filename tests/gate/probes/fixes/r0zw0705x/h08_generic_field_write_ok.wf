@@ -1,0 +1,12 @@
+// R0z W0705X (ok): `w.f = work` with `W<T> { f: T }`: a field of a type parameter is no
+// site. 0 errors, as main.
+// From o97b/review3/fp15_generic_field_write_ok.wf.
+effect Tick { fn tick() }
+struct W<T> { f: T }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+fn main() {
+    let w = W { f: calm }
+    w.f = work
+    print(1)
+}

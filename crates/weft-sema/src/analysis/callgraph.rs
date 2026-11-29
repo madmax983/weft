@@ -200,6 +200,7 @@ fn stated(
     out.task_effects.clone_from(&body.task_effects);
     out.waits.clone_from(&body.waits);
     out.reentry.clone_from(&body.reentry);
+    out.row_bounds.clone_from(&body.row_bounds);
     out
 }
 
@@ -254,6 +255,7 @@ fn summary_of(
             sum.waits = sig::waits_part(inf);
             sum.forks.clone_from(&inf.forks);
             sum.reentry.clone_from(&inf.reentry);
+            sum.row_bounds.clone_from(&inf.row_bounds);
             sum.only_self &= inf.runs.is_empty()
                 && inf
                     .lends
@@ -564,6 +566,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         // The re-entrant parameters that the self forms of
                         // this function gave (plan stage R0z C10).
                         body.reentry = super::reentry::take_reentry(n.f);
+                        body.row_bounds.clone_from(&e.row_bounds);
                         add_steps(&mut steps, &facts);
                         let new = if sig.declared {
                             stated(sig, decl, tys, &body)

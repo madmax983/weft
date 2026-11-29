@@ -1,0 +1,18 @@
+// R0z W0705X (bad): the bound of `st`; W0705 at `st(work)`.
+// From o97b/v2/x3_code_row_lie_local_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+struct S { f: fn(u64) / Aux }
+fn st(g: fn(u64)) -> S { S { f: g } }
+fn inner(s: S) / Aux {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = s.f
+        g(1)
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { inner(st(work)) } }

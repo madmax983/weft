@@ -186,8 +186,12 @@ fn build(s: &Shape) -> FnFacts {
             40 => f.param_in.push((n(a), idx, p(b))),
             41 => f.uniq_param.push((n(a), idx)),
             42 => f.arg_aliased.push((n(a), idx)),
-            43 => f.fn_arg_effect.push((n(a), idx, format!("E{}", b % 2))),
-            44 => f.param_effect.push((n(a), idx, format!("E{}", b % 2))),
+            // W0705: the arguments (`arg_effect_outside`) and the receiving
+            // positions (`flow_effect_outside`, ADR 0014).
+            43 if (c / 3) % 2 == 0 => f.fn_arg_effect.push((n(a), idx, format!("E{}", b % 2))),
+            43 => f.fn_flow_effect.push((n(a), idx, format!("E{}", b % 2))),
+            44 if (c / 3) % 2 == 0 => f.param_effect.push((n(a), idx, format!("E{}", b % 2))),
+            44 => f.flow_effect.push((n(a), idx, format!("E{}", b % 2))),
             45 => f.sim_run_at.push(n(a)),
             47 => f.ref_at.push((n(a), p(b))),
             48 => f.ref_in.push((n(a), p(b))),

@@ -1,0 +1,8 @@
+// R0z W0705X (bad): `fn mk() -> fn/Aux { work }`: W0705 at the result.
+// From o97b/v2/w5_return.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn mk() -> fn(u64) / Aux { work }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { let g = mk()
+    g(1) } } }

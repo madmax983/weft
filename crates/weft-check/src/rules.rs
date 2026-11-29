@@ -1285,7 +1285,8 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) {
     }
 }
 
-/// W0203, W0406, W0705: the arguments of calls. W0204, W0605: the references
+/// W0203, W0406, W0705: the arguments of calls, and the receiving positions
+/// of function values (ADR 0014). W0204, W0605: the references
 /// that a returned value or a place field gets.
 fn args(cx: &Ctx<'_>, out: &mut Violations) {
     let f = cx.f;
@@ -1329,6 +1330,17 @@ fn args(cx: &Ctx<'_>, out: &mut Violations) {
     for (p, i, e) in &f.fn_arg_effect {
         if !allowed.contains(&(*p, *i, e.as_str())) {
             out.arg_effect_outside.insert((*p, *i, e.clone()));
+        }
+    }
+    // W0705: `flow_effect_outside(P, K, E)` (ADR 0014).
+    let allowed: BTreeSet<(NodeId, u32, &str)> = f
+        .flow_effect
+        .iter()
+        .map(|(p, k, e)| (*p, *k, e.as_str()))
+        .collect();
+    for (p, k, e) in &f.fn_flow_effect {
+        if !allowed.contains(&(*p, *k, e.as_str())) {
+            out.flow_effect_outside.insert((*p, *k, e.clone()));
         }
     }
 }

@@ -1892,6 +1892,44 @@ impl Lower<'_> {
         });
     }
 
+    /// W0705 at a receiving position of the old lowering (ADR 0014): a value
+    /// `v` goes into a place whose declared type is `decl` (a field, a
+    /// payload, a result, an operation argument, a resume value). The old
+    /// lowering checks the top of the type: a function type with a row. It
+    /// knows the values of a closure of the body (the effects that leave it),
+    /// of a function item (its row) and the row of the type of the value.
+    pub(super) fn check_flow_effects(&mut self, decl: &Ty, v: &Val, span: Span, what: String) {
+        let Ty::Fn(f) = decl else { return };
+        let Some(allowed) = &f.effects else { return };
+        let Ty::Fn(fty) = self.inf.shallow(&v.ty) else {
+            return;
+        };
+        let info = self.fn_info(v);
+        let performed: Vec<String> = match (info.summary, info.item) {
+            (Some(s), _) => self.closures[s].escapes.iter().cloned().collect(),
+            (None, Some(item)) => self.sigs[item].effects.named.iter().cloned().collect(),
+            (None, None) => fty.effects.clone().unwrap_or_default(),
+        };
+        let allowed = effects::close(&allowed.iter().cloned().collect());
+        if performed.iter().all(|e| allowed.contains(e)) {
+            return;
+        }
+        let n = self.facts.add_node(span, "flow", String::new());
+        self.facts
+            .flow_effect
+            .extend(allowed.into_iter().map(|e| (n, 0, e)));
+        self.facts
+            .fn_flow_effect
+            .extend(performed.into_iter().map(|e| (n, 0, e)));
+        self.facts.flow_sites.push(weft_facts::FlowSite {
+            node: n,
+            index: 0,
+            span,
+            what,
+            unknown: false,
+        });
+    }
+
     /// Calls a function value in a local: a closure, a function item, a function
     /// parameter, a join of these, or a value that the body does not know.
     fn call_value(&mut self, l: usize, args: &[Arg], trailing: Option<&Expr>, span: Span) -> Val {
@@ -2427,6 +2465,13 @@ impl Lower<'_> {
         }
         for a in args {
             let v = self.expr(&a.value);
+            // W0705 (ADR 0014): the declared result type of the operation.
+            self.check_flow_effects(
+                &arg,
+                &v,
+                a.value.span,
+                "the type of the resume value".to_string(),
+            );
             self.unify(&arg, &v.ty, a.value.span);
             // The handled computation gets the value: a handler inside the clause
             // ends before it runs. The value is the result of the operation there.
@@ -2637,6 +2682,12 @@ impl Lower<'_> {
         let mut caps = std::collections::BTreeSet::new();
         for (i, (ft, e)) in fields.iter().zip(&exprs).enumerate() {
             let v = self.expr(e);
+            // W0705 (ADR 0014): the declared type of the payload.
+            let what = format!(
+                "the type of the payload of `{}.{}`",
+                prog.adts[adt].name, vs[vi].name
+            );
+            self.check_flow_effects(ft, &v, e.span, what);
             let ft = super::subst(ft, &targs);
             self.unify(&ft, &v.ty, e.span);
             self.keep_modes(&v, &ft, e.span);
@@ -2722,6 +2773,13 @@ impl Lower<'_> {
                 }
                 _ => self.expr(x),
             };
+            // W0705 (ADR 0014): the declared parameter type of the operation.
+            self.check_flow_effects(
+                pt,
+                &v,
+                x.span,
+                format!("the type of the argument of `{}`", o.name),
+            );
             self.unify(pt, &v.ty, x.span);
             let consumed = v.summary.is_none() && self.moves_value(&v.ty);
             if v.summary.is_none() {

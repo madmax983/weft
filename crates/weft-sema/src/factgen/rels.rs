@@ -91,6 +91,8 @@ pub enum Rel {
     ArgAliased,
     FnArgEffect,
     ParamEffect,
+    FnFlowEffect,
+    FlowEffect,
     RefAt,
     RefIn,
 }
@@ -279,6 +281,13 @@ pub const fn row_of(r: Rel) -> Row {
             Gen,
             Err("a check of one call node against its callee"),
         ),
+        // ADR 0014: the row bounds of a summary come from these flows
+        // (`Summary::row_bounds`), not from the rows.
+        Rel::FnFlowEffect | Rel::FlowEffect => row(
+            Template,
+            Gen,
+            Err("a check of one receiving position at its node"),
+        ),
         Rel::RefAt | Rel::RefIn => row(Template, Gen, Err("a check of one stated place")),
         Rel::Overwrites | Rel::UnsetAt | Rel::ScopeEnd | Rel::RestLinear => {
             row(Template, Gen, LOCAL)
@@ -373,6 +382,8 @@ pub const ALL: &[Rel] = &[
     Rel::ArgAliased,
     Rel::FnArgEffect,
     Rel::ParamEffect,
+    Rel::FnFlowEffect,
+    Rel::FlowEffect,
     Rel::RefAt,
     Rel::RefIn,
 ];

@@ -743,6 +743,17 @@ impl Lower<'_> {
             }
         }
         let t = self.inf.deep(&lv.ty);
+        self.last_field_decl = match &t {
+            Ty::Adt(a, _) => match &self.prog.adts[*a].kind {
+                AdtKind::Struct(defs) => self
+                    .prog
+                    .field_index(*a, &name.name)
+                    .and_then(|k| defs.get(k))
+                    .map(|d| d.ty.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
         if let Some((steps, next, _)) = field_step(self.prog, &t, &name.name) {
             // The field type keeps the type variables of the struct type: a new
             // function value in the field joins the values of the type
@@ -1034,6 +1045,14 @@ impl Lower<'_> {
             let expected = def.map(|d| super::subst(&d.ty, &args));
             let v = self.expr_with(value, expected.as_ref());
             let v = self.with_fn_refs(v);
+            // W0705 (ADR 0014): the declared type of the field.
+            if let Some(d) = def {
+                let what = format!(
+                    "the type of the field `{}` of `{}`",
+                    name.name, prog.adts[adt].name
+                );
+                self.check_flow_effects(&d.ty, &v, value.span, what);
+            }
             match def {
                 Some(d) => {
                     let ft = super::subst(&d.ty, &args);

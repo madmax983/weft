@@ -1,0 +1,11 @@
+// R0z W0705X (bad): `fs.push(work)` into a `Vec` with a stated element type: `Vec.push<T>`
+// has a type parameter, so the push is no site; W0705 at `runall(fs)`.
+// From o97b/v2/w1_vec_push.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn runall(fs: Vec<fn(u64) / Aux>) / Aux { let g = fs[0]
+    g(1) }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { let fs: Vec<fn(u64) / Aux> = Vec.new()
+    fs.push(work)
+    runall(fs) } } }

@@ -236,6 +236,8 @@ pub fn each_fact(f: &FnFacts, emit: &mut dyn FnMut(&str, &[Arg])) {
     for (rel, v) in [
         ("fn_arg_effect", &f.fn_arg_effect),
         ("param_effect", &f.param_effect),
+        ("fn_flow_effect", &f.fn_flow_effect),
+        ("flow_effect", &f.flow_effect),
     ] {
         for (p, i, e) in v {
             emit(rel, &[s(p), Arg::Int(i64::from(*i)), s(e)]);
@@ -415,6 +417,10 @@ pub fn violations(out: &Output) -> Result<Violations, SpecError> {
             _ => None,
         })?,
         arg_effect_outside: read(out, "arg_effect_outside", |tu| match *tu {
+            [a, i, e] => Some((n(a)?, parse_index(i)?, raw(out, e))),
+            _ => None,
+        })?,
+        flow_effect_outside: read(out, "flow_effect_outside", |tu| match *tu {
             [a, i, e] => Some((n(a)?, parse_index(i)?, raw(out, e))),
             _ => None,
         })?,
@@ -676,7 +682,7 @@ fn render(d: &Derivation, f: &FnFacts, line_of: &dyn Fn(u32) -> usize, out: &mut
 }
 
 /// The violation relations of the spec, in report order.
-pub const VIOLATION_RELATIONS: [&str; 23] = [
+pub const VIOLATION_RELATIONS: [&str; 24] = [
     "error",
     "use_after_move",
     "use_before_set",
@@ -697,6 +703,7 @@ pub const VIOLATION_RELATIONS: [&str; 23] = [
     "ref_outside",
     "not_uniq",
     "arg_effect_outside",
+    "flow_effect_outside",
     "sim_in_lib",
     "unhandled_effect",
     "embedded_effect",

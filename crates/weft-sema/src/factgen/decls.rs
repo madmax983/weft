@@ -494,6 +494,8 @@ pub fn effect_names(prog: &crate::Program, module: crate::ModId, facts: &mut FnF
         .chain(facts.handlers.iter().map(|h| h.effect.as_str()))
         .chain(facts.fn_arg_effect.iter().map(|(_, _, e)| e.as_str()))
         .chain(facts.param_effect.iter().map(|(_, _, e)| e.as_str()))
+        .chain(facts.fn_flow_effect.iter().map(|(_, _, e)| e.as_str()))
+        .chain(facts.flow_effect.iter().map(|(_, _, e)| e.as_str()))
         .collect();
     let std: Vec<String> = named
         .iter()

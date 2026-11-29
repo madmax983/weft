@@ -1,0 +1,12 @@
+// R0z W0705X (ok): `pick<T>(c, a: T, b: T)`: a parameter of a type parameter is no site.
+// Main: a false W0705 at `pick(false, calm, work)` (the call instantiates `T` with the row
+// of `calm`); after: 0 errors.
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+fn pick<T>(c: bool, a: T, b: T) -> T { if c { a } else { b } }
+fn inner() {
+    let g = pick(false, calm, work)
+    g(1)
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { inner() } }

@@ -1,0 +1,13 @@
+// R0z W0705X (ok): a parameter `a: fn(u64) / Aux` goes into `S.f: fn(u64) / Aux, Tick`.
+// 0 errors.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn(u64) / (Aux, Tick) }
+fn helper(n: u64) / Aux { aux() }
+fn st(a: fn(u64) / Aux) -> S { S { f: a } }
+fn inner() {
+    let s = st(helper)
+    let g = s.f
+    handle Tick { fn tick() { resume(()) } } in { g(1) }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { inner() } }

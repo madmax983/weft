@@ -1,0 +1,8 @@
+// R0z W0705X (bad): `let o: Option<fn/Aux> = Some(work); runo(o)`: W0705 at `runo(o)`.
+// From o97b/v2/w2_option.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn runo(o: Option<fn(u64) / Aux>) / Aux { match o { Some(g) => g(1), None => print(0), } }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { let o: Option<fn(u64) / Aux> = Some(work)
+    runo(o) } } }

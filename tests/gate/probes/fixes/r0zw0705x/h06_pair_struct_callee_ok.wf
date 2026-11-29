@@ -1,0 +1,12 @@
+// R0z W0705X (ok): a generic struct with two function values: 0 errors, as main.
+// From o97b/review3/red/g6_pair_struct_callee_ok.wf.
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { }
+struct P<T> { a: T, b: T }
+fn inner() {
+    let p = P { a: calm, b: work }
+    let g = p.b
+    g(1)
+}
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in { inner() } }

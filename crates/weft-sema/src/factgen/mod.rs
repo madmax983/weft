@@ -46,6 +46,7 @@ pub mod alpha;
 pub mod checks;
 pub mod decls;
 mod exports;
+mod flows;
 pub mod frames;
 pub mod generic;
 pub mod handlers;
@@ -860,6 +861,8 @@ pub struct Emitted {
     /// into across a `multi` operation of a handler of a caller (part
     /// `row_refs`, plan stage R0z Z2, fix 1).
     pub row_refs: crate::analysis::summary::RowRefs,
+    /// The row bounds of the parameters (part `row_bounds`, ADR 0014).
+    pub row_bounds: crate::analysis::summary::RowBounds,
 }
 
 /// [`emit_component`], that gives all the tables of [`Emitted`].
@@ -915,6 +918,9 @@ pub fn emit_parts(
         with_closures = all;
         &with_closures
     };
+    // The row bounds of the parameters (ADR 0014): the flows of the
+    // component give them.
+    let saved_bounds = flows::begin(entry);
     let vars = vars::Vars::build(p, &mut tys, facts, &comp);
     let mut roots = alpha::Roots::default();
     roots.set_field_places(&a.program);
@@ -1437,7 +1443,9 @@ pub fn emit_parts(
         crate::analysis::summary::RowRefs::Unset => crate::analysis::summary::RowRefs::none(),
         x => x.clone(),
     };
+    let row_bounds = flows::finish(saved_bounds);
     Ok(Emitted {
+        row_bounds,
         row_refs,
         drops: found.drops,
         holds: found.holds,
@@ -3961,6 +3969,8 @@ fn emit_block(
                     templates::perform(em, &nodes, &st, &blk.term.kind)?;
                 }
             }
+            // W0705 (ADR 0014): the declared parameter types of the operation.
+            flows::perform(em, n, &st, &blk.term.kind)?;
         }
         weft_ir::TermKind::Resume { .. } => {
             let nodes = templates::CallNodes {

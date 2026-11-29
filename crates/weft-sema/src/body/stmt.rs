@@ -350,6 +350,8 @@ impl Lower<'_> {
             .chain(f.handlers.iter().map(|h| h.effect.as_str()))
             .chain(f.fn_arg_effect.iter().map(|(_, _, e)| e.as_str()))
             .chain(f.param_effect.iter().map(|(_, _, e)| e.as_str()))
+            .chain(f.fn_flow_effect.iter().map(|(_, _, e)| e.as_str()))
+            .chain(f.flow_effect.iter().map(|(_, _, e)| e.as_str()))
             .collect();
         // `std_effect(E)` for each standard effect that the facts name.
         let std: Vec<String> = named
@@ -528,6 +530,11 @@ impl Lower<'_> {
 
     fn finish_return(&mut self, v: &Val, span: Span) {
         let ret = self.ret_ty.clone();
+        // W0705 (ADR 0014): the stated result type of the function.
+        if let Some(id) = self.self_fn {
+            let name = self.prog.fns[id].decl.name.name.clone();
+            self.check_flow_effects(&ret, v, span, format!("the type of the result of `{name}`"));
+        }
         // A returned function value: its caller can call it later.
         if let Ty::Fn(f) = self.inf.shallow(&ret) {
             let info = self.fn_info(v);
@@ -1239,6 +1246,7 @@ impl Lower<'_> {
         }
         let v = self.expr(value);
         let mark = self.pend_uses.len();
+        self.last_field_decl = None;
         let Some(lv) = self.place_expr(target) else {
             self.err(
                 Code::W0112,
@@ -1247,6 +1255,17 @@ impl Lower<'_> {
             );
             return;
         };
+        // W0705 (ADR 0014): a write into a field with a declared type.
+        if let (ExprKind::Field { name, .. }, Some(d), AssignOp::Assign) =
+            (&target.kind, self.last_field_decl.take(), op)
+        {
+            self.check_flow_effects(
+                &d,
+                &v,
+                value.span,
+                format!("the type of the field `{}`", name.name),
+            );
+        }
         self.rec_store(target, op, &lv.ty, value, &v.ty);
         // A self-reference field of a `!Move` struct can point only into its struct.
         if op == AssignOp::Assign {

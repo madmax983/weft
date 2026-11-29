@@ -1,0 +1,17 @@
+// R0z W0705X (ok): a closure performs the `multi` operation through a captured local
+// handler: no row perform. Main: a false W0705 (the run is clean); after: 0 errors.
+// From o97b/review3/red/mu1_cap_multi_into_rowed_bad.wf.
+effect Pick { multi fn pick() -> bool }
+effect Aux { fn aux() }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn runa(f: fn() / Aux) / Aux {
+    let w = Vec.new()
+    w.push(1)
+    f()
+    print(take(w))
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        runa(|| { if pick() { print(1) } })
+    }
+} }

@@ -1,0 +1,15 @@
+// R0z W0705X (ok): as g06. 0 errors.
+// From o97b/review2/rt/e1_bound_capture_ok.wf.
+effect Run { fn run(g: fn()) }
+effect Tick { fn tick() }
+struct Bx { f: fn() / Run, n: u64 }
+fn mk_box(h: fn()) -> Bx / Run { Bx { f: || run(h), n: 3 } }
+fn main() {
+    handle Tick { fn tick() { print(1); resume(()) } } in {
+        handle Run { fn run(g) { g(); resume(()) } } in {
+            let b = mk_box(|| tick())
+            let c = b.f
+            c()
+        }
+    }
+}

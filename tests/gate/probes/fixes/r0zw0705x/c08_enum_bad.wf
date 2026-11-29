@@ -1,0 +1,8 @@
+// R0z W0705X (bad): `E.A(work)` with the payload `fn/Aux`: W0705 at the variant.
+// From o97b/v2/w8_enum.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+enum E { A(fn(u64) / Aux), B }
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in { let e = E.A(work)
+    match e { E.A(g) => g(1), E.B => print(0), } } } }

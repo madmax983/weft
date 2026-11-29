@@ -1,0 +1,24 @@
+// R0z W0705X (bad): the bound of `st` at the elements of its `Vec` parameter: W0705 at
+// `st(fs)`.
+// From o97b/review2/b2_bound_vec_param_bad.wf.
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+struct S { f: fn(u64) / Aux }
+fn st(fs: Vec<fn(u64)>) -> S { S { f: fs[0] } }
+fn runs(s: S) / Aux { let g = s.f
+    g(1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Aux { fn aux() { resume(()) } } in {
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let fs = Vec.new()
+        fs.push(work)
+        runs(st(fs))
+        print(r + 0)
+    }
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }
