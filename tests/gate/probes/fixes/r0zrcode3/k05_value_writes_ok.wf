@@ -1,0 +1,14 @@
+// Plan stage R0z RCODE: `f` changes `w` on the task, and no other code
+// reads `w` while the task runs. The old pipeline rejects the program
+// (W0403, W0405: its worst way).
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { x(); x() }, || w.push(3))
+    print(w.len())
+}

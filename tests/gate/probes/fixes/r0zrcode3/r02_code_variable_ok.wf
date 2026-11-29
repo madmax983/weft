@@ -1,0 +1,14 @@
+// Plan stage R0z RCODE (R-CODE stays: the code argument is a variable, not
+// a literal).
+struct C { k: u64 }
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let c = C { k: 0 }
+    let g = |x: fn()| { x(); x() }
+    mid(g, || print(c.k))
+    print(c.k)
+}

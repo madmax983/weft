@@ -7536,7 +7536,10 @@ fn task_start(
     // a value that the task runs on more than one exclusive path runs at most
     // one time, so the run at `n` is exact.
     let runs_again = out.apps.iter().any(|a| a.again && !a.order && a.seq);
-    let second = if runs_again && two_runs(em.p, em.tys, &out.apps) {
+    // Stage RCODE-P3: a frame where R-CODE and R-ORDER guard nothing for the
+    // apps of code of a caller (`super::code_frame`).
+    let frame = runs_again && super::code_frame::clear(em.p, em.tys, body, task);
+    let second = if runs_again && two_runs(em.p, em.tys, &out.apps, frame) {
         again
     } else {
         None
@@ -7740,7 +7743,12 @@ fn task_start(
 ///   `let g = fs[0]; g()`). The first run does not move the value, so the
 ///   second node gives no W0302 and no W0502 (an old gap of the closure
 ///   body: `s8`, `s13` of the review).
-fn two_runs(p: &weft_ir::Program, tys: &mut TyTable, apps: &[transfer::Applied]) -> bool {
+fn two_runs(
+    p: &weft_ir::Program,
+    tys: &mut TyTable,
+    apps: &[transfer::Applied],
+    frame: bool,
+) -> bool {
     use crate::analysis::summary::IRoot;
     let once = |a: &transfer::Applied| {
         a.closure
@@ -7763,7 +7771,10 @@ fn two_runs(p: &weft_ir::Program, tys: &mut TyTable, apps: &[transfer::Applied])
     // run node applies it at both nodes (each order), so its own change at
     // the first node ends a reference that it reads at the second one (a
     // false W0301; a call has the same old gap).
-    if apps.iter().any(|a| a.again && a.order) {
+    if apps
+        .iter()
+        .any(|a| a.again && a.order && !(a.code && frame))
+    {
         return false;
     }
     // R-CODE (review round 3): a run again of code of a caller that gets a
@@ -7772,14 +7783,16 @@ fn two_runs(p: &weft_ir::Program, tys: &mut TyTable, apps: &[transfer::Applied])
     // body of such code has no accesses of the value that the callee gives
     // (an old gap, `z9arev3/p/fo12`, `l8`), so the second run does not see
     // what the first one ends.
-    if apps.iter().any(|a| {
-        a.again
-            && !a.order
-            && (a.via_twice
-                || a.run
-                    .as_ref()
-                    .is_some_and(|r| r.via_only || !r.via.is_empty()))
-    }) {
+    if !frame
+        && apps.iter().any(|a| {
+            a.again
+                && !a.order
+                && (a.via_twice
+                    || a.run
+                        .as_ref()
+                        .is_some_and(|r| r.via_only || !r.via.is_empty()))
+        })
+    {
         return false;
     }
     // R-ONCE.

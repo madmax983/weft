@@ -1,0 +1,7 @@
+struct B { n: u64 }
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let b = Rc.new(B { n: 1 })
+    mid(|x| { x(); x() }, || print(b.n))
+    print(b.n)
+}
