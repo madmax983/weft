@@ -1810,12 +1810,21 @@ pub fn made_site_dests(
                         if entry_param(p, body, q.local) {
                             envs.insert(env);
                             true
+                        } else if let Some(items) = const_items(p, body, q.local) {
+                            // A function item that cannot perform the
+                            // effect adds no destination (`apply2(k, calm)`).
+                            if items.iter().any(|g| item_may(sums, *g, effect)) {
+                                envs.insert(env);
+                            }
+                            true
                         } else {
                             made_envs(p, tys, sums, (body, q.local), 0, &mut envs)
                         }
                     }
-                    weft_ir::Operand::Const(_) => {
-                        envs.insert(env);
+                    weft_ir::Operand::Const(c) => {
+                        if !matches!(c, weft_ir::Const::Fn(g, _) if !item_may(sums, *g, effect)) {
+                            envs.insert(env);
+                        }
                         true
                     }
                     weft_ir::Operand::Copy(_) | weft_ir::Operand::Move(_) => false,
@@ -1905,6 +1914,7 @@ fn arg_made(
                 .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty));
             !fns || (q.proj.is_empty()
                 && (entry_param(p, body, q.local)
+                    || consts_only(p, body, q.local)
                     || made_envs(p, tys, sums, (body, q.local), depth + 1, out)))
         }
     }
@@ -2064,6 +2074,12 @@ fn made_by_call(
             // closure that captures it): it must be a closure whose
             // environment the facts know. A function item there would run
             // with the handlers of the run node.
+            // The callee gives back only closures that it makes: a `Param`
+            // or an `Item` part is a value that such a closure captures, and it runs in
+            // the frame of the closure (the arguments are checked below).
+            crate::analysis::summary::RetFn::Param(_)
+            | crate::analysis::summary::RetFn::Item(..)
+                if fresh_result(p, *f) => {}
             crate::analysis::summary::RetFn::Param(i) => {
                 // `RetFn::Param` also stands for a value that a run of the
                 // argument gives back (`FnVal::ParamResult`): the result
@@ -2096,6 +2112,141 @@ fn made_by_call(
     out.insert(*env);
     args.iter()
         .all(|op| arg_made(p, tys, sums, body, op, depth, out))
+}
+
+/// True if each write of local `l` of body `body` is a whole constant (a
+/// function item there): no other write, no write of a part, no reference
+/// to it, and no closure that shares its cell. As an argument or a capture
+/// it is like a function item constant ([`arg_made`]).
+fn consts_only(p: &Program, body: BodyId, l: weft_ir::LocalId) -> bool {
+    const_items(p, body, l).is_some()
+}
+
+/// The function items of [`consts_only`] local `l` of body `body`, or `None`
+/// if the local is not `consts_only`. A constant that is not a function
+/// item gives no item.
+fn const_items(p: &Program, body: BodyId, l: weft_ir::LocalId) -> Option<Vec<weft_ir::FnId>> {
+    let owner = super::alpha::owner_local(p, body, l).ok()?;
+    if shares_cell(p, owner) {
+        return None;
+    }
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let mut items = Vec::new();
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return None;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if !q.proj.is_empty() {
+                    return None;
+                }
+                match rv {
+                    weft_ir::Rvalue::Use(weft_ir::Operand::Const(weft_ir::Const::Fn(g, _))) => {
+                        items.push(*g);
+                    }
+                    weft_ir::Rvalue::Use(weft_ir::Operand::Const(_)) => {}
+                    _ => return None,
+                }
+                any = true;
+            }
+            if term_dest(&blk.term.kind).is_some_and(|q| is_owner(bid, q)) {
+                return None;
+            }
+        }
+    }
+    any.then_some(items)
+}
+
+/// True if a run of function item `g` can perform the effect with identity
+/// `effect` (also a failure, for `FAIL`), or run a function value: its
+/// summary says so, or it has no summary.
+fn item_may(sums: &Summaries, g: weft_ir::FnId, effect: &str) -> bool {
+    sums.get(g).map_or(true, |s| {
+        !s.runs.is_empty()
+            || s.unknown_runs
+            || s.performs.iter().any(|pf| pf.effect == effect)
+            || s.aborts.iter().any(|a| match a {
+                Abort::Perform(pf) => pf.effect == effect,
+                Abort::Raises => effect == FAIL,
+                Abort::Assert => false,
+            })
+    })
+}
+
+/// True if each value that function `f` gives back is a closure that its
+/// body makes (issue #120): each write of the result local `_0` is a new
+/// closure, or a copy of a local with the same property ([`fresh_local`]).
+/// A parameter of `f` can then be in the result only as a capture of such a
+/// closure.
+fn fresh_result(p: &Program, f: weft_ir::FnId) -> bool {
+    p.fns
+        .get(f.index())
+        .and_then(|d| d.body)
+        .is_some_and(|fb| fresh_local(p, fb, weft_ir::LocalId(0), 0))
+}
+
+/// True if each value of local `l` of body `body` is a closure that the
+/// program makes there: each write is a new closure or a copy of a local
+/// with the same property (up to `COPY_DEPTH`). No other write, no write of
+/// a part, no reference to the local, and no closure that shares its cell
+/// (`shares_cell`).
+fn fresh_local(p: &Program, body: BodyId, l: weft_ir::LocalId, depth: usize) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    let Ok(owner) = super::alpha::owner_local(p, body, l) else {
+        return false;
+    };
+    if shares_cell(p, owner) {
+        return false;
+    }
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return false;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                let ok = match rv {
+                    weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(_), _) => true,
+                    weft_ir::Rvalue::Use(
+                        weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
+                    ) if src.proj.is_empty() => fresh_local(p, bid, src.local, depth + 1),
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if term_dest(&blk.term.kind).is_some_and(|q| is_owner(bid, q)) {
+                return false;
+            }
+        }
+    }
+    any
 }
 
 /// True if a capture of mode `mode` shares the cell of its variable.

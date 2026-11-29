@@ -1,0 +1,15 @@
+effect Log { fn log(m: i64) }
+fn work() { log(1) }
+fn mk3(f: fn()) -> fn() -> fn() { || f }
+fn outer(w: fn()) {
+    let v = Vec.new()
+    v.push(1)
+    let c = mk3(w)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = c()
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer(work) } }

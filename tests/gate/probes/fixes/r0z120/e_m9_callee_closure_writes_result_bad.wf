@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+effect Other { fn o() }
+fn work() { log(1) }
+fn calm() { () }
+fn apply(g: fn()) { g() }
+fn mk(f: fn()) -> fn() { let t = || (); apply(|| { t = f }); t }
+fn outer(w: fn()) {
+    let v = Vec.new()
+    v.push(1)
+    let c = mk(w)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        c()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer(work) } }
