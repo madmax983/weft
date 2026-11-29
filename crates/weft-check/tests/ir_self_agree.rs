@@ -14,8 +14,15 @@ use weft_sema::{FactGen, Options};
 /// The check of the probe `name` of `tests/gate/probes/fixes/r0zc10` with
 /// the `ir` pipeline.
 fn checked(name: &str) -> Checked {
+    checked_in("r0zc10", name)
+}
+
+/// The check of the probe `name` of `tests/gate/probes/fixes/<dir>` with
+/// the `ir` pipeline.
+fn checked_in(dir: &str, name: &str) -> Checked {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/gate/probes/fixes/r0zc10")
+        .join("../../tests/gate/probes/fixes")
+        .join(dir)
         .join(format!("{name}.wf"));
     let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let opts = Options {
@@ -68,4 +75,35 @@ fn the_self_form_checks_a_program_only_if_the_old_pipeline_agrees() {
         assert!(why.contains("with no nested slot"), "{name}: {why}");
         assert_eq!(errors(&c), want, "{name}");
     }
+}
+
+/// The same guard for the marker of plan stage R0z NREF (R-NKAGREE, review
+/// round 2 of the stage): the nested slot of a known value in a body with a
+/// local that is not plain, next to an in-scope hole of main.
+#[test]
+fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_agrees() {
+    for name in ["a01_ref_across_ok", "a02_g_ref_scope_ok"] {
+        let c = checked_in("r0znref", name);
+        assert_eq!(fallback(&c), None, "{name}");
+        assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
+    }
+    for (name, want) in [
+        ("h01_nref_plus_f02c_bad", vec!["W0312"]),
+        ("h02_nref_plus_f04d_bad", vec!["W0312", "W0405"]),
+        ("h03_nref_plus_f14_bad", vec!["W0312"]),
+        ("h04_nref_plus_f03_bad", vec!["W0204", "W0301"]),
+    ] {
+        let c = checked_in("r0znref", name);
+        let why = fallback(&c).unwrap_or_else(|| panic!("{name}: in scope"));
+        assert!(why.contains(SELF_ACCEPTS), "{name}: {why}");
+        assert_eq!(errors(&c), want, "{name}");
+    }
+    // The price of the guard: the old pipeline gives a false W0405 (the join
+    // through a tuple, O3-9) on the twin of row 28 of tier 2, and the facts
+    // of the slot find no error. The check cannot tell this from a hole of
+    // main, so the program keeps the fallback and the old error.
+    let c = checked_in("r0znref", "a10_tuple_join_and_slot_ok");
+    let why = fallback(&c).unwrap_or_else(|| panic!("a10: in scope"));
+    assert!(why.contains(SELF_ACCEPTS), "a10: {why}");
+    assert_eq!(errors(&c), vec!["W0405"], "a10");
 }

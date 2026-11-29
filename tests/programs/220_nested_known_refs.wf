@@ -1,0 +1,74 @@
+// Plan stage R0z NREF: the nested slot of a value that the run node knows,
+// in a body with locals that can hold a reference. A callee runs a closure of
+// the body as plain code, and the closure spawns a closure of the body in its
+// own scope. The closure captures the `Vec` by reference, so the body has a
+// reference temporary. The slot has the footprint of the value at its start
+// node, so a reference that the body holds across the call is invalidated.
+// The closure body checks its own code with the task. The probes
+// `tests/gate/probes/fixes/r0znref/` run these forms with `main`.
+
+struct W { ns: Vec<u64>, score: u64 }
+
+fn apply(f: fn()) { f() }
+
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+
+// The body holds a reference into `v` across the call, and the known value
+// pushes to `v` in the nested task.
+fn ref_across_bad() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)   //~ W0301
+}
+
+// Clean: the known value only reads `v`.
+fn ref_across_ok() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || print(v.len())
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}
+
+// The closure pushes to `v` while the task of the reader runs.
+fn push_in_scope_bad() {
+    let v = [1, 2, 3]
+    let h = || print(v[0])
+    apply(|| { scope { s => s.spawn(h); v.push(4) }; () })   //~ W0405
+    print(v.len())
+}
+
+// Clean: the closure pushes to `v` after its scope.
+fn push_in_scope_ok() {
+    let v = [1, 2, 3]
+    let h = || print(v[0])
+    apply(|| { scope { s => s.spawn(h) }; v.push(4) })
+    print(v.len())
+}
+
+// The block of `with_timeout` runs a known writer in the slot of an item, and
+// the body holds a reference into `w5.ns` across the block.
+fn timeout_item_slot_bad() {
+    let w5 = W { ns: [1, 2], score: 0 }
+    let first = &w5.ns[0]
+    let r6 = || w5.ns.push(3)
+    with_timeout(50.s) { spawn_join(|| r6()) }
+    print(first)   //~ W0301
+}
+
+// Clean: the form of row 28 of tier 2: a known reader, and the body changes
+// the place after the block.
+fn timeout_item_slot_ok() {
+    let w5 = W { ns: [1, 2], score: 0 }
+    let r6 = || w5.ns[0]
+    with_timeout(50.s) { spawn_join(|| print(r6())) }
+    w5.ns.push(3)
+}
+
+fn main() {
+    ref_across_ok()
+    push_in_scope_ok()
+    timeout_item_slot_ok()
+}

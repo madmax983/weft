@@ -1,0 +1,9 @@
+// nref probe (refusal R-NREF of the locals (part 2, the rule of main); clean): twin of n11: no push after the call.
+fn apply(f: fn()) { f() }
+fn par(h: fn()) {
+    let v = [1, 2]
+    let r = &v[0]
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}
+fn main() { par(|| print(1)) }

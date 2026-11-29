@@ -1,0 +1,7 @@
+// nref probe (full facts, W0301): the closure holds a reference into `v` across its scope; the known value pushes to `v` in the task.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let q = &v[0]; scope { s => s.spawn(h) }; print(q) })
+}

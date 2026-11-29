@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKINNER, a function-value callee; clean, old W0405 and W0403 as main): twin of n21: the reference is into another `Vec`.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let u = [7]
+    let h = || v.push(2)
+    apply(|| { let r = &u[0]; let k = |f: fn()| { scope { s => s.spawn(f); () }; print(r) }; k(h) })
+}

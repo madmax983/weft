@@ -1,0 +1,7 @@
+// nref probe (refusal R-NKINNER, a function-value callee; old W0405, W0403): the spawner captures a reference of the closure and holds it across its task of the known pusher.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let r = &v[0]; let k = |f: fn()| { scope { s => s.spawn(f); () }; print(r) }; k(h) })
+}

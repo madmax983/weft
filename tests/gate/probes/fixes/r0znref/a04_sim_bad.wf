@@ -1,0 +1,8 @@
+// nref probe (full facts, W0301): the form of a01 with `sim.run`.
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || v.push(2)
+    sim.run(seed: 1) { scope { s => s.spawn(h) }; () }
+    print(r)
+}

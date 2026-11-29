@@ -1,0 +1,8 @@
+// nref probe (full facts, W0405): the known value reads `v` in the task; the closure pushes to `v` while the task runs.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || print(v[0])
+    apply(|| { scope { s => s.spawn(h); v.push(4) }; () })
+    print(v.len())
+}

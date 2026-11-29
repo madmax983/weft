@@ -236,7 +236,6 @@ the counts.
   census rows are as above. The probes `x01_return_escape_bad`, `x02_struct_return_bad`,
   `x03_vec_param_bad` and `x01_return_fn_ok` keep the fallback, as on main.
 
-
 ## Z9a (as built)
 
 - Z9a closed 3 rows of tier 1 (rows 95 to 97: `i9_kept_write`, `s8_steal_fnparam`,
@@ -461,6 +460,29 @@ the counts.
   in tier 1 (9): 25, 47, 48, 72, 73, 86, 87, 93 and 94, with the reasons of the earlier
   stages.
 
+## NREF (as built)
+
+- NREF (the narrow R-NREF of the locals for a value that the run node knows, from a capture
+  of the closure) closes row 31 (`gen3_18180`) of tier 2: `docs/plan/core-ir.md`, "NREF as
+  built". It has full facts and no error. Row 28 (`p25005`) has full facts and no error too,
+  but it keeps the fallback after review round 2: the old pipeline gives the false W0405 of
+  O3-9 (the join through a tuple), and the guard R-NKAGREE takes the facts of a slot of the
+  narrow rule only if the old pipeline agrees (a nested slot next to an in-scope hole of main
+  went from `held` to `HOLE`: `fixes/r0znref/h01` to `h04`). Row 28 closes when the guards
+  go (the in-scope holes of main closed) or when the old false W0405 is fixed. Row 29 (`p148`) stays: not
+  R-NREF, but R-AGAIN (the closure runs a capture of the closure through an item callee,
+  `call_h(&hhh4)`, next to the task run: two keys, so the run is `many`). The stage that
+  closes it: R29, a precise R-AGAIN for nested slots ("NREF as built"). The probes `fixes/r0z9d/n07_method_ref`
+  and `n08_apply_cap` leave the fallback too.
+- Tier 1: 398 fallbacks of 6547 files with main (a52814d), 384 with NREF (`check --reasons`,
+  `weft-work/nref/r3/`; the list of the census of 565a57e and the 69 new files). Of the old
+  list, `n07_method_ref_ok` and `n08_apply_cap_ok` of `fixes/r0z9d` leave; the census rows
+  stay 12. The new files are the 68 probes of `fixes/r0znref` and the corpus program
+  `220_nested_known_refs`: 46 fallbacks with main, 34 with NREF (the 12 clean probes `a01`
+  to `a13` come into scope; the refusal probes keep `NESTED_TASK_RUN` or `VALUE_TASKS`).
+- Tier 2 (the rows of the Z8 list): 6 fallbacks and 6 time-outs with main, 4 fallbacks and
+  6 time-outs with NREF. The full tier 2 (57393 files): 6 fallbacks and 6 time-outs with main, 4 and 5 with NREF (rows 28 and 31 leave; `h8000` ends in the limit, a time-out of main under load). The rows that stay in tier 2: 29 (R-AGAIN), the copy of `c10`, `fd2_v2` and `fd2_v3`.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -660,10 +682,10 @@ The other 35 rows of tier 2:
 | 25 | `r2/oracle/runs/g2/p2515.wf` | esc | closures that capture a capability in a block of a closure body that no node runs (Z8: the cause is a closure body that runs a closure of its maker, `twice(f1)`) | clean | no fault | clean | no | Z8 (closed) |
 | 26 | `r2/oracle/runs/m2/p7046.wf` | E2 | a task runs `run_both(f1, f1)` | clean | no fault | clean | no | Z9a (closed) |
 | 27 | `r3/oracle/runs/g3b/p18574.wf` | VT | a function value runs a value of its arguments as a task | W0312 | no fault | rejected | no | Z9c-B (closed) |
-| 28 | `r3/oracle/runs/g4p/p25005.wf` | NESTED | a value of a callee runs a value as a task | W0405 | no fault | rejected | no | Z9d (open: R-NREF of the locals) |
-| 29 | `r3/oracle/runs/t3/p148.wf` | NESTED | a value of a callee runs a value as a task | W0312 | no fault | rejected | no | Z9d (open: R-NREF of the locals) |
+| 28 | `r3/oracle/runs/g4p/p25005.wf` | NESTED | a value of a callee runs a value as a task | W0405 | no fault | rejected | no | NREF (closed; `lost-clean`, signed) |
+| 29 | `r3/oracle/runs/t3/p148.wf` | NESTED | a value of a callee runs a value as a task | W0312 | no fault | rejected | no | NREF (open: R-AGAIN, a run of a capture through an item callee; stage R29) |
 | 30 | `r3/oracle/seeds3/gen3_15687.wf` | VT | a function value runs a value of its arguments as a task | clean | no fault | clean | no | Z9c-B (closed) |
-| 31 | `r3/oracle/seeds3/gen3_18180.wf` | NESTED | a value of a callee runs a value as a task | clean | no fault | clean | no | Z9d (open: R-NREF of the locals) |
+| 31 | `r3/oracle/seeds3/gen3_18180.wf` | NESTED | a value of a callee runs a value as a task | clean | no fault | clean | no | NREF (closed) |
 | 32 | `r3/quality/gen3/closure_chain_100.wf` | chain | a chain of function values deeper than 64, no `main` | clean | no `main` | clean | no | Z10 (closed) |
 | 33 | `r3/quality/gen3/closure_chain_200.wf` | chain | as closure_chain_100 | clean | no `main` | clean | no | Z10 (closed) |
 | 34 | `r3/quality/gen3/closure_chain_400.wf` | chain | as closure_chain_100 | clean | no `main` | clean | no | Z10 (closed) |

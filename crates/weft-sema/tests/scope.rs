@@ -871,10 +871,10 @@ fn the_task_fallbacks_are_pending() {
             "function variable that gets a new value",
         ),
         // A value that the run node knows and that a nested slot refuses
-        // (stage R0z Z9d: R-NREF of the locals; `j03_nested_ok` has full
-        // facts since Z9d, below).
+        // (stage R0z NREF: R-NKUSE, the closure uses a captured reference
+        // before its task; `j03_nested_ok` has full facts since Z9d, below).
         (
-            include_str!("../../../tests/gate/probes/fixes/r0z9d/n08_apply_cap_ok.wf"),
+            include_str!("../../../tests/gate/probes/fixes/r0znref/n04_g_uses_before_ok.wf"),
             "a function value of a callee runs as a task",
         ),
         // A closure that runs a capture as a task and a value of an
@@ -971,10 +971,22 @@ fn the_task_fallbacks_are_pending() {
         (scope.fallback.as_deref(), scope.pending.is_some()),
         (None, false)
     );
-    // A value that the run node knows and that a nested slot refuses stays
-    // pending: the reference temporaries of the method calls in `main`
-    // (R-NREF of the locals, the form of row 29 of tier 2).
+    // Stage R0z NREF: the reference temporaries of the method calls in
+    // `main` do not refuse a value that the run node knows (`n08_apply_cap_ok`
+    // has full facts; the pending record of the marker only lets the check
+    // test that the old pipeline agrees, R-NKAGREE). The form of row 29 of
+    // tier 2 stays pending: the closure has two runs (R-AGAIN).
     let src = include_str!("../../../tests/gate/probes/fixes/r0z9d/n08_apply_cap_ok.wf");
+    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let scope = a.ir_scope.as_ref().expect("a scope");
+    assert_eq!(
+        (
+            scope.fallback.as_deref(),
+            scope.pending.as_ref().is_some_and(|p| !p.markers_only)
+        ),
+        (None, false)
+    );
+    let src = include_str!("../../../tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_ok.wf");
     let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     let p = scope.pending.as_ref().expect("pending");

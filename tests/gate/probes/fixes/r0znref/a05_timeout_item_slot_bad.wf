@@ -1,0 +1,10 @@
+// nref probe (full facts, W0301): twin of a05: main holds a reference into `w5.ns` across the block, and the known value pushes.
+struct W { ns: Vec<u64>, score: u64 }
+fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }
+fn main() {
+    let w5 = W { ns: [1, 2], score: 0 }
+    let first = &w5.ns[0]
+    let r6 = || w5.ns.push(3)
+    with_timeout(50.s) { spawn_join(|| r6()) }
+    print(first)
+}

@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKVAL; W0405): the known value reads through a captured reference into `v`; the closure pushes to `v` while the task runs.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || print(r)
+    apply(|| { scope { s => s.spawn(h); v.push(1) }; () })
+}

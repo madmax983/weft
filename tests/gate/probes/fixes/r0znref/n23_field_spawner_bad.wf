@@ -1,0 +1,8 @@
+// nref probe (refusal R-NKINNER, a function-value callee; old W0312, W0405, W0403): the spawner is read from a struct field.
+struct K { f: fn(fn()) }
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let kk = K { f: |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) } }; let k = kk.f; k(h) })
+}

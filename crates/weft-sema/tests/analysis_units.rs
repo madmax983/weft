@@ -3538,7 +3538,10 @@ mod r0kd1 {
         ];
         let a = weft_sema::analyze(&units, weft_sema::Options::default());
         let s = a.ir_scope.expect("a scope");
-        (s.fallback, s.pending.map(|p| p.reason))
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
     }
 
     /// A: the run of the clause maps to no node of the handled body. The
@@ -3592,7 +3595,11 @@ mod r0z8 {
             .unwrap_or_else(|d| panic!("{name}: {}", d.message));
         let s = a.ir_scope.clone().expect("a scope");
         let codes = a.diags.iter().map(|d| format!("{:?}", d.code)).collect();
-        (s.fallback, s.pending.map(|p| p.reason), codes)
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+            codes,
+        )
     }
 
     /// The clean probes of the three parts are in scope with no error.
@@ -3721,7 +3728,10 @@ mod r0kd2 {
         ];
         let a = weft_sema::analyze(&units, weft_sema::Options::default());
         let s = a.ir_scope.expect("a scope");
-        (s.fallback, s.pending.map(|p| p.reason))
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
     }
 
     /// True if the pending reason is the late task.
@@ -3776,7 +3786,11 @@ mod r0z9b {
             .unwrap_or_else(|d| panic!("{name}: {}", d.message));
         let s = a.ir_scope.clone().expect("a scope");
         let codes = a.diags.iter().map(|d| format!("{:?}", d.code)).collect();
-        (s.fallback, s.pending.map(|p| p.reason), codes)
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+            codes,
+        )
     }
 
     /// True if the pending reason is the late task.
@@ -3907,7 +3921,11 @@ mod r0kc2 {
             .into_iter()
             .find(|c| c.facts.name == f)
             .unwrap_or_else(|| panic!("no component `{f}`"));
-        (s.fallback, s.pending.map(|p| p.reason), c.facts)
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+            c.facts,
+        )
     }
 
     /// The nodes of `f` whose kind is `kind`.
@@ -4346,7 +4364,7 @@ mod r0kc2 {
             let s = a.ir_scope.clone().expect("a scope");
             let why = s
                 .fallback
-                .or_else(|| s.pending.map(|p| p.reason))
+                .or_else(|| s.pending.filter(|p| !p.markers_only).map(|p| p.reason))
                 .unwrap_or_default();
             assert!(
                 why.contains("a `multi` operation of a handler of a caller in a clause"),
@@ -4377,7 +4395,10 @@ mod r0z9a {
     /// the probe at `path`.
     fn check(path: &str) -> (Option<String>, Option<String>) {
         let s = analysis(path).ir_scope.expect("a scope");
-        (s.fallback, s.pending.map(|p| p.reason))
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
     }
 
     /// True if the pending reason is the task that runs a value again.
@@ -4855,13 +4876,15 @@ mod r0z9cb {
     /// The reason of the fallback and the reason of the pending construct.
     fn check(path: &str) -> (Option<String>, Option<String>) {
         let s = analysis(path).ir_scope.expect("a scope");
-        (s.fallback, s.pending.map(|p| p.reason))
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
     }
 
     /// The facts of `main` of the probe `path`.
     fn main_facts(path: &str) -> FnFacts {
-        analysis(path)
-            .bodies
+        super::full_bodies(analysis(path))
             .into_iter()
             .find(|b| b.facts.name == "main")
             .map_or_else(|| panic!("{path}: no `main`"), |b| b.facts)
@@ -5210,13 +5233,15 @@ mod r0z9cc {
     /// The reason of the fallback and the reason of the pending construct.
     fn check(path: &str) -> (Option<String>, Option<String>) {
         let s = analysis(path).ir_scope.expect("a scope");
-        (s.fallback, s.pending.map(|p| p.reason))
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
     }
 
     /// The facts of the function `name` of the probe `path`.
     fn facts_of(path: &str, name: &str) -> FnFacts {
-        analysis(path)
-            .bodies
+        super::full_bodies(analysis(path))
             .into_iter()
             .find(|b| b.facts.name == name)
             .map_or_else(|| panic!("{path}: no `{name}`"), |b| b.facts)
@@ -5466,13 +5491,15 @@ mod r0z9d {
     /// The reason of the fallback and the reason of the pending construct.
     fn check(path: &str) -> (Option<String>, Option<String>) {
         let s = analysis(path).ir_scope.expect("a scope");
-        (s.fallback, s.pending.map(|p| p.reason))
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
     }
 
     /// The facts of the function `name` of the probe `path`.
     fn facts_of(path: &str, name: &str) -> FnFacts {
-        analysis(path)
-            .bodies
+        super::full_bodies(analysis(path))
             .into_iter()
             .find(|b| b.facts.name == name)
             .map_or_else(|| panic!("{path}: no `{name}`"), |b| b.facts)
@@ -5534,6 +5561,10 @@ mod r0z9d {
             "p05_field_reader",
             "p06_sim_field",
             "p07_item_slot_in_g",
+            // Plan stage R0z NREF: the reference temporaries of the method
+            // calls in `main` do not refuse a value that the node knows.
+            "n07_method_ref",
+            "n08_apply_cap",
         ] {
             for twin in ["ok", "bad"] {
                 paths.push(format!("fixes/r0z9d/{form}_{twin}.wf"));
@@ -5599,9 +5630,8 @@ mod r0z9d {
     /// R-NKNOWN (the value runs another closure, or gives a scalar of main a
     /// new value), R-NITEM (a node in a scope body of `main`, a value of the
     /// interface of the body), R-AGAIN (two spawns, a callee that runs the
-    /// closure two times, a value of the callee spawned two times), R-NREF of
-    /// the locals (the reference temporary of a method call: the rows 28, 29
-    /// and 31 of tier 2 of the census), R-OUTER-TASK (a callee that runs
+    /// closure two times, a value of the callee spawned two times),
+    /// R-OUTER-TASK (a callee that runs
     /// another value as a task while it runs the closure), R-NMULTI (a `once`
     /// value that the value of the closure holds: the callee can run it
     /// too), and R-NONE (a closure that a callee made: its local gets the
@@ -5621,8 +5651,6 @@ mod r0z9d {
             "n04_scope_body",
             "n05_twice",
             "n06_callee_twice",
-            "n07_method_ref",
-            "n08_apply_cap",
             "n09_writer_main_task",
             "n10_callee_task",
             "n11_iface_value",
@@ -5637,6 +5665,239 @@ mod r0z9d {
                 list.iter().any(|r| r.contains("with no nested slot")),
                 "{path}: {list:?}"
             );
+        }
+    }
+}
+
+/// Plan stage R0z NREF: the narrow form of R-NREF for the locals of the body.
+/// A value that the run node knows, from a capture of the closure, gets a
+/// nested slot in a body with locals that can hold a reference or an `rc`
+/// handle, under the refusals R-NKARG, R-NKMOVE, R-NKUSE, R-NKVAL,
+/// R-NKINNER, R-NKIFACE and R-NKSTORE. The probes are in
+/// `tests/gate/probes/fixes/r0znref`: `a*` are in scope, `n*` are refusals.
+mod r0znref {
+    use weft_facts::FnFacts;
+
+    /// The source of the probe `path` of `tests/gate/probes`.
+    fn source(path: &str) -> String {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes")
+            .join(path);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    /// The analysis of the probe `path`, with the facts of the `ir`
+    /// pipeline.
+    fn analysis(path: &str) -> weft_sema::Analysis {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts: weft_sema::FactGen::Ir,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
+    }
+
+    /// The reason of the fallback and the reason of the pending construct.
+    /// A pending record of the marker forms only (`Pending::markers_only`,
+    /// R-NKAGREE) counts as no pending construct: the facts are full.
+    fn check(path: &str) -> (Option<String>, Option<String>) {
+        let s = analysis(path).ir_scope.expect("a scope");
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
+    }
+
+    /// The facts of the function `name` of the probe `path`.
+    fn facts_of(path: &str, name: &str) -> FnFacts {
+        super::full_bodies(analysis(path))
+            .into_iter()
+            .find(|b| b.facts.name == name)
+            .map_or_else(|| panic!("{path}: no `{name}`"), |b| b.facts)
+    }
+
+    /// The late slot nodes of the facts `f`, in their order.
+    fn late_nodes(f: &FnFacts) -> Vec<weft_facts::NodeId> {
+        let mut out: Vec<weft_facts::NodeId> = (0..f.nodes.len())
+            .map(|i| weft_facts::NodeId(u32::try_from(i).unwrap_or(u32::MAX)))
+            .filter(|&n| {
+                f.node(n)
+                    .kind
+                    .ends_with(weft_sema::factgen::nodes::LATE_KIND_SUFFIX)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// True if the program `path` keeps `NESTED_TASK_RUN` (`check
+    /// --reasons`).
+    fn keeps_the_reason(path: &str) -> bool {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts: weft_sema::FactGen::Old,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        let a = weft_sema::analyze_source(&src, opts)
+            .unwrap_or_else(|d| panic!("{path}: {}", d.message));
+        weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
+            .iter()
+            .any(|r| r.contains("with no nested slot"))
+    }
+
+    /// The probes of the forms in scope have full facts: a reference that
+    /// the body or the closure holds, a `ByRef` capture, `sim.run`, the block
+    /// of `with_timeout` with the slot of an item (row 28 of tier 2), a local
+    /// closure of the closure (row 31), a call in the closure that runs the
+    /// value as a task with plain operands, and a slot in a callee of `main`.
+    /// With the fix off (main), each one is pending (`NESTED_TASK_RUN`).
+    #[test]
+    fn a_known_value_has_a_slot_in_a_body_with_reference_locals() {
+        let mut paths = vec!["fixes/r0znref/a10_tuple_join_and_slot_ok.wf".to_string()];
+        for form in [
+            "a01_ref_across",
+            "a02_g_ref_scope",
+            "a03_push_scope",
+            "a04_sim",
+            "a05_timeout_item_slot",
+            "a07_local_closure_then_task",
+            "a08_two_calls",
+            "a09_env_ref_after",
+            "a11_inner_plain_arg",
+            "a12_body_of_callee",
+            "a13_caller_rc",
+        ] {
+            for twin in ["ok", "bad"] {
+                paths.push(format!("fixes/r0znref/{form}_{twin}.wf"));
+            }
+        }
+        for path in &paths {
+            assert_eq!(check(path), (None, None), "{path}");
+        }
+    }
+
+    /// The slot of a known value with a `ByRef` capture has the footprint of
+    /// the value: its task starts at the first late node of `main` and
+    /// writes `v` there, and it ends at the last late node. With the fix
+    /// off, the node has no late nodes.
+    #[test]
+    fn the_slot_has_the_footprint_of_a_by_ref_capture() {
+        let f = facts_of("fixes/r0znref/a01_ref_across_bad.wf", "main");
+        let late = late_nodes(&f);
+        assert_eq!(late.len(), 4, "{late:?}");
+        let (s, e) = (late[0], late[3]);
+        let ts: Vec<_> = f
+            .spawned_at
+            .iter()
+            .filter(|&&(_, n)| n == s)
+            .map(|&(t, _)| t)
+            .collect();
+        let [t] = ts[..] else {
+            panic!("one task at the start node: {ts:?}");
+        };
+        assert!(f.joined_at.contains(&(t, e)), "{t:?}: no end at {e:?}");
+        let writes: Vec<String> = f
+            .task_writes
+            .iter()
+            .filter(|&&(u, _)| u == t)
+            .map(|&(_, q)| f.place(q).display.clone())
+            .collect();
+        assert!(writes.iter().any(|w| w.starts_with('v')), "{writes:?}");
+    }
+
+    /// The refusals of the narrow rule keep `NESTED_TASK_RUN` (the rule of
+    /// main): R-NKARG and R-NREF of the callee (`n02`, `n12`), R-NKUSE (`n01`,
+    /// `n03`, `n04`, `n05`, `n15`: the code of the closure is at `Ret`, after
+    /// the slot), R-NKVAL (`n06`, `n07`, `n08`, `n13`), R-NKINNER (`n09`,
+    /// `n10`, `n17`, `n18`, `n20` to `n27`), R-NREF of the locals for a parameter of the body
+    /// (`n11`), R-AGAIN (`n14`, and `n16`: the form of row 29 of tier 2).
+    #[test]
+    fn the_refusals_of_the_narrow_rule_keep_the_reason_of_main() {
+        let mut paths: Vec<String> = [
+            "n04_g_uses_after_bad",
+            "n04_g_uses_before_ok",
+            "n05_timeout_use_after_bad",
+            "n05_timeout_use_before_ok",
+            "n08_inner_rc_arg_apply_bad",
+            "n08_inner_rc_arg_other_ok",
+            "n08_inner_rc_arg_timeout_bad",
+            "n09_inner_ref_param_apply_bad",
+            "n09_inner_ref_param_ok",
+            "n09_inner_ref_param_sim_bad",
+            "n10_inner_value_call_bad",
+            "n12_callee_ref_local_ok",
+            "n13_made_value_bad",
+            "n14_loop_bad",
+            "n15_g_captures_closure_ok",
+            "n17_inner_rc_local_ok",
+            "n17_inner_ref_local_bad",
+            "n18_value_calls_spawner_ok",
+            "n21_spawner_cap_loan_reader_ok",
+            "n22_made_spawner_bad",
+            "n23_field_spawner_bad",
+            "n24_spawner_join_bad",
+            "n25_spawner_field_place_bad",
+            "n26_spawner_item_inside_bad",
+            "n27_spawner_timeout_bad",
+        ]
+        .iter()
+        .map(|n| format!("fixes/r0znref/{n}.wf"))
+        .collect();
+        for form in [
+            "n20_local_spawner_loan",
+            "n21_spawner_cap_loan",
+            "n01_store_capture",
+            "n02_arg_ref",
+            "n03_iface_in_g",
+            "n06_h_env_ref",
+            "n07_rc_value",
+            "n11_param_value_ref_local",
+            "n16_struct_fn_call_h",
+        ] {
+            for twin in ["ok", "bad"] {
+                paths.push(format!("fixes/r0znref/{form}_{twin}.wf"));
+            }
+        }
+        for path in &paths {
+            assert!(keeps_the_reason(path), "{path}");
+        }
+    }
+
+    /// R-NKINNER: a call in the closure that runs the known value as a task
+    /// keeps the reason if it gets a reference (`n09`, `n17_inner_ref_local`)
+    /// or an `rc` handle (`n17_inner_rc_local`), and the body of the value
+    /// is checked too (`n18`). A call of a function value that can run a
+    /// function value of its arguments as a task keeps the reason for each
+    /// form of the value (review round 1: a local spawner that holds a loan,
+    /// `n20`, `n21`; a spawner that a callee made, `n22`; a spawner of a
+    /// field, `n23`). With R-NKINNER off, each one of these has full facts,
+    /// and the bad ones have no error (a hole: the callee holds a reference
+    /// across its task, issue #78). The form of row 28 (a call of an item
+    /// with a plain operand, `a05`) and a plain twin (`a11`) keep the slot.
+    #[test]
+    fn r_nkinner_refuses_a_call_that_runs_the_value_and_gets_a_reference() {
+        for path in [
+            "fixes/r0znref/n09_inner_ref_param_apply_bad.wf",
+            "fixes/r0znref/n17_inner_ref_local_bad.wf",
+            "fixes/r0znref/n17_inner_rc_local_ok.wf",
+            "fixes/r0znref/n18_value_calls_spawner_ok.wf",
+            "fixes/r0znref/n20_local_spawner_loan_bad.wf",
+            "fixes/r0znref/n21_spawner_cap_loan_bad.wf",
+            "fixes/r0znref/n22_made_spawner_bad.wf",
+            "fixes/r0znref/n23_field_spawner_bad.wf",
+        ] {
+            let (fallback, pending) = check(path);
+            assert_eq!(fallback, None, "{path}");
+            assert!(
+                pending.is_some_and(|p| p.contains("with no nested slot")),
+                "{path}"
+            );
+        }
+        for path in [
+            "fixes/r0znref/a05_timeout_item_slot_ok.wf",
+            "fixes/r0znref/a11_inner_plain_arg_ok.wf",
+        ] {
+            assert_eq!(check(path), (None, None), "{path}");
         }
     }
 }
@@ -5671,7 +5932,10 @@ mod r0z10 {
     /// The reason of the fallback and the reason of the pending construct.
     fn check(path: &str) -> (Option<String>, Option<String>) {
         let s = analysis(path).ir_scope.expect("a scope");
-        (s.fallback, s.pending.map(|p| p.reason))
+        (
+            s.fallback,
+            s.pending.filter(|p| !p.markers_only).map(|p| p.reason),
+        )
     }
 
     /// The facts of the function `name` of the probe `path`, with the facts
@@ -6819,12 +7083,12 @@ mod r0zc10 {
                 probe(name)
             };
             // The facts are full. A program with a self form gets a
-            // pending record with `Pending::self_form`, so the check tests
+            // pending record with `Pending::markers_only`, so the check tests
             // that the old pipeline agrees (R-SELF-AGREE).
             let a = analysis(&path);
             let s = a.ir_scope.expect("a scope");
             assert_eq!(s.fallback, None, "{path}");
-            assert!(s.pending.is_none_or(|p| p.self_form), "{path}");
+            assert!(s.pending.is_none_or(|p| p.markers_only), "{path}");
             assert!(reasons(&path).is_empty(), "{path}: {:?}", reasons(&path));
         }
     }
@@ -6892,7 +7156,7 @@ mod r0zc10 {
     /// The probes of R-SELF-AGREE (review round 1 of the stage): the self
     /// form next to an in-scope hole of main. The facts of the fact
     /// generator are full (no reason), but the program gets a pending record
-    /// with the reason of main and `Pending::self_form`, so the check can
+    /// with the reason of main and `Pending::markers_only`, so the check can
     /// refuse the facts (`weft_check::driver::SELF_ACCEPTS`).
     const AGREE: [&str; 4] = [
         "h01_self_plus_f02c_bad",
@@ -6902,7 +7166,7 @@ mod r0zc10 {
     ];
 
     /// A program whose only notes are the markers of the self form gets a
-    /// pending record with the reason of main and `Pending::self_form`; each
+    /// pending record with the reason of main and `Pending::markers_only`; each
     /// other program has no such record.
     #[test]
     fn the_self_form_alone_has_a_pending_record_for_the_check() {
@@ -6918,7 +7182,7 @@ mod r0zc10 {
                 .and_then(|s| s.pending)
                 .unwrap_or_else(|| panic!("{path}: no pending record"));
             assert!(
-                p.self_form && p.copy.is_none() && p.weak.is_none(),
+                p.markers_only && p.copy.is_none() && p.weak.is_none(),
                 "{path}"
             );
             assert!(
@@ -6930,7 +7194,7 @@ mod r0zc10 {
         for name in ["r03_reader_ok", "c07_other_reason_ok", "d02_field_node_ok"] {
             let a = analysis(&probe(name));
             let p = a.ir_scope.and_then(|s| s.pending);
-            assert!(p.is_none_or(|p| !p.self_form), "{name}");
+            assert!(p.is_none_or(|p| !p.markers_only), "{name}");
         }
     }
 
@@ -7094,5 +7358,21 @@ mod r0zc10 {
                 "{name}: {list:?}"
             );
         }
+    }
+}
+
+/// The bodies of the analysis `a` with the facts that the check uses for a
+/// program in scope: for a pending record of the marker forms only (plan
+/// stages R0z C10 and NREF, `Pending::markers_only`) the facts of the `ir`
+/// pipeline are full and are in `Analysis::ir_facts`.
+fn full_bodies(a: weft_sema::Analysis) -> Vec<weft_sema::BodyFacts> {
+    let markers = a
+        .ir_scope
+        .as_ref()
+        .and_then(|s| s.pending.as_ref())
+        .is_some_and(|p| p.markers_only);
+    match a.ir_facts {
+        Some(f) if markers => f.bodies,
+        _ => a.bodies,
     }
 }

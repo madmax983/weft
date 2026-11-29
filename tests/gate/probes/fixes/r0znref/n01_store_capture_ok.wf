@@ -1,0 +1,10 @@
+// nref probe (refusal R-NKUSE, R-NKSTORE; clean): twin of n01: the known value only reads `w`.
+fn apply(f: fn()) { f() }
+fn main() {
+    let w = [1]
+    let u = [5]
+    let r = &u[0]
+    let h = || print(w.len())
+    apply(|| { r = &w[0]; scope { s => s.spawn(h); () } })
+    print(r)
+}

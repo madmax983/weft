@@ -1,0 +1,10 @@
+// nref probe (full facts, W0301): a closure of main holds a reference into `v` in its environment and runs after the call; the known value pushes in the nested task.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let k = || print(r)
+    let h = || v.push(2)
+    apply(|| { scope { s => s.spawn(h) }; () })
+    k()
+}

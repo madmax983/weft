@@ -1,0 +1,9 @@
+// nref probe (full facts, clean): twin of a01: the known value only reads `v`.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let r = &v[0]
+    let h = || print(v.len())
+    apply(|| { scope { s => s.spawn(h) }; () })
+    print(r)
+}

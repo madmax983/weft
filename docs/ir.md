@@ -3888,9 +3888,34 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   value or a new whole value into a place of the caller), R-NONCE (a `once` known value
   whose local gets its value from another statement than the literal of the closure,
   `transfer::literal_only`) and R-NUNKNOWN (a value of the callee from a capture of g). In
-  practice R-NREF of the locals (`plain_bodies`) refuses most known values: a method call
-  of a `Vec` makes a reference temporary (`w.len()`, `w.push(2)`), in the value, in g or in
-  B. A value that the node knows and that a slot refuses keeps `NESTED_TASK_RUN`.
+  Z9d R-NREF of the locals (`plain_bodies`) refused most known values: a method call of a
+  `Vec` makes a reference temporary (`w.len()`, `w.push(2)`), in the value, in g or in B.
+  A value that the node knows and that a slot refuses keeps `NESTED_TASK_RUN`.
+- The narrow R-NREF of the locals for a known value (plan stage R0z NREF). For a value
+  that the node knows, from a capture of g, a local of B (and of a body inside B) can hold
+  a reference or an `rc` handle (`transfer::known_refs`). The value has places of B, so
+  its footprint is at the start node of the slot, and a reference of B that lives across
+  the node sees it (W0301). The code of g is at `Ret`, after the slot nodes, so only the
+  closure body of g orders the code of g against the task. The rule refuses (the call
+  keeps `NESTED_TASK_RUN`): a terminator of the node that is not a call, or an operand or
+  a destination that is not `ref_free` (R-NKARG); a `ByMove` capture of the value
+  (R-NKMOVE); a capture of g, other than the value, whose source local can hold a
+  reference, an `rc` handle or a function value (R-NKUSE: a loan that g uses only before
+  its task would be used at `Ret`, after the changes of the task, a false W0301); a capture
+  of the value whose source local can hold such a value (R-NKVAL: the footprint of the
+  task is in cells of locals of B); a call in g, in the value or in a body inside them
+  that can run a function value of its arguments as a task (a task entry in the part
+  `runs` of the summary of an item callee, or a value callee with a function-value
+  operand) and has a function-value callee, or gets an operand or a destination that is
+  not `ref_free`, or has an item callee whose locals are not plain (R-NKINNER: the facts do
+  not check a callee that holds a reference from an argument or from its own frame across
+  its task, issue #78); an app of the node that is a
+  value of the interface of B (R-NKIFACE) or that gives a captured local a whole new value
+  that can hold a reference or a function value (R-NKSTORE, issue #104). R-NKIFACE and
+  R-NKSTORE are guards behind R-NKUSE. A parameter of B and a value of the callee keep the
+  full rule. Each refusal of Z9c-C and Z9d stays (R-AGAIN refuses row 29 of tier 2: g runs
+  a capture of g through an item callee, so the summary of g has a plain run of a capture
+  and the task run, two keys).
 - A run of a value of the interface in a value that code of a caller runs (part 4 of the
   design of Z9c, c10: `fn y(f: fn(fn())) { f(|| y(f)) }`) keeps `NESTED_TASK_RUN`. The
   build of Z9c-C took such a run on the path of `Unknown` (fix (b) and a form for c10);
@@ -3941,14 +3966,18 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
     continuation, a perform whose rest the facts do not find, the copies of a callee) keeps
     each note and each view of main.
   - R-SELF-AGREE (review round 1 of the stage): a program whose only notes are markers
-    gets a pending record with the reason of main and `Pending::self_form`
-    (`clause::only_self_forms`). The check (`weft_check::driver::check_pending`) treats it
+    gets a pending record with the reason of main and `Pending::markers_only`
+    (`clause::only_markers`). The check (`weft_check::driver::check_pending`) treats it
     as each pending program, with one more rule: if the `ir` facts find no error, they
     check the program only if the old pipeline accepts it too. Else the program keeps the
     fallback of main, with the text `driver::SELF_ACCEPTS`, and `check --reasons` gives
     an `R-SELF-AGREE` line. So an in-scope miss of the `ir` facts in another body of the
     program (a hole of main, for example W0312 of `f02c`) cannot replace an error of the old
     pipeline because the self form puts the program into scope (`h01` to `h04`).
+    Plan stage R0z NREF uses the same guard (R-NKAGREE): a nested slot that only the narrow
+    R-NREF of the locals gives (`transfer::known_refs`) notes the marker `clause::NREF_FORM`,
+    and `Pending::markers_only` (the field of both stages) covers a program whose only notes
+    are markers of either form (`fixes/r0znref/h01` to `h04`).
   - Why the facts of main are sound for the self form: an activation of `g` runs only while
     the activation of `Y` that made it waits at the node (the value is inert: it keeps
     nothing, and its tasks end before it returns); each other activation of `Y` is the self

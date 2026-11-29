@@ -1,0 +1,10 @@
+// nref probe (refusal R-NKVAL, R-NKUSE; old W0405): a call in the closure runs the known value as a task and gets an `rc` handle; the callee pushes through it while the task pushes (a race; the direct form is a hole of main, issue #78). The value and the closure capture an `rc` handle; R-NKINNER is behind them.
+fn apply(f: fn()) { f() }
+struct R { items: Vec<u64>, n: u64 }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn main() {
+    let a = Rc.new(R { items: [1], n: 0 })
+    let a2 = Rc.clone(&a)
+    let h = || a.items.push(2)
+    apply(|| { evil(h, Rc.clone(&a2)) })
+}

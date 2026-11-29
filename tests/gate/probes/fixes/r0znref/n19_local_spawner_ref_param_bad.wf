@@ -1,0 +1,7 @@
+// nref probe (refusal VALUE_TASKS of the fact generator, as main; W0312): a local closure of the closure captures the known value, spawns it and holds a reference from its parameter across the task.
+fn apply(f: fn()) { f() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    apply(|| { let k = |w: &Vec<u64>| { let r = &w[0]; scope { s => s.spawn(h); () }; print(r) }; k(&v) })
+}
