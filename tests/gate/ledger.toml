@@ -12723,3 +12723,52 @@ files = [
 codes = ["W0401", "W0403", "W0405"]
 reason = "stage RCODE-P3 (the frame rule of the code of a caller): `mid(g, f)` spawns `|| g(f)` in a clear frame, so the `ir` facts now check the program. Both pipelines reject it at the same place with the real fault (W0301, or W0405 for the sibling task of `bat_a04`, or W0502 in corpus 223). The old pipeline also gives W0403, W0405 or W0401 at the call of `mid`: its worst way for two function arguments. The `ir` facts see the one run order of the frame, so they do not give these codes. The rejection of main stays"
 stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
+codes = ["W0301"]
+reason = "stage R0z P-OP: `run` spawns a task that runs its parameter, and the task performs `log` through a handler of the caller (W0314, the real fault: no handler on that task). Both pipelines give W0314 at the spawn. The old pipeline also gives W0301 at the use of `r`; the `ir` facts do not run the clause of a handler that the task cannot reach. As main"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zpop/a11_join_one_path_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b01_direct_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b03_callee_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b05_param_run_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b13_recursive_same_value_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b14_local_item_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b21_two_params_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b24_method_item_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b27_recursive_two_params_same_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b28_multi_other_op_ok.wf",
+]
+reason = "stage R0z P-OP: the callee performs only `other` (directly, through a callee, a method, a run of a parameter that no code writes, or a recursion that gives the parameter itself again), so the call runs only the `other` clause of the local handler, not the `log` clause that clears `v` (`frames::call_row_ops`, `clause::call_op_clauses`). Main and the old pipeline give a false W0301"
+signed_by = "review agent, stage R0z P-OP (gate lens): a11_join_one_path_other_ok and b01, b03, b05, b13, b14, b21, b24, b27, b28: new build 0 errors and main W0301 on each; oracle seeds 1-4 x workers 1,2,4: 120/120 clean; twin (leaf performs log; b28 mid performs note): ir W0301, oracle fault 12/12 on each."
+stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named", "passthrough", "raises"]
+files = [
+    "tests/gate/probes/fixes/r0zpopf/c01_timeout_block_log_bad.wf",
+    "tests/gate/probes/fixes/r0zpopf/c02_timeout_param_log_bad.wf",
+]
+reason = "stage R0z P-OP, review probes, class F19-SIG-NAMED and F19-SIG-RAISES (stage F19): `with_timeout` performs `Fail` (not `Async`) through the row and does not raise; the old inference gives `Async` and `raises` to each `with_timeout`. `mid` of c02 runs its parameter in the block, so `passthrough` differs with the named effects. Both pipelines reject the programs (W0301)"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
+reason = "stage R0z P-OP, class F19-SIG-NAMED (stage F19): the effects of a task that W0314 rejects (`main.Log` of the task of `run`) go to the row of `outer` in the `ir` inference. Both pipelines reject the program (W0314)"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/224_clause_per_op.wf"]
+codes = ["W0301"]
+reason = "stage R0z P-OP: `direct_ok` calls callees that perform only `other`, so the `log` clause that clears `v` does not run at the calls (`frames::call_row_ops`). The old pipeline runs each clause and gives a false W0301 there (the `old:` marker); both pipelines give the other three W0301 of the bad functions"
+stage = "R0z P-OP"

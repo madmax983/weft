@@ -9496,6 +9496,45 @@ after O97B, on its branch):
   `lost-clean` entry (`b16`, signed by the review agent); tier 2 57393 programs, 0
   blockers, new-fp 12 (as main).
 
+P-OP as built (the clause runs of a call per operation; the design:
+`r0z-work/o97b/design-pop.md` on the notes branch; the probes:
+`tests/gate/probes/fixes/r0zpopf/`, 41 files, and corpus 224):
+
+- The gap. A call ran each clause of each local handler that the callee reaches. So a callee
+  that performs only `other` ran the `log` clause too: a false W0301 on main and in the old
+  pipeline (`s5c`, `r0zpop/a11`). The narrow fix of O97B covered only a callee handler that
+  serves the operation (`Run::handled` with `op_key`).
+- The rule. `frames::call_row_ops` gives the operations of each effect that a call of a
+  function item can perform to the handlers of its body. It is the walk of `item_row_ops`
+  (`fn_ops_walk`) with a hook for a run of a parameter of the callee: if no code writes the
+  parameter, takes a reference to it or captures it (`stable_param`, `local_writes`; a
+  temporary whose one write is a copy of it counts too), the run adds the operations of the
+  argument of the call (`operand_row_ops`), through the handlers around the run. A nested
+  callee is walked with no hook. A recursive call of the walked function is not a visit
+  (it can give other values): it adds nothing only if it gives each parameter whose type
+  can hold a function value that parameter itself (`same_params`); else the plain walk
+  runs, and a run of a value there gives `None`.
+- The users. `clause::call_op_clauses` keeps the clauses whose operation is in the set. No
+  set, or no entry for the effect of the handler, keeps each clause. `handlers::call_clauses`
+  (the clause runs of the facts, also at `Ret` for a re-entry), `clause::call_clauses` (the
+  states of the analysis) and `clause::call_landings`. The other clause runs (a perform,
+  `Post`, a captured capability) do not change. `escapes_at`, `performs_at`, the spec, the
+  checker and the bridge do not change: no ADR step and no W code.
+- Proof: `proofs/effects/src/per_op.rs`. `lemma_filter_keeps_reached`: a clause whose
+  operation the callee performs to the caller is kept. `lemma_recursion_adds_nothing`: the
+  operations of each depth of a recursion are in the set of the body without the recursive
+  call (a handler only takes operations away). `lemma_param_run_sound`: a run of a stable
+  parameter through a handler that passes `o` on keeps `o`.
+- Probes. `_ok` is clean and accepted, `_bad` faults and is rejected. The self-review found
+  a hole in the first build (`b12`: a recursive call that gives the parameter another
+  value; the walk took the second visit as done): the rule above. The review agent found a
+  hole (`c01` to `c03`: an intrinsic that runs a block, `with_timeout`, `sim.run`; the walk
+  read only its stated row): an item with no body that gets a function value now gives
+  `None` (this also makes `item_row_ops` of O97B safe for it). Still rejected, as main:
+  `b30_multi_param_run_other_ok` (a `multi` re-entry edge past the end of the scope, not an
+  operation gap), `c05_rec_user_copy_ok` (a recursion that copies the parameter into a user
+  local first).
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:

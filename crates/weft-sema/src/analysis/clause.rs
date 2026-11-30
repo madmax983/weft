@@ -922,6 +922,32 @@ pub enum Served {
     Caller,
 }
 
+/// The clauses of handler `h` that a call runs (plan stage R0z P-OP).
+///
+/// `ops` holds the operations of each effect that the call can perform to
+/// the handlers of its body ([`crate::factgen::frames::call_row_ops`]).
+/// A clause runs only if the call can perform its operation. With no
+/// `ops`, or no entry for the effect of `h`, each clause runs.
+pub fn call_op_clauses(
+    p: &Program,
+    tys: &weft_ir::TyTable,
+    h: HandlerId,
+    ops: Option<&crate::factgen::frames::RowOps>,
+) -> Vec<(weft_ir::OpIdx, BodyId)> {
+    let Some(d) = p.handlers.get(h.index()) else {
+        return Vec::new();
+    };
+    let known = ops.and_then(|m| {
+        let e = tys.effects().get(d.effect.index())?;
+        m.get(&e.identity)
+    });
+    d.clauses
+        .iter()
+        .filter(|(op, _)| known.is_none_or(|k| k.contains(&op.0)))
+        .copied()
+        .collect()
+}
+
 /// [`serving`] up to the first closure environment on the way (stage R0d).
 pub fn serving_path(p: &Program, h: HandlerId, op: weft_ir::OpIdx) -> Served {
     let mut h = h;
@@ -4096,16 +4122,12 @@ pub fn call_landings(
         return Ok(out);
     }
     let gv = given(cx, body, block, st, t)?;
+    let ops = crate::factgen::frames::call_row_ops(p, cx.tys, body, t);
     for h in hs {
         handler(p, h)?;
-        let clauses: Vec<BodyId> = p
-            .handlers
-            .get(h.index())
-            .map(|d| d.clauses.iter().map(|(_, c)| *c).collect())
-            .unwrap_or_default();
         let mut v = Tree::none();
         let s0 = gv.state(st);
-        for cb in clauses {
+        for (_, cb) in call_op_clauses(p, cx.tys, h, ops.as_ref()) {
             let vals = gv.values(cx, cb)?;
             v.join(&run_clause(cx, h, cb, (&s0, gv.frame.map(|f| (f, body))), &vals)?.landing);
         }
@@ -4231,13 +4253,12 @@ pub fn call_clauses(
     // `resume` (stage R0h, D3 form F), and what their values point into.
     let mut back_fns: BTreeSet<super::FnVal> = BTreeSet::new();
     let mut back_refs: BTreeSet<weft_facts::PlaceId> = BTreeSet::new();
+    // Only the clauses of the operations that the call can perform (plan
+    // stage R0z P-OP).
+    let ops = crate::factgen::frames::call_row_ops(p, cx.tys, body, t);
     for h in hs {
         handler(p, h)?;
-        let clauses: Vec<(weft_ir::OpIdx, BodyId)> = p
-            .handlers
-            .get(h.index())
-            .map(|d| d.clauses.clone())
-            .unwrap_or_default();
+        let clauses = call_op_clauses(p, cx.tys, h, ops.as_ref());
         let s0 = gv.state(&start);
         for (op, cb) in clauses {
             let vals = gv.values(cx, cb)?;

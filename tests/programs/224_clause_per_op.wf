@@ -1,0 +1,71 @@
+// A call runs only the clauses of the operations that the callee can
+// perform to the handlers of the caller (plan stage R0z P-OP). Here the
+// `log` clause clears `v`. A callee that performs only `other` does not run
+// it, so the reference into `v` lives across the call. A callee that can
+// perform `log` runs it: W0301.
+effect Log { fn log(m: i64)
+    fn other() }
+
+fn rep_log() { log(1) }
+fn rep_other() { other() }
+fn run(f: fn()) { f() }
+fn rec(f: fn(), n: u64) { if n > 0 { rec(f, n - 1) } else { f() } }
+fn rec_swap(f: fn(), g: fn(), n: u64) { if n > 0 { rec_swap(g, f, n - 1) } else { f() } }
+
+// Clean: the callee performs only `other`.
+fn direct_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        rep_other()
+        run(rep_other)
+        rec(rep_other, 2)
+        print(r + 0)   //~ old: W0301
+    }
+}
+
+// The callee performs `log`, directly or through a run of its parameter.
+fn direct_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        rep_log()
+        print(r + 0)   //~ W0301
+    }
+}
+
+fn param_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        run(rep_log)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A recursive call that swaps the parameters runs `g` too.
+fn swap_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        rec_swap(rep_other, rep_log, 1)
+        print(r + 0)   //~ W0301
+    }
+}
+
+fn main() { handle Log { fn log(m) { resume(()) }
+    fn other() { resume(()) } } in {
+        direct_ok()
+    } }
