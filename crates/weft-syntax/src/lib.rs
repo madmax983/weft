@@ -9,6 +9,6 @@ pub mod parser;
 pub mod pretty;
 pub mod source;
 
-pub use parser::{parse_expr, parse_file, ParseError};
+pub use parser::{parse_expr, parse_file, parse_file_in, ParseError, UnitIds};
 pub use pretty::pretty;
 pub use source::SourceFile;
