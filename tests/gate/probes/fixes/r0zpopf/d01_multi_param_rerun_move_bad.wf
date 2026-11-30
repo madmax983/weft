@@ -1,0 +1,17 @@
+effect Pick { multi fn pick() -> bool
+    fn note() }
+fn leaf() { let b = pick()
+    print(b) }
+fn run(f: fn()) { f() }
+fn take(x: Vec<i64>) { print(x.len()) }
+fn outer() {
+    let s = Vec.new()
+    s.push(1)
+    handle Pick { fn pick() { resume(true)
+            resume(false) }
+        fn note() { resume(()) } } in {
+        run(leaf)
+        take(s)
+    }
+}
+fn main() { outer() }

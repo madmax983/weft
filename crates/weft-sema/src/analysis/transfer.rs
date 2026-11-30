@@ -2130,18 +2130,72 @@ fn note_multi_apps(
     if cx.p.handlers.is_empty() || !crate::factgen::frames::has_multi_ops(cx.tys) {
         return Ok(());
     }
-    if apps.iter().any(|a| a.summary.multi) {
+    // An applied summary whose `multi` operations each go to a local
+    // handler that serves them resumes only through that handler: the local
+    // re-entry edges of the node (`frames::Frames::reentries`) hold it, and
+    // no handler of a caller resumes it (plan stage R0z P-OP follow-up, as
+    // `frames::row_multi` for a call of a function item).
+    let rows: Vec<&Applied> = apps
+        .iter()
+        .filter(|a| a.summary.multi && !multi_served_here(cx, body, block, a))
+        .collect();
+    if !rows.is_empty() {
         cx.hx.dyn_rows.insert((body, block));
     }
     // Code of a caller for a value of the interface: the caller gives the
     // value and applies its `multi` part at its own node (issue #56).
-    if apps
-        .iter()
-        .any(|a| a.summary.multi && !(a.code && a.run.is_some()))
-    {
+    if rows.iter().any(|a| !(a.code && a.run.is_some())) {
         cx.hx.real_rows.insert((body, block));
     }
     Ok(())
+}
+
+/// True if each `multi` operation of the applied summary `a` at the run
+/// node at block `block` of body `body` goes to a local handler that serves
+/// it ([`note_multi_apps`]). Code of a caller, a perform through a captured
+/// capability, or a `multi` part that no perform explains does not count.
+fn multi_served_here(cx: &Cx<'_>, body: BodyId, block: weft_ir::BlockId, a: &Applied) -> bool {
+    use crate::factgen::frames::{resolve, Dest};
+    if a.code || a.summary.unknown_multi {
+        return false;
+    }
+    let Some(TermKind::Call {
+        caps: weft_ir::CapArgs::Lexical(env),
+        ..
+    }) =
+        cx.p.body(body)
+            .and_then(|b| b.blocks.get(block.index()))
+            .map(|b| &b.term.kind)
+    else {
+        return false;
+    };
+    let tys: &TyTable = cx.tys;
+    let multi_effect = |id: &str| {
+        tys.effects()
+            .iter()
+            .any(|e| e.identity == id && e.ops.iter().any(|o| o.multi))
+    };
+    let mut explained = false;
+    for pf in a
+        .summary
+        .performs
+        .iter()
+        .filter(|pf| multi_effect(&pf.effect))
+    {
+        explained = true;
+        if !matches!(pf.cap, super::summary::CapIface::Row) {
+            return false;
+        }
+        match resolve(cx.p, tys, *env, &pf.effect, true) {
+            Dest::Past => return false,
+            Dest::Handler { handler, .. } => {
+                if super::clause::serving_all(cx.p, tys, handler).1 {
+                    return false;
+                }
+            }
+        }
+    }
+    explained
 }
 
 /// True if body `body` is in a clause (also through the makers of closures),

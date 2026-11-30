@@ -4453,7 +4453,11 @@ As built (plan stage R0h: function values and references across operations):
   its call serves. A run of a parameter of the callee that no code writes, takes a
   reference to or captures (`stable_param`) adds the operations of the argument
   (`operand_row_ops`). A recursive call that gives each function value parameter its own
-  value again adds nothing (`same_params`). If the walk does not know (a run of another
+  value again adds nothing (`same_params`; `same_as_top` through callees). A callee that
+  gets such a parameter is walked with the values of its arguments (`passes_param`), and a
+  local whose each write is a copy of the parameter counts as the parameter. A run node whose
+  applied value performs each `multi` operation to a local handler that serves it gets no
+  re-entry edges of a caller (`transfer::multi_served_here`). If the walk does not know (a run of another
   function value, a task, a captured capability), or if it has no entry for the effect of
   the handler, each clause runs. The relations, `escapes_at` and `performs_at` do not
   change.

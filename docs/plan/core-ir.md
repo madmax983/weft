@@ -9535,6 +9535,28 @@ P-OP as built (the clause runs of a call per operation; the design:
   operation gap), `c05_rec_user_copy_ok` (a recursion that copies the parameter into a user
   local first).
 
+P-OP follow-up as built (the three false positives that P-OP left; probes `r0zpopf/d*`, `e*`):
+
+- A parameter that a function gives on to a callee. `fn_ops_walk` walks such a callee
+  (`passes_param`) with a hook for its own parameters: a stable parameter of the caller
+  gives the values of the caller's hook, another argument gives `operand_row_ops`. At most
+  `HOOK_DEPTH` (8) levels. A call of the top function of the walk whose function value
+  arguments are copies of the same parameters of the first call adds nothing
+  (`same_as_top`, through each level: mutual recursion, `e06`).
+- A copy of a parameter in a local (`let g = f`). `stable_param` follows a temporary or a
+  variable of the function body whose each write is a copy of the same stable parameter
+  (`local_writes`: no reference, no capture, each write in the owner body and of the whole
+  local). `c05` is accepted; a second write of another value (`e08`), a write by a closure
+  (`e09`) or in a handled body (`e10`) keeps the rejection.
+- A `multi` re-entry. `transfer::note_multi_apps` gave the re-entry edges of a handler of a
+  caller (`dyn_rows`, `real_rows`) to each run node with a `multi` applied summary. Now an
+  applied summary whose each `multi` effect goes through the row to a local handler that
+  serves it with no pass on does not count (`multi_served_here`, as `frames::row_multi` for
+  a call of an item). The local re-entry edges (`Frames::reentries`) do not change
+  (`d01`: a move after the run is still rejected and faults). `b30` and `d03` are accepted.
+- Proof: `lemma_local_multi_no_caller_row` in `proofs/effects/src/per_op.rs`; the recursion
+  lemma covers `same_as_top`.
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:

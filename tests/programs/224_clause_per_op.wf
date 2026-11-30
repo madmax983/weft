@@ -9,6 +9,8 @@ effect Log { fn log(m: i64)
 fn rep_log() { log(1) }
 fn rep_other() { other() }
 fn run(f: fn()) { f() }
+fn run_on(f: fn()) { let g = f
+    run(g) }
 fn rec(f: fn(), n: u64) { if n > 0 { rec(f, n - 1) } else { f() } }
 fn rec_swap(f: fn(), g: fn(), n: u64) { if n > 0 { rec_swap(g, f, n - 1) } else { f() } }
 
@@ -22,6 +24,7 @@ fn direct_ok() {
         let r = &v[0]
         rep_other()
         run(rep_other)
+        run_on(rep_other)
         rec(rep_other, 2)
         print(r + 0)   //~ old: W0301
     }
