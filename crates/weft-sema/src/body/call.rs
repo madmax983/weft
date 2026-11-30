@@ -777,6 +777,9 @@ impl Lower<'_> {
                 self.rec_recv(mode, &av.val.ty);
             }
             let through = self.unify_arg(&pt, &mut av.val, av.span);
+            if through {
+                self.facts.arg_copies.push((av.span, 1));
+            }
             if let Some(x) = slots[i] {
                 self.rec_adjust(x.id, usize::from(through));
             }
@@ -2088,6 +2091,9 @@ impl Lower<'_> {
             };
             if let Some(pt) = fty.params.get(i) {
                 let through = self.unify_arg(pt, &mut v, a.span);
+                if through {
+                    self.facts.arg_copies.push((a.span, 1));
+                }
                 self.rec_adjust(a.id, usize::from(through));
             }
             arg_tys.push(v.ty.clone());
