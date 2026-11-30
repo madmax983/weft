@@ -1,0 +1,21 @@
+// Plan stage R0z Z4C-b (ok, the fallback by R-KSLOT-ONE): two pushes of two closure ids, two runs.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            v.push(|x: u64| resume(x + 1))
+            let b = choose()
+            let k0 = v[0]
+            let k1 = v[1]
+            if b { k0(1) } else { k1(10) }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

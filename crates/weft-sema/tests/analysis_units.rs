@@ -3595,7 +3595,8 @@ mod r0z4 {
     }
 
     /// Each refusal keeps the fallback: R-WAY (a value through a parameter of
-    /// the clause, a `Vec`, two origins), R-MAKER (the maker is a closure
+    /// the clause, two origins; a `Vec` of one closure gets a region after
+    /// plan stage R0z Z4C-b), R-MAKER (the maker is a closure
     /// inside the clause), R-NESTED (a body inside the closure resumes),
     /// R-ROW-K and R-A5 in the class that Z4C-a keeps out (a nest of
     /// `rev_j2`), R-SITE (a second instance
@@ -3605,7 +3606,6 @@ mod r0z4 {
     #[test]
     fn the_refusals_of_a_kont_region_keep_the_fallback() {
         for name in [
-            "rev_w01_vec_ok.wf",
             "rev_w03_two_origins_ok.wf",
             "rev_w04_resume_value_param_ok.wf",
             "rev_m01_maker_closure_ok.wf",
@@ -8127,6 +8127,52 @@ mod r0z4c {
         for n in probes("r") {
             let src = probe(&format!("fixes/r0z4c/{n}"));
             assert!(!has_region(&src), "{n}: a kont region");
+        }
+    }
+
+    /// Plan stage R0z Z4C-b: row 87 of the census (`fd2_v3_vec_of_closures`),
+    /// `fixes/r0z4` `rev_w01_vec_ok` and the probes `b*` of `fixes/r0z4c` get
+    /// a kont region with a slot (`CopyRegion::slot`) that is not sole. The program verifies (V25
+    /// accepts a slot region that is also a kont region). The probes `s*`
+    /// get no kont region with a slot.
+    #[test]
+    fn a_closure_in_a_vec_of_a_clause_gets_a_kont_region_with_a_slot() {
+        let mut paths: Vec<String> = vec![
+            "verify/s5/R2c: effects, continuations, on abort and drops/p/fd2_v3_vec_of_closures.wf"
+                .to_string(),
+        ];
+        paths.push("fixes/r0z4/rev_w01_vec_ok.wf".to_string());
+        for n in probes("b") {
+            paths.push(format!("fixes/r0z4c/{n}"));
+        }
+        assert!(paths.len() >= 13, "{}", paths.len());
+        for path in paths {
+            let src = probe(&path);
+            let inst = copies(&src).unwrap_or_else(|| panic!("{path}: no copy"));
+            let p = &inst.built.program;
+            let slots: Vec<_> = p
+                .regions
+                .iter()
+                .filter(|r| r.kont.is_some() && r.slot.is_some())
+                .collect();
+            assert!(!slots.is_empty(), "{path}: no kont region with a slot");
+            assert!(slots.iter().all(|r| !r.sole), "{path}: a sole slot region");
+            let bad: Vec<_> = verify_program(p, &inst.built.tys)
+                .into_iter()
+                .filter(|x| x.rule != Rule::UnwindOrder && x.rule != Rule::KontNotFirst)
+                .collect();
+            assert!(bad.is_empty(), "{path}: {bad:?}");
+        }
+        for n in probes("s") {
+            let src = probe(&format!("fixes/r0z4c/{n}"));
+            let slot = copies(&src).is_some_and(|i| {
+                i.built
+                    .program
+                    .regions
+                    .iter()
+                    .any(|r| r.kont.is_some() && r.slot.is_some())
+            });
+            assert!(!slot, "{n}: a kont region with a slot");
         }
     }
 

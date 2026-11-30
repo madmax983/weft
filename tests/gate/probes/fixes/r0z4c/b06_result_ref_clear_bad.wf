@@ -1,0 +1,27 @@
+// Plan stage R0z Z4C-b (bad, review): the handled body gives back a reference into `w` through the resume of the Vec closure, and the clause clears `w` after the run. The old pipeline misses it (the run faults); in scope, W0301.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run(w: &Vec<u64>) -> u64 / Choice, mut(w) {
+    let r = handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> &u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let b = choose()
+            let k = v[0]
+            let a = k(10)
+            if b { w.clear() }
+            a
+        }
+    } in {
+        let x = pick()
+        &w[0]
+    }
+    r + 0
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(&w))
+    print(out)
+}

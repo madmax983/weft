@@ -1,0 +1,19 @@
+// Plan stage R0z Z4C-b (bad, the fallback): the Vec is a local of the function; a later activation runs the closure of an earlier activation.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let v: Vec<fn(u64) -> u64> = Vec.new()
+    handle Pick {
+        fn pick() {
+            v.push(|x: u64| resume(x))
+            let b = choose()
+            let k = v[0]
+            if b { 0 } else { k(10) }
+        }
+    } in { pick() + pick() }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}
