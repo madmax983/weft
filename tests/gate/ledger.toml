@@ -12736,6 +12736,81 @@ stage = "R0z"
 
 [[entry]]
 class = "changed"
+files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
+codes = ["W0301"]
+reason = "stage R0z P-OP: `run` spawns a task that runs its parameter, and the task performs `log` through a handler of the caller (W0314, the real fault: no handler on that task). Both pipelines give W0314 at the spawn. The old pipeline also gives W0301 at the use of `r`; the `ir` facts do not run the clause of a handler that the task cannot reach. As main"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zpop/a11_join_one_path_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b01_direct_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b03_callee_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b05_param_run_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b13_recursive_same_value_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b14_local_item_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b21_two_params_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b24_method_item_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b27_recursive_two_params_same_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b28_multi_other_op_ok.wf",
+]
+reason = "stage R0z P-OP: the callee performs only `other` (directly, through a callee, a method, a run of a parameter that no code writes, or a recursion that gives the parameter itself again), so the call runs only the `other` clause of the local handler, not the `log` clause that clears `v` (`frames::call_row_ops`, `clause::call_op_clauses`). Main and the old pipeline give a false W0301"
+signed_by = "review agent, stage R0z P-OP (gate lens): a11_join_one_path_other_ok and b01, b03, b05, b13, b14, b21, b24, b27, b28: new build 0 errors and main W0301 on each; oracle seeds 1-4 x workers 1,2,4: 120/120 clean; twin (leaf performs log; b28 mid performs note): ir W0301, oracle fault 12/12 on each."
+stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named", "passthrough", "raises"]
+files = [
+    "tests/gate/probes/fixes/r0zpopf/c01_timeout_block_log_bad.wf",
+    "tests/gate/probes/fixes/r0zpopf/c02_timeout_param_log_bad.wf",
+]
+reason = "stage R0z P-OP, review probes, class F19-SIG-NAMED and F19-SIG-RAISES (stage F19): `with_timeout` performs `Fail` (not `Async`) through the row and does not raise; the old inference gives `Async` and `raises` to each `with_timeout`. `mid` of c02 runs its parameter in the block, so `passthrough` differs with the named effects. Both pipelines reject the programs (W0301)"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
+reason = "stage R0z P-OP, class F19-SIG-NAMED (stage F19): the effects of a task that W0314 rejects (`main.Log` of the task of `run`) go to the row of `outer` in the `ir` inference. Both pipelines reject the program (W0314)"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/224_clause_per_op.wf"]
+codes = ["W0301"]
+reason = "stage R0z P-OP: `direct_ok` calls callees that perform only `other`, so the `log` clause that clears `v` does not run at the calls (`frames::call_row_ops`). The old pipeline runs each clause and gives a false W0301 there (the `old:` marker); both pipelines give the other three W0301 of the bad functions"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zpopf/b30_multi_param_run_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/c05_rec_user_copy_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/d03_multi_param_rerun_ref_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/e01_nested_param_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/e03_nested_two_levels_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/e06_nested_mutual_rec_other_ok.wf",
+]
+reason = "stage R0z P-OP follow-up: the callee gives its parameter on to a callee (also through mutual recursion, `same_as_top`), or copies it into a local first (`stable_param`), so the call runs only the `other` clause; b30 and d03: the value performs its `multi` operation to a local handler that serves it, so the node gets no re-entry edges of a caller (`multi_served_here`). Main and the old pipeline give a false W0301"
+signed_by = "review agent, stage R0z P-OP follow-up (gate lens): b30_multi_param_run_other_ok, c05_rec_user_copy_ok, d03_multi_param_rerun_ref_ok, e01_nested_param_other_ok, e03_nested_two_levels_other_ok, e06_nested_mutual_rec_other_ok are clean under ir, which no longer gives the W0301 that PR #130 gave; 49 soundness probes on nested walks, user copies and multi re-entry show no regression; oracle seeds 1-4 x workers 1,2,4: 72/72 clean; twin (leaf performs `log` for c05/e01/e03/e06, leaf performs `note` too for b30, and for d03 `v.clear()` in the handled body after the re-entry): ir W0301, oracle fault 12/12 each."
+stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zpopf/d02_multi_param_passon_copied_ok.wf"]
+reason = "stage R0z P-OP follow-up: the local handler of `outer` has no clause for `pick`, so the `pick` of the value that `run` runs passes on to the handler of `main` (`clause::serving_all`): the `ir` row of `outer` names `main.Pick`. The old inference does not see the value that `run` runs"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zpopf/e12_nested_handler_serves_other_ok.wf"]
+reason = "stage R0z P-OP follow-up: the nested callee `run2` serves `other` around the run of its parameter, and the value performs only `other`, so no `log` reaches the clause of `outer` (O97B `Run::handled` with `op_key`, as main's `ir`). The old pipeline gives a false W0301"
+signed_by = "review agent, stage R0z P-OP follow-up (gate lens): e12_nested_handler_serves_other_ok is clean under ir (old pipeline W0301); oracle seeds 1-4 x workers 1,2,4: 12/12 clean; twin (leaf performs `log`): ir W0301, oracle fault 12/12."
+stage = "R0z P-OP"
+
 files = [
     "tests/gate/probes/fixes/r0zaggt/a02_tuple_part_join_bad.wf",
     "tests/gate/probes/fixes/r0zaggt/a04_struct_field_join_bad.wf",

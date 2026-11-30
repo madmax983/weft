@@ -197,7 +197,7 @@ handler (`Held::Cap`) or a mark, such as `Held::Nonportable`, `Held::NotMany` or
 
 | Command | Stages |
 | --- | --- |
-| `weft check` | load (file or package) → sema → checker and, for a package, dependency authority (W0901, W0902) → diagnostics; `--explain` adds the spec derivations, each with the diagnostic that reports its fact |
+| `weft check` | load (file or package, with the module files of each unit, ADR 0015) → sema → checker and, for a package, dependency authority (W0901, W0902) → diagnostics; `--explain` adds the spec derivations, each with the diagnostic that reports its fact |
 | `weft agree` | load → sema → checker and spec → compare the violation sets, and the evidence of W0301 and W0405 with the derivations of the spec (`weft_check::evidence`) |
 | `weft run`, `weft test` | load → sema → checker → refuse on errors (unless `--unchecked`) → interpreter (the IR engine; `--engine=ast` for the AST compiler) |
 | `weft deps` | load → sema → dependency authority (W0901, W0902) |

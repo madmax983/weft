@@ -444,6 +444,22 @@ pub struct ModDecl {
     pub name: Ident,
     /// The items.
     pub items: Vec<Item>,
+    /// Where the items come from.
+    pub origin: ModOrigin,
+}
+
+/// Where the items of a module come from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModOrigin {
+    /// `mod name { ... }`: the items are in the braces.
+    #[default]
+    Inline,
+    /// `mod name` (or `mod name;`) that no loader has read yet. The items are
+    /// empty. Analysis rejects it (W0903).
+    File,
+    /// `mod name`, and the loader put the items of `name.wf` or
+    /// `name/mod.wf` here.
+    Loaded,
 }
 
 /// A test block.

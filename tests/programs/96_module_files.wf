@@ -1,0 +1,14 @@
+// `mod name` with no braces has its items in a file (ADR 0015). The loader of
+// `weft check FILE` reads `name.wf` or `name/mod.wf`. A source text with no
+// loader cannot, so it rejects the module (W0903).
+mod logger   //~ W0903
+mod net;   //~ W0903
+
+// Clean: a module in braces has its items here.
+mod inline {
+    pub fn f() -> u64 { 1 }
+}
+
+fn main() {
+    print(inline.f())
+}

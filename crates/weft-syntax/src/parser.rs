@@ -20,9 +20,9 @@
 use crate::ast::{
     Arg, Arm, AssignOp, BinOp, Block, EffectDecl, EffectItem, EffectPath, EffectRow, EnumDecl,
     Expr, ExprId, ExprKind, ExternTypeDecl, FieldDecl, File, FnDecl, HandlerClause, Ident,
-    ImplBlock, Item, ItemKind, Lit, ModDecl, Mode, OpDecl, Param, PatId, Pattern, PatternKind,
-    PlaceExpr, PlaceStep, Span, Stmt, StmtKind, StrPart, StructDecl, TestDecl, TypeExpr,
-    TypeExprKind, TypeProp, UnOp, VariantDecl, CHAIN_PART_PREFIX,
+    ImplBlock, Item, ItemKind, Lit, ModDecl, ModOrigin, Mode, OpDecl, Param, PatId, Pattern,
+    PatternKind, PlaceExpr, PlaceStep, Span, Stmt, StmtKind, StrPart, StructDecl, TestDecl,
+    TypeExpr, TypeExprKind, TypeProp, UnOp, VariantDecl, CHAIN_PART_PREFIX,
 };
 use crate::lexer::{lex_at, StrPiece, Token, TokenKind as T};
 
@@ -86,7 +86,25 @@ type PResult<T> = Result<T, ParseError>;
 
 /// Parses one source file.
 pub fn parse_file(src: &str) -> Result<File, ParseError> {
-    Parser::new(lex_at(src, 0)?, 0).file()
+    parse_file_in(src, 0, &mut UnitIds::default())
+}
+
+/// The next free expression and pattern ids of one unit. The files of a unit
+/// share one id space, so the parse of each file continues from the last.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnitIds(Ids);
+
+/// Parses one file of a unit.
+///
+/// The text starts at byte offset `base` of the unit source (see [`SourceFile::push_part`](crate::SourceFile::push_part)),
+/// so that the spans of the files do not overlap. The ids continue from
+/// `ids`, and `ids` gets the next free ids.
+pub fn parse_file_in(src: &str, base: u32, ids: &mut UnitIds) -> Result<File, ParseError> {
+    let mut p = Parser::new(lex_at(src, base)?, 0);
+    p.ids = ids.0;
+    let file = p.file()?;
+    ids.0 = p.ids;
+    Ok(file)
 }
 
 /// Parses one expression. Statement ends before and after it are allowed.
@@ -118,7 +136,7 @@ struct Parser {
 
 /// The counters that give the ids of one unit. A parser of an interpolation
 /// takes them from the parser of its string and gives them back after.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Ids {
     /// The next expression id.
     expr: u32,
@@ -711,11 +729,27 @@ impl Parser {
     }
 
     /// Parses a module. The current token is `mod`.
+    /// Parses a module. The current token is `mod`. `mod name { ... }` has
+    /// its items in the braces. `mod name` or `mod name;` has them in a file,
+    /// which the loader reads.
     fn mod_decl(&mut self) -> PResult<ModDecl> {
         self.bump();
         let name = self.name("the module name")?;
-        let items = self.items_in_braces("`{` to start the module body")?;
-        Ok(ModDecl { name, items })
+        if matches!(self.kind(), T::Newline | T::Semi | T::Eof | T::RBrace) {
+            self.eat(&T::Semi);
+            return Ok(ModDecl {
+                name,
+                items: Vec::new(),
+                origin: ModOrigin::File,
+            });
+        }
+        let items =
+            self.items_in_braces("`{` to start the module body, or a new line for a module file")?;
+        Ok(ModDecl {
+            name,
+            items,
+            origin: ModOrigin::Inline,
+        })
     }
 
     /// Parses a test. The current token is `test` and a string follows.

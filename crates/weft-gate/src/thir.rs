@@ -138,7 +138,7 @@ pub fn check(base: &Path, entry: &Entry) -> Outcome {
         pkg.files.get(f.unit).map_or_else(String::new, |sf| {
             format!(
                 "{}:{}",
-                crate::digest::relative_name(base, &sf.name),
+                crate::digest::relative_name(base, sf.name_at(f.span.lo)),
                 sf.line_col(f.span.lo).0
             )
         })

@@ -11,9 +11,9 @@ use proptest::prelude::*;
 use weft_syntax::ast::{
     Arg, Arm, AssignOp, BinOp, Block, EffectDecl, EffectItem, EffectPath, EffectRow, EnumDecl,
     Expr, ExprId, ExprKind, ExternTypeDecl, FieldDecl, File, FnDecl, HandlerClause, Ident,
-    ImplBlock, Item, ItemKind, Lit, ModDecl, Mode, OpDecl, Param, PatId, Pattern, PatternKind,
-    PlaceExpr, PlaceStep, Span, Stmt, StmtKind, StrPart, StructDecl, TestDecl, TypeExpr,
-    TypeExprKind, TypeProp, UnOp, VariantDecl,
+    ImplBlock, Item, ItemKind, Lit, ModDecl, ModOrigin, Mode, OpDecl, Param, PatId, Pattern,
+    PatternKind, PlaceExpr, PlaceStep, Span, Stmt, StmtKind, StrPart, StructDecl, TestDecl,
+    TypeExpr, TypeExprKind, TypeProp, UnOp, VariantDecl,
 };
 use weft_syntax::lexer::lex;
 use weft_syntax::parse_file;
@@ -797,8 +797,18 @@ fn item(body: impl Strategy<Value = Block> + Clone + 'static) -> impl Strategy<V
     });
     item.prop_recursive(2, 8, 3, |inner| {
         let kind = prop_oneof![
-            (lower(), prop::collection::vec(inner.clone(), 0..3))
-                .prop_map(|(name, items)| ItemKind::Mod(ModDecl { name, items })),
+            (lower(), prop::collection::vec(inner.clone(), 0..3)).prop_map(|(name, items)| {
+                ItemKind::Mod(ModDecl {
+                    name,
+                    items,
+                    origin: ModOrigin::Inline,
+                })
+            }),
+            lower().prop_map(|name| ItemKind::Mod(ModDecl {
+                name,
+                items: Vec::new(),
+                origin: ModOrigin::File,
+            })),
             (
                 prop::collection::vec(upper(), 0..2),
                 prop::collection::vec(upper(), 1..3),

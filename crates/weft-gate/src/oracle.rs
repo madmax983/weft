@@ -305,7 +305,7 @@ fn location(pkg: &Package, base: &Path, e: &RuntimeError) -> String {
     match (e.span, pkg.files.as_slice()) {
         (Some(span), [_, file]) => {
             let (line, col) = file.line_col(span.lo);
-            let name = crate::digest::relative_name(base, &file.name);
+            let name = crate::digest::relative_name(base, file.name_at(span.lo));
             format!(" at {name}:{line}:{col}")
         }
         _ => String::new(),
