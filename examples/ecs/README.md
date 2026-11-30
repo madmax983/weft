@@ -1,8 +1,18 @@
 # Typed ECS prototype
 
 A small ECS written in Weft. It has two archetypes with dense component columns,
-generation-checked entity handles, row migration, and a deferred command queue.
+generation-checked entity handles, row migration, and deferred structural commands.
 It uses only the current language and prelude. It needs no compiler changes.
+
+The example uses the three parts of the checker:
+
+- Places: system signatures name the component columns that they change
+  (`mut(w.moving.positions[])`). A component reference stays valid across a system
+  that changes only elements.
+- Effects: systems ask for structural changes with `defer` from the `Commands`
+  effect. The handler of the frame decides what a command does.
+- Linear types: the frame's `CommandBuffer` is linear. It must reach the barrier.
+  If a system fails, its `on abort` discards the commands.
 
 ## Run
 
@@ -15,8 +25,9 @@ cargo build --release -p weft-cli
 cargo test -p weft-interp --test ecs
 ```
 
-The demo creates 64 entities. Every second entity has velocity. It runs movement
-and damage for 10 ticks. The expected output is:
+The demo creates 64 entities. Every second entity has velocity. It runs 10 frames.
+Each frame runs movement, damage, dead-entity collection and an arena check, and then
+flushes its commands. No entity dies in the demo. The expected output is:
 
 ```text
 entities=64 ticks=10 checksum=12768
@@ -54,18 +65,23 @@ The functions live in `ecs.wf`. For example, this body uses the ECS:
 
 ```weft
 let w = world_new()
-let q = Vec.new()
+let buf = command_buffer()
 let player = spawn(&w, Position(0, 0), Some(Velocity(2, 1)), 100)
 
-integrate(&w)
-damage(&w, 1)
-q.push(SetVelocity(player, None))
-collect_dead(&w, &q)
-apply_commands(&w, &q)
+handle Commands { fn defer(c) { buf.q.push(c); resume(()) } } in {
+    integrate(&w)
+    damage(&w, 1)
+    defer(SetVelocity(player, None))
+    collect_dead(&w)
+}
+flush(&w, buf)
 
 assert position(&w, player) == Some(Position(2, 1))
 assert valid(&w)
 ```
+
+`frame(w, arena)` is this pattern with the four systems. Its row has `fail`, so a
+caller handles `Fail`. `enqueue(&buf, c)` records a command with no handler.
 
 `position` returns a copy of the component. `contains`, `position`, `despawn`,
 and `set_velocity` validate the handle before indexing. Stale or out-of-range
@@ -76,6 +92,7 @@ identity in a handle. Passing one to another world is outside the API contract.
 Weft currently has no field privacy. Clients must treat slots, columns, the free
 list, `reserve`, and row-removal functions as internal. `valid` checks their
 invariants for tests and debugging. It is not a hot-path operation.
+`apply_commands` is internal too: use `flush` with a buffer.
 
 ## Place rules
 
@@ -84,17 +101,20 @@ The key system signatures are:
 ```weft
 fn integrate(w: &World) / mut(w.moving.positions[])
 fn damage(w: &World, amount: i64) / mut(w.moving.health[], w.still.health[])
-fn collect_dead(w: &World, q: &Vec<Command>) / mut(q)
+fn collect_dead(w: &World) / Commands
+fn check_arena(w: &World, limit: i64) / fail
+fn flush(w: &World, b: CommandBuffer) -> usize / mut(w.slots, w.free, w.moving, w.still)
 ```
 
 Movement changes existing elements. A reference into the Position column remains
-valid across it. Enqueuing commands also preserves component references: it only
-changes the separate queue. Applying commands changes the table storage. A
+valid across it. Deferring a command also preserves component references: the
+recording handler changes only the buffer. Flushing changes the table storage. A
 component reference used after that barrier is rejected with W0301.
 
-The integration tests cover the same rejection after spawn, despawn, and migration.
-They also require checker/spec agreement for the positive program and the negative
-cases. A conflicting pair of tasks must produce W0405.
+The integration tests cover the same rejection after spawn, despawn, migration and
+flush. They also cover the effect and buffer errors in the next section: W0601,
+W0302, W0602, W0702 and W0312. They require checker/spec agreement for the positive
+program and each negative case. A conflicting pair of tasks must produce W0405.
 
 `heal_moving` shows explicit parallel work. It splits the Health column with
 `split_mut` and gives each `fork` branch a unique slice. This is a simulated
@@ -107,13 +127,52 @@ structural changes at explicit barriers.
 ## Commands
 
 Commands are `Spawn`, `Despawn`, and `SetVelocity`. They run in FIFO order.
-The queue is cleared after a successful flush. The result is the number of
-successful commands. Stale entity commands are skipped. A queued spawn does not
-reserve or return a handle before the flush.
+`flush` consumes the buffer. The result is the number of successful commands.
+Stale entity commands are skipped. A queued spawn does not reserve or return a
+handle before the flush.
 
-A flush is not a transaction. A runtime failure can leave earlier commands
-applied. There is no rollback. Systems should collect structural changes first,
-finish all component-reference uses, and then flush.
+### The `Commands` effect
+
+```weft
+effect Commands { fn defer(c: Command) }
+```
+
+A system that performs `defer` names `Commands` in its row. It does not name the
+queue. The handler gives the meaning:
+
+| Handler | Footprint | Result |
+| --- | --- | --- |
+| record: `buf.q.push(c)` | `mut(buf.q)` | Deferred. Component references stay valid. |
+| count: `seen += 1` | `mut(seen)` | A dry run. No buffer and no structural change. |
+| apply now: `flush` of one command | `mut(w.slots, w.free, w.moving, w.still)` | Rejected with W0312. |
+
+The checker checks a perform as a call with the footprint of the handler. A
+handler that applies each command at once changes the tables that the system
+reads, so the call of the system is W0312. Thus the checker, not a convention,
+keeps structural changes out of systems. A system without `Commands` in a
+declared row cannot perform `defer` (W0702).
+
+### The linear buffer
+
+```weft
+linear struct CommandBuffer { q: Vec<Command> }
+    on abort = discard
+```
+
+A linear value must be consumed on every normal path. `flush` and `discard`
+consume the buffer. So these are errors:
+
+- A frame that records commands and does not flush them: W0601.
+- A second flush of the same buffer: W0302.
+
+A system can fail (`check_arena`). Then the frame aborts before the barrier. The
+unwinder runs `discard`, and no deferred command is applied. Component writes
+before the failure stay. A linear buffer with no `on abort` is rejected when it is
+live across a call that can fail (W0602).
+
+A flush itself is not a transaction. A runtime failure inside `flush` can leave
+earlier commands applied. There is no rollback. Systems should collect structural
+changes first, finish all component-reference uses, and then flush.
 
 ## Comparison controls
 
@@ -134,6 +193,8 @@ ten ticks. The expected checksum is computed independently:
 
 The Rust column control has the same component column layout and update order as
 the Weft hot loop. It does not implement the handle allocator or command queue.
+In the Weft demo, dead-entity collection and the arena check find nothing, so the
+three programs compute the same state.
 The Bevy control uses a single-threaded schedule with movement followed by damage.
 Setup and schedule initialization are outside the timer. Each program reports one
 elapsed sample. Bevy's schedule and change-tracking work remain in its sample.
@@ -143,7 +204,7 @@ Do not compare those native timings to the Weft interpreter as a language speed
 result. Native Weft code generation is needed for that comparison. This first
 workload checks semantic agreement and gives a reproducible starting point.
 
-Next workloads should exercise component churn, cached queries over many
+Next workloads should exercise component churn (commands in each frame), cached queries over many
 archetypes, and parallel scheduling. Keep storage policy, command visibility,
 workload, and final state checks equivalent on both sides.
 
