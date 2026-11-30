@@ -1418,6 +1418,145 @@ pub fn item_row_ops(
     item_ops_walk(p, tys, f, &mut visiting)
 }
 
+/// The operations of each effect that call `t` of body `body` can perform
+/// to the handlers of `body` (plan stage R0z P-OP): only the clauses of
+/// these operations run at the call.
+///
+/// A call of a function item `g`: the walk of [`item_row_ops`], and a run
+/// of a parameter of `g` that no code writes adds the row operations of the
+/// argument (`operand_row_ops`). `None` if the walk does not know (each
+/// operation): a call of a function value, a task, a captured capability.
+pub fn call_row_ops(p: &Program, tys: &TyTable, body: BodyId, t: &TermKind) -> Option<RowOps> {
+    let TermKind::Call {
+        callee: Callee::Fn(g, _),
+        caps: CapArgs::Lexical(_),
+        args,
+        ..
+    } = t
+    else {
+        return None;
+    };
+    let mut visiting = std::collections::BTreeSet::new();
+    let mut arg_ops = |i: u32| -> Option<RowOps> {
+        let o = args.get(i as usize)?;
+        let mut seen = std::collections::BTreeSet::new();
+        operand_row_ops(p, tys, body, o, &mut seen, 0)
+    };
+    fn_ops_walk(p, tys, *g, &mut visiting, Some(&mut arg_ops))
+}
+
+/// True if call `t` of body `bid` (a body of function `f` with root body
+/// `root`) gives each parameter of `f` whose type can hold a function value
+/// that parameter itself, and no code writes it ([`stable_param`]). Such a
+/// recursive call runs only the values that the first call runs.
+fn same_params(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    root: BodyId,
+    bid: BodyId,
+    t: &TermKind,
+) -> bool {
+    let (TermKind::Call { args, .. }, Some(d)) = (t, p.fns.get(f.index())) else {
+        return false;
+    };
+    args.len() == d.params.len()
+        && args.iter().zip(&d.params).enumerate().all(|(i, (a, ty))| {
+            !crate::props::ir_has_fns(tys, *ty)
+                || stable_param(p, root, bid, a) == u32::try_from(i).ok()
+        })
+}
+
+/// The index of the parameter of the function with root body `root` that
+/// operand `o` of body `bid` names, if no code writes the parameter, takes
+/// a reference to it or captures it ([`call_row_ops`]): each run of it runs
+/// a value of the argument of the call. A temporary of `bid` whose one write
+/// is a copy of such a parameter names it too.
+fn stable_param(p: &Program, root: BodyId, bid: BodyId, o: &weft_ir::Operand) -> Option<u32> {
+    use weft_ir::{LocalKind, Operand, Rvalue};
+    let mut o = o.clone();
+    for _ in 0..4 {
+        let (Operand::Copy(pl) | Operand::Move(pl)) = &o else {
+            return None;
+        };
+        if !pl.proj.is_empty() {
+            return None;
+        }
+        let key = super::alpha::owner_local(p, bid, pl.local).ok()?;
+        if key.0 != root {
+            return None;
+        }
+        let writes = local_writes(p, key)?;
+        match p.body(root)?.local(key.1)?.kind {
+            LocalKind::Param(i) if writes.is_empty() => return Some(i),
+            LocalKind::Temp(_) if key.0 == bid => match writes.as_slice() {
+                [Rvalue::Use(src)] => o = src.clone(),
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The values of each write of local `key` in the program ([`stable_param`]),
+/// or `None` if code takes a reference to it, captures it, or writes it
+/// (or a part of it) in another way than an assignment of the whole local.
+fn local_writes(p: &Program, key: (BodyId, weft_ir::LocalId)) -> Option<Vec<weft_ir::Rvalue>> {
+    use weft_ir::{Rvalue, StmtKind};
+    let mine = |b: BodyId, l: weft_ir::LocalId| -> bool {
+        // A local whose owner the walk does not know can be this local.
+        super::alpha::owner_local(p, b, l).map_or(true, |k| k == key)
+    };
+    let mut out = Vec::new();
+    for (bi, x) in p.bodies.iter().enumerate() {
+        let b = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        for blk in &x.blocks {
+            for st in &blk.stmts {
+                match &st.kind {
+                    StmtKind::Assign(w, rv) => {
+                        if let Rvalue::Ref(r) = rv {
+                            if mine(b, r.local) {
+                                return None;
+                            }
+                        }
+                        if mine(b, w.local) {
+                            if !w.proj.is_empty() || b != key.0 {
+                                return None;
+                            }
+                            out.push(rv.clone());
+                        }
+                    }
+                    StmtKind::Drop(w) | StmtKind::Uninit(w) if mine(b, w.local) => return None,
+                    _ => {}
+                }
+            }
+            let dest = match &blk.term.kind {
+                TermKind::Call { dest, .. }
+                | TermKind::Perform { dest, .. }
+                | TermKind::Resume { dest, .. }
+                | TermKind::Handle { dest, .. }
+                | TermKind::Scope { dest, .. }
+                | TermKind::Join { dest, .. }
+                | TermKind::Fork { dest, .. }
+                | TermKind::IterNext { dest, .. } => Some(dest),
+                TermKind::Spawn { dest, .. } => dest.as_ref(),
+                _ => None,
+            };
+            if dest.is_some_and(|d| mine(b, d.local)) {
+                return None;
+            }
+        }
+    }
+    // A closure that captures the local can write it or run it later.
+    let captured = p.closures.iter().any(|d| {
+        d.captures
+            .iter()
+            .any(|c| super::alpha::owner_local(p, d.maker, c.source.local).ok() == Some(key))
+    });
+    (!captured).then_some(out)
+}
+
 /// The operations of each effect that the values of parameter `i` of
 /// function item `f` can perform to the handlers of the frame that runs
 /// them (plan stage R0z O97B, the class U1 of the review).
@@ -1640,17 +1779,50 @@ fn item_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    fn_ops_walk(p, tys, f, visiting, None)
+}
+
+/// The row operations of the values of a parameter of the function that
+/// [`fn_ops_walk`] walks: `None` if they are not known.
+type ParamOps<'a> = &'a mut dyn FnMut(u32) -> Option<RowOps>;
+
+/// The operations of each effect, by identity ([`item_row_ops`]).
+pub type RowOps = BTreeMap<String, std::collections::BTreeSet<u32>>;
+
+/// [`item_ops_walk`]. If `params` is given, a run of a parameter of `f` that
+/// no code writes ([`stable_param`]) adds the row operations of its values
+/// (`params`), through the handlers around the run (plan stage R0z P-OP).
+/// Else such a run gives `None`, as each other run of a function value.
+fn fn_ops_walk(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
+    mut params: Option<ParamOps<'_>>,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
     if visiting.len() >= ITEM_OPS_DEPTH {
         return None;
     }
     // A recursive call adds no operation that the walk of the first visit
-    // does not add (a handler only takes operations away).
-    if !visiting.insert(f) {
+    // does not add (a handler only takes operations away). Not so for a walk
+    // with `params`: a recursive call can give the parameter other values,
+    // so it is not a visit, and the inner walk of `f` has no `params`.
+    if params.is_none() && !visiting.insert(f) {
         return Some(BTreeMap::new());
     }
     let decl = p.fns.get(f.index())?;
     let Some(root) = decl.body.filter(|_| decl.intrinsic.is_none()) else {
-        // An item with no body: its stated row names each operation.
+        // An item with no body: its stated row names each operation. An
+        // intrinsic that gets a function value (`with_timeout`, `sim.run`)
+        // runs it, and the walk does not see its operations (the review of
+        // stage R0z P-OP): the walk does not know.
+        if decl
+            .params
+            .iter()
+            .any(|t| crate::props::ir_has_fns(tys, *t))
+        {
+            return None;
+        }
         let row = decl.stated_row.as_ref()?;
         let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
         for e in row {
@@ -1712,11 +1884,26 @@ fn item_ops_walk(
                     }
                 },
                 TermKind::Call {
-                    callee: Callee::Fn(g, _),
+                    callee,
                     caps: CapArgs::Lexical(env),
                     ..
-                } => {
-                    let sub = item_ops_walk(p, tys, *g, visiting)?;
+                } if matches!(callee, Callee::Fn(..)) || params.is_some() => {
+                    let sub = match callee {
+                        // A recursive call that gives each function value
+                        // parameter its own value again: no new operation.
+                        Callee::Fn(g, _)
+                            if *g == f
+                                && params.is_some()
+                                && same_params(p, tys, f, root, bid, &blk.term.kind) =>
+                        {
+                            BTreeMap::new()
+                        }
+                        Callee::Fn(g, _) => item_ops_walk(p, tys, *g, visiting)?,
+                        Callee::Value(o) => {
+                            let i = stable_param(p, root, bid, o)?;
+                            params.as_mut().and_then(|h| h(i))?
+                        }
+                    };
                     for (e, ops) in sub {
                         match resolve(p, tys, *env, &e, true) {
                             Dest::Past => out.entry(e).or_default().extend(ops),

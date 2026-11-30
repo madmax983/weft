@@ -787,6 +787,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     } else {
         clause::given(&mut em.cx(), body, block, st, t)?
     };
+    let ops = super::frames::call_row_ops(em.p, em.tys, body, t);
     for h in hs {
         let (_, cap) = ids(em, h);
         em.facts.performs_at.push((n, cap));
@@ -822,13 +823,11 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                 em.facts.escapes_at.retain(|(x, f)| !at(x) || *f != e);
             }
         }
-        let clauses: Vec<BodyId> =
-            em.p.handlers
-                .get(h.index())
-                .map(|d| d.clauses.iter().map(|(_, c)| *c).collect())
-                .unwrap_or_default();
+        // Only the clauses of the operations that the call can perform to
+        // the handler run there (plan stage R0z P-OP).
+        let clauses = clause::call_op_clauses(em.p, em.tys, h, ops.as_ref());
         let again = nodes.ret.filter(|_| rerun && !clause::multi_twice(em.p, h));
-        for clause in clauses {
+        for (_, clause) in clauses {
             let (args, deps) = gv.sigma(em.p, em.tys, clause);
             for at_node in std::iter::once(n).chain(again) {
                 em.hx.runs.push(ClauseRun {

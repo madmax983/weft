@@ -1,0 +1,22 @@
+effect Log { fn log(m: i64)
+    fn other() }
+fn rep_log() { log(1) }
+fn rep_other() { other() }
+struct S { f: fn() }
+fn mid(f: fn()) { f()
+    let s = S { f: rep_log }
+    let g = s.f
+    g() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        mid(rep_other)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) }
+    fn other() { resume(()) } } in { outer() } }

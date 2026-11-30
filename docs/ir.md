@@ -4444,6 +4444,19 @@ As built (plan stage R0h: function values and references across operations):
     kept value, and no operand that a second run uses. Only a call that can perform the
     operation counts (`clause::call_performs`: a known closure or item whose summary does
     not perform the effect and runs no value gives the clause nothing).
+- As built (plan stage R0z P-OP, `core-ir.md` "P-OP as built"). A call runs only the
+  clauses of the operations that the callee can perform to the handlers of the caller
+  (`frames::call_row_ops`, `clause::call_op_clauses`), in the facts (`handlers::call_clauses`)
+  and in the analysis (`clause::call_clauses`, `call_landings`). The operations come from a
+  walk of the callee (`item_row_ops`): a perform through the row, a perform that a local
+  handler of the callee passes on, and an operation of a callee that no local handler at
+  its call serves. A run of a parameter of the callee that no code writes, takes a
+  reference to or captures (`stable_param`) adds the operations of the argument
+  (`operand_row_ops`). A recursive call that gives each function value parameter its own
+  value again adds nothing (`same_params`). If the walk does not know (a run of another
+  function value, a task, a captured capability), or if it has no entry for the effect of
+  the handler, each clause runs. The relations, `escapes_at` and `performs_at` do not
+  change.
 - The stub of the fallback tests (`scope.rs`, `cli.rs`) is now a clause that gives the
   callee a closure that can race.
 - The fix of R0h (review round 1). A value of the interface of the body (a parameter, its
