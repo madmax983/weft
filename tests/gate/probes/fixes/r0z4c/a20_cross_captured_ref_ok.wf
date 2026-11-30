@@ -1,0 +1,23 @@
+// Plan stage R0z Z4C-a (ok): the clean twin of `a20_cross_captured_ref_bad`. In scope, no error.
+// Review (bad): the closure holds the reference (a capture). Copy 1 clears the shared vector.
+// Copy 2 runs k, which reads its capture before the resume.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run(w: &Vec<u64>) -> u64 / Choice, mut(w) {
+    handle Pick {
+        fn pick() {
+            let p = w[0]
+            let k = |x: u64| resume(x + 1)
+            let b = choose()
+            if b { w.clear()
+                0 } else { k(10) }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(&w))
+    print(out)
+}

@@ -44,6 +44,7 @@
 
 pub mod alpha;
 pub mod checks;
+pub mod code_frame;
 pub mod decls;
 mod exports;
 mod flows;
@@ -57,6 +58,7 @@ pub mod kernel;
 pub mod nodes;
 pub mod prune;
 pub mod rels;
+pub mod seeds;
 pub mod templates;
 pub mod vars;
 
@@ -1009,6 +1011,16 @@ pub fn emit_parts(
         facts.cfg_edge.push((entry_node, first));
     }
     let mut hx = crate::analysis::clause::Handlers::default();
+    // The closures that get parameter seeds (stage RCODE-P1).
+    let seed_sites = seeds::sites(p, &comp, entry);
+    hx.seed_ok = (
+        seed_sites.direct.keys().copied().collect(),
+        seed_sites.via.clone(),
+    );
+    let site_states: std::collections::BTreeMap<
+        (weft_ir::BodyId, weft_ir::BlockId),
+        Option<crate::analysis::State>,
+    >;
     let sig = a
         .decls
         .get(index)
@@ -1153,6 +1165,7 @@ pub fn emit_parts(
             last: (!closures.is_empty()).then(crate::analysis::State::new),
             aborts: std::collections::BTreeSet::new(),
             union: (!closures.is_empty()).then(crate::analysis::State::new),
+            sites: Some(seed_sites.direct.values().map(|&k| (k, None)).collect()),
             temp_src: std::collections::HashMap::new(),
             hx: &mut hx,
         };
@@ -1188,6 +1201,7 @@ pub fn emit_parts(
             &em.hx.iface_joins,
             true,
         );
+        site_states = em.sites.take().unwrap_or_default();
         (
             em.stored,
             em.aborts,
@@ -1290,18 +1304,25 @@ pub fn emit_parts(
         unions.insert(cb, n.2);
     }
     let escapes = hx.escapes.clone();
+    // R-SEED-ORDER (stage RCODE-P1): the seeds of each closure at its emit.
+    let mut seeded: Vec<(weft_ir::ClosureId, SeedSnap)> = Vec::new();
     for &cb in &closures {
         let unit = units.get(&cb).map_or(&[][..], Vec::as_slice);
+        if let Some((c, _)) = p.closure_of(cb) {
+            seeded.push((c, seed_snap(&hx, c)));
+        }
         let (n, st, inner) = emit_closure(
             &ClosureCx {
                 a,
                 p,
                 sums,
                 cycles: &cycles,
-                seed: p
-                    .closure_of(cb)
-                    .and_then(|(_, d)| unions.get(&handlers::splice_root(p, d.maker)))
-                    .cloned()
+                seed: site_seed(p, cb, &seed_sites, &site_states, &hx)
+                    .or_else(|| {
+                        p.closure_of(cb)
+                            .and_then(|(_, d)| unions.get(&handlers::splice_root(p, d.maker)))
+                            .cloned()
+                    })
                     .unwrap_or_default(),
                 escapes: &escapes,
                 task_ids: &task_ids_all,
@@ -1325,6 +1346,11 @@ pub fn emit_parts(
             &mut hx,
         )
         .map_err(|e| unsupported(&e))?;
+        // A closure body that gives a new seed to a closure that is in the
+        // facts already: that island has no run of the new value.
+        if seeded.iter().any(|(c, snap)| seed_snap(&hx, *c) != *snap) {
+            return Err(unsupported(&alpha::AlphaError::Later(SEED_ORDER)));
+        }
         closure_entries.push((cb, n));
         unions.insert(cb, st);
         // The clauses inside the closure body: a closure that a clause makes
@@ -1787,6 +1813,7 @@ fn fresh_handlers(hx: &mut crate::analysis::clause::Handlers) -> crate::analysis
     out.dyn_rows = std::mem::take(&mut hx.dyn_rows);
     out.real_rows = std::mem::take(&mut hx.real_rows);
     out.escapes = std::mem::take(&mut hx.escapes);
+    out.seed_ok = std::mem::take(&mut hx.seed_ok);
     out
 }
 
@@ -1911,6 +1938,47 @@ fn handled_entries(
         }
     }
     out
+}
+
+/// Why a program keeps its fallback (stage RCODE-P1, R-SEED-ORDER).
+///
+/// A closure body runs a closure whose facts come before it in the component, and
+/// gives a parameter of that closure a new function value. The facts of the
+/// first closure have no run of that value at the run node of its parameter.
+pub const SEED_ORDER: &str = "a closure body gives a function value to a parameter of a closure whose facts come before it (stage RCODE-P1, R-SEED-ORDER)";
+
+/// The state where S-direct closure body `cb` runs (stage RCODE-P1): the
+/// state before its one call, if the closure has a parameter seed and the
+/// facts of the maker reached the call. Else `None`, and the closure starts
+/// from the join of the states of its maker, as on main.
+fn site_seed(
+    p: &weft_ir::Program,
+    cb: weft_ir::BodyId,
+    sites: &seeds::Sites,
+    states: &std::collections::BTreeMap<
+        (weft_ir::BodyId, weft_ir::BlockId),
+        Option<crate::analysis::State>,
+    >,
+    hx: &crate::analysis::clause::Handlers,
+) -> Option<crate::analysis::State> {
+    let (c, _) = p.closure_of(cb)?;
+    let at = sites.direct.get(&c)?;
+    if !hx.param_seeds.keys().any(|(x, _)| *x == c) {
+        return None;
+    }
+    states.get(at)?.clone()
+}
+
+/// The parameter seeds of one closure (`Handlers::param_seeds`).
+type SeedSnap = Vec<(u32, std::collections::BTreeSet<crate::analysis::FnVal>)>;
+
+/// The parameter seeds of closure `c` in `hx` (R-SEED-ORDER).
+fn seed_snap(hx: &crate::analysis::clause::Handlers, c: weft_ir::ClosureId) -> SeedSnap {
+    hx.param_seeds
+        .iter()
+        .filter(|((x, _), _)| *x == c)
+        .map(|((_, k), v)| (*k, v.clone()))
+        .collect()
 }
 
 /// What the facts of a closure body read ([`emit_closure`]).
@@ -2266,6 +2334,7 @@ fn closure_summary(
             last: Some(crate::analysis::State::new()),
             aborts: std::collections::BTreeSet::new(),
             union: Some(crate::analysis::State::new()),
+            sites: None,
             temp_src: std::collections::HashMap::new(),
             hx: &mut hx,
         };
@@ -2654,9 +2723,26 @@ fn emit_closure(
     clause_row_edges(
         out.table, p, out.tys, cx.sums, out.facts, &frames, cb, &spliced,
     );
-    let params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
+    let mut params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
+    // The parameter seeds (stage RCODE-P1, issue #101): a parameter of
+    // function type starts with the values that the run sites of the
+    // closure give it, as a capture starts with the value of its source.
+    if let Some((c, _)) = p.closure_of(cb) {
+        for (l, v) in &mut params.entry {
+            let Some(i) = body.params.iter().position(|x| x == l) else {
+                continue;
+            };
+            let Some(k) = i.checked_sub(1).and_then(|k| u32::try_from(k).ok()) else {
+                continue;
+            };
+            if let Some(fns) = fhx.param_seeds.get(&(c, k)) {
+                v.top.fns.extend(fns.iter().cloned());
+            }
+        }
+    }
     let mut hx = crate::analysis::clause::Handlers::default();
     hx.escapes = cx.escapes.to_vec();
+    hx.seed_ok = fhx.seed_ok.clone();
     let mut cycles = cx.cycles.clone();
     if nested {
         cycles.add_handlers(p, unit, &frames);
@@ -2743,6 +2829,7 @@ fn emit_closure(
         last: None,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
+        sites: None,
         temp_src: std::collections::HashMap::new(),
         hx: &mut hx,
     };
@@ -2813,6 +2900,10 @@ fn emit_closure(
     }
     fhx.scope_waits.append(&mut hx.scope_waits);
     fhx.scope_unwinds.append(&mut hx.scope_unwinds);
+    // The parameter seeds that the runs in this body give (stage RCODE-P1).
+    for (key, fns) in std::mem::take(&mut hx.param_seeds) {
+        fhx.param_seeds.entry(key).or_default().extend(fns);
+    }
     // The capabilities of the handlers in the table of this body, and the
     // handlers whose clauses its performs through a captured capability can
     // run (stage O97, issue #97): the fact oracle reads them (A5). No fact
@@ -3099,6 +3190,7 @@ fn emit_clause(
         last: None,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
+        sites: None,
         temp_src: std::collections::HashMap::new(),
         hx,
     };
@@ -3271,6 +3363,12 @@ pub fn components_built(
         .then(|| instantiate::instantiate(&built))
         .flatten()
     else {
+        // The part view (plan stage R0z Z6 Part C), as `run` takes it.
+        if instantiate::wanted(u) {
+            if let Some(x) = part_components(a, &built, None) {
+                return x;
+            }
+        }
         return (built, first);
     };
     let second = {
@@ -3279,6 +3377,13 @@ pub fn components_built(
             .then(crate::analysis::transfer::WeakRowOps::enter);
         components_with(a, &inst.built, false)
     };
+    // The part view (plan stage R0z Z6 Part C), as `run` takes it: before
+    // the view of the closure runs.
+    if second.is_err() && instantiate::wanted(u) {
+        if let Some(x) = part_components(a, &built, Some(&inst)) {
+            return x;
+        }
+    }
     // The view of the copies of the closure runs (plan stage R0z C16), as
     // `run` takes it: only for a reason of the copies of the callees whose
     // facts with those copies are not full, and only if its facts are full.
@@ -3298,6 +3403,29 @@ pub fn components_built(
         }
     }
     (inst.built, second)
+}
+
+/// The program of the part view and its components (plan stage R0z Z6 Part
+/// C), if `run` takes the part view: the facts of the view of main `main`
+/// are not full, and those of the part view are ([`part_view`]). So the
+/// fact oracle runs the program that the check uses.
+fn part_components(
+    a: &Analysis,
+    built: &Built,
+    main: Option<&instantiate::Instantiated>,
+) -> Option<(Built, Result<Vec<Component>, Unsupported>)> {
+    let s = Scope::default();
+    if main.is_some_and(|m| view_emit(a, m, &s, false, emit).is_some()) {
+        return None;
+    }
+    let (inst, _) = part_view(a, built, &s, false, emit)?;
+    let comps = {
+        let _weak = inst
+            .weak_ok
+            .then(crate::analysis::transfer::WeakRowOps::enter);
+        components(a, &inst.built)
+    };
+    Some((inst.built, comps))
 }
 
 /// The components of [`components`].
@@ -3857,6 +3985,14 @@ fn emit_block(
     };
     if let Some(u) = em.union.as_mut() {
         u.join(&st);
+    }
+    if let Some(slot) = em.sites.as_mut().and_then(|m| m.get_mut(&(bid, block))) {
+        match slot {
+            Some(u) => {
+                u.join(&st);
+            }
+            None => *slot = Some(st.clone()),
+        }
     }
     let Some(n) = table.get(at(Phase::Main, dest)) else {
         return Ok(st);
@@ -4674,17 +4810,25 @@ pub struct Pending {
     /// rejects the program too (the refusal R-WERR,
     /// `weft_check::check_analysis`).
     pub weak: Option<Box<IrFacts>>,
-    /// The program is in scope only by the markers of plan stages R0z C10
-    /// and NREF (R-SELF-ALONE and R-NKALONE, `clause::alone`): each note of
-    /// the program is a marker (`clause::is_marker`: the self form, or the
-    /// nested slot of a known value in a body with a local that is not
-    /// plain), and [`Pending::reason`] is the reason of main. The `ir` facts are full. The check uses them in the same way as
+    /// The program is in scope only by the markers of plan stages R0z C10,
+    /// NREF and RCODE-P3 (R-SELF-ALONE and R-NKALONE, `clause::alone`): each
+    /// note of the program is a marker (`clause::is_marker`: the self form,
+    /// the nested slot of a known value in a body with a local that is not
+    /// plain, or a clear frame of code of a caller), and [`Pending::reason`]
+    /// is the reason of main of the first marker (`clause::main_of`). The `ir` facts are full. The check uses them in the same way as
     /// for each pending program, but when they find no error it uses them
     /// only if the old pipeline accepts the program too (the refusal
     /// R-SELF-AGREE, `weft_check::check_analysis`). So a marker form cannot
     /// let an in-scope miss of the `ir` facts in another body of the program
     /// replace an error of the old pipeline.
     pub markers_only: bool,
+    /// The facts of the part view of plan stage R0z Z6 Part C (the copies of
+    /// the callees and the dispatch of a field value,
+    /// `instantiate::instantiate_part`), if the facts of the program with the
+    /// copies of the callees are not full and these are. The check uses them
+    /// as it uses [`Pending::weak`], with the same guard (R-WERR), and before
+    /// it. A program with these facts has no [`Pending::weak`].
+    pub part: Option<Box<IrFacts>>,
 }
 
 impl PartialEq for Pending {
@@ -4695,6 +4839,7 @@ impl PartialEq for Pending {
             && self.copy.is_some() == other.copy.is_some()
             && self.weak.is_some() == other.weak.is_some()
             && self.markers_only == other.markers_only
+            && self.part.is_some() == other.part.is_some()
     }
 }
 
@@ -4853,7 +4998,20 @@ pub(crate) fn run(
             .then(|| instantiate::instantiate(&built))
             .flatten();
         let Some(inst) = inst else {
-            return rule_g(a, &built, s, u.to_string(), kept, no_runtime);
+            // The part view goes only with a reason that wants the copies,
+            // as `components_built` and `reasons` take it (one program for
+            // `check`, the fact oracle, `run` and `test`).
+            if !instantiate::wanted(&u) {
+                return rule_g(a, &built, s, u.to_string(), kept, no_runtime);
+            }
+            return part_or(
+                a,
+                &built,
+                (s, u.to_string()),
+                (kept, no_runtime),
+                emit,
+                rule_g,
+            );
         };
         facts = a.decls.iter().map(seed).collect();
         emitted = std::cell::RefCell::new(Vec::new());
@@ -4877,7 +5035,15 @@ pub(crate) fn run(
         };
         if let Err(u2) = second {
             let _ = crate::analysis::clause::take_pending();
-            return weak_or_rule_g(a, &built, s, u2.to_string(), kept, no_runtime);
+            let why = u2.to_string();
+            return part_or(
+                a,
+                &built,
+                (s, why),
+                (kept, no_runtime),
+                emit,
+                weak_or_rule_g,
+            );
         }
         // A copy that brings in a construct with no full facts (stage R0g,
         // `Scope::pending`): the weak form of that construct can reject a
@@ -4885,7 +5051,14 @@ pub(crate) fn run(
         // and the program keeps its fallback.
         if let Some(p2) = crate::analysis::clause::take_pending().first() {
             let why = format!("{u} (with the copies of the callees: {p2})");
-            return weak_or_rule_g(a, &built, s, why, kept, no_runtime);
+            return part_or(
+                a,
+                &built,
+                (s, why),
+                (kept, no_runtime),
+                emit,
+                weak_or_rule_g,
+            );
         }
         built = inst.built;
     }
@@ -4901,21 +5074,29 @@ pub(crate) fn run(
     // check takes the `ir` facts only if they agree with the old pipeline
     // (R-SELF-AGREE). Else each marker is the reason of main, so the copy
     // views below and the fallback are those of main.
+    // The reason of the record is the note of main of the first marker
+    // (`clause::main_of`).
     let (pend, self_alone) = if first_ok {
         let raw = crate::analysis::clause::take_pending_raw();
-        let only = crate::analysis::clause::only_markers(&raw);
+        let only = crate::analysis::clause::only_markers(&raw)
+            .then(|| {
+                raw.first()
+                    .and_then(|u| crate::analysis::clause::main_of(&u.reason))
+            })
+            .flatten();
         (crate::analysis::clause::alone(raw), only)
     } else {
-        (crate::analysis::clause::take_pending(), false)
+        (crate::analysis::clause::take_pending(), None)
     };
-    if self_alone {
+    if let Some(main) = self_alone {
         s.pending = Some(Pending {
-            reason: crate::analysis::transfer::NESTED_TASK_RUN.to_string(),
+            reason: main.reason,
             ir_view: false,
             copy: None,
             rule_g: false,
             weak: None,
             markers_only: true,
+            part: None,
         });
     }
     if let Some(u) = pend.first() {
@@ -4940,6 +5121,7 @@ pub(crate) fn run(
             rule_g: false,
             weak: None,
             markers_only: false,
+            part: None,
         });
     }
     let out = finish(
@@ -5018,6 +5200,142 @@ fn weak_view(
     Some(Box::new(out))
 }
 
+/// The next step of [`run`] for a program whose facts with the copies of
+/// the callees are not full: [`rule_g`], or [`weak_or_rule_g`] (plan stage
+/// R0z C16).
+type NotFull =
+    fn(&Analysis, &Built, Scope, String, Vec<Diagnostic>, bool) -> (Scope, Option<IrFacts>);
+
+/// The facts of an emit on a program with copies ([`part_view`]).
+struct ViewEmit {
+    /// The facts of each body.
+    facts: Vec<FnFacts>,
+    /// The diagnostics, the effects and the `W0118` rows of the emit.
+    cells: EmitCells,
+    /// The errors of the rules of Z1 of the emit.
+    z1: Vec<Diagnostic>,
+}
+
+/// The program of the part view of plan stage R0z Z6 Part C
+/// ([`instantiate::instantiate_part`]) and the facts of `emit` on it, if
+/// the facts are full: the emit has no error and no construct with no full
+/// facts. This is the one choice of the part view: [`run`],
+/// [`components_built`] and [`reasons`] take it from here.
+///
+/// The part view is the second view of the copies (the main-first view):
+///
+/// 1. The view of main ([`instantiate::instantiate`]). If its facts are
+///    full, the `ir` pipeline checks that program, and the part view is not
+///    made. So no program that is in scope with the copies of main changes.
+/// 2. Else the part view, if its facts are full ([`Pending::part`]). The
+///    check takes it with the guard of the view of the closure runs of plan
+///    stage R0z C16 (R-WERR): only where the program goes to the old
+///    pipeline, and only if its verdict agrees with the old pipeline.
+/// 3. Else the view of the closure runs ([`weak_or_rule_g`],
+///    [`Pending::weak`]), with the same guard.
+/// 4. Else the old pipeline.
+///
+/// The caller tests that the first facts stop with a reason of the copies
+/// of the callees (`instantiate::wanted`) and that the facts of the view of
+/// main are not full.
+fn part_view(
+    a: &Analysis,
+    built: &Built,
+    s: &Scope,
+    no_runtime: bool,
+    emit: Emit,
+) -> Option<(instantiate::Instantiated, ViewEmit)> {
+    let inst = instantiate::instantiate_part(built)?;
+    let out = view_emit(a, &inst, s, no_runtime, emit)?;
+    Some((inst, out))
+}
+
+/// The facts of `emit` on the program with copies `inst`, if they are full
+/// (no error and no construct with no full facts). The sinks of the emit
+/// (the pending constructs, the errors of Z1) are empty after it.
+fn view_emit(
+    a: &Analysis,
+    inst: &instantiate::Instantiated,
+    s: &Scope,
+    no_runtime: bool,
+    emit: Emit,
+) -> Option<ViewEmit> {
+    let _ = crate::analysis::clause::take_pending();
+    let _ = crate::analysis::clause::take_z1_sink();
+    let mut facts: Vec<FnFacts> = a.decls.iter().map(seed).collect();
+    let cells: EmitCells = (
+        std::cell::RefCell::new(Vec::new()),
+        std::cell::RefCell::new(Vec::new()),
+        std::cell::RefCell::new(None),
+    );
+    let result = {
+        let input = Input {
+            analysis: a,
+            built: &inst.built,
+            scope: s,
+            diags: &cells.0,
+            effects: &cells.1,
+            no_runtime,
+            on_abort: &cells.2,
+        };
+        let _weak = inst
+            .weak_ok
+            .then(crate::analysis::transfer::WeakRowOps::enter);
+        emit(&input, &mut facts)
+    };
+    let left = crate::analysis::clause::take_pending();
+    let z1 = crate::analysis::clause::take_z1_sink();
+    (result.is_ok() && left.is_empty()).then_some(ViewEmit { facts, cells, z1 })
+}
+
+/// The step of [`run`] for a program whose facts with the copies of the
+/// callees are not full (the reason `why`).
+///
+/// If the facts of the part view are full ([`part_view`], plan stage R0z Z6
+/// Part C), the result is the result of [`rule_g`], and the pending record
+/// of the scope has the facts of the part view ([`Pending::part`]); the
+/// view of the closure runs of plan stage R0z C16 is not made. Else the
+/// result is that of `next`. As for [`Pending::weak`], the check takes the
+/// part view only where the program goes to the old pipeline, and only if
+/// its verdict agrees with the old pipeline (R-WERR,
+/// `weft_check::driver`). So the part view gives no error that the old
+/// pipeline does not give, and it loses no error of the old pipeline.
+fn part_or(
+    a: &Analysis,
+    built: &Built,
+    (s, why): (Scope, String),
+    (kept, no_runtime): (Vec<Diagnostic>, bool),
+    emit: Emit,
+    next: NotFull,
+) -> (Scope, Option<IrFacts>) {
+    let Some((inst, v)) = part_view(a, built, &s, no_runtime, emit) else {
+        return next(a, built, s, why, kept, no_runtime);
+    };
+    let facts = finish(
+        a,
+        &inst.built,
+        v.facts,
+        (kept.clone(), v.z1),
+        v.cells,
+        no_runtime,
+    );
+    let _ = crate::analysis::clause::take_pending();
+    let (mut s, out) = rule_g(a, built, s, why.clone(), kept, no_runtime);
+    let part = Some(Box::new(facts));
+    match s.pending.as_mut() {
+        Some(p) => p.part = part,
+        None => {
+            s.pending = Some(Pending {
+                reason: why,
+                rule_g: true,
+                part,
+                ..Pending::default()
+            });
+        }
+    }
+    (s, out)
+}
+
 /// [`rule_g`] for a program whose facts with the copies of the callees are
 /// not full (the reason `why`), with the facts of the view of the closure
 /// runs ([`weak_view`], [`Pending::weak`]) if they are full (plan stage R0z
@@ -5049,6 +5367,7 @@ fn weak_or_rule_g(
                     rule_g: true,
                     weak: Some(w),
                     markers_only: false,
+                    part: None,
                 });
             }
         }
@@ -5205,6 +5524,7 @@ fn rule_g(
         rule_g: true,
         weak: None,
         markers_only: false,
+        part: None,
     });
     (s, Some(out))
 }
@@ -5409,7 +5729,14 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
     if first == Some(true) || rest {
         {
             match instantiate::instantiate(&built) {
-                None => out.push("with the copies of the callees: no copy".to_string()),
+                None => {
+                    out.push("with the copies of the callees: no copy".to_string());
+                    // The part view (plan stage R0z Z6 Part C), as `run`
+                    // takes it.
+                    if first == Some(true) {
+                        out.extend(part_reasons(&built, &each, &name));
+                    }
+                }
                 Some(inst) => {
                     let (f2, p2) = each(&inst.built, inst.weak_ok, false);
                     for (i, u) in &f2 {
@@ -5421,9 +5748,19 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
                     for u in &p2 {
                         out.push(format!("with the copies of the callees: pending: {u}"));
                     }
-                    if f2.is_empty() && p2.is_empty() {
+                    // The part view (plan stage R0z Z6 Part C), as `run`
+                    // takes it: the view of the closure runs comes after it.
+                    let full = f2.is_empty() && p2.is_empty();
+                    let part = if !full && first == Some(true) {
+                        part_reasons(&built, &each, &name)
+                    } else {
+                        Vec::new()
+                    };
+                    let part_full = part.last().is_some_and(|x| x.ends_with(": no reason"));
+                    out.extend(part);
+                    if full {
                         out.push("with the copies of the callees: no reason".to_string());
-                    } else if first == Some(true) {
+                    } else if first == Some(true) && !part_full {
                         // The view of the copies of the closure runs (plan
                         // stage R0z C16), as `run` takes it.
                         if let Some(w) = weak_inst(&built) {
@@ -5447,6 +5784,38 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
     let _ = crate::analysis::clause::take_pending();
     out
 }
+
+/// The reasons of one view: the bodies with no full facts, and the pending
+/// reasons.
+type ViewReasons = (Vec<(usize, Unsupported)>, Vec<String>);
+
+/// The lines of [`reasons`] for the part view of plan stage R0z Z6 Part C
+/// ([`instantiate::instantiate_part`], [`part_view`]), with the reasons of
+/// `each` on its program; none if the view has no program. The last line
+/// ends with `: no reason` if the facts of the view are full.
+fn part_reasons(
+    built: &Built,
+    each: &dyn Fn(&Built, bool, bool) -> ViewReasons,
+    name: &dyn Fn(usize) -> String,
+) -> Vec<String> {
+    let Some(p) = instantiate::instantiate_part(built) else {
+        return Vec::new();
+    };
+    let (f, pend) = each(&p.built, p.weak_ok, false);
+    let mut out: Vec<String> = f
+        .iter()
+        .map(|(i, u)| format!("{PART_VIEW}: `{}`: {u}", name(*i)))
+        .collect();
+    out.extend(pend.iter().map(|u| format!("{PART_VIEW}: pending: {u}")));
+    if out.is_empty() {
+        out.push(format!("{PART_VIEW}: no reason"));
+    }
+    out
+}
+
+/// The start of each line of [`reasons`] for the part view of the copies
+/// (plan stage R0z Z6 Part C, `part_view`).
+pub const PART_VIEW: &str = "with the copies of the callees and the dispatch of a field value";
 
 /// The start of each line of [`reasons`] for the view of the copies of the
 /// closure runs (plan stage R0z C16).

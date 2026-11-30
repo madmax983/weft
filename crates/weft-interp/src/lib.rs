@@ -120,6 +120,12 @@ pub struct RunOptions {
     /// does not read the performs of closure bodies through a captured
     /// capability that run a clause (`Emitted::cap_runs`). Off by default.
     pub no_cap_runs: bool,
+    /// A mutation for the tests of the fact oracle (plan stage R0z Z4C-a):
+    /// a frame copy of a `multi` resume does not copy the capture cells of
+    /// the closure values (the fix of issue #94 is off). A closure in a
+    /// copied frame keeps the old cells and the old continuation. Off by
+    /// default.
+    pub no_capture_copies: bool,
     /// A mutation for the tests of the fact oracle (plan stage R0k-b2): each
     /// copy region of the program of the fact oracle names another closure
     /// than the one that it copies, so the check at the entry of the region
@@ -143,6 +149,12 @@ pub struct RunOptions {
     /// body of a closure that runs is a body that never runs, and the trap at
     /// its entry fails. Off by default.
     pub closures_never_run: bool,
+    /// A mutation for the tests of the fact oracle (stage RCODE-P1): the
+    /// fact generator of the program of the fact oracle gives no parameter
+    /// seeds (`weft_sema::factgen::seeds::NoParamSeed`), as on main before
+    /// P1. A3 then fails at the run node of a parameter whose value makes an
+    /// access. Off by default.
+    pub no_param_seed: bool,
 }
 
 impl Default for RunOptions {
@@ -161,9 +173,11 @@ impl Default for RunOptions {
             ir_trace: false,
             site_henv_in_copies: false,
             no_cap_runs: false,
+            no_capture_copies: false,
             wrong_closure_in_copies: false,
             wrong_arm_in_dispatch: false,
             no_slot_with: false,
+            no_param_seed: false,
             closures_never_run: false,
         }
     }
@@ -390,7 +404,11 @@ fn runtime<'a>(
             let mutation = opts
                 .no_slot_with
                 .then(weft_sema::analysis::tasks::NoSlotWith::enter);
+            let seeds = opts
+                .no_param_seed
+                .then(weft_sema::factgen::seeds::NoParamSeed::enter);
             let (b, c) = weft_sema::factgen::components_built(analysis, built);
+            drop(seeds);
             drop(mutation);
             built = b;
             if opts.site_henv_in_copies {

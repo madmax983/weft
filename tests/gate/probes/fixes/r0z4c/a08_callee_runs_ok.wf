@@ -1,0 +1,19 @@
+// Plan stage R0z Z4C-a (ok): a callee runs the value after a row.
+// Z4C variant v05_callee
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn apply(f: fn(u64) -> u64, x: u64) -> u64 { f(x) }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = choose()
+            if b { 0 } else { apply(k, 10) + apply(k, 20) }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

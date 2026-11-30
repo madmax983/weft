@@ -1,0 +1,24 @@
+// Stage O95b (ok): a copy of a clause frame waits at its `resume`. The clause holds a reference into
+// a local of the handled body of an outer `multi` handler. The clause performs the `multi`
+// operation of that handler before its `resume`, so the `resume` runs in a copy of the clause
+// frame, and the reference points into the copy of the local. The rest of the handled body clears
+// the vector. The fact oracle checks the reference of the copy across the `resume` (A4).
+struct Entity { hp: u64 }
+effect Peek { multi fn peek(e: &Entity) }
+effect Choice { multi fn choose() -> bool }
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let local: Vec<Entity> = Vec.new()
+        local.push(Entity { hp: 3 })
+        handle Peek { fn peek(e) {
+                print(e.hp)
+                let b = choose()
+                resume(())
+                print(b)
+            } } in {
+            peek(&local[0])
+            local.clear()
+            print(local.len())
+        }
+    }
+}

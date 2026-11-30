@@ -12550,6 +12550,13 @@ reason = "plan stage R0z Z3b: one closure made in place, read from the `Vec` two
 stage = "R0z"
 
 [[entry]]
+class = "open-old"
+files = ["tests/gate/probes/fixes/r0z6c/h1_late_and_callee_put_bad.wf"]
+finding = "R0z6c-LATE-CALLEE-PUT"
+reason = "plan stage R0z Z6 Part C, a gap probe: `outer` runs a closure that `put_default` writes into `b.f`, and the clause of H clears `v`; `late` has the put after the run. The part view keeps a pending dispatch reason, so the program keeps the fallback of main (a function value that an operation gives to a handler, F14). The run faults, and the old pipeline misses it: an old hole of main (issue #78), the same with main"
+stage = "R0z"
+
+[[entry]]
 class = "lost-clean"
 files = ["tests/gate/probes/fixes/r0z3b/w2_inplace_two_reads_ok.wf"]
 reason = "plan stage R0z Z3b: clean on every run (no input, a constant index, and the clear after both runs; it prints `1 1` on both engines and with the fact oracle). The old W0302 is the closure-copy false positive of docs/ir.md (a second copy of a function value that is not `once` is no move). Its bad twin faults and gets W0301 in scope"
@@ -12583,3 +12590,136 @@ parts = ["named"]
 files = ["tests/gate/probes/fixes/r0z120/b16t2_callee_gives_back_item_bad.wf"]
 reason = "stage R0z MADE-SITE (issue #120): `mk_id(work)` gives back the item `work` itself, and `c()` runs it in the handled body of the local `Log` handler of `outer`, so its `log` goes to that handler and does not leave `outer`. The `ir` signature (no named effect) is right; the old inference counts `main.Log` past the function. The program is rejected by both pipelines (W0301) and faults"
 stage = "R0z MADE-SITE"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z6c/m2_put_after_run_ok.wf"]
+reason = "plan stage R0z Z6 Part C: The run reads b.f before put_fns writes it, so it always runs the non-performing mk_box closure, and the stored run(noop) closure never runs. It is clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle, and a small change of it faults. The old W0301 is a false positive (the join of the field values has no order). Main has it in scope and accepts it too"
+signed_by = "review agent, stage R0z Z6 Part C (independent)"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z6c/m5_strong_between_ok.wf"]
+reason = "plan stage R0z Z6 Part C: The direct write b.f = || print(7) always replaces the put closure before the read (the output is always 7 1), so the run never performs Run. It is clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle, and a small change of it faults. The old W0301 is a false positive (the join of the field values has no order). Main has it in scope and accepts it too"
+signed_by = "review agent, stage R0z Z6 Part C (independent)"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z6c/m6_branch_excl_ok.wf"]
+reason = "plan stage R0z Z6 Part C: The put and the run are in exclusive arms of an if, and main runs both arms, so the run sees only the mk_box closure, and put_fns (an empty row) performs nothing. It is clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle, and a small change of it faults. The old W0301 is a false positive (the join of the field values has no order). Main has it in scope and accepts it too"
+signed_by = "review agent, stage R0z Z6 Part C (independent)"
+stage = "R0z"
+
+[[entry]]
+class = "moved"
+files = [
+    "tests/gate/probes/fixes/r0z4c/a02_two_runs_shared_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a03_rest_row_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a05_rest_clear_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/a11_if_k_bad.wf",
+]
+codes = ["W0301"]
+reason = "plan stage R0z Z4C-a: a kont region after a `multi` row of another handler. Both pipelines give W0301. The `ir` pipeline gives it at the read of the reference after the run (the line where the run faults), the old pipeline one line later (the end of the clause body). Main has `a02`, `a03` and `a11` in the fallback with the W0301 of the old pipeline; `a05` is in scope on main with the same line of the `ir` pipeline"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z4c/a04_cap_ref_after_choose_bad.wf"]
+codes = ["W0301"]
+reason = "plan stage R0z Z4C-a: the closure captures a reference after the row, and the rest of the handled body changes its target. Both pipelines give W0301. The `ir` pipeline gives two W0301 at line 9 (the closure that captures the reference, which each run reads; the run faults there), the old pipeline one W0301 at line 11 (the second run). Main has the program in the fallback with the W0301 of the old pipeline"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z4c/a19_cross_outer_clause_clear_bad.wf"]
+codes = ["W0301", "W0312"]
+reason = "plan stage R0z Z4C-a, a cross-copy twin (`z4c/review/xc`): the clause of the outer `multi` handler clears the vector between its two resumes. The old pipeline gives W0312 at line 22 (the clear in the clause while `run(&w)` holds the vector), the `ir` pipeline W0301 at line 22. Main gives the same W0301 at the same line (the program is in scope on main): the stage keeps the line of main"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["raises"]
+files = ["crates/weft-interp/tests/programs/multi_closure_caps.wf"]
+reason = "class F19-SIG-RAISES (stage F19), in scope after plan stage R0z Z4C-a: the part `raises` of the IR: a `with_timeout` performs `Fail` through the row and does not raise; the old inference gives `raises` to each `with_timeout`. No check of the `ir` pipeline reads `raises` of these bodies but W0118"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["multi", "reach_repeats", "reaches"]
+files = ["tests/gate/probes/fixes/r0z4c/a09_field_row_ok.wf"]
+reason = "`multi` of a run of a function value that the body reads from a field (`let k = h.f`), in scope after plan stage R0z Z4C-a. The old inference marks the function `multi`. The `ir` summary has the run as a kont region of the clause (a resume point), so no unknown function value runs: `sig::to_effect_sig` gives `multi` only for an unknown function value in the body. The rows `reaches` and `reach_repeats` of `run` come from the same region"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0e/h19_g_twice_inside.wf"]
+codes = ["W0502"]
+reason = "stage RCODE-P1 (issue #101, the parameter seeds): code of a caller runs its parameter two times, and the value is `once`. Both pipelines give W0502 at the call of the callee in `main`. The `ir` pipeline now also gives W0502 in the body of the code (`x(); x()` at line 6), because the instantiated facts of the closure body start the parameter with the value of its one call. The program faults or is rejected on main too; only the count of the codes changes"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0f/c05_cc_spawn2_write.wf",
+    "tests/gate/probes/fixes/r0f/c11_nested.wf",
+]
+codes = ["W0405"]
+reason = "stage RCODE-P1 (issue #101, the parameter seeds): code of a caller starts two tasks of its parameter (c05) or gives it to a callee that does (c11), and the value writes a place of the caller. Both pipelines reject the program at the call in the caller. The `ir` pipeline now also gives W0405 in the body of the code (the spawn of `x`, the call `twice(x)`), because the instantiated facts of the closure body start the parameter with the value of its one call. The rejection of main stays; only the count of the codes changes"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0f/c27_cc_rc_thread.wf"]
+codes = ["W0401"]
+reason = "stage RCODE-P1 (issue #101, the parameter seeds): code of a caller runs its parameter in a `fork` branch, and the value captures an `Rc`. Both pipelines give W0401 at the value. The `ir` pipeline now also gives W0401 at the `fork` in the body of the code (line 6, column 28), because the instantiated facts of the closure body start the parameter with the value of its one call. The rejection of main stays"
+stage = "R0z"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrcode/rv_g05_task_in_x_joined.wf",
+    "tests/gate/probes/fixes/r0zrcode/rv_h05_x_two_tasks_join.wf",
+]
+reason = "stage RCODE-P1, review probes: the code value `x` spawns a task on a scope of the maker and joins it, then `g` writes what the task read. The task ends before the write. Both are clean on seeds 1, 5, 9, 13 and 100 on both engines and with the fact oracle; with the join dropped, the oracle reports a data race on each seed. The old W0312 is a false positive. Main has them in scope and accepts them too; a value that starts a task gives no parameter seed, so the verdict of main stays"
+signed_by = "review agent, stage RCODE-P1 (independent)"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["pins"]
+files = [
+    "tests/gate/probes/fixes/r0zrcode/rv_g05_task_in_x_joined.wf",
+    "tests/gate/probes/fixes/r0zrcode/rv_h05_x_two_tasks_join.wf",
+]
+reason = "stage RCODE-P1, review probes: `main` starts a task through a value that the closure `g` runs, on a scope of `main`. The old pipeline rejects the program (W0312), so its signature is not one of an accepted program; the `ir` inference has `main` in scope with the same part `pins` as on main (a value that starts a task gives no parameter seed)"
+stage = "R0z"
+
+[[entry]]
+class = "open"
+verdict = "stays"
+files = ["tests/gate/probes/fixes/r0zrcode/k4_one_writer_param.wf"]
+finding = "issue #101"
+reason = "stage RCODE-P1: the closure `g` reads the captured reference `a` after it runs its parameter, and the value pushes to `w`. Both pipelines accept it, and it faults (a hole of main, issue #101). `a` gets two values in `main` (`None`, then `Some(&w[0])`), so `g` gets no S-direct seed: with one set of places for the whole function, a seed gives a false W0301 to the forms where the reference gets a new value before the call (review of RCODE-P1, class B). The hole stays until the facts of a reference follow its values"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/programs/223_code_task_frame.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_a04_other_task_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f11_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f11_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f13_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f13_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f2_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f2_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f4_g1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f4_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k03_code_loop_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k05_value_writes_bad.wf",
+]
+codes = ["W0401", "W0403", "W0405"]
+reason = "stage RCODE-P3 (the frame rule of the code of a caller): `mid(g, f)` spawns `|| g(f)` in a clear frame, so the `ir` facts now check the program. Both pipelines reject it at the same place with the real fault (W0301, or W0405 for the sibling task of `bat_a04`, or W0502 in corpus 223). The old pipeline also gives W0403, W0405 or W0401 at the call of `mid`: its worst way for two function arguments. The `ir` facts see the one run order of the frame, so they do not give these codes. The rejection of main stays"
+stage = "R0z"

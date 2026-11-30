@@ -1,0 +1,21 @@
+// Stage O95b (bad): the twin of `c01_copy_waits_ok`. The copy of the clause frame reads the
+// reference after its `resume`, after the rest of the handled body cleared the vector.
+struct Entity { hp: u64 }
+effect Peek { multi fn peek(e: &Entity) }
+effect Choice { multi fn choose() -> bool }
+fn main() {
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let local: Vec<Entity> = Vec.new()
+        local.push(Entity { hp: 3 })
+        handle Peek { fn peek(e) {
+                print(e.hp)
+                let b = choose()
+                resume(())
+                print(e.hp) //~ W0301
+            } } in {
+            peek(&local[0])
+            local.clear()
+            print(local.len())
+        }
+    }
+}

@@ -561,6 +561,21 @@ the counts.
   `const_run_handled`) add no refusal: the 51 probes of `fixes/r0zpop`, `fixes/r0zu1` and
   `fixes/r0zr09` and the corpus file 219 are in scope. No row changes.
 
+## O95b and Z4C-a (as built)
+
+- O95b (the fact oracle: a copy of a clause frame waits at its `resume`, A4) closes no row
+  and changes no pipeline: `docs/plan/core-ir.md`, "O95b as built".
+- Z4C-a (the kont regions of the class that R-ROW-K, R-A5 and R-SITE find) closes row 86
+  (`fd2_v2_closure_resume`) in tier 1 and its copy in tier 2: `docs/plan/core-ir.md`,
+  "Z4C-a as built". In scope, no error, the fact oracle passes.
+- Tier 1 (`check --reasons` on the list of the manifest of main and the new files): of the
+  7150 files of main (18ca973), 575 fallbacks with main and 564 with the stage. The 11 files that
+  leave: row 86, `fixes/r0z4` `t02`, `rev_r01`, `rev_r02`, `rev_r04`, `rev_r05` (two),
+  `rev_r06`, `fixes/r0zi94` `e01`, `r30`, and `multi_closure_caps`. No file goes into the
+  fallback. Of the new files, the probes `a*` of `fixes/r0z4c`, `tests/programs/221` and the
+  probes of `fixes/r0zo95b` are in scope; the probes `f*` keep the fallback.
+- Row 87 (`fd2_v3`) stays: a closure in a `Vec` in the kont mode (Z4C-b).
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -664,8 +679,8 @@ the counts.
 | 69 | `fixes/r0k2/u11_clause_harmless_then.wf` | C2 | two values at the run node: a clause gives `k` a harmless closure (clean twin of the u family) | clean | no fault | clean | no | Z6 (closed) |
 | 70 | `fixes/r0kb2/a01_two_paths_bad.wf` | C2 | form 2 with two values: `mk` gives back one of two closures | W0301 | fault | rejected | no | Z6 (closed) |
 | 71 | `fixes/r0kb2/a01_two_paths_ok.wf` | C2 | form 2 with two values (clean twin) | clean | no fault | clean | no | Z6 (closed) |
-| 72 | `fixes/r0kb2/a03_put_fns_bad.wf` | C2 | a borrow of the local of the way: `put_fns` writes the field before the run | W0301 | fault | rejected | yes | Z6 (open: part C is cut; a later stage) |
-| 73 | `fixes/r0kb2/a03_put_fns_ok.wf` | C2 | a borrow of the local of the way (clean twin) | clean | no fault | clean | yes | Z6 (open: part C is cut; a later stage) |
+| 72 | `fixes/r0kb2/a03_put_fns_bad.wf` | C2 | a borrow of the local of the way: `put_fns` writes the field before the run | W0301 | fault | rejected | yes | Z6 Part C (closed: in scope; "Z6 Part C as built") |
+| 73 | `fixes/r0kb2/a03_put_fns_ok.wf` | C2 | a borrow of the local of the way (clean twin) | clean | no fault | clean | yes | Z6 Part C (closed: in scope; "Z6 Part C as built") |
 | 74 | `fixes/r0kc/c03_two_runs_bad.wf` | D1 | D1a refusal: two runs | W0301 | fault | rejected | yes | Z4 (closed) |
 | 75 | `fixes/r0kc/c03_two_runs_ok.wf` | D1 | D1a refusal: two runs (clean twin) | clean | no fault | clean | yes | Z4 (closed) |
 | 76 | `fixes/r0kc/c05_perform_between_bad.wf` | D1 | D1a refusal: a perform between the make and the run | W0301 | fault | rejected | yes | Z4 (closed) |
@@ -678,15 +693,15 @@ the counts.
 | 83 | `fixes/r0kc/c08_nested_ok.wf` | D1 | D1a refusal: a body inside the clause (clean twin) | clean | no fault | clean | yes | Z4 Part B (closed) |
 | 84 | `fixes/r0kc/c09_field_bad.wf` | D1 | D1a refusal: the closure goes through a field | W0301 | fault | rejected | yes | Z4 (closed) |
 | 85 | `fixes/r0kc/c09_field_ok.wf` | D1 | D1a refusal: a field (clean twin) | clean | no fault | clean | yes | Z4 (closed) |
-| 86 | `verify/s5/R2c: .../p/fd2_v2_closure_resume.wf` | D1 | D1a in a `multi` clause: a perform between, two runs | clean | no fault | clean | no | Z4 (open: R-ROW-K; I94 removes the engine cause, "I94 (as built)") |
+| 86 | `verify/s5/R2c: .../p/fd2_v2_closure_resume.wf` | D1 | D1a in a `multi` clause: a perform between, two runs | clean | no fault | clean | no | Z4C-a (closed: in scope, no error; "Z4C-a (as built)") |
 | 87 | `verify/s5/R2c: .../p/fd2_v3_vec_of_closures.wf` | D1 | D1a through a `Vec` (heap slot), a perform between | clean | no fault | clean | no | Z4 (open: R-ROW-K and Z3 part b; I94 removes the engine cause, "I94 (as built)") |
 | 88 | `verify/s5/R2c: .../p/rr3_v19_sim_run_closure.wf` | D1 | runtime run: `resume` in the block of `sim.run` | clean | no fault | clean | no | Z4b (closed) |
 | 89 | `verify/s5/R2c: .../p/rr3_v20_with_timeout.wf` | D1 | runtime run: `resume` in the block of `with_timeout` | clean | no fault | clean | no | Z4b (closed) |
 | 90 | `fixes/r0kd1/d02_multi_weak.wf` | esc | D4 multi: the update after a `multi` resume stays weak, so a closure seems to run outside its handler | clean | no fault | clean | yes | Z8 (closed) |
 | 91 | `verify/partb/p/g2_lexical.wf` | D3 | a value through a `resume`: the inner clause gives back a closure that performs to the outer handler | clean | no fault | clean | no | Z8 (closed) |
 | 92 | `fixes/r0kd2/s4_spawn_in_closure_ok.wf` | E4 | a spawn in a closure on the scope of the outer body; two writes of `f` | clean | no fault | clean | yes | Z9b (closed) |
-| 93 | `fixes/r0f/c09_cc_during_ok.wf` | E2 | two values: code of a caller runs `f` once on the task (the c09 subset of R0k-d3) | clean | no fault | clean | no | Z9a (open: R-CODE) |
-| 94 | `fixes/r0j/j01_again_ok.wf` | E2 | code of a caller runs `f` two times on the task | clean | no fault | clean | yes | Z9a (open: R-CODE) |
+| 93 | `fixes/r0f/c09_cc_during_ok.wf` | E2 | two values: code of a caller runs `f` once on the task (the c09 subset of R0k-d3) | clean | no fault | clean | no | RCODE-P3 (closed) |
+| 94 | `fixes/r0j/j01_again_ok.wf` | E2 | code of a caller runs `f` two times on the task | clean | no fault | clean | yes | RCODE-P3 (closed) |
 | 95 | `r3/oracle/probes/i9_kept_write.wf` | E2 | a task runs a kept callback more than once | W0405 | no fault | rejected | no | Z9a (closed) |
 | 96 | `r3/oracle/probes/s8_steal_fnparam.wf` | E2 | a task runs a function parameter more than once | clean | no fault | clean | no | Z9a (closed) |
 | 97 | `r3/oracle/probes/s9_steal_stored.wf` | E2 | a task runs a stored callback more than once | W0302 | fault (AST engine only) | rejected | no | Z9a (closed) |

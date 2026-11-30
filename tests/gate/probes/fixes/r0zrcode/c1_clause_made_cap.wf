@@ -1,0 +1,12 @@
+effect E { fn op() }
+effect F { fn note() }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: fn()| { let r = &w[0]; x(); print(r) }
+    handle F { fn note() { print(5)
+        resume(()) } } in {
+        handle E { fn op() { g(|| note())
+            resume(()) } } in { op() }
+    }
+}

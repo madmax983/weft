@@ -206,6 +206,13 @@ pub struct Em<'a> {
     /// a borrow or a copy (`receiver_ref`), made at the first use (stage
     /// C1.4: a search of the body for each call was quadratic).
     pub temp_src: std::collections::HashMap<BodyId, std::collections::HashMap<LocalId, Place>>,
+    /// The state before the one call of each S-direct closure of the
+    /// component (stage RCODE-P1, `super::seeds`), by the body and the block
+    /// of the call: its instantiated facts start from it. `None` in the
+    /// facts of a closure body or a clause.
+    pub sites: Option<
+        std::collections::BTreeMap<(BodyId, weft_ir::BlockId), Option<crate::analysis::State>>,
+    >,
 }
 
 /// The tasks of a call that stand for the tasks that can run while a clause
@@ -6704,7 +6711,7 @@ const FAIL: &str = "Fail";
 
 /// Why a task that runs a function value more than once is not in scope:
 /// a spawn has no node for the second run (plan stage F19).
-const TASK_AGAIN: &str = "a task that runs a callback more than once";
+const TASK_AGAIN: &str = crate::analysis::clause::CODE_FRAME_MAIN;
 
 /// Why a task that runs the function value of a shared variable that gets
 /// a new value is not in scope (plan stage F19).
@@ -7531,11 +7538,26 @@ fn task_start(
     // a value that the task runs on more than one exclusive path runs at most
     // one time, so the run at `n` is exact.
     let runs_again = out.apps.iter().any(|a| a.again && !a.order && a.seq);
-    let second = if runs_again && two_runs(em.p, em.tys, &out.apps) {
+    // Stage RCODE-P3: a frame where R-CODE and R-ORDER guard nothing for the
+    // apps of code of a caller (`super::code_frame`).
+    let frame = runs_again && super::code_frame::clear(em.p, em.tys, body, task);
+    let second = if runs_again && two_runs(em.p, em.tys, &out.apps, frame) {
         again
     } else {
         None
     };
+    // The frame alone gave the second node: the spawn notes the marker of the
+    // stage (`clause::CODE_FRAME`). The program is in scope only if it has no
+    // other reason, and then the check uses the `ir` facts only if they find
+    // an error or the old pipeline accepts the program too (R-SELF-AGREE).
+    // So the frame cannot take the old pipeline from a known gap of the `ir`
+    // facts in another body (review of the stage, `u01`, `u02`).
+    if second.is_some() && frame && !two_runs(em.p, em.tys, &out.apps, false) {
+        crate::analysis::clause::note_pending(super::Unsupported {
+            group: crate::irbuild::scope::Group::E,
+            reason: crate::analysis::clause::CODE_FRAME.to_string(),
+        });
+    }
     // Plan stage R0j: else the facts have no node for the second run, so
     // the program is in scope only if the `ir` pipeline rejects it
     // (`Scope::pending`, the rule of stage R0g); the run at `n` stays.
@@ -7735,7 +7757,12 @@ fn task_start(
 ///   `let g = fs[0]; g()`). The first run does not move the value, so the
 ///   second node gives no W0302 and no W0502 (an old gap of the closure
 ///   body: `s8`, `s13` of the review).
-fn two_runs(p: &weft_ir::Program, tys: &mut TyTable, apps: &[transfer::Applied]) -> bool {
+fn two_runs(
+    p: &weft_ir::Program,
+    tys: &mut TyTable,
+    apps: &[transfer::Applied],
+    frame: bool,
+) -> bool {
     use crate::analysis::summary::IRoot;
     let once = |a: &transfer::Applied| {
         a.closure
@@ -7758,7 +7785,10 @@ fn two_runs(p: &weft_ir::Program, tys: &mut TyTable, apps: &[transfer::Applied])
     // run node applies it at both nodes (each order), so its own change at
     // the first node ends a reference that it reads at the second one (a
     // false W0301; a call has the same old gap).
-    if apps.iter().any(|a| a.again && a.order) {
+    if apps
+        .iter()
+        .any(|a| a.again && a.order && !(a.code && frame))
+    {
         return false;
     }
     // R-CODE (review round 3): a run again of code of a caller that gets a
@@ -7767,14 +7797,16 @@ fn two_runs(p: &weft_ir::Program, tys: &mut TyTable, apps: &[transfer::Applied])
     // body of such code has no accesses of the value that the callee gives
     // (an old gap, `z9arev3/p/fo12`, `l8`), so the second run does not see
     // what the first one ends.
-    if apps.iter().any(|a| {
-        a.again
-            && !a.order
-            && (a.via_twice
-                || a.run
-                    .as_ref()
-                    .is_some_and(|r| r.via_only || !r.via.is_empty()))
-    }) {
+    if !frame
+        && apps.iter().any(|a| {
+            a.again
+                && !a.order
+                && (a.via_twice
+                    || a.run
+                        .as_ref()
+                        .is_some_and(|r| r.via_only || !r.via.is_empty()))
+        })
+    {
         return false;
     }
     // R-ONCE.

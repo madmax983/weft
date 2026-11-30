@@ -1,0 +1,24 @@
+// Plan stage R0z Z4C-a (ok): the clean twin of `a18_cross_after_handle_bad`. In scope, no error.
+// Review (bad): a fault across two copies. Copy 1 ends the clause, and `run` clears the shared
+// vector of main after the handle. Copy 2 runs k and reads the reference from before the row.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run(w: &Vec<u64>) -> u64 / Choice, mut(w) {
+    let r = handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let p = &w[0]
+            let b = choose()
+            if b { 0 } else { k(10) + 1 }
+        }
+    } in { pick() + 1 }
+    w.clear()
+    r
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(&w))
+    print(out)
+}

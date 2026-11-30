@@ -1,0 +1,27 @@
+// R0z Z6C probe of the design review (ok, R-PC-CALLARM): the first value is a
+// closure of `mk_box` that captures `&v` and clears it; the put always replaces it
+// before the run. A plain arm of that closure would give a false W0301 (the old
+// pipeline does not see the closure that a callee gives back). The program keeps
+// the fallback. No error.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run }
+fn mk_box(v: &Vec<i64>) -> Bx { Bx { f: || v.clear() } }
+fn noop() {}
+fn put_fns(b: &Bx, f: fn() / Run) / mut(b) { b.f = f }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box(&v)
+        put_fns(&b, || run(noop))
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

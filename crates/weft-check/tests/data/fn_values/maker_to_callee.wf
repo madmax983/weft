@@ -2,7 +2,8 @@
 // drop that result (second review of the ABC preview, hole H3b: `pm/p01`,
 // `pm/p04`). The callee does not know that the result is linear, so the
 // call that gives it the maker is W0601, as for a linear closure that a
-// callee can drop.
+// callee can drop. A closure that drops the result gets W0601 in its body
+// too: its parameter has the value of its one call (stage RCODE-P1).
 linear struct Tx { id: u64 }
     on abort = rollback
 fn rollback(tx: Tx) { let Tx(i) = tx }
@@ -21,7 +22,7 @@ fn callee_gives_back() {
 }
 fn closure_drops() {
     let t = begin(3)
-    let k = |m: fn() -> fn()| { let g = m() }
+    let k = |m: fn() -> fn()| { let g = m() } //~ W0601
     k(|| || rollback(t)) //~ W0601
 }
 fn local_maker() {

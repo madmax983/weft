@@ -107,3 +107,41 @@ fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_ag
     assert!(why.contains(SELF_ACCEPTS), "a10: {why}");
     assert_eq!(errors(&c), vec!["W0405"], "a10");
 }
+
+/// The same guard for the marker of plan stage R0z RCODE-P3
+/// (`weft_sema::analysis::clause::CODE_FRAME`, review of the stage): a task
+/// that runs code of a caller again in a clear frame, next to an in-scope
+/// hole of main in another body.
+#[test]
+fn the_code_frame_checks_a_program_only_if_the_old_pipeline_agrees() {
+    // Rows 93 and 94 of the census and a clean probe: in scope.
+    for (dir, name) in [
+        ("r0f", "c09_cc_during_ok"),
+        ("r0j", "j01_again_ok"),
+        ("r0zrcode3", "k02_code_twice_ok"),
+    ] {
+        let c = checked_in(dir, name);
+        assert_eq!(fallback(&c), None, "{name}");
+        assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
+    }
+    // A clear frame next to the old ir holes `old1` (slot order) and `old2`
+    // (issue #78, item 2): the `ir` facts find no error, the old pipeline
+    // rejects, and each program faults. The program keeps the fallback of
+    // main and the old errors.
+    for (name, want) in [
+        (
+            "review_redteam_u01_piggy_old1",
+            vec!["W0312", "W0403", "W0405"],
+        ),
+        (
+            "review_redteam_u02_piggy_old2",
+            vec!["W0312", "W0403", "W0405", "W0405"],
+        ),
+    ] {
+        let c = checked_in("r0zrcode3", name);
+        let why = fallback(&c).unwrap_or_else(|| panic!("{name}: in scope"));
+        assert!(why.contains(SELF_ACCEPTS), "{name}: {why}");
+        assert!(why.contains("more than once"), "{name}: {why}");
+        assert_eq!(errors(&c), want, "{name}");
+    }
+}

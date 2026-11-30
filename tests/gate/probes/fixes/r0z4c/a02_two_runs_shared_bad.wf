@@ -1,0 +1,27 @@
+// Plan stage R0z Z4C-a (bad): two runs after a `multi` row. W0301.
+// Z4C (bad): two runs after a multi row; the rest of the first run pushes to a vector of the function (a shared place), and the clause reads a reference into it after.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Pick {
+        fn pick() {
+            let k = |x: u64| resume(x)
+            let b = choose()
+            let p = &w[0]
+            let a = k(10)
+            let c = k(20)
+            a + c + p
+        }
+    } in {
+        let x = pick()
+        w.push(x)
+        x
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

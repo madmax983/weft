@@ -3376,7 +3376,9 @@ fn main() {
     }
 
     /// A body inside the clause names a local of the chain (it runs the
-    /// closure again): no copy.
+    /// closure again): no copy of stage R0k-c1. The first run gets a kont
+    /// region of plan stage R0z Z4C-a (a `multi` continuation and another
+    /// handler: the new class); the run in the handled body gets none.
     #[test]
     fn a_body_inside_the_clause_that_names_the_chain_refuses_the_copy() {
         let src = "effect Tick { multi fn tick() }
@@ -3389,7 +3391,12 @@ fn main() {
     } } in { tick() }
 }
 ";
-        assert!(copies(src).is_none());
+        assert!(copies(src).is_none_or(|i| i
+            .built
+            .program
+            .regions
+            .iter()
+            .all(|r| r.kont.is_some())));
     }
 
     /// A task runs the closure: a spawn is no call, so no copy.
@@ -3590,10 +3597,8 @@ mod r0z4 {
     /// Each refusal keeps the fallback: R-WAY (a value through a parameter of
     /// the clause, a `Vec`, two origins), R-MAKER (the maker is a closure
     /// inside the clause), R-NESTED (a body inside the closure resumes),
-    /// R-ROW-K (another handler of a `multi` operation: in the clause, in the
-    /// rest of the handled body, through a callee, through a closure with a
-    /// captured capability, and an outer handler of the same effect), R-A5 (a
-    /// `multi` continuation and another handler), R-SITE (a second instance
+    /// R-ROW-K and R-A5 in the class that Z4C-a keeps out (a nest of
+    /// `rev_j2`), R-SITE (a second instance
     /// of the same handler by recursion: the review of Z4, round 1), R-MAKER
     /// in a scope body of the clause (the review of Z4, round 2), R-AFTER
     /// (a `once` closure that moves a capture after its `resume`).
@@ -3606,14 +3611,7 @@ mod r0z4 {
             "rev_m01_maker_closure_ok.wf",
             "rev_n01_nested_closure_ok.wf",
             "rev_n02_nested_handle_ok.wf",
-            "rev_r01_clause_multi_ok.wf",
-            "rev_r02_rest_multi_ok.wf",
-            "rev_r04_rest_callee_row_ok.wf",
-            "rev_r05_cap_closure_multi_ok.wf",
-            "rev_r05_cap_closure_multi_bad.wf",
-            "rev_r06_same_effect_outer_ok.wf",
             "rev_j2_rest_ref_outer_op_ok.wf",
-            "t02_multi_row_ok.wf",
             "t07_once_capture_after_ok.wf",
             "rev1_r03_recursive_rest_ok.wf",
             "rev1_r03_recursive_rest_bad.wf",
@@ -4756,10 +4754,13 @@ mod r0z9a {
     }
 
     /// Review round 3: the refusals R-CODE (code of a caller that gets a
-    /// value of the body runs it again on the task: `g(f)`, also the census
-    /// rows `j01_again_ok` and `c09_cc_during_ok`), R-ORDER (a value that runs
-    /// one time beside a run again) and R-MULTI (a run again that only the
-    /// re-entry of a `multi` operation makes) keep the rule of R0j.
+    /// value of the body runs it again on the task: `g(f)`), R-ORDER (a value
+    /// that runs one time beside a run again) and R-MULTI (a run again that
+    /// only the re-entry of a `multi` operation makes) keep the rule of R0j.
+    /// The census rows `j01_again_ok` and `c09_cc_during_ok` and the e03 and
+    /// g05 pairs have a clear frame (stage RCODE-P3, `factgen::code_frame`):
+    /// their spawn notes only the marker `clause::CODE_FRAME`, so the program
+    /// gets a record of markers with the reason of main (R-SELF-AGREE).
     #[test]
     fn the_refusals_of_review_round_3_keep_the_rule_of_r0j() {
         for name in [
@@ -4767,6 +4768,17 @@ mod r0z9a {
             "fixes/r0f/c09_cc_during_ok.wf",
             "fixes/r0z9a/e03_param_g_ok.wf",
             "fixes/r0z9a/g05_param_code_ref_ok.wf",
+        ] {
+            let s = analysis(name).ir_scope.expect("a scope");
+            assert_eq!(s.fallback, None, "{name}");
+            let p = s.pending.expect("a record of markers");
+            assert!(
+                p.markers_only && again(Some(&p.reason)),
+                "{name}: {}",
+                p.reason
+            );
+        }
+        for name in [
             "fixes/r0z9a/i01_code_ref_across_param_ok.wf",
             "fixes/r0z9a/i03_task_multi_after_ok.wf",
             "fixes/r0z9a/i04_once_beside_twice_ok.wf",
@@ -7782,5 +7794,351 @@ mod r0zq01 {
             let why = fallback.or(pending).unwrap_or_default();
             assert!(why.contains("(stage F17)"), "{path}: {why}");
         }
+    }
+}
+
+/// Plan stage R0z Z6 Part C: a run that reads its closure out of a field of a
+/// local, where a write through a reference can change the field (the census
+/// rows 72 and 73, `a03_put_fns`). The part view of the copies
+/// (`instantiate_part`) comes after the view of main.
+mod r0z6c {
+    use weft_sema::factgen::instantiate::{instantiate, instantiate_part};
+    use weft_sema::irbuild::Built;
+
+    /// The path of the probe `path` of `tests/gate/probes`.
+    fn probe_path(path: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes")
+            .join(path)
+    }
+
+    /// The source of the probe `path` of `tests/gate/probes`.
+    fn source(path: &str) -> String {
+        let p = probe_path(path);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    /// The analysis of the probe `path` with the fact pipeline `facts`.
+    fn analysis(path: &str, facts: weft_sema::FactGen) -> weft_sema::Analysis {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
+    }
+
+    /// The IR of the probe `path`.
+    fn built(path: &str) -> (weft_sema::Analysis, Built) {
+        let a = analysis(path, weft_sema::FactGen::Old);
+        let b = weft_sema::irbuild::build(&a);
+        (a, b)
+    }
+
+    /// The probes of the stage, and the two rows of the census.
+    fn probes() -> Vec<String> {
+        let mut out = vec![
+            "fixes/r0kb2/a03_put_fns_bad.wf".to_string(),
+            "fixes/r0kb2/a03_put_fns_ok.wf".to_string(),
+        ];
+        let dir = probe_path("fixes/r0z6c");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| {
+                std::path::Path::new(n)
+                    .extension()
+                    .is_some_and(|x| x == "wf")
+            })
+            .collect();
+        names.sort();
+        out.extend(names.into_iter().map(|n| format!("fixes/r0z6c/{n}")));
+        out
+    }
+
+    /// The text of the program of `x`.
+    fn text(x: &Built) -> String {
+        weft_ir::print::print_program(&x.program, &x.tys)
+    }
+
+    /// The rows: with the step off (the view of main) the run of `b.f` gets
+    /// no dispatch, and the program keeps a pending reason. With the step on
+    /// the run gets a dispatch with two arms: a plain arm for the closure of
+    /// `mk_box` (a call leaf) and a copy arm for the closure that `put_fns`
+    /// puts there through the reference, whose region is the only run of
+    /// its closure (`sole`).
+    #[test]
+    fn the_rows_get_a_dispatch_only_in_the_part_view() {
+        for path in [
+            "fixes/r0kb2/a03_put_fns_bad.wf",
+            "fixes/r0kb2/a03_put_fns_ok.wf",
+        ] {
+            let (_, b) = built(path);
+            let main = instantiate(&b).expect("the copies of the callees");
+            assert_eq!((main.dispatches, main.part_cells), (0, 0), "{path}");
+            let part = instantiate_part(&b).expect("the part view");
+            assert_eq!((part.dispatches, part.part_cells), (1, 1), "{path}");
+            let p = &part.built.program;
+            let [d] = p.dispatches.as_slice() else {
+                panic!("{path}: {} dispatches", p.dispatches.len());
+            };
+            assert_eq!(d.arms.len(), 2, "{path}");
+            assert!(
+                d.arms.iter().any(|a| a.region.is_none()),
+                "{path}: a plain arm"
+            );
+            let copy = d
+                .arms
+                .iter()
+                .find_map(|a| a.region)
+                .unwrap_or_else(|| panic!("{path}: no copy arm"));
+            assert!(p.regions[copy].sole, "{path}: the region is not sole");
+            assert!(d.arms.iter().all(|a| !a.killable), "{path}: a killable arm");
+        }
+    }
+
+    /// With the step off, the walk of main gives no value set for a read of
+    /// a part of a local (`c = copy b.f`): no probe of the stage gets a
+    /// dispatch in the view of main, and the pre-scan of Part B and the
+    /// refusal R-JOIN see what they see on main.
+    #[test]
+    fn with_the_step_off_no_probe_gets_a_dispatch_from_a_part() {
+        for path in probes() {
+            let (_, b) = built(&path);
+            if let Some(main) = instantiate(&b) {
+                assert_eq!(main.part_cells, 0, "{path}");
+            }
+            if let Some(part) = instantiate_part(&b) {
+                assert!(part.part_cells > 0, "{path}");
+            }
+        }
+    }
+
+    /// The reasons of the program `path` (`check --reasons`).
+    fn reasons(path: &str) -> Vec<String> {
+        let src = source(path);
+        let opts = weft_sema::Options {
+            facts: weft_sema::FactGen::Old,
+            ..weft_sema::Options::from_markers(&src)
+        };
+        let a = weft_sema::analyze_source(&src, opts)
+            .unwrap_or_else(|d| panic!("{path}: {}", d.message));
+        weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
+    }
+
+    /// The three users of the part view: `(run, components_built, reasons)`.
+    /// True if the user takes the program of the part view for the probe
+    /// `path`.
+    fn users(path: &str) -> (bool, bool, bool) {
+        // `factgen::run`: the pending record of the scope has the facts of
+        // the part view (the check applies the guard R-WERR to them).
+        let a = analysis(path, weft_sema::FactGen::Ir);
+        let run = a
+            .ir_scope
+            .as_ref()
+            .and_then(|s| s.pending.as_ref())
+            .is_some_and(|p| p.part.is_some() && p.weak.is_none());
+        // `components_built`: the program is the program of the part view.
+        let (a2, b) = built(path);
+        let part = instantiate_part(&b);
+        let (prog, _) = weft_sema::factgen::components_built(&a2, b);
+        let comps = part.is_some_and(|p| text(&p.built) == text(&prog));
+        // `reasons`: the line of the part view says "no reason".
+        let line = format!("{}: no reason", weft_sema::factgen::PART_VIEW);
+        (run, comps, reasons(path).contains(&line))
+    }
+
+    /// One function chooses the part view (`factgen::part_view`), so the
+    /// fact generator, the program of the fact oracle and `check --reasons`
+    /// agree on each probe of the stage. The view applies to the rows, and not to a
+    /// program that is in scope with the copies of main.
+    #[test]
+    fn the_three_users_of_the_part_view_agree() {
+        let mut taken = 0;
+        for path in probes() {
+            let (run, comps, why) = users(&path);
+            assert_eq!((run, comps), (why, why), "{path}: {run} {comps} {why}");
+            taken += usize::from(run);
+        }
+        assert!(taken >= 10, "only {taken} probes take the part view");
+        for path in [
+            "fixes/r0kb2/a03_put_fns_bad.wf",
+            "fixes/r0kb2/a03_put_fns_ok.wf",
+        ] {
+            assert_eq!(users(path), (true, true, true), "{path}");
+        }
+    }
+
+    /// The main-first view (the decisions of the stage): a program that is
+    /// in scope with the copies of main keeps those facts, also when it has
+    /// the form of the stage. With the part view first, `m4` (a fault that
+    /// main rejects in scope) would go to the old pipeline, which accepts it,
+    /// and `m2`, `m5`, `m6` (clean) would get the false W0301 of the old
+    /// pipeline. `n2` would get a new dispatch.
+    #[test]
+    fn a_program_in_scope_with_the_copies_of_main_keeps_them() {
+        for name in [
+            "m2_put_after_run_ok.wf",
+            "m4_main_rejects_bad.wf",
+            "m5_strong_between_ok.wf",
+            "m6_branch_excl_ok.wf",
+            "n2_ref_op_live_ok.wf",
+            "n2_ref_op_live_bad.wf",
+        ] {
+            let path = format!("fixes/r0z6c/{name}");
+            let a = analysis(&path, weft_sema::FactGen::Ir);
+            let s = a.ir_scope.as_ref().expect("a scope");
+            assert_eq!((&s.fallback, &s.pending), (&None, &None), "{path}");
+            let (a2, b) = built(&path);
+            let main = instantiate(&b).expect("the copies of the callees");
+            let (prog, comps) = weft_sema::factgen::components_built(&a2, b);
+            assert!(comps.is_ok(), "{path}");
+            assert_eq!(text(&main.built), text(&prog), "{path}");
+            assert_eq!(users(&path), (false, false, false), "{path}");
+        }
+    }
+}
+
+/// Plan stage R0z Z4C-a (`docs/ir.md` 6.1, "As built (plan stage R0z
+/// Z4C-a)"): the kont regions of the class that the gates of main refuse
+/// (R-ROW-K, R-A5, R-SITE), after issues #94 (I94) and #95 (O95).
+mod r0z4c {
+    use weft_ir::verify::{verify_program, Rule};
+    use weft_sema::factgen::instantiate::{instantiate_kont, Instantiated};
+
+    /// The analysis of `src` and its IR.
+    fn built(src: &str) -> (weft_sema::Analysis, weft_sema::irbuild::Built) {
+        let prelude = weft_sema::prelude_unit().unwrap_or_else(|e| panic!("{}", e.message));
+        let file = weft_syntax::parse_file(src).unwrap_or_else(|e| panic!("{}", e.message));
+        let units = vec![
+            prelude,
+            weft_sema::Unit {
+                name: String::new(),
+                file,
+                is_std: false,
+            },
+        ];
+        let a = weft_sema::analyze(&units, weft_sema::Options::default());
+        let b = weft_sema::irbuild::build(&a);
+        (a, b)
+    }
+
+    /// The text of the probe at `path` (relative to `tests/gate/probes`).
+    fn probe(path: &str) -> String {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes")
+            .join(path);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    /// The names of the probes of `fixes/r0z4c` that start with `prefix`.
+    fn probes(prefix: &str) -> Vec<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes/r0z4c");
+        let mut out: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "wf"))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(prefix))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The copies of the kont mode of `src`, if a closure got one.
+    fn copies(src: &str) -> Option<Instantiated> {
+        let (_, b) = built(src);
+        instantiate_kont(&b).filter(|i| !i.covered.is_empty())
+    }
+
+    /// True if the program of `src` has a kont region.
+    fn has_region(src: &str) -> bool {
+        copies(src).is_some_and(|i| i.built.program.regions.iter().any(|r| r.kont.is_some()))
+    }
+
+    /// True if the old pipeline checks the program `src`.
+    fn falls_back(src: &str) -> bool {
+        let (a, _) = built(src);
+        a.ir_scope.as_ref().is_none_or(|s| {
+            s.fallback.is_some() || s.pending.as_ref().is_some_and(|p| p.copy.is_none())
+        })
+    }
+
+    /// Row 86 of the census (`fd2_v2_closure_resume`), the probes `a*` of
+    /// `fixes/r0z4c` and the old refusals of R-ROW-K, R-A5 and R-SITE in
+    /// `fixes/r0z4` get a kont region in the new class. The program verifies
+    /// (but the rules of a copy in a clause, as for each kont region), and the
+    /// `ir` pipeline checks each clean program.
+    #[test]
+    fn a_clause_of_the_new_class_gets_a_kont_region() {
+        let mut paths: Vec<String> = vec![
+            "verify/s5/R2c: effects, continuations, on abort and drops/p/fd2_v2_closure_resume.wf"
+                .to_string(),
+        ];
+        for n in [
+            "rev_r01_clause_multi_ok",
+            "rev_r02_rest_multi_ok",
+            "rev_r04_rest_callee_row_ok",
+            "rev_r05_cap_closure_multi_ok",
+            "rev_r05_cap_closure_multi_bad",
+            "rev_r06_same_effect_outer_ok",
+            "t02_multi_row_ok",
+        ] {
+            paths.push(format!("fixes/r0z4/{n}.wf"));
+        }
+        for n in probes("a") {
+            paths.push(format!("fixes/r0z4c/{n}"));
+        }
+        assert!(paths.len() >= 40, "{}", paths.len());
+        for path in paths {
+            let src = probe(&path);
+            let inst = copies(&src).unwrap_or_else(|| panic!("{path}: no copy"));
+            let p = &inst.built.program;
+            assert!(
+                p.regions.iter().any(|r| r.kont.is_some()),
+                "{path}: no kont region"
+            );
+            let bad: Vec<_> = verify_program(p, &inst.built.tys)
+                .into_iter()
+                .filter(|x| x.rule != Rule::UnwindOrder && x.rule != Rule::KontNotFirst)
+                .collect();
+            assert!(bad.is_empty(), "{path}: {bad:?}");
+            if !path.ends_with("_bad.wf") {
+                assert!(!falls_back(&src), "{path}: the fallback");
+            }
+        }
+    }
+
+    /// The refusals of the new class (R-SITE: `site_ok` and `single_live`;
+    /// R-ROW-ONCE; R-PC-CLOCK; R-PC-UNWIND): the probes `f*` of
+    /// `fixes/r0z4c` keep the fallback. The rejected probes `r*` (a `once`
+    /// continuation across a `multi` row) have no kont region.
+    #[test]
+    fn the_refusals_of_the_new_class_keep_the_fallback() {
+        let f = probes("f");
+        assert!(f.len() >= 9, "{f:?}");
+        for n in f {
+            let src = probe(&format!("fixes/r0z4c/{n}"));
+            assert!(falls_back(&src), "{n}: no fallback");
+            assert!(!has_region(&src), "{n}: a kont region");
+        }
+        for n in probes("r") {
+            let src = probe(&format!("fixes/r0z4c/{n}"));
+            assert!(!has_region(&src), "{n}: a kont region");
+        }
+    }
+
+    /// The new class reads the source program: a library (no binary) keeps
+    /// the fallback for the form of row 86.
+    #[test]
+    fn a_library_keeps_the_fallback_of_the_new_class() {
+        let src = probe(
+            "verify/s5/R2c: effects, continuations, on abort and drops/p/fd2_v2_closure_resume.wf",
+        );
+        let (_, b) = built(&src);
+        let lib = weft_sema::factgen::instantiate::instantiate_kont_for(&b, false);
+        assert!(lib.is_none_or(|i| i.built.program.regions.iter().all(|r| r.kont.is_none())));
     }
 }

@@ -4819,6 +4819,112 @@ type RunSource = (BTreeSet<FnVal>, Operand, BodyId);
 type RunValues<'a> =
     dyn FnMut(&mut Cx<'_>, &super::summary::Run) -> Result<Option<RunSource>, AlphaError> + 'a;
 
+/// True if argument `k` of closure `c` (its parameter `k + 1`, after the
+/// environment) has a function type (stage RCODE-P1).
+fn fn_param(cx: &Cx<'_>, c: weft_ir::ClosureId, k: u32) -> bool {
+    let Some(d) = cx.p.closures.get(c.index()) else {
+        return false;
+    };
+    let Some(b) = cx.p.bodies.get(d.body.index()) else {
+        return false;
+    };
+    let i = usize::try_from(k).unwrap_or(usize::MAX).saturating_add(1);
+    b.params
+        .get(i)
+        .and_then(|l| b.locals.get(l.index()))
+        .is_some_and(|l| matches!(cx.tys.get(l.ty), Ty::Fn(_)))
+}
+
+/// Adds the function values `fns` to the seed of argument `k` of closure `c`
+/// (`Handlers::param_seeds`, stage RCODE-P1). A value of the interface of
+/// this body (`Param`, `ParamResult`, `Capture`) and `Unknown` are not
+/// seeds: the closure body has them already as code of a caller.
+///
+/// A closure that holds a capability or a continuation, or that performs
+/// through a captured capability, is not a seed: the closure body that gets
+/// it can be outside the handler of the capability (a capability that leaves
+/// its handler, stage F17), so its run there would refuse a program that main
+/// has in scope. Such a value stays code of a caller there, as on main. A
+/// closure that starts a task in a scope that it does not own is not a seed
+/// either (the summary part `tasks`).
+fn note_param_seed(cx: &mut Cx<'_>, c: weft_ir::ClosureId, k: u32, fns: BTreeSet<FnVal>) {
+    let holds_cap = |cx: &Cx<'_>, d: weft_ir::ClosureId| {
+        let caps = cx.p.closures.get(d.index()).is_none_or(|x| {
+            x.captures.iter().any(|y| {
+                matches!(
+                    y.mode,
+                    weft_ir::CaptureMode::Cap | weft_ir::CaptureMode::Kont
+                )
+            })
+        });
+        let performs = cx.sums.closure(d).map_or(true, |s| {
+            s.performs
+                .iter()
+                .any(|pf| matches!(pf.cap, super::summary::CapIface::Cap(_)))
+        });
+        // A value that starts a task in a scope of a maker (review of
+        // RCODE-P1, class C): the run node of the parameter does not see a
+        // join of that task inside the value, so a seed gives a false W0405
+        // that main does not give.
+        let tasks = cx.sums.closure(d).map_or(true, |s| !s.tasks.is_empty());
+        // A value that performs: its clause can change a capture of the
+        // closure that gets the seed while that closure runs (review of
+        // RCODE-P1).
+        let any_perform = cx.sums.closure(d).map_or(true, |s| !s.performs.is_empty());
+        caps || performs || tasks || any_perform
+    };
+    let fns: BTreeSet<FnVal> = fns
+        .into_iter()
+        .filter(|f| match f {
+            FnVal::Closure(d) | FnVal::Made(d) => !holds_cap(cx, *d),
+            FnVal::Item(..) => true,
+            _ => false,
+        })
+        .collect();
+    if fns.is_empty() {
+        return;
+    }
+    cx.hx.param_seeds.entry((c, k)).or_default().extend(fns);
+}
+
+/// S-via (stage RCODE-P1): for each run of `runs` that gives its value to
+/// code of the caller (`Run::via`), each closure of that code gets the
+/// values of the run as the seed of the argument of the `via` entry.
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn via_seeds(
+    cx: &mut Cx<'_>,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+) -> Result<(), AlphaError> {
+    for run in runs.iter().filter(|x| !x.via.is_empty()) {
+        let Some((vals, _, _)) = of(cx, run)? else {
+            continue;
+        };
+        for v in &run.via {
+            let Some(code) = runs
+                .iter()
+                .find(|x| (x.param, x.capture, x.result) == (v.value, v.capture, false))
+            else {
+                continue;
+            };
+            let Some((codes, _, _)) = of(cx, code)? else {
+                continue;
+            };
+            for f in &codes {
+                if let FnVal::Closure(c) = f {
+                    if cx.hx.seed_ok.1.contains(c) && fn_param(cx, *c, v.arg) {
+                        note_param_seed(cx, *c, v.arg, vals.clone());
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// True if a value that a callee only gives to code of a caller (`run`,
 /// `Run::via_only`) can run more than once there (stage R0e fix 3, H19).
 ///
@@ -5997,6 +6103,7 @@ fn apply_runs(
     let mut open: BTreeSet<super::summary::RunKey> = BTreeSet::new();
     // The values that each run reaches, by the index of the run.
     let mut per_run: Vec<(usize, Part, (BodyId, Operand))> = Vec::new();
+    via_seeds(cx, runs, of)?;
     for (index, run) in runs.iter().enumerate() {
         let first = apps.reached.len();
         let key = (run.param, run.capture, run.result);
@@ -7172,6 +7279,23 @@ fn apply_value_at(
                 .closures
                 .get(c.index())
                 .ok_or_else(|| AlphaError::BadPlace(format!("no closure c{}", c.0)))?;
+            // S-direct (stage RCODE-P1): the closure gets the function
+            // values of its arguments at this run node.
+            // The closure performs nothing, also through a callee: a clause of
+            // the maker could change a capture while it runs (review of
+            // RCODE-P1).
+            let quiet = summary.performs.is_empty();
+            if let (false, Given::Args(args), true) =
+                (made, given, quiet && cx.hx.seed_ok.0.contains(c))
+            {
+                for (k, a) in args.iter().enumerate() {
+                    let k = u32::try_from(k).unwrap_or(u32::MAX);
+                    if fn_param(cx, *c, k) {
+                        let fns = operand(cx, body, st, a)?.flat().fns;
+                        note_param_seed(cx, *c, k, fns);
+                    }
+                }
+            }
             let mut sigma = if made {
                 super::apply::made_sigma(cx, body, st, *c, (callee, cb), given, r.inst)?
             } else {

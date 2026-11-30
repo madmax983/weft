@@ -56,6 +56,8 @@ use weft_ir::{
 
 use crate::irbuild::Built;
 
+mod part;
+
 /// The most blocks that the copies add to one program.
 pub const BLOCK_BOUND: usize = 6000;
 
@@ -95,6 +97,10 @@ pub struct Instantiated {
     pub regions: usize,
     /// The number of dispatches (plan stage R0z Z6).
     pub dispatches: usize,
+    /// The number of dispatches whose value set has a part of a local (plan
+    /// stage R0z Z6 Part C, [`instantiate_part`]). It is 0 in the program of
+    /// [`instantiate`].
+    pub part_cells: usize,
     /// True if the facts of a callee can use the weak form of a perform
     /// through its row (`analysis::transfer::WeakRowOps`).
     ///
@@ -437,6 +443,13 @@ struct Inst<'a> {
     /// The mode of the closure runs (plan stage R0z C16,
     /// [`instantiate_weak_runs`]): the state of the weak run copies.
     weak: WeakRuns,
+    /// The step of plan stage R0z Z6 Part C is on ([`instantiate_part`]): a
+    /// write `c = copy l.path` of a cell of [`Inst::walk_set`] gives the
+    /// value set of the part `l.path` ([`Inst::part_set`]). With the step
+    /// off, each walk gives the result of [`instantiate`].
+    part: bool,
+    /// The number of dispatches whose value set has a part of a local.
+    part_cells: usize,
 }
 
 /// The state of the mode of the closure runs (plan stage R0z C16,
@@ -479,6 +492,12 @@ struct DispatchPlan {
     /// of the value stays), and the static check of a dead arm
     /// (`weft_ir::DispatchArm::killable`).
     arms: Vec<(Vec<ClosureId>, Option<RunPlan>, bool)>,
+    /// The calls whose result is a leaf of the set (plan stage R0z Z6 Part
+    /// C, a call leaf): no later copy changes them, so the closure that the
+    /// callee gives back keeps its id.
+    calls: Vec<(BodyId, BlockId)>,
+    /// The value set has a part of a local ([`Inst::part_set`]).
+    part: bool,
 }
 
 /// A leaf of the value set of a cell (plan stage R0z Z6, [`Inst::walk_set`]):
@@ -489,6 +508,21 @@ struct Leaf {
     walk: Walk,
     /// The write of the cell of the run (the body, the block, the statement).
     write: (BodyId, BlockId, usize),
+}
+
+impl Leaf {
+    /// The closure of the leaf.
+    const fn closure(&self) -> ClosureId {
+        match self.walk.source {
+            Source::Made { closure, .. } | Source::Call { closure, .. } => closure,
+        }
+    }
+
+    /// True if the leaf is the result of a call of a function item (plan
+    /// stage R0z Z6 Part C, `Inst::part_set`).
+    const fn is_call(&self) -> bool {
+        matches!(self.walk.source, Source::Call { .. })
+    }
 }
 
 /// The value set of the cell of a run (plan stage R0z Z6, [`Inst::walk_set`]).
@@ -575,6 +609,13 @@ enum Link {
     Local(BodyId, LocalId),
     /// The perform at block `k` of body `b` gives the value to a clause.
     Perform(BodyId, BlockId),
+    /// Local `l` of body `b` is a reference to a local of the way (plan stage
+    /// R0z Z6 Part C): a write through it puts the value into that local.
+    Ref(BodyId, LocalId),
+    /// The call at block `k` of body `b` writes a local of the way with a
+    /// value of another closure (plan stage R0z Z6 Part C, a call leaf): it
+    /// does not read the value of the way.
+    Other(BodyId, BlockId),
 }
 
 /// Where the value of a run node comes from ([`Inst::walk_value`]).
@@ -1801,6 +1842,12 @@ impl Inst<'_> {
                                             .iter()
                                             .filter_map(|lf| match lf.walk.source {
                                                 Source::Made { closure, .. } => Some(closure),
+                                                // A call leaf (plan stage R0z
+                                                // Z6 Part C): its closure
+                                                // can perform too.
+                                                Source::Call { closure, .. } if self.part => {
+                                                    Some(closure)
+                                                }
                                                 Source::Call { .. } => None,
                                             })
                                             .collect()
@@ -2398,6 +2445,15 @@ impl Inst<'_> {
             let StmtKind::Assign(_, rv) = &st.kind else {
                 return None;
             };
+            // A read of a part of a local (plan stage R0z Z6 Part C): the
+            // value set of the part cell.
+            if self.part_read(rv) {
+                for mut leaf in self.part_set(x, st, depth + 1)? {
+                    leaf.write = (x, blk, si);
+                    leaves.push(leaf);
+                }
+                continue;
+            }
             let (t, except, skip) = match rv {
                 Rvalue::Aggregate(weft_ir::AggKind::Closure(c), _) => {
                     leaves.push(Leaf {
@@ -2483,7 +2539,9 @@ impl Inst<'_> {
                         if q.proj.is_empty() && cell(q) {
                             let ok = match rv {
                                 Rvalue::Use(Operand::Move(t) | Operand::Copy(t)) => {
-                                    t.is_local() && !cell(t)
+                                    // A read of a part of another local (plan
+                                    // stage R0z Z6 Part C, `Inst::part_read`).
+                                    (t.is_local() || self.part_read(rv)) && !cell(t)
                                 }
                                 Rvalue::Aggregate(weft_ir::AggKind::Closure(_), _) => true,
                                 _ => false,
@@ -2702,10 +2760,7 @@ impl Inst<'_> {
         let origin = |c: ClosureId| self.origin.get(&c).copied().unwrap_or(c);
         let mut groups: Vec<(ClosureId, Vec<Leaf>)> = Vec::new();
         for leaf in &set.leaves {
-            let Source::Made { closure, .. } = leaf.walk.source else {
-                return None;
-            };
-            let o0 = origin(closure);
+            let o0 = origin(leaf.closure());
             match groups.iter_mut().find(|(g, _)| *g == o0) {
                 Some((_, ls)) => ls.push(leaf.clone()),
                 None => groups.push((o0, vec![leaf.clone()])),
@@ -2724,9 +2779,7 @@ impl Inst<'_> {
                 return None;
             }
             for leaf in ls {
-                let Source::Made { closure, .. } = leaf.walk.source else {
-                    return None;
-                };
+                let closure = leaf.closure();
                 let d = self.p.closures.get(closure.index())?;
                 if d.once != moves {
                     return None;
@@ -2741,20 +2794,37 @@ impl Inst<'_> {
         }
         let mut arms: Vec<(Vec<ClosureId>, Option<RunPlan>, bool)> = Vec::new();
         let mut size = 0usize;
+        // The calls whose result is a leaf (plan stage R0z Z6 Part C).
+        let mut calls: Vec<(BodyId, BlockId)> = Vec::new();
         for (_, ls) in &groups {
             let first = ls.first()?;
-            let Source::Made { closure: c0, .. } = first.walk.source else {
-                return None;
-            };
+            // A group with a call leaf (R-PC-CALLARM): each leaf is a call
+            // leaf of one closure, and the arm is a plain arm of a closure
+            // with no capture that uses no handler ([`Inst::call_arm_ok`]).
+            if ls.iter().any(Leaf::is_call) {
+                let c = first.closure();
+                if !ls.iter().all(|x| x.is_call() && x.closure() == c) || !self.call_arm_ok(c) {
+                    return part::refuse("R-PC-CALLARM");
+                }
+                for leaf in ls {
+                    if let Source::Call { body, blk, .. } = leaf.walk.source {
+                        calls.push((body, blk));
+                    }
+                }
+                let mine: Vec<(BodyId, BlockId, usize)> = ls.iter().map(|x| x.write).collect();
+                let killable = self.killable(set.owner, (b, k), &mine, &set.writes);
+                arms.push((vec![c], None, killable));
+                continue;
+            }
+            let c0 = first.closure();
             let mut also: Vec<ClosureId> = Vec::new();
             let mut main = first.walk.clone();
             main.bodies.clone_from(&set.bodies);
             main.chain.clone_from(&set.chain);
             for leaf in ls {
-                if let Source::Made { closure, .. } = leaf.walk.source {
-                    if closure != c0 && !also.contains(&closure) {
-                        also.push(closure);
-                    }
+                let closure = leaf.closure();
+                if closure != c0 && !also.contains(&closure) {
+                    also.push(closure);
                 }
                 main.jumped |= leaf.walk.jumped;
                 for &x in &leaf.walk.bodies {
@@ -2779,6 +2849,11 @@ impl Inst<'_> {
                     size += plan.size;
                     arms.push((closures, Some(plan), killable));
                 }
+                // R-PC-PLAIN (plan stage R0z Z6 Part C): a plain arm of a
+                // leaf of a part cell.
+                Err(NoPlan::Plain) if !self.part_plain_ok(ls, &closures) => {
+                    return part::refuse("R-PC-PLAIN");
+                }
                 Err(NoPlan::Plain) => arms.push((closures, None, killable)),
                 Err(NoPlan::No) => return None,
             }
@@ -2799,8 +2874,24 @@ impl Inst<'_> {
         if gives && self.in_loop(b, k) {
             return None;
         }
+        // R-PC-NEED (plan stage R0z Z6 Part C): a set with a part of a local
+        // gets a dispatch only if a copy arm holds a closure that gives a
+        // function value or a reference to an operation through a captured
+        // capability.
+        let part = set
+            .leaves
+            .iter()
+            .any(|x| x.walk.chain.iter().any(|y| matches!(y, Link::Ref(..))));
+        let need = arms
+            .iter()
+            .filter(|(_, x, _)| x.is_some())
+            .flat_map(|(cs, _, _)| cs.iter())
+            .any(|c| self.gives_through_cap(*c));
+        if part && !need {
+            return part::refuse("R-PC-NEED");
+        }
         let blocks = size + 2 * arms.len() + 1;
-        (self.added + blocks <= self.bounds.blocks).then_some(DispatchPlan { arms })
+        (self.added + blocks <= self.bounds.blocks).then_some(DispatchPlan { arms, calls, part })
     }
 
     /// True if the code of closure `c` (its body and the bodies inside it)
@@ -3059,6 +3150,10 @@ impl Inst<'_> {
     /// `weft_ir::Dispatch`.
     fn dispatch(&mut self, b: BodyId, k: BlockId) -> Result<(), NoCopy> {
         let plan = self.dplan.take().ok_or(NoCopy)?;
+        // A call leaf keeps its call (plan stage R0z Z6 Part C): a copy of
+        // the maker at that call would give its closure another id.
+        self.no_copy.extend(plan.calls.iter().copied());
+        self.part_cells += usize::from(plan.part);
         let site = self.p.body(b).ok_or(NoCopy)?;
         let call = site.block(k).ok_or(NoCopy)?.term.clone();
         let TermKind::Call {
@@ -3756,6 +3851,11 @@ impl Inst<'_> {
     ///   or code names it): a second instance of
     ///   the same static handler can be live (recursion, a nested run through
     ///   a function value), and R-ROW-K and R-A5 see static handlers only.
+    ///
+    ///   R-ROW-K, R-A5 and R-SITE are not refusals now: they find the class of
+    ///   plan stage R0z Z4C-a ([`Inst::old_gates`]), and in that class the
+    ///   rules of [`Inst::part_c`] decide (after the fixes of issues #94 and
+    ///   #95).
     /// - R-REC: the `handle` of the handler of the clause (`once` or `multi`)
     ///   is in a function that can run again while it runs
     ///   ([`Inst::reentrant`]: a direct recursion, a function value that names
@@ -3853,41 +3953,38 @@ impl Inst<'_> {
                 return None;
             }
         }
-        // R-ROW-K and R-A5 (first cut: by handler, in the whole program).
-        let others = self
-            .p
-            .handlers
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != h.index());
-        let mut others = others.peekable();
-        if multi && others.peek().is_some() {
-            return None;
-        }
-        if others.any(|(_, d)| d.multi) {
-            return None;
-        }
-        // R-SITE (the review of Z4, round 1): a handler of a `multi` effect
-        // runs its `handle` only in `main`. R-ROW-K and R-A5 compare static
-        // handlers, so they do not see a second instance of the same handler:
-        // a `multi` resume of the outer instance copies the clause frame of
-        // the inner one, which holds the closure value (issue #94).
-        if self.p.handlers.get(h.index()).is_none_or(|d| d.multi)
-            && !(self.binary && once_site(&self.p, h))
-        {
+        // The gates of main (R-ROW-K, R-A5, R-SITE): they find the class of
+        // plan stage R0z Z4 Part C ("the new class"). A clause of that class
+        // gets a region only by the rules of [`Inst::part_c`].
+        let new_class = self.old_gates(h, multi);
+        if new_class && !self.part_c(h, multi) {
             return None;
         }
         // R-REC (the review of Z4, round 3): for each handler, `once` or
         // `multi`, no kont region if its `handle` is in a function that can
         // call itself. A clause of an inner instance can perform the effect
         // of the handler, which reaches the outer instance of the same static
-        // handler, and the clause oracle A5 fails there (issue #97).
-        let site_fn = self
-            .p
-            .handlers
-            .get(h.index())
-            .and_then(|d| top_fn(&self.p, d.site));
-        if site_fn.is_some_and(|f| self.reentrant(f)) {
+        // handler, and the clause oracle A5 fails there (issue #97). In the
+        // new class the test reads the source program.
+        let site_fn = if new_class {
+            self.orig
+                .handlers
+                .get(h.index())
+                .and_then(|d| top_fn(self.orig, d.site))
+        } else {
+            self.p
+                .handlers
+                .get(h.index())
+                .and_then(|d| top_fn(&self.p, d.site))
+        };
+        let reentrant = |f: FnId| {
+            if new_class {
+                reentrant_in(self.orig, &self.needs, f)
+            } else {
+                self.reentrant(f)
+            }
+        };
+        if site_fn.is_some_and(reentrant) {
             return None;
         }
         // R-AFTER.
@@ -3903,6 +4000,83 @@ impl Inst<'_> {
         }
         plan.kont = Some(ki);
         Some(plan)
+    }
+
+    /// True if a gate of main refuses the kont region of a clause of handler
+    /// `h` (`multi` if its continuation is `multi`). These gates find the
+    /// class of plan stage R0z Z4 Part C (`docs/ir.md` 6.1, "As built (plan
+    /// stage R0z Z4C-a)"). They read the program of the pass, as on main.
+    ///
+    /// - R-ROW-K: a handler of the program other than `h` has a `multi`
+    ///   operation. A `multi` resume of such a handler can copy a frame that
+    ///   holds the closure value (issue #94).
+    /// - R-A5: a `multi` continuation and another handler in the program
+    ///   (issue #95).
+    /// - R-SITE: `h` has a `multi` operation, and its `handle` is not in the
+    ///   `main` of a binary (or `main` has parameters, or code names it): a
+    ///   second instance of the same static handler can be live.
+    fn old_gates(&self, h: HandlerId, multi: bool) -> bool {
+        let mut others = self
+            .p
+            .handlers
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != h.index())
+            .peekable();
+        if multi && others.peek().is_some() {
+            return true;
+        }
+        if others.any(|(_, d)| d.multi) {
+            return true;
+        }
+        self.p.handlers.get(h.index()).is_none_or(|d| d.multi)
+            && !(self.binary && once_site(&self.p, h))
+    }
+
+    /// The rules of the new class of plan stage R0z Z4 Part C (Z4C-a): the
+    /// kont region of a clause of handler `h` that a gate of main refuses
+    /// ([`Inst::old_gates`]). After issue #94 (stage I94) a frame copy maps
+    /// the frame, the capture cells of each closure value in it and the
+    /// continuation record together, so the cell of the `Kont` capture holds
+    /// the continuation of the activation that runs the region, in each copy.
+    /// After issue #95 (stage O95) the fact oracle checks A5 in copies, so
+    /// no static A5 rule is necessary (path A of the design). Each predicate
+    /// reads the source program (the copies of the kont mode only repeat its
+    /// call paths). True if no rule refuses:
+    ///
+    /// - R-SITE: the program is a binary; `h` is a handler of the source
+    ///   program (not of a copy of a callee); its site is the body of a
+    ///   function, or a scope body of `main` through scope bodies
+    ///   ([`site_ok`]); and the function of the site is live one time at
+    ///   most ([`single_live`]).
+    /// - R-ROW-ONCE: the continuation is `multi`. A copy keeps a `Moved` cell
+    ///   of a `once` closure shared between copies.
+    /// - R-PC-CLOCK, R-PC-UNWIND: the program has no extern function
+    ///   `advance`, and no `on abort` function that can wait (the predicates
+    ///   of R-RT-CLOCK and R-RT-UNWIND of [`Inst::resume_run`]; the
+    ///   late-timeout class of issue #78).
+    fn part_c(&self, h: HandlerId, multi: bool) -> bool {
+        let orig = self.orig;
+        if !self.binary || h.index() >= orig.handlers.len() {
+            return false;
+        }
+        let Some(d) = orig.handlers.get(h.index()) else {
+            return false;
+        };
+        if !site_ok(orig, d.site) {
+            return false;
+        }
+        let live = top_fn(orig, d.site)
+            .is_some_and(|f| single_live(orig, &self.needs, f, &mut BTreeSet::new()));
+        if !live || !multi {
+            return false;
+        }
+        let clock = orig.fns.iter().any(|x| {
+            x.body.is_none()
+                && x.intrinsic.is_none()
+                && x.name.rsplit('.').next() == Some("advance")
+        });
+        !clock && !unwind_can_wait(orig, &self.tys)
     }
 
     /// The runtime resume node at the terminator of block `k` of body `b`
@@ -6697,6 +6871,34 @@ fn instantiate_mode(
     binary: bool,
     weak: bool,
 ) -> Option<Instantiated> {
+    instantiate_steps(built, bounds, (kont, binary, weak), false)
+}
+
+/// The program of [`instantiate`] with the step of plan stage R0z Z6 Part C on.
+///
+/// A run that reads its closure out of a field of a local, where a write
+/// through a reference can change the field, gets a dispatch
+/// (`Inst::part_set`). `None` if no run gets such a dispatch: the program
+/// would be that of [`instantiate`].
+///
+/// The fact generator takes this program only if the facts of the program
+/// of [`instantiate`] are not full, and only if the facts of this program
+/// are full (`factgen::part_or`). So no program that [`instantiate`] puts
+/// in scope changes.
+pub fn instantiate_part(built: &Built) -> Option<Instantiated> {
+    instantiate_steps(built, Bounds::default(), (false, false, false), true)
+        .filter(|x| x.part_cells > 0)
+}
+
+/// [`instantiate_mode`] with the mode `(kont, binary, weak)`, and with the
+/// step of plan stage R0z Z6 Part C if `part` ([`instantiate_part`]). The
+/// step is orthogonal to the mode.
+fn instantiate_steps(
+    built: &Built,
+    bounds: Bounds,
+    (kont, binary, weak): (bool, bool, bool),
+    part: bool,
+) -> Option<Instantiated> {
     let orig = &built.program;
     let needs = Needs::of(orig, &built.tys);
     let mut inst = Inst {
@@ -6734,6 +6936,8 @@ fn instantiate_mode(
             on: weak && !kont,
             ..WeakRuns::default()
         },
+        part,
+        part_cells: 0,
     };
     // The pre-scan of plan stage R0z Z6, Part B.
     if !inst.kont {
@@ -6841,7 +7045,7 @@ fn sweep(inst: &mut Inst<'_>) {
                         inst.sites.clone(),
                         inst.body_sites.clone(),
                     );
-                    let save_d = (inst.no_copy.clone(), inst.dispatches);
+                    let save_d = (inst.no_copy.clone(), inst.dispatches, inst.part_cells);
                     inst.skip_mention = plan.as_ref().is_some_and(|x| !x.removals.is_empty());
                     let done = inst.copy(b, blk, what);
                     if done.is_ok() && matches!(what, What::Closure(_)) {
@@ -6875,6 +7079,7 @@ fn sweep(inst: &mut Inst<'_>) {
                         inst.body_sites = save.6;
                         inst.no_copy = save_d.0;
                         inst.dispatches = save_d.1;
+                        inst.part_cells = save_d.2;
                     }
                 }
             }
@@ -6978,6 +7183,7 @@ fn finish_inst(mut inst: Inst<'_>, orig: &Program, built: &Built) -> Option<Inst
         closure_calls: inst.closure_calls,
         regions: inst.regions,
         dispatches: inst.dispatches,
+        part_cells: inst.part_cells,
         weak_ok,
         sites: inst.sites,
         body_sites: inst.body_sites,
@@ -7315,6 +7521,18 @@ fn op_place(o: &Operand, out: &mut Vec<Place>) {
     if let Some(q) = o.place() {
         out.push(q.clone());
     }
+}
+
+/// Adds each place that statement `st` names to `out` ([`stmt_places`], for
+/// the seeds of stage RCODE-P1).
+pub(crate) fn stmt_places_of(st: &Stmt, out: &mut Vec<Place>) {
+    stmt_places(st, out);
+}
+
+/// Adds each place that terminator `t` names to `out` ([`term_places`], for
+/// the seeds of stage RCODE-P1).
+pub(crate) fn term_places_of(t: &TermKind, out: &mut Vec<Place>) {
+    term_places(t, out);
 }
 
 /// Adds each place that statement `st` names to `out`.
@@ -8033,9 +8251,11 @@ fn sole_runs(p: &Program, tys: &TyTable, c: ClosureId, chain: &BTreeSet<Link>, k
         .iter()
         .filter_map(|x| match x {
             Link::Local(b, l) => Some((*b, *l)),
-            Link::Perform(..) => None,
+            Link::Perform(..) | Link::Ref(..) | Link::Other(..) => None,
         })
         .collect();
+    // The reference locals of the ways (plan stage R0z Z6 Part C).
+    let refs = part::RefNames::of(p, chain);
     // The names of the cells of the way: the locals, and each upvar local
     // that names one of them.
     let mut names: BTreeSet<(BodyId, LocalId)> = locals.clone();
@@ -8079,6 +8299,13 @@ fn sole_runs(p: &Program, tys: &TyTable, c: ClosureId, chain: &BTreeSet<Link>, k
                 continue;
             }
             for st in &blk.stmts {
+                // A statement that names a reference local of the ways (plan
+                // stage R0z Z6 Part C): a step, or another use.
+                match refs.stmt(&locals, id, st, &mut named) {
+                    Some(true) => continue,
+                    Some(false) => return false,
+                    None => {}
+                }
                 let ok = match &st.kind {
                     StmtKind::Live(_)
                     | StmtKind::Dead(_)
@@ -8130,6 +8357,13 @@ fn sole_runs(p: &Program, tys: &TyTable, c: ClosureId, chain: &BTreeSet<Link>, k
             }
             if chain.contains(&Link::Perform(id, k)) {
                 continue;
+            }
+            // A terminator that names a reference local, and the call of a
+            // call leaf (plan stage R0z Z6 Part C).
+            match refs.term(chain, &locals, (id, k), &blk.term.kind, &mut named) {
+                Some(true) => continue,
+                Some(false) => return false,
+                None => {}
             }
             let mut ps = Vec::new();
             term_places(&blk.term.kind, &mut ps);
@@ -8764,6 +8998,88 @@ fn top_fn(p: &Program, b: BodyId) -> Option<FnId> {
         }
     }
     None
+}
+
+/// True if the site `site` of a handler is a function body, or a scope body
+/// of `main` through scope bodies only (plan stage R0z Z4C-a, R-SITE). A
+/// site in a scope body of another function, in a handled body, a clause
+/// body, a closure body or a test body is a refusal.
+fn site_ok(p: &Program, site: BodyId) -> bool {
+    let mut at = site;
+    let mut scoped = false;
+    for _ in 0..=p.bodies.len() {
+        let Some(x) = p.body(at) else {
+            return false;
+        };
+        match (x.kind, x.parent) {
+            (BodyKind::Fn(f), _) => {
+                return !scoped || p.fns.get(f.index()).is_some_and(|d| d.name == "main");
+            }
+            (BodyKind::Scope(_), Some(up)) => {
+                scoped = true;
+                at = up;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// True if at most one activation of function `f` is on a stack at a time
+/// (plan stage R0z Z4C-a, R-SITE): `f` is `main` with no parameters and no
+/// code names it ([`once_site`]); or `f` cannot run again while it runs
+/// ([`reentrant_in`]), no operand names `f` as a value, `f` has a call, and
+/// for each call the chain of bodies from the body of the call up to a
+/// function body has only scope bodies and handled bodies, and ends at the
+/// body of a function `g` with `single_live(g)`. A chain that meets a clause
+/// body, a closure body or a test body gives false. `seen` holds the
+/// functions on the path: a cycle gives false. A frame copy is not a second
+/// live activation: it runs with its own mark, record and closure cells.
+fn single_live(p: &Program, needs: &Needs, f: FnId, seen: &mut BTreeSet<FnId>) -> bool {
+    if !seen.insert(f) {
+        return false;
+    }
+    let Some(fd) = p.fns.get(f.index()) else {
+        return false;
+    };
+    let named = |b: &Body| {
+        body_operands(b)
+            .iter()
+            .any(|o| matches!(o, Operand::Const(weft_ir::Const::Fn(g, _)) if *g == f))
+    };
+    let mut calls: Vec<BodyId> = Vec::new();
+    for (i, b) in p.bodies.iter().enumerate() {
+        if named(b) {
+            return false;
+        }
+        let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+        for blk in &b.blocks {
+            if matches!(&blk.term.kind, TermKind::Call { callee: Callee::Fn(g, _), .. } if *g == f)
+            {
+                calls.push(id);
+            }
+        }
+    }
+    if fd.name == "main" && fd.params.is_empty() {
+        return calls.is_empty();
+    }
+    if calls.is_empty() || reentrant_in(p, needs, f) {
+        return false;
+    }
+    calls.into_iter().all(|b| {
+        let mut at = b;
+        for _ in 0..=p.bodies.len() {
+            let Some(x) = p.body(at) else {
+                return false;
+            };
+            match (x.kind, x.parent) {
+                (BodyKind::Fn(g), _) => return single_live(p, needs, g, &mut seen.clone()),
+                (BodyKind::Scope(_) | BodyKind::Handled(_), Some(up)) => at = up,
+                _ => return false,
+            }
+        }
+        false
+    })
 }
 
 /// True if the `handle` of handler `h` runs at most once at a time (plan

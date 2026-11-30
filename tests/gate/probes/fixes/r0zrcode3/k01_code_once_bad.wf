@@ -1,0 +1,14 @@
+// Plan stage R0z RCODE: the bad twin of k01. The callee writes `w.k` while
+// the task runs `f`, which reads it.
+struct C { k: u64 }
+fn mid(g: fn(fn()), f: fn(), w: &C) / async, mut(w) {
+    scope { s =>
+        s.spawn(|| g(f))
+        w.k += 1
+    }
+}
+fn main() / async {
+    let c = C { k: 0 }
+    mid(|x| x(), || print(c.k), &c)
+    print(c.k)
+}

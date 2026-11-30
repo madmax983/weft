@@ -1,0 +1,17 @@
+// Plan stage R0z RCODE: the bad twin of k03. A run of `f` reads the
+// reference that the run before it made and then ended.
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let a: Option<&u64> = None
+    mid(|x| { let i = 0; while i < 3 { x(); i += 1 } }, || {
+        match a { Some(y) => print(y), None => print(0) }
+        a = Some(&w[0])
+        w.push(2)
+    })
+}

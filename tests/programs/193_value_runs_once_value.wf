@@ -46,7 +46,7 @@ fn twice_through_g() {
 
 fn twice_in_g() {
     let v = [1]
-    run1(|x| { x(); x() }, || take(v))   //~ W0502
+    run1(|x| { x(); x() }, || take(v))   //~ W0502 W0502 old: W0502
 }
 
 fn twice_through_item() {

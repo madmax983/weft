@@ -1,0 +1,13 @@
+// Plan stage R0z RCODE: the code is a function item with no effect.
+struct C { k: u64 }
+fn twice(x: fn()) { x(); x() }
+fn mid(g: fn(fn()), f: fn()) / async {
+    scope { s =>
+        s.spawn(|| g(f))
+    }
+}
+fn main() / async {
+    let c = C { k: 0 }
+    mid(twice, || print(c.k))
+    print(c.k)
+}

@@ -1,0 +1,16 @@
+// Plan stage R0z Z4C-a (ok): a form of issue #95. No static A5 rule (path A): the fact oracle checks A5 in copies (O95).
+effect Tick { multi fn tick() -> u64 }
+effect Look { fn look() }
+effect Other { fn other() }
+fn helper() -> u64 / Tick, Look {
+    let x = tick()
+    handle Other { fn other() { resume(()) } } in { look() }
+    x
+}
+fn main() {
+    let r = handle Tick { fn tick() { let k = |v: u64| resume(v)
+        k(1) + k(2) } } in {
+        handle Look { fn look() { resume(()) } } in { helper() }
+    }
+    print(r)
+}
