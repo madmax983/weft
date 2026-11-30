@@ -12723,3 +12723,12 @@ files = [
 codes = ["W0401", "W0403", "W0405"]
 reason = "stage RCODE-P3 (the frame rule of the code of a caller): `mid(g, f)` spawns `|| g(f)` in a clear frame, so the `ir` facts now check the program. Both pipelines reject it at the same place with the real fault (W0301, or W0405 for the sibling task of `bat_a04`, or W0502 in corpus 223). The old pipeline also gives W0403, W0405 or W0401 at the call of `mid`: its worst way for two function arguments. The `ir` facts see the one run order of the frame, so they do not give these codes. The rejection of main stays"
 stage = "R0z"
+
+# Plan stage R0z WIDEN32 (docs/plan/core-ir.md, "WIDEN32 as built"): the join of a
+# function set tells each change of the widening, and `FNS_MAX` is 1024.
+[[entry]]
+class = "changed"
+files = ["tests/programs/224_widen_items.wf"]
+codes = ["W0705"]
+reason = "stage R0z WIDEN32: the corpus file of a local with more than 32 function items. The `ir` pipeline gives W0705 at `pick_bad`, `get_bad` and `vec_bad` (an item that performs `Log` into a parameter whose row does not allow it). The old lowering does not follow the values of a chain of `if`s or of a `Vec` to a row, so its markers are `old:` there; both give W0301 at `direct_bad`. Rejected in both"
+stage = "R0z WIDEN32"

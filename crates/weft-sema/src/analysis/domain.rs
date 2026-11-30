@@ -59,13 +59,17 @@ pub enum FnVal {
     Unknown,
 }
 
-/// The most function values that one value keeps.
+/// The most function values that one value keeps: a limit of the resources.
 ///
 /// With more, the items go and [`FnVal::Unknown`] takes their place: code of a caller
 /// does each change that an item can do to the places that the node gives it. The other
 /// values are finite (the closures and the parameters of a component), so a join ends
 /// (the widening of `docs/ir.md` 6.6).
-pub const FNS_MAX: usize = 32;
+///
+/// `Unknown` counts each effect, so a widened value gets W0705 at each position with a
+/// row. Thus the limit is large (plan stage R0z WIDEN32): a local that holds one of 33
+/// items keeps the items and their rows. It was 32 before WIDEN32.
+pub const FNS_MAX: usize = 1024;
 
 /// Widens the function set `fns` (see [`FNS_MAX`]).
 fn widen_fns(fns: &mut BTreeSet<FnVal>) {
@@ -73,6 +77,29 @@ fn widen_fns(fns: &mut BTreeSet<FnVal>) {
         fns.retain(|f| !matches!(f, FnVal::Item(..)));
         fns.insert(FnVal::Unknown);
     }
+}
+
+/// Joins `o` into the function set `fns` and widens the union (see [`FNS_MAX`]). Returns
+/// true if `fns` changed.
+///
+/// The widening can make the union smaller than `fns` was. Thus the size of the set does
+/// not show a change: a join of a 33rd item into 32 items gives `{Unknown}`, with the
+/// size 1 of a set of one item. The verified rule
+/// [`weft_verified::widen::join_changed`] gives the change from the size of the union,
+/// the size of `fns`, and three tests of `fns` and `o` (plan stage R0z WIDEN32).
+fn join_fns(fns: &mut BTreeSet<FnVal>, o: &BTreeSet<FnVal>) -> bool {
+    let before = fns.len();
+    // `Item` is the first variant, so an item comes first in the set.
+    let had_item = fns.first().is_some_and(|f| matches!(f, FnVal::Item(..)));
+    let had_unknown = fns.contains(&FnVal::Unknown);
+    let can_widen = before.saturating_add(o.len()) > FNS_MAX;
+    let new_other = can_widen
+        && o.iter()
+            .any(|f| !matches!(f, FnVal::Item(..)) && !fns.contains(f));
+    fns.extend(o.iter().cloned());
+    let union = fns.len();
+    widen_fns(fns);
+    weft_verified::widen::join_changed(before, union, FNS_MAX, had_item, had_unknown, new_other)
 }
 
 /// The abstract value of one value (`docs/ir.md` 6.6).
@@ -154,9 +181,10 @@ impl AbsVal {
     /// Joins `o` into `self`: a union of the may parts and an intersection
     /// of the must parts. Returns true if `self` changed.
     pub fn join(&mut self, o: &Self) -> bool {
+        // The function set has its own test of a change: the widening can make it
+        // smaller (`join_fns`). The other sets only grow, so their sizes show a change.
         let before = (
             self.refs.len(),
-            self.fns.len(),
             self.caps.len(),
             self.tasks.len(),
             self.linear,
@@ -164,23 +192,22 @@ impl AbsVal {
             self.uniq,
         );
         self.refs.extend(o.refs.iter().copied());
-        self.fns.extend(o.fns.iter().cloned());
-        widen_fns(&mut self.fns);
+        let fns_changed = join_fns(&mut self.fns, &o.fns);
         self.caps.extend(o.caps.iter().copied());
         self.tasks.extend(o.tasks.iter().copied());
         self.linear |= o.linear;
         self.empty &= o.empty;
         self.uniq &= o.uniq;
-        before
-            != (
-                self.refs.len(),
-                self.fns.len(),
-                self.caps.len(),
-                self.tasks.len(),
-                self.linear,
-                self.empty,
-                self.uniq,
-            )
+        fns_changed
+            || before
+                != (
+                    self.refs.len(),
+                    self.caps.len(),
+                    self.tasks.len(),
+                    self.linear,
+                    self.empty,
+                    self.uniq,
+                )
     }
 
     /// True if a join of `o` into `self` does not change `self` (and so

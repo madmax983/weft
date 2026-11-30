@@ -1,0 +1,2080 @@
+// More function items than FNS_MAX (1024) in one local: the value widens to
+// `Unknown`, which counts each effect, so `work` (it performs `Log`) gets W0705.
+effect Log { fn log(m: i64) }
+effect Aux { fn aux() }
+fn work() { log(1) }
+fn calm0() { }
+fn calm1() { }
+fn calm2() { }
+fn calm3() { }
+fn calm4() { }
+fn calm5() { }
+fn calm6() { }
+fn calm7() { }
+fn calm8() { }
+fn calm9() { }
+fn calm10() { }
+fn calm11() { }
+fn calm12() { }
+fn calm13() { }
+fn calm14() { }
+fn calm15() { }
+fn calm16() { }
+fn calm17() { }
+fn calm18() { }
+fn calm19() { }
+fn calm20() { }
+fn calm21() { }
+fn calm22() { }
+fn calm23() { }
+fn calm24() { }
+fn calm25() { }
+fn calm26() { }
+fn calm27() { }
+fn calm28() { }
+fn calm29() { }
+fn calm30() { }
+fn calm31() { }
+fn calm32() { }
+fn calm33() { }
+fn calm34() { }
+fn calm35() { }
+fn calm36() { }
+fn calm37() { }
+fn calm38() { }
+fn calm39() { }
+fn calm40() { }
+fn calm41() { }
+fn calm42() { }
+fn calm43() { }
+fn calm44() { }
+fn calm45() { }
+fn calm46() { }
+fn calm47() { }
+fn calm48() { }
+fn calm49() { }
+fn calm50() { }
+fn calm51() { }
+fn calm52() { }
+fn calm53() { }
+fn calm54() { }
+fn calm55() { }
+fn calm56() { }
+fn calm57() { }
+fn calm58() { }
+fn calm59() { }
+fn calm60() { }
+fn calm61() { }
+fn calm62() { }
+fn calm63() { }
+fn calm64() { }
+fn calm65() { }
+fn calm66() { }
+fn calm67() { }
+fn calm68() { }
+fn calm69() { }
+fn calm70() { }
+fn calm71() { }
+fn calm72() { }
+fn calm73() { }
+fn calm74() { }
+fn calm75() { }
+fn calm76() { }
+fn calm77() { }
+fn calm78() { }
+fn calm79() { }
+fn calm80() { }
+fn calm81() { }
+fn calm82() { }
+fn calm83() { }
+fn calm84() { }
+fn calm85() { }
+fn calm86() { }
+fn calm87() { }
+fn calm88() { }
+fn calm89() { }
+fn calm90() { }
+fn calm91() { }
+fn calm92() { }
+fn calm93() { }
+fn calm94() { }
+fn calm95() { }
+fn calm96() { }
+fn calm97() { }
+fn calm98() { }
+fn calm99() { }
+fn calm100() { }
+fn calm101() { }
+fn calm102() { }
+fn calm103() { }
+fn calm104() { }
+fn calm105() { }
+fn calm106() { }
+fn calm107() { }
+fn calm108() { }
+fn calm109() { }
+fn calm110() { }
+fn calm111() { }
+fn calm112() { }
+fn calm113() { }
+fn calm114() { }
+fn calm115() { }
+fn calm116() { }
+fn calm117() { }
+fn calm118() { }
+fn calm119() { }
+fn calm120() { }
+fn calm121() { }
+fn calm122() { }
+fn calm123() { }
+fn calm124() { }
+fn calm125() { }
+fn calm126() { }
+fn calm127() { }
+fn calm128() { }
+fn calm129() { }
+fn calm130() { }
+fn calm131() { }
+fn calm132() { }
+fn calm133() { }
+fn calm134() { }
+fn calm135() { }
+fn calm136() { }
+fn calm137() { }
+fn calm138() { }
+fn calm139() { }
+fn calm140() { }
+fn calm141() { }
+fn calm142() { }
+fn calm143() { }
+fn calm144() { }
+fn calm145() { }
+fn calm146() { }
+fn calm147() { }
+fn calm148() { }
+fn calm149() { }
+fn calm150() { }
+fn calm151() { }
+fn calm152() { }
+fn calm153() { }
+fn calm154() { }
+fn calm155() { }
+fn calm156() { }
+fn calm157() { }
+fn calm158() { }
+fn calm159() { }
+fn calm160() { }
+fn calm161() { }
+fn calm162() { }
+fn calm163() { }
+fn calm164() { }
+fn calm165() { }
+fn calm166() { }
+fn calm167() { }
+fn calm168() { }
+fn calm169() { }
+fn calm170() { }
+fn calm171() { }
+fn calm172() { }
+fn calm173() { }
+fn calm174() { }
+fn calm175() { }
+fn calm176() { }
+fn calm177() { }
+fn calm178() { }
+fn calm179() { }
+fn calm180() { }
+fn calm181() { }
+fn calm182() { }
+fn calm183() { }
+fn calm184() { }
+fn calm185() { }
+fn calm186() { }
+fn calm187() { }
+fn calm188() { }
+fn calm189() { }
+fn calm190() { }
+fn calm191() { }
+fn calm192() { }
+fn calm193() { }
+fn calm194() { }
+fn calm195() { }
+fn calm196() { }
+fn calm197() { }
+fn calm198() { }
+fn calm199() { }
+fn calm200() { }
+fn calm201() { }
+fn calm202() { }
+fn calm203() { }
+fn calm204() { }
+fn calm205() { }
+fn calm206() { }
+fn calm207() { }
+fn calm208() { }
+fn calm209() { }
+fn calm210() { }
+fn calm211() { }
+fn calm212() { }
+fn calm213() { }
+fn calm214() { }
+fn calm215() { }
+fn calm216() { }
+fn calm217() { }
+fn calm218() { }
+fn calm219() { }
+fn calm220() { }
+fn calm221() { }
+fn calm222() { }
+fn calm223() { }
+fn calm224() { }
+fn calm225() { }
+fn calm226() { }
+fn calm227() { }
+fn calm228() { }
+fn calm229() { }
+fn calm230() { }
+fn calm231() { }
+fn calm232() { }
+fn calm233() { }
+fn calm234() { }
+fn calm235() { }
+fn calm236() { }
+fn calm237() { }
+fn calm238() { }
+fn calm239() { }
+fn calm240() { }
+fn calm241() { }
+fn calm242() { }
+fn calm243() { }
+fn calm244() { }
+fn calm245() { }
+fn calm246() { }
+fn calm247() { }
+fn calm248() { }
+fn calm249() { }
+fn calm250() { }
+fn calm251() { }
+fn calm252() { }
+fn calm253() { }
+fn calm254() { }
+fn calm255() { }
+fn calm256() { }
+fn calm257() { }
+fn calm258() { }
+fn calm259() { }
+fn calm260() { }
+fn calm261() { }
+fn calm262() { }
+fn calm263() { }
+fn calm264() { }
+fn calm265() { }
+fn calm266() { }
+fn calm267() { }
+fn calm268() { }
+fn calm269() { }
+fn calm270() { }
+fn calm271() { }
+fn calm272() { }
+fn calm273() { }
+fn calm274() { }
+fn calm275() { }
+fn calm276() { }
+fn calm277() { }
+fn calm278() { }
+fn calm279() { }
+fn calm280() { }
+fn calm281() { }
+fn calm282() { }
+fn calm283() { }
+fn calm284() { }
+fn calm285() { }
+fn calm286() { }
+fn calm287() { }
+fn calm288() { }
+fn calm289() { }
+fn calm290() { }
+fn calm291() { }
+fn calm292() { }
+fn calm293() { }
+fn calm294() { }
+fn calm295() { }
+fn calm296() { }
+fn calm297() { }
+fn calm298() { }
+fn calm299() { }
+fn calm300() { }
+fn calm301() { }
+fn calm302() { }
+fn calm303() { }
+fn calm304() { }
+fn calm305() { }
+fn calm306() { }
+fn calm307() { }
+fn calm308() { }
+fn calm309() { }
+fn calm310() { }
+fn calm311() { }
+fn calm312() { }
+fn calm313() { }
+fn calm314() { }
+fn calm315() { }
+fn calm316() { }
+fn calm317() { }
+fn calm318() { }
+fn calm319() { }
+fn calm320() { }
+fn calm321() { }
+fn calm322() { }
+fn calm323() { }
+fn calm324() { }
+fn calm325() { }
+fn calm326() { }
+fn calm327() { }
+fn calm328() { }
+fn calm329() { }
+fn calm330() { }
+fn calm331() { }
+fn calm332() { }
+fn calm333() { }
+fn calm334() { }
+fn calm335() { }
+fn calm336() { }
+fn calm337() { }
+fn calm338() { }
+fn calm339() { }
+fn calm340() { }
+fn calm341() { }
+fn calm342() { }
+fn calm343() { }
+fn calm344() { }
+fn calm345() { }
+fn calm346() { }
+fn calm347() { }
+fn calm348() { }
+fn calm349() { }
+fn calm350() { }
+fn calm351() { }
+fn calm352() { }
+fn calm353() { }
+fn calm354() { }
+fn calm355() { }
+fn calm356() { }
+fn calm357() { }
+fn calm358() { }
+fn calm359() { }
+fn calm360() { }
+fn calm361() { }
+fn calm362() { }
+fn calm363() { }
+fn calm364() { }
+fn calm365() { }
+fn calm366() { }
+fn calm367() { }
+fn calm368() { }
+fn calm369() { }
+fn calm370() { }
+fn calm371() { }
+fn calm372() { }
+fn calm373() { }
+fn calm374() { }
+fn calm375() { }
+fn calm376() { }
+fn calm377() { }
+fn calm378() { }
+fn calm379() { }
+fn calm380() { }
+fn calm381() { }
+fn calm382() { }
+fn calm383() { }
+fn calm384() { }
+fn calm385() { }
+fn calm386() { }
+fn calm387() { }
+fn calm388() { }
+fn calm389() { }
+fn calm390() { }
+fn calm391() { }
+fn calm392() { }
+fn calm393() { }
+fn calm394() { }
+fn calm395() { }
+fn calm396() { }
+fn calm397() { }
+fn calm398() { }
+fn calm399() { }
+fn calm400() { }
+fn calm401() { }
+fn calm402() { }
+fn calm403() { }
+fn calm404() { }
+fn calm405() { }
+fn calm406() { }
+fn calm407() { }
+fn calm408() { }
+fn calm409() { }
+fn calm410() { }
+fn calm411() { }
+fn calm412() { }
+fn calm413() { }
+fn calm414() { }
+fn calm415() { }
+fn calm416() { }
+fn calm417() { }
+fn calm418() { }
+fn calm419() { }
+fn calm420() { }
+fn calm421() { }
+fn calm422() { }
+fn calm423() { }
+fn calm424() { }
+fn calm425() { }
+fn calm426() { }
+fn calm427() { }
+fn calm428() { }
+fn calm429() { }
+fn calm430() { }
+fn calm431() { }
+fn calm432() { }
+fn calm433() { }
+fn calm434() { }
+fn calm435() { }
+fn calm436() { }
+fn calm437() { }
+fn calm438() { }
+fn calm439() { }
+fn calm440() { }
+fn calm441() { }
+fn calm442() { }
+fn calm443() { }
+fn calm444() { }
+fn calm445() { }
+fn calm446() { }
+fn calm447() { }
+fn calm448() { }
+fn calm449() { }
+fn calm450() { }
+fn calm451() { }
+fn calm452() { }
+fn calm453() { }
+fn calm454() { }
+fn calm455() { }
+fn calm456() { }
+fn calm457() { }
+fn calm458() { }
+fn calm459() { }
+fn calm460() { }
+fn calm461() { }
+fn calm462() { }
+fn calm463() { }
+fn calm464() { }
+fn calm465() { }
+fn calm466() { }
+fn calm467() { }
+fn calm468() { }
+fn calm469() { }
+fn calm470() { }
+fn calm471() { }
+fn calm472() { }
+fn calm473() { }
+fn calm474() { }
+fn calm475() { }
+fn calm476() { }
+fn calm477() { }
+fn calm478() { }
+fn calm479() { }
+fn calm480() { }
+fn calm481() { }
+fn calm482() { }
+fn calm483() { }
+fn calm484() { }
+fn calm485() { }
+fn calm486() { }
+fn calm487() { }
+fn calm488() { }
+fn calm489() { }
+fn calm490() { }
+fn calm491() { }
+fn calm492() { }
+fn calm493() { }
+fn calm494() { }
+fn calm495() { }
+fn calm496() { }
+fn calm497() { }
+fn calm498() { }
+fn calm499() { }
+fn calm500() { }
+fn calm501() { }
+fn calm502() { }
+fn calm503() { }
+fn calm504() { }
+fn calm505() { }
+fn calm506() { }
+fn calm507() { }
+fn calm508() { }
+fn calm509() { }
+fn calm510() { }
+fn calm511() { }
+fn calm512() { }
+fn calm513() { }
+fn calm514() { }
+fn calm515() { }
+fn calm516() { }
+fn calm517() { }
+fn calm518() { }
+fn calm519() { }
+fn calm520() { }
+fn calm521() { }
+fn calm522() { }
+fn calm523() { }
+fn calm524() { }
+fn calm525() { }
+fn calm526() { }
+fn calm527() { }
+fn calm528() { }
+fn calm529() { }
+fn calm530() { }
+fn calm531() { }
+fn calm532() { }
+fn calm533() { }
+fn calm534() { }
+fn calm535() { }
+fn calm536() { }
+fn calm537() { }
+fn calm538() { }
+fn calm539() { }
+fn calm540() { }
+fn calm541() { }
+fn calm542() { }
+fn calm543() { }
+fn calm544() { }
+fn calm545() { }
+fn calm546() { }
+fn calm547() { }
+fn calm548() { }
+fn calm549() { }
+fn calm550() { }
+fn calm551() { }
+fn calm552() { }
+fn calm553() { }
+fn calm554() { }
+fn calm555() { }
+fn calm556() { }
+fn calm557() { }
+fn calm558() { }
+fn calm559() { }
+fn calm560() { }
+fn calm561() { }
+fn calm562() { }
+fn calm563() { }
+fn calm564() { }
+fn calm565() { }
+fn calm566() { }
+fn calm567() { }
+fn calm568() { }
+fn calm569() { }
+fn calm570() { }
+fn calm571() { }
+fn calm572() { }
+fn calm573() { }
+fn calm574() { }
+fn calm575() { }
+fn calm576() { }
+fn calm577() { }
+fn calm578() { }
+fn calm579() { }
+fn calm580() { }
+fn calm581() { }
+fn calm582() { }
+fn calm583() { }
+fn calm584() { }
+fn calm585() { }
+fn calm586() { }
+fn calm587() { }
+fn calm588() { }
+fn calm589() { }
+fn calm590() { }
+fn calm591() { }
+fn calm592() { }
+fn calm593() { }
+fn calm594() { }
+fn calm595() { }
+fn calm596() { }
+fn calm597() { }
+fn calm598() { }
+fn calm599() { }
+fn calm600() { }
+fn calm601() { }
+fn calm602() { }
+fn calm603() { }
+fn calm604() { }
+fn calm605() { }
+fn calm606() { }
+fn calm607() { }
+fn calm608() { }
+fn calm609() { }
+fn calm610() { }
+fn calm611() { }
+fn calm612() { }
+fn calm613() { }
+fn calm614() { }
+fn calm615() { }
+fn calm616() { }
+fn calm617() { }
+fn calm618() { }
+fn calm619() { }
+fn calm620() { }
+fn calm621() { }
+fn calm622() { }
+fn calm623() { }
+fn calm624() { }
+fn calm625() { }
+fn calm626() { }
+fn calm627() { }
+fn calm628() { }
+fn calm629() { }
+fn calm630() { }
+fn calm631() { }
+fn calm632() { }
+fn calm633() { }
+fn calm634() { }
+fn calm635() { }
+fn calm636() { }
+fn calm637() { }
+fn calm638() { }
+fn calm639() { }
+fn calm640() { }
+fn calm641() { }
+fn calm642() { }
+fn calm643() { }
+fn calm644() { }
+fn calm645() { }
+fn calm646() { }
+fn calm647() { }
+fn calm648() { }
+fn calm649() { }
+fn calm650() { }
+fn calm651() { }
+fn calm652() { }
+fn calm653() { }
+fn calm654() { }
+fn calm655() { }
+fn calm656() { }
+fn calm657() { }
+fn calm658() { }
+fn calm659() { }
+fn calm660() { }
+fn calm661() { }
+fn calm662() { }
+fn calm663() { }
+fn calm664() { }
+fn calm665() { }
+fn calm666() { }
+fn calm667() { }
+fn calm668() { }
+fn calm669() { }
+fn calm670() { }
+fn calm671() { }
+fn calm672() { }
+fn calm673() { }
+fn calm674() { }
+fn calm675() { }
+fn calm676() { }
+fn calm677() { }
+fn calm678() { }
+fn calm679() { }
+fn calm680() { }
+fn calm681() { }
+fn calm682() { }
+fn calm683() { }
+fn calm684() { }
+fn calm685() { }
+fn calm686() { }
+fn calm687() { }
+fn calm688() { }
+fn calm689() { }
+fn calm690() { }
+fn calm691() { }
+fn calm692() { }
+fn calm693() { }
+fn calm694() { }
+fn calm695() { }
+fn calm696() { }
+fn calm697() { }
+fn calm698() { }
+fn calm699() { }
+fn calm700() { }
+fn calm701() { }
+fn calm702() { }
+fn calm703() { }
+fn calm704() { }
+fn calm705() { }
+fn calm706() { }
+fn calm707() { }
+fn calm708() { }
+fn calm709() { }
+fn calm710() { }
+fn calm711() { }
+fn calm712() { }
+fn calm713() { }
+fn calm714() { }
+fn calm715() { }
+fn calm716() { }
+fn calm717() { }
+fn calm718() { }
+fn calm719() { }
+fn calm720() { }
+fn calm721() { }
+fn calm722() { }
+fn calm723() { }
+fn calm724() { }
+fn calm725() { }
+fn calm726() { }
+fn calm727() { }
+fn calm728() { }
+fn calm729() { }
+fn calm730() { }
+fn calm731() { }
+fn calm732() { }
+fn calm733() { }
+fn calm734() { }
+fn calm735() { }
+fn calm736() { }
+fn calm737() { }
+fn calm738() { }
+fn calm739() { }
+fn calm740() { }
+fn calm741() { }
+fn calm742() { }
+fn calm743() { }
+fn calm744() { }
+fn calm745() { }
+fn calm746() { }
+fn calm747() { }
+fn calm748() { }
+fn calm749() { }
+fn calm750() { }
+fn calm751() { }
+fn calm752() { }
+fn calm753() { }
+fn calm754() { }
+fn calm755() { }
+fn calm756() { }
+fn calm757() { }
+fn calm758() { }
+fn calm759() { }
+fn calm760() { }
+fn calm761() { }
+fn calm762() { }
+fn calm763() { }
+fn calm764() { }
+fn calm765() { }
+fn calm766() { }
+fn calm767() { }
+fn calm768() { }
+fn calm769() { }
+fn calm770() { }
+fn calm771() { }
+fn calm772() { }
+fn calm773() { }
+fn calm774() { }
+fn calm775() { }
+fn calm776() { }
+fn calm777() { }
+fn calm778() { }
+fn calm779() { }
+fn calm780() { }
+fn calm781() { }
+fn calm782() { }
+fn calm783() { }
+fn calm784() { }
+fn calm785() { }
+fn calm786() { }
+fn calm787() { }
+fn calm788() { }
+fn calm789() { }
+fn calm790() { }
+fn calm791() { }
+fn calm792() { }
+fn calm793() { }
+fn calm794() { }
+fn calm795() { }
+fn calm796() { }
+fn calm797() { }
+fn calm798() { }
+fn calm799() { }
+fn calm800() { }
+fn calm801() { }
+fn calm802() { }
+fn calm803() { }
+fn calm804() { }
+fn calm805() { }
+fn calm806() { }
+fn calm807() { }
+fn calm808() { }
+fn calm809() { }
+fn calm810() { }
+fn calm811() { }
+fn calm812() { }
+fn calm813() { }
+fn calm814() { }
+fn calm815() { }
+fn calm816() { }
+fn calm817() { }
+fn calm818() { }
+fn calm819() { }
+fn calm820() { }
+fn calm821() { }
+fn calm822() { }
+fn calm823() { }
+fn calm824() { }
+fn calm825() { }
+fn calm826() { }
+fn calm827() { }
+fn calm828() { }
+fn calm829() { }
+fn calm830() { }
+fn calm831() { }
+fn calm832() { }
+fn calm833() { }
+fn calm834() { }
+fn calm835() { }
+fn calm836() { }
+fn calm837() { }
+fn calm838() { }
+fn calm839() { }
+fn calm840() { }
+fn calm841() { }
+fn calm842() { }
+fn calm843() { }
+fn calm844() { }
+fn calm845() { }
+fn calm846() { }
+fn calm847() { }
+fn calm848() { }
+fn calm849() { }
+fn calm850() { }
+fn calm851() { }
+fn calm852() { }
+fn calm853() { }
+fn calm854() { }
+fn calm855() { }
+fn calm856() { }
+fn calm857() { }
+fn calm858() { }
+fn calm859() { }
+fn calm860() { }
+fn calm861() { }
+fn calm862() { }
+fn calm863() { }
+fn calm864() { }
+fn calm865() { }
+fn calm866() { }
+fn calm867() { }
+fn calm868() { }
+fn calm869() { }
+fn calm870() { }
+fn calm871() { }
+fn calm872() { }
+fn calm873() { }
+fn calm874() { }
+fn calm875() { }
+fn calm876() { }
+fn calm877() { }
+fn calm878() { }
+fn calm879() { }
+fn calm880() { }
+fn calm881() { }
+fn calm882() { }
+fn calm883() { }
+fn calm884() { }
+fn calm885() { }
+fn calm886() { }
+fn calm887() { }
+fn calm888() { }
+fn calm889() { }
+fn calm890() { }
+fn calm891() { }
+fn calm892() { }
+fn calm893() { }
+fn calm894() { }
+fn calm895() { }
+fn calm896() { }
+fn calm897() { }
+fn calm898() { }
+fn calm899() { }
+fn calm900() { }
+fn calm901() { }
+fn calm902() { }
+fn calm903() { }
+fn calm904() { }
+fn calm905() { }
+fn calm906() { }
+fn calm907() { }
+fn calm908() { }
+fn calm909() { }
+fn calm910() { }
+fn calm911() { }
+fn calm912() { }
+fn calm913() { }
+fn calm914() { }
+fn calm915() { }
+fn calm916() { }
+fn calm917() { }
+fn calm918() { }
+fn calm919() { }
+fn calm920() { }
+fn calm921() { }
+fn calm922() { }
+fn calm923() { }
+fn calm924() { }
+fn calm925() { }
+fn calm926() { }
+fn calm927() { }
+fn calm928() { }
+fn calm929() { }
+fn calm930() { }
+fn calm931() { }
+fn calm932() { }
+fn calm933() { }
+fn calm934() { }
+fn calm935() { }
+fn calm936() { }
+fn calm937() { }
+fn calm938() { }
+fn calm939() { }
+fn calm940() { }
+fn calm941() { }
+fn calm942() { }
+fn calm943() { }
+fn calm944() { }
+fn calm945() { }
+fn calm946() { }
+fn calm947() { }
+fn calm948() { }
+fn calm949() { }
+fn calm950() { }
+fn calm951() { }
+fn calm952() { }
+fn calm953() { }
+fn calm954() { }
+fn calm955() { }
+fn calm956() { }
+fn calm957() { }
+fn calm958() { }
+fn calm959() { }
+fn calm960() { }
+fn calm961() { }
+fn calm962() { }
+fn calm963() { }
+fn calm964() { }
+fn calm965() { }
+fn calm966() { }
+fn calm967() { }
+fn calm968() { }
+fn calm969() { }
+fn calm970() { }
+fn calm971() { }
+fn calm972() { }
+fn calm973() { }
+fn calm974() { }
+fn calm975() { }
+fn calm976() { }
+fn calm977() { }
+fn calm978() { }
+fn calm979() { }
+fn calm980() { }
+fn calm981() { }
+fn calm982() { }
+fn calm983() { }
+fn calm984() { }
+fn calm985() { }
+fn calm986() { }
+fn calm987() { }
+fn calm988() { }
+fn calm989() { }
+fn calm990() { }
+fn calm991() { }
+fn calm992() { }
+fn calm993() { }
+fn calm994() { }
+fn calm995() { }
+fn calm996() { }
+fn calm997() { }
+fn calm998() { }
+fn calm999() { }
+fn calm1000() { }
+fn calm1001() { }
+fn calm1002() { }
+fn calm1003() { }
+fn calm1004() { }
+fn calm1005() { }
+fn calm1006() { }
+fn calm1007() { }
+fn calm1008() { }
+fn calm1009() { }
+fn calm1010() { }
+fn calm1011() { }
+fn calm1012() { }
+fn calm1013() { }
+fn calm1014() { }
+fn calm1015() { }
+fn calm1016() { }
+fn calm1017() { }
+fn calm1018() { }
+fn calm1019() { }
+fn calm1020() { }
+fn calm1021() { }
+fn calm1022() { }
+fn calm1023() { }
+fn calm1024() { }
+fn calm1025() { }
+fn calm1026() { }
+fn calm1027() { }
+fn calm1028() { }
+fn calm1029() { }
+fn pick(n: u64) {
+    let g = calm0
+    if n == 5000 { g = work }
+    if n == 1 { g = calm1 }
+    if n == 2 { g = calm2 }
+    if n == 3 { g = calm3 }
+    if n == 4 { g = calm4 }
+    if n == 5 { g = calm5 }
+    if n == 6 { g = calm6 }
+    if n == 7 { g = calm7 }
+    if n == 8 { g = calm8 }
+    if n == 9 { g = calm9 }
+    if n == 10 { g = calm10 }
+    if n == 11 { g = calm11 }
+    if n == 12 { g = calm12 }
+    if n == 13 { g = calm13 }
+    if n == 14 { g = calm14 }
+    if n == 15 { g = calm15 }
+    if n == 16 { g = calm16 }
+    if n == 17 { g = calm17 }
+    if n == 18 { g = calm18 }
+    if n == 19 { g = calm19 }
+    if n == 20 { g = calm20 }
+    if n == 21 { g = calm21 }
+    if n == 22 { g = calm22 }
+    if n == 23 { g = calm23 }
+    if n == 24 { g = calm24 }
+    if n == 25 { g = calm25 }
+    if n == 26 { g = calm26 }
+    if n == 27 { g = calm27 }
+    if n == 28 { g = calm28 }
+    if n == 29 { g = calm29 }
+    if n == 30 { g = calm30 }
+    if n == 31 { g = calm31 }
+    if n == 32 { g = calm32 }
+    if n == 33 { g = calm33 }
+    if n == 34 { g = calm34 }
+    if n == 35 { g = calm35 }
+    if n == 36 { g = calm36 }
+    if n == 37 { g = calm37 }
+    if n == 38 { g = calm38 }
+    if n == 39 { g = calm39 }
+    if n == 40 { g = calm40 }
+    if n == 41 { g = calm41 }
+    if n == 42 { g = calm42 }
+    if n == 43 { g = calm43 }
+    if n == 44 { g = calm44 }
+    if n == 45 { g = calm45 }
+    if n == 46 { g = calm46 }
+    if n == 47 { g = calm47 }
+    if n == 48 { g = calm48 }
+    if n == 49 { g = calm49 }
+    if n == 50 { g = calm50 }
+    if n == 51 { g = calm51 }
+    if n == 52 { g = calm52 }
+    if n == 53 { g = calm53 }
+    if n == 54 { g = calm54 }
+    if n == 55 { g = calm55 }
+    if n == 56 { g = calm56 }
+    if n == 57 { g = calm57 }
+    if n == 58 { g = calm58 }
+    if n == 59 { g = calm59 }
+    if n == 60 { g = calm60 }
+    if n == 61 { g = calm61 }
+    if n == 62 { g = calm62 }
+    if n == 63 { g = calm63 }
+    if n == 64 { g = calm64 }
+    if n == 65 { g = calm65 }
+    if n == 66 { g = calm66 }
+    if n == 67 { g = calm67 }
+    if n == 68 { g = calm68 }
+    if n == 69 { g = calm69 }
+    if n == 70 { g = calm70 }
+    if n == 71 { g = calm71 }
+    if n == 72 { g = calm72 }
+    if n == 73 { g = calm73 }
+    if n == 74 { g = calm74 }
+    if n == 75 { g = calm75 }
+    if n == 76 { g = calm76 }
+    if n == 77 { g = calm77 }
+    if n == 78 { g = calm78 }
+    if n == 79 { g = calm79 }
+    if n == 80 { g = calm80 }
+    if n == 81 { g = calm81 }
+    if n == 82 { g = calm82 }
+    if n == 83 { g = calm83 }
+    if n == 84 { g = calm84 }
+    if n == 85 { g = calm85 }
+    if n == 86 { g = calm86 }
+    if n == 87 { g = calm87 }
+    if n == 88 { g = calm88 }
+    if n == 89 { g = calm89 }
+    if n == 90 { g = calm90 }
+    if n == 91 { g = calm91 }
+    if n == 92 { g = calm92 }
+    if n == 93 { g = calm93 }
+    if n == 94 { g = calm94 }
+    if n == 95 { g = calm95 }
+    if n == 96 { g = calm96 }
+    if n == 97 { g = calm97 }
+    if n == 98 { g = calm98 }
+    if n == 99 { g = calm99 }
+    if n == 100 { g = calm100 }
+    if n == 101 { g = calm101 }
+    if n == 102 { g = calm102 }
+    if n == 103 { g = calm103 }
+    if n == 104 { g = calm104 }
+    if n == 105 { g = calm105 }
+    if n == 106 { g = calm106 }
+    if n == 107 { g = calm107 }
+    if n == 108 { g = calm108 }
+    if n == 109 { g = calm109 }
+    if n == 110 { g = calm110 }
+    if n == 111 { g = calm111 }
+    if n == 112 { g = calm112 }
+    if n == 113 { g = calm113 }
+    if n == 114 { g = calm114 }
+    if n == 115 { g = calm115 }
+    if n == 116 { g = calm116 }
+    if n == 117 { g = calm117 }
+    if n == 118 { g = calm118 }
+    if n == 119 { g = calm119 }
+    if n == 120 { g = calm120 }
+    if n == 121 { g = calm121 }
+    if n == 122 { g = calm122 }
+    if n == 123 { g = calm123 }
+    if n == 124 { g = calm124 }
+    if n == 125 { g = calm125 }
+    if n == 126 { g = calm126 }
+    if n == 127 { g = calm127 }
+    if n == 128 { g = calm128 }
+    if n == 129 { g = calm129 }
+    if n == 130 { g = calm130 }
+    if n == 131 { g = calm131 }
+    if n == 132 { g = calm132 }
+    if n == 133 { g = calm133 }
+    if n == 134 { g = calm134 }
+    if n == 135 { g = calm135 }
+    if n == 136 { g = calm136 }
+    if n == 137 { g = calm137 }
+    if n == 138 { g = calm138 }
+    if n == 139 { g = calm139 }
+    if n == 140 { g = calm140 }
+    if n == 141 { g = calm141 }
+    if n == 142 { g = calm142 }
+    if n == 143 { g = calm143 }
+    if n == 144 { g = calm144 }
+    if n == 145 { g = calm145 }
+    if n == 146 { g = calm146 }
+    if n == 147 { g = calm147 }
+    if n == 148 { g = calm148 }
+    if n == 149 { g = calm149 }
+    if n == 150 { g = calm150 }
+    if n == 151 { g = calm151 }
+    if n == 152 { g = calm152 }
+    if n == 153 { g = calm153 }
+    if n == 154 { g = calm154 }
+    if n == 155 { g = calm155 }
+    if n == 156 { g = calm156 }
+    if n == 157 { g = calm157 }
+    if n == 158 { g = calm158 }
+    if n == 159 { g = calm159 }
+    if n == 160 { g = calm160 }
+    if n == 161 { g = calm161 }
+    if n == 162 { g = calm162 }
+    if n == 163 { g = calm163 }
+    if n == 164 { g = calm164 }
+    if n == 165 { g = calm165 }
+    if n == 166 { g = calm166 }
+    if n == 167 { g = calm167 }
+    if n == 168 { g = calm168 }
+    if n == 169 { g = calm169 }
+    if n == 170 { g = calm170 }
+    if n == 171 { g = calm171 }
+    if n == 172 { g = calm172 }
+    if n == 173 { g = calm173 }
+    if n == 174 { g = calm174 }
+    if n == 175 { g = calm175 }
+    if n == 176 { g = calm176 }
+    if n == 177 { g = calm177 }
+    if n == 178 { g = calm178 }
+    if n == 179 { g = calm179 }
+    if n == 180 { g = calm180 }
+    if n == 181 { g = calm181 }
+    if n == 182 { g = calm182 }
+    if n == 183 { g = calm183 }
+    if n == 184 { g = calm184 }
+    if n == 185 { g = calm185 }
+    if n == 186 { g = calm186 }
+    if n == 187 { g = calm187 }
+    if n == 188 { g = calm188 }
+    if n == 189 { g = calm189 }
+    if n == 190 { g = calm190 }
+    if n == 191 { g = calm191 }
+    if n == 192 { g = calm192 }
+    if n == 193 { g = calm193 }
+    if n == 194 { g = calm194 }
+    if n == 195 { g = calm195 }
+    if n == 196 { g = calm196 }
+    if n == 197 { g = calm197 }
+    if n == 198 { g = calm198 }
+    if n == 199 { g = calm199 }
+    if n == 200 { g = calm200 }
+    if n == 201 { g = calm201 }
+    if n == 202 { g = calm202 }
+    if n == 203 { g = calm203 }
+    if n == 204 { g = calm204 }
+    if n == 205 { g = calm205 }
+    if n == 206 { g = calm206 }
+    if n == 207 { g = calm207 }
+    if n == 208 { g = calm208 }
+    if n == 209 { g = calm209 }
+    if n == 210 { g = calm210 }
+    if n == 211 { g = calm211 }
+    if n == 212 { g = calm212 }
+    if n == 213 { g = calm213 }
+    if n == 214 { g = calm214 }
+    if n == 215 { g = calm215 }
+    if n == 216 { g = calm216 }
+    if n == 217 { g = calm217 }
+    if n == 218 { g = calm218 }
+    if n == 219 { g = calm219 }
+    if n == 220 { g = calm220 }
+    if n == 221 { g = calm221 }
+    if n == 222 { g = calm222 }
+    if n == 223 { g = calm223 }
+    if n == 224 { g = calm224 }
+    if n == 225 { g = calm225 }
+    if n == 226 { g = calm226 }
+    if n == 227 { g = calm227 }
+    if n == 228 { g = calm228 }
+    if n == 229 { g = calm229 }
+    if n == 230 { g = calm230 }
+    if n == 231 { g = calm231 }
+    if n == 232 { g = calm232 }
+    if n == 233 { g = calm233 }
+    if n == 234 { g = calm234 }
+    if n == 235 { g = calm235 }
+    if n == 236 { g = calm236 }
+    if n == 237 { g = calm237 }
+    if n == 238 { g = calm238 }
+    if n == 239 { g = calm239 }
+    if n == 240 { g = calm240 }
+    if n == 241 { g = calm241 }
+    if n == 242 { g = calm242 }
+    if n == 243 { g = calm243 }
+    if n == 244 { g = calm244 }
+    if n == 245 { g = calm245 }
+    if n == 246 { g = calm246 }
+    if n == 247 { g = calm247 }
+    if n == 248 { g = calm248 }
+    if n == 249 { g = calm249 }
+    if n == 250 { g = calm250 }
+    if n == 251 { g = calm251 }
+    if n == 252 { g = calm252 }
+    if n == 253 { g = calm253 }
+    if n == 254 { g = calm254 }
+    if n == 255 { g = calm255 }
+    if n == 256 { g = calm256 }
+    if n == 257 { g = calm257 }
+    if n == 258 { g = calm258 }
+    if n == 259 { g = calm259 }
+    if n == 260 { g = calm260 }
+    if n == 261 { g = calm261 }
+    if n == 262 { g = calm262 }
+    if n == 263 { g = calm263 }
+    if n == 264 { g = calm264 }
+    if n == 265 { g = calm265 }
+    if n == 266 { g = calm266 }
+    if n == 267 { g = calm267 }
+    if n == 268 { g = calm268 }
+    if n == 269 { g = calm269 }
+    if n == 270 { g = calm270 }
+    if n == 271 { g = calm271 }
+    if n == 272 { g = calm272 }
+    if n == 273 { g = calm273 }
+    if n == 274 { g = calm274 }
+    if n == 275 { g = calm275 }
+    if n == 276 { g = calm276 }
+    if n == 277 { g = calm277 }
+    if n == 278 { g = calm278 }
+    if n == 279 { g = calm279 }
+    if n == 280 { g = calm280 }
+    if n == 281 { g = calm281 }
+    if n == 282 { g = calm282 }
+    if n == 283 { g = calm283 }
+    if n == 284 { g = calm284 }
+    if n == 285 { g = calm285 }
+    if n == 286 { g = calm286 }
+    if n == 287 { g = calm287 }
+    if n == 288 { g = calm288 }
+    if n == 289 { g = calm289 }
+    if n == 290 { g = calm290 }
+    if n == 291 { g = calm291 }
+    if n == 292 { g = calm292 }
+    if n == 293 { g = calm293 }
+    if n == 294 { g = calm294 }
+    if n == 295 { g = calm295 }
+    if n == 296 { g = calm296 }
+    if n == 297 { g = calm297 }
+    if n == 298 { g = calm298 }
+    if n == 299 { g = calm299 }
+    if n == 300 { g = calm300 }
+    if n == 301 { g = calm301 }
+    if n == 302 { g = calm302 }
+    if n == 303 { g = calm303 }
+    if n == 304 { g = calm304 }
+    if n == 305 { g = calm305 }
+    if n == 306 { g = calm306 }
+    if n == 307 { g = calm307 }
+    if n == 308 { g = calm308 }
+    if n == 309 { g = calm309 }
+    if n == 310 { g = calm310 }
+    if n == 311 { g = calm311 }
+    if n == 312 { g = calm312 }
+    if n == 313 { g = calm313 }
+    if n == 314 { g = calm314 }
+    if n == 315 { g = calm315 }
+    if n == 316 { g = calm316 }
+    if n == 317 { g = calm317 }
+    if n == 318 { g = calm318 }
+    if n == 319 { g = calm319 }
+    if n == 320 { g = calm320 }
+    if n == 321 { g = calm321 }
+    if n == 322 { g = calm322 }
+    if n == 323 { g = calm323 }
+    if n == 324 { g = calm324 }
+    if n == 325 { g = calm325 }
+    if n == 326 { g = calm326 }
+    if n == 327 { g = calm327 }
+    if n == 328 { g = calm328 }
+    if n == 329 { g = calm329 }
+    if n == 330 { g = calm330 }
+    if n == 331 { g = calm331 }
+    if n == 332 { g = calm332 }
+    if n == 333 { g = calm333 }
+    if n == 334 { g = calm334 }
+    if n == 335 { g = calm335 }
+    if n == 336 { g = calm336 }
+    if n == 337 { g = calm337 }
+    if n == 338 { g = calm338 }
+    if n == 339 { g = calm339 }
+    if n == 340 { g = calm340 }
+    if n == 341 { g = calm341 }
+    if n == 342 { g = calm342 }
+    if n == 343 { g = calm343 }
+    if n == 344 { g = calm344 }
+    if n == 345 { g = calm345 }
+    if n == 346 { g = calm346 }
+    if n == 347 { g = calm347 }
+    if n == 348 { g = calm348 }
+    if n == 349 { g = calm349 }
+    if n == 350 { g = calm350 }
+    if n == 351 { g = calm351 }
+    if n == 352 { g = calm352 }
+    if n == 353 { g = calm353 }
+    if n == 354 { g = calm354 }
+    if n == 355 { g = calm355 }
+    if n == 356 { g = calm356 }
+    if n == 357 { g = calm357 }
+    if n == 358 { g = calm358 }
+    if n == 359 { g = calm359 }
+    if n == 360 { g = calm360 }
+    if n == 361 { g = calm361 }
+    if n == 362 { g = calm362 }
+    if n == 363 { g = calm363 }
+    if n == 364 { g = calm364 }
+    if n == 365 { g = calm365 }
+    if n == 366 { g = calm366 }
+    if n == 367 { g = calm367 }
+    if n == 368 { g = calm368 }
+    if n == 369 { g = calm369 }
+    if n == 370 { g = calm370 }
+    if n == 371 { g = calm371 }
+    if n == 372 { g = calm372 }
+    if n == 373 { g = calm373 }
+    if n == 374 { g = calm374 }
+    if n == 375 { g = calm375 }
+    if n == 376 { g = calm376 }
+    if n == 377 { g = calm377 }
+    if n == 378 { g = calm378 }
+    if n == 379 { g = calm379 }
+    if n == 380 { g = calm380 }
+    if n == 381 { g = calm381 }
+    if n == 382 { g = calm382 }
+    if n == 383 { g = calm383 }
+    if n == 384 { g = calm384 }
+    if n == 385 { g = calm385 }
+    if n == 386 { g = calm386 }
+    if n == 387 { g = calm387 }
+    if n == 388 { g = calm388 }
+    if n == 389 { g = calm389 }
+    if n == 390 { g = calm390 }
+    if n == 391 { g = calm391 }
+    if n == 392 { g = calm392 }
+    if n == 393 { g = calm393 }
+    if n == 394 { g = calm394 }
+    if n == 395 { g = calm395 }
+    if n == 396 { g = calm396 }
+    if n == 397 { g = calm397 }
+    if n == 398 { g = calm398 }
+    if n == 399 { g = calm399 }
+    if n == 400 { g = calm400 }
+    if n == 401 { g = calm401 }
+    if n == 402 { g = calm402 }
+    if n == 403 { g = calm403 }
+    if n == 404 { g = calm404 }
+    if n == 405 { g = calm405 }
+    if n == 406 { g = calm406 }
+    if n == 407 { g = calm407 }
+    if n == 408 { g = calm408 }
+    if n == 409 { g = calm409 }
+    if n == 410 { g = calm410 }
+    if n == 411 { g = calm411 }
+    if n == 412 { g = calm412 }
+    if n == 413 { g = calm413 }
+    if n == 414 { g = calm414 }
+    if n == 415 { g = calm415 }
+    if n == 416 { g = calm416 }
+    if n == 417 { g = calm417 }
+    if n == 418 { g = calm418 }
+    if n == 419 { g = calm419 }
+    if n == 420 { g = calm420 }
+    if n == 421 { g = calm421 }
+    if n == 422 { g = calm422 }
+    if n == 423 { g = calm423 }
+    if n == 424 { g = calm424 }
+    if n == 425 { g = calm425 }
+    if n == 426 { g = calm426 }
+    if n == 427 { g = calm427 }
+    if n == 428 { g = calm428 }
+    if n == 429 { g = calm429 }
+    if n == 430 { g = calm430 }
+    if n == 431 { g = calm431 }
+    if n == 432 { g = calm432 }
+    if n == 433 { g = calm433 }
+    if n == 434 { g = calm434 }
+    if n == 435 { g = calm435 }
+    if n == 436 { g = calm436 }
+    if n == 437 { g = calm437 }
+    if n == 438 { g = calm438 }
+    if n == 439 { g = calm439 }
+    if n == 440 { g = calm440 }
+    if n == 441 { g = calm441 }
+    if n == 442 { g = calm442 }
+    if n == 443 { g = calm443 }
+    if n == 444 { g = calm444 }
+    if n == 445 { g = calm445 }
+    if n == 446 { g = calm446 }
+    if n == 447 { g = calm447 }
+    if n == 448 { g = calm448 }
+    if n == 449 { g = calm449 }
+    if n == 450 { g = calm450 }
+    if n == 451 { g = calm451 }
+    if n == 452 { g = calm452 }
+    if n == 453 { g = calm453 }
+    if n == 454 { g = calm454 }
+    if n == 455 { g = calm455 }
+    if n == 456 { g = calm456 }
+    if n == 457 { g = calm457 }
+    if n == 458 { g = calm458 }
+    if n == 459 { g = calm459 }
+    if n == 460 { g = calm460 }
+    if n == 461 { g = calm461 }
+    if n == 462 { g = calm462 }
+    if n == 463 { g = calm463 }
+    if n == 464 { g = calm464 }
+    if n == 465 { g = calm465 }
+    if n == 466 { g = calm466 }
+    if n == 467 { g = calm467 }
+    if n == 468 { g = calm468 }
+    if n == 469 { g = calm469 }
+    if n == 470 { g = calm470 }
+    if n == 471 { g = calm471 }
+    if n == 472 { g = calm472 }
+    if n == 473 { g = calm473 }
+    if n == 474 { g = calm474 }
+    if n == 475 { g = calm475 }
+    if n == 476 { g = calm476 }
+    if n == 477 { g = calm477 }
+    if n == 478 { g = calm478 }
+    if n == 479 { g = calm479 }
+    if n == 480 { g = calm480 }
+    if n == 481 { g = calm481 }
+    if n == 482 { g = calm482 }
+    if n == 483 { g = calm483 }
+    if n == 484 { g = calm484 }
+    if n == 485 { g = calm485 }
+    if n == 486 { g = calm486 }
+    if n == 487 { g = calm487 }
+    if n == 488 { g = calm488 }
+    if n == 489 { g = calm489 }
+    if n == 490 { g = calm490 }
+    if n == 491 { g = calm491 }
+    if n == 492 { g = calm492 }
+    if n == 493 { g = calm493 }
+    if n == 494 { g = calm494 }
+    if n == 495 { g = calm495 }
+    if n == 496 { g = calm496 }
+    if n == 497 { g = calm497 }
+    if n == 498 { g = calm498 }
+    if n == 499 { g = calm499 }
+    if n == 500 { g = calm500 }
+    if n == 501 { g = calm501 }
+    if n == 502 { g = calm502 }
+    if n == 503 { g = calm503 }
+    if n == 504 { g = calm504 }
+    if n == 505 { g = calm505 }
+    if n == 506 { g = calm506 }
+    if n == 507 { g = calm507 }
+    if n == 508 { g = calm508 }
+    if n == 509 { g = calm509 }
+    if n == 510 { g = calm510 }
+    if n == 511 { g = calm511 }
+    if n == 512 { g = calm512 }
+    if n == 513 { g = calm513 }
+    if n == 514 { g = calm514 }
+    if n == 515 { g = calm515 }
+    if n == 516 { g = calm516 }
+    if n == 517 { g = calm517 }
+    if n == 518 { g = calm518 }
+    if n == 519 { g = calm519 }
+    if n == 520 { g = calm520 }
+    if n == 521 { g = calm521 }
+    if n == 522 { g = calm522 }
+    if n == 523 { g = calm523 }
+    if n == 524 { g = calm524 }
+    if n == 525 { g = calm525 }
+    if n == 526 { g = calm526 }
+    if n == 527 { g = calm527 }
+    if n == 528 { g = calm528 }
+    if n == 529 { g = calm529 }
+    if n == 530 { g = calm530 }
+    if n == 531 { g = calm531 }
+    if n == 532 { g = calm532 }
+    if n == 533 { g = calm533 }
+    if n == 534 { g = calm534 }
+    if n == 535 { g = calm535 }
+    if n == 536 { g = calm536 }
+    if n == 537 { g = calm537 }
+    if n == 538 { g = calm538 }
+    if n == 539 { g = calm539 }
+    if n == 540 { g = calm540 }
+    if n == 541 { g = calm541 }
+    if n == 542 { g = calm542 }
+    if n == 543 { g = calm543 }
+    if n == 544 { g = calm544 }
+    if n == 545 { g = calm545 }
+    if n == 546 { g = calm546 }
+    if n == 547 { g = calm547 }
+    if n == 548 { g = calm548 }
+    if n == 549 { g = calm549 }
+    if n == 550 { g = calm550 }
+    if n == 551 { g = calm551 }
+    if n == 552 { g = calm552 }
+    if n == 553 { g = calm553 }
+    if n == 554 { g = calm554 }
+    if n == 555 { g = calm555 }
+    if n == 556 { g = calm556 }
+    if n == 557 { g = calm557 }
+    if n == 558 { g = calm558 }
+    if n == 559 { g = calm559 }
+    if n == 560 { g = calm560 }
+    if n == 561 { g = calm561 }
+    if n == 562 { g = calm562 }
+    if n == 563 { g = calm563 }
+    if n == 564 { g = calm564 }
+    if n == 565 { g = calm565 }
+    if n == 566 { g = calm566 }
+    if n == 567 { g = calm567 }
+    if n == 568 { g = calm568 }
+    if n == 569 { g = calm569 }
+    if n == 570 { g = calm570 }
+    if n == 571 { g = calm571 }
+    if n == 572 { g = calm572 }
+    if n == 573 { g = calm573 }
+    if n == 574 { g = calm574 }
+    if n == 575 { g = calm575 }
+    if n == 576 { g = calm576 }
+    if n == 577 { g = calm577 }
+    if n == 578 { g = calm578 }
+    if n == 579 { g = calm579 }
+    if n == 580 { g = calm580 }
+    if n == 581 { g = calm581 }
+    if n == 582 { g = calm582 }
+    if n == 583 { g = calm583 }
+    if n == 584 { g = calm584 }
+    if n == 585 { g = calm585 }
+    if n == 586 { g = calm586 }
+    if n == 587 { g = calm587 }
+    if n == 588 { g = calm588 }
+    if n == 589 { g = calm589 }
+    if n == 590 { g = calm590 }
+    if n == 591 { g = calm591 }
+    if n == 592 { g = calm592 }
+    if n == 593 { g = calm593 }
+    if n == 594 { g = calm594 }
+    if n == 595 { g = calm595 }
+    if n == 596 { g = calm596 }
+    if n == 597 { g = calm597 }
+    if n == 598 { g = calm598 }
+    if n == 599 { g = calm599 }
+    if n == 600 { g = calm600 }
+    if n == 601 { g = calm601 }
+    if n == 602 { g = calm602 }
+    if n == 603 { g = calm603 }
+    if n == 604 { g = calm604 }
+    if n == 605 { g = calm605 }
+    if n == 606 { g = calm606 }
+    if n == 607 { g = calm607 }
+    if n == 608 { g = calm608 }
+    if n == 609 { g = calm609 }
+    if n == 610 { g = calm610 }
+    if n == 611 { g = calm611 }
+    if n == 612 { g = calm612 }
+    if n == 613 { g = calm613 }
+    if n == 614 { g = calm614 }
+    if n == 615 { g = calm615 }
+    if n == 616 { g = calm616 }
+    if n == 617 { g = calm617 }
+    if n == 618 { g = calm618 }
+    if n == 619 { g = calm619 }
+    if n == 620 { g = calm620 }
+    if n == 621 { g = calm621 }
+    if n == 622 { g = calm622 }
+    if n == 623 { g = calm623 }
+    if n == 624 { g = calm624 }
+    if n == 625 { g = calm625 }
+    if n == 626 { g = calm626 }
+    if n == 627 { g = calm627 }
+    if n == 628 { g = calm628 }
+    if n == 629 { g = calm629 }
+    if n == 630 { g = calm630 }
+    if n == 631 { g = calm631 }
+    if n == 632 { g = calm632 }
+    if n == 633 { g = calm633 }
+    if n == 634 { g = calm634 }
+    if n == 635 { g = calm635 }
+    if n == 636 { g = calm636 }
+    if n == 637 { g = calm637 }
+    if n == 638 { g = calm638 }
+    if n == 639 { g = calm639 }
+    if n == 640 { g = calm640 }
+    if n == 641 { g = calm641 }
+    if n == 642 { g = calm642 }
+    if n == 643 { g = calm643 }
+    if n == 644 { g = calm644 }
+    if n == 645 { g = calm645 }
+    if n == 646 { g = calm646 }
+    if n == 647 { g = calm647 }
+    if n == 648 { g = calm648 }
+    if n == 649 { g = calm649 }
+    if n == 650 { g = calm650 }
+    if n == 651 { g = calm651 }
+    if n == 652 { g = calm652 }
+    if n == 653 { g = calm653 }
+    if n == 654 { g = calm654 }
+    if n == 655 { g = calm655 }
+    if n == 656 { g = calm656 }
+    if n == 657 { g = calm657 }
+    if n == 658 { g = calm658 }
+    if n == 659 { g = calm659 }
+    if n == 660 { g = calm660 }
+    if n == 661 { g = calm661 }
+    if n == 662 { g = calm662 }
+    if n == 663 { g = calm663 }
+    if n == 664 { g = calm664 }
+    if n == 665 { g = calm665 }
+    if n == 666 { g = calm666 }
+    if n == 667 { g = calm667 }
+    if n == 668 { g = calm668 }
+    if n == 669 { g = calm669 }
+    if n == 670 { g = calm670 }
+    if n == 671 { g = calm671 }
+    if n == 672 { g = calm672 }
+    if n == 673 { g = calm673 }
+    if n == 674 { g = calm674 }
+    if n == 675 { g = calm675 }
+    if n == 676 { g = calm676 }
+    if n == 677 { g = calm677 }
+    if n == 678 { g = calm678 }
+    if n == 679 { g = calm679 }
+    if n == 680 { g = calm680 }
+    if n == 681 { g = calm681 }
+    if n == 682 { g = calm682 }
+    if n == 683 { g = calm683 }
+    if n == 684 { g = calm684 }
+    if n == 685 { g = calm685 }
+    if n == 686 { g = calm686 }
+    if n == 687 { g = calm687 }
+    if n == 688 { g = calm688 }
+    if n == 689 { g = calm689 }
+    if n == 690 { g = calm690 }
+    if n == 691 { g = calm691 }
+    if n == 692 { g = calm692 }
+    if n == 693 { g = calm693 }
+    if n == 694 { g = calm694 }
+    if n == 695 { g = calm695 }
+    if n == 696 { g = calm696 }
+    if n == 697 { g = calm697 }
+    if n == 698 { g = calm698 }
+    if n == 699 { g = calm699 }
+    if n == 700 { g = calm700 }
+    if n == 701 { g = calm701 }
+    if n == 702 { g = calm702 }
+    if n == 703 { g = calm703 }
+    if n == 704 { g = calm704 }
+    if n == 705 { g = calm705 }
+    if n == 706 { g = calm706 }
+    if n == 707 { g = calm707 }
+    if n == 708 { g = calm708 }
+    if n == 709 { g = calm709 }
+    if n == 710 { g = calm710 }
+    if n == 711 { g = calm711 }
+    if n == 712 { g = calm712 }
+    if n == 713 { g = calm713 }
+    if n == 714 { g = calm714 }
+    if n == 715 { g = calm715 }
+    if n == 716 { g = calm716 }
+    if n == 717 { g = calm717 }
+    if n == 718 { g = calm718 }
+    if n == 719 { g = calm719 }
+    if n == 720 { g = calm720 }
+    if n == 721 { g = calm721 }
+    if n == 722 { g = calm722 }
+    if n == 723 { g = calm723 }
+    if n == 724 { g = calm724 }
+    if n == 725 { g = calm725 }
+    if n == 726 { g = calm726 }
+    if n == 727 { g = calm727 }
+    if n == 728 { g = calm728 }
+    if n == 729 { g = calm729 }
+    if n == 730 { g = calm730 }
+    if n == 731 { g = calm731 }
+    if n == 732 { g = calm732 }
+    if n == 733 { g = calm733 }
+    if n == 734 { g = calm734 }
+    if n == 735 { g = calm735 }
+    if n == 736 { g = calm736 }
+    if n == 737 { g = calm737 }
+    if n == 738 { g = calm738 }
+    if n == 739 { g = calm739 }
+    if n == 740 { g = calm740 }
+    if n == 741 { g = calm741 }
+    if n == 742 { g = calm742 }
+    if n == 743 { g = calm743 }
+    if n == 744 { g = calm744 }
+    if n == 745 { g = calm745 }
+    if n == 746 { g = calm746 }
+    if n == 747 { g = calm747 }
+    if n == 748 { g = calm748 }
+    if n == 749 { g = calm749 }
+    if n == 750 { g = calm750 }
+    if n == 751 { g = calm751 }
+    if n == 752 { g = calm752 }
+    if n == 753 { g = calm753 }
+    if n == 754 { g = calm754 }
+    if n == 755 { g = calm755 }
+    if n == 756 { g = calm756 }
+    if n == 757 { g = calm757 }
+    if n == 758 { g = calm758 }
+    if n == 759 { g = calm759 }
+    if n == 760 { g = calm760 }
+    if n == 761 { g = calm761 }
+    if n == 762 { g = calm762 }
+    if n == 763 { g = calm763 }
+    if n == 764 { g = calm764 }
+    if n == 765 { g = calm765 }
+    if n == 766 { g = calm766 }
+    if n == 767 { g = calm767 }
+    if n == 768 { g = calm768 }
+    if n == 769 { g = calm769 }
+    if n == 770 { g = calm770 }
+    if n == 771 { g = calm771 }
+    if n == 772 { g = calm772 }
+    if n == 773 { g = calm773 }
+    if n == 774 { g = calm774 }
+    if n == 775 { g = calm775 }
+    if n == 776 { g = calm776 }
+    if n == 777 { g = calm777 }
+    if n == 778 { g = calm778 }
+    if n == 779 { g = calm779 }
+    if n == 780 { g = calm780 }
+    if n == 781 { g = calm781 }
+    if n == 782 { g = calm782 }
+    if n == 783 { g = calm783 }
+    if n == 784 { g = calm784 }
+    if n == 785 { g = calm785 }
+    if n == 786 { g = calm786 }
+    if n == 787 { g = calm787 }
+    if n == 788 { g = calm788 }
+    if n == 789 { g = calm789 }
+    if n == 790 { g = calm790 }
+    if n == 791 { g = calm791 }
+    if n == 792 { g = calm792 }
+    if n == 793 { g = calm793 }
+    if n == 794 { g = calm794 }
+    if n == 795 { g = calm795 }
+    if n == 796 { g = calm796 }
+    if n == 797 { g = calm797 }
+    if n == 798 { g = calm798 }
+    if n == 799 { g = calm799 }
+    if n == 800 { g = calm800 }
+    if n == 801 { g = calm801 }
+    if n == 802 { g = calm802 }
+    if n == 803 { g = calm803 }
+    if n == 804 { g = calm804 }
+    if n == 805 { g = calm805 }
+    if n == 806 { g = calm806 }
+    if n == 807 { g = calm807 }
+    if n == 808 { g = calm808 }
+    if n == 809 { g = calm809 }
+    if n == 810 { g = calm810 }
+    if n == 811 { g = calm811 }
+    if n == 812 { g = calm812 }
+    if n == 813 { g = calm813 }
+    if n == 814 { g = calm814 }
+    if n == 815 { g = calm815 }
+    if n == 816 { g = calm816 }
+    if n == 817 { g = calm817 }
+    if n == 818 { g = calm818 }
+    if n == 819 { g = calm819 }
+    if n == 820 { g = calm820 }
+    if n == 821 { g = calm821 }
+    if n == 822 { g = calm822 }
+    if n == 823 { g = calm823 }
+    if n == 824 { g = calm824 }
+    if n == 825 { g = calm825 }
+    if n == 826 { g = calm826 }
+    if n == 827 { g = calm827 }
+    if n == 828 { g = calm828 }
+    if n == 829 { g = calm829 }
+    if n == 830 { g = calm830 }
+    if n == 831 { g = calm831 }
+    if n == 832 { g = calm832 }
+    if n == 833 { g = calm833 }
+    if n == 834 { g = calm834 }
+    if n == 835 { g = calm835 }
+    if n == 836 { g = calm836 }
+    if n == 837 { g = calm837 }
+    if n == 838 { g = calm838 }
+    if n == 839 { g = calm839 }
+    if n == 840 { g = calm840 }
+    if n == 841 { g = calm841 }
+    if n == 842 { g = calm842 }
+    if n == 843 { g = calm843 }
+    if n == 844 { g = calm844 }
+    if n == 845 { g = calm845 }
+    if n == 846 { g = calm846 }
+    if n == 847 { g = calm847 }
+    if n == 848 { g = calm848 }
+    if n == 849 { g = calm849 }
+    if n == 850 { g = calm850 }
+    if n == 851 { g = calm851 }
+    if n == 852 { g = calm852 }
+    if n == 853 { g = calm853 }
+    if n == 854 { g = calm854 }
+    if n == 855 { g = calm855 }
+    if n == 856 { g = calm856 }
+    if n == 857 { g = calm857 }
+    if n == 858 { g = calm858 }
+    if n == 859 { g = calm859 }
+    if n == 860 { g = calm860 }
+    if n == 861 { g = calm861 }
+    if n == 862 { g = calm862 }
+    if n == 863 { g = calm863 }
+    if n == 864 { g = calm864 }
+    if n == 865 { g = calm865 }
+    if n == 866 { g = calm866 }
+    if n == 867 { g = calm867 }
+    if n == 868 { g = calm868 }
+    if n == 869 { g = calm869 }
+    if n == 870 { g = calm870 }
+    if n == 871 { g = calm871 }
+    if n == 872 { g = calm872 }
+    if n == 873 { g = calm873 }
+    if n == 874 { g = calm874 }
+    if n == 875 { g = calm875 }
+    if n == 876 { g = calm876 }
+    if n == 877 { g = calm877 }
+    if n == 878 { g = calm878 }
+    if n == 879 { g = calm879 }
+    if n == 880 { g = calm880 }
+    if n == 881 { g = calm881 }
+    if n == 882 { g = calm882 }
+    if n == 883 { g = calm883 }
+    if n == 884 { g = calm884 }
+    if n == 885 { g = calm885 }
+    if n == 886 { g = calm886 }
+    if n == 887 { g = calm887 }
+    if n == 888 { g = calm888 }
+    if n == 889 { g = calm889 }
+    if n == 890 { g = calm890 }
+    if n == 891 { g = calm891 }
+    if n == 892 { g = calm892 }
+    if n == 893 { g = calm893 }
+    if n == 894 { g = calm894 }
+    if n == 895 { g = calm895 }
+    if n == 896 { g = calm896 }
+    if n == 897 { g = calm897 }
+    if n == 898 { g = calm898 }
+    if n == 899 { g = calm899 }
+    if n == 900 { g = calm900 }
+    if n == 901 { g = calm901 }
+    if n == 902 { g = calm902 }
+    if n == 903 { g = calm903 }
+    if n == 904 { g = calm904 }
+    if n == 905 { g = calm905 }
+    if n == 906 { g = calm906 }
+    if n == 907 { g = calm907 }
+    if n == 908 { g = calm908 }
+    if n == 909 { g = calm909 }
+    if n == 910 { g = calm910 }
+    if n == 911 { g = calm911 }
+    if n == 912 { g = calm912 }
+    if n == 913 { g = calm913 }
+    if n == 914 { g = calm914 }
+    if n == 915 { g = calm915 }
+    if n == 916 { g = calm916 }
+    if n == 917 { g = calm917 }
+    if n == 918 { g = calm918 }
+    if n == 919 { g = calm919 }
+    if n == 920 { g = calm920 }
+    if n == 921 { g = calm921 }
+    if n == 922 { g = calm922 }
+    if n == 923 { g = calm923 }
+    if n == 924 { g = calm924 }
+    if n == 925 { g = calm925 }
+    if n == 926 { g = calm926 }
+    if n == 927 { g = calm927 }
+    if n == 928 { g = calm928 }
+    if n == 929 { g = calm929 }
+    if n == 930 { g = calm930 }
+    if n == 931 { g = calm931 }
+    if n == 932 { g = calm932 }
+    if n == 933 { g = calm933 }
+    if n == 934 { g = calm934 }
+    if n == 935 { g = calm935 }
+    if n == 936 { g = calm936 }
+    if n == 937 { g = calm937 }
+    if n == 938 { g = calm938 }
+    if n == 939 { g = calm939 }
+    if n == 940 { g = calm940 }
+    if n == 941 { g = calm941 }
+    if n == 942 { g = calm942 }
+    if n == 943 { g = calm943 }
+    if n == 944 { g = calm944 }
+    if n == 945 { g = calm945 }
+    if n == 946 { g = calm946 }
+    if n == 947 { g = calm947 }
+    if n == 948 { g = calm948 }
+    if n == 949 { g = calm949 }
+    if n == 950 { g = calm950 }
+    if n == 951 { g = calm951 }
+    if n == 952 { g = calm952 }
+    if n == 953 { g = calm953 }
+    if n == 954 { g = calm954 }
+    if n == 955 { g = calm955 }
+    if n == 956 { g = calm956 }
+    if n == 957 { g = calm957 }
+    if n == 958 { g = calm958 }
+    if n == 959 { g = calm959 }
+    if n == 960 { g = calm960 }
+    if n == 961 { g = calm961 }
+    if n == 962 { g = calm962 }
+    if n == 963 { g = calm963 }
+    if n == 964 { g = calm964 }
+    if n == 965 { g = calm965 }
+    if n == 966 { g = calm966 }
+    if n == 967 { g = calm967 }
+    if n == 968 { g = calm968 }
+    if n == 969 { g = calm969 }
+    if n == 970 { g = calm970 }
+    if n == 971 { g = calm971 }
+    if n == 972 { g = calm972 }
+    if n == 973 { g = calm973 }
+    if n == 974 { g = calm974 }
+    if n == 975 { g = calm975 }
+    if n == 976 { g = calm976 }
+    if n == 977 { g = calm977 }
+    if n == 978 { g = calm978 }
+    if n == 979 { g = calm979 }
+    if n == 980 { g = calm980 }
+    if n == 981 { g = calm981 }
+    if n == 982 { g = calm982 }
+    if n == 983 { g = calm983 }
+    if n == 984 { g = calm984 }
+    if n == 985 { g = calm985 }
+    if n == 986 { g = calm986 }
+    if n == 987 { g = calm987 }
+    if n == 988 { g = calm988 }
+    if n == 989 { g = calm989 }
+    if n == 990 { g = calm990 }
+    if n == 991 { g = calm991 }
+    if n == 992 { g = calm992 }
+    if n == 993 { g = calm993 }
+    if n == 994 { g = calm994 }
+    if n == 995 { g = calm995 }
+    if n == 996 { g = calm996 }
+    if n == 997 { g = calm997 }
+    if n == 998 { g = calm998 }
+    if n == 999 { g = calm999 }
+    if n == 1000 { g = calm1000 }
+    if n == 1001 { g = calm1001 }
+    if n == 1002 { g = calm1002 }
+    if n == 1003 { g = calm1003 }
+    if n == 1004 { g = calm1004 }
+    if n == 1005 { g = calm1005 }
+    if n == 1006 { g = calm1006 }
+    if n == 1007 { g = calm1007 }
+    if n == 1008 { g = calm1008 }
+    if n == 1009 { g = calm1009 }
+    if n == 1010 { g = calm1010 }
+    if n == 1011 { g = calm1011 }
+    if n == 1012 { g = calm1012 }
+    if n == 1013 { g = calm1013 }
+    if n == 1014 { g = calm1014 }
+    if n == 1015 { g = calm1015 }
+    if n == 1016 { g = calm1016 }
+    if n == 1017 { g = calm1017 }
+    if n == 1018 { g = calm1018 }
+    if n == 1019 { g = calm1019 }
+    if n == 1020 { g = calm1020 }
+    if n == 1021 { g = calm1021 }
+    if n == 1022 { g = calm1022 }
+    if n == 1023 { g = calm1023 }
+    if n == 1024 { g = calm1024 }
+    if n == 1025 { g = calm1025 }
+    if n == 1026 { g = calm1026 }
+    if n == 1027 { g = calm1027 }
+    if n == 1028 { g = calm1028 }
+    if n == 1029 { g = calm1029 }
+    runa(g)
+}
+fn runa(f: fn() / Aux) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        f()
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Log { fn log(m) { resume(()) } } in {
+    pick(5000) } } }

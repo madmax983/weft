@@ -1017,3 +1017,40 @@ fn the_programs_of_this_file_check_with_the_ir_facts() {
         }
     }
 }
+
+/// A local that gets one of `n` function items in a chain of `if`s, the item
+/// `work` (it performs `Log`) first, and a call that gives the local to a
+/// parameter whose row does not allow `Log` (plan stage R0z WIDEN32).
+fn widen_items(n: usize) -> String {
+    let mut s = String::from("effect Log { fn log(m: i64) }\neffect Aux { fn aux() }\n");
+    s.push_str("fn work() { log(1) }\n");
+    for i in 0..n {
+        let _ = writeln!(s, "fn calm{i}() {{ }}");
+    }
+    s.push_str("fn runa(f: fn() / Aux) { f() }\n");
+    s.push_str("fn pick(n: u64) {\n    let g = calm0\n    if n == 0 { g = work }\n");
+    for i in 1..n {
+        let _ = writeln!(s, "    if n == {i} {{ g = calm{i} }}");
+    }
+    s.push_str("    runa(g)\n}\n");
+    s
+}
+
+/// A local with more function items than `FNS_MAX` widens to `Unknown`, and
+/// the widening keeps `work`: its row (or each effect) reaches W0705. Before
+/// WIDEN32 the join of the widened set reported no change, the local kept the
+/// last items only, and the IR pipeline accepted the program. With fewer items
+/// than the limit, the local keeps each item, so W0705 names `Log` only.
+#[test]
+fn widened_items_keep_each_effect() {
+    let max = weft_sema::analysis::domain::FNS_MAX;
+    for (n, exact) in [(40, true), (max + 8, false)] {
+        let src = widen_items(n);
+        let c = check_source("widen.wf", &src, ir());
+        let w: Vec<_> = c.diags.iter().filter(|d| d.code == "W0705").collect();
+        assert_eq!(w.len(), 1, "{n}: {:?}", c.diags);
+        let msg = &w[0].message;
+        assert!(msg.contains("Log"), "{n}: {msg}");
+        assert_eq!(!msg.contains("Async"), exact, "{n}: {msg}");
+    }
+}
