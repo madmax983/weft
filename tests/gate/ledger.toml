@@ -12619,9 +12619,10 @@ files = [
     "tests/gate/probes/fixes/r0z4c/a03_rest_row_bad.wf",
     "tests/gate/probes/fixes/r0z4c/a05_rest_clear_bad.wf",
     "tests/gate/probes/fixes/r0z4c/a11_if_k_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/b02_vec_two_runs_bad.wf",
 ]
 codes = ["W0301"]
-reason = "plan stage R0z Z4C-a: a kont region after a `multi` row of another handler. Both pipelines give W0301. The `ir` pipeline gives it at the read of the reference after the run (the line where the run faults), the old pipeline one line later (the end of the clause body). Main has `a02`, `a03` and `a11` in the fallback with the W0301 of the old pipeline; `a05` is in scope on main with the same line of the `ir` pipeline"
+reason = "plan stage R0z Z4C-a and Z4C-b: a kont region after a `multi` row of another handler. Both pipelines give W0301. The `ir` pipeline gives it at the read of the reference after the run (the line where the run faults), the old pipeline one line later (the end of the clause body). Main has `a02`, `a03`, `a11` and `b02` (the closure in a `Vec` of the clause, Z4C-b) in the fallback with the W0301 of the old pipeline; `a05` is in scope on main with the same line of the `ir` pipeline"
 stage = "R0z"
 
 [[entry]]
@@ -12650,6 +12651,19 @@ class = "sig"
 parts = ["multi", "reach_repeats", "reaches"]
 files = ["tests/gate/probes/fixes/r0z4c/a09_field_row_ok.wf"]
 reason = "`multi` of a run of a function value that the body reads from a field (`let k = h.f`), in scope after plan stage R0z Z4C-a. The old inference marks the function `multi`. The `ir` summary has the run as a kont region of the clause (a resume point), so no unknown function value runs: `sig::to_effect_sig` gives `multi` only for an unknown function value in the body. The rows `reaches` and `reach_repeats` of `run` come from the same region"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["multi", "reach_repeats", "reaches"]
+files = [
+    "tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/fd2_v3_vec_of_closures.wf",
+    "tests/gate/probes/fixes/r0z4/rev_w01_vec_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/b0*.wf",
+    "tests/gate/probes/fixes/r0z4c/s01_vec_byref_bad.wf",
+    "tests/gate/probes/fixes/r0z4c/s04_vec_outer_bad.wf",
+]
+reason = "`multi` of a run of a function value that the body copies from an element of a `Vec` (`let k = v[0]`), in scope after plan stage R0z Z4C-b (row 87). The old inference marks the function `multi`. The `ir` summary has the run as a kont region of the clause with a slot (a resume point), so no unknown function value runs: `sig::to_effect_sig` gives `multi` only for an unknown function value in the body. The `ir` signature is the signature of the direct form (row 86 `fd2_v2_closure_resume`). The rows `reaches` and `reach_repeats` come from the same region. `s01` and `s04` (rejected, in scope on main too) have the same difference"
 stage = "R0z"
 
 [[entry]]

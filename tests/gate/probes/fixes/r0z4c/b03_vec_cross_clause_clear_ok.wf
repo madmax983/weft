@@ -1,0 +1,25 @@
+// Plan stage R0z Z4C-b (ok): a cross-copy form of `a16` with the closure in a Vec. Copy 1
+// clears the vector of main; copy 2 runs the element and reads the reference that it took
+// before the row. In scope, no error.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run(w: &Vec<u64>) -> u64 / Choice, mut(w) {
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let p = &w[0]
+            let b = choose()
+            let k = v[0]
+            if b { w.clear()
+                0 } else { k(10) + 1 }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(&w))
+    print(out)
+}

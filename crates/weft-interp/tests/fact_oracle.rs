@@ -2662,8 +2662,8 @@ fn a_copied_clause_frame_with_no_region_of_its_resume_fails_a4() {
     assert!(n >= 3, "{n}");
 }
 
-/// The probes of plan stage R0z Z4C-a (`fixes/r0z4c`) and row 86 of the
-/// census: each clean probe in scope passes the fact oracle with the clause
+/// The probes of plan stage R0z Z4C-a and Z4C-b (`fixes/r0z4c`) and rows 86
+/// and 87 of the census: each clean probe in scope passes the fact oracle with the clause
 /// oracle. A5 checks the clauses (also by copies), and A4 makes waits of
 /// copied clause frames at the `Resume` of a kont region (stage O95b).
 #[test]
@@ -2673,6 +2673,11 @@ fn the_probes_of_the_kont_regions_of_the_new_class_pass_the_fact_oracle() {
     paths.push(
         root.join("verify/s5/R2c: effects, continuations, on abort and drops/p")
             .join("fd2_v2_closure_resume.wf"),
+    );
+    // Row 87 (plan stage R0z Z4C-b): a closure in a `Vec` of the clause.
+    paths.push(
+        root.join("verify/s5/R2c: effects, continuations, on abort and drops/p")
+            .join("fd2_v3_vec_of_closures.wf"),
     );
     let mut checked = 0;
     let (mut clause, mut waits) = (0, 0);
@@ -2705,22 +2710,36 @@ fn the_probes_of_the_kont_regions_of_the_new_class_pass_the_fact_oracle() {
 /// frame-list check of the kont region fails.
 #[test]
 fn a_kont_region_in_a_copy_with_no_capture_copies_fails_the_kont_check() {
+    // Row 86, and row 87 (plan stage R0z Z4C-b: the closure is in the
+    // buffer of a `Vec` of the copied frame).
+    for name in ["fd2_v2_closure_resume.wf", "fd2_v3_vec_of_closures.wf"] {
+        no_capture_copies_fails(name);
+    }
+}
+
+/// The mutation of [`a_kont_region_in_a_copy_with_no_capture_copies_fails_the_kont_check`]
+/// on the program `name` of the directory of rows 86 and 87.
+fn no_capture_copies_fails(name: &str) {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p")
-        .join("fd2_v2_closure_resume.wf");
+        .join(name);
     let c = check(&fs::read_to_string(&p).unwrap());
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(
+        c.ir.as_ref().is_some_and(|ir| ir.ok()),
+        "{name}: {:?}",
+        c.diags
+    );
     let r = run_main(&c, &opts());
-    assert!(r.is_ok(), "{:?}", r.err().map(|e| e.message));
+    assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
     let o = RunOptions {
         no_capture_copies: true,
         ..opts()
     };
     let m = match run_main(&c, &o) {
-        Ok(_) => panic!("the run with no capture copies passes"),
+        Ok(_) => panic!("{name}: the run with no capture copies passes"),
         Err(e) => e.message,
     };
-    assert!(m.contains("kont region"), "{m}");
+    assert!(m.contains("kont region"), "{name}: {m}");
 }
 
 /// A4 at a kont region of the new class (plan stage R0z Z4C-a), the
@@ -2752,6 +2771,8 @@ fn a_kont_region_of_the_new_class_with_no_region_of_its_resume_fails_a4() {
         "a01_row_ref_ok.wf",
         "a02_two_runs_shared_ok.wf",
         "a03_rest_row_ok.wf",
+        "b01_vec_ref_ok.wf",
+        "b02_vec_two_runs_ok.wf",
     ] {
         assert!(failed.iter().any(|f| f == name), "{name}: {failed:?}");
     }

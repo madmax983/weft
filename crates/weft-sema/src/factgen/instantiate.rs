@@ -3909,7 +3909,13 @@ impl Inst<'_> {
         l: LocalId,
         (moves, except): (bool, Option<(BlockId, usize)>),
     ) -> Option<RunPlan> {
-        let w = self.walk_from(b, l, except)?;
+        // A value of a heap slot of the clause (plan stage R0z Z4C-b): the
+        // walk of the slot (plan stage R0z Z3b) with one closure id
+        // (R-KSLOT-ONE).
+        let w = self.walk_from(b, l, except).or_else(|| {
+            let (w, also) = self.walk_slot((b, k), l, except)?;
+            also.is_empty().then_some(w)
+        })?;
         if w.jumped {
             return None;
         }
@@ -3935,6 +3941,10 @@ impl Inst<'_> {
         let [ki] = konts.as_slice() else {
             return None;
         };
+        // R-KSLOT-CAPS and R-KSLOT-QUIET (plan stage R0z Z4C-b).
+        if w.slot.is_some() && (decl.captures.len() != 1 || !self.kslot_quiet(decl)) {
+            return None;
+        }
         let (h, kcb, multi) = crate::analysis::clause::kont_handler(
             &self.p,
             decl.maker,
@@ -4000,6 +4010,50 @@ impl Inst<'_> {
         }
         plan.kont = Some(ki);
         Some(plan)
+    }
+
+    /// R-KSLOT-QUIET (plan stage R0z Z4C-b): true if the code of closure
+    /// `decl` (its body and the bodies inside it) performs no operation with
+    /// a function value or a reference in an argument or in the result
+    /// ([`risky_op`]), calls no function value, and calls no function that
+    /// can perform such an operation (`Needs::any`) or whose code can perform
+    /// each effect (`Needs::unknown`). The facts of a clause join the values
+    /// of its parameters over its nodes (issue #79). With this rule no region
+    /// of a slot gives such a value to a clause, so two regions of one slot
+    /// need no slot filter (the kont mode has no R-SLOT-JOIN).
+    fn kslot_quiet(&self, decl: &weft_ir::ClosureDecl) -> bool {
+        std::iter::once(decl.body)
+            .chain(inner_bodies(&self.p, decl.body))
+            .all(|x| {
+                let Some(xb) = self.p.body(x) else {
+                    return false;
+                };
+                xb.blocks.iter().all(|blk| match &blk.term.kind {
+                    TermKind::Perform {
+                        cap: CapOperand::Row(e),
+                        op,
+                        ..
+                    } => !risky_op(&self.tys, *e, *op).0,
+                    TermKind::Perform {
+                        cap: CapOperand::Local(q),
+                        op,
+                        ..
+                    } => weft_ir::print::cap_effect(&self.p, &self.tys, xb, q)
+                        .is_some_and(|e| !risky_op(&self.tys, e, *op).0),
+                    TermKind::Call {
+                        callee: Callee::Value(_),
+                        ..
+                    } => false,
+                    TermKind::Call {
+                        callee: Callee::Fn(g, _),
+                        ..
+                    } => {
+                        self.needs.any.get(g).is_none_or(BTreeSet::is_empty)
+                            && !self.needs.unknown.contains(g)
+                    }
+                    _ => true,
+                })
+            })
     }
 
     /// True if a gate of main refuses the kont region of a clause of handler

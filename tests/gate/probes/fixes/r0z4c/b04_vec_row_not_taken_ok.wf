@@ -1,0 +1,27 @@
+// Plan stage R0z Z4C-b (ok): the row of the other handler is on a branch that the run does not take (the A4 target of a slot region).
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run(n: u64) -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let p = &w[0]
+            let b = if n > 5 { choose() } else { false }
+            let k = v[0]
+            let a = if b { 0 } else { k(10) }
+            a
+        }
+    } in {
+        let x = pick()
+        if x == 10 { w.clear() }
+        x
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in out.push(run(1))
+    print(out)
+}
