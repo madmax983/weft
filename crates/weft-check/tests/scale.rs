@@ -1054,3 +1054,34 @@ fn widened_items_keep_each_effect() {
         assert_eq!(!msg.contains("Async"), exact, "{n}: {msg}");
     }
 }
+
+/// A loop that adds one function item at each visit of its head: `s = (s.f)()`
+/// through a ring of `n` items. The head widens the items to `Unknown` after
+/// `roots_after` visits (rule 6 of `analysis::widen`, plan stage R0z WIDEN32),
+/// so the IR facts check the program in a bound of visits that does not depend
+/// on `FNS_MAX`. Without rule 6 the head needed about `n` visits and the
+/// program left the scope ("a loop that the widening does not end").
+#[test]
+fn a_loop_that_adds_an_item_at_each_visit_stays_in_scope() {
+    let n = 120;
+    let mut src = String::from("struct S { f: fn() -> S }\n");
+    for i in 0..n {
+        let _ = writeln!(src, "fn s{i}() -> S {{ S {{ f: s{} }} }}", (i + 1) % n);
+    }
+    src.push_str(
+        "fn walk(k: u64) {\n    let s = s0()\n    let i = 0\n    while i < k {\n        let g = s.f\n        s = g()\n        i = i + 1\n    }\n}\n",
+    );
+    let c = check_source("ring.wf", &src, ir());
+    assert!(
+        c.analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope),
+        "{:?}",
+        c.analysis
+            .ir_scope
+            .as_ref()
+            .and_then(|s| s.fallback.clone())
+    );
+    assert!(c.ok(), "{:?}", c.diags);
+}

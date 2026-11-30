@@ -9575,6 +9575,15 @@ WIDEN32 as built (the widening of a local past 32 items; after MADE-SITE; the pr
   performs the effect). Now such a value keeps each item and its row. Past 1024 items the
   value widens, and part 1 keeps `Unknown` (`f1_widen_past_limit_bad`, the scale test
   `widened_items_keep_each_effect`).
+- The fix, part 3 (the review of round 1). A loop head that gets one new item at each
+  visit (`s = (s.f)()` through a ring of items) needed about one visit for each item, past
+  `widen::visit_bound`, so with `FNS_MAX` 1024 such a program left the scope ("a loop that
+  the widening does not end"). Rule 6 of `analysis::widen`: after `roots_after` visits, a
+  value of a local or a heap slot that gets a new item loses its items for `Unknown`
+  (`State::widen_new_items`). The scale test `a_loop_that_adds_an_item_at_each_visit_stays_in_scope`;
+  the probes `g1_loop_adds_items_bad` (rejected, the run faults) and
+  `g1_loop_adds_items_widened_fp` (a false W0301 of the widened loop, as on main: a cost of
+  the bound of the visits).
 - Probes (`r0zwiden32/`): `a1_widen2`, `a1_widen`, `a2_widen2`, `a7`, `u5` and `f1` are
   rejected (main accepts `a1_widen2`, `a2_widen2`, `a7` and `f1`; each run faults);
   `u5c`, `a1_widen2_calm` and `a7_widen_ret_calm` are accepted and run clean (main gives

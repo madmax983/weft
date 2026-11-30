@@ -1,0 +1,142 @@
+// A loop that adds one function item at each visit (plan stage R0z WIDEN32, rule 6
+// of the loop-head widening): the head widens the items to `Unknown` after
+// `roots_after` visits, so the IR facts check the program.
+effect Log { fn log(m: i64) }
+struct S { f: fn() -> S }
+fn s0() -> S { S { f: s1 } }
+fn s1() -> S { S { f: s2 } }
+fn s2() -> S { S { f: s3 } }
+fn s3() -> S { S { f: s4 } }
+fn s4() -> S { S { f: s5 } }
+fn s5() -> S { S { f: s6 } }
+fn s6() -> S { S { f: s7 } }
+fn s7() -> S { S { f: s8 } }
+fn s8() -> S { S { f: s9 } }
+fn s9() -> S { S { f: s10 } }
+fn s10() -> S { S { f: s11 } }
+fn s11() -> S { S { f: s12 } }
+fn s12() -> S { S { f: s13 } }
+fn s13() -> S { S { f: s14 } }
+fn s14() -> S { S { f: s15 } }
+fn s15() -> S { S { f: s16 } }
+fn s16() -> S { S { f: s17 } }
+fn s17() -> S { S { f: s18 } }
+fn s18() -> S { S { f: s19 } }
+fn s19() -> S { S { f: s20 } }
+fn s20() -> S { S { f: s21 } }
+fn s21() -> S { S { f: s22 } }
+fn s22() -> S { S { f: s23 } }
+fn s23() -> S { S { f: s24 } }
+fn s24() -> S { S { f: s25 } }
+fn s25() -> S { S { f: s26 } }
+fn s26() -> S { S { f: s27 } }
+fn s27() -> S { S { f: s28 } }
+fn s28() -> S { S { f: s29 } }
+fn s29() -> S { S { f: s30 } }
+fn s30() -> S { S { f: s31 } }
+fn s31() -> S { S { f: s32 } }
+fn s32() -> S { S { f: s33 } }
+fn s33() -> S { S { f: s34 } }
+fn s34() -> S { S { f: s35 } }
+fn s35() -> S { S { f: s36 } }
+fn s36() -> S { S { f: s37 } }
+fn s37() -> S { S { f: s38 } }
+fn s38() -> S { S { f: s39 } }
+fn s39() -> S { S { f: s40 } }
+fn s40() -> S { S { f: s41 } }
+fn s41() -> S { S { f: s42 } }
+fn s42() -> S { S { f: s43 } }
+fn s43() -> S { S { f: s44 } }
+fn s44() -> S { S { f: s45 } }
+fn s45() -> S { S { f: s46 } }
+fn s46() -> S { S { f: s47 } }
+fn s47() -> S { S { f: s48 } }
+fn s48() -> S { S { f: s49 } }
+fn s49() -> S { S { f: s50 } }
+fn s50() -> S { S { f: s51 } }
+fn s51() -> S { S { f: s52 } }
+fn s52() -> S { S { f: s53 } }
+fn s53() -> S { S { f: s54 } }
+fn s54() -> S { S { f: s55 } }
+fn s55() -> S { S { f: s56 } }
+fn s56() -> S { S { f: s57 } }
+fn s57() -> S { S { f: s58 } }
+fn s58() -> S { S { f: s59 } }
+fn s59() -> S { S { f: s60 } }
+fn s60() -> S { S { f: s61 } }
+fn s61() -> S { S { f: s62 } }
+fn s62() -> S { S { f: s63 } }
+fn s63() -> S { S { f: s64 } }
+fn s64() -> S { S { f: s65 } }
+fn s65() -> S { S { f: s66 } }
+fn s66() -> S { S { f: s67 } }
+fn s67() -> S { S { f: s68 } }
+fn s68() -> S { S { f: s69 } }
+fn s69() -> S { S { f: s70 } }
+fn s70() -> S { S { f: s71 } }
+fn s71() -> S { S { f: s72 } }
+fn s72() -> S { S { f: s73 } }
+fn s73() -> S { S { f: s74 } }
+fn s74() -> S { S { f: s75 } }
+fn s75() -> S { S { f: s76 } }
+fn s76() -> S { S { f: s77 } }
+fn s77() -> S { S { f: s78 } }
+fn s78() -> S { S { f: s79 } }
+fn s79() -> S { S { f: s80 } }
+fn s80() -> S { S { f: s81 } }
+fn s81() -> S { S { f: s82 } }
+fn s82() -> S { S { f: s83 } }
+fn s83() -> S { S { f: s84 } }
+fn s84() -> S { S { f: s85 } }
+fn s85() -> S { S { f: s86 } }
+fn s86() -> S { S { f: s87 } }
+fn s87() -> S { S { f: s88 } }
+fn s88() -> S { S { f: s89 } }
+fn s89() -> S { S { f: s90 } }
+fn s90() -> S { S { f: s91 } }
+fn s91() -> S { S { f: s92 } }
+fn s92() -> S { S { f: s93 } }
+fn s93() -> S { S { f: s94 } }
+fn s94() -> S { S { f: s95 } }
+fn s95() -> S { S { f: s96 } }
+fn s96() -> S { S { f: s97 } }
+fn s97() -> S { S { f: s98 } }
+fn s98() -> S { S { f: s99 } }
+fn s99() -> S { S { f: s100 } }
+fn s100() -> S { S { f: s101 } }
+fn s101() -> S { S { f: s102 } }
+fn s102() -> S { S { f: s103 } }
+fn s103() -> S { S { f: s104 } }
+fn s104() -> S { S { f: s105 } }
+fn s105() -> S { S { f: s106 } }
+fn s106() -> S { S { f: s107 } }
+fn s107() -> S { S { f: s108 } }
+fn s108() -> S { S { f: s109 } }
+fn s109() -> S { S { f: s110 } }
+fn s110() -> S { S { f: s111 } }
+fn s111() -> S { S { f: s112 } }
+fn s112() -> S { S { f: s113 } }
+fn s113() -> S { S { f: s114 } }
+fn s114() -> S { S { f: s115 } }
+fn s115() -> S { S { f: s116 } }
+fn s116() -> S { S { f: s117 } }
+fn s117() -> S { S { f: s118 } }
+fn s118() -> S { S { f: s119 } }
+fn s119() -> S { S { f: last } }
+fn last() -> S { log(1); S { f: s0 } }
+fn walk(k: u64) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let s = s0()
+        let i = 0
+        while i < k {
+            let g = s.f
+            s = g()
+            i = i + 1
+        }
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { walk(200) } }

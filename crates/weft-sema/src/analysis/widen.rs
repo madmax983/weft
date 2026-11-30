@@ -29,6 +29,11 @@
 //!    (`Tree::limit_depth`, stage R0c). A loop that builds a value of a
 //!    recursive type (`l = Cons(i, l)`) gives a value one level deeper at
 //!    each visit; with this rule the depth of the values is finite.
+//! 6. After [`roots_after`] visits, a value of a local or a heap slot that
+//!    gets a new function item loses its items for `FnVal::Unknown`
+//!    (`State::widen_new_items`, stage R0z WIDEN32). `Unknown` holds each
+//!    item, so the result is sound, and the visits stay in [`visit_bound`]
+//!    with a large `FNS_MAX`.
 //!
 //! The places of each heap slot (a value stored behind a reference
 //! parameter) widen with the same rules.
@@ -674,6 +679,13 @@ pub fn widen(
     let to_root = head.visits > roots_after(locals);
     // Rule 5: the depth of the values is finite.
     st.limit_depth(DEPTH_MAX);
+    // Rule 6 (plan stage R0z WIDEN32): after `roots_after` visits, a value that
+    // gets a new function item loses its items for `Unknown`. A value can keep
+    // up to `FNS_MAX` (1024) items, so the bound of the visits must not wait for
+    // that widening: a loop that adds one item at each visit ends here.
+    if to_root {
+        st.widen_new_items(old);
+    }
     let known = old.places();
     let empty = BTreeSet::new();
     for (k, _) in st.places() {
