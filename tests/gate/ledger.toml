@@ -12811,6 +12811,8 @@ reason = "stage R0z P-OP follow-up: the nested callee `run2` serves `other` arou
 signed_by = "review agent, stage R0z P-OP follow-up (gate lens): e12_nested_handler_serves_other_ok is clean under ir (old pipeline W0301); oracle seeds 1-4 x workers 1,2,4: 12/12 clean; twin (leaf performs `log`): ir W0301, oracle fault 12/12."
 stage = "R0z P-OP"
 
+[[entry]]
+class = "changed"
 files = [
     "tests/gate/probes/fixes/r0zaggt/a02_tuple_part_join_bad.wf",
     "tests/gate/probes/fixes/r0zaggt/a04_struct_field_join_bad.wf",
