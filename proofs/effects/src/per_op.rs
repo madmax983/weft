@@ -17,6 +17,14 @@
 //!   the walk visits, or a call that gives each function value parameter
 //!   its own value again, `frames::same_params`).
 //!
+//! * `lemma_local_multi_no_caller_row`: a `multi` operation that a local
+//!   handler serves does not reach a handler of a caller.
+//!
+//! A call of the top function of a walk (also through callees) that gives
+//! each function value parameter a copy of itself again is the same
+//! recursion (`frames::same_as_top`): `lemma_recursion_adds_nothing` holds
+//! for it too.
+//!
 //! The model: an operation is an `int`. `passes` is the set of operations
 //! that the handlers around the recursive call pass on to the caller.
 
@@ -110,6 +118,29 @@ pub proof fn lemma_param_run_sound(arg: Set<int>, passes: Set<int>, performed: S
     ensures
         kept(Some(arg.intersect(passes)), o),
 {
+}
+
+/// A run node gets the re-entry edges of a handler of a caller only if a
+/// `multi` operation of an applied summary can reach a handler of a caller
+/// (`transfer::multi_served_here`, the P-OP follow-up). `served` is the set
+/// of operations that a local handler around the node serves with no pass
+/// on. If each `multi` operation that the value performs is in it, no
+/// `multi` operation reaches a caller, so the edges of a caller are not
+/// needed (the local re-entry edges stay).
+pub proof fn lemma_local_multi_no_caller_row(
+    performed: Set<int>,
+    multi: Set<int>,
+    served: Set<int>,
+    o: int,
+)
+    requires
+        forall|x: int| performed.contains(x) && multi.contains(x) ==> #[trigger] served.contains(x),
+        performed.contains(o),
+        multi.contains(o),
+    ensures
+        !performed.difference(served).intersect(multi).contains(o),
+{
+    assert(served.contains(o));
 }
 
 } // verus!

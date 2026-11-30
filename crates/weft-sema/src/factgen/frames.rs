@@ -1442,7 +1442,62 @@ pub fn call_row_ops(p: &Program, tys: &TyTable, body: BodyId, t: &TermKind) -> O
         let mut seen = std::collections::BTreeSet::new();
         operand_row_ops(p, tys, body, o, &mut seen, 0)
     };
-    fn_ops_walk(p, tys, *g, &mut visiting, Some(&mut arg_ops))
+    let same = |i: u32| Some(i);
+    fn_ops_walk(
+        p,
+        tys,
+        *g,
+        &mut visiting,
+        Some(&mut arg_ops),
+        0,
+        Some((*g, &same)),
+    )
+}
+
+/// The top function of a walk of [`call_row_ops`], and for each parameter of
+/// the function that the walk is in, the parameter of the top function that
+/// it is a copy of (no code writes either).
+type TopSrc<'a> = (weft_ir::FnId, &'a dyn Fn(u32) -> Option<u32>);
+
+/// True if call `t` of body `bid` (a body of a function with root body
+/// `root`) calls the top function `top` of the walk and gives each of its
+/// parameters whose type can hold a function value a copy of that same
+/// parameter of the first call (`src`). Such a call runs only the values
+/// that the first call runs ([`same_params`] through callees).
+fn same_as_top(
+    p: &Program,
+    tys: &TyTable,
+    top: weft_ir::FnId,
+    root: BodyId,
+    bid: BodyId,
+    t: &TermKind,
+    src: &dyn Fn(u32) -> Option<u32>,
+) -> bool {
+    let (TermKind::Call { args, .. }, Some(d)) = (t, p.fns.get(top.index())) else {
+        return false;
+    };
+    args.len() == d.params.len()
+        && args.iter().zip(&d.params).enumerate().all(|(j, (a, ty))| {
+            !crate::props::ir_has_fns(tys, *ty)
+                || stable_param(p, root, bid, a)
+                    .and_then(src)
+                    .is_some_and(|i| Some(i) == u32::try_from(j).ok())
+        })
+}
+
+/// The most levels of callees that [`fn_ops_walk`] walks with the values
+/// of their parameters.
+const HOOK_DEPTH: usize = 8;
+
+/// True if call `t` of body `bid` (a body of the function with root body
+/// `root`) gives a callee a parameter of that function that no code writes
+/// ([`stable_param`]): [`fn_ops_walk`] walks the callee with the values of
+/// its arguments.
+fn passes_param(p: &Program, root: BodyId, bid: BodyId, t: &TermKind) -> bool {
+    let TermKind::Call { args, .. } = t else {
+        return false;
+    };
+    args.iter().any(|a| stable_param(p, root, bid, a).is_some())
 }
 
 /// True if call `t` of body `bid` (a body of function `f` with root body
@@ -1473,30 +1528,54 @@ fn same_params(
 /// a value of the argument of the call. A temporary of `bid` whose one write
 /// is a copy of such a parameter names it too.
 fn stable_param(p: &Program, root: BodyId, bid: BodyId, o: &weft_ir::Operand) -> Option<u32> {
+    stable_param_at(p, root, bid, o, 0)
+}
+
+/// [`stable_param`] at depth `depth` of the copies.
+fn stable_param_at(
+    p: &Program,
+    root: BodyId,
+    bid: BodyId,
+    o: &weft_ir::Operand,
+    depth: usize,
+) -> Option<u32> {
     use weft_ir::{LocalKind, Operand, Rvalue};
-    let mut o = o.clone();
-    for _ in 0..4 {
-        let (Operand::Copy(pl) | Operand::Move(pl)) = &o else {
-            return None;
-        };
-        if !pl.proj.is_empty() {
-            return None;
-        }
-        let key = super::alpha::owner_local(p, bid, pl.local).ok()?;
-        if key.0 != root {
-            return None;
-        }
-        let writes = local_writes(p, key)?;
-        match p.body(root)?.local(key.1)?.kind {
-            LocalKind::Param(i) if writes.is_empty() => return Some(i),
-            LocalKind::Temp(_) if key.0 == bid => match writes.as_slice() {
-                [Rvalue::Use(src)] => o = src.clone(),
-                _ => return None,
-            },
-            _ => return None,
-        }
+    if depth > 4 {
+        return None;
     }
-    None
+    let (Operand::Copy(pl) | Operand::Move(pl)) = o else {
+        return None;
+    };
+    if !pl.proj.is_empty() {
+        return None;
+    }
+    let key = super::alpha::owner_local(p, bid, pl.local).ok()?;
+    if key.0 != root {
+        return None;
+    }
+    let writes = local_writes(p, key)?;
+    match p.body(root)?.local(key.1)?.kind {
+        LocalKind::Param(i) if writes.is_empty() => Some(i),
+        // A temporary or a variable of the function body whose each write
+        // is a copy of the same such parameter (`let g = f`). The writes
+        // are in the function body (`local_writes`), so a read of the local
+        // reads that value.
+        LocalKind::Temp(_) | LocalKind::User if !writes.is_empty() => {
+            let mut one = None;
+            for w in &writes {
+                let Rvalue::Use(src) = w else {
+                    return None;
+                };
+                let i = stable_param_at(p, root, key.0, src, depth + 1)?;
+                if one.is_some_and(|x| x != i) {
+                    return None;
+                }
+                one = Some(i);
+            }
+            one
+        }
+        _ => None,
+    }
 }
 
 /// The values of each write of local `key` in the program ([`stable_param`]),
@@ -1779,7 +1858,7 @@ fn item_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
-    fn_ops_walk(p, tys, f, visiting, None)
+    fn_ops_walk(p, tys, f, visiting, None, 0, None)
 }
 
 /// The row operations of the values of a parameter of the function that
@@ -1799,6 +1878,8 @@ fn fn_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
     mut params: Option<ParamOps<'_>>,
+    hook_depth: usize,
+    top: Option<TopSrc<'_>>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
     if visiting.len() >= ITEM_OPS_DEPTH {
         return None;
@@ -1892,11 +1973,60 @@ fn fn_ops_walk(
                         // A recursive call that gives each function value
                         // parameter its own value again: no new operation.
                         Callee::Fn(g, _)
-                            if *g == f
-                                && params.is_some()
-                                && same_params(p, tys, f, root, bid, &blk.term.kind) =>
+                            if params.is_some()
+                                && ((*g == f
+                                    && same_params(p, tys, f, root, bid, &blk.term.kind))
+                                    || top.is_some_and(|(t, src)| {
+                                        *g == t
+                                            && same_as_top(
+                                                p,
+                                                tys,
+                                                t,
+                                                root,
+                                                bid,
+                                                &blk.term.kind,
+                                                src,
+                                            )
+                                    })) =>
                         {
                             BTreeMap::new()
+                        }
+                        // A callee that gets a parameter of `f` that no code
+                        // writes: walk it with the values of the arguments
+                        // (a parameter of `f` gives the values of `params`).
+                        Callee::Fn(g, _)
+                            if hook_depth < HOOK_DEPTH
+                                && params.is_some()
+                                && passes_param(p, root, bid, &blk.term.kind) =>
+                        {
+                            let TermKind::Call { args, .. } = &blk.term.kind else {
+                                return None;
+                            };
+                            let mut inner = |j: u32| -> Option<RowOps> {
+                                let a = args.get(j as usize)?;
+                                if let Some(i) = stable_param(p, root, bid, a) {
+                                    return params.as_mut().and_then(|h| h(i));
+                                }
+                                let mut seen = std::collections::BTreeSet::new();
+                                operand_row_ops(p, tys, bid, a, &mut seen, 0)
+                            };
+                            // The parameter of the top function that each
+                            // parameter of the callee is a copy of.
+                            let inner_src = |j: u32| -> Option<u32> {
+                                let a = args.get(j as usize)?;
+                                let i = stable_param(p, root, bid, a)?;
+                                top.and_then(|(_, src)| src(i))
+                            };
+                            let mut fresh = std::collections::BTreeSet::new();
+                            fn_ops_walk(
+                                p,
+                                tys,
+                                *g,
+                                &mut fresh,
+                                Some(&mut inner),
+                                hook_depth + 1,
+                                top.map(|(t, _)| (t, &inner_src as &dyn Fn(u32) -> Option<u32>)),
+                            )?
                         }
                         Callee::Fn(g, _) => item_ops_walk(p, tys, *g, visiting)?,
                         Callee::Value(o) => {
