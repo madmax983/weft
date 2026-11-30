@@ -12732,3 +12732,10 @@ files = ["tests/programs/224_widen_items.wf"]
 codes = ["W0705"]
 reason = "stage R0z WIDEN32: the corpus file of a local with more than 32 function items. The `ir` pipeline gives W0705 at `pick_bad`, `get_bad` and `vec_bad` (an item that performs `Log` into a parameter whose row does not allow it). The old lowering does not follow the values of a chain of `if`s or of a `Vec` to a row, so its markers are `old:` there; both give W0301 at `direct_bad`. Rejected in both"
 stage = "R0z WIDEN32"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zwiden32/*.wf", "tests/programs/224_widen_items.wf"]
+reason = "stage R0z WIDEN32: the probes and the corpus file of a local with more than 32 function items. The old inference names `Log` in the row of `pick` (and `get_bad`): it names the effects of a function value that a callee gets, as for the probes of W0705X (entry of `r0zw0705x`). The `ir` summary does not name them: `pick` does not run the value, and W0705 at the call rejects the program. WIDEN32 changes no part of a signature in other programs"
+stage = "R0z WIDEN32"
