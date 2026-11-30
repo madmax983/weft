@@ -1168,14 +1168,17 @@ impl State {
         &self.behind
     }
 
-    /// The widening of the function items at a loop head that needs many visits
-    /// (`super::widen`, plan stage R0z WIDEN32): each value of a local and each heap
-    /// slot that has an item that `old` (the state at the head before the join) does not
-    /// have loses its items for [`FnVal::Unknown`]. The other function values are
-    /// finite, so the head then ends in a bound of visits that does not depend on
-    /// [`FNS_MAX`]. Returns true if a value changed.
-    pub fn widen_new_items(&mut self, old: &Self) -> bool {
-        let mut new: Vec<(Key, Rc<Tree>)> = Vec::new();
+    /// True if a value of a local or a heap slot has a function item that `old` does
+    /// not have (`super::widen`, plan stage R0z WIDEN32).
+    pub fn has_new_items(&self, old: &Self) -> bool {
+        let (keys, slots) = self.new_items(old);
+        !keys.is_empty() || !slots.is_empty()
+    }
+
+    /// The locals and the heap slots whose value has a function item that `old` does not
+    /// have.
+    fn new_items(&self, old: &Self) -> (Vec<Key>, Vec<PlaceId>) {
+        let mut keys = Vec::new();
         for (k, t) in self.vals.iter() {
             let was = old.vals.get(*k);
             if was.is_some_and(|o| Rc::ptr_eq(o, t)) {
@@ -1183,14 +1186,47 @@ impl State {
             }
             let mut have = BTreeSet::new();
             t.items(&mut have);
+            if have.is_empty() {
+                continue;
+            }
             let mut had = BTreeSet::new();
             if let Some(o) = was {
                 o.items(&mut had);
             }
             if have.iter().any(|f| !had.contains(f)) {
+                keys.push(*k);
+            }
+        }
+        let slots = if Rc::ptr_eq(&self.behind_fns, &old.behind_fns) {
+            Vec::new()
+        } else {
+            self.behind_fns
+                .iter()
+                .filter(|(q, fns)| {
+                    let had = old.behind_fns.get(q);
+                    fns.iter()
+                        .any(|f| matches!(f, FnVal::Item(..)) && had.is_none_or(|h| !h.contains(f)))
+                })
+                .map(|(q, _)| *q)
+                .collect()
+        };
+        (keys, slots)
+    }
+
+    /// The widening of the function items at a loop head that needs many visits
+    /// (`super::widen`, plan stage R0z WIDEN32): each value of a local and each heap
+    /// slot that has an item that `old` (the state at the head before the join) does not
+    /// have loses its items for [`FnVal::Unknown`]. The other function values are
+    /// finite, so the head then ends in a bound of visits that does not depend on
+    /// [`FNS_MAX`]. Returns true if a value changed.
+    pub fn widen_new_items(&mut self, old: &Self) -> bool {
+        let (keys, grown) = self.new_items(old);
+        let mut new: Vec<(Key, Rc<Tree>)> = Vec::new();
+        for k in keys {
+            if let Some(t) = self.vals.get(k) {
                 let mut c = (**t).clone();
                 if c.drop_items() {
-                    new.push((*k, Rc::new(c)));
+                    new.push((k, Rc::new(c)));
                 }
             }
         }
@@ -1198,16 +1234,6 @@ impl State {
         for (k, t) in new {
             self.vals.insert(k, t);
         }
-        let grown: Vec<PlaceId> = self
-            .behind_fns
-            .iter()
-            .filter(|(q, fns)| {
-                let had = old.behind_fns.get(q);
-                fns.iter()
-                    .any(|f| matches!(f, FnVal::Item(..)) && had.is_none_or(|h| !h.contains(f)))
-            })
-            .map(|(q, _)| *q)
-            .collect();
         if !grown.is_empty() {
             let slots = Rc::make_mut(&mut self.behind_fns);
             for q in grown {

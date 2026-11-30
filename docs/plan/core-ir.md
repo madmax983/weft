@@ -9578,12 +9578,13 @@ WIDEN32 as built (the widening of a local past 32 items; after MADE-SITE; the pr
 - The fix, part 3 (the review of round 1). A loop head that gets one new item at each
   visit (`s = (s.f)()` through a ring of items) needed about one visit for each item, past
   `widen::visit_bound`, so with `FNS_MAX` 1024 such a program left the scope ("a loop that
-  the widening does not end"). Rule 6 of `analysis::widen`: after `roots_after` visits, a
-  value of a local or a heap slot that gets a new item loses its items for `Unknown`
-  (`State::widen_new_items`). The scale test `a_loop_that_adds_an_item_at_each_visit_stays_in_scope`;
-  the probes `g1_loop_adds_items_bad` (rejected, the run faults) and
-  `g1_loop_adds_items_widened_fp` (a false W0301 of the widened loop, as on main: a cost of
-  the bound of the visits).
+  the widening does not end"). Rule 6 of `analysis::widen`: a join that gives a value a
+  new function item does not count as a visit, up to `widen::ITEM_VISITS` (2048) such
+  joins; after that and `roots_after` counted visits, a value of a local or a heap slot
+  that gets a new item loses its items for `Unknown` (`State::widen_new_items`). The scale
+  test `a_loop_that_adds_an_item_at_each_visit_stays_in_scope` (rings of 120 and 2088
+  items); the probes `g1_loop_adds_items_bad` (rejected, the run faults) and
+  `g1_loop_adds_items_ok` (accepted; main gives it a false W0301).
 - Probes (`r0zwiden32/`): `a1_widen2`, `a1_widen`, `a2_widen2`, `a7`, `u5` and `f1` are
   rejected (main accepts `a1_widen2`, `a2_widen2`, `a7` and `f1`; each run faults);
   `u5c`, `a1_widen2_calm` and `a7_widen_ret_calm` are accepted and run clean (main gives

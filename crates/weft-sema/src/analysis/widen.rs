@@ -29,11 +29,13 @@
 //!    (`Tree::limit_depth`, stage R0c). A loop that builds a value of a
 //!    recursive type (`l = Cons(i, l)`) gives a value one level deeper at
 //!    each visit; with this rule the depth of the values is finite.
-//! 6. After [`roots_after`] visits, a value of a local or a heap slot that
-//!    gets a new function item loses its items for `FnVal::Unknown`
-//!    (`State::widen_new_items`, stage R0z WIDEN32). `Unknown` holds each
-//!    item, so the result is sound, and the visits stay in [`visit_bound`]
-//!    with a large `FNS_MAX`.
+//! 6. A join that gives a value a new function item does not count as a
+//!    visit, up to [`ITEM_VISITS`] such joins (a loop through a ring of items
+//!    adds one item at each visit). After [`roots_after`] counted visits, a
+//!    value of a local or a heap slot that gets a new function item loses its
+//!    items for `FnVal::Unknown` (`State::widen_new_items`, stage R0z
+//!    WIDEN32). `Unknown` holds each item, so the result is sound, and the
+//!    visits stay in [`visit_bound`] plus [`ITEM_VISITS`].
 //!
 //! The places of each heap slot (a value stored behind a reference
 //! parameter) widen with the same rules.
@@ -644,9 +646,19 @@ pub struct Head {
     pub base: BTreeMap<Key, BTreeSet<PlaceId>>,
     /// The places of each heap slot in the first state at the head.
     pub base_behind: BTreeMap<PlaceId, BTreeSet<PlaceId>>,
-    /// The number of joins into the head after the first state.
+    /// The number of joins into the head after the first state, but the joins that
+    /// [`Head::item_visits`] counts.
     pub visits: usize,
+    /// The number of joins into the head that gave a value a new function item (at
+    /// most [`ITEM_VISITS`]; plan stage R0z WIDEN32). They do not count as
+    /// [`Head::visits`]: a value keeps up to `FNS_MAX` items, so a loop that adds one
+    /// item at each visit needs one visit for each item.
+    pub item_visits: usize,
 }
+
+/// The most joins into a loop head that [`Head::item_visits`] counts. After them, a
+/// join that gives a new item counts as a visit, and rule 6 widens the items.
+pub const ITEM_VISITS: usize = super::domain::FNS_MAX.saturating_mul(2);
 
 impl Head {
     /// The head with the first state `st`.
@@ -655,6 +667,7 @@ impl Head {
             base: st.places(),
             base_behind: st.behind().clone(),
             visits: 0,
+            item_visits: 0,
         }
     }
 }
@@ -672,9 +685,13 @@ pub fn widen(
     head: &mut Head,
     locals: usize,
 ) -> bool {
-    head.visits += 1;
-    if head.visits > visit_bound(locals) {
-        return false;
+    if head.item_visits < ITEM_VISITS && st.has_new_items(old) {
+        head.item_visits += 1;
+    } else {
+        head.visits += 1;
+        if head.visits > visit_bound(locals) {
+            return false;
+        }
     }
     let to_root = head.visits > roots_after(locals);
     // Rule 5: the depth of the values is finite.
