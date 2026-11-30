@@ -5241,6 +5241,88 @@ fn via_tasks(
     Ok(())
 }
 
+/// Plan stage R0z R29 (a precise R-AGAIN of [`nested_how`] for two keys):
+/// true if each run in `runs` of a key other than the key of run `index`
+/// (the task run of the values `fns`) is a plain run that happens one time,
+/// in order with the task run, of quiet closures that are not in `fns`.
+/// Then the two keys do not make the task run `many`: the closure body of
+/// the component checks the order of that plain run and the task, and the
+/// plain run starts no task and runs no other value.
+///
+/// The conditions on each run `x` of another key:
+/// - `x` is not a task run, not a run of a result, and not `many`, `seq`,
+///   `seq_loop` or `task_seq`; it has no `after`, no `via`, no `args` and
+///   no `multi`, and it is not `via_only`. Its `TaskHow` is the default.
+/// - The task run has no `after` and no `with` of the parameter of `x`: the
+///   plain run does not happen while the task runs (R-NBUSY keeps that form:
+///   `fixes/r0znref/n16_struct_fn_call_h_bad`).
+/// - Each value of `x` is a closure that is not in `fns`, and its summary
+///   has no runs, no tasks, no waits, no `multi`, and performs only `Async`.
+///   A run with no value (a run through a capture that holds no function
+///   value) is quiet.
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn r29_alone(
+    cx: &mut Cx<'_>,
+    runs: &[super::summary::Run],
+    index: usize,
+    fns: &BTreeSet<FnVal>,
+    of: &mut RunValues<'_>,
+) -> Result<bool, AlphaError> {
+    let Some(me) = runs.get(index) else {
+        return Ok(false);
+    };
+    if !me.after.is_empty() {
+        return Ok(false);
+    }
+    let key = (me.param, me.capture);
+    for x in runs {
+        if (x.param, x.capture) == key {
+            continue;
+        }
+        let plain = !x.task
+            && !x.result
+            && !x.many
+            && !x.seq
+            && !x.seq_loop
+            && !x.task_seq
+            && x.after.is_empty()
+            && x.via.is_empty()
+            && !x.via_only
+            && x.args.is_empty()
+            && !x.multi
+            && x.how == super::summary::TaskHow::default()
+            && !me.how.with.contains(&x.param);
+        if !plain {
+            return Ok(false);
+        }
+        let Some((vals, _, _)) = of(cx, x)? else {
+            return Ok(false);
+        };
+        for v in &vals {
+            let FnVal::Closure(c) = v else {
+                return Ok(false);
+            };
+            if fns.contains(v) {
+                return Ok(false);
+            }
+            let quiet = cx.sums.closure(*c).is_ok_and(|s| {
+                s.runs.is_empty()
+                    && s.tasks.is_empty()
+                    && s.waits.is_empty()
+                    && !s.multi
+                    && s.performs.iter().all(|pf| pf.effect == "Async")
+            });
+            if !quiet {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// The number of runs of parameter `arg` in a run of a body with summary
 /// `sum`, up to 2 (two or more): a run that can happen again (`Run::many`,
 /// `Run::after`, two tasks at a time, the worst way of code of a caller)
@@ -6169,8 +6251,12 @@ fn apply_runs(
         // ([`nested_how`]).
         let mut nested_now = None;
         if task && depth == 1 {
+            // Plan stage R0z R29: the runs of the other keys are plain runs
+            // of quiet closures, in order with the task run (`r29_alone`).
+            // Then the two keys do not make the run of the value `many`.
+            let alone = two && !run_many && r29_alone(cx, runs, index, &fns, of)?;
             let flags = NestFlags {
-                many,
+                many: if alone { false } else { many },
                 twice_via,
                 plain_via,
                 maker: !maker_tasks.is_empty(),

@@ -1141,6 +1141,22 @@ impl Lower<'_> {
                 None
             };
             let once = self.item_runs_once(f);
+            // Plan stage R0z AGGT: the callee runs the argument as plain code
+            // at most one time, keeps no part of it, and gets back no
+            // reference or function value from it. A stored value that the
+            // closure runs is then a part of that one run (`apply_stored`).
+            let task = sig.effects.tasks.contains(&i)
+                || self.item_runs_tasks(f)
+                || runs.contains_key(&i)
+                || runs.values().any(|r| r.with.contains(&i));
+            let kept = sig.effects.stores.contains(&i)
+                || sig.effects.fn_stores.contains(&i)
+                || sig.effects.ret.is_some()
+                || sig.effects.op_fns.iter().any(|(p, _)| *p == i);
+            let plain_ret = !self.holds_refs(&fty.ret) && !self.has_fn(&fty.ret);
+            if !repeats && !task && !kept && plain_ret && self.prog.fns[f].decl.body.is_some() {
+                self.plain_runs.insert((n, root));
+            }
             self.give_fn(n, &av.val, again, once);
         }
         for &j in &sig.effects.passthrough {
@@ -2680,6 +2696,7 @@ impl Lower<'_> {
         let mut held = Vec::new();
         let mut taken = Vec::new();
         let mut caps = std::collections::BTreeSet::new();
+        let mut tasks = BTreeSet::new();
         for (i, (ft, e)) in fields.iter().zip(&exprs).enumerate() {
             let v = self.expr(e);
             // W0705 (ADR 0014): the declared type of the payload.
@@ -2698,6 +2715,8 @@ impl Lower<'_> {
                 self.hold_part(&v, "argument", e.span, &mut held, &mut taken);
             }
             refs.extend(v.refs);
+            // The variant holds the task handles of its payload (plan stage R0z AGGT).
+            tasks.extend(v.tasks);
         }
         self.pend_uses.extend(held);
         self.take_held_here(&taken, span);
@@ -2705,6 +2724,7 @@ impl Lower<'_> {
             ty: Ty::Adt(adt, targs),
             refs,
             caps,
+            tasks,
             ..Val::default()
         }
     }
@@ -3341,14 +3361,18 @@ impl Lower<'_> {
         // A handle holds one task at run time. The join ends a task of its set
         // only if no other handle can hold that task: else the task that the
         // other handle holds can still run. A join of the whole local takes its
-        // handle; a join of a part of it leaves the other parts.
+        // handle; a join of a part of it leaves the other parts. A local whose
+        // type holds one task handle inline holds no handle after the join of
+        // a part of it: that part is the handle (plan stage R0z AGGT).
         if let Some(l) = rv.local {
             let whole = rv.place.as_ref().is_none_or(|p| {
                 self.locals[l]
                     .root
                     .is_some_and(|r| p.places == [r] && !p.through_ref)
             });
-            if whole {
+            let only = rv.place.as_ref().is_some_and(|p| !p.through_ref)
+                && self.task_slots(&self.locals[l].ty.clone()) == 1;
+            if whole || only {
                 self.locals.set_tasks(l, BTreeSet::new());
             }
         }

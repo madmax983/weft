@@ -9669,6 +9669,84 @@ review `o95/design-review.json`; the probes: `tests/gate/probes/fixes/r0zo95b/`)
   a copy that an unwinding drops is not checked (as for a tracked frame); the heap events of
   the `resume` op of the copy count as the rest (no case found).
 
+AGGT and R29 as built (rows 28 and 29 of tier 2: two false positives of the old pipeline
+that the agreement guards made visible, and a precise R-AGAIN for nested slots; `docs/ir.md`
+6.4; the probes: `tests/gate/probes/fixes/r0zaggt/`, `tests/gate/probes/fixes/r0zr29/`):
+
+- The cause. After NREF, rows 28 (`p25005`) and 29 (`p148`) had full facts (28) or one
+  refusal (29), and no error in the `ir` facts. The guards R-SELF-AGREE and R-NKAGREE take
+  such facts only if the old pipeline accepts the program too. The old pipeline gave a
+  false positive on each row: W0405 on 28 (a task handle in a tuple, joined after a `let`
+  takes the tuple apart, O3-9) and W0312 on 29 (a closure that a struct holds, run through
+  a closure argument). So the fix is in the old pipeline (AGGT), and for row 29 also R29.
+  The guards stay.
+- AGGT part 1, task handles in aggregates (`body/expr.rs`, `body/call.rs`, `body/stmt.rs`,
+  `body/mod.rs`). A tuple, a struct literal and a variant hold the task handles of their
+  parts (`Val::tasks`). If the type of the value holds one task handle inline
+  (`Lower::task_slots` = 1), a `let` pattern (tuple, struct) and a by-value `match`
+  binding give the tasks of the value to each part whose type can hold a handle, and a
+  `join` of a part of a local of that type ends the handle of the local: the part is that
+  handle. A type with two or more handles, a `Vec`, an `Rc`, a function value, a type
+  parameter or a type that is not known yet counts as many: its parts get no tasks, as on
+  main (review round 1: with all the tasks in each part, a part that went to a callee left
+  the join of the other part free to end both tasks, `a07`). Only a value of type `Task<T>` is a new
+  handle for `drop_value` and `let _` (`Lower::is_task_ty`): an aggregate that holds one
+  is a linear temporary, W0601 as on main.
+- AGGT part 2, a stored value that a closure argument runs (`body/fnval.rs`,
+  `Reach::via`, `Lower::given_only_as`). A node in a closure that runs a stored value
+  reaches the node that runs the closure (`apply_stored`). There the stored value had the
+  root `roots::STORED`, and its changes paired with the places that the closure argument
+  holds (root `fn_arg(i)`): a false W0312, because the callee sees only the function
+  value. Now the stored value takes the root of the closure at that node if each step from
+  the node in the closure to that node is an item call that runs the closure as plain
+  code one time (`Lower::plain_runs`: not as a task, not more than once, no store, no
+  result with a reference or a function value; `Reach::broken`), and the node gives the
+  places of the stored value only under that root. Review round 1 found the forms that a
+  wider rule lost (the closure in two tasks, `a08`, `a10`; a result reference kept across a
+  second run, `a09`): they keep `roots::STORED` and the old W0312. If another argument gives
+  them too (the holder is an argument of the node: `143_arg_roots` `hof_runs_held`), the
+  stored value keeps `roots::STORED`, as the argument that holds it does.
+- R29 (`analysis/transfer.rs`, `r29_alone`). Two run keys in the summary of g made the task
+  run `many` (R-AGAIN of `nested_how`). Now the keys do not, if each run of another key is
+  a plain run that happens one time (no task, `many`, `seq`, `seq_loop`, `task_seq`,
+  `after`, `via`, `via_only`, `args`, `multi`, a run of a result; the default `TaskHow`),
+  is not in `TaskHow::with` of the task run (not while the task runs: R-NBUSY keeps
+  `n16_struct_fn_call_h_bad`), the task run has no `after`, and each value of the run is a
+  closure that is not a value of the task run and whose summary has no runs, no tasks, no
+  waits, no `multi` and only `Async` performs. A run with no value (a run through a
+  capture that holds no function value, the form of row 29) is quiet. The closure body of
+  g in the component checks the order of the plain run and the task, so the slot needs no
+  more. No change of the other refusals.
+- Rows: 28 and 29 of tier 2 are in scope with no error; the fact oracle passes on both.
+  Also in scope: `fixes/r0znref` `a10_tuple_join_and_slot_ok`, `n16_struct_fn_call_h_ok`;
+  the clean probes of `r0zr29` but `r06`, `r07` (refusals).
+- Probes: `r0zaggt` `a01` to `a06` (clean and bad twins; the bad twins keep W0405 or
+  W0312 in both pipelines), `a07` to `a10` (the forms of review round 1, bad). `r0zr29` `r01` to `r07` (in scope: `r01` both twins, `r02_after`,
+  `r03`, `r04`, `r05`; refusals: `r02_during_bad`, `r06`, `r07`).
+- ev (main c4772b4 against the stage, 135 files: the probes of `r0znref`, `r0z9d`,
+  `r0zaggt`, `r0zr29`, rows 28 and 29): 9 `fb-reject` go to `nofault`, no new `HOLE`, no
+  new `FP-IR`. `r0znref/n23_field_spawner_bad` stays `held`: the old pipeline loses the
+  W0312 at `apply` (the false class of part 2: `apply` runs its only argument) and keeps
+  W0312, W0405 and W0403 at the spawner.
+- Tests: `weft-check` `old_task_aggregates` (new), `ir_self_agree` (a10 and n16 in
+  scope), `programs` (`143_arg_roots` keeps its codes); `analysis_units`
+  `r0znref::r29_*`; `scope.rs` (n16).
+- Review (one independent reviewer, GO; about 90 programs): no new `HOLE`, no new `FP-IR`.
+  Two findings where a wider first build of AGGT lost a true error of the old pipeline (the
+  `ir` facts still found each one): the parts of an aggregate with two handles, and a stored
+  closure that a closure argument runs in tasks, two times, or with a kept result
+  reference. Both are fixed as above; the probes `a07` to `a10` keep them.
+- Gates (the tree on main c4772b4): tier 1, 7636 programs (6976 in scope), the gate passes
+  with 0 blockers (same 5758, open 75, fixed 576, new-fp 12, lost-fault 0, lost-clean 193,
+  moved 158, changed 864); sigdiff has 0 rows with no entry (a `sig` entry for the `pins`
+  of `a08` and `a10`); the fact oracle has 0 failures (2232 pass). Tier 2, 57393 programs
+  (54723 in scope), the gate passes with 0 blockers. The census list of tier 2: 2 fallbacks
+  with main (rows 28, 29) and 0 with the stage; the 5 time-outs stay. The census of tier 1
+  (the 7636 files of the manifest): 613 fallbacks with main and 606 with the stage; the
+  files that leave are `fixes/r0znref` `a10_tuple_join_and_slot_ok`,
+  `n16_struct_fn_call_h_ok` and the 5 clean in-scope probes of `r0zr29`. No file goes into
+  the fallback.
+
 Z4C-b as built (a closure in a `Vec` of a clause in the kont mode; `docs/ir.md` 6.1, "As
 built (plan stage R0z Z4C-b)"; the design: `weft-work/z4c/design.md` (v2) section 4; the
 probes: `tests/gate/probes/fixes/r0z4c/` `b*` and `s*`):

@@ -1,4 +1,4 @@
-// nref probe (refusal R-AGAIN; W0405): the form of row 29 of tier 2 (p148), with the push through the function field while the task of the reader runs. The summary of the closure has two runs: the task of `r3`, and a plain run of the capture `two2` (the closure in `hhh4` that `call_h` runs reaches its place through that capture). Two runs of two keys can run in each order, so the run is `many`.
+// nref probe (refusal R-AGAIN of R29, R-NBUSY; W0405): the form of row 29 of tier 2 (p148), with the push through the function field while the task of the reader runs. The plain run is in `TaskHow::with` of the task run, so R29 does not give the slot, and the program keeps `NESTED_TASK_RUN`.
 struct H { f: fn() }
 struct Two { a: Vec<u64>, b: Vec<u64> }
 fn call_h(h: &H) { let g = h.f; g() }

@@ -4085,6 +4085,15 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   full rule. Each refusal of Z9c-C and Z9d stays (R-AGAIN refuses row 29 of tier 2: g runs
   a capture of g through an item callee, so the summary of g has a plain run of a capture
   and the task run, two keys).
+- As built (plan stage R0z R29): a precise R-AGAIN for two keys (`transfer::r29_alone`).
+  The two keys do not make the task run `many` if each run of another key is a plain run
+  that happens one time, not while the task runs (not in `TaskHow::with`), of quiet
+  closures that are not values of the task run (no runs, no tasks, no waits, no `multi`,
+  only `Async`). The closure body of g in the component checks the order of that plain run
+  and the task. Row 29 of tier 2 and `fixes/r0znref/n16_struct_fn_call_h_ok` are in scope;
+  `n16_struct_fn_call_h_bad` (the plain run while the task runs) keeps the reason. The old
+  pipeline gave a false W0312 on row 29, and the guard R-NKAGREE kept the fallback: plan
+  stage R0z AGGT fixes the old pipeline (`docs/plan/core-ir.md`, "AGGT and R29 as built").
 - A run of a value of the interface in a value that code of a caller runs (part 4 of the
   design of Z9c, c10: `fn y(f: fn(fn())) { f(|| y(f)) }`) keeps `NESTED_TASK_RUN`. The
   build of Z9c-C took such a run on the path of `Unknown` (fix (b) and a form for c10);

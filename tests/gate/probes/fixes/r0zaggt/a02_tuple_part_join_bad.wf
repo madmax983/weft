@@ -1,0 +1,10 @@
+// Plan stage R0z AGGT (bad): a tuple with two task handles. The join of one part does not end the task of the other part, which still pushes. W0405.
+fn main() {
+    let v1 = [1, 2, 3]
+    let v2 = [1]
+    scope { s3 =>
+        let pt4 = (s3.spawn(|| v2.push(2)), s3.spawn(|| v1.push(2)))
+        pt4.0.join()
+        print(v1.len())
+    }
+}
