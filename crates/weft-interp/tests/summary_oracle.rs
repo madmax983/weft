@@ -1266,11 +1266,12 @@ fn a_closure_node_with_another_capability_of_the_handler_is_covered() {
     assert!(m.contains("`run` (call"), "{m}");
 }
 
-/// Cause B stays a failure (the facts are wrong there, stage O97B): a callee
-/// runs a function item with `tick` in its row, and the facts send the effect
-/// past the function at the call `apply`.
+/// Cause B passes after stage O97B (part 2, the value destinations): a
+/// callee runs a function item with `tick` in its row, and the facts send the
+/// effect to the local handler at the call `apply` (before the stage they sent
+/// it past the function, and A5 failed at `apply`).
 #[test]
-fn a_function_value_that_a_callee_runs_still_fails_the_clause_cover() {
+fn a_function_value_that_a_callee_runs_passes_the_clause_cover() {
     let recursive = "effect Tick { fn tick() }
 fn run(n: u64) {
     let u = Vec.new()
@@ -1313,11 +1314,8 @@ fn apply(f: fn(u64), n: u64) { f(n) }
 ";
     for src in [recursive, plain] {
         let c = checked(src);
-        let m = match fo_run(&c, |_| {}) {
-            Ok(r) => panic!("cause B passes: {r:?}"),
-            Err(m) => m,
-        };
-        assert!(m.starts_with("clause oracle (A5)"), "{m}");
-        assert!(m.contains("`apply`"), "{m}");
+        if let Err(m) = fo_run(&c, |_| {}) {
+            panic!("cause B fails: {m}");
+        }
     }
 }

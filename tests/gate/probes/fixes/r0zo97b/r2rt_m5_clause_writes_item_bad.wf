@@ -1,0 +1,19 @@
+effect Log { fn log(m: i64) }
+effect Ask { fn ask() -> u64 }
+fn mk() -> fn() { || log(1) }
+fn calm() {}
+fn noisy() { log(1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let c = calm
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        handle Ask { fn ask() { c = noisy; resume(1) } } in {
+            let n = ask()
+            let r = &v[0]
+            c()
+            print(r + n)
+        }
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

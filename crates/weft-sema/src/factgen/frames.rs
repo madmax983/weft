@@ -174,6 +174,153 @@ impl Drop for ClauseDynRows {
     }
 }
 
+thread_local! {
+    /// The local handlers that a function value of a run node reaches, that
+    /// an earlier run of the analysis of the program found (plan stage R0z
+    /// O97B, part 2): `(body, block, handler)`. While a [`ValueDests`] is
+    /// live, [`reach`] gives them as destinations of the terminator of the
+    /// block.
+    static VALUE_DESTS: std::cell::RefCell<std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// The triples that the analysis found and that are not in
+    /// [`VALUE_DESTS`] ([`note_value_dest`]).
+    static VALUE_FOUND: std::cell::RefCell<std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+thread_local! {
+    /// The function items that only code of the program can call, while a
+    /// [`ClosedFns`] is live. Each other function (a function of a library,
+    /// a copy) can get each value from code outside the program.
+    static CLOSED_FNS: std::cell::RefCell<std::collections::BTreeSet<weft_ir::FnId>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// While a value of this type is live, [`param_row_ops`] knows which
+/// function items only code of the program can call (plan stage R0z O97B,
+/// class U1). With no live value, no function is closed.
+#[derive(Debug)]
+pub struct ClosedFns {
+    old: std::collections::BTreeSet<weft_ir::FnId>,
+}
+
+impl ClosedFns {
+    /// Starts with the function items `closed`.
+    pub fn enter(closed: std::collections::BTreeSet<weft_ir::FnId>) -> Self {
+        let old = CLOSED_FNS.with(|c| c.replace(closed));
+        Self { old }
+    }
+}
+
+impl Drop for ClosedFns {
+    fn drop(&mut self) {
+        let old = std::mem::take(&mut self.old);
+        CLOSED_FNS.with(|c| c.replace(old));
+    }
+}
+
+/// While a value of this type is live, the triples of [`ValueDests::add`]
+/// are destinations of their run nodes (plan stage R0z O97B, part 2).
+///
+/// A callee that runs a function value of the node performs the effects of
+/// the value that it does not serve itself to the handlers of the node
+/// (`Run::handled`). The analysis knows the values of a node only when it
+/// runs, after the frames, the landing edges and the cycles exist. So the
+/// fact generator runs the analysis of the program again with the new
+/// destinations (`super::infer_rows`), as for the rows of a clause
+/// ([`ClauseDynRows`]).
+#[derive(Debug)]
+pub struct ValueDests {
+    old: std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>,
+    found: std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>,
+}
+
+impl ValueDests {
+    /// Starts with no such destination.
+    pub fn enter() -> Self {
+        let old = VALUE_DESTS.with(|c| c.replace(std::collections::BTreeSet::new()));
+        let found = VALUE_FOUND.with(|c| c.replace(std::collections::BTreeSet::new()));
+        Self { old, found }
+    }
+
+    /// Adds the triples `ds`. Returns true if one of them is new.
+    pub fn add(&self, ds: &std::collections::BTreeSet<(BodyId, BlockId, HandlerId)>) -> bool {
+        VALUE_DESTS.with(|c| {
+            let mut c = c.borrow_mut();
+            let n = c.len();
+            c.extend(ds.iter().copied());
+            c.len() > n
+        })
+    }
+}
+
+impl Drop for ValueDests {
+    fn drop(&mut self) {
+        let old = std::mem::take(&mut self.old);
+        let found = std::mem::take(&mut self.found);
+        VALUE_DESTS.with(|c| c.replace(old));
+        VALUE_FOUND.with(|c| c.replace(found));
+    }
+}
+
+/// Notes a value destination (plan stage R0z O97B, part 2).
+///
+/// A function value of the run node at block `block` of body `body`
+/// performs to local handler `h`. A triple that is not a destination yet goes to [`take_value_found`].
+pub fn note_value_dest(body: BodyId, block: BlockId, h: HandlerId) {
+    let known = VALUE_DESTS.with(|c| c.borrow().contains(&(body, block, h)));
+    if !known {
+        VALUE_FOUND.with(|c| {
+            c.borrow_mut().insert((body, block, h));
+        });
+    }
+}
+
+/// The triples of [`note_value_dest`] since the last call.
+pub fn take_value_found() -> std::collections::BTreeSet<(BodyId, BlockId, HandlerId)> {
+    VALUE_FOUND.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
+/// True if handler `h` is a destination of the run node at block `block`
+/// of body `body` that an earlier run of the analysis found ([`ValueDests`]).
+pub fn value_dest(body: BodyId, block: BlockId, h: HandlerId) -> bool {
+    VALUE_DESTS.with(|c| c.borrow().contains(&(body, block, h)))
+}
+
+/// The handlers of [`ValueDests`] for terminator `t` of body `body`.
+fn value_dests_of(p: &Program, body: BodyId, t: &TermKind) -> Vec<HandlerId> {
+    VALUE_DESTS.with(|c| {
+        let c = c.borrow();
+        if c.is_empty() {
+            return Vec::new();
+        }
+        let Some(b) = p.body(body) else {
+            return Vec::new();
+        };
+        // The block of the terminator: the same value in the program, else
+        // an equal terminator (each one counts: one more clause run is
+        // sound).
+        let blocks: Vec<BlockId> = match b
+            .blocks
+            .iter()
+            .position(|blk| std::ptr::eq(&raw const blk.term.kind, t))
+        {
+            Some(i) => vec![BlockId(u32::try_from(i).unwrap_or(u32::MAX))],
+            None => b
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, blk)| blk.term.kind == *t)
+                .map(|(i, _)| BlockId(u32::try_from(i).unwrap_or(u32::MAX)))
+                .collect(),
+        };
+        c.iter()
+            .filter(|(x, k, _)| *x == body && blocks.contains(k))
+            .map(|(_, _, h)| *h)
+            .collect()
+    })
+}
+
 /// True if block `block` of body `body` is a row of its clause that an
 /// earlier run of the analysis found ([`ClauseDynRows`]).
 pub fn clause_dyn_row(body: BodyId, block: BlockId) -> bool {
@@ -1074,7 +1221,9 @@ fn reach(
             caps: CapArgs::Lexical(e),
             ..
         } => {
-            let to = |effect: &str| run_dests(p, tys, sums, (body, t), *e, effect);
+            // The made-site rule (issue #120): a closure that the facts know
+            // performs through the environment where it was made.
+            let to = |effect: &str| value_run_dests(p, tys, sums, (body, t), *e, effect);
             out.push(Dest::Past);
             if full {
                 out.extend(to(FAIL));
@@ -1093,6 +1242,19 @@ fn reach(
             .into_iter()
             .flat_map(|d| served_dests(p, tys, d))
             .collect();
+    }
+    // A local handler that a function value of the node reaches through a
+    // callee, or through its own run (plan stage R0z O97B, part 2): an
+    // earlier run of the analysis found it ([`ValueDests`]).
+    if matches!(t, TermKind::Call { .. }) {
+        out.extend(
+            value_dests_of(p, body, t)
+                .into_iter()
+                .map(|handler| Dest::Handler {
+                    handler,
+                    value: true,
+                }),
+        );
     }
     // A run of a function value can run a closure that performs through a
     // captured capability of a local handler: the node runs the clauses of
@@ -1181,10 +1343,416 @@ fn value_effects(
     }
 }
 
+/// The effects that a local handler serves at call `t` (plan stage R0z
+/// O97B, part 1).
+///
+/// An effect E of [`local_effects`] of the environment of the call whose
+/// innermost local handler serves each operation of E with a clause of a
+/// local handler (`clause::serving_paths`, each one `Served::Local`).
+///
+/// A function item, or code of a caller that is an item, that the call
+/// runs (also through a callee) performs E to that handler, not to a
+/// handler of a caller (`Run::handled`).
+pub fn served_at(p: &Program, tys: &TyTable, t: &TermKind) -> std::collections::BTreeSet<String> {
+    let TermKind::Call {
+        caps: CapArgs::Lexical(env),
+        ..
+    } = t
+    else {
+        return std::collections::BTreeSet::new();
+    };
+    served_in(p, tys, *env)
+}
+
+/// [`served_at`] for the capability environment `env`.
+///
+/// The set also has the key [`op_key`](crate::analysis::summary::op_key)
+/// of each operation that a local handler serves (plan stage R0z O97B,
+/// P-OP): a value that performs only those operations of the effect runs
+/// with them served.
+pub fn served_in(p: &Program, tys: &TyTable, env: CapEnvId) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for e in local_effects(p, tys, env) {
+        let Dest::Handler { handler, .. } = resolve(p, tys, env, &e, true) else {
+            continue;
+        };
+        let n = p
+            .handlers
+            .get(handler.index())
+            .and_then(|d| tys.effects().get(d.effect.index()))
+            .map_or(0, |x| x.ops.len());
+        let mut all = true;
+        for i in 0..n {
+            let op = u32::try_from(i).unwrap_or(u32::MAX);
+            if matches!(
+                clause::serving_path(p, handler, weft_ir::OpIdx(op)),
+                clause::Served::Local(_)
+            ) {
+                out.insert(crate::analysis::summary::op_key(&e, op));
+            } else {
+                all = false;
+            }
+        }
+        if all {
+            out.insert(e);
+        }
+    }
+    out
+}
+
+/// The operations of each effect that a call of function item `f` can
+/// perform to the handlers of its caller (plan stage R0z O97B, P-OP).
+///
+/// A walk of the bodies of `f` (not its closures) and of the function items
+/// that they call: a perform through the row, a perform through a local
+/// handler that passes the operation on, and an operation of a callee that
+/// no local handler at the call serves. `None` if the walk does not know
+/// (a call of a function value, a task, an item with no body and no row,
+/// a captured capability).
+pub fn item_row_ops(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    let mut visiting = std::collections::BTreeSet::new();
+    item_ops_walk(p, tys, f, &mut visiting)
+}
+
+/// The operations of each effect that the values of parameter `i` of
+/// function item `f` can perform to the handlers of the frame that runs
+/// them (plan stage R0z O97B, the class U1 of the review).
+///
+/// A whole-program walk: `f` is never a function value (only direct calls),
+/// and the argument `i` of each direct call is a function item, a local
+/// whose only writes are copies of such operands, or a parameter of the
+/// caller with the same property. The result is the union of
+/// [`item_row_ops`] of these items. `None` if the walk does not know, if `f`
+/// has no direct call, or if code outside the program can call `f` or a
+/// caller whose parameter it gets (not in [`ClosedFns`]: a library).
+pub fn param_row_ops(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    i: u32,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    let mut visiting = std::collections::BTreeSet::new();
+    param_ops_walk(p, tys, f, i, &mut visiting)
+}
+
+fn param_ops_walk(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    i: u32,
+    visiting: &mut std::collections::BTreeSet<(weft_ir::FnId, u32)>,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    use weft_ir::{Const, Operand, StmtKind};
+    if visiting.len() >= ITEM_OPS_DEPTH {
+        return None;
+    }
+    // Code outside the program can call `f` with each value.
+    if !CLOSED_FNS.with(|c| c.borrow().contains(&f)) {
+        return None;
+    }
+    // A recursive call gives the parameter its own values again: nothing new.
+    if !visiting.insert((f, i)) {
+        return Some(BTreeMap::new());
+    }
+    let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+    let mut value_use = false;
+    let mut args: Vec<(BodyId, Operand)> = Vec::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        let mut see = |o: &Operand| {
+            if matches!(o, Operand::Const(Const::Fn(g, _)) if *g == f) {
+                value_use = true;
+            }
+        };
+        for blk in &b.blocks {
+            for st in &blk.stmts {
+                match &st.kind {
+                    StmtKind::Assign(_, rv) => {
+                        crate::irbuild::closure::each_operand_rv(rv, &mut see);
+                    }
+                    StmtKind::Print(ops) => ops.iter().for_each(&mut see),
+                    StmtKind::Bounds(_, o) => see(o),
+                    _ => {}
+                }
+            }
+            crate::irbuild::closure::each_operand_term(&blk.term.kind, &mut see);
+            if let TermKind::Call {
+                callee: Callee::Fn(g, _),
+                args: a,
+                ..
+            } = &blk.term.kind
+            {
+                if *g == f {
+                    args.push((bid, a.get(i as usize)?.clone()));
+                }
+            }
+        }
+    }
+    // A function with no call is checked for each caller (no call gives
+    // its parameter no value, but the rules are modular).
+    if value_use || args.is_empty() {
+        return None;
+    }
+    for (b, o) in args {
+        for (e, ops) in operand_row_ops(p, tys, b, &o, visiting, 0)? {
+            out.entry(e).or_default().extend(ops);
+        }
+    }
+    visiting.remove(&(f, i));
+    Some(out)
+}
+
+/// The row operations of the function values of operand `o` of body `b`
+/// ([`param_row_ops`]).
+fn operand_row_ops(
+    p: &Program,
+    tys: &TyTable,
+    b: BodyId,
+    o: &weft_ir::Operand,
+    visiting: &mut std::collections::BTreeSet<(weft_ir::FnId, u32)>,
+    depth: usize,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    use weft_ir::{Const, LocalKind, Operand, Rvalue, StmtKind};
+    if depth > ITEM_OPS_DEPTH {
+        return None;
+    }
+    let place = match o {
+        Operand::Const(Const::Fn(g, _)) => return item_row_ops(p, tys, *g),
+        Operand::Const(_) => return Some(BTreeMap::new()),
+        Operand::Copy(pl) | Operand::Move(pl) => pl,
+    };
+    if !place.proj.is_empty() {
+        return None;
+    }
+    let root = super::alpha::owner_local(p, b, place.local).ok()?;
+    let rb = p.body(root.0)?;
+    // A parameter of the caller: its values are the arguments of the calls
+    // of the caller, if no code writes it (the scan below).
+    let param = match rb.local(root.1)?.kind {
+        LocalKind::Param(j) => {
+            let BodyKind::Fn(g) = rb.kind else {
+                return None;
+            };
+            Some((g, j))
+        }
+        LocalKind::User | LocalKind::Temp(_) => None,
+        _ => return None,
+    };
+    // Each write of the local in the program: a copy of an operand, in the
+    // body of the local, with no projection. No reference to it, no write
+    // through a closure environment, and no terminator writes it.
+    let owner = |bid: BodyId, pl: &weft_ir::Place| -> Option<bool> {
+        let d = p.body(bid)?.local(pl.local)?;
+        if matches!(d.kind, LocalKind::Env | LocalKind::CopyEnv(_)) {
+            return None;
+        }
+        Some(super::alpha::owner_local(p, bid, pl.local).ok()? == root)
+    };
+    let mut sources: Vec<weft_ir::Operand> = Vec::new();
+    for (bi, x) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        for blk in &x.blocks {
+            for st in &blk.stmts {
+                let (pl, rv) = match &st.kind {
+                    StmtKind::Assign(pl, rv) => (pl, Some(rv)),
+                    StmtKind::Drop(pl) | StmtKind::Uninit(pl) => (pl, None),
+                    _ => continue,
+                };
+                if let Some(Rvalue::Ref(r)) = rv {
+                    if owner(bid, r) != Some(false) {
+                        return None;
+                    }
+                }
+                match owner(bid, pl) {
+                    Some(false) => {}
+                    None => {
+                        // A write below a closure environment: it can write
+                        // the local only through a capture of it.
+                        if rv.is_some() && captures_root(p, bid, root) {
+                            return None;
+                        }
+                    }
+                    Some(true) => match rv {
+                        Some(Rvalue::Use(src)) if pl.proj.is_empty() && bid == root.0 => {
+                            sources.push(src.clone());
+                        }
+                        _ => return None,
+                    },
+                }
+            }
+            let dest = match &blk.term.kind {
+                TermKind::Call { dest, .. }
+                | TermKind::Perform { dest, .. }
+                | TermKind::Resume { dest, .. }
+                | TermKind::Handle { dest, .. }
+                | TermKind::Scope { dest, .. }
+                | TermKind::Join { dest, .. }
+                | TermKind::Fork { dest, .. }
+                | TermKind::IterNext { dest, .. } => Some(dest),
+                TermKind::Spawn { dest, .. } => dest.as_ref(),
+                _ => None,
+            };
+            if let Some(d) = dest {
+                if owner(bid, d) != Some(false) {
+                    return None;
+                }
+            }
+        }
+    }
+    if let Some((g, j)) = param {
+        // A write of the parameter gives it a value that is not an
+        // argument of a call (the review of the fix of class U1).
+        if !sources.is_empty() {
+            return None;
+        }
+        return param_ops_walk(p, tys, g, j, visiting);
+    }
+    let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+    for src in sources {
+        for (e, ops) in operand_row_ops(p, tys, root.0, &src, visiting, depth + 1)? {
+            out.entry(e).or_default().extend(ops);
+        }
+    }
+    Some(out)
+}
+
+/// True if the closure body `b` (or a closure body that it is in) has a
+/// capture whose source is local `root` ([`operand_row_ops`]).
+fn captures_root(p: &Program, b: BodyId, root: (BodyId, weft_ir::LocalId)) -> bool {
+    p.closures.iter().any(|d| {
+        clause::inside(p, b, d.body)
+            && d.captures
+                .iter()
+                .any(|c| super::alpha::owner_local(p, d.maker, c.source.local).ok() == Some(root))
+    })
+}
+
+/// The most levels of [`item_row_ops`].
+const ITEM_OPS_DEPTH: usize = 64;
+
+fn item_ops_walk(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    if visiting.len() >= ITEM_OPS_DEPTH {
+        return None;
+    }
+    // A recursive call adds no operation that the walk of the first visit
+    // does not add (a handler only takes operations away).
+    if !visiting.insert(f) {
+        return Some(BTreeMap::new());
+    }
+    let decl = p.fns.get(f.index())?;
+    let Some(root) = decl.body.filter(|_| decl.intrinsic.is_none()) else {
+        // An item with no body: its stated row names each operation.
+        let row = decl.stated_row.as_ref()?;
+        let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+        for e in row {
+            let d = tys.effects().get(e.index())?;
+            let n = u32::try_from(d.ops.len()).unwrap_or(u32::MAX);
+            out.entry(d.identity.clone()).or_default().extend(0..n);
+        }
+        visiting.remove(&f);
+        return Some(out);
+    };
+    let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        // A body of `f`: `f` itself, or a clause, handled or scope body in it
+        // (not a closure body: a closure runs where its value goes).
+        let mut at = Some(bid);
+        let mut mine = false;
+        for _ in 0..=p.bodies.len() {
+            let Some(x) = at else { break };
+            if x == root {
+                mine = true;
+                break;
+            }
+            let Some(xb) = p.body(x) else { break };
+            if matches!(
+                xb.kind,
+                BodyKind::Closure(_) | BodyKind::Fn(_) | BodyKind::Test(_)
+            ) {
+                break;
+            }
+            at = xb.parent;
+        }
+        if !mine {
+            continue;
+        }
+        for blk in &b.blocks {
+            match &blk.term.kind {
+                TermKind::Perform { cap, op, .. } => match cap {
+                    CapOperand::Row(e) => {
+                        let id = identity(tys, *e)?.to_string();
+                        out.entry(id).or_default().insert(op.0);
+                    }
+                    CapOperand::Local(place) => {
+                        // The handler of the capability local: it serves the
+                        // operation, or passes it on to the caller.
+                        let (hb, _) = super::alpha::owner_local(p, bid, place.local).ok()?;
+                        let BodyKind::Handled(h) = p.body(hb)?.kind else {
+                            return None;
+                        };
+                        match clause::serving_path(p, h, *op) {
+                            clause::Served::Local(_) => {}
+                            clause::Served::Caller => {
+                                let e = p.handlers.get(h.index())?.effect;
+                                let id = identity(tys, e)?.to_string();
+                                out.entry(id).or_default().insert(op.0);
+                            }
+                            clause::Served::Capture(..) => return None,
+                        }
+                    }
+                },
+                TermKind::Call {
+                    callee: Callee::Fn(g, _),
+                    caps: CapArgs::Lexical(env),
+                    ..
+                } => {
+                    let sub = item_ops_walk(p, tys, *g, visiting)?;
+                    for (e, ops) in sub {
+                        match resolve(p, tys, *env, &e, true) {
+                            Dest::Past => out.entry(e).or_default().extend(ops),
+                            Dest::Handler { handler, .. } => {
+                                for op in ops {
+                                    match clause::serving_path(p, handler, weft_ir::OpIdx(op)) {
+                                        clause::Served::Local(_) => {}
+                                        clause::Served::Caller => {
+                                            out.entry(e.clone()).or_default().insert(op);
+                                        }
+                                        clause::Served::Capture(..) => return None,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                TermKind::Call { .. }
+                | TermKind::Spawn { .. }
+                | TermKind::Fork { .. }
+                | TermKind::Scope { .. }
+                | TermKind::ScopeWait { .. }
+                | TermKind::Join { .. }
+                | TermKind::Detach { .. } => return None,
+                _ => {}
+            }
+        }
+    }
+    visiting.remove(&f);
+    Some(out)
+}
+
 /// The identities of the effects that a handled body on the chain of
 /// capability environment `env` handles, and that no inner environment of
 /// the chain adds first.
-fn local_effects(p: &Program, tys: &TyTable, env: CapEnvId) -> Vec<String> {
+pub fn local_effects(p: &Program, tys: &TyTable, env: CapEnvId) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
     let mut at = Some(env);
@@ -1445,6 +2013,639 @@ fn made_under(
                     return false;
                 }
                 any = true;
+            }
+        }
+    }
+    any
+}
+
+/// The made-site rule of plan stage R0z O97B, part 2.
+///
+/// True if each value that local `at.1` of body `at.0` can hold is a
+/// closure that a callee made outside the handled body of local handler `h`.
+/// Such a closure
+/// performs with the handlers of the call that made it, so `h` is no
+/// destination of its effects.
+///
+/// It is a must scan, fail-closed: each write of the local (through copies
+/// of locals with the same property, up to `COPY_DEPTH`) is the result of
+/// a call of a function item with a body whose result gives back only
+/// closures that it made, in a body that is not inside the handled body of
+/// `h` and is not a clause. No reference to the local, no write of a part of
+/// it, and no closure that shares its cell.
+pub fn made_outside(
+    p: &Program,
+    sums: &Summaries,
+    at: (BodyId, weft_ir::LocalId),
+    h: HandlerId,
+    depth: usize,
+) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    let Ok(owner) = super::alpha::owner_local(p, at.0, at.1) else {
+        return false;
+    };
+    let Some(handled) = p.handlers.get(h.index()).map(|d| d.handled) else {
+        return false;
+    };
+    if shares_cell(p, owner) {
+        return false;
+    }
+    // True if body `b` is the handled body of `h` or a body inside it.
+    let inside = |b: BodyId| {
+        let mut x = Some(b);
+        for _ in 0..=p.bodies.len() {
+            match x {
+                Some(y) if y == handled => return true,
+                Some(y) => x = p.body(y).and_then(|d| d.parent),
+                None => return false,
+            }
+        }
+        true
+    };
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let maker = |t: &TermKind| match t {
+        TermKind::Call {
+            callee: Callee::Fn(f, _),
+            ..
+        } => {
+            p.fns
+                .get(f.index())
+                .is_some_and(|d| d.body.is_some() && d.intrinsic.is_none())
+                && sums.get(*f).is_ok_and(|s| {
+                    !s.ret.fns.is_empty()
+                        && s.ret
+                            .fns
+                            .iter()
+                            .all(|x| matches!(x, crate::analysis::summary::RetFn::Made(_)))
+                })
+        }
+        _ => false,
+    };
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        let wrote = b.blocks.iter().any(|blk| {
+            blk.stmts.iter().any(|s| match &s.kind {
+                weft_ir::StmtKind::Assign(q, rv) => {
+                    is_owner(bid, q)
+                        || matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src))
+                }
+                _ => false,
+            }) || term_dest(&blk.term.kind).is_some_and(|q| is_owner(bid, q))
+        });
+        if !wrote {
+            continue;
+        }
+        if inside(bid) || matches!(b.kind, BodyKind::Clause(..)) {
+            return false;
+        }
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return false;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                let ok = match rv {
+                    weft_ir::Rvalue::Use(
+                        weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
+                    ) if src.proj.is_empty() => {
+                        made_outside(p, sums, (bid, src.local), h, depth + 1)
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if let Some(q) = term_dest(&blk.term.kind).filter(|q| is_owner(bid, q)) {
+                if !q.proj.is_empty() || !maker(&blk.term.kind) {
+                    return false;
+                }
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// The made-site rule of a run of a function value (issue #120).
+///
+/// A closure runs with the handlers of the capability environment where it
+/// was made (`ClosureDecl::cap_env`), not with the handlers of the run node.
+/// This gives the destinations of the effect with identity `effect` of call
+/// `at` (a body and its call of a function value) in the capability
+/// environment `env`, if the facts know where each value that the call can
+/// run was made (`made_envs`), and each such environment is on the chain
+/// of `env`: [`resolve_all`] in each such environment, and past the
+/// function, less each handler that [`run_dests`] does not give.
+/// Else `None`, and the caller uses [`run_dests`] (fail-closed).
+///
+/// A handler of the run node whose handled body starts after the closure
+/// was made is not on the chain of the environment of the closure, so it
+/// is no destination (`pr4`, `m4b` of stage O97B).
+pub fn made_site_dests(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    at: (BodyId, &TermKind),
+    env: CapEnvId,
+    effect: &str,
+) -> Option<Vec<Dest>> {
+    let (body, t) = at;
+    let TermKind::Call { callee, args, .. } = t else {
+        return None;
+    };
+    let b = p.body(body)?;
+    let mut envs = std::collections::BTreeSet::new();
+    match callee {
+        // The call runs the closure, and the closure runs the arguments in
+        // its own frame.
+        Callee::Value(weft_ir::Operand::Copy(f) | weft_ir::Operand::Move(f))
+            if f.proj.is_empty() =>
+        {
+            if !made_envs(p, tys, sums, (body, f.local), 0, &mut envs)
+                || !args
+                    .iter()
+                    .all(|op| arg_made(p, tys, sums, body, op, 0, &mut envs))
+            {
+                return None;
+            }
+        }
+        Callee::Value(_) => return None,
+        // The callee runs the arguments. A function item, or a value of a
+        // caller, runs with the handlers of the call. The summary must say
+        // that the callee runs only the arguments themselves: not a value
+        // that a run of an argument gives back (a function item there runs
+        // with the handlers of the call), and no value that it does not
+        // know (for example a closure that a clause gives).
+        Callee::Fn(g, _) => {
+            let only_args = sums
+                .get(*g)
+                .is_ok_and(|s| !s.unknown_runs && s.runs.iter().all(|r| !r.result && !r.capture));
+            if !only_args {
+                return None;
+            }
+            for op in args {
+                let fns = match op {
+                    weft_ir::Operand::Const(weft_ir::Const::Fn(..)) => true,
+                    weft_ir::Operand::Const(_) => false,
+                    weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) => b
+                        .local(q.local)
+                        .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty)),
+                };
+                if !fns {
+                    continue;
+                }
+                let known = match op {
+                    weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) if q.proj.is_empty() => {
+                        if entry_param(p, body, q.local) {
+                            envs.insert(env);
+                            true
+                        } else if let Some(items) = const_items(p, body, q.local) {
+                            // A function item that cannot perform the
+                            // effect adds no destination (`apply2(k, calm)`).
+                            if items.iter().any(|g| item_may(sums, *g, effect)) {
+                                envs.insert(env);
+                            }
+                            true
+                        } else {
+                            made_envs(p, tys, sums, (body, q.local), 0, &mut envs)
+                        }
+                    }
+                    weft_ir::Operand::Const(c) => {
+                        if !matches!(c, weft_ir::Const::Fn(g, _) if !item_may(sums, *g, effect)) {
+                            envs.insert(env);
+                        }
+                        true
+                    }
+                    weft_ir::Operand::Copy(_) | weft_ir::Operand::Move(_) => false,
+                };
+                if !known {
+                    return None;
+                }
+            }
+        }
+    }
+    if envs.is_empty() || !envs.iter().all(|m| on_chain(p, env, *m)) {
+        return None;
+    }
+    // Each local handler of the effect on the chain of each such
+    // environment ([`resolve_all`]), not only the first one: a value made in
+    // an earlier run of a handled body performs past the handler of that
+    // run, which has ended.
+    let mut out: Vec<Dest> = envs
+        .iter()
+        .flat_map(|m| resolve_all(p, tys, *m, effect, true))
+        .collect();
+    // Both this set and [`run_dests`] (with past the function) hold each
+    // destination, so their intersection does too. [`run_dests`] knows a
+    // value that was made in this run of the handled body of the innermost
+    // handler (`made_under`): then the outer handlers go (`fp01`, `fp03` of
+    // HENV-SHADOW).
+    let old = run_dests(p, tys, sums, at, env, effect);
+    out.retain(|d| *d == Dest::Past || old.contains(d));
+    out.push(Dest::Past);
+    out.sort();
+    out.dedup();
+    Some(out)
+}
+
+/// The destinations of an effect of a function value that a call runs.
+///
+/// `effect` is the identity of the effect, `at` the call, and `env` its
+/// capability environment. It is [`made_site_dests`] if the facts know
+/// where each value was made, else [`run_dests`].
+pub fn value_run_dests(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    at: (BodyId, &TermKind),
+    env: CapEnvId,
+    effect: &str,
+) -> Vec<Dest> {
+    made_site_dests(p, tys, sums, at, env, effect)
+        .unwrap_or_else(|| run_dests(p, tys, sums, at, env, effect))
+}
+
+/// True if capability environment `m` is `env` or an environment around it.
+fn on_chain(p: &Program, env: CapEnvId, m: CapEnvId) -> bool {
+    let mut at = Some(env);
+    for _ in 0..=p.cap_envs.len() {
+        match at {
+            Some(x) if x == m => return true,
+            Some(x) => at = p.cap_envs.get(x.index()).and_then(|e| e.parent),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// True if the function values of operand `op` of body `body` are known for
+/// the made-site rule (issue #120), and adds their environments to `out`.
+///
+/// A constant (a function item runs with the handlers of the closure that
+/// runs it, or of the call that makes a closure), a value with no function
+/// part, a parameter that gets no other value (`entry_param`: a value of a
+/// caller, made outside each local handler), or a local of [`made_envs`].
+fn arg_made(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    body: BodyId,
+    op: &weft_ir::Operand,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    match op {
+        weft_ir::Operand::Const(_) => true,
+        weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) => {
+            let fns = p
+                .body(body)
+                .and_then(|b| b.local(q.local))
+                .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty));
+            !fns || (q.proj.is_empty()
+                && (entry_param(p, body, q.local)
+                    || consts_only(p, body, q.local)
+                    || made_envs(p, tys, sums, (body, q.local), depth + 1, out)))
+        }
+    }
+}
+
+/// True if each value that local `at.1` of body `at.0` can hold is a
+/// closure whose capability environment the facts know (issue #120), and
+/// adds each such environment to `out`. It is a must scan, fail-closed.
+///
+/// Each write of the local is:
+///
+/// - a new closure: its environment is `ClosureDecl::cap_env`. Each capture
+///   with a function part must be known too ([`arg_made`]), and no body
+///   writes it (`writes_capture`): the closure runs that value, which
+///   performs through its own environment;
+/// - a copy of a local with the same property (up to `COPY_DEPTH`);
+/// - the result of a call of a function item with an IR body whose result
+///   gives back only closures that it made (`RetFn::Made`): a closure that
+///   the call made has the environment of the call around its own
+///   environment. Each argument with a function part must be known too.
+///
+/// No write in a clause, no reference to the local, no write of a part of
+/// it, and no closure that shares its cell (`shares_cell`).
+fn made_envs(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    at: (BodyId, weft_ir::LocalId),
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    let Ok(owner) = super::alpha::owner_local(p, at.0, at.1) else {
+        return false;
+    };
+    if shares_cell(p, owner) {
+        return false;
+    }
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        let clause = matches!(b.kind, BodyKind::Clause(..));
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return false;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if clause || !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                let ok = match rv {
+                    weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(c), _) => {
+                        made_closure(p, tys, sums, *c, depth, out)
+                    }
+                    weft_ir::Rvalue::Use(
+                        weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
+                    ) if src.proj.is_empty() => {
+                        made_envs(p, tys, sums, (bid, src.local), depth + 1, out)
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if let Some(q) = term_dest(&blk.term.kind).filter(|q| is_owner(bid, q)) {
+                if clause || !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                if !made_by_call(p, tys, sums, bid, &blk.term.kind, depth, out) {
+                    return false;
+                }
+            }
+        }
+    }
+    any
+}
+
+/// [`made_envs`] for a new closure `c`.
+fn made_closure(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    c: weft_ir::ClosureId,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    let Some(decl) = p.closures.get(c.index()) else {
+        return false;
+    };
+    out.insert(decl.cap_env);
+    decl.captures
+        .iter()
+        .enumerate()
+        .all(|(k, cap)| match cap.mode {
+            weft_ir::CaptureMode::Cap | weft_ir::CaptureMode::Kont => true,
+            _ => {
+                let op = weft_ir::Operand::Copy(cap.source.clone());
+                let fns = p
+                    .body(decl.maker)
+                    .and_then(|b| b.local(cap.source.local))
+                    .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty));
+                !fns || (!writes_capture(p, decl, k)
+                    && arg_made(p, tys, sums, decl.maker, &op, depth, out))
+            }
+        })
+}
+
+/// [`made_envs`] for the result of terminator `t` of body `body`.
+fn made_by_call(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    body: BodyId,
+    t: &TermKind,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<CapEnvId>,
+) -> bool {
+    let TermKind::Call {
+        callee: Callee::Fn(f, _),
+        args,
+        caps: CapArgs::Lexical(env),
+        ..
+    } = t
+    else {
+        return false;
+    };
+    if !p
+        .fns
+        .get(f.index())
+        .is_some_and(|d| d.body.is_some() && d.intrinsic.is_none())
+    {
+        return false;
+    }
+    let Ok(sum) = sums.get(*f) else {
+        return false;
+    };
+    if sum.ret.fns.is_empty() {
+        return false;
+    }
+    for x in &sum.ret.fns {
+        match x {
+            crate::analysis::summary::RetFn::Made(_) => {}
+            // The result can be the value of argument `i` itself (or a
+            // closure that captures it): it must be a closure whose
+            // environment the facts know. A function item there would run
+            // with the handlers of the run node.
+            // The callee gives back only closures that it makes: a `Param`
+            // or an `Item` part is a value that such a closure captures, and it runs in
+            // the frame of the closure (the arguments are checked below).
+            crate::analysis::summary::RetFn::Param(_)
+            | crate::analysis::summary::RetFn::Item(..)
+                if fresh_result(p, *f) => {}
+            crate::analysis::summary::RetFn::Param(i) => {
+                // `RetFn::Param` also stands for a value that a run of the
+                // argument gives back (`FnVal::ParamResult`): the result
+                // type of the argument must have no function part.
+                let known = match args.get(*i as usize) {
+                    Some(weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q))
+                        if q.proj.is_empty() =>
+                    {
+                        let plain_ret = p
+                            .body(body)
+                            .and_then(|b| b.local(q.local))
+                            .and_then(|d| tys.try_get(d.ty))
+                            .is_some_and(|t| match t {
+                                weft_ir::Ty::Fn(fty) => !crate::props::ir_has_fns(tys, fty.ret),
+                                _ => false,
+                            });
+                        plain_ret && made_envs(p, tys, sums, (body, q.local), depth + 1, out)
+                    }
+                    _ => false,
+                };
+                if !known {
+                    return false;
+                }
+            }
+            crate::analysis::summary::RetFn::Item(..)
+            | crate::analysis::summary::RetFn::Capture(_)
+            | crate::analysis::summary::RetFn::Unknown => return false,
+        }
+    }
+    out.insert(*env);
+    args.iter()
+        .all(|op| arg_made(p, tys, sums, body, op, depth, out))
+}
+
+/// True if each write of local `l` of body `body` is a whole constant (a
+/// function item there): no other write, no write of a part, no reference
+/// to it, and no closure that shares its cell. As an argument or a capture
+/// it is like a function item constant ([`arg_made`]).
+fn consts_only(p: &Program, body: BodyId, l: weft_ir::LocalId) -> bool {
+    const_items(p, body, l).is_some()
+}
+
+/// The function items of [`consts_only`] local `l` of body `body`, or `None`
+/// if the local is not `consts_only`. A constant that is not a function
+/// item gives no item.
+fn const_items(p: &Program, body: BodyId, l: weft_ir::LocalId) -> Option<Vec<weft_ir::FnId>> {
+    let owner = super::alpha::owner_local(p, body, l).ok()?;
+    if shares_cell(p, owner) {
+        return None;
+    }
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let mut items = Vec::new();
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return None;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if !q.proj.is_empty() {
+                    return None;
+                }
+                match rv {
+                    weft_ir::Rvalue::Use(weft_ir::Operand::Const(weft_ir::Const::Fn(g, _))) => {
+                        items.push(*g);
+                    }
+                    weft_ir::Rvalue::Use(weft_ir::Operand::Const(_)) => {}
+                    _ => return None,
+                }
+                any = true;
+            }
+            if term_dest(&blk.term.kind).is_some_and(|q| is_owner(bid, q)) {
+                return None;
+            }
+        }
+    }
+    any.then_some(items)
+}
+
+/// True if a run of function item `g` can perform the effect with identity
+/// `effect` (also a failure, for `FAIL`), or run a function value: its
+/// summary says so, or it has no summary.
+fn item_may(sums: &Summaries, g: weft_ir::FnId, effect: &str) -> bool {
+    sums.get(g).map_or(true, |s| {
+        !s.runs.is_empty()
+            || s.unknown_runs
+            || s.performs.iter().any(|pf| pf.effect == effect)
+            || s.aborts.iter().any(|a| match a {
+                Abort::Perform(pf) => pf.effect == effect,
+                Abort::Raises => effect == FAIL,
+                Abort::Assert => false,
+            })
+    })
+}
+
+/// True if each value that function `f` gives back is a closure that its
+/// body makes (issue #120): each write of the result local `_0` is a new
+/// closure, or a copy of a local with the same property ([`fresh_local`]).
+/// A parameter of `f` can then be in the result only as a capture of such a
+/// closure.
+fn fresh_result(p: &Program, f: weft_ir::FnId) -> bool {
+    p.fns
+        .get(f.index())
+        .and_then(|d| d.body)
+        .is_some_and(|fb| fresh_local(p, fb, weft_ir::LocalId(0), 0))
+}
+
+/// True if each value of local `l` of body `body` is a closure that the
+/// program makes there: each write is a new closure or a copy of a local
+/// with the same property (up to `COPY_DEPTH`). No other write, no write of
+/// a part, no reference to the local, and no closure that shares its cell
+/// (`shares_cell`).
+fn fresh_local(p: &Program, body: BodyId, l: weft_ir::LocalId, depth: usize) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    let Ok(owner) = super::alpha::owner_local(p, body, l) else {
+        return false;
+    };
+    if shares_cell(p, owner) {
+        return false;
+    }
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let mut any = false;
+    for (bid, b) in writers(p, owner.0) {
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return false;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                if !q.proj.is_empty() {
+                    return false;
+                }
+                any = true;
+                let ok = match rv {
+                    weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(_), _) => true,
+                    weft_ir::Rvalue::Use(
+                        weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
+                    ) if src.proj.is_empty() => fresh_local(p, bid, src.local, depth + 1),
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if term_dest(&blk.term.kind).is_some_and(|q| is_owner(bid, q)) {
+                return false;
             }
         }
     }

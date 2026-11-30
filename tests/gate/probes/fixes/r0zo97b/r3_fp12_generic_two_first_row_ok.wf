@@ -1,0 +1,8 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+struct Two<T> { a: T, b: T }
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in {
+    let t = Two { a: Some(calm), b: Some(work) }
+    match t.b { Some(f) => f(2), None => print(0), }
+} }

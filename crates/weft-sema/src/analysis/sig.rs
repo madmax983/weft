@@ -254,6 +254,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                     during: super::summary::Wait::default(),
                     via_only: false,
                     via: Vec::new(),
+                    handled: std::collections::BTreeSet::new(),
                 },
             );
             inf.ret_fns.insert(RetFn::Param(u(i)));
@@ -456,6 +457,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 during: super::summary::Wait::default(),
                 via_only: false,
                 via: Vec::new(),
+                handled: std::collections::BTreeSet::new(),
             });
         }
     }
@@ -879,7 +881,11 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.after.len(),
         x.during.clone(),
         (x.via_only, x.via.clone()),
+        x.handled.clone(),
     );
+    // A must part (plan stage R0z O97B, part 1): an effect that a handler
+    // serves around each run of both.
+    x.handled.retain(|e| r.handled.contains(e));
     x.many |= r.many;
     x.seq |= r.seq;
     x.seq_loop |= r.seq_loop;
@@ -942,6 +948,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.after.len(),
             x.during.clone(),
             (x.via_only, x.via.clone()),
+            x.handled.clone(),
         )
 }
 

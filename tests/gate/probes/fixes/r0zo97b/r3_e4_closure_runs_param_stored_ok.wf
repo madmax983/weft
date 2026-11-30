@@ -1,0 +1,8 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+struct S { f: fn(u64) / Aux }
+fn work(n: u64) { tick() }
+fn mk(h: fn(u64)) -> S { S { f: |n| h(n) } }
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in {
+    let s = mk(work)
+    print(1) } }

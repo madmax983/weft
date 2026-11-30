@@ -548,6 +548,19 @@ the counts.
   their notes. The verdicts change on the probes of the stage and on two files of tier 1
   that lose a W0705 and keep their W0314 (`c15_serve_handler`, `k2_http_user_effect_closure`).
 
+## O97B (as built)
+
+- O97B (parts 1 and 2, issue #97 cause B: a function value that a callee runs;
+  `docs/plan/core-ir.md`, "O97B as built") closes no row and opens none. `check --reasons`
+  with main (b43f0bd) and with O97B on each file path of the tier-1 manifest gives the same
+  fallbacks, but the new probe `fixes/r0zo97b/r4_k40_clause_shifts_past_bound_bad` (the
+  new refusal R-VDEST: a chain of 40 locals needs more than 32 runs; an `open-old` row).
+  The other 201 probes of `fixes/r0zo97b` are in scope. Tier 2: no file changes its
+  pipeline (the gate: 0 blockers). No row of the tables below changes.
+- The fixes of the classes s5b, U1 and r09 (P-OP narrow, `param_row_ops`,
+  `const_run_handled`) add no refusal: the 51 probes of `fixes/r0zpop`, `fixes/r0zu1` and
+  `fixes/r0zr09` and the corpus file 219 are in scope. No row changes.
+
 ## O95b and Z4C-a (as built)
 
 - O95b (the fact oracle: a copy of a clause frame waits at its `resume`, A4) closes no row

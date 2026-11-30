@@ -1,0 +1,15 @@
+effect Log { fn log(m: i64) }
+struct S { f: fn() }
+fn mks() -> S { S { f: || log(1) } }
+fn quiet(f: fn()) { handle Log { fn log(m) { resume(()) } } in { f() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let s = mks()
+        let r = &v[0]
+        quiet(s.f)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

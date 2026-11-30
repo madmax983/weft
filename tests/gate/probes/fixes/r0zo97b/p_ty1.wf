@@ -1,0 +1,15 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn quiet(n: u64) { }
+fn outer(g: fn(u64)) {
+    handle Tick { fn tick() { resume(()) } } in {
+        let a = work
+        let b = quiet
+        apply(a, 1)
+        apply(b, 1)
+        apply(g, 1)
+        apply(|n| quiet(n), 1)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer(work) } }
+fn apply(f: fn(u64), n: u64) { f(n) }

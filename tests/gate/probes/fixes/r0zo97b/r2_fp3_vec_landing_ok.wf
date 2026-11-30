@@ -1,0 +1,18 @@
+effect Log { fn log(m: i64) }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn calm() { }
+fn runall(fs: Vec<fn()>) { let g = fs[0]
+    g() }
+fn outer() {
+    let w = Vec.new()
+    w.push(1)
+    handle Log { fn log(m) { () } } in {
+        print(take(w))
+        let fs = Vec.new()
+        fs.push(calm)
+        runall(fs)
+        w = Vec.new()
+    }
+    print(w.len())
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

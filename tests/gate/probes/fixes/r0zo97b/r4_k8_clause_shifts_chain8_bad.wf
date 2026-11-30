@@ -1,0 +1,38 @@
+effect Log { fn log(m: i64) }
+fn work() { log(1) }
+fn noop() { }
+fn apply(f: fn()) { f() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let g1 = work
+    let g2 = noop
+    let g3 = noop
+    let g4 = noop
+    let g5 = noop
+    let g6 = noop
+    let g7 = noop
+    let g8 = noop
+    handle Log { fn log(m) { g8 = g7
+            g7 = g6
+            g6 = g5
+            g5 = g4
+            g4 = g3
+            g3 = g2
+            g2 = g1
+            v.clear()
+            resume(()) } } in {
+        apply(g1)
+        apply(g2)
+        apply(g3)
+        apply(g4)
+        apply(g5)
+        apply(g6)
+        apply(g7)
+        v.push(2)
+        let r = &v[0]
+        apply(g8)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

@@ -173,7 +173,8 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
     let _ = crate::analysis::clause::take_pending_escapes();
     let _ = crate::analysis::clause::take_kept();
     let rows = frames::ClauseDynRows::enter();
-    let mut inf = infer_rows(input.analysis, input.built, &rows);
+    let dests = frames::ValueDests::enter();
+    let mut inf = infer_rows(input.analysis, input.built, &rows, &dests);
     // The run nodes of rule D, form 3 (plan stage R0z Q01) of the bodies
     // that the fact generator supports, from their last emit.
     let mut kept: Vec<crate::analysis::clause::KeptNode> = Vec::new();
@@ -227,6 +228,15 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
         };
         out.body_diags.push((i, ds.clone()));
         input.diags.borrow_mut().extend(ds);
+    }
+    // A body that the inference did not emit, whose function values reach a
+    // local handler that its facts do not have (plan stage R0z O97B,
+    // R-VDEST).
+    if !frames::take_value_found().is_empty() {
+        crate::analysis::clause::note_pending(Unsupported {
+            group: Group::C,
+            reason: VALUE_DEST_MISS.to_string(),
+        });
     }
     // A closure that runs outside the handler of its capability (stage
     // R0g): W0313 for that handler must reject the program, else the old
@@ -290,6 +300,24 @@ fn escape_reported(
 /// The most runs of the analysis of a program in [`infer_rows`].
 const DYN_ROW_RUNS: usize = 4;
 
+/// The most runs of the analysis of a program in [`infer_rows`] that add
+/// destinations of function values (plan stage R0z O97B, part 2).
+///
+/// Each run adds destinations only, and a program has a finite set of
+/// them, so the runs stop. One run can find a destination that only the
+/// destinations of the run before show (a clause that moves function
+/// values from local to local: a chain of N locals needs N + 1 runs). The
+/// bound is a limit of the resources: a longer chain gets R-VDEST.
+const VALUE_DEST_RUNS: usize = 32;
+
+/// The reason of the refusal R-VDEST (plan stage R0z O97B, part 2).
+///
+/// A program whose function values reach a local handler that the last
+/// run of the analysis did not have as a destination stays out of scope,
+/// unless the facts reject it.
+pub const VALUE_DEST_MISS: &str =
+    "a function value that a callee runs reaches a local handler that the facts do not have as a destination of the run node (plan stage R0z O97B, R-VDEST)";
+
 /// The fixpoint of the summaries (`crate::analysis::callgraph::infer`), with
 /// the run nodes of clauses that can resume more than once (plan stage R0z
 /// Z7).
@@ -308,22 +336,48 @@ fn infer_rows(
     a: &Analysis,
     built: &Built,
     rows: &frames::ClauseDynRows,
+    dests: &frames::ValueDests,
 ) -> crate::analysis::callgraph::Inference {
     // The constructs with no full facts that the caller noted before: they
     // stay, in their order.
     // The marker of plan stage R0z C10 stays a marker (`take_pending_raw`).
     let before = crate::analysis::clause::take_pending_raw();
     let _ = crate::analysis::clause::take_kept();
+    let _ = frames::take_value_found();
     let mut inf = crate::analysis::callgraph::infer(a, built, None);
-    for _ in 1..DYN_ROW_RUNS {
+    let mut row_runs = 1;
+    let mut dest_runs = 1;
+    loop {
         let mut found = frames::take_clause_dyn_found();
         found.retain(|&(b, k)| !arg_shadow_gap(built, &inf.sums, (b, k)));
+        let dests_found = frames::take_value_found();
         // A body that the fact generator does not support takes the program
         // out of scope (or to rule G), so the rows stay pending, as before
         // the stage: another run costs time and changes no result in scope.
-        if inf.facts.values().any(Result::is_err) || !rows.add(&found) {
+        if inf.facts.values().any(Result::is_err) {
             break;
         }
+        let new_rows = row_runs < DYN_ROW_RUNS && rows.add(&found);
+        // The destinations of the function values that the run found (plan
+        // stage R0z O97B, part 2). A destination that the last run found
+        // and that the facts do not have keeps the program out of scope
+        // unless the facts reject it (R-VDEST).
+        let new_dests = !dests_found.is_empty();
+        if new_dests && dest_runs >= VALUE_DEST_RUNS {
+            crate::analysis::clause::note_pending(Unsupported {
+                group: Group::C,
+                reason: VALUE_DEST_MISS.to_string(),
+            });
+            break;
+        }
+        if new_dests {
+            dests.add(&dests_found);
+        }
+        if !new_rows && !new_dests {
+            break;
+        }
+        row_runs += usize::from(new_rows);
+        dest_runs += usize::from(new_dests);
         // The notes of the run that does not stay.
         let _ = crate::analysis::clause::take_pending();
         let _ = crate::analysis::clause::take_errors();
@@ -3205,6 +3259,18 @@ pub fn components(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsuppo
     components_with(a, built, true)
 }
 
+/// The function items of the IR of `built` that only code of the program
+/// can call: a function of the root unit that is not a library (plan stage
+/// R0z O97B, class U1). A copy of a function (an id that the builder did not
+/// give) is not in the set.
+fn closed_fns(a: &Analysis, built: &Built) -> std::collections::BTreeSet<weft_ir::FnId> {
+    a.decls
+        .iter()
+        .filter(|d| !d.library)
+        .filter_map(|d| d.func.and_then(|f| built.fns.get(&f).copied()))
+        .collect()
+}
+
 /// The components of [`components`]. With `first` (the program of the
 /// builder) a program whose only notes are the markers of the self form of
 /// plan stage R0z C10 is in scope, as in [`run`] (R-SELF-ALONE,
@@ -3217,6 +3283,7 @@ fn components_with(
 ) -> Result<Vec<Component>, Unsupported> {
     let _ = crate::analysis::clause::take_pending();
     let _ = crate::analysis::clause::take_pending_escapes();
+    let _closed = frames::ClosedFns::enter(closed_fns(a, built));
     let out = components_of(a, built);
     // A construct that the facts do not model (stage R0g): the fact oracle
     // checks nothing.
@@ -3366,7 +3433,8 @@ fn components_of(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsuppor
     // The run nodes of clauses that can resume more than once, as in
     // `emit_each` (plan stage R0z Z7): the facts are the facts of the check.
     let rows = frames::ClauseDynRows::enter();
-    let inf = infer_rows(a, built, &rows);
+    let dests = frames::ValueDests::enter();
+    let inf = infer_rows(a, built, &rows, &dests);
     let mut facts: Vec<FnFacts> = a.decls.iter().map(seed).collect();
     let mut tables = Vec::new();
     for (i, e) in built.entries.iter().enumerate() {
@@ -4852,6 +4920,7 @@ pub(crate) fn run(
 ) -> (Scope, Option<IrFacts>) {
     let _ = crate::analysis::clause::take_z1_sink();
     let built = irbuild::build(a);
+    let _closed = frames::ClosedFns::enter(closed_fns(a, &built));
     let bodies = scope::groups(&built);
     let used = bodies.iter().fold(Groups::NONE, |g, b| g.union(*b));
     let mut s = Scope {

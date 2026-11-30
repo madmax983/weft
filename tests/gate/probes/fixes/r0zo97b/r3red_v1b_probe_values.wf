@@ -1,0 +1,21 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work() { tick() }
+fn calm() { }
+fn runa(f: fn() / Aux) { f() }
+fn runall(fs: Vec<fn() / Aux>) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = fs[0]
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Aux { fn aux() { resume(()) } } in { handle Tick { fn tick() { resume(()) } } in {
+    let fs = Vec.new()
+    fs.push(calm)
+    fs[0] = work
+    let g = fs[0]
+    runa(g) } } }

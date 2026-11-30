@@ -1,0 +1,22 @@
+effect Log { fn log(m: i64) }
+effect Tick { fn tick() }
+fn report() { log(1) }
+fn quiet(f: fn(), n: u64) {
+    if n == 0 { tick(); return }
+    let k = n
+    handle Tick { fn tick() { k = 0; resume(()) } } in {
+        k = 2
+        quiet(f, 0)
+        if k == 2 { handle Log { fn log(m) { resume(()) } } in { f() } } else { f() }
+    }
+}
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle Tick { fn tick() { resume(()) } } in { quiet(report, 2) }
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

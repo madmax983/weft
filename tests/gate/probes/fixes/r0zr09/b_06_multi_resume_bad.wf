@@ -1,0 +1,21 @@
+effect Log { fn log(m: i64) }
+effect Choice { multi fn choose() -> bool }
+fn report() { log(1) }
+fn quiet(f: fn(), n: u64) {
+    let k = n
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let c = choose()
+        if k == 2 { handle Log { fn log(m) { resume(()) } } in { f() } } else { f() }
+        k = 0
+    }
+}
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        quiet(report, 2)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

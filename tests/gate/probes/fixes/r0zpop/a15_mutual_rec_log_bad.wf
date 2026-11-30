@@ -1,0 +1,19 @@
+effect Log { fn log(m: i64)
+    fn other() }
+fn rep() { ping(3) }
+fn ping(n: u64) { if n > 0 { pong(n - 1) } else { other() } }
+fn pong(n: u64) { if n > 0 { ping(n - 1) } else { log(1) } }
+fn quiet(f: fn()) { handle Log { fn other() { resume(()) } } in { f() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) }
+        fn other() { resume(()) } } in {
+        let r = &v[0]
+        quiet(rep)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) }
+    fn other() { resume(()) } } in { outer() } }

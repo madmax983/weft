@@ -22,6 +22,7 @@ all executions of all checked programs.
 | E5. Multi-shot restriction | `e5_multi_shot_restriction` | `src/safety.rs` | verified |
 | All errors | `soundness` | `src/safety.rs` | verified |
 | No stuck state | `progress`, `no_stuck` | `src/progress.rs` | verified |
+| Made-site rule of a closure (issue #120) | `lemma_made_site_sound`, `lemma_inner_not_dest` | `src/made_site.rs` | verified |
 | Vacuity guards | `example_*` | `src/examples.rs` | verified |
 
 ## The model (`src/model.rs`)

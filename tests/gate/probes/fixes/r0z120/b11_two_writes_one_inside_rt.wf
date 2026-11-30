@@ -1,0 +1,19 @@
+effect Log { fn log(m: i64) }
+fn work() { log(1) }
+fn calm() { () }
+fn apply(f: fn()) { f() }
+fn apply2(f: fn(), g: fn()) { f(); g() }
+fn mk2(f: fn()) -> fn() { || f() }
+fn outer(w: fn()) {
+    let v = Vec.new()
+    v.push(1)
+    let k = || calm()
+    if v.len() > 0 { k = || apply(w) }
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        if v.len() > 5 { k = || log(1) }
+        let r = &v[0]
+        k()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer(work) } }

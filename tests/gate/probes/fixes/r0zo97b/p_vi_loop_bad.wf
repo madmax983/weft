@@ -1,0 +1,20 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn many(f: fn(u64)) { let xs = Vec.new()
+    xs.push(1)
+    xs.push(2)
+    for x in xs[] { f(x) } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    
+    handle Tick { fn tick() {
+            v.clear()
+            resume(())
+        } } in {
+        let r = &v[0]
+        many(work)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }
