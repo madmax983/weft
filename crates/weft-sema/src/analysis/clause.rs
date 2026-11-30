@@ -3360,13 +3360,320 @@ pub fn note_cap_apps(
     if let (true, Some(e), Some(t)) = (fails, env, term) {
         // A value whose handler environment the facts do not know fails to
         // each local `Fail` handler of the chain (HENV-SHADOW).
-        let ds = crate::factgen::frames::run_dests(p, cx.tys, cx.sums, (body, t), e, fail);
+        let ds = crate::factgen::frames::value_run_dests(p, cx.tys, cx.sums, (body, t), e, fail);
         for d in ds {
             if let crate::factgen::frames::Dest::Handler { handler, .. } = d {
                 cx.hx.cap_active.insert((body, block, handler));
             }
         }
     }
+    if let (Some(e), Some(t)) = (env, term) {
+        note_value_dests(cx, (body, block), t, e, apps);
+    }
+}
+
+/// True if each operand of call `t` of body `body` that can hold a function
+/// value is a local whose values are closures that a callee made outside the
+/// handled body of handler `h` (`crate::factgen::frames::made_outside`), and
+/// one such operand exists (plan stage R0z O97B, part 2).
+fn made_outside_all(cx: &Cx<'_>, body: BodyId, t: &TermKind, h: HandlerId) -> bool {
+    let TermKind::Call { callee, args, .. } = t else {
+        return false;
+    };
+    let Some(b) = cx.p.body(body) else {
+        return false;
+    };
+    let ops = match callee {
+        weft_ir::Callee::Value(f) => std::iter::once(f).chain(args.iter()).collect::<Vec<_>>(),
+        weft_ir::Callee::Fn(..) => args.iter().collect(),
+    };
+    let mut any = false;
+    for op in ops {
+        match op {
+            weft_ir::Operand::Const(weft_ir::Const::Fn(..)) => return false,
+            weft_ir::Operand::Const(_) => {}
+            weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) => {
+                let fns = b
+                    .local(q.local)
+                    .is_none_or(|d| crate::props::ir_has_fns(cx.tys, d.ty));
+                if !fns {
+                    continue;
+                }
+                if !q.proj.is_empty()
+                    || !crate::factgen::frames::made_outside(cx.p, cx.sums, (body, q.local), h, 0)
+                {
+                    return false;
+                }
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// Notes the local handlers that the function values of the run node at
+/// block `block` of body `body` reach with their effects (plan stage R0z
+/// O97B, part 2, `crate::factgen::frames::ValueDests`).
+///
+/// `t` is the call and `env` its capability environment. For each app of a
+/// value that a callee runs (kind `Run`), or of a value that the call
+/// itself runs (`Callee::Value`), that is not a task run:
+///
+/// - a function item: its effects through the row, less the effects that a
+///   handler of a callee serves around the run (`Applied::handled`);
+/// - code of a caller (a parameter, a capture, a result of a run of one):
+///   the effects of its stated row, or each local effect if its type states
+///   no row, less `Applied::handled`;
+/// - a value that the analysis does not know (not one that only stands for
+///   a value that a callee gives, `Applied::stand_in`): each local effect;
+/// - a closure that a callee made: its effects through the row, less the
+///   handlers outside whose handled body each such closure was made (the
+///   made-site rule, `made_outside_all`);
+/// - a closure of the component: none (it performs through its captured
+///   capabilities, or past the function from where it was made).
+///
+/// The effects go to the destinations of
+/// [`crate::factgen::frames::run_dests`]: the handler of the node, or each
+/// local handler of the chain if the node can run a value whose handler
+/// environment the facts do not know (HENV-SHADOW).
+fn note_value_dests(
+    cx: &Cx<'_>,
+    (body, block): (BodyId, BlockId),
+    t: &TermKind,
+    env: weft_ir::CapEnvId,
+    apps: &[super::transfer::Applied],
+) {
+    use crate::factgen::frames;
+    let p = cx.p;
+    let direct = matches!(
+        t,
+        TermKind::Call {
+            callee: weft_ir::Callee::Value(_),
+            ..
+        }
+    );
+    let local = frames::local_effects(p, cx.tys, env);
+    if local.is_empty() {
+        return;
+    }
+    for a in apps {
+        let run = a.kind == super::apply::RunKind::Run;
+        if !(run || direct) || a.kind == super::apply::RunKind::OnAbort {
+            continue;
+        }
+        let task = a.task_run.is_some()
+            || a.task_how.is_some()
+            || a.nested.is_some()
+            || a.run.as_ref().is_some_and(|x| x.task || x.in_task);
+        if task {
+            continue;
+        }
+        let row = |a: &super::transfer::Applied| -> Vec<String> {
+            a.summary
+                .performs
+                .iter()
+                .filter(|pf| matches!(pf.cap, super::summary::CapIface::Row))
+                .map(|pf| pf.effect.clone())
+                .collect()
+        };
+        // The effects, and true if `Applied::handled` does not count (a
+        // closure that a callee made, and a value that the analysis does not
+        // know).
+        let mut known = None;
+        let (effects, chain): (Vec<String>, bool) = match (a.closure, a.code, a.run.is_some()) {
+            (Some(_), _, _) if a.made => (row(a), true),
+            (Some(_), _, _) => continue,
+            (None, true, false) if a.stand_in => continue,
+            (None, true, false) => (local.clone(), true),
+            // A capture whose values are all closures that the maker of the
+            // closure makes: each one runs with the handlers where it was
+            // made, outside the local handlers of this node.
+            (None, true, true)
+                if a.run
+                    .as_ref()
+                    .is_some_and(|r| r.capture && capture_only_closures(p, body, r.param)) =>
+            {
+                continue
+            }
+            (None, true, true) if a.open_row => match open_param_ops(p, cx.tys, body, a) {
+                // The values that the callers give (class U1 of the review).
+                Some(m) => {
+                    let es = m.keys().cloned().collect();
+                    known = Some(m);
+                    (es, false)
+                }
+                None => (local.clone(), false),
+            },
+            (None, _, _) => (row(a), false),
+        };
+        for e in effects {
+            let ops = a.ops.as_ref().or(known.as_ref()).and_then(|m| m.get(&e));
+            if !local.contains(&e) || (!chain && super::summary::handles(&a.handled, &e, ops)) {
+                continue;
+            }
+            // HENV-SHADOW: a value whose handler environment the facts do
+            // not know goes to each local handler of the chain
+            // (`frames::run_dests`, `frames::henv_unknown`).
+            // The made-site rule (issue #120): at a run of a closure whose
+            // environment the facts know, the effect goes there.
+            let ds = frames::value_run_dests(p, cx.tys, cx.sums, (body, t), env, &e);
+            for d in ds {
+                let frames::Dest::Handler { handler, .. } = d else {
+                    continue;
+                };
+                // The made-site rule: a closure that a callee made outside
+                // the handled body of the handler does not perform to it.
+                if a.made && made_outside_all(cx, body, t, handler) {
+                    continue;
+                }
+                for s in serving_paths(p, cx.tys, handler) {
+                    if let Served::Local(h) = s {
+                        frames::note_value_dest(body, block, h);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The row operations of the values that the callers of the function of
+/// body `body` give to the parameter that app `a` runs (class U1 of the
+/// review of plan stage R0z O97B; [`frames::param_row_ops`]).
+///
+/// `None` for a capture, a result, a body in a closure, and a walk that
+/// does not know.
+fn open_param_ops(
+    p: &Program,
+    tys: &weft_ir::TyTable,
+    body: BodyId,
+    a: &super::transfer::Applied,
+) -> Option<BTreeMap<String, BTreeSet<u32>>> {
+    let r = a.run.as_ref().filter(|r| !r.capture && !r.result)?;
+    let mut at = Some(body);
+    for _ in 0..=p.bodies.len() {
+        let b = p.body(at?)?;
+        match b.kind {
+            BodyKind::Fn(f) => return crate::factgen::frames::param_row_ops(p, tys, f, r.param),
+            BodyKind::Closure(_) | BodyKind::Test(_) => return None,
+            _ => at = b.parent,
+        }
+    }
+    None
+}
+
+/// True if each value of capture `k` of the closure that body `body` is in
+/// is a closure that the maker of that closure makes (plan stage R0z O97B,
+/// the review of tier 2: `p32947`).
+///
+/// The capture names a local `L` of a body `M` (through its upvar locals).
+/// Each write of `L` in the program is an `Assign` in `M` of a new closure
+/// with no projection, no body takes a reference to `L`, and no closure
+/// body writes a capture whose source is `L`. A parameter, an upvar local
+/// that the walk does not resolve, and each other write give false.
+fn capture_only_closures(p: &Program, body: BodyId, k: u32) -> bool {
+    use weft_ir::{AggKind, Proj, Rvalue, StmtKind};
+    // The closure that `body` is in: the body itself, or a parent of it.
+    let mut at = Some(body);
+    let mut c = None;
+    for _ in 0..=p.bodies.len() {
+        let Some(b) = at else { break };
+        if let Some(i) = p.closures.iter().position(|d| d.body == b) {
+            c = Some(i);
+            break;
+        }
+        at = p.body(b).and_then(|x| x.parent);
+    }
+    let Some(decl) = c.and_then(|i| p.closures.get(i)) else {
+        return false;
+    };
+    let Some(cap) = decl.captures.get(k as usize) else {
+        return false;
+    };
+    if !matches!(
+        cap.mode,
+        weft_ir::CaptureMode::ByRef | weft_ir::CaptureMode::ByMove | weft_ir::CaptureMode::Kept
+    ) || !cap.source.proj.is_empty()
+    {
+        return false;
+    }
+    let Ok(root) = crate::factgen::alpha::owner_local(p, decl.maker, cap.source.local) else {
+        return false;
+    };
+    let user = p
+        .body(root.0)
+        .and_then(|b| b.local(root.1))
+        .is_some_and(|d| matches!(d.kind, LocalKind::User | LocalKind::Temp(_)));
+    if !user {
+        return false;
+    }
+    // The owner of the place `pl` of body `b`: `Some(true)` if it is `L`,
+    // `None` if the walk does not know it.
+    let is_root = |b: BodyId, pl: &Place| -> Option<bool> {
+        let d = p.body(b)?.local(pl.local)?;
+        if matches!(d.kind, LocalKind::Env) {
+            // A write below the environment of a closure body: the source of
+            // the capture of its first field.
+            let Some(Proj::Field(j)) = pl.proj.first() else {
+                return None;
+            };
+            let cd = p.closures.iter().find(|x| x.body == b)?;
+            let src = &cd.captures.get(j.index())?.source;
+            let o = crate::factgen::alpha::owner_local(p, cd.maker, src.local).ok()?;
+            return Some(o == root);
+        }
+        if matches!(d.kind, LocalKind::CopyEnv(_)) {
+            return None;
+        }
+        let o = crate::factgen::alpha::owner_local(p, b, pl.local).ok()?;
+        Some(o == root)
+    };
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        for blk in &b.blocks {
+            for st in &blk.stmts {
+                let (pl, rv) = match &st.kind {
+                    StmtKind::Assign(pl, rv) => (pl, Some(rv)),
+                    StmtKind::Drop(pl) | StmtKind::Uninit(pl) => (pl, None),
+                    _ => {
+                        continue;
+                    }
+                };
+                if let Some(Rvalue::Ref(r)) = rv {
+                    if is_root(bid, r) != Some(false) {
+                        return false;
+                    }
+                }
+                match is_root(bid, pl) {
+                    Some(false) => {}
+                    None => return false,
+                    Some(true) => {
+                        let closure = matches!(rv, Some(Rvalue::Aggregate(AggKind::Closure(_), _)));
+                        if bid != root.0 || !pl.proj.is_empty() || !closure {
+                            return false;
+                        }
+                    }
+                }
+            }
+            let dest = match &blk.term.kind {
+                TermKind::Call { dest, .. }
+                | TermKind::Perform { dest, .. }
+                | TermKind::Resume { dest, .. }
+                | TermKind::Handle { dest, .. }
+                | TermKind::Scope { dest, .. }
+                | TermKind::Join { dest, .. }
+                | TermKind::Fork { dest, .. }
+                | TermKind::IterNext { dest, .. } => Some(dest),
+                TermKind::Spawn { dest, .. } => dest.as_ref(),
+                _ => None,
+            };
+            if let Some(d) = dest {
+                if is_root(bid, d) != Some(false) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// True if clause body `cb` has a resume point.
@@ -3892,7 +4199,10 @@ pub fn call_clauses(
                 .get(h.index())
                 .and_then(|d| cx.tys.effects().get(d.effect.index()))
                 .is_some_and(|e| e.identity == crate::factgen::frames::FAIL);
-            if fail || call_performs(cx, body, &from, t, h)? {
+            if fail
+                || crate::factgen::frames::value_dest(body, block, h)
+                || call_performs(cx, body, &from, t, h)?
+            {
                 cx.hx.no_clause.remove(&(body, block, h));
                 keep.push(h);
             } else {

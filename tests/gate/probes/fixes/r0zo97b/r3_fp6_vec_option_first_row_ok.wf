@@ -1,0 +1,13 @@
+effect Tick { fn tick() }
+fn work(n: u64) { tick() }
+fn calm(n: u64) { print(n) }
+fn main() { handle Tick { fn tick() { print(7); resume(()) } } in {
+    let fs = Vec.new()
+    fs.push(Some(calm))
+    fs.push(Some(work))
+    let i = 0
+    while i < fs.len() {
+        match fs[i] { Some(f) => f(1), None => print(0), }
+        i = i + 1
+    }
+} }

@@ -1004,8 +1004,13 @@ fn value_at(em: &mut Em<'_>, st: &State, v: &Tree, path: &[BoundStep]) -> Tree {
             },
             BoundStep::Elem => node = Tree::leaf(node.flat()),
             BoundStep::Deref => {
+                // A `Box` or an `rc` handle can hold its function values in
+                // its own value (as [`Walk::go`] reads them; plan stage R0z
+                // O97B: `a2_rc_param_norow_into_rowed_bad`).
+                let flat = node.flat();
                 let mut x = AbsVal::none();
-                for r in node.flat().refs {
+                x.fns.clone_from(&flat.fns);
+                for r in flat.refs {
                     x.join(&referent(em, st, r).flat());
                 }
                 node = Tree::leaf(x);

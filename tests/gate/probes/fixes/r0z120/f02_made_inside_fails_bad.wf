@@ -1,0 +1,14 @@
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn outer() {
+    let w = Vec.new()
+    w.push(1)
+    let x = handle Fail { fn fail(e) { 0 } } in {
+        let k = || fail("x")
+        print(take(w))
+        k()
+        w = Vec.new()
+        1
+    }
+    print(w.len())
+}
+fn main() { handle Fail { fn fail(e) { print(9) } } in { outer() } }

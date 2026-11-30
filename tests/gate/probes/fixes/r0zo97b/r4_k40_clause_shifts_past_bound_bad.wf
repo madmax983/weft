@@ -1,0 +1,134 @@
+effect Log { fn log(m: i64) }
+fn work() { log(1) }
+fn noop() { }
+fn apply(f: fn()) { f() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let g1 = work
+    let g2 = noop
+    let g3 = noop
+    let g4 = noop
+    let g5 = noop
+    let g6 = noop
+    let g7 = noop
+    let g8 = noop
+    let g9 = noop
+    let g10 = noop
+    let g11 = noop
+    let g12 = noop
+    let g13 = noop
+    let g14 = noop
+    let g15 = noop
+    let g16 = noop
+    let g17 = noop
+    let g18 = noop
+    let g19 = noop
+    let g20 = noop
+    let g21 = noop
+    let g22 = noop
+    let g23 = noop
+    let g24 = noop
+    let g25 = noop
+    let g26 = noop
+    let g27 = noop
+    let g28 = noop
+    let g29 = noop
+    let g30 = noop
+    let g31 = noop
+    let g32 = noop
+    let g33 = noop
+    let g34 = noop
+    let g35 = noop
+    let g36 = noop
+    let g37 = noop
+    let g38 = noop
+    let g39 = noop
+    let g40 = noop
+    handle Log { fn log(m) { g40 = g39
+            g39 = g38
+            g38 = g37
+            g37 = g36
+            g36 = g35
+            g35 = g34
+            g34 = g33
+            g33 = g32
+            g32 = g31
+            g31 = g30
+            g30 = g29
+            g29 = g28
+            g28 = g27
+            g27 = g26
+            g26 = g25
+            g25 = g24
+            g24 = g23
+            g23 = g22
+            g22 = g21
+            g21 = g20
+            g20 = g19
+            g19 = g18
+            g18 = g17
+            g17 = g16
+            g16 = g15
+            g15 = g14
+            g14 = g13
+            g13 = g12
+            g12 = g11
+            g11 = g10
+            g10 = g9
+            g9 = g8
+            g8 = g7
+            g7 = g6
+            g6 = g5
+            g5 = g4
+            g4 = g3
+            g3 = g2
+            g2 = g1
+            v.clear()
+            resume(()) } } in {
+        apply(g1)
+        apply(g2)
+        apply(g3)
+        apply(g4)
+        apply(g5)
+        apply(g6)
+        apply(g7)
+        apply(g8)
+        apply(g9)
+        apply(g10)
+        apply(g11)
+        apply(g12)
+        apply(g13)
+        apply(g14)
+        apply(g15)
+        apply(g16)
+        apply(g17)
+        apply(g18)
+        apply(g19)
+        apply(g20)
+        apply(g21)
+        apply(g22)
+        apply(g23)
+        apply(g24)
+        apply(g25)
+        apply(g26)
+        apply(g27)
+        apply(g28)
+        apply(g29)
+        apply(g30)
+        apply(g31)
+        apply(g32)
+        apply(g33)
+        apply(g34)
+        apply(g35)
+        apply(g36)
+        apply(g37)
+        apply(g38)
+        apply(g39)
+        v.push(2)
+        let r = &v[0]
+        apply(g40)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

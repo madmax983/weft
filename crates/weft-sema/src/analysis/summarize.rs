@@ -673,6 +673,13 @@ fn runs_of(
             during: super::summary::Wait::default(),
             via_only: r.via_only,
             via,
+            // A run in a task runs with the handlers of another stack (plan
+            // stage R0z O97B, part 1).
+            handled: if r.task || r.in_task {
+                std::collections::BTreeSet::new()
+            } else {
+                r.handled.clone()
+            },
         };
         // A second run node of the value runs it again.
         if let Some(x) = out

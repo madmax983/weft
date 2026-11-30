@@ -1,0 +1,14 @@
+effect Log { fn log(m: i64) }
+fn work() { log(1) }
+fn pick(f: fn(), b: bool) -> fn() { if b { f } else { || f() } }
+fn outer(w: fn()) {
+    let v = Vec.new()
+    v.push(1)
+    let c = pick(w, true)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        c()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer(work) } }

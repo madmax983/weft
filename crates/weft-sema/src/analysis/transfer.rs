@@ -1590,6 +1590,40 @@ pub struct CallOut {
     pub late: Vec<SlotKey>,
 }
 
+/// Adds to `Run::handled` of each plain run of a parameter of `f` the
+/// effects that [`super::construn::const_run_handled`] gives for the
+/// constant arguments `args` (plan stage R0z O97B, class r09).
+fn const_handled(
+    cx: &Cx<'_>,
+    f: weft_ir::FnId,
+    args: &[Operand],
+    runs: &mut [super::summary::Run],
+) {
+    let vals: Vec<Option<i128>> = args
+        .iter()
+        .map(|o| match o {
+            Operand::Const(weft_ir::Const::Int(v, _)) => Some(*v),
+            Operand::Const(weft_ir::Const::Bool(x)) => Some(i128::from(*x)),
+            _ => None,
+        })
+        .collect();
+    if vals.iter().all(Option::is_none) {
+        return;
+    }
+    let mut memo: BTreeMap<u32, Option<BTreeSet<String>>> = BTreeMap::new();
+    for run in runs.iter_mut() {
+        if run.capture || run.result || run.task || run.via_only {
+            continue;
+        }
+        let more = memo.entry(run.param).or_insert_with(|| {
+            super::construn::const_run_handled(cx.p, cx.tys, f, run.param, &vals)
+        });
+        if let Some(more) = more {
+            run.handled.extend(more.iter().cloned());
+        }
+    }
+}
+
 /// The run node of a `Call` of function item `f` of block `block`, in state
 /// `st` before it (`docs/ir.md` 6.7).
 ///
@@ -1621,6 +1655,11 @@ pub fn call_out(
     if p.resume_run_at(body, block).is_some() {
         summary.runs.clear();
     }
+    // The effects that a local handler of the callee serves around each
+    // run of a parameter, for the constant arguments of this call (plan
+    // stage R0z O97B, class r09: a recursion that adds a handler for some
+    // values of an argument). Both sets are must sets, so their union is.
+    const_handled(cx, f, args, &mut summary.runs);
     let decl = p
         .fns
         .get(f.index())
@@ -1680,6 +1719,7 @@ pub fn call_out(
         0,
         &mut apps,
     )?;
+    add_served(cx, (body, block), &mut apps.out);
     let late = nested_slots(
         cx,
         (body, block),
@@ -2450,6 +2490,9 @@ pub struct RunOf {
     /// The values of the interface whose code gets the value
     /// (`Run::via`).
     pub via: Vec<super::summary::Via>,
+    /// The effects that a local handler serves around the run
+    /// (`Run::handled`, plan stage R0z O97B, part 1).
+    pub handled: BTreeSet<String>,
 }
 
 /// How a callee runs a value as a task (`Applied::task_how`, stage R0f):
@@ -2606,6 +2649,34 @@ pub struct Applied {
     /// Z9c-C, part 2): the app goes to the late slot nodes of the key, and
     /// `task_how` has how the closure of the key runs the value.
     pub nested: Option<SlotKey>,
+    /// The effects that a local handler of a callee serves around this run
+    /// (`Run::handled` of the entries on the way, plan stage R0z O97B, part
+    /// 1). Only a function item and code of a caller use it: they perform
+    /// with the handlers of the frame that runs them.
+    pub handled: BTreeSet<String>,
+    /// A value on the way from the run node to this app is not a function
+    /// item (a closure, a `Made` closure, an unknown value), or a run on the
+    /// way is a task (plan stage R0z O97B, part 1). The app then does not
+    /// perform with the handlers of the frames of the callees: `handled`
+    /// does not grow, and the run node does not add its own handlers.
+    pub sealed: bool,
+    /// The value is a closure that a callee made (`FnVal::Made`, plan stage
+    /// R0z O97B, part 2).
+    pub made: bool,
+    /// The value is code of a caller whose function type states no row
+    /// (plan stage R0z O97B, part 2): its effects pass through, so it can
+    /// perform each effect of the handlers of the node.
+    pub open_row: bool,
+    /// The value stands for a value that a callee gives to a value that it
+    /// runs (an unknown value of `Given::Opaque` below the first depth,
+    /// plan stage R0z O97B, part 2): the callee itself, or the run node
+    /// through another app, applies the values that it can be.
+    pub stand_in: bool,
+    /// The operations of each effect that the value can perform to the
+    /// handlers of the frame that runs it (a function item:
+    /// [`crate::factgen::frames::item_row_ops`], plan stage R0z O97B,
+    /// P-OP). `None`: each operation of each effect of its row.
+    pub ops: Option<std::collections::BTreeMap<String, BTreeSet<u32>>>,
 }
 
 /// A late slot of a run node (plan stage R0z Z9c-B, S1).
@@ -3083,7 +3154,46 @@ pub fn value_out(
     dest: &Place,
 ) -> Result<ValueOut, AlphaError> {
     let ret_ty = place_ty(cx, body, dest)?;
-    value_out_ty(cx, (body, block), st, callee, args, ret_ty)
+    let mut out = value_out_ty(cx, (body, block), st, callee, args, ret_ty)?;
+    add_served(cx, (body, block), &mut out.apps);
+    Ok(out)
+}
+
+/// True if app `a` performs with the handlers of the frames on the way
+/// from the run node (plan stage R0z O97B, part 1): no closure, no unknown
+/// value and no task is on the way (`Applied::sealed`).
+pub fn lexical_app(a: &Applied) -> bool {
+    !a.sealed
+        && a.task_run.is_none()
+        && a.task_how.is_none()
+        && a.nested.is_none()
+        && !a.run.as_ref().is_some_and(|x| x.task || x.in_task)
+}
+
+/// Adds the effects that a local handler serves at the run node of block
+/// `block` of body `body` (`crate::factgen::frames::served_at`) to the run
+/// of each value of the interface of `apps` that performs with the
+/// handlers of the node (`RunOf::handled`, plan stage R0z O97B, part 1).
+fn add_served(cx: &Cx<'_>, (body, block): (BodyId, weft_ir::BlockId), apps: &mut [Applied]) {
+    let Some(t) =
+        cx.p.body(body)
+            .and_then(|b| b.blocks.get(block.index()))
+            .map(|b| &b.term.kind)
+    else {
+        return;
+    };
+    let served = crate::factgen::frames::served_at(cx.p, cx.tys, t);
+    if served.is_empty() {
+        return;
+    }
+    for a in apps.iter_mut() {
+        if !lexical_app(a) {
+            continue;
+        }
+        if let Some(x) = a.run.as_mut() {
+            x.handled.extend(served.iter().cloned());
+        }
+    }
 }
 
 /// [`value_out`] with the type `ret_ty` of the result, for a run with no
@@ -4968,6 +5078,71 @@ fn via_plain(
     Ok(Some(during))
 }
 
+/// The effects that a local handler serves around each run of the value of
+/// `run`, which the callee only gives to code of a caller (`Run::via_only`)
+/// that runs it as plain code (plan stage R0z O97B, part 1).
+///
+/// For each value `k` of that code (`Run::via`): the effects that the callee
+/// serves around its run of `k` (`Run::handled`), and the effects that `k`
+/// serves around its run of the argument. Only a function item `k` counts:
+/// a closure runs the argument with the handlers where it was made, and
+/// code that the node does not know with its own. Else none.
+fn via_handled(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+) -> Result<BTreeSet<String>, AlphaError> {
+    let mut out: Option<BTreeSet<String>> = None;
+    for v in &run.via {
+        let Some(code) = runs
+            .iter()
+            .find(|x| (x.param, x.capture, x.result) == (v.value, v.capture, false))
+        else {
+            return Ok(BTreeSet::new());
+        };
+        let Some((fns, _, _)) = of(cx, code)? else {
+            return Ok(BTreeSet::new());
+        };
+        if fns.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut inner: Option<BTreeSet<String>> = None;
+        for f in &fns {
+            let FnVal::Item(g, _) = f else {
+                return Ok(BTreeSet::new());
+            };
+            let Ok(sum) = cx.sums.get(*g) else {
+                return Ok(BTreeSet::new());
+            };
+            let mut mine: Option<BTreeSet<String>> = None;
+            for r in sum.runs.iter().filter(|r| !r.capture && r.param == v.arg) {
+                let h = if r.task || r.via_only {
+                    BTreeSet::new()
+                } else {
+                    r.handled.clone()
+                };
+                mine = Some(match mine {
+                    Some(m) => m.intersection(&h).cloned().collect(),
+                    None => h,
+                });
+            }
+            let mine = mine.unwrap_or_default();
+            inner = Some(match inner {
+                Some(m) => m.intersection(&mine).cloned().collect(),
+                None => mine,
+            });
+        }
+        let mut here = code.handled.clone();
+        here.extend(inner.unwrap_or_default());
+        out = Some(match out {
+            Some(m) => m.intersection(&here).cloned().collect(),
+            None => here,
+        });
+    }
+    Ok(out.unwrap_or_default())
+}
+
 /// True if a value of the code of a caller that gets the value of `run`
 /// (`Run::via`, as [`via_tasks`]) runs the argument as two tasks at one time
 /// (`TaskHow::twice`), or if the run node does not know that code (stage
@@ -5950,6 +6125,14 @@ fn apply_runs(
             None
         };
         let plain_via = via_during.is_some();
+        // The effects that a local handler serves around the run of a value
+        // that the callee gives to code of a caller that runs it as plain
+        // code (plan stage R0z O97B, part 1).
+        let via_served = if plain_via {
+            via_handled(cx, run, runs, of)?
+        } else {
+            BTreeSet::new()
+        };
         // The tasks of a scope of a maker that run the value: of the callee,
         // and of each value of the code of a caller that gets it (stage R0f).
         let mut maker_tasks = run.how.tasks.clone();
@@ -6176,6 +6359,24 @@ fn apply_runs(
             for a in apps.out.iter_mut().skip(start) {
                 a.kind = super::apply::RunKind::Run;
                 a.late = true;
+                // The effects that the callee serves around the run (plan
+                // stage R0z O97B, part 1). A value that runs as a task, that
+                // the callee gives to code of a caller, or that runs in a
+                // nested slot, runs with other handlers.
+                if task || (run.via_only && !plain_via) || nested_now.is_some() {
+                    a.sealed = true;
+                }
+                if !a.sealed {
+                    let more = if run.via_only {
+                        &via_served
+                    } else {
+                        &run.handled
+                    };
+                    a.handled.extend(more.iter().cloned());
+                    if let Some(x) = a.run.as_mut() {
+                        x.handled.extend(more.iter().cloned());
+                    }
+                }
                 a.then |= run.then;
                 a.via_twice |= twice_via;
                 for &t in &maker_tasks {
@@ -6507,8 +6708,65 @@ fn caller_reads(cx: &mut Cx<'_>, body: BodyId) -> Result<Vec<PlaceId>, AlphaErro
 /// the callee itself (`None` for a run that a summary gives). The summaries
 /// go to `apps`, the value itself first. A value applies one time at a run
 /// node.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 fn apply_value(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    fv: &FnVal,
+    (callee, cb): (&Operand, BodyId),
+    given: Given<'_>,
+    ret_ty: Option<TyId>,
+    depth: usize,
+    apps: &mut Apps,
+) -> Result<(), AlphaError> {
+    let at = apps.out.len();
+    let out = apply_value_at(cx, r, fv, (callee, cb), given, ret_ty, depth, apps);
+    // A closure of the component runs its values with the handlers of the
+    // body that made it (plan stage R0z O97B, part 1): a local handler there
+    // serves an effect of a value that the closure runs.
+    if let FnVal::Closure(c) = fv {
+        let env =
+            cx.p.closures
+                .get(c.index())
+                .and_then(|d| cx.p.body(d.maker))
+                .map(|b| b.cap_env);
+        if let Some(env) = env {
+            let served = crate::factgen::frames::served_in(cx.p, cx.tys, env);
+            if !served.is_empty() {
+                for a in apps.out.iter_mut().skip(at + 1) {
+                    if !lexical_app(a) {
+                        continue;
+                    }
+                    a.handled.extend(served.iter().cloned());
+                    if let Some(x) = a.run.as_mut() {
+                        x.handled.extend(served.iter().cloned());
+                    }
+                }
+            }
+        }
+    }
+    // A value that is not a function item runs its values with other
+    // handlers than the frames of the run node: a closure with the handlers
+    // where it was made, and code of a caller with its own. Code of a caller
+    // keeps its own app open: it is a value of the interface, and its caller
+    // applies the run again.
+    if !matches!(fv, FnVal::Item(..)) {
+        let code = matches!(
+            fv,
+            FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_)
+        );
+        for (i, a) in apps.out.iter_mut().enumerate().skip(at) {
+            if !(code && i == at) {
+                a.sealed = true;
+            }
+        }
+    }
+    out
+}
+
+/// [`apply_value`] with no seal of the apps (plan stage R0z O97B).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn apply_value_at(
     cx: &mut Cx<'_>,
     r: Run0<'_>,
     fv: &FnVal,
@@ -6644,6 +6902,7 @@ fn apply_value(
                     after: BTreeSet::new(),
                     via_only: false,
                     via: Vec::new(),
+                    handled: BTreeSet::new(),
                 }),
                 (
                     FnVal::Param(i) | FnVal::ParamResult(i) | FnVal::Capture(i),
@@ -6664,6 +6923,7 @@ fn apply_value(
                     after: BTreeSet::new(),
                     via_only: false,
                     via: Vec::new(),
+                    handled: BTreeSet::new(),
                 }),
                 _ => None,
             };
@@ -6742,6 +7002,16 @@ fn apply_value(
                 cap_reach: Vec::new(),
                 nested: None,
                 task_how: None,
+                handled: BTreeSet::new(),
+                // An unknown value can be a closure: it performs with the
+                // handlers where it was made (plan stage R0z O97B).
+                sealed: matches!(fv, FnVal::Unknown),
+                made: false,
+                open_row: row.is_none(),
+                stand_in: matches!(fv, FnVal::Unknown)
+                    && matches!(given, Given::Opaque(..))
+                    && depth > 1,
+                ops: None,
             });
             let places = match given {
                 Given::Args(args) => {
@@ -6984,6 +7254,12 @@ fn apply_value(
                 cap_reach: Vec::new(),
                 nested: None,
                 task_how: None,
+                handled: BTreeSet::new(),
+                sealed: false,
+                made: false,
+                open_row: false,
+                stand_in: false,
+                ops: crate::factgen::frames::item_row_ops(cx.p, cx.tys, *f),
             });
             apply_runs(
                 cx,
@@ -7219,6 +7495,12 @@ fn apply_value(
                 cap_reach: Vec::new(),
                 nested: None,
                 task_how: None,
+                handled: BTreeSet::new(),
+                sealed: false,
+                made,
+                open_row: false,
+                stand_in: false,
+                ops: None,
             });
             // A closure that a callee made holds the values that it runs in
             // its own value: a run of a capture runs each value of the callee

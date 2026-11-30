@@ -1,0 +1,19 @@
+effect Tick { fn tick() }
+struct S { f: fn(u64) }
+fn work(n: u64) { tick() }
+fn calm(n: u64) {}
+fn set(s: &S) / mut(s) { s.f = work }
+fn runs(s: &S) { let g = s.f
+    g(1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let s = S { f: calm }
+        set(&s)
+        let r = &v[0]
+        runs(&s)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { outer() } }

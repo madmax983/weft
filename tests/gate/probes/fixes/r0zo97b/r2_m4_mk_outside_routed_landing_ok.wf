@@ -1,0 +1,16 @@
+effect Log { fn log(m: i64) }
+fn mk() -> fn() { || log(1) }
+fn apply(f: fn()) { f() }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn outer() {
+    let w = Vec.new()
+    w.push(1)
+    let c = mk()
+    handle Log { fn log(m) { () } } in {
+        print(take(w))
+        apply(c)
+        w = Vec.new()
+    }
+    print(w.len())
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

@@ -139,6 +139,30 @@ pub enum CapIface {
     Cap(u32),
 }
 
+/// The key of operation `op` of effect `effect` in a set of handled effects
+/// (`Run::handled`, plan stage R0z O97B, P-OP).
+///
+/// The set holds the identity of an effect whose local handler serves each
+/// operation, and this key for each operation that a local handler serves
+/// when another operation of the effect passes on. An identity has no `#`.
+pub fn op_key(effect: &str, op: u32) -> String {
+    format!("{effect}#{op}")
+}
+
+/// True if a value that performs `effect` (its operations `ops`, or each
+/// operation if `None`) runs with `effect` served by the handled set
+/// `handled` (plan stage R0z O97B, P-OP).
+pub fn handles(
+    handled: &std::collections::BTreeSet<String>,
+    effect: &str,
+    ops: Option<&std::collections::BTreeSet<u32>>,
+) -> bool {
+    handled.contains(effect)
+        || ops.is_some_and(|o| {
+            !o.is_empty() && o.iter().all(|&i| handled.contains(&op_key(effect, i)))
+        })
+}
+
 /// An effect that the body performs, and through which capability.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Perform {
@@ -237,6 +261,12 @@ pub struct Run {
     /// (with `via_only`): a caller that knows these values counts how many
     /// times their summaries run the argument (W0502 for a `once` value).
     pub via: Vec<Via>,
+    /// The identities of the effects that a local handler of the body
+    /// serves around each run of the value (plan stage R0z O97B, part 1). A
+    /// function item, or code of a caller that is an item, performs such an
+    /// effect to that handler, not to a handler of a caller. A must part:
+    /// the join keeps the effects that both runs have.
+    pub handled: std::collections::BTreeSet<String>,
 }
 
 /// A run of a value of the interface that gets another value of the

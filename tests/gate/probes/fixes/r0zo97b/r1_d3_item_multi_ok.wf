@@ -1,0 +1,17 @@
+effect Pick { multi fn pick() -> bool }
+fn chooser() { let b = pick()
+    print(b) }
+fn quiet(f: fn()) { handle Pick { fn pick() { resume(true) } } in { f() } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Pick { fn pick() { resume(true)
+        resume(false) } } in {
+        let r = &v[0]
+
+        quiet(chooser)
+        print(r + 0)
+        v.clear()
+    }
+}
+fn main() { outer() }

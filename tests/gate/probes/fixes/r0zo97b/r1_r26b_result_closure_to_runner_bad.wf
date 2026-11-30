@@ -1,0 +1,16 @@
+effect Log { fn log(m: i64) }
+fn mkw() -> fn() { || log(1) }
+fn quiet(m: fn() -> fn()) -> fn() { handle Log { fn log(x) { resume(()) } } in { m() } }
+
+fn runk(k: fn()) { k() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let k = quiet(mkw)
+        runk(k)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

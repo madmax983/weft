@@ -1,0 +1,84 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { tick() }
+fn c0(n: u64) { print(n) }
+fn c1(n: u64) { print(n) }
+fn c2(n: u64) { print(n) }
+fn c3(n: u64) { print(n) }
+fn c4(n: u64) { print(n) }
+fn c5(n: u64) { print(n) }
+fn c6(n: u64) { print(n) }
+fn c7(n: u64) { print(n) }
+fn c8(n: u64) { print(n) }
+fn c9(n: u64) { print(n) }
+fn c10(n: u64) { print(n) }
+fn c11(n: u64) { print(n) }
+fn c12(n: u64) { print(n) }
+fn c13(n: u64) { print(n) }
+fn c14(n: u64) { print(n) }
+fn c15(n: u64) { print(n) }
+fn c16(n: u64) { print(n) }
+fn c17(n: u64) { print(n) }
+fn c18(n: u64) { print(n) }
+fn c19(n: u64) { print(n) }
+fn c20(n: u64) { print(n) }
+fn c21(n: u64) { print(n) }
+fn c22(n: u64) { print(n) }
+fn c23(n: u64) { print(n) }
+fn c24(n: u64) { print(n) }
+fn c25(n: u64) { print(n) }
+fn c26(n: u64) { print(n) }
+fn c27(n: u64) { print(n) }
+fn c28(n: u64) { print(n) }
+fn c29(n: u64) { print(n) }
+fn c30(n: u64) { print(n) }
+fn c31(n: u64) { print(n) }
+fn c32(n: u64) { print(n) }
+fn c33(n: u64) { print(n) }
+fn apply(f: fn(u64), n: u64) { f(n) }
+fn sel(k: u64) {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let g = c0
+    if k == 1 { g = c1 }
+    if k == 2 { g = c2 }
+    if k == 3 { g = c3 }
+    if k == 4 { g = c4 }
+    if k == 5 { g = c5 }
+    if k == 6 { g = c6 }
+    if k == 7 { g = c7 }
+    if k == 8 { g = c8 }
+    if k == 9 { g = c9 }
+    if k == 10 { g = c10 }
+    if k == 11 { g = c11 }
+    if k == 12 { g = c12 }
+    if k == 13 { g = c13 }
+    if k == 14 { g = c14 }
+    if k == 15 { g = c15 }
+    if k == 16 { g = c16 }
+    if k == 17 { g = c17 }
+    if k == 18 { g = c18 }
+    if k == 19 { g = c19 }
+    if k == 20 { g = c20 }
+    if k == 21 { g = c21 }
+    if k == 22 { g = c22 }
+    if k == 23 { g = c23 }
+    if k == 24 { g = c24 }
+    if k == 25 { g = c25 }
+    if k == 26 { g = c26 }
+    if k == 27 { g = c27 }
+    if k == 28 { g = c28 }
+    if k == 29 { g = c29 }
+    if k == 30 { g = c30 }
+    if k == 31 { g = c31 }
+    if k == 32 { g = c32 }
+    if k == 33 { g = c33 }
+        if k == 99 { g = work }
+        apply(g, 1)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    sel(99) } } }

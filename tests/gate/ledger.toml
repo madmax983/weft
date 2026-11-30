@@ -12345,6 +12345,170 @@ files = ["tests/gate/probes/fixes/r0zw0705x/*.wf", "tests/programs/217_row_flows
 reason = "stage R0z W0705X: the probes of the receiving positions and their corpus file (`store(work)` and `give(work)`: the old inference names the effects of a function value that a callee stores or that a local clause gets; the `ir` summary does not, as each other body of the corpus). The old inference and the `ir` summary give other rows to their bodies: the `ir` pipeline names an effect that a function value with a false row performs where the body runs it under a handler (the false W0805 of cause B of design O97B, which O97B part 1 removes), and the old inference names the effects of rows that it trusts. W0705X changes no part of a signature: `Summary::row_bounds` is not a part of `to_effect_sig`"
 stage = "R0z W0705X"
 
+# Plan stage R0z O97B (docs/plan/core-ir.md, "O97B as built"): a function
+# value that a callee runs performs with the handlers of the frame that runs
+# it. Part 1: `Run::handled` (an effect that a local handler of the callee
+# serves around the run does not leave the callee). Part 2: the destinations
+# of such a value (the local handlers of the run node).
+[[entry]]
+class = "changed"
+files = ["tests/programs/219_callee_runs_value.wf"]
+codes = ["W0301"]
+reason = "stage R0z O97B: the corpus file of the runs of a function value by a callee. The `ir` pipeline gives W0301 where the local clause runs at the call (an item, two callees, a parameter with no row, an operation that the callee passes on, a recursion that reaches the run with no handler, a known parameter that gets `work`) and not where the callee serves the effect or the operation itself (`op_other_ok`, `deep_ok`, `open_calm`). The old lowering misses the run of a parameter with no row by a callee, and it gives a false W0301 where the callee serves the effect: its markers are `old:`. Rejected in both"
+stage = "R0z O97B"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zpop/*.wf",
+    "tests/gate/probes/fixes/r0zu1/*.wf",
+    "tests/gate/probes/fixes/r0zr09/*.wf",
+]
+codes = ["W0301", "W0314", "W0805"]
+reason = "stage R0z O97B, the fixes of the classes s5b, U1 and r09 (P-OP per operation, the known values of a parameter with no row, the constant arguments of a recursion): the bad twins and the review probes. The `ir` pipeline gives W0301 where the value performs to the local clause of the call node; the old lowering misses the run of a parameter with no row (u4: it gives W0314 from its handlers of a callee), and the probes `a4` (a handler that passes `log` on) and `u6` (a function value in a field) give W0805 in one pipeline only, as on main. Rejected in both"
+stage = "R0z O97B"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zo97b/*.wf"]
+codes = ["W0301", "W0313", "W0314", "W0702", "W0705", "W0805"]
+reason = "stage R0z O97B: the probes of the runs of a function value by a callee (the bad and clean twins of the design notes `o97b/p`, `pf`, `review`, `review2`, `review3`, `v2`, `v3`). The `ir` pipeline gives W0301 where a value that a callee runs performs to a local clause of the call node (part 2: the value destinations), and it gives no W0805 where a local handler around the run serves the effect (part 1: `Run::handled`) or where the value goes to a handler of the call node. The old lowering gives W0313, W0314 or W0805 from its imprecision of the handlers of a callee, and it misses some runs (its W0301 is absent or at another node). W0705 and W0702 are as on main (W0705X). Rejected in both"
+stage = "R0z O97B"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/c1/n57_param_in_handle_b.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c06_field_assign_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c08_enum_bad.wf",
+]
+codes = ["W0805"]
+reason = "stage R0z O97B: the false W0805 of cause B goes. The value that the body runs performs to a local handler of the call node (part 2), so its effect does not escape. The `ir` pipeline keeps the other errors of the program (W0602 in n57, W0705 in c06 and c08). Rejected in both"
+stage = "R0z O97B"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zw0705x/a10_resume_value_bad.wf"]
+codes = ["W0301"]
+reason = "stage R0z O97B: the resume value is a function value with a false row that the callee runs under a local clause that changes a borrowed vector. Part 2 gives the local clause as a destination of the run, so the `ir` pipeline gives W0301 beside W0705 (main gives W0705 only). Rejected in both"
+stage = "R0z O97B"
+
+[[entry]]
+class = "new-fp"
+reason_class = "precision"
+issue = 120
+files = [
+    "tests/gate/probes/fixes/r0zo97b/r3red_pr4_closure_runs_param_under_local_bad.wf",
+    "tests/gate/probes/fixes/r0zo97b/r2_m4b_direct.wf",
+]
+reason = "stage R0z O97B, as on main: the made-site rule of a closure is not in this stage (design v4, section 1). `pr4` makes the closure `k` before the local handler and `m4b` makes it in `mk` under the handler of `main`, so at run time the effect goes to the handler of `main`. The `ir` pipeline keeps each local handler of the run node (fail-closed) and gives W0301 (pr4) or W0302 (m4b). Main gives the same errors (pr4 also a W0805 that O97B removes). The run is clean"
+stage = "R0z O97B"
+
+[[entry]]
+class = "sig"
+parts = ["named", "reaches", "reach_repeats", "raises", "multi", "passthrough", "op_effects", "pins", "tasks", "stores", "repeats"]
+files = [
+    "tests/gate/probes/fixes/r0zo97b/*.wf",
+    "tests/gate/probes/fixes/r0zpop/*.wf",
+    "tests/gate/probes/fixes/r0zu1/*.wf",
+    "tests/gate/probes/fixes/r0zr09/*.wf",
+    "tests/programs/219_callee_runs_value.wf",
+    "tests/gate/probes/fixes/c1/n57_param_fails_b.wf",
+    "tests/gate/probes/fixes/c1/n57_param_in_handle_b.wf",
+]
+reason = "stage R0z O97B: the probes of the runs of a function value by a callee. A value that a callee runs under a local handler of the caller performs to that handler (part 2), and an effect that a local handler of the callee serves around the run does not leave the callee (part 1), so the `ir` summary does not name it (`outer` of the `pf` probes, `main` of n57). The old inference names the effects of the function values that it sees, and it gives `raises` to each scope and each `with_timeout` (stage O95: `p_vk`, `p_s16`, `p_so`, `r1_r07`). `r1_r19b` (`runs` is never called) and the `op_effects` of `r2_p0k` are as each other new file of the `ir` summary. `p_s9_simrun_bad` has a type error (W0103, W0102: `sim.run` takes a block), so its summaries do not count. The probes `r4_s1`, `r4_s3` and `r4_s4` (the review of round 1) give a `Vec` or a struct through a reference to a callee that runs its values: the `pins`, `tasks`, `stores` and `repeats` of the reference parameter are as each other new file of the `ir` summary with references. The probes of the fixes (`r0zpop`, `r0zu1`, `r0zr09`, and `open_work` of the corpus file): an operation that a local handler serves, or a value that the run node knows, is not named by the `ir` summary (`rep` of a6 and a7 names the `log` that its local handler passes on; `mid` of the `v_*` probes and `main` of u6 do not name the Tick that the value performs to a local clause); `b_04` and `b_11` have a `scope`, so the old inference gives `raises`"
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zo97b/p_nr4_callee_row_ok.wf"]
+reason = "stage R0z O97B: the function item `report` runs with the handlers of the call (D-FNVAL-ROW), so its `log` goes to the local handler in `quiet` and no effect leaves `f2`. The old pipeline gives a false W0702 on `quiet`"
+signed_by = "review agent, stage R0z O97B (gate lens): the function item `report` runs with the handlers of the call (D-FNVAL-ROW), so its `log` always goes to the local handler in `quiet` and no effect leaves `f2`; old's W0702 is false; seeds 1-4 x workers 1,2,4 clean under --oracle; twins without the handler and with a closure made in `f2` get W0702 from ir and fault"
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zo97b/r1_d3_alias_multi_ok.wf",
+    "tests/gate/probes/fixes/r0zo97b/r1_d3_item_multi_ok.wf",
+]
+reason = "stage R0z O97B: the item `chooser` (given to `quiet` directly or through the alias `q`) performs `pick` under the innermost one-shot handler of `quiet`, so the `multi` clause of `outer` never resumes twice. The old pipeline gives a false W0301, main a false W0805"
+signed_by = "review agent, stage R0z O97B (gate lens): the item `chooser`, run through `quiet` or its alias `q`, performs `pick` under the innermost one-shot handler of `quiet` (D-FNVAL-ROW), so the multi clause of `outer` never resumes twice and `r` is never read after `v.clear()`; seeds 1-4 x workers 1,2,4 print `true 1` under --oracle; twins with no handler in `quiet` or with a closure made in `outer` get W0301 from ir and fault (dangling read)"
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zo97b/r3_b3_bound_two_fields_ok.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d10_bound_two_fields_run_ok.wf",
+    "tests/gate/probes/fixes/r0zo97b/r3_fp9_vec_option_push_first_row_ok.wf",
+    "tests/gate/probes/fixes/r0zo97b/r3red_y.wf",
+]
+reason = "stage R0z O97B: the false W0805 of cause B. The callee runs the value with no local handler, so the effect goes to the handler of `main` (b3 and d10: `.b` in `st`; fp9: the `Option` elements in `runall`; y: `c.f` from the `Rc` in `mid`). Main and the old pipeline give W0805"
+signed_by = "review agent, stage R0z O97B (gate lens): each callee runs the value with no local handler, so the effect reaches the handler of `main`; the W0805 of main and old is the false cause-B one; seeds 1-4 x workers 1,2,4 clean under --oracle; twins with swapped fields or a row lie get W0705 from ir, twins with a local clearing clause get W0301 or W0705 and fault, twins with no handler get W0805"
+stage = "R0z O97B"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+files = [
+    "tests/gate/probes/fixes/r0zo97b/r3_a3_rc_unknown_norow_into_rowed_bad.wf",
+    "tests/gate/probes/fixes/r0zo97b/r3_e2_closure_runs_param_bound_ok.wf",
+    "tests/gate/probes/fixes/r0zo97b/r3_e5_closure_runs_param_run_open_ok.wf",
+    "tests/gate/probes/fixes/r0zo97b/r3red_v1b_probe_values.wf",
+    "tests/gate/probes/fixes/r0zo97b/v2_w9_closure_param.wf",
+]
+reason = "stage R0z O97B, as on main: W0705 by ADR 0014 (W0705X). Each program gives a value whose row performs Tick to a declared position `fn(..) / Aux` (a call argument, a field at depth). Main gives the same W0705 and also a W0805 that O97B removes. The run is clean: a row lie with no fault"
+signed_by = "review agent, stage R0z O97B (gate lens): each file gives a value that row-performs Tick to a declared `fn(..) / Aux` position (a3: `Rc<S>.f` to `inner`; e2, e5: `S.f` at `.0`; v1b: `runa(g)`; w9: `k(work)`); W0705 by ADR 0014, the same as main; the runs are clean, seeds 1-4 x workers 1,2,4"
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zo97b/p_s5b_passon_other_ok.wf",
+    "tests/gate/probes/fixes/r0zo97b/r3_s5bs_passon_other_stated_ok.wf",
+    "tests/gate/probes/fixes/r0zpop/a1_passon_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpop/a5_callee_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpop/a9_two_levels_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpop/a14_rec_item_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpop/a16_mutual_rec_other_ok.wf",
+]
+reason = "stage R0z O97B, P-OP: the callee serves one operation of the effect around the run (`frames::served_in` gives the key `Log#1`), and the value performs only that operation (`frames::item_row_ops`, also through callees and recursion). So no clause of the local handler of the call runs. The old pipeline gives a false W0301"
+signed_by = "review agent, stage R0z O97B (gate lens): the function item given to `quiet` performs only `other` (directly, through a callee, through `apply`, or through self or mutual recursion). `quiet`'s partial handler serves `other`, so no `log` reaches `outer`'s `v.clear()` clause while `r` lives; oracle seeds 1-4 x workers 1,2,4: 12/12 clean, prints 1; twin (the leaf `other()` changed to `log(1)`; for r3, under the stated `/ Log` row): ir W0301, oracle dangling-read fault."
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zo97b/r1_r09_rec_handled_above_ok.wf",
+    "tests/gate/probes/fixes/r0zr09/a1_one_ok.wf",
+    "tests/gate/probes/fixes/r0zr09/a6_run_before_ok.wf",
+    "tests/gate/probes/fixes/r0zr09/a9b_clause_no_write_ok.wf",
+    "tests/gate/probes/fixes/r0zr09/a10_two_params_ok.wf",
+    "tests/gate/probes/fixes/r0zr09/b08_multi_outside_ok.wf",
+]
+reason = "stage R0z O97B, class r09: with the constant arguments of the call, each run of the parameter that the callee reaches is below a local handler of the callee (`construn::const_run_handled`). The old pipeline gives a false W0301"
+signed_by = "review agent, stage R0z O97B (gate lens): the constant arguments always put each run of `report` inside a `quiet` handler that does not write. r1/a1/a10 recurse at least once before the bare base call. a6 handles both arms. In a9b the only bare `f()` is on a dead branch. In b08, k==2 holds at both resumes of `choose`; oracle seeds 1-4 x workers 1,2,4: 12/12 clean, prints 1; twin (constant changed so the bare call runs: quiet(report,0) for r1/a1, (1,1) for a10, 3 for b08; a6 with bare base and n=0, plus a6b with a bare `f()` after the handler; a9b with `k == 2`): ir W0301, oracle dangling-read fault."
+stage = "R0z O97B"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+issue = 57
+files = ["tests/gate/probes/fixes/r0zu1/u10_library_open_bad.wf"]
+reason = "stage R0z O97B, the rule of stage C1 (issue 57): a library function runs a parameter with no row under a local clause; code outside the program can give it any value, so the class U1 fix does not apply (`frames::ClosedFns`). No run of a library faults"
+signed_by = "review agent, stage R0z O97B (gate lens): stricter by the C1 / issue 57 modular rule: `g` has no row and outside code can call `outer`, so the analysis cannot know the values of `g`. `apply` runs `g` under the local `tick` clause that clears `v` while `r` lives; no `fn main`, so no run exists that can fault; twin outer(work): ir W0301, oracle dangling-read fault; outer(calm) in a closed program is accepted and runs clean."
+stage = "R0z O97B"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+issue = 57
+files = ["tests/gate/probes/fixes/r0zu1/u11_no_call_bad.wf"]
+reason = "stage R0z O97B, the rule of stage C1 (issue 57): a function with no call runs a parameter with no row under a local clause; the rule is modular, so the class U1 fix needs a call that gives each value. `main` is empty, so the run is clean"
+signed_by = "review agent, stage R0z O97B (gate lens): stricter by the C1 / issue 57 modular rule: `outer` has no call site, so U1 finds no known function items for `g`, and any future caller can give `work`; empty main, oracle seeds 1-4 x workers 1,2,4: 12/12 clean; twin main calls outer(work): ir W0301, oracle dangling-read fault; outer(calm) is accepted and runs clean."
+stage = "R0z O97B"
+
 # Plan stage R0z Z3b: a heap slot whose values are all one closure
 # (docs/plan/core-ir.md, "Z3b as built").
 
@@ -12398,6 +12562,34 @@ files = ["tests/gate/probes/fixes/r0z3b/w2_inplace_two_reads_ok.wf"]
 reason = "plan stage R0z Z3b: clean on every run (no input, a constant index, and the clear after both runs; it prints `1 1` on both engines and with the fact oracle). The old W0302 is the closure-copy false positive of docs/ir.md (a second copy of a function value that is not `once` is no move). Its bad twin faults and gets W0301 in scope"
 signed_by = "review agent, stage R0z Z3b (independent)"
 stage = "R0z"
+
+[[entry]]
+class = "open-old"
+files = ["tests/gate/probes/fixes/r0zo97b/r4_k40_clause_shifts_past_bound_bad.wf"]
+finding = "R0zO97B-VDEST-BOUND"
+reason = "plan stage R0z O97B, the refusal R-VDEST at the bound of the runs (the review of round 1): a local clause moves function values along a chain of 40 locals (`g40 = g39`, .., `g2 = g1`), and each run of the analysis finds one more destination, so the program needs 41 runs and the bound is 32. The program keeps the fallback of main (the old pipeline), which misses the run of `work` by `apply` under the local clause (cause B, issue #97): an old hole, with main too. The chains of 3 and 8 locals (`r4_k3`, `r4_k8`) are in scope and rejected"
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zo97b/r4_s3_standin_item_ok.wf"]
+reason = "stage R0z O97B, a guard of the review of round 1 (the stand-in skip): the item `work` goes only through items and a `Vec` (`k`, `fs[0]`, `runner`, `h`), so it runs with the handlers of the call (D-FNVAL-ROW) and its `log` goes to the calm `Log` handler in `quiet`, not to the clause of `outer` that clears `v`. The old pipeline gives a false W0301; main accepts it with the `ir` pipeline"
+signed_by = "review agent, stage R0z O97B (gate lens): the item `work` goes only through items and a Vec (`k`, `fs[0]`, `runner`, `h`), so by D-FNVAL-ROW its `log` runs with the handlers of the call and goes to the calm `Log` handler in `quiet`, never to the clearing clause in `outer`, so old's W0301 is false; seeds 1-4 x workers 1,2,4 print `1` under --oracle; twins with no handler in `quiet`, with `c` as a closure made in `outer`, and with `g` as a closure made in `outer` get W0301 from ir and fault (dangling read)"
+stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z120/b16_made_by_callee_with_const_item_ok.wf"]
+reason = "stage R0z MADE-SITE (issue #120): `mk2(work)` makes `|| f()` outside the clearing handler, so `work` runs in the frame of that closure, with the handlers where it was made (the resuming handler of `main`), and `v` is never cleared. The old pipeline gives a false W0301"
+signed_by = "review agent, stage R0z MADE-SITE (independent): b16 is clean. mk2(work) makes `|| f()` outside the clearing handler, so work runs in that closure's frame with main's resuming handler, and v is never cleared. Checked: ir pipeline 0 errors, old facts W0301; `run --unchecked` seeds 1-4 clean; twins t1 (mk2 inside the clearing handler) and t2 (mk_id returns the item itself) both rejected and both fault; 27 r2 probes give the same verdict on new and previous checkers, except clean p02 (accepted), so the m1/m7/m9 hole is closed"
+stage = "R0z MADE-SITE"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0z120/b16t2_callee_gives_back_item_bad.wf"]
+reason = "stage R0z MADE-SITE (issue #120): `mk_id(work)` gives back the item `work` itself, and `c()` runs it in the handled body of the local `Log` handler of `outer`, so its `log` goes to that handler and does not leave `outer`. The `ir` signature (no named effect) is right; the old inference counts `main.Log` past the function. The program is rejected by both pipelines (W0301) and faults"
+stage = "R0z MADE-SITE"
 
 [[entry]]
 class = "lost-clean"
