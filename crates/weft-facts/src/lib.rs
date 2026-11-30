@@ -588,12 +588,6 @@ pub struct FnFacts {
     /// The interpreter checks that the result fits in the type. This is not a
     /// relation of the spec.
     pub int_ops: Vec<(Span, String)>,
-    /// The call arguments that pass a copy value through references: the span
-    /// of the argument and the number of references to follow. A reference to
-    /// a copy value passes as the value (`unify_arg`). The AST engine of the
-    /// interpreter copies the value there, also for a native function and a
-    /// parameter of a type parameter. This is not a relation of the spec.
-    pub arg_copies: Vec<(Span, u32)>,
     /// The arguments that `arg_at`, `uniq_param` and `fn_arg_effect` name, for
     /// diagnostics. This is not a relation of the spec.
     pub arg_sites: Vec<ArgSite>,
@@ -779,7 +773,6 @@ impl FnFacts {
             effect_names: _,
             hidden_effects: _,
             int_ops: _,
-            arg_copies: _,
             started: _,
             no_runtime: _,
             caps,
@@ -929,7 +922,6 @@ impl FnFacts {
             effect_names: _,
             hidden_effects: _,
             int_ops: _,
-            arg_copies: _,
             started: _,
             no_runtime: _,
             caps,

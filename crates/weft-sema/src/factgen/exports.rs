@@ -1,6 +1,5 @@
 //! The exports of the `ir` pipeline for the AST compiler of the interpreter:
-//! `FnFacts::by_value`, `FnFacts::arg_order`, `FnFacts::int_ops` and
-//! `FnFacts::arg_copies`.
+//! `FnFacts::by_value`, `FnFacts::arg_order` and `FnFacts::int_ops`.
 //!
 //! These fields are not relations of the spec. The AST compiler reads them by
 //! the span of the expression, so `--engine=ast` can run a program that the
@@ -16,9 +15,6 @@
 //!   receiver and a call of a local, with named arguments.
 //! - `int_ops`: the integer type of each operator of the IR (THIR `int_ty`;
 //!   a compound assignment has its entry at its value).
-//! - `arg_copies`: each call argument whose type is a reference and whose
-//!   value after its THIR dereferences (`adjust`) is not: the IR passes the
-//!   value. The entry has the number of references that the IR follows.
 //!
 //! A body with no IR keeps the exports of the old lowering: the IR has no
 //! decision for it.
@@ -28,13 +24,13 @@ use std::collections::BTreeMap;
 use weft_facts::{FnFacts, VarId, VarInfo, VarKind};
 use weft_ir::{
     AggKind, BodyId, CaptureMode, LocalDecl, LocalKind, Operand, Place, Program, Proj, Rvalue,
-    StmtKind, Ty,
+    StmtKind,
 };
 use weft_syntax::ast::{self, ExprKind, Span};
 
 use crate::irbuild::scope::body_entries;
 use crate::irbuild::{walk_block, Built, Outcome};
-use crate::thir::{Callee, DerefKind, Tables, TyTable};
+use crate::thir::{Callee, Tables};
 use crate::Analysis;
 
 /// Fills the exports of `facts` (one for each body of `a`) from the IR of
@@ -65,7 +61,7 @@ pub(super) fn fill(a: &Analysis, built: &Built, facts: &mut [FnFacts]) {
                 .map(|t| &t.body),
         };
         if let (Some(block), Some(t)) = (block, a.thir.get(i)) {
-            from_thir(t, &a.thir_tys, block, f);
+            from_thir(t, block, f);
         }
     }
     captures(built, facts);
@@ -80,7 +76,6 @@ fn copy_old(old: &FnFacts, f: &mut FnFacts) {
     }
     f.arg_order.clone_from(&old.arg_order);
     f.int_ops.clone_from(&old.int_ops);
-    f.arg_copies.clone_from(&old.arg_copies);
 }
 
 /// The variable of `f` with the name `name`: an existing one, or a new one
@@ -106,9 +101,8 @@ fn var_named(f: &mut FnFacts, name: &str) -> VarId {
     })
 }
 
-/// The argument orders, the integer types and the argument copies of the
-/// expressions of `block`.
-fn from_thir(t: &Tables, tys: &TyTable, block: &ast::Block, f: &mut FnFacts) {
+/// The argument orders and the integer types of the expressions of `block`.
+fn from_thir(t: &Tables, block: &ast::Block, f: &mut FnFacts) {
     walk_block(block, &mut |x| {
         if let Some(it) = t.int_ty.get(&x.id) {
             f.int_ops.push((x.span, it.name().to_string()));
@@ -119,11 +113,6 @@ fn from_thir(t: &Tables, tys: &TyTable, block: &ast::Block, f: &mut FnFacts) {
             }
             _ => return,
         };
-        for a in args {
-            if let Some(n) = copied_refs(t, tys, &a.value) {
-                f.arg_copies.push((a.value.span, n));
-            }
-        }
         let Some(call) = call else {
             return;
         };
@@ -132,28 +121,6 @@ fn from_thir(t: &Tables, tys: &TyTable, block: &ast::Block, f: &mut FnFacts) {
             f.arg_order.push((x.span, call.args.clone()));
         }
     });
-}
-
-/// The number of references that the IR follows to pass the value of
-/// argument `e`, if its type is a reference and its value after the THIR
-/// dereferences is not. `None` for any other argument.
-fn copied_refs(t: &Tables, tys: &TyTable, e: &ast::Expr) -> Option<u32> {
-    let mut ty = *t.expr_ty.get(&e.id)?;
-    if !matches!(tys.try_get(ty), Some(Ty::Ref(_))) {
-        return None;
-    }
-    let mut n = 0u32;
-    for &k in t.adjust.get(&e.id)? {
-        match (k, tys.try_get(ty)) {
-            (DerefKind::Ref, Some(Ty::Ref(x))) => {
-                ty = *x;
-                n += 1;
-            }
-            _ => return None,
-        }
-    }
-    let by_value = n > 0 && !matches!(tys.try_get(ty), Some(Ty::Ref(_)));
-    by_value.then_some(n)
 }
 
 /// The captures that the closure aggregates of the IR move, into the facts of

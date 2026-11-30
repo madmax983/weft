@@ -50,7 +50,7 @@ pub use error::{ErrorKind, RuntimeError};
 pub use oracle::facts::{FactReport, IrStep};
 pub use trace::{SuspendReason, TaskEnd, TraceEvent};
 
-use crate::compile::{ArgCopies, ArgOrder, ByValue, Exports, IntOps};
+use crate::compile::{ArgOrder, ByValue, Exports, IntOps};
 use crate::machine::{Machine, TaskResult};
 use crate::runtime::Runtime;
 use crate::value::{Cap, Obj, Value};
@@ -278,26 +278,12 @@ pub fn int_ops(analysis: &Analysis) -> IntOps {
     out
 }
 
-/// Returns the call arguments that pass a copy value through references
-/// (see [`ArgCopies`]), as semantic analysis gives them
-/// (`FnFacts::arg_copies`).
-pub fn arg_copies(analysis: &Analysis) -> ArgCopies {
-    let mut out = ArgCopies::new();
-    for b in &analysis.bodies {
-        for &(span, n) in &b.facts.arg_copies {
-            out.insert((b.unit, span.lo, span.hi), n);
-        }
-    }
-    out
-}
-
 /// Returns what the compiler needs from semantic analysis.
 pub fn exports(analysis: &Analysis) -> Exports {
     Exports {
         by_value: by_value_captures(analysis),
         arg_order: arg_orders(analysis),
         int_ops: int_ops(analysis),
-        arg_copies: arg_copies(analysis),
     }
 }
 

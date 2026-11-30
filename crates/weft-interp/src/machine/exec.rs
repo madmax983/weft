@@ -978,11 +978,6 @@ impl super::Machine<'_, '_> {
             Op::Part(i) => self.part(*i)?,
             Op::Variant(v) => self.variant(*v)?,
             Op::Deref => self.deref_place()?,
-            Op::CopyArg(n) => {
-                let v = self.pop()?;
-                let copied = self.copy_arg(&v, *n)?;
-                self.push(copied.unwrap_or(v))?;
-            }
             Op::Len => {
                 let (p, tr) = self.pop_loc()?;
                 let (p, tr) = self.resolve(p, tr)?;
@@ -1516,21 +1511,6 @@ impl super::Machine<'_, '_> {
             }
         }
         Ok(())
-    }
-
-    /// Follows `n` references of argument `v`. Returns the value there if it
-    /// is a copy value, as `coerce_args` does for a function with a body.
-    fn copy_arg(&self, v: &Value, n: u32) -> R<Option<Value>> {
-        let mut at = v.clone();
-        for _ in 0..n {
-            let Value::Ref(p) = at else {
-                return Ok(None);
-            };
-            self.heap.check_ref(&p);
-            self.heap.log_read(&p);
-            at = self.hget(&p)?.clone();
-        }
-        Ok(self.heap.is_copy(&at).then_some(at))
     }
 
     /// Calls a closure, a function item or a continuation.

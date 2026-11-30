@@ -343,10 +343,6 @@ pub enum Op {
     Deref,
     /// Place to value: the number of elements of a `Vec` or a slice.
     Len,
-    /// Value to value: follows `n` references of an argument and gives the
-    /// copy value there (`Exports::arg_copies`, AST compiler only). A value
-    /// that is not a reference, or not a copy value at the end, stays.
-    CopyArg(u32),
     /// Place to value: the index of the variant of an enum value.
     Tag,
     /// Pops a place of a closure value and pushes `true` if the value is a

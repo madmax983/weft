@@ -41,15 +41,6 @@ pub type ArgOrder = BTreeMap<(usize, u32, u32), Vec<Option<u32>>>;
 /// `FnFacts::int_ops`). The machine checks that the result fits.
 pub type IntOps = BTreeMap<(usize, u32, u32), IntTy>;
 
-/// The call arguments that pass a copy value through references, by unit and
-/// span (see `FnFacts::arg_copies`): the number of references to follow. The
-/// value of such an argument is a reference, and the parameter gets the value
-/// that it points to. The machine also does this at a call of a function with
-/// a body and a parameter type that is not a reference (`coerce_args`), but it
-/// cannot know it for a native function or a parameter of a type parameter,
-/// for example `Vec.push`.
-pub type ArgCopies = BTreeMap<(usize, u32, u32), u32>;
-
 /// What semantic analysis gives the compiler about the program.
 #[derive(Clone, Debug, Default)]
 pub struct Exports {
@@ -59,8 +50,6 @@ pub struct Exports {
     pub arg_order: ArgOrder,
     /// The integer type of each arithmetic result.
     pub int_ops: IntOps,
-    /// The call arguments that pass a copy value through references.
-    pub arg_copies: ArgCopies,
 }
 
 /// The compiled program.
@@ -110,7 +99,6 @@ pub struct Compiler<'a> {
     by_value: &'a ByValue,
     arg_order: &'a ArgOrder,
     int_ops: &'a IntOps,
-    arg_copies: &'a ArgCopies,
     codes: Vec<Option<Code>>,
     ctxs: Vec<Ctx>,
 }
@@ -133,7 +121,6 @@ impl<'a> Compiler<'a> {
             by_value: &exports.by_value,
             arg_order: &exports.arg_order,
             int_ops: &exports.int_ops,
-            arg_copies: &exports.arg_copies,
             codes: Vec::new(),
             ctxs: Vec::new(),
         };
@@ -1256,19 +1243,9 @@ impl<'a> Compiler<'a> {
         (id, caps)
     }
 
-    /// Compiles an argument. Closures become closure values. An argument that
-    /// passes a copy value through references (see [`ArgCopies`]) gets the
-    /// value.
+    /// Compiles a value that a native function calls: closures become closure values.
     fn fn_arg(&mut self, e: &Expr) {
         self.expr(e);
-        let unit = self
-            .prog
-            .mods
-            .get(self.module().index())
-            .map_or(0, |m| m.unit);
-        if let Some(&n) = self.arg_copies.get(&(unit, e.span.lo, e.span.hi)) {
-            self.emit(Op::CopyArg(n));
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -1343,7 +1320,7 @@ impl<'a> Compiler<'a> {
 
     fn args(&mut self, args: &[Arg], trailing: Option<&Expr>) -> u32 {
         for a in args {
-            self.fn_arg(&a.value);
+            self.expr(&a.value);
         }
         if let Some(t) = trailing {
             self.fn_arg(t);
