@@ -9468,7 +9468,7 @@ after O97B, on its branch):
   made chain. `lemma_inner_not_dest`: if the made chain is a suffix of the run chain and the
   handler ids are unique, a handler of the run chain that is not on the made chain is not a
   destination.
-- Probes: 29 in `tests/gate/probes/fixes/r0z120/` (`_bad` faults and is rejected, `_ok` is
+- Probes: 40 in `tests/gate/probes/fixes/r0z120/` (`_bad` faults and is rejected, `_ok` is
   clean and accepted, `_rt` is clean only by run-time values and is rejected). `pr4` and
   `m4b` of O97B are now accepted.
 - Review. The self-review found a hole (a callee that runs a value that a run of an
@@ -9476,12 +9476,25 @@ after O97B, on its branch):
   found a hole (a callee that gives back the result of a run of a closure argument, `d03`,
   `d04`): the `RetFn::Param` rule above. Tier 1 run 1 found two new false W0301
   (`henv/fp01`, `fp03`): the intersection with `run_dests`.
-- Known limits (fail-closed, as before): a call of a function item with a closure argument
-  and a function-item argument in one call (`apply2(k, calm)`) gives each argument the
-  union of the environments; a callee that gives back a function item that it gets as an
-  argument (`mk_id(w)`).
-- Gates: tier 1 7311 programs, 0 blockers, new-fp 11 (13 on the O97B branch: `pr4` and
-  `m4b` leave), sigdiff 0 rows with no entry, the fact oracle 0 failures.
+- Follow-up (the two limits of the first build). `frames::fresh_result`: if each write of
+  the result `_0` of the callee is a new closure, or a copy of a local with the same
+  property (`fresh_local`: no reference, no closure that shares the cell), a `Param` or an
+  `Item` part of `ret.fns` is a capture of such a closure, and it runs in the frame of the
+  closure (`mk2(w)`, `mk2(work)`). `frames::const_items`: a local that holds only function
+  item constants counts as a constant argument. `frames::item_may`: a function item
+  argument whose summary cannot perform the effect (and runs no value) adds no destination
+  at the environment of the call (`apply2(k, calm)`). The review agent found a hole in the
+  first form of `fresh_result` (a closure of the callee rewrites the copied local, `e_m1`,
+  `e_m7`, `e_m9`): `fresh_local` checks `shares_cell` and references.
+- Still fail-closed: a callee that gives back the function item argument itself
+  (`mk_id(w)`): the item runs with the handlers of the run node, so this is correct.
+- Gates (first build): tier 1 7311 programs, 0 blockers, new-fp 11 (13 on the O97B branch:
+  `pr4` and `m4b` leave), sigdiff 0 rows with no entry, the fact oracle 0 failures.
+- Gates (with the follow-up, after a merge of the O97B branch with P-OP, U1 and r09): tier 1
+  7372 programs, 0 blockers, new-fp 12, sigdiff 0 rows with no entry (one new `sig` entry:
+  `b16t2`, `named`, the `ir` signature is more precise), the fact oracle 0 failures; one
+  `lost-clean` entry (`b16`, signed by the review agent); tier 2 57393 programs, 0
+  blockers, new-fp 12 (as main).
 
 R0k-c1 as built (copies of continuation closures in clauses, D1a and D1c; `docs/ir.md`
 6.1, "As built (plan stage R0k-c1)"):

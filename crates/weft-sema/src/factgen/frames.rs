@@ -2147,7 +2147,7 @@ pub fn made_outside(
 /// This gives the destinations of the effect with identity `effect` of call
 /// `at` (a body and its call of a function value) in the capability
 /// environment `env`, if the facts know where each value that the call can
-/// run was made ([`made_envs`]), and each such environment is on the chain
+/// run was made (`made_envs`), and each such environment is on the chain
 /// of `env`: [`resolve_all`] in each such environment, and past the
 /// function, less each handler that [`run_dests`] does not give.
 /// Else `None`, and the caller uses [`run_dests`] (fail-closed).

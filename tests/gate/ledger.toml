@@ -12569,3 +12569,17 @@ files = ["tests/gate/probes/fixes/r0zo97b/r4_s3_standin_item_ok.wf"]
 reason = "stage R0z O97B, a guard of the review of round 1 (the stand-in skip): the item `work` goes only through items and a `Vec` (`k`, `fs[0]`, `runner`, `h`), so it runs with the handlers of the call (D-FNVAL-ROW) and its `log` goes to the calm `Log` handler in `quiet`, not to the clause of `outer` that clears `v`. The old pipeline gives a false W0301; main accepts it with the `ir` pipeline"
 signed_by = "review agent, stage R0z O97B (gate lens): the item `work` goes only through items and a Vec (`k`, `fs[0]`, `runner`, `h`), so by D-FNVAL-ROW its `log` runs with the handlers of the call and goes to the calm `Log` handler in `quiet`, never to the clearing clause in `outer`, so old's W0301 is false; seeds 1-4 x workers 1,2,4 print `1` under --oracle; twins with no handler in `quiet`, with `c` as a closure made in `outer`, and with `g` as a closure made in `outer` get W0301 from ir and fault (dangling read)"
 stage = "R0z O97B"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z120/b16_made_by_callee_with_const_item_ok.wf"]
+reason = "stage R0z MADE-SITE (issue #120): `mk2(work)` makes `|| f()` outside the clearing handler, so `work` runs in the frame of that closure, with the handlers where it was made (the resuming handler of `main`), and `v` is never cleared. The old pipeline gives a false W0301"
+signed_by = "review agent, stage R0z MADE-SITE (independent): b16 is clean. mk2(work) makes `|| f()` outside the clearing handler, so work runs in that closure's frame with main's resuming handler, and v is never cleared. Checked: ir pipeline 0 errors, old facts W0301; `run --unchecked` seeds 1-4 clean; twins t1 (mk2 inside the clearing handler) and t2 (mk_id returns the item itself) both rejected and both fault; 27 r2 probes give the same verdict on new and previous checkers, except clean p02 (accepted), so the m1/m7/m9 hole is closed"
+stage = "R0z MADE-SITE"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0z120/b16t2_callee_gives_back_item_bad.wf"]
+reason = "stage R0z MADE-SITE (issue #120): `mk_id(work)` gives back the item `work` itself, and `c()` runs it in the handled body of the local `Log` handler of `outer`, so its `log` goes to that handler and does not leave `outer`. The `ir` signature (no named effect) is right; the old inference counts `main.Log` past the function. The program is rejected by both pipelines (W0301) and faults"
+stage = "R0z MADE-SITE"
