@@ -38,7 +38,7 @@ fn ecs_contracts_run_on_both_engines() {
                 ..RunOptions::default()
             };
             let results = run_tests(&c, &opts);
-            assert_eq!(results.len(), 15);
+            assert_eq!(results.len(), 18);
             for result in results {
                 assert!(
                     result.message.is_none(),
@@ -61,7 +61,7 @@ fn structural_changes_reject_live_component_references() {
         "spawn(w, Position(0, 0), None, 1)",
         "despawn(w, Entity(0, 0))",
         "set_velocity(w, Entity(0, 0), None)",
-        "let q = Vec.new(); q.push(Despawn(Entity(0, 0))); apply_commands(w, &q)",
+        "let b = command_buffer(); enqueue(&b, Despawn(Entity(0, 0))); flush(w, b)",
     ] {
         let src = format!(
             "{ECS}\nfn invalid_reference(w: &World) {{\n\
@@ -77,6 +77,100 @@ fn structural_changes_reject_live_component_references() {
         assert_eq!(errors[0].code, Code::W0301, "{change}");
         assert!(agreement(&c).is_ok(), "negative case disagrees: {change}");
     }
+}
+
+/// Check `body` appended to the example. Expect one error with `code`.
+fn rejects(body: &str, code: Code) {
+    let src = format!("{ECS}\n{body}\n");
+    let c = check_source("ecs-negative.wf", &src, Options::default());
+    let errors: Vec<_> = c
+        .diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{body}: {errors:?}");
+    assert_eq!(errors[0].code, code, "{body}");
+    assert!(agreement(&c).is_ok(), "negative case disagrees: {body}");
+}
+
+const RECORD: &str = "handle Commands { fn defer(c) { buf.q.push(c); resume(()) } }";
+
+#[test]
+fn a_command_buffer_must_reach_the_barrier() {
+    rejects(
+        &format!(
+            "fn forgets(w: &World) {{\n\
+             let buf = command_buffer()\n\
+             {RECORD} in collect_dead(w)\n}}"
+        ),
+        Code::W0601,
+    );
+}
+
+#[test]
+fn a_command_buffer_flushes_once() {
+    rejects(
+        "fn twice(w: &World) -> usize / mut(w.slots, w.free, w.moving, w.still) {\n\
+         let buf = command_buffer()\n\
+         flush(w, buf) + flush(w, buf)\n}",
+        Code::W0302,
+    );
+}
+
+#[test]
+fn a_buffer_without_on_abort_cannot_cross_a_failing_system() {
+    rejects(
+        "linear struct Raw { q: Vec<Command> }\n\
+         fn raw() -> Raw { Raw { q: Vec.new() } }\n\
+         fn unraw(r: Raw) { let Raw(q) = r }\n\
+         fn bad_frame(w: &World) / fail {\n\
+         let r = raw()\n\
+         check_arena(w, 10)\n\
+         unraw(r)\n}",
+        Code::W0602,
+    );
+}
+
+#[test]
+fn a_system_must_declare_the_commands_effect() {
+    rejects(
+        "fn sneaky(w: &World) / mut(w.moving.positions[]) {\n\
+         defer(Despawn(Entity(0, 0)))\n}",
+        Code::W0702,
+    );
+}
+
+#[test]
+fn an_immediate_handler_conflicts_with_the_system_it_handles() {
+    // The handler footprint changes the tables that `collect_dead` reads.
+    rejects(
+        "fn now(w: &World, c: Command) / mut(w.slots, w.free, w.moving, w.still) {\n\
+         let b = command_buffer(); enqueue(&b, c); flush(w, b)\n}\n\
+         fn immediate(w: &World) / mut(w.slots, w.free, w.moving, w.still) {\n\
+         handle Commands { fn defer(c) { now(w, c); resume(()) } } in collect_dead(w)\n}",
+        Code::W0312,
+    );
+}
+
+#[test]
+fn a_component_reference_ends_at_the_flush() {
+    let body = |after: &str| {
+        format!(
+            "fn held(w: &World) / mut(w.slots, w.free, w.moving, w.still) {{\n\
+             let p = &w.moving.positions[0]\n\
+             let buf = command_buffer()\n\
+             {RECORD} in collect_dead(w)\n\
+             print(p.x)\n\
+             flush(w, buf)\n{after}}}"
+        )
+    };
+    // Recording a command keeps the reference valid.
+    let src = format!("{ECS}\n{}\n", body(""));
+    let c = check_source("ecs-held.wf", &src, Options::default());
+    assert!(c.ok(), "{:?}", c.diags);
+    assert!(agreement(&c).is_ok());
+    // The flush is the barrier.
+    rejects(&body("print(p.x)\n"), Code::W0301);
 }
 
 #[test]

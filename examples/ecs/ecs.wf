@@ -1,6 +1,10 @@
 // A typed archetype ECS for Weft Phase 1.
 // Moving: Position, Velocity, Health. Still: Position, Health.
 // Entity handles belong to one world. All numbers in the simulation are integers.
+//
+// Systems do not change table structure. They perform `defer` from the
+// `Commands` effect. The handler of a frame records each command in a linear
+// `CommandBuffer`, and `flush` applies the buffer at the barrier.
 
 struct Entity { index: usize, generation: u32 }
 struct Position { x: i64, y: i64 }
@@ -25,6 +29,17 @@ enum Command {
     Despawn(Entity)
     SetVelocity(Entity, Option<Velocity>)
 }
+
+// A system asks for a structural change with `defer`. The handler decides what
+// happens to it. A perform is checked as a call with the footprint of the
+// handler, so a recording handler (`mut(buf.q)`) keeps component references valid.
+effect Commands { fn defer(c: Command) }
+
+// Deferred commands that must reach the barrier. The buffer is linear: a frame
+// that does not flush or discard it is rejected (W0601). If a system fails, the
+// unwinder runs `discard`, and no deferred command is applied.
+linear struct CommandBuffer { q: Vec<Command> }
+    on abort = discard
 
 fn world_new() -> World {
     World {
@@ -203,13 +218,14 @@ fn heal_moving(w: &World) / mut(w.moving.health[]), par {
     fork(|| heal_chunk(left), || heal_chunk(right))
 }
 
-// Read component storage and write a separate queue. No row moves here.
-fn collect_dead(w: &World, q: &Vec<Command>) / mut(q) {
+// Read component storage and defer a despawn for each dead entity.
+// No row moves here. The signature names no place of the queue: the handler owns it.
+fn collect_dead(w: &World) / Commands {
     let i: usize = 0
     while i < w.moving.entities.len() {
         if w.moving.health[i].hp <= 0 {
             let slot = w.moving.entities[i]
-            q.push(Despawn(Entity(slot, w.slots[slot].generation)))
+            defer(Despawn(Entity(slot, w.slots[slot].generation)))
         }
         i += 1
     }
@@ -217,13 +233,47 @@ fn collect_dead(w: &World, q: &Vec<Command>) / mut(q) {
     while i < w.still.entities.len() {
         if w.still.health[i].hp <= 0 {
             let slot = w.still.entities[i]
-            q.push(Despawn(Entity(slot, w.slots[slot].generation)))
+            defer(Despawn(Entity(slot, w.slots[slot].generation)))
         }
         i += 1
     }
 }
 
-// Structural barrier. Returns the number of successful commands.
+// A system that can fail. It reads positions and changes nothing.
+fn check_arena(w: &World, limit: i64) / fail {
+    for p in w.moving.positions[] {
+        if p.x > limit || p.y > limit || p.x < -limit || p.y < -limit { fail("entity left the arena") }
+    }
+}
+
+fn command_buffer() -> CommandBuffer { CommandBuffer { q: Vec.new() } }
+
+fn enqueue(b: &CommandBuffer, c: Command) / mut(b.q) { b.q.push(c) }
+
+// Drop the commands. The unwinder also runs this when a frame aborts.
+fn discard(b: CommandBuffer) { let CommandBuffer(q) = b }
+
+// Structural barrier. Consume the buffer and apply its commands in FIFO order.
+fn flush(w: &World, b: CommandBuffer) -> usize / mut(w.slots, w.free, w.moving, w.still) {
+    let CommandBuffer(q) = b
+    apply_commands(w, &q)
+}
+
+// One frame: run the systems, then flush at the barrier. Returns the number of
+// successful commands. If a system fails, the frame aborts before the barrier:
+// the buffer is discarded, and the frame makes no structural change.
+fn frame(w: &World, arena: i64) -> usize / mut(w.slots, w.free, w.moving, w.still), fail {
+    let buf = command_buffer()
+    handle Commands { fn defer(c) { buf.q.push(c); resume(()) } } in {
+        integrate(w)
+        damage(w, 1)
+        collect_dead(w)
+        check_arena(w, arena)
+    }
+    flush(w, buf)
+}
+
+// Internal: apply a queue. Use `flush` with a `CommandBuffer` instead.
 // Stale entity commands are skipped. Spawn does not reserve a handle in advance.
 fn apply_commands(w: &World, q: &Vec<Command>) -> usize / mut(w.slots, w.free, w.moving, w.still, q) {
     let applied: usize = 0
@@ -318,7 +368,10 @@ fn main() {
     let w = world_new()
     populate(&w, 64)
     let tick = 0
-    while tick < 10 { integrate(&w); damage(&w, 1); tick += 1 }
+    while tick < 10 {
+        handle Fail { fn fail(m) { print("frame {tick} aborted: {m}"); 0 } } in frame(&w, 1000000)
+        tick += 1
+    }
     let result = checksum(&w)
     print("entities=64 ticks=10 checksum={result}")
 }
@@ -400,15 +453,15 @@ test "migration repairs the source row in both directions" {
 
 test "commands are deferred and applied in FIFO order" {
     let w = world_new()
-    let q = Vec.new()
+    let b = command_buffer()
     let a = spawn(&w, Position(1, 2), None, 10)
-    q.push(SetVelocity(a, Some(Velocity(2, 3))))
-    q.push(SetVelocity(a, None))
-    q.push(Spawn(Position(8, 9), Some(Velocity(1, 1)), 20))
+    enqueue(&b, SetVelocity(a, Some(Velocity(2, 3))))
+    enqueue(&b, SetVelocity(a, None))
+    enqueue(&b, Spawn(Position(8, 9), Some(Velocity(1, 1)), 20))
+    assert b.q.len() == 3
     assert count(&w) == 1
     assert w.moving.entities.len() == 0
-    assert apply_commands(&w, &q) == 3
-    assert q.len() == 0
+    assert flush(&w, b) == 3
     assert count(&w) == 2
     assert w.moving.entities.len() == 1
     integrate(&w)
@@ -418,13 +471,13 @@ test "commands are deferred and applied in FIFO order" {
 
 test "stale commands cannot touch a reused entity slot" {
     let w = world_new()
-    let q = Vec.new()
+    let b = command_buffer()
     let a = spawn(&w, Position(1, 0), None, 10)
-    q.push(Despawn(a))
-    q.push(Spawn(Position(9, 0), None, 90))
-    q.push(SetVelocity(a, Some(Velocity(100, 0))))
-    q.push(Despawn(a))
-    assert apply_commands(&w, &q) == 2
+    enqueue(&b, Despawn(a))
+    enqueue(&b, Spawn(Position(9, 0), None, 90))
+    enqueue(&b, SetVelocity(a, Some(Velocity(100, 0))))
+    enqueue(&b, Despawn(a))
+    assert flush(&w, b) == 2
     assert count(&w) == 1
     assert w.still.positions[0].x == 9
     assert w.still.health[0].hp == 90
@@ -433,16 +486,54 @@ test "stale commands cannot touch a reused entity slot" {
 
 test "dead entities are collected then removed at the barrier" {
     let w = world_new()
-    let q = Vec.new()
+    let buf = command_buffer()
     let a = spawn(&w, Position(1, 0), Some(Velocity(1, 0)), 1)
     let b = spawn(&w, Position(2, 0), None, 2)
     damage(&w, 1)
-    collect_dead(&w, &q)
+    handle Commands { fn defer(c) { buf.q.push(c); resume(()) } } in collect_dead(&w)
     assert contains(&w, a)
-    assert q.len() == 1
-    assert apply_commands(&w, &q) == 1
+    assert buf.q.len() == 1
+    assert flush(&w, buf) == 1
     assert !contains(&w, a)
     assert contains(&w, b)
+    assert valid(&w)
+}
+
+test "another handler can count deferred commands without a buffer" {
+    let w = world_new()
+    populate(&w, 6)
+    damage(&w, 100)
+    let seen: usize = 0
+    handle Commands { fn defer(c) { seen += 1; resume(()) } } in collect_dead(&w)
+    assert seen == 6
+    assert count(&w) == 6
+    assert valid(&w)
+}
+
+test "a frame reaps dead entities at its barrier" {
+    let w = world_new()
+    let a = spawn(&w, Position(0, 0), Some(Velocity(1, 1)), 1)
+    let b = spawn(&w, Position(5, 5), None, 2)
+    let applied = handle Fail { fn fail(m) { 99 } } in frame(&w, 1000)
+    assert applied == 1
+    assert !contains(&w, a)
+    assert position(&w, b) == Some(Position(5, 5))
+    assert valid(&w)
+}
+
+test "a failed frame discards its deferred commands" {
+    let w = world_new()
+    let a = spawn(&w, Position(0, 0), Some(Velocity(5, 0)), 1)
+    // `a` dies in this frame, and it also leaves the arena: `check_arena` fails.
+    let applied = handle Fail { fn fail(m) { 99 } } in frame(&w, 3)
+    assert applied == 99
+    // Component writes before the failure stay. The despawn never reached the barrier.
+    assert contains(&w, a)
+    assert position(&w, a) == Some(Position(5, 0))
+    assert valid(&w)
+    let again = handle Fail { fn fail(m) { 99 } } in frame(&w, 1000)
+    assert again == 1
+    assert !contains(&w, a)
     assert valid(&w)
 }
 
@@ -455,16 +546,20 @@ test "out of range handles return no entity" {
     assert position(&w, bad) == None
 }
 
-test "element references survive a system and command enqueue" {
+test "element references survive a system and a deferred command" {
     let w = world_new()
-    let q = Vec.new()
-    let a = spawn(&w, Position(2, 3), Some(Velocity(4, 5)), 10)
+    let buf = command_buffer()
+    let a = spawn(&w, Position(2, 3), Some(Velocity(4, 5)), 0)
     let p = &w.moving.positions[0]
-    q.push(Despawn(a))
-    integrate(&w)
+    handle Commands { fn defer(c) { buf.q.push(c); resume(()) } } in {
+        integrate(&w)
+        collect_dead(&w)
+    }
     assert p.x == 6
     assert p.y == 8
-    assert apply_commands(&w, &q) == 1
+    assert buf.q.len() == 1
+    assert flush(&w, buf) == 1
+    assert !contains(&w, a)
 }
 
 test "deterministic workload checksum" {
