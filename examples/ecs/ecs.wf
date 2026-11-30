@@ -5,6 +5,9 @@
 // Systems do not change table structure. They perform `defer` from the
 // `Commands` effect. The handler of a frame records each command in a linear
 // `CommandBuffer`, and `flush` applies the buffer at the barrier.
+//
+// `frame` runs the systems in sequence. `parallel_frame` runs them in parallel
+// stages. The checker proves that the tasks of a stage do not conflict (W0405).
 
 struct Entity { index: usize, generation: u32 }
 struct Position { x: i64, y: i64 }
@@ -189,23 +192,59 @@ fn set_velocity(w: &World, e: Entity, v: Option<Velocity>) -> bool / mut(w.slots
     true
 }
 
-// Query: Position + Velocity. Only the element place is mutated.
-fn integrate(w: &World) / mut(w.moving.positions[]) {
+// Column systems. A system gets the columns of its query, not the world.
+// A call reads each place that its reference arguments point into. So a task
+// that gets `&w.moving.positions` does not read the Health columns, and a
+// task that writes Health can run at the same time.
+
+// Query: write Position, read Velocity.
+fn move_rows(positions: &Vec<Position>, velocities: &Vec<Velocity>) / mut(positions[]) {
     let i: usize = 0
-    while i < w.moving.positions.len() {
-        let p = &w.moving.positions[i]
-        let v = w.moving.velocities[i]
+    while i < positions.len() {
+        let p = &positions[i]
+        let v = velocities[i]
         p.x += v.x
         p.y += v.y
         i += 1
     }
 }
 
+// Query: write Health.
+fn damage_rows(health: &Vec<Health>, amount: i64) / mut(health[]) {
+    assert amount >= 0
+    for h in health[] { h.hp -= amount }
+}
+
+// Query: read entity, Health and the slots. Defer a despawn for each dead row.
+fn reap_rows(entities: &Vec<usize>, health: &Vec<Health>, slots: &Vec<Slot>) / Commands {
+    let i: usize = 0
+    while i < entities.len() {
+        if health[i].hp <= 0 {
+            let slot = entities[i]
+            defer(Despawn(Entity(slot, slots[slot].generation)))
+        }
+        i += 1
+    }
+}
+
+// Query: read Position. Fail if an entity is outside the arena.
+fn arena_rows(positions: &Vec<Position>, limit: i64) / fail {
+    for p in positions[] {
+        if p.x > limit || p.y > limit || p.x < -limit || p.y < -limit { fail("entity left the arena") }
+    }
+}
+
+// World systems for the sequential frame. Each one runs the column systems.
+
+// Query: Position + Velocity. Only the element place is mutated.
+fn integrate(w: &World) / mut(w.moving.positions[]) {
+    move_rows(&w.moving.positions, &w.moving.velocities)
+}
+
 // Query: Health, across both archetypes.
 fn damage(w: &World, amount: i64) / mut(w.moving.health[], w.still.health[]) {
-    assert amount >= 0
-    for h in w.moving.health[] { h.hp -= amount }
-    for h in w.still.health[] { h.hp -= amount }
+    damage_rows(&w.moving.health, amount)
+    damage_rows(&w.still.health, amount)
 }
 
 fn heal_chunk(health: &[Health] @ uniq) / mut(health[]) {
@@ -221,29 +260,13 @@ fn heal_moving(w: &World) / mut(w.moving.health[]), par {
 // Read component storage and defer a despawn for each dead entity.
 // No row moves here. The signature names no place of the queue: the handler owns it.
 fn collect_dead(w: &World) / Commands {
-    let i: usize = 0
-    while i < w.moving.entities.len() {
-        if w.moving.health[i].hp <= 0 {
-            let slot = w.moving.entities[i]
-            defer(Despawn(Entity(slot, w.slots[slot].generation)))
-        }
-        i += 1
-    }
-    i = 0
-    while i < w.still.entities.len() {
-        if w.still.health[i].hp <= 0 {
-            let slot = w.still.entities[i]
-            defer(Despawn(Entity(slot, w.slots[slot].generation)))
-        }
-        i += 1
-    }
+    reap_rows(&w.moving.entities, &w.moving.health, &w.slots)
+    reap_rows(&w.still.entities, &w.still.health, &w.slots)
 }
 
 // A system that can fail. It reads positions and changes nothing.
 fn check_arena(w: &World, limit: i64) / fail {
-    for p in w.moving.positions[] {
-        if p.x > limit || p.y > limit || p.x < -limit || p.y < -limit { fail("entity left the arena") }
-    }
+    arena_rows(&w.moving.positions, limit)
 }
 
 fn command_buffer() -> CommandBuffer { CommandBuffer { q: Vec.new() } }
@@ -269,6 +292,59 @@ fn frame(w: &World, arena: i64) -> usize / mut(w.slots, w.free, w.moving, w.stil
         damage(w, 1)
         collect_dead(w)
         check_arena(w, arena)
+    }
+    flush(w, buf)
+}
+
+// Parallel schedule
+//
+// A handler runs on the stack of one task. A task cannot perform through the
+// handler of the frame (W0314). So each reaper task records into its own
+// buffer. The frame merges the buffers in a fixed order at the barrier, so the
+// result does not depend on which task finishes first.
+
+// Run `reap_rows` with a local handler. Give the buffer to the task that joins.
+fn reap_task(entities: &Vec<usize>, health: &Vec<Health>, slots: &Vec<Slot>) -> CommandBuffer {
+    let b = command_buffer()
+    handle Commands { fn defer(c) { b.q.push(c); resume(()) } } in reap_rows(entities, health, slots)
+    b
+}
+
+// Move the commands of `from` to the end of `into`.
+fn merge(into: &CommandBuffer, from: CommandBuffer) / mut(into.q) {
+    let CommandBuffer(q) = from
+    for c in q[] { into.q.push(c) }
+}
+
+// The same systems as `frame`, in two parallel stages and one barrier:
+//
+//   stage 1 (write): move     W moving.positions   R moving.velocities
+//                    damage   W moving.health
+//                    damage   W still.health
+//   stage 2 (read):  reap     R moving.entities, moving.health, slots
+//                    reap     R still.entities, still.health, slots
+//                    arena    R moving.positions
+//   barrier:         flush    W slots, free, moving, still
+//
+// The tasks of a stage write disjoint columns, and no task reads a column that
+// another task of its stage writes. The checker proves this. A task that
+// conflicts with another task of its stage is W0405. The end of a scope joins
+// its tasks, so the stages do not overlap. If a system fails, the frame aborts
+// before the barrier: the buffers are discarded, as in `frame`.
+fn parallel_frame(w: &World, arena: i64) -> usize / mut(w.slots, w.free, w.moving, w.still), async, fail {
+    scope { s =>
+        s.spawn(|| move_rows(&w.moving.positions, &w.moving.velocities))
+        s.spawn(|| damage_rows(&w.moving.health, 1))
+        s.spawn(|| damage_rows(&w.still.health, 1))
+    }
+    let buf = command_buffer()
+    scope { s =>
+        let moving = s.spawn(|| reap_task(&w.moving.entities, &w.moving.health, &w.slots))
+        let still = s.spawn(|| reap_task(&w.still.entities, &w.still.health, &w.slots))
+        let bounds = s.spawn(|| arena_rows(&w.moving.positions, arena))
+        bounds.join()
+        merge(&buf, moving.join())
+        merge(&buf, still.join())
     }
     flush(w, buf)
 }
@@ -369,7 +445,7 @@ fn main() {
     populate(&w, 64)
     let tick = 0
     while tick < 10 {
-        handle Fail { fn fail(m) { print("frame {tick} aborted: {m}"); 0 } } in frame(&w, 1000000)
+        handle Fail { fn fail(m) { print("frame {tick} aborted: {m}"); 0 } } in parallel_frame(&w, 1000000)
         tick += 1
     }
     let result = checksum(&w)
@@ -623,4 +699,54 @@ test "repeated migrations preserve every entity and its data" {
         assert position(&w, id) == Some(Position(x + 8, -x + 4))
         x += 1
     }
+}
+
+// Entities that die at different frames, in both tables, and some migrations.
+fn churn(w: &World) / mut(w.slots, w.free, w.moving, w.still) {
+    let i: usize = 0
+    let x: i64 = 0
+    while i < 24 {
+        let v = if i % 3 == 0 { None } else { Some(Velocity(1, -1)) }
+        spawn(w, Position(x, x), v, x % 5)
+        i += 1
+        x += 1
+    }
+    set_velocity(w, Entity(0, 0), Some(Velocity(2, 2)))
+    set_velocity(w, Entity(1, 0), None)
+}
+
+test "the parallel schedule gives the same world as the sequential one" {
+    let a = world_new()
+    let b = world_new()
+    churn(&a)
+    churn(&b)
+    let tick = 0
+    while tick < 6 {
+        let x = handle Fail { fn fail(m) { 99 } } in frame(&a, 1000)
+        let y = handle Fail { fn fail(m) { 99 } } in parallel_frame(&b, 1000)
+        assert x == y
+        assert count(&a) == count(&b)
+        assert checksum(&a) == checksum(&b)
+        assert a.moving.entities == b.moving.entities
+        assert a.still.entities == b.still.entities
+        assert a.free == b.free
+        assert valid(&b)
+        tick += 1
+    }
+    assert count(&b) == 0
+}
+
+test "a failed parallel frame discards the commands of every task" {
+    let w = world_new()
+    let a = spawn(&w, Position(0, 0), Some(Velocity(5, 0)), 1)
+    let b = spawn(&w, Position(0, 0), None, 1)
+    let applied = handle Fail { fn fail(m) { 99 } } in parallel_frame(&w, 3)
+    assert applied == 99
+    assert contains(&w, a)
+    assert contains(&w, b)
+    assert valid(&w)
+    let again = handle Fail { fn fail(m) { 99 } } in parallel_frame(&w, 1000)
+    assert again == 2
+    assert count(&w) == 0
+    assert valid(&w)
 }
