@@ -1,4 +1,4 @@
-// nref probe (full facts, clean): row 28 with its two parts: a task handle that comes out of a tuple and is joined (the old pipeline gives W0405, no fault), then the block of `with_timeout` with the slot of a known reader.
+// nref probe (full facts, clean): row 28 with its two parts: a task handle that comes out of a tuple and is joined (the old pipeline of main gave a false W0405; plan stage R0z AGGT fixes it, so the program is in scope), then the block of `with_timeout` with the slot of a known reader.
 struct W { ns: Vec<u64>, score: u64 }
 fn apply(f: fn()) { f() }
 fn spawn_join(f: fn()) { scope { s => let t = s.spawn(f); t.join() } }

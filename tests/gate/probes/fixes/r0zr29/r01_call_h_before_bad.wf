@@ -1,0 +1,18 @@
+// Plan stage R0z R29 (bad; in scope): as r01_ok, but the task pushes `two2.b`, and main holds a reference into `two2.b` across the run of the closure. W0301.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn call_f(f: fn()) { f() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let r3 = || two2.b.push(7)
+    let x = &two2.b[0]
+    apply(|| {
+        let hhh4 = H { f: || two2.a.push(5) }
+        call_h(&hhh4)
+        scope { s4 => s4.spawn(|| r3()) }
+        print(0)
+    })
+    print(x)
+}

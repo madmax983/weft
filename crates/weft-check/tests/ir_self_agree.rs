@@ -98,14 +98,19 @@ fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_ag
         assert!(why.contains(SELF_ACCEPTS), "{name}: {why}");
         assert_eq!(errors(&c), want, "{name}");
     }
-    // The price of the guard: the old pipeline gives a false W0405 (the join
-    // through a tuple, O3-9) on the twin of row 28 of tier 2, and the facts
-    // of the slot find no error. The check cannot tell this from a hole of
-    // main, so the program keeps the fallback and the old error.
+    // The twin of row 28 of tier 2: the old pipeline gave a false W0405
+    // there (the join through a tuple, O3-9), so the guard kept the
+    // fallback. Plan stage R0z AGGT fixes the old pipeline (a task handle in
+    // a tuple, a struct or a variant), so both pipelines accept the program,
+    // and it is in scope with no error.
     let c = checked_in("r0znref", "a10_tuple_join_and_slot_ok");
-    let why = fallback(&c).unwrap_or_else(|| panic!("a10: in scope"));
-    assert!(why.contains(SELF_ACCEPTS), "a10: {why}");
-    assert_eq!(errors(&c), vec!["W0405"], "a10");
+    assert_eq!(fallback(&c), None, "a10");
+    assert!(errors(&c).is_empty(), "a10: {:?}", errors(&c));
+    // The twin of row 29 (plan stage R0z R29): the old pipeline gave a false
+    // W0312 (a closure that a struct holds, run through a closure argument).
+    let c = checked_in("r0znref", "n16_struct_fn_call_h_ok");
+    assert_eq!(fallback(&c), None, "n16");
+    assert!(errors(&c).is_empty(), "n16: {:?}", errors(&c));
 }
 
 /// The same guard for the marker of plan stage R0z RCODE-P3
