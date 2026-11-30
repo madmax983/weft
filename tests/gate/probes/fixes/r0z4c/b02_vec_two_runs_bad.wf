@@ -1,0 +1,29 @@
+// Plan stage R0z Z4C-b (bad): two element copies of one slot and two runs after a `multi` row; the rest of the first run pushes to a vector of the function, and the clause reads a reference into it after. W0301.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let b = choose()
+            let p = &w[0]
+            let k0 = v[0]
+            let k1 = v[0]
+            let a = k0(10)
+            let c = k1(20)
+            a + c + p
+        }
+    } in {
+        let x = pick()
+        w.push(x)
+        x
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

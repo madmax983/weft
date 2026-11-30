@@ -2890,8 +2890,50 @@ As built (plan stage R0z Z4C-a, the new class of the kont regions; `factgen/inst
   W0301 of main at the same line; the clean twins come into scope with no error), the
   forms of issue #95 (`a21` to `a27`, in scope with no static A5 rule); the `once` forms
   (`r01` to `r05`, rejected at the lines of main); the refusals (`f01` to `f09`).
-- Not in this stage: a closure in a `Vec` (row 87, Z4C-b after Z3b); a site in a handled
+- Not in this stage: a closure in a `Vec` (row 87, Z4C-b, below); a site in a handled
   body (`fixes/r0z4/rev_j2`, R-SITE).
+
+As built (plan stage R0z Z4C-b, a closure in a `Vec` of a clause in the kont mode;
+`factgen/instantiate.rs`, `Inst::kont_region_with`, `Inst::kslot_quiet`):
+
+- The form (census row 87, `fd2_v3_vec_of_closures`): the clause body makes a `Vec`, pushes
+  a closure that resumes the continuation of the clause, performs an operation of another
+  `multi` handler, copies an element into a local and runs it. `walk_from` gives no way
+  for the element copy.
+- The change. If `walk_from` gives no way, `kont_region_with` takes the slot walk of Z3b
+  (`Inst::walk_slot`: R-SLOT-FORM with `Lang::Vec`, R-SLOT-WAY, R-SLOT-LOOP, R-SLOT-ORDER,
+  R-SLOT-FRESH and the chain with no upvar local and no parameter). Then three rules of the
+  kont mode:
+  - R-KSLOT-ONE: each push gives the same closure id (no second sweep in the kont mode).
+  - R-KSLOT-CAPS: the closure has one capture, the `Kont` capture.
+  - R-KSLOT-QUIET (`Inst::kslot_quiet`): the code of the closure performs no operation with
+    a function value or a reference in an argument or in the result, calls no function
+    value, and calls no function that can perform such an operation or each effect. So no
+    region of a slot gives such a value to a clause, and two regions of one slot need no
+    slot filter.
+- Then R-MAKER (the maker is the clause body), the gates and the rules of the new class of
+  Z4C-a, R-REC, R-AFTER and the rules of each kont region, as for a way of `walk_from`.
+  `plan_run` applies the rules of a slot region for each caller (the run copies the value,
+  no `once` closure). It does not apply the rules of the C2 path (the weak form,
+  R-SLOT-MULTI, R-SLOT-OWNER, R-SLOT-JOIN) in the kont mode (`Inst::slot_plan_ok`). The
+  region has `kont` and `slot`, it is never sole, and the slot filter (M4) reads only slot
+  regions with no `kont`. V25 accepts a slot region that is also a kont region.
+- Why the C2 rules are not necessary in the kont mode. A clause frame is a new frame for
+  each activation: `Vec.new` runs one time in it (R-SLOT-LOOP), and no other code gets the
+  `Vec` (R-SLOT-FORM). A `multi` resume of another handler copies the frame with the buffer
+  of the `Vec` and the capture cells of each closure value in it (I94), so in each copy each
+  element is the closure that this frame made, and its `Kont` cell is the record of the
+  copy. The frame-list check of the fact oracle tests this at each `resume`: with the fix of
+  I94 off it fails on row 87.
+- Probes (`fixes/r0z4c`): in scope `b01_vec_ref`, `b02_vec_two_runs` (two element copies,
+  two runs), `b04_vec_row_not_taken` (bad twins W0301, clean twins no error),
+  `b05_vec_one_handler_ok`; the fallback `s01` to `s13` (a `ByRef` capture, a push in a
+  loop, two origins, the `Vec` of the function, a callee, a slot write, a callee push, a
+  moved `Vec`, no run, two ids, a read before a push, a run of a function value in the
+  closure, the element in an upvar local). Tests: `weft-check` `ir_kont_slots`,
+  `analysis_units` `r0z4c::a_closure_in_a_vec_of_a_clause_gets_a_kont_region_with_a_slot`,
+  `fact_oracle.rs` (the probes and row 87 pass; `no_capture_copies` fails on row 87;
+  `no_resume_region` fails A4 on `b01` and `b02`).
 
 As built (plan stage R0z Z4b, runtime resume nodes; `factgen/instantiate.rs`,
 `Inst::resume_run`, `analysis::clause::runtime_resume`):

@@ -1,0 +1,27 @@
+// Plan stage R0z Z4C-b (bad): the closure in a Vec of the clause, a multi row between; the rest clears a vector of the function that a reference of the clause points into. W0301.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn run() -> u64 / Choice {
+    let w: Vec<u64> = Vec.new()
+    w.push(1)
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let p = &w[0]
+            let b = choose()
+            let k = v[0]
+            let a = if b { 0 } else { k(10) }
+            p + a
+        }
+    } in {
+        let x = pick()
+        if x == 10 { w.clear() }
+        x
+    }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

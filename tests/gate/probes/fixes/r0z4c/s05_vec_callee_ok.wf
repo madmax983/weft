@@ -1,0 +1,20 @@
+// Plan stage R0z Z4C-b (ok, the fallback): the Vec goes to a callee that runs an element.
+effect Choice { multi fn choose() -> bool }
+effect Pick { multi fn pick() -> u64 }
+fn first(v: &Vec<fn(u64) -> u64>) -> u64 { let k = v[0]
+    k(7) }
+fn run() -> u64 / Choice {
+    handle Pick {
+        fn pick() {
+            let v: Vec<fn(u64) -> u64> = Vec.new()
+            v.push(|x: u64| resume(x))
+            let b = choose()
+            if b { 0 } else { first(&v) }
+        }
+    } in { pick() + 1 }
+}
+fn main() {
+    let out: Vec<u64> = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false); resume(false) } } in out.push(run())
+    print(out)
+}

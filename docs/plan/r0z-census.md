@@ -576,6 +576,19 @@ the counts.
   probes of `fixes/r0zo95b` are in scope; the probes `f*` keep the fallback.
 - Row 87 (`fd2_v3`) stays: a closure in a `Vec` in the kont mode (Z4C-b).
 
+## Z4C-b (as built)
+
+- Z4C-b (a closure in a `Vec` of a clause in the kont mode: the slot walk of Z3b in
+  `kont_region_with`, with R-KSLOT-ONE, R-KSLOT-CAPS and R-KSLOT-QUIET) closes row 87
+  (`fd2_v3_vec_of_closures`) in tier 1: `docs/plan/core-ir.md`, "Z4C-b as built". In scope,
+  no error, the fact oracle passes.
+- Tier 1 (`check --reasons` on the list of the manifest of the stage): of the 7586 files of
+  main (8de3582), 596 fallbacks with main and 594 with the stage. The 2 files that leave:
+  row 87 and `fixes/r0z4` `rev_w01_vec_ok`. No file goes into the fallback. Of the new files,
+  the probes `b*` of `fixes/r0z4c` (and the rejected `s01_vec_byref_bad`, `s04_vec_outer_bad`,
+  in scope on main too) are in scope; the clean probes `s*` keep the fallback.
+- No open tier-1 row of the census stays.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -694,7 +707,7 @@ the counts.
 | 84 | `fixes/r0kc/c09_field_bad.wf` | D1 | D1a refusal: the closure goes through a field | W0301 | fault | rejected | yes | Z4 (closed) |
 | 85 | `fixes/r0kc/c09_field_ok.wf` | D1 | D1a refusal: a field (clean twin) | clean | no fault | clean | yes | Z4 (closed) |
 | 86 | `verify/s5/R2c: .../p/fd2_v2_closure_resume.wf` | D1 | D1a in a `multi` clause: a perform between, two runs | clean | no fault | clean | no | Z4C-a (closed: in scope, no error; "Z4C-a (as built)") |
-| 87 | `verify/s5/R2c: .../p/fd2_v3_vec_of_closures.wf` | D1 | D1a through a `Vec` (heap slot), a perform between | clean | no fault | clean | no | Z4 (open: R-ROW-K and Z3 part b; I94 removes the engine cause, "I94 (as built)") |
+| 87 | `verify/s5/R2c: .../p/fd2_v3_vec_of_closures.wf` | D1 | D1a through a `Vec` (heap slot), a perform between | clean | no fault | clean | no | Z4C-b (closed: in scope, no error; "Z4C-b (as built)") |
 | 88 | `verify/s5/R2c: .../p/rr3_v19_sim_run_closure.wf` | D1 | runtime run: `resume` in the block of `sim.run` | clean | no fault | clean | no | Z4b (closed) |
 | 89 | `verify/s5/R2c: .../p/rr3_v20_with_timeout.wf` | D1 | runtime run: `resume` in the block of `with_timeout` | clean | no fault | clean | no | Z4b (closed) |
 | 90 | `fixes/r0kd1/d02_multi_weak.wf` | esc | D4 multi: the update after a `multi` resume stays weak, so a closure seems to run outside its handler | clean | no fault | clean | yes | Z8 (closed) |
