@@ -197,6 +197,7 @@ b77affe5551b28c75303696cdc11e85b31097e21d6d25fdbc1742d8d72ff1b41	tests/programs/
 bd3f8d9c7a9cc4471fd3179e43c4a720ca7bfcdd8fdb3319e991d4eecbe5c30d	tests/programs/93_no_runtime_effects.wf	corpus	file	1	0	
 04baeed5c64617685ed944effd46ed77f647606609efc5bd3f0f54fc37c5d89a	tests/programs/94_same_names.wf	corpus	file	0	0	
 9bf54e130f35690a8f3cbae8d0b230aac2204c934932921973624ed937648c67	tests/programs/95_stated_refs.wf	corpus	file	0	0	
+71235d85c2d65bb2b9ebaff45db1f05f1fb431fcb06eaeeddfae124225483c95	tests/programs/96_module_files.wf	corpus	file	1	0	
 3174cb6ec231c245ab6085ca5cdbb1ba78ca050f316fc188a7d58a9ec822ace7	crates/weft-interp/tests/programs/abort_block_cells.wf	interp	file	1	0	
 1db9caa3b75f4a30cda5e74106c47c96bdc824d78b58000df52f6403909a1a66	crates/weft-interp/tests/programs/abort_cancelled_start.wf	interp	file	1	0	
 8a182072882ad4fb88ee70073a2a0b659ee3be8801401a2051c6180aed10c572	crates/weft-interp/tests/programs/abort_closure_cells.wf	interp	file	1	0	

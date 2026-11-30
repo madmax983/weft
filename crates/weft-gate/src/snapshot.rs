@@ -341,7 +341,7 @@ fn outcome(
             for d in &checked.diags {
                 let (file, line) = pkg.files.get(d.unit).map_or((String::new(), 0), |f| {
                     (
-                        digest::relative_name(base, &f.name),
+                        digest::relative_name(base, f.name_at(d.span.lo)),
                         f.line_col(d.span.lo).0,
                     )
                 });
@@ -359,7 +359,7 @@ fn outcome(
                 let message = without_base(base, &format!("{e:#}"));
                 return Outcome::empty(entry, pipeline, Kind::Error, message);
             };
-            let file = digest::relative_name(base, &s.file.name);
+            let file = digest::relative_name(base, s.file.name_at(s.diag.span.lo));
             let line = s.file.line_col(s.diag.span.lo).0;
             record
                 .diagnostics

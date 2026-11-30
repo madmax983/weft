@@ -168,6 +168,12 @@ codes! {
     W0901,
     /// W0902: library enables the GC.
     W0902,
+    /// W0903: module file not found.
+    W0903,
+    /// W0904: module file in two places.
+    W0904,
+    /// W0905: module file used two times.
+    W0905,
     /// W1001: fip allocation.
     W1001,
     /// W1002: fip linearity.
@@ -321,7 +327,7 @@ impl Diagnostic {
         };
         let (line, col) = file.line_col(self.span.lo);
         let mut out = format!("{kind}[{}]: {}\n", self.code, self.message);
-        let _ = writeln!(out, "  --> {}:{line}:{col}", file.name);
+        let _ = writeln!(out, "  --> {}:{line}:{col}", file.name_at(self.span.lo));
         let width = self
             .notes
             .iter()
@@ -338,7 +344,7 @@ impl Diagnostic {
                         "  {}{}  (line {})",
                         n.text,
                         " ".repeat(pad),
-                        file.line(s)
+                        file.line_ref(s.lo, self.span.lo)
                     );
                 }
                 None => {

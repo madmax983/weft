@@ -1066,6 +1066,20 @@ impl Collector {
                     self.insert(m, &e.name, ItemRef::Effect(id));
                 }
                 ItemKind::Mod(md) => {
+                    if md.origin == weft_syntax::ast::ModOrigin::File {
+                        // The loader replaces each `mod name` with the items of
+                        // its file. A source text with no loader cannot.
+                        let d = Diagnostic::error(
+                            Code::W0903,
+                            format!(
+                                "module `{}` is in a file, but this source has no file loader",
+                                md.name.name
+                            ),
+                            md.name.span,
+                        )
+                        .note("`weft check FILE` loads `name.wf` or `name/mod.wf`; or write `mod name { ... }`");
+                        self.push_in(m, d);
+                    }
                     let unit = self.prog.mods[m].unit;
                     let sub = self.new_mod(&md.name.name, Some(m), is_std, unit);
                     self.insert(m, &md.name, ItemRef::Mod(sub));
