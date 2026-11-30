@@ -102,7 +102,6 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         effect_names: _,
         hidden_effects: _,
         int_ops: _,
-        arg_copies: _,
         arg_sites: _,
         ref_sites: _,
         flow_sites: _,
