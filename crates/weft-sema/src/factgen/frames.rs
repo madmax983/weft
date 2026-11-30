@@ -1424,7 +1424,7 @@ pub fn item_row_ops(
 ///
 /// A call of a function item `g`: the walk of [`item_row_ops`], and a run
 /// of a parameter of `g` that no code writes adds the row operations of the
-/// argument ([`operand_row_ops`]). `None` if the walk does not know (each
+/// argument (`operand_row_ops`). `None` if the walk does not know (each
 /// operation): a call of a function value, a task, a captured capability.
 pub fn call_row_ops(p: &Program, tys: &TyTable, body: BodyId, t: &TermKind) -> Option<RowOps> {
     let TermKind::Call {
