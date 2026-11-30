@@ -41,9 +41,11 @@ pub type ArgOrder = BTreeMap<(usize, u32, u32), Vec<Option<u32>>>;
 /// `FnFacts::int_ops`). The machine checks that the result fits.
 pub type IntOps = BTreeMap<(usize, u32, u32), IntTy>;
 
-/// The call arguments that pass a copy value through references, by unit and
-/// span (see `FnFacts::arg_copies`): the number of references to follow. The
-/// value of such an argument is a reference, and the parameter gets the value
+/// The call arguments that pass a copy value through references.
+///
+/// The key is the unit and the span of the argument (see
+/// `FnFacts::arg_copies`). The value is the number of references to follow.
+/// The value of such an argument is a reference, and the parameter gets the value
 /// that it points to. The machine also does this at a call of a function with
 /// a body and a parameter type that is not a reference (`coerce_args`), but it
 /// cannot know it for a native function or a parameter of a type parameter,
