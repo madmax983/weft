@@ -24,33 +24,33 @@ fn ecs_agrees_with_the_spec() {
     assert!(agreement(&c).is_ok(), "checker and spec differ");
 }
 
+/// The IR engine runs the example. The AST compiler is not a target: plan
+/// stage R4 removes it.
 #[test]
-fn ecs_contracts_run_on_both_engines() {
+fn ecs_contracts_run_on_the_ir_engine() {
     let c = checked();
-    for engine in [Engine::Ast, Engine::Ir] {
-        for (seed, workers) in [(1, 1), (42, 4)] {
-            let opts = RunOptions {
-                engine,
-                seed,
-                workers,
-                oracle: true,
-                max_steps: Some(5_000_000),
-                ..RunOptions::default()
-            };
-            let results = run_tests(&c, &opts);
-            assert_eq!(results.len(), 20);
-            for result in results {
-                assert!(
-                    result.message.is_none(),
-                    "{engine:?}: {}: {:?}",
-                    result.name,
-                    result.message
-                );
-                assert!(
-                    result.outcome.fallback.is_none(),
-                    "IR must run without fallback"
-                );
-            }
+    for (seed, workers) in [(1, 1), (3, 2), (42, 4), (7, 8)] {
+        let opts = RunOptions {
+            engine: Engine::Ir,
+            seed,
+            workers,
+            oracle: true,
+            max_steps: Some(5_000_000),
+            ..RunOptions::default()
+        };
+        let results = run_tests(&c, &opts);
+        assert_eq!(results.len(), 20);
+        for result in results {
+            assert!(
+                result.message.is_none(),
+                "seed {seed} workers {workers}: {}: {:?}",
+                result.name,
+                result.message
+            );
+            assert!(
+                result.outcome.fallback.is_none(),
+                "IR must run without fallback"
+            );
         }
     }
 }
@@ -239,25 +239,24 @@ fn tasks_cannot_share_one_command_buffer() {
 #[test]
 fn the_parallel_demo_matches_on_many_schedules() {
     let c = checked();
-    for engine in [Engine::Ast, Engine::Ir] {
-        for (seed, workers) in [(1, 1), (3, 2), (42, 4), (7, 8)] {
-            let out = run_main(
-                &c,
-                &RunOptions {
-                    engine,
-                    seed,
-                    workers,
-                    oracle: true,
-                    max_steps: Some(5_000_000),
-                    ..RunOptions::default()
-                },
-            )
-            .expect("the ECS demo runs");
-            assert_eq!(
-                out.stdout, "entities=64 ticks=10 checksum=12768\n",
-                "{engine:?} seed {seed} workers {workers}"
-            );
-        }
+    for (seed, workers) in [(1, 1), (3, 2), (42, 4), (7, 8), (11, 3), (99, 6)] {
+        let out = run_main(
+            &c,
+            &RunOptions {
+                engine: Engine::Ir,
+                seed,
+                workers,
+                oracle: true,
+                max_steps: Some(5_000_000),
+                ..RunOptions::default()
+            },
+        )
+        .expect("the ECS demo runs");
+        assert_eq!(out.fallback, None, "IR must run without fallback");
+        assert_eq!(
+            out.stdout, "entities=64 ticks=10 checksum=12768\n",
+            "seed {seed} workers {workers}"
+        );
     }
 }
 
