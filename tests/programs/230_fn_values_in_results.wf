@@ -1,0 +1,149 @@
+// A function value inside the result of a call: in an `Option`, a tuple, a
+// payload or a field of a struct (issue #140). The caller takes the value out
+// and calls it. The call runs the clause of a local handler, which clears `v`.
+effect Log { fn log(m: i64) }
+
+struct H { h: fn() }
+enum E { A(fn()), B }
+
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+fn mk() -> fn() { rep_log }
+fn mk_o() -> Option<fn()> { Some(rep_log) }
+fn mk_q() -> Option<fn()> { Some(quiet) }
+fn mk_e() -> E { E.A(rep_log) }
+fn pick3(f: fn() -> fn()) -> Option<fn()> { Some(f()) }
+fn pt(f: fn() -> fn()) -> (fn(), i64) { (f(), 1) }
+fn ph(f: fn() -> fn()) -> H { H { h: f() } }
+fn pg<T>(f: fn() -> T) -> Option<T> { Some(f()) }
+fn ap(f: fn() -> Option<fn()>) -> Option<fn()> { f() }
+fn ap2(f: fn() -> Option<fn()>) -> fn() { match f() { Some(g) => g, None => quiet } }
+
+// An `Option` that a callee fills from a call of a function argument.
+fn case01_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        match pick3(mk) { Some(g) => g(), None => () }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// An `Option` that a callee makes with no argument.
+fn case02_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        match mk_o() { Some(g) => g(), None => () }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A tuple that a callee fills from a call of a function argument.
+fn case03_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let (g, n) = pt(mk)
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A struct field that a callee fills.
+fn case04_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let s = ph(mk)
+        let g = s.h
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A generic `Option<T>` that holds what `mk` returns.
+fn case05_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        match pg(mk) { Some(g) => g(), None => () }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A variant payload.
+fn case06_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        match mk_e() { E.A(g) => g(), E.B => () }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// An `Option` that a callback returns, given back by the callee.
+fn case07_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        match ap(mk_o) { Some(g) => g(), None => () }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A value that the callee takes out of the `Option` of a callback.
+fn case08_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let g = ap2(mk_o)
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A closure that returns an `Option`.
+fn case09_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let c = || Some(rep_log)
+        match c() { Some(g) => g(), None => () }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// Clean: the value in the `Option` does not perform `Log`.
+fn case10_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        match mk_q() { Some(g) => g(), None => () }
+        print(r + 0)
+    }
+}
+
+fn main() { handle Log { fn log(m) { resume(()) } } in {
+    case10_ok()
+} }

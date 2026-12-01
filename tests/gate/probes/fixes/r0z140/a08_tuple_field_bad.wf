@@ -1,0 +1,18 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn mk() -> fn() { rep_log }
+struct H { h: fn() }
+fn pt2(f: fn() -> fn()) -> (fn(), i64) { (f(), 1) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let t = pt2(mk)
+        let g = t.0
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

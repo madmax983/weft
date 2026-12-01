@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+struct H { h: fn() }
+fn pv() -> Vec<fn()> { let w = Vec.new()
+ w.push(rep_log)
+ w }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let w = pv()
+        match w.pop() { Some(g) => g(), None => () }
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

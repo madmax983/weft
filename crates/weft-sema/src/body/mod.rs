@@ -1288,6 +1288,9 @@ pub struct Lower<'p> {
     op_args: Vec<OpArg>,
     /// Function values that the body stores where it does not follow them.
     escaped: Vec<fnval::Stored>,
+    /// `Lower::slot_summary` follows the results of the stored values now:
+    /// it does not start the walk again (issue #140).
+    in_stored_results: bool,
     /// The nodes where a stored function value can run.
     reaches: Vec<Reach>,
     /// The nodes where a summary runs.
@@ -1543,6 +1546,7 @@ impl<'p> Lower<'p> {
             rets: Vec::new(),
             op_args: Vec::new(),
             escaped: Vec::new(),
+            in_stored_results: false,
             reaches: Vec::new(),
             applied: Vec::new(),
             handled: Vec::new(),

@@ -1,0 +1,16 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+struct H { h: fn() }
+fn mb() -> Box<H> { Box.new(H { h: rep_log }) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let b = mb()
+        let g = b.h
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

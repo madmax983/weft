@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+struct H { h: fn() }
+struct M { m: fn() -> Option<fn()> }
+fn mo() -> Option<fn()> { Some(rep_log) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        let s = M { m: mo }
+        let c = s.m
+        match c() { Some(g) => g(), None => () }
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }
