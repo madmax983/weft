@@ -1490,6 +1490,13 @@ argument in `holds` across a node that can abort or resume more than once, and a
 value of a type argument in `drops`. A call of `f` applies the parts with its type
 arguments (6.4 `Call`).
 
+As built (issue #139): the result of a call of a function value keeps the function values
+and the places of their environments (`transfer::with_fns`) when its type can hold a
+function value or names a type parameter. Before, a call `f()` with `f: fn() -> T` in a
+generic body gave a value with no function values, so the part `ret` of the body had no
+`RetFn::Param`, and a caller that gives `T = fn()` did not run what `f` returns at a later
+call of the result (`let g = pick(mk); ...; g()`).
+
 As built (follow-up F20.2, the review of group F at a813be3): five changes.
 
 - F-1. An argument that the callee holds (part `holds`) moves at `Main`, as each

@@ -1,0 +1,105 @@
+// A generic callee gives back what a call of a function argument returns
+// (issue #139). The result has a type that names a type parameter, and the
+// caller gives a function type for it. A later call of the result runs the
+// clause of a local handler.
+effect Log { fn log(m: i64) }
+
+struct Bx<T> { x: T }
+
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+fn mk() -> fn() { rep_log }
+fn mk_quiet() -> fn() { quiet }
+fn pick<T>(f: fn() -> T) -> T { f() }
+fn pick_some<T>(f: fn() -> T) -> Option<T> { Some(f()) }
+fn pick_box<T>(f: fn() -> T) -> Bx<T> { Bx { x: f() } }
+fn pick_through<T>(f: fn() -> T) -> T { pick(f) }
+
+// The result runs `rep_log` after the reference.
+fn late_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick(mk)
+        let r = &v[0]
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The function value is in an `Option` result.
+fn some_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick_some(mk)
+        let r = &v[0]
+        match g { Some(h) => h(), None => print(1) }
+        // The old pipeline does not follow a function value in an
+        // aggregate result (issue #140).
+        print(r + 0)   //~ W0301 old:
+    }
+}
+
+// The function value is in a field of a generic struct.
+fn box_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick_box(mk)
+        let r = &v[0]
+        let h = g.x
+        h()
+        // Issue #140, as above.
+        print(r + 0)   //~ W0301 old:
+    }
+}
+
+// The result goes through a second generic callee.
+fn through_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick_through(mk)
+        let r = &v[0]
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The result does not perform: no error.
+fn quiet_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick(mk_quiet)
+        let r = &v[0]
+        g()
+        print(r + 0)
+    }
+}
+
+// The result runs after the last use of the reference: no error.
+fn after_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick(mk)
+        let r = &v[0]
+        print(r + 0)
+        g()
+    }
+}
+
+fn main() {
+    handle Log { fn log(m) { resume(()) } } in {
+        quiet_ok()
+        after_ok()
+    }
+}

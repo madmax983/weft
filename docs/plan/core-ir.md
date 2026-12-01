@@ -9630,6 +9630,29 @@ Issue #136 as built (the old lowering; probes `tests/gate/probes/fixes/r0z136/`,
   the old lowering (issue #140, on main too, also with no parameter). The `ir` pipeline
   does not carry a generic result of a call of an argument (issue #139).
 
+Issue #139 as built (the `ir` pipeline, the default; probes
+`tests/gate/probes/fixes/r0z139/`, corpus `227_generic_arg_results.wf`):
+
+- The hole. In a generic body, `f()` with `f: fn() -> T` gives a value of type `T`.
+  `transfer::with_fns` added the function values of the result (`FnVal::ParamResult`) only if
+  the type can hold a function value (`props::ir_has_fns`), and a type parameter cannot. So
+  the part `ret` of `pick<T>(f: fn() -> T) -> T { f() }` had no `RetFn::Param(0)`. A caller
+  `let g = pick(mk)` with `mk: fn() -> fn()` got a `g` with no function values, and a call
+  `g()` after a new reference did not run the clause that `rep_log` performs to: no W0301,
+  and the run faults. The non-generic form (`fn() -> fn()`) was correct.
+- The fix. `with_fns` also adds them when the type names a type parameter
+  (`TyTable::mentions_param`), as the part `ret` does (`summarize`, stage F20). This also
+  covers `Option<T>`, `(T, i64)`, a generic struct `Bx<T>`, a chain of generic callees, a
+  closure argument, a two-level maker and a maker with arguments (probes `a01`..`a09`).
+- Side effect. The result also keeps the places of the environments of the arguments
+  (`reach_refs`). So in `b27_cap_generic_caller_task_race_bad` (Z9c-B) the `ir` facts now
+  find the real race (W0405) where they found nothing, and the agreement guard no longer
+  keeps the old W0312 (ledger `changed` and `sig`, stage "issue #139").
+- Limits. The old pipeline still misses the `Option` and struct forms (issue #140; corpus
+  `old:` markers). The `ir` false W0301 of `c03_pick2_not_run_irfp` and
+  `c05_ret_not_run_irfp` (r0z136) stays: a run of a parameter (`Run::result` false) also
+  runs what the argument returns (`transfer::param_fns`, `with_results`).
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:
