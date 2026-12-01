@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+struct P<T> { v: T, inner: Option<Box<P<(T, T)>>> }
+fn mk() -> P<fn()> { P { v: rep_log, inner: None } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let p = mk()
+        let g = p.v
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

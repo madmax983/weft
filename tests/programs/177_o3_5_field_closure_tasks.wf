@@ -177,8 +177,8 @@ fn bad_returned_seq() {
     let r = &v[0]
     let g = h.f
     g()
-    // C3: the default marker is the ir result; old: is the old pipeline: core IR target O3-5, done at C3; ledger `changed`, stage F19 (class F19-W0405)
-    print(r)   //~ W0301 old:
+    // The old pipeline follows the closure in the result too (issue #140).
+    print(r)   //~ W0301
 }
 fn bad_returned_tuple_seq() {
     let v = mk_v()
@@ -186,8 +186,8 @@ fn bad_returned_tuple_seq() {
     let r = &v[0]
     let g = t.0
     g()
-    // C3: the default marker is the ir result; old: is the old pipeline: core IR target O3-5, done at C3; ledger `changed`, stage F19 (class F19-W0405)
-    print(r)   //~ W0301 old:
+    // The old pipeline follows the closure in the result too (issue #140).
+    print(r)   //~ W0301
 }
 // Bad: two tasks run the closure, and each one writes `v`.
 fn bad_two_tasks() {

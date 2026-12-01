@@ -1509,8 +1509,28 @@ impl Lower<'_> {
                 ..(*fty).clone()
             }));
         }
-        self.generic_result(call, &arg_places, fns, &ret, &mut out);
+        let generic = self.generic_result(call, &arg_places, fns, &ret, &mut out);
         self.result_places(call, &arg_places, recv_deps, node, &ret, &mut out);
+        // A function value inside the result, in a tuple, a payload or a
+        // field, does what the callee states about it. The body does not
+        // follow it: a later call of a value that the body does not know can
+        // run it (issue #140).
+        if !matches!(self.inf.shallow(&ret), Ty::Fn(_)) {
+            let rf = sig.effects.ret.clone();
+            for fty in self.fn_slots(&ret) {
+                if let Some(rf) = &rf {
+                    let s = self.ret_summary(rf, &fty, &arg_places, (fns, ptys));
+                    self.escape_made(s, &fty, &out.refs);
+                }
+                if let Some(sum) = &generic {
+                    let s = self.closures.len();
+                    let mut sum = sum.clone();
+                    sum.rets.insert(s);
+                    self.closures.push(sum);
+                    self.escape_made(s, &fty, &out.refs);
+                }
+            }
+        }
         let no_body = self.prog.fns[f].decl.body.is_none();
         let flows = Flows {
             sig,
@@ -1569,7 +1589,7 @@ impl Lower<'_> {
         fns: &[Option<super::fnval::RowFn>],
         ret: &Ty,
         out: &mut Val,
-    ) {
+    ) -> Option<super::Summary> {
         let (sig, ptys) = (&call.sig, &call.ptys);
         let held: Vec<usize> = self
             .generic_rets(sig, ptys)
@@ -1578,7 +1598,7 @@ impl Lower<'_> {
             .map(|(j, ..)| j)
             .collect();
         if held.is_empty() || !self.has_fn(ret) {
-            return;
+            return None;
         }
         let mut sum = super::Summary::default();
         for j in held {
@@ -1600,8 +1620,10 @@ impl Lower<'_> {
             let o = self.closures[r].clone();
             sum.union(&o);
         }
+        // A result that holds the value inside, as in `Option<T>`: the caller
+        // stores it where the body does not follow it (issue #140).
         let Ty::Fn(fty) = self.inf.shallow(ret) else {
-            return;
+            return Some(sum);
         };
         if let Some(s) = out.summary {
             self.closures[s].union(&sum);
@@ -1625,6 +1647,7 @@ impl Lower<'_> {
                 ..(*fty).clone()
             }));
         }
+        None
     }
 
     /// Adds to the result of a call the function values that it can hold: the
@@ -2687,6 +2710,14 @@ impl Lower<'_> {
                 item: None,
                 ..(*rty).clone()
             }));
+        } else {
+            // A function value inside the result, in a tuple, a payload or a
+            // field: the body does not follow it, and a later call of a value
+            // that the body does not know can run it (issue #140).
+            for slot in self.ret_slots(fty) {
+                let s = self.slot_summary(callee, fty, &slot, &arg_places, &by_pos);
+                self.escape_made(s, &slot, &refs);
+            }
         }
         // The function values and the task handle in the result.
         let (mut caps, tasks) = callee.summary.map_or_else(

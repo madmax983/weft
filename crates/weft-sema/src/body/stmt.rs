@@ -540,6 +540,16 @@ impl Lower<'_> {
         if let Ty::Fn(f) = self.inf.shallow(&ret) {
             let info = self.fn_info(v);
             self.rets.push((info, f.effects.clone()));
+        } else if self.has_fn(&ret) {
+            // A function value inside the result, in a tuple, a payload or a
+            // field: the caller can take it out and call it later (issue #140).
+            let mut held = Vec::new();
+            self.val_fns(v, &mut held);
+            for f in held {
+                if !self.rets.contains(&f) {
+                    self.rets.push(f);
+                }
+            }
         }
         if matches!(ret, Ty::Unit) {
             self.drop_value(v, span);

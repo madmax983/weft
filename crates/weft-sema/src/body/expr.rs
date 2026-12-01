@@ -1623,6 +1623,19 @@ impl Lower<'_> {
                 let ret = self.closures[r].clone();
                 sum.union_ret(&ret);
                 sum.rets.insert(r);
+            } else if self.has_fn(&rv.ty) {
+                // A function value inside the result, in a tuple or a
+                // payload (issue #140). A value in a field of a struct
+                // literal is a value that the body stores
+                // (`Lower::escape`).
+                let mut held = Vec::new();
+                self.val_fns(rv, &mut held);
+                for (info, row) in held {
+                    let r = self.value_summary(&info, row.as_deref());
+                    let ret = self.closures[r].clone();
+                    sum.union_ret(&ret);
+                    sum.rets.insert(r);
+                }
             }
         }
         // A captured linear value is live where the closure starts, so a new value

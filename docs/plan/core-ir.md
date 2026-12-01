@@ -9702,7 +9702,7 @@ Issue #147 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z147/`
   (`c03_cap_item_local`); main had it too. Issue #148 removes it.
 
 Issue #148 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z148/`, corpus
-`230_capture_item_local.wf`):
+`231_capture_item_local.wf`):
 
 - The false error. At a run of a closure value with no stated row in the handled body of a
   local handler, `frames::value_effects` gives the effects of the run node. A closure that

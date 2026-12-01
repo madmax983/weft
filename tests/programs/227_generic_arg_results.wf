@@ -37,9 +37,9 @@ fn some_bad() {
         let g = pick_some(mk)
         let r = &v[0]
         match g { Some(h) => h(), None => print(1) }
-        // The old pipeline does not follow a function value in an
-        // aggregate result (issue #140).
-        print(r + 0)   //~ W0301 old:
+        // The old pipeline follows a function value in an aggregate
+        // result too (issue #140).
+        print(r + 0)   //~ W0301
     }
 }
 
@@ -54,7 +54,7 @@ fn box_bad() {
         let h = g.x
         h()
         // Issue #140, as above.
-        print(r + 0)   //~ W0301 old:
+        print(r + 0)   //~ W0301
     }
 }
 
