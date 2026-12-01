@@ -49,6 +49,10 @@ pub enum Held {
     /// The values that a `resume` of the handler behind the capability gives to
     /// the handled computation (`resumed_cap`).
     Resumed(CapId),
+    /// A function value that an operation of a handler of a caller gives. A
+    /// call of it can perform through each local handler around the call: the
+    /// body does not know its effects (issue #142). It also has `UnknownFn`.
+    OuterOp,
 }
 
 impl Held {
@@ -70,6 +74,10 @@ pub(super) const NOT_MANY: Held = Held::NotMany;
 /// The mark of a value that can hold a function value that the body cannot
 /// follow.
 pub(super) const UNKNOWN_FN: Held = Held::UnknownFn;
+
+/// The mark of a value that can hold a function value that an operation of a
+/// handler of a caller gives (issue #142).
+pub(super) const OUTER_OP: Held = Held::OuterOp;
 
 /// The mark of a value that can hold a function value that a callee makes.
 pub(super) const MADE: Held = Held::Made;
@@ -275,7 +283,8 @@ impl Lower<'_> {
                 | Held::Made
                 | Held::NotMany
                 | Held::Nonportable
-                | Held::Resumed(_) => {}
+                | Held::Resumed(_)
+                | Held::OuterOp => {}
             }
         }
         out

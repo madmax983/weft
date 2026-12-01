@@ -1,0 +1,14 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+effect Give { fn give() -> fn() }
+fn usegive() { let g = give()
+ g() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    let r = &v[0]
+    handle Give { fn give() { resume(|| { v.clear() }) } } in { usegive() }
+    print(r + 0)
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }
