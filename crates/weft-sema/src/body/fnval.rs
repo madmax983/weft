@@ -102,6 +102,10 @@ pub(super) struct Reach {
     /// one of them has this root at the node, also when the node runs it in
     /// another way ([`Lower::apply_stored`]).
     pub known: (BTreeSet<usize>, u32),
+    /// The local handlers around the node. A stored value runs after the
+    /// body is lowered (`Lower::apply_stored`): an operation that it performs
+    /// by name goes to these handlers (issue #134).
+    pub handlers: Vec<super::HandlerFrame>,
 }
 
 /// A node where a summary runs, with the places that it gives.
@@ -978,6 +982,7 @@ impl Lower<'_> {
             scope,
             again,
             known,
+            handlers: self.handlers.clone(),
         });
         // A node in a closure counts at the end of the body (`reach_repeats`).
         self.reach_runs.0 += 1;
@@ -1100,6 +1105,8 @@ impl Lower<'_> {
             if !seen.insert(key) {
                 continue;
             }
+            // The stored values run at the node, inside its local handlers.
+            let outer = std::mem::replace(&mut self.handlers, r.handlers.clone());
             for (k, st) in escaped.iter().enumerate() {
                 if !is_after(k, r.node) {
                     continue;
@@ -1142,6 +1149,7 @@ impl Lower<'_> {
                     self.facts.call_arg.push((r.node, p, root));
                 }
             }
+            self.handlers = outer;
             let Scope::Closure(id) = r.scope else {
                 continue;
             };
@@ -1174,6 +1182,9 @@ impl Lower<'_> {
                     scope: a.scope,
                     again: r.again || self.repeated.contains(&a.node),
                     known: (r.known.0.clone(), a.root),
+                    // The closure performs with the handlers of the place where
+                    // it was made (ADR 0005): the handlers of the inner node.
+                    handlers: r.handlers.clone(),
                 });
             }
         }

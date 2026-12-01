@@ -1,0 +1,11 @@
+fn app(h: fn()) { h() }
+fn par<T>(f: fn(T), a: T) { scope { s =>
+    s.spawn(|| f(a))
+  } }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let w = Vec.new()
+    par(app, || { w.push(3) })
+    print(v.len())
+}
