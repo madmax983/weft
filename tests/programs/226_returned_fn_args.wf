@@ -1,0 +1,96 @@
+// A function value that a callee gets from a call of a function argument
+// (issue #136). The callee can return it, or run it, or give it to another
+// function value. A call of the returned value, or the run in the callee, runs
+// the clause of a local handler. A `once` closure at two callback parameters
+// of one call moves two times.
+effect Log { fn log(m: i64) }
+
+fn rep_log() { log(1) }
+fn app(h: fn()) { h() }
+fn mk() -> fn() { rep_log }
+fn pick<T>(f: fn() -> T) -> T { f() }
+fn pick2(f: fn() -> fn()) -> fn() { f() }
+fn go<T>(mk: fn() -> T, f: fn(T)) { f(mk()) }
+fn go2(mk: fn() -> fn(), f: fn(fn())) { f(mk()) }
+fn eat(s: Vec<i64>) { print(s.len()) }
+fn two(f: fn(), g: fn()) { f()
+    g() }
+
+// A generic callee returns what `mk` returns.
+fn pick_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let g = pick(mk)
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The same with a function type in place of `T`, and a reference made after
+// the call.
+fn pick2_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick2(mk)
+        let r = &v[0]
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The callee gives what `mk` returns to `app`, which runs it.
+fn go_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        go(mk, app)
+        print(r + 0)   //~ W0301
+    }
+}
+
+fn go2_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        go2(mk, app)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A `once` closure at two callback parameters.
+fn once_two_bad() {
+    let s = Vec.new()
+    s.push(1)
+    let c = || eat(s)
+    two(c, c)   //~ W0502
+}
+
+// Two closures, or a closure that is not `once`: no error.
+fn two_ok() {
+    let s = Vec.new()
+    s.push(1)
+    let t = Vec.new()
+    t.push(2)
+    let c = || eat(s)
+    let d = || eat(t)
+    two(c, d)
+    let u = Vec.new()
+    u.push(3)
+    let e = || print(u.len())
+    two(e, e)
+}
+
+fn main() {
+    handle Log { fn log(m) { resume(()) } } in {
+        two_ok()
+    }
+}

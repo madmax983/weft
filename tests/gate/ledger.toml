@@ -1767,9 +1767,9 @@ stage = "F13"
 
 [[entry]]
 class = "sig"
-parts = ["passthrough", "lent", "ret", "stores", "reaches", "reach_given", "reach_repeats", "tasks", "task_runs", "repeats", "fn_stores", "ret_refs", "group_stores", "fn_store_refs"]
+parts = ["passthrough", "lent", "ret", "ret_runs", "stores", "reaches", "reach_given", "reach_repeats", "tasks", "task_runs", "repeats", "fn_stores", "ret_refs", "group_stores", "fn_store_refs"]
 files = ["**"]
-reason = "the parts of the old inference for the function values of a body. `sig::to_effect_sig` does not give them, and `sig::unsupported` does not count them for a function with a body: the summary of the body holds the same facts in its own parts, and the `ir` pipeline applies the summary at each call (docs/ir.md 6.7). passthrough, lent, reaches, reach_given, reach_repeats, repeats: the part `runs` and code of a caller; ret, ret_refs: the part `ret` with function values (`RetFn`); stores, fn_stores, fn_store_refs, group_stores: the parts `puts` and `put_fns` and the R3RT6 half of `stores`; tasks, task_runs: the old inference marks a function value that a later task can run, and a task is group E (out of scope). No check of the `ir` pipeline reads these parts from the signature"
+reason = "the parts of the old inference for the function values of a body. `sig::to_effect_sig` does not give them, and `sig::unsupported` does not count them for a function with a body: the summary of the body holds the same facts in its own parts, and the `ir` pipeline applies the summary at each call (docs/ir.md 6.7). passthrough, lent, reaches, reach_given, reach_repeats, repeats: the part `runs` and code of a caller; ret, ret_refs: the part `ret` with function values (`RetFn`); ret_runs (issue #136): the runs of what a function parameter returns, which the `ir` summary has in `runs` and `ret`; stores, fn_stores, fn_store_refs, group_stores: the parts `puts` and `put_fns` and the R3RT6 half of `stores`; tasks, task_runs: the old inference marks a function value that a later task can run, and a task is group E (out of scope). No check of the `ir` pipeline reads these parts from the signature"
 stage = "F13"
 
 [[entry]]
@@ -7962,13 +7962,13 @@ stage = "C1.5"
 
 [[entry]]
 class = "sig"
-parts = ["passthrough", "reaches", "multi", "repeats"]
+parts = ["passthrough", "ret_runs", "reaches", "multi", "repeats"]
 files = [
     "tests/gate/probes/fixes/c1/c15_res_made_b.wf",
     "tests/gate/probes/fixes/c1/c15_res_run_b.wf",
     "tests/gate/probes/fixes/c1/c15_res_run2_b.wf",
 ]
-reason = "stage C1.5 (gap G3): `run2` runs a function value of a parameter and its result, and `main` gives it a closure that performs the `multi` operation of the local handler of `main`. The old inference marks `run2` and `main` `multi`; the `ir` summary has no `multi` for a caller (the run of the value is code of a caller: its summary gives the `multi` part where a caller applies it). reaches, passthrough, repeats: the part `runs`"
+reason = "stage C1.5 (gap G3), with `ret_runs` of issue #136 (the run of the result of a parameter: the part `runs` of the `ir` summary): `run2` runs a function value of a parameter and its result, and `main` gives it a closure that performs the `multi` operation of the local handler of `main`. The old inference marks `run2` and `main` `multi`; the `ir` summary has no `multi` for a caller (the run of the value is code of a caller: its summary gives the `multi` part where a caller applies it). reaches, passthrough, repeats: the part `runs`"
 stage = "C1.5"
 
 [[entry]]
@@ -10343,7 +10343,7 @@ stage = "R0h"
 
 [[entry]]
 class = "sig"
-parts = ["pins", "reaches", "reach_repeats", "tasks", "task_runs", "repeats", "stores"]
+parts = ["pins", "ret_runs", "reaches", "reach_repeats", "tasks", "task_runs", "repeats", "stores"]
 files = [
     "fixes/r0e/or7_closure_caller.wf",
     "fixes/r0f/c13_store_later.wf",
@@ -12906,3 +12906,50 @@ files = [
 ]
 reason = "class F19-SIG-PINS (stage F19), for the guard probes of plan stage R0z AGGT (`reaches` and `reach_repeats` as the entry of F13 for the parts of the old inference): the part `pins` of the IR comes from the facts of the body (`summarize::task_pins`); the spawns of the closure argument are tasks of a closure body, so they are `opaque`, and `main` pins. The old inference does not pin it. No check of a caller reads the part (`main` has no caller)"
 stage = "R0z"
+
+# Issue #136 (the old lowering, docs/plan/core-ir.md "Issue #136 as built"): a
+# call of a function parameter gives a value that runs what the argument there
+# returns (`EffectSig::ret_runs`, `RetFn::param_rets`), and a `once` closure at
+# two callback parameters moves two times. The output of `check` does not
+# change: only the view of the old pipeline changes.
+[[entry]]
+class = "changed"
+files = ["tests/programs/175_maker_to_callee.wf"]
+codes = ["W0601"]
+reason = "issue #136: `gives_back` returns what its argument returns, so the old lowering now knows that `g` holds the linear closure of the maker. It gives a second W0601 where `g` goes out of scope with no call (the closure that moves `t` is lost there; the run leaks `t`). The `ir` pipeline gives the W0601 of the call only. Rejected in both"
+stage = "issue #136"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/f12b/h3b/p04_callee_gets_param_result_returns.wf"]
+codes = ["W0601"]
+reason = "issue #136, as in `175_maker_to_callee.wf`: `go` returns what the maker returns, so the old lowering now knows that `g` holds the linear closure and gives a second W0601 where `g` goes out of scope with no call. The `ir` pipeline gives the W0601 of the call. Rejected in both"
+stage = "issue #136"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z9a/e07_both_same_bad.wf"]
+codes = ["W0302", "W0502"]
+reason = "issue #136: `run_both(f1, f1)` gets one `once` closure at two callback parameters. The old lowering moved it two times at the call node, so it gave no error (main: a miss; the run faults). The second move is now after the call node: W0502. The `ir` pipeline gives W0502 and W0302. Rejected in both"
+stage = "issue #136"
+
+[[entry]]
+class = "new-fp"
+reason_class = "precision"
+issue = 139
+files = [
+    "tests/gate/probes/fixes/r0z136/c03_pick2_not_run_irfp.wf",
+    "tests/gate/probes/fixes/r0z136/c05_ret_not_run_irfp.wf",
+]
+reason = "issue #136, a false positive of the `ir` pipeline that main has too: it runs what `mk` returns at the call of `pick2` (`c03`, which only returns it, and the caller never runs it) or of `go2b` (`c05`, which drops it). So the clause that clears `v` runs while `r` is live: W0301. The run is clean. The old pipeline accepts both (`EffectSig::ret_runs` is empty, and the result runs it only at a call of it). Issue 139 has the same root: the `ir` result does not carry what the argument returns"
+stage = "issue #136"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "ret_runs", "reaches", "reach_repeats", "pins"]
+files = [
+    "tests/gate/probes/fixes/r0z136/*.wf",
+    "tests/programs/226_returned_fn_args.wf",
+]
+reason = "issue #136: `go2` runs the value that `mk()` returns through the unknown `f`. The old inference has it in `passthrough`, `ret_runs` (the new part), `reaches` and `reach_repeats` (an unknown value also runs the stored values), and marks the function and its callers `pins` (a run of a value that the body does not follow), as main's old inference does for the same body. The `ir` summary has the runs in its part `runs`, and no check of the `ir` pipeline reads these parts from the signature"
+stage = "issue #136"

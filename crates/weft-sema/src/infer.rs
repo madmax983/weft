@@ -147,9 +147,10 @@ fn grow(old: &EffectSig, new: &EffectSig) -> Option<EffectSig> {
 /// The names of the parts of a signature other than the row: the fields of
 /// [`EffectSig`] that a body always infers. The inference compares each of
 /// them, and the text of W0704 names each of them.
-pub const PARTS: [&str; 21] = [
+pub const PARTS: [&str; 22] = [
     "lent",
     "ret",
+    "ret_runs",
     "stores",
     "reaches",
     "reach_given",
@@ -181,6 +182,7 @@ fn same_parts(a: &EffectSig, b: &EffectSig) -> bool {
         passthrough: _,
         lent: _,
         ret: _,
+        ret_runs: _,
         stores: _,
         reaches: _,
         reach_given: _,
@@ -203,6 +205,7 @@ fn same_parts(a: &EffectSig, b: &EffectSig) -> bool {
     } = a;
     a.lent == b.lent
         && a.ret == b.ret
+        && a.ret_runs == b.ret_runs
         && a.stores == b.stores
         && a.reaches == b.reaches
         && a.reach_given == b.reach_given
@@ -229,6 +232,7 @@ fn with_parts(row: &EffectSig, body: &EffectSig) -> EffectSig {
     EffectSig {
         lent: body.lent.clone(),
         ret: body.ret.clone(),
+        ret_runs: body.ret_runs.clone(),
         stores: body.stores.clone(),
         reaches: body.reaches,
         reach_given: body.reach_given.clone(),

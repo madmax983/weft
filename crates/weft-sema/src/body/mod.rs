@@ -253,6 +253,7 @@ pub(super) struct SumMark {
     fn_stores: usize,
     op_effects: usize,
     ret_spawns: usize,
+    param_rets: usize,
     ret_refs: usize,
     lent: usize,
     op_args: usize,
@@ -363,6 +364,11 @@ pub struct Summary {
     /// Tasks that the function values that a call of the value returns spawn into
     /// a scope outside. A callee that calls such a result starts them.
     pub ret_spawns: Grow<TaskId>,
+    /// Function parameters of the function whose result a call of the value
+    /// can run: the value can be what a call of the parameter returns, or it
+    /// runs such a value (issue #136). A caller runs what its argument there
+    /// returns (`EffectSig::ret_runs`, `RetFn::param_rets`).
+    pub param_rets: Grow<usize>,
     /// The runs of captured function variables in the body: the variable and the
     /// places that the body gives to it there. A node that runs the closure runs
     /// the value that the variable has there (`Lower::late_join`).
@@ -430,6 +436,7 @@ impl Summary {
             fn_stores,
             op_effects,
             ret_spawns,
+            param_rets,
             cap_runs,
             uniq_needs,
             param_calls,
@@ -467,6 +474,7 @@ impl Summary {
             fn_stores: fn_stores.mark(),
             op_effects: op_effects.mark(),
             ret_spawns: ret_spawns.mark(),
+            param_rets: param_rets.mark(),
             ret_refs: ret_refs.len(),
             lent: lent.len(),
             op_args: op_args.len(),
@@ -524,6 +532,7 @@ impl Summary {
             fn_stores,
             op_effects,
             ret_spawns,
+            param_rets,
             cap_runs,
             uniq_needs,
             param_calls,
@@ -560,6 +569,7 @@ impl Summary {
         fn_stores.cut(mark.fn_stores);
         op_effects.cut(mark.op_effects);
         ret_spawns.cut(mark.ret_spawns);
+        param_rets.cut(mark.param_rets);
         ret_refs.truncate(mark.ret_refs);
         lent.truncate(mark.lent);
         op_args.truncate(mark.op_args);
@@ -632,6 +642,7 @@ impl Summary {
         self.task_effects.extend(o.task_effects.iter().cloned());
         self.repeats.extend(o.repeats.iter().copied());
         self.ret_spawns.extend(o.ret_spawns.iter().copied());
+        self.param_rets.extend(o.param_rets.iter().copied());
         self.fn_stores.extend(o.fn_stores.iter().copied());
         self.op_effects.extend(o.op_effects.iter().cloned());
         for r in &o.cap_runs {

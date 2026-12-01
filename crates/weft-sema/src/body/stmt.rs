@@ -390,6 +390,7 @@ impl Lower<'_> {
             passthrough: sum.passthrough.to_set(),
             lent: self.lent_sig(bases),
             ret: self.ret_sig(bases),
+            ret_runs: sum.param_rets.to_set(),
             stores: sum.stores.to_set(),
             reaches: !self.reaches.is_empty(),
             reach_given: self.reach_sig(bases),

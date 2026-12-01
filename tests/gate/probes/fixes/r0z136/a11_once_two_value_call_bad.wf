@@ -1,0 +1,10 @@
+fn eat(s: Vec<i64>) { print(s.len()) }
+fn two(f: fn(), g: fn()) { f()
+ g() }
+fn main() {
+    let s = Vec.new()
+    s.push(1)
+    let c = || eat(s)
+    let t = two
+    t(c, c)
+}

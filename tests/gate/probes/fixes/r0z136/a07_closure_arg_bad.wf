@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+fn pick2(f: fn() -> fn()) -> fn() { f() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let c = || rep_log
+        let g = pick2(c)
+        let r = &v[0]
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

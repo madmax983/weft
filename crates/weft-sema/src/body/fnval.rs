@@ -298,6 +298,56 @@ impl Lower<'_> {
         self.closures.len() - 1
     }
 
+    /// Returns the summary of the function value that a call of function
+    /// argument `j` returns, or `None` if the argument is not a function value
+    /// whose result is one. A result whose type returns a function value again
+    /// adds what a call of it returns, and so on (`fn() -> fn() -> fn()`). `ptys` are the parameter types of the call and
+    /// `args` the places of its reference arguments. The callee makes the call
+    /// of the argument, so it can give it each place that `args` reach (issue
+    /// #136).
+    pub(super) fn arg_ret(
+        &mut self,
+        fns: &[Option<RowFn>],
+        ptys: &[Ty],
+        args: &[Vec<PlaceId>],
+        j: usize,
+    ) -> Option<usize> {
+        let Some(Some((info, _))) = fns.get(j) else {
+            return None;
+        };
+        let info = info.clone();
+        let Ty::Fn(fty) = self.inf.shallow(ptys.get(j)?) else {
+            return None;
+        };
+        let all: Vec<PlaceId> = args.iter().flatten().copied().collect();
+        let inner: Vec<Vec<PlaceId>> = fty.params.iter().map(|_| all.clone()).collect();
+        let first = self.result_summary(&info, &fty, &inner, &[])?;
+        // The callee can call the result again, and the result of that: each
+        // result in the chain is a value that the callee gets from `j`. The
+        // types bound the chain.
+        let mut out = self.closures[first].clone();
+        let (mut at, mut ty) = (first, fty);
+        while let Ty::Fn(next) = self.inf.shallow(&ty.ret) {
+            let callee = FnInfo {
+                summary: Some(at),
+                ..FnInfo::default()
+            };
+            let inner: Vec<Vec<PlaceId>> = next.params.iter().map(|_| all.clone()).collect();
+            let Some(r) = self.result_summary(&callee, &next, &inner, &[]) else {
+                break;
+            };
+            let o = self.closures[r].clone();
+            out.union(&o);
+            (at, ty) = (r, next);
+        }
+        if at == first {
+            return Some(first);
+        }
+        let r = self.closures.len();
+        self.closures.push(out);
+        Some(r)
+    }
+
     /// Returns the summary of the function value that a call of `callee` returns.
     /// `fty` is the type of the callee, `args` the places of the reference
     /// arguments of the call, and `fns` its function arguments by position. A
@@ -326,9 +376,14 @@ impl Lower<'_> {
             items.extend(sum.items.iter().copied());
             unknown |= sum.unknown || !sum.params.is_empty();
         }
+        // A call of a function parameter returns a value that the caller
+        // gives: a call of it runs what the argument there returns (issue #136).
+        if let Some((0, p)) = callee.param {
+            out.param_rets.insert(p);
+        }
         for f in items {
             if let Some(rf) = self.sigs[f].effects.ret.clone() {
-                let r = self.ret_summary(&rf, &rty, args, fns);
+                let r = self.ret_summary(&rf, &rty, args, (fns, &fty.params));
                 let ret = self.closures[r].clone();
                 out.union(&ret);
             } else {
@@ -647,6 +702,9 @@ impl Lower<'_> {
         for &p in &pt {
             self.param_nodes.push((n, p));
         }
+        // The value runs what a call of a function parameter returns: so does
+        // the body here (`EffectSig::ret_runs`, issue #136).
+        self.sum().param_rets.extend(sum.param_rets.iter().copied());
         // A closure that calls a function that can start a pinned task does it here.
         if self.runs_pin_call(&sum) {
             self.pin_calls.push(n);
@@ -1434,6 +1492,7 @@ impl Lower<'_> {
                 .collect(),
             tasks: u.tasks.to_set(),
             repeats: Self::ret_repeats(&u),
+            param_rets: u.param_rets.to_set(),
             ..RetFn::default()
         };
         let mut muts = (Vec::new(), Vec::new());
@@ -1610,7 +1669,7 @@ impl Lower<'_> {
         rf: &RetFn,
         fty: &FnTy,
         args: &[Vec<PlaceId>],
-        fns: &[Option<RowFn>],
+        (fns, ptys): (&[Option<RowFn>], &[Ty]),
     ) -> usize {
         let split = self.fresh_split();
         let mut sum = Summary::default();
@@ -1663,6 +1722,17 @@ impl Lower<'_> {
         }
         sum.items.extend(rf.items.iter().copied());
         sum.unknown |= rf.unknown;
+        // The value can be what a call of a function argument returns, or run
+        // such a value (issue #136).
+        for &j in &rf.param_rets {
+            if let Some(r) = self.arg_ret(fns, ptys, args, j) {
+                let ret = self.closures[r].clone();
+                sum.union(&ret);
+            } else {
+                sum.unknown = true;
+                sum.may_abort = true;
+            }
+        }
         // The operations of the value go to the handlers at this call site.
         for (p, e) in &rf.op_fns {
             let cap = self

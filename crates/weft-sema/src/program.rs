@@ -283,6 +283,10 @@ pub struct RetFn {
     /// Function parameters of the function that the call can call more than
     /// once. A caller runs the value two times in a row where it calls it.
     pub repeats: BTreeSet<usize>,
+    /// Function parameters of the function whose result the call can run:
+    /// the returned value can be what a call of the parameter returns
+    /// (issue #136). The caller runs what its argument there returns.
+    pub param_rets: BTreeSet<usize>,
 }
 
 /// The effect part of a signature.
@@ -302,6 +306,11 @@ pub struct EffectSig {
     /// Function parameters that the body stores, for example in a struct field. A
     /// later call can run them. The body always infers this part.
     pub stores: BTreeSet<usize>,
+    /// Function parameters whose result the body can run: it calls what a
+    /// call of the parameter returns, or gives it to code that can call it
+    /// (issue #136). A caller runs what its argument there returns. The body
+    /// always infers this part.
+    pub ret_runs: BTreeSet<usize>,
     /// The body can run a function value that the caller stores: it calls a function
     /// value that it does not know, or a function that can. The body always infers this part.
     pub reaches: bool,

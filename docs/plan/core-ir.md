@@ -9589,6 +9589,47 @@ Issue #134 as built (the old lowering, which checks the programs of the fallback
   per operation: `c04_other_op_ok` (the value performs only `other`) gets the false W0301
   that main gives to the same program with `fn(fn())` in place of `T`.
 
+Issue #136 as built (the old lowering; probes `tests/gate/probes/fixes/r0z136/`, corpus
+`226_returned_fn_args.wf`):
+
+- The hole. A callee that calls a function argument `mk: fn() -> fn()` gets a new function
+  value: the result of the call. The old lowering knew nothing of that value (`unknown`),
+  and an unknown value runs only the stored values of the body. So the callee could return
+  it (`pick2(mk)`, `pick<T>(f: fn() -> T)`) or run it (`go2(mk, app)` with `f(mk())`), and
+  the clause of a local handler that it performs to did not run (`a01` to `a04`, `a06` to
+  `a10`: no error on main, and the run faults).
+- The result of a function parameter. A call of function parameter `p` of the function
+  gives a value whose summary has `p` in `Summary::param_rets` (`Lower::result_summary`).
+  A node that runs such a value adds `p` to the summary of the body (`apply_summary`), and
+  the signature has it in `EffectSig::ret_runs`. A returned value keeps it in
+  `RetFn::param_rets`. The value stays `unknown` too, so it also runs the stored values.
+- The caller. `Lower::arg_ret` gives the summary of what a call of argument `j` returns
+  (`result_summary` of the argument, with each place that the reference arguments reach),
+  and of a call of that result again while its type returns a function value (`a12`,
+  `a13`: `fn() -> fn() -> fn()`).
+  An item call runs it at its node for each `j` in `ret_runs`, and for a callback of a
+  callee with no body (`Lower::item_arg_rets`). A returned value with `j` in
+  `param_rets` does what that summary does (`ret_summary`). A call of a function value
+  runs it for a value that the body does not know, and for an item with `j` in
+  `ret_runs` (`Lower::value_arg_rets`).
+- Generic callees. A body cannot call a value of a type parameter, so `f: fn() -> T` gives a
+  value that the body does not follow. `Lower::generic_rets` takes such a parameter when
+  the call gives a type with a function value at `T`. The call runs what the argument
+  returns if another parameter whose type holds a function value names `T` (a carrier, as
+  for issue #134). The result of the callee holds it if the result type names `T`
+  (`Lower::generic_result`: the summary and the capabilities of the result).
+- `once` closures. A callee that gets one `once` closure at two callback parameters moves it
+  two times. `give_fn` moved it at the call node both times, so no use after a move was
+  seen. The second one now moves after the call node (as for a carrier, issue #134): W0502
+  (`a05`, `a11`).
+- Limit. The `ir` pipeline gives W0301 on `c03_pick2_not_run_irfp` and
+  `c05_ret_not_run_irfp` (it runs what `mk` returns at the call of `pick2` or `go2b`); the
+  old pipeline accepts them. The false W0301 of `c04_other_op_ok` (issue #134) stays: the
+  old lowering is not per operation, also for a direct call of `rep_other()`.
+  A function value inside an `Option`, a tuple or a struct result is not followed by
+  the old lowering (issue #140, on main too, also with no parameter). The `ir` pipeline
+  does not carry a generic result of a call of an argument (issue #139).
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:
