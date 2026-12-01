@@ -7226,7 +7226,10 @@ fn apply_value_at(
                     }
                 }
             }
-            for g in &reach {
+            // The code can run what each value gives back too (issue #144):
+            // a run of a parameter of the summary runs the value only.
+            let reach_runs = with_results(cx, r, reach.clone())?;
+            for g in &reach_runs {
                 if matches!(g, FnVal::Unknown) {
                     continue;
                 }
@@ -7792,11 +7795,17 @@ fn param_fns(
             let Some(a) = args.get(run.param as usize) else {
                 return Ok(None);
             };
+            // A run with `result` false runs the values only: a body that
+            // runs what a value gives back has a run with `result` true for
+            // it (`FnVal::ParamResult`), and so does a function with no
+            // body (`sig::foreign_fn_parts`) and code of a caller
+            // (`apply_value_at`). Issue #144: `pick2(mk)` does not run
+            // what `mk` gives back.
             let reach = reach_fns(cx, r.body, r.st, a)?;
             let fns = if run.result {
                 results_of(cx, r, &reach)?
             } else {
-                with_results(cx, r, reach)?
+                reach
             };
             Ok(Some((fns, a.clone(), r.body)))
         }
@@ -7870,6 +7879,15 @@ fn gives_back(
         let sum = match f {
             FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok().cloned(),
             FnVal::Item(g, _) => cx.sums.get(*g).ok().cloned(),
+            // A value of the interface gives back a result of it, if its
+            // type can (issue #144): the caller applies what its own value
+            // gives back.
+            FnVal::Param(i) | FnVal::ParamResult(i) => {
+                if param_gives_fns(cx, r.body, *i) {
+                    next.insert(FnVal::ParamResult(*i));
+                }
+                None
+            }
             _ => None,
         };
         let Some(sum) = sum else {
@@ -7941,6 +7959,24 @@ fn results_of(
     let first = gives_back(cx, r, &known, &known)?;
     out.extend(with_results(cx, r, first)?);
     Ok(out)
+}
+
+/// True if a run of the value of parameter `i` of body `body` can give back
+/// a function value: the result type of its function type has a function
+/// part or names a type parameter (issue #144). A parameter of another
+/// type (a type parameter) can.
+fn param_gives_fns(cx: &Cx<'_>, body: BodyId, i: u32) -> bool {
+    let closure = cx.p.closure_of(body).is_some();
+    let k = if closure { i as usize + 1 } else { i as usize };
+    let ty =
+        cx.p.bodies
+            .get(body.index())
+            .and_then(|b| b.params.get(k).and_then(|&l| b.local(l)))
+            .map(|d| d.ty);
+    match ty.and_then(|t| cx.tys.try_get(t)) {
+        Some(Ty::Fn(f)) => crate::props::ir_has_fns(cx.tys, f.ret) || cx.tys.mentions_param(f.ret),
+        _ => true,
+    }
 }
 
 /// The most levels of [`with_results`].

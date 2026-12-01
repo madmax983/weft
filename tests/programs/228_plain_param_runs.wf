@@ -1,0 +1,54 @@
+// A run of a function argument runs the value only (issue #144). A callee
+// that runs what the value gives back has a run of the result. Code of a
+// caller can run both.
+effect Log { fn log(m: i64) }
+
+fn rep_log() { log(1) }
+fn mk() -> fn() { rep_log }
+fn pick2(f: fn() -> fn()) -> fn() { f() }
+fn run_res(f: fn() -> fn()) { let h = f()
+    h() }
+fn ap(f: fn() -> fn()) { run_res(f) }
+fn give(g: fn(fn() -> fn())) { g(mk) }
+
+// `pick2` runs `mk` only: no error.
+fn not_run_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let g = pick2(mk)
+        print(r + 0)
+    }
+}
+
+// `run_res` runs what `mk` gives back, through `ap`.
+fn via_callee_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        ap(mk)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// Code of a caller gets the item `mk` and runs what it gives back.
+fn code_gets_item_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        give(run_res)
+        print(r + 0)   //~ W0301
+    }
+}
+
+fn main() {
+    handle Log { fn log(m) { resume(()) } } in {
+        not_run_ok()
+    }
+}
