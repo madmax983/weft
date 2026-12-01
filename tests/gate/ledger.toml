@@ -12811,6 +12811,71 @@ reason = "stage R0z P-OP follow-up: the nested callee `run2` serves `other` arou
 signed_by = "review agent, stage R0z P-OP follow-up (gate lens): e12_nested_handler_serves_other_ok is clean under ir (old pipeline W0301); oracle seeds 1-4 x workers 1,2,4: 12/12 clean; twin (leaf performs `log`): ir W0301, oracle fault 12/12."
 stage = "R0z P-OP"
 
+# Issue #134 (the old lowering, docs/plan/core-ir.md "Issue #134 as built"): a
+# function value at a parameter of a type parameter runs through a carrier
+# (`Lower::carriers`), and a stored value runs inside the local handlers of the
+# node that reaches it. The output of `check` does not change on these files:
+# only the view of the old pipeline changes.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zw0705x/a01_tuple_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a02_option_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a03_generic_wrap_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a05_vec_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a06_generic_struct_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d06_bound_struct_param_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d07_bound_vec_param_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d11_bound_path_via_local_bad.wf",
+]
+codes = ["W0301", "W0705"]
+reason = "issue #134: a callee runs a stored function value (in a tuple, an `Option`, a `Vec` or a struct) that performs to the local clause of the call node. The old lowering ran the stored value with no local handler, so it missed the clause and gave no error (each run faults). It now gives W0301, as the `ir` pipeline does beside its W0705. Rejected in both"
+stage = "issue #134"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z134/a04_nested_generic_bad.wf"]
+codes = ["W0301", "W0314"]
+reason = "issue #134: `mid<U>` gives its parameter on to `run1<T>`, whose carrier runs `rep_log` under the local clause that clears `v`. The old lowering now gives W0301 (main: no error, and the run faults); the `ir` pipeline gives W0314. Rejected in both"
+stage = "issue #134"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+files = [
+    "tests/gate/probes/fixes/r0zo97b/v2_w1_vec_push.wf",
+    "tests/gate/probes/fixes/r0zo97b/v2_w2_option.wf",
+    "tests/gate/probes/fixes/r0zo97b/v2_w3_tuple.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c01_vec_push_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c02_option_let_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c03_tuple_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/i02_tuple_false_rows_cost.wf",
+]
+reason = "issue #134, as on main: W0705 by ADR 0014 (W0705X). A stored value whose row performs Tick goes to a declared position `fn(..) / Aux`. Main gives the same W0705; its old pipeline gave the false W0805 of cause B, which goes now that a stored value runs inside the local handlers of its node. The run is clean: a row lie with no fault"
+signed_by = "review agent, stage R0z #134 (gate lens): in each file `main` handles Tick around the call to `runall`/`runt`, so the W0805 of main's old pipeline is the false cause-B one; the changed old pipeline gives 0 errors and ir gives W0705 (ADR 0014) on both builds, default output unchanged; oracle seeds 1-4 x workers 1,2,4: 84/84 clean; twins with no `handle Tick` (c03, v2_w1): W0805 in both pipelines on both builds, oracle fault 12/12 each (no handler for Tick.tick)"
+stage = "issue #134"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z134/c06_stored_elsewhere_oldfp.wf"]
+reason = "issue #134: `keep(rep_log, 1)` stores `rep_log` in the view of the old lowering, and `run1(app_opt, Some(quiet))` reaches the stored values of the body, which now run inside the local handler. So the old pipeline gives a false W0301 (each stored value runs at such a node). The `ir` pipeline accepts it in scope"
+signed_by = "review agent, stage R0z #134 (gate lens): c06 is clean; `keep` never runs `rep_log`, and `run1(app_opt, Some(quiet))` reaches only `quiet`, so `log` never runs under the clearing clause of `outer`; main old/ir and changed ir/default: 0 errors, changed old: false W0301; oracle seeds 1-4 x workers 1,2,4: 12/12 clean; twin `Some(rep_log)`: ir W0301 on both builds, changed old W0301, oracle fault 12/12 (dangling place); twin `keep(quiet, 1)`: 0 errors in all views, 12/12 clean"
+stage = "issue #134"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z134/a15_once_twice_at_t_bad.wf"]
+codes = ["W0502"]
+reason = "issue #134: the same `once` closure goes to two parameters of a type parameter with a carrier. The old lowering moves each closure after the call node, so the second move is W0502 (it gives three W0502, the `ir` pipeline one). The run faults. Rejected in both"
+stage = "issue #134"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0z134/a04_nested_generic_bad.wf"]
+reason = "issue #134: `outer` runs `rep_log` through `mid` and `run1` under its local `Log` handler. The old inference now runs the carried value at the call, so `log` goes to that handler and `outer` names no effect; the `ir` summary names `main.Log` (it gives W0314 there)"
+stage = "issue #134"
+
 [[entry]]
 class = "changed"
 files = [

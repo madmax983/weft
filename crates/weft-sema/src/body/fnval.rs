@@ -106,6 +106,10 @@ pub(super) struct Reach {
     /// one of them has this root at the node, also when the node runs it in
     /// another way ([`Lower::apply_stored`]).
     pub known: (BTreeSet<usize>, u32),
+    /// The local handlers around the node. A stored value runs after the
+    /// body is lowered (`Lower::apply_stored`): an operation that it performs
+    /// by name goes to these handlers (issue #134).
+    pub handlers: Vec<super::HandlerFrame>,
     /// The callee root index of the closure that this node is in, at a node
     /// that runs the closure (`None` at the node in the closure). A stored
     /// value that the node in the closure runs is a part of the run of the
@@ -999,6 +1003,7 @@ impl Lower<'_> {
             scope,
             again,
             known,
+            handlers: self.handlers.clone(),
             via: None,
             broken: false,
         });
@@ -1143,6 +1148,8 @@ impl Lower<'_> {
             if !seen.insert(key) {
                 continue;
             }
+            // The stored values run at the node, inside its local handlers.
+            let outer = std::mem::replace(&mut self.handlers, r.handlers.clone());
             for (k, st) in escaped.iter().enumerate() {
                 if !is_after(k, r.node) {
                     continue;
@@ -1191,6 +1198,7 @@ impl Lower<'_> {
                     self.facts.call_arg.push((r.node, p, root));
                 }
             }
+            self.handlers = outer;
             let Scope::Closure(id) = r.scope else {
                 continue;
             };
@@ -1223,6 +1231,9 @@ impl Lower<'_> {
                     scope: a.scope,
                     again: r.again || self.repeated.contains(&a.node),
                     known: (r.known.0.clone(), a.root),
+                    // The closure performs with the handlers of the place where
+                    // it was made (ADR 0005): the handlers of the inner node.
+                    handlers: r.handlers.clone(),
                     // `via` only if each step to here is a plain run of one
                     // time (`Lower::plain_runs`): then the stored value runs
                     // in the one run of the closure, not in a task of it.

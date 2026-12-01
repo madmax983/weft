@@ -123,6 +123,11 @@ struct ItemArgs {
     kept_vals: Vec<Val>,
     /// The places of the `Rc` handles on the way to the receiver.
     recv_deps: Vec<PlaceId>,
+    /// The closures at a parameter of a type parameter with a carrier
+    /// (`Lower::carriers`). The call runs them, then they move into the
+    /// callee: they move after the call node, so a second move of the same
+    /// closure is still an error.
+    after: Vec<(Val, Span)>,
 }
 
 /// The node of a call of a function item (`Lower::item_call_node`).
@@ -690,6 +695,7 @@ impl Lower<'_> {
         let mut held_vars = Vec::new();
         let mut taken = Vec::new();
         let mut kept_vals: Vec<Val> = Vec::new();
+        let mut after = Vec::new();
         for i in 0..slots.len() {
             let later = slots[i + 1..].iter().any(Option::is_some);
             let mut av = if let (0, Some(r)) = (i, recv.take()) {
@@ -796,8 +802,11 @@ impl Lower<'_> {
                 // A by-value argument that holds references, for example a closure,
                 // points into them until the call. An argument that moves before
                 // the call is on its way to the callee while the later arguments run.
-                let consumed =
-                    (!callback(i) || av.val.summary.is_none()) && self.moves_value(&av.val.ty);
+                // The callee runs a closure at a parameter of a function type, or
+                // through a carrier (`Lower::carriers`): the run uses the closure,
+                // and `give_fn` moves it at the call.
+                let runs = callback(i) || !self.carriers(sig, i).is_empty();
+                let consumed = (!runs || av.val.summary.is_none()) && self.moves_value(&av.val.ty);
                 if consumed {
                     if later {
                         taken.extend(self.hold_moved(&av.val, "argument", av.span));
@@ -814,7 +823,7 @@ impl Lower<'_> {
                     self.escape_all(&v);
                     kept_vals.push(v);
                 }
-                if !callback(i) || av.val.summary.is_none() {
+                if !runs || av.val.summary.is_none() {
                     let v = av.val.clone();
                     self.keep_modes(&v, &pt, av.span);
                     // A `!Move` value built here is built in place for a parameter of
@@ -829,6 +838,11 @@ impl Lower<'_> {
                         self.move_temp(&v.ty, av.span);
                     }
                     self.consume(&v, av.span);
+                } else if !callback(i) {
+                    // A closure with a carrier moves into the callee after the run.
+                    let v = av.val.clone();
+                    self.keep_modes(&v, &pt, av.span);
+                    after.push((v, av.span));
                 }
             }
             vals.push(av);
@@ -841,6 +855,7 @@ impl Lower<'_> {
             taken,
             kept_vals,
             recv_deps,
+            after,
         }
     }
 
@@ -913,7 +928,9 @@ impl Lower<'_> {
         }
         for (i, ps) in value_refs {
             // A function value inside the argument runs as a stored value.
-            let root = if callback(*i) {
+            let carried = matches!(self.inf.shallow(&vals[*i].val.ty), Ty::Fn(_))
+                && !self.carriers(sig, *i).is_empty();
+            let root = if callback(*i) || carried {
                 roots::fn_arg(*i)
             } else if self.has_fn(&vals[*i].val.ty) {
                 roots::STORED
@@ -1078,7 +1095,15 @@ impl Lower<'_> {
             let info = self.fn_info(&av.val);
             let row = fty.effects.clone();
             fns.push(Some((info.clone(), row.clone())));
-            if !callback(i) {
+            // The parameters through which the callee can call the value: the
+            // parameter itself, or the carriers of a parameter of a type
+            // parameter (`Lower::carriers`, issue #134).
+            let via: Vec<usize> = if callback(i) {
+                vec![i]
+            } else {
+                self.carriers(sig, i)
+            };
+            if via.is_empty() {
                 continue;
             }
             let root = roots::fn_arg(i);
@@ -1098,17 +1123,20 @@ impl Lower<'_> {
                 .effects
                 .op_fns
                 .iter()
-                .filter(|(p, _)| *p == i)
+                .filter(|(p, _)| via.contains(p))
                 .map(|(_, e)| (None, e.clone()))
                 .collect();
             self.give_to_ops(&av.val, &to, false, av.span);
             // A task of the callee can call the argument. Foreign code and
             // `http.serve` can call it on another thread.
-            if sig.effects.tasks.contains(&i) || self.item_runs_tasks(f) {
+            if via.iter().any(|j| sig.effects.tasks.contains(j)) || self.item_runs_tasks(f) {
                 let held = self.val_caps(&av.val);
                 self.check_task_value(&info, row.as_deref(), &held, av.span);
             }
-            let given = self.lent_to(&Callee::Item(f), i, arg_places, roots);
+            let mut given = Vec::new();
+            for &j in &via {
+                given.extend(self.lent_to(&Callee::Item(f), j, arg_places, roots));
+            }
             if let Some(l) = av.val.local {
                 self.note_cap_run(l, &given);
             }
@@ -1116,7 +1144,11 @@ impl Lower<'_> {
             self.apply_value(n, &info, row.as_deref(), root, &given);
             // The callee can run the value as a task: what the run here writes
             // and reads (`arg_tasks`).
-            if runs.contains_key(&i) || runs.values().any(|r| r.with.contains(&i)) {
+            if via
+                .iter()
+                .chain([&i])
+                .any(|j| runs.contains_key(j) || runs.values().any(|r| r.with.contains(j)))
+            {
                 let s = self.value_summary(&info, row.as_deref());
                 let (writes, reads) = self.arg_places(n, s, from);
                 arg_runs.push(super::tasks::ArgRun {
@@ -1132,7 +1164,11 @@ impl Lower<'_> {
             self.start_ret_spawns(n, &info);
             // The callee can run the value more than once, or the value runs a
             // value that it holds more than once.
-            let repeats = self.callee_repeats(&Callee::Item(f), i) || self.runs_held_again(&info);
+            let repeats = if callback(i) {
+                self.callee_repeats(&Callee::Item(f), i)
+            } else {
+                self.carried_repeats(f, sig, i, &via)
+            } || self.runs_held_again(&info);
             let again = if repeats {
                 self.note_repeat(n, &info, true);
                 self.repeat_unknown(n, &info, &given, root);
@@ -1141,23 +1177,25 @@ impl Lower<'_> {
                 None
             };
             let once = self.item_runs_once(f);
-            // Plan stage R0z AGGT: the callee runs the argument as plain code
-            // at most one time, keeps no part of it, and gets back no
-            // reference or function value from it. A stored value that the
-            // closure runs is then a part of that one run (`apply_stored`).
-            let task = sig.effects.tasks.contains(&i)
-                || self.item_runs_tasks(f)
-                || runs.contains_key(&i)
-                || runs.values().any(|r| r.with.contains(&i));
-            let kept = sig.effects.stores.contains(&i)
-                || sig.effects.fn_stores.contains(&i)
-                || sig.effects.ret.is_some()
-                || sig.effects.op_fns.iter().any(|(p, _)| *p == i);
-            let plain_ret = !self.holds_refs(&fty.ret) && !self.has_fn(&fty.ret);
-            if !repeats && !task && !kept && plain_ret && self.prog.fns[f].decl.body.is_some() {
-                self.plain_runs.insert((n, root));
+            if callback(i) {
+                // Plan stage R0z AGGT: the callee runs the argument as plain code
+                // at most one time, keeps no part of it, and gets back no
+                // reference or function value from it. A stored value that the
+                // closure runs is then a part of that one run (`apply_stored`).
+                let task = sig.effects.tasks.contains(&i)
+                    || self.item_runs_tasks(f)
+                    || runs.contains_key(&i)
+                    || runs.values().any(|r| r.with.contains(&i));
+                let kept = sig.effects.stores.contains(&i)
+                    || sig.effects.fn_stores.contains(&i)
+                    || sig.effects.ret.is_some()
+                    || sig.effects.op_fns.iter().any(|(p, _)| *p == i);
+                let plain_ret = !self.holds_refs(&fty.ret) && !self.has_fn(&fty.ret);
+                if !repeats && !task && !kept && plain_ret && self.prog.fns[f].decl.body.is_some() {
+                    self.plain_runs.insert((n, root));
+                }
+                self.give_fn(n, &av.val, again, once);
             }
-            self.give_fn(n, &av.val, again, once);
         }
         for &j in &sig.effects.passthrough {
             if let Some((0, fp)) = vals.get(j).and_then(|v| v.val.fn_param) {
@@ -1182,7 +1220,75 @@ impl Lower<'_> {
             self.run_access(&runs, arg_places, split)
         };
         self.arg_tasks(&runs, &arg_runs, &access, span);
+        for (v, sp) in &a.after {
+            self.consume(v, *sp);
+        }
         fns
+    }
+
+    /// The carriers of parameter `i` of a callee with signature `sig`: the
+    /// other parameters through which the callee can call a function value
+    /// that it gets at `i` (issue #134).
+    ///
+    /// A parameter of a function type gets a callback, and has no carrier. A
+    /// parameter whose type names a type parameter `T` gets a value that the
+    /// generic body cannot call itself. But the body can give the value to a
+    /// function value whose type names `T`, for example `f: fn(T)` in
+    /// `fn run<T>(f: fn(T), a: T) { f(a) }`. A call with `T = fn()` then
+    /// runs the argument at `a`. So each other parameter whose type holds a
+    /// function value and names a type parameter of the type of `i` is a
+    /// carrier of `i`.
+    pub(super) fn carriers(&self, sig: &FnSig, i: usize) -> Vec<usize> {
+        let Some(p) = sig.params.get(i) else {
+            return Vec::new();
+        };
+        if matches!(p.ty, Ty::Fn(_)) || !super::flow::mentions_param(&p.ty) {
+            return Vec::new();
+        }
+        let names = |t: &Ty| {
+            (0..sig.generics.len())
+                .filter_map(|g| u32::try_from(g).ok())
+                .any(|g| super::flow::mentions(&p.ty, g) && super::flow::mentions(t, g))
+        };
+        sig.params
+            .iter()
+            .enumerate()
+            .filter(|&(j, q)| j != i && self.has_fn(&q.ty) && names(&q.ty))
+            .map(|(j, _)| j)
+            .collect()
+    }
+
+    /// Returns true if callee `f` (signature `sig`) can run a value that it
+    /// gets at parameter `i` more than once through the carriers `via`
+    /// (`Lower::carriers`).
+    ///
+    /// The generic body does not know that a value of a type parameter is a
+    /// copy type, so it can give one value to a carrier only once on a path.
+    /// A carrier that runs more than once then runs each value once. Only a
+    /// carrier that can get the value in another way, such as behind a
+    /// reference (`fn(&T)`) or inside a struct, can run one value more than
+    /// once. A callee with no body can do anything.
+    fn carried_repeats(&self, f: FnId, sig: &FnSig, i: usize, via: &[usize]) -> bool {
+        let def = &self.prog.fns[f];
+        if def.decl.body.is_none() {
+            return !via.is_empty();
+        }
+        let Some(p) = sig.params.get(i) else {
+            return false;
+        };
+        let by_value = |t: &Ty| match t {
+            Ty::Fn(ft) => ft.params.iter().all(|x| {
+                matches!(x, Ty::Param(_))
+                    || !(0..sig.generics.len())
+                        .filter_map(|g| u32::try_from(g).ok())
+                        .any(|g| super::flow::mentions(&p.ty, g) && super::flow::mentions(x, g))
+            }),
+            _ => false,
+        };
+        via.iter().any(|&j| {
+            self.callee_repeats(&Callee::Item(f), j)
+                && !sig.params.get(j).is_some_and(|q| by_value(&q.ty))
+        })
     }
 
     /// What the callee can keep: a function argument that it stores, and a
@@ -1222,6 +1328,31 @@ impl Lower<'_> {
                 let again = foreign || self.sigs[f].effects.reach_repeats;
                 self.reach(n, &given, again, (BTreeSet::new(), roots::STORED));
             }
+        }
+        // A function value inside an argument at a parameter of a type
+        // parameter, such as `Some(f)` for `a: T`, can go to a carrier of the
+        // parameter (`Lower::carriers`). The carrier runs it as a stored value.
+        let mut via = BTreeSet::new();
+        for (i, av) in vals.iter().enumerate() {
+            let ty = self.inf.shallow(&av.val.ty);
+            if !matches!(ty, Ty::Fn(_)) && self.has_fn(&ty) {
+                via.extend(self.carriers(sig, i));
+            }
+        }
+        if !via.is_empty() {
+            let mut given = Vec::new();
+            let mut again = false;
+            for &j in &via {
+                given.extend(self.lent_to(&Callee::Item(f), j, arg_places, roots));
+            }
+            for (i, av) in vals.iter().enumerate() {
+                let ty = self.inf.shallow(&av.val.ty);
+                if !matches!(ty, Ty::Fn(_)) && self.has_fn(&ty) {
+                    let carriers = self.carriers(sig, i);
+                    again |= self.carried_repeats(f, sig, i, &carriers);
+                }
+            }
+            self.reach(n, &given, again, (BTreeSet::new(), roots::STORED));
         }
         if abort {
             self.abortive(n);

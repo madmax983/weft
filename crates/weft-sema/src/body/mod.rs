@@ -1040,7 +1040,7 @@ struct Frame {
     id: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct HandlerFrame {
     effect: String,
     cap: CapId,

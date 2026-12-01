@@ -1,0 +1,8 @@
+fn app(h: fn()) { h() }
+fn run1<T>(f: fn(T), a: T) { f(a) }
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    run1(app, || { v.push(3) })
+    print(v.len())
+}

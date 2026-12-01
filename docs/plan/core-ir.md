@@ -9557,6 +9557,38 @@ P-OP follow-up as built (the three false positives that P-OP left; probes `r0zpo
 - Proof: `lemma_local_multi_no_caller_row` in `proofs/effects/src/per_op.rs`; the recursion
   lemma covers `same_as_top`.
 
+Issue #134 as built (the old lowering, which checks the programs of the fallback; probes
+`tests/gate/probes/fixes/r0z134/`, corpus `225_generic_fn_values.wf`):
+
+- The hole. `run<T>(f: fn(T), a: T)` with `T = fn()` gives `a` to `f`, and `f` runs it. The
+  old lowering ran an argument only at a parameter of a function type (`ItemCall::callback`):
+  at `a: T` it kept the value and did not run it. So a clause of a local handler that the
+  value performs to did not run at the call. On main, a program in the fallback (group C,
+  stage F18) with this shape got no error and faulted (`a01`, `a03`, `a06`, `a09`, `a13`).
+- Carriers. `Lower::carriers` gives the other parameters of the callee whose type holds a
+  function value and names a type parameter of the type of `a` (`f: fn(T)`, a struct
+  `P<T>` with a field `fn(T)`). A function value at `a` runs at the call when `a` has a
+  carrier, with the places that the callee lends to the carriers. A value inside an
+  argument at `a` (`Some(f)`, a struct) runs as a stored value: the call reaches the
+  stored values (`Lower::reach`). A closure at `a` with a carrier is not consumed before
+  the call (as at a callback): `give_fn` moves it at the call.
+- Repeats. A generic body cannot copy a value of `T`, so a carrier `fn(T)` that runs more
+  than once runs each value once (`Lower::carried_repeats`, the clean `f20_3/i2_ctl_twice_c`).
+  A carrier that can get the value behind a reference or inside another type counts as a
+  repeat of the value.
+- Stored values under local handlers. `apply_stored` runs a stored value after the body is
+  lowered, when the stack of local handlers is empty. An operation that the value performs
+  by name (a function item, a closure with no capability of its own) then went to no
+  handler: the clause did not run (`a10`, `a11`, a false W0805 in other programs). `Reach`
+  and `Applied` now keep the local handlers of their node, and `apply_stored` runs the
+  values inside them.
+- Limit. The old lowering runs each stored value of the body at a node that reaches the
+  stored values. With the handlers of the node, a stored value that performs to a local
+  handler now runs its clause at such a node too: `c06_stored_elsewhere_oldfp` (clean, in
+  scope; the old pipeline gives a false W0301, `lost-clean`). The old lowering is also not
+  per operation: `c04_other_op_ok` (the value performs only `other`) gets the false W0301
+  that main gives to the same program with `fn(fn())` in place of `T`.
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:
