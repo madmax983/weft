@@ -1,0 +1,17 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+fn pick<A, T>(f: fn(A) -> T, a: A) -> T { f(a) }
+fn mk(n: i64) -> fn() { rep_log }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let g = pick(mk, 1)
+        let r = &v[0]
+        g()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

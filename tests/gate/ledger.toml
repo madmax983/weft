@@ -12954,6 +12954,23 @@ files = [
 reason = "issue #136: `go2` runs the value that `mk()` returns through the unknown `f`. The old inference has it in `passthrough`, `ret_runs` (the new part), `reaches` and `reach_repeats` (an unknown value also runs the stored values), and marks the function and its callers `pins` (a run of a value that the body does not follow), as main's old inference does for the same body. The `ir` summary has the runs in its part `runs`, and no check of the `ir` pipeline reads these parts from the signature"
 stage = "issue #136"
 
+# Issue #139 (the `ir` pipeline, docs/plan/core-ir.md "Issue #139 as built"): the
+# result of a call keeps its function values and the places of their
+# environments when its type names a type parameter (`transfer::with_fns`).
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z9cb/b27_cap_generic_caller_task_race_bad.wf"]
+codes = ["W0312", "W0405"]
+reason = "issue #139: `get()` in `par` gives a value of type parameter `T`. The result now keeps the places of the environment of `get` (`|| &w[0]` points into `w`), so the task that reads `x` reads `w`. The `ir` facts now find the real fault (W0405: `h` pushes to `w` while the task reads it), so the agreement guard no longer keeps the old pipeline, which gives its conservative W0312 at the call. The program faults, and both pipelines reject it, on the same line"
+stage = "issue #139"
+
+[[entry]]
+class = "sig"
+parts = ["tasks", "task_runs", "pins"]
+files = ["tests/gate/probes/fixes/r0z9cb/b27_cap_generic_caller_task_race_bad.wf"]
+reason = "class F19-SIG-PINS (stage F19), as the entry of AGGT above: with issue #139 the `ir` pipeline checks this program (it no longer falls back), so its signatures now count. The part `pins` of the IR comes from the facts of the body (`summarize::task_pins`); the part `tasks` and `task_runs` of the old inference (function parameters that a task can call) has no IR part; the IR has `runs` with `task`. `par` has one caller, `main`, which the IR checks with the summary of `par`"
+stage = "issue #139"
+
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/r0zw0705x/a04_nested_return_bad.wf"]

@@ -4512,14 +4512,16 @@ fn apply_put_fns(cx: &Cx<'_>, st: &mut State, put_fns: &[(PlaceId, BTreeSet<FnVa
 
 /// Adds the function values `fns` and the places `refs` of their
 /// environments to the top of the result `t` of type `ret_ty`, if the type
-/// can hold a function value.
+/// can hold a function value. A type that mentions a type parameter can
+/// hold one too: a caller can give a function type for the parameter
+/// (issue #139: `fn pick<T>(f: fn() -> T) -> T { f() }`).
 fn with_fns(
     cx: &Cx<'_>,
     mut t: Tree,
     ret_ty: TyId,
     (fns, refs): (BTreeSet<FnVal>, BTreeSet<PlaceId>),
 ) -> Tree {
-    if crate::props::ir_has_fns(cx.tys, ret_ty) {
+    if crate::props::ir_has_fns(cx.tys, ret_ty) || cx.tys.mentions_param(ret_ty) {
         t.top.fns.extend(fns);
         t.top.refs.extend(refs);
     }
