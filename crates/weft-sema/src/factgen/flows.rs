@@ -707,7 +707,7 @@ fn performed(
             },
             // A value of a capture is in the summary of a closure only: the
             // facts of the maker check the value that the capture holds.
-            FnVal::Capture(_) => {}
+            FnVal::Capture(_) | FnVal::CaptureResult(_) => {}
             FnVal::Param(i) => {
                 if chased.is_none() {
                     chased = Some(src.map_or_else(

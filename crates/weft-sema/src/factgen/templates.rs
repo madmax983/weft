@@ -5181,9 +5181,11 @@ fn gives_linear(em: &Em<'_>, fns: &std::collections::BTreeSet<FnVal>) -> bool {
             let sum = match &f {
                 FnVal::Closure(c) | FnVal::Made(c) => em.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => em.sums.get(*g).ok(),
-                FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-                    None
-                }
+                FnVal::Param(_)
+                | FnVal::ParamResult(_)
+                | FnVal::Capture(_)
+                | FnVal::CaptureResult(_)
+                | FnVal::Unknown => None,
             };
             let Some(sum) = sum else {
                 continue;
@@ -7595,6 +7597,7 @@ fn task_start(
                 | FnVal::Param(_)
                 | FnVal::ParamResult(_)
                 | FnVal::Capture(_)
+                | FnVal::CaptureResult(_)
         )
     });
     // Plan stage R0j: the worst way of a task of such code has no facts of
