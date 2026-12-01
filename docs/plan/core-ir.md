@@ -9651,7 +9651,35 @@ Issue #139 as built (the `ir` pipeline, the default; probes
 - Limits. The old pipeline still misses the `Option` and struct forms (issue #140; corpus
   `old:` markers). The `ir` false W0301 of `c03_pick2_not_run_irfp` and
   `c05_ret_not_run_irfp` (r0z136) stays: a run of a parameter (`Run::result` false) also
-  runs what the argument returns (`transfer::param_fns`, `with_results`).
+  runs what the argument returns (`transfer::param_fns`, `with_results`); fixed by issue
+  #144 below.
+
+Issue #144 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z144/`, corpus
+`228_plain_param_runs.wf`):
+
+- The false error. A caller applied a run of a parameter of a callee (`Run::result` false)
+  with the values of the argument and what they give back (`transfer::param_fns` called
+  `with_results`). So `pick2(mk)` ran `rep_log`, though `pick2` only runs `mk`: a false
+  W0301 (`r0z136/c03_pick2_not_run_irfp`, `c05_ret_not_run_irfp`).
+- The rule. A run with `result` false runs the values only. A body that runs what a value
+  gives back has a run with `result` true (`FnVal::ParamResult`), so a caller applies the
+  results there (`results_of`). The code that the analysis does not know runs them itself:
+  - a function with no body (`sig::foreign_fn_parts`) has a second run with `result` true
+    for a parameter whose function type gives back a function value (or names a type
+    parameter);
+  - code of a caller (`apply_value_at`) runs the values that the arguments reach and what
+    they give back (`with_results`). This also closes a hole: `give(run_res)` with
+    `fn give(g: fn(fn() -> fn())) { g(mk) }` ran `mk` and not what it gives back (`a06`: no
+    error before, and the run faults);
+  - `gives_back` gives `FnVal::ParamResult(i)` for a value `Param(i)` or `ParamResult(i)`
+    whose type can give back a function value (`param_gives_fns`), so a chain through a
+    capture or a closure keeps the run of the result (`a04`, `a09`, `a10`).
+- Changed codes. Code of a caller runs in the worst way (ADR 0006), so `a03`/`c02` (a value
+  that gives back `rep_log` goes to code of a caller) get W0314 where they got W0301 (ledger
+  `changed`). Two rows of `r0z120` lose the effect of the result at the call (ledger `sig`).
+- Limit. A closure that runs a capture still runs what the capture gives back (the capture
+  branch of `apply_value_at` keeps `with_results`): `c04_closure_no_res_irfp` (both
+  pipelines reject it).
 
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
