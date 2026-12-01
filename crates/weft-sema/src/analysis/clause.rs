@@ -4783,6 +4783,7 @@ fn performs_cap(
                                 | super::FnVal::Param(_)
                                 | super::FnVal::ParamResult(_)
                                 | super::FnVal::Capture(_)
+                                | super::FnVal::CaptureResult(_)
                         )
                 })
             })

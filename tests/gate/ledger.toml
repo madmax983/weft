@@ -12934,17 +12934,6 @@ reason = "issue #136: `run_both(f1, f1)` gets one `once` closure at two callback
 stage = "issue #136"
 
 [[entry]]
-class = "new-fp"
-reason_class = "precision"
-issue = 139
-files = [
-    "tests/gate/probes/fixes/r0z136/c03_pick2_not_run_irfp.wf",
-    "tests/gate/probes/fixes/r0z136/c05_ret_not_run_irfp.wf",
-]
-reason = "issue #136, a false positive of the `ir` pipeline that main has too: it runs what `mk` returns at the call of `pick2` (`c03`, which only returns it, and the caller never runs it) or of `go2b` (`c05`, which drops it). So the clause that clears `v` runs while `r` is live: W0301. The run is clean. The old pipeline accepts both (`EffectSig::ret_runs` is empty, and the result runs it only at a call of it). Issue 139 has the same root: the `ir` result does not carry what the argument returns"
-stage = "issue #136"
-
-[[entry]]
 class = "sig"
 parts = ["passthrough", "ret_runs", "reaches", "reach_repeats", "pins"]
 files = [
@@ -13025,3 +13014,25 @@ files = [
 ]
 reason = "issue #144, as the `changed` entry above: code of a caller can run what `mk` gives back (`rep_log`) on another thread, so the `ir` row of `outer` names `main.Log` at the call of `give`. The old inference handles the run in the local handler"
 stage = "issue #144"
+
+# Issue #147 (the `ir` pipeline, docs/plan/core-ir.md "Issue #147 as built"): a
+# run of a capture runs its values only; a run of a result of it is a run of
+# `FnVal::CaptureResult`.
+[[entry]]
+class = "new-fp"
+reason_class = "precision"
+issue = 148
+files = ["tests/gate/probes/fixes/r0z147/c03_cap_item_local_irfp.wf"]
+reason = "issue #148, a false positive of the `ir` pipeline that main has too: a closure that runs a captured local of its maker that holds the item `mk` (which performs nothing) gives the call of the closure the effect of the clause that clears `v`: W0301. The run is clean, and the old pipeline accepts it. A direct call `mk()` in the closure, and the same form with `m` a parameter, are accepted. Not from issue #147: the probe is new"
+stage = "issue #147"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0z144/c04_closure_no_res_ok.wf",
+    "tests/gate/probes/fixes/r0z147/c02_cap_res_returned_unused_ok.wf",
+]
+codes = ["W0301"]
+reason = "issue #147: the closure `|| f()` runs `mk` only, and `mk` performs nothing. It gives back `rep_log`, and no code runs it before the use of `r` (`c04` drops it, `c02` returns it to `outer`, which never calls it). So the clause that clears `v` does not run while `r` is live: the old W0301 is a false error (the old lowering runs what a captured value gives back at each run of the capture). The oracle runs both to the end. 18 close variants that run the result (in the closure, after a return, through a callee, two levels, a capture of a capture) fault and get W0301 from the `ir` pipeline"
+signed_by = "review agent, issue #147 (independent)"
+stage = "issue #147"

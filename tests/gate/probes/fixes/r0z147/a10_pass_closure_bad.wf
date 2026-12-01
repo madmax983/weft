@@ -1,0 +1,19 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn mk() -> fn() { rep_log }
+fn mk2() -> fn() -> fn() { mk }
+fn call(h: fn()) { h() }
+fn run2(c: fn() -> fn()) { let h = c()
+    h() }
+fn ap(f: fn() -> fn()) { run2(|| f()) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        ap(mk)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

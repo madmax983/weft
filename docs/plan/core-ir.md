@@ -9677,9 +9677,29 @@ Issue #144 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z144/`
 - Changed codes. Code of a caller runs in the worst way (ADR 0006), so `a03`/`c02` (a value
   that gives back `rep_log` goes to code of a caller) get W0314 where they got W0301 (ledger
   `changed`). Two rows of `r0z120` lose the effect of the result at the call (ledger `sig`).
-- Limit. A closure that runs a capture still runs what the capture gives back (the capture
-  branch of `apply_value_at` keeps `with_results`): `c04_closure_no_res_irfp` (both
-  pipelines reject it).
+- Limit (fixed by issue #147 below). A closure that runs a capture still ran what the capture
+  gives back (the capture branch of `apply_value_at` kept `with_results`):
+  `c04_closure_no_res_ok`.
+
+Issue #147 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z147/`, corpus
+`229_capture_runs.wf`):
+
+- The false error. In a closure body, the result of a run of capture `k` was
+  `FnVal::Capture(k)` again, so the summary could not tell a run of the capture from a run
+  of its result. The caller applied each run of a capture with what the values give back
+  (`with_results` in the capture branch of `apply_value_at`): `r0z144/c04`.
+- The rule. A new value `FnVal::CaptureResult(k)`, as `FnVal::ParamResult` for a parameter:
+  a run of a value of a capture gives it (`apply_value_at`), and a run of it is a `Run`
+  with `capture` and `result` true. The capture branch applies a run with `result` false
+  with the values of the capture only, and a run with `result` true with what they give
+  back (`results_of`, which maps `Capture`/`CaptureResult` to `CaptureResult`).
+  `gives_back` gives `CaptureResult(k)` for a capture whose type can give back a function
+  value (`capture_gives_fns`), so code of a caller that gets a capture runs its results
+  too. In the part `ret`, `CaptureResult(k)` is `RetFn::Capture(k)` (the values and what
+  they give back). Each other use treats it as `Capture`.
+- Limit. A closure that runs a captured local of its maker that holds an item
+  (`let m = mk; let c = || { let h = m(); print(1) }`) gets a false W0301
+  (`c03_cap_item_local_irfp`); main has it too.
 
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
