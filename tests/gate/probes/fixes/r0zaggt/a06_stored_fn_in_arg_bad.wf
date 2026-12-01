@@ -1,0 +1,10 @@
+// Plan stage R0z AGGT (bad): as a06_ok, but the callee also gets a reference into `two2.b` and reads it after the run. The stored closure pushes `two2.b`. W0312.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn apply_with(f: fn(), v: &Vec<u64>) { let r = &v[0]; f(); print(r) }
+fn call_h(h: &H) { let g = h.f; g() }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let hhh4 = H { f: || two2.b.push(5) }
+    apply_with(|| call_h(&hhh4), &two2.b)
+}

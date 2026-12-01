@@ -1360,6 +1360,11 @@ pub struct Lower<'p> {
     reach_runs: (usize, bool),
     /// The nodes where a function value can run more than once (`note_repeat`).
     repeated: BTreeSet<NodeId>,
+    /// The nodes of item calls that run a function argument (by its callee
+    /// root) as plain code at most one time, with no task, no store and no
+    /// result that holds a reference or a function value (plan stage R0z
+    /// AGGT, [`Lower::apply_stored`]).
+    plain_runs: BTreeSet<(NodeId, u32)>,
     /// The parameter roots of the function, the closures and the clauses: the
     /// summary index of the body and the parameter index.
     param_of_root: BTreeMap<weft_facts::RootId, (usize, usize)>,
@@ -1561,6 +1566,7 @@ impl<'p> Lower<'p> {
             in_flight: Vec::new(),
             reach_runs: (0, false),
             repeated: BTreeSet::new(),
+            plain_runs: BTreeSet::new(),
             param_of_root: BTreeMap::new(),
             op_results: BTreeMap::new(),
             resumed_refs: BTreeMap::new(),
@@ -3292,6 +3298,85 @@ impl<'p> Lower<'p> {
 
     pub(super) fn is_linear(&self, t: &Ty) -> bool {
         self.ty_has(t, Prop::Linear)
+    }
+
+    /// Returns true if `t` is a task handle type (`Task<T>`).
+    pub(super) fn is_task_ty(&self, t: &Ty) -> bool {
+        matches!(self.inf.shallow(t), Ty::Adt(a, _) if Some(a) == self.b.task)
+    }
+
+    /// Returns the number of task handles that a value of type `t` holds
+    /// inline: 0, 1, or 2 for "more than one, or not known". A reference
+    /// holds no handle (a `join` through it cannot move the handle). A `Vec`,
+    /// an `Rc`, a function value, a type parameter and a type that is not
+    /// known yet give 2 (plan stage R0z AGGT).
+    pub(super) fn task_slots(&self, t: &Ty) -> u8 {
+        self.task_slots_at(t, 0)
+    }
+
+    fn task_slots_at(&self, t: &Ty, depth: usize) -> u8 {
+        const MANY: u8 = 2;
+        if depth > 8 {
+            return MANY;
+        }
+        let sum = |me: &Self, ts: &[Ty]| -> u8 {
+            ts.iter()
+                .fold(0u8, |a, x| a.saturating_add(me.task_slots_at(x, depth + 1)))
+                .min(MANY)
+        };
+        match self.inf.shallow(t) {
+            Ty::Int(_)
+            | Ty::Bool
+            | Ty::Unit
+            | Ty::Never
+            | Ty::Scope
+            | Ty::Ref(_)
+            | Ty::Slice(_)
+            | Ty::IntVar(_) => 0,
+            Ty::Tuple(ts) => sum(self, &ts),
+            Ty::Array(x, len) => match (self.task_slots_at(&x, depth + 1), len) {
+                (0, _) | (_, 0) => 0,
+                (1, 1) => 1,
+                _ => MANY,
+            },
+            Ty::Adt(a, args) => {
+                if Some(a) == self.b.task {
+                    return 1;
+                }
+                if Some(a) == self.b.boxed {
+                    return sum(self, &args);
+                }
+                match &self.prog.adts[a].kind {
+                    AdtKind::Struct(defs) => {
+                        let fs: Vec<Ty> = defs
+                            .iter()
+                            .map(|d| crate::types::subst(&d.ty, &args))
+                            .collect();
+                        sum(self, &fs)
+                    }
+                    AdtKind::Enum(vs) => vs
+                        .iter()
+                        .map(|v| {
+                            let fs: Vec<Ty> = v
+                                .fields
+                                .iter()
+                                .map(|f| crate::types::subst(f, &args))
+                                .collect();
+                            sum(self, &fs)
+                        })
+                        .max()
+                        .unwrap_or(0),
+                    AdtKind::Extern { .. } => {
+                        if sum(self, &args) == 0 {
+                            0
+                        } else {
+                            MANY
+                        }
+                    }
+                }
+            }
+            Ty::Fn(_) | Ty::Var(_) | Ty::Param(_) | Ty::Cont(..) | Ty::Error => MANY,
+        }
     }
 
     /// Returns true if a value of type `t` can be linear when the body knows its

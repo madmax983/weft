@@ -66,6 +66,18 @@ W0804. A package sets the same options in `weft.toml` (`kind = "lib"`,
 `runtime = "none"`). The flags `--lib` and `--bin`, `--no-runtime` and `--runtime`
 win over the markers and the manifest.
 
+A module can be in its own file, as in Rust (ADR 0015). `mod logger` (no braces) in
+`main.wf` loads `logger.wf` or `logger/mod.wf`. A `mod format` in `logger.wf` or
+`logger/mod.wf` loads `logger/format.wf` or `logger/format/mod.wf`:
+
+```text
+main.wf          mod logger
+                 fn main() { logger.info("hi") }
+logger/mod.wf    mod format
+                 pub fn info(msg: String) / io { print(format.line(msg)) }
+logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
+```
+
 ## Layout
 
 | Path | Content |

@@ -1,0 +1,11 @@
+// Plan stage R0z AGGT (bad): a struct with two task handles. The join of one field does not end the task of the other field. W0405.
+struct Q { a: Task<()>, b: Task<()> }
+fn main() {
+    let v1 = [1, 2, 3]
+    let v2 = [1]
+    scope { s3 =>
+        let q = Q { a: s3.spawn(|| v2.push(2)), b: s3.spawn(|| v1.push(2)) }
+        q.a.join()
+        print(v1.len())
+    }
+}

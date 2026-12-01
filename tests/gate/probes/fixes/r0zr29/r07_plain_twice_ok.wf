@@ -1,0 +1,17 @@
+// Plan stage R0z R29 (refusal; clean): the closure runs the function field two times. The plain run is `many`, so R29 does not apply.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn call_f(f: fn()) { f() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let r3 = || two2.b[0]
+    apply(|| {
+        let hhh4 = H { f: || two2.a.push(5) }
+        call_h(&hhh4)
+        call_h(&hhh4)
+        scope { s4 => s4.spawn(|| print(r3())) }
+        print(0)
+    })
+}

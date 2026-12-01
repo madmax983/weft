@@ -1,0 +1,9 @@
+// Plan stage R0z AGGT (clean; the old pipeline gave a false W0405): a join of the part of a tuple that holds the one task handle of the tuple.
+fn main() {
+    let v1 = [1, 2, 3]
+    scope { s3 =>
+        let pt4 = (s3.spawn(|| v1.push(2)), 1)
+        pt4.0.join()
+        print(v1.len())
+    }
+}

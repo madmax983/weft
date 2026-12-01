@@ -880,6 +880,7 @@ impl Lower<'_> {
             clause_conts: _,
             clause_fns: _,
             repeated: _,
+            plain_runs: _,
             abort_ctx: _,
             facts,
             diags,
@@ -1061,6 +1062,7 @@ impl Lower<'_> {
             clause_conts: _,
             clause_fns: _,
             repeated,
+            plain_runs,
             abort_ctx,
             facts,
             diags,
@@ -1129,6 +1131,7 @@ impl Lower<'_> {
         let node = NodeId(u32::try_from(head.nodes).unwrap_or(u32::MAX));
         let task = TaskId(u32::try_from(head.tasks).unwrap_or(u32::MAX));
         let _ = repeated.split_off(&node);
+        let _ = plain_runs.split_off(&(node, 0));
         let _ = out_suspends.split_off(&node);
         let _ = abort_ctx.split_off(&node);
         let _ = task_scope.split_off(&task);

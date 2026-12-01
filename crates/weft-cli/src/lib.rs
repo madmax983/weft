@@ -463,7 +463,7 @@ fn both_notes(pkg: &Package, c: &Checked) -> String {
         };
         let at = pkg.files.get(d.unit).map_or_else(String::new, |f| {
             let (line, col) = f.line_col(d.span.lo);
-            format!(" at {}:{line}:{col}", f.name)
+            format!(" at {}:{line}:{col}", f.name_at(d.span.lo))
         });
         format!("{sev}[{}]{at}", d.code)
     };
@@ -518,7 +518,7 @@ pub fn diag_json(pkg: &Package, d: &Diagnostic) -> String {
 /// Writes one diagnostic in `file` as a JSON object.
 fn diag_json_in(file: Option<&weft_syntax::SourceFile>, d: &Diagnostic) -> String {
     let (line, col) = file.map_or((0, 0), |f| f.line_col(d.span.lo));
-    let name = file.map_or_else(String::new, |f| f.name.clone());
+    let name = file.map_or_else(String::new, |f| f.name_at(d.span.lo).to_string());
     // A note with a location keeps its line, as the text form shows it.
     let notes: Vec<String> = d
         .notes
@@ -771,7 +771,7 @@ fn ir(f: &Flags) -> Result<Output> {
             || format!("{}..{}", span.lo, span.hi),
             |sf| {
                 let (line, col) = sf.line_col(span.lo);
-                format!("{}:{line}:{col}", sf.name)
+                format!("{}:{line}:{col}", sf.name_at(span.lo))
             },
         )
     };
@@ -1077,7 +1077,7 @@ fn runtime_error(pkg: &Package, e: &RuntimeError) -> String {
     let mut s = format!("error: {e}\n");
     if let (Some(span), [_, file]) = (e.span, pkg.files.as_slice()) {
         let (line, col) = file.line_col(span.lo);
-        let _ = writeln!(s, "  --> {}:{line}:{col}", file.name);
+        let _ = writeln!(s, "  --> {}:{line}:{col}", file.name_at(span.lo));
     }
     s
 }

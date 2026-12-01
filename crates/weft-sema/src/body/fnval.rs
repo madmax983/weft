@@ -84,6 +84,10 @@ pub(super) enum Scope {
     Clause,
 }
 
+/// The key of a [`Reach`] that `apply_stored` walks: node, `again`, the
+/// given places, `via` and `broken`.
+type ReachKey = (NodeId, bool, Vec<GivenKey>, Option<u32>, bool);
+
 /// A node where a function value that the body stores can run, with the places
 /// that it gives.
 #[derive(Clone, Debug)]
@@ -106,6 +110,23 @@ pub(super) struct Reach {
     /// body is lowered (`Lower::apply_stored`): an operation that it performs
     /// by name goes to these handlers (issue #134).
     pub handlers: Vec<super::HandlerFrame>,
+    /// The callee root index of the closure that this node is in, at a node
+    /// that runs the closure (`None` at the node in the closure). A stored
+    /// value that the node in the closure runs is a part of the run of the
+    /// closure there. If the node is an item call that runs the closure as
+    /// plain code one time (`Lower::plain_runs`: no task, no second run, no
+    /// store, no result with a reference) and gives the places of the stored
+    /// value only through the closure ([`Lower::given_only_as`]), the stored
+    /// value has
+    /// the root of the closure, not [`roots::STORED`]: the callee cannot see
+    /// the places of a function value argument other than through a run of
+    /// it (plan stage R0z AGGT, W0312). Else it keeps [`roots::STORED`], as
+    /// the argument that holds it does.
+    pub via: Option<u32>,
+    /// A step from the node in the closure to here is not a plain run of one
+    /// time (`Lower::plain_runs`): a task, a second run, or a run that a
+    /// value callee makes. Then no later step gives `via`.
+    pub broken: bool,
 }
 
 /// A node where a summary runs, with the places that it gives.
@@ -983,6 +1004,8 @@ impl Lower<'_> {
             again,
             known,
             handlers: self.handlers.clone(),
+            via: None,
+            broken: false,
         });
         // A node in a closure counts at the end of the body (`reach_repeats`).
         self.reach_runs.0 += 1;
@@ -1041,6 +1064,24 @@ impl Lower<'_> {
         out
     }
 
+    /// True if node `n` gives the places `refs` of a stored value only as
+    /// callee root `root`: at least one of them is an argument place of the
+    /// node, and each argument place of the node in `refs` has that root.
+    /// Then the stored value is reachable at the node only through the
+    /// function value argument with that root (plan stage R0z AGGT).
+    fn given_only_as(&self, n: NodeId, refs: &[PlaceId], root: u32) -> bool {
+        let mut any = false;
+        for &(m, p, r) in &self.facts.call_arg {
+            if m == n && refs.contains(&p) {
+                if r != root {
+                    return false;
+                }
+                any = true;
+            }
+        }
+        any
+    }
+
     /// Runs each stored function value at each node that can reach it. This runs
     /// after the body, so a node before the store in a loop gets it too. A node in
     /// a closure passes the values on to each node where the closure runs.
@@ -1095,12 +1136,14 @@ impl Lower<'_> {
         }
         let known_at = self.known_at(&applied);
         let mut work: Vec<Reach> = self.reaches.clone();
-        let mut seen: BTreeSet<(NodeId, bool, Vec<GivenKey>)> = BTreeSet::new();
+        let mut seen: BTreeSet<ReachKey> = BTreeSet::new();
         while let Some(r) = work.pop() {
             let key = (
                 r.node,
                 r.again,
                 r.given.iter().map(|g| (g.pos, g.place)).collect(),
+                r.via,
+                r.broken,
             );
             if !seen.insert(key) {
                 continue;
@@ -1123,7 +1166,13 @@ impl Lower<'_> {
                         members
                             .is_some_and(|m| !m.is_empty() && m.iter().all(|c| known.contains(c)))
                     })
-                    .map_or(roots::STORED, |&(_, root)| root);
+                    .map_or_else(
+                        || match r.via {
+                            Some(via) if self.given_only_as(r.node, &st.refs, via) => via,
+                            _ => roots::STORED,
+                        },
+                        |&(_, root)| root,
+                    );
                 self.apply_value(r.node, &st.info, st.row.as_deref(), root, &r.given);
                 self.note_repeat(r.node, &st.info, false);
                 // A node that runs the value more than once starts its tasks
@@ -1185,6 +1234,12 @@ impl Lower<'_> {
                     // The closure performs with the handlers of the place where
                     // it was made (ADR 0005): the handlers of the inner node.
                     handlers: r.handlers.clone(),
+                    // `via` only if each step to here is a plain run of one
+                    // time (`Lower::plain_runs`): then the stored value runs
+                    // in the one run of the closure, not in a task of it.
+                    via: (!r.broken && self.plain_runs.contains(&(a.node, a.root)))
+                        .then_some(a.root),
+                    broken: r.broken || !self.plain_runs.contains(&(a.node, a.root)),
                 });
             }
         }

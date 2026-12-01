@@ -1,0 +1,15 @@
+// Plan stage R0z AGGT (bad; review round 1): the closure argument runs a stored closure in two tasks of its own scope. A step through a task is not a plain run, so the stored value keeps the root of a stored value, and the old pipeline keeps its W0312.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn call_f(f: fn()) { f() }
+fn apply(f: fn()) { f() }
+fn par(f: fn()) { scope { s => s.spawn(f); s.spawn(f); () } }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let r3 = || two2.b.push(1)
+    apply(|| {
+        let hhh4 = H { f: || r3() }
+        scope { s4 => s4.spawn(|| call_h(&hhh4)); s4.spawn(|| call_h(&hhh4)); () }
+    })
+}

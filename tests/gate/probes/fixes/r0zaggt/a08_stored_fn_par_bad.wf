@@ -1,0 +1,12 @@
+// Plan stage R0z AGGT (bad; review round 1): the callee runs the closure argument in two tasks, and the closure runs a stored closure that pushes. The stored value keeps the root of a stored value (no plain run of one time), so the old pipeline keeps its W0312.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn call_f(f: fn()) { f() }
+fn apply(f: fn()) { f() }
+fn par(f: fn()) { scope { s => s.spawn(f); s.spawn(f); () } }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let hhh4 = H { f: || two2.b.push(1) }
+    par(|| call_h(&hhh4))
+}

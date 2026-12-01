@@ -54,7 +54,7 @@ variant     = NAME ( "(" type ( "," type )* ")" )?
 effect      = "effect" NAME "{" ( op sep )* "}"
 op          = "multi"? "fn" NAME "(" params? ")" ( "->" type )?
 impl        = "impl" generics? type "{" item* "}"
-mod         = "mod" NAME "{" item* "}"
+mod         = "mod" NAME ( "{" item* "}" | ";"? )   (no braces: a module file, ADR 0015)
 test        = "test" STRING block
 sep         = "," | NL
 ```

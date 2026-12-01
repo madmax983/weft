@@ -12144,12 +12144,8 @@ reason = "plan stage R0z C16, two probes that are in scope on main with the copi
 
 # Plan stage R0z NREF: the narrow R-NREF of the locals for a value that the run node knows.
 # The probes of `fixes/r0znref`.
-[[entry]]
-class = "changed"
-files = ["tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_bad.wf"]
-codes = ["W0312"]
-reason = "plan stage R0z NREF, refusal probe (R-AGAIN; the form of row 29 of tier 2): the call keeps `NESTED_TASK_RUN` (pending), as on main, and the `ir` pipeline rejects the program (the pending rule) with the W0405 of line 13, where the old pipeline also gives the conservative W0312 of `apply` at line 9 (the clean twin `n16_struct_fn_call_h_ok` has only that W0312, no fault). The program faults (the race oracle)"
-stage = "R0z"
+# The probe `n16_struct_fn_call_h_bad` needs no entry since plan stage R0z AGGT: the old
+# pipeline no longer gives the conservative W0312 of `apply`, so both pipelines give W0405.
 
 [[entry]]
 class = "sig"
@@ -12879,3 +12875,34 @@ parts = ["named"]
 files = ["tests/gate/probes/fixes/r0z134/a04_nested_generic_bad.wf"]
 reason = "issue #134: `outer` runs `rep_log` through `mid` and `run1` under its local `Log` handler. The old inference now runs the carried value at the call, so `log` goes to that handler and `outer` names no effect; the `ir` summary names `main.Log` (it gives W0314 there)"
 stage = "issue #134"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zaggt/a02_tuple_part_join_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a04_struct_field_join_bad.wf",
+]
+codes = ["W0601"]
+reason = "plan stage R0z AGGT: a join of one part of an aggregate with two task handles. Both pipelines give the W0405 of the read while the other task pushes (the real fault, the race oracle). The `ir` pipeline also gives W0601 for the other handle, which no code consumes (the move of a part leaves a linear part), as on main for the same form; the old pipeline does not. The difference is the same on main"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zaggt/a08_stored_fn_par_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a09_stored_fn_ret_ref_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a10_stored_fn_in_tasks_bad.wf",
+]
+codes = ["W0301", "W0312", "W0405"]
+reason = "plan stage R0z AGGT, the guard probes of review round 1 (a stored closure that a closure argument runs in two tasks, or two times with a kept result reference). The program faults, and both pipelines reject it, as on main. The `ir` facts give the real fault (W0405 of the two tasks, or W0301 of the dangling result). The old pipeline gives only its conservative W0312 at the call: the stored value keeps the root of a stored value because the run is not a plain run of one time (`Lower::plain_runs`). The codes are the same on main"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["reaches", "reach_repeats", "pins"]
+files = [
+    "tests/gate/probes/fixes/r0zaggt/a08_stored_fn_par_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a10_stored_fn_in_tasks_bad.wf",
+]
+reason = "class F19-SIG-PINS (stage F19), for the guard probes of plan stage R0z AGGT (`reaches` and `reach_repeats` as the entry of F13 for the parts of the old inference): the part `pins` of the IR comes from the facts of the body (`summarize::task_pins`); the spawns of the closure argument are tasks of a closure body, so they are `opaque`, and `main` pins. The old inference does not pin it. No check of a caller reads the part (`main` has no caller)"
+stage = "R0z"

@@ -905,7 +905,9 @@ impl Lower<'_> {
             }
             return;
         }
-        if v.var.is_some() || !v.tasks.is_empty() {
+        // A new task handle goes to its scope. An aggregate that holds one
+        // (a tuple, a struct, a variant) is a linear temporary.
+        if v.var.is_some() || (!v.tasks.is_empty() && self.is_task_ty(&v.ty)) {
             return;
         }
         let t = self.inf.resolve(&v.ty);
@@ -976,7 +978,7 @@ impl Lower<'_> {
                     self.facts.unset_at.extend(declared);
                 }
                 // A `_` drops its part of the value. A new task handle goes to its scope.
-                let fresh_task = !v.tasks.is_empty() && v.local.is_none();
+                let fresh_task = !v.tasks.is_empty() && v.local.is_none() && self.is_task_ty(&v.ty);
                 if init.is_some() && !(fresh_task && matches!(pat.kind, PatternKind::Wild(_))) {
                     let whole = matches!(pat.kind, PatternKind::Wild(_));
                     for (span, ty) in self.wild_drops(pat, &v.ty) {
@@ -1639,7 +1641,17 @@ impl Lower<'_> {
                     let (named, _) = self.split_deps(&v.refs);
                     refs.extend(self.held_refs(&named));
                 }
+                let one_handle = self.task_slots(&v.ty) == 1;
                 for (i, p) in ps.iter().enumerate() {
+                    // A part that can hold a task handle holds the tasks of a
+                    // tuple with one handle (plan stage R0z AGGT). A tuple with
+                    // more handles gives its parts no tasks, as on main: a part
+                    // could end the task of another part at its join.
+                    let tasks = if one_handle && self.task_slots(&tys[i]) > 0 {
+                        v.tasks.clone()
+                    } else {
+                        BTreeSet::new()
+                    };
                     let part = v
                         .parts
                         .as_ref()
@@ -1647,6 +1659,7 @@ impl Lower<'_> {
                         .unwrap_or_else(|| Val {
                             ty: tys[i].clone(),
                             refs: refs.clone(),
+                            tasks,
                             ..Val::default()
                         });
                     let part = Val {
@@ -1681,6 +1694,7 @@ impl Lower<'_> {
                     );
                     return;
                 }
+                let one_handle = self.task_slots(&v.ty) == 1;
                 for (p, d) in fields.iter().zip(defs) {
                     let ft = super::subst(&d.ty, &args);
                     // A field that holds references points where the struct points.
@@ -1689,11 +1703,19 @@ impl Lower<'_> {
                     } else {
                         Vec::new()
                     };
+                    // A field that can hold a task handle holds the tasks of a
+                    // struct with one handle (plan stage R0z AGGT).
+                    let tasks = if one_handle && self.task_slots(&ft) > 0 {
+                        v.tasks.clone()
+                    } else {
+                        BTreeSet::new()
+                    };
                     self.bind_pattern(
                         p,
                         &Val {
                             ty: ft,
                             refs,
+                            tasks,
                             ..Val::default()
                         },
                         n,

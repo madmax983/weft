@@ -1,0 +1,9 @@
+// Plan stage R0z AGGT (bad; review round 1): the callee runs the closure argument two times and keeps the reference that the first run gives back. The stored value keeps the root of a stored value, so the old pipeline keeps its W0312.
+struct H { f: fn() }
+fn twice(f: fn() -> &u64) { let r = f(); let q = f(); print(r); print(q) }
+fn call_h(h: &H) { let g = h.f; g() }
+fn main() {
+    let v = [1, 2]
+    let hhh4 = H { f: || v.push(5) }
+    twice(|| { call_h(&hhh4); &v[0] })
+}

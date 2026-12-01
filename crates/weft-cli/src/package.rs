@@ -20,8 +20,9 @@ use weft_syntax::diag::Code;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use weft_sema::{effects, Analysis, Unit};
+use weft_syntax::ast::{Item, ItemKind, ModDecl, ModOrigin, Span};
 use weft_syntax::diag::{Diagnostic, ROOT_UNIT};
-use weft_syntax::{parse_file, SourceFile};
+use weft_syntax::{parse_file_in, SourceFile, UnitIds};
 
 /// The kind of package.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -149,7 +150,7 @@ impl Package {
                 .files
                 .get(ROOT_UNIT)
                 .map_or_else(weft_sema::Options::default, |f| {
-                    weft_sema::Options::from_markers(&f.text)
+                    weft_sema::Options::from_markers(f.root_text())
                 }),
         };
         weft_sema::Options {
@@ -169,7 +170,7 @@ impl Package {
         else {
             return Vec::new();
         };
-        weft_sema::marker_words(&f.text)
+        weft_sema::marker_words(f.root_text())
             .into_iter()
             .filter(|(_, w)| !weft_sema::MARKERS.contains(w))
             .map(|(at, w)| {
@@ -178,7 +179,7 @@ impl Package {
                 let mut d = Diagnostic::warning(
                     Code::W0804,
                     format!("unknown file marker `{w}`; it has no effect"),
-                    weft_syntax::ast::Span::new(lo, hi),
+                    Span::new(lo, hi),
                 )
                 .note(format!(
                     "the markers are `{}`",
@@ -191,32 +192,158 @@ impl Package {
     }
 }
 
-/// A source file that does not parse.
+/// A source file that does not load: W0001 when a file does not parse, or
+/// W0903, W0904 or W0905 when a module file is not correct.
 #[derive(Debug, thiserror::Error)]
 #[error("{}", .diag.message)]
 pub struct SyntaxError {
-    /// The source file.
+    /// The source of the unit, up to the file with the error.
     pub file: SourceFile,
-    /// W0001 at the location of the error.
+    /// The diagnostic.
     pub diag: Diagnostic,
 }
 
+/// Reads the source file `path` of a unit, then each module file that it
+/// names (`mod name`). The source of the unit holds all of these files
+/// ([`SourceFile::push_part`]). The loader puts the items of each module file
+/// into its `mod` item, so that the rest of the checker sees one tree, as for
+/// `mod name { ... }`.
 fn parse_unit(name: &str, path: &Path) -> Result<(SourceFile, Unit)> {
     let text =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let sf = SourceFile::new(path.display().to_string(), text);
-    let file = parse_file(&sf.text).map_err(|e| SyntaxError {
-        file: sf.clone(),
-        diag: Diagnostic::error(Code::W0001, e.message, e.span),
-    })?;
+    let mut ld = ModLoader {
+        sf: SourceFile::new(path.display().to_string(), text.as_str()),
+        ids: UnitIds::default(),
+        seen: Vec::new(),
+    };
+    let mut file = ld.parse(&text, 0)?;
+    if let Ok(c) = fs::canonicalize(path) {
+        ld.seen.push((c, None));
+    }
+    // The root file is like `mod.wf`: its module files are next to it.
+    let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    ld.load_items(&mut file.items, &dir)?;
     Ok((
-        sf,
+        ld.sf,
         Unit {
             name: name.into(),
             file,
             is_std: false,
         },
     ))
+}
+
+/// The state of the module file loader of one unit.
+struct ModLoader {
+    /// The source of the unit, with each file read so far.
+    sf: SourceFile,
+    /// The next free ids of the unit.
+    ids: UnitIds,
+    /// Each file read so far, and the name of the `mod` that read it.
+    seen: Vec<(PathBuf, Option<Span>)>,
+}
+
+impl ModLoader {
+    /// Parses one file of the unit at offset `base`.
+    fn parse(&mut self, text: &str, base: u32) -> Result<weft_syntax::ast::File> {
+        parse_file_in(text, base, &mut self.ids).map_err(|e| {
+            SyntaxError {
+                file: self.sf.clone(),
+                diag: Diagnostic::error(Code::W0001, e.message, e.span),
+            }
+            .into()
+        })
+    }
+
+    /// Returns a load error with diagnostic `diag`.
+    fn fail(&self, diag: Diagnostic) -> anyhow::Error {
+        SyntaxError {
+            file: self.sf.clone(),
+            diag,
+        }
+        .into()
+    }
+
+    /// Loads the module files of `items`. `dir` is the directory of the
+    /// module files of the module that holds `items`.
+    fn load_items(&mut self, items: &mut [Item], dir: &Path) -> Result<()> {
+        for it in items {
+            let ItemKind::Mod(md) = &mut it.kind else {
+                continue;
+            };
+            let sub = dir.join(&md.name.name);
+            if md.origin == ModOrigin::File {
+                let path = self.find(md, dir)?;
+                let text = fs::read_to_string(&path)
+                    .with_context(|| format!("cannot read {}", path.display()))?;
+                let base = self.sf.push_part(path.display().to_string(), text.as_str());
+                md.items = self.parse(&text, base)?.items;
+                md.origin = ModOrigin::Loaded;
+            }
+            // `name.wf` and `name/mod.wf` both keep their module files in
+            // `name/`. So does `mod name { ... }`.
+            self.load_items(&mut md.items, &sub)?;
+        }
+        Ok(())
+    }
+
+    /// Returns the file of `mod name` in directory `dir`: `name.wf` or
+    /// `name/mod.wf`. Records it, so that no other `mod` can load it.
+    fn find(&mut self, md: &ModDecl, dir: &Path) -> Result<PathBuf> {
+        let name = &md.name.name;
+        let flat = dir.join(format!("{name}.wf"));
+        let nested = dir.join(name).join("mod.wf");
+        let path = match (flat.is_file(), nested.is_file()) {
+            (true, false) => flat,
+            (false, true) => nested,
+            (true, true) => {
+                return Err(self.fail(
+                    Diagnostic::error(
+                        Code::W0904,
+                        format!(
+                            "module `{name}` has two files: {} and {}",
+                            flat.display(),
+                            nested.display()
+                        ),
+                        md.name.span,
+                    )
+                    .note("keep one of the two files"),
+                ));
+            }
+            (false, false) => {
+                return Err(self.fail(
+                    Diagnostic::error(
+                        Code::W0903,
+                        format!("module `{name}` has no file"),
+                        md.name.span,
+                    )
+                    .note(format!(
+                        "make {} or {}, or write `mod {name} {{ ... }}`",
+                        flat.display(),
+                        nested.display()
+                    )),
+                ));
+            }
+        };
+        let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if let Some((_, by)) = self.seen.iter().find(|(p, _)| *p == canon) {
+            let mut d = Diagnostic::error(
+                Code::W0905,
+                format!(
+                    "module `{name}` loads {}, but that file is already a module",
+                    path.display()
+                ),
+                md.name.span,
+            );
+            d = match by {
+                Some(s) => d.note_at("the other `mod` that loads it", *s),
+                None => d.note("it is the root file"),
+            };
+            return Err(self.fail(d));
+        }
+        self.seen.push((canon, Some(md.name.span)));
+        Ok(path)
+    }
 }
 
 /// Loads a file, or a package directory with `weft.toml`.
@@ -300,7 +427,7 @@ pub fn package_diags(pkg: &Package, a: &Analysis) -> Vec<Diagnostic> {
             let mut d = Diagnostic::error(
                 Code::W0902,
                 "a library cannot enable the GC tier; only a binary may",
-                weft_syntax::ast::Span::default(),
+                Span::default(),
             )
             .note("weft.toml sets `gc = true` in [package]");
             d.unit = ROOT_UNIT;
@@ -315,7 +442,7 @@ pub fn package_diags(pkg: &Package, a: &Analysis) -> Vec<Diagnostic> {
                     "dependency `{}` enables the GC tier; libraries may never require it",
                     dep.name
                 ),
-                weft_syntax::ast::Span::default(),
+                Span::default(),
             );
             d.unit = dep.unit;
             out.push(d);

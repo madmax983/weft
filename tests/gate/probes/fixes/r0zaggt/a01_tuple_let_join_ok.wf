@@ -1,0 +1,10 @@
+// Plan stage R0z AGGT (clean; the old pipeline gave a false W0405): a task handle in a tuple, a `let` that takes the tuple apart, then a join of the part. The access after the join is safe. The form of row 28 of tier 2 (p25005).
+fn main() {
+    let v1 = [1, 2, 3]
+    scope { s3 =>
+        let pt4 = (s3.spawn(|| v1.push(2)), 1)
+        let (t4, _) = pt4
+        t4.join()
+        print(v1.len())
+    }
+}

@@ -1,0 +1,14 @@
+// Plan stage R0z AGGT (bad; review round 1): a `let` takes apart a tuple local with two task handles, one part goes to a callee, then a join of the other part. A part of an aggregate with more than one handle gets no tasks, so the join does not end the task of the part that went away. W0405.
+fn id(t: Task<()>) -> Task<()> { t }
+fn main() {
+    let v1 = [1, 2, 3]
+    let v2 = [1]
+    scope { s3 =>
+        let pt = (s3.spawn(|| v2.push(2)), s3.spawn(|| v1.push(2)))
+        let (a, b) = pt
+        let k = id(b)
+        a.join()
+        print(v1.len())
+        k.join()
+    }
+}

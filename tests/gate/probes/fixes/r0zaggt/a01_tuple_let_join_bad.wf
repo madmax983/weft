@@ -1,0 +1,10 @@
+// Plan stage R0z AGGT (bad): as a01_ok, but the access comes before the join. The task can push while main reads. W0405.
+fn main() {
+    let v1 = [1, 2, 3]
+    scope { s3 =>
+        let pt4 = (s3.spawn(|| v1.push(2)), 1)
+        let (t4, _) = pt4
+        print(v1.len())
+        t4.join()
+    }
+}
