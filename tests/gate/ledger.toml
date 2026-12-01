@@ -13005,14 +13005,6 @@ stage = "issue #144"
 # run of a capture runs its values only; a run of a result of it is a run of
 # `FnVal::CaptureResult`.
 [[entry]]
-class = "new-fp"
-reason_class = "precision"
-issue = 148
-files = ["tests/gate/probes/fixes/r0z147/c03_cap_item_local_irfp.wf"]
-reason = "issue #148, a false positive of the `ir` pipeline that main has too: a closure that runs a captured local of its maker that holds the item `mk` (which performs nothing) gives the call of the closure the effect of the clause that clears `v`: W0301. The run is clean, and the old pipeline accepts it. A direct call `mk()` in the closure, and the same form with `m` a parameter, are accepted. Not from issue #147: the probe is new"
-stage = "issue #147"
-
-[[entry]]
 class = "lost-clean"
 files = [
     "tests/gate/probes/fixes/r0z144/c04_closure_no_res_ok.wf",
@@ -13022,3 +13014,13 @@ codes = ["W0301"]
 reason = "issue #147: the closure `|| f()` runs `mk` only, and `mk` performs nothing. It gives back `rep_log`, and no code runs it before the use of `r` (`c04` drops it, `c02` returns it to `outer`, which never calls it). So the clause that clears `v` does not run while `r` is live: the old W0301 is a false error (the old lowering runs what a captured value gives back at each run of the capture). The oracle runs both to the end. 18 close variants that run the result (in the closure, after a return, through a callee, two levels, a capture of a capture) fault and get W0301 from the `ir` pipeline"
 signed_by = "review agent, issue #147 (independent)"
 stage = "issue #147"
+
+# Issue #148 (the `ir` pipeline, docs/plan/core-ir.md "Issue #148 as built"): a
+# closure that runs a captured local that holds one function item runs that item
+# only.
+[[entry]]
+class = "changed"
+files = ["tests/programs/230_capture_item_local.wf"]
+codes = ["W0301"]
+reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
+stage = "issue #148"

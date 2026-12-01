@@ -1,0 +1,21 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn nop() { print(2) }
+fn mk() -> fn() { rep_log }
+fn id(f: fn()) -> fn() { f }
+fn call(h: fn()) { h() }
+struct S { f: fn() }
+fn outer(g: fn()) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m0 = nop
+        let m = m0
+        let c = || { m() }
+        c()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer(rep_log) } }
