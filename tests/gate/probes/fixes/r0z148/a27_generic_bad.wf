@@ -1,0 +1,16 @@
+effect Log { fn log(m: i64) }
+fn gen<T>(x: T) -> T { log(1)
+    x }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(x) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = gen
+        let c = || { m(5) }
+        c()
+        print(r + 0)
+    }
+}
+fn main() { outer() }

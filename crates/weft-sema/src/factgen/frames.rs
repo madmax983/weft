@@ -3126,7 +3126,7 @@ fn plain_closures(
 /// has one value for its whole life: a function item (issue #148).
 ///
 /// The place is a local ([`item_only`]) or a field `env.k` of the
-/// environment of the closure that `body` is (a `Kept` or `ByMove` capture
+/// environment of the closure that `body` is or is in (a `Kept` or `ByMove` capture
 /// that the closure body does not write, whose source has the same
 /// property).
 fn item_source(p: &Program, body: BodyId, src: &weft_ir::Place, depth: usize) -> bool {
@@ -3143,11 +3143,16 @@ fn item_source(p: &Program, body: BodyId, src: &weft_ir::Place, depth: usize) ->
     let [weft_ir::Proj::Field(k)] = src.proj.as_slice() else {
         return false;
     };
+    // The environment local, also through upvar locals of a body in the
+    // closure body (a handled body or a clause).
+    let Ok((cb, el)) = super::alpha::owner_local(p, body, src.local) else {
+        return false;
+    };
     let env = p
-        .body(body)
-        .and_then(|b| b.local(src.local))
+        .body(cb)
+        .and_then(|b| b.local(el))
         .is_some_and(|d| matches!(d.kind, weft_ir::LocalKind::Env));
-    let Some(c) = p.closures.iter().find(|c| c.body == body) else {
+    let Some(c) = p.closures.iter().find(|c| c.body == cb) else {
         return false;
     };
     let Some(cap) = c.captures.get(k.index()) else {

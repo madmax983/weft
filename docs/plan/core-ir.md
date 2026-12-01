@@ -9713,15 +9713,17 @@ Issue #148 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z148/`
   capture operand whose place has one value for its whole life, a function item
   (`item_source`): a local that the program writes one time only, with an item or a copy
   of a local with the same property, with no reference to it and no closure that shares
-  its cell and can write it (`item_only`); or a field `env.k` of the maker closure (a
-  `Kept` or `ByMove` capture that no body writes) whose source has the same property. The
+  its cell and can write it (`item_only`); or a field `env.k` of the maker closure, also
+  through upvar locals of a handled body or a clause in it (a `Kept` or `ByMove` capture
+  that no body writes) whose source has the same property. The
   closure body does not write the capture (`writes_capture_deep`: a closure that captures
   the place again counts only if it can write it). The analysis applies the item at the
   run of the closure, and `clause::note_value_dests` gives its row effects to the
   handlers.
 - HENV-SHADOW does not change: `henv_unknown` calls `plain_closures` with no `items`, so
   a closure that runs an item still has a handler environment that the facts do not know
-  (`a15_shadow`).
+  (`a15_shadow`). An escaping closure that runs a captured item (`a23_escape`) gets W0313
+  only, as in the old pipeline; main also gave W0301 at the later use.
 - Limit. A second write of the local, a reference to it, or a value that is not an item
   (a parameter, a result, a field) keeps each local effect (main has the same result).
 
