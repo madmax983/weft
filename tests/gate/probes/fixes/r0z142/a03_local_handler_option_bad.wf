@@ -1,0 +1,15 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+struct H { h: fn() }
+effect Give { fn give() -> Option<fn()> }
+fn usegive() { match give() { Some(g) => g(), None => () } }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle Give { fn give() { resume(Some(rep_log)) } } in { usegive() }
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

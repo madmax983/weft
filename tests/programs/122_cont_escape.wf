@@ -91,7 +91,7 @@ fn resume_value_in_task() / async {
         }
     } in {
         let f = give()
-        scope { s => s.spawn(|| print(f())); () }
+        scope { s => s.spawn(|| print(f())); () }   //~ old: W0314
         5
     }
     print(r)

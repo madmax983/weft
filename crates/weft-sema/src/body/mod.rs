@@ -1060,6 +1060,21 @@ struct HandlerFrame {
     frames: usize,
     /// The depth of `Lower::jumps` when the handled body starts.
     jumps: usize,
+    /// The depth of `Lower::sums` in the handled body: the summary of the
+    /// body is the last one.
+    sums: usize,
+}
+
+/// A call in a handled body whose callee can run a value that a clause of a
+/// local handler resumes with (issue #142).
+#[derive(Clone, Debug)]
+struct ResumeRun {
+    /// The node of the call.
+    node: NodeId,
+    /// The capability of the handler.
+    cap: CapId,
+    /// The local handlers around the node.
+    handlers: Vec<HandlerFrame>,
 }
 
 /// A local handler that an abort at a node can go to: a clause that does not
@@ -1422,6 +1437,13 @@ pub struct Lower<'p> {
     group_stores: BTreeSet<(usize, AdtId)>,
     /// The places that the `resume`s give, while a clause is lowered.
     resume_refs_pending: Vec<(CapId, Vec<PlaceId>)>,
+    /// The function values that the `resume`s of the clauses of the handler
+    /// behind each capability give to the handled computation (issue #142).
+    resumed_fns: BTreeMap<CapId, Vec<fnval::RowFn>>,
+    /// The calls in a handled body whose callee can run a value that a
+    /// clause of the handler resumes with. The handler resolves them after
+    /// its clauses (`Lower::resolve_resume_runs`, issue #142).
+    resume_runs_pending: Vec<ResumeRun>,
     /// The root places of the parameters of the function.
     param_bases: Vec<PlaceId>,
     /// The root place of what the references behind each reference parameter of
@@ -1594,6 +1616,8 @@ impl<'p> Lower<'p> {
             held_fns: Vec::new(),
             group_stores: BTreeSet::new(),
             resume_refs_pending: Vec::new(),
+            resumed_fns: BTreeMap::new(),
+            resume_runs_pending: Vec::new(),
             param_bases: Vec::new(),
             held_roots: BTreeMap::new(),
             held_of: BTreeMap::new(),
