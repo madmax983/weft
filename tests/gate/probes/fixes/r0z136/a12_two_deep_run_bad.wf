@@ -1,0 +1,21 @@
+// Issue #136 review: a value two calls deep from a parameter.
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+fn mk() -> fn() { rep_log }
+fn mkk() -> fn() -> fn() { mk }
+fn app(h: fn()) { h() }
+fn goD(f: fn() -> fn() -> fn()) { let m = f()
+    let g = m()
+    g() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        goD(mkk)
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

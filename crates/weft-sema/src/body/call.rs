@@ -1085,6 +1085,10 @@ impl Lower<'_> {
             .collect();
         let runs = self.callee_task_runs(f, &fn_pos);
         let mut arg_runs = Vec::new();
+        // The `once` closures that the call gets at two callback parameters
+        // (issue #136): the second one moves after the call node.
+        let mut given_vars = BTreeSet::new();
+        let mut again_given = Vec::new();
         // The callee can call a function argument with the places that it lends to it.
         let mut fns = Vec::new();
         for (i, av) in vals.iter().enumerate() {
@@ -1194,9 +1198,14 @@ impl Lower<'_> {
                 if !repeats && !task && !kept && plain_ret && self.prog.fns[f].decl.body.is_some() {
                     self.plain_runs.insert((n, root));
                 }
-                self.give_fn(n, &av.val, again, once);
+                if self.once_again(&av.val, &mut given_vars) {
+                    again_given.push((av.val.clone(), av.span));
+                } else {
+                    self.give_fn(n, &av.val, again, once);
+                }
             }
         }
+        self.item_arg_rets(call, a, node, &fns);
         for &j in &sig.effects.passthrough {
             if let Some((0, fp)) = vals.get(j).and_then(|v| v.val.fn_param) {
                 self.sum().passthrough.insert(fp);
@@ -1220,10 +1229,105 @@ impl Lower<'_> {
             self.run_access(&runs, arg_places, split)
         };
         self.arg_tasks(&runs, &arg_runs, &access, span);
-        for (v, sp) in &a.after {
+        for (v, sp) in a.after.iter().chain(&again_given) {
             self.consume(v, *sp);
         }
         fns
+    }
+
+    /// Returns true if `v` is a `once` closure that the call already gets at
+    /// another callback parameter (issue #136). `given` has the variables of
+    /// the `once` closures that the call gets.
+    fn once_again(&self, v: &Val, given: &mut BTreeSet<VarId>) -> bool {
+        let once = self
+            .fn_info(v)
+            .summary
+            .is_some_and(|s| self.closure_once_now(s));
+        match v.var {
+            Some(x) if once => !given.insert(x),
+            _ => false,
+        }
+    }
+
+    /// The callee can run what a call of a function argument returns (issue
+    /// #136): the body runs it (`EffectSig::ret_runs`), or a callee with no
+    /// body can, or a generic body gives it to a function value as a value of
+    /// a type parameter (`Lower::generic_rets`). The call runs it at its node.
+    fn item_arg_rets(
+        &mut self,
+        call: &ItemCall<'_>,
+        a: &ItemArgs,
+        node: &ItemNode,
+        fns: &[Option<super::fnval::RowFn>],
+    ) {
+        let (f, sig, ptys) = (call.f, &call.sig, &call.ptys);
+        let (n, roots) = (node.n, &node.roots);
+        let opaque = self.prog.fns[f].decl.body.is_none();
+        let generic: Vec<usize> = self
+            .generic_rets(sig, ptys)
+            .into_iter()
+            .filter(|(_, run, _)| *run)
+            .map(|(j, ..)| j)
+            .collect();
+        for j in 0..a.vals.len() {
+            let ret_fn = match ptys.get(j).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(ft)) => self.has_fn(&ft.ret),
+                _ => false,
+            };
+            let runs = sig.effects.ret_runs.contains(&j)
+                || (opaque && call.callback(j) && ret_fn)
+                || generic.contains(&j);
+            if !runs {
+                continue;
+            }
+            let given = Self::any_arg(&a.arg_places, roots);
+            match self.arg_ret(fns, ptys, &a.arg_places, j) {
+                Some(s) => self.apply_summary(n, s, roots::fn_arg(j), &given),
+                None => self.call_unknown(n, &given, (BTreeSet::new(), roots::STORED)),
+            }
+        }
+    }
+
+    /// The function parameters of a generic callee (signature `sig`, parameter
+    /// types `ptys` of the call) whose result the body sees as a value of a
+    /// type parameter, as in `f: fn() -> T`, while the call gives a type that
+    /// holds a function value (issue #136). The body cannot call that value
+    /// itself. Each has the parameter, true if the body can give the value to
+    /// a function value whose type names the type parameter (a carrier, as in
+    /// `Lower::carriers`), and true if the result of the callee names it.
+    pub(super) fn generic_rets(&self, sig: &FnSig, ptys: &[Ty]) -> Vec<(usize, bool, bool)> {
+        let mut out = Vec::new();
+        for (j, p) in sig.params.iter().enumerate() {
+            let Ty::Fn(ft) = &p.ty else {
+                continue;
+            };
+            if matches!(ft.ret, Ty::Fn(_)) {
+                continue;
+            }
+            let gs: Vec<u32> = (0..sig.generics.len())
+                .filter_map(|g| u32::try_from(g).ok())
+                .filter(|&g| super::flow::mentions(&ft.ret, g))
+                .collect();
+            if gs.is_empty() {
+                continue;
+            }
+            let held = match ptys.get(j).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(it)) => self.has_fn(&it.ret),
+                _ => false,
+            };
+            if !held {
+                continue;
+            }
+            let names = |t: &Ty| gs.iter().any(|&g| super::flow::mentions(t, g));
+            let run = ft.params.iter().any(&names)
+                || sig
+                    .params
+                    .iter()
+                    .enumerate()
+                    .any(|(k, q)| k != j && self.has_fn(&q.ty) && names(&q.ty));
+            out.push((j, run, names(&sig.ret)));
+        }
+        out
     }
 
     /// The carriers of parameter `i` of a callee with signature `sig`: the
@@ -1397,7 +1501,7 @@ impl Lower<'_> {
         } = a;
         // A returned function value does what the callee states about it.
         if let (Some(rf), Ty::Fn(fty)) = (&sig.effects.ret, self.inf.shallow(&ret)) {
-            let s = self.ret_summary(rf, &fty, &arg_places, fns);
+            let s = self.ret_summary(rf, &fty, &arg_places, (fns, ptys));
             out.summary = Some(s);
             out.ty = Ty::Fn(Arc::new(FnTy {
                 summary: Some(s),
@@ -1405,6 +1509,7 @@ impl Lower<'_> {
                 ..(*fty).clone()
             }));
         }
+        self.generic_result(call, &arg_places, fns, &ret, &mut out);
         self.result_places(call, &arg_places, recv_deps, node, &ret, &mut out);
         let no_body = self.prog.fns[f].decl.body.is_none();
         let flows = Flows {
@@ -1451,6 +1556,75 @@ impl Lower<'_> {
             out.caps.insert(super::caps::MADE);
         }
         out
+    }
+
+    /// A generic callee can return what a call of a function argument returns
+    /// as a value of a type parameter, as in `fn pick<T>(f: fn() -> T) -> T`
+    /// (`Lower::generic_rets`, issue #136). A call of the result can run that
+    /// value. The result also holds its capabilities.
+    fn generic_result(
+        &mut self,
+        call: &ItemCall<'_>,
+        arg_places: &[Vec<PlaceId>],
+        fns: &[Option<super::fnval::RowFn>],
+        ret: &Ty,
+        out: &mut Val,
+    ) {
+        let (sig, ptys) = (&call.sig, &call.ptys);
+        let held: Vec<usize> = self
+            .generic_rets(sig, ptys)
+            .into_iter()
+            .filter(|(.., in_ret)| *in_ret)
+            .map(|(j, ..)| j)
+            .collect();
+        if held.is_empty() || !self.has_fn(ret) {
+            return;
+        }
+        let mut sum = super::Summary::default();
+        for j in held {
+            let Some(r) = self.arg_ret(fns, ptys, arg_places, j) else {
+                sum.unknown = true;
+                sum.may_abort = true;
+                continue;
+            };
+            let ty = match ptys.get(j).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(ft)) => ft.ret.clone(),
+                _ => Ty::Error,
+            };
+            let v = Val {
+                ty,
+                summary: Some(r),
+                ..Val::default()
+            };
+            out.caps.extend(self.val_caps(&v));
+            let o = self.closures[r].clone();
+            sum.union(&o);
+        }
+        let Ty::Fn(fty) = self.inf.shallow(ret) else {
+            return;
+        };
+        if let Some(s) = out.summary {
+            self.closures[s].union(&sum);
+        } else {
+            // The result can also be another value of the type parameter:
+            // a call of it can do anything that its type allows, as for a
+            // result with no summary.
+            sum.unknown = true;
+            sum.may_abort = true;
+            sum.multi |= self.may_be_multi(fty.effects.as_deref());
+            sum.row.extend(fty.effects.iter().flatten().cloned());
+            let r = self.closures.len();
+            if sum.rets.is_empty() {
+                sum.rets.insert(r);
+            }
+            self.closures.push(sum);
+            out.summary = Some(r);
+            out.ty = Ty::Fn(Arc::new(FnTy {
+                summary: Some(r),
+                item: None,
+                ..(*fty).clone()
+            }));
+        }
     }
 
     /// Adds to the result of a call the function values that it can hold: the
@@ -2313,6 +2487,8 @@ impl Lower<'_> {
         let fn_pos: Vec<usize> = fns.iter().map(|f| f.0).collect();
         let runs = self.value_task_runs(callee, &fn_pos);
         let mut arg_runs = Vec::new();
+        let mut given_vars = BTreeSet::new();
+        let mut again_given = Vec::new();
         for (i, info, row, refs) in fns.clone() {
             // A value that the body does not know, or one that stores the argument, keeps it.
             if self.value_keeps(callee, i) {
@@ -2384,14 +2560,24 @@ impl Lower<'_> {
             }
             if let Some((_, v)) = fn_vals.iter().find(|(j, _)| *j == i) {
                 let v = v.clone();
-                let again = repeats.then(|| self.run_again(n, &v));
-                self.give_fn(n, &v, again, false);
+                // A `once` closure at a second parameter moves after the
+                // call node (issue #136).
+                if self.once_again(&v, &mut given_vars) {
+                    again_given.push((v, exprs.get(i).map_or(span, |e| e.span)));
+                } else {
+                    let again = repeats.then(|| self.run_again(n, &v));
+                    self.give_fn(n, &v, again, false);
+                }
             }
         }
         // A task of the value can run a function argument: the checks of a
         // spawn apply here (ADR 0006).
         let access = Self::any_access(&runs, arg_places);
         self.arg_tasks(&runs, &arg_runs, &access, span);
+        for (v, sp) in &again_given {
+            self.consume(v, *sp);
+        }
+        self.value_arg_rets(callee, a, n, &roots);
         // A value that the body does not know can start a task that runs a
         // function value that an argument holds.
         let unknown = callee.param.is_some()
@@ -2418,6 +2604,49 @@ impl Lower<'_> {
                 sum.unknown || !sum.params.is_empty()
             });
             self.reach(n, &given, again, (BTreeSet::new(), roots::STORED));
+        }
+    }
+
+    /// A call of a function value can run what a call of a function argument
+    /// returns (issue #136): a value that the body does not know can, and an
+    /// item whose body does (`EffectSig::ret_runs`). The call runs it at node
+    /// `n`.
+    fn value_arg_rets(&mut self, callee: &super::FnInfo, a: &ValueArgs, n: NodeId, roots: &[u32]) {
+        let unknown = callee.param.is_some()
+            || callee.summary.map_or_else(
+                || callee.item.is_none(),
+                |s| self.closures[s].unknown || !self.closures[s].params.is_empty(),
+            );
+        let mut items: Vec<FnId> = callee.item.into_iter().collect();
+        if let Some(s) = callee.summary {
+            items.extend(self.closures[s].items.iter().copied());
+        }
+        let by_pos: Vec<Option<super::fnval::RowFn>> = (0..a.arg_places.len())
+            .map(|i| {
+                a.fns
+                    .iter()
+                    .find(|(j, ..)| *j == i)
+                    .map(|(_, info, row, _)| (info.clone(), row.clone()))
+            })
+            .collect();
+        for &(i, ..) in &a.fns {
+            let ret_fn = match a.arg_tys.get(i).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(ft)) => self.has_fn(&ft.ret),
+                _ => false,
+            };
+            let runs = (unknown && ret_fn)
+                || items.iter().any(|&f| {
+                    self.sigs[f].effects.ret_runs.contains(&i)
+                        || (self.prog.fns[f].decl.body.is_none() && ret_fn)
+                });
+            if !runs {
+                continue;
+            }
+            let given = Self::any_arg(&a.arg_places, roots);
+            match self.arg_ret(&by_pos, &a.arg_tys, &a.arg_places, i) {
+                Some(s) => self.apply_summary(n, s, roots::fn_arg(i), &given),
+                None => self.call_unknown(n, &given, (BTreeSet::new(), roots::STORED)),
+            }
         }
     }
 

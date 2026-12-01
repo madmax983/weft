@@ -53,6 +53,7 @@ pub fn compare(old: &EffectSig, ir: &EffectSig) -> Vec<&'static str> {
         passthrough,
         lent,
         ret,
+        ret_runs,
         stores,
         reaches,
         reach_given,
@@ -101,6 +102,7 @@ pub fn compare(old: &EffectSig, ir: &EffectSig) -> Vec<&'static str> {
     part("passthrough", *passthrough == ir.passthrough);
     part("lent", *lent == ir.lent);
     part("ret", *ret == ir.ret);
+    part("ret_runs", *ret_runs == ir.ret_runs);
     part("stores", *stores == ir.stores);
     part("reaches", *reaches == ir.reaches);
     part("reach_given", *reach_given == ir.reach_given);

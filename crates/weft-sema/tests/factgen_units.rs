@@ -1238,6 +1238,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // The `Copy` node of a `handle` whose clauses can run more than once
         // (plan stages F15, F16): `Post` runs again after it.
         "live" | "handle copy" => (&["cfg_edge", "rebound_at"], &[]),
+        // A `once` closure that one call gets two times (`once_twice`): the
+        // first node moves it, and the second one uses it (issue #136).
+        "moved twice" => (&["cfg_edge", "moved_at", "uses"], &[]),
         "unwind continuation" | "goto" | "unreachable" | "resume frame end" | "scope frame end" => {
             (&["cfg_edge"], &[])
         }

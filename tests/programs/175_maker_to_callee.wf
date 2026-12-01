@@ -18,7 +18,9 @@ fn callee_gives_back() {
     let t = begin(2)
     let g = gives_back(|| || rollback(t))   //~ W0601
     print(1)
-}
+    // Issue #136: the old pipeline also knows that `g` holds the linear
+    // closure that the maker returns, and that `g` goes out of scope here.
+}   //~ old: W0601
 
 // A maker of a plain closure.
 fn plain() {
