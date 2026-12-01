@@ -24,6 +24,12 @@ use crate::program::{EffectDef, GivenPlace, LentPlace, RetFn, SigPlace};
 /// definition: it looks only at the type arguments.
 const FN_SLOT_BUDGET: usize = 256;
 
+/// The number of nested type definitions that [`Lower::fn_slots`] opens on
+/// one path. A type such as `P<T> { inner: Option<Box<P<(T, T)>>> }` doubles
+/// its size at each level. Below this depth the walk looks only at the type
+/// arguments.
+const FN_SLOT_DEPTH: usize = 8;
+
 /// What a function value can be. The default value is a value that the body does not know.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct FnInfo {
@@ -578,17 +584,17 @@ impl Lower<'_> {
     pub(super) fn fn_slots(&self, t: &Ty) -> Vec<Arc<FnTy>> {
         let mut out = Vec::new();
         let mut budget = FN_SLOT_BUDGET;
-        self.fn_slots_in(t, (&mut Vec::new(), &mut budget), &mut out);
+        self.fn_slots_in(t, (&mut Vec::new(), &mut budget, 0), &mut out);
         out
     }
 
-    /// `fn_slots` with the types that the walk has opened and the number of
-    /// definitions that it can still open ([`FN_SLOT_BUDGET`]). The walk does
-    /// not open a type two times.
+    /// `fn_slots` with the types that the walk has opened, the number of
+    /// definitions that it can still open ([`FN_SLOT_BUDGET`]) and the depth
+    /// ([`FN_SLOT_DEPTH`]). The walk does not open a type two times.
     fn fn_slots_in(
         &self,
         t: &Ty,
-        (seen, budget): (&mut Vec<Ty>, &mut usize),
+        (seen, budget, depth): (&mut Vec<Ty>, &mut usize, usize),
         out: &mut Vec<Arc<FnTy>>,
     ) {
         match self.inf.shallow(t) {
@@ -599,20 +605,24 @@ impl Lower<'_> {
             }
             Ty::Tuple(xs) => {
                 for x in &xs {
-                    self.fn_slots_in(x, (seen, budget), out);
+                    self.fn_slots_in(x, (seen, budget, depth), out);
                 }
             }
-            Ty::Array(x, _) | Ty::Ref(x) => self.fn_slots_in(&x, (seen, budget), out),
+            Ty::Array(x, _) | Ty::Ref(x) => self.fn_slots_in(&x, (seen, budget, depth), out),
             Ty::Adt(a, args) => {
+                // A type that cannot hold a function value has no slot.
+                if !self.has_fn(&Ty::Adt(a, args.clone())) {
+                    return;
+                }
                 let at = Ty::Adt(a, args.clone());
                 if seen.contains(&at) {
                     return;
                 }
-                if *budget == 0 {
+                if *budget == 0 || depth >= FN_SLOT_DEPTH {
                     // The type arguments are a finite tree: a function type
                     // in them is a slot of the value.
                     for x in &args {
-                        self.fn_slots_in(x, (seen, budget), out);
+                        self.fn_slots_in(x, (seen, &mut 0, depth), out);
                     }
                     return;
                 }
@@ -630,7 +640,7 @@ impl Lower<'_> {
                     crate::program::AdtKind::Extern { .. } => args,
                 };
                 for x in &tys {
-                    self.fn_slots_in(x, (seen, budget), out);
+                    self.fn_slots_in(x, (seen, budget, depth + 1), out);
                 }
             }
             _ => {}
