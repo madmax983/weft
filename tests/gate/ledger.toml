@@ -12953,3 +12953,24 @@ files = [
 ]
 reason = "issue #136: `go2` runs the value that `mk()` returns through the unknown `f`. The old inference has it in `passthrough`, `ret_runs` (the new part), `reaches` and `reach_repeats` (an unknown value also runs the stored values), and marks the function and its callers `pins` (a run of a value that the body does not follow), as main's old inference does for the same body. The `ir` summary has the runs in its part `runs`, and no check of the `ir` pipeline reads these parts from the signature"
 stage = "issue #136"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zw0705x/a04_nested_return_bad.wf"]
+codes = ["W0705"]
+reason = "issue #140: `mk` returns `Some(work)` and `runo` runs the value in the `Option` under the local clause that clears `v`. The old lowering now follows the value in the result: W0301 (main: no error, and the run faults). The `ir` pipeline gives the same W0301 and also W0705 at the deep positions, which the old lowering does not check (stage R0z W0705X). Rejected in both"
+stage = "issue #140"
+
+[[entry]]
+class = "sig"
+parts = ["ret", "stores", "pins", "repeats", "ret_refs"]
+files = ["tests/gate/probes/fixes/r0h/rv1_f44_param_back_put_op.wf"]
+reason = "issue #140: the parts `stores`, `pins`, `repeats` and `ret_refs` differ as in the entry of stage R0k for this probe (the copy of a callee at a call that a local handler serves). Also `s` returns a struct `H` with a function value in a field. The old inference now states the values that the result can hold in its part `ret` (the values that the body stores, here `noop` and the value that the clause puts into `h.f`), so a caller runs them where it calls a value that it takes out of the result. The `ir` summary has the values of the result in its own parts, and no check of the `ir` pipeline reads `ret` from the signature. Rejected in both"
+stage = "issue #140"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zo97b/r3_t4i_rc_item_quiet_ok.wf"]
+reason = "issue #140: `mkrc()` returns an `Rc<S>` whose field holds `noisy`. The old lowering now follows the value in the result: the call `quiet(g)` of the value that the body takes out of it runs `noisy` at that node, under the local clause that clears `v`. But `quiet` runs its argument inside its own `handle Log`, and the old lowering does not see that: it gives the same false W0301 on main for `quiet(noisy)` and for `S { f: noisy }` or `Rc.new(S { f: noisy })` built in the body. So the value from the result now behaves as a value that the body stores. The `ir` pipeline accepts it"
+signed_by = "review agent, issue #140 (independent): r3_t4i is clean; `quiet` runs its argument inside its own `handle Log`, so `noisy`'s `log` never reaches the `v.clear()` clause of `outer`; the old lowering does not see that and gives the same false W0301 on the base binary for `quiet(noisy)`, `S { f: noisy }` and `Rc.new(S { f: noisy })` built locally, so the fix only makes the value from `mkrc()` behave like a locally stored one; base old 0 errors, changed old false W0301, ir 0 errors on both builds; oracle seeds 1-4 x workers 1,2,4,8: 64/64 clean over the probe and the three local variants; twin `fn quiet(f: fn()) { f() }`: base old 0 errors (the #140 miss), changed old W0301, ir W0301 on both builds, oracle fault 16/16 (dangling reference)"
+stage = "issue #140"
