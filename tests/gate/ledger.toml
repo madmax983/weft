@@ -12977,3 +12977,37 @@ files = ["tests/programs/227_generic_arg_results.wf"]
 codes = ["W0301"]
 reason = "issue #139, the corpus program of the fix: the `ir` pipeline gives W0301 in `late_bad`, `some_bad`, `box_bad` and `through_bad`. The old pipeline gives it only in `late_bad` and `through_bad` (issue #136); it does not follow a function value in an `Option` or a struct result (issue #140, the `old:` markers). Rejected in both"
 stage = "issue #139"
+
+# Issue #144 (the `ir` pipeline, docs/plan/core-ir.md "Issue #144 as built"): a
+# run of a parameter with `result` false runs the value only
+# (`transfer::param_fns`). A function with no body and code of a caller run
+# what the value gives back too.
+[[entry]]
+class = "sig"
+parts = ["named", "reaches"]
+files = [
+    "tests/gate/probes/fixes/r0z120/d03_callee_gives_back_run_result_item_bad.wf",
+    "tests/gate/probes/fixes/r0z120/d04_fail_run_result_item_bad.wf",
+]
+reason = "issue #144: `mk(f0)` runs `f0` only; it gives back `work` (or `bad`) and does not run it. The `ir` row of `outer` no longer has the effect of the result at the call of `mk`: the call `k()` in the local handler performs it, and the local clause handles it. The old inference runs the result at the call of `mk` (`RetFn::param_rets`). The program is rejected in both, with the same codes (W0301 at `k()`, W0302)"
+stage = "issue #144"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z144/a03_code_of_caller_bad.wf",
+    "tests/gate/probes/fixes/r0z144/c02_code_no_run_ok.wf",
+]
+codes = ["W0301", "W0314"]
+reason = "issue #144: `give(g, f)` gives `f` to code of a caller (`g`). The `ir` pipeline applies code of a caller in the worst way (ADR 0006): it can run each value that it gets, and now also what the value gives back (`rep_log`), on another thread. So the clause of the local handler of `outer` can run on another task: W0314 at the call. Before, the result ran as plain code at the call (the caller applied each run of a parameter with what it gives back): W0301. The old pipeline gives W0301. `a03` faults (the code runs `rep_log` after the reference); `c02` does not run it, a false error in both pipelines, as on main (W0301 there)"
+stage = "issue #144"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = [
+    "tests/gate/probes/fixes/r0z144/a03_code_of_caller_bad.wf",
+    "tests/gate/probes/fixes/r0z144/c02_code_no_run_ok.wf",
+]
+reason = "issue #144, as the `changed` entry above: code of a caller can run what `mk` gives back (`rep_log`) on another thread, so the `ir` row of `outer` names `main.Log` at the call of `give`. The old inference handles the run in the local handler"
+stage = "issue #144"

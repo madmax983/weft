@@ -234,29 +234,45 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                 tasks: Vec::new(),
                 no_body: true,
             };
-            join_run(
-                &mut inf.runs,
-                &Run {
-                    param: u(i),
-                    capture: false,
-                    result: false,
-                    many: true,
-                    seq: true,
-                    seq_loop: true,
-                    task_seq: true,
-                    task: true,
-                    how,
-                    args: args.clone(),
-                    multi: fn_multi(tys, t),
-                    maybe: false,
-                    then: true,
-                    after: std::collections::BTreeSet::new(),
-                    during: super::summary::Wait::default(),
-                    via_only: false,
-                    via: Vec::new(),
-                    handled: std::collections::BTreeSet::new(),
-                },
-            );
+            // The code can run what the value gives back too: a run of the
+            // result of the parameter (issue #144). A run with `result`
+            // false runs the value only.
+            // A value whose result has no function part gives back no value
+            // to run.
+            let results = match tys.try_get(t) {
+                Some(weft_ir::Ty::Fn(f)) => {
+                    crate::props::ir_has_fns(tys, f.ret) || tys.mentions_param(f.ret)
+                }
+                _ => true,
+            };
+            for result in [false, true] {
+                if result && !results {
+                    continue;
+                }
+                join_run(
+                    &mut inf.runs,
+                    &Run {
+                        param: u(i),
+                        capture: false,
+                        result,
+                        how: how.clone(),
+                        many: true,
+                        seq: true,
+                        seq_loop: true,
+                        task_seq: true,
+                        task: true,
+                        args: args.clone(),
+                        multi: fn_multi(tys, t),
+                        maybe: false,
+                        then: true,
+                        after: std::collections::BTreeSet::new(),
+                        during: super::summary::Wait::default(),
+                        via_only: false,
+                        via: Vec::new(),
+                        handled: std::collections::BTreeSet::new(),
+                    },
+                );
+            }
             inf.ret_fns.insert(RetFn::Param(u(i)));
         }
     }
