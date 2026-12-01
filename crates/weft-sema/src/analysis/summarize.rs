@@ -912,7 +912,8 @@ fn fn_parts_of(
         // values of the argument and what their runs give back
         // (`transfer::with_results`).
         FnVal::Param(i) | FnVal::ParamResult(i) => RetFn::Param(*i),
-        FnVal::Capture(k) => RetFn::Capture(*k),
+        // The values of the capture and what their runs give back.
+        FnVal::Capture(k) | FnVal::CaptureResult(k) => RetFn::Capture(*k),
         FnVal::Unknown => RetFn::Unknown,
     };
     for (st, v) in values {

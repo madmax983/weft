@@ -635,6 +635,7 @@ pub(super) fn inert_value(cx: &Cx<'_>, v: &FnVal) -> bool {
         | FnVal::Param(_)
         | FnVal::ParamResult(_)
         | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
         | FnVal::Unknown => return false,
     };
     inert_summary(sum)

@@ -55,6 +55,11 @@ pub enum FnVal {
     /// summary of the closure (its interface): the run node of the closure
     /// runs the value of the capture (part `runs`).
     Capture(u32),
+    /// The result of a run of a value of capture `k` (`let h = f()` in a
+    /// closure body that captures `f`): a value that a run of the value of
+    /// the capture gives back. A run of it is a run of the result, not of
+    /// the capture (issue #147), as [`FnVal::ParamResult`] for a parameter.
+    CaptureResult(u32),
     /// A value that the analysis does not know: code of a caller.
     Unknown,
 }
