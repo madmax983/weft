@@ -1,0 +1,5 @@
+// 159 probe (f3): `h` spawns the closure two times in one scope. Both tasks run `f`, and `f` writes through `u`.
+fn y(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) {
+    h(|| f(u))
+}
+fn main() { let x = [3, 4, 5]; y(&x, |q| { q.push(9); q.clear() }, |k| scope { s => s.spawn(k); s.spawn(k); () }) }

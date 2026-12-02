@@ -3243,6 +3243,7 @@ pub fn call(
             args,
             (&plain, &ifaces),
             (&spans, at, origin, &callee),
+            shared_frame(&out),
         )?;
         frames
     } else if tasks {
@@ -3279,6 +3280,7 @@ pub fn call(
             args,
             (&plain, &ifaces),
             (&spans, at, origin, &callee),
+            shared_frame(&out),
         )?;
     }
     // The results that the callee holds across code of a caller (part
@@ -4765,6 +4767,18 @@ fn nested_slots(
     Some(out)
 }
 
+/// The frame root of the callee of an item call that its tasks share
+/// (issue #159, [`call_tasks`]): only if the call runs no code of a
+/// caller (but a stand-in, `Applied::stand_in`: the values that it stands
+/// for apply too). Code of a caller changes each place that it gets in the
+/// worst way, also a place of the frame that only the environment of a
+/// value reaches. A caller that knows the code checks the frame.
+fn shared_frame(out: &transfer::CallOut) -> Option<PlaceId> {
+    out.sigma
+        .frame
+        .filter(|_| out.apps.iter().all(|a| !a.code || a.stand_in))
+}
+
 /// The function values that a callee runs as tasks, at the task nodes
 /// of a call (`docs/ir.md` 6.7, plan stage F19; OR7, V126, V127, V132).
 ///
@@ -4788,6 +4802,9 @@ fn nested_slots(
 ///   `TaskHow::reads`);
 /// - the end (`joined_at`).
 ///
+/// `frame` is the frame root of the callee of a call of an item that the
+/// tasks of the call share ([`shared_frame`], issue #159).
+///
 /// The values of the interface of the body that these values of `with` run
 /// (`ifaces`) go to `Em::task_with`: the how of the value of the task in the
 /// summary of the body gets them (plan stage R0z Z9c-A, C1).
@@ -4805,6 +4822,7 @@ fn call_tasks(
     args: &[Operand],
     (plain, ifaces): (&PlainPlaces, &IfaceValues),
     (spans, at, origin, callee): (&[Span], Span, weft_ir::Span, &str),
+    frame: Option<PlaceId>,
 ) -> R {
     let task_nodes = std::mem::take(&mut em.task_nodes);
     let body = em.body;
@@ -4936,14 +4954,25 @@ fn call_tasks(
                 }
             }
         }
+        // The frame of the callee of the call (issue #159:
+        // `fn y(.., h: fn(fn())) { let s = [u]; let r = &s; h(|| f(r)) }`)
+        // is no frame of the task: the tasks of the call share it, as they
+        // share a place of the body. Each other frame is of a callee that
+        // the task runs: the task has its own. As for `shared_frame`, a
+        // task that runs code of a caller does not share it.
+        let call_frame = frame
+            .filter(|_| mine.iter().all(|a| !a.code || a.stand_in))
+            .and_then(|r| em.facts.places.get(r.index()).map(|i| i.root));
         let roots = &*em.roots;
         let shared = |q: PlaceId| {
-            em.facts.places.get(q.index()).is_none_or(|i| {
-                !matches!(
-                    roots.role(i.root),
-                    Some(super::alpha::Role::Caller | super::alpha::Role::Frame(_))
-                )
-            })
+            em.facts
+                .places
+                .get(q.index())
+                .is_none_or(|i| match roots.role(i.root) {
+                    Some(super::alpha::Role::Caller) => false,
+                    Some(super::alpha::Role::Frame(_)) => Some(i.root) == call_frame,
+                    _ => true,
+                })
         };
         let (writes, reads) = places_since(em.facts, marks, shared);
         em.facts.task_writes.extend(writes.iter().map(|&q| (t, q)));
@@ -5288,6 +5317,7 @@ fn value_run(
                 args,
                 (&plain, &ifaces),
                 (&spans, at, origin, &label),
+                None,
             )?;
             frames
         }

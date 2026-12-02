@@ -13393,3 +13393,74 @@ files = ["tests/gate/probes/fixes/r0zc16/d05_same_code_moved_bad.wf"]
 codes = ["W0405"]
 reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR. It gives the W0405 of the old pipeline at 29:61 (the race through an `Rc` handle; RC-RACE, PR #163) and the W0405 of ADR 0006 at `give` (12:5, as `w01_uncalled_borrow_ok`). The program stays rejected and races"
 stage = "R0zrm guards"
+
+# Issue #159 (Phase R removal): the tasks of a call share the frame of its callee.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a06_ref_copy_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a07_two_levels_read_after_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a08_three_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a09_local_closure_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a10_own_vec_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_bad.wf",
+]
+codes = ["W0403", "W0405"]
+reason = "issue #159: `h` spawns the closure of `y` two times, and `f` writes through a reference that the closure gives it. The old pipeline rejects in `y` by the worst way of the code of a caller (W0405, W0403 at the run of `h`). The `ir` pipeline checks the whole program: it gives W0405 at the call of `y` in its caller, where it knows `f` and `h` (the two tasks share the frame of `y`, or the place of the caller). No W0403: the `ir` pipeline gives W0403 only for a `fork` branch it knows. Each program stays rejected and races"
+stage = "R0zrm 159"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-159/a03_held_depth1_bad.wf"]
+codes = ["W0405"]
+reason = "issue #159: the old pipeline and the `ir` pipeline both give W0405 and W0403 in `y`. The `ir` pipeline also gives W0405 at the call of `y` in `main`: the two tasks of `h` write the frame of `y` (`slot`). The program stays rejected and races"
+stage = "R0zrm 159"
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/235_twin_tasks_frame.wf"]
+codes = ["W0403", "W0405"]
+reason = "issue #159: as the probes of r0zrm-159. The old pipeline rejects `y_two` and `y_own` by the worst way of the code of a caller; the `ir` pipeline gives W0405 at the calls that give a writing `f` and an `h` that spawns two tasks, and accepts the clean twins"
+stage = "R0zrm 159"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a04_one_task_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a05_seq_runs_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_one_task_ok.wf",
+]
+codes = ["W0403", "W0405"]
+reason = "issue #159: clean twins. In a01, a02 and a12_frame_write_ok the two tasks of `h` only read; in a04 and a12_frame_write_one_task `h` spawns one task; in a05 `h` runs the closure two times in sequence and starts no task. The old W0405/W0403 come from the worst way of the code of a caller in `y`; the `ir` pipeline checks the values at the caller. The runs are clean"
+signed_by = "review agent, stage R0zrm 159 (independent): I read each program and judge it clean. In a01, a02 and a12_ok the two tasks of `h` only read. In a04 and a12_one_task `h` spawns one task. In a05 `h` runs the closure in sequence and starts no task. The oracle is clean on 9/9 runs each (seeds 1-3 x workers 1-3). The old pipeline's W0403/W0405 come from the worst-way modular view of `f` and `h` in `y`, so they are false positives for these whole programs. The new IR pipeline accepts all six, and it rejects every bad twin."
+stage = "R0zrm 159"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "lent", "tasks", "task_runs", "pins", "repeats"]
+files = [
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a03_held_depth1_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a04_one_task_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a05_seq_runs_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a06_ref_copy_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a07_two_levels_read_after_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a08_three_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a09_local_closure_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a10_own_vec_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a11_main_inline_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_one_task_ok.wf",
+    "tests/programs/235_twin_tasks_frame.wf",
+]
+reason = "issue #159: passthrough, lent, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13 for each file); the `ir` summary has them in `runs`. pins: the old inference pins a function that gives a closure to code of a caller that can run it as a task; the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS, `summarize::task_pins`). The callers check the tasks with the values that they give"
+stage = "R0zrm 159"
