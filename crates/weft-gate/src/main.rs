@@ -13,7 +13,7 @@
 //! weft-gate oracle-run --base DIR --path PATH [--from K] [--runs K] [--limit-ms MS]
 //!                      [--max-steps N] [--max-memory MB] [--engine ast|ir] [--observe]
 //! weft-gate run --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
-//!               [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline]
+//!               [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline] [--live-old]
 //! weft-gate thir --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
 //!                [--repo DIR] [--probes DIR]
 //! weft-gate ir-build --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
@@ -86,7 +86,9 @@
 //! must exist) or `target/gate/baseline-tier2.jsonl` (if it exists). A
 //! difference is a blocker. `--write-baseline` writes the old records to that
 //! file and does not compare them. Write a baseline with a release build: a
-//! debug build can give timeouts. In tier 2 an `open` program with no ledger
+//! debug build can give timeouts. On tier 1 the `old` records come from the
+//! committed baseline by default (the old pipeline does not run, Phase R
+//! removal); `--live-old` (and `--write-baseline`) runs the old pipeline. In tier 2 an `open` program with no ledger
 //! entry does not block (`weft_gate::report::Policy::for_tier`).
 //!
 //! `thir` runs test D0 (plan stage T3, `weft_gate::thir`) on each program of
@@ -176,7 +178,7 @@ const USAGE: &str = "usage:
   weft-gate fact-oracle --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N] [--limit SECONDS]
                         [--max-steps N] [--max-memory MB] [--repo DIR] [--probes DIR]
   weft-gate run --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
-                [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline]
+                [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline] [--live-old]
   weft-gate thir --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
                  [--repo DIR] [--probes DIR]
   weft-gate ir-build --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
@@ -224,6 +226,7 @@ struct Flags {
     groups: Option<String>,
     report: Option<PathBuf>,
     write_baseline: bool,
+    live_old: bool,
     observe: bool,
     fact_oracle: bool,
     rejudge: bool,
@@ -270,6 +273,7 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
     let mut groups = None;
     let mut report = None;
     let mut write_baseline = false;
+    let mut live_old = false;
     let mut observe = false;
     let mut fact_oracle = false;
     let mut rejudge = false;
@@ -321,6 +325,7 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
             "--groups" => groups = Some(value()?.clone()),
             "--report" => report = Some(PathBuf::from(value()?)),
             "--write-baseline" => write_baseline = true,
+            "--live-old" => live_old = true,
             "--observe" => observe = true,
             "--fact-oracle" => fact_oracle = true,
             "--rejudge" => rejudge = true,
@@ -399,6 +404,7 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
         groups,
         report,
         write_baseline,
+        live_old,
         observe,
         fact_oracle,
         rejudge,
@@ -552,6 +558,7 @@ fn run_gate(flags: &Flags) -> Result<bool> {
         limit: flags.limit.map_or(snapshot::LIMIT, Duration::from_secs),
         policy: report::Policy::for_tier(tier),
         baseline: !flags.write_baseline,
+        live_old: flags.live_old || flags.write_baseline,
     };
     let out = flags
         .report
