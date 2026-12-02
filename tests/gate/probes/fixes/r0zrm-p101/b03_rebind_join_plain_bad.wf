@@ -1,0 +1,12 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let v = Vec.new()
+    v.push(1)
+    let a = &w[0]
+    let s1 = || { a = &v[0] }
+    let s2 = || w.push(3)
+    let f = if w.len() > 5 { s1 } else { s2 }
+    let g = || { f(); print(a) }
+    g()
+}

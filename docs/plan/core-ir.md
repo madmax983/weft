@@ -9727,6 +9727,47 @@ Issue #148 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z148/`
 - Limit. A second write of the local, a reference to it, or a value that is not an item
   (a parameter, a result, a field) keeps each local effect (main has the same result).
 
+R0zrm P101 as built (the `ir` pipeline; Phase R removal, family P101 W0301 of
+`holes89.tsv`; probes `tests/gate/probes/fixes/r0zrm-p101/`). Each hole below was in scope,
+accepted by the `ir` pipeline, rejected by the old pipeline, and faulted under the oracle.
+
+- Seeds part by part (`a01`..`a04`). An S-direct seed (stage RCODE-P1) went only to a
+  parameter of function type. A parameter whose type holds function values in its parts
+  and no reference (an `Option`, a tuple, a struct, a `Vec` of function values,
+  `transfer::fns_param`) now gets a seed too: the function values of each part of the
+  argument (`transfer::seed_tree`). `Handlers::param_seeds` is a `Tree` with function
+  values only, and `emit_closure` joins it into the entry value of the parameter. So
+  `g(S { o: reader, k: writer })` runs `o` as the reader only (`a14`). A parameter whose
+  type holds a reference keeps no seed: the seed does not map the `Param` root of the
+  reference (`f_tuple_bad` lost its W0301 with a seed).
+- Weak rebind (`b01`..`b05`). A run node whose callee has more than one function value,
+  or a run of a summary with more than one value (`Applied::alt`), runs each value on
+  some paths only. A capture that one of them rebinds keeps its old value too: the
+  analysis joins the new value (`st.add`), and the facts add the new places at `Ret` with
+  no `rebound_at` (`templates::whole_weak`). Before, `let f = if c { s1 } else { s2 };
+  f()` with `s1` that rebinds `a` killed the loan of `a` on the path of `s2` too.
+- A run after a `multi` perform (`c01`). `Cycles::after` has the blocks that the walk of
+  the spliced graph reaches from the successors of a node that waits at a `multi`
+  operation (the re-entry nodes of a local handler, up to the end of its handled body,
+  and the rows of a handler of a caller). A run in such a block (or in a body whose site
+  is such a block) is `seq_loop`, so a task run there is `task_seq` and the caller applies
+  it two times. The blocks before the perform stay out (review round 3 of Z9a, B2:
+  `c12_multi_task_before_ok`).
+- Not in this stage. `i94/rev1/sr/d04_formd_block_fault` is Form D (a closure in a kept
+  cell of a frame that ended, `weft-work/i94/issue-form-d.md`); the fix waits for the
+  FORMD decision. `o97b/review3/red/a2_widen2_unknown_direct_bad` closes with stage
+  WIDEN32 (PR #131).
+- Limits. A run of a summary with one value on some paths only (`Run::maybe`), and code
+  of a caller that gets the value (`Run::via_only`), still rebind strongly, as on main.
+  A `Vec` seed joins the values of all elements (the domain has one value for the items),
+  so `let x = xs[0]; x()` with a reader at index 0 and a writer at index 1 gets a W0301
+  (`review-a/v01`); main accepts it, and main and the old pipeline reject the same program
+  with a local `Vec` in place of the parameter. A handler of a caller that resumes one
+  time only still makes the run after its declared `multi` operation a run again (as for
+  a plain run on main). Holes that stay, as on main: a closure with two call sites (not
+  S-direct), an S-via seed of an aggregate, a body that is not plain, a parameter that
+  holds a reference, and an argument closure that performs.
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:

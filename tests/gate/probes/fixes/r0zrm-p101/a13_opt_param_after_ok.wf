@@ -1,0 +1,6 @@
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |x: Option<fn()>| { let r = &w[0]; print(r); match x { Some(k) => k(), None => {} } }
+    g(Some(|| w.push(3)))
+}
