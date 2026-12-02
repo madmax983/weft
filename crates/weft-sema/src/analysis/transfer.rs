@@ -3077,6 +3077,12 @@ struct Apps {
     /// [`super::reentry::self_code`]), while the node applies the closure
     /// that the code of the parameter gets.
     self_code: Option<super::reentry::SelfCode>,
+    /// The next application is a run of a part `runs` of a summary
+    /// ([`apply_runs`], stage HELD-NESTED): its places are the places of
+    /// the arguments of that run, so code of a caller gets the places that
+    /// the references there point into too (`Held`). [`apply_value_at`]
+    /// takes it.
+    run_args: bool,
 }
 
 /// A part of [`Apps::reached`]: the first index and the index after the last.
@@ -4950,6 +4956,16 @@ fn note_param_seed(cx: &mut Cx<'_>, c: weft_ir::ClosureId, k: u32, fns: BTreeSet
     cx.hx.param_seeds.entry((c, k)).or_default().extend(fns);
 }
 
+/// True if a `handle` of program `p` serves `Async` (stage HELD-NESTED):
+/// then a clause of a user can run where a body performs `Async`.
+fn async_handled(p: &weft_ir::Program, tys: &TyTable) -> bool {
+    p.handlers.iter().any(|h| {
+        tys.effects()
+            .get(h.effect.index())
+            .is_none_or(|e| e.identity == "Async" || e.name == "Async")
+    })
+}
+
 /// S-via (stage RCODE-P1): for each run of `runs` that gives its value to
 /// code of the caller (`Run::via`), each closure of that code gets the
 /// values of the run as the seed of the argument of the `via` entry.
@@ -6488,6 +6504,7 @@ fn apply_runs(
                 .kids
                 .get_mut(depth + 2)
                 .and_then(|k| k.replace(BTreeSet::new()));
+            apps.run_args = true;
             let applied = apply_value(
                 cx,
                 r,
@@ -6942,6 +6959,7 @@ fn apply_value_at(
             "a chain of function values that run each other deeper than 1024 (stage F12; the limit of the resources of plan stage R0z Z10)",
         ));
     }
+    let run_args = std::mem::take(&mut apps.run_args);
     apps.deep |= depth > SHALLOW_DEPTH;
     if apps.deep && apps.reached.len() > DEEP_ASKS {
         return Err(AlphaError::Later(
@@ -6994,8 +7012,23 @@ fn apply_value_at(
                 Given::Opaque(_, multi) => {
                     // The parameters of the value are not known: one
                     // parameter stands for each place that the run gets.
+                    // Stage HELD-NESTED: for the places of the arguments of
+                    // a run of a summary (`Apps::run_args`), the parameter
+                    // is a reference to a value that holds references. So
+                    // the code gets the places that the references at the
+                    // given places point into too (`Held`, σ `helds` of
+                    // `apply::opaque_sigma`), as a run with the arguments
+                    // does (`f(r)` with `r: &Vec<&Vec<u64>>`). Other places
+                    // (what the arguments of code of a caller reach) can be
+                    // places of the environment of a closure, whose
+                    // pointees the code cannot reach as data.
                     let any = cx.tys.unit();
-                    let t = cx.tys.intern(Ty::Ref(any));
+                    let t = if run_args {
+                        let inner = cx.tys.intern(Ty::Ref(any));
+                        cx.tys.intern(Ty::Ref(inner))
+                    } else {
+                        cx.tys.intern(Ty::Ref(any))
+                    };
                     let mut summary =
                         super::unknown::code_of_caller(cx.tys, &[t], fn_ret, row.as_deref());
                     summary.multi = multi;
@@ -7460,7 +7493,16 @@ fn apply_value_at(
             // The closure performs nothing, also through a callee: a clause of
             // the maker could change a capture while it runs (review of
             // RCODE-P1).
-            let quiet = summary.performs.is_empty();
+            // Stage HELD-NESTED: a closure with a scope inside performs
+            // `Async` (its spawns and the wait of the scope). If no
+            // `handle` of the program serves `Async`, the runtime handles
+            // these operations, and no clause runs while the closure runs.
+            // The tasks of the closure must end in its run (no part
+            // `tasks`).
+            let quiet = summary.performs.is_empty()
+                || (summary.tasks.is_empty()
+                    && summary.performs.iter().all(|pf| pf.effect == "Async")
+                    && !async_handled(cx.p, cx.tys));
             if let (false, Given::Args(args), true) =
                 (made, given, quiet && cx.hx.seed_ok.0.contains(c))
             {

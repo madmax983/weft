@@ -1,0 +1,10 @@
+// heldnested probe: an item clears `v` two steps behind its argument while `a` is live.
+fn clr(sl: &Vec<&Vec<&Vec<u64>>>) { sl[0][0].clear() }
+fn y(v: &Vec<u64>) {
+    let s0 = [v]
+    let s1 = [&s0]
+    let a = v.get(0)
+    clr(&s1)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w) }

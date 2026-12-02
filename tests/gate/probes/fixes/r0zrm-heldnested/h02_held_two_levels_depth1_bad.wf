@@ -1,0 +1,10 @@
+// heldnested probe (h2): h01 with two levels of held references (a slot of slots).
+fn y(v: &Vec<u64>, f: fn(&Vec<&Vec<&Vec<u64>>>), h: fn(fn())) {
+    let s0 = [v]
+    let s1 = [&s0]
+    let r = &s1
+    let a = v.get(0)
+    h(|| f(r))
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |sl| sl[0][0].clear(), |k| k()) }

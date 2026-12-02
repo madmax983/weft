@@ -1,0 +1,9 @@
+// heldnested probe (clean twin of s02): the reference is into another Vec, and the task only reads `v`.
+fn par7(f: fn(), n: u64) { scope { s => s.spawn(f); () }; print(n) }
+fn main() {
+    let v = [1, 2, 3]
+    let u = [7]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &u[0]; par7(f, 1); print(r) }
+    k(h)
+}

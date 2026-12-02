@@ -1,0 +1,7 @@
+// heldnested probe (clean twin of s07): no reference is live across the task, and the task only reads `v`.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let t = scope { s => s.spawn(f); 1 }; print(v[0]); print(t) }
+    k(h)
+}
