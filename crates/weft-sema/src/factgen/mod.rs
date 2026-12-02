@@ -1983,7 +1983,7 @@ fn site_seed(
 }
 
 /// The parameter seeds of one closure (`Handlers::param_seeds`).
-type SeedSnap = Vec<(u32, std::collections::BTreeSet<crate::analysis::FnVal>)>;
+type SeedSnap = Vec<(u32, crate::analysis::Tree)>;
 
 /// The parameter seeds of closure `c` in `hx` (R-SEED-ORDER).
 fn seed_snap(hx: &crate::analysis::clause::Handlers, c: weft_ir::ClosureId) -> SeedSnap {
@@ -2748,8 +2748,8 @@ fn emit_closure(
             let Some(k) = i.checked_sub(1).and_then(|k| u32::try_from(k).ok()) else {
                 continue;
             };
-            if let Some(fns) = fhx.param_seeds.get(&(c, k)) {
-                v.top.fns.extend(fns.iter().cloned());
+            if let Some(seed) = fhx.param_seeds.get(&(c, k)) {
+                v.join(seed);
             }
         }
     }
@@ -2914,8 +2914,8 @@ fn emit_closure(
     fhx.scope_waits.append(&mut hx.scope_waits);
     fhx.scope_unwinds.append(&mut hx.scope_unwinds);
     // The parameter seeds that the runs in this body give (stage RCODE-P1).
-    for (key, fns) in std::mem::take(&mut hx.param_seeds) {
-        fhx.param_seeds.entry(key).or_default().extend(fns);
+    for (key, seed) in std::mem::take(&mut hx.param_seeds) {
+        fhx.param_seeds.entry(key).or_default().join(&seed);
     }
     // The capabilities of the handlers in the table of this body, and the
     // handlers whose clauses its performs through a captured capability can

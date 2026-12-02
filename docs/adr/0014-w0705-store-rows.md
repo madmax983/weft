@@ -84,5 +84,6 @@ flow_effect_outside(P, K, E) :- fn_flow_effect(P, K, E), !flow_effect(P, K, E).
 - The old lowering checks the same positions at the top of each declared type, for the
   values that it knows (the closures of the body, the items, the row of the type).
 - A value that the checker does not know counts each effect. A value that leaves the
-  analysis (more than 32 items in one value) gets W0705 at a receiving position whose
+  analysis (more than `FNS_MAX` items in one value: 1024 after plan stage R0z WIDEN32, 32
+  before) gets W0705 at a receiving position whose
   row does not have each effect.
