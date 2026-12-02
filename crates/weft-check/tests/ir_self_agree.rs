@@ -1,8 +1,8 @@
-//! The decision of plan stage R0z C10 in `driver::check_pending` (the
-//! refusal R-SELF-AGREE): a program that has full facts only by the self
-//! form is in scope only if the result of the check of the `ir` facts agrees
-//! with the old pipeline when the `ir` facts find no error. Else the program
-//! keeps the fallback of main, and the old pipeline checks it.
+//! The marker forms of plan stages R0z C10, NREF and RCODE-P3 in
+//! `driver::check_pending`: a program that has full facts only by a marker
+//! form is in scope, and the check of its `ir` facts decides. Plan stage
+//! R0zrm removed the refusal R-SELF-AGREE, which kept the fallback of main
+//! where the `ir` facts found no error and the old pipeline rejected.
 
 use std::fs;
 use std::path::Path;
@@ -52,7 +52,7 @@ fn errors(c: &Checked) -> Vec<String> {
 }
 
 #[test]
-fn the_self_form_checks_a_program_only_if_the_old_pipeline_agrees() {
+fn the_self_form_checks_a_program_in_scope() {
     // No error in both: the program is in scope.
     for name in ["s01_counter_ok", "s10_runs_g_ok", "s19_local_kept_ok"] {
         let c = checked(name);
@@ -74,11 +74,10 @@ fn the_self_form_checks_a_program_only_if_the_old_pipeline_agrees() {
     }
 }
 
-/// The same guard for the marker of plan stage R0z NREF (R-NKAGREE, review
-/// round 2 of the stage): the nested slot of a known value in a body with a
-/// local that is not plain, next to an in-scope hole of main.
+/// The marker of plan stage R0z NREF: the nested slot of a known value in a
+/// body with a local that is not plain, next to an in-scope hole of main.
 #[test]
-fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_agrees() {
+fn the_nested_slot_of_a_known_value_checks_a_program_in_scope() {
     for name in ["a01_ref_across_ok", "a02_g_ref_scope_ok"] {
         let c = checked_in("r0znref", name);
         assert_eq!(fallback(&c), None, "{name}");
@@ -96,8 +95,7 @@ fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_ag
         assert_eq!(errors(&c), want, "{name}");
     }
     // The twin of row 28 of tier 2: the old pipeline gave a false W0405
-    // there (the join through a tuple, O3-9), so the guard kept the
-    // fallback. Plan stage R0z AGGT fixes the old pipeline (a task handle in
+    // there (the join through a tuple, O3-9). Plan stage R0z AGGT fixes the old pipeline (a task handle in
     // a tuple, a struct or a variant), so both pipelines accept the program,
     // and it is in scope with no error.
     let c = checked_in("r0znref", "a10_tuple_join_and_slot_ok");
@@ -110,12 +108,12 @@ fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_ag
     assert!(errors(&c).is_empty(), "n16: {:?}", errors(&c));
 }
 
-/// The same guard for the marker of plan stage R0z RCODE-P3
-/// (`weft_sema::analysis::clause::CODE_FRAME`, review of the stage): a task
-/// that runs code of a caller again in a clear frame, next to an in-scope
-/// hole of main in another body.
+/// The marker of plan stage R0z RCODE-P3
+/// (`weft_sema::analysis::clause::CODE_FRAME`): a task that runs code of a
+/// caller again in a clear frame, next to an in-scope hole of main in another
+/// body.
 #[test]
-fn the_code_frame_checks_a_program_only_if_the_old_pipeline_agrees() {
+fn the_code_frame_checks_a_program_in_scope() {
     // Rows 93 and 94 of the census and a clean probe: in scope.
     for (dir, name) in [
         ("r0f", "c09_cc_during_ok"),

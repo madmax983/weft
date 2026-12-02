@@ -546,72 +546,12 @@ fn diag_json_in(file: Option<&weft_syntax::SourceFile>, d: &Diagnostic) -> Strin
     )
 }
 
-/// The line of `check --reasons` for the refusal R-WERR of plan stage R0z
-/// C16 (`weft_check::driver::weak_view`), or an empty text: the check of the
-/// view of the copies of the closure runs does not agree with the old
-/// pipeline, so the program keeps the fallback.
-fn werr_note(c: &Checked) -> String {
-    let why = c
-        .analysis
-        .ir_scope
-        .as_ref()
-        .and_then(|s| s.fallback.as_deref())
-        .unwrap_or("");
-    // The part view of plan stage R0z Z6 Part C has the same refusal
-    // (`weft_check::driver::part_refusal`), before the view of the closure
-    // runs.
-    let texts = [
-        weft_check::driver::WEAK_ERROR,
-        weft_check::driver::WEAK_ACCEPTS,
-        weft_check::driver::WEAK_OTHER,
-    ];
-    let mut out = String::new();
-    for t in texts
-        .iter()
-        .map(|t| weft_check::driver::part_refusal(t))
-        .chain(texts.iter().map(ToString::to_string))
-        .filter(|t| why.contains(t.as_str()))
-    {
-        out.push_str("note: --reasons: R-WERR: ");
-        out.push_str(&t);
-        out.push('\n');
-    }
-    out
-}
-
-/// The line of `check --reasons` for the refusal R-SELF-AGREE of plan stage
-/// R0z C10 (`weft_check::driver::SELF_ACCEPTS`), or an empty text: the facts
-/// of the self form find no error, but the old pipeline rejects the
-/// program, so the program keeps the fallback.
-fn self_note(c: &Checked) -> String {
-    let why = c
-        .analysis
-        .ir_scope
-        .as_ref()
-        .and_then(|s| s.fallback.as_deref())
-        .unwrap_or("");
-    if why.contains(weft_check::driver::SELF_ACCEPTS) {
-        format!(
-            "note: --reasons: R-SELF-AGREE: {}\n",
-            weft_check::driver::SELF_ACCEPTS
-        )
-    } else {
-        String::new()
-    }
-}
-
 fn check(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
     let (pkg, c, note) = check_flags(f)?;
     let mut stderr = note + &both_notes(&pkg, &c);
     if f.reasons {
         stderr.push_str(&reasons_notes(f, &pkg));
-        // The refusal R-WERR of plan stage R0z C16: the check decides it, not
-        // the fact generator.
-        stderr.push_str(&werr_note(&c));
-        // The refusal R-SELF-AGREE of plan stage R0z C10: the check decides
-        // it too.
-        stderr.push_str(&self_note(&c));
     }
     let mut text = String::new();
     for d in &c.diags {

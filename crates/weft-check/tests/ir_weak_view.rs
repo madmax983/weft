@@ -1,14 +1,11 @@
-//! The decision of plan stage R0z C16 in `driver::check_pending` (the
-//! refusal R-WERR): the check takes the facts of the view of the copies of
-//! the closure runs only if the result of their check agrees with the
-//! result of the old pipeline: no error in both, or the same errors (by code
-//! and line). Else the program keeps the fallback, and the old pipeline
-//! checks it, as on main.
+//! The view of the copies of the closure runs of plan stage R0z C16 in
+//! `driver::check_pending`: its verdict is final. Plan stage R0zrm removed
+//! the refusal R-WERR, which kept the fallback of main where the view and
+//! the old pipeline did not agree.
 
 use std::fs;
 use std::path::Path;
 
-use weft_check::driver::{WEAK_ACCEPTS, WEAK_ERROR, WEAK_OTHER};
 use weft_check::{check_source, Checked};
 use weft_sema::{FactGen, Options};
 
@@ -34,18 +31,20 @@ fn fallback(c: &Checked) -> Option<String> {
         .and_then(|s| s.fallback.clone())
 }
 
-/// The codes of the errors of `c`, in order.
+/// The codes of the errors of `c`, sorted.
 fn errors(c: &Checked) -> Vec<String> {
-    c.diags
+    let mut out: Vec<String> = c
+        .diags
         .iter()
         .filter(|d| d.severity == weft_syntax::diag::Severity::Error)
         .map(|d| format!("{:?}", d.code))
-        .collect()
+        .collect();
+    out.sort();
+    out
 }
 
 #[test]
-fn the_view_checks_a_program_only_if_its_verdict_agrees_with_the_old_pipeline() {
-    // The verdicts agree: the view checks the program, which is in scope.
+fn the_view_checks_a_program_with_its_own_verdict() {
     for (rel, want) in [
         ("r0kb1/c16_c2_nested_bad.wf", vec!["W0301"]),
         ("r0kb1/c16_c2_nested_ok.wf", vec![]),
@@ -53,60 +52,26 @@ fn the_view_checks_a_program_only_if_its_verdict_agrees_with_the_old_pipeline() 
         ("r0zc16/k02_combo_slot_ok.wf", vec![]),
         ("r0zc16/d01_lost_w0502_ok.wf", vec![]),
         ("r0zc16/a01_maker_nested_bad.wf", vec!["W0301"]),
-        // The Phase R removal closes the slot-order hole: in scope.
         ("r0zc16/k02_combo_slot_bad.wf", vec!["W0312"]),
+        ("r0zc16/k01_combo_once_bad.wf", vec!["W0502"]),
+        ("r0zc16/d01_lost_w0502_bad.wf", vec!["W0301", "W0502"]),
+        ("r0zc16/d02_fp_hides_real_bad.wf", vec!["W0405", "W0502"]),
+        ("r0zc16/a17_scope_task_bad.wf", vec!["W0405"]),
+        // The old error is a false W0301; the oracle runs `l01` to the end.
+        ("r0zc16/l01_old_fp_after_resume_ok.wf", vec![]),
+        // `give` gives a closure that reads its local `w` to `run`. A clause
+        // of a caller can run the closure as a task after `give` frees `w`
+        // (ADR 0006; `r0zc16/w03_spawn_handler_bad` is such a caller, and
+        // the run faults), so the view gives W0405 at `give`. The old
+        // pipeline accepts these programs (ledger `new-fp`, `stricter`).
+        ("r0zc16/w01_uncalled_borrow_ok.wf", vec!["W0405"]),
+        ("r0zc16/w02_uncalled_borrow_two_runs_ok.wf", vec!["W0405"]),
+        ("r0zc16/d02_fp_hides_real_ok.wf", vec!["W0405"]),
+        ("r0zc16/d05_same_code_moved_ok.wf", vec!["W0405"]),
+        ("r0zc16/d05_same_code_moved_bad.wf", vec!["W0405"]),
     ] {
         let c = checked(rel);
         assert_eq!(fallback(&c), None, "{rel}");
         assert_eq!(errors(&c), want, "{rel}");
-    }
-    // The view finds no error, and the old pipeline rejects: a miss of the
-    // `ir` facts in another body would be a lost diagnostic. The program
-    // keeps the fallback and the old error.
-    // (`l01`: the old error is a false W0301 there; the oracle runs it to
-    // the end.)
-    let rel = "r0zc16/l01_old_fp_after_resume_ok.wf";
-    let c = checked(rel);
-    let why = fallback(&c).unwrap_or_else(|| panic!("{rel}: in scope"));
-    assert!(why.contains(WEAK_ACCEPTS), "{rel}: {why}");
-    assert_eq!(errors(&c), vec!["W0301"], "{rel}");
-    // The Phase R removal closes ONCE-a: the `ir` facts reject `k01` in
-    // scope with the W0502 of the old pipeline.
-    let rel = "r0zc16/k01_combo_once_bad.wf";
-    let c = checked(rel);
-    assert_eq!(fallback(&c), None, "{rel}");
-    assert_eq!(errors(&c), vec!["W0502"], "{rel}");
-    // The view finds an error, and the old pipeline accepts: the worst way of
-    // code of a caller. The program keeps the fallback, with no error.
-    for rel in [
-        "r0zc16/w01_uncalled_borrow_ok.wf",
-        "r0zc16/w02_uncalled_borrow_two_runs_ok.wf",
-        "r0zc16/d02_fp_hides_real_ok.wf",
-        "r0zc16/d05_same_code_moved_ok.wf",
-    ] {
-        let c = checked(rel);
-        let why = fallback(&c).unwrap_or_else(|| panic!("{rel}: in scope"));
-        assert!(why.contains(WEAK_ERROR), "{rel}: {why}");
-        assert!(errors(&c).is_empty(), "{rel}: {:?}", errors(&c));
-    }
-    // Both reject, but the view has other errors (by code and line): a true
-    // error of the old pipeline would go, or a false positive of the view
-    // would be the only error. The program keeps the fallback and the old
-    // errors (review round 2 of the stage).
-    // The Phase R removal closes ONCE-a: `d01` is in scope with both errors.
-    let c = checked("r0zc16/d01_lost_w0502_bad.wf");
-    assert_eq!(fallback(&c), None, "d01");
-    assert_eq!(errors(&c), vec!["W0301", "W0502"], "d01");
-    for (rel, want) in [
-        ("r0zc16/d02_fp_hides_real_bad.wf", vec!["W0502"]),
-        ("r0zc16/d05_same_code_moved_bad.wf", vec!["W0405"]),
-        ("r0zc16/a17_scope_task_bad.wf", vec!["W0405"]),
-    ] {
-        let c = checked(rel);
-        let why = fallback(&c).unwrap_or_else(|| panic!("{rel}: in scope"));
-        assert!(why.contains(WEAK_OTHER), "{rel}: {why}");
-        let mut got = errors(&c);
-        got.sort();
-        assert_eq!(got, want, "{rel}");
     }
 }
