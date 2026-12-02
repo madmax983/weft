@@ -1,0 +1,9 @@
+// R0zRM RC-RACE (clean twin of f05a): the callee changes a field that the
+// task does not access. No race.
+struct R { items: Vec<u64>, more: Vec<u64> }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.more.push(1) } }
+fn main() {
+    let a = Rc.new(R { items: [1], more: [] })
+    let a2 = a.clone()
+    evil(|| a.items.push(2), a2)
+}

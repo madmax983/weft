@@ -1,0 +1,9 @@
+// R0zRM RC-RACE (clean twin of f05a): the callee changes the object after the
+// scope joins the task. No race.
+struct R { items: Vec<u64> }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f) }; c.items.push(1) }
+fn main() {
+    let a = Rc.new(R { items: [1] })
+    let a2 = a.clone()
+    evil(|| a.items.push(2), a2)
+}
