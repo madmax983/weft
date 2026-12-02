@@ -69,22 +69,14 @@ fn tier1_has_no_blocker() {
         out.display()
     );
     assert!(r.rows.len() > 3000, "tier 1 has {} programs", r.rows.len());
-    let Some(base) = &r.baseline else {
-        panic!("the gate did not compare the old records with the baseline");
-    };
-    eprintln!(
-        "baseline: {} programs compared, {} differ, {} unknown (a timeout of this build)",
-        base.compared,
-        base.differences.len(),
-        base.unknown.len()
-    );
-    for path in &base.unknown {
-        eprintln!("  unknown: {path}");
-    }
+    // Phase R removal: the `old` records come from the committed baseline,
+    // and the old pipeline does not run (`report::run_with_old`).
     assert!(
-        base.passes(),
-        "the old pipeline does not give the committed baseline:\n{}",
-        base.blockers(weft_gate::baseline::TIER1).join("\n")
+        r.notes
+            .first()
+            .is_some_and(|n| n.contains(weft_gate::baseline::TIER1)),
+        "{:?}",
+        r.notes.first()
     );
     let ledger = Ledger::read(&repo.join(ledger::LEDGER))
         .unwrap_or_else(|e| panic!("the ledger cannot be read: {e}"));
