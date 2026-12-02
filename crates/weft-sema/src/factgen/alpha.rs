@@ -41,7 +41,7 @@
 //! what a root is, so a fact place maps back to a move path
 //! ([`Roots::path_of`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use weft_facts::{FnFacts, PlaceId, RootId, RootKind, Step, StepKind};
 use weft_ir::ty::{AdtKind, ExternDeref, Lang};
@@ -93,6 +93,14 @@ pub enum Role {
     /// The cell of a local that a closure captures `ByRef` (`docs/ir.md`
     /// 6.3): only the end of the local ends it, not a move.
     Cell(Key),
+    /// In a generic body: what the result of a run of a value of the
+    /// interface can point into, if the result type names a type parameter
+    /// (plan stage R0z GENERIC, gret). The key is the parameter (or the
+    /// capture, with `true`). No node changes it: the body gives no error
+    /// for it. The fact generator finds where the body holds the result
+    /// across code of a caller (part `held_results`), and a caller checks it
+    /// with its type arguments.
+    Gret(u32, bool),
 }
 
 /// The roots of one component, made when α first needs them.
@@ -118,6 +126,10 @@ pub struct Roots {
     frames: HashMap<u32, PlaceId>,
     /// The root of the places of a caller, if α made it.
     caller: Option<PlaceId>,
+    /// The root of what the result of a run of each value of the interface
+    /// points into, for a result type that names a type parameter
+    /// ([`Role::Gret`]).
+    gret: HashMap<(u32, bool), (PlaceId, bool, BTreeSet<weft_ir::TyId>)>,
     /// The definition of each group root of a definition.
     group_adts: HashMap<RootId, AdtId>,
     /// For each group root of a struct and each field of the struct: the
@@ -510,6 +522,43 @@ impl Roots {
         self.caller = Some(r);
         self.roles.insert(facts.place(r).root, Role::Caller);
         r
+    }
+
+    /// The root of what the result of a run of value `key` of the interface
+    /// points into ([`Role::Gret`]), with the text `name`, for a result of
+    /// type `ty`. `generic` is true if the result type names a type
+    /// parameter and holds no reference: then the body facts have no other
+    /// place for it. A key that gets both kinds of results is `generic`.
+    pub fn gret(
+        &mut self,
+        facts: &mut FnFacts,
+        key: (u32, bool),
+        name: &str,
+        (generic, ty): (bool, weft_ir::TyId),
+    ) -> PlaceId {
+        if let Some(x) = self.gret.get_mut(&key) {
+            x.1 |= generic;
+            x.2.insert(ty);
+            return x.0;
+        }
+        let r = facts.add_root(name, RootKind::Arg);
+        self.gret.insert(key, (r, generic, BTreeSet::from([ty])));
+        self.roles
+            .insert(facts.place(r).root, Role::Gret(key.0, key.1));
+        r
+    }
+
+    /// The root of the places of a caller, if α made it.
+    pub const fn caller_root(&self) -> Option<PlaceId> {
+        self.caller
+    }
+
+    /// The roots of [`Roots::gret`], with their keys, if they are `generic`,
+    /// and the types of the results.
+    pub fn grets(
+        &self,
+    ) -> impl Iterator<Item = ((u32, bool), PlaceId, bool, &BTreeSet<weft_ir::TyId>)> + '_ {
+        self.gret.iter().map(|(k, (p, g, t))| (*k, *p, *g, t))
     }
 
     /// The `Capture` root of capture `k` of closure body `body`, with the

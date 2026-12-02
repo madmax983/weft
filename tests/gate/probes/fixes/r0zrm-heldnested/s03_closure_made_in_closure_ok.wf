@@ -1,0 +1,8 @@
+// heldnested probe (clean twin of s03): the reference is into another Vec, and the task only reads `v`.
+fn main() {
+    let v = [1, 2, 3]
+    let u = [7]
+    let h = || print(v.len())
+    let g = || { let k = |f: fn()| { let r = &u[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) }
+    g()
+}

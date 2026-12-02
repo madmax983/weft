@@ -1,0 +1,11 @@
+// Phase R removal (hole f02c of the R0z hole report): `par` keeps a reference into `v` and runs `h` as a task. `h` pushes to `w`, and `v` points into `w`: W0312 at the call, as for a plain run of `h`. Before the fix the IR pipeline accepted it, and the program reads a freed cell.
+fn par(h: fn(), v: &Vec<u64>) / async {
+    let r = &v[0]
+    scope { s => s.spawn(h); () }
+    print(r)
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    par(|| w.push(2), &w) //~ W0312
+}

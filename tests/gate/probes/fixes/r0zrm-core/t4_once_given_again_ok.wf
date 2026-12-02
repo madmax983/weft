@@ -1,0 +1,7 @@
+// Phase R removal: the clean twin of t4_once_given_again_bad. The code of `main` does not run the closure it gets, so `f` runs one time.
+fn y(f: fn(fn())) { f(|| f(|| print(1))) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn main() {
+    let v = [1]
+    y(|g| { take(v) })
+}

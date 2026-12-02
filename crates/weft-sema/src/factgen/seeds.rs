@@ -10,11 +10,15 @@
 //! gets seeds only in one of two forms:
 //!
 //! - S-direct: the closure value is in one local of the body of the
-//!   function (or of a body that splices into it), and the only use of that local is the callee of one call in
-//!   that body. The closure body is plain: it has no body inside it, makes
-//!   no closure and performs nothing. No capture comes from a local that gets
-//!   more than one value. Then the closure runs only there. Its facts start from the
-//!   state before that call, not from the join of the states of the maker.
+//!   function (or of a body that splices into it, or of a closure body of the
+//!   component: stage HELD-NESTED), and the only use of that local is the
+//!   callee of one call in that body. The closure body is plain: it has no
+//!   body inside it but scope bodies, makes no closure and performs nothing
+//!   (only `Async` if no `handle` serves `Async`: stage HELD-NESTED). No
+//!   capture comes from a local that gets more than one value. Then the
+//!   closure runs only there. Its facts start from the state before that call
+//!   (or from the states of a maker closure), not from the join of the states
+//!   of the maker.
 //! - S-via: the closure has no captures, and the only use of its local is one
 //!   argument of one call. Then the values of the maker do not go into its
 //!   body, and the callee gives it the values of its `Run::via` entries.
@@ -24,8 +28,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use weft_ir::{
-    AggKind, BlockId, BodyId, Callee, ClosureId, LocalId, LocalKind, Operand, Program, Rvalue,
-    StmtKind, TermKind,
+    AggKind, BlockId, BodyId, BodyKind, Callee, ClosureId, LocalId, LocalKind, Operand, Program,
+    Rvalue, StmtKind, TermKind,
 };
 
 /// The closures of a component that get parameter seeds.
@@ -64,7 +68,7 @@ pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
         let Some(l) = literal_local(p, d.maker, c) else {
             continue;
         };
-        if upvar_names(p, l) || region_names(p, d.maker, l) {
+        if upvar_names(p, d.maker, l) || region_names(p, d.maker, l) {
             continue;
         }
         let Some((block, how)) = one_use(p, d.maker, l) else {
@@ -72,9 +76,7 @@ pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
         };
         match how {
             Use::Callee
-                if super::handlers::splice_root(p, d.maker) == entry
-                    && plain(p, cb)
-                    && !rebound_capture(p, d) =>
+                if maker_ok(p, comp, entry, d.maker) && plain(p, cb) && !rebound_capture(p, d) =>
             {
                 out.direct.insert(c, (d.maker, block));
             }
@@ -85,6 +87,17 @@ pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
         }
     }
     out
+}
+
+/// True if body `m` can be the maker of an S-direct closure: it splices
+/// into the body `entry` of the function, or into a closure body of the
+/// component `comp` (stage HELD-NESTED: a closure that a closure makes and
+/// runs one time, as `let g = || { let k = |f| ..; k(h) }`). The facts of
+/// the maker closure apply the closure at its one call, so they give the
+/// seed before the facts of the closure (R-SEED-ORDER checks it).
+fn maker_ok(p: &Program, comp: &[BodyId], entry: BodyId, m: BodyId) -> bool {
+    let root = super::handlers::splice_root(p, m);
+    root == entry || (comp.contains(&root) && p.closure_of(root).is_some())
 }
 
 /// True if closure `c` gets an S-via seed where it is made (stage RCODE-P3).
@@ -102,14 +115,20 @@ pub fn via_closure(p: &Program, c: ClosureId) -> bool {
     let Some(l) = literal_local(p, d.maker, c) else {
         return false;
     };
-    if upvar_names(p, l) || region_names(p, d.maker, l) {
+    if upvar_names(p, d.maker, l) || region_names(p, d.maker, l) {
         return false;
     }
     matches!(one_use(p, d.maker, l), Some((_, Use::Arg)))
 }
 
-/// True if closure body `cb` has no body inside it (no closure, scope,
-/// handled body or clause), makes no closure and performs nothing itself.
+/// True if closure body `cb` has no body inside it but scope bodies (no
+/// closure, handled body or clause), and it and its scope bodies make no
+/// closure and perform nothing themselves.
+///
+/// A scope body runs in the run of the closure, and each task of its scope
+/// ends there (stage HELD-NESTED). Its state is the state of the closure body
+/// at the `scope`, so it gets the seeds too: the task of a parameter
+/// (`s.spawn(f)`) then has the accesses of the value that the call gives.
 ///
 /// The facts of an S-direct closure start from the state before its one
 /// call. That state does not have the values that a clause of the maker
@@ -118,10 +137,19 @@ pub fn via_closure(p: &Program, c: ClosureId) -> bool {
 /// (review of RCODE-P1). So only such a plain body is S-direct. The
 /// analysis also needs a summary with no performs (a perform of a callee).
 fn plain(p: &Program, cb: BodyId) -> bool {
-    if !super::instantiate::inner_bodies(p, cb).is_empty() {
+    let inner = super::instantiate::inner_bodies(p, cb);
+    if !inner.iter().all(|&b| {
+        p.body(b)
+            .is_some_and(|x| matches!(x.kind, BodyKind::Scope(_)))
+    }) {
         return false;
     }
-    let Some(b) = p.body(cb) else {
+    std::iter::once(cb).chain(inner).all(|b| plain_code(p, b))
+}
+
+/// True if body `b` makes no closure and performs nothing itself.
+fn plain_code(p: &Program, b: BodyId) -> bool {
+    let Some(b) = p.body(b) else {
         return false;
     };
     b.blocks.iter().all(|blk| {
@@ -153,7 +181,7 @@ fn rebound_capture(p: &Program, d: &weft_ir::ClosureDecl) -> bool {
         let Some(kind) = b.locals.get(l.index()).map(|x| x.kind) else {
             return true;
         };
-        if matches!(kind, LocalKind::Upvar(_)) || upvar_names(p, l) {
+        if matches!(kind, LocalKind::Upvar(_)) || upvar_names(p, d.maker, l) {
             return true;
         }
         let stmt_writes = b
@@ -214,13 +242,21 @@ fn literal_local(p: &Program, m: BodyId, c: ClosureId) -> Option<LocalId> {
     (writes == 1).then_some(l)
 }
 
-/// True if a body of the program has an upvar local of local `l` (a scope
-/// body, a handled body or a clause can name it). The test does not look at
-/// the parent of the body, so it can be true for a local of another body.
-fn upvar_names(p: &Program, l: LocalId) -> bool {
-    p.bodies
-        .iter()
-        .any(|b| b.locals.iter().any(|d| d.kind == LocalKind::Upvar(l)))
+/// True if a body of the program has an upvar local of local `l` of body
+/// `m` (a scope body, a handled body or a clause can name it). The test
+/// follows the chain of upvar locals to the local that owns the cell
+/// (`alpha::owner_local`), so an upvar of a local of another body with the
+/// same index does not count (stage HELD-NESTED). An upvar whose owner the
+/// walk cannot find counts.
+fn upvar_names(p: &Program, m: BodyId, l: LocalId) -> bool {
+    p.bodies.iter().enumerate().any(|(bi, b)| {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        b.locals.iter().enumerate().any(|(i, d)| {
+            matches!(d.kind, LocalKind::Upvar(_))
+                && super::alpha::owner_local(p, bid, LocalId(u32::try_from(i).unwrap_or(u32::MAX)))
+                    .map_or(true, |o| o == (m, l))
+        })
+    })
 }
 
 /// True if a copy region or a dispatch of the program names local `l` of
@@ -340,7 +376,7 @@ fn one_use_at(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<(Block
                 .blocks
                 .iter()
                 .any(|blk| blk.term.kind.dest().is_some_and(|q| q.local == t));
-            if writes != 1 || term_writes || upvar_names(p, t) || region_names(p, m, t) {
+            if writes != 1 || term_writes || upvar_names(p, m, t) || region_names(p, m, t) {
                 return None;
             }
             one_use_at(p, m, t, depth + 1)

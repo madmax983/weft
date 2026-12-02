@@ -212,6 +212,11 @@ pub struct Run {
     /// `seq` with no cycle that only the re-entry of a `multi` operation
     /// makes (review round 3 of Z9a): a loop, or two runs on one path.
     pub seq_loop: bool,
+    /// The body runs it more than once on one path by its own run nodes,
+    /// not counting the runs that only code of a caller does (`via_only`):
+    /// ONCE-a of the R0z hole report. A caller counts the runs of that code
+    /// apart (`Run::via`).
+    pub direct_seq: bool,
     /// The tasks of the body run it more than once on one path: a task that
     /// runs it again, or two tasks of it one after the other (`seq` of the
     /// runs as a task only; plan stage R0z Z9a, review round 2). A caller
@@ -673,6 +678,34 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
+    /// The results of runs of values of the interface that the body holds
+    /// across code of a caller, where the result type names a type
+    /// parameter (plan stage R0z GENERIC, gret). The body gives no error for
+    /// them: a call checks them with its type arguments.
+    pub held_results: BTreeSet<HeldResult>,
+}
+
+/// A result of a run of a value of the interface that a generic body holds
+/// across code of a caller (part `held_results`, plan stage R0z GENERIC).
+///
+/// The result type names a type parameter. If a call gives a type argument
+/// that holds a reference, the result can point into a place of the caller
+/// that the code changes. The call then compares what the value of `from`
+/// gives back with what the values of `across` change (W0312).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HeldResult {
+    /// The value whose result the body holds: the parameter, or the capture
+    /// with `true`.
+    pub from: (u32, bool),
+    /// The type of the result, in the terms of the body.
+    pub ty: TyId,
+    /// The values of the interface that run while the body holds the result
+    /// (the parameter, or the capture with `true`).
+    pub across: BTreeSet<(u32, bool)>,
+    /// Other code of a caller runs while the body holds the result: an
+    /// operation of a handler of a caller, a task, or code of a caller that
+    /// is no value of the interface.
+    pub other: bool,
 }
 
 /// One step of the path of a row bound (ADR 0014).

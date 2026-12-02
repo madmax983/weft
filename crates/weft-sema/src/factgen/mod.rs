@@ -50,6 +50,7 @@ mod exports;
 mod flows;
 pub mod frames;
 pub mod generic;
+pub mod gret;
 pub mod handlers;
 pub mod holders;
 pub mod instantiate;
@@ -913,6 +914,9 @@ pub struct Emitted {
     /// The type parameters of the values that a `fork` branch of a generic
     /// entry body captures (part `forks`).
     pub forks: std::collections::BTreeSet<u32>,
+    /// The results that a generic entry body holds across code of a caller
+    /// (part `held_results`, plan stage R0z GENERIC, [`gret`]).
+    pub held_results: std::collections::BTreeSet<crate::analysis::summary::HeldResult>,
     /// The `rc` groups that the frames of the component hold a reference
     /// into across a `multi` operation of a handler of a caller (part
     /// `row_refs`, plan stage R0z Z2, fix 1).
@@ -1109,6 +1113,7 @@ pub fn emit_parts(
     let abort_joins: Vec<u32>;
     let fn_then: Vec<(u32, bool)>;
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
+    let fn_task_with: Vec<(weft_facts::TaskId, u32, bool)>;
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_inherited: Vec<(u32, bool, PlaceId, bool)>;
@@ -1176,6 +1181,7 @@ pub fn emit_parts(
         }
         task_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
         fn_inherited = std::mem::take(&mut em.run_during);
@@ -1371,6 +1377,15 @@ pub fn emit_parts(
     facts.task_writes.dedup();
     // The tasks that run while the entry body runs a value of its interface
     // (`Run::during`, stage R0e fix): the places of each task are whole now.
+    // The tasks that closure bodies of the component start (a closure that
+    // the body runs starts a task in a scope of the body: part `tasks`) have
+    // their places now. A value of the interface that runs as a task at the
+    // same time sees their changes and reads (hole f04d of the R0z hole
+    // report: `let k = || s.spawn(|| v.clear()); k(); s.spawn(|| f())`).
+    if !fn_task_runs.is_empty() {
+        task_hows =
+            crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_run_at, &fn_task_with);
+    }
     // A run of a value in a clause runs at the nodes that run the clause
     // (stage R0e fix 4: the callee runs the value in a clause of its own
     // handler while its task runs).
@@ -1489,6 +1504,7 @@ pub fn emit_parts(
             .unwrap_or_else(|| format!("T{j}"))
     };
     generic::copy_held(facts, &held);
+    gret::copy_other(facts, &hx.gret_like);
     // The uses of the clauses after the moves of their run nodes (follow-up
     // F20.3, F20.4).
     handlers::late_uses(facts, &late);
@@ -1499,6 +1515,13 @@ pub fn emit_parts(
     } else {
         generic::Found::default()
     };
+    // The part `held_results` (plan stage R0z GENERIC).
+    let held_results = gret::finish(
+        facts,
+        &roots,
+        (&fn_run_at, &returns),
+        (&hx.gret_puts, &hx.gret_up),
+    );
     facts.normalize();
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
@@ -1530,6 +1553,7 @@ pub fn emit_parts(
         drops: found.drops,
         holds: found.holds,
         forks: found.forks,
+        held_results,
         diags,
         roots,
         table,
@@ -1970,7 +1994,7 @@ fn site_seed(
 }
 
 /// The parameter seeds of one closure (`Handlers::param_seeds`).
-type SeedSnap = Vec<(u32, std::collections::BTreeSet<crate::analysis::FnVal>)>;
+type SeedSnap = Vec<(u32, crate::analysis::Tree)>;
 
 /// The parameter seeds of closure `c` in `hx` (R-SEED-ORDER).
 fn seed_snap(hx: &crate::analysis::clause::Handlers, c: weft_ir::ClosureId) -> SeedSnap {
@@ -2735,8 +2759,8 @@ fn emit_closure(
             let Some(k) = i.checked_sub(1).and_then(|k| u32::try_from(k).ok()) else {
                 continue;
             };
-            if let Some(fns) = fhx.param_seeds.get(&(c, k)) {
-                v.top.fns.extend(fns.iter().cloned());
+            if let Some(seed) = fhx.param_seeds.get(&(c, k)) {
+                v.join(seed);
             }
         }
     }
@@ -2901,8 +2925,8 @@ fn emit_closure(
     fhx.scope_waits.append(&mut hx.scope_waits);
     fhx.scope_unwinds.append(&mut hx.scope_unwinds);
     // The parameter seeds that the runs in this body give (stage RCODE-P1).
-    for (key, fns) in std::mem::take(&mut hx.param_seeds) {
-        fhx.param_seeds.entry(key).or_default().extend(fns);
+    for (key, seed) in std::mem::take(&mut hx.param_seeds) {
+        fhx.param_seeds.entry(key).or_default().join(&seed);
     }
     // The capabilities of the handlers in the table of this body, and the
     // handlers whose clauses its performs through a captured capability can
@@ -3387,10 +3411,8 @@ pub fn components_built(
     // The view of the copies of the closure runs (plan stage R0z C16), as
     // `run` takes it: only for a reason of the copies of the callees whose
     // facts with those copies are not full, and only if its facts are full.
-    // The check can still refuse the view (R-WERR, `weft_check::driver`),
-    // and then the old pipeline checks the program. The fact oracle then
-    // runs a program that the check does not use; no verdict reads that run
-    // (the gate and `fo.sh` run the fact oracle only on programs in scope).
+    // The check of the view decides (`weft_check::driver`; plan stage R0zrm
+    // removed the refusal R-WERR).
     if second.is_err() && instantiate::wanted(u) {
         if let Some(w) = weak_inst(&built) {
             let third = {
@@ -4806,28 +4828,24 @@ pub struct Pending {
     /// stage R0z C16, `instantiate::instantiate_weak_runs`), if the facts of
     /// the program with the copies of the callees are not full and these are.
     /// The check uses them only if the program goes to the old pipeline
-    /// without them, and only if they find no error or the old pipeline
-    /// rejects the program too (the refusal R-WERR,
-    /// `weft_check::check_analysis`).
+    /// without them (`weft_check::check_analysis`); their check decides
+    /// (plan stage R0zrm removed the refusal R-WERR).
     pub weak: Option<Box<IrFacts>>,
     /// The program is in scope only by the markers of plan stages R0z C10,
     /// NREF and RCODE-P3 (R-SELF-ALONE and R-NKALONE, `clause::alone`): each
     /// note of the program is a marker (`clause::is_marker`: the self form,
     /// the nested slot of a known value in a body with a local that is not
     /// plain, or a clear frame of code of a caller), and [`Pending::reason`]
-    /// is the reason of main of the first marker (`clause::main_of`). The `ir` facts are full. The check uses them in the same way as
-    /// for each pending program, but when they find no error it uses them
-    /// only if the old pipeline accepts the program too (the refusal
-    /// R-SELF-AGREE, `weft_check::check_analysis`). So a marker form cannot
-    /// let an in-scope miss of the `ir` facts in another body of the program
-    /// replace an error of the old pipeline.
+    /// is the reason of main of the first marker (`clause::main_of`). The
+    /// `ir` facts are full, and their check decides (`weft_check::check_analysis`;
+    /// plan stage R0zrm removed the refusal R-SELF-AGREE).
     pub markers_only: bool,
     /// The facts of the part view of plan stage R0z Z6 Part C (the copies of
     /// the callees and the dispatch of a field value,
     /// `instantiate::instantiate_part`), if the facts of the program with the
     /// copies of the callees are not full and these are. The check uses them
-    /// as it uses [`Pending::weak`], with the same guard (R-WERR), and before
-    /// it. A program with these facts has no [`Pending::weak`].
+    /// as it uses [`Pending::weak`], and before it. A program with these
+    /// facts has no [`Pending::weak`].
     pub part: Option<Box<IrFacts>>,
 }
 
@@ -5070,10 +5088,9 @@ pub(crate) fn run(
     let z1 = crate::analysis::clause::take_z1_sink();
     // A program whose only notes are the markers of the self form of plan
     // stage R0z C10 has full facts (R-SELF-ALONE, `clause::alone`). It gets a
-    // pending record with the reason of main and `Pending::markers_only`: the
-    // check takes the `ir` facts only if they agree with the old pipeline
-    // (R-SELF-AGREE). Else each marker is the reason of main, so the copy
-    // views below and the fallback are those of main.
+    // pending record with the reason of main and `Pending::markers_only`:
+    // the check of the `ir` facts decides. Each marker is the reason of main,
+    // so the copy views below and the fallback are those of main.
     // The reason of the record is the note of main of the first marker
     // (`clause::main_of`).
     let (pend, self_alone) = if first_ok {
@@ -5228,11 +5245,9 @@ struct ViewEmit {
 ///    full, the `ir` pipeline checks that program, and the part view is not
 ///    made. So no program that is in scope with the copies of main changes.
 /// 2. Else the part view, if its facts are full ([`Pending::part`]). The
-///    check takes it with the guard of the view of the closure runs of plan
-///    stage R0z C16 (R-WERR): only where the program goes to the old
-///    pipeline, and only if its verdict agrees with the old pipeline.
+///    check takes it only where the program goes to the old pipeline.
 /// 3. Else the view of the closure runs ([`weak_or_rule_g`],
-///    [`Pending::weak`]), with the same guard.
+///    [`Pending::weak`]), in the same way.
 /// 4. Else the old pipeline.
 ///
 /// The caller tests that the first facts stop with a reason of the copies
@@ -5296,10 +5311,8 @@ fn view_emit(
 /// of the scope has the facts of the part view ([`Pending::part`]); the
 /// view of the closure runs of plan stage R0z C16 is not made. Else the
 /// result is that of `next`. As for [`Pending::weak`], the check takes the
-/// part view only where the program goes to the old pipeline, and only if
-/// its verdict agrees with the old pipeline (R-WERR,
-/// `weft_check::driver`). So the part view gives no error that the old
-/// pipeline does not give, and it loses no error of the old pipeline.
+/// part view only where the program goes to the old pipeline
+/// (`weft_check::driver`), and its verdict decides.
 fn part_or(
     a: &Analysis,
     built: &Built,

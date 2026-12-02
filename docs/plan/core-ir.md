@@ -9728,6 +9728,47 @@ Issue #148 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z148/`
 - Limit. A second write of the local, a reference to it, or a value that is not an item
   (a parameter, a result, a field) keeps each local effect (main has the same result).
 
+R0zrm P101 as built (the `ir` pipeline; Phase R removal, family P101 W0301 of
+`holes89.tsv`; probes `tests/gate/probes/fixes/r0zrm-p101/`). Each hole below was in scope,
+accepted by the `ir` pipeline, rejected by the old pipeline, and faulted under the oracle.
+
+- Seeds part by part (`a01`..`a04`). An S-direct seed (stage RCODE-P1) went only to a
+  parameter of function type. A parameter whose type holds function values in its parts
+  and no reference (an `Option`, a tuple, a struct, a `Vec` of function values,
+  `transfer::fns_param`) now gets a seed too: the function values of each part of the
+  argument (`transfer::seed_tree`). `Handlers::param_seeds` is a `Tree` with function
+  values only, and `emit_closure` joins it into the entry value of the parameter. So
+  `g(S { o: reader, k: writer })` runs `o` as the reader only (`a14`). A parameter whose
+  type holds a reference keeps no seed: the seed does not map the `Param` root of the
+  reference (`f_tuple_bad` lost its W0301 with a seed).
+- Weak rebind (`b01`..`b05`). A run node whose callee has more than one function value,
+  or a run of a summary with more than one value (`Applied::alt`), runs each value on
+  some paths only. A capture that one of them rebinds keeps its old value too: the
+  analysis joins the new value (`st.add`), and the facts add the new places at `Ret` with
+  no `rebound_at` (`templates::whole_weak`). Before, `let f = if c { s1 } else { s2 };
+  f()` with `s1` that rebinds `a` killed the loan of `a` on the path of `s2` too.
+- A run after a `multi` perform (`c01`). `Cycles::after` has the blocks that the walk of
+  the spliced graph reaches from the successors of a node that waits at a `multi`
+  operation (the re-entry nodes of a local handler, up to the end of its handled body,
+  and the rows of a handler of a caller). A run in such a block (or in a body whose site
+  is such a block) is `seq_loop`, so a task run there is `task_seq` and the caller applies
+  it two times. The blocks before the perform stay out (review round 3 of Z9a, B2:
+  `c12_multi_task_before_ok`).
+- Not in this stage. `i94/rev1/sr/d04_formd_block_fault` is Form D (a closure in a kept
+  cell of a frame that ended, `weft-work/i94/issue-form-d.md`); the fix waits for the
+  FORMD decision. `o97b/review3/red/a2_widen2_unknown_direct_bad` closes with stage
+  WIDEN32 (PR #131).
+- Limits. A run of a summary with one value on some paths only (`Run::maybe`), and code
+  of a caller that gets the value (`Run::via_only`), still rebind strongly, as on main.
+  A `Vec` seed joins the values of all elements (the domain has one value for the items),
+  so `let x = xs[0]; x()` with a reader at index 0 and a writer at index 1 gets a W0301
+  (`review-a/v01`); main accepts it, and main and the old pipeline reject the same program
+  with a local `Vec` in place of the parameter. A handler of a caller that resumes one
+  time only still makes the run after its declared `multi` operation a run again (as for
+  a plain run on main). Holes that stay, as on main: a closure with two call sites (not
+  S-direct), an S-via seed of an aggregate, a body that is not plain, a parameter that
+  holds a reference, and an argument closure that performs.
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:
@@ -11047,6 +11088,96 @@ C1.6; the two columns are measured one after the other on the same machine):
 The facts criterion holds for each function (issue #62).
 
 ---
+
+#### Phase R removal as built
+
+Status 2026-12-02. The census rows of R0z are closed, but the old pipeline still
+decides in four places: the fallback of a program whose facts are not full, the
+agreement guards (R-SELF-AGREE, R-WERR, the Z1 safety net), the AST engine, and the
+gate (the `old` side). A measure with no old pipeline (the switch `WEFT_SOLO`, not
+committed) gives:
+
+- Tier 1: 577 fallbacks, all in the R0z probes `tests/gate/probes/fixes/` (and corpus
+  225, which both pipelines reject). 378 of them the old pipeline accepts. 14 reason
+  classes (F14 `OP_KEPT` 141, Z9d task run 127, F16 `KONT_CAPTURED` 103, ...).
+- Tier 2: 0 fallbacks. With no guard, 38 programs that both pipelines reject get one
+  more W0314 (rule G).
+- The probes of the notes branch (`r0z-work/`): 114 programs in scope where the `ir`
+  pipeline accepts, the old pipeline rejects, and the oracle faults.
+
+Part 1 (this change) closes 25 of the 114 with these fixes of the `ir` facts:
+
+1. A value that the callee runs as a task runs at the start node of the task as
+   `RunKind::Run`, not `RunShared` (`templates::emit_apps`): the places that the
+   callee keeps across the task are an argument of the run, and a change of them
+   through the environment of the value is W0312 at the call, as for a plain run
+   (holes f02c, f05b, f05c, f14 and the slot-order forms).
+2. `task_hows` runs again after the closure bodies of the component
+   (`factgen::run`): a task that a closure of the body starts in its scope has its
+   places only then, and a value that runs as a task at the same time sees them
+   (hole f04d, #78 item 2a).
+3. In a program where a closure captures a scope capability
+   (`tasks::captured_cap`), the capability points into its local, as for a spawn
+   that does not name its scope (R0e). A use of the closure after the end of the
+   scope body is W0301 (hole f03, ESCAPE).
+
+4. ONCE-a (holes f06a, f02b and the C10 probes `u_b6`, `u_c5`, `u_c6`): a run of a
+   value that the callee does itself and that code of a caller can do again (the
+   callee gives the value to that code inside a closure) counts two runs for a `once`
+   value. `Run::direct_seq` keeps the runs of the run nodes of the body apart from the
+   runs of code of a caller; a run that only the given value does gets `Run::via`
+   with `again` (no longer the worst way), so a caller that knows the code counts no
+   run where the code runs no argument (`TaskOf::own_many`, `transfer::via_total`).
+
+With item 4 the part closes 29 of the 118 holes that `lost.sh` finds when it also
+counts the faults "a value is used after it was moved".
+
+The other 89 holes go to one worker stage for each family (ALIASRUN, GENERIC,
+HELD-NESTED, RC-RACE, P101 W0301, #78 item 2): the list and the tools are in the
+project brief `briefs/phase-r-removal/`. The probes of part 1 are in
+`tests/gate/probes/fixes/r0zrm-core/`. Tier 1: 0 blockers (5 new ledger entries).
+
+#### R0zrm guards as built
+
+Status 2026-12-02. The driver (`weft_check::driver::check_pending`) no longer asks the
+old pipeline to agree. The guards R-SELF-AGREE (a program with only marker forms), R-WERR
+(`weak_view`, for the part view of Z6 Part C and the view of the closure runs of C16) and
+the safety net of Z1 (`z1_rejects`) are gone. The verdict of the `ir` facts and of each
+view is final. The old pipeline now decides only for a program whose facts are not full
+(the fallback), and in the gate.
+
+Tier 1 against main: 26 programs change, and the gate has 0 blockers with these ledger
+entries (block "Stage R0zrm guards" of `tests/gate/ledger.toml`):
+
+- 7 old false positives go (`lost-clean`): `r0zc16/l01_old_fp_after_resume_ok` and six
+  RCODE-P3 programs (`r0zrcode3/k05`, `p_t1`, `p_t2`, `p_t5`, `review_k05_once_code`,
+  `review_redteam_rc1_code`).
+- 1 static rule is lost (`lost-clean`, issue #166): the part view gives no W0312 at the
+  call of a copied callee (`r0z6c/w2_alias_put_ok`; the run is clean, and a twin that
+  frees is still rejected with W0301).
+- 2 old misses are caught (`r0z6c/h1_late_and_callee_put_bad`,
+  `r0z9cc/b1_e01_effect_ref_bad`).
+- 9 clean programs are rejected by rules that are stricter than the old pipeline by
+  design (`new-fp`, `stricter`, signed):
+  - ADR 0006, W0405 (`r0z/rv_g01`, `r0zc16/w01`, `w02`, `d02_ok`, `d05_ok`): a clause
+    of a caller can run the closure that an operation gives it as a task, after the
+    function frees the local that the closure reads. `r0zc16/w03_spawn_handler_bad` is
+    such a caller; the old pipeline accepts it, and it faults. The rule is modular: the
+    same rule rejects `op_mut_local` of corpus 197 on main.
+  - ADR 0012 map N2, W0301 (`r0z/rv_g02`, `rv_g03`, `r0z9cc/b1_e01_ok`, `n10_ok`): as
+    `fixes/f12c/n2/tw.wf`.
+- 1 loss of precision (`new-fp`, `precision`, issue #165): `r0zc10/r16_local_handler_value`
+  gets W0314 of rule C of Z1 through the worst way of a recursive callee.
+- 6 programs stay rejected with other errors (`changed`, `moved`). In
+  `r0zc16/d05_same_code_moved_bad` the view gives the race through an `Rc` handle (with
+  PR #163, RC-RACE) and the W0405 of ADR 0006 at `give`.
+
+A precise alternative for the ADR 0006 rows exists: in a program that is not a library,
+an operation whose clauses in the program only call the closure before `resume` runs it
+as plain code (`analysis::plainop`, not merged; saved in the project brief
+`briefs/phase-r-removal/plainop/`). It makes the verdict of a function depend on the
+handlers of the rest of the program, and it drops W0405/W0403/W0314 markers of corpus 62,
+143 and 197 that the old pipeline also gives, so it needs a decision first.
 
 ## 6. Track P: precision and proofs (after R5)
 

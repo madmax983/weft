@@ -4760,7 +4760,7 @@ mod r0z9a {
     /// The census rows `j01_again_ok` and `c09_cc_during_ok` and the e03 and
     /// g05 pairs have a clear frame (stage RCODE-P3, `factgen::code_frame`):
     /// their spawn notes only the marker `clause::CODE_FRAME`, so the program
-    /// gets a record of markers with the reason of main (R-SELF-AGREE).
+    /// gets a record of markers with the reason of main.
     #[test]
     fn the_refusals_of_review_round_3_keep_the_rule_of_r0j() {
         for name in [
@@ -7174,8 +7174,8 @@ mod r0zc16 {
             "fixes/r0kb1/c16_c2_nested_ok.wf",
             "fixes/r0zc16/a01_maker_nested_ok.wf",
             "fixes/r0zc16/b01_two_handlers_local_ok.wf",
-            // The facts of the view are full; the check refuses them
-            // (R-WERR, `weft-check`).
+            // The facts of the view are full; their check gives the
+            // W0405 of ADR 0006 (`weft-check`).
             "fixes/r0zc16/w01_uncalled_borrow_ok.wf",
         ] {
             assert_eq!(users(path), (true, true, true), "{path}");
@@ -7338,8 +7338,8 @@ mod r0zc10 {
                 probe(name)
             };
             // The facts are full. A program with a self form gets a
-            // pending record with `Pending::markers_only`, so the check tests
-            // that the old pipeline agrees (R-SELF-AGREE).
+            // pending record with `Pending::markers_only`, and the check of
+            // its `ir` facts decides.
             let a = analysis(&path);
             let s = a.ir_scope.expect("a scope");
             assert_eq!(s.fallback, None, "{path}");
@@ -7408,11 +7408,10 @@ mod r0zc10 {
         }
     }
 
-    /// The probes of R-SELF-AGREE (review round 1 of the stage): the self
-    /// form next to an in-scope hole of main. The facts of the fact
-    /// generator are full (no reason), but the program gets a pending record
-    /// with the reason of main and `Pending::markers_only`, so the check can
-    /// refuse the facts (`weft_check::driver::SELF_ACCEPTS`).
+    /// The probes of review round 1 of the stage: the self form next to an
+    /// in-scope hole of main. The facts of the fact generator are full (no
+    /// reason), and the program gets a pending record with the reason of main
+    /// and `Pending::markers_only`.
     const AGREE: [&str; 4] = [
         "h01_self_plus_f02c_bad",
         "h02_self_plus_f04d_bad",

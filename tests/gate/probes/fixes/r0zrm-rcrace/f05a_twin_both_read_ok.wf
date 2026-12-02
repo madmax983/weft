@@ -1,0 +1,9 @@
+// R0zRM RC-RACE (clean twin of f05a): the task and the callee only read the
+// object behind the `rc` handles. No race.
+struct R { items: Vec<u64> }
+fn look(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); print(c.items[0]) } }
+fn main() {
+    let a = Rc.new(R { items: [1] })
+    let a2 = a.clone()
+    look(|| print(a.items[0]), a2)
+}
