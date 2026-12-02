@@ -13725,6 +13725,7 @@ files = [
 ]
 reason_class = "stricter"
 reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program (the note of W0708 names it), so the checker refuses the program. The old pipeline accepts it"
+signed_by = "review agent, Phase R removal W0708 (independent): for each of the 318 programs of this entry, weft check (the default --facts=ir) gives exactly 1 error, W0708, with exit code 1 and the note of the refusal (318/318); weft check --facts=old gives 0 errors (318/318), so each program is new-fp. The driver emits W0708 only when the scope has a fallback reason and the IR facts found no error; in ir mode the old verdict is never the result; a refused program always fails. In 5 spot-checked programs the note names a construct that is in the source. The ADR 0016 rule is correct for each listed program"
 stage = "Phase R removal (W0708)"
 
 [[entry]]
