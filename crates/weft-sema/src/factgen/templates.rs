@@ -7825,10 +7825,8 @@ fn task_start(
     };
     // The frame alone gave the second node: the spawn notes the marker of the
     // stage (`clause::CODE_FRAME`). The program is in scope only if it has no
-    // other reason, and then the check uses the `ir` facts only if they find
-    // an error or the old pipeline accepts the program too (R-SELF-AGREE).
-    // So the frame cannot take the old pipeline from a known gap of the `ir`
-    // facts in another body (review of the stage, `u01`, `u02`).
+    // other reason, and then the check of the `ir` facts decides (plan stage
+    // R0zrm removed the refusal R-SELF-AGREE).
     if second.is_some() && frame && !two_runs(em.p, em.tys, &out.apps, false) {
         crate::analysis::clause::note_pending(super::Unsupported {
             group: crate::irbuild::scope::Group::E,

@@ -2796,7 +2796,8 @@ As built (plan stage R0z Z6 Part C, the value set of a part of a local;
 - The view. The part-cell step is on only in the view of
   `instantiate::instantiate_part`. The fact generator runs main first and takes the part
   view only if main keeps a pending reason and the part view is full. The check takes
-  the part view before the view of the closure runs of C16, with the same guard (R-WERR).
+  the part view before the view of the closure runs of C16. (Plan stage R0zrm removed the
+  guard R-WERR: the verdict of the view is final.)
 
 As built (plan stage R0z Z4, kont regions; `factgen/instantiate.rs`, `Inst::kont_region`):
 
@@ -3188,6 +3189,11 @@ As built (plan stage R0z C16, the copies of the closure runs; `factgen/instantia
   `ir` pipeline in another body would become a lost diagnostic. (3) Both reject, with other
   errors: a true error of the old pipeline would go, or a false positive of the view would be
   the only error. `check --reasons` names the case.
+  Update (plan stage R0zrm, the removal of the old pipeline): the guard R-WERR is gone. The
+  verdict of the view is final. Case (1) is the rule of ADR 0006 (a clause of a caller can
+  run the closure as a task; `r0zc16/w03_spawn_handler_bad` is such a caller, and the old
+  pipeline misses it): ledger `new-fp`, `stricter`. Cases (2) and (3) had no fault on tier 1
+  after the Phase R hole fixes.
 - The fact oracle. The IR engine has a trap at the entry of each body that never runs
   (`Op::NeverRuns`: the closures of `unrun`, the closures of `sole` regions, and the bodies
   inside them). With the fact oracle on, the trap fails ("fact oracle (copy): the body of a
@@ -4159,6 +4165,9 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
     an `R-SELF-AGREE` line. So an in-scope miss of the `ir` facts in another body of the
     program (a hole of main, for example W0312 of `f02c`) cannot replace an error of the old
     pipeline because the self form puts the program into scope (`h01` to `h04`).
+    Update (plan stage R0zrm): the Phase R removal closed those holes in the `ir` facts,
+    and R-SELF-AGREE is gone: the check of the `ir` facts of a program with only markers
+    decides, as for each program in scope.
     Plan stage R0z NREF uses the same guard (R-NKAGREE): a nested slot that only the narrow
     R-NREF of the locals gives (`transfer::known_refs`) notes the marker `clause::NREF_FORM`,
     and `Pending::markers_only` (the field of both stages) covers a program whose only notes
@@ -6873,6 +6882,10 @@ The two rules of the check (the reviews of Z1; `weft_check::check_pending`):
    same code, span and text. For a program of rule 1, the errors of Z1 (with rule G, also
    the errors of the view) reject the program only if the old pipeline rejects it too
    (the safety net, `z1_rejects`); else the program keeps its fallback.
+   Update (plan stage R0zrm): the safety net is gone. An error of Z1 (and, with rule G,
+   an error of the view) rejects the program. The rows that it changes on tier 1 are
+   rules of ADR 0006 and ADR 0012 (map N2) that are stricter than the old pipeline, and one
+   loss of precision (issue #165, `r0zc10/r16_local_handler_value`).
 
 `clause::set_z1` turns Z1 off for a test: `ir_z1_inert.rs` shows that programs in scope
 with notes of Z1 get the same diagnostics with Z1 on and off.
