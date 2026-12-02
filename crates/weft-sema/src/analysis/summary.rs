@@ -212,6 +212,11 @@ pub struct Run {
     /// `seq` with no cycle that only the re-entry of a `multi` operation
     /// makes (review round 3 of Z9a): a loop, or two runs on one path.
     pub seq_loop: bool,
+    /// The body runs it more than once on one path by its own run nodes,
+    /// not counting the runs that only code of a caller does (`via_only`):
+    /// ONCE-a of the R0z hole report. A caller counts the runs of that code
+    /// apart (`Run::via`).
+    pub direct_seq: bool,
     /// The tasks of the body run it more than once on one path: a task that
     /// runs it again, or two tasks of it one after the other (`seq` of the
     /// runs as a task only; plan stage R0z Z9a, review round 2). A caller

@@ -1,0 +1,8 @@
+// Phase R removal (ONCE-a of the R0z hole report, f06a): `y` runs `f` and gives `f` a closure that runs `f` again. The code of `main` runs the closure it gets, so `f` runs two times, and its `once` capture `v` moves two times: W0502 at the call. Before the fix the `ir` pipeline dropped the `many` of a run that code of a caller can do, and the program uses a moved value.
+fn y(f: fn(fn())) { f(|| f(|| print(1))) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn main() {
+    let v = [1]
+    y(|g| { take(v) //~ W0502
+        g() })
+}

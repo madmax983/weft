@@ -662,6 +662,7 @@ fn runs_of(
             many: *many,
             seq: false,
             seq_loop: false,
+            direct_seq: false,
             task_seq: false,
             task: r.task,
             how: super::summary::TaskHow::default(),
@@ -706,6 +707,16 @@ fn runs_of(
         sites.dedup();
         let sites_seq = one_path(ir, &sites);
         x.seq = mine.iter().any(|r| r.seq) || sites_seq;
+        // The same with the run nodes of the body only, not the runs that
+        // code of a caller does (ONCE-a).
+        let mut direct: Vec<(weft_ir::BodyId, weft_ir::BlockId)> = mine
+            .iter()
+            .filter(|r| !r.via_only)
+            .map(|r| (r.body, r.block))
+            .collect();
+        direct.sort();
+        direct.dedup();
+        x.direct_seq = mine.iter().any(|r| r.seq && !r.via_only) || one_path(ir, &direct);
         x.seq_loop = mine.iter().any(|r| r.seq_loop) || sites_seq;
         let mut tasks: Vec<(weft_ir::BodyId, weft_ir::BlockId)> = mine
             .iter()
