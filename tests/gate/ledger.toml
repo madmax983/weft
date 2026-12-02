@@ -12735,6 +12735,15 @@ codes = ["W0401", "W0403", "W0405"]
 reason = "stage RCODE-P3 (the frame rule of the code of a caller): `mid(g, f)` spawns `|| g(f)` in a clear frame, so the `ir` facts now check the program. Both pipelines reject it at the same place with the real fault (W0301, or W0405 for the sibling task of `bat_a04`, or W0502 in corpus 223). The old pipeline also gives W0403, W0405 or W0401 at the call of `mid`: its worst way for two function arguments. The `ir` facts see the one run order of the frame, so they do not give these codes. The rejection of main stays"
 stage = "R0z"
 
+# Plan stage R0z WIDEN32 (docs/plan/core-ir.md, "WIDEN32 as built"): the join of a
+# function set tells each change of the widening, and `FNS_MAX` is 1024.
+[[entry]]
+class = "changed"
+files = ["tests/programs/233_widen_items.wf"]
+codes = ["W0705"]
+reason = "stage R0z WIDEN32: the corpus file of a local with more than 32 function items. The `ir` pipeline gives W0705 at `pick_bad`, `get_bad` and `vec_bad` (an item that performs `Log` into a parameter whose row does not allow it). The old lowering does not follow the values of a chain of `if`s or of a `Vec` to a row, so its markers are `old:` there; both give W0301 at `direct_bad`. Rejected in both"
+stage = "R0z WIDEN32"
+
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
@@ -12769,6 +12778,13 @@ files = [
 ]
 reason = "stage R0z P-OP, review probes, class F19-SIG-NAMED and F19-SIG-RAISES (stage F19): `with_timeout` performs `Fail` (not `Async`) through the row and does not raise; the old inference gives `Async` and `raises` to each `with_timeout`. `mid` of c02 runs its parameter in the block, so `passthrough` differs with the named effects. Both pipelines reject the programs (W0301)"
 stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zwiden32/*.wf", "tests/programs/233_widen_items.wf"]
+reason = "stage R0z WIDEN32: the probes and the corpus file of a local with more than 32 function items. The old inference names `Log` in the row of `pick` (and `get_bad`): it names the effects of a function value that a callee gets, as for the probes of W0705X (entry of `r0zw0705x`). The `ir` summary does not name them: `pick` does not run the value, and W0705 at the call rejects the program. WIDEN32 changes no part of a signature in other programs"
+stage = "R0z WIDEN32"
 
 [[entry]]
 class = "sig"
@@ -13065,3 +13081,14 @@ files = [
 codes = ["W0405"]
 reason = "RC-RACE: the callee spawns the value that it gets and changes (or reads) the object behind its `rc` handle while the task runs; the task changes the same object through another handle (a data race; the oracle faults). The summary of the callee now keeps the places of an `rc` group in `TaskHow::writes`/`reads` (`summarize::apply_hows`). The call is in a closure `g`: the `ir` pipeline gives W0405 at the call in `g` (the line of the old W0405) and also at `g()`, which runs that call. The old pipeline gives it at the call in `g` only"
 stage = "phase-r-removal RC-RACE"
+
+# Stage R0zrm P101 (Phase R removal, family P101 W0301; docs/plan/core-ir.md "R0zrm P101
+# as built"): a parameter whose type holds function values in its parts gets a seed part
+# by part, so the closure runs only the reader field before the last use of `r`.
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zrm-p101/a14_struct_other_field_ok.wf"]
+codes = ["W0301"]
+reason = "stage R0zrm P101: `g` holds `r = &w[0]` and runs only field `o` (`|| print(1)`) before the last use of `r`; the writer `k` (`|| w.push(3)`) runs after it. The old pipeline gives a false W0301 (each field of `s` is `mut(w)` there). The `ir` pipeline accepts it, on main and with the seed part by part"
+signed_by = "review agent, stage R0zrm P101 (gate lens, independent): a14 is clean. In g, r = &w[0] is live only until print(r). Before that, only field o (|| print(1), no capture of w) runs. The writer k (|| w.push(3)) runs after the last use of r. The old-pipeline W0301 at 5:55 is a false positive: it treats all fields of s as mut(w). Main IR and changed IR both accept a14. The run-time oracle shows no fault for seeds 1-4 x workers 1,2,4 (12/12 clean, output 1 1). Three twins (writer before print(r), fields swapped, both runs before print(r)) are rejected by the changed IR with W0301 and fault under the oracle in 12/12 runs each. All probes in r0zrm-p101 behave as named (_bad: rejected and faults; _ok: accepted and oracle-clean, seeds 1-3)."
+stage = "R0zrm P101"

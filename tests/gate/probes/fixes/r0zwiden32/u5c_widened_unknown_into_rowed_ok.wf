@@ -1,0 +1,85 @@
+effect Tick { fn tick() }
+effect Aux { fn aux() }
+fn work(n: u64) { print(n) }
+fn c0(n: u64) { print(n) }
+fn c1(n: u64) { print(n) }
+fn c2(n: u64) { print(n) }
+fn c3(n: u64) { print(n) }
+fn c4(n: u64) { print(n) }
+fn c5(n: u64) { print(n) }
+fn c6(n: u64) { print(n) }
+fn c7(n: u64) { print(n) }
+fn c8(n: u64) { print(n) }
+fn c9(n: u64) { print(n) }
+fn c10(n: u64) { print(n) }
+fn c11(n: u64) { print(n) }
+fn c12(n: u64) { print(n) }
+fn c13(n: u64) { print(n) }
+fn c14(n: u64) { print(n) }
+fn c15(n: u64) { print(n) }
+fn c16(n: u64) { print(n) }
+fn c17(n: u64) { print(n) }
+fn c18(n: u64) { print(n) }
+fn c19(n: u64) { print(n) }
+fn c20(n: u64) { print(n) }
+fn c21(n: u64) { print(n) }
+fn c22(n: u64) { print(n) }
+fn c23(n: u64) { print(n) }
+fn c24(n: u64) { print(n) }
+fn c25(n: u64) { print(n) }
+fn c26(n: u64) { print(n) }
+fn c27(n: u64) { print(n) }
+fn c28(n: u64) { print(n) }
+fn c29(n: u64) { print(n) }
+fn c30(n: u64) { print(n) }
+fn c31(n: u64) { print(n) }
+fn c32(n: u64) { print(n) }
+fn c33(n: u64) { print(n) }
+fn inner(g: fn(u64) / Aux) / Aux {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        g(1)
+        print(r + 0)
+    }
+}
+fn main() { handle Tick { fn tick() { resume(()) } } in { handle Aux { fn aux() { resume(()) } } in {
+    let fs = Vec.new()
+    fs.push(c0)
+    fs.push(work)
+    fs.push(c1)
+    fs.push(c2)
+    fs.push(c3)
+    fs.push(c4)
+    fs.push(c5)
+    fs.push(c6)
+    fs.push(c7)
+    fs.push(c8)
+    fs.push(c9)
+    fs.push(c10)
+    fs.push(c11)
+    fs.push(c12)
+    fs.push(c13)
+    fs.push(c14)
+    fs.push(c15)
+    fs.push(c16)
+    fs.push(c17)
+    fs.push(c18)
+    fs.push(c19)
+    fs.push(c20)
+    fs.push(c21)
+    fs.push(c22)
+    fs.push(c23)
+    fs.push(c24)
+    fs.push(c25)
+    fs.push(c26)
+    fs.push(c27)
+    fs.push(c28)
+    fs.push(c29)
+    fs.push(c30)
+    fs.push(c31)
+    fs.push(c32)
+    fs.push(c33)
+    let g = fs[1]
+    inner(g) } } }

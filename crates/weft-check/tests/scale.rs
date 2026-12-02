@@ -1017,3 +1017,89 @@ fn the_programs_of_this_file_check_with_the_ir_facts() {
         }
     }
 }
+
+/// A local that gets one of `n` function items in a chain of `if`s, the item
+/// `work` (it performs `Log`) first, and a call that gives the local to a
+/// parameter whose row does not allow `Log` (plan stage R0z WIDEN32).
+fn widen_items(n: usize) -> String {
+    let mut s = String::from("effect Log { fn log(m: i64) }\neffect Aux { fn aux() }\n");
+    s.push_str("fn work() { log(1) }\n");
+    for i in 0..n {
+        let _ = writeln!(s, "fn calm{i}() {{ }}");
+    }
+    s.push_str("fn runa(f: fn() / Aux) { f() }\n");
+    s.push_str("fn pick(n: u64) {\n    let g = calm0\n    if n == 0 { g = work }\n");
+    for i in 1..n {
+        let _ = writeln!(s, "    if n == {i} {{ g = calm{i} }}");
+    }
+    s.push_str("    runa(g)\n}\n");
+    s
+}
+
+/// A local with more function items than `FNS_MAX` widens to `Unknown`, and
+/// the widening keeps `work`: its row (or each effect) reaches W0705. Before
+/// WIDEN32 the join of the widened set reported no change, the local kept the
+/// last items only, and the IR pipeline accepted the program. With fewer items
+/// than the limit, the local keeps each item, so W0705 names `Log` only.
+#[test]
+fn widened_items_keep_each_effect() {
+    let max = weft_sema::analysis::domain::FNS_MAX;
+    for (n, exact) in [(40, true), (max + 8, false)] {
+        let src = widen_items(n);
+        let c = check_source("widen.wf", &src, ir());
+        let w: Vec<_> = c.diags.iter().filter(|d| d.code == "W0705").collect();
+        assert_eq!(w.len(), 1, "{n}: {:?}", c.diags);
+        let msg = &w[0].message;
+        assert!(msg.contains("Log"), "{n}: {msg}");
+        assert_eq!(!msg.contains("Async"), exact, "{n}: {msg}");
+    }
+}
+
+/// A loop that adds one function item at each visit of its head: `s = (s.f)()`
+/// through a ring of `n` items (plan stage R0z WIDEN32, rule 6 of
+/// `analysis::widen`).
+fn ring(n: usize) -> String {
+    let mut src = String::from("struct S { f: fn() -> S }\n");
+    for i in 0..n {
+        let _ = writeln!(src, "fn s{i}() -> S {{ S {{ f: s{} }} }}", (i + 1) % n);
+    }
+    src.push_str(
+        "fn walk(k: u64) {\n    let s = s0()\n    let i = 0\n    while i < k {\n        let g = s.f\n        s = g()\n        i = i + 1\n    }\n}\n",
+    );
+    src
+}
+
+/// The ring of `n` items checks with no error, in the scope of the IR facts.
+fn ring_in_scope(n: usize) {
+    let c = check_source("ring.wf", &ring(n), ir());
+    assert!(
+        c.analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope),
+        "{n}: {:?}",
+        c.analysis
+            .ir_scope
+            .as_ref()
+            .and_then(|s| s.fallback.clone())
+    );
+    assert!(c.ok(), "{n}: {:?}", c.diags);
+}
+
+/// A join that gives a new item does not count as a visit (up to `ITEM_VISITS`
+/// joins), so a ring of 120 items keeps its items in the scope of the IR facts.
+/// Before rule 6 the head needed about `n` visits, past `visit_bound`, and the
+/// program left the scope ("a loop that the widening does not end").
+#[test]
+fn a_loop_that_adds_an_item_at_each_visit_stays_in_scope() {
+    ring_in_scope(120);
+}
+
+/// A ring of more than `ITEM_VISITS` items: after them, the head widens the items
+/// to `Unknown` and ends. About 30 s in a release build:
+/// `cargo test --release -p weft-check --test scale`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a large ring needs a release build")]
+fn a_ring_past_the_item_visits_widens_and_ends() {
+    ring_in_scope(weft_sema::analysis::widen::ITEM_VISITS + 40);
+}

@@ -1,0 +1,341 @@
+// A local that can hold one of more than 32 function items (plan stage R0z
+// WIDEN32). The analysis keeps up to `FNS_MAX` (1024) function values in one
+// value. Before WIDEN32 the limit was 32, and the join of the 33rd item lost
+// the earlier items of the local: no rule saw `work`, which performs `Log`.
+// Now the local keeps each item and its row. Past the limit the items become
+// `Unknown`, which counts each effect (`scale.rs` has that case).
+effect Log { fn log(m: i64) }
+effect Aux { fn aux() }
+fn work() { log(1) }
+fn calm0() { }
+fn calm1() { }
+fn calm2() { }
+fn calm3() { }
+fn calm4() { }
+fn calm5() { }
+fn calm6() { }
+fn calm7() { }
+fn calm8() { }
+fn calm9() { }
+fn calm10() { }
+fn calm11() { }
+fn calm12() { }
+fn calm13() { }
+fn calm14() { }
+fn calm15() { }
+fn calm16() { }
+fn calm17() { }
+fn calm18() { }
+fn calm19() { }
+fn calm20() { }
+fn calm21() { }
+fn calm22() { }
+fn calm23() { }
+fn calm24() { }
+fn calm25() { }
+fn calm26() { }
+fn calm27() { }
+fn calm28() { }
+fn calm29() { }
+fn calm30() { }
+fn calm31() { }
+fn calm32() { }
+fn calm33() { }
+fn wv(n: u64) { log(1) }
+fn cv0(n: u64) { print(n) }
+fn cv1(n: u64) { print(n) }
+fn cv2(n: u64) { print(n) }
+fn cv3(n: u64) { print(n) }
+fn cv4(n: u64) { print(n) }
+fn cv5(n: u64) { print(n) }
+fn cv6(n: u64) { print(n) }
+fn cv7(n: u64) { print(n) }
+fn cv8(n: u64) { print(n) }
+fn cv9(n: u64) { print(n) }
+fn cv10(n: u64) { print(n) }
+fn cv11(n: u64) { print(n) }
+fn cv12(n: u64) { print(n) }
+fn cv13(n: u64) { print(n) }
+fn cv14(n: u64) { print(n) }
+fn cv15(n: u64) { print(n) }
+fn cv16(n: u64) { print(n) }
+fn cv17(n: u64) { print(n) }
+fn cv18(n: u64) { print(n) }
+fn cv19(n: u64) { print(n) }
+fn cv20(n: u64) { print(n) }
+fn cv21(n: u64) { print(n) }
+fn cv22(n: u64) { print(n) }
+fn cv23(n: u64) { print(n) }
+fn cv24(n: u64) { print(n) }
+fn cv25(n: u64) { print(n) }
+fn cv26(n: u64) { print(n) }
+fn cv27(n: u64) { print(n) }
+fn cv28(n: u64) { print(n) }
+fn cv29(n: u64) { print(n) }
+fn cv30(n: u64) { print(n) }
+fn cv31(n: u64) { print(n) }
+fn cv32(n: u64) { print(n) }
+fn cv33(n: u64) { print(n) }
+fn runa(f: fn() / Aux) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        f()
+        print(r + 0)
+    }
+}
+// The item that performs comes first, before 33 other items.
+fn pick_bad(n: u64) {
+    let g = calm0
+    if n == 40 { g = work }
+    if n == 1 { g = calm1 }
+    if n == 2 { g = calm2 }
+    if n == 3 { g = calm3 }
+    if n == 4 { g = calm4 }
+    if n == 5 { g = calm5 }
+    if n == 6 { g = calm6 }
+    if n == 7 { g = calm7 }
+    if n == 8 { g = calm8 }
+    if n == 9 { g = calm9 }
+    if n == 10 { g = calm10 }
+    if n == 11 { g = calm11 }
+    if n == 12 { g = calm12 }
+    if n == 13 { g = calm13 }
+    if n == 14 { g = calm14 }
+    if n == 15 { g = calm15 }
+    if n == 16 { g = calm16 }
+    if n == 17 { g = calm17 }
+    if n == 18 { g = calm18 }
+    if n == 19 { g = calm19 }
+    if n == 20 { g = calm20 }
+    if n == 21 { g = calm21 }
+    if n == 22 { g = calm22 }
+    if n == 23 { g = calm23 }
+    if n == 24 { g = calm24 }
+    if n == 25 { g = calm25 }
+    if n == 26 { g = calm26 }
+    if n == 27 { g = calm27 }
+    if n == 28 { g = calm28 }
+    if n == 29 { g = calm29 }
+    if n == 30 { g = calm30 }
+    if n == 31 { g = calm31 }
+    if n == 32 { g = calm32 }
+    if n == 33 { g = calm33 }
+    runa(g)   //~ W0705 old:
+}
+// The same local as a result.
+fn get(n: u64) -> fn() {
+    let g = calm0
+    if n == 40 { g = work }
+    if n == 1 { g = calm1 }
+    if n == 2 { g = calm2 }
+    if n == 3 { g = calm3 }
+    if n == 4 { g = calm4 }
+    if n == 5 { g = calm5 }
+    if n == 6 { g = calm6 }
+    if n == 7 { g = calm7 }
+    if n == 8 { g = calm8 }
+    if n == 9 { g = calm9 }
+    if n == 10 { g = calm10 }
+    if n == 11 { g = calm11 }
+    if n == 12 { g = calm12 }
+    if n == 13 { g = calm13 }
+    if n == 14 { g = calm14 }
+    if n == 15 { g = calm15 }
+    if n == 16 { g = calm16 }
+    if n == 17 { g = calm17 }
+    if n == 18 { g = calm18 }
+    if n == 19 { g = calm19 }
+    if n == 20 { g = calm20 }
+    if n == 21 { g = calm21 }
+    if n == 22 { g = calm22 }
+    if n == 23 { g = calm23 }
+    if n == 24 { g = calm24 }
+    if n == 25 { g = calm25 }
+    if n == 26 { g = calm26 }
+    if n == 27 { g = calm27 }
+    if n == 28 { g = calm28 }
+    if n == 29 { g = calm29 }
+    if n == 30 { g = calm30 }
+    if n == 31 { g = calm31 }
+    if n == 32 { g = calm32 }
+    if n == 33 { g = calm33 }
+    g
+}
+fn get_bad(n: u64) { runa(get(n)) }   //~ W0705 old:
+// A direct call of the local under a handler that invalidates `r`.
+fn direct_bad(n: u64) {
+    let g = calm0
+    if n == 40 { g = work }
+    if n == 1 { g = calm1 }
+    if n == 2 { g = calm2 }
+    if n == 3 { g = calm3 }
+    if n == 4 { g = calm4 }
+    if n == 5 { g = calm5 }
+    if n == 6 { g = calm6 }
+    if n == 7 { g = calm7 }
+    if n == 8 { g = calm8 }
+    if n == 9 { g = calm9 }
+    if n == 10 { g = calm10 }
+    if n == 11 { g = calm11 }
+    if n == 12 { g = calm12 }
+    if n == 13 { g = calm13 }
+    if n == 14 { g = calm14 }
+    if n == 15 { g = calm15 }
+    if n == 16 { g = calm16 }
+    if n == 17 { g = calm17 }
+    if n == 18 { g = calm18 }
+    if n == 19 { g = calm19 }
+    if n == 20 { g = calm20 }
+    if n == 21 { g = calm21 }
+    if n == 22 { g = calm22 }
+    if n == 23 { g = calm23 }
+    if n == 24 { g = calm24 }
+    if n == 25 { g = calm25 }
+    if n == 26 { g = calm26 }
+    if n == 27 { g = calm27 }
+    if n == 28 { g = calm28 }
+    if n == 29 { g = calm29 }
+    if n == 30 { g = calm30 }
+    if n == 31 { g = calm31 }
+    if n == 32 { g = calm32 }
+    if n == 33 { g = calm33 }
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+// 34 items that perform nothing: clean.
+fn pick_ok(n: u64) {
+    let g = calm0
+    if n == 40 { g = calm0 }
+    if n == 1 { g = calm1 }
+    if n == 2 { g = calm2 }
+    if n == 3 { g = calm3 }
+    if n == 4 { g = calm4 }
+    if n == 5 { g = calm5 }
+    if n == 6 { g = calm6 }
+    if n == 7 { g = calm7 }
+    if n == 8 { g = calm8 }
+    if n == 9 { g = calm9 }
+    if n == 10 { g = calm10 }
+    if n == 11 { g = calm11 }
+    if n == 12 { g = calm12 }
+    if n == 13 { g = calm13 }
+    if n == 14 { g = calm14 }
+    if n == 15 { g = calm15 }
+    if n == 16 { g = calm16 }
+    if n == 17 { g = calm17 }
+    if n == 18 { g = calm18 }
+    if n == 19 { g = calm19 }
+    if n == 20 { g = calm20 }
+    if n == 21 { g = calm21 }
+    if n == 22 { g = calm22 }
+    if n == 23 { g = calm23 }
+    if n == 24 { g = calm24 }
+    if n == 25 { g = calm25 }
+    if n == 26 { g = calm26 }
+    if n == 27 { g = calm27 }
+    if n == 28 { g = calm28 }
+    if n == 29 { g = calm29 }
+    if n == 30 { g = calm30 }
+    if n == 31 { g = calm31 }
+    if n == 32 { g = calm32 }
+    if n == 33 { g = calm33 }
+    runa(g)
+}
+fn runv(g: fn(u64) / Aux) { g(1) }
+// 35 items in a `Vec` (a heap slot), and none performs `Log`: clean.
+fn vec_ok() {
+    let fs = Vec.new()
+    fs.push(cv0)
+    fs.push(cv1)
+    fs.push(cv2)
+    fs.push(cv3)
+    fs.push(cv4)
+    fs.push(cv5)
+    fs.push(cv6)
+    fs.push(cv7)
+    fs.push(cv8)
+    fs.push(cv9)
+    fs.push(cv10)
+    fs.push(cv11)
+    fs.push(cv12)
+    fs.push(cv13)
+    fs.push(cv14)
+    fs.push(cv15)
+    fs.push(cv16)
+    fs.push(cv17)
+    fs.push(cv18)
+    fs.push(cv19)
+    fs.push(cv20)
+    fs.push(cv21)
+    fs.push(cv22)
+    fs.push(cv23)
+    fs.push(cv24)
+    fs.push(cv25)
+    fs.push(cv26)
+    fs.push(cv27)
+    fs.push(cv28)
+    fs.push(cv29)
+    fs.push(cv30)
+    fs.push(cv31)
+    fs.push(cv32)
+    fs.push(cv33)
+    fs.push(cv0)
+    let g = fs[1]
+    runv(g)
+}
+// The same `Vec` with an item that performs `Log`.
+fn vec_bad() {
+    let fs = Vec.new()
+    fs.push(wv)
+    fs.push(cv0)
+    fs.push(cv1)
+    fs.push(cv2)
+    fs.push(cv3)
+    fs.push(cv4)
+    fs.push(cv5)
+    fs.push(cv6)
+    fs.push(cv7)
+    fs.push(cv8)
+    fs.push(cv9)
+    fs.push(cv10)
+    fs.push(cv11)
+    fs.push(cv12)
+    fs.push(cv13)
+    fs.push(cv14)
+    fs.push(cv15)
+    fs.push(cv16)
+    fs.push(cv17)
+    fs.push(cv18)
+    fs.push(cv19)
+    fs.push(cv20)
+    fs.push(cv21)
+    fs.push(cv22)
+    fs.push(cv23)
+    fs.push(cv24)
+    fs.push(cv25)
+    fs.push(cv26)
+    fs.push(cv27)
+    fs.push(cv28)
+    fs.push(cv29)
+    fs.push(cv30)
+    fs.push(cv31)
+    fs.push(cv32)
+    fs.push(cv33)
+    let g = fs[1]
+    runv(g)   //~ W0705 old:
+}
+fn main() {
+    handle Aux { fn aux() { resume(()) } } in {
+        handle Log { fn log(m) { resume(()) } } in {
+            pick_ok(3)
+            vec_ok()
+        }
+    }
+}
