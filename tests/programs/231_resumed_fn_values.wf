@@ -1,0 +1,102 @@
+// A function value that a handler clause gives back with `resume` (issue
+// #142). A callee that performs the operation runs the value. The run can
+// reach the clause of a local handler of `Log`, which clears `v` while `r`
+// points into it.
+effect Log { fn log(m: i64) }
+effect Give { fn give() -> fn() }
+effect GiveO { fn give_o() -> Option<fn()> }
+
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+fn usegive() { let g = give()
+    g() }
+fn usegive_o() { match give_o() { Some(g) => g(), None => () } }
+fn mid() { usegive() }
+
+// A local clause gives `rep_log` to the callee.
+fn local_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle Give { fn give() { resume(rep_log) } } in { usegive() }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The same through an `Option`.
+fn local_option_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle GiveO { fn give_o() { resume(Some(rep_log)) } } in { usegive_o() }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The same through a second callee.
+fn two_deep_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle Give { fn give() { resume(rep_log) } } in { mid() }
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A clause of a caller (`main`) gives the value. The callee runs it inside
+// the local handler of this body.
+fn outer_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        usegive()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The same with the run in this body.
+fn outer_direct_bad() {
+    let v = Vec.new()
+    v.push(1)
+    let g = give()
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        g()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// Clean: the value does not perform `Log`.
+fn quiet_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle Give { fn give() { resume(quiet) } } in { usegive() }
+        print(r + 0)
+    }
+}
+
+// Clean: the value runs after the local handler ends.
+fn outside_ok() {
+    let v = Vec.new()
+    v.push(1)
+    let g = give()
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        print(r + 0)
+    }
+    g()
+}
+
+fn main() { handle Log { fn log(m) { resume(()) } } in {
+    handle Give { fn give() { resume(rep_log) } } in {
+        quiet_ok()
+        outside_ok()
+        outer_bad()
+        outer_direct_bad()
+    } } }

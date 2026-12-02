@@ -9497,6 +9497,237 @@ after O97B, on its branch):
   `lost-clean` entry (`b16`, signed by the review agent); tier 2 57393 programs, 0
   blockers, new-fp 12 (as main).
 
+P-OP as built (the clause runs of a call per operation; the design:
+`r0z-work/o97b/design-pop.md` on the notes branch; the probes:
+`tests/gate/probes/fixes/r0zpopf/`, 41 files, and corpus 224):
+
+- The gap. A call ran each clause of each local handler that the callee reaches. So a callee
+  that performs only `other` ran the `log` clause too: a false W0301 on main and in the old
+  pipeline (`s5c`, `r0zpop/a11`). The narrow fix of O97B covered only a callee handler that
+  serves the operation (`Run::handled` with `op_key`).
+- The rule. `frames::call_row_ops` gives the operations of each effect that a call of a
+  function item can perform to the handlers of its body. It is the walk of `item_row_ops`
+  (`fn_ops_walk`) with a hook for a run of a parameter of the callee: if no code writes the
+  parameter, takes a reference to it or captures it (`stable_param`, `local_writes`; a
+  temporary whose one write is a copy of it counts too), the run adds the operations of the
+  argument of the call (`operand_row_ops`), through the handlers around the run. A nested
+  callee is walked with no hook. A recursive call of the walked function is not a visit
+  (it can give other values): it adds nothing only if it gives each parameter whose type
+  can hold a function value that parameter itself (`same_params`); else the plain walk
+  runs, and a run of a value there gives `None`.
+- The users. `clause::call_op_clauses` keeps the clauses whose operation is in the set. No
+  set, or no entry for the effect of the handler, keeps each clause. `handlers::call_clauses`
+  (the clause runs of the facts, also at `Ret` for a re-entry), `clause::call_clauses` (the
+  states of the analysis) and `clause::call_landings`. The other clause runs (a perform,
+  `Post`, a captured capability) do not change. `escapes_at`, `performs_at`, the spec, the
+  checker and the bridge do not change: no ADR step and no W code.
+- Proof: `proofs/effects/src/per_op.rs`. `lemma_filter_keeps_reached`: a clause whose
+  operation the callee performs to the caller is kept. `lemma_recursion_adds_nothing`: the
+  operations of each depth of a recursion are in the set of the body without the recursive
+  call (a handler only takes operations away). `lemma_param_run_sound`: a run of a stable
+  parameter through a handler that passes `o` on keeps `o`.
+- Probes. `_ok` is clean and accepted, `_bad` faults and is rejected. The self-review found
+  a hole in the first build (`b12`: a recursive call that gives the parameter another
+  value; the walk took the second visit as done): the rule above. The review agent found a
+  hole (`c01` to `c03`: an intrinsic that runs a block, `with_timeout`, `sim.run`; the walk
+  read only its stated row): an item with no body that gets a function value now gives
+  `None` (this also makes `item_row_ops` of O97B safe for it). Still rejected, as main:
+  `b30_multi_param_run_other_ok` (a `multi` re-entry edge past the end of the scope, not an
+  operation gap), `c05_rec_user_copy_ok` (a recursion that copies the parameter into a user
+  local first).
+
+P-OP follow-up as built (the three false positives that P-OP left; probes `r0zpopf/d*`, `e*`):
+
+- A parameter that a function gives on to a callee. `fn_ops_walk` walks such a callee
+  (`passes_param`) with a hook for its own parameters: a stable parameter of the caller
+  gives the values of the caller's hook, another argument gives `operand_row_ops`. At most
+  `HOOK_DEPTH` (8) levels. A call of the top function of the walk whose function value
+  arguments are copies of the same parameters of the first call adds nothing
+  (`same_as_top`, through each level: mutual recursion, `e06`).
+- A copy of a parameter in a local (`let g = f`). `stable_param` follows a temporary or a
+  variable of the function body whose each write is a copy of the same stable parameter
+  (`local_writes`: no reference, no capture, each write in the owner body and of the whole
+  local). `c05` is accepted; a second write of another value (`e08`), a write by a closure
+  (`e09`) or in a handled body (`e10`) keeps the rejection.
+- A `multi` re-entry. `transfer::note_multi_apps` gave the re-entry edges of a handler of a
+  caller (`dyn_rows`, `real_rows`) to each run node with a `multi` applied summary. Now an
+  applied summary whose each `multi` effect goes through the row to a local handler that
+  serves it with no pass on does not count (`multi_served_here`, as `frames::row_multi` for
+  a call of an item). The local re-entry edges (`Frames::reentries`) do not change
+  (`d01`: a move after the run is still rejected and faults). `b30` and `d03` are accepted.
+- Proof: `lemma_local_multi_no_caller_row` in `proofs/effects/src/per_op.rs`; the recursion
+  lemma covers `same_as_top`.
+
+Issue #134 as built (the old lowering, which checks the programs of the fallback; probes
+`tests/gate/probes/fixes/r0z134/`, corpus `225_generic_fn_values.wf`):
+
+- The hole. `run<T>(f: fn(T), a: T)` with `T = fn()` gives `a` to `f`, and `f` runs it. The
+  old lowering ran an argument only at a parameter of a function type (`ItemCall::callback`):
+  at `a: T` it kept the value and did not run it. So a clause of a local handler that the
+  value performs to did not run at the call. On main, a program in the fallback (group C,
+  stage F18) with this shape got no error and faulted (`a01`, `a03`, `a06`, `a09`, `a13`).
+- Carriers. `Lower::carriers` gives the other parameters of the callee whose type holds a
+  function value and names a type parameter of the type of `a` (`f: fn(T)`, a struct
+  `P<T>` with a field `fn(T)`). A function value at `a` runs at the call when `a` has a
+  carrier, with the places that the callee lends to the carriers. A value inside an
+  argument at `a` (`Some(f)`, a struct) runs as a stored value: the call reaches the
+  stored values (`Lower::reach`). A closure at `a` with a carrier is not consumed before
+  the call (as at a callback): `give_fn` moves it at the call.
+- Repeats. A generic body cannot copy a value of `T`, so a carrier `fn(T)` that runs more
+  than once runs each value once (`Lower::carried_repeats`, the clean `f20_3/i2_ctl_twice_c`).
+  A carrier that can get the value behind a reference or inside another type counts as a
+  repeat of the value.
+- Stored values under local handlers. `apply_stored` runs a stored value after the body is
+  lowered, when the stack of local handlers is empty. An operation that the value performs
+  by name (a function item, a closure with no capability of its own) then went to no
+  handler: the clause did not run (`a10`, `a11`, a false W0805 in other programs). `Reach`
+  and `Applied` now keep the local handlers of their node, and `apply_stored` runs the
+  values inside them.
+- Limit. The old lowering runs each stored value of the body at a node that reaches the
+  stored values. With the handlers of the node, a stored value that performs to a local
+  handler now runs its clause at such a node too: `c06_stored_elsewhere_oldfp` (clean, in
+  scope; the old pipeline gives a false W0301, `lost-clean`). The old lowering is also not
+  per operation: `c04_other_op_ok` (the value performs only `other`) gets the false W0301
+  that main gives to the same program with `fn(fn())` in place of `T`.
+
+Issue #136 as built (the old lowering; probes `tests/gate/probes/fixes/r0z136/`, corpus
+`226_returned_fn_args.wf`):
+
+- The hole. A callee that calls a function argument `mk: fn() -> fn()` gets a new function
+  value: the result of the call. The old lowering knew nothing of that value (`unknown`),
+  and an unknown value runs only the stored values of the body. So the callee could return
+  it (`pick2(mk)`, `pick<T>(f: fn() -> T)`) or run it (`go2(mk, app)` with `f(mk())`), and
+  the clause of a local handler that it performs to did not run (`a01` to `a04`, `a06` to
+  `a10`: no error on main, and the run faults).
+- The result of a function parameter. A call of function parameter `p` of the function
+  gives a value whose summary has `p` in `Summary::param_rets` (`Lower::result_summary`).
+  A node that runs such a value adds `p` to the summary of the body (`apply_summary`), and
+  the signature has it in `EffectSig::ret_runs`. A returned value keeps it in
+  `RetFn::param_rets`. The value stays `unknown` too, so it also runs the stored values.
+- The caller. `Lower::arg_ret` gives the summary of what a call of argument `j` returns
+  (`result_summary` of the argument, with each place that the reference arguments reach),
+  and of a call of that result again while its type returns a function value (`a12`,
+  `a13`: `fn() -> fn() -> fn()`).
+  An item call runs it at its node for each `j` in `ret_runs`, and for a callback of a
+  callee with no body (`Lower::item_arg_rets`). A returned value with `j` in
+  `param_rets` does what that summary does (`ret_summary`). A call of a function value
+  runs it for a value that the body does not know, and for an item with `j` in
+  `ret_runs` (`Lower::value_arg_rets`).
+- Generic callees. A body cannot call a value of a type parameter, so `f: fn() -> T` gives a
+  value that the body does not follow. `Lower::generic_rets` takes such a parameter when
+  the call gives a type with a function value at `T`. The call runs what the argument
+  returns if another parameter whose type holds a function value names `T` (a carrier, as
+  for issue #134). The result of the callee holds it if the result type names `T`
+  (`Lower::generic_result`: the summary and the capabilities of the result).
+- `once` closures. A callee that gets one `once` closure at two callback parameters moves it
+  two times. `give_fn` moved it at the call node both times, so no use after a move was
+  seen. The second one now moves after the call node (as for a carrier, issue #134): W0502
+  (`a05`, `a11`).
+- Limit. The `ir` pipeline gives W0301 on `c03_pick2_not_run_irfp` and
+  `c05_ret_not_run_irfp` (it runs what `mk` returns at the call of `pick2` or `go2b`); the
+  old pipeline accepts them. The false W0301 of `c04_other_op_ok` (issue #134) stays: the
+  old lowering is not per operation, also for a direct call of `rep_other()`.
+  A function value inside an `Option`, a tuple or a struct result is not followed by
+  the old lowering (issue #140, on main too, also with no parameter). The `ir` pipeline
+  does not carry a generic result of a call of an argument (issue #139).
+
+Issue #139 as built (the `ir` pipeline, the default; probes
+`tests/gate/probes/fixes/r0z139/`, corpus `227_generic_arg_results.wf`):
+
+- The hole. In a generic body, `f()` with `f: fn() -> T` gives a value of type `T`.
+  `transfer::with_fns` added the function values of the result (`FnVal::ParamResult`) only if
+  the type can hold a function value (`props::ir_has_fns`), and a type parameter cannot. So
+  the part `ret` of `pick<T>(f: fn() -> T) -> T { f() }` had no `RetFn::Param(0)`. A caller
+  `let g = pick(mk)` with `mk: fn() -> fn()` got a `g` with no function values, and a call
+  `g()` after a new reference did not run the clause that `rep_log` performs to: no W0301,
+  and the run faults. The non-generic form (`fn() -> fn()`) was correct.
+- The fix. `with_fns` also adds them when the type names a type parameter
+  (`TyTable::mentions_param`), as the part `ret` does (`summarize`, stage F20). This also
+  covers `Option<T>`, `(T, i64)`, a generic struct `Bx<T>`, a chain of generic callees, a
+  closure argument, a two-level maker and a maker with arguments (probes `a01`..`a09`).
+- Side effect. The result also keeps the places of the environments of the arguments
+  (`reach_refs`). So in `b27_cap_generic_caller_task_race_bad` (Z9c-B) the `ir` facts now
+  find the real race (W0405) where they found nothing, and the agreement guard no longer
+  keeps the old W0312 (ledger `changed` and `sig`, stage "issue #139").
+- Limits. The old pipeline still misses the `Option` and struct forms (issue #140; corpus
+  `old:` markers). The `ir` false W0301 of `c03_pick2_not_run_irfp` and
+  `c05_ret_not_run_irfp` (r0z136) stays: a run of a parameter (`Run::result` false) also
+  runs what the argument returns (`transfer::param_fns`, `with_results`); fixed by issue
+  #144 below.
+
+Issue #144 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z144/`, corpus
+`228_plain_param_runs.wf`):
+
+- The false error. A caller applied a run of a parameter of a callee (`Run::result` false)
+  with the values of the argument and what they give back (`transfer::param_fns` called
+  `with_results`). So `pick2(mk)` ran `rep_log`, though `pick2` only runs `mk`: a false
+  W0301 (`r0z136/c03_pick2_not_run_irfp`, `c05_ret_not_run_irfp`).
+- The rule. A run with `result` false runs the values only. A body that runs what a value
+  gives back has a run with `result` true (`FnVal::ParamResult`), so a caller applies the
+  results there (`results_of`). The code that the analysis does not know runs them itself:
+  - a function with no body (`sig::foreign_fn_parts`) has a second run with `result` true
+    for a parameter whose function type gives back a function value (or names a type
+    parameter);
+  - code of a caller (`apply_value_at`) runs the values that the arguments reach and what
+    they give back (`with_results`). This also closes a hole: `give(run_res)` with
+    `fn give(g: fn(fn() -> fn())) { g(mk) }` ran `mk` and not what it gives back (`a06`: no
+    error before, and the run faults);
+  - `gives_back` gives `FnVal::ParamResult(i)` for a value `Param(i)` or `ParamResult(i)`
+    whose type can give back a function value (`param_gives_fns`), so a chain through a
+    capture or a closure keeps the run of the result (`a04`, `a09`, `a10`).
+- Changed codes. Code of a caller runs in the worst way (ADR 0006), so `a03`/`c02` (a value
+  that gives back `rep_log` goes to code of a caller) get W0314 where they got W0301 (ledger
+  `changed`). Two rows of `r0z120` lose the effect of the result at the call (ledger `sig`).
+- Limit (fixed by issue #147 below). A closure that runs a capture still ran what the capture
+  gives back (the capture branch of `apply_value_at` kept `with_results`):
+  `c04_closure_no_res_ok`.
+
+Issue #147 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z147/`, corpus
+`229_capture_runs.wf`):
+
+- The false error. In a closure body, the result of a run of capture `k` was
+  `FnVal::Capture(k)` again, so the summary could not tell a run of the capture from a run
+  of its result. The caller applied each run of a capture with what the values give back
+  (`with_results` in the capture branch of `apply_value_at`): `r0z144/c04`.
+- The rule. A new value `FnVal::CaptureResult(k)`, as `FnVal::ParamResult` for a parameter:
+  a run of a value of a capture gives it (`apply_value_at`), and a run of it is a `Run`
+  with `capture` and `result` true. The capture branch applies a run with `result` false
+  with the values of the capture only, and a run with `result` true with what they give
+  back (`results_of`, which maps `Capture`/`CaptureResult` to `CaptureResult`).
+  `gives_back` gives `CaptureResult(k)` for a capture whose type can give back a function
+  value (`capture_gives_fns`), so code of a caller that gets a capture runs its results
+  too. In the part `ret`, `CaptureResult(k)` is `RetFn::Capture(k)` (the values and what
+  they give back). Each other use treats it as `Capture`.
+- Limit. A closure that runs a captured local of its maker that holds an item
+  (`let m = mk; let c = || { let h = m(); print(1) }`) got a false W0301
+  (`c03_cap_item_local`); main had it too. Issue #148 removes it.
+
+Issue #148 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z148/`, corpus
+`232_capture_item_local.wf`):
+
+- The false error. At a run of a closure value with no stated row in the handled body of a
+  local handler, `frames::value_effects` gives the effects of the run node. A closure that
+  captures a function value that is not such a closure (`plain_closures`) got each local
+  effect, because a captured value runs with the handlers where the closure was made. So
+  `let m = nop; let c = || m(); c()` ran the clause of each local handler.
+- The rule. `plain_closures` with `items` (only `value_effects` sets it) also accepts a
+  capture operand whose place has one value for its whole life, a function item
+  (`item_source`): a local that the program writes one time only, with an item or a copy
+  of a local with the same property, with no reference to it and no closure that shares
+  its cell and can write it (`item_only`); or a field `env.k` of the maker closure, also
+  through upvar locals of a handled body or a clause in it (a `Kept` or `ByMove` capture
+  that no body writes) whose source has the same property. The
+  closure body does not write the capture (`writes_capture_deep`: a closure that captures
+  the place again counts only if it can write it). The analysis applies the item at the
+  run of the closure, and `clause::note_value_dests` gives its row effects to the
+  handlers.
+- HENV-SHADOW does not change: `henv_unknown` calls `plain_closures` with no `items`, so
+  a closure that runs an item still has a handler environment that the facts do not know
+  (`a15_shadow`). An escaping closure that runs a captured item (`a23_escape`) gets W0313
+  only, as in the old pipeline; main also gave W0301 at the later use.
+- Limit. A second write of the local, a reference to it, or a value that is not an item
+  (a parameter, a result, a field) keeps each local effect (main has the same result).
+
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
 `z6c/design-review.json` and the decisions `weft-work/decisions/z6c.md`; the probes:
@@ -9552,7 +9783,7 @@ Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "
   finds the fault, the old pipeline misses it, so R-WERR refuses the view (issue #78).
 
 WIDEN32 as built (the widening of a local past 32 items; after MADE-SITE; the probes:
-`tests/gate/probes/fixes/r0zwiden32/`; the corpus file `tests/programs/224_widen_items.wf`):
+`tests/gate/probes/fixes/r0zwiden32/`; the corpus file `tests/programs/233_widen_items.wf`):
 
 - The cause. `AbsVal::join` told a change by the sizes of its sets. The widening of a
   function set (more than `FNS_MAX` values: the items go, `Unknown` comes) can make the
@@ -9708,6 +9939,84 @@ review `o95/design-review.json`; the probes: `tests/gate/probes/fixes/r0zo95b/`)
   programs; the output with the fact oracle off is the same. Limits that stay: the wait of
   a copy that an unwinding drops is not checked (as for a tracked frame); the heap events of
   the `resume` op of the copy count as the rest (no case found).
+
+AGGT and R29 as built (rows 28 and 29 of tier 2: two false positives of the old pipeline
+that the agreement guards made visible, and a precise R-AGAIN for nested slots; `docs/ir.md`
+6.4; the probes: `tests/gate/probes/fixes/r0zaggt/`, `tests/gate/probes/fixes/r0zr29/`):
+
+- The cause. After NREF, rows 28 (`p25005`) and 29 (`p148`) had full facts (28) or one
+  refusal (29), and no error in the `ir` facts. The guards R-SELF-AGREE and R-NKAGREE take
+  such facts only if the old pipeline accepts the program too. The old pipeline gave a
+  false positive on each row: W0405 on 28 (a task handle in a tuple, joined after a `let`
+  takes the tuple apart, O3-9) and W0312 on 29 (a closure that a struct holds, run through
+  a closure argument). So the fix is in the old pipeline (AGGT), and for row 29 also R29.
+  The guards stay.
+- AGGT part 1, task handles in aggregates (`body/expr.rs`, `body/call.rs`, `body/stmt.rs`,
+  `body/mod.rs`). A tuple, a struct literal and a variant hold the task handles of their
+  parts (`Val::tasks`). If the type of the value holds one task handle inline
+  (`Lower::task_slots` = 1), a `let` pattern (tuple, struct) and a by-value `match`
+  binding give the tasks of the value to each part whose type can hold a handle, and a
+  `join` of a part of a local of that type ends the handle of the local: the part is that
+  handle. A type with two or more handles, a `Vec`, an `Rc`, a function value, a type
+  parameter or a type that is not known yet counts as many: its parts get no tasks, as on
+  main (review round 1: with all the tasks in each part, a part that went to a callee left
+  the join of the other part free to end both tasks, `a07`). Only a value of type `Task<T>` is a new
+  handle for `drop_value` and `let _` (`Lower::is_task_ty`): an aggregate that holds one
+  is a linear temporary, W0601 as on main.
+- AGGT part 2, a stored value that a closure argument runs (`body/fnval.rs`,
+  `Reach::via`, `Lower::given_only_as`). A node in a closure that runs a stored value
+  reaches the node that runs the closure (`apply_stored`). There the stored value had the
+  root `roots::STORED`, and its changes paired with the places that the closure argument
+  holds (root `fn_arg(i)`): a false W0312, because the callee sees only the function
+  value. Now the stored value takes the root of the closure at that node if each step from
+  the node in the closure to that node is an item call that runs the closure as plain
+  code one time (`Lower::plain_runs`: not as a task, not more than once, no store, no
+  result with a reference or a function value; `Reach::broken`), and the node gives the
+  places of the stored value only under that root. Review round 1 found the forms that a
+  wider rule lost (the closure in two tasks, `a08`, `a10`; a result reference kept across a
+  second run, `a09`): they keep `roots::STORED` and the old W0312. If another argument gives
+  them too (the holder is an argument of the node: `143_arg_roots` `hof_runs_held`), the
+  stored value keeps `roots::STORED`, as the argument that holds it does.
+- R29 (`analysis/transfer.rs`, `r29_alone`). Two run keys in the summary of g made the task
+  run `many` (R-AGAIN of `nested_how`). Now the keys do not, if each run of another key is
+  a plain run that happens one time (no task, `many`, `seq`, `seq_loop`, `task_seq`,
+  `after`, `via`, `via_only`, `args`, `multi`, a run of a result; the default `TaskHow`),
+  is not in `TaskHow::with` of the task run (not while the task runs: R-NBUSY keeps
+  `n16_struct_fn_call_h_bad`), the task run has no `after`, and each value of the run is a
+  closure that is not a value of the task run and whose summary has no runs, no tasks, no
+  waits, no `multi` and only `Async` performs. A run with no value (a run through a
+  capture that holds no function value, the form of row 29) is quiet. The closure body of
+  g in the component checks the order of the plain run and the task, so the slot needs no
+  more. No change of the other refusals.
+- Rows: 28 and 29 of tier 2 are in scope with no error; the fact oracle passes on both.
+  Also in scope: `fixes/r0znref` `a10_tuple_join_and_slot_ok`, `n16_struct_fn_call_h_ok`;
+  the clean probes of `r0zr29` but `r06`, `r07` (refusals).
+- Probes: `r0zaggt` `a01` to `a06` (clean and bad twins; the bad twins keep W0405 or
+  W0312 in both pipelines), `a07` to `a10` (the forms of review round 1, bad). `r0zr29` `r01` to `r07` (in scope: `r01` both twins, `r02_after`,
+  `r03`, `r04`, `r05`; refusals: `r02_during_bad`, `r06`, `r07`).
+- ev (main c4772b4 against the stage, 135 files: the probes of `r0znref`, `r0z9d`,
+  `r0zaggt`, `r0zr29`, rows 28 and 29): 9 `fb-reject` go to `nofault`, no new `HOLE`, no
+  new `FP-IR`. `r0znref/n23_field_spawner_bad` stays `held`: the old pipeline loses the
+  W0312 at `apply` (the false class of part 2: `apply` runs its only argument) and keeps
+  W0312, W0405 and W0403 at the spawner.
+- Tests: `weft-check` `old_task_aggregates` (new), `ir_self_agree` (a10 and n16 in
+  scope), `programs` (`143_arg_roots` keeps its codes); `analysis_units`
+  `r0znref::r29_*`; `scope.rs` (n16).
+- Review (one independent reviewer, GO; about 90 programs): no new `HOLE`, no new `FP-IR`.
+  Two findings where a wider first build of AGGT lost a true error of the old pipeline (the
+  `ir` facts still found each one): the parts of an aggregate with two handles, and a stored
+  closure that a closure argument runs in tasks, two times, or with a kept result
+  reference. Both are fixed as above; the probes `a07` to `a10` keep them.
+- Gates (the tree on main c4772b4): tier 1, 7636 programs (6976 in scope), the gate passes
+  with 0 blockers (same 5758, open 75, fixed 576, new-fp 12, lost-fault 0, lost-clean 193,
+  moved 158, changed 864); sigdiff has 0 rows with no entry (a `sig` entry for the `pins`
+  of `a08` and `a10`); the fact oracle has 0 failures (2232 pass). Tier 2, 57393 programs
+  (54723 in scope), the gate passes with 0 blockers. The census list of tier 2: 2 fallbacks
+  with main (rows 28, 29) and 0 with the stage; the 5 time-outs stay. The census of tier 1
+  (the 7636 files of the manifest): 613 fallbacks with main and 606 with the stage; the
+  files that leave are `fixes/r0znref` `a10_tuple_join_and_slot_ok`,
+  `n16_struct_fn_call_h_ok` and the 5 clean in-scope probes of `r0zr29`. No file goes into
+  the fallback.
 
 Z4C-b as built (a closure in a `Vec` of a clause in the kont mode; `docs/ir.md` 6.1, "As
 built (plan stage R0z Z4C-b)"; the design: `weft-work/z4c/design.md` (v2) section 4; the

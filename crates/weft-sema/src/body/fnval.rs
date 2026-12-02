@@ -18,6 +18,18 @@ use super::{
 };
 use crate::program::{EffectDef, GivenPlace, LentPlace, RetFn, SigPlace};
 
+/// The number of type definitions that [`Lower::fn_slots`] opens. A type
+/// that holds larger types of itself in two or more fields has no end and
+/// branches at each level. After this number the walk does not open a
+/// definition: it looks only at the type arguments.
+const FN_SLOT_BUDGET: usize = 256;
+
+/// The number of nested type definitions that [`Lower::fn_slots`] opens on
+/// one path. A type such as `P<T> { inner: Option<Box<P<(T, T)>>> }` doubles
+/// its size at each level. Below this depth the walk looks only at the type
+/// arguments.
+const FN_SLOT_DEPTH: usize = 8;
+
 /// What a function value can be. The default value is a value that the body does not know.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct FnInfo {
@@ -84,6 +96,10 @@ pub(super) enum Scope {
     Clause,
 }
 
+/// The key of a [`Reach`] that `apply_stored` walks: node, `again`, the
+/// given places, `via` and `broken`.
+type ReachKey = (NodeId, bool, Vec<GivenKey>, Option<u32>, bool);
+
 /// A node where a function value that the body stores can run, with the places
 /// that it gives.
 #[derive(Clone, Debug)]
@@ -102,6 +118,27 @@ pub(super) struct Reach {
     /// one of them has this root at the node, also when the node runs it in
     /// another way ([`Lower::apply_stored`]).
     pub known: (BTreeSet<usize>, u32),
+    /// The local handlers around the node. A stored value runs after the
+    /// body is lowered (`Lower::apply_stored`): an operation that it performs
+    /// by name goes to these handlers (issue #134).
+    pub handlers: Vec<super::HandlerFrame>,
+    /// The callee root index of the closure that this node is in, at a node
+    /// that runs the closure (`None` at the node in the closure). A stored
+    /// value that the node in the closure runs is a part of the run of the
+    /// closure there. If the node is an item call that runs the closure as
+    /// plain code one time (`Lower::plain_runs`: no task, no second run, no
+    /// store, no result with a reference) and gives the places of the stored
+    /// value only through the closure ([`Lower::given_only_as`]), the stored
+    /// value has
+    /// the root of the closure, not [`roots::STORED`]: the callee cannot see
+    /// the places of a function value argument other than through a run of
+    /// it (plan stage R0z AGGT, W0312). Else it keeps [`roots::STORED`], as
+    /// the argument that holds it does.
+    pub via: Option<u32>,
+    /// A step from the node in the closure to here is not a plain run of one
+    /// time (`Lower::plain_runs`): a task, a second run, or a run that a
+    /// value callee makes. Then no later step gives `via`.
+    pub broken: bool,
 }
 
 /// A node where a summary runs, with the places that it gives.
@@ -136,6 +173,9 @@ pub(super) struct Stored {
     /// A variable that points into `refs` from the store on. Each node that can run
     /// the value uses it.
     pub var: Option<VarId>,
+    /// A call of the value can give back a function value: the result or a
+    /// value inside it (issue #140).
+    pub gives_fns: bool,
 }
 
 /// The callee of a higher-order call.
@@ -164,7 +204,7 @@ fn after_nodes(succ: &[Vec<NodeId>], from: &[NodeId]) -> Vec<bool> {
 }
 
 /// Where a place of a summary is rooted.
-enum Rooted {
+pub(super) enum Rooted {
     /// Below the root of parameter `k` of the value.
     Param(PlaceId, usize),
     /// Below a root that the value makes: invisible outside.
@@ -273,6 +313,73 @@ impl Lower<'_> {
         self.closures.len() - 1
     }
 
+    /// Returns the summary of the function value that a call of function
+    /// argument `j` returns, or `None` if the argument is not a function value
+    /// whose result is one. A result whose type returns a function value again
+    /// adds what a call of it returns, and so on (`fn() -> fn() -> fn()`). `ptys` are the parameter types of the call and
+    /// `args` the places of its reference arguments. The callee makes the call
+    /// of the argument, so it can give it each place that `args` reach (issue
+    /// #136).
+    pub(super) fn arg_ret(
+        &mut self,
+        fns: &[Option<RowFn>],
+        ptys: &[Ty],
+        args: &[Vec<PlaceId>],
+        j: usize,
+    ) -> Option<usize> {
+        let Some(Some((info, _))) = fns.get(j) else {
+            return None;
+        };
+        let info = info.clone();
+        let Ty::Fn(fty) = self.inf.shallow(ptys.get(j)?) else {
+            return None;
+        };
+        let all: Vec<PlaceId> = args.iter().flatten().copied().collect();
+        // The callee can call the result again, and the result of that: each
+        // result in the chain is a value that the callee gets from `j`. A
+        // function value inside the result, in a tuple, a payload or a field,
+        // is one too (issue #140). The types bound the chain: the walk does
+        // not visit a function type two times.
+        let mut found = Vec::new();
+        let mut seen: Vec<Ty> = Vec::new();
+        let mut work = vec![(info, fty)];
+        while let Some((callee, cty)) = work.pop() {
+            let inner: Vec<Vec<PlaceId>> = cty.params.iter().map(|_| all.clone()).collect();
+            for slot in self.ret_slots(&cty) {
+                let key = Ty::Fn(Arc::new(FnTy {
+                    summary: None,
+                    item: None,
+                    ..(*slot).clone()
+                }));
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key);
+                let r = self.slot_summary(&callee, &cty, &slot, &inner, &[]);
+                found.push(r);
+                let next = FnInfo {
+                    summary: Some(r),
+                    ..FnInfo::default()
+                };
+                work.push((next, slot));
+            }
+        }
+        match found.as_slice() {
+            [] => None,
+            [one] => Some(*one),
+            many => {
+                let mut out = Summary::default();
+                for &r in many {
+                    let o = self.closures[r].clone();
+                    out.union(&o);
+                }
+                let r = self.closures.len();
+                self.closures.push(out);
+                Some(r)
+            }
+        }
+    }
+
     /// Returns the summary of the function value that a call of `callee` returns.
     /// `fty` is the type of the callee, `args` the places of the reference
     /// arguments of the call, and `fns` its function arguments by position. A
@@ -289,6 +396,21 @@ impl Lower<'_> {
         let Ty::Fn(rty) = self.inf.shallow(&fty.ret) else {
             return None;
         };
+        Some(self.slot_summary(callee, fty, &rty, args, fns))
+    }
+
+    /// Returns the summary of a function value of type `rty` that a call of
+    /// `callee` returns: the result itself, or a value inside it, in a tuple, a
+    /// payload or a field (issue #140). The other arguments are as for
+    /// [`Lower::result_summary`].
+    pub(super) fn slot_summary(
+        &mut self,
+        callee: &FnInfo,
+        fty: &FnTy,
+        rty: &FnTy,
+        args: &[Vec<PlaceId>],
+        fns: &[Option<RowFn>],
+    ) -> usize {
         let mut out = Summary::default();
         let mut items: Vec<FnId> = callee.item.into_iter().collect();
         let mut unknown = callee.summary.is_none() && callee.item.is_none();
@@ -301,9 +423,14 @@ impl Lower<'_> {
             items.extend(sum.items.iter().copied());
             unknown |= sum.unknown || !sum.params.is_empty();
         }
+        // A call of a function parameter returns a value that the caller
+        // gives: a call of it runs what the argument there returns (issue #136).
+        if let Some((0, p)) = callee.param {
+            out.param_rets.insert(p);
+        }
         for f in items {
             if let Some(rf) = self.sigs[f].effects.ret.clone() {
-                let r = self.ret_summary(&rf, &rty, args, fns);
+                let r = self.ret_summary(&rf, rty, args, (fns, &fty.params));
                 let ret = self.closures[r].clone();
                 out.union(&ret);
             } else {
@@ -312,6 +439,27 @@ impl Lower<'_> {
             }
         }
         if unknown {
+            // The callee can be a value that the body stores: the result can
+            // be what a call of it gives back (issue #140). Only a closure or
+            // an item is followed, one level deep, so the walk ends.
+            let stored: Vec<FnInfo> = if self.in_stored_results {
+                Vec::new()
+            } else {
+                self.escaped
+                    .iter()
+                    .filter(|st| {
+                        st.gives_fns && (st.info.summary.is_some() || st.info.item.is_some())
+                    })
+                    .map(|st| st.info.clone())
+                    .collect()
+            };
+            self.in_stored_results = true;
+            for st in stored {
+                let r = self.slot_summary(&st, fty, rty, args, fns);
+                let ret = self.closures[r].clone();
+                out.union(&ret);
+            }
+            self.in_stored_results = false;
             out.unknown = true;
             out.may_abort = true;
             out.multi |= self.may_be_multi(rty.effects.as_deref());
@@ -329,7 +477,16 @@ impl Lower<'_> {
         if rets.is_empty() {
             self.closures[r].rets.insert(r);
         }
-        Some(r)
+        r
+    }
+
+    /// Returns the function types that a call of a value of type `fty` gives
+    /// back: the result, or the function types inside it.
+    pub(super) fn ret_slots(&self, fty: &FnTy) -> Vec<Arc<FnTy>> {
+        match self.inf.shallow(&fty.ret) {
+            Ty::Fn(r) => vec![r],
+            t => self.fn_slots(&t),
+        }
     }
 
     /// Joins the values of two branches. Function values inside tuples and type
@@ -378,6 +535,115 @@ impl Lower<'_> {
             caps,
             tasks: a.tasks.union(&b.tasks).copied().collect(),
             ..Val::default()
+        }
+    }
+
+    /// Adds to `out` each function value that the body knows inside `v`: `v`
+    /// itself, a value in its parts, and a closure or an item that a function
+    /// type inside its type names (as in `Option<fn()>`). A value of a
+    /// function type that the body does not know is added as such, and a call
+    /// of it is unknown.
+    pub(super) fn val_fns(&self, v: &Val, out: &mut Vec<RowFn>) {
+        if let Ty::Fn(f) = self.inf.shallow(&v.ty) {
+            out.push((self.fn_info(v), f.effects.clone()));
+            return;
+        }
+        for p in v.parts.iter().flatten() {
+            self.val_fns(p, out);
+        }
+        self.ty_fns(&v.ty, out);
+    }
+
+    /// Adds to `out` the closures and the items that the function types inside
+    /// type `t` name.
+    fn ty_fns(&self, t: &Ty, out: &mut Vec<RowFn>) {
+        match self.inf.shallow(t) {
+            Ty::Fn(f) => {
+                if f.summary.is_some() || f.item.is_some() {
+                    let info = FnInfo {
+                        summary: f.summary,
+                        item: f.item,
+                        param: None,
+                    };
+                    out.push((info, f.effects.clone()));
+                }
+            }
+            Ty::Tuple(xs) | Ty::Adt(_, xs) => {
+                for x in &xs {
+                    self.ty_fns(x, out);
+                }
+            }
+            Ty::Array(x, _) | Ty::Ref(x) => self.ty_fns(&x, out),
+            _ => {}
+        }
+    }
+
+    /// Returns the function types inside type `t`: in a tuple, a type
+    /// argument, a payload or a field. A type that holds itself is visited
+    /// one time.
+    pub(super) fn fn_slots(&self, t: &Ty) -> Vec<Arc<FnTy>> {
+        let mut out = Vec::new();
+        let mut budget = FN_SLOT_BUDGET;
+        self.fn_slots_in(t, (&mut Vec::new(), &mut budget, 0), &mut out);
+        out
+    }
+
+    /// `fn_slots` with the types that the walk has opened, the number of
+    /// definitions that it can still open ([`FN_SLOT_BUDGET`]) and the depth
+    /// ([`FN_SLOT_DEPTH`]). The walk does not open a type two times.
+    fn fn_slots_in(
+        &self,
+        t: &Ty,
+        (seen, budget, depth): (&mut Vec<Ty>, &mut usize, usize),
+        out: &mut Vec<Arc<FnTy>>,
+    ) {
+        match self.inf.shallow(t) {
+            Ty::Fn(f) => {
+                if !out.contains(&f) {
+                    out.push(f);
+                }
+            }
+            Ty::Tuple(xs) => {
+                for x in &xs {
+                    self.fn_slots_in(x, (seen, budget, depth), out);
+                }
+            }
+            Ty::Array(x, _) | Ty::Ref(x) => self.fn_slots_in(&x, (seen, budget, depth), out),
+            Ty::Adt(a, args) => {
+                // A type that cannot hold a function value has no slot.
+                if !self.has_fn(&Ty::Adt(a, args.clone())) {
+                    return;
+                }
+                let at = Ty::Adt(a, args.clone());
+                if seen.contains(&at) {
+                    return;
+                }
+                if *budget == 0 || depth >= FN_SLOT_DEPTH {
+                    // The type arguments are a finite tree: a function type
+                    // in them is a slot of the value.
+                    for x in &args {
+                        self.fn_slots_in(x, (seen, &mut 0, depth), out);
+                    }
+                    return;
+                }
+                *budget -= 1;
+                seen.push(at);
+                let tys: Vec<Ty> = match &self.prog.adts[a].kind {
+                    crate::program::AdtKind::Struct(defs) => {
+                        defs.iter().map(|d| super::subst(&d.ty, &args)).collect()
+                    }
+                    crate::program::AdtKind::Enum(vs) => vs
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .map(|x| super::subst(x, &args))
+                        .collect(),
+                    crate::program::AdtKind::Extern { .. } => args,
+                };
+                for x in &tys {
+                    self.fn_slots_in(x, (seen, budget, depth + 1), out);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -468,7 +734,7 @@ impl Lower<'_> {
         }
     }
 
-    fn rooted(&self, sum: &Summary, p: PlaceId) -> Rooted {
+    pub(super) fn rooted(&self, sum: &Summary, p: PlaceId) -> Rooted {
         let r = self.root_place(p);
         if let Some(&k) = sum.param_roots.get(&r) {
             Rooted::Param(r, k)
@@ -622,6 +888,9 @@ impl Lower<'_> {
         for &p in &pt {
             self.param_nodes.push((n, p));
         }
+        // The value runs what a call of a function parameter returns: so does
+        // the body here (`EffectSig::ret_runs`, issue #136).
+        self.sum().param_rets.extend(sum.param_rets.iter().copied());
         // A closure that calls a function that can start a pinned task does it here.
         if self.runs_pin_call(&sum) {
             self.pin_calls.push(n);
@@ -940,12 +1209,32 @@ impl Lower<'_> {
             }
             _ => None,
         };
+        let gives_fns = self.has_fn(&f.ret);
         self.escaped.push(Stored {
             info,
             row,
             refs: v.refs.clone(),
             var,
+            gives_fns,
         });
+    }
+
+    /// A call gives back the function value with summary `s` and type `fty`
+    /// inside its result, where the body does not follow it (issue #140). A
+    /// later call of a value that the body does not know can run it. `refs`
+    /// are the places that the result points into.
+    pub(super) fn escape_made(&mut self, s: usize, fty: &FnTy, refs: &[PlaceId]) {
+        let v = Val {
+            ty: Ty::Fn(Arc::new(FnTy {
+                summary: Some(s),
+                item: None,
+                ..fty.clone()
+            })),
+            summary: Some(s),
+            refs: refs.to_vec(),
+            ..Val::default()
+        };
+        self.escape(&v);
     }
 
     /// The body stores `v` and each function value in its parts.
@@ -978,6 +1267,9 @@ impl Lower<'_> {
             scope,
             again,
             known,
+            handlers: self.handlers.clone(),
+            via: None,
+            broken: false,
         });
         // A node in a closure counts at the end of the body (`reach_repeats`).
         self.reach_runs.0 += 1;
@@ -1036,6 +1328,24 @@ impl Lower<'_> {
         out
     }
 
+    /// True if node `n` gives the places `refs` of a stored value only as
+    /// callee root `root`: at least one of them is an argument place of the
+    /// node, and each argument place of the node in `refs` has that root.
+    /// Then the stored value is reachable at the node only through the
+    /// function value argument with that root (plan stage R0z AGGT).
+    fn given_only_as(&self, n: NodeId, refs: &[PlaceId], root: u32) -> bool {
+        let mut any = false;
+        for &(m, p, r) in &self.facts.call_arg {
+            if m == n && refs.contains(&p) {
+                if r != root {
+                    return false;
+                }
+                any = true;
+            }
+        }
+        any
+    }
+
     /// Runs each stored function value at each node that can reach it. This runs
     /// after the body, so a node before the store in a loop gets it too. A node in
     /// a closure passes the values on to each node where the closure runs.
@@ -1090,16 +1400,20 @@ impl Lower<'_> {
         }
         let known_at = self.known_at(&applied);
         let mut work: Vec<Reach> = self.reaches.clone();
-        let mut seen: BTreeSet<(NodeId, bool, Vec<GivenKey>)> = BTreeSet::new();
+        let mut seen: BTreeSet<ReachKey> = BTreeSet::new();
         while let Some(r) = work.pop() {
             let key = (
                 r.node,
                 r.again,
                 r.given.iter().map(|g| (g.pos, g.place)).collect(),
+                r.via,
+                r.broken,
             );
             if !seen.insert(key) {
                 continue;
             }
+            // The stored values run at the node, inside its local handlers.
+            let outer = std::mem::replace(&mut self.handlers, r.handlers.clone());
             for (k, st) in escaped.iter().enumerate() {
                 if !is_after(k, r.node) {
                     continue;
@@ -1116,7 +1430,13 @@ impl Lower<'_> {
                         members
                             .is_some_and(|m| !m.is_empty() && m.iter().all(|c| known.contains(c)))
                     })
-                    .map_or(roots::STORED, |&(_, root)| root);
+                    .map_or_else(
+                        || match r.via {
+                            Some(via) if self.given_only_as(r.node, &st.refs, via) => via,
+                            _ => roots::STORED,
+                        },
+                        |&(_, root)| root,
+                    );
                 self.apply_value(r.node, &st.info, st.row.as_deref(), root, &r.given);
                 self.note_repeat(r.node, &st.info, false);
                 // A node that runs the value more than once starts its tasks
@@ -1142,6 +1462,7 @@ impl Lower<'_> {
                     self.facts.call_arg.push((r.node, p, root));
                 }
             }
+            self.handlers = outer;
             let Scope::Closure(id) = r.scope else {
                 continue;
             };
@@ -1174,6 +1495,15 @@ impl Lower<'_> {
                     scope: a.scope,
                     again: r.again || self.repeated.contains(&a.node),
                     known: (r.known.0.clone(), a.root),
+                    // The closure performs with the handlers of the place where
+                    // it was made (ADR 0005): the handlers of the inner node.
+                    handlers: r.handlers.clone(),
+                    // `via` only if each step to here is a plain run of one
+                    // time (`Lower::plain_runs`): then the stored value runs
+                    // in the one run of the closure, not in a task of it.
+                    via: (!r.broken && self.plain_runs.contains(&(a.node, a.root)))
+                        .then_some(a.root),
+                    broken: r.broken || !self.plain_runs.contains(&(a.node, a.root)),
                 });
             }
         }
@@ -1345,12 +1675,24 @@ impl Lower<'_> {
     /// Returns what a call of the returned function value does, in the places of
     /// the parameters. `bases` are the places of the parameters.
     pub(super) fn ret_sig(&self, bases: &[Vec<PlaceId>]) -> Option<Box<RetFn>> {
-        if self.rets.is_empty() {
+        let ret = self.inf.shallow(&self.ret_ty);
+        let aggregate = !matches!(ret, Ty::Fn(_)) && self.has_fn(&ret);
+        if self.rets.is_empty() && (!aggregate || self.escaped.is_empty()) {
             return None;
         }
         let mut u = Summary::default();
-        for (info, row) in self.rets.clone() {
-            self.add_fn(&mut u, &info, row.as_deref());
+        for (info, row) in &self.rets {
+            self.add_fn(&mut u, info, row.as_deref());
+        }
+        // A result that holds a function value in a tuple, a payload or a
+        // field can hold each value that the body stores where it does not
+        // follow it: a field of a struct literal, for example. A returned
+        // value that the body does not know can be one of them too: a value
+        // that the body takes out of such a result (issue #140).
+        if aggregate || u.unknown {
+            for st in &self.escaped {
+                self.add_fn(&mut u, &st.info, st.row.as_deref());
+            }
         }
         let mut out = RetFn {
             named: u.escapes.iter().chain(&u.row).cloned().collect(),
@@ -1368,6 +1710,7 @@ impl Lower<'_> {
                 .collect(),
             tasks: u.tasks.to_set(),
             repeats: Self::ret_repeats(&u),
+            param_rets: u.param_rets.to_set(),
             ..RetFn::default()
         };
         let mut muts = (Vec::new(), Vec::new());
@@ -1544,7 +1887,7 @@ impl Lower<'_> {
         rf: &RetFn,
         fty: &FnTy,
         args: &[Vec<PlaceId>],
-        fns: &[Option<RowFn>],
+        (fns, ptys): (&[Option<RowFn>], &[Ty]),
     ) -> usize {
         let split = self.fresh_split();
         let mut sum = Summary::default();
@@ -1597,6 +1940,17 @@ impl Lower<'_> {
         }
         sum.items.extend(rf.items.iter().copied());
         sum.unknown |= rf.unknown;
+        // The value can be what a call of a function argument returns, or run
+        // such a value (issue #136).
+        for &j in &rf.param_rets {
+            if let Some(r) = self.arg_ret(fns, ptys, args, j) {
+                let ret = self.closures[r].clone();
+                sum.union(&ret);
+            } else {
+                sum.unknown = true;
+                sum.may_abort = true;
+            }
+        }
         // The operations of the value go to the handlers at this call site.
         for (p, e) in &rf.op_fns {
             let cap = self

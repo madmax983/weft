@@ -154,9 +154,12 @@ impl Lower<'_> {
                 }
                 let ty = Ty::Tuple(tys);
                 let refs = parts.iter().flat_map(|p| p.refs.clone()).collect();
+                // The tuple holds the task handles of its parts (plan stage R0z AGGT).
+                let tasks = parts.iter().flat_map(|p| p.tasks.iter().copied()).collect();
                 Val {
                     ty,
                     refs,
+                    tasks,
                     parts: Some(
                         parts
                             .into_iter()
@@ -1032,6 +1035,7 @@ impl Lower<'_> {
         let mut caps = std::collections::BTreeSet::new();
         let mut given: BTreeSet<&str> = BTreeSet::new();
         let mut refs = Vec::new();
+        let mut tasks = BTreeSet::new();
         let (mut held, mut taken) = (Vec::new(), Vec::new());
         for (i, (name, value)) in fields.iter().enumerate() {
             if !given.insert(&name.name) {
@@ -1085,6 +1089,8 @@ impl Lower<'_> {
                 self.hold_part(&v, "field", value.span, &mut held, &mut taken);
             }
             refs.extend(v.refs.iter().copied());
+            // The struct holds the task handles of its fields (plan stage R0z AGGT).
+            tasks.extend(v.tasks.iter().copied());
         }
         self.pend_uses.extend(held);
         self.take_held_here(&taken, span);
@@ -1099,6 +1105,7 @@ impl Lower<'_> {
             ty: Ty::Adt(adt, args),
             caps,
             refs,
+            tasks,
             ..Val::default()
         }
     }
@@ -1228,11 +1235,19 @@ impl Lower<'_> {
             } else {
                 Vec::new()
             };
+            // A by-value binding can hold the task handles of a local whose
+            // type holds one handle (plan stage R0z AGGT). With more handles,
+            // a binding could end the task of another part at its join.
+            let tasks = match lv.owner {
+                Some(l) if !by_ref && self.task_slots(&lv.ty) == 1 => self.locals[l].tasks.clone(),
+                _ => BTreeSet::new(),
+            };
             let v = Val {
                 ty: lv.ty.clone(),
                 place: Some(lv.clone()),
                 var: whole.map(|l| self.locals[l].var),
                 refs,
+                tasks,
                 ..Val::default()
             };
             (lv.ty.clone(), by_ref, lv.places, v)
@@ -1367,8 +1382,16 @@ impl Lower<'_> {
                     }
                 } else {
                     // A by-value binding of a reference payload is that reference.
+                    // Only a binding that can hold a task handle holds the tasks
+                    // of the scrutinee (plan stage R0z AGGT).
+                    let tasks = if self.task_slots(ty) > 0 {
+                        sval.tasks.clone()
+                    } else {
+                        BTreeSet::new()
+                    };
                     Val {
                         ty: ty.clone(),
+                        tasks,
                         ..sval.clone()
                     }
                 };
@@ -1600,6 +1623,19 @@ impl Lower<'_> {
                 let ret = self.closures[r].clone();
                 sum.union_ret(&ret);
                 sum.rets.insert(r);
+            } else if self.has_fn(&rv.ty) {
+                // A function value inside the result, in a tuple or a
+                // payload (issue #140). A value in a field of a struct
+                // literal is a value that the body stores
+                // (`Lower::escape`).
+                let mut held = Vec::new();
+                self.val_fns(rv, &mut held);
+                for (info, row) in held {
+                    let r = self.value_summary(&info, row.as_deref());
+                    let ret = self.closures[r].clone();
+                    sum.union_ret(&ret);
+                    sum.rets.insert(r);
+                }
             }
         }
         // A captured linear value is live where the closure starts, so a new value
@@ -2020,6 +2056,7 @@ impl Lower<'_> {
             multi: def.has_multi(),
             frames: self.frames.len(),
             jumps: self.jumps.len(),
+            sums: self.sums.len() + 1,
         });
         self.sum().own_caps.insert(cap);
         self.sums.push(Summary::default());
@@ -2069,6 +2106,8 @@ impl Lower<'_> {
             self.rec.clause = u32::try_from(ci).unwrap_or(u32::MAX);
             self.lower_clause(c, &around, &mut done);
         }
+        // A callee in the body can run a value that a clause resumes with.
+        self.resolve_resume_runs(cap);
         let ClausesDone {
             mut footprint,
             mut lent,

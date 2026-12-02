@@ -589,6 +589,19 @@ the counts.
   in scope on main too) are in scope; the clean probes `s*` keep the fallback.
 - No open tier-1 row of the census stays.
 
+## AGGT and R29 (as built)
+
+- AGGT (two false positives of the old pipeline: a task handle in a tuple, a struct or a
+  variant; a stored closure that a closure argument runs one time as plain code) and R29
+  (a precise R-AGAIN for two run keys of a nested slot) close rows 28 (`p25005`) and 29
+  (`p148`) of tier 2: `docs/plan/core-ir.md`, "AGGT and R29 as built". Both rows are in
+  scope with no error, and the fact oracle passes. The agreement guards stay.
+- Tier 2 (the 29 files of `census-t2-fb.txt`): 2 fallbacks and 5 time-outs with main
+  (c4772b4), 0 fallbacks and 5 time-outs with the stage. Tier 1 (the 7636 files of the
+  manifest of the stage): 613 fallbacks with main and 606 with the stage (`a10`, `n16_ok` and
+  5 new probes of `r0zr29` leave; no file goes into the fallback).
+- No open census row stays in tier 1 or in tier 2.
+
 ## Columns
 
 - Reason: the reason of the note. `C2` a function value that an operation gives to a
@@ -788,8 +801,8 @@ The other 35 rows of tier 2:
 | 25 | `r2/oracle/runs/g2/p2515.wf` | esc | closures that capture a capability in a block of a closure body that no node runs (Z8: the cause is a closure body that runs a closure of its maker, `twice(f1)`) | clean | no fault | clean | no | Z8 (closed) |
 | 26 | `r2/oracle/runs/m2/p7046.wf` | E2 | a task runs `run_both(f1, f1)` | clean | no fault | clean | no | Z9a (closed) |
 | 27 | `r3/oracle/runs/g3b/p18574.wf` | VT | a function value runs a value of its arguments as a task | W0312 | no fault | rejected | no | Z9c-B (closed) |
-| 28 | `r3/oracle/runs/g4p/p25005.wf` | NESTED | a value of a callee runs a value as a task | W0405 | no fault | rejected | no | NREF (closed; `lost-clean`, signed) |
-| 29 | `r3/oracle/runs/t3/p148.wf` | NESTED | a value of a callee runs a value as a task | W0312 | no fault | rejected | no | NREF (open: R-AGAIN, a run of a capture through an item callee; stage R29) |
+| 28 | `r3/oracle/runs/g4p/p25005.wf` | NESTED | a value of a callee runs a value as a task | W0405 | no fault | rejected | no | AGGT (closed: in scope, no error; the false W0405 of the old pipeline is fixed, so the guard R-NKAGREE passes; "AGGT and R29 (as built)") |
+| 29 | `r3/oracle/runs/t3/p148.wf` | NESTED | a value of a callee runs a value as a task | W0312 | no fault | rejected | no | R29 (closed: in scope, no error; R29 gives the slot, and AGGT fixes the false W0312 of the old pipeline; "AGGT and R29 (as built)") |
 | 30 | `r3/oracle/seeds3/gen3_15687.wf` | VT | a function value runs a value of its arguments as a task | clean | no fault | clean | no | Z9c-B (closed) |
 | 31 | `r3/oracle/seeds3/gen3_18180.wf` | NESTED | a value of a callee runs a value as a task | clean | no fault | clean | no | NREF (closed) |
 | 32 | `r3/quality/gen3/closure_chain_100.wf` | chain | a chain of function values deeper than 64, no `main` | clean | no `main` | clean | no | Z10 (closed) |

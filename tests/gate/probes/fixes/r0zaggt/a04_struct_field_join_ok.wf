@@ -1,0 +1,10 @@
+// Plan stage R0z AGGT (clean; the old pipeline gave a false W0405): a join of the field of a struct that holds the one task handle of the struct.
+struct P { t: Task<()>, n: u64 }
+fn main() {
+    let v1 = [1, 2, 3]
+    scope { s3 =>
+        let p = P { t: s3.spawn(|| v1.push(2)), n: 1 }
+        p.t.join()
+        print(v1.len())
+    }
+}

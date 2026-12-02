@@ -1767,9 +1767,9 @@ stage = "F13"
 
 [[entry]]
 class = "sig"
-parts = ["passthrough", "lent", "ret", "stores", "reaches", "reach_given", "reach_repeats", "tasks", "task_runs", "repeats", "fn_stores", "ret_refs", "group_stores", "fn_store_refs"]
+parts = ["passthrough", "lent", "ret", "ret_runs", "stores", "reaches", "reach_given", "reach_repeats", "tasks", "task_runs", "repeats", "fn_stores", "ret_refs", "group_stores", "fn_store_refs"]
 files = ["**"]
-reason = "the parts of the old inference for the function values of a body. `sig::to_effect_sig` does not give them, and `sig::unsupported` does not count them for a function with a body: the summary of the body holds the same facts in its own parts, and the `ir` pipeline applies the summary at each call (docs/ir.md 6.7). passthrough, lent, reaches, reach_given, reach_repeats, repeats: the part `runs` and code of a caller; ret, ret_refs: the part `ret` with function values (`RetFn`); stores, fn_stores, fn_store_refs, group_stores: the parts `puts` and `put_fns` and the R3RT6 half of `stores`; tasks, task_runs: the old inference marks a function value that a later task can run, and a task is group E (out of scope). No check of the `ir` pipeline reads these parts from the signature"
+reason = "the parts of the old inference for the function values of a body. `sig::to_effect_sig` does not give them, and `sig::unsupported` does not count them for a function with a body: the summary of the body holds the same facts in its own parts, and the `ir` pipeline applies the summary at each call (docs/ir.md 6.7). passthrough, lent, reaches, reach_given, reach_repeats, repeats: the part `runs` and code of a caller; ret, ret_refs: the part `ret` with function values (`RetFn`); ret_runs (issue #136): the runs of what a function parameter returns, which the `ir` summary has in `runs` and `ret`; stores, fn_stores, fn_store_refs, group_stores: the parts `puts` and `put_fns` and the R3RT6 half of `stores`; tasks, task_runs: the old inference marks a function value that a later task can run, and a task is group E (out of scope). No check of the `ir` pipeline reads these parts from the signature"
 stage = "F13"
 
 [[entry]]
@@ -7962,13 +7962,13 @@ stage = "C1.5"
 
 [[entry]]
 class = "sig"
-parts = ["passthrough", "reaches", "multi", "repeats"]
+parts = ["passthrough", "ret_runs", "reaches", "multi", "repeats"]
 files = [
     "tests/gate/probes/fixes/c1/c15_res_made_b.wf",
     "tests/gate/probes/fixes/c1/c15_res_run_b.wf",
     "tests/gate/probes/fixes/c1/c15_res_run2_b.wf",
 ]
-reason = "stage C1.5 (gap G3): `run2` runs a function value of a parameter and its result, and `main` gives it a closure that performs the `multi` operation of the local handler of `main`. The old inference marks `run2` and `main` `multi`; the `ir` summary has no `multi` for a caller (the run of the value is code of a caller: its summary gives the `multi` part where a caller applies it). reaches, passthrough, repeats: the part `runs`"
+reason = "stage C1.5 (gap G3), with `ret_runs` of issue #136 (the run of the result of a parameter: the part `runs` of the `ir` summary): `run2` runs a function value of a parameter and its result, and `main` gives it a closure that performs the `multi` operation of the local handler of `main`. The old inference marks `run2` and `main` `multi`; the `ir` summary has no `multi` for a caller (the run of the value is code of a caller: its summary gives the `multi` part where a caller applies it). reaches, passthrough, repeats: the part `runs`"
 stage = "C1.5"
 
 [[entry]]
@@ -10343,7 +10343,7 @@ stage = "R0h"
 
 [[entry]]
 class = "sig"
-parts = ["pins", "reaches", "reach_repeats", "tasks", "task_runs", "repeats", "stores"]
+parts = ["pins", "ret_runs", "reaches", "reach_repeats", "tasks", "task_runs", "repeats", "stores"]
 files = [
     "fixes/r0e/or7_closure_caller.wf",
     "fixes/r0f/c13_store_later.wf",
@@ -12144,12 +12144,8 @@ reason = "plan stage R0z C16, two probes that are in scope on main with the copi
 
 # Plan stage R0z NREF: the narrow R-NREF of the locals for a value that the run node knows.
 # The probes of `fixes/r0znref`.
-[[entry]]
-class = "changed"
-files = ["tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_bad.wf"]
-codes = ["W0312"]
-reason = "plan stage R0z NREF, refusal probe (R-AGAIN; the form of row 29 of tier 2): the call keeps `NESTED_TASK_RUN` (pending), as on main, and the `ir` pipeline rejects the program (the pending rule) with the W0405 of line 13, where the old pipeline also gives the conservative W0312 of `apply` at line 9 (the clean twin `n16_struct_fn_call_h_ok` has only that W0312, no fault). The program faults (the race oracle)"
-stage = "R0z"
+# The probe `n16_struct_fn_call_h_bad` needs no entry since plan stage R0z AGGT: the old
+# pipeline no longer gives the conservative W0312 of `apply`, so both pipelines give W0405.
 
 [[entry]]
 class = "sig"
@@ -12742,14 +12738,326 @@ stage = "R0z"
 # function set tells each change of the widening, and `FNS_MAX` is 1024.
 [[entry]]
 class = "changed"
-files = ["tests/programs/224_widen_items.wf"]
+files = ["tests/programs/233_widen_items.wf"]
 codes = ["W0705"]
 reason = "stage R0z WIDEN32: the corpus file of a local with more than 32 function items. The `ir` pipeline gives W0705 at `pick_bad`, `get_bad` and `vec_bad` (an item that performs `Log` into a parameter whose row does not allow it). The old lowering does not follow the values of a chain of `if`s or of a `Vec` to a row, so its markers are `old:` there; both give W0301 at `direct_bad`. Rejected in both"
 stage = "R0z WIDEN32"
 
 [[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
+codes = ["W0301"]
+reason = "stage R0z P-OP: `run` spawns a task that runs its parameter, and the task performs `log` through a handler of the caller (W0314, the real fault: no handler on that task). Both pipelines give W0314 at the spawn. The old pipeline also gives W0301 at the use of `r`; the `ir` facts do not run the clause of a handler that the task cannot reach. As main"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zpop/a11_join_one_path_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b01_direct_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b03_callee_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b05_param_run_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b13_recursive_same_value_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b14_local_item_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b21_two_params_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b24_method_item_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b27_recursive_two_params_same_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/b28_multi_other_op_ok.wf",
+]
+reason = "stage R0z P-OP: the callee performs only `other` (directly, through a callee, a method, a run of a parameter that no code writes, or a recursion that gives the parameter itself again), so the call runs only the `other` clause of the local handler, not the `log` clause that clears `v` (`frames::call_row_ops`, `clause::call_op_clauses`). Main and the old pipeline give a false W0301"
+signed_by = "review agent, stage R0z P-OP (gate lens): a11_join_one_path_other_ok and b01, b03, b05, b13, b14, b21, b24, b27, b28: new build 0 errors and main W0301 on each; oracle seeds 1-4 x workers 1,2,4: 120/120 clean; twin (leaf performs log; b28 mid performs note): ir W0301, oracle fault 12/12 on each."
+stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named", "passthrough", "raises"]
+files = [
+    "tests/gate/probes/fixes/r0zpopf/c01_timeout_block_log_bad.wf",
+    "tests/gate/probes/fixes/r0zpopf/c02_timeout_param_log_bad.wf",
+]
+reason = "stage R0z P-OP, review probes, class F19-SIG-NAMED and F19-SIG-RAISES (stage F19): `with_timeout` performs `Fail` (not `Async`) through the row and does not raise; the old inference gives `Async` and `raises` to each `with_timeout`. `mid` of c02 runs its parameter in the block, so `passthrough` differs with the named effects. Both pipelines reject the programs (W0301)"
+stage = "R0z P-OP"
+
+[[entry]]
 class = "sig"
 parts = ["named"]
-files = ["tests/gate/probes/fixes/r0zwiden32/*.wf", "tests/programs/224_widen_items.wf"]
+files = ["tests/gate/probes/fixes/r0zwiden32/*.wf", "tests/programs/233_widen_items.wf"]
 reason = "stage R0z WIDEN32: the probes and the corpus file of a local with more than 32 function items. The old inference names `Log` in the row of `pick` (and `get_bad`): it names the effects of a function value that a callee gets, as for the probes of W0705X (entry of `r0zw0705x`). The `ir` summary does not name them: `pick` does not run the value, and W0705 at the call rejects the program. WIDEN32 changes no part of a signature in other programs"
 stage = "R0z WIDEN32"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
+reason = "stage R0z P-OP, class F19-SIG-NAMED (stage F19): the effects of a task that W0314 rejects (`main.Log` of the task of `run`) go to the row of `outer` in the `ir` inference. Both pipelines reject the program (W0314)"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/224_clause_per_op.wf"]
+codes = ["W0301"]
+reason = "stage R0z P-OP: `direct_ok` calls callees that perform only `other`, so the `log` clause that clears `v` does not run at the calls (`frames::call_row_ops`). The old pipeline runs each clause and gives a false W0301 there (the `old:` marker); both pipelines give the other three W0301 of the bad functions"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zpopf/b30_multi_param_run_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/c05_rec_user_copy_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/d03_multi_param_rerun_ref_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/e01_nested_param_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/e03_nested_two_levels_other_ok.wf",
+    "tests/gate/probes/fixes/r0zpopf/e06_nested_mutual_rec_other_ok.wf",
+]
+reason = "stage R0z P-OP follow-up: the callee gives its parameter on to a callee (also through mutual recursion, `same_as_top`), or copies it into a local first (`stable_param`), so the call runs only the `other` clause; b30 and d03: the value performs its `multi` operation to a local handler that serves it, so the node gets no re-entry edges of a caller (`multi_served_here`). Main and the old pipeline give a false W0301"
+signed_by = "review agent, stage R0z P-OP follow-up (gate lens): b30_multi_param_run_other_ok, c05_rec_user_copy_ok, d03_multi_param_rerun_ref_ok, e01_nested_param_other_ok, e03_nested_two_levels_other_ok, e06_nested_mutual_rec_other_ok are clean under ir, which no longer gives the W0301 that PR #130 gave; 49 soundness probes on nested walks, user copies and multi re-entry show no regression; oracle seeds 1-4 x workers 1,2,4: 72/72 clean; twin (leaf performs `log` for c05/e01/e03/e06, leaf performs `note` too for b30, and for d03 `v.clear()` in the handled body after the re-entry): ir W0301, oracle fault 12/12 each."
+stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zpopf/d02_multi_param_passon_copied_ok.wf"]
+reason = "stage R0z P-OP follow-up: the local handler of `outer` has no clause for `pick`, so the `pick` of the value that `run` runs passes on to the handler of `main` (`clause::serving_all`): the `ir` row of `outer` names `main.Pick`. The old inference does not see the value that `run` runs"
+stage = "R0z P-OP"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zpopf/e12_nested_handler_serves_other_ok.wf"]
+reason = "stage R0z P-OP follow-up: the nested callee `run2` serves `other` around the run of its parameter, and the value performs only `other`, so no `log` reaches the clause of `outer` (O97B `Run::handled` with `op_key`, as main's `ir`). The old pipeline gives a false W0301"
+signed_by = "review agent, stage R0z P-OP follow-up (gate lens): e12_nested_handler_serves_other_ok is clean under ir (old pipeline W0301); oracle seeds 1-4 x workers 1,2,4: 12/12 clean; twin (leaf performs `log`): ir W0301, oracle fault 12/12."
+stage = "R0z P-OP"
+
+# Issue #134 (the old lowering, docs/plan/core-ir.md "Issue #134 as built"): a
+# function value at a parameter of a type parameter runs through a carrier
+# (`Lower::carriers`), and a stored value runs inside the local handlers of the
+# node that reaches it. The output of `check` does not change on these files:
+# only the view of the old pipeline changes.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zw0705x/a01_tuple_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a02_option_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a03_generic_wrap_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a05_vec_arg_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/a06_generic_struct_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d06_bound_struct_param_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d07_bound_vec_param_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/d11_bound_path_via_local_bad.wf",
+]
+codes = ["W0301", "W0705"]
+reason = "issue #134: a callee runs a stored function value (in a tuple, an `Option`, a `Vec` or a struct) that performs to the local clause of the call node. The old lowering ran the stored value with no local handler, so it missed the clause and gave no error (each run faults). It now gives W0301, as the `ir` pipeline does beside its W0705. Rejected in both"
+stage = "issue #134"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z134/a04_nested_generic_bad.wf"]
+codes = ["W0301", "W0314"]
+reason = "issue #134: `mid<U>` gives its parameter on to `run1<T>`, whose carrier runs `rep_log` under the local clause that clears `v`. The old lowering now gives W0301 (main: no error, and the run faults); the `ir` pipeline gives W0314. Rejected in both"
+stage = "issue #134"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+files = [
+    "tests/gate/probes/fixes/r0zo97b/v2_w1_vec_push.wf",
+    "tests/gate/probes/fixes/r0zo97b/v2_w2_option.wf",
+    "tests/gate/probes/fixes/r0zo97b/v2_w3_tuple.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c01_vec_push_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c02_option_let_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/c03_tuple_bad.wf",
+    "tests/gate/probes/fixes/r0zw0705x/i02_tuple_false_rows_cost.wf",
+]
+reason = "issue #134, as on main: W0705 by ADR 0014 (W0705X). A stored value whose row performs Tick goes to a declared position `fn(..) / Aux`. Main gives the same W0705; its old pipeline gave the false W0805 of cause B, which goes now that a stored value runs inside the local handlers of its node. The run is clean: a row lie with no fault"
+signed_by = "review agent, stage R0z #134 (gate lens): in each file `main` handles Tick around the call to `runall`/`runt`, so the W0805 of main's old pipeline is the false cause-B one; the changed old pipeline gives 0 errors and ir gives W0705 (ADR 0014) on both builds, default output unchanged; oracle seeds 1-4 x workers 1,2,4: 84/84 clean; twins with no `handle Tick` (c03, v2_w1): W0805 in both pipelines on both builds, oracle fault 12/12 each (no handler for Tick.tick)"
+stage = "issue #134"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z134/c06_stored_elsewhere_oldfp.wf"]
+reason = "issue #134: `keep(rep_log, 1)` stores `rep_log` in the view of the old lowering, and `run1(app_opt, Some(quiet))` reaches the stored values of the body, which now run inside the local handler. So the old pipeline gives a false W0301 (each stored value runs at such a node). The `ir` pipeline accepts it in scope"
+signed_by = "review agent, stage R0z #134 (gate lens): c06 is clean; `keep` never runs `rep_log`, and `run1(app_opt, Some(quiet))` reaches only `quiet`, so `log` never runs under the clearing clause of `outer`; main old/ir and changed ir/default: 0 errors, changed old: false W0301; oracle seeds 1-4 x workers 1,2,4: 12/12 clean; twin `Some(rep_log)`: ir W0301 on both builds, changed old W0301, oracle fault 12/12 (dangling place); twin `keep(quiet, 1)`: 0 errors in all views, 12/12 clean"
+stage = "issue #134"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z134/a15_once_twice_at_t_bad.wf"]
+codes = ["W0502"]
+reason = "issue #134: the same `once` closure goes to two parameters of a type parameter with a carrier. The old lowering moves each closure after the call node, so the second move is W0502 (it gives three W0502, the `ir` pipeline one). The run faults. Rejected in both"
+stage = "issue #134"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0z134/a04_nested_generic_bad.wf"]
+reason = "issue #134: `outer` runs `rep_log` through `mid` and `run1` under its local `Log` handler. The old inference now runs the carried value at the call, so `log` goes to that handler and `outer` names no effect; the `ir` summary names `main.Log` (it gives W0314 there)"
+stage = "issue #134"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zaggt/a02_tuple_part_join_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a04_struct_field_join_bad.wf",
+]
+codes = ["W0601"]
+reason = "plan stage R0z AGGT: a join of one part of an aggregate with two task handles. Both pipelines give the W0405 of the read while the other task pushes (the real fault, the race oracle). The `ir` pipeline also gives W0601 for the other handle, which no code consumes (the move of a part leaves a linear part), as on main for the same form; the old pipeline does not. The difference is the same on main"
+stage = "R0z"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zaggt/a08_stored_fn_par_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a09_stored_fn_ret_ref_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a10_stored_fn_in_tasks_bad.wf",
+]
+codes = ["W0301", "W0312", "W0405"]
+reason = "plan stage R0z AGGT, the guard probes of review round 1 (a stored closure that a closure argument runs in two tasks, or two times with a kept result reference). The program faults, and both pipelines reject it, as on main. The `ir` facts give the real fault (W0405 of the two tasks, or W0301 of the dangling result). The old pipeline gives only its conservative W0312 at the call: the stored value keeps the root of a stored value because the run is not a plain run of one time (`Lower::plain_runs`). The codes are the same on main"
+stage = "R0z"
+
+[[entry]]
+class = "sig"
+parts = ["reaches", "reach_repeats", "pins"]
+files = [
+    "tests/gate/probes/fixes/r0zaggt/a08_stored_fn_par_bad.wf",
+    "tests/gate/probes/fixes/r0zaggt/a10_stored_fn_in_tasks_bad.wf",
+]
+reason = "class F19-SIG-PINS (stage F19), for the guard probes of plan stage R0z AGGT (`reaches` and `reach_repeats` as the entry of F13 for the parts of the old inference): the part `pins` of the IR comes from the facts of the body (`summarize::task_pins`); the spawns of the closure argument are tasks of a closure body, so they are `opaque`, and `main` pins. The old inference does not pin it. No check of a caller reads the part (`main` has no caller)"
+stage = "R0z"
+
+# Issue #136 (the old lowering, docs/plan/core-ir.md "Issue #136 as built"): a
+# call of a function parameter gives a value that runs what the argument there
+# returns (`EffectSig::ret_runs`, `RetFn::param_rets`), and a `once` closure at
+# two callback parameters moves two times. The output of `check` does not
+# change: only the view of the old pipeline changes.
+[[entry]]
+class = "changed"
+files = ["tests/programs/175_maker_to_callee.wf"]
+codes = ["W0601"]
+reason = "issue #136: `gives_back` returns what its argument returns, so the old lowering now knows that `g` holds the linear closure of the maker. It gives a second W0601 where `g` goes out of scope with no call (the closure that moves `t` is lost there; the run leaks `t`). The `ir` pipeline gives the W0601 of the call only. Rejected in both"
+stage = "issue #136"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/f12b/h3b/p04_callee_gets_param_result_returns.wf"]
+codes = ["W0601"]
+reason = "issue #136, as in `175_maker_to_callee.wf`: `go` returns what the maker returns, so the old lowering now knows that `g` holds the linear closure and gives a second W0601 where `g` goes out of scope with no call. The `ir` pipeline gives the W0601 of the call. Rejected in both"
+stage = "issue #136"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z9a/e07_both_same_bad.wf"]
+codes = ["W0302", "W0502"]
+reason = "issue #136: `run_both(f1, f1)` gets one `once` closure at two callback parameters. The old lowering moved it two times at the call node, so it gave no error (main: a miss; the run faults). The second move is now after the call node: W0502. The `ir` pipeline gives W0502 and W0302. Rejected in both"
+stage = "issue #136"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "ret_runs", "reaches", "reach_repeats", "pins"]
+files = [
+    "tests/gate/probes/fixes/r0z136/*.wf",
+    "tests/programs/226_returned_fn_args.wf",
+]
+reason = "issue #136: `go2` runs the value that `mk()` returns through the unknown `f`. The old inference has it in `passthrough`, `ret_runs` (the new part), `reaches` and `reach_repeats` (an unknown value also runs the stored values), and marks the function and its callers `pins` (a run of a value that the body does not follow), as main's old inference does for the same body. The `ir` summary has the runs in its part `runs`, and no check of the `ir` pipeline reads these parts from the signature"
+stage = "issue #136"
+
+# Issue #139 (the `ir` pipeline, docs/plan/core-ir.md "Issue #139 as built"): the
+# result of a call keeps its function values and the places of their
+# environments when its type names a type parameter (`transfer::with_fns`).
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z9cb/b27_cap_generic_caller_task_race_bad.wf"]
+codes = ["W0312", "W0405"]
+reason = "issue #139: `get()` in `par` gives a value of type parameter `T`. The result now keeps the places of the environment of `get` (`|| &w[0]` points into `w`), so the task that reads `x` reads `w`. The `ir` facts now find the real fault (W0405: `h` pushes to `w` while the task reads it), so the agreement guard no longer keeps the old pipeline, which gives its conservative W0312 at the call. The program faults, and both pipelines reject it, on the same line"
+stage = "issue #139"
+
+[[entry]]
+class = "sig"
+parts = ["tasks", "task_runs", "pins"]
+files = ["tests/gate/probes/fixes/r0z9cb/b27_cap_generic_caller_task_race_bad.wf"]
+reason = "class F19-SIG-PINS (stage F19), as the entry of AGGT above: with issue #139 the `ir` pipeline checks this program (it no longer falls back), so its signatures now count. The part `pins` of the IR comes from the facts of the body (`summarize::task_pins`); the part `tasks` and `task_runs` of the old inference (function parameters that a task can call) has no IR part; the IR has `runs` with `task`. `par` has one caller, `main`, which the IR checks with the summary of `par`"
+stage = "issue #139"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zw0705x/a04_nested_return_bad.wf"]
+codes = ["W0705"]
+reason = "issue #140: `mk` returns `Some(work)` and `runo` runs the value in the `Option` under the local clause that clears `v`. The old lowering now follows the value in the result: W0301 (main: no error, and the run faults). The `ir` pipeline gives the same W0301 and also W0705 at the deep positions, which the old lowering does not check (stage R0z W0705X). Rejected in both"
+stage = "issue #140"
+
+[[entry]]
+class = "sig"
+parts = ["ret", "stores", "pins", "repeats", "ret_refs"]
+files = ["tests/gate/probes/fixes/r0h/rv1_f44_param_back_put_op.wf"]
+reason = "issue #140: the parts `stores`, `pins`, `repeats` and `ret_refs` differ as in the entry of stage R0k for this probe (the copy of a callee at a call that a local handler serves). Also `s` returns a struct `H` with a function value in a field. The old inference now states the values that the result can hold in its part `ret` (the values that the body stores, here `noop` and the value that the clause puts into `h.f`), so a caller runs them where it calls a value that it takes out of the result. The `ir` summary has the values of the result in its own parts, and no check of the `ir` pipeline reads `ret` from the signature. Rejected in both"
+stage = "issue #140"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zo97b/r3_t4i_rc_item_quiet_ok.wf"]
+reason = "issue #140: `mkrc()` returns an `Rc<S>` whose field holds `noisy`. The old lowering now follows the value in the result: the call `quiet(g)` of the value that the body takes out of it runs `noisy` at that node, under the local clause that clears `v`. But `quiet` runs its argument inside its own `handle Log`, and the old lowering does not see that: it gives the same false W0301 on main for `quiet(noisy)` and for `S { f: noisy }` or `Rc.new(S { f: noisy })` built in the body. So the value from the result now behaves as a value that the body stores. The `ir` pipeline accepts it"
+signed_by = "review agent, issue #140 (independent): r3_t4i is clean; `quiet` runs its argument inside its own `handle Log`, so `noisy`'s `log` never reaches the `v.clear()` clause of `outer`; the old lowering does not see that and gives the same false W0301 on the base binary for `quiet(noisy)`, `S { f: noisy }` and `Rc.new(S { f: noisy })` built locally, so the fix only makes the value from `mkrc()` behave like a locally stored one; base old 0 errors, changed old false W0301, ir 0 errors on both builds; oracle seeds 1-4 x workers 1,2,4,8: 64/64 clean over the probe and the three local variants; twin `fn quiet(f: fn()) { f() }`: base old 0 errors (the #140 miss), changed old W0301, ir W0301 on both builds, oracle fault 16/16 (dangling reference)"
+stage = "issue #140"
+
+# Issue #144 (the `ir` pipeline, docs/plan/core-ir.md "Issue #144 as built"): a
+# run of a parameter with `result` false runs the value only
+# (`transfer::param_fns`). A function with no body and code of a caller run
+# what the value gives back too.
+[[entry]]
+class = "sig"
+parts = ["named", "reaches"]
+files = [
+    "tests/gate/probes/fixes/r0z120/d03_callee_gives_back_run_result_item_bad.wf",
+    "tests/gate/probes/fixes/r0z120/d04_fail_run_result_item_bad.wf",
+]
+reason = "issue #144: `mk(f0)` runs `f0` only; it gives back `work` (or `bad`) and does not run it. The `ir` row of `outer` no longer has the effect of the result at the call of `mk`: the call `k()` in the local handler performs it, and the local clause handles it. The old inference runs the result at the call of `mk` (`RetFn::param_rets`). The program is rejected in both, with the same codes (W0301 at `k()`, W0302)"
+stage = "issue #144"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z144/a03_code_of_caller_bad.wf",
+    "tests/gate/probes/fixes/r0z144/c02_code_no_run_ok.wf",
+]
+codes = ["W0301", "W0314"]
+reason = "issue #144: `give(g, f)` gives `f` to code of a caller (`g`). The `ir` pipeline applies code of a caller in the worst way (ADR 0006): it can run each value that it gets, and now also what the value gives back (`rep_log`), on another thread. So the clause of the local handler of `outer` can run on another task: W0314 at the call. Before, the result ran as plain code at the call (the caller applied each run of a parameter with what it gives back): W0301. The old pipeline gives W0301. `a03` faults (the code runs `rep_log` after the reference); `c02` does not run it, a false error in both pipelines, as on main (W0301 there)"
+stage = "issue #144"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = [
+    "tests/gate/probes/fixes/r0z144/a03_code_of_caller_bad.wf",
+    "tests/gate/probes/fixes/r0z144/c02_code_no_run_ok.wf",
+]
+reason = "issue #144, as the `changed` entry above: code of a caller can run what `mk` gives back (`rep_log`) on another thread, so the `ir` row of `outer` names `main.Log` at the call of `give`. The old inference handles the run in the local handler"
+stage = "issue #144"
+
+# Issue #147 (the `ir` pipeline, docs/plan/core-ir.md "Issue #147 as built"): a
+# run of a capture runs its values only; a run of a result of it is a run of
+# `FnVal::CaptureResult`.
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0z144/c04_closure_no_res_ok.wf",
+    "tests/gate/probes/fixes/r0z147/c02_cap_res_returned_unused_ok.wf",
+]
+codes = ["W0301"]
+reason = "issue #147: the closure `|| f()` runs `mk` only, and `mk` performs nothing. It gives back `rep_log`, and no code runs it before the use of `r` (`c04` drops it, `c02` returns it to `outer`, which never calls it). So the clause that clears `v` does not run while `r` is live: the old W0301 is a false error (the old lowering runs what a captured value gives back at each run of the capture). The oracle runs both to the end. 18 close variants that run the result (in the closure, after a return, through a callee, two levels, a capture of a capture) fault and get W0301 from the `ir` pipeline"
+signed_by = "review agent, issue #147 (independent)"
+stage = "issue #147"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/or9_v2_multi_body_task.wf"]
+codes = ["W0314"]
+reason = "issue #142: the task in the handled body runs `f`, the closure that the `Ask` clause resumes with. The closure resumes the continuation, so the rest of the handled body, with `note(1)`, runs on the task. The old lowering now resolves the value at the run inside the task closure: each local handler can take an operation there, so W0314 at the run (main: only W0313). The program faults; W0313 stays"
+stage = "issue #142"
+
+# Issue #148 (the `ir` pipeline, docs/plan/core-ir.md "Issue #148 as built"): a
+# closure that runs a captured local that holds one function item runs that item
+# only.
+[[entry]]
+class = "changed"
+files = ["tests/programs/232_capture_item_local.wf"]
+codes = ["W0301"]
+reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
+stage = "issue #148"

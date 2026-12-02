@@ -1,0 +1,16 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn mk() -> fn() { rep_log }
+struct H { h: fn() }
+fn pg<T>(f: fn() -> T) -> Option<T> { Some(f()) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        match pg(mk) { Some(g) => g(), None => () }
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer() } }

@@ -11,8 +11,8 @@ use common::{
     sx_row, sx_ty, Ids,
 };
 use weft_syntax::ast::{
-    is_chain_part, EffectItem, ExprId, ExprKind, ItemKind, Lit, Mode, PatId, Pattern, PatternKind,
-    PlaceStep, Span, StmtKind, StrPart, TypeExprKind,
+    is_chain_part, EffectItem, ExprId, ExprKind, ItemKind, Lit, ModOrigin, Mode, PatId, Pattern,
+    PatternKind, PlaceStep, Span, StmtKind, StrPart, TypeExprKind,
 };
 use weft_syntax::parser::parse_expr;
 
@@ -879,6 +879,56 @@ fn impl_and_mod_items() {
 }
 
 #[test]
+fn a_module_with_no_braces_is_a_module_file() {
+    let f = parse("mod a\nmod b;\npub mod c; fn x() {}\nmod d { mod e }\nmod g {}\nmod h");
+    let mods: Vec<(&str, ModOrigin)> = f
+        .items
+        .iter()
+        .filter_map(|it| match &it.kind {
+            ItemKind::Mod(m) => Some((m.name.name.as_str(), m.origin)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        mods,
+        [
+            ("a", ModOrigin::File),
+            ("b", ModOrigin::File),
+            ("c", ModOrigin::File),
+            ("d", ModOrigin::Inline),
+            ("g", ModOrigin::Inline),
+            ("h", ModOrigin::File),
+        ]
+    );
+    assert!(f.items[2].is_pub);
+    let ItemKind::Mod(d) = &f.items[4].kind else {
+        panic!()
+    };
+    let ItemKind::Mod(e) = &d.items[0].kind else {
+        panic!()
+    };
+    assert_eq!(e.origin, ModOrigin::File);
+    // Something else after the name is an error.
+    assert!(parse_err("mod a fn f() {}").message.contains("module file"));
+}
+
+#[test]
+fn the_files_of_a_unit_share_one_id_space_and_one_offset_space() {
+    let mut ids = weft_syntax::UnitIds::default();
+    let a = weft_syntax::parse_file_in("fn f() { 1 + 2 }", 0, &mut ids).unwrap();
+    let b = weft_syntax::parse_file_in("fn g() { 3 }", 100, &mut ids).unwrap();
+    assert_eq!(find_fn(&a, "f").body.as_ref().unwrap().span.lo, 7);
+    let body = find_fn(&b, "g").body.as_ref().unwrap();
+    assert_eq!(body.span.lo, 107);
+    let StmtKind::Expr(e) = &body.stmts[0].kind else {
+        panic!()
+    };
+    // `1`, `2` and `1 + 2` have the ids 0, 1 and 2; `3` has the next id.
+    assert_eq!(e.id, ExprId(3));
+    assert_eq!(e.span.lo, 109);
+}
+
+#[test]
 fn items_on_one_line_and_semicolons() {
     let f = parse("fn a() {} fn b() {}; ; struct S {}");
     assert_eq!(f.items.len(), 3);
@@ -1087,7 +1137,8 @@ fn error_messages_for_items() {
         ),
         (
             "mod m x",
-            "expected `{` to start the module body, found `x`".into(),
+            "expected `{` to start the module body, or a new line for a module file, found `x`"
+                .into(),
         ),
         ("mod 1 {}", "expected the module name, found `1`".into()),
         (

@@ -1,0 +1,58 @@
+// A closure that runs a captured function value runs the value only (issue
+// #147). A run of what the value gives back is a run of a result of the
+// capture, as for a parameter (issue #144).
+effect Log { fn log(m: i64) }
+
+fn rep_log() { log(1) }
+fn mk() -> fn() { rep_log }
+fn call(h: fn()) { h() }
+fn run_only(f: fn() -> fn()) { let c = || { let h = f()
+        print(1) }
+    c() }
+fn run_res(f: fn() -> fn()) { let c = || { let h = f()
+        h() }
+    c() }
+fn res_to_callee(f: fn() -> fn()) { let c = || call(f())
+    c() }
+
+// The closure runs `mk` only: no error.
+fn run_only_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        run_only(mk)
+        print(r + 0)
+    }
+}
+
+// The closure runs what `mk` gives back.
+fn run_res_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        run_res(mk)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The closure gives what `mk` gives back to a callee that runs it.
+fn res_to_callee_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        res_to_callee(mk)
+        print(r + 0)   //~ W0301
+    }
+}
+
+fn main() {
+    handle Log { fn log(m) { resume(()) } } in {
+        run_only_ok()
+    }
+}

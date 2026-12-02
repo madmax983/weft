@@ -1,0 +1,10 @@
+fn app(h: fn()) { h() }
+fn eat(s: Vec<i64>) { print(s.len()) }
+fn twice3<T>(f: fn(T), a: T, b: T) { f(a)
+ f(b) }
+fn main() {
+    let s = Vec.new()
+    s.push(1)
+    let c = || eat(s)
+    twice3(app, c, c)
+}

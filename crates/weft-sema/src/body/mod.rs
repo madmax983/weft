@@ -253,6 +253,7 @@ pub(super) struct SumMark {
     fn_stores: usize,
     op_effects: usize,
     ret_spawns: usize,
+    param_rets: usize,
     ret_refs: usize,
     lent: usize,
     op_args: usize,
@@ -363,6 +364,11 @@ pub struct Summary {
     /// Tasks that the function values that a call of the value returns spawn into
     /// a scope outside. A callee that calls such a result starts them.
     pub ret_spawns: Grow<TaskId>,
+    /// Function parameters of the function whose result a call of the value
+    /// can run: the value can be what a call of the parameter returns, or it
+    /// runs such a value (issue #136). A caller runs what its argument there
+    /// returns (`EffectSig::ret_runs`, `RetFn::param_rets`).
+    pub param_rets: Grow<usize>,
     /// The runs of captured function variables in the body: the variable and the
     /// places that the body gives to it there. A node that runs the closure runs
     /// the value that the variable has there (`Lower::late_join`).
@@ -430,6 +436,7 @@ impl Summary {
             fn_stores,
             op_effects,
             ret_spawns,
+            param_rets,
             cap_runs,
             uniq_needs,
             param_calls,
@@ -467,6 +474,7 @@ impl Summary {
             fn_stores: fn_stores.mark(),
             op_effects: op_effects.mark(),
             ret_spawns: ret_spawns.mark(),
+            param_rets: param_rets.mark(),
             ret_refs: ret_refs.len(),
             lent: lent.len(),
             op_args: op_args.len(),
@@ -524,6 +532,7 @@ impl Summary {
             fn_stores,
             op_effects,
             ret_spawns,
+            param_rets,
             cap_runs,
             uniq_needs,
             param_calls,
@@ -560,6 +569,7 @@ impl Summary {
         fn_stores.cut(mark.fn_stores);
         op_effects.cut(mark.op_effects);
         ret_spawns.cut(mark.ret_spawns);
+        param_rets.cut(mark.param_rets);
         ret_refs.truncate(mark.ret_refs);
         lent.truncate(mark.lent);
         op_args.truncate(mark.op_args);
@@ -632,6 +642,7 @@ impl Summary {
         self.task_effects.extend(o.task_effects.iter().cloned());
         self.repeats.extend(o.repeats.iter().copied());
         self.ret_spawns.extend(o.ret_spawns.iter().copied());
+        self.param_rets.extend(o.param_rets.iter().copied());
         self.fn_stores.extend(o.fn_stores.iter().copied());
         self.op_effects.extend(o.op_effects.iter().cloned());
         for r in &o.cap_runs {
@@ -1040,7 +1051,7 @@ struct Frame {
     id: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct HandlerFrame {
     effect: String,
     cap: CapId,
@@ -1049,6 +1060,21 @@ struct HandlerFrame {
     frames: usize,
     /// The depth of `Lower::jumps` when the handled body starts.
     jumps: usize,
+    /// The depth of `Lower::sums` in the handled body: the summary of the
+    /// body is the last one.
+    sums: usize,
+}
+
+/// A call in a handled body whose callee can run a value that a clause of a
+/// local handler resumes with (issue #142).
+#[derive(Clone, Debug)]
+struct ResumeRun {
+    /// The node of the call.
+    node: NodeId,
+    /// The capability of the handler.
+    cap: CapId,
+    /// The local handlers around the node.
+    handlers: Vec<HandlerFrame>,
 }
 
 /// A local handler that an abort at a node can go to: a clause that does not
@@ -1277,6 +1303,9 @@ pub struct Lower<'p> {
     op_args: Vec<OpArg>,
     /// Function values that the body stores where it does not follow them.
     escaped: Vec<fnval::Stored>,
+    /// `Lower::slot_summary` follows the results of the stored values now:
+    /// it does not start the walk again (issue #140).
+    in_stored_results: bool,
     /// The nodes where a stored function value can run.
     reaches: Vec<Reach>,
     /// The nodes where a summary runs.
@@ -1360,6 +1389,11 @@ pub struct Lower<'p> {
     reach_runs: (usize, bool),
     /// The nodes where a function value can run more than once (`note_repeat`).
     repeated: BTreeSet<NodeId>,
+    /// The nodes of item calls that run a function argument (by its callee
+    /// root) as plain code at most one time, with no task, no store and no
+    /// result that holds a reference or a function value (plan stage R0z
+    /// AGGT, [`Lower::apply_stored`]).
+    plain_runs: BTreeSet<(NodeId, u32)>,
     /// The parameter roots of the function, the closures and the clauses: the
     /// summary index of the body and the parameter index.
     param_of_root: BTreeMap<weft_facts::RootId, (usize, usize)>,
@@ -1403,6 +1437,13 @@ pub struct Lower<'p> {
     group_stores: BTreeSet<(usize, AdtId)>,
     /// The places that the `resume`s give, while a clause is lowered.
     resume_refs_pending: Vec<(CapId, Vec<PlaceId>)>,
+    /// The function values that the `resume`s of the clauses of the handler
+    /// behind each capability give to the handled computation (issue #142).
+    resumed_fns: BTreeMap<CapId, Vec<fnval::RowFn>>,
+    /// The calls in a handled body whose callee can run a value that a
+    /// clause of the handler resumes with. The handler resolves them after
+    /// its clauses (`Lower::resolve_resume_runs`, issue #142).
+    resume_runs_pending: Vec<ResumeRun>,
     /// The root places of the parameters of the function.
     param_bases: Vec<PlaceId>,
     /// The root place of what the references behind each reference parameter of
@@ -1527,6 +1568,7 @@ impl<'p> Lower<'p> {
             rets: Vec::new(),
             op_args: Vec::new(),
             escaped: Vec::new(),
+            in_stored_results: false,
             reaches: Vec::new(),
             applied: Vec::new(),
             handled: Vec::new(),
@@ -1561,6 +1603,7 @@ impl<'p> Lower<'p> {
             in_flight: Vec::new(),
             reach_runs: (0, false),
             repeated: BTreeSet::new(),
+            plain_runs: BTreeSet::new(),
             param_of_root: BTreeMap::new(),
             op_results: BTreeMap::new(),
             resumed_refs: BTreeMap::new(),
@@ -1573,6 +1616,8 @@ impl<'p> Lower<'p> {
             held_fns: Vec::new(),
             group_stores: BTreeSet::new(),
             resume_refs_pending: Vec::new(),
+            resumed_fns: BTreeMap::new(),
+            resume_runs_pending: Vec::new(),
             param_bases: Vec::new(),
             held_roots: BTreeMap::new(),
             held_of: BTreeMap::new(),
@@ -3292,6 +3337,85 @@ impl<'p> Lower<'p> {
 
     pub(super) fn is_linear(&self, t: &Ty) -> bool {
         self.ty_has(t, Prop::Linear)
+    }
+
+    /// Returns true if `t` is a task handle type (`Task<T>`).
+    pub(super) fn is_task_ty(&self, t: &Ty) -> bool {
+        matches!(self.inf.shallow(t), Ty::Adt(a, _) if Some(a) == self.b.task)
+    }
+
+    /// Returns the number of task handles that a value of type `t` holds
+    /// inline: 0, 1, or 2 for "more than one, or not known". A reference
+    /// holds no handle (a `join` through it cannot move the handle). A `Vec`,
+    /// an `Rc`, a function value, a type parameter and a type that is not
+    /// known yet give 2 (plan stage R0z AGGT).
+    pub(super) fn task_slots(&self, t: &Ty) -> u8 {
+        self.task_slots_at(t, 0)
+    }
+
+    fn task_slots_at(&self, t: &Ty, depth: usize) -> u8 {
+        const MANY: u8 = 2;
+        if depth > 8 {
+            return MANY;
+        }
+        let sum = |me: &Self, ts: &[Ty]| -> u8 {
+            ts.iter()
+                .fold(0u8, |a, x| a.saturating_add(me.task_slots_at(x, depth + 1)))
+                .min(MANY)
+        };
+        match self.inf.shallow(t) {
+            Ty::Int(_)
+            | Ty::Bool
+            | Ty::Unit
+            | Ty::Never
+            | Ty::Scope
+            | Ty::Ref(_)
+            | Ty::Slice(_)
+            | Ty::IntVar(_) => 0,
+            Ty::Tuple(ts) => sum(self, &ts),
+            Ty::Array(x, len) => match (self.task_slots_at(&x, depth + 1), len) {
+                (0, _) | (_, 0) => 0,
+                (1, 1) => 1,
+                _ => MANY,
+            },
+            Ty::Adt(a, args) => {
+                if Some(a) == self.b.task {
+                    return 1;
+                }
+                if Some(a) == self.b.boxed {
+                    return sum(self, &args);
+                }
+                match &self.prog.adts[a].kind {
+                    AdtKind::Struct(defs) => {
+                        let fs: Vec<Ty> = defs
+                            .iter()
+                            .map(|d| crate::types::subst(&d.ty, &args))
+                            .collect();
+                        sum(self, &fs)
+                    }
+                    AdtKind::Enum(vs) => vs
+                        .iter()
+                        .map(|v| {
+                            let fs: Vec<Ty> = v
+                                .fields
+                                .iter()
+                                .map(|f| crate::types::subst(f, &args))
+                                .collect();
+                            sum(self, &fs)
+                        })
+                        .max()
+                        .unwrap_or(0),
+                    AdtKind::Extern { .. } => {
+                        if sum(self, &args) == 0 {
+                            0
+                        } else {
+                            MANY
+                        }
+                    }
+                }
+            }
+            Ty::Fn(_) | Ty::Var(_) | Ty::Param(_) | Ty::Cont(..) | Ty::Error => MANY,
+        }
     }
 
     /// Returns true if a value of type `t` can be linear when the body knows its

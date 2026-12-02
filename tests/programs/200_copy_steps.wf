@@ -62,7 +62,7 @@ fn field_test() {
             c()
         }
         if b.n > 2 {
-            print(r)   //~ W0301 old:
+            print(r)   //~ W0301
         }
     }
 }

@@ -975,7 +975,9 @@ fn the_task_fallbacks_are_pending() {
     // `main` do not refuse a value that the run node knows (`n08_apply_cap_ok`
     // has full facts; the pending record of the marker only lets the check
     // test that the old pipeline agrees, R-NKAGREE). The form of row 29 of
-    // tier 2 stays pending: the closure has two runs (R-AGAIN).
+    // tier 2 has full facts too (plan stage R0z R29): the closure has two
+    // runs, but the plain run of the field is quiet and ends before the
+    // scope, so the two keys do not make the task run `many`.
     let src = include_str!("../../../tests/gate/probes/fixes/r0z9d/n08_apply_cap_ok.wf");
     let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
@@ -987,6 +989,18 @@ fn the_task_fallbacks_are_pending() {
         (None, false)
     );
     let src = include_str!("../../../tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_ok.wf");
+    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let scope = a.ir_scope.as_ref().expect("a scope");
+    assert_eq!(
+        (
+            scope.fallback.as_deref(),
+            scope.pending.as_ref().is_some_and(|p| !p.markers_only)
+        ),
+        (None, false)
+    );
+    // The plain run in the scope, while the task runs, keeps the reason
+    // (R-NBUSY: the run is in `TaskHow::with` of the task run).
+    let src = include_str!("../../../tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_bad.wf");
     let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     let p = scope.pending.as_ref().expect("pending");

@@ -1490,6 +1490,13 @@ argument in `holds` across a node that can abort or resume more than once, and a
 value of a type argument in `drops`. A call of `f` applies the parts with its type
 arguments (6.4 `Call`).
 
+As built (issue #139): the result of a call of a function value keeps the function values
+and the places of their environments (`transfer::with_fns`) when its type can hold a
+function value or names a type parameter. Before, a call `f()` with `f: fn() -> T` in a
+generic body gave a value with no function values, so the part `ret` of the body had no
+`RetFn::Param`, and a caller that gives `T = fn()` did not run what `f` returns at a later
+call of the result (`let g = pick(mk); ...; g()`).
+
 As built (follow-up F20.2, the review of group F at a813be3): five changes.
 
 - F-1. An argument that the callee holds (part `holds`) moves at `Main`, as each
@@ -4085,6 +4092,15 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   full rule. Each refusal of Z9c-C and Z9d stays (R-AGAIN refuses row 29 of tier 2: g runs
   a capture of g through an item callee, so the summary of g has a plain run of a capture
   and the task run, two keys).
+- As built (plan stage R0z R29): a precise R-AGAIN for two keys (`transfer::r29_alone`).
+  The two keys do not make the task run `many` if each run of another key is a plain run
+  that happens one time, not while the task runs (not in `TaskHow::with`), of quiet
+  closures that are not values of the task run (no runs, no tasks, no waits, no `multi`,
+  only `Async`). The closure body of g in the component checks the order of that plain run
+  and the task. Row 29 of tier 2 and `fixes/r0znref/n16_struct_fn_call_h_ok` are in scope;
+  `n16_struct_fn_call_h_bad` (the plain run while the task runs) keeps the reason. The old
+  pipeline gave a false W0312 on row 29, and the guard R-NKAGREE kept the fallback: plan
+  stage R0z AGGT fixes the old pipeline (`docs/plan/core-ir.md`, "AGGT and R29 as built").
 - A run of a value of the interface in a value that code of a caller runs (part 4 of the
   design of Z9c, c10: `fn y(f: fn(fn())) { f(|| y(f)) }`) keeps `NESTED_TASK_RUN`. The
   build of Z9c-C took such a run on the path of `Unknown` (fix (b) and a form for c10);
@@ -4444,6 +4460,23 @@ As built (plan stage R0h: function values and references across operations):
     kept value, and no operand that a second run uses. Only a call that can perform the
     operation counts (`clause::call_performs`: a known closure or item whose summary does
     not perform the effect and runs no value gives the clause nothing).
+- As built (plan stage R0z P-OP, `core-ir.md` "P-OP as built"). A call runs only the
+  clauses of the operations that the callee can perform to the handlers of the caller
+  (`frames::call_row_ops`, `clause::call_op_clauses`), in the facts (`handlers::call_clauses`)
+  and in the analysis (`clause::call_clauses`, `call_landings`). The operations come from a
+  walk of the callee (`item_row_ops`): a perform through the row, a perform that a local
+  handler of the callee passes on, and an operation of a callee that no local handler at
+  its call serves. A run of a parameter of the callee that no code writes, takes a
+  reference to or captures (`stable_param`) adds the operations of the argument
+  (`operand_row_ops`). A recursive call that gives each function value parameter its own
+  value again adds nothing (`same_params`; `same_as_top` through callees). A callee that
+  gets such a parameter is walked with the values of its arguments (`passes_param`), and a
+  local whose each write is a copy of the parameter counts as the parameter. A run node whose
+  applied value performs each `multi` operation to a local handler that serves it gets no
+  re-entry edges of a caller (`transfer::multi_served_here`). If the walk does not know (a run of another
+  function value, a task, a captured capability), or if it has no entry for the effect of
+  the handler, each clause runs. The relations, `escapes_at` and `performs_at` do not
+  change.
 - The stub of the fallback tests (`scope.rs`, `cli.rs`) is now a clause that gives the
   callee a closure that can race.
 - The fix of R0h (review round 1). A value of the interface of the body (a parameter, its

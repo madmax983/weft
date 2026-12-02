@@ -123,6 +123,11 @@ struct ItemArgs {
     kept_vals: Vec<Val>,
     /// The places of the `Rc` handles on the way to the receiver.
     recv_deps: Vec<PlaceId>,
+    /// The closures at a parameter of a type parameter with a carrier
+    /// (`Lower::carriers`). The call runs them, then they move into the
+    /// callee: they move after the call node, so a second move of the same
+    /// closure is still an error.
+    after: Vec<(Val, Span)>,
 }
 
 /// The node of a call of a function item (`Lower::item_call_node`).
@@ -690,6 +695,7 @@ impl Lower<'_> {
         let mut held_vars = Vec::new();
         let mut taken = Vec::new();
         let mut kept_vals: Vec<Val> = Vec::new();
+        let mut after = Vec::new();
         for i in 0..slots.len() {
             let later = slots[i + 1..].iter().any(Option::is_some);
             let mut av = if let (0, Some(r)) = (i, recv.take()) {
@@ -796,8 +802,11 @@ impl Lower<'_> {
                 // A by-value argument that holds references, for example a closure,
                 // points into them until the call. An argument that moves before
                 // the call is on its way to the callee while the later arguments run.
-                let consumed =
-                    (!callback(i) || av.val.summary.is_none()) && self.moves_value(&av.val.ty);
+                // The callee runs a closure at a parameter of a function type, or
+                // through a carrier (`Lower::carriers`): the run uses the closure,
+                // and `give_fn` moves it at the call.
+                let runs = callback(i) || !self.carriers(sig, i).is_empty();
+                let consumed = (!runs || av.val.summary.is_none()) && self.moves_value(&av.val.ty);
                 if consumed {
                     if later {
                         taken.extend(self.hold_moved(&av.val, "argument", av.span));
@@ -814,7 +823,7 @@ impl Lower<'_> {
                     self.escape_all(&v);
                     kept_vals.push(v);
                 }
-                if !callback(i) || av.val.summary.is_none() {
+                if !runs || av.val.summary.is_none() {
                     let v = av.val.clone();
                     self.keep_modes(&v, &pt, av.span);
                     // A `!Move` value built here is built in place for a parameter of
@@ -829,6 +838,11 @@ impl Lower<'_> {
                         self.move_temp(&v.ty, av.span);
                     }
                     self.consume(&v, av.span);
+                } else if !callback(i) {
+                    // A closure with a carrier moves into the callee after the run.
+                    let v = av.val.clone();
+                    self.keep_modes(&v, &pt, av.span);
+                    after.push((v, av.span));
                 }
             }
             vals.push(av);
@@ -841,6 +855,7 @@ impl Lower<'_> {
             taken,
             kept_vals,
             recv_deps,
+            after,
         }
     }
 
@@ -913,7 +928,9 @@ impl Lower<'_> {
         }
         for (i, ps) in value_refs {
             // A function value inside the argument runs as a stored value.
-            let root = if callback(*i) {
+            let carried = matches!(self.inf.shallow(&vals[*i].val.ty), Ty::Fn(_))
+                && !self.carriers(sig, *i).is_empty();
+            let root = if callback(*i) || carried {
                 roots::fn_arg(*i)
             } else if self.has_fn(&vals[*i].val.ty) {
                 roots::STORED
@@ -1068,6 +1085,10 @@ impl Lower<'_> {
             .collect();
         let runs = self.callee_task_runs(f, &fn_pos);
         let mut arg_runs = Vec::new();
+        // The `once` closures that the call gets at two callback parameters
+        // (issue #136): the second one moves after the call node.
+        let mut given_vars = BTreeSet::new();
+        let mut again_given = Vec::new();
         // The callee can call a function argument with the places that it lends to it.
         let mut fns = Vec::new();
         for (i, av) in vals.iter().enumerate() {
@@ -1078,7 +1099,15 @@ impl Lower<'_> {
             let info = self.fn_info(&av.val);
             let row = fty.effects.clone();
             fns.push(Some((info.clone(), row.clone())));
-            if !callback(i) {
+            // The parameters through which the callee can call the value: the
+            // parameter itself, or the carriers of a parameter of a type
+            // parameter (`Lower::carriers`, issue #134).
+            let via: Vec<usize> = if callback(i) {
+                vec![i]
+            } else {
+                self.carriers(sig, i)
+            };
+            if via.is_empty() {
                 continue;
             }
             let root = roots::fn_arg(i);
@@ -1098,17 +1127,20 @@ impl Lower<'_> {
                 .effects
                 .op_fns
                 .iter()
-                .filter(|(p, _)| *p == i)
+                .filter(|(p, _)| via.contains(p))
                 .map(|(_, e)| (None, e.clone()))
                 .collect();
             self.give_to_ops(&av.val, &to, false, av.span);
             // A task of the callee can call the argument. Foreign code and
             // `http.serve` can call it on another thread.
-            if sig.effects.tasks.contains(&i) || self.item_runs_tasks(f) {
+            if via.iter().any(|j| sig.effects.tasks.contains(j)) || self.item_runs_tasks(f) {
                 let held = self.val_caps(&av.val);
                 self.check_task_value(&info, row.as_deref(), &held, av.span);
             }
-            let given = self.lent_to(&Callee::Item(f), i, arg_places, roots);
+            let mut given = Vec::new();
+            for &j in &via {
+                given.extend(self.lent_to(&Callee::Item(f), j, arg_places, roots));
+            }
             if let Some(l) = av.val.local {
                 self.note_cap_run(l, &given);
             }
@@ -1116,7 +1148,11 @@ impl Lower<'_> {
             self.apply_value(n, &info, row.as_deref(), root, &given);
             // The callee can run the value as a task: what the run here writes
             // and reads (`arg_tasks`).
-            if runs.contains_key(&i) || runs.values().any(|r| r.with.contains(&i)) {
+            if via
+                .iter()
+                .chain([&i])
+                .any(|j| runs.contains_key(j) || runs.values().any(|r| r.with.contains(j)))
+            {
                 let s = self.value_summary(&info, row.as_deref());
                 let (writes, reads) = self.arg_places(n, s, from);
                 arg_runs.push(super::tasks::ArgRun {
@@ -1132,7 +1168,11 @@ impl Lower<'_> {
             self.start_ret_spawns(n, &info);
             // The callee can run the value more than once, or the value runs a
             // value that it holds more than once.
-            let repeats = self.callee_repeats(&Callee::Item(f), i) || self.runs_held_again(&info);
+            let repeats = if callback(i) {
+                self.callee_repeats(&Callee::Item(f), i)
+            } else {
+                self.carried_repeats(f, sig, i, &via)
+            } || self.runs_held_again(&info);
             let again = if repeats {
                 self.note_repeat(n, &info, true);
                 self.repeat_unknown(n, &info, &given, root);
@@ -1141,8 +1181,31 @@ impl Lower<'_> {
                 None
             };
             let once = self.item_runs_once(f);
-            self.give_fn(n, &av.val, again, once);
+            if callback(i) {
+                // Plan stage R0z AGGT: the callee runs the argument as plain code
+                // at most one time, keeps no part of it, and gets back no
+                // reference or function value from it. A stored value that the
+                // closure runs is then a part of that one run (`apply_stored`).
+                let task = sig.effects.tasks.contains(&i)
+                    || self.item_runs_tasks(f)
+                    || runs.contains_key(&i)
+                    || runs.values().any(|r| r.with.contains(&i));
+                let kept = sig.effects.stores.contains(&i)
+                    || sig.effects.fn_stores.contains(&i)
+                    || sig.effects.ret.is_some()
+                    || sig.effects.op_fns.iter().any(|(p, _)| *p == i);
+                let plain_ret = !self.holds_refs(&fty.ret) && !self.has_fn(&fty.ret);
+                if !repeats && !task && !kept && plain_ret && self.prog.fns[f].decl.body.is_some() {
+                    self.plain_runs.insert((n, root));
+                }
+                if self.once_again(&av.val, &mut given_vars) {
+                    again_given.push((av.val.clone(), av.span));
+                } else {
+                    self.give_fn(n, &av.val, again, once);
+                }
+            }
         }
+        self.item_arg_rets(call, a, node, &fns);
         for &j in &sig.effects.passthrough {
             if let Some((0, fp)) = vals.get(j).and_then(|v| v.val.fn_param) {
                 self.sum().passthrough.insert(fp);
@@ -1166,7 +1229,170 @@ impl Lower<'_> {
             self.run_access(&runs, arg_places, split)
         };
         self.arg_tasks(&runs, &arg_runs, &access, span);
+        for (v, sp) in a.after.iter().chain(&again_given) {
+            self.consume(v, *sp);
+        }
         fns
+    }
+
+    /// Returns true if `v` is a `once` closure that the call already gets at
+    /// another callback parameter (issue #136). `given` has the variables of
+    /// the `once` closures that the call gets.
+    fn once_again(&self, v: &Val, given: &mut BTreeSet<VarId>) -> bool {
+        let once = self
+            .fn_info(v)
+            .summary
+            .is_some_and(|s| self.closure_once_now(s));
+        match v.var {
+            Some(x) if once => !given.insert(x),
+            _ => false,
+        }
+    }
+
+    /// The callee can run what a call of a function argument returns (issue
+    /// #136): the body runs it (`EffectSig::ret_runs`), or a callee with no
+    /// body can, or a generic body gives it to a function value as a value of
+    /// a type parameter (`Lower::generic_rets`). The call runs it at its node.
+    fn item_arg_rets(
+        &mut self,
+        call: &ItemCall<'_>,
+        a: &ItemArgs,
+        node: &ItemNode,
+        fns: &[Option<super::fnval::RowFn>],
+    ) {
+        let (f, sig, ptys) = (call.f, &call.sig, &call.ptys);
+        let (n, roots) = (node.n, &node.roots);
+        let opaque = self.prog.fns[f].decl.body.is_none();
+        let generic: Vec<usize> = self
+            .generic_rets(sig, ptys)
+            .into_iter()
+            .filter(|(_, run, _)| *run)
+            .map(|(j, ..)| j)
+            .collect();
+        for j in 0..a.vals.len() {
+            let ret_fn = match ptys.get(j).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(ft)) => self.has_fn(&ft.ret),
+                _ => false,
+            };
+            let runs = sig.effects.ret_runs.contains(&j)
+                || (opaque && call.callback(j) && ret_fn)
+                || generic.contains(&j);
+            if !runs {
+                continue;
+            }
+            let given = Self::any_arg(&a.arg_places, roots);
+            match self.arg_ret(fns, ptys, &a.arg_places, j) {
+                Some(s) => self.apply_summary(n, s, roots::fn_arg(j), &given),
+                None => self.call_unknown(n, &given, (BTreeSet::new(), roots::STORED)),
+            }
+        }
+    }
+
+    /// The function parameters of a generic callee (signature `sig`, parameter
+    /// types `ptys` of the call) whose result the body sees as a value of a
+    /// type parameter, as in `f: fn() -> T`, while the call gives a type that
+    /// holds a function value (issue #136). The body cannot call that value
+    /// itself. Each has the parameter, true if the body can give the value to
+    /// a function value whose type names the type parameter (a carrier, as in
+    /// `Lower::carriers`), and true if the result of the callee names it.
+    pub(super) fn generic_rets(&self, sig: &FnSig, ptys: &[Ty]) -> Vec<(usize, bool, bool)> {
+        let mut out = Vec::new();
+        for (j, p) in sig.params.iter().enumerate() {
+            let Ty::Fn(ft) = &p.ty else {
+                continue;
+            };
+            if matches!(ft.ret, Ty::Fn(_)) {
+                continue;
+            }
+            let gs: Vec<u32> = (0..sig.generics.len())
+                .filter_map(|g| u32::try_from(g).ok())
+                .filter(|&g| super::flow::mentions(&ft.ret, g))
+                .collect();
+            if gs.is_empty() {
+                continue;
+            }
+            let held = match ptys.get(j).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(it)) => self.has_fn(&it.ret),
+                _ => false,
+            };
+            if !held {
+                continue;
+            }
+            let names = |t: &Ty| gs.iter().any(|&g| super::flow::mentions(t, g));
+            let run = ft.params.iter().any(&names)
+                || sig
+                    .params
+                    .iter()
+                    .enumerate()
+                    .any(|(k, q)| k != j && self.has_fn(&q.ty) && names(&q.ty));
+            out.push((j, run, names(&sig.ret)));
+        }
+        out
+    }
+
+    /// The carriers of parameter `i` of a callee with signature `sig`: the
+    /// other parameters through which the callee can call a function value
+    /// that it gets at `i` (issue #134).
+    ///
+    /// A parameter of a function type gets a callback, and has no carrier. A
+    /// parameter whose type names a type parameter `T` gets a value that the
+    /// generic body cannot call itself. But the body can give the value to a
+    /// function value whose type names `T`, for example `f: fn(T)` in
+    /// `fn run<T>(f: fn(T), a: T) { f(a) }`. A call with `T = fn()` then
+    /// runs the argument at `a`. So each other parameter whose type holds a
+    /// function value and names a type parameter of the type of `i` is a
+    /// carrier of `i`.
+    pub(super) fn carriers(&self, sig: &FnSig, i: usize) -> Vec<usize> {
+        let Some(p) = sig.params.get(i) else {
+            return Vec::new();
+        };
+        if matches!(p.ty, Ty::Fn(_)) || !super::flow::mentions_param(&p.ty) {
+            return Vec::new();
+        }
+        let names = |t: &Ty| {
+            (0..sig.generics.len())
+                .filter_map(|g| u32::try_from(g).ok())
+                .any(|g| super::flow::mentions(&p.ty, g) && super::flow::mentions(t, g))
+        };
+        sig.params
+            .iter()
+            .enumerate()
+            .filter(|&(j, q)| j != i && self.has_fn(&q.ty) && names(&q.ty))
+            .map(|(j, _)| j)
+            .collect()
+    }
+
+    /// Returns true if callee `f` (signature `sig`) can run a value that it
+    /// gets at parameter `i` more than once through the carriers `via`
+    /// (`Lower::carriers`).
+    ///
+    /// The generic body does not know that a value of a type parameter is a
+    /// copy type, so it can give one value to a carrier only once on a path.
+    /// A carrier that runs more than once then runs each value once. Only a
+    /// carrier that can get the value in another way, such as behind a
+    /// reference (`fn(&T)`) or inside a struct, can run one value more than
+    /// once. A callee with no body can do anything.
+    fn carried_repeats(&self, f: FnId, sig: &FnSig, i: usize, via: &[usize]) -> bool {
+        let def = &self.prog.fns[f];
+        if def.decl.body.is_none() {
+            return !via.is_empty();
+        }
+        let Some(p) = sig.params.get(i) else {
+            return false;
+        };
+        let by_value = |t: &Ty| match t {
+            Ty::Fn(ft) => ft.params.iter().all(|x| {
+                matches!(x, Ty::Param(_))
+                    || !(0..sig.generics.len())
+                        .filter_map(|g| u32::try_from(g).ok())
+                        .any(|g| super::flow::mentions(&p.ty, g) && super::flow::mentions(x, g))
+            }),
+            _ => false,
+        };
+        via.iter().any(|&j| {
+            self.callee_repeats(&Callee::Item(f), j)
+                && !sig.params.get(j).is_some_and(|q| by_value(&q.ty))
+        })
     }
 
     /// What the callee can keep: a function argument that it stores, and a
@@ -1207,6 +1433,47 @@ impl Lower<'_> {
                 self.reach(n, &given, again, (BTreeSet::new(), roots::STORED));
             }
         }
+        // The callee can run a function value that a clause gives it (issue
+        // #142). A local handler gives the values that its clauses resume
+        // with: the handler resolves the call after its clauses. A value
+        // that a handler of a caller gives can perform through each local
+        // handler here.
+        let (local, from_outer) = self.resumes_fns_to(f);
+        for cap in local {
+            self.resume_runs_pending.push(super::ResumeRun {
+                node: n,
+                cap,
+                handlers: self.handlers.clone(),
+            });
+        }
+        if from_outer {
+            self.perform_all_local(n, &[]);
+        }
+        // A function value inside an argument at a parameter of a type
+        // parameter, such as `Some(f)` for `a: T`, can go to a carrier of the
+        // parameter (`Lower::carriers`). The carrier runs it as a stored value.
+        let mut via = BTreeSet::new();
+        for (i, av) in vals.iter().enumerate() {
+            let ty = self.inf.shallow(&av.val.ty);
+            if !matches!(ty, Ty::Fn(_)) && self.has_fn(&ty) {
+                via.extend(self.carriers(sig, i));
+            }
+        }
+        if !via.is_empty() {
+            let mut given = Vec::new();
+            let mut again = false;
+            for &j in &via {
+                given.extend(self.lent_to(&Callee::Item(f), j, arg_places, roots));
+            }
+            for (i, av) in vals.iter().enumerate() {
+                let ty = self.inf.shallow(&av.val.ty);
+                if !matches!(ty, Ty::Fn(_)) && self.has_fn(&ty) {
+                    let carriers = self.carriers(sig, i);
+                    again |= self.carried_repeats(f, sig, i, &carriers);
+                }
+            }
+            self.reach(n, &given, again, (BTreeSet::new(), roots::STORED));
+        }
         if abort {
             self.abortive(n);
         }
@@ -1214,6 +1481,111 @@ impl Lower<'_> {
         if sig.effects.multi {
             self.multi_node(n);
             self.unknown_multi = true;
+        }
+    }
+
+    /// Returns, for callee `f`, the handlers that can give it a function
+    /// value: it performs an effect whose operation returns a type that can
+    /// hold a function value. The first part has the capabilities of the
+    /// local handlers that take such an effect. The second part is true if a
+    /// handler of a caller takes one: the body does not know the value
+    /// (issue #142).
+    fn resumes_fns_to(&self, f: FnId) -> (Vec<CapId>, bool) {
+        let mut out = (Vec::new(), false);
+        for e in &self.sigs[f].effects.named {
+            let gives = super::effects::by_identity(self.prog, e).is_some_and(|id| {
+                self.prog.effects[id]
+                    .ops
+                    .iter()
+                    .any(|o| self.has_fn(&o.ret))
+            });
+            if !gives {
+                continue;
+            }
+            // A call inside a closure or a clause of the handled body is
+            // resolved now: its summary closes before the clauses of the
+            // handler are lowered.
+            match self.handlers.iter().rev().find(|h| &h.effect == e) {
+                Some(h) if h.sums == self.sums.len() => out.0.push(h.cap),
+                _ => out.1 = true,
+            }
+        }
+        out
+    }
+
+    /// Resolves the calls of the handled body of the handler behind `cap`
+    /// whose callee can run a value that a clause resumes with (issue #142).
+    /// The clauses are lowered now: the effects of each value that they
+    /// resume with go to the handlers around the call.
+    pub(super) fn resolve_resume_runs(&mut self, cap: CapId) {
+        let runs: Vec<super::ResumeRun> = self
+            .resume_runs_pending
+            .iter()
+            .filter(|r| r.cap == cap)
+            .cloned()
+            .collect();
+        self.resume_runs_pending.retain(|r| r.cap != cap);
+        let fns = self.resumed_fns.get(&cap).cloned().unwrap_or_default();
+        if runs.is_empty() || fns.is_empty() {
+            return;
+        }
+        let mut u = super::Summary::default();
+        for (info, row) in &fns {
+            self.add_fn(&mut u, info, row.as_deref());
+        }
+        let mut named: BTreeSet<String> = u.escapes.iter().chain(&u.row).cloned().collect();
+        for &f in &u.items {
+            named.extend(self.sigs[f].effects.named.iter().cloned());
+        }
+        let caps: Vec<CapId> = u.performs.iter().copied().collect();
+        for r in runs {
+            let outer = std::mem::replace(&mut self.handlers, r.handlers);
+            for e in &named {
+                self.perform_effect(r.node, e);
+            }
+            for &c in &caps {
+                self.facts.performs_at.push((r.node, c));
+                self.sum().performs.insert(c);
+            }
+            if u.unknown {
+                self.perform_all_local(r.node, &[]);
+            }
+            // A closure that a clause resumes with changes and reads its
+            // captured places where it runs.
+            for (info, _) in &fns {
+                if let Some(s) = info.summary {
+                    self.capture_access(r.node, s);
+                }
+            }
+            self.handlers = outer;
+        }
+    }
+
+    /// Node `n` runs closure `s` that a clause resumes with: it changes and
+    /// reads the places of the body that the closure captures (issue #142).
+    fn capture_access(&mut self, n: NodeId, s: usize) {
+        let sum = self.closures[s].clone();
+        for &m in &sum.muts {
+            if matches!(self.rooted(&sum, m), super::fnval::Rooted::Outer) {
+                self.mutate(n, m);
+            }
+        }
+        for &r in &sum.reads {
+            if matches!(self.rooted(&sum, r), super::fnval::Rooted::Outer) {
+                self.facts.reads_at.push((n, r));
+                self.sum().reads.insert(r);
+            }
+        }
+    }
+
+    /// Node `n` runs a function value that the body does not know, and whose
+    /// effects it does not know: each local handler around the node can take
+    /// an operation of it (issue #142). `args` are the places that the node
+    /// gives to the value.
+    pub(super) fn perform_all_local(&mut self, n: NodeId, args: &[(PlaceId, u32)]) {
+        let effects: Vec<String> = self.handlers.iter().map(|h| h.effect.clone()).collect();
+        for e in effects {
+            self.perform_at(n, &e, args);
         }
     }
 
@@ -1250,7 +1622,7 @@ impl Lower<'_> {
         } = a;
         // A returned function value does what the callee states about it.
         if let (Some(rf), Ty::Fn(fty)) = (&sig.effects.ret, self.inf.shallow(&ret)) {
-            let s = self.ret_summary(rf, &fty, &arg_places, fns);
+            let s = self.ret_summary(rf, &fty, &arg_places, (fns, ptys));
             out.summary = Some(s);
             out.ty = Ty::Fn(Arc::new(FnTy {
                 summary: Some(s),
@@ -1258,7 +1630,28 @@ impl Lower<'_> {
                 ..(*fty).clone()
             }));
         }
+        let generic = self.generic_result(call, &arg_places, fns, &ret, &mut out);
         self.result_places(call, &arg_places, recv_deps, node, &ret, &mut out);
+        // A function value inside the result, in a tuple, a payload or a
+        // field, does what the callee states about it. The body does not
+        // follow it: a later call of a value that the body does not know can
+        // run it (issue #140).
+        if !matches!(self.inf.shallow(&ret), Ty::Fn(_)) {
+            let rf = sig.effects.ret.clone();
+            for fty in self.fn_slots(&ret) {
+                if let Some(rf) = &rf {
+                    let s = self.ret_summary(rf, &fty, &arg_places, (fns, ptys));
+                    self.escape_made(s, &fty, &out.refs);
+                }
+                if let Some(sum) = &generic {
+                    let s = self.closures.len();
+                    let mut sum = sum.clone();
+                    sum.rets.insert(s);
+                    self.closures.push(sum);
+                    self.escape_made(s, &fty, &out.refs);
+                }
+            }
+        }
         let no_body = self.prog.fns[f].decl.body.is_none();
         let flows = Flows {
             sig,
@@ -1303,7 +1696,86 @@ impl Lower<'_> {
         if !no_body && !matches!(rt, Ty::Fn(_)) && self.has_fn(&rt) {
             out.caps.insert(super::caps::MADE);
         }
+        // A function value in the result can be one that a handler of a
+        // caller gives the callee (issue #142). A call of it can perform
+        // through each local handler at that call.
+        if self.has_fn(&rt) && self.resumes_fns_to(f).1 {
+            out.caps.insert(super::caps::OUTER_OP);
+            out.caps.insert(super::caps::UNKNOWN_FN);
+        }
         out
+    }
+
+    /// A generic callee can return what a call of a function argument returns
+    /// as a value of a type parameter, as in `fn pick<T>(f: fn() -> T) -> T`
+    /// (`Lower::generic_rets`, issue #136). A call of the result can run that
+    /// value. The result also holds its capabilities.
+    fn generic_result(
+        &mut self,
+        call: &ItemCall<'_>,
+        arg_places: &[Vec<PlaceId>],
+        fns: &[Option<super::fnval::RowFn>],
+        ret: &Ty,
+        out: &mut Val,
+    ) -> Option<super::Summary> {
+        let (sig, ptys) = (&call.sig, &call.ptys);
+        let held: Vec<usize> = self
+            .generic_rets(sig, ptys)
+            .into_iter()
+            .filter(|(.., in_ret)| *in_ret)
+            .map(|(j, ..)| j)
+            .collect();
+        if held.is_empty() || !self.has_fn(ret) {
+            return None;
+        }
+        let mut sum = super::Summary::default();
+        for j in held {
+            let Some(r) = self.arg_ret(fns, ptys, arg_places, j) else {
+                sum.unknown = true;
+                sum.may_abort = true;
+                continue;
+            };
+            let ty = match ptys.get(j).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(ft)) => ft.ret.clone(),
+                _ => Ty::Error,
+            };
+            let v = Val {
+                ty,
+                summary: Some(r),
+                ..Val::default()
+            };
+            out.caps.extend(self.val_caps(&v));
+            let o = self.closures[r].clone();
+            sum.union(&o);
+        }
+        // A result that holds the value inside, as in `Option<T>`: the caller
+        // stores it where the body does not follow it (issue #140).
+        let Ty::Fn(fty) = self.inf.shallow(ret) else {
+            return Some(sum);
+        };
+        if let Some(s) = out.summary {
+            self.closures[s].union(&sum);
+        } else {
+            // The result can also be another value of the type parameter:
+            // a call of it can do anything that its type allows, as for a
+            // result with no summary.
+            sum.unknown = true;
+            sum.may_abort = true;
+            sum.multi |= self.may_be_multi(fty.effects.as_deref());
+            sum.row.extend(fty.effects.iter().flatten().cloned());
+            let r = self.closures.len();
+            if sum.rets.is_empty() {
+                sum.rets.insert(r);
+            }
+            self.closures.push(sum);
+            out.summary = Some(r);
+            out.ty = Ty::Fn(Arc::new(FnTy {
+                summary: Some(r),
+                item: None,
+                ..(*fty).clone()
+            }));
+        }
+        None
     }
 
     /// Adds to the result of a call the function values that it can hold: the
@@ -2027,6 +2499,21 @@ impl Lower<'_> {
         self.note_cap_run(l, &direct);
         // The value runs with the arguments.
         self.apply_value(n, &callee, fty.effects.as_deref(), roots::STORED, &direct);
+        // A value from an operation of a handler of a caller can perform
+        // through each local handler here (issue #142).
+        // A value that a local handler gives a closure or a clause of its
+        // handled body is resolved here too: the summary of that closure or
+        // clause closes before the clauses of the handler are lowered.
+        let late = self.locals[l].caps.iter().any(|c| match c {
+            super::caps::Held::Resumed(k) => self
+                .handlers
+                .iter()
+                .any(|h| h.cap == *k && h.sums < self.sums.len()),
+            _ => false,
+        });
+        if late || self.locals[l].caps.contains(&super::caps::OUTER_OP) {
+            self.perform_all_local(n, &Given::args(&direct));
+        }
         // A value that runs a function value that it holds more than once runs it
         // again right after.
         if callee.summary.is_some_and(|s| self.closures[s].repeat_runs) {
@@ -2166,6 +2653,8 @@ impl Lower<'_> {
         let fn_pos: Vec<usize> = fns.iter().map(|f| f.0).collect();
         let runs = self.value_task_runs(callee, &fn_pos);
         let mut arg_runs = Vec::new();
+        let mut given_vars = BTreeSet::new();
+        let mut again_given = Vec::new();
         for (i, info, row, refs) in fns.clone() {
             // A value that the body does not know, or one that stores the argument, keeps it.
             if self.value_keeps(callee, i) {
@@ -2237,14 +2726,24 @@ impl Lower<'_> {
             }
             if let Some((_, v)) = fn_vals.iter().find(|(j, _)| *j == i) {
                 let v = v.clone();
-                let again = repeats.then(|| self.run_again(n, &v));
-                self.give_fn(n, &v, again, false);
+                // A `once` closure at a second parameter moves after the
+                // call node (issue #136).
+                if self.once_again(&v, &mut given_vars) {
+                    again_given.push((v, exprs.get(i).map_or(span, |e| e.span)));
+                } else {
+                    let again = repeats.then(|| self.run_again(n, &v));
+                    self.give_fn(n, &v, again, false);
+                }
             }
         }
         // A task of the value can run a function argument: the checks of a
         // spawn apply here (ADR 0006).
         let access = Self::any_access(&runs, arg_places);
         self.arg_tasks(&runs, &arg_runs, &access, span);
+        for (v, sp) in &again_given {
+            self.consume(v, *sp);
+        }
+        self.value_arg_rets(callee, a, n, &roots);
         // A value that the body does not know can start a task that runs a
         // function value that an argument holds.
         let unknown = callee.param.is_some()
@@ -2271,6 +2770,49 @@ impl Lower<'_> {
                 sum.unknown || !sum.params.is_empty()
             });
             self.reach(n, &given, again, (BTreeSet::new(), roots::STORED));
+        }
+    }
+
+    /// A call of a function value can run what a call of a function argument
+    /// returns (issue #136): a value that the body does not know can, and an
+    /// item whose body does (`EffectSig::ret_runs`). The call runs it at node
+    /// `n`.
+    fn value_arg_rets(&mut self, callee: &super::FnInfo, a: &ValueArgs, n: NodeId, roots: &[u32]) {
+        let unknown = callee.param.is_some()
+            || callee.summary.map_or_else(
+                || callee.item.is_none(),
+                |s| self.closures[s].unknown || !self.closures[s].params.is_empty(),
+            );
+        let mut items: Vec<FnId> = callee.item.into_iter().collect();
+        if let Some(s) = callee.summary {
+            items.extend(self.closures[s].items.iter().copied());
+        }
+        let by_pos: Vec<Option<super::fnval::RowFn>> = (0..a.arg_places.len())
+            .map(|i| {
+                a.fns
+                    .iter()
+                    .find(|(j, ..)| *j == i)
+                    .map(|(_, info, row, _)| (info.clone(), row.clone()))
+            })
+            .collect();
+        for &(i, ..) in &a.fns {
+            let ret_fn = match a.arg_tys.get(i).map(|t| self.inf.shallow(t)) {
+                Some(Ty::Fn(ft)) => self.has_fn(&ft.ret),
+                _ => false,
+            };
+            let runs = (unknown && ret_fn)
+                || items.iter().any(|&f| {
+                    self.sigs[f].effects.ret_runs.contains(&i)
+                        || (self.prog.fns[f].decl.body.is_none() && ret_fn)
+                });
+            if !runs {
+                continue;
+            }
+            let given = Self::any_arg(&a.arg_places, roots);
+            match self.arg_ret(&by_pos, &a.arg_tys, &a.arg_places, i) {
+                Some(s) => self.apply_summary(n, s, roots::fn_arg(i), &given),
+                None => self.call_unknown(n, &given, (BTreeSet::new(), roots::STORED)),
+            }
         }
     }
 
@@ -2311,6 +2853,14 @@ impl Lower<'_> {
                 item: None,
                 ..(*rty).clone()
             }));
+        } else {
+            // A function value inside the result, in a tuple, a payload or a
+            // field: the body does not follow it, and a later call of a value
+            // that the body does not know can run it (issue #140).
+            for slot in self.ret_slots(fty) {
+                let s = self.slot_summary(callee, fty, &slot, &arg_places, &by_pos);
+                self.escape_made(s, &slot, &refs);
+            }
         }
         // The function values and the task handle in the result.
         let (mut caps, tasks) = callee.summary.map_or_else(
@@ -2480,6 +3030,14 @@ impl Lower<'_> {
             // a stored value (`apply_stored`).
             if self.has_fn(&v.ty) {
                 self.escape_all(&v);
+                let mut held = Vec::new();
+                self.val_fns(&v, &mut held);
+                // A value that the body cannot follow, such as a function
+                // value in a field of a struct, is unknown.
+                if held.is_empty() {
+                    held.push((super::FnInfo::default(), None));
+                }
+                self.resumed_fns.entry(cap).or_default().extend(held);
             }
             let caps = self.val_caps(&v);
             // A closure that resumes a continuation of a clause cannot go to the
@@ -2680,6 +3238,7 @@ impl Lower<'_> {
         let mut held = Vec::new();
         let mut taken = Vec::new();
         let mut caps = std::collections::BTreeSet::new();
+        let mut tasks = BTreeSet::new();
         for (i, (ft, e)) in fields.iter().zip(&exprs).enumerate() {
             let v = self.expr(e);
             // W0705 (ADR 0014): the declared type of the payload.
@@ -2698,6 +3257,8 @@ impl Lower<'_> {
                 self.hold_part(&v, "argument", e.span, &mut held, &mut taken);
             }
             refs.extend(v.refs);
+            // The variant holds the task handles of its payload (plan stage R0z AGGT).
+            tasks.extend(v.tasks);
         }
         self.pend_uses.extend(held);
         self.take_held_here(&taken, span);
@@ -2705,6 +3266,7 @@ impl Lower<'_> {
             ty: Ty::Adt(adt, targs),
             refs,
             caps,
+            tasks,
             ..Val::default()
         }
     }
@@ -2946,6 +3508,9 @@ impl Lower<'_> {
             // A clause of a handler of a caller gives a value that the body cannot
             // follow.
             caps.insert(cap.map_or(super::caps::UNKNOWN_FN, super::caps::resumed_cap));
+            if cap.is_none() {
+                caps.insert(super::caps::OUTER_OP);
+            }
         }
         let refs = if self.holds_refs(&o.ret) {
             self.op_result_refs(cap, Some(op))
@@ -3341,14 +3906,18 @@ impl Lower<'_> {
         // A handle holds one task at run time. The join ends a task of its set
         // only if no other handle can hold that task: else the task that the
         // other handle holds can still run. A join of the whole local takes its
-        // handle; a join of a part of it leaves the other parts.
+        // handle; a join of a part of it leaves the other parts. A local whose
+        // type holds one task handle inline holds no handle after the join of
+        // a part of it: that part is the handle (plan stage R0z AGGT).
         if let Some(l) = rv.local {
             let whole = rv.place.as_ref().is_none_or(|p| {
                 self.locals[l]
                     .root
                     .is_some_and(|r| p.places == [r] && !p.through_ref)
             });
-            if whole {
+            let only = rv.place.as_ref().is_some_and(|p| !p.through_ref)
+                && self.task_slots(&self.locals[l].ty.clone()) == 1;
+            if whole || only {
                 self.locals.set_tasks(l, BTreeSet::new());
             }
         }
@@ -3543,6 +4112,7 @@ impl Lower<'_> {
                 multi: false,
                 frames: self.frames.len(),
                 jumps: self.jumps.len(),
+                sums: self.sums.len() + 1,
             });
             self.root_caps.insert(cap);
         }

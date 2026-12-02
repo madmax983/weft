@@ -139,6 +139,8 @@ struct LoopHead {
     returned: usize,
     stored_behind: usize,
     resume_refs_pending: Vec<(CapId, Vec<PlaceId>)>,
+    resumed_fns: BTreeMap<CapId, Vec<super::fnval::RowFn>>,
+    resume_runs_pending: Vec<super::ResumeRun>,
     bind_caps: usize,
     via_calls: usize,
     task_runs: usize,
@@ -170,6 +172,8 @@ impl LoopHead {
             + self.op_results.len()
             + self.resumed_refs.len()
             + self.resume_refs_pending.len()
+            + self.resumed_fns.len()
+            + self.resume_runs_pending.len()
     }
 }
 
@@ -820,6 +824,7 @@ impl Lower<'_> {
             has_place_fields: _,
             generic: _,
             loop_bound: _,
+            in_stored_results: _,
             // Tables that stay from pass to pass.
             inf: _,
             closures: _,
@@ -880,6 +885,7 @@ impl Lower<'_> {
             clause_conts: _,
             clause_fns: _,
             repeated: _,
+            plain_runs: _,
             abort_ctx: _,
             facts,
             diags,
@@ -933,6 +939,8 @@ impl Lower<'_> {
             returned,
             stored_behind,
             resume_refs_pending,
+            resumed_fns,
+            resume_runs_pending,
             bind_caps,
             via_calls,
             task_runs,
@@ -996,6 +1004,8 @@ impl Lower<'_> {
             returned: returned.len(),
             stored_behind: stored_behind.len(),
             resume_refs_pending: resume_refs_pending.clone(),
+            resumed_fns: resumed_fns.clone(),
+            resume_runs_pending: resume_runs_pending.clone(),
             bind_caps: bind_caps.len(),
             via_calls: via_calls.len(),
             task_runs: task_runs.len(),
@@ -1018,6 +1028,7 @@ impl Lower<'_> {
             has_place_fields: _,
             generic: _,
             loop_bound: _,
+            in_stored_results: _,
             inf: _,
             closures: _,
             groups: _,
@@ -1061,6 +1072,7 @@ impl Lower<'_> {
             clause_conts: _,
             clause_fns: _,
             repeated,
+            plain_runs,
             abort_ctx,
             facts,
             diags,
@@ -1114,6 +1126,8 @@ impl Lower<'_> {
             returned,
             stored_behind,
             resume_refs_pending,
+            resumed_fns,
+            resume_runs_pending,
             bind_caps,
             via_calls,
             task_runs,
@@ -1129,6 +1143,7 @@ impl Lower<'_> {
         let node = NodeId(u32::try_from(head.nodes).unwrap_or(u32::MAX));
         let task = TaskId(u32::try_from(head.tasks).unwrap_or(u32::MAX));
         let _ = repeated.split_off(&node);
+        let _ = plain_runs.split_off(&(node, 0));
         let _ = out_suspends.split_off(&node);
         let _ = abort_ctx.split_off(&node);
         let _ = task_scope.split_off(&task);
@@ -1190,6 +1205,8 @@ impl Lower<'_> {
         returned.truncate(head.returned);
         stored_behind.truncate(head.stored_behind);
         *resume_refs_pending = head.resume_refs_pending;
+        *resumed_fns = head.resumed_fns;
+        *resume_runs_pending = head.resume_runs_pending;
         bind_caps.truncate(head.bind_caps);
         via_calls.truncate(head.via_calls);
         task_runs.truncate(head.task_runs);

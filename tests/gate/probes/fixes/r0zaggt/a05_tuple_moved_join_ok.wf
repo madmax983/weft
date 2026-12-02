@@ -1,0 +1,11 @@
+// Plan stage R0z AGGT (clean; the old pipeline gave a false W0405): the tuple moves to another local, and a `let` takes that local apart. The join ends the task.
+fn main() {
+    let v1 = [1, 2, 3]
+    scope { s3 =>
+        let pt = (s3.spawn(|| v1.push(2)), 1)
+        let q = pt
+        let (t4, _) = q
+        t4.join()
+        print(v1.len())
+    }
+}

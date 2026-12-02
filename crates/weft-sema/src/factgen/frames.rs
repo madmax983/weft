@@ -1304,7 +1304,10 @@ fn served_dests(p: &Program, tys: &TyTable, d: Dest) -> Vec<Dest> {
 /// value with no stated row passes the effects of the call through: each
 /// effect of a local handler, except for a value that only a closure can
 /// give (a closure runs with the handlers where it was made), if the
-/// closure captures no function value (`plain_closures`).
+/// closure captures no function value other than such a closure or a
+/// function item (`plain_closures` with `items`). The analysis applies the
+/// item that the closure runs and finds its effects (issue #148,
+/// `clause::note_value_dests`).
 fn value_effects(
     p: &Program,
     tys: &TyTable,
@@ -1333,7 +1336,7 @@ fn value_effects(
             // A closure that captures a function value runs it with the
             // handlers where that value was made (HENV-SHADOW).
             None if closure_only(p, Some(sums), body, q.local, 0)
-                && plain_closures(p, tys, sums, body, q.local, 0) =>
+                && plain_closures(p, tys, sums, (body, q.local), true, 0) =>
             {
                 Vec::new()
             }
@@ -1416,6 +1419,224 @@ pub fn item_row_ops(
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
     let mut visiting = std::collections::BTreeSet::new();
     item_ops_walk(p, tys, f, &mut visiting)
+}
+
+/// The operations of each effect that call `t` of body `body` can perform
+/// to the handlers of `body` (plan stage R0z P-OP): only the clauses of
+/// these operations run at the call.
+///
+/// A call of a function item `g`: the walk of [`item_row_ops`], and a run
+/// of a parameter of `g` that no code writes adds the row operations of the
+/// argument (`operand_row_ops`). `None` if the walk does not know (each
+/// operation): a call of a function value, a task, a captured capability.
+pub fn call_row_ops(p: &Program, tys: &TyTable, body: BodyId, t: &TermKind) -> Option<RowOps> {
+    let TermKind::Call {
+        callee: Callee::Fn(g, _),
+        caps: CapArgs::Lexical(_),
+        args,
+        ..
+    } = t
+    else {
+        return None;
+    };
+    let mut visiting = std::collections::BTreeSet::new();
+    let mut arg_ops = |i: u32| -> Option<RowOps> {
+        let o = args.get(i as usize)?;
+        let mut seen = std::collections::BTreeSet::new();
+        operand_row_ops(p, tys, body, o, &mut seen, 0)
+    };
+    let same = |i: u32| Some(i);
+    fn_ops_walk(
+        p,
+        tys,
+        *g,
+        &mut visiting,
+        Some(&mut arg_ops),
+        0,
+        Some((*g, &same)),
+    )
+}
+
+/// The top function of a walk of [`call_row_ops`], and for each parameter of
+/// the function that the walk is in, the parameter of the top function that
+/// it is a copy of (no code writes either).
+type TopSrc<'a> = (weft_ir::FnId, &'a dyn Fn(u32) -> Option<u32>);
+
+/// True if call `t` of body `bid` (a body of a function with root body
+/// `root`) calls the top function `top` of the walk and gives each of its
+/// parameters whose type can hold a function value a copy of that same
+/// parameter of the first call (`src`). Such a call runs only the values
+/// that the first call runs ([`same_params`] through callees).
+fn same_as_top(
+    p: &Program,
+    tys: &TyTable,
+    top: weft_ir::FnId,
+    root: BodyId,
+    bid: BodyId,
+    t: &TermKind,
+    src: &dyn Fn(u32) -> Option<u32>,
+) -> bool {
+    let (TermKind::Call { args, .. }, Some(d)) = (t, p.fns.get(top.index())) else {
+        return false;
+    };
+    args.len() == d.params.len()
+        && args.iter().zip(&d.params).enumerate().all(|(j, (a, ty))| {
+            !crate::props::ir_has_fns(tys, *ty)
+                || stable_param(p, root, bid, a)
+                    .and_then(src)
+                    .is_some_and(|i| Some(i) == u32::try_from(j).ok())
+        })
+}
+
+/// The most levels of callees that [`fn_ops_walk`] walks with the values
+/// of their parameters.
+const HOOK_DEPTH: usize = 8;
+
+/// True if call `t` of body `bid` (a body of the function with root body
+/// `root`) gives a callee a parameter of that function that no code writes
+/// ([`stable_param`]): [`fn_ops_walk`] walks the callee with the values of
+/// its arguments.
+fn passes_param(p: &Program, root: BodyId, bid: BodyId, t: &TermKind) -> bool {
+    let TermKind::Call { args, .. } = t else {
+        return false;
+    };
+    args.iter().any(|a| stable_param(p, root, bid, a).is_some())
+}
+
+/// True if call `t` of body `bid` (a body of function `f` with root body
+/// `root`) gives each parameter of `f` whose type can hold a function value
+/// that parameter itself, and no code writes it ([`stable_param`]). Such a
+/// recursive call runs only the values that the first call runs.
+fn same_params(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    root: BodyId,
+    bid: BodyId,
+    t: &TermKind,
+) -> bool {
+    let (TermKind::Call { args, .. }, Some(d)) = (t, p.fns.get(f.index())) else {
+        return false;
+    };
+    args.len() == d.params.len()
+        && args.iter().zip(&d.params).enumerate().all(|(i, (a, ty))| {
+            !crate::props::ir_has_fns(tys, *ty)
+                || stable_param(p, root, bid, a) == u32::try_from(i).ok()
+        })
+}
+
+/// The index of the parameter of the function with root body `root` that
+/// operand `o` of body `bid` names, if no code writes the parameter, takes
+/// a reference to it or captures it ([`call_row_ops`]): each run of it runs
+/// a value of the argument of the call. A temporary of `bid` whose one write
+/// is a copy of such a parameter names it too.
+fn stable_param(p: &Program, root: BodyId, bid: BodyId, o: &weft_ir::Operand) -> Option<u32> {
+    stable_param_at(p, root, bid, o, 0)
+}
+
+/// [`stable_param`] at depth `depth` of the copies.
+fn stable_param_at(
+    p: &Program,
+    root: BodyId,
+    bid: BodyId,
+    o: &weft_ir::Operand,
+    depth: usize,
+) -> Option<u32> {
+    use weft_ir::{LocalKind, Operand, Rvalue};
+    if depth > 4 {
+        return None;
+    }
+    let (Operand::Copy(pl) | Operand::Move(pl)) = o else {
+        return None;
+    };
+    if !pl.proj.is_empty() {
+        return None;
+    }
+    let key = super::alpha::owner_local(p, bid, pl.local).ok()?;
+    if key.0 != root {
+        return None;
+    }
+    let writes = local_writes(p, key)?;
+    match p.body(root)?.local(key.1)?.kind {
+        LocalKind::Param(i) if writes.is_empty() => Some(i),
+        // A temporary or a variable of the function body whose each write
+        // is a copy of the same such parameter (`let g = f`). The writes
+        // are in the function body (`local_writes`), so a read of the local
+        // reads that value.
+        LocalKind::Temp(_) | LocalKind::User if !writes.is_empty() => {
+            let mut one = None;
+            for w in &writes {
+                let Rvalue::Use(src) = w else {
+                    return None;
+                };
+                let i = stable_param_at(p, root, key.0, src, depth + 1)?;
+                if one.is_some_and(|x| x != i) {
+                    return None;
+                }
+                one = Some(i);
+            }
+            one
+        }
+        _ => None,
+    }
+}
+
+/// The values of each write of local `key` in the program ([`stable_param`]),
+/// or `None` if code takes a reference to it, captures it, or writes it
+/// (or a part of it) in another way than an assignment of the whole local.
+fn local_writes(p: &Program, key: (BodyId, weft_ir::LocalId)) -> Option<Vec<weft_ir::Rvalue>> {
+    use weft_ir::{Rvalue, StmtKind};
+    let mine = |b: BodyId, l: weft_ir::LocalId| -> bool {
+        // A local whose owner the walk does not know can be this local.
+        super::alpha::owner_local(p, b, l).map_or(true, |k| k == key)
+    };
+    let mut out = Vec::new();
+    for (bi, x) in p.bodies.iter().enumerate() {
+        let b = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        for blk in &x.blocks {
+            for st in &blk.stmts {
+                match &st.kind {
+                    StmtKind::Assign(w, rv) => {
+                        if let Rvalue::Ref(r) = rv {
+                            if mine(b, r.local) {
+                                return None;
+                            }
+                        }
+                        if mine(b, w.local) {
+                            if !w.proj.is_empty() || b != key.0 {
+                                return None;
+                            }
+                            out.push(rv.clone());
+                        }
+                    }
+                    StmtKind::Drop(w) | StmtKind::Uninit(w) if mine(b, w.local) => return None,
+                    _ => {}
+                }
+            }
+            let dest = match &blk.term.kind {
+                TermKind::Call { dest, .. }
+                | TermKind::Perform { dest, .. }
+                | TermKind::Resume { dest, .. }
+                | TermKind::Handle { dest, .. }
+                | TermKind::Scope { dest, .. }
+                | TermKind::Join { dest, .. }
+                | TermKind::Fork { dest, .. }
+                | TermKind::IterNext { dest, .. } => Some(dest),
+                TermKind::Spawn { dest, .. } => dest.as_ref(),
+                _ => None,
+            };
+            if dest.is_some_and(|d| mine(b, d.local)) {
+                return None;
+            }
+        }
+    }
+    // A closure that captures the local can write it or run it later.
+    let captured = p.closures.iter().any(|d| {
+        d.captures
+            .iter()
+            .any(|c| super::alpha::owner_local(p, d.maker, c.source.local).ok() == Some(key))
+    });
+    (!captured).then_some(out)
 }
 
 /// The operations of each effect that the values of parameter `i` of
@@ -1640,17 +1861,52 @@ fn item_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
+    fn_ops_walk(p, tys, f, visiting, None, 0, None)
+}
+
+/// The row operations of the values of a parameter of the function that
+/// [`fn_ops_walk`] walks: `None` if they are not known.
+type ParamOps<'a> = &'a mut dyn FnMut(u32) -> Option<RowOps>;
+
+/// The operations of each effect, by identity ([`item_row_ops`]).
+pub type RowOps = BTreeMap<String, std::collections::BTreeSet<u32>>;
+
+/// [`item_ops_walk`]. If `params` is given, a run of a parameter of `f` that
+/// no code writes ([`stable_param`]) adds the row operations of its values
+/// (`params`), through the handlers around the run (plan stage R0z P-OP).
+/// Else such a run gives `None`, as each other run of a function value.
+fn fn_ops_walk(
+    p: &Program,
+    tys: &TyTable,
+    f: weft_ir::FnId,
+    visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
+    mut params: Option<ParamOps<'_>>,
+    hook_depth: usize,
+    top: Option<TopSrc<'_>>,
+) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
     if visiting.len() >= ITEM_OPS_DEPTH {
         return None;
     }
     // A recursive call adds no operation that the walk of the first visit
-    // does not add (a handler only takes operations away).
-    if !visiting.insert(f) {
+    // does not add (a handler only takes operations away). Not so for a walk
+    // with `params`: a recursive call can give the parameter other values,
+    // so it is not a visit, and the inner walk of `f` has no `params`.
+    if params.is_none() && !visiting.insert(f) {
         return Some(BTreeMap::new());
     }
     let decl = p.fns.get(f.index())?;
     let Some(root) = decl.body.filter(|_| decl.intrinsic.is_none()) else {
-        // An item with no body: its stated row names each operation.
+        // An item with no body: its stated row names each operation. An
+        // intrinsic that gets a function value (`with_timeout`, `sim.run`)
+        // runs it, and the walk does not see its operations (the review of
+        // stage R0z P-OP): the walk does not know.
+        if decl
+            .params
+            .iter()
+            .any(|t| crate::props::ir_has_fns(tys, *t))
+        {
+            return None;
+        }
         let row = decl.stated_row.as_ref()?;
         let mut out: BTreeMap<String, std::collections::BTreeSet<u32>> = BTreeMap::new();
         for e in row {
@@ -1712,11 +1968,75 @@ fn item_ops_walk(
                     }
                 },
                 TermKind::Call {
-                    callee: Callee::Fn(g, _),
+                    callee,
                     caps: CapArgs::Lexical(env),
                     ..
-                } => {
-                    let sub = item_ops_walk(p, tys, *g, visiting)?;
+                } if matches!(callee, Callee::Fn(..)) || params.is_some() => {
+                    let sub = match callee {
+                        // A recursive call that gives each function value
+                        // parameter its own value again: no new operation.
+                        Callee::Fn(g, _)
+                            if params.is_some()
+                                && ((*g == f
+                                    && same_params(p, tys, f, root, bid, &blk.term.kind))
+                                    || top.is_some_and(|(t, src)| {
+                                        *g == t
+                                            && same_as_top(
+                                                p,
+                                                tys,
+                                                t,
+                                                root,
+                                                bid,
+                                                &blk.term.kind,
+                                                src,
+                                            )
+                                    })) =>
+                        {
+                            BTreeMap::new()
+                        }
+                        // A callee that gets a parameter of `f` that no code
+                        // writes: walk it with the values of the arguments
+                        // (a parameter of `f` gives the values of `params`).
+                        Callee::Fn(g, _)
+                            if hook_depth < HOOK_DEPTH
+                                && params.is_some()
+                                && passes_param(p, root, bid, &blk.term.kind) =>
+                        {
+                            let TermKind::Call { args, .. } = &blk.term.kind else {
+                                return None;
+                            };
+                            let mut inner = |j: u32| -> Option<RowOps> {
+                                let a = args.get(j as usize)?;
+                                if let Some(i) = stable_param(p, root, bid, a) {
+                                    return params.as_mut().and_then(|h| h(i));
+                                }
+                                let mut seen = std::collections::BTreeSet::new();
+                                operand_row_ops(p, tys, bid, a, &mut seen, 0)
+                            };
+                            // The parameter of the top function that each
+                            // parameter of the callee is a copy of.
+                            let inner_src = |j: u32| -> Option<u32> {
+                                let a = args.get(j as usize)?;
+                                let i = stable_param(p, root, bid, a)?;
+                                top.and_then(|(_, src)| src(i))
+                            };
+                            let mut fresh = std::collections::BTreeSet::new();
+                            fn_ops_walk(
+                                p,
+                                tys,
+                                *g,
+                                &mut fresh,
+                                Some(&mut inner),
+                                hook_depth + 1,
+                                top.map(|(t, _)| (t, &inner_src as &dyn Fn(u32) -> Option<u32>)),
+                            )?
+                        }
+                        Callee::Fn(g, _) => item_ops_walk(p, tys, *g, visiting)?,
+                        Callee::Value(o) => {
+                            let i = stable_param(p, root, bid, o)?;
+                            params.as_mut().and_then(|h| h(i))?
+                        }
+                    };
                     for (e, ops) in sub {
                         match resolve(p, tys, *env, &e, true) {
                             Dest::Past => out.entry(e).or_default().extend(ops),
@@ -1855,7 +2175,7 @@ pub fn henv_unknown(
                 .is_none_or(|d| crate::props::ir_has_fns(tys, d.ty));
             let whole = q.proj.is_empty()
                 && ((closure_only(p, Some(sums), body, q.local, 0)
-                    && plain_closures(p, tys, sums, body, q.local, 0))
+                    && plain_closures(p, tys, sums, (body, q.local), false, 0))
                     || entry_param(p, body, q.local));
             let made =
                 inner.is_some_and(|h| made_under(p, tys, sums, (body, q.local), h, effect, 0));
@@ -2678,6 +2998,22 @@ fn shares_cell(p: &Program, owner: (BodyId, weft_ir::LocalId)) -> bool {
 /// `env.k`, a reference to such a place, or a closure that captures such a
 /// place again and shares its cell.
 fn writes_capture(p: &Program, c: &weft_ir::ClosureDecl, k: usize) -> bool {
+    writes_capture_by(p, c, k, None)
+}
+
+/// [`writes_capture`], but a closure that captures the place again and
+/// shares its cell counts only if it can write that capture too (to depth
+/// [`COPY_DEPTH`], issue #148).
+fn writes_capture_deep(p: &Program, c: &weft_ir::ClosureDecl, k: usize, depth: usize) -> bool {
+    writes_capture_by(p, c, k, Some(depth))
+}
+
+/// [`writes_capture`] (`deep` is `None`) or [`writes_capture_deep`] (`deep`
+/// is the depth).
+fn writes_capture_by(p: &Program, c: &weft_ir::ClosureDecl, k: usize, deep: Option<usize>) -> bool {
+    if deep.is_some_and(|d| d > COPY_DEPTH) {
+        return true;
+    }
     let Some(env) = p.body(c.body).and_then(|b| {
         b.locals
             .iter()
@@ -2703,9 +3039,15 @@ fn writes_capture(p: &Program, c: &weft_ir::ClosureDecl, k: usize) -> bool {
     });
     in_bodies
         || p.closures.iter().any(|d| {
-            d.captures
-                .iter()
-                .any(|cap| sharing(cap.mode) && at_k(d.maker, &cap.source))
+            d.captures.iter().enumerate().any(|(j, cap)| {
+                sharing(cap.mode)
+                    && at_k(d.maker, &cap.source)
+                    && deep.is_none_or(|n| {
+                        // A capture of a place below `env.k` (not `env.k`
+                        // itself) can write a part of it.
+                        cap.source.proj.len() != 1 || writes_capture_by(p, d, j, Some(n + 1))
+                    })
+            })
         })
 }
 
@@ -2715,12 +3057,19 @@ fn writes_capture(p: &Program, c: &weft_ir::ClosureDecl, k: usize) -> bool {
 /// local (`shares_cell`). A closure captures the capability of each local
 /// handler that it performs through, but another function value that it
 /// captures runs with the handlers where that value was made (HENV-SHADOW).
+///
+/// With `items`, a capture of a local that can only hold one function item
+/// ([`item_only`]) counts too (issue #148). Such a closure runs the item
+/// with the handlers where the closure was made, so the handler
+/// environment of the closure is not known for HENV-SHADOW: only the
+/// effects of the closure use `items` ([`value_effects`]), and the analysis
+/// finds the effects of the item.
 fn plain_closures(
     p: &Program,
     tys: &TyTable,
     sums: &Summaries,
-    body: BodyId,
-    l: weft_ir::LocalId,
+    (body, l): (BodyId, weft_ir::LocalId),
+    items: bool,
     depth: usize,
 ) -> bool {
     if depth > COPY_DEPTH {
@@ -2739,27 +3088,159 @@ fn plain_closures(
         b.blocks.iter().all(|blk| {
             blk.stmts.iter().all(|s| match &s.kind {
                 weft_ir::StmtKind::Assign(q, rv) if is_owner(bid, q) => match rv {
-                    weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(_), ops) => {
-                        ops.iter().all(|op| match op {
+                    weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(cid), ops) => {
+                        let decl = p.closures.get(cid.index());
+                        ops.iter().enumerate().all(|(k, op)| match op {
                             weft_ir::Operand::Const(_) => true,
                             weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src) => {
                                 b.local(src.local)
                                     .is_some_and(|d| !crate::props::ir_has_fns(tys, d.ty))
                                     || (src.proj.is_empty()
                                         && closure_only(p, Some(sums), bid, src.local, 0)
-                                        && plain_closures(p, tys, sums, bid, src.local, depth + 1))
+                                        && plain_closures(
+                                            p,
+                                            tys,
+                                            sums,
+                                            (bid, src.local),
+                                            items,
+                                            depth + 1,
+                                        ))
+                                    || (items
+                                        && decl.is_some_and(|c| !writes_capture_deep(p, c, k, 0))
+                                        && item_source(p, bid, src, 0))
                             }
                         })
                     }
                     weft_ir::Rvalue::Use(
                         weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
-                    ) => plain_closures(p, tys, sums, bid, src.local, depth + 1),
+                    ) => plain_closures(p, tys, sums, (bid, src.local), items, depth + 1),
                     _ => true,
                 },
                 _ => true,
             })
         })
     })
+}
+
+/// True if place `src` of body `body`, a capture operand of a new closure,
+/// has one value for its whole life: a function item (issue #148).
+///
+/// The place is a local ([`item_only`]) or a field `env.k` of the
+/// environment of the closure that `body` is or is in (a `Kept` or `ByMove` capture
+/// that the closure body does not write, whose source has the same
+/// property).
+fn item_source(p: &Program, body: BodyId, src: &weft_ir::Place, depth: usize) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    if src.proj.is_empty() {
+        let env = p
+            .body(body)
+            .and_then(|b| b.local(src.local))
+            .is_some_and(|d| matches!(d.kind, weft_ir::LocalKind::Env));
+        return !env && item_only(p, (body, src.local), depth);
+    }
+    let [weft_ir::Proj::Field(k)] = src.proj.as_slice() else {
+        return false;
+    };
+    // The environment local, also through upvar locals of a body in the
+    // closure body (a handled body or a clause).
+    let Ok((cb, el)) = super::alpha::owner_local(p, body, src.local) else {
+        return false;
+    };
+    let env = p
+        .body(cb)
+        .and_then(|b| b.local(el))
+        .is_some_and(|d| matches!(d.kind, weft_ir::LocalKind::Env));
+    let Some(c) = p.closures.iter().find(|c| c.body == cb) else {
+        return false;
+    };
+    let Some(cap) = c.captures.get(k.index()) else {
+        return false;
+    };
+    env && matches!(
+        cap.mode,
+        weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByMove
+    ) && !writes_capture_deep(p, c, k.index(), 0)
+        && item_source(p, c.maker, &cap.source, depth + 1)
+}
+
+/// True if local `l` of body `body` (also through upvar locals) has one
+/// value for its whole life: a function item (issue #148).
+///
+/// The program writes the local one time only, with a function item or
+/// with a copy of a local with the same property. No body takes a
+/// reference to the local, and no closure shares its cell and can write it
+/// (as [`shares_cell`], with [`writes_capture_deep`]). A closure that
+/// captures the local (`Kept` shares the cell) thus sees that item at each
+/// run. A parameter, a result of a terminator, a second write and each
+/// other value give false.
+fn item_only(p: &Program, (body, l): (BodyId, weft_ir::LocalId), depth: usize) -> bool {
+    if depth > COPY_DEPTH {
+        return false;
+    }
+    let Ok(owner) = super::alpha::owner_local(p, body, l) else {
+        return false;
+    };
+    let user = p
+        .body(owner.0)
+        .and_then(|b| b.local(owner.1))
+        .is_some_and(|d| {
+            matches!(
+                d.kind,
+                weft_ir::LocalKind::User | weft_ir::LocalKind::Temp(_)
+            )
+        });
+    // A closure that shares the cell and can write it (`shares_cell`, with
+    // `writes_capture_deep`).
+    let shared = p.closures.iter().any(|c| {
+        c.captures.iter().enumerate().any(|(k, cap)| {
+            sharing(cap.mode)
+                && super::alpha::owner_local(p, c.maker, cap.source.local).ok() == Some(owner)
+                && writes_capture_deep(p, c, k, 0)
+        })
+    });
+    if !user || shared {
+        return false;
+    }
+    let is_owner = |b: BodyId, q: &weft_ir::Place| {
+        super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
+    };
+    let mut writes = 0usize;
+    for (i, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+        for blk in &b.blocks {
+            for s in &blk.stmts {
+                let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
+                    continue;
+                };
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                    return false;
+                }
+                if !is_owner(bid, q) {
+                    continue;
+                }
+                writes += 1;
+                let item = q.proj.is_empty()
+                    && match rv {
+                        weft_ir::Rvalue::Use(weft_ir::Operand::Const(weft_ir::Const::Fn(..))) => {
+                            true
+                        }
+                        weft_ir::Rvalue::Use(
+                            weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
+                        ) if src.proj.is_empty() => item_only(p, (bid, src.local), depth + 1),
+                        _ => false,
+                    };
+                if !item || writes > 1 {
+                    return false;
+                }
+            }
+            if term_dest(&blk.term.kind).is_some_and(|q| is_owner(bid, q)) {
+                return false;
+            }
+        }
+    }
+    writes == 1
 }
 
 /// True if local `l` of body `body` is a parameter of a function or a

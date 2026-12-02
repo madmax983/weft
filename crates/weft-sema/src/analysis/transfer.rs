@@ -2130,18 +2130,72 @@ fn note_multi_apps(
     if cx.p.handlers.is_empty() || !crate::factgen::frames::has_multi_ops(cx.tys) {
         return Ok(());
     }
-    if apps.iter().any(|a| a.summary.multi) {
+    // An applied summary whose `multi` operations each go to a local
+    // handler that serves them resumes only through that handler: the local
+    // re-entry edges of the node (`frames::Frames::reentries`) hold it, and
+    // no handler of a caller resumes it (plan stage R0z P-OP follow-up, as
+    // `frames::row_multi` for a call of a function item).
+    let rows: Vec<&Applied> = apps
+        .iter()
+        .filter(|a| a.summary.multi && !multi_served_here(cx, body, block, a))
+        .collect();
+    if !rows.is_empty() {
         cx.hx.dyn_rows.insert((body, block));
     }
     // Code of a caller for a value of the interface: the caller gives the
     // value and applies its `multi` part at its own node (issue #56).
-    if apps
-        .iter()
-        .any(|a| a.summary.multi && !(a.code && a.run.is_some()))
-    {
+    if rows.iter().any(|a| !(a.code && a.run.is_some())) {
         cx.hx.real_rows.insert((body, block));
     }
     Ok(())
+}
+
+/// True if each `multi` operation of the applied summary `a` at the run
+/// node at block `block` of body `body` goes to a local handler that serves
+/// it ([`note_multi_apps`]). Code of a caller, a perform through a captured
+/// capability, or a `multi` part that no perform explains does not count.
+fn multi_served_here(cx: &Cx<'_>, body: BodyId, block: weft_ir::BlockId, a: &Applied) -> bool {
+    use crate::factgen::frames::{resolve, Dest};
+    if a.code || a.summary.unknown_multi {
+        return false;
+    }
+    let Some(TermKind::Call {
+        caps: weft_ir::CapArgs::Lexical(env),
+        ..
+    }) =
+        cx.p.body(body)
+            .and_then(|b| b.blocks.get(block.index()))
+            .map(|b| &b.term.kind)
+    else {
+        return false;
+    };
+    let tys: &TyTable = cx.tys;
+    let multi_effect = |id: &str| {
+        tys.effects()
+            .iter()
+            .any(|e| e.identity == id && e.ops.iter().any(|o| o.multi))
+    };
+    let mut explained = false;
+    for pf in a
+        .summary
+        .performs
+        .iter()
+        .filter(|pf| multi_effect(&pf.effect))
+    {
+        explained = true;
+        if !matches!(pf.cap, super::summary::CapIface::Row) {
+            return false;
+        }
+        match resolve(cx.p, tys, *env, &pf.effect, true) {
+            Dest::Past => return false,
+            Dest::Handler { handler, .. } => {
+                if super::clause::serving_all(cx.p, tys, handler).1 {
+                    return false;
+                }
+            }
+        }
+    }
+    explained
 }
 
 /// True if body `body` is in a clause (also through the makers of closures),
@@ -4221,6 +4275,7 @@ pub fn once_value(p: &Program, fv: &FnVal) -> bool {
         | FnVal::Param(_)
         | FnVal::ParamResult(_)
         | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
         | FnVal::Unknown => false,
     }
 }
@@ -4458,14 +4513,16 @@ fn apply_put_fns(cx: &Cx<'_>, st: &mut State, put_fns: &[(PlaceId, BTreeSet<FnVa
 
 /// Adds the function values `fns` and the places `refs` of their
 /// environments to the top of the result `t` of type `ret_ty`, if the type
-/// can hold a function value.
+/// can hold a function value. A type that mentions a type parameter can
+/// hold one too: a caller can give a function type for the parameter
+/// (issue #139: `fn pick<T>(f: fn() -> T) -> T { f() }`).
 fn with_fns(
     cx: &Cx<'_>,
     mut t: Tree,
     ret_ty: TyId,
     (fns, refs): (BTreeSet<FnVal>, BTreeSet<PlaceId>),
 ) -> Tree {
-    if crate::props::ir_has_fns(cx.tys, ret_ty) {
+    if crate::props::ir_has_fns(cx.tys, ret_ty) || cx.tys.mentions_param(ret_ty) {
         t.top.fns.extend(fns);
         t.top.refs.extend(refs);
     }
@@ -4632,9 +4689,11 @@ fn task_unsafe(cx: &mut Cx<'_>, fv: &FnVal) -> bool {
             cx.sums.closure(*c).ok()
         }
         FnVal::Item(f, _) => cx.sums.get(*f).ok(),
-        FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-            return false
-        }
+        FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
+        | FnVal::Unknown => return false,
     };
     sum.is_none_or(|s| !s.muts.is_empty() || !s.lends.is_empty() || !s.puts.is_empty())
 }
@@ -4802,7 +4861,11 @@ fn local_reads(cx: &Cx<'_>, fv: &FnVal) -> bool {
                 || cx.sums.closure(*c).is_ok_and(|s| !s.reads.is_empty())
         }
         FnVal::Item(f, _) => cx.sums.get(*f).is_ok_and(|s| !s.reads.is_empty()),
-        FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => false,
+        FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
+        | FnVal::Unknown => false,
     }
 }
 
@@ -4972,9 +5035,11 @@ fn via_twice(
             let sum = match f {
                 FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
-                FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-                    None
-                }
+                FnVal::Param(_)
+                | FnVal::ParamResult(_)
+                | FnVal::Capture(_)
+                | FnVal::CaptureResult(_)
+                | FnVal::Unknown => None,
             };
             let Some(sum) = sum else {
                 return Ok(true);
@@ -5039,9 +5104,11 @@ fn via_plain(
             let sum = match f {
                 FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
-                FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-                    None
-                }
+                FnVal::Param(_)
+                | FnVal::ParamResult(_)
+                | FnVal::Capture(_)
+                | FnVal::CaptureResult(_)
+                | FnVal::Unknown => None,
             };
             let Some(sum) = sum else {
                 return Ok(None);
@@ -5177,9 +5244,11 @@ fn via_code_twice(
             let sum = match f {
                 FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
-                FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-                    None
-                }
+                FnVal::Param(_)
+                | FnVal::ParamResult(_)
+                | FnVal::Capture(_)
+                | FnVal::CaptureResult(_)
+                | FnVal::Unknown => None,
             };
             if sum.is_some_and(|s| {
                 s.runs
@@ -5222,9 +5291,11 @@ fn via_tasks(
             let sum = match f {
                 FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
-                FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-                    None
-                }
+                FnVal::Param(_)
+                | FnVal::ParamResult(_)
+                | FnVal::Capture(_)
+                | FnVal::CaptureResult(_)
+                | FnVal::Unknown => None,
             };
             for r in sum.iter().flat_map(|s| &s.runs) {
                 if !r.capture && r.param == v.arg {
@@ -5239,6 +5310,88 @@ fn via_tasks(
     }
     out.sort_unstable();
     Ok(())
+}
+
+/// Plan stage R0z R29 (a precise R-AGAIN of [`nested_how`] for two keys):
+/// true if each run in `runs` of a key other than the key of run `index`
+/// (the task run of the values `fns`) is a plain run that happens one time,
+/// in order with the task run, of quiet closures that are not in `fns`.
+/// Then the two keys do not make the task run `many`: the closure body of
+/// the component checks the order of that plain run and the task, and the
+/// plain run starts no task and runs no other value.
+///
+/// The conditions on each run `x` of another key:
+/// - `x` is not a task run, not a run of a result, and not `many`, `seq`,
+///   `seq_loop` or `task_seq`; it has no `after`, no `via`, no `args` and
+///   no `multi`, and it is not `via_only`. Its `TaskHow` is the default.
+/// - The task run has no `after` and no `with` of the parameter of `x`: the
+///   plain run does not happen while the task runs (R-NBUSY keeps that form:
+///   `fixes/r0znref/n16_struct_fn_call_h_bad`).
+/// - Each value of `x` is a closure that is not in `fns`, and its summary
+///   has no runs, no tasks, no waits, no `multi`, and performs only `Async`.
+///   A run with no value (a run through a capture that holds no function
+///   value) is quiet.
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn r29_alone(
+    cx: &mut Cx<'_>,
+    runs: &[super::summary::Run],
+    index: usize,
+    fns: &BTreeSet<FnVal>,
+    of: &mut RunValues<'_>,
+) -> Result<bool, AlphaError> {
+    let Some(me) = runs.get(index) else {
+        return Ok(false);
+    };
+    if !me.after.is_empty() {
+        return Ok(false);
+    }
+    let key = (me.param, me.capture);
+    for x in runs {
+        if (x.param, x.capture) == key {
+            continue;
+        }
+        let plain = !x.task
+            && !x.result
+            && !x.many
+            && !x.seq
+            && !x.seq_loop
+            && !x.task_seq
+            && x.after.is_empty()
+            && x.via.is_empty()
+            && !x.via_only
+            && x.args.is_empty()
+            && !x.multi
+            && x.how == super::summary::TaskHow::default()
+            && !me.how.with.contains(&x.param);
+        if !plain {
+            return Ok(false);
+        }
+        let Some((vals, _, _)) = of(cx, x)? else {
+            return Ok(false);
+        };
+        for v in &vals {
+            let FnVal::Closure(c) = v else {
+                return Ok(false);
+            };
+            if fns.contains(v) {
+                return Ok(false);
+            }
+            let quiet = cx.sums.closure(*c).is_ok_and(|s| {
+                s.runs.is_empty()
+                    && s.tasks.is_empty()
+                    && s.waits.is_empty()
+                    && !s.multi
+                    && s.performs.iter().all(|pf| pf.effect == "Async")
+            });
+            if !quiet {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// The number of runs of parameter `arg` in a run of a body with summary
@@ -5544,9 +5697,11 @@ fn known_refs(
             Some(d.body)
         }
         FnVal::Item(f, _) => p.fns.get(f.index()).and_then(|d| d.body),
-        FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::Unknown => {
-            return Ok(false)
-        }
+        FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
+        | FnVal::Unknown => return Ok(false),
     };
     // R-NKARG.
     let term = p
@@ -5967,7 +6122,7 @@ fn nested_how(
         // the task runs (`busy`) comes here: else the run takes the path of
         // main (no note).
         FnVal::Unknown => flags.busy && !run.capture && one_flow(cx.p, r.body, closure, None),
-        FnVal::ParamResult(_) | FnVal::Capture(_) => false,
+        FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::CaptureResult(_) => false,
     };
     if !flow {
         return Ok(None);
@@ -6169,8 +6324,12 @@ fn apply_runs(
         // ([`nested_how`]).
         let mut nested_now = None;
         if task && depth == 1 {
+            // Plan stage R0z R29: the runs of the other keys are plain runs
+            // of quiet closures, in order with the task run (`r29_alone`).
+            // Then the two keys do not make the run of the value `many`.
+            let alone = two && !run_many && r29_alone(cx, runs, index, &fns, of)?;
             let flags = NestFlags {
-                many,
+                many: if alone { false } else { many },
                 twice_via,
                 plain_via,
                 maker: !maker_tasks.is_empty(),
@@ -6535,6 +6694,7 @@ fn apply_runs(
         FnVal::Param(i) => Some((*i, false, false)),
         FnVal::ParamResult(i) => Some((*i, false, true)),
         FnVal::Capture(k) => Some((*k, true, false)),
+        FnVal::CaptureResult(k) => Some((*k, true, true)),
         _ => None,
     };
     // The walk from each value of each key (`Apps::reach`, with the memo of
@@ -6753,7 +6913,7 @@ fn apply_value(
     if !matches!(fv, FnVal::Item(..)) {
         let code = matches!(
             fv,
-            FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_)
+            FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::CaptureResult(_)
         );
         for (i, a) in apps.out.iter_mut().enumerate().skip(at) {
             if !(code && i == at) {
@@ -6800,7 +6960,11 @@ fn apply_value_at(
     let p = cx.p;
     let (body, st) = (r.body, r.st);
     match fv {
-        FnVal::Unknown | FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) => {
+        FnVal::Unknown
+        | FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_) => {
             // The clause of an operation of a handler of a caller (stage
             // R0h): code of a caller with the types of the operation, no row
             // (its effects go to the handlers of the clause) and no
@@ -6884,12 +7048,15 @@ fn apply_value_at(
             };
             let run = match (fv, given) {
                 (
-                    FnVal::Param(i) | FnVal::ParamResult(i) | FnVal::Capture(i),
+                    FnVal::Param(i)
+                    | FnVal::ParamResult(i)
+                    | FnVal::Capture(i)
+                    | FnVal::CaptureResult(i),
                     Given::Args(args),
                 ) => Some(RunOf {
                     param: *i,
-                    capture: matches!(fv, FnVal::Capture(_)),
-                    result: matches!(fv, FnVal::ParamResult(_)),
+                    capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
+                    result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: given_places(cx, body, st, args)?,
                     multi: summary.multi,
                     task: false,
@@ -6905,12 +7072,15 @@ fn apply_value_at(
                     handled: BTreeSet::new(),
                 }),
                 (
-                    FnVal::Param(i) | FnVal::ParamResult(i) | FnVal::Capture(i),
+                    FnVal::Param(i)
+                    | FnVal::ParamResult(i)
+                    | FnVal::Capture(i)
+                    | FnVal::CaptureResult(i),
                     Given::Opaque(ps, _),
                 ) => Some(RunOf {
                     param: *i,
-                    capture: matches!(fv, FnVal::Capture(_)),
-                    result: matches!(fv, FnVal::ParamResult(_)),
+                    capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
+                    result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: ps.to_vec(),
                     multi: summary.multi,
                     task: false,
@@ -6949,8 +7119,11 @@ fn apply_value_at(
                 // A run of a value of a parameter gives a result of it
                 // (`FnVal::ParamResult`): a run of the result is not a run of
                 // the parameter again.
+                // A run of a value of a capture gives a result of it
+                // (`FnVal::CaptureResult`, issue #147).
                 fs.insert(match fv {
                     FnVal::Param(i) | FnVal::ParamResult(i) => FnVal::ParamResult(*i),
+                    FnVal::Capture(k) | FnVal::CaptureResult(k) => FnVal::CaptureResult(*k),
                     other => other.clone(),
                 });
                 ret = Some(with_fns(cx, t, rt, (fs, reach_at)));
@@ -7084,7 +7257,10 @@ fn apply_value_at(
                     }
                 }
             }
-            for g in &reach {
+            // The code can run what each value gives back too (issue #144):
+            // a run of a parameter of the summary runs the value only.
+            let reach_runs = with_results(cx, r, reach.clone())?;
+            for g in &reach_runs {
                 if matches!(g, FnVal::Unknown) {
                     continue;
                 }
@@ -7562,19 +7738,31 @@ fn apply_value_at(
                     if cap.mode == weft_ir::CaptureMode::ByMove {
                         // The closure owns the value: the value of the
                         // closure holds it.
+                        // A run of a result of the capture runs what the
+                        // values give back; a run of the capture runs the
+                        // values only (issue #147).
                         let mut fns = operand(cx, cb, st, callee)?.flat().fns;
                         fns.remove(&FnVal::Closure(*c));
-                        let mut fns = with_results(cx, r, fns)?;
+                        let mut fns = if run.result {
+                            results_of(cx, r, &fns)?
+                        } else {
+                            fns
+                        };
                         fns.remove(&FnVal::Closure(*c));
                         return Ok(Some((fns, callee.clone(), cb)));
                     }
-                    // The values of the capture, and the values that their
-                    // runs give back: the summary has a run of the capture
-                    // for each run of a result of a run of it (hole N1 of
-                    // the second review of the ABC preview: `|| run(mk())`).
+                    // The values of the capture for a run of the capture, and
+                    // the values that their runs give back for a run of a
+                    // result of it (`FnVal::CaptureResult`, issue #147; hole
+                    // N1 of the second review of the ABC preview:
+                    // `|| run(mk())`).
                     let src = Operand::Copy(cap.source.clone());
                     let fns = reach_fns(cx, maker, st, &src)?;
-                    let fns = with_results(cx, r, fns)?;
+                    let fns = if run.result {
+                        results_of(cx, r, &fns)?
+                    } else {
+                        fns
+                    };
                     Ok(Some((fns, src, maker)))
                 },
                 &|run| run.capture && by_move.contains(&run.param),
@@ -7650,11 +7838,17 @@ fn param_fns(
             let Some(a) = args.get(run.param as usize) else {
                 return Ok(None);
             };
+            // A run with `result` false runs the values only: a body that
+            // runs what a value gives back has a run with `result` true for
+            // it (`FnVal::ParamResult`), and so does a function with no
+            // body (`sig::foreign_fn_parts`) and code of a caller
+            // (`apply_value_at`). Issue #144: `pick2(mk)` does not run
+            // what `mk` gives back.
             let reach = reach_fns(cx, r.body, r.st, a)?;
             let fns = if run.result {
                 results_of(cx, r, &reach)?
             } else {
-                with_results(cx, r, reach)?
+                reach
             };
             Ok(Some((fns, a.clone(), r.body)))
         }
@@ -7728,7 +7922,24 @@ fn gives_back(
         let sum = match f {
             FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok().cloned(),
             FnVal::Item(g, _) => cx.sums.get(*g).ok().cloned(),
-            _ => None,
+            // A value of the interface gives back a result of it, if its
+            // type can (issue #144): the caller applies what its own value
+            // gives back.
+            FnVal::Param(i) | FnVal::ParamResult(i) => {
+                if param_gives_fns(cx, r.body, *i) {
+                    next.insert(FnVal::ParamResult(*i));
+                }
+                None
+            }
+            // A value of a capture gives back a result of it, if its type
+            // can (issue #147).
+            FnVal::Capture(k) | FnVal::CaptureResult(k) => {
+                if capture_gives_fns(cx, r.body, *k) {
+                    next.insert(FnVal::CaptureResult(*k));
+                }
+                None
+            }
+            FnVal::Unknown => None,
         };
         let Some(sum) = sum else {
             continue;
@@ -7785,7 +7996,10 @@ fn results_of(
             FnVal::Param(i) | FnVal::ParamResult(i) => {
                 out.insert(FnVal::ParamResult(*i));
             }
-            FnVal::Capture(_) | FnVal::Unknown => {
+            FnVal::Capture(k) | FnVal::CaptureResult(k) => {
+                out.insert(FnVal::CaptureResult(*k));
+            }
+            FnVal::Unknown => {
                 out.insert(f.clone());
             }
             FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_) => {
@@ -7799,6 +8013,41 @@ fn results_of(
     let first = gives_back(cx, r, &known, &known)?;
     out.extend(with_results(cx, r, first)?);
     Ok(out)
+}
+
+/// True if a run of the value of parameter `i` of body `body` can give back
+/// a function value: the result type of its function type has a function
+/// part or names a type parameter (issue #144). A parameter of another
+/// type (a type parameter) can.
+fn param_gives_fns(cx: &Cx<'_>, body: BodyId, i: u32) -> bool {
+    let closure = cx.p.closure_of(body).is_some();
+    let k = if closure { i as usize + 1 } else { i as usize };
+    let ty =
+        cx.p.bodies
+            .get(body.index())
+            .and_then(|b| b.params.get(k).and_then(|&l| b.local(l)))
+            .map(|d| d.ty);
+    match ty.and_then(|t| cx.tys.try_get(t)) {
+        Some(Ty::Fn(f)) => crate::props::ir_has_fns(cx.tys, f.ret) || cx.tys.mentions_param(f.ret),
+        _ => true,
+    }
+}
+
+/// True if a run of the value of capture `k` of closure body `body` can give
+/// back a function value ([`param_gives_fns`], issue #147).
+fn capture_gives_fns(cx: &Cx<'_>, body: BodyId, k: u32) -> bool {
+    let ty = cx.p.closure_of(body).and_then(|(_, d)| {
+        let cap = d.captures.get(k as usize)?;
+        if cap.source.proj.is_empty() {
+            capture_local_ty(cx.p, d.maker, cap)
+        } else {
+            None
+        }
+    });
+    match ty.and_then(|t| cx.tys.try_get(t)) {
+        Some(Ty::Fn(f)) => crate::props::ir_has_fns(cx.tys, f.ret) || cx.tys.mentions_param(f.ret),
+        _ => true,
+    }
 }
 
 /// The most levels of [`with_results`].

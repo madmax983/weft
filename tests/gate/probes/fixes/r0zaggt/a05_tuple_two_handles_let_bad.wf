@@ -1,0 +1,12 @@
+// Plan stage R0z AGGT (bad): a `let` takes apart a tuple local with two task handles. Each part can hold each task, so the join of one part does not end the task of the other. W0405.
+fn main() {
+    let v1 = [1, 2, 3]
+    let v2 = [1]
+    scope { s3 =>
+        let pt = (s3.spawn(|| v2.push(2)), s3.spawn(|| v1.push(2)))
+        let (a, b) = pt
+        a.join()
+        print(v1.len())
+        b.join()
+    }
+}

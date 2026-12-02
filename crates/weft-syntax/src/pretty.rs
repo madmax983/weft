@@ -255,8 +255,12 @@ impl Printer {
             ItemKind::Mod(m) => {
                 self.push("mod ");
                 self.push(&m.name.name);
-                self.push(" ");
-                self.item_body(&m.items);
+                // A module file that is not loaded prints as written. A loaded
+                // one prints its items, as a module in braces.
+                if m.origin != crate::ast::ModOrigin::File {
+                    self.push(" ");
+                    self.item_body(&m.items);
+                }
             }
             ItemKind::Test(t) => {
                 self.push("test \"");

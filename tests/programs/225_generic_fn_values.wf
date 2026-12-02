@@ -1,0 +1,95 @@
+// A function value at a parameter of a type parameter (issue #134). A
+// generic body cannot call a value of type `T`. But it can give the value to
+// a carrier: a parameter whose type holds a function value and names `T`,
+// such as `f: fn(T)`. So a call with `T = fn()` can run the value, and the
+// clause of a local handler runs too. A value inside an `Option` or a struct
+// at `T` can go to the carrier in the same way. A callee that runs a stored
+// value runs it inside the local handlers of the call.
+effect Log { fn log(m: i64) }
+
+fn rep_log() { log(1) }
+fn quiet() { print(0) }
+fn app(h: fn()) { h() }
+fn app_opt(o: Option<fn()>) { match o { Some(k) => k(), None => () } }
+fn run<T>(f: fn(T), a: T, n: u64) { if n > 0 { run(f, a, n - 1) } else { f(a) } }
+fn run1<T>(f: fn(T), a: T) { f(a) }
+fn keep<T>(a: T, n: u64) { if n > 0 { keep(a, n - 1) } }
+fn two<T, U>(f: fn(U), a: T, b: U) { f(b) }
+struct W { h: fn() }
+fn call_w(w: W) { let k = w.h
+    k() }
+
+// The carrier `f` runs `rep_log`, also through recursion.
+fn carried_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        run(app, rep_log, 1)
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The carrier gets `Some(rep_log)` at `T = Option<fn()>`.
+fn held_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        run1(app_opt, Some(rep_log))
+        print(r + 0)   //~ W0301
+    }
+}
+
+// `call_w` runs the value that the struct holds, inside the handler.
+fn stored_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        call_w(W { h: rep_log })
+        print(r + 0)   //~ W0301
+    }
+}
+
+// Clean: the value does not perform `log`, no parameter carries `T`, or the
+// carrier names another type parameter.
+fn clean_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        run(app, quiet, 1)
+        keep(rep_log, 1)
+        two(app, rep_log, quiet)
+        print(r + 0)
+    }
+}
+
+// Clean: the carrier runs a stored value that does not perform `log`. The old
+// lowering runs each stored value of the body at such a call, so `quiet` is
+// in its own function here.
+fn held_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        run1(app_opt, Some(quiet))
+        print(r + 0)
+    }
+}
+
+fn main() {
+    handle Log { fn log(m) { resume(()) } } in {
+        carried_bad()
+        held_bad()
+        stored_bad()
+        clean_ok()
+        held_ok()
+    }
+}

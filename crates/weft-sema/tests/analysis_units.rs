@@ -6065,12 +6065,14 @@ mod r0znref {
             "n06_h_env_ref",
             "n07_rc_value",
             "n11_param_value_ref_local",
-            "n16_struct_fn_call_h",
         ] {
             for twin in ["ok", "bad"] {
                 paths.push(format!("fixes/r0znref/{form}_{twin}.wf"));
             }
         }
+        // Plan stage R0z R29: the plain run in the scope keeps the reason;
+        // `n16_struct_fn_call_h_ok` has full facts now (`r0zr29::`).
+        paths.push("fixes/r0znref/n16_struct_fn_call_h_bad.wf".to_string());
         for path in &paths {
             assert!(keeps_the_reason(path), "{path}");
         }
@@ -6111,6 +6113,46 @@ mod r0znref {
             "fixes/r0znref/a11_inner_plain_arg_ok.wf",
         ] {
             assert_eq!(check(path), (None, None), "{path}");
+        }
+    }
+
+    /// Plan stage R0z R29 (a precise R-AGAIN for two keys): the closure
+    /// runs a quiet closure as plain code before or after the scope, and a
+    /// known value as a task. The two keys do not make the task run `many`,
+    /// so each program has full facts (row 29 of tier 2, `p148`, and its
+    /// probes). With the fix off (main), each one keeps `NESTED_TASK_RUN`.
+    #[test]
+    fn r29_a_quiet_plain_run_in_order_with_the_task_has_a_slot() {
+        let mut paths: Vec<String> = [
+            "r01_call_h_before_ok",
+            "r01_call_h_before_bad",
+            "r02_call_h_after_ok",
+            "r03_item_callee_local_ok",
+            "r04_other_vec_ok",
+            "r05_plain_own_scope_ok",
+        ]
+        .iter()
+        .map(|n| format!("fixes/r0zr29/{n}.wf"))
+        .collect();
+        paths.push("fixes/r0znref/n16_struct_fn_call_h_ok.wf".to_string());
+        for path in &paths {
+            assert_eq!(check(path), (None, None), "{path}");
+        }
+    }
+
+    /// Plan stage R0z R29, the refusals: a plain run while the task runs
+    /// (`TaskHow::with`, R-NBUSY), a plain run of a closure that runs
+    /// another value, and a plain run that happens two times keep
+    /// `NESTED_TASK_RUN`.
+    #[test]
+    fn r29_refuses_a_busy_a_running_or_a_repeated_plain_run() {
+        for n in [
+            "r02_call_h_during_bad",
+            "r06_plain_runs_value_ok",
+            "r07_plain_twice_ok",
+        ] {
+            let path = format!("fixes/r0zr29/{n}.wf");
+            assert!(keeps_the_reason(&path), "{path}");
         }
     }
 }

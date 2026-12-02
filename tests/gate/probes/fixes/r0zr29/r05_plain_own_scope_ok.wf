@@ -1,0 +1,16 @@
+// Plan stage R0z R29 (clean; in scope): the closure in the field starts a task in a scope of its own and joins it there. The task ends before the plain run ends, so the summary of the closure has no task, and R29 applies.
+struct H { f: fn() }
+struct Two { a: Vec<u64>, b: Vec<u64> }
+fn call_h(h: &H) { let g = h.f; g() }
+fn call_f(f: fn()) { f() }
+fn apply(f: fn()) { f() }
+fn main() {
+    let two2 = Two { a: [1], b: [1, 2] }
+    let r3 = || two2.b[0]
+    apply(|| {
+        let hhh4 = H { f: || { scope { s5 => s5.spawn(|| two2.a.push(5)); () } } }
+        call_h(&hhh4)
+        scope { s4 => s4.spawn(|| print(r3())) }
+        print(0)
+    })
+}

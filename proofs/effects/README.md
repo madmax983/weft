@@ -23,6 +23,7 @@ all executions of all checked programs.
 | All errors | `soundness` | `src/safety.rs` | verified |
 | No stuck state | `progress`, `no_stuck` | `src/progress.rs` | verified |
 | Made-site rule of a closure (issue #120) | `lemma_made_site_sound`, `lemma_inner_not_dest` | `src/made_site.rs` | verified |
+| Clause runs of a call per operation (stage R0z P-OP) | `lemma_filter_keeps_reached`, `lemma_recursion_adds_nothing`, `lemma_recursive_call_sound`, `lemma_param_run_sound`, `lemma_local_multi_no_caller_row` | `src/per_op.rs` | verified |
 | Vacuity guards | `example_*` | `src/examples.rs` | verified |
 
 ## The model (`src/model.rs`)

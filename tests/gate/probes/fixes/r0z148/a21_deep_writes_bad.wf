@@ -1,0 +1,19 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+fn nop() { print(2) }
+fn outer(b: bool) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        let c = || { let d = || { let e = || { m = rep_log }
+                e() }
+            d()
+            m() }
+        c()
+        print(r + 0)
+    }
+}
+fn main() { handle Log { fn log(m) { resume(()) } } in { outer(true) } }
