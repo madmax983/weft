@@ -11137,16 +11137,57 @@ HELD-NESTED, RC-RACE, P101 W0301, #78 item 2): the list and the tools are in the
 project brief `briefs/phase-r-removal/`. The probes of part 1 are in
 `tests/gate/probes/fixes/r0zrm-core/`. Tier 1: 0 blockers (5 new ledger entries).
 
-Part 2, the refusal W0708 (ADR 0016, the recommended option of the decision of the
-user; proposed): a program whose facts are not full (`Scope::fallback`) gets the error
-W0708 with the reason of the fallback (`weft_check::driver::refuse`). The checker does
-not run on such facts, and the old pipeline does not decide. A pending program whose
-`ir` facts find an error keeps that result. The guards R-SELF-AGREE, R-WERR and
-`z1_rejects` stay until their stage removes them; a guard that does not agree also
-gives W0708. Tier 1: 329 clean probes become `new-fp` (one `stricter` entry, which
-counts against the share of 0.1 % until the decision signs it) and 197 bad programs
-`changed` (W0708 in place of the old codes); the corpus has `234_refused_construct`
-and `225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+Part 2, the refusal W0708 (ADR 0016, accepted: the user chose the recommended option):
+a program whose facts are not full (`Scope::fallback`) gets the error W0708 with the
+reason of the fallback (`weft_check::driver::refuse`). The checker does not run on such
+facts, and the old pipeline does not decide. A pending program whose `ir` facts or
+views find an error keeps that result (the guards are gone: "R0zrm guards as built").
+Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
+`stricter` entry, signed by an independent review) and 175 bad programs `changed`
+(W0708 in place of the old codes); the corpus has `235_refused_construct` and
+`225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+
+#### R0zrm guards as built
+
+Status 2026-12-02. The driver (`weft_check::driver::check_pending`) no longer asks the
+old pipeline to agree. The guards R-SELF-AGREE (a program with only marker forms), R-WERR
+(`weak_view`, for the part view of Z6 Part C and the view of the closure runs of C16) and
+the safety net of Z1 (`z1_rejects`) are gone. The verdict of the `ir` facts and of each
+view is final. The old pipeline now decides only for a program whose facts are not full
+(the fallback), and in the gate.
+
+Tier 1 against main: 26 programs change, and the gate has 0 blockers with these ledger
+entries (block "Stage R0zrm guards" of `tests/gate/ledger.toml`):
+
+- 7 old false positives go (`lost-clean`): `r0zc16/l01_old_fp_after_resume_ok` and six
+  RCODE-P3 programs (`r0zrcode3/k05`, `p_t1`, `p_t2`, `p_t5`, `review_k05_once_code`,
+  `review_redteam_rc1_code`).
+- 1 static rule is lost (`lost-clean`, issue #166): the part view gives no W0312 at the
+  call of a copied callee (`r0z6c/w2_alias_put_ok`; the run is clean, and a twin that
+  frees is still rejected with W0301).
+- 2 old misses are caught (`r0z6c/h1_late_and_callee_put_bad`,
+  `r0z9cc/b1_e01_effect_ref_bad`).
+- 9 clean programs are rejected by rules that are stricter than the old pipeline by
+  design (`new-fp`, `stricter`, signed):
+  - ADR 0006, W0405 (`r0z/rv_g01`, `r0zc16/w01`, `w02`, `d02_ok`, `d05_ok`): a clause
+    of a caller can run the closure that an operation gives it as a task, after the
+    function frees the local that the closure reads. `r0zc16/w03_spawn_handler_bad` is
+    such a caller; the old pipeline accepts it, and it faults. The rule is modular: the
+    same rule rejects `op_mut_local` of corpus 197 on main.
+  - ADR 0012 map N2, W0301 (`r0z/rv_g02`, `rv_g03`, `r0z9cc/b1_e01_ok`, `n10_ok`): as
+    `fixes/f12c/n2/tw.wf`.
+- 1 loss of precision (`new-fp`, `precision`, issue #165): `r0zc10/r16_local_handler_value`
+  gets W0314 of rule C of Z1 through the worst way of a recursive callee.
+- 6 programs stay rejected with other errors (`changed`, `moved`). In
+  `r0zc16/d05_same_code_moved_bad` the view gives the race through an `Rc` handle (with
+  PR #163, RC-RACE) and the W0405 of ADR 0006 at `give`.
+
+A precise alternative for the ADR 0006 rows exists: in a program that is not a library,
+an operation whose clauses in the program only call the closure before `resume` runs it
+as plain code (`analysis::plainop`, not merged; saved in the project brief
+`briefs/phase-r-removal/plainop/`). It makes the verdict of a function depend on the
+handlers of the rest of the program, and it drops W0405/W0403/W0314 markers of corpus 62,
+143 and 197 that the old pipeline also gives, so it needs a decision first.
 
 ## 6. Track P: precision and proofs (after R5)
 

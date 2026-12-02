@@ -2405,9 +2405,7 @@ pub fn main_list(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::U
 ///
 /// Then the program has full facts only by the self form of plan stage R0z
 /// C10 (R-SELF-ALONE) or by the nested slots of known values of plan stage
-/// R0z NREF (R-NKALONE), and the check must test that the `ir`
-/// facts agree with the old pipeline (R-SELF-AGREE,
-/// `crate::factgen::Pending::markers_only`).
+/// R0z NREF (R-NKALONE) (`crate::factgen::Pending::markers_only`).
 pub fn only_markers(raw: &[crate::factgen::Unsupported]) -> bool {
     !raw.is_empty() && raw.iter().all(|u| is_marker(&u.reason))
 }

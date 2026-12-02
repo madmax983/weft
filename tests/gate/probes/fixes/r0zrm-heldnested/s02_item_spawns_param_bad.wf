@@ -1,0 +1,8 @@
+// heldnested probe (v17 direct): a local closure holds `r` into `v` while an item runs its parameter as a task; the known value pushes to `v`.
+fn par7(f: fn(), n: u64) { scope { s => s.spawn(f); () }; print(n) }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; par7(f, 1); print(r) }
+    k(h)
+}

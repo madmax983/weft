@@ -1,6 +1,6 @@
 # ADR 0016: Refuse a program whose constructs the facts do not model (W0708)
 
-Status: proposed (Phase R removal; the recommended option of the decision that the
+Status: accepted (Phase R removal; the user chose the recommended option of the decision that the
 owner thread asked on 2026-12-02). Date: 2026-12-02.
 
 ## Context

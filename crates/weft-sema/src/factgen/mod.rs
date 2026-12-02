@@ -3411,10 +3411,8 @@ pub fn components_built(
     // The view of the copies of the closure runs (plan stage R0z C16), as
     // `run` takes it: only for a reason of the copies of the callees whose
     // facts with those copies are not full, and only if its facts are full.
-    // The check can still refuse the view (R-WERR, `weft_check::driver`),
-    // and then the old pipeline checks the program. The fact oracle then
-    // runs a program that the check does not use; no verdict reads that run
-    // (the gate and `fo.sh` run the fact oracle only on programs in scope).
+    // The check of the view decides (`weft_check::driver`; plan stage R0zrm
+    // removed the refusal R-WERR).
     if second.is_err() && instantiate::wanted(u) {
         if let Some(w) = weak_inst(&built) {
             let third = {
@@ -4834,28 +4832,24 @@ pub struct Pending {
     /// stage R0z C16, `instantiate::instantiate_weak_runs`), if the facts of
     /// the program with the copies of the callees are not full and these are.
     /// The check uses them only if the program goes to the old pipeline
-    /// without them, and only if they find no error or the old pipeline
-    /// rejects the program too (the refusal R-WERR,
-    /// `weft_check::check_analysis`).
+    /// without them (`weft_check::check_analysis`); their check decides
+    /// (plan stage R0zrm removed the refusal R-WERR).
     pub weak: Option<Box<IrFacts>>,
     /// The program is in scope only by the markers of plan stages R0z C10,
     /// NREF and RCODE-P3 (R-SELF-ALONE and R-NKALONE, `clause::alone`): each
     /// note of the program is a marker (`clause::is_marker`: the self form,
     /// the nested slot of a known value in a body with a local that is not
     /// plain, or a clear frame of code of a caller), and [`Pending::reason`]
-    /// is the reason of main of the first marker (`clause::main_of`). The `ir` facts are full. The check uses them in the same way as
-    /// for each pending program, but when they find no error it uses them
-    /// only if the old pipeline accepts the program too (the refusal
-    /// R-SELF-AGREE, `weft_check::check_analysis`). So a marker form cannot
-    /// let an in-scope miss of the `ir` facts in another body of the program
-    /// replace an error of the old pipeline.
+    /// is the reason of main of the first marker (`clause::main_of`). The
+    /// `ir` facts are full, and their check decides (`weft_check::check_analysis`;
+    /// plan stage R0zrm removed the refusal R-SELF-AGREE).
     pub markers_only: bool,
     /// The facts of the part view of plan stage R0z Z6 Part C (the copies of
     /// the callees and the dispatch of a field value,
     /// `instantiate::instantiate_part`), if the facts of the program with the
     /// copies of the callees are not full and these are. The check uses them
-    /// as it uses [`Pending::weak`], with the same guard (R-WERR), and before
-    /// it. A program with these facts has no [`Pending::weak`].
+    /// as it uses [`Pending::weak`], and before it. A program with these
+    /// facts has no [`Pending::weak`].
     pub part: Option<Box<IrFacts>>,
 }
 
@@ -5099,10 +5093,9 @@ pub(crate) fn run(
     let z1 = crate::analysis::clause::take_z1_sink();
     // A program whose only notes are the markers of the self form of plan
     // stage R0z C10 has full facts (R-SELF-ALONE, `clause::alone`). It gets a
-    // pending record with the reason of main and `Pending::markers_only`: the
-    // check takes the `ir` facts only if they agree with the old pipeline
-    // (R-SELF-AGREE). Else each marker is the reason of main, so the copy
-    // views below and the fallback are those of main.
+    // pending record with the reason of main and `Pending::markers_only`:
+    // the check of the `ir` facts decides. Each marker is the reason of main,
+    // so the copy views below and the fallback are those of main.
     // The reason of the record is the note of main of the first marker
     // (`clause::main_of`).
     let (pend, self_alone) = if first_ok {
@@ -5257,11 +5250,9 @@ struct ViewEmit {
 ///    full, the `ir` pipeline checks that program, and the part view is not
 ///    made. So no program that is in scope with the copies of main changes.
 /// 2. Else the part view, if its facts are full ([`Pending::part`]). The
-///    check takes it with the guard of the view of the closure runs of plan
-///    stage R0z C16 (R-WERR): only where the program goes to the old
-///    pipeline, and only if its verdict agrees with the old pipeline.
+///    check takes it only where the program goes to the old pipeline.
 /// 3. Else the view of the closure runs ([`weak_or_rule_g`],
-///    [`Pending::weak`]), with the same guard.
+///    [`Pending::weak`]), in the same way.
 /// 4. Else the old pipeline.
 ///
 /// The caller tests that the first facts stop with a reason of the copies
@@ -5325,10 +5316,8 @@ fn view_emit(
 /// of the scope has the facts of the part view ([`Pending::part`]); the
 /// view of the closure runs of plan stage R0z C16 is not made. Else the
 /// result is that of `next`. As for [`Pending::weak`], the check takes the
-/// part view only where the program goes to the old pipeline, and only if
-/// its verdict agrees with the old pipeline (R-WERR,
-/// `weft_check::driver`). So the part view gives no error that the old
-/// pipeline does not give, and it loses no error of the old pipeline.
+/// part view only where the program goes to the old pipeline
+/// (`weft_check::driver`), and its verdict decides.
 fn part_or(
     a: &Analysis,
     built: &Built,

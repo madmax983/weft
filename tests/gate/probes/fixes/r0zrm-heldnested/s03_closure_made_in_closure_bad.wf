@@ -1,0 +1,7 @@
+// heldnested probe (v20): a closure that a closure makes and runs one time holds `r` into `v` across a task of its parameter; the known value pushes to `v`.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let g = || { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) }
+    g()
+}

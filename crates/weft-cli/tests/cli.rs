@@ -1321,28 +1321,23 @@ fn the_ir_engine_is_the_default_and_engine_ast_still_works() {
     assert_eq!(ast.text, "6\n");
 }
 
-/// `check --reasons` names the refusal R-WERR of plan stage R0z C16: the
-/// check of the view of the copies of the closure runs does not agree with
-/// the old pipeline, so the program keeps the fallback.
+/// `check --reasons` for a program that the view of the copies of the
+/// closure runs of plan stage R0z C16 checks: plan stage R0zrm removed the
+/// refusal R-WERR, so the view decides, with no note of a refusal.
 #[test]
-fn check_reasons_names_the_refusal_r_werr() {
-    for (path, why) in [
-        (
-            "tests/gate/probes/fixes/r0zc16/w01_uncalled_borrow_ok.wf",
-            weft_check::driver::WEAK_ERROR,
-        ),
-        (
-            "tests/gate/probes/fixes/r0zc16/l01_old_fp_after_resume_ok.wf",
-            weft_check::driver::WEAK_ACCEPTS,
-        ),
-        (
-            "tests/gate/probes/fixes/r0zc16/d02_fp_hides_real_bad.wf",
-            weft_check::driver::WEAK_OTHER,
-        ),
+fn check_reasons_has_no_refusal_r_werr() {
+    for path in [
+        "tests/gate/probes/fixes/r0zc16/w01_uncalled_borrow_ok.wf",
+        "tests/gate/probes/fixes/r0zc16/l01_old_fp_after_resume_ok.wf",
+        "tests/gate/probes/fixes/r0zc16/d02_fp_hides_real_bad.wf",
     ] {
         let out = cmd(&["check", "--reasons", path]);
-        let line = format!("note: --reasons: R-WERR: {why}");
-        assert!(out.stderr.contains(&line), "{path}: {}", out.stderr);
+        assert!(!out.stderr.contains("R-WERR"), "{path}: {}", out.stderr);
+        assert!(
+            !out.stderr.contains("the old pipeline checks the program"),
+            "{path}: {}",
+            out.stderr
+        );
     }
     let out = cmd(&[
         "check",

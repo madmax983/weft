@@ -1,0 +1,70 @@
+// A closure that runs its parameter in a scope of its own gets the values
+// that its one call gives (the parameter seeds of RCODE-P1), also when a
+// closure makes it. A reference that the closure holds across the task of
+// that value is invalid if the value changes its place.
+// Code of a caller gets the places that the references behind its argument
+// point into, at each depth of a chain of references, also where a value of
+// a caller runs it.
+
+fn scope_task_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }   //~ W0301 old:
+    k(h)   //~ old: W0405 W0403
+}
+
+fn scope_task_ok() {
+    let v = [1, 2, 3]
+    let u = [7]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &u[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(h)   //~ old: W0405 W0403
+}
+
+fn made_in_closure_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let g = || { let k = |f: fn()| { let r = &v[0]; scope { s => f(); () }; print(r) }; k(h) }   //~ W0301 old:
+    g()
+}
+
+fn made_in_closure_ok() {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let g = || { let k = |f: fn()| { let r = &v[0]; scope { s => f(); () }; print(r) }; k(h) }
+    g()
+}
+
+fn held_depth1_bad(v: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [v]
+    let r = &slot
+    let a = v.get(0)
+    h(|| f(r))   //~ old: W0405 W0403
+    print(a)   //~ W0301 old:
+}
+
+fn clr(sl: &Vec<&Vec<&Vec<u64>>>) { sl[0][0].clear() }
+fn rd(sl: &Vec<&Vec<&Vec<u64>>>) { print(sl[0][0].len()) }
+
+fn two_levels_bad(v: &Vec<u64>) {
+    let s0 = [v]
+    let s1 = [&s0]
+    let a = v.get(0)
+    clr(&s1)
+    print(a)   //~ W0301 old:
+}
+
+fn two_levels_ok(v: &Vec<u64>) {
+    let s0 = [v]
+    let s1 = [&s0]
+    let a = v.get(0)
+    rd(&s1)
+    print(a)
+}
+
+fn main() {
+    scope_task_ok()
+    made_in_closure_ok()
+    let w = [1, 2]
+    two_levels_ok(&w)
+}

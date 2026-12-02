@@ -246,12 +246,16 @@ fn main() { asks() }
     assert!(weft_sema::factgen::reasons(&a, weft_sema::DEFAULT_GROUPS, false).is_empty());
 }
 
-/// The probes of the review of Z1 (rounds 1 and 2). A clean twin keeps the verdict
-/// of the old pipeline (no error): rule E counts the runs of each value, the
-/// structural form of rule A counts a capability of the closure of the task
-/// only if its code uses it, and an error of a rule of Z1 (each error of
-/// rule G) closes a fallback only if the old pipeline rejects the program
-/// too. Each bad twin is rejected.
+/// The probes of the review of Z1 (rounds 1 and 2). A clean twin has no
+/// error: rule E counts the runs of each value, and the structural form of
+/// rule A counts a capability of the closure of the task only if its code
+/// uses it. Each bad twin is rejected.
+///
+/// Plan stage R0zrm removed the safety net of Z1 (an error of a rule of Z1,
+/// and each error of rule G, closed a fallback only if the old pipeline
+/// rejected the program too). The `g` probes have a body whose analysis
+/// stops (rule G) next to a rule of ADR 0012 that is stricter than the old
+/// pipeline: their errors are final now (ledger `new-fp`, `stricter`).
 #[test]
 fn the_review_probes_of_z1_keep_the_verdict_of_the_old_pipeline() {
     for name in [
@@ -259,13 +263,27 @@ fn the_review_probes_of_z1_keep_the_verdict_of_the_old_pipeline() {
         "rv_e02_param_other_ok.wf",
         "rv_e09_outer_two_ok.wf",
         "rv_a01_cap_unused_ok.wf",
-        "rv_g01_fp_a01_ok.wf",
-        "rv_g02_fp_a03_ok.wf",
-        "rv_g03_fp_tw_ok.wf",
         "rv2_n06_collide_e_ok.wf",
     ] {
         let (got, fallback) = codes(name);
         clean_or_refused(name, &got, fallback.as_ref());
+    }
+    // ADR 0006: a clause of a caller can run the closure that `f` gives to
+    // `reg` as a task, after `f` frees `x` (W0405). ADR 0012, map N2: a
+    // later run of code of a caller (a `fail` of `join`, a second run of
+    // `m`) can change the places that a result of code of a caller points
+    // into (W0301).
+    for (name, want) in [
+        ("rv_g01_fp_a01_ok.wf", vec![("W0405".to_string(), 7)]),
+        ("rv_g02_fp_a03_ok.wf", vec![("W0301".to_string(), 14)]),
+        (
+            "rv_g03_fp_tw_ok.wf",
+            vec![("W0301".to_string(), 3), ("W0301".to_string(), 3)],
+        ),
+    ] {
+        let (got, fallback) = codes(name);
+        assert!(fallback.is_none(), "{name}: {fallback:?}");
+        assert_eq!(got, want, "{name}");
     }
     for name in [
         "rv_e06_two_values_bad.wf",
