@@ -64,19 +64,58 @@ pub enum FnVal {
     Unknown,
 }
 
-/// The most function values that one value keeps.
+/// The most function values that one value keeps: a limit of the resources.
 ///
 /// With more, the items go and [`FnVal::Unknown`] takes their place: code of a caller
 /// does each change that an item can do to the places that the node gives it. The other
 /// values are finite (the closures and the parameters of a component), so a join ends
 /// (the widening of `docs/ir.md` 6.6).
-pub const FNS_MAX: usize = 32;
+///
+/// `Unknown` counts each effect, so a widened value gets W0705 at each position with a
+/// row. Thus the limit is large (plan stage R0z WIDEN32): a local that holds one of 33
+/// items keeps the items and their rows. It was 32 before WIDEN32.
+pub const FNS_MAX: usize = 1024;
 
 /// Widens the function set `fns` (see [`FNS_MAX`]).
 fn widen_fns(fns: &mut BTreeSet<FnVal>) {
     if fns.len() > FNS_MAX {
         fns.retain(|f| !matches!(f, FnVal::Item(..)));
         fns.insert(FnVal::Unknown);
+    }
+}
+
+/// Joins `o` into the function set `fns` and widens the union (see [`FNS_MAX`]). Returns
+/// true if `fns` changed.
+///
+/// The widening can make the union smaller than `fns` was. Thus the size of the set does
+/// not show a change: a join of a 33rd item into 32 items gives `{Unknown}`, with the
+/// size 1 of a set of one item. The verified rule
+/// [`weft_verified::widen::join_changed`] gives the change from the size of the union,
+/// the size of `fns`, and three tests of `fns` and `o` (plan stage R0z WIDEN32).
+fn join_fns(fns: &mut BTreeSet<FnVal>, o: &BTreeSet<FnVal>) -> bool {
+    let before = fns.len();
+    // `Item` is the first variant, so an item comes first in the set.
+    let had_item = fns.first().is_some_and(|f| matches!(f, FnVal::Item(..)));
+    let had_unknown = fns.contains(&FnVal::Unknown);
+    let can_widen = before.saturating_add(o.len()) > FNS_MAX;
+    let new_other = can_widen
+        && o.iter()
+            .any(|f| !matches!(f, FnVal::Item(..)) && !fns.contains(f));
+    fns.extend(o.iter().cloned());
+    let union = fns.len();
+    widen_fns(fns);
+    weft_verified::widen::join_changed(before, union, FNS_MAX, had_item, had_unknown, new_other)
+}
+
+/// Replaces the items of `fns` with [`FnVal::Unknown`]. Returns true if `fns` had an
+/// item.
+fn drop_items(fns: &mut BTreeSet<FnVal>) -> bool {
+    if fns.first().is_some_and(|f| matches!(f, FnVal::Item(..))) {
+        fns.retain(|f| !matches!(f, FnVal::Item(..)));
+        fns.insert(FnVal::Unknown);
+        true
+    } else {
+        false
     }
 }
 
@@ -159,9 +198,10 @@ impl AbsVal {
     /// Joins `o` into `self`: a union of the may parts and an intersection
     /// of the must parts. Returns true if `self` changed.
     pub fn join(&mut self, o: &Self) -> bool {
+        // The function set has its own test of a change: the widening can make it
+        // smaller (`join_fns`). The other sets only grow, so their sizes show a change.
         let before = (
             self.refs.len(),
-            self.fns.len(),
             self.caps.len(),
             self.tasks.len(),
             self.linear,
@@ -169,23 +209,22 @@ impl AbsVal {
             self.uniq,
         );
         self.refs.extend(o.refs.iter().copied());
-        self.fns.extend(o.fns.iter().cloned());
-        widen_fns(&mut self.fns);
+        let fns_changed = join_fns(&mut self.fns, &o.fns);
         self.caps.extend(o.caps.iter().copied());
         self.tasks.extend(o.tasks.iter().copied());
         self.linear |= o.linear;
         self.empty &= o.empty;
         self.uniq &= o.uniq;
-        before
-            != (
-                self.refs.len(),
-                self.fns.len(),
-                self.caps.len(),
-                self.tasks.len(),
-                self.linear,
-                self.empty,
-                self.uniq,
-            )
+        fns_changed
+            || before
+                != (
+                    self.refs.len(),
+                    self.caps.len(),
+                    self.tasks.len(),
+                    self.linear,
+                    self.empty,
+                    self.uniq,
+                )
     }
 
     /// True if a join of `o` into `self` does not change `self` (and so
@@ -322,6 +361,31 @@ impl Tree {
         for k in self.kids.values() {
             k.places(out);
         }
+    }
+
+    /// Adds each function item of the top and of each part to `out`.
+    pub fn items(&self, out: &mut BTreeSet<FnVal>) {
+        out.extend(
+            self.top
+                .fns
+                .iter()
+                .filter(|f| matches!(f, FnVal::Item(..)))
+                .cloned(),
+        );
+        for k in self.kids.values() {
+            k.items(out);
+        }
+    }
+
+    /// Replaces the items of the top and of each part with [`FnVal::Unknown`]
+    /// (the widening of a loop head, `super::widen`). Returns true if a part
+    /// changed.
+    pub fn drop_items(&mut self) -> bool {
+        let mut changed = drop_items(&mut self.top.fns);
+        for k in self.kids.values_mut() {
+            changed |= k.drop_items();
+        }
+        changed
     }
 
     /// Changes the places of the top and of each part with `f`. `f` gives
@@ -1107,6 +1171,83 @@ impl State {
     /// stored references can point into.
     pub fn behind(&self) -> &BTreeMap<PlaceId, BTreeSet<PlaceId>> {
         &self.behind
+    }
+
+    /// True if a value of a local or a heap slot has a function item that `old` does
+    /// not have (`super::widen`, plan stage R0z WIDEN32).
+    pub fn has_new_items(&self, old: &Self) -> bool {
+        let (keys, slots) = self.new_items(old);
+        !keys.is_empty() || !slots.is_empty()
+    }
+
+    /// The locals and the heap slots whose value has a function item that `old` does not
+    /// have.
+    fn new_items(&self, old: &Self) -> (Vec<Key>, Vec<PlaceId>) {
+        let mut keys = Vec::new();
+        for (k, t) in self.vals.iter() {
+            let was = old.vals.get(*k);
+            if was.is_some_and(|o| Rc::ptr_eq(o, t)) {
+                continue;
+            }
+            let mut have = BTreeSet::new();
+            t.items(&mut have);
+            if have.is_empty() {
+                continue;
+            }
+            let mut had = BTreeSet::new();
+            if let Some(o) = was {
+                o.items(&mut had);
+            }
+            if have.iter().any(|f| !had.contains(f)) {
+                keys.push(*k);
+            }
+        }
+        let slots = if Rc::ptr_eq(&self.behind_fns, &old.behind_fns) {
+            Vec::new()
+        } else {
+            self.behind_fns
+                .iter()
+                .filter(|(q, fns)| {
+                    let had = old.behind_fns.get(q);
+                    fns.iter()
+                        .any(|f| matches!(f, FnVal::Item(..)) && had.is_none_or(|h| !h.contains(f)))
+                })
+                .map(|(q, _)| *q)
+                .collect()
+        };
+        (keys, slots)
+    }
+
+    /// The widening of the function items at a loop head that needs many visits
+    /// (`super::widen`, plan stage R0z WIDEN32): each value of a local and each heap
+    /// slot that has an item that `old` (the state at the head before the join) does not
+    /// have loses its items for [`FnVal::Unknown`]. The other function values are
+    /// finite, so the head then ends in a bound of visits that does not depend on
+    /// [`FNS_MAX`]. Returns true if a value changed.
+    pub fn widen_new_items(&mut self, old: &Self) -> bool {
+        let (keys, grown) = self.new_items(old);
+        let mut new: Vec<(Key, Rc<Tree>)> = Vec::new();
+        for k in keys {
+            if let Some(t) = self.vals.get(k) {
+                let mut c = (**t).clone();
+                if c.drop_items() {
+                    new.push((k, Rc::new(c)));
+                }
+            }
+        }
+        let mut changed = !new.is_empty();
+        for (k, t) in new {
+            self.vals.insert(k, t);
+        }
+        if !grown.is_empty() {
+            let slots = Rc::make_mut(&mut self.behind_fns);
+            for q in grown {
+                if let Some(fns) = slots.get_mut(&q) {
+                    changed |= drop_items(fns);
+                }
+            }
+        }
+        changed
     }
 
     /// Changes the places of each heap slot with `f` (`super::widen`). `f`

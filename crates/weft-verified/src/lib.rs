@@ -11,4 +11,5 @@ pub mod lifecycle;
 pub mod modes;
 pub mod places;
 pub mod tasks;
+pub mod widen;
 pub mod window;
