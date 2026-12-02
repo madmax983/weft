@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): the concrete twin of g10 (k: fn() -> &u64). W0312 at the call.
+// From generic/review/gret4n_put.wf.
+fn y(k: fn() -> &u64, h: fn(), s: &Vec<&u64>) / mut(s) { s.push(k()); h() }
+fn main() { let w = [1]; let z = [7]; let s = [z.get(0)]; y(|| w.get(0), || w.clear(), &s); print(s[1]) }

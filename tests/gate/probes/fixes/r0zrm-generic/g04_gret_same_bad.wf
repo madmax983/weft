@@ -1,0 +1,5 @@
+// R0z GENERIC gret (bad): the held result of k, across a second run of k that clears the
+// place. W0312 at the call (the old pipeline accepts it, and the run faults).
+// From generic/review/e3_gret_same.wf.
+fn y<T>(k: fn() -> T, u: fn(T)) { let r = k(); let q = k(); u(r) }
+fn main() { let w = [1]; y(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r)) }

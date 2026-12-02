@@ -673,6 +673,34 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
+    /// The results of runs of values of the interface that the body holds
+    /// across code of a caller, where the result type names a type
+    /// parameter (plan stage R0z GENERIC, gret). The body gives no error for
+    /// them: a call checks them with its type arguments.
+    pub held_results: BTreeSet<HeldResult>,
+}
+
+/// A result of a run of a value of the interface that a generic body holds
+/// across code of a caller (part `held_results`, plan stage R0z GENERIC).
+///
+/// The result type names a type parameter. If a call gives a type argument
+/// that holds a reference, the result can point into a place of the caller
+/// that the code changes. The call then compares what the value of `from`
+/// gives back with what the values of `across` change (W0312).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HeldResult {
+    /// The value whose result the body holds: the parameter, or the capture
+    /// with `true`.
+    pub from: (u32, bool),
+    /// The type of the result, in the terms of the body.
+    pub ty: TyId,
+    /// The values of the interface that run while the body holds the result
+    /// (the parameter, or the capture with `true`).
+    pub across: BTreeSet<(u32, bool)>,
+    /// Other code of a caller runs while the body holds the result: an
+    /// operation of a handler of a caller, a task, or code of a caller that
+    /// is no value of the interface.
+    pub other: bool,
 }
 
 /// One step of the path of a row bound (ADR 0014).

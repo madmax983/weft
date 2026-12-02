@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): as g04, with a second local. W0312 at the call.
+// From generic/review/gret6_same.wf.
+fn y<T>(k: fn() -> T, u: fn(T)) { let r = k(); let s = k(); u(r) }
+fn main() { let w = [1]; y(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r)) }
