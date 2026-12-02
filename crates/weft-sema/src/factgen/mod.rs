@@ -1018,8 +1018,18 @@ pub fn emit_parts(
     // The closures that get parameter seeds (stage RCODE-P1).
     let seed_sites = seeds::sites(p, &tys, is_generic, &comp, entry);
     hx.seed_ok = (
-        seed_sites.direct.keys().copied().collect(),
-        seed_sites.via.clone(),
+        seed_sites
+            .direct
+            .keys()
+            .chain(&seed_sites.multi)
+            .copied()
+            .collect(),
+        seed_sites
+            .via
+            .iter()
+            .chain(&seed_sites.multi)
+            .copied()
+            .collect(),
     );
     let site_states: std::collections::BTreeMap<
         (weft_ir::BodyId, weft_ir::BlockId),
