@@ -55,7 +55,7 @@ impl Sites {
 /// a body that splices into it).
 ///
 /// `tys` is the type table, and `generic` is true for a generic component:
-/// see [`rebound_capture`].
+/// see `rebound_capture`.
 pub fn sites(
     p: &Program,
     tys: &weft_ir::TyTable,
