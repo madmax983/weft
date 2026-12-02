@@ -13292,6 +13292,16 @@ files = [
 reason = "class F19-SIG-PINS (issue #160): the part `pins` of the function whose scope body starts a task of a closure that it makes; the part of the IR comes from the facts of the body (`summarize::task_pins`), and a task that a closure body starts is `opaque` (its captures are not named), as the other entries of the class"
 stage = "R0zrm-160"
 
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-160/c01_caller_async_handler_bad.wf",
+    "tests/programs/236_param_seed_given.wf",
+]
+codes = ["W0301", "W0403", "W0405"]
+reason = "issue #169 (Phase R removal, hole of main): a `handle Async` of a caller that is in effect at the run no longer turns off the parameter seeds (only a handler in the function of the maker counts: a clause of a caller cannot give a new value to a local of the maker), so the task of the parameter changes `v` and the `ir` pipeline gives W0301 where the old pipeline gives W0403/W0405. Rejected in both; each faults. In 236 the old pipeline misses `item_arg_bad` (W0301 of the `ir` pipeline only)"
+stage = "R0zrm-169"
+
 # Stage R0zrm guards (Phase R removal): the driver guards R-SELF-AGREE, R-WERR and the
 # safety net of Z1 (`z1_rejects`) are gone, so the verdict of the `ir` facts, of the part
 # view and of the view of the closure runs is final (`weft_check::driver::check_pending`).

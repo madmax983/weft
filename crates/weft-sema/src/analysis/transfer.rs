@@ -5046,16 +5046,24 @@ fn seed_fn(cx: &Cx<'_>, f: &FnVal) -> bool {
 /// task, and each clause where it performs. It follows these bodies in the
 /// same way. A handler in another function that never runs `at` does not
 /// count. An `on abort` function runs with the root handlers only.
+///
+/// Only a handler whose `handle` is in the function of `at` counts (issue
+/// #169). The risk is a clause that gives a new value to a local of that
+/// function (a capture of the closure) while the closure runs. A clause names
+/// only the locals of the function of its `handle`, so a clause of a caller
+/// cannot do this. The facts of the maker do not have the changes of such a
+/// clause with or without the seed.
 fn async_handled_at(p: &weft_ir::Program, tys: &TyTable, at: BodyId) -> bool {
     let serves = |h: &weft_ir::HandlerDecl| {
         tys.effects()
             .get(h.effect.index())
             .is_none_or(|e| e.identity == "Async" || e.name == "Async")
     };
+    let home = fn_root(p, at);
     let mut work: Vec<BodyId> = p
         .handlers
         .iter()
-        .filter(|h| serves(h))
+        .filter(|h| serves(h) && fn_root(p, h.site) == home)
         .map(|h| h.handled)
         .collect();
     if work.is_empty() {
@@ -5111,6 +5119,35 @@ fn async_handled_at(p: &weft_ir::Program, tys: &TyTable, at: BodyId) -> bool {
         }
     }
     under.contains(&at)
+}
+
+/// True if a function with summary `s` keeps no function value that a caller
+/// gives it (issue #169): it gives back no function value, puts none behind
+/// a reference or into a capture, stores no argument behind a reference,
+/// starts no task in a scope of a caller, gives no value to code of a caller
+/// (`Run::via`), and runs no code that it does not know. Then a closure
+/// that it gets runs only while the call runs.
+fn keeps_nowhere(s: &super::summary::Summary) -> bool {
+    s.ret.fns.is_empty()
+        && s.put_fns.is_empty()
+        && s.stores.is_empty()
+        && s.tasks.is_empty()
+        && !s.unknown_runs
+        && s.runs.iter().all(|r| r.via.is_empty())
+}
+
+/// The top body of the lexical chain of body `b`: the body of its function
+/// (or test). A closure body, a scope body, a handled body and a clause have
+/// the body that makes them as their parent.
+fn fn_root(p: &weft_ir::Program, b: BodyId) -> BodyId {
+    let mut at = b;
+    for _ in 0..p.bodies.len() {
+        match p.body(at).and_then(|x| x.parent) {
+            Some(q) => at = q,
+            None => break,
+        }
+    }
+    at
 }
 
 /// S-via (stage RCODE-P1): for each run of `runs` that gives its value to
@@ -7732,8 +7769,15 @@ fn apply_value_at(
                 || (summary.tasks.is_empty()
                     && summary.performs.iter().all(|pf| pf.effect == "Async")
                     && !async_handled_at(cx.p, cx.tys, body));
+            // Issue #169: each function item that gets a closure that the
+            // body makes keeps the value nowhere, so the closure runs only
+            // in the run of this closure.
+            let kept = cx.hx.seed_given.get(c).is_some_and(|g| {
+                g.iter()
+                    .any(|&(f, _)| cx.sums.get(f).map_or(true, |s| !keeps_nowhere(s)))
+            });
             if let (false, Given::Args(args), true) =
-                (made, given, quiet && cx.hx.seed_ok.0.contains(c))
+                (made, given, quiet && !kept && cx.hx.seed_ok.0.contains(c))
             {
                 for (k, a) in args.iter().enumerate() {
                     let k = u32::try_from(k).unwrap_or(u32::MAX);

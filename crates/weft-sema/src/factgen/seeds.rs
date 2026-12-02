@@ -28,8 +28,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use weft_ir::{
-    AggKind, BlockId, BodyId, BodyKind, Callee, ClosureId, LocalId, LocalKind, Operand, Program,
-    Rvalue, StmtKind, TermKind,
+    AggKind, BlockId, BodyId, BodyKind, Callee, ClosureId, FnId, LocalId, LocalKind, Operand,
+    Program, Rvalue, StmtKind, TermKind,
 };
 
 /// The closures of a component that get parameter seeds.
@@ -37,6 +37,11 @@ use weft_ir::{
 pub struct Sites {
     /// S-direct: the closure, and the body and the block of its one call.
     pub direct: BTreeMap<ClosureId, (BodyId, BlockId)>,
+    /// For an S-direct closure: the calls of function items that get a
+    /// closure that its body makes, as the function and the index of the
+    /// argument (issue #169). The seed holds only if each such function
+    /// keeps the value nowhere (`analysis::transfer`, `keeps_nowhere`).
+    pub given: BTreeMap<ClosureId, Vec<(FnId, u32)>>,
     /// S-via: the closures with no captures whose one use is one argument of
     /// one call.
     pub via: BTreeSet<ClosureId>,
@@ -75,10 +80,13 @@ pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
             continue;
         };
         match how {
-            Use::Callee
-                if maker_ok(p, comp, entry, d.maker) && plain(p, cb) && !rebound_capture(p, d) =>
-            {
-                out.direct.insert(c, (d.maker, block));
+            Use::Callee if maker_ok(p, comp, entry, d.maker) && !rebound_capture(p, d) => {
+                if let Some(given) = plain(p, cb) {
+                    out.direct.insert(c, (d.maker, block));
+                    if !given.is_empty() {
+                        out.given.insert(c, given);
+                    }
+                }
             }
             Use::Arg if d.captures.is_empty() => {
                 out.via.insert(c);
@@ -142,20 +150,27 @@ pub fn via_closure(p: &Program, c: ClosureId) -> bool {
 /// a capture has when a closure that the body makes runs after the call
 /// (review of RCODE-P1). So only such a plain body is S-direct. The
 /// analysis also needs a summary with no performs (a perform of a callee).
-fn plain(p: &Program, cb: BodyId) -> bool {
+fn plain(p: &Program, cb: BodyId) -> Option<Vec<(FnId, u32)>> {
     let inner = super::instantiate::inner_bodies(p, cb);
     if !inner.iter().all(|&b| {
         p.body(b)
             .is_some_and(|x| matches!(x.kind, BodyKind::Scope(_) | BodyKind::Closure(_)))
     }) {
-        return false;
+        return None;
     }
-    std::iter::once(cb).chain(inner).all(|b| plain_code(p, b))
+    let mut given = Vec::new();
+    for b in std::iter::once(cb).chain(inner) {
+        if !plain_code(p, b, &mut given) {
+            return None;
+        }
+    }
+    Some(given)
 }
 
 /// True if body `b` performs nothing itself, and each closure that it makes
-/// stays in the run of the body ([`stays`]).
-fn plain_code(p: &Program, b: BodyId) -> bool {
+/// stays in the run of the body ([`stays`]). `given` gets the calls of
+/// function items that get such a closure.
+fn plain_code(p: &Program, b: BodyId, given: &mut Vec<(FnId, u32)>) -> bool {
     let Some(body) = p.body(b) else {
         return false;
     };
@@ -163,7 +178,7 @@ fn plain_code(p: &Program, b: BodyId) -> bool {
         !matches!(blk.term.kind, TermKind::Perform { .. })
             && blk.stmts.iter().all(|st| match &st.kind {
                 StmtKind::Assign(q, Rvalue::Aggregate(AggKind::Closure(_), _)) => {
-                    q.is_local() && stays(p, b, q.local, 0)
+                    q.is_local() && stays(p, b, q.local, 0, given)
                 }
                 _ => true,
             })
@@ -174,11 +189,14 @@ fn plain_code(p: &Program, b: BodyId) -> bool {
 /// of `b` (issue #160): the literal is the one write of the local, no other
 /// body names the local, and each use of it is the callee of a call, or the
 /// task of a spawn on the scope of `b` itself (a scope body: its tasks end
-/// before `b` ends) that keeps no handle. A copy of the local into a
-/// temporary that is written one time counts as its uses. Each other use
-/// (a move into a place, an argument, a capture, a result) can keep the
-/// value past the run, so it does not stay.
-fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize) -> bool {
+/// before `b` ends) that keeps no handle, or one argument of a call of a
+/// function item (issue #169: `given` gets the function and the index of
+/// the argument, and the analysis checks that the function keeps the value
+/// nowhere). A copy of the local into a temporary that is written one time
+/// counts as its uses. Each other use (a move into a place, an argument of a
+/// function value, a capture, a result) can keep the value past the run, so
+/// it does not stay.
+fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId, u32)>) -> bool {
     let Some(body) = p.body(b) else {
         return false;
     };
@@ -219,7 +237,7 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize) -> bool {
                             .get(q.local.index())
                             .is_some_and(|d| matches!(d.kind, LocalKind::Temp(_))) =>
                 {
-                    if !stays(p, b, q.local, depth + 1) {
+                    if !stays(p, b, q.local, depth + 1, given) {
                         return false;
                     }
                 }
@@ -249,6 +267,22 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize) -> bool {
         let whole = |o: &Operand| o.place().is_some_and(|q| q.local == l && q.is_local());
         let names = |o: &Operand| o.place().is_some_and(|q| q.local == l);
         let ok = match t {
+            TermKind::Call {
+                callee: Callee::Fn(f, _),
+                args,
+                ..
+            } => {
+                let at: Vec<usize> = (0..args.len())
+                    .filter(|&i| args.get(i).is_some_and(names))
+                    .collect();
+                match at.as_slice() {
+                    [i] if args.get(*i).is_some_and(whole) => {
+                        given.push((*f, u32::try_from(*i).unwrap_or(u32::MAX)));
+                        true
+                    }
+                    _ => false,
+                }
+            }
             TermKind::Call { callee, args, .. } => {
                 matches!(callee, Callee::Value(o) if whole(o)) && !args.iter().any(names)
             }
