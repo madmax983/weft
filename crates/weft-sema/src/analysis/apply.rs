@@ -200,7 +200,7 @@ fn self_kept(cx: &mut Cx<'_>, n: NodeId, sum: &Summary, s: &Sigma) -> Result<(),
 /// Why a program with a conflict of stage ALIASRUN goes to the old pipeline.
 ///
 /// The value changes a place through the result of an operation of a
-/// caller ([`through_op_result`]). Its summary then has changes of its
+/// caller (`through_op_result`). Its summary then has changes of its
 /// parameters that the result can name, also where the clause gives back
 /// another place (review probe r12 of ALIASRUN). The conflict can be a
 /// false one, so the node gets no row, and the program is in scope only if
