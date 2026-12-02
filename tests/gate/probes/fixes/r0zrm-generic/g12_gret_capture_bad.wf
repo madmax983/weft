@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): a closure captures the held result and runs after h. W0312 at the
+// call. From generic/review/gret5_capture.wf.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); let g = || u(r); h(); g() }
+fn main() { let w = [1]; y(|| w.get(0), || w.clear(), |r| print(r)) }

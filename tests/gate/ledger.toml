@@ -13149,6 +13149,53 @@ reason = "Phase R removal (ONCE-a): `main` never runs the closure that `y` gives
 signed_by = "review agent, Phase R removal part 1 (independent): y runs f once and gives it || f(|| print(1)); main's code |g| { take(v) } never runs g, so v moves once; the old W0502 is a false positive; oracle seeds 1-4 x workers 1,2,4: 12/12 clean; the bad twin faults (a value is used after it was moved)"
 stage = "Phase R removal"
 
+# Phase R removal, family GENERIC gret (`factgen::gret`, part `held_results`): a
+# generic body holds a result of type `T` of code of a caller across other code of
+# a caller. The `ir` pipeline now rejects the bad twins of Z9c-B R-VIFACE with
+# W0312 at the call, so they come into scope.
+[[entry]]
+class = "sig"
+parts = ["tasks", "task_runs", "pins"]
+files = [
+    "tests/gate/probes/fixes/r0z9cb/b22_cap_generic_getter_held_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b23_cap_generic_held_in_caller_of_closure_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b24_cap_generic_known_task_wrapper_bad.wf",
+]
+reason = "class F19-SIG-PINS (stage F19) and the parts of entry 150 (`tasks`, `task_runs`: the old inference marks a function value that a later task can run; the IR has `runs` with `task`), for `par` of `b22`, `b23` and `b24`, which come into scope because the `ir` pipeline now gives the W0312 of the old pipeline at the call (part `held_results`, family GENERIC gret): the spawn of the closure of the body is a task that a closure body starts, so it is `opaque` (part `pins` of the IR). No check of a caller of these functions reads these parts"
+stage = "R0z GENERIC gret"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "holds"]
+files = ["tests/gate/probes/fixes/r0zrm-generic/k10_nested_other.wf"]
+reason = "class F20-SIG-GENERIC (stage F20): the parts `drops` and `holds` of a generic body are queries over its facts (`factgen::generic`); `mid` gives its values of type `U` to the generic `y`, and the effects of code of a caller pass through `y` (`passthrough` of the old inference). No check of a caller of `mid` reads these parts"
+stage = "R0z GENERIC gret"
+
+# Phase R removal, family GENERIC gret: clean twins that the old pipeline rejects
+# (its W0312 compares each function argument that returns a reference with each
+# one that changes the place, held or not). A review agent that is not the author
+# signed each entry (seeds 1-20, workers 1 and 2; no task, so no schedule).
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zrm-generic/k02_not_held.wf"]
+reason = "the result of k (a reference into w) goes to u and dies before h clears w; no path reads it after the change"
+signed_by = "review agent, R0z GENERIC gret (independent)"
+stage = "R0z GENERIC gret"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zrm-generic/k03_change_before.wf"]
+reason = "h clears and refills w before k runs, and g, which runs while y holds the reference into w, only reads z; nothing changes w while the reference is live"
+signed_by = "review agent, R0z GENERIC gret (independent)"
+stage = "R0z GENERIC gret"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zrm-generic/k09_put_u64.wf"]
+reason = "with T = u64, s stores a copy of w[0], not a reference, so h clearing w cannot leave s dangling"
+signed_by = "review agent, R0z GENERIC gret (independent)"
+stage = "R0z GENERIC gret"
+
 # Stage R0zrm P101 (Phase R removal, family P101 W0301; docs/plan/core-ir.md "R0zrm P101
 # as built"): a parameter whose type holds function values in its parts gets a seed part
 # by part, so the closure runs only the reader field before the last use of `r`.

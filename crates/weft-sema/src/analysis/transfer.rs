@@ -254,7 +254,10 @@ pub fn held_at(
         // A reference in a local of the frame of a callee (a value that a
         // closure put there): the frame root ends at the end of the call, so
         // the wildcard place of the root is enough (stage F13).
-        Some(Role::Frame(_)) => {
+        // A reference in a result of a run whose type names a type
+        // parameter (plan stage R0z GENERIC) points into what the result
+        // points into: the wildcard place of its root.
+        Some(Role::Frame(_) | Role::Gret(..)) => {
             let mut top = at;
             while let Some(up) = facts.places.get(top.index()).and_then(|i| i.parent) {
                 top = up;
@@ -7029,6 +7032,26 @@ fn apply_value(
     out
 }
 
+/// The key of the [`Role::Gret`] root of a result of type `t` of a run of
+/// value `fv` (plan stage R0z GENERIC, gret): the parameter (or the capture,
+/// with `true`), if `t` holds a reference or names a type parameter, and
+/// is no function type and holds no function value. `None` for another
+/// value or type.
+pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)> {
+    let refs = ir_props(tys, t).holds_refs;
+    if !(refs || tys.mentions_param(t))
+        || matches!(tys.try_get(t), Some(Ty::Fn(..)))
+        || crate::props::ir_has_fns(tys, t)
+    {
+        return None;
+    }
+    match fv {
+        FnVal::Param(i) => Some((*i, false)),
+        FnVal::Capture(i) => Some((*i, true)),
+        _ => None,
+    }
+}
+
 /// [`apply_value`] with no seal of the apps (plan stage R0z O97B).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn apply_value_at(
@@ -7144,8 +7167,27 @@ fn apply_value_at(
             let mut ret = match ret_ty {
                 Some(t) => {
                     let mut v = super::apply::ret_value(cx, &summary, &sigma, t)?;
-                    if ir_props(cx.tys, t).holds_refs || crate::props::ir_has_fns(cx.tys, t) {
+                    let refs = ir_props(cx.tys, t).holds_refs;
+                    if refs || crate::props::ir_has_fns(cx.tys, t) {
                         v.top.refs.extend(env.iter().copied());
+                    }
+                    // A result that holds a reference, or whose type names a
+                    // type parameter (plan stage R0z GENERIC, gret): a type
+                    // argument can make it a reference into a place of the
+                    // caller. It also points into a root of its own for the
+                    // value, which no node changes (`Role::Gret`). The
+                    // fact generator finds where the body holds it across
+                    // code of a caller (`factgen::gret`).
+                    if let (Some(g), true) = (gret_key(cx.tys, fv, t), depth == 0) {
+                        let name = match fv {
+                            FnVal::Param(i) => {
+                                format!("a result of `{}`", param_name(p, r.body, *i))
+                            }
+                            _ => "a result of a capture".to_string(),
+                        };
+                        let generic = !refs;
+                        let root = cx.roots.gret(cx.facts, g, &name, (generic, t));
+                        v.top.refs.insert(cx.facts.wildcard(root));
                     }
                     Some(v)
                 }

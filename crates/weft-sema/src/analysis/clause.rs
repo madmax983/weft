@@ -325,6 +325,19 @@ pub struct Handlers {
     /// function value that it does not know through its callee, so its
     /// summary gets the part too (`Emitted::code_unknown`).
     pub unknown_runs_at: BTreeSet<weft_facts::NodeId>,
+    /// The nodes of the check of a held result with `other` (plan stage
+    /// R0z GENERIC, `factgen::templates::held_results_at`), each with its
+    /// call node: the node gets the changes of the call node after the
+    /// clauses of the local handlers (`factgen::gret::copy_other`).
+    pub gret_like: Vec<(weft_facts::NodeId, weft_facts::NodeId)>,
+    /// The held results of the callees of the body whose value is a value of
+    /// the interface of the body (plan stage R0z GENERIC): the body holds
+    /// them too, in its own terms (`factgen::templates::held_results_at`).
+    pub gret_up: Vec<crate::analysis::summary::HeldResult>,
+    /// The call nodes whose callee stores a result of a `Gret` root behind a
+    /// place that is no local of the body (part `stores`, plan stage R0z
+    /// GENERIC): the body holds the result after the node.
+    pub gret_puts: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// A clause of a handler of the body runs a function value that it
     /// does not know (`templates::Em::code_unknown` of the clause, plan stage
     /// R0i-b): the body runs it where the clause runs.

@@ -50,6 +50,7 @@ mod exports;
 mod flows;
 pub mod frames;
 pub mod generic;
+pub mod gret;
 pub mod handlers;
 pub mod holders;
 pub mod instantiate;
@@ -913,6 +914,9 @@ pub struct Emitted {
     /// The type parameters of the values that a `fork` branch of a generic
     /// entry body captures (part `forks`).
     pub forks: std::collections::BTreeSet<u32>,
+    /// The results that a generic entry body holds across code of a caller
+    /// (part `held_results`, plan stage R0z GENERIC, [`gret`]).
+    pub held_results: std::collections::BTreeSet<crate::analysis::summary::HeldResult>,
     /// The `rc` groups that the frames of the component hold a reference
     /// into across a `multi` operation of a handler of a caller (part
     /// `row_refs`, plan stage R0z Z2, fix 1).
@@ -1500,6 +1504,7 @@ pub fn emit_parts(
             .unwrap_or_else(|| format!("T{j}"))
     };
     generic::copy_held(facts, &held);
+    gret::copy_other(facts, &hx.gret_like);
     // The uses of the clauses after the moves of their run nodes (follow-up
     // F20.3, F20.4).
     handlers::late_uses(facts, &late);
@@ -1510,6 +1515,13 @@ pub fn emit_parts(
     } else {
         generic::Found::default()
     };
+    // The part `held_results` (plan stage R0z GENERIC).
+    let held_results = gret::finish(
+        facts,
+        &roots,
+        (&fn_run_at, &returns),
+        (&hx.gret_puts, &hx.gret_up),
+    );
     facts.normalize();
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
@@ -1541,6 +1553,7 @@ pub fn emit_parts(
         drops: found.drops,
         holds: found.holds,
         forks: found.forks,
+        held_results,
         diags,
         roots,
         table,

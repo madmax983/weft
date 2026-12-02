@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): y puts the result behind its parameter s, then runs h. main reads
+// it after the call. W0312 at the call. From generic/review/gret4_put.wf.
+fn y<T>(k: fn() -> T, h: fn(), s: &Vec<T>) / mut(s) { s.push(k()); h() }
+fn main() { let w = [1]; let z = [7]; let s = [z.get(0)]; y(|| w.get(0), || w.clear(), &s); print(s[1]) }
