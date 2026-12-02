@@ -325,6 +325,19 @@ pub struct Handlers {
     /// function value that it does not know through its callee, so its
     /// summary gets the part too (`Emitted::code_unknown`).
     pub unknown_runs_at: BTreeSet<weft_facts::NodeId>,
+    /// The nodes of the check of a held result with `other` (plan stage
+    /// R0z GENERIC, `factgen::templates::held_results_at`), each with its
+    /// call node: the node gets the changes of the call node after the
+    /// clauses of the local handlers (`factgen::gret::copy_other`).
+    pub gret_like: Vec<(weft_facts::NodeId, weft_facts::NodeId)>,
+    /// The held results of the callees of the body whose value is a value of
+    /// the interface of the body (plan stage R0z GENERIC): the body holds
+    /// them too, in its own terms (`factgen::templates::held_results_at`).
+    pub gret_up: Vec<crate::analysis::summary::HeldResult>,
+    /// The call nodes whose callee stores a result of a `Gret` root behind a
+    /// place that is no local of the body (part `stores`, plan stage R0z
+    /// GENERIC): the body holds the result after the node.
+    pub gret_puts: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// A clause of a handler of the body runs a function value that it
     /// does not know (`templates::Em::code_unknown` of the clause, plan stage
     /// R0i-b): the body runs it where the clause runs.
@@ -361,7 +374,10 @@ pub struct Handlers {
     /// (`Run::via`) gives the value to each closure of that code (S-via).
     /// The instantiated facts of the closure body start each parameter of
     /// function type with these values too (`factgen::emit_closure`).
-    pub param_seeds: BTreeMap<(weft_ir::ClosureId, u32), BTreeSet<super::FnVal>>,
+    /// A parameter whose type holds function values in its parts (an
+    /// `Option`, a tuple, a struct, a `Vec`) gets them part by part: the seed
+    /// is a tree with function values only (stage R0zrm P101).
+    pub param_seeds: BTreeMap<(weft_ir::ClosureId, u32), super::Tree>,
     /// The closures that can get parameter seeds (`factgen::seeds`): S-direct
     /// closures for `Handlers::param_seeds` from a run node, S-via closures
     /// from a `via` entry.
@@ -2389,9 +2405,7 @@ pub fn main_list(raw: Vec<crate::factgen::Unsupported>) -> Vec<crate::factgen::U
 ///
 /// Then the program has full facts only by the self form of plan stage R0z
 /// C10 (R-SELF-ALONE) or by the nested slots of known values of plan stage
-/// R0z NREF (R-NKALONE), and the check must test that the `ir`
-/// facts agree with the old pipeline (R-SELF-AGREE,
-/// `crate::factgen::Pending::markers_only`).
+/// R0z NREF (R-NKALONE) (`crate::factgen::Pending::markers_only`).
 pub fn only_markers(raw: &[crate::factgen::Unsupported]) -> bool {
     !raw.is_empty() && raw.iter().all(|u| is_marker(&u.reason))
 }

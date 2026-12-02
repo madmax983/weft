@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): a task of a scope runs h while y holds the result. W0312 at the call.
+// From generic/review/e6_gret_task.wf.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) / async { let r = k(); scope { s => s.spawn(|| h()) }; u(r) }
+fn main() / async { let w = [1]; y(|| w.get(0), || w.clear(), |r| print(r)) }

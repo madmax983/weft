@@ -259,6 +259,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         many: true,
                         seq: true,
                         seq_loop: true,
+                        direct_seq: true,
                         task_seq: true,
                         task: true,
                         args: args.clone(),
@@ -461,6 +462,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 many: false,
                 seq: false,
                 seq_loop: false,
+                direct_seq: false,
                 task_seq: false,
                 task: false,
                 how: super::summary::TaskHow::default(),
@@ -597,6 +599,9 @@ pub struct Inferred {
     pub reentry: BTreeSet<u32>,
     /// The row bounds of the parameters (`Summary::row_bounds`, ADR 0014).
     pub row_bounds: super::summary::RowBounds,
+    /// The held results of the body (`Summary::held_results`, plan stage
+    /// R0z GENERIC).
+    pub held_results: BTreeSet<super::summary::HeldResult>,
 }
 
 /// True if interface place `a` is `b` or a place that holds `b`.
@@ -788,6 +793,9 @@ impl Inferred {
             grew |= self.task_effects.insert(e.clone());
         }
         grew |= super::summary::join_bounds(&mut self.row_bounds, &o.row_bounds);
+        for h in &o.held_results {
+            grew |= self.held_results.insert(h.clone());
+        }
         for (e, ps) in &o.waits {
             if !self.waits.contains_key(e) {
                 grew = true;
@@ -887,7 +895,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         return true;
     };
     let before = (
-        (x.many, x.seq, x.seq_loop, x.task_seq),
+        (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
         x.task,
         x.multi,
         x.maybe,
@@ -906,6 +914,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.seq |= r.seq;
     x.seq_loop |= r.seq_loop;
     x.task_seq |= r.task_seq;
+    x.direct_seq |= r.direct_seq;
     join_via(x, r);
     x.task |= r.task;
     x.then |= r.then;
@@ -954,7 +963,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.args.sort();
     before
         != (
-            (x.many, x.seq, x.seq_loop, x.task_seq),
+            (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
             x.task,
             x.multi,
             x.maybe,
@@ -1103,6 +1112,7 @@ pub fn build(
     }
     s.muts.clone_from(&inf.muts);
     s.row_bounds.clone_from(&inf.row_bounds);
+    s.held_results.clone_from(&inf.held_results);
     for name in &inf.named {
         let perform = Perform {
             effect: name.clone(),

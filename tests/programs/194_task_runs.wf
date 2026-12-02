@@ -122,7 +122,7 @@ fn closure_spawns_twice() / async {
     let g = |f: fn()| {
         scope { s =>
             s.spawn(f)
-            s.spawn(f)
+            s.spawn(f)   //~ W0405 old:
             ()
         }
     }

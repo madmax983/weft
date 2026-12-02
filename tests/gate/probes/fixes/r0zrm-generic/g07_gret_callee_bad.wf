@@ -1,0 +1,5 @@
+// R0z GENERIC gret (bad): a callee of y runs h while y holds the result. W0312 at the call.
+// From generic/review/e7_gret_nested_h.wf.
+fn call(h: fn()) { h() }
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); call(h); u(r) }
+fn main() { let w = [1]; y(|| w.get(0), || w.clear(), |r| print(r)) }

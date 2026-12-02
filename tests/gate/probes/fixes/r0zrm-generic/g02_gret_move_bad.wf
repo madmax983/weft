@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): the held result moves to another local first. W0312 at the call.
+// From generic/review/e1_gret_move.wf.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); let s = r; h(); u(s) }
+fn main() { let w = [1]; y(|| w.get(0), || w.clear(), |r| print(r)) }

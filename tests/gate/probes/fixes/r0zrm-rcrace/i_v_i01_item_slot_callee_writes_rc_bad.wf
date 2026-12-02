@@ -1,0 +1,17 @@
+// R0zRM RC-RACE (bad): a place behind an `rc` handle that the callee changes or reads
+// while its task runs. Main: 0 errors, the old pipeline W0405, the run faults (data race).
+// From r0z-work/nref/review/i/v_i01_item_slot_callee_writes_rc.wf.
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn evil2(f: fn(), w: &Vec<u64>) { scope { s => s.spawn(f); w.push(1) } }
+fn evil3(f: fn(), w: &Vec<u64>) { scope { s => s.spawn(f); print(w[0]) } }
+fn fine(f: fn(), w: &Vec<u64>) { scope { s => s.spawn(f) }; w.push(1) }
+fn main() {
+    let a = Rc.new(R { items: [1], n: 0 })
+    let a2 = Rc.clone(&a)
+    let h = || a.items.push(2)
+    let g = || { evil(|| h(), Rc.clone(&a2)) }
+    g()
+
+}

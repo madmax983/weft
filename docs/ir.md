@@ -2796,7 +2796,8 @@ As built (plan stage R0z Z6 Part C, the value set of a part of a local;
 - The view. The part-cell step is on only in the view of
   `instantiate::instantiate_part`. The fact generator runs main first and takes the part
   view only if main keeps a pending reason and the part view is full. The check takes
-  the part view before the view of the closure runs of C16, with the same guard (R-WERR).
+  the part view before the view of the closure runs of C16. (Plan stage R0zrm removed the
+  guard R-WERR: the verdict of the view is final.)
 
 As built (plan stage R0z Z4, kont regions; `factgen/instantiate.rs`, `Inst::kont_region`):
 
@@ -3188,6 +3189,11 @@ As built (plan stage R0z C16, the copies of the closure runs; `factgen/instantia
   `ir` pipeline in another body would become a lost diagnostic. (3) Both reject, with other
   errors: a true error of the old pipeline would go, or a false positive of the view would be
   the only error. `check --reasons` names the case.
+  Update (plan stage R0zrm, the removal of the old pipeline): the guard R-WERR is gone. The
+  verdict of the view is final. Case (1) is the rule of ADR 0006 (a clause of a caller can
+  run the closure as a task; `r0zc16/w03_spawn_handler_bad` is such a caller, and the old
+  pipeline misses it): ledger `new-fp`, `stricter`. Cases (2) and (3) had no fault on tier 1
+  after the Phase R hole fixes.
 - The fact oracle. The IR engine has a trap at the entry of each body that never runs
   (`Op::NeverRuns`: the closures of `unrun`, the closures of `sole` regions, and the bodies
   inside them). With the fact oracle on, the trap fails ("fact oracle (copy): the body of a
@@ -4159,6 +4165,9 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
     an `R-SELF-AGREE` line. So an in-scope miss of the `ir` facts in another body of the
     program (a hole of main, for example W0312 of `f02c`) cannot replace an error of the old
     pipeline because the self form puts the program into scope (`h01` to `h04`).
+    Update (plan stage R0zrm): the Phase R removal closed those holes in the `ir` facts,
+    and R-SELF-AGREE is gone: the check of the `ir` facts of a program with only markers
+    decides, as for each program in scope.
     Plan stage R0z NREF uses the same guard (R-NKAGREE): a nested slot that only the narrow
     R-NREF of the locals gives (`transfer::known_refs`) notes the marker `clause::NREF_FORM`,
     and `Pending::markers_only` (the field of both stages) covers a program whose only notes
@@ -4326,7 +4335,7 @@ As built (stage RCODE-P1, issue #101): the instantiated facts of a closure body 
   the program pending (R-SEED-ORDER). The summaries come from the emit with no seed.
 
 As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i2/`,
-  corpus `tests/programs/234_issue78_item2.wf`):
+  corpus `tests/programs/235_issue78_item2.wf`):
 
 - S-via with captures. A closure with captures that is one argument of one call gets an
   S-via seed too, if it is plain (as for S-direct) and no capture comes from a local that
@@ -5932,6 +5941,7 @@ the body that leaves it), `Caller` (a place of a caller), `Group(adt)`.
 | `rebinds` | the `ByRef` captures and upvars that the body gives a whole new value on each path to its `Return` (a must part). At the run node they get `rebound_at` at `Ret`, before the `points_into` of the new value from `stores`, so an old place does not stay (F3-11). A path that can abort has no `Ret`, so it needs no new value | none (F3-11 is open today) |
 | `uniq_needs` | interface places that the body gives to a `@ uniq` parameter | `uniq_needs` |
 | `only_self` | each change of the body is below its first parameter (`writes_via` at a method call, QA6) | `note_via_call` |
+| `held_results` | the results of runs of values of the interface that the body holds across code of a caller (plan stage R0z GENERIC, `factgen::gret`): the value whose result it holds, the values that run while it holds the result, and if other code of a caller runs then (an operation of a handler of a caller, a task). A result of a type that names a type parameter points into a root of its own (`Role::Gret`), which no node changes. The body holds it where a variable that points into the root is live, or after a call that gets it and changes a place behind a parameter (`s.push(k())`). A call whose type arguments make the result hold a reference gives a node of its own `call_arg` of what the value of the result gives back and `call_mut` of what the other values change (W0312) | the W0312 of a function argument whose result points into a place that another function argument changes |
 | `reentry` | the re-entrant parameters of a function item (plan stage R0z C10): a parameter whose value gets, at a run node of the root body, a closure that calls the function again with the same value (the self form, 6.4). A call must give it an inert value, else it notes `NESTED_TASK_RUN` | none |
 | `pre`, `post` (clauses) | the parts above, split at the first resume point (below) | `run_handler` (the whole clause at the perform) |
 
@@ -6896,6 +6906,10 @@ The two rules of the check (the reviews of Z1; `weft_check::check_pending`):
    same code, span and text. For a program of rule 1, the errors of Z1 (with rule G, also
    the errors of the view) reject the program only if the old pipeline rejects it too
    (the safety net, `z1_rejects`); else the program keeps its fallback.
+   Update (plan stage R0zrm): the safety net is gone. An error of Z1 (and, with rule G,
+   an error of the view) rejects the program. The rows that it changes on tier 1 are
+   rules of ADR 0006 and ADR 0012 (map N2) that are stricter than the old pipeline, and one
+   loss of precision (issue #165, `r0zc10/r16_local_handler_value`).
 
 `clause::set_z1` turns Z1 off for a test: `ir_z1_inert.rs` shows that programs in scope
 with notes of Z1 get the same diagnostics with Z1 on and off.

@@ -530,7 +530,8 @@ pub fn unowned(p: &weft_ir::Program) -> bool {
 /// The value of the scope capability local `cap` (stage R0e).
 ///
 /// In a program with a spawn on a scope that the spawn does not name
-/// ([`unowned`]), the value points into the root of the local: the analysis
+/// ([`unowned`]), or with a closure that captures a scope capability
+/// (`captured_cap`), the value points into the root of the local: the analysis
 /// finds the scope of such a spawn from the references of its scope operand
 /// ([`SiteScope`]), and a copy of the capability is invalid after the end of
 /// the scope body (as a closure that captures the capability, RR4). In
@@ -547,10 +548,27 @@ pub fn scope_cap_value(
     cap: Key,
 ) -> Result<Tree, AlphaError> {
     let mut v = AbsVal::plain();
-    if unowned(p) {
+    if unowned(p) || captured_cap(p) {
         v.refs.insert(roots.local(p, tys, facts, cap.0, cap.1)?);
     }
     Ok(Tree::leaf(v))
+}
+
+/// True if a closure of program `p` captures a scope capability local (the
+/// hole `f03` of the R0z hole report, ESCAPE). The closure can outlive the
+/// scope body: it is a value of the maker, and the maker can keep it or
+/// give it back. So the capability is a loan of the scope, as for
+/// [`unowned`]: a use of the closure after the end of the scope body is
+/// W0301, and a closure that the function gives back with it is W0204.
+fn captured_cap(p: &weft_ir::Program) -> bool {
+    p.closures.iter().any(|d| {
+        d.captures.iter().any(|c| {
+            c.source.proj.is_empty()
+                && p.body(d.maker)
+                    .and_then(|b| b.local(c.source.local))
+                    .is_some_and(|l| l.kind == weft_ir::LocalKind::ScopeCap)
+        })
+    })
 }
 
 /// The scopes that the scope operand of a spawn site can be (stage R0e).

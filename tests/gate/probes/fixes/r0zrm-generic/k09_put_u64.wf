@@ -1,0 +1,3 @@
+// R0z GENERIC gret (clean): as g10 with T = u64. No error.
+fn y<T>(k: fn() -> T, h: fn(), s: &Vec<T>) / mut(s) { s.push(k()); h() }
+fn main() { let w = [1]; let s = [5]; y(|| w[0], || w.clear(), &s); print(s[1]) }
