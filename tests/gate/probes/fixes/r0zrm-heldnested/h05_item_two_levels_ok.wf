@@ -1,0 +1,10 @@
+// heldnested probe (clean twin of h05): the item reads two steps behind its argument.
+fn rd(sl: &Vec<&Vec<&Vec<u64>>>) { print(sl[0][0].len()) }
+fn y(v: &Vec<u64>) {
+    let s0 = [v]
+    let s1 = [&s0]
+    let a = v.get(0)
+    rd(&s1)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w) }
