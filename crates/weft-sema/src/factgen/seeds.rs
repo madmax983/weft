@@ -19,9 +19,11 @@
 //!   closure runs only there. Its facts start from the state before that call
 //!   (or from the states of a maker closure), not from the join of the states
 //!   of the maker.
-//! - S-via: the closure has no captures, and the only use of its local is one
-//!   argument of one call. Then the values of the maker do not go into its
-//!   body, and the callee gives it the values of its `Run::via` entries.
+//! - S-via: the only use of the local of the closure is one argument of one
+//!   call, and the callee gives it the values of its `Run::via` entries. The
+//!   closure has no captures, or it is plain (as S-direct) and no capture
+//!   comes from a local that gets more than one value (#78 item 2). Its facts
+//!   start from the join of the states of the maker, as with no seed.
 //!
 //! Each other closure keeps the facts of main.
 
@@ -37,8 +39,7 @@ use weft_ir::{
 pub struct Sites {
     /// S-direct: the closure, and the body and the block of its one call.
     pub direct: BTreeMap<ClosureId, (BodyId, BlockId)>,
-    /// S-via: the closures with no captures whose one use is one argument of
-    /// one call.
+    /// S-via: the closures whose one use is one argument of one call.
     pub via: BTreeSet<ClosureId>,
 }
 
@@ -56,7 +57,16 @@ impl Sites {
 /// The closures of the bodies `comp` that get parameter seeds. `entry` is
 /// the body of the function: an S-direct closure has its maker there (or in
 /// a body that splices into it).
-pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
+///
+/// `tys` is the type table, and `generic` is true for a generic component:
+/// see `rebound_capture`.
+pub fn sites(
+    p: &Program,
+    tys: &weft_ir::TyTable,
+    generic: bool,
+    comp: &[BodyId],
+    entry: BodyId,
+) -> Sites {
     let mut out = Sites::default();
     if NO_PARAM_SEED.with(std::cell::Cell::get) {
         return out;
@@ -76,11 +86,23 @@ pub fn sites(p: &Program, comp: &[BodyId], entry: BodyId) -> Sites {
         };
         match how {
             Use::Callee
-                if maker_ok(p, comp, entry, d.maker) && plain(p, cb) && !rebound_capture(p, d) =>
+                if maker_ok(p, comp, entry, d.maker)
+                    && plain(p, cb)
+                    && !rebound_capture(p, d, &|_| false) =>
             {
                 out.direct.insert(c, (d.maker, block));
             }
-            Use::Arg if d.captures.is_empty() => {
+            // A closure with captures gets an S-via seed too if it is plain
+            // and no capture gets a new value (#78 item 2, `fo12`): its
+            // facts start from the join of the states of the maker, as with
+            // no seed, so a capture has each value of its source. A local of
+            // plain data (no reference and no function value in its type)
+            // that gets a new value keeps its places, so it does not count.
+            Use::Arg
+                if d.captures.is_empty()
+                    || (plain(p, cb)
+                        && !rebound_capture(p, d, &|t| plain_data(tys, generic, t))) =>
+            {
                 out.via.insert(c);
             }
             _ => {}
@@ -172,7 +194,14 @@ fn plain_code(p: &Program, b: BodyId) -> bool {
 /// then changes a place that the capture had only before, and the body gets
 /// a false W0301 that main does not give (review of RCODE-P1, class B:
 /// `review-p1/fp/d01` to `d06`). Such a closure gets no S-direct seed.
-fn rebound_capture(p: &Program, d: &weft_ir::ClosureDecl) -> bool {
+///
+/// A capture whose local has a type for which `data` is true does not count
+/// for a new value (the S-via seed of #78 item 2: [`plain_data`]).
+fn rebound_capture(
+    p: &Program,
+    d: &weft_ir::ClosureDecl,
+    data: &dyn Fn(weft_ir::TyId) -> bool,
+) -> bool {
     let Some(b) = p.body(d.maker) else {
         return true;
     };
@@ -183,6 +212,9 @@ fn rebound_capture(p: &Program, d: &weft_ir::ClosureDecl) -> bool {
         };
         if matches!(kind, LocalKind::Upvar(_)) || upvar_names(p, d.maker, l) {
             return true;
+        }
+        if b.locals.get(l.index()).is_some_and(|x| data(x.ty)) {
+            return false;
         }
         let stmt_writes = b
             .blocks
@@ -197,6 +229,14 @@ fn rebound_capture(p: &Program, d: &weft_ir::ClosureDecl) -> bool {
             .count();
         stmt_writes + term_writes > 1
     })
+}
+
+/// True if type `t` is plain data: it has no reference and no function value
+/// in it, and the component is not generic (a type parameter can hold a
+/// reference). A local of such a type that gets a new value keeps its places,
+/// so the reason of [`rebound_capture`] does not hold for it.
+fn plain_data(tys: &weft_ir::TyTable, generic: bool, t: weft_ir::TyId) -> bool {
+    !generic && !crate::props::ir_has_refs(tys, t) && !crate::props::ir_has_fns(tys, t)
 }
 
 /// The local of body `m` that the one literal of closure `c` makes, if the
@@ -285,7 +325,8 @@ enum Use {
 ///
 /// The use can also be one copy of the local into a callee temporary that is
 /// written one time (`_6 = copy _4; call (copy _6)(..)`): then the use is the
-/// use of that temporary.
+/// use of that temporary. A copy into an operand temporary is the same, if
+/// the use of the temporary is one argument of a call (#78 item 2).
 fn one_use(p: &Program, m: BodyId, l: LocalId) -> Option<(BlockId, Use)> {
     one_use_at(p, m, l, 0)
 }
@@ -312,7 +353,12 @@ fn one_use_at(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<(Block
                         && q.local != l
                         && depth == 0
                         && b.locals.get(q.local.index()).is_some_and(|d| {
-                            d.kind == LocalKind::Temp(weft_ir::TempKind::Callee)
+                            matches!(
+                                d.kind,
+                                LocalKind::Temp(
+                                    weft_ir::TempKind::Callee | weft_ir::TempKind::Operand
+                                )
+                            )
                         }) =>
                 {
                     if copy.is_some() {
@@ -379,7 +425,15 @@ fn one_use_at(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<(Block
             if writes != 1 || term_writes || upvar_names(p, m, t) || region_names(p, m, t) {
                 return None;
             }
-            one_use_at(p, m, t, depth + 1)
+            // A copy into an operand temporary is one argument of a call
+            // (`let c = |x| ..; mid(c, || ..)`, #78 item 2); a copy into a
+            // callee temporary is the callee.
+            let operand = b
+                .locals
+                .get(t.index())
+                .is_some_and(|d| d.kind == LocalKind::Temp(weft_ir::TempKind::Operand));
+            let found = one_use_at(p, m, t, depth + 1)?;
+            (!operand || found.1 == Use::Arg).then_some(found)
         }
         (f, None) => f,
     }

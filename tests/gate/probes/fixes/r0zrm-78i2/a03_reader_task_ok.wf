@@ -1,0 +1,14 @@
+// Clean twin of a01: the second task only reads `v`.
+fn call_with(f: fn(), v: &Vec<u64>) / async {
+    scope { s =>
+        let t = s.spawn(|| f())
+        t.join()
+        s.spawn(|| print(v.len()))
+        f()
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    call_with(|| print(w.len()), &w)
+}

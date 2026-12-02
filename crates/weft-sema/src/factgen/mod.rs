@@ -1016,7 +1016,7 @@ pub fn emit_parts(
     }
     let mut hx = crate::analysis::clause::Handlers::default();
     // The closures that get parameter seeds (stage RCODE-P1).
-    let seed_sites = seeds::sites(p, &comp, entry);
+    let seed_sites = seeds::sites(p, &tys, is_generic, &comp, entry);
     hx.seed_ok = (
         seed_sites.direct.keys().copied().collect(),
         seed_sites.via.clone(),

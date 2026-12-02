@@ -1,0 +1,8 @@
+// As b01, but `w` gets a new value on one path before the call (review of
+// #78 item 2, c15).
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    if w.len() > 0 { w = [2, 3] }
+    mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))
+}

@@ -1,0 +1,8 @@
+// As b01, but the code is in a `let` and the value is inline: the code goes
+// to `mid` through an operand temporary (review of #78 item 2, d04).
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    let c = |x: fn()| { let r = &w[0]; x(); print(r) }
+    mid(c, || w.push(1))
+}
