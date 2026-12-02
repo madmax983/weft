@@ -220,6 +220,10 @@ fn violations_have_one_diagnostic(opts: impl Fn(&str) -> Options) {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let checked = check_source(&name, &src, opts(&src));
+        if checked.refused() {
+            // W0708: the checker does not run on the facts (ADR 0016).
+            continue;
+        }
         let mut spec_keys = BTreeSet::new();
         for (i, b) in checked.analysis.bodies.iter().enumerate() {
             let out = bridge::evaluate_spec(&b.facts, false).expect("the spec runs");

@@ -11137,6 +11137,17 @@ HELD-NESTED, RC-RACE, P101 W0301, #78 item 2): the list and the tools are in the
 project brief `briefs/phase-r-removal/`. The probes of part 1 are in
 `tests/gate/probes/fixes/r0zrm-core/`. Tier 1: 0 blockers (5 new ledger entries).
 
+Part 2, the refusal W0708 (ADR 0016, the recommended option of the decision of the
+user; proposed): a program whose facts are not full (`Scope::fallback`) gets the error
+W0708 with the reason of the fallback (`weft_check::driver::refuse`). The checker does
+not run on such facts, and the old pipeline does not decide. A pending program whose
+`ir` facts find an error keeps that result. The guards R-SELF-AGREE, R-WERR and
+`z1_rejects` stay until their stage removes them; a guard that does not agree also
+gives W0708. Tier 1: 329 clean probes become `new-fp` (one `stricter` entry, which
+counts against the share of 0.1 % until the decision signs it) and 197 bad programs
+`changed` (W0708 in place of the old codes); the corpus has `234_refused_construct`
+and `225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+
 ## 6. Track P: precision and proofs (after R5)
 
 These stages are not on the path of the migration. Each one is one commit with the same

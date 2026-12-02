@@ -770,15 +770,16 @@ fn c15_rejects(name: &str, want: &[(&str, usize)]) {
 }
 
 /// Checks program `name` of `tests/data/handlers/c15/`: the `ir` pipeline
-/// stops with a fallback whose reason holds `why`, and the old pipeline
-/// gives the markers.
+/// stops with a fallback whose reason holds `why`, and the checker refuses
+/// the program: W0708 at line 1 (ADR 0016). The markers are the result of
+/// the old pipeline, which does not decide.
 fn c15_fallback(name: &str, why: &str) {
-    let (got, fallback, src) = c15_codes(name);
+    let (got, fallback, _) = c15_codes(name);
     assert!(
         fallback.as_deref().is_some_and(|f| f.contains(why)),
         "{name}: {fallback:?}"
     );
-    assert_eq!(got, markers(&src), "{name}");
+    assert_eq!(got, [("W0708".to_string(), 1)], "{name}");
 }
 
 /// Gap G1 of stage C1.5: a loop around a `handle` or a `scope` runs the

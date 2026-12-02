@@ -16,7 +16,9 @@ use crate::rules::{check, Report};
 pub struct Checked {
     /// The analysis, with all facts.
     pub analysis: Analysis,
-    /// One checker report per body, in the order of `analysis.bodies`.
+    /// One checker report per body, in the order of `analysis.bodies`. Empty
+    /// for a program that the `ir` pipeline refuses ([`Checked::refused`]):
+    /// the checker does not run on its facts.
     pub reports: Vec<Report>,
     /// All diagnostics, sorted by unit and location.
     pub diags: Vec<Diagnostic>,
@@ -30,6 +32,13 @@ impl Checked {
     /// Returns true if no error was found.
     pub fn ok(&self) -> bool {
         !self.diags.iter().any(|d| d.severity == Severity::Error)
+    }
+
+    /// Returns true if the `ir` pipeline refuses the program (W0708, ADR
+    /// 0016): the checker did not run on its facts, so [`Checked::reports`]
+    /// is empty.
+    pub fn refused(&self) -> bool {
+        self.diags.iter().any(|d| d.code == Code::W0708)
     }
 
     /// Returns the codes of all diagnostics, in order.
@@ -47,6 +56,14 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
     if let Some(p) = analysis.ir_scope.as_mut().and_then(|s| s.pending.take()) {
         return check_pending(analysis, files, p);
     }
+    if let Some(why) = analysis.ir_scope.as_ref().and_then(|s| s.fallback.clone()) {
+        // The `ir` pipeline does not check the program: it refuses it
+        // (W0708). The old pipeline does not decide.
+        let kept = weft_sema::kept_diags(&analysis.diags);
+        let ir_view = analysis.ir_scope.as_ref().is_some_and(|s| s.ir_view);
+        let r = refuse(&analysis, files, kept, &why);
+        return with_old(r, analysis, files, ir_view);
+    }
     let ir = analysis.ir_facts.take().map(|facts| {
         let mut view = analysis.clone();
         view.bodies = facts.bodies;
@@ -55,6 +72,31 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
     });
     let mut c = check_bodies(analysis, files);
     c.ir = ir;
+    c
+}
+
+/// The check of a program that the `ir` pipeline refuses: the facts of the
+/// `ir` pipeline do not model a construct of the program, so they can miss
+/// an error ([`weft_sema::factgen::Scope::fallback`] gives the reason `why`).
+///
+/// The result has the diagnostics `kept` (those of `typeck` and of the fact
+/// generator) and the error W0708 with the reason. The checker does not run
+/// on facts that are not full (no report), and the old pipeline does not
+/// decide. The analysis keeps its bodies (the AST engine of `--unchecked`
+/// runs them).
+fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why: &str) -> Checked {
+    let mut view = analysis.clone();
+    view.bodies = Vec::new();
+    view.diags = kept;
+    let mut d = Diagnostic::error(
+        Code::W0708,
+        format!("the checker does not support a construct of this program: {why}"),
+        weft_syntax::ast::Span { lo: 0, hi: 0 },
+    );
+    d.unit = weft_sema::ROOT_UNIT;
+    view.diags.push(d);
+    let mut c = check_bodies(view, files);
+    c.analysis = analysis.clone();
     c
 }
 
@@ -67,13 +109,14 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// gives the result (alone, or as [`Checked::ir`] next to the check of the
 /// old facts). Else, if the program has the facts of the copies of stage
 /// R0k-c1 (`weft_sema::factgen::Pending::copy`), they check it, and it is in
-/// scope. Else the facts can miss an error, so the old pipeline checks the
-/// program: the scope gets the reason of the fallback.
+/// scope. Else the facts can miss an error, so the `ir` pipeline refuses the
+/// program (W0708, ADR 0016): the scope gets the reason of the fallback, and
+/// the old pipeline does not decide.
 ///
 /// A program whose facts with the copies of the callees are not full can
 /// have the facts of the view of the copies of the closure runs (plan stage
 /// R0z C16, `weft_sema::factgen::Pending::weak`). The view is the last
-/// choice: it applies only where the program goes to the old pipeline, so a
+/// choice: it applies only where the program is refused (W0708), so a
 /// program that rule G rejects keeps that result. It checks the program only
 /// if its result agrees with the result of the old pipeline (R-WERR,
 /// [`weak_view`]).
@@ -92,11 +135,11 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 ///
 /// The rules of plan stage R0z (Z1) keep two rules here:
 ///
-/// 1. They change only a program that goes to the old pipeline without them.
+/// 1. They change only a program that is refused (W0708) without them.
 ///    The checks of the `ir` facts and of the copies use the diagnostics of
 ///    the facts only ([`weft_sema::factgen::IrFacts::diags`]), so a program
 ///    that is in scope without Z1 gets the result that it gets without Z1.
-///    A program of rule G (`Pending::rule_g`) goes to the old pipeline
+///    A program of rule G (`Pending::rule_g`) is refused (W0708)
 ///    without Z1: each error of its `ir` view is an error of Z1.
 /// 2. An error of Z1 is an error of its own list
 ///    ([`weft_sema::factgen::IrFacts::z1`]), never a diagnostic of the check
@@ -111,14 +154,16 @@ fn check_pending(
     let z1_on = weft_sema::analysis::clause::z1_on();
     let weak = p.weak.take();
     let part = p.part.take();
+    let mut kept = weft_sema::kept_diags(&analysis.diags);
     if let Some(facts) = analysis.ir_facts.take() {
+        kept.clone_from(&facts.diags);
         let z1 = if z1_on { facts.z1 } else { Vec::new() };
         let mut view = analysis.clone();
         view.bodies = facts.bodies;
         view.diags = facts.diags;
         view.sigs = facts.sigs;
         if p.rule_g {
-            // Without Z1 the program goes to the old pipeline.
+            // Without Z1 the program is refused (W0708).
             let mut ir = check_bodies(view, files);
             add_z1(&mut ir, z1);
             if !ir.ok() && z1_on && z1_rejects(&analysis, files) {
@@ -147,7 +192,7 @@ fn check_pending(
                 let ir = check_bodies(view, files);
                 return with_old(ir, analysis, files, p.ir_view);
             }
-            // Without Z1 the program goes to the old pipeline here.
+            // Without Z1 the program is refused (W0708) here.
             if z1.iter().any(|d| d.severity == Severity::Error) && z1_rejects(&analysis, files) {
                 add_z1(&mut ir, z1);
                 return with_old(ir, analysis, files, p.ir_view);
@@ -166,8 +211,8 @@ fn check_pending(
             }
         }
     }
-    // The program goes to the old pipeline here. The part view (plan stage
-    // R0z Z6 Part C) checks it in place of the old pipeline, with the guard
+    // The program is refused here (W0708). The part view (plan stage
+    // R0z Z6 Part C) checks it in place of the refusal, with the guard
     // of the view of the closure runs (R-WERR, [`weak_view`]). A program with
     // the part view has no view of the closure runs.
     if let Some(w) = part {
@@ -182,7 +227,7 @@ fn check_pending(
         }
     }
     // The view of the copies of the closure runs (plan stage R0z C16) checks
-    // it in place of the old pipeline, but for the refusal R-WERR.
+    // it in place of the refusal W0708, but for the refusal R-WERR.
     if let Some(w) = weak {
         match weak_view(&analysis, files, *w) {
             Ok(ir) => {
@@ -194,10 +239,13 @@ fn check_pending(
             Err(why) => p.reason = format!("{} ({why})", p.reason),
         }
     }
+    // The facts are not full, so the `ir` pipeline refuses the program
+    // (W0708). The old pipeline does not decide.
     if let Some(s) = analysis.ir_scope.as_mut() {
-        s.fallback = Some(p.reason);
+        s.fallback = Some(p.reason.clone());
     }
-    check_bodies(analysis, files)
+    let r = refuse(&analysis, files, kept, &p.reason);
+    with_old(r, analysis, files, p.ir_view)
 }
 
 /// The text of the refusal R-SELF-AGREE in the reason of a fallback (plan
@@ -246,13 +294,13 @@ pub fn part_refusal(why: &str) -> String {
 /// The check of the facts `w` of the view of the copies of the closure runs.
 ///
 /// The facts come from plan stage R0z C16 (`weft_sema::factgen::Pending::weak`),
-/// for a program that goes to the old pipeline without the view.
+/// for a program that is refused (W0708) without the view.
 ///
 /// The facts of the view are full. The view checks the program only if its
 /// result agrees with the result of the old pipeline: no error and the old
 /// pipeline accepts, or the same errors (by code and line) as the old
 /// pipeline. Else (the refusal R-WERR) the result is the text of the
-/// refusal, and the old pipeline checks the program, as without the view:
+/// refusal, and the program is refused (W0708), as without the view:
 ///
 /// - An error that the old pipeline does not give. The facts of the view
 ///   have the worst way of code of a caller, which can reject a program that

@@ -64,8 +64,19 @@ fn twins(bad: &str, want: &[(&str, usize)], ok: &str, ok_in_scope: bool) {
     let want: Vec<(String, usize)> = want.iter().map(|&(c, l)| (c.to_string(), l)).collect();
     assert_eq!(got, want, "{bad}");
     let (got, fallback) = codes(ok);
-    assert!(got.is_empty(), "{ok}: {got:?}");
+    clean_or_refused(ok, &got, fallback.as_ref());
     assert_eq!(fallback.is_none(), ok_in_scope, "{ok}: {fallback:?}");
+}
+
+/// A clean program `name` with the errors `got`: no error if it is in scope,
+/// else (it keeps a fallback reason) only the refusal W0708 at line 1 (ADR
+/// 0016).
+fn clean_or_refused(name: &str, got: &[(String, usize)], fallback: Option<&String>) {
+    if fallback.is_some() {
+        assert_eq!(got, [("W0708".to_string(), 1)], "{name}: {fallback:?}");
+    } else {
+        assert!(got.is_empty(), "{name}: {got:?}");
+    }
 }
 
 /// Rule A: a task that holds a continuation is W0314 at the spawn. The
@@ -195,7 +206,8 @@ fn main() {
 ";
     let a = analyze_source(src, Options::default()).expect("parses");
     let c = check_analysis(a, &[]);
-    assert!(c.ok(), "{:?}", c.codes());
+    // The facts are not full: the program is refused (ADR 0016).
+    assert!(c.refused(), "{:?}", c.codes());
     let fallback = c.analysis.ir_scope.and_then(|s| s.fallback);
     assert!(fallback.is_some_and(|f| f.contains("an operation gives to a handler")));
 }
@@ -252,8 +264,8 @@ fn the_review_probes_of_z1_keep_the_verdict_of_the_old_pipeline() {
         "rv_g03_fp_tw_ok.wf",
         "rv2_n06_collide_e_ok.wf",
     ] {
-        let (got, _) = codes(name);
-        assert!(got.is_empty(), "{name}: {got:?}");
+        let (got, fallback) = codes(name);
+        clean_or_refused(name, &got, fallback.as_ref());
     }
     for name in [
         "rv_e06_two_values_bad.wf",

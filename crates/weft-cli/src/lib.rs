@@ -407,7 +407,7 @@ fn finish_diags(pkg: &Package, checked: &mut Checked) {
 }
 
 /// Checks the program of the flags with their fact pipeline. Returns the
-/// package, the check, and the note of the fallback to the old pipeline, if
+/// package, the check, and the note of the refusal of the `ir` pipeline, if
 /// any (empty otherwise).
 fn check_flags(f: &Flags) -> Result<(Package, Checked, String)> {
     let path = Path::new(path_arg(f)?);
@@ -419,7 +419,7 @@ fn check_flags(f: &Flags) -> Result<(Package, Checked, String)> {
         .and_then(|s| s.fallback.as_ref())
         .map_or_else(String::new, |why| {
             format!(
-                "note: --facts={}: the old pipeline checks the program: {why}\n",
+                "note: --facts={}: the checker refuses the program (W0708): {why}\n",
                 f.facts.name()
             )
         });
@@ -703,7 +703,8 @@ fn facts(f: &Flags) -> Result<Output> {
         }
         text.push_str(&bridge::facts_text(&b.facts));
     }
-    if let Some(ir) = c.ir.as_deref() {
+    // A refused program (W0708) has no facts of the `ir` pipeline.
+    if let Some(ir) = c.ir.as_deref().filter(|ir| !ir.refused()) {
         for b in &ir.analysis.bodies {
             if only.is_some_and(|o| *o != b.facts.name) {
                 continue;

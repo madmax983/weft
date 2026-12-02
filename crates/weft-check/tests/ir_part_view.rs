@@ -68,7 +68,7 @@ fn the_part_view_checks_a_program_with_the_verdict_of_the_old_pipeline() {
 
 /// The part view finds no error, and the old pipeline rejects (W0312 at the
 /// call of `put3`, a third argument that points into `b`): the program keeps
-/// the fallback and the old error.
+/// the fallback, so the checker refuses it (W0708, ADR 0016).
 #[test]
 fn the_part_view_keeps_an_error_of_the_old_pipeline() {
     let rel = "r0z6c/w2_alias_put_ok.wf";
@@ -76,7 +76,7 @@ fn the_part_view_keeps_an_error_of_the_old_pipeline() {
     let why = fallback(&c).unwrap_or_else(|| panic!("{rel}: in scope"));
     assert!(why.contains(&part_refusal(WEAK_ACCEPTS)), "{rel}: {why}");
     let codes: Vec<String> = errors(&c).into_iter().map(|(x, _)| x).collect();
-    assert_eq!(codes, vec!["W0312".to_string()], "{rel}");
+    assert_eq!(codes, vec!["W0708".to_string()], "{rel}");
 }
 
 /// The text of the refusal names the part view, not the view of the closure
