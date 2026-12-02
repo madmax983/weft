@@ -1,0 +1,9 @@
+// heldnested probe (m4): code of a caller at depth 1 gets a slot that holds `v`; the value clears `v` while `a` is live.
+fn y(v: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [v]
+    let r = &slot
+    let a = v.get(0)
+    h(|| f(r))
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |sl| sl[0].clear(), |k| k()) }

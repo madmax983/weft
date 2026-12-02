@@ -254,7 +254,10 @@ pub fn held_at(
         // A reference in a local of the frame of a callee (a value that a
         // closure put there): the frame root ends at the end of the call, so
         // the wildcard place of the root is enough (stage F13).
-        Some(Role::Frame(_)) => {
+        // A reference in a result of a run whose type names a type
+        // parameter (plan stage R0z GENERIC) points into what the result
+        // points into: the wildcard place of its root.
+        Some(Role::Frame(_) | Role::Gret(..)) => {
             let mut top = at;
             while let Some(up) = facts.places.get(top.index()).and_then(|i| i.parent) {
                 top = up;
@@ -1924,7 +1927,7 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
         // local keeps its old value too (a weak update; class D-REBIND of
         // stage F17: a closure that keeps a capability stayed in the local).
         for (k, v) in &app.rebinds {
-            if app.late {
+            if app.late || app.alt {
                 st.add(*k, &[], v);
             } else {
                 st.write(*k, &[], v.clone());
@@ -2575,6 +2578,11 @@ pub struct TaskOf {
     pub twice: bool,
     /// `Run::many`.
     pub many: bool,
+    /// `Run::many` of a run that is not the worst way of a function with no
+    /// body (`TaskHow::no_body`): the callee itself runs the value more than
+    /// once, also when it runs it as code of a caller (ONCE-a of the R0z hole
+    /// report: `fn y(f: fn(fn())) { f(|| f(..)) }`).
+    pub own_many: bool,
     /// `Run::task_seq` (plan stage R0z Z9a).
     pub seq: bool,
     /// `TaskHow::foreign`.
@@ -2732,6 +2740,12 @@ pub struct Applied {
     /// The value is a closure that a callee made (`FnVal::Made`, plan stage
     /// R0z O97B, part 2).
     pub made: bool,
+    /// The run node can run another value in place of this one: the callee
+    /// value, or the run of a summary on the way to this app, has more than
+    /// one function value (stage R0zrm P101). A capture that the app
+    /// rebinds then keeps its old value too (a weak update of part
+    /// `rebinds`).
+    pub alt: bool,
     /// The value is code of a caller whose function type states no row
     /// (plan stage R0z O97B, part 2): its effects pass through, so it can
     /// perform each effect of the handlers of the node.
@@ -3095,6 +3109,12 @@ struct Apps {
     /// [`super::reentry::self_code`]), while the node applies the closure
     /// that the code of the parameter gets.
     self_code: Option<super::reentry::SelfCode>,
+    /// The next application is a run of a part `runs` of a summary
+    /// ([`apply_runs`], stage HELD-NESTED): its places are the places of
+    /// the arguments of that run, so code of a caller gets the places that
+    /// the references there point into too (`Held`). [`apply_value_at`]
+    /// takes it.
+    run_args: bool,
 }
 
 /// A part of [`Apps::reached`]: the first index and the index after the last.
@@ -3323,6 +3343,13 @@ pub fn value_out_ty(
             0,
             &mut apps,
         )?;
+        // More than one value can run here: each one runs on some paths
+        // only (stage R0zrm P101, a weak update of part `rebinds`).
+        if fns.len() > 1 {
+            for a in apps.out.iter_mut().skip(start) {
+                a.alt = true;
+            }
+        }
         if let Some(r) = apps.out.get(start).and_then(|a| a.ret.clone()) {
             ret = Some(match ret {
                 Some(t) => Tree::leaf(t.flat().joined(&r.flat())),
@@ -4916,6 +4943,52 @@ fn fn_param(cx: &Cx<'_>, c: weft_ir::ClosureId, k: u32) -> bool {
         .is_some_and(|l| matches!(cx.tys.get(l.ty), Ty::Fn(_)))
 }
 
+/// True if argument `k` of closure `c` is not a function value, but its type
+/// holds function values and no reference: an `Option`, a tuple, a struct or
+/// a `Vec` of function values (stage R0zrm P101). An S-direct seed gives such
+/// a parameter the function values of the parts of its argument. A
+/// reference in the value would point into a `Param` root that the seed
+/// does not map, so such a parameter stays code of a caller.
+fn fns_param(cx: &Cx<'_>, c: weft_ir::ClosureId, k: u32) -> bool {
+    let Some(d) = cx.p.closures.get(c.index()) else {
+        return false;
+    };
+    let Some(b) = cx.p.bodies.get(d.body.index()) else {
+        return false;
+    };
+    let i = usize::try_from(k).unwrap_or(usize::MAX).saturating_add(1);
+    b.params
+        .get(i)
+        .and_then(|l| b.locals.get(l.index()))
+        .is_some_and(|l| {
+            !matches!(cx.tys.get(l.ty), Ty::Fn(_))
+                && crate::props::ir_has_fns(cx.tys, l.ty)
+                && !crate::props::ir_has_refs(cx.tys, l.ty)
+        })
+}
+
+/// The function values of `t` that can be seeds ([`seed_fn`]), part by part:
+/// a tree with no places, capabilities or tasks (stage R0zrm P101).
+fn seed_tree(cx: &Cx<'_>, t: &Tree) -> Tree {
+    let mut top = AbsVal::none();
+    top.fns = t
+        .top
+        .fns
+        .iter()
+        .filter(|f| seed_fn(cx, f))
+        .cloned()
+        .collect();
+    Tree {
+        top,
+        kids: t.kids.iter().map(|(s, k)| (*s, seed_tree(cx, k))).collect(),
+    }
+}
+
+/// True if a tree has no function value.
+fn fn_free(t: &Tree) -> bool {
+    t.top.fns.is_empty() && t.kids.values().all(fn_free)
+}
+
 /// Adds the function values `fns` to the seed of argument `k` of closure `c`
 /// (`Handlers::param_seeds`, stage RCODE-P1). A value of the interface of
 /// this body (`Param`, `ParamResult`, `Capture`) and `Unknown` are not
@@ -4929,6 +5002,25 @@ fn fn_param(cx: &Cx<'_>, c: weft_ir::ClosureId, k: u32) -> bool {
 /// closure that starts a task in a scope that it does not own is not a seed
 /// either (the summary part `tasks`).
 fn note_param_seed(cx: &mut Cx<'_>, c: weft_ir::ClosureId, k: u32, fns: BTreeSet<FnVal>) {
+    let fns: BTreeSet<FnVal> = fns.into_iter().filter(|f| seed_fn(cx, f)).collect();
+    if fns.is_empty() {
+        return;
+    }
+    let mut top = AbsVal::none();
+    top.fns = fns;
+    note_seed_tree(cx, c, k, &Tree::leaf(top));
+}
+
+/// Joins the seed `t` into the seed of argument `k` of closure `c`.
+fn note_seed_tree(cx: &mut Cx<'_>, c: weft_ir::ClosureId, k: u32, t: &Tree) {
+    if fn_free(t) {
+        return;
+    }
+    cx.hx.param_seeds.entry((c, k)).or_default().join(t);
+}
+
+/// True if function value `f` can be a parameter seed ([`note_param_seed`]).
+fn seed_fn(cx: &Cx<'_>, f: &FnVal) -> bool {
     let holds_cap = |cx: &Cx<'_>, d: weft_ir::ClosureId| {
         let caps = cx.p.closures.get(d.index()).is_none_or(|x| {
             x.captures.iter().any(|y| {
@@ -4954,18 +5046,21 @@ fn note_param_seed(cx: &mut Cx<'_>, c: weft_ir::ClosureId, k: u32, fns: BTreeSet
         let any_perform = cx.sums.closure(d).map_or(true, |s| !s.performs.is_empty());
         caps || performs || tasks || any_perform
     };
-    let fns: BTreeSet<FnVal> = fns
-        .into_iter()
-        .filter(|f| match f {
-            FnVal::Closure(d) | FnVal::Made(d) => !holds_cap(cx, *d),
-            FnVal::Item(..) => true,
-            _ => false,
-        })
-        .collect();
-    if fns.is_empty() {
-        return;
+    match f {
+        FnVal::Closure(d) | FnVal::Made(d) => !holds_cap(cx, *d),
+        FnVal::Item(..) => true,
+        _ => false,
     }
-    cx.hx.param_seeds.entry((c, k)).or_default().extend(fns);
+}
+
+/// True if a `handle` of program `p` serves `Async` (stage HELD-NESTED):
+/// then a clause of a user can run where a body performs `Async`.
+fn async_handled(p: &weft_ir::Program, tys: &TyTable) -> bool {
+    p.handlers.iter().any(|h| {
+        tys.effects()
+            .get(h.effect.index())
+            .is_none_or(|e| e.identity == "Async" || e.name == "Async")
+    })
 }
 
 /// S-via (stage RCODE-P1): for each run of `runs` that gives its value to
@@ -5028,8 +5123,24 @@ fn via_twice(
     runs: &[super::summary::Run],
     of: &mut RunValues<'_>,
 ) -> Result<bool, AlphaError> {
+    Ok(via_total(cx, run, runs, of)? > 1)
+}
+
+/// The number of runs of the value of `run` through the code of a caller
+/// that gets it (`Run::via`), as [`via_twice`] counts them: 2 stands for
+/// "more than once" (the worst way).
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn via_total(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+) -> Result<u32, AlphaError> {
     if run.via.is_empty() || !run.after.is_empty() {
-        return Ok(true);
+        return Ok(2);
     }
     let mut total = 0u32;
     for v in &run.via {
@@ -5037,16 +5148,16 @@ fn via_twice(
             .iter()
             .find(|x| (x.param, x.capture, x.result) == (v.value, v.capture, false))
         else {
-            return Ok(true);
+            return Ok(2);
         };
         if !code.after.is_empty() {
-            return Ok(true);
+            return Ok(2);
         }
         let Some((fns, _, _)) = of(cx, code)? else {
-            return Ok(true);
+            return Ok(2);
         };
         if fns.is_empty() {
-            return Ok(true);
+            return Ok(2);
         }
         let mut most = 0u32;
         for f in &fns {
@@ -5060,7 +5171,7 @@ fn via_twice(
                 | FnVal::Unknown => None,
             };
             let Some(sum) = sum else {
-                return Ok(true);
+                return Ok(2);
             };
             most = most.max(arg_runs(sum, v.arg));
         }
@@ -5071,7 +5182,7 @@ fn via_twice(
         }
         total = total.saturating_add(most);
     }
-    Ok(total > 1)
+    Ok(total)
 }
 
 /// The places of the tasks of the callee while it runs the code of a caller
@@ -6241,6 +6352,7 @@ fn nested_how(
             thread: how.thread,
             twice: how.twice,
             many: how.many,
+            own_many: how.many && !how.foreign,
             seq: how.seq,
             foreign: how.foreign,
             with: BTreeSet::new(),
@@ -6464,11 +6576,19 @@ fn apply_runs(
         // run node knows runs as that code runs it: two tasks at one time if
         // a value of the code runs the argument so (stage R0f).
         let code_twice = run.via_only && run.how.foreign && via_code_twice(cx, run, runs, of)?;
+        // The callee runs the value more than once on one path by its own
+        // run nodes, or runs it and gives it to code of a caller that runs it
+        // too (ONCE-a of the R0z hole report: `fn y(f: fn(fn())) { f(|| f(..)) }`).
+        // A function with no body has the worst way, which its `many` says.
+        let own_many = !run.via_only
+            && !run.how.no_body
+            && (run.direct_seq || (!run.via.is_empty() && via_total(cx, run, runs, of)? > 0));
         let task_how = if task && depth == 0 {
             Some(TaskOf {
                 thread: run.how.thread,
                 twice: run.how.twice || code_twice,
                 many: run.many,
+                own_many,
                 seq: run.task_seq,
                 foreign: run.how.foreign,
                 with: run.how.with.clone(),
@@ -6538,6 +6658,7 @@ fn apply_runs(
                 .kids
                 .get_mut(depth + 2)
                 .and_then(|k| k.replace(BTreeSet::new()));
+            apps.run_args = true;
             let applied = apply_value(
                 cx,
                 r,
@@ -6588,9 +6709,13 @@ fn apply_runs(
                     apps.inner.entry(g.clone()).or_default().extend(got);
                 }
             }
+            // The run has more than one value: each one runs on some paths
+            // only (stage R0zrm P101).
+            let alt = fns.len() > 1;
             for a in apps.out.iter_mut().skip(start) {
                 a.kind = super::apply::RunKind::Run;
                 a.late = true;
+                a.alt |= alt;
                 // The effects that the callee serves around the run (plan
                 // stage R0z O97B, part 1). A value that runs as a task, that
                 // the callee gives to code of a caller, or that runs in a
@@ -7013,6 +7138,26 @@ fn apply_value(
     out
 }
 
+/// The key of the [`Role::Gret`] root of a result of type `t` of a run of
+/// value `fv` (plan stage R0z GENERIC, gret): the parameter (or the capture,
+/// with `true`), if `t` holds a reference or names a type parameter, and
+/// is no function type and holds no function value. `None` for another
+/// value or type.
+pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)> {
+    let refs = ir_props(tys, t).holds_refs;
+    if !(refs || tys.mentions_param(t))
+        || matches!(tys.try_get(t), Some(Ty::Fn(..)))
+        || crate::props::ir_has_fns(tys, t)
+    {
+        return None;
+    }
+    match fv {
+        FnVal::Param(i) => Some((*i, false)),
+        FnVal::Capture(i) => Some((*i, true)),
+        _ => None,
+    }
+}
+
 /// [`apply_value`] with no seal of the apps (plan stage R0z O97B).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn apply_value_at(
@@ -7031,6 +7176,7 @@ fn apply_value_at(
             "a chain of function values that run each other deeper than 1024 (stage F12; the limit of the resources of plan stage R0z Z10)",
         ));
     }
+    let run_args = std::mem::take(&mut apps.run_args);
     apps.deep |= depth > SHALLOW_DEPTH;
     if apps.deep && apps.reached.len() > DEEP_ASKS {
         return Err(AlphaError::Later(
@@ -7083,8 +7229,23 @@ fn apply_value_at(
                 Given::Opaque(_, multi) => {
                     // The parameters of the value are not known: one
                     // parameter stands for each place that the run gets.
+                    // Stage HELD-NESTED: for the places of the arguments of
+                    // a run of a summary (`Apps::run_args`), the parameter
+                    // is a reference to a value that holds references. So
+                    // the code gets the places that the references at the
+                    // given places point into too (`Held`, σ `helds` of
+                    // `apply::opaque_sigma`), as a run with the arguments
+                    // does (`f(r)` with `r: &Vec<&Vec<u64>>`). Other places
+                    // (what the arguments of code of a caller reach) can be
+                    // places of the environment of a closure, whose
+                    // pointees the code cannot reach as data.
                     let any = cx.tys.unit();
-                    let t = cx.tys.intern(Ty::Ref(any));
+                    let t = if run_args {
+                        let inner = cx.tys.intern(Ty::Ref(any));
+                        cx.tys.intern(Ty::Ref(inner))
+                    } else {
+                        cx.tys.intern(Ty::Ref(any))
+                    };
                     let mut summary =
                         super::unknown::code_of_caller(cx.tys, &[t], fn_ret, row.as_deref());
                     summary.multi = multi;
@@ -7128,8 +7289,27 @@ fn apply_value_at(
             let mut ret = match ret_ty {
                 Some(t) => {
                     let mut v = super::apply::ret_value(cx, &summary, &sigma, t)?;
-                    if ir_props(cx.tys, t).holds_refs || crate::props::ir_has_fns(cx.tys, t) {
+                    let refs = ir_props(cx.tys, t).holds_refs;
+                    if refs || crate::props::ir_has_fns(cx.tys, t) {
                         v.top.refs.extend(env.iter().copied());
+                    }
+                    // A result that holds a reference, or whose type names a
+                    // type parameter (plan stage R0z GENERIC, gret): a type
+                    // argument can make it a reference into a place of the
+                    // caller. It also points into a root of its own for the
+                    // value, which no node changes (`Role::Gret`). The
+                    // fact generator finds where the body holds it across
+                    // code of a caller (`factgen::gret`).
+                    if let (Some(g), true) = (gret_key(cx.tys, fv, t), depth == 0) {
+                        let name = match fv {
+                            FnVal::Param(i) => {
+                                format!("a result of `{}`", param_name(p, r.body, *i))
+                            }
+                            _ => "a result of a capture".to_string(),
+                        };
+                        let generic = !refs;
+                        let root = cx.roots.gret(cx.facts, g, &name, (generic, t));
+                        v.top.refs.insert(cx.facts.wildcard(root));
                     }
                     Some(v)
                 }
@@ -7281,6 +7461,7 @@ fn apply_value_at(
                 // handlers where it was made (plan stage R0z O97B).
                 sealed: matches!(fv, FnVal::Unknown),
                 made: false,
+                alt: false,
                 open_row: row.is_none(),
                 stand_in: matches!(fv, FnVal::Unknown)
                     && matches!(given, Given::Opaque(..))
@@ -7407,6 +7588,7 @@ fn apply_value_at(
                             thread: true,
                             twice: true,
                             many: true,
+                            own_many: false,
                             seq: true,
                             foreign: true,
                             with: fn_args.iter().copied().filter(|&j| j != k).collect(),
@@ -7431,10 +7613,21 @@ fn apply_value_at(
                         r.maybe = true;
                         r.via_only = true;
                         // A value that the given value runs in turn can
-                        // run more than once in each run of it: no `via`
-                        // (the worst way).
+                        // run more than once in each run of it: `via` with
+                        // `again` (each run of the code that runs the given
+                        // value counts two runs), so a caller that knows the
+                        // code still counts no run where the code runs no
+                        // argument (ONCE-a).
                         if k == start {
                             r.via.clone_from(&via);
+                        } else {
+                            r.via = via
+                                .iter()
+                                .map(|v| super::summary::Via {
+                                    again: true,
+                                    ..v.clone()
+                                })
+                                .collect();
                         }
                     }
                 }
@@ -7534,6 +7727,7 @@ fn apply_value_at(
                 handled: BTreeSet::new(),
                 sealed: false,
                 made: false,
+                alt: false,
                 open_row: false,
                 stand_in: false,
                 ops: crate::factgen::frames::item_row_ops(cx.p, cx.tys, *f),
@@ -7561,7 +7755,16 @@ fn apply_value_at(
             // The closure performs nothing, also through a callee: a clause of
             // the maker could change a capture while it runs (review of
             // RCODE-P1).
-            let quiet = summary.performs.is_empty();
+            // Stage HELD-NESTED: a closure with a scope inside performs
+            // `Async` (its spawns and the wait of the scope). If no
+            // `handle` of the program serves `Async`, the runtime handles
+            // these operations, and no clause runs while the closure runs.
+            // The tasks of the closure must end in its run (no part
+            // `tasks`).
+            let quiet = summary.performs.is_empty()
+                || (summary.tasks.is_empty()
+                    && summary.performs.iter().all(|pf| pf.effect == "Async")
+                    && !async_handled(cx.p, cx.tys));
             if let (false, Given::Args(args), true) =
                 (made, given, quiet && cx.hx.seed_ok.0.contains(c))
             {
@@ -7570,6 +7773,12 @@ fn apply_value_at(
                     if fn_param(cx, *c, k) {
                         let fns = operand(cx, body, st, a)?.flat().fns;
                         note_param_seed(cx, *c, k, fns);
+                    } else if fns_param(cx, *c, k) {
+                        // The function values of each part of the
+                        // argument (stage R0zrm P101).
+                        let arg = operand(cx, body, st, a)?;
+                        let t = seed_tree(cx, &arg);
+                        note_seed_tree(cx, *c, k, &t);
                     }
                 }
             }
@@ -7775,6 +7984,7 @@ fn apply_value_at(
                 handled: BTreeSet::new(),
                 sealed: false,
                 made,
+                alt: false,
                 open_row: false,
                 stand_in: false,
                 ops: None,

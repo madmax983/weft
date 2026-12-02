@@ -126,7 +126,7 @@ fn via_closure() / async {
     let g = |f: fn()| {
         scope { s =>
             s.spawn(f)
-            s.spawn(f)
+            s.spawn(f)   //~ W0405 old:
         }
     }
     g(|| n += 1)   //~ W0405 old: W0403 W0405

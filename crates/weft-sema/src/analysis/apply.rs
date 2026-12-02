@@ -443,6 +443,113 @@ pub fn sigma_with(
     sigma_of(cx, body, st, params, args, inst)
 }
 
+/// The places that the references at the places `start` point into, and
+/// the places that the references there point into, to the end of each
+/// chain (stage HELD-NESTED).
+///
+/// In a callee, the references behind a parameter all point into its one
+/// `Held` root, at each depth (`transfer::held_at` of a `Param` or `Held`
+/// place). So σ of `Held(i)` must be each place that a chain of references
+/// from the argument reaches: a callee that changes `s[0][0]` through
+/// `s: &Vec<&Vec<&Vec<u64>>>` changes a place two steps behind the
+/// argument.
+///
+/// The first step goes from each place of `start`. A later step goes from a
+/// place only if [`walk_on`] is true for it and for the place before it.
+/// Thus the walk does not go on from the places that a value with a
+/// function value gives: these can be the references of the environment of
+/// a closure, which the callee cannot reach as data (only the closure
+/// itself when it runs, and its own summary applies then). They are in the
+/// result, as the first step of [`sigma_of`] had them before.
+///
+/// The walk stops when no new place comes (the places are finite), or after
+/// [`HELD_STEPS`] steps (then it adds the wildcard of each place that it
+/// has: a reference at a deeper step can point anywhere below them).
+fn held_closure(cx: &mut Cx<'_>, st: &State, start: &[PlaceId]) -> Vec<PlaceId> {
+    let mut seen: std::collections::BTreeSet<PlaceId> = std::collections::BTreeSet::new();
+    let mut work: Vec<(PlaceId, bool)> = Vec::new();
+    for &q in start {
+        work.push((q, true));
+    }
+    let mut steps = 0usize;
+    while let Some((q, go)) = work.pop() {
+        if !go {
+            continue;
+        }
+        if steps >= HELD_STEPS {
+            break;
+        }
+        steps += 1;
+        let Ok(h) = transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None) else {
+            continue;
+        };
+        let on = walk_on(cx, st, q);
+        for x in h {
+            if seen.insert(x) {
+                let next = on && walk_on(cx, st, x);
+                work.push((x, next));
+            }
+        }
+    }
+    if steps >= HELD_STEPS {
+        let all: Vec<PlaceId> = seen.iter().copied().collect();
+        for q in all {
+            seen.insert(cx.facts.wildcard(q));
+        }
+    }
+    seen.into_iter().collect()
+}
+
+/// True if [`held_closure`] goes on from place `q` in state `st`:
+///
+/// - a place of a local whose value holds no function value (the
+///   references of the environment of a closure are no data that a callee
+///   can reach);
+/// - a place behind a parameter (`Param`, `Held`) whose type is a reference
+///   to a value that can hold references: else nothing behind it points
+///   anywhere, and the `Held` root of the parameter would add each place
+///   behind it (`*world..` for `world: &World` with no reference field);
+/// - a place of another root.
+fn walk_on(cx: &Cx<'_>, st: &State, q: PlaceId) -> bool {
+    use crate::factgen::alpha::Role;
+    let Some(root) = cx.facts.places.get(q.index()).map(|i| i.root) else {
+        return false;
+    };
+    match cx.roots.role(root) {
+        Some(Role::Local(_)) => match cx.roots.path_of(cx.facts, q) {
+            Some((k, path)) => st.value(k, &path).flat().fns.is_empty(),
+            None => false,
+        },
+        _ => !no_refs_behind(cx, q),
+    }
+}
+
+/// True if place `q` is behind a parameter (`Param`, `Held`) whose type is
+/// a reference to a value that holds no reference (not a by-value
+/// parameter: its `Param` root is the pointees of its references): then no reference at
+/// `q` points anywhere. `transfer::held_at` of such a place gives the
+/// wildcard of the `Held` root of the parameter, which is too much: a
+/// change there is no change that the signature of `world: &World` (no
+/// reference field) can permit.
+fn no_refs_behind(cx: &Cx<'_>, q: PlaceId) -> bool {
+    use crate::factgen::alpha::Role;
+    let Some(root) = cx.facts.places.get(q.index()).map(|i| i.root) else {
+        return false;
+    };
+    match cx.roots.role(root) {
+        Some(Role::Param(b, i) | Role::Held(b, i)) => {
+            cx.p.bodies
+                .get(b.index())
+                .and_then(|body| body.params.get(i as usize).and_then(|&l| body.local(l)))
+                .is_some_and(|d| is_ref(cx.tys, d.ty) && !pointee_refs(cx.tys, d.ty))
+        }
+        _ => false,
+    }
+}
+
+/// The most places that [`held_closure`] visits.
+const HELD_STEPS: usize = 4096;
+
 /// σ of a run that a callee does with arguments that the run node does not know.
 ///
 /// The run is a part `runs` of the callee: each parameter of the types `params` gets the places `places`, and the places that the
@@ -454,14 +561,7 @@ pub fn opaque_sigma(
     places: &[PlaceId],
     inst: u32,
 ) -> Sigma {
-    let mut helds = Vec::new();
-    for &q in places {
-        if let Ok(h) = transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None) {
-            helds.extend(h);
-        }
-    }
-    helds.sort();
-    helds.dedup();
+    let helds = held_closure(cx, st, places);
     let mut s = Sigma {
         inst,
         ..Sigma::default()
@@ -512,6 +612,7 @@ fn sigma_of(
             for &q in &named {
                 helds.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
             }
+            helds.extend(held_closure(cx, st, &named));
             helds.sort();
             helds.dedup();
         }
@@ -582,6 +683,9 @@ pub fn closure_sigma(
     let held = |cx: &mut Cx<'_>, ps: &[PlaceId]| -> Result<Vec<PlaceId>, AlphaError> {
         let mut out = Vec::new();
         for &q in ps {
+            if no_refs_behind(cx, q) {
+                continue;
+            }
             out.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
         }
         out.sort();
@@ -759,6 +863,9 @@ pub fn made_sigma(
             let refs: Vec<PlaceId> = v.refs.into_iter().collect();
             let mut deeps = Vec::new();
             for &q in &refs {
+                if no_refs_behind(cx, q) {
+                    continue;
+                }
                 deeps.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
             }
             deeps.sort();

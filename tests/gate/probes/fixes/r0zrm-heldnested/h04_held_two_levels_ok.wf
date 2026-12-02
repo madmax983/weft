@@ -1,0 +1,10 @@
+// heldnested probe (clean twin of h04): the slots hold another Vec, and the value only reads through it.
+fn y(v: &Vec<u64>, u: &Vec<u64>, f: fn(&Vec<&Vec<&Vec<u64>>>)) {
+    let s0 = [u]
+    let s1 = [&s0]
+    let r = &s1
+    let a = v.get(0)
+    f(r)
+    print(a)
+}
+fn main() { let w = [1, 2]; let x = [3]; y(&w, &x, |sl| print(sl[0][0].len())) }

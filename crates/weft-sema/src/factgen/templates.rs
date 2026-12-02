@@ -21,7 +21,7 @@
 //! variables at, above or below the move path of `q`), and of the index
 //! locals of `q`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::{FnFacts, NodeId, PlaceId, RefKind, RefSite, Span, VarId};
 use weft_ir::ty::AdtKind;
@@ -1483,6 +1483,41 @@ fn whole(em: &mut Em<'_>, n: NodeId, st: &State, k: Key, v: &Tree) {
         .rebound_at
         .extend(em.vars.parts_of(k.0, k.1).iter().map(|(_, _, v)| (*v, n)));
     em.give_value(n, k, &[], v, s);
+    if em.source_local(k) && st.may_hold(k) {
+        if let Ok(r) = em.roots.local(em.p, em.tys, em.facts, k.0, k.1) {
+            em.facts.mutates_at.push((n, r));
+        }
+    }
+}
+
+/// The local with key `k` can get the new value `v` at node `n`, or keep
+/// its old value (a weak update, stage R0zrm P101): a closure that rebinds
+/// a capture runs on some paths only (`transfer::Applied::alt`). No
+/// variable is rebound: each one can hold the places of the new value too.
+fn whole_weak(em: &mut Em<'_>, n: NodeId, st: &State, k: Key, v: &Tree) {
+    let flat = v.flat();
+    let inside = v.kids.values().any(|t| t.flat().linear);
+    mark_fn_linear_in(em, k, &flat, inside);
+    mark_fn_once(em, k, &flat);
+    let s = em.s_var(k);
+    if let Some(s) = s {
+        em.meet_uniq(s, flat.uniq);
+    }
+    let hs = em.h_below(k, &[]);
+    let all: Vec<&[PathStep]> = hs.iter().map(|(p, _)| p.as_slice()).collect();
+    for (rel, var) in &hs {
+        let deeper: Vec<&[PathStep]> = hs
+            .iter()
+            .filter(|(o, _)| o.len() > rel.len() && is_prefix(rel, o))
+            .filter_map(|(o, _)| o.get(rel.len()..))
+            .collect();
+        let refs: Vec<PlaceId> = v.get(rel).flat_without(&deeper).refs.into_iter().collect();
+        em.hold(Some(n), *var, &refs);
+    }
+    if let Some(s) = s {
+        let refs: Vec<PlaceId> = v.flat_without(&all).refs.into_iter().collect();
+        em.hold(Some(n), s, &refs);
+    }
     if em.source_local(k) && st.may_hold(k) {
         if let Ok(r) = em.roots.local(em.p, em.tys, em.facts, k.0, k.1) {
             em.facts.mutates_at.push((n, r));
@@ -3246,6 +3281,10 @@ pub fn call(
             (&spans, at, origin, &callee),
         )?;
     }
+    // The results that the callee holds across code of a caller (part
+    // `held_results`, plan stage R0z GENERIC).
+    held_results_at(em, main, &out, targs, (at, &callee))?;
+    gret_puts(em, main, st, &out, args)?;
     if decl.intrinsic == Some(weft_ir::Intrinsic::SimRun) {
         sim_run(em, nodes, at);
     }
@@ -3470,6 +3509,216 @@ pub fn call(
         em.facts.scope_end.extend(frame.map(|v| (v, a)));
         em.facts.unwound_at.extend(drops.iter().map(|&v| (v, a)));
     }
+    Ok(())
+}
+
+/// The check of the part `held_results` of the callee at the call node
+/// `main` (plan stage R0z GENERIC, gret; `super::gret`), with the type
+/// arguments `targs` of the call.
+///
+/// For each held result whose type with `targs` holds a reference:
+///
+/// - A value of `from` that the body knows (a closure, an item): a node of
+///   its own gets `call_arg` of the places that the value gives back (the
+///   root of the function argument), and `call_mut` of the places that the
+///   values of `across` change. W0312 then says that the callee keeps a
+///   reference into a place across code that changes it. A value that runs
+///   across its own result has the root `STORED` for its changes. With
+///   `other` (code of a caller that is no value of the interface), or with a
+///   value of `across` that performs (a clause of a handler of the body can
+///   change the place), the node also gets the changes of each other value
+///   and of `main` (fail closed, `super::gret::copy_other`).
+/// - A value of `from` that is a value of the interface of the body (code of
+///   a caller): the body holds the result too, in its own terms
+///   (`Handlers::gret_up`): a caller of the body checks it. The same holds
+///   for a type that still names a type parameter of the body.
+///
+/// # Errors
+///
+/// The errors of α.
+fn held_results_at(
+    em: &mut Em<'_>,
+    main: NodeId,
+    out: &transfer::CallOut,
+    targs: &[weft_ir::TyId],
+    (at, callee): (Span, &str),
+) -> R {
+    use crate::analysis::summary::HeldResult;
+    let held: Vec<HeldResult> = out
+        .summary
+        .held_results
+        .iter()
+        .filter(|h| !h.from.1)
+        .cloned()
+        .collect();
+    for h in held {
+        let from = h.from.0;
+        let rt = crate::irbuild::subst(em.tys, h.ty, targs);
+        let generic = em.tys.mentions_param(rt);
+        if !(generic || ir_props(em.tys, rt).holds_refs) {
+            continue;
+        }
+        let in_across = |j: u32| h.across.contains(&(j, false));
+        // The values of `across` (all values with `other`); a value that
+        // performs makes the check fail closed.
+        let mut other = h.other;
+        for app in &out.apps {
+            if app.callee_param.is_some_and(|j| j != from && in_across(j))
+                && !app.summary.performs.is_empty()
+            {
+                other = true;
+            }
+        }
+        let crosses = |app: &transfer::Applied| match app.callee_param {
+            Some(j) if j == from => in_across(j),
+            Some(j) => other || in_across(j),
+            None => other,
+        };
+        // The body holds the result too, if the value of `from` is a value of
+        // its interface, or if the type names a type parameter of the body.
+        let ups: Vec<(u32, bool)> = out
+            .apps
+            .iter()
+            .filter(|a| a.callee_param == Some(from) && a.task_run.is_none())
+            .filter_map(|a| a.run.as_ref().map(|r| (r.param, r.capture)))
+            .collect();
+        if !ups.is_empty() {
+            let mut across = BTreeSet::new();
+            let mut up_other = other;
+            for app in out.apps.iter().filter(|a| crosses(a)) {
+                match &app.run {
+                    Some(r) => {
+                        across.insert((r.param, r.capture));
+                    }
+                    None => up_other |= !app.muts.is_empty() || app.code,
+                }
+            }
+            for &k in &ups {
+                em.hx.gret_up.push(HeldResult {
+                    from: k,
+                    ty: rt,
+                    across: across.clone(),
+                    other: up_other,
+                });
+            }
+        }
+        if generic {
+            continue;
+        }
+        // What a value of `from` that the body knows gives back.
+        let mut given = Vec::new();
+        for app in &out.apps {
+            if app.callee_param != Some(from) || app.task_run.is_some() || app.run.is_some() {
+                continue;
+            }
+            let v = crate::analysis::apply::ret_value(&mut em.cx(), &app.summary, &app.sigma, rt)?;
+            given.extend(v.flat().refs);
+        }
+        given.sort();
+        given.dedup();
+        if given.is_empty() {
+            continue;
+        }
+        // What the values that run while the callee holds the result change.
+        let mut changed: Vec<(PlaceId, u32)> = Vec::new();
+        for app in out.apps.iter().filter(|a| crosses(a)) {
+            let root = match app.callee_param {
+                Some(j) if j == from => crate::roots::STORED,
+                Some(j) => crate::roots::fn_arg(j as usize),
+                None => crate::roots::STORED,
+            };
+            changed.extend(app.muts.iter().map(|&(q, _)| (q, root)));
+            if app.code {
+                changed.extend(app.lends.iter().map(|&q| (q, root)));
+            }
+        }
+        changed.sort();
+        changed.dedup();
+        if changed.is_empty() && !other {
+            continue;
+        }
+        let x = em.facts.add_ir_node(at, callee, "held result", "");
+        // The changes of `main` (the footprint of the clauses of a local
+        // handler) are complete only after the clauses
+        // (`super::gret::copy_other`).
+        if other {
+            em.hx.gret_like.push((x, main));
+        }
+        let root = crate::roots::fn_arg(from as usize);
+        em.facts
+            .call_arg
+            .extend(given.iter().map(|&p| (x, p, root)));
+        em.facts
+            .call_mut
+            .extend(changed.iter().map(|&(q, r)| (x, q, r)));
+    }
+    Ok(())
+}
+
+/// The call node `main` stores a result of a `Gret` root behind a place
+/// that is no local of the body: the body holds the result after the node
+/// (`Handlers::gret_puts`, plan stage R0z GENERIC).
+///
+/// The store is in the part `stores` of the callee with σ (`out.stores`), or
+/// it is a store of the summary from an argument that holds such a result
+/// into an argument whose places are no locals of the body (a type argument
+/// that names a type parameter of the body: σ does not give the store).
+///
+/// # Errors
+///
+/// The errors of α.
+fn gret_puts(
+    em: &mut Em<'_>,
+    main: NodeId,
+    st: &State,
+    out: &transfer::CallOut,
+    args: &[Operand],
+) -> R {
+    use crate::analysis::summary::Flow;
+    let grets: BTreeSet<weft_facts::RootId> = em
+        .roots
+        .grets()
+        .filter_map(|(_, p, _, _)| em.facts.places.get(p.index()).map(|i| i.root))
+        .collect();
+    if grets.is_empty() {
+        return Ok(());
+    }
+    let is_gret = |facts: &FnFacts, r: PlaceId| {
+        facts
+            .places
+            .get(r.index())
+            .is_some_and(|i| grets.contains(&i.root))
+    };
+    let mut found = Vec::new();
+    for (q, refs) in &out.stores {
+        if super::gret::outer(em.roots, em.facts, *q) {
+            found.extend(refs.iter().copied().filter(|&r| is_gret(em.facts, r)));
+        }
+    }
+    let body = em.body;
+    for s in &out.summary.stores {
+        let into: Vec<PlaceId> = out
+            .sigma
+            .args
+            .get(s.into as usize)
+            .cloned()
+            .unwrap_or_default();
+        if !into
+            .iter()
+            .any(|&q| super::gret::outer(em.roots, em.facts, q))
+        {
+            continue;
+        }
+        for f in &s.flows {
+            let (Flow::Held(i) | Flow::Into(i) | Flow::Value(i)) = *f;
+            let Some(op) = args.get(i as usize) else {
+                continue;
+            };
+            let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+            found.extend(v.refs.iter().copied().filter(|&r| is_gret(em.facts, r)));
+        }
+    }
+    em.hx.gret_puts.extend(found.into_iter().map(|r| (main, r)));
     Ok(())
 }
 
@@ -4213,6 +4462,9 @@ struct TaskSlot {
     pub twice: bool,
     /// The callee can run the value more than once (`Run::many`).
     pub many: bool,
+    /// `many`, and not only by the worst way of a function with no body
+    /// (`transfer::TaskOf::own_many`).
+    pub own_many: bool,
     /// The tasks of the callee can run the value more than once on one path
     /// (`Run::task_seq`).
     pub seq: bool,
@@ -4304,6 +4556,9 @@ fn item_slots(
             thread: run.how.thread,
             twice: run.how.twice || code_twice,
             many: run.many,
+            own_many: mine
+                .iter()
+                .any(|a| a.task_how.as_ref().is_some_and(|h| h.own_many)),
             seq: run.task_seq,
             via_only: run.via_only,
             foreign: run.how.foreign,
@@ -4339,6 +4594,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
                 thread: false,
                 twice: false,
                 many: false,
+                own_many: false,
                 seq: false,
                 via_only: true,
                 foreign: false,
@@ -4354,6 +4610,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
         x.thread |= how.thread;
         x.twice |= how.twice;
         x.many |= how.many;
+        x.own_many |= how.own_many;
         x.seq |= how.seq;
         x.foreign |= how.foreign;
         x.with.extend(how.with.iter().copied());
@@ -4402,6 +4659,7 @@ fn capture_slots(
             thread: false,
             twice: false,
             many: false,
+            own_many: false,
             seq: false,
             via_only: false,
             foreign: false,
@@ -4419,6 +4677,7 @@ fn capture_slots(
             slot.thread |= how.thread;
             slot.twice |= how.twice;
             slot.many |= how.many;
+            slot.own_many |= how.own_many;
             slot.seq |= how.seq;
             slot.foreign |= how.foreign;
             slot.with.extend(how.with.iter().copied());
@@ -4491,6 +4750,7 @@ fn nested_slots(
             thread: how.thread,
             twice: how.twice,
             many: how.many,
+            own_many: how.own_many,
             seq: how.seq,
             via_only: false,
             foreign: how.foreign,
@@ -4655,7 +4915,7 @@ fn call_tasks(
         // A `once` value of a capture that the closure runs more than once:
         // the run of the closure moves it at `Main`, and the second start
         // uses it (plan stage R0z Z9c-B, part 1).
-        if slot.twice || (slot.many && !slot.foreign) {
+        if slot.twice || slot.own_many || (slot.many && !slot.foreign) {
             for (mb, src) in &slot.once_caps {
                 if let Some(v) = em.base_var(*mb, src)? {
                     em.facts.uses.push((v, d));
@@ -4663,7 +4923,7 @@ fn call_tasks(
             }
         }
         for app in mine {
-            if slot.twice || (slot.many && !slot.foreign) || app.via_twice {
+            if slot.twice || slot.own_many || (slot.many && !slot.foreign) || app.via_twice {
                 for (mb, op) in app
                     .once_args
                     .iter()
@@ -5266,8 +5526,13 @@ fn emit_apps(
                 spans: spans.to_vec(),
                 bases: bases.to_vec(),
             };
+            // A run at the start node of a task of the call (`call_tasks`)
+            // is no `Main` node of the call: the call has no check of its
+            // arguments there, so the run checks the places that the callee
+            // keeps across the task against the changes of the value
+            // (W0312, as for a plain run at `Ret`).
             let kind = match app.kind {
-                crate::analysis::apply::RunKind::Run if n == main => {
+                crate::analysis::apply::RunKind::Run if n == main && em.in_task.is_none() => {
                     crate::analysis::apply::RunKind::RunShared
                 }
                 k => k,
@@ -5532,7 +5797,13 @@ fn emit_apps(
             // Review round 3 of Z9a: a cycle that only the re-entry of a
             // `multi` operation makes is no run again on one path here (the
             // rule of main: one run).
-            let looped = cyclic && crate::analysis::summarize::in_loop(em.p, (em.body, block));
+            // A block after a node that waits at a `multi` operation runs
+            // again after each later `resume` (stage R0zrm P101): that
+            // re-entry is a run again on one path, as a loop is. A block
+            // before the perform is not (`Cycles::after_multi`).
+            let looped = cyclic
+                && (crate::analysis::summarize::in_loop(em.p, (em.body, block))
+                    || em.cycles.after_multi(em.body, block));
             r.seq = (app.again && !app.order && app.seq) || cyclic;
             r.seq_loop = (app.again && !app.order && app.seq_loop) || looped;
             em.runs.push((r, (app.again && !app.order) || cyclic));
@@ -5764,7 +6035,11 @@ fn apps_at_ret(em: &mut Em<'_>, r: NodeId, st: &State, apps: &[transfer::Applied
             store(em, r, *q, refs, at, true, None);
         }
         for (k, v) in &app.rebinds {
-            whole(em, r, st, *k, v);
+            if app.alt {
+                whole_weak(em, r, st, *k, v);
+            } else {
+                whole(em, r, st, *k, v);
+            }
         }
         if app.rebinds.is_empty() || app.summary.late_muts.is_empty() {
             continue;
@@ -7556,10 +7831,8 @@ fn task_start(
     };
     // The frame alone gave the second node: the spawn notes the marker of the
     // stage (`clause::CODE_FRAME`). The program is in scope only if it has no
-    // other reason, and then the check uses the `ir` facts only if they find
-    // an error or the old pipeline accepts the program too (R-SELF-AGREE).
-    // So the frame cannot take the old pipeline from a known gap of the `ir`
-    // facts in another body (review of the stage, `u01`, `u02`).
+    // other reason, and then the check of the `ir` facts decides (plan stage
+    // R0zrm removed the refusal R-SELF-AGREE).
     if second.is_some() && frame && !two_runs(em.p, em.tys, &out.apps, false) {
         crate::analysis::clause::note_pending(super::Unsupported {
             group: crate::irbuild::scope::Group::E,

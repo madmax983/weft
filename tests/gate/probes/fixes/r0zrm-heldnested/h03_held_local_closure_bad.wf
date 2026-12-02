@@ -1,0 +1,10 @@
+// heldnested probe (a hole of both pipelines): a local closure runs the parameter with a slot that holds `v`; the value clears `v` while `a` is live.
+fn y(v: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) {
+    let slot = [v]
+    let r = &slot
+    let a = v.get(0)
+    let c = || f(r)
+    c()
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |sl| sl[0].clear()) }

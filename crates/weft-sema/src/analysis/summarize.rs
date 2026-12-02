@@ -185,9 +185,12 @@ pub fn summarize(
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }
     // How the body runs a value of its interface as a task (plan stage F19):
-    // the places of a parameter only (a caller gives the others).
-    let iface =
-        |q: &PlaceId| place(*q).filter(|ip| matches!(ip.root, IRoot::Param(_) | IRoot::Held(_)));
+    // the places of a parameter and of an `rc` group (a caller gives the
+    // others). A change through an `rc` handle while the task runs is a
+    // change of the group (Phase R removal, RC-RACE).
+    let iface = |q: &PlaceId| {
+        place(*q).filter(|ip| matches!(ip.root, IRoot::Param(_) | IRoot::Held(_) | IRoot::Group(_)))
+    };
     // A run that code of a caller can do on another thread (a value that
     // an unknown function value reaches, `task` with no task of the body):
     // the worst way, as a foreign function.
@@ -678,6 +681,7 @@ fn runs_of(
             many: *many,
             seq: false,
             seq_loop: false,
+            direct_seq: false,
             task_seq: false,
             task: r.task,
             how: super::summary::TaskHow::default(),
@@ -724,6 +728,16 @@ fn runs_of(
         sites.dedup();
         let sites_seq = one_path(ir, &sites);
         x.seq = mine.iter().any(|r| r.seq) || sites_seq;
+        // The same with the run nodes of the body only, not the runs that
+        // code of a caller does (ONCE-a).
+        let mut direct: Vec<(weft_ir::BodyId, weft_ir::BlockId)> = mine
+            .iter()
+            .filter(|r| !r.via_only)
+            .map(|r| (r.body, r.block))
+            .collect();
+        direct.sort();
+        direct.dedup();
+        x.direct_seq = mine.iter().any(|r| r.seq && !r.via_only) || one_path(ir, &direct);
         x.seq_loop = mine.iter().any(|r| r.seq_loop) || sites_seq;
         let mut tasks: Vec<(weft_ir::BodyId, weft_ir::BlockId)> = mine
             .iter()
@@ -1808,19 +1822,14 @@ pub fn closure(
                             | IRoot::CaptureCell(_)
                             | IRoot::CaptureHeld(_)
                             | IRoot::CaptureDeep(_)
+                            | IRoot::Group(_)
                     )
                 })
         };
         apply_hows(&mut out.runs, fv.task_hows, &iface);
         // The tasks that run while the body runs a value of its interface
         // as plain code (stage R0e fix, OR7), as in [`summarize`].
-        apply_during(&mut out.runs, fv.during, &|q: &PlaceId| {
-            iface(q).or_else(|| {
-                closure_place(ir, facts, roots, body, *q, false)
-                    .map(|x| x.0)
-                    .filter(|ip| matches!(ip.root, IRoot::Group(_)))
-            })
-        });
+        apply_during(&mut out.runs, fv.during, &iface);
     }
     out.uses = decl
         .captures

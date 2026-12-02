@@ -1,13 +1,12 @@
-//! The decision of plan stage R0z C10 in `driver::check_pending` (the
-//! refusal R-SELF-AGREE): a program that has full facts only by the self
-//! form is in scope only if the result of the check of the `ir` facts agrees
-//! with the old pipeline when the `ir` facts find no error. Else the program
-//! keeps the fallback of main, and the old pipeline checks it.
+//! The marker forms of plan stages R0z C10, NREF and RCODE-P3 in
+//! `driver::check_pending`: a program that has full facts only by a marker
+//! form is in scope, and the check of its `ir` facts decides. Plan stage
+//! R0zrm removed the refusal R-SELF-AGREE, which kept the fallback of main
+//! where the `ir` facts found no error and the old pipeline rejected.
 
 use std::fs;
 use std::path::Path;
 
-use weft_check::driver::SELF_ACCEPTS;
 use weft_check::{check_source, Checked};
 use weft_sema::{FactGen, Options};
 
@@ -53,7 +52,7 @@ fn errors(c: &Checked) -> Vec<String> {
 }
 
 #[test]
-fn the_self_form_checks_a_program_only_if_the_old_pipeline_agrees() {
+fn the_self_form_checks_a_program_in_scope() {
     // No error in both: the program is in scope.
     for name in ["s01_counter_ok", "s10_runs_g_ok", "s19_local_kept_ok"] {
         let c = checked(name);
@@ -61,58 +60,42 @@ fn the_self_form_checks_a_program_only_if_the_old_pipeline_agrees() {
         assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
     }
     // The self form next to an in-scope hole of main (review round 1 of the
-    // stage): the `ir` facts find no error, and the old pipeline rejects. The
-    // program keeps the fallback of main and the old errors.
+    // stage). The Phase R removal closes the holes f02c, f04d, f14 and f03
+    // in the `ir` facts: the `ir` pipeline rejects each program in scope.
     for (name, want) in [
-        ("h02_self_plus_f04d_bad", vec!["W0312", "W0405"]),
+        ("h01_self_plus_f02c_bad", vec!["W0312"]),
+        ("h02_self_plus_f04d_bad", vec!["W0405"]),
         ("h03_self_plus_f14_bad", vec!["W0312"]),
-        ("h04_self_plus_f03_bad", vec!["W0204", "W0301"]),
+        ("h04_self_plus_f03_bad", vec!["W0301"]),
     ] {
         let c = checked(name);
-        let why = fallback(&c).unwrap_or_else(|| panic!("{name}: in scope"));
-        assert!(why.contains(SELF_ACCEPTS), "{name}: {why}");
-        assert!(why.contains("with no nested slot"), "{name}: {why}");
+        assert_eq!(fallback(&c), None, "{name}");
         assert_eq!(errors(&c), want, "{name}");
     }
-    // Stage ALIASRUN closes the hole f02c: `par` keeps `r` across the task
-    // that runs the pusher of `main`. The `ir` facts find the error, so the
-    // program is in scope and has the W0312 of the `ir` pipeline.
-    let name = "h01_self_plus_f02c_bad";
-    let c = checked(name);
-    assert_eq!(fallback(&c), None, "{name}");
-    assert_eq!(errors(&c), vec!["W0312"], "{name}");
 }
 
-/// The same guard for the marker of plan stage R0z NREF (R-NKAGREE, review
-/// round 2 of the stage): the nested slot of a known value in a body with a
-/// local that is not plain, next to an in-scope hole of main.
+/// The marker of plan stage R0z NREF: the nested slot of a known value in a
+/// body with a local that is not plain, next to an in-scope hole of main.
 #[test]
-fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_agrees() {
+fn the_nested_slot_of_a_known_value_checks_a_program_in_scope() {
     for name in ["a01_ref_across_ok", "a02_g_ref_scope_ok"] {
         let c = checked_in("r0znref", name);
         assert_eq!(fallback(&c), None, "{name}");
         assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
     }
+    // The Phase R removal closes the holes: in scope, rejected.
     for (name, want) in [
-        ("h02_nref_plus_f04d_bad", vec!["W0312", "W0405"]),
+        ("h01_nref_plus_f02c_bad", vec!["W0312"]),
+        ("h02_nref_plus_f04d_bad", vec!["W0405"]),
         ("h03_nref_plus_f14_bad", vec!["W0312"]),
-        ("h04_nref_plus_f03_bad", vec!["W0204", "W0301"]),
+        ("h04_nref_plus_f03_bad", vec!["W0301"]),
     ] {
         let c = checked_in("r0znref", name);
-        let why = fallback(&c).unwrap_or_else(|| panic!("{name}: in scope"));
-        assert!(why.contains(SELF_ACCEPTS), "{name}: {why}");
+        assert_eq!(fallback(&c), None, "{name}");
         assert_eq!(errors(&c), want, "{name}");
     }
-    // Stage ALIASRUN closes the hole f02c: `par` keeps `r` across the task
-    // that runs the pusher of `main`. The `ir` facts find the error, so the
-    // program is in scope and has the W0312 of the `ir` pipeline.
-    let name = "h01_nref_plus_f02c_bad";
-    let c = checked_in("r0znref", name);
-    assert_eq!(fallback(&c), None, "{name}");
-    assert_eq!(errors(&c), vec!["W0312"], "{name}");
     // The twin of row 28 of tier 2: the old pipeline gave a false W0405
-    // there (the join through a tuple, O3-9), so the guard kept the
-    // fallback. Plan stage R0z AGGT fixes the old pipeline (a task handle in
+    // there (the join through a tuple, O3-9). Plan stage R0z AGGT fixes the old pipeline (a task handle in
     // a tuple, a struct or a variant), so both pipelines accept the program,
     // and it is in scope with no error.
     let c = checked_in("r0znref", "a10_tuple_join_and_slot_ok");
@@ -125,12 +108,12 @@ fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_ag
     assert!(errors(&c).is_empty(), "n16: {:?}", errors(&c));
 }
 
-/// The same guard for the marker of plan stage R0z RCODE-P3
-/// (`weft_sema::analysis::clause::CODE_FRAME`, review of the stage): a task
-/// that runs code of a caller again in a clear frame, next to an in-scope
-/// hole of main in another body.
+/// The marker of plan stage R0z RCODE-P3
+/// (`weft_sema::analysis::clause::CODE_FRAME`): a task that runs code of a
+/// caller again in a clear frame, next to an in-scope hole of main in another
+/// body.
 #[test]
-fn the_code_frame_checks_a_program_only_if_the_old_pipeline_agrees() {
+fn the_code_frame_checks_a_program_in_scope() {
     // Rows 93 and 94 of the census and a clean probe: in scope.
     for (dir, name) in [
         ("r0f", "c09_cc_during_ok"),
@@ -142,23 +125,14 @@ fn the_code_frame_checks_a_program_only_if_the_old_pipeline_agrees() {
         assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
     }
     // A clear frame next to the old ir holes `old1` (slot order) and `old2`
-    // (issue #78, item 2): the `ir` facts find no error, the old pipeline
-    // rejects, and each program faults. The program keeps the fallback of
-    // main and the old errors.
+    // (issue #78, item 2), which faults. The Phase R removal closes both
+    // holes in the `ir` facts: in scope, rejected.
     for (name, want) in [
-        (
-            "review_redteam_u01_piggy_old1",
-            vec!["W0312", "W0403", "W0405"],
-        ),
-        (
-            "review_redteam_u02_piggy_old2",
-            vec!["W0312", "W0403", "W0405", "W0405"],
-        ),
+        ("review_redteam_u01_piggy_old1", vec!["W0312"]),
+        ("review_redteam_u02_piggy_old2", vec!["W0405"]),
     ] {
         let c = checked_in("r0zrcode3", name);
-        let why = fallback(&c).unwrap_or_else(|| panic!("{name}: in scope"));
-        assert!(why.contains(SELF_ACCEPTS), "{name}: {why}");
-        assert!(why.contains("more than once"), "{name}: {why}");
+        assert_eq!(fallback(&c), None, "{name}");
         assert_eq!(errors(&c), want, "{name}");
     }
 }

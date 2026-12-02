@@ -1,0 +1,7 @@
+struct S { o: fn(), k: fn() }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let g = |s: S| { let r = &w[0]; let o = s.o; let k = s.k; o(); k(); print(r) }
+    g(S { o: || w.push(3), k: || print(1) })
+}

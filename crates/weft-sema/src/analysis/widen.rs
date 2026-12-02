@@ -153,6 +153,13 @@ pub struct Cycles {
     opens: BTreeMap<(BodyId, BlockId), Vec<BodyId>>,
     /// The clause bodies of the component, with their handled body.
     clauses: BTreeMap<BodyId, BodyId>,
+    /// The blocks that the walk of the spliced graph reaches from the
+    /// successors of a node that can wait at a `multi` operation (a local
+    /// handler or a handler of a caller): a later `resume` runs them again
+    /// on the path of the first run ([`Self::after_multi`], stage R0zrm
+    /// P101). The blocks before such a node are in [`Self::blocks`] too, but
+    /// not here.
+    after: BTreeSet<(BodyId, BlockId)>,
 }
 
 impl Cycles {
@@ -238,6 +245,17 @@ impl Cycles {
             let twice = multi || frames.runs_twice(h);
             if !twice {
                 continue;
+            }
+            if multi {
+                // The re-entry runs the code after each node again, up to
+                // the end of the handled body.
+                let within: BTreeSet<BodyId> = comp
+                    .iter()
+                    .copied()
+                    .filter(|&b| crate::analysis::clause::inside(p, b, hd.handled))
+                    .collect();
+                let after = self.walk(p, &within, frames.reentries(h), false);
+                self.after.extend(after);
             }
             let roots: Vec<BodyId> = hd
                 .clauses
@@ -443,6 +461,10 @@ impl Cycles {
             }
         }
         let inside: BTreeSet<BodyId> = comp.iter().copied().collect();
+        if !code {
+            let after = self.walk(p, &inside, rows, false);
+            self.after.extend(after);
+        }
         for key in self.walk(p, &inside, rows, true) {
             self.insert(key, code);
         }
@@ -520,6 +542,24 @@ impl Cycles {
             }
         }
         true
+    }
+
+    /// True if block `block` of body `body`, or a site of the body, comes
+    /// after a node that can wait at a `multi` operation on a path of the
+    /// spliced graph (`Self::after`, stage R0zrm P101): a later `resume` runs
+    /// it again.
+    pub fn after_multi(&self, body: BodyId, block: BlockId) -> bool {
+        let mut at = (body, block);
+        for _ in 0..=self.site.len() {
+            if self.after.contains(&at) {
+                return true;
+            }
+            match self.site.get(&at.0) {
+                Some(&s) => at = s,
+                None => return false,
+            }
+        }
+        false
     }
 
     /// True if block `block` of body `body`, or a site of the body, is in a

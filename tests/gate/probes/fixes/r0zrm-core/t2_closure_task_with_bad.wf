@@ -1,0 +1,12 @@
+// Phase R removal (hole f04d of the R0z hole report): the closure `k` starts a task that clears `v`, and then the body runs `f` as a task in the same scope. `f` reads `w` and `v` points into `w`: the two tasks race (W0405 at the call). Before the fix the summary of `call_with` did not have the changes of the task of `k`.
+fn call_with(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        let k = || s.spawn(|| v.clear())
+        k()
+        s.spawn(|| f())
+    }
+}
+fn main() / async {
+    let w = [1]
+    call_with(|| print(w.len()), &w) //~ W0405
+}

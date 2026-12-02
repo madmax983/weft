@@ -67,28 +67,21 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// gives the result (alone, or as [`Checked::ir`] next to the check of the
 /// old facts). Else, if the program has the facts of the copies of stage
 /// R0k-c1 (`weft_sema::factgen::Pending::copy`), they check it, and it is in
-/// scope. Else the facts can miss an error, so the old pipeline checks the
-/// program: the scope gets the reason of the fallback.
+/// scope. A program that has full facts only by the marker forms of plan
+/// stages R0z C10, NREF and RCODE-P3 (`weft_sema::factgen::Pending::markers_only`)
+/// is in scope too: its `ir` facts check it.
 ///
-/// A program whose facts with the copies of the callees are not full can
-/// have the facts of the view of the copies of the closure runs (plan stage
-/// R0z C16, `weft_sema::factgen::Pending::weak`). The view is the last
-/// choice: it applies only where the program goes to the old pipeline, so a
-/// program that rule G rejects keeps that result. It checks the program only
-/// if its result agrees with the result of the old pipeline (R-WERR,
-/// [`weak_view`]).
+/// Else, the part view of plan stage R0z Z6 Part C
+/// (`weft_sema::factgen::Pending::part`) checks the program, if it has one.
+/// Else the view of the copies of the closure runs of plan stage R0z C16
+/// (`weft_sema::factgen::Pending::weak`) checks it, if it has one. Else the
+/// facts can miss an error, so the old pipeline checks the program: the
+/// scope gets the reason of the fallback.
 ///
-/// A program that has full facts only by the marker forms of plan stages
-/// R0z C10, NREF and RCODE-P3 (`weft_sema::factgen::Pending::markers_only`:
-/// the self form, the nested slot of a known value, or a clear frame of code
-/// of a caller) is a pending program with
-/// the reason of main. If its `ir` facts find an error, it gets the result
-/// of each pending program. If they find no error, they check it only if the
-/// old pipeline accepts it too (R-SELF-AGREE, [`SELF_ACCEPTS`]).
-/// The part view of plan stage R0z Z6 Part C
-/// (`weft_sema::factgen::Pending::part`) comes first, with the same guard
-/// ([`weak_view`]); a program with the part view has no view of the closure
-/// runs.
+/// The verdict of the `ir` facts and of each view is final. Plan stage
+/// R0zrm (the removal of the old pipeline) removed the guards that asked the
+/// old pipeline to agree first: R-SELF-AGREE for the marker forms, R-WERR
+/// for the views, and the safety net of the rules of Z1.
 ///
 /// The rules of plan stage R0z (Z1) keep two rules here:
 ///
@@ -100,9 +93,7 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 ///    without Z1: each error of its `ir` view is an error of Z1.
 /// 2. An error of Z1 is an error of its own list
 ///    ([`weft_sema::factgen::IrFacts::z1`]), never a diagnostic of the check
-///    with the same code, span and text. For such a program, the errors of
-///    Z1 (and, for rule G, the errors of its view) reject it only if the old
-///    pipeline rejects it too ([`z1_rejects`]).
+///    with the same code, span and text.
 fn check_pending(
     mut analysis: Analysis,
     files: &[SourceFile],
@@ -111,6 +102,15 @@ fn check_pending(
     let z1_on = weft_sema::analysis::clause::z1_on();
     let weak = p.weak.take();
     let part = p.part.take();
+    let in_scope = |mut ir: Checked, mut analysis: Analysis| {
+        for s in [&mut ir.analysis.ir_scope, &mut analysis.ir_scope]
+            .into_iter()
+            .flatten()
+        {
+            s.fallback = None;
+        }
+        (ir, analysis)
+    };
     if let Some(facts) = analysis.ir_facts.take() {
         let z1 = if z1_on { facts.z1 } else { Vec::new() };
         let mut view = analysis.clone();
@@ -121,13 +121,8 @@ fn check_pending(
             // Without Z1 the program goes to the old pipeline.
             let mut ir = check_bodies(view, files);
             add_z1(&mut ir, z1);
-            if !ir.ok() && z1_on && z1_rejects(&analysis, files) {
-                for s in [&mut ir.analysis.ir_scope, &mut analysis.ir_scope]
-                    .into_iter()
-                    .flatten()
-                {
-                    s.fallback = None;
-                }
+            if !ir.ok() && z1_on {
+                let (ir, analysis) = in_scope(ir, analysis);
                 return with_old(ir, analysis, files, p.ir_view);
             }
         } else {
@@ -148,164 +143,36 @@ fn check_pending(
                 return with_old(ir, analysis, files, p.ir_view);
             }
             // Without Z1 the program goes to the old pipeline here.
-            if z1.iter().any(|d| d.severity == Severity::Error) && z1_rejects(&analysis, files) {
+            if z1.iter().any(|d| d.severity == Severity::Error) {
                 add_z1(&mut ir, z1);
+                let (ir, analysis) = in_scope(ir, analysis);
                 return with_old(ir, analysis, files, p.ir_view);
             }
-            // The marker forms of plan stages R0z C10, NREF and RCODE-P3: the facts
-            // are full and find no error. They check the program only if the old pipeline
-            // accepts it too (R-SELF-AGREE).
+            // The marker forms of plan stages R0z C10, NREF and RCODE-P3: the
+            // facts are full and find no error.
             if p.markers_only {
-                if check_bodies(analysis.clone(), files).ok() {
-                    if let Some(s) = analysis.ir_scope.as_mut() {
-                        s.fallback = None;
-                    }
-                    return with_old(ir, analysis, files, p.ir_view);
-                }
-                p.reason = format!("{} ({SELF_ACCEPTS})", p.reason);
+                let (ir, analysis) = in_scope(ir, analysis);
+                return with_old(ir, analysis, files, p.ir_view);
             }
         }
     }
     // The program goes to the old pipeline here. The part view (plan stage
-    // R0z Z6 Part C) checks it in place of the old pipeline, with the guard
-    // of the view of the closure runs (R-WERR, [`weak_view`]). A program with
-    // the part view has no view of the closure runs.
-    if let Some(w) = part {
-        match weak_view(&analysis, files, *w) {
-            Ok(ir) => {
-                if let Some(s) = analysis.ir_scope.as_mut() {
-                    s.fallback = None;
-                }
-                return with_old(ir, analysis, files, p.ir_view);
-            }
-            Err(why) => p.reason = format!("{} ({})", p.reason, part_refusal(why)),
-        }
-    }
-    // The view of the copies of the closure runs (plan stage R0z C16) checks
-    // it in place of the old pipeline, but for the refusal R-WERR.
-    if let Some(w) = weak {
-        match weak_view(&analysis, files, *w) {
-            Ok(ir) => {
-                if let Some(s) = analysis.ir_scope.as_mut() {
-                    s.fallback = None;
-                }
-                return with_old(ir, analysis, files, p.ir_view);
-            }
-            Err(why) => p.reason = format!("{} ({why})", p.reason),
-        }
+    // R0z Z6 Part C) checks it in place of the old pipeline. A program with
+    // the part view has no view of the closure runs. Else the view of the
+    // copies of the closure runs (plan stage R0z C16) checks it.
+    if let Some(w) = part.or(weak) {
+        let mut view = analysis.clone();
+        view.bodies = w.bodies;
+        view.diags = w.diags;
+        view.sigs = w.sigs;
+        let ir = check_bodies(view, files);
+        let (ir, analysis) = in_scope(ir, analysis);
+        return with_old(ir, analysis, files, p.ir_view);
     }
     if let Some(s) = analysis.ir_scope.as_mut() {
         s.fallback = Some(p.reason);
     }
     check_bodies(analysis, files)
-}
-
-/// The text of the refusal R-SELF-AGREE in the reason of a fallback (plan
-/// stage R0z C10, `weft_sema::factgen::Pending::markers_only`).
-///
-/// The program has full facts only by the marker forms (the self form of
-/// C10, the nested slot of a known value of NREF). The check of the `ir`
-/// facts finds no error, but the old pipeline rejects the program. A miss of
-/// the `ir` facts in another body would then be a lost diagnostic (review
-/// round 1 of the stage: the self form next to an in-scope hole of main,
-/// `h01` to `h04`, and the same class of NREF, `fixes/r0znref/h01` to `h04`).
-/// So the program keeps the fallback of main, and the old
-/// pipeline checks it.
-pub const SELF_ACCEPTS: &str =
-    "with the self form or a known value with a nested slot: the facts are full, and the check finds no error, but the old pipeline rejects the program";
-
-/// The text of the refusal R-WERR in the reason of a fallback (plan stage R0z
-/// C16, `weak_view`): the check of the view finds an error, and the old
-/// pipeline accepts the program.
-pub const WEAK_ERROR: &str =
-    "with the copies of the closure runs: the facts are full, and the check finds an error that the old pipeline does not give";
-
-/// The text of the refusal R-WERR in the reason of a fallback (plan stage R0z
-/// C16, `weak_view`): the check of the view finds no error, and the old
-/// pipeline rejects the program.
-pub const WEAK_ACCEPTS: &str =
-    "with the copies of the closure runs: the facts are full, and the check finds no error, but the old pipeline rejects the program";
-
-/// The text of the refusal R-WERR in the reason of a fallback (plan stage R0z
-/// C16, `weak_view`): both checks reject the program, with other errors (by
-/// code and line).
-pub const WEAK_OTHER: &str =
-    "with the copies of the closure runs: the facts are full, and the check finds errors other than the errors of the old pipeline";
-
-/// The text of the refusal R-WERR `why` of `weak_view` for the part view
-/// of plan stage R0z Z6 Part C (`weft_sema::factgen::Pending::part`): the
-/// name of the view is that of the part view.
-pub fn part_refusal(why: &str) -> String {
-    why.replacen(
-        weft_sema::factgen::WEAK_RUNS,
-        weft_sema::factgen::PART_VIEW,
-        1,
-    )
-}
-
-/// The check of the facts `w` of the view of the copies of the closure runs.
-///
-/// The facts come from plan stage R0z C16 (`weft_sema::factgen::Pending::weak`),
-/// for a program that goes to the old pipeline without the view.
-///
-/// The facts of the view are full. The view checks the program only if its
-/// result agrees with the result of the old pipeline: no error and the old
-/// pipeline accepts, or the same errors (by code and line) as the old
-/// pipeline. Else (the refusal R-WERR) the result is the text of the
-/// refusal, and the old pipeline checks the program, as without the view:
-///
-/// - An error that the old pipeline does not give. The facts of the view
-///   have the worst way of code of a caller, which can reject a program that
-///   the old pipeline accepts and that runs with no fault.
-/// - No error where the old pipeline rejects. The facts of the view are the
-///   facts of the `ir` pipeline for each body of the program, so a miss of
-///   the `ir` pipeline in another body (a body that main checks in scope)
-///   would become a lost diagnostic: the program is in the fallback without
-///   the view (review round 1 of the stage, `k01_combo_once_bad`).
-/// - Errors other than the errors of the old pipeline. A true error of the
-///   old pipeline can go, and a false positive of the view can be the only
-///   error (review round 2 of the stage, `d01_lost_w0502_bad`,
-///   `d02_fp_hides_real_bad`, `d05_same_code_moved_bad`).
-fn weak_view(
-    analysis: &Analysis,
-    files: &[SourceFile],
-    w: weft_sema::factgen::IrFacts,
-) -> Result<Checked, &'static str> {
-    let mut view = analysis.clone();
-    view.bodies = w.bodies;
-    view.diags = w.diags;
-    view.sigs = w.sigs;
-    if let Some(s) = view.ir_scope.as_mut() {
-        s.fallback = None;
-    }
-    let ir = check_bodies(view, files);
-    let old = check_bodies(analysis.clone(), files);
-    match (ir.ok(), old.ok()) {
-        (true, true) => Ok(ir),
-        (false, true) => Err(WEAK_ERROR),
-        (true, false) => Err(WEAK_ACCEPTS),
-        (false, false) if error_lines(&ir, files) == error_lines(&old, files) => Ok(ir),
-        (false, false) => Err(WEAK_OTHER),
-    }
-}
-
-/// The errors of check `c`, by code and by unit and line, sorted: the
-/// errors that the gate compares for its class `same`. With no source text
-/// for the unit, the start of the span stands for the line.
-fn error_lines(c: &Checked, files: &[SourceFile]) -> Vec<(Code, usize, usize)> {
-    let mut out: Vec<(Code, usize, usize)> = c
-        .diags
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .map(|d| {
-            let line = files
-                .get(d.unit)
-                .map_or(d.span.lo as usize, |f| f.line(d.span));
-            (d.code, d.unit, line)
-        })
-        .collect();
-    out.sort();
-    out
 }
 
 /// The result of the check `ir` of the `ir` pipeline: alone (`ir_view`),
@@ -329,12 +196,6 @@ fn add_z1(ir: &mut Checked, z1: Vec<Diagnostic>) {
     ir.diags
         .sort_by(|a, b| (a.unit, a.span.lo, &a.code).cmp(&(b.unit, b.span.lo, &b.code)));
     dedup_diags(&mut ir.diags);
-}
-
-/// The safety net of plan stage R0z (Z1): true if the check of the old facts
-/// of `analysis` finds an error. An error of Z1 closes a fallback only then.
-fn z1_rejects(analysis: &Analysis, files: &[SourceFile]) -> bool {
-    !check_bodies(analysis.clone(), files).ok()
 }
 
 /// Runs the production checker on every body of `analysis`, with no `ir`
