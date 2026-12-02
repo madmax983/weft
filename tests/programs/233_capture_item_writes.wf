@@ -1,0 +1,92 @@
+// A closure that runs a captured local that holds only function items
+// (issue #148, more than one write or a reference to the local). The
+// facts take the items that the local can hold where the closure is made.
+effect Log { fn log(m: i64) }
+
+fn rep_log() { log(1) }
+fn nop() { print(2) }
+fn nop2() { print(3) }
+fn look(f: &fn()) { print(4) }
+
+// Two writes before the closure is made, both items perform nothing.
+fn two_writes_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        m = nop2
+        let c = || { m() }
+        c()
+        print(r + 0)
+    }
+}
+
+// A reference to the local: no write goes through it.
+fn ref_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        look(&m)
+        let c = || { m() }
+        c()
+        print(r + 0)
+    }
+}
+
+// The second write gives an item that performs `log`. The type of `m`
+// has the row of `nop`, so the closure gets no capability for `Log`.
+fn two_writes_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        m = rep_log
+        let c = || { m() }
+        c()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A write on one path only.
+fn if_write_bad(b: bool) {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        if b { m = rep_log }
+        let c = || { m() }
+        c()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// A reference to a local that holds an item that performs `log`.
+fn ref_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = rep_log
+        look(&m)
+        let c = || { m() }
+        c()
+        print(r + 0)   //~ W0301
+    }
+}
+
+fn main() {
+    handle Log { fn log(m) { resume(()) } } in {
+        two_writes_ok()
+        ref_ok()
+    }
+}
