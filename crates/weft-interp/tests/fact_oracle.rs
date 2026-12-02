@@ -721,7 +721,7 @@ fn corpus_passes(check: fn(&str) -> Checked) {
             assert!(report.steps > 0, "{name}: no step");
             ran += 1;
         }
-        for t in run_tests(&c, &opts()) {
+        for t in run_tests(&c, &opts()).unwrap() {
             if let Some(m) = &t.message {
                 if m.contains("fact oracle") || m.contains("trace conformance") {
                     bad.push(format!("{name} test `{}`: {m}", t.name));
@@ -741,7 +741,6 @@ fn the_ir_trace_records_each_location_of_each_frame() {
         &c,
         &RunOptions {
             ir_trace: true,
-            engine: weft_interp::Engine::Ir,
             ..RunOptions::default()
         },
     )

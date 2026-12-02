@@ -41,14 +41,13 @@
 //! - A scope body is a code unit of kind [`CodeKind::ScopeBody`]. Its scope
 //!   capability is its parameter: the `Scope` op gives it. `ScopeWait` waits
 //!   for the tasks of the scope. A spawn, a `join` and a `detach` are the
-//!   native methods of the AST compiler (`CallMethod`), with the place of
+//!   native methods of the machine (`CallMethod`), with the place of
 //!   the receiver and the other operands. `fork` is the `Fork` op.
 //!   `sim.run` and `with_timeout` are calls of their native functions.
 //!
 //! The compiler handles each construct of the IR. A program with a body
 //! that has no IR (a type error, an error in a declaration, W0303) gets a
-//! [`Fallback`], and the AST compiler runs it. The checker rejects these
-//! programs.
+//! [`NoIr`], and it does not run. The checker rejects these programs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -65,26 +64,27 @@ use weft_sema::types::{AdtId, IntTy};
 use weft_syntax::ast::{BinOp, Span};
 use weft_syntax::diag::Code as DiagCode;
 
-use crate::code::{CapHold, ClauseSpec, Code, CodeKind, HandleSpec, IrLoc, Op, UnwindStep, VarRef};
-use crate::compile::Compiled;
+use crate::code::{
+    CapHold, ClauseSpec, Code, CodeKind, Compiled, HandleSpec, IrLoc, Op, UnwindStep, VarRef,
+};
 
 /// Why the IR compiler does not compile a program: a body has no IR, or
 /// the IR does not have the shape that the compiler expects (an internal
-/// error). The AST compiler runs the program.
+/// error). The program does not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fallback {
+pub struct NoIr {
     /// The reason.
     pub reason: String,
 }
 
-impl fmt::Display for Fallback {
+impl fmt::Display for NoIr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.reason)
     }
 }
 
 /// The result type of the IR compiler.
-type R<T> = Result<T, Fallback>;
+type R<T> = Result<T, NoIr>;
 
 /// Compiles the IR of each function and each test of a program.
 ///
@@ -93,11 +93,11 @@ type R<T> = Result<T, Fallback>;
 ///
 /// # Errors
 ///
-/// A [`Fallback`] if a body has no IR, or if the IR does not have the shape
+/// A [`NoIr`] if a body has no IR, or if the IR does not have the shape
 /// that the compiler expects.
-pub fn compile_ir(prog: &Program, built: &Built) -> Result<Compiled, Fallback> {
+pub fn compile_ir(prog: &Program, built: &Built) -> Result<Compiled, NoIr> {
     if let Some(b) = built.broken.first() {
-        return Err(Fallback {
+        return Err(NoIr {
             reason: format!("the IR breaks a rule of the verifier: {b}"),
         });
     }
@@ -108,12 +108,12 @@ pub fn compile_ir(prog: &Program, built: &Built) -> Result<Compiled, Fallback> {
                 names.insert(*id, e.name.clone());
             }
             Outcome::NoIr(n) => {
-                return Err(Fallback {
+                return Err(NoIr {
                     reason: format!("`{}` has no IR: {}", e.name, n.reason()),
                 })
             }
             Outcome::Unsupported(u) => {
-                return Err(Fallback {
+                return Err(NoIr {
                     reason: format!("`{}` has no IR: {}", e.name, u.construct.name()),
                 })
             }
@@ -284,8 +284,8 @@ fn view_of(p: &weft_ir::Program, body: BodyId, l: LocalId) -> Option<ClosureId> 
     }
 }
 
-fn internal(name: &str, msg: &str) -> Fallback {
-    Fallback {
+fn internal(name: &str, msg: &str) -> NoIr {
+    NoIr {
         reason: format!("internal: `{name}`: {msg}"),
     }
 }

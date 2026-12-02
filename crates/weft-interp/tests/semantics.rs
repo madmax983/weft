@@ -69,7 +69,7 @@ fn main_gets_env_capabilities() {
 #[test]
 fn test_blocks_run_and_report() {
     let c = checked_ok("test \"one\" { print(1) }\ntest \"two\" { assert 1 == 2 }\n");
-    let ts = run_tests(&c, &opts(0));
+    let ts = run_tests(&c, &opts(0)).unwrap();
     assert_eq!(ts.len(), 2);
     assert!(ts[0].passed);
     assert_eq!(ts[0].outcome.stdout, "1\n");
@@ -147,23 +147,11 @@ fn integer_overflow_and_division_by_zero_are_errors() {
 fn unsigned_underflow_is_an_error() {
     let src = "struct C { n: u64 }\nfn main() {\n let c = C { n: 1 }\n c.n -= 1\n print(c.n)\n c.n -= 1\n}";
     let e = run(src, &opts(0)).unwrap_err();
-    // The IR engine (the default from plan stage C3) checks the result of
-    // the operation against the integer type (`docs/ir.md` 5.7); the AST
-    // engine checks the field.
+    // The IR engine checks the result of the operation against the integer
+    // type (`docs/ir.md` 5.7).
     assert!(
         e.message
             .contains("integer underflow: -1 does not fit in `u64`"),
-        "{e}"
-    );
-    assert_eq!(e.outcome.stdout, "0\n");
-    let ast = RunOptions {
-        engine: weft_interp::Engine::Ast,
-        ..opts(0)
-    };
-    let e = run(src, &ast).unwrap_err();
-    assert!(
-        e.message
-            .contains("unsigned underflow: field `n` would be -1"),
         "{e}"
     );
     assert_eq!(e.outcome.stdout, "0\n");
@@ -595,7 +583,7 @@ fn step_limit_stops_a_loop() {
 fn design_doc_simulation_test_passes() {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/10_sim.wf");
     let c = checked_ok(&fs::read_to_string(p).unwrap());
-    let ts = run_tests(&c, &opts(0));
+    let ts = run_tests(&c, &opts(0)).unwrap();
     assert_eq!(ts.len(), 1);
     assert!(ts[0].passed, "{:?}", ts[0].message);
     let t = &ts[0].outcome.trace;
@@ -612,8 +600,8 @@ fn design_doc_simulation_test_passes() {
 fn simulation_replaces_root_handlers() {
     let src = "test \"r\" {\n sim.run(seed: 5) {\n let a = random()\n sleep(2.s)\n print(a % 1000, Clock.now())\n }\n}";
     let c = checked_ok(src);
-    let first = run_tests(&c, &opts(0));
-    let other = run_tests(&c, &opts(123));
+    let first = run_tests(&c, &opts(0)).unwrap();
+    let other = run_tests(&c, &opts(123)).unwrap();
     assert!(first[0].passed);
     // The simulation seed, not the run seed, gives the random values.
     assert_eq!(first[0].outcome.stdout, other[0].outcome.stdout);
@@ -622,7 +610,7 @@ fn simulation_replaces_root_handlers() {
     let six = five.replace("seed: 5", "seed: 6");
     let c6 = checked_ok(&six);
     assert_ne!(
-        run_tests(&c6, &opts(0))[0].outcome.stdout,
+        run_tests(&c6, &opts(0)).unwrap()[0].outcome.stdout,
         first[0].outcome.stdout
     );
 }
@@ -630,7 +618,7 @@ fn simulation_replaces_root_handlers() {
 #[test]
 fn simulation_runs_tasks_on_virtual_time() {
     let c = checked_ok(&program("sim"));
-    let ts = run_tests(&c, &opts(0));
+    let ts = run_tests(&c, &opts(0)).unwrap();
     let t = ts
         .iter()
         .find(|t| t.name == "tasks in a simulation")
@@ -663,10 +651,10 @@ mod ir_ops {
     use std::collections::BTreeSet;
     use std::rc::Rc;
 
+    use weft_interp::code::Compiled;
     use weft_interp::code::{
         CapHold, ClauseSpec, Code, CodeKind, HandleSpec, Op, UnwindStep, VarRef,
     };
-    use weft_interp::compile::{Compiler, Exports};
     use weft_interp::runtime::Runtime;
     use weft_interp::{run_runtime_main, RunOptions, RunOutcome, RuntimeError};
     use weft_sema::program::ItemRef;
@@ -687,9 +675,12 @@ mod ir_ops {
     /// The id of the first code unit that `run_units` adds.
     fn first_extra_unit() -> usize {
         let a = weft_sema::analyze_source(SRC, Options::default()).unwrap();
-        Compiler::compile(&a.program, &a.sigs, &Exports::default())
-            .codes
-            .len()
+        compiled(&a).codes.len()
+    }
+
+    /// The code of the IR compiler for the analysis `a`.
+    fn compiled(a: &weft_sema::Analysis) -> Compiled {
+        weft_interp::compile_ir::compile_ir(&a.program, &weft_sema::irbuild::build(a)).unwrap()
     }
 
     /// A closure code unit with hand-made code and `params` parameters.
@@ -736,7 +727,7 @@ mod ir_ops {
         extra: Vec<Code>,
     ) -> Result<RunOutcome, RuntimeError> {
         let a = weft_sema::analyze_source(SRC, Options::default()).unwrap();
-        let mut compiled = Compiler::compile(&a.program, &a.sigs, &Exports::default());
+        let mut compiled = compiled(&a);
         let Some(ItemRef::Fn(f)) = a.program.mods[a.program.root].items.get("main").copied() else {
             panic!("no main");
         };
@@ -1363,28 +1354,19 @@ mod ir_ops {
 // ---------------------------------------------------------------------------
 
 /// Runs the unchecked program `src` on the IR engine with the oracle checks.
-/// Returns the output and the error message, if any.
+/// Returns the output and the error message, if any. The program must have
+/// IR.
 fn run_ir_unchecked(src: &str) -> (String, Option<String>) {
-    run_unchecked(src, weft_interp::Engine::Ir)
-}
-
-/// Runs the unchecked program `src` on `engine` with the oracle checks.
-/// Returns the output and the error message, if any.
-fn run_unchecked(src: &str, engine: weft_interp::Engine) -> (String, Option<String>) {
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
     let o = RunOptions {
         max_steps: Some(1_000_000),
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
     match run_analysis_main(&a, &o) {
-        Ok(out) => {
-            assert_eq!(out.fallback, None);
-            (out.stdout, None)
-        }
+        Ok(out) => (out.stdout, None),
         Err(e) => {
-            assert_eq!(e.outcome.fallback, None);
+            assert_ne!(e.kind, weft_interp::ErrorKind::NoIr, "{}", e.message);
             (e.outcome.stdout.clone(), Some(e.message))
         }
     }
@@ -1458,7 +1440,7 @@ struct H { t: Two }
 fn flip(h: &H) -> i32 / mut(h.t) { h.t = Two.B(Other { b: 1000 }); 0 }
 fn mkh() -> H { H { t: Two.A(ent(1)) } }
 ";
-    let ir_only = [
+    let payload = [
         // a15: a match binds `x` into the payload, an argument flips it.
         "fn main() { let h = mkh(); let r = &h.t; match r { Two.A(x) => print(x.plus(flip(&h))), Two.B(o) => {} } }",
         // b07: a returned reference into the payload, then a flip.
@@ -1469,26 +1451,19 @@ fn mkh() -> H { H { t: Two.A(ent(1)) } }
         "fn main() { let h = mkh(); let x = h.t.A.me(0); h = mkh(); print(x.hp) }",
         // An enum in an element of a `Vec`.
         "fn main() { let v = Vec.new(); v.push(Two.A(ent(1))); let x = v[0].A.me(0); v[0] = Two.B(Other { b: 1000 }); print(x.hp) }",
-    ];
-    // A match through a reference binds by reference on both engines.
-    let both = [
+        // A match through a reference binds by reference.
         "fn main() { let h = mkh(); let r = &h.t; match r { Two.A(x) => { let n = flip(&h); print(x.hp + n) }, Two.B(o) => {} } }",
         "fn main() { let o = Some(ent(1)); let r = &o; match r { Some(x) => { o = None; print(x.hp) }, None => {} } }",
     ];
-    let engines = [weft_interp::Engine::Ast, weft_interp::Engine::Ir];
-    let runs = ir_only
-        .iter()
-        .map(|b| (*b, weft_interp::Engine::Ir))
-        .chain(both.iter().flat_map(|b| engines.map(|e| (*b, e))));
-    for (b, e) in runs {
-        let (out, err) = run_unchecked(&format!("{head}{b}"), e);
-        assert_eq!(out, "", "{e:?} {b}");
+    for b in payload {
+        let (out, err) = run_ir_unchecked(&format!("{head}{b}"));
+        assert_eq!(out, "", "{b}");
         let err = err.unwrap_or_default();
         assert!(
             err.contains("oracle:")
                 && err.contains("an enum value")
                 && err.contains("(a dangling reference)"),
-            "{e:?} {b}: {err}"
+            "{b}: {err}"
         );
     }
 }
@@ -1525,9 +1500,7 @@ fn mkh() -> H { H { t: Two.A(Entity { hp: 1 }) } }
         ),
     ];
     for (g, want) in good {
-        for e in [weft_interp::Engine::Ast, weft_interp::Engine::Ir] {
-            let (out, err) = run_unchecked(&format!("{head}{g}"), e);
-            assert_eq!((out.as_str(), err), (want, None), "{e:?} {g}");
-        }
+        let (out, err) = run_ir_unchecked(&format!("{head}{g}"));
+        assert_eq!((out.as_str(), err), (want, None), "{g}");
     }
 }

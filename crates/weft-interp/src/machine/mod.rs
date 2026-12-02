@@ -173,9 +173,6 @@ pub enum Frame {
 /// An index into the simulations of a run.
 pub type SimId = usize;
 
-/// The number of simulated workers of `sim.run` when the call gives none.
-pub const SIM_WORKERS: usize = 4;
-
 /// A simulation: the root handlers that `sim.run` gives its body (ADR 0010).
 ///
 /// A task is in the simulation of the nearest `Sim` frame on its stack, else
@@ -416,7 +413,10 @@ impl<'r, 'a> Machine<'r, 'a> {
                     None,
                 )
             }
-            (None, true) => (None, Some("the AST compiler runs the program".to_string())),
+            (None, true) => (
+                None,
+                Some("the run has no facts of the `ir` pipeline".to_string()),
+            ),
             _ => (None, None),
         };
         Self {
@@ -468,7 +468,6 @@ impl<'r, 'a> Machine<'r, 'a> {
             trace: self.trace.clone(),
             leaked_rc: self.heap.leaked_rc(),
             blocking_calls: self.blocking_calls,
-            fallback: None,
             ir_trace: self.ir_trace.clone(),
             fact_oracle: self.opts.fact_oracle.then(|| {
                 self.facts.as_ref().map_or_else(

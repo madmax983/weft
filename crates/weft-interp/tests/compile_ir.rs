@@ -1,14 +1,11 @@
-//! The IR engine (`--engine=ir`, plan stages I1 to I4, `docs/ir.md` 8.1).
+//! The IR engine (plan stages I1 to I4, `docs/ir.md` 8.1).
 //!
 //! The IR compiler compiles each program that has IR. A program with a body
-//! that has no IR (a type error, an error in a declaration, W0303) falls
-//! back to the AST compiler, and the outcome tells why. The checker rejects
+//! that has no IR (a type error, an error in a declaration, W0303) does not
+//! run: the run error has the kind `NoIr` and tells why. The checker rejects
 //! these programs. The tests here check:
 //!
-//! - each interpreter program gives its `.out` with the IR engine, and only
-//!   the programs with no IR fall back;
-//! - each program of the static corpus with a `main` or tests gives the same
-//!   output with the two engines;
+//! - each interpreter program has IR and gives its `.out`;
 //! - the expected changes of `docs/ir.md` 8.3: choice A (5.1.1, probes p1,
 //!   p2 and p9) and the end of the tail temporaries of a loop body at each
 //!   iteration (5.1.2, probe p24);
@@ -21,27 +18,20 @@
 //!   local (5.1.7), a `multi` resume copies the cells of the handled body and
 //!   shares the cells of the site, and a perform through a capability finds
 //!   the handler of the capability (5.24 to 5.27);
-//! - scopes, tasks, `fork`, `sim.run` and `with_timeout` (5.29 to 5.31) give
-//!   the output of the AST engine, and a task has the same `stealable` mark.
+//! - scopes, tasks, `fork`, `sim.run` and `with_timeout` (5.29 to 5.31) run,
+//!   and a task has the `stealable` mark of the checker.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use weft_interp::code::{CodeKind, Op, VarRef};
 use weft_interp::compile_ir::compile_ir;
-use weft_interp::{run_main, run_tests, Engine, RunOptions, RunOutcome, TraceEvent};
+use weft_interp::{run_main, run_tests, ErrorKind, RunOptions, RunOutcome, TraceEvent};
 use weft_ir::CaptureMode;
 use weft_sema::Options;
-
-/// The interpreter programs with a body that has no IR. The AST compiler
-/// runs them; each other program runs on the IR engine. W0118 is not a
-/// type error (plan stage F7): `interrupt_nested_unwind` runs on the IR
-/// engine.
-const NO_IR: &[&str] = &[];
 
 fn directive<'s>(src: &'s str, key: &str) -> Option<&'s str> {
     src.lines()
@@ -65,8 +55,9 @@ fn stem(p: &Path) -> String {
 }
 
 /// Runs one interpreter program as `tests/programs.rs` does. Returns the
-/// output text and the reason of a fallback.
-fn run_program(path: &Path, engine: Engine) -> (String, Option<String>) {
+/// output text as the `.out` file has it, or the error if the program has
+/// no IR.
+fn run_program(path: &Path) -> Result<String, String> {
     let src = fs::read_to_string(path).unwrap();
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     let options = Options::from_markers(&src);
@@ -77,26 +68,20 @@ fn run_program(path: &Path, engine: Engine) -> (String, Option<String>) {
         max_steps: Some(5_000_000),
         no_runtime,
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
     let mut out = String::new();
-    let fallback;
     if checked.analysis.program.tests.is_empty() {
+        // The `.out` file has the output; `tests/programs.rs` checks the
+        // error and the counters.
         let outcome = match run_main(&checked, &opts) {
             Ok(o) => o,
-            Err(e) => {
-                let o = *e.outcome.clone();
-                writeln!(out, "error: {e}").unwrap();
-                o
-            }
+            Err(e) if e.kind == ErrorKind::NoIr => return Err(e.message),
+            Err(e) => *e.outcome,
         };
-        fallback = outcome.fallback.clone();
-        out.insert_str(0, &outcome.stdout);
-        let _ = writeln!(out, "leaked {}", outcome.leaked_rc);
+        out.push_str(&outcome.stdout);
     } else {
-        let ts = run_tests(&checked, &opts);
-        fallback = ts.first().and_then(|t| t.outcome.fallback.clone());
+        let ts = run_tests(&checked, &opts).map_err(|e| e.message)?;
         for t in ts {
             out.push_str(&t.outcome.stdout);
             match t.message {
@@ -105,31 +90,29 @@ fn run_program(path: &Path, engine: Engine) -> (String, Option<String>) {
             }
         }
     }
-    (out, fallback)
+    Ok(out)
 }
 
-/// The output of the AST engine: the `.out` file of the program, as
-/// `run_program` writes it.
+/// The `.out` file of the program, as `run_program` writes it.
 fn expected(path: &Path) -> String {
-    run_program(path, Engine::Ast).0
+    fs::read_to_string(path.with_extension("out")).unwrap()
 }
 
 #[test]
 fn each_interpreter_program_gives_its_output_with_the_ir_engine() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
     let mut failures = String::new();
-    let mut fell_back = BTreeSet::new();
     let mut count = 0;
     for path in programs(&dir) {
         count += 1;
         let name = stem(&path);
-        let (out, fallback) = run_program(&path, Engine::Ir);
-        if let Some(why) = fallback {
-            if !why.contains("has no IR") {
-                let _ = writeln!(failures, "{name}: falls back: {why}");
+        let out = match run_program(&path) {
+            Ok(out) => out,
+            Err(e) => {
+                let _ = writeln!(failures, "{name}: {e}");
+                continue;
             }
-            fell_back.insert(name.clone());
-        }
+        };
         let want = expected(&path);
         if out != want {
             let _ = write!(
@@ -139,47 +122,6 @@ fn each_interpreter_program_gives_its_output_with_the_ir_engine() {
         }
     }
     assert_eq!(count, 62, "the number of interpreter programs");
-    let want: BTreeSet<String> = NO_IR.iter().map(|s| (*s).to_string()).collect();
-    assert_eq!(fell_back, want, "the programs with no IR");
-    assert!(failures.is_empty(), "{failures}");
-}
-
-/// The corpus programs whose output differs between the engines by design.
-/// `164_branch_temporaries`: the temporaries of a branch end before the
-/// join on the IR engine (`docs/ir.md` 5.12, 8.3), so `main` reads a freed
-/// cell there (the engine ledger has the class `branch-temps`).
-const ENGINE_DIFFERENCES: [&str; 1] = ["164_branch_temporaries"];
-
-#[test]
-fn each_program_of_the_corpus_gives_the_same_output_with_both_engines() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs");
-    let mut failures = String::new();
-    let mut ran = 0;
-    for path in programs(&dir) {
-        let src = fs::read_to_string(&path).unwrap();
-        if !src.contains("fn main(") && !src.lines().any(|l| l.starts_with("test ")) {
-            continue;
-        }
-        let name = stem(&path);
-        let (out, fallback) = run_program(&path, Engine::Ir);
-        if let Some(why) = fallback {
-            // Only a program with no IR falls back. The checker rejects it.
-            assert!(why.contains("has no IR"), "{name}: {why}");
-            continue;
-        }
-        ran += 1;
-        let want = expected(&path);
-        let differs = ENGINE_DIFFERENCES.contains(&name.as_str());
-        if differs && out == want {
-            let _ = writeln!(failures, "{name}: the engines give the same output now");
-        } else if !differs && out != want {
-            let _ = write!(
-                failures,
-                "{name}: output differs\n--- ast\n{want}--- ir\n{out}"
-            );
-        }
-    }
-    assert!(ran >= 20, "the IR engine runs only {ran} corpus programs");
     assert!(failures.is_empty(), "{failures}");
 }
 
@@ -189,12 +131,11 @@ fn checked(src: &str) -> weft_check::Checked {
     c
 }
 
-fn run_with(src: &str, engine: Engine) -> RunOutcome {
+fn run_with(src: &str) -> RunOutcome {
     let c = checked(src);
     let opts = RunOptions {
         max_steps: Some(1_000_000),
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
     match run_main(&c, &opts) {
@@ -203,13 +144,12 @@ fn run_with(src: &str, engine: Engine) -> RunOutcome {
     }
 }
 
-/// Runs the unchecked program `src` with `engine`: the checker can reject
-/// it (the probes of choice A read a place that a later operand changes).
-fn run_unchecked(src: &str, engine: Engine) -> RunOutcome {
+/// Runs the unchecked program `src`: the checker can reject it (the probes
+/// of choice A read a place that a later operand changes).
+fn run_unchecked(src: &str) -> RunOutcome {
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
     let opts = RunOptions {
         max_steps: Some(1_000_000),
-        engine,
         ..RunOptions::default()
     };
     match weft_interp::run_analysis_main(&a, &opts) {
@@ -218,33 +158,18 @@ fn run_unchecked(src: &str, engine: Engine) -> RunOutcome {
     }
 }
 
-/// Plan stage C3: the IR engine is the default. `--engine=ast` stays behind
-/// its flag until plan stage R4.
-#[test]
-fn the_ir_engine_is_the_default() {
-    assert_eq!(RunOptions::default().engine, Engine::Ir);
-    assert_eq!(Engine::default(), Engine::Ir);
-    let src = "fn main() {\n let x = 1\n let y = x + { x = 5; 1 }\n print(y)\n}";
-    let c = weft_check::check_source("t.wf", src, Options::default());
-    let o = run_main(&c, &RunOptions::default()).unwrap();
-    assert_eq!(o.fallback, None);
-    assert_eq!(o.stdout, "2\n");
-}
-
 #[test]
 fn an_operand_is_read_where_it_is_written() {
     // Choice A (`docs/ir.md` 5.1.1, probe p1): the IR reads `x` before the
-    // block changes it. The AST engine reads it after the block.
+    // block changes it.
     let src = "fn main() {\n let x = 1\n let y = x + { x = 5; 1 }\n print(y)\n}";
-    let ir = run_unchecked(src, Engine::Ir);
-    assert_eq!(ir.fallback, None);
+    let ir = run_unchecked(src);
     assert_eq!(ir.stdout, "2\n");
-    assert_eq!(run_unchecked(src, Engine::Ast).stdout, "6\n");
 }
 
 /// Runs probe `name` of `tests/gate/probes/ir/probes` with the oracle checks.
 /// Returns the output and the error message, if any.
-fn probe(name: &str, engine: Engine) -> (String, Option<String>) {
+fn probe(name: &str) -> (String, Option<String>) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/ir/probes")
         .join(format!("{name}.wf"));
@@ -253,16 +178,12 @@ fn probe(name: &str, engine: Engine) -> (String, Option<String>) {
     let opts = RunOptions {
         max_steps: Some(1_000_000),
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
     match weft_interp::run_analysis_main(&a, &opts) {
-        Ok(o) => {
-            assert_eq!(o.fallback, None);
-            (o.stdout, None)
-        }
+        Ok(o) => (o.stdout, None),
         Err(e) => {
-            assert_eq!(e.outcome.fallback, None);
+            assert_ne!(e.kind, ErrorKind::NoIr, "{}", e.message);
             (e.outcome.stdout.clone(), Some(e.message))
         }
     }
@@ -272,39 +193,23 @@ fn probe(name: &str, engine: Engine) -> (String, Option<String>) {
 fn a_reference_is_read_before_a_later_operand_changes_its_place() {
     // Choice A (`docs/ir.md` 8.3, probes p2 and p9): the IR reads `r.hp`
     // before the block pushes to `v`, so the read is not through a dangling
-    // reference. The AST engine reads it after the push, and the oracle
-    // stops it.
-    assert_eq!(
-        probe("p2_late_operand_ref", Engine::Ir),
-        ("2\n".into(), None)
-    );
-    assert_eq!(probe("p9_print_late", Engine::Ir), ("1 1\n".into(), None));
-    for p in ["p2_late_operand_ref", "p9_print_late"] {
-        let (_, e) = probe(p, Engine::Ast);
-        assert!(e.unwrap().contains("dangling"), "{p}");
-    }
+    // reference.
+    assert_eq!(probe("p2_late_operand_ref"), ("2\n".into(), None));
+    assert_eq!(probe("p9_print_late"), ("1 1\n".into(), None));
 }
 
 #[test]
 fn a_tail_temporary_of_a_loop_body_ends_at_each_iteration() {
     // `docs/ir.md` 5.1.2 (probe p24): the `Rc` of `&Rc.new(i)` in the tail
-    // of the loop body ends at the end of its iteration. The AST engine ends
-    // it at the end of the loop.
+    // of the loop body ends at the end of its iteration.
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/ir/probes/p24_loop_tail_temp.wf");
     let src = fs::read_to_string(path).unwrap();
-    let ir = run_with(&src, Engine::Ir);
-    assert_eq!(ir.fallback, None);
+    let ir = run_with(&src);
     assert_eq!(
         ir.stdout,
         "iteration 1 previous tail temp alive: false\n\
          iteration 2 previous tail temp alive: false\n\
-         after loop: false\n"
-    );
-    assert_eq!(
-        run_with(&src, Engine::Ast).stdout,
-        "iteration 1 previous tail temp alive: true\n\
-         iteration 2 previous tail temp alive: true\n\
          after loop: false\n"
     );
 }
@@ -314,7 +219,7 @@ fn a_borrow_of_plain_data_runs_clean_under_the_oracle() {
     // `docs/ir.md` 5.10: a borrow of plain data borrows a promoted temporary.
     // `temp_copy` is the function of `tests/programs/32_temporaries.wf`. In a
     // loop each `Live` makes a new cell: the reference of each iteration
-    // keeps its own value, as on the AST engine.
+    // keeps its own value.
     let src = "struct P { x: u64, y: u64 }\n\
         fn mkp() -> P { P { x: 1, y: 2 } }\n\
         fn temp_copy() {\n    let r = &1\n    print(r)\n}\n\
@@ -328,26 +233,22 @@ fn a_borrow_of_plain_data_runs_clean_under_the_oracle() {
             while i < 2 { let r = &(0, 0); r.0 += 1; print(r.0); i += 1 }\n}\n\
         fn main() { temp_copy(); in_branch(true); field_path(); in_loop(); write_through() }\n";
     let want = "1\n5\n1\n1\n3\n1\n1\n";
-    let ir = run_with(src, Engine::Ir);
-    assert_eq!(ir.fallback, None);
+    let ir = run_with(src);
     assert_eq!(ir.stdout, want);
-    assert_eq!(run_with(src, Engine::Ast).stdout, want);
 }
 
 #[test]
 fn a_handler_runs_on_the_ir_engine() {
     let src = "effect Ask { fn ask() -> u64 }\n\
         fn main() {\n let v = handle Ask { fn ask() { resume(4) } } in { ask() + 1 }\n print(v)\n}";
-    let o = run_with(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(src);
     assert_eq!(o.stdout, "5\n");
 }
 
 #[test]
 fn a_scope_runs_on_the_ir_engine() {
     let src = "fn main() / async {\n let v = scope { s =>\n let t = s.spawn(|| 4)\n t.join() + 1\n }\n print(v)\n}";
-    let o = run_with(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(src);
     assert_eq!(o.stdout, "5\n");
     // The scope body is a code unit of its own: it waits for its tasks.
     let code = compiled(src);
@@ -361,17 +262,20 @@ fn a_scope_runs_on_the_ir_engine() {
 }
 
 #[test]
-fn a_program_with_no_ir_falls_back_and_says_why() {
+fn a_program_with_no_ir_does_not_run_and_says_why() {
     // `steal` moves through a reference (W0303): it has no IR. The checker
-    // rejects the program; the AST compiler runs it.
+    // rejects the program. Plan stage R4 removed the AST engine, which ran
+    // it, so the run stops with an error of kind `NoIr`.
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs");
-    let (_, why) = run_program(&dir.join("12_aliasing.wf"), Engine::Ir);
-    let why = why.expect("the IR engine falls back");
-    assert!(why.contains("`steal` has no IR"), "{why}");
+    let why = run_program(&dir.join("12_aliasing.wf")).expect_err("no IR");
+    assert!(
+        why.starts_with("the program has no IR: ") && why.contains("`steal` has no IR"),
+        "{why}"
+    );
 }
 
 #[test]
-fn each_task_golden_gives_the_output_of_the_ast_engine() {
+fn each_task_golden_runs_with_no_fault() {
     // The golden programs of the IR builder for scopes and tasks
     // (`docs/ir.md` 5.29 to 5.31). Each one gets a `main` that calls its
     // functions, if it has none.
@@ -394,9 +298,8 @@ fn each_task_golden_gives_the_output_of_the_ast_engine() {
     ];
     for (name, main) in extra {
         let src = format!("{}\n{main}\n", golden(name));
-        let ir = run_oracle(&src, Engine::Ir);
-        assert_eq!(ir, run_oracle(&src, Engine::Ast), "{name}");
-        assert_eq!(ir.1, None, "{name}");
+        let (_, e) = run_oracle(&src);
+        assert_eq!(e, None, "{name}");
     }
     // A spawn in statement position: the scope keeps the result.
     let src = format!(
@@ -406,7 +309,7 @@ fn each_task_golden_gives_the_output_of_the_ast_engine() {
     .replace("fn main(c: bool)", "fn run(c: bool)")
     .replace("main(true); main(false)", "run(true); run(false)")
     .replace("fn go()", "fn main()");
-    assert_eq!(run_oracle(&src, Engine::Ir), ("1\n".to_string(), None));
+    assert_eq!(run_oracle(&src), ("1\n".to_string(), None));
 }
 
 #[test]
@@ -414,18 +317,14 @@ fn sim_run_gives_its_body_the_workers_of_the_call() {
     // `docs/ir.md` 5.30: `workers` is 4 when the call leaves it out.
     let src = golden("sim_run");
     let a = weft_sema::analyze_source(&src, Options::default()).unwrap();
-    let opts = |engine| RunOptions {
+    let opts = RunOptions {
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
-    let ir = weft_interp::run_analysis_tests(&a, &opts(Engine::Ir));
-    let ast = weft_interp::run_analysis_tests(&a, &opts(Engine::Ast));
+    let ir = weft_interp::run_analysis_tests(&a, &opts).unwrap();
     assert_eq!(ir.len(), 2);
-    for (i, t) in ir.iter().zip(&ast) {
-        assert_eq!(i.outcome.fallback, None);
+    for i in &ir {
         assert!(i.passed, "{}: {:?}", i.name, i.message);
-        assert_eq!(i, t);
     }
 }
 
@@ -437,18 +336,15 @@ fn a_with_timeout_block_that_passes_its_deadline_aborts() {
         fn main() / io {\n\
         let r = handle Fail { fn fail(msg) { print(\"failed: {msg}\"); 0 } } in {\n\
         with_timeout(1.s) { slow() } + 1\n }\n print(r)\n}";
-    let o = run_with(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
-    assert_eq!(o.stdout, run_with(src, Engine::Ast).stdout);
+    let o = run_with(src);
     assert_eq!(o.stdout, "failed: timeout\n0\n");
 }
 
 #[test]
 fn a_task_of_the_ir_engine_has_the_stealable_mark_of_the_checker() {
     // The checker names a task by the span of its closure argument; the IR
-    // engine finds the span in the spawn site (`docs/ir.md` 5.29). The two
-    // engines start the same tasks, with the same `stealable` marks. The
-    // preemption points are not the same: the IR engine runs more ops.
+    // engine finds the span in the spawn site (`docs/ir.md` 5.29). The run
+    // gives the `.out` of the program, and `steal` has a stealable task.
     fn spawns(o: &RunOutcome) -> Vec<(usize, usize, bool)> {
         o.trace
             .iter()
@@ -467,18 +363,16 @@ fn a_task_of_the_ir_engine_has_the_stealable_mark_of_the_checker() {
     for name in ["steal", "fork", "scope_join"] {
         let src = fs::read_to_string(dir.join(format!("{name}.wf"))).unwrap();
         let c = checked(&src);
-        let opts = |engine| RunOptions {
+        let opts = RunOptions {
             workers: 4,
             max_steps: Some(1_000_000),
             oracle: true,
-            engine,
             ..RunOptions::default()
         };
-        let ir = run_main(&c, &opts(Engine::Ir)).unwrap();
-        let ast = run_main(&c, &opts(Engine::Ast)).unwrap();
-        assert_eq!(ir.fallback, None, "{name}");
-        assert_eq!(ir.stdout, ast.stdout, "{name}");
-        assert_eq!(spawns(&ir), spawns(&ast), "{name}");
+        let ir = run_main(&c, &opts).unwrap();
+        let want = expected(&dir.join(format!("{name}.wf")));
+        assert!(want.starts_with(&ir.stdout), "{name}: {}", ir.stdout);
+        assert!(!spawns(&ir).is_empty(), "{name}: a task");
         if name == "steal" {
             assert!(spawns(&ir).iter().any(|s| s.2), "{name}: a stealable task");
         }
@@ -500,8 +394,7 @@ fn capture_modes(src: &str) -> Vec<Vec<CaptureMode>> {
 #[test]
 fn a_closure_runs_on_the_ir_engine() {
     let src = "fn main() {\n let f = |x: u64| x + 1\n print(f(1))\n}";
-    let o = run_with(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(src);
     assert_eq!(o.stdout, "2\n");
 }
 
@@ -517,8 +410,7 @@ fn a_kept_counter_closure_shares_its_cell_with_the_maker() {
         capture_modes(&src),
         vec![vec![CaptureMode::Kept], vec![CaptureMode::Kept]]
     );
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(&src);
     assert_eq!(o.stdout, "2\n1\n");
 }
 
@@ -530,8 +422,7 @@ fn a_closure_reads_the_closure_value_that_a_kept_capture_has_at_the_call() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/fixes/b12/late_once_capture.wf");
     let src = fs::read_to_string(path).unwrap();
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(&src);
     assert_eq!(o.stdout, "7\n");
 }
 
@@ -543,8 +434,7 @@ fn a_by_ref_capture_reads_the_new_value_of_the_variable() {
     let src = "fn get(r: &u64) -> u64 { r + 0 }\n\
         fn main() {\n let x = 1\n let f = || print(get(&x))\n f()\n x = 5\n f()\n}";
     assert_eq!(capture_modes(src), vec![vec![CaptureMode::ByRef]]);
-    let o = run_unchecked(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_unchecked(src);
     assert_eq!(o.stdout, "1\n5\n");
 }
 
@@ -557,8 +447,7 @@ fn a_by_move_capture_moves_when_the_closure_is_made() {
         fn main() {\n let v = Vec.new()\n v.push(1)\n let f = || print(take(v))\n\
         v = Vec.new()\n v.push(5)\n v.push(6)\n f()\n print(v.len())\n}";
     assert_eq!(capture_modes(src), vec![vec![CaptureMode::ByMove]]);
-    let o = run_with(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(src);
     assert_eq!(o.stdout, "1\n2\n");
     // A read of `v` after the closure is made reads a moved value. The
     // checker rejects it.
@@ -566,12 +455,7 @@ fn a_by_move_capture_moves_when_the_closure_is_made() {
         fn main() {\n let v = Vec.new()\n v.push(1)\n let f = || print(take(v))\n\
         print(take(v))\n f()\n}";
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
-    let opts = RunOptions {
-        engine: Engine::Ir,
-        ..RunOptions::default()
-    };
-    let e = weft_interp::run_analysis_main(&a, &opts).unwrap_err();
-    assert_eq!(e.outcome.fallback, None);
+    let e = weft_interp::run_analysis_main(&a, &RunOptions::default()).unwrap_err();
     assert_eq!(e.outcome.stdout, "");
     assert!(e.message.contains("moved"), "{}", e.message);
 }
@@ -580,23 +464,19 @@ fn a_by_move_capture_moves_when_the_closure_is_made() {
 fn the_oracle_stops_a_by_ref_capture_after_the_end_of_its_variable() {
     // Probe J5d (`docs/ir.md` 8.3, rule CAPTURE): the closure that `make`
     // returns reads `p` through `&p` after the end of `p`. The IR engine
-    // holds the reference `&p` in the environment (`ByRef`); the AST engine
-    // shares the cell and borrows it in the body. The oracle stops both.
+    // holds the reference `&p` in the environment (`ByRef`). The oracle
+    // stops the read.
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/ir/judge_sound/j5d_maker_borrow.wf");
     let src = fs::read_to_string(path).unwrap();
     assert_eq!(capture_modes(&src), vec![vec![CaptureMode::ByRef]]);
     let a = weft_sema::analyze_source(&src, Options::default()).unwrap();
-    for engine in [Engine::Ast, Engine::Ir] {
-        let opts = RunOptions {
-            oracle: true,
-            engine,
-            ..RunOptions::default()
-        };
-        let e = weft_interp::run_analysis_main(&a, &opts).unwrap_err();
-        assert_eq!(e.outcome.fallback, None, "{engine:?}");
-        assert!(e.message.contains("dangling"), "{engine:?}: {}", e.message);
-    }
+    let opts = RunOptions {
+        oracle: true,
+        ..RunOptions::default()
+    };
+    let e = weft_interp::run_analysis_main(&a, &opts).unwrap_err();
+    assert!(e.message.contains("dangling"), "{}", e.message);
 }
 
 #[test]
@@ -605,8 +485,7 @@ fn capture_by_value_gives_its_output_with_the_ir_engine() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
     let src = fs::read_to_string(dir.join("capture_by_value.wf")).unwrap();
     let want = fs::read_to_string(dir.join("capture_by_value.out")).unwrap();
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(&src);
     assert_eq!(o.stdout, want);
 }
 
@@ -616,9 +495,7 @@ fn a_function_item_is_a_value() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../weft-sema/tests/ir_golden/fn_value_call.wf");
     let src = fs::read_to_string(path).unwrap();
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
-    assert_eq!(o.stdout, run_with(&src, Engine::Ast).stdout);
+    let o = run_with(&src);
     assert_eq!(o.stdout, "7\n11\n");
 }
 
@@ -631,15 +508,8 @@ fn a_once_closure_runs_once() {
         .join("../../tests/gate/probes/fixes/b12/fn_alias_once.wf");
     let src = fs::read_to_string(path).unwrap();
     let a = weft_sema::analyze_source(&src, Options::default()).unwrap();
-    for engine in [Engine::Ast, Engine::Ir] {
-        let opts = RunOptions {
-            engine,
-            ..RunOptions::default()
-        };
-        let e = weft_interp::run_analysis_main(&a, &opts).unwrap_err();
-        assert_eq!(e.outcome.fallback, None, "{engine:?}");
-        assert!(e.message.contains("moved"), "{engine:?}: {}", e.message);
-    }
+    let e = weft_interp::run_analysis_main(&a, &RunOptions::default()).unwrap_err();
+    assert!(e.message.contains("moved"), "{}", e.message);
 }
 
 #[test]
@@ -663,51 +533,33 @@ fn each_op_carries_its_ir_location() {
     // The back edge of the loop is a preemption point.
     let main = code.codes.iter().find(|u| u.name == "main").unwrap();
     assert!(main.ops.iter().any(|o| matches!(o, Op::BackEdge)));
-    assert_eq!(run_with(src, Engine::Ir).stdout, "3\n3\n");
+    assert_eq!(run_with(src).stdout, "3\n3\n");
 }
 
 #[test]
 fn a_payload_place_of_a_variant_reads_the_payload_or_faults() {
     // `o.Some` (`docs/ir.md` 5.8): the IR tests the variant, then reads the
-    // payload. Another variant is a fault. The AST engine finds no field
-    // `Some` in an enum value, so it faults on each variant.
+    // payload. Another variant is a fault.
     let src = "fn main() {\n let o: Option<u64> = None\n let p = Some(3)\n print(p.Some)\n print(o.Some)\n}";
     let c = checked(src);
-    let opts = RunOptions {
-        engine: Engine::Ir,
-        ..RunOptions::default()
-    };
-    let e = run_main(&c, &opts).unwrap_err();
-    assert_eq!(e.outcome.fallback, None);
+    let e = run_main(&c, &RunOptions::default()).unwrap_err();
     assert_eq!(e.outcome.stdout, "3\n");
     assert!(e.message.contains("another variant"), "{}", e.message);
-    let ast = RunOptions {
-        engine: Engine::Ast,
-        ..RunOptions::default()
-    };
-    let e = run_main(&c, &ast).unwrap_err();
-    assert_eq!(e.outcome.stdout, "");
-    assert!(e.message.contains("no field `Some`"), "{}", e.message);
 }
 
-/// Runs the unchecked program `src` with the oracle checks and `engine`.
-/// Returns the output and the error message, if any. The IR engine must not
-/// fall back.
-fn run_oracle(src: &str, engine: Engine) -> (String, Option<String>) {
+/// Runs the unchecked program `src` with the oracle checks. Returns the
+/// output and the error message, if any. The program must have IR.
+fn run_oracle(src: &str) -> (String, Option<String>) {
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
     let opts = RunOptions {
         max_steps: Some(1_000_000),
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
     match weft_interp::run_analysis_main(&a, &opts) {
-        Ok(o) => {
-            assert_eq!(o.fallback, None, "{engine:?}");
-            (o.stdout, None)
-        }
+        Ok(o) => (o.stdout, None),
         Err(e) => {
-            assert_eq!(e.outcome.fallback, None, "{engine:?}");
+            assert_ne!(e.kind, ErrorKind::NoIr, "{}", e.message);
             (e.outcome.stdout.clone(), Some(e.message))
         }
     }
@@ -722,7 +574,7 @@ fn golden(name: &str) -> String {
 }
 
 /// Compiles the IR of the checked program `src`.
-fn compiled(src: &str) -> weft_interp::compile::Compiled {
+fn compiled(src: &str) -> weft_interp::code::Compiled {
     let c = checked(src);
     let built = weft_sema::irbuild::build(&c.analysis);
     compile_ir(&c.analysis.program, &built).expect("the IR compiler compiles it")
@@ -736,8 +588,7 @@ fn an_upvar_local_is_the_captured_cell_of_the_site() {
         fn main() {\n let n = 1\n\
         handle Tick { fn tick() { n += 10; resume(()) } } in {\n n += 1\n tick()\n n += 100\n }\n\
         print(n)\n}";
-    let o = run_with(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(src);
     assert_eq!(o.stdout, "112\n");
     // The `Handle` op gives the handled body and the clause the cell of the
     // slot of `n`; there the upvar local is the captured cell 0.
@@ -774,12 +625,10 @@ fn a_move_of_an_upvar_local_in_a_handled_body_moves_the_site_local() {
         fn main() {\n let v = Vec.new()\n v.push(1)\n\
         let n = handle Tick { fn tick() { resume(()) } } in { tick(); take(v) }\n\
         print(n)\n print(take(v))\n}";
-    for engine in [Engine::Ast, Engine::Ir] {
-        let (out, e) = run_oracle(src, engine);
-        assert_eq!(out, "1\n", "{engine:?}");
-        let e = e.expect("the second `take` faults");
-        assert!(e.contains("moved"), "{engine:?}: {e}");
-    }
+    let (out, e) = run_oracle(src);
+    assert_eq!(out, "1\n");
+    let e = e.expect("the second `take` faults");
+    assert!(e.contains("moved"), "{e}");
 }
 
 #[test]
@@ -792,21 +641,18 @@ fn a_multi_resume_copies_the_cells_of_the_handled_body_and_shares_the_site_cells
         handle Pick { fn pick() { resume(true); resume(false) } } in {\n\
         let local = 0\n let b = pick()\n local += 1\n total += 1\n print(b, local, total)\n }\n\
         print(total)\n}";
-    let o = run_with(src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(src);
     assert_eq!(o.stdout, "true 1 1\nfalse 1 2\n2\n");
     // Judge probe J4: the reference `r` of the handled body is copied, and
     // it points into the shared `o`, which the first run cleared. The
-    // oracle stops the read of the second run with both engines.
+    // oracle stops the read of the second run.
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/ir/judge_sound/j4_multi_outer_ref.wf");
     let src = fs::read_to_string(path).unwrap();
-    for engine in [Engine::Ast, Engine::Ir] {
-        let (out, e) = run_oracle(&src, engine);
-        assert_eq!(out, "2\n", "{engine:?}");
-        let e = e.expect("the second run reads a freed cell");
-        assert!(e.contains("dangling"), "{engine:?}: {e}");
-    }
+    let (out, e) = run_oracle(&src);
+    assert_eq!(out, "2\n");
+    let e = e.expect("the second run reads a freed cell");
+    assert!(e.contains("dangling"), "{e}");
 }
 
 #[test]
@@ -816,8 +662,7 @@ fn a_perform_through_a_capability_finds_the_handler_of_the_capability() {
     // finds the handler; a debug assertion checks that it is the handler of
     // the capability.
     let src = golden("cap_field");
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(&src);
     assert_eq!(o.stdout, "one\n2\n");
     let code = compiled(&src);
     let closure = code
@@ -832,8 +677,7 @@ fn a_perform_through_a_capability_finds_the_handler_of_the_capability() {
     // The inner clause performs `outer` through the capability of the outer
     // handled body.
     let src = golden("nested_handle");
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(&src);
     assert_eq!(o.stdout, "30\n");
 }
 
@@ -842,17 +686,14 @@ fn a_closure_resumes_through_its_kont_field() {
     // `docs/ir.md` 5.27: the closure copies the `multi` continuation into a
     // `Kont` field, so it can run twice.
     let src = format!("{}\nfn main() {{ print(count()) }}\n", golden("cont_field"));
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(&src);
     assert_eq!(o.stdout, "3\n");
     // Judge probe J2: the clause resumes through a closure, then clears `v`.
-    // The oracle stops the read through `keep` with both engines.
+    // The oracle stops the read through `keep`.
     let src = golden("resume_closure");
-    for engine in [Engine::Ast, Engine::Ir] {
-        let (_, e) = run_oracle(&src, engine);
-        let e = e.expect("the read through `keep` dangles");
-        assert!(e.contains("dangling"), "{engine:?}: {e}");
-    }
+    let (_, e) = run_oracle(&src);
+    let e = e.expect("the read through `keep` dangles");
+    assert!(e.contains("dangling"), "{e}");
 }
 
 #[test]
@@ -862,32 +703,8 @@ fn a_handled_body_in_a_closure_names_the_captures_through_a_view() {
     // The handled body moves the linear `l`, the clause reads `n`, and the
     // handled body borrows `v`.
     let src = golden("handle_in_closure");
-    let o = run_with(&src, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(&src);
     assert_eq!(o.stdout, "unlock 1\n10\n");
-}
-
-#[test]
-fn each_handler_golden_gives_the_output_of_the_ast_engine() {
-    // The golden programs of the IR builder for handlers, also the ones
-    // that the checker rejects: the two engines give the same output and
-    // the same error.
-    for name in [
-        "handle_value",
-        "multi_tail_upvar",
-        "cap_field",
-        "nested_handle",
-        "handle_in_closure",
-        "resume_closure",
-        "m8_abort_value_into_body",
-    ] {
-        let src = golden(name);
-        assert_eq!(
-            run_oracle(&src, Engine::Ir),
-            run_oracle(&src, Engine::Ast),
-            "{name}"
-        );
-    }
 }
 
 #[test]
@@ -898,7 +715,7 @@ fn nested_multi_continuations_run_on_the_ir_engine() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/r2/fidelity/repro/FD2_multi_nested_drop.wf");
     let src = fs::read_to_string(path).unwrap();
-    assert_eq!(run_oracle(&src, Engine::Ir), ("2\n".to_string(), None));
+    assert_eq!(run_oracle(&src), ("2\n".to_string(), None));
 }
 
 #[test]
@@ -909,7 +726,7 @@ fn a_jump_out_of_a_handled_body_or_a_clause_faults_with_the_w0315_text() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/ir/probes/p17_return_in_clause.wf");
     let src = fs::read_to_string(path).unwrap();
-    let (out, e) = run_oracle(&src, Engine::Ir);
+    let (out, e) = run_oracle(&src);
     assert_eq!(out, "");
     let e = e.expect("the `return` faults");
     assert!(e.contains("`return` cannot leave a handler clause"), "{e}");
@@ -922,31 +739,19 @@ fn a_jump_out_of_a_handled_body_or_a_clause_faults_with_the_w0315_text() {
 #[test]
 fn the_unwinder_keeps_the_order_of_the_locals_of_p18() {
     // The cleanup chain of `work` finishes the locals from the highest
-    // index: `c`, then `b`, then `a` (`docs/ir.md` 5.1.6). This is the
-    // order of the AST engine too.
+    // index: `c`, then `b`, then `a` (`docs/ir.md` 5.1.6).
     let want = "caught boom\nrollback 3\nrollback 2\nrollback 1\n";
-    for engine in [Engine::Ast, Engine::Ir] {
-        assert_eq!(
-            probe("p18_abort_order", engine),
-            (want.to_string(), None),
-            "{engine:?}"
-        );
-    }
+    assert_eq!(probe("p18_abort_order"), (want.to_string(), None));
 }
 
 #[test]
 fn a_clause_unwinds_its_fresh_continuation_first() {
     // `docs/ir.md` 8.3 (probe p20): the chain of the clause starts with
     // `UnwindKont`, so the frames of the continuation unwind before the
-    // locals of the clause, as in the effects model. The AST engine
-    // unwinds the clause frame first.
+    // locals of the clause, as in the effects model.
     assert_eq!(
-        probe("p20_clause_unwind_order", Engine::Ir),
+        probe("p20_clause_unwind_order"),
         ("caught x\nrollback 1\nrollback 2\n".to_string(), None)
-    );
-    assert_eq!(
-        probe("p20_clause_unwind_order", Engine::Ast),
-        ("caught x\nrollback 2\nrollback 1\n".to_string(), None)
     );
 }
 
@@ -963,10 +768,8 @@ const SCOPE_VALUE: &str = "linear struct Tx { id: u64 }\n    on abort = rollback
 #[test]
 fn the_value_of_a_scope_body_is_finished_when_scope_wait_aborts() {
     // `docs/ir.md` 5.1.6: the chain of `ScopeWait` starts with `_0`.
-    let o = run_with(SCOPE_VALUE, Engine::Ir);
-    assert_eq!(o.fallback, None);
+    let o = run_with(SCOPE_VALUE);
     assert_eq!(o.stdout, "rollback 1\ncaught child\n");
-    assert_eq!(run_with(SCOPE_VALUE, Engine::Ast).stdout, o.stdout);
     // The landing pad of `ScopeWait` starts with the `UnwindValue` of `_0`
     // (slot 1: the scope capability is slot 0).
     let code = compiled(SCOPE_VALUE);
@@ -1022,23 +825,19 @@ fn each_aborting_op_of_the_ir_has_a_landing_pad_into_its_cleanup_code() {
     assert!(pads >= 4, "only {pads} landing pads");
 }
 
-/// Runs the unchecked program `src` with `engine` and the oracle checks.
-/// Returns the output and the error message, if any.
-fn run_unchecked_oracle(src: &str, engine: Engine) -> (String, Option<String>) {
+/// Runs the unchecked program `src` with the oracle checks. Returns the
+/// output and the error message, if any.
+fn run_unchecked_oracle(src: &str) -> (String, Option<String>) {
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
     let opts = RunOptions {
         max_steps: Some(1_000_000),
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
     match weft_interp::run_analysis_main(&a, &opts) {
-        Ok(o) => {
-            assert_eq!(o.fallback, None);
-            (o.stdout, None)
-        }
+        Ok(o) => (o.stdout, None),
         Err(e) => {
-            assert_eq!(e.outcome.fallback, None);
+            assert_ne!(e.kind, ErrorKind::NoIr, "{}", e.message);
             (e.outcome.stdout.clone(), Some(e.to_string()))
         }
     }
@@ -1061,7 +860,7 @@ fn a_receiver_index_that_a_later_argument_makes_invalid_stops_with_a_bounds_erro
         ("block", include_str!("receiver_bounds/block.wf")),
     ];
     for (name, src) in programs {
-        let (out, err) = run_unchecked_oracle(src, Engine::Ir);
+        let (out, err) = run_unchecked_oracle(src);
         assert_eq!(out, "", "{name}");
         let err = err.unwrap_or_default();
         assert!(
@@ -1095,10 +894,10 @@ fn reorder(w: &World) -> i32 / mut(w.entities) {
 }
 ";
     let read = "fn main() { let w = mk2(); print(w.entities[0].plus(reorder(&w))) }";
-    let (out, err) = run_unchecked_oracle(&format!("{head}{read}"), Engine::Ir);
+    let (out, err) = run_unchecked_oracle(&format!("{head}{read}"));
     assert_eq!((out.as_str(), err), ("2\n", None));
     let write = "fn main() { let w = mk2(); print(w.entities[0].bump(reorder(&w))); print(w.entities[0].hp); print(w.entities[1].hp) }";
-    let (out, err) = run_unchecked_oracle(&format!("{head}{write}"), Engine::Ir);
+    let (out, err) = run_unchecked_oracle(&format!("{head}{write}"));
     assert_eq!((out.as_str(), err), ("2\n2\n1\n", None));
 }
 
@@ -1114,7 +913,7 @@ fn main() {
     let a = mk()
     a.items.push(eat(a))
 }";
-    let (_, err) = run_unchecked_oracle(moved, Engine::Ir);
+    let (_, err) = run_unchecked_oracle(moved);
     assert!(
         err.as_deref()
             .is_some_and(|m| m.contains("used after it was moved")),
@@ -1135,13 +934,9 @@ fn main() {
     receiver_field(&s)
     print(s.h.items.len())
 }";
-    assert_eq!(
-        run_unchecked_oracle(field, Engine::Ir),
-        ("1\n".to_string(), None)
-    );
+    assert_eq!(run_unchecked_oracle(field), ("1\n".to_string(), None));
     // `world.entities[0].heal(grow(world))`: `grow` pushes, then the
-    // receiver borrows the element. Clean on the IR engine; the AST engine
-    // takes the receiver first and reads a freed cell.
+    // receiver borrows the element. The run is clean.
     let temp = "struct Entity { hp: i32 }
 struct World { entities: Vec<Entity> }
 impl Entity {
@@ -1156,23 +951,18 @@ fn main() {
     w.entities[0].heal(grow(&w))
     print(w.entities[0].hp)
 }";
-    assert_eq!(
-        run_unchecked_oracle(temp, Engine::Ir),
-        ("2\n".to_string(), None)
-    );
+    assert_eq!(run_unchecked_oracle(temp), ("2\n".to_string(), None));
     // `if c { v }` with no `else`: the tail moves into a temporary that
     // drops it (ADR 0003, docs/ir.md 5.1.3; 127 `if_tail_moves`), so the
-    // later read faults, as on the AST engine.
+    // later read faults.
     let tail = "fn main() {
     let v = Vec.new()
     v.push(1)
     if true { v }
     print(v.len())
 }";
-    let (_, err) = run_unchecked_oracle(tail, Engine::Ir);
+    let (_, err) = run_unchecked_oracle(tail);
     assert!(err.is_some(), "the run is clean");
-    let (_, ast) = run_unchecked_oracle(tail, Engine::Ast);
-    assert!(ast.is_some(), "the run is clean on the AST engine");
 }
 
 // ---------------------------------------------------------------------------
@@ -1200,18 +990,12 @@ fn i94(name: &str) -> String {
     panic!("no program `{name}` of issue #94");
 }
 
-/// Checks that each program of `table` gives its output with both engines,
-/// with no fault of the oracle.
+/// Checks that each program of `table` gives its output, with no fault of
+/// the oracle.
 fn i94_outputs(table: &[(&str, &str)]) {
     for (name, out) in table {
         let src = i94(name);
-        for engine in [Engine::Ir, Engine::Ast] {
-            assert_eq!(
-                run_oracle(&src, engine),
-                ((*out).to_string(), None),
-                "{name}, {engine:?}"
-            );
-        }
+        assert_eq!(run_oracle(&src), ((*out).to_string(), None), "{name}");
     }
 }
 
@@ -1290,13 +1074,7 @@ fn a_closure_in_a_copied_clause_frame_resumes_the_copy_of_its_continuation() {
             .join("R2c: effects, continuations, on abort and drops/p")
             .join(format!("{name}.wf"));
         let src = fs::read_to_string(path).unwrap();
-        for engine in [Engine::Ir, Engine::Ast] {
-            assert_eq!(
-                run_oracle(&src, engine),
-                (out.to_string(), None),
-                "{name}, {engine:?}"
-            );
-        }
+        assert_eq!(run_oracle(&src), (out.to_string(), None), "{name}");
     }
 }
 
@@ -1312,12 +1090,9 @@ fn the_oracle_has_no_false_fault_in_a_copy() {
     // the ended frame, so the oracle of the IR engine stops the first run.
     // Before the fix it read the frame before the copy and printed 0.
     let src = i94("x1_escape_value_bad");
-    let (out, e) = run_oracle(&src, Engine::Ir);
+    let (out, e) = run_oracle(&src);
     assert_eq!(out, "");
     assert!(e.expect("the run of `g` faults").contains("dangling"));
-    let (out, e) = run_oracle(&src, Engine::Ast);
-    assert_eq!(out, "");
-    assert!(e.expect("the run of `g` faults").contains("moved"));
 }
 
 #[test]
@@ -1339,18 +1114,15 @@ fn a_cell_outside_the_copied_frames_stays_shared() {
 #[test]
 fn a_moved_capture_stays_shared_between_the_copies() {
     // The cell of a capture that the closure moved (`CapHold::Moved`, also
-    // a `once` continuation) is not a capture cell: the copies share it, as
-    // on the AST engine. W0503 rejects a `once` closure that is live across
-    // a `multi` operation. The second run faults with the same message on
-    // both engines (the column of the fault is not the same).
+    // a `once` continuation) is not a capture cell: the copies share it.
+    // W0503 rejects a `once` closure that is live across a `multi`
+    // operation. The second run faults.
     for (name, out) in [("m1_bymove_bad", "1\n"), ("m2_once_kont_bad", "[1]\n")] {
         let src = i94(name);
-        let (ir_out, ir) = run_oracle(&src, Engine::Ir);
-        let (ast_out, ast) = run_oracle(&src, Engine::Ast);
-        assert_eq!((ir_out.as_str(), ast_out.as_str()), (out, out), "{name}");
+        let (ir_out, ir) = run_oracle(&src);
+        assert_eq!(ir_out, out, "{name}");
         let ir = ir.expect("the second run faults");
         assert_eq!(ir, "a value is used after it was moved", "{name}");
-        assert_eq!(Some(ir), ast, "{name}");
     }
     // No copy runs the `once` closure: each copy drops it and returns with
     // no resume (from the review of plan stage Z4 Part C). The copies share
@@ -1371,36 +1143,11 @@ fn a_closure_in_a_kept_cell_that_no_copied_frame_owns_keeps_its_capture_cells() 
     // kept cell, so no engine walks it at a copy, and the inner closure
     // keeps its reference (or its continuation) of the frame before the
     // copy. The semantics gives `1 1` for `k9` and `k4`, and the output of
-    // `e01` for `k7`. These are pins: the two engines must stay equal. A
-    // fix must change both engines.
+    // `e01` for `k7`. These are pins of the output of today.
     i94_outputs(&[
         ("k9_kept_block_local_pin", "1\n2\n"),
         ("k4_kept_wrapper_writes_pin", "1\n2\n"),
         ("k2_kept_closure_in_closure_pin", "0\n0\n"),
         ("k7_kont_in_kept_pin", "[1]\n[1, 5]\n[1, 5, 10]\n"),
     ]);
-}
-
-#[test]
-fn each_program_of_issue_94_runs_the_same_on_both_engines() {
-    // The output and the message of a fault are equal. The exception is
-    // `x1_escape_value_bad`: the IR engine reads a dangling reference where
-    // the AST engine reads a moved value (rule CAPTURE, `docs/ir.md` 5.1.7).
-    let mut n = 0;
-    for dir in I94_DIRS {
-        for p in programs(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)) {
-            if stem(&p) == "x1_escape_value_bad" {
-                continue;
-            }
-            let src = fs::read_to_string(&p).unwrap();
-            assert_eq!(
-                run_oracle(&src, Engine::Ir),
-                run_oracle(&src, Engine::Ast),
-                "{}",
-                p.display()
-            );
-            n += 1;
-        }
-    }
-    assert!(n >= 35, "{n}");
 }

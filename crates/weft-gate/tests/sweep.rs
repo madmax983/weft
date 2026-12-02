@@ -72,15 +72,7 @@ fn each_generator_gives_the_same_program_for_the_same_seed() {
 fn oracle_run_stops_after_the_runs_of_the_flag() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let out = gate()
-        .args([
-            "oracle-run",
-            "--path",
-            "clean.wf",
-            "--runs",
-            "2",
-            "--engine",
-            "ir",
-        ])
+        .args(["oracle-run", "--path", "clean.wf", "--runs", "2"])
         .arg("--base")
         .arg(&data)
         .output()

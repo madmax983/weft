@@ -12,6 +12,17 @@ use weft_syntax::ast::{BinOp, Span};
 
 use crate::value::CodeId;
 
+/// The compiled program (see [`crate::compile_ir`]).
+#[derive(Debug)]
+pub struct Compiled {
+    /// All code units.
+    pub codes: Vec<Rc<Code>>,
+    /// The code of each function with a body.
+    pub fn_code: Vec<Option<CodeId>>,
+    /// The tests: name and code.
+    pub tests: Vec<(String, CodeId)>,
+}
+
 /// A variable reference: a local slot or a captured cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VarRef {

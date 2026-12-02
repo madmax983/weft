@@ -3,9 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use weft_interp::{
-    run_analysis_main, run_analysis_tests, Engine, ErrorKind, RunOptions, RunOutcome,
-};
+use weft_interp::{run_analysis_main, run_analysis_tests, ErrorKind, RunOptions, RunOutcome};
 use weft_sema::Options;
 
 fn opts() -> RunOptions {
@@ -20,28 +18,20 @@ fn run(src: &str) -> Result<RunOutcome, weft_interp::RuntimeError> {
     run_analysis_main(&a, &opts())
 }
 
-/// [`run`] on the AST engine (`--engine=ast`).
-fn run_ast(src: &str) -> Result<RunOutcome, weft_interp::RuntimeError> {
-    let a = weft_sema::analyze_source(src, Options::default()).unwrap();
-    let o = RunOptions {
-        engine: Engine::Ast,
-        ..opts()
-    };
-    run_analysis_main(&a, &o)
-}
-
-/// [`fault`] on the AST engine. A test that uses it pins a guard text of
-/// the AST compiler: the IR engine (the default from plan stage C3) stops
-/// these programs too, with the text of its own op (for a moved `Vec`: "a
-/// `Vec` is needed here").
-fn fault_ast(src: &str, want: &str) {
-    match run_ast(src) {
-        Ok(o) => panic!("expected `{want}`, but the program ran: {}", o.stdout),
-        Err(e) => assert!(
-            e.message.contains(want),
-            "expected `{want}`, found `{}`",
-            e.message
-        ),
+/// A program with a type error has no IR, so it does not run (plan stage
+/// R4 removed the AST engine, which ran it). The checker rejects it.
+fn no_ir(src: &str) {
+    match run(src) {
+        Ok(o) => panic!("expected no IR, but the program ran: {}", o.stdout),
+        Err(e) => {
+            assert_eq!(e.kind, ErrorKind::NoIr, "{}", e.message);
+            assert!(
+                e.message.starts_with("the program has no IR: ")
+                    && e.message.contains("a type error"),
+                "{}",
+                e.message
+            );
+        }
     }
 }
 
@@ -58,104 +48,46 @@ fn fault(src: &str, want: &str) {
 
 #[test]
 fn guards_on_values() {
-    // The guard texts of the AST compiler (plan stage C3: the IR engine stops
-    // these programs with the texts of its own ops).
-    fault_ast(
+    fault(
         "fn main() { let v = Vec.new()\n let w = v\n print(v.len()) }",
-        "used after it was moved",
+        "a `Vec` is needed here",
     );
-    fault_ast("fn main() { let n = 5\n n(1) }", "cannot be called");
-    fault_ast(
-        "struct P { x: u64 }\nfn main() { let p = P { x: 1 }\n print(p.y) }",
-        "no field `y`",
-    );
-    fault_ast("fn main() { let n = 5\n n.foo() }", "no method `foo`");
-    fault_ast("fn main() { let n = 5\n print(n[0]) }", "has no elements");
-    fault_ast("fn main() { print(1 + true) }", "cannot apply");
-    fault_ast("fn main() { if 1 { print(1) } }", "a boolean is needed");
-    fault_ast("fn main() { print(-true) }", "`-` needs an integer");
-    fault_ast("fn main() { print(!5) }", "a boolean is needed");
-    fault_ast("fn main() { let v = [1]\n print(v[-1]) }", "out of bounds");
-    fault_ast("fn main() { print(1.s - 2.s) }", "duration underflow");
-    // A field of a literal, other than the duration units `s` and `ms`.
-    fault_ast("fn main() / clock { sleep(1.sleep) }", "no field `sleep`");
-    fault_ast("fn main() { print(2.s, 500.x) }", "no field `x`");
-    fault_ast(
-        "fn main() { print(18446744073709551615) }",
-        "integer literal is too large",
-    );
-    fault_ast("fn main() { for x in 5 { print(x) } }", "has no elements");
-    fault_ast(
-        "fn main() { let (a, b) = (1, 2, 3) }",
-        "not a tuple of that size",
-    );
-    fault_ast(
-        "struct S { x: u64 }\nfn main() { let S(a) = 5 }",
-        "not a struct of that size",
-    );
-    fault_ast(
+    fault("fn main() { print(1.s - 2.s) }", "duration underflow");
+    fault(
         "fn main() { let x = 9223372036854775807\n print(x * 2) }",
         "integer overflow",
     );
-    fault_ast("fn main() { let z = 0\n print(5 % z) }", "division by zero");
-    fault_ast(
+    fault("fn main() { let z = 0\n print(5 % z) }", "division by zero");
+    fault(
         "fn main() { print(2 - 3 + -9223372036854775807 - 9) }",
         "overflow",
     );
 }
 
 #[test]
-fn guards_on_names_and_calls() {
-    fault("fn main() { print(nope) }", "unknown name");
-    fault("fn main() { nope(1) }", "unknown function");
-    fault("fn main() { break }", "outside a loop");
-    fault("fn main() { let r = 1..2 }", "only valid in `for`");
-    fault(
-        "fn add(a: u64) -> u64 { a }\nfn main() { add(1) = 3 }",
-        "must be a place",
-    );
-    fault(
-        "enum E { A, B }\nfn main() { let e = B\n match e { A => print(1) } }",
-        "no `match` arm",
-    );
-    fault(
-        "enum E { A(u64) }\nfn main() { let A(x) = A(1) }",
-        "needs `match`",
-    );
-    fault("fn main() { let s = Q { x: 1 } }", "unknown struct");
-    fault("fn f(a: u64) {}\nfn main() { f() }", "misses an argument");
-    fault(
-        "fn main() { let f = |x: u64| x\n f() }",
-        "takes 1 arguments",
-    );
-    fault("fn main() { handle Nope { } in 1 }", "unknown effect");
-    fault("fn main() { print(Log.info) }", "needs a call");
-    fault(
-        "mod m { pub struct S { x: u64 } }\nfn main() { print(m.S) }",
-        "no value `S` in this module",
-    );
-    fault(
-        "enum E { A }\nfn main() { print(E.Z) }",
-        "no value `Z` here",
-    );
-    fault(
-        "struct S { x: u64 }\nfn main() { S.nope() }",
-        "has no function",
-    );
-    fault("fn main() { Log.nope() }", "no operation");
-    fault("mod m {}\nfn main() { m.nope() }", "no function `nope`");
-    fault("enum E { A }\nfn main() { E(1) }", "has no constructor");
-    fault("enum E { A }\nfn main() { let e = E { } }", "not a struct");
-    fault(
-        "struct S { x: u64 }\nfn main() { let s = S { y: 1 } }",
-        "no field `y`",
-    );
-    fault(
-        "fn main() / io { scope { s => s.spawn(5) } }",
-        "a task needs a closure",
-    );
-    fault("fn main() / par { fork(1, 2) }", "a task needs a closure");
-    fault("extern fn ffi()\nfn main() { (5)(1) }", "cannot be called");
+fn a_program_with_a_type_error_does_not_run() {
+    for src in [
+        "fn main() { let n = 5\n n(1) }",
+        "struct P { x: u64 }\nfn main() { let p = P { x: 1 }\n print(p.y) }",
+        "fn main() { let n = 5\n n.foo() }",
+        "fn main() { let n = 5\n print(n[0]) }",
+        "fn main() { print(1 + true) }",
+        "fn main() { if 1 { print(1) } }",
+        "fn main() { print(-true) }",
+        "fn main() { print(!5) }",
+        "fn main() { let v = [1]\n print(v[-1]) }",
+        // A field of a literal, other than the duration units `s` and `ms`.
+        "fn main() / clock { sleep(1.sleep) }",
+        "fn main() { print(2.s, 500.x) }",
+        "fn main() { print(18446744073709551615) }",
+        "fn main() { for x in 5 { print(x) } }",
+        "fn main() { let (a, b) = (1, 2, 3) }",
+        "struct S { x: u64 }\nfn main() { let S(a) = 5 }",
+        "fn main() { print(nope) }",
+        "fn main() { nope(1) }",
+    ] {
+        no_ir(src);
+    }
 }
 
 #[test]
@@ -235,28 +167,33 @@ fn deadlock_is_detected() {
 }
 
 #[test]
-fn unchecked_tests_run() {
+fn unchecked_tests_with_a_type_error_do_not_run() {
     let a = weft_sema::analyze_source(
         "test \"t\" { print(nope) }\ntest \"u\" { print(1) }",
         Options::default(),
     )
     .unwrap();
-    let ts = run_analysis_tests(&a, &opts());
+    let e = run_analysis_tests(&a, &opts()).expect_err("no IR");
+    assert_eq!(e.kind, ErrorKind::NoIr, "{}", e.message);
+    let a = weft_sema::analyze_source(
+        "test \"t\" { assert(1 == 2) }\ntest \"u\" { print(1) }",
+        Options::default(),
+    )
+    .unwrap();
+    let ts = run_analysis_tests(&a, &opts()).unwrap();
     assert!(!ts[0].passed);
     assert!(ts[1].passed);
 }
 
 #[test]
 fn a_closure_takes_a_moved_capture_when_it_is_made() {
-    // The guard texts of the AST compiler (plan stage C3: the IR engine stops
-    // these programs with the texts of its own ops).
     // The checker reports W0302 at `v.push(2)`: the closure has the value of
     // `v`, also if it never runs.
-    fault_ast(
+    fault(
         "fn take(v: Vec<u64>) -> usize { v.len() }\n\
          fn main() {\n let v = Vec.new()\n v.push(1)\n let f = || print(take(v))\n \
          v.push(2)\n print(v.len())\n}",
-        "used after it was moved",
+        "a `Vec` is needed here",
     );
     // A closure that only reads `v` reads its cell when it runs.
     let o = run(
@@ -290,13 +227,12 @@ fn a_multi_continuation_cannot_resume_after_its_clause_ends() {
 }
 
 /// Runs `src` with the oracle checks, and with the stock machine.
-fn oracle_run(src: &str, engine: Engine) -> (Result<RunOutcome, weft_interp::RuntimeError>, bool) {
+fn oracle_run(src: &str) -> (Result<RunOutcome, weft_interp::RuntimeError>, bool) {
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
-    let stock = RunOptions { engine, ..opts() };
+    let stock = opts();
     let stock = run_analysis_main(&a, &stock).is_ok();
     let strict = RunOptions {
         oracle: true,
-        engine,
         ..opts()
     };
     (run_analysis_main(&a, &strict), stock)
@@ -357,11 +293,6 @@ fn the_oracle_reports_what_the_stock_machine_lets_pass() {
              let q = &n\n match q { 1 => print(0), _ => print(1) }\n } }",
             "data race",
         ),
-        (
-            "fn main() / async { let t = (1, 2)\n scope { s =>\n s.spawn(|| { t.0 = 5 })\n\
-             let q = &t\n let (a, b) = q\n print(0)\n } }",
-            "data race",
-        ),
         // `print` of a moved value, and of a reference into a moved value.
         (
             "fn take_v(v: Vec<u64>) -> usize { v.len() }\n\
@@ -384,24 +315,15 @@ fn the_oracle_reports_what_the_stock_machine_lets_pass() {
         ),
     ];
     for (src, want) in cases {
-        for engine in [Engine::Ast, Engine::Ir] {
-            // In the IR, `let (a, b) = q` through a reference binds
-            // references to the parts (`docs/ir.md` 5.13): nothing reads
-            // `t.0`, and the `ir` pipeline accepts the program. Only the AST
-            // engine copies the parts.
-            if engine == Engine::Ir && src.contains("let (a, b) = q") {
-                continue;
-            }
-            let (strict, stock) = oracle_run(src, engine);
-            assert!(stock, "{engine:?}: the stock machine fails: {src}");
-            match strict {
-                Ok(_) => panic!("{engine:?}: expected `{want}`: {src}"),
-                Err(e) => assert!(
-                    e.message.contains("oracle") && e.message.contains(want),
-                    "{engine:?}: expected `{want}`, found `{}`",
-                    e.message
-                ),
-            }
+        let (strict, stock) = oracle_run(src);
+        assert!(stock, "the stock machine fails: {src}");
+        match strict {
+            Ok(_) => panic!("expected `{want}`: {src}"),
+            Err(e) => assert!(
+                e.message.contains("oracle") && e.message.contains(want),
+                "expected `{want}`, found `{}`",
+                e.message
+            ),
         }
     }
 }
@@ -414,7 +336,7 @@ fn the_oracle_accepts_correct_programs() {
         fn main() / async { let n = 0\n let v = Vec.new()\n v.push(1)\n\
         scope { s => s.spawn(|| n += 1) }\n n += 1\n v.push(2)\n let r = &v[1]\n print(r)\n\
         let t = Tx { id: n }\n done(t)\n print(n) }";
-    let (strict, stock) = oracle_run(src, Engine::default());
+    let (strict, stock) = oracle_run(src);
     assert!(stock);
     let out = strict.expect("the oracle accepts the program");
     assert_eq!(out.stdout, "2\n2\n");
@@ -432,7 +354,7 @@ fn the_oracle_accepts_reads_after_a_join_and_an_unwound_frame() {
         scope { s => s.spawn(|| { v[0] = 3 }) }\n let q = &v[0]\n print(q + 0)\n show(q)\n\
         handle Keep { fn keep(r) { print(r + 1) } } in deep()\n\
         let w = v\n print(w) }";
-    let (strict, stock) = oracle_run(src, Engine::default());
+    let (strict, stock) = oracle_run(src);
     assert!(stock);
     let out = strict.expect("the oracle accepts the program");
     assert_eq!(out.stdout, "3\n3\n6\n[3]\n");

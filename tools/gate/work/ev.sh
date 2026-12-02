@@ -2,8 +2,9 @@
 # ev.sh: one verdict row (TSV) for each program.
 # Usage: WEFT=<weft binary> bash ev.sh FILE...
 # Columns: path, basename, old codes, ir codes (with "(FB:<note>)" for a
-# fallback), oracle of the AST engine, oracle of the IR engine, "ok", verdict,
-# locations.
+# fallback), "-" (the oracle of the AST engine, which plan stage R4 removed;
+# the column stays so that evcmp.py reads old and new rows), oracle of the
+# IR engine, "ok", verdict, locations.
 # The oracle runs `run --unchecked --oracle` with the first three
 # configurations of the gate (seed, workers): (1,1), (2,4), (3,2). The first
 # fault wins. Each run has a time limit of 10 s.
@@ -31,14 +32,14 @@ lines() {
   awk '/^error\[/ {want=1; next} want && /-->/ {n=split($2,a,":"); printf "%s%s", (k++?",":""), a[n-1]; want=0}' <<<"$1"
 }
 
-# oracle ENGINE FILE: prints "verdict<TAB>fault line".
+# oracle FILE: prints "verdict<TAB>fault line".
 oracle() {
-  local eng=$1 f=$2 out rc first="" cfg seed wk err msg line
+  local f=$1 out rc first="" cfg seed wk err msg line
   for cfg in "1 1" "2 4" "3 2"; do
     read -r seed wk <<<"$cfg"
-    out=$(timeout "$TL" "$WEFT" run --unchecked --oracle --engine="$eng" --seed "$seed" --workers "$wk" "$f" 2>&1)
+    out=$(timeout "$TL" "$WEFT" run --unchecked --oracle --seed "$seed" --workers "$wk" "$f" 2>&1)
     rc=$?
-    if grep -q '^error: no main' <<<"$out"; then
+    if grep -q '^error: no main\|^error: not run: the program has no IR' <<<"$out"; then
       printf 'not-runnable\t-\n'; return
     fi
     line=$(awk '/^error: runtime error:/ {want=1; next} want && /-->/ {n=split($2,a,":"); print a[n-1]; exit}' <<<"$out")
@@ -73,13 +74,11 @@ for f in "$@"; do
   fb=$(grep -m1 -o 'the old pipeline checks the program: .*' <<<"$ir_out" | sed 's/^the old pipeline checks the program: //')
   irc=$ir
   [ -n "$fb" ] && irc="$ir(FB:$fb)"
-  IFS=$'\t' read -r ast ast_line < <(oracle ast "$f")
-  IFS=$'\t' read -r irv ir_line < <(oracle ir "$f")
+  ast=-
+  IFS=$'\t' read -r irv ir_line < <(oracle "$f")
   fault=0
-  case "$ast" in ORACLE:*) fault=1 ;; esac
   case "$irv" in ORACLE:*) fault=1 ;; esac
   fline=$ir_line
-  [ "$fline" = - ] && fline=$ast_line
   if [ $fault = 1 ]; then
     if [ -z "$fb" ] && [ "$ir" != 0 ] && [ "$old" != 0 ]; then v=both-reject
     elif [ -z "$fb" ] && [ "$ir" != 0 ]; then v=oldmiss

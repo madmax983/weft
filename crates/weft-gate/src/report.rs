@@ -24,17 +24,13 @@ use crate::baseline::{self, Comparison};
 use crate::classify::{self, Class};
 use crate::ledger::{self, Ledger, ReasonClass};
 use crate::manifest::{self, Entry, Manifest, Options};
-use crate::oracle::{self, Cache, Engine, Verdict};
+use crate::oracle::{self, Cache, Verdict};
 use crate::snapshot::{self, Kind, Pipeline, Record, Settings};
 use crate::Error;
 
 /// The sets of tier 1 in which a `new-fp` program blocks, also with a ledger
 /// entry: the corpus, the interpreter programs, the examples and the packages.
 pub const STRICT_SETS: [&str; 4] = ["corpus", "interp", "examples", "packages"];
-
-/// The engine whose oracle verdicts classify the programs: the engine of the
-/// `ir` pipeline. From stage I5 on it is the IR engine (`tests/gate/oracle-ir.tsv`).
-pub const ORACLE_ENGINE: Engine = Engine::Ir;
 
 /// The construct groups of §2.6.
 pub const GROUPS: [char; 6] = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -239,8 +235,7 @@ impl Report {
         report.new_fp_share(ledger);
         for (k, e) in ledger.entries.iter().enumerate() {
             let Some(program_class) = e.class.program_class() else {
-                // An `engine` or a `sig` entry: the engine differential or
-                // the signature diff checks it.
+                // A `sig` entry: the signature diff checks it.
                 continue;
             };
             let label = format!("ledger entry {} ({})", k + 1, e.label());
@@ -670,18 +665,13 @@ fn rule(
 /// # Errors
 ///
 /// Returns [`Error::Stale`] if the cache has no row with the key of an entry
-/// (its hash, `engine` and `interp`): the interpreter sources or the programs
+/// (its hash and `interp`): the interpreter sources or the programs
 /// changed after the last run of the oracle.
-pub fn verdicts(
-    entries: &[Entry],
-    cache: &Cache,
-    engine: Engine,
-    interp: &str,
-) -> Result<Vec<Verdict>, Error> {
+pub fn verdicts(entries: &[Entry], cache: &Cache, interp: &str) -> Result<Vec<Verdict>, Error> {
     let mut out = Vec::with_capacity(entries.len());
     let mut missing = Vec::new();
     for e in entries {
-        match cache.get(&e.hash, engine, interp) {
+        match cache.get(&e.hash, interp) {
             Some(row) => out.push(row.verdict),
             None => missing.push(e.path.as_str()),
         }
@@ -693,13 +683,12 @@ pub fn verdicts(
     Err(Error::Stale {
         programs: missing.len(),
         message: format!(
-            "the oracle cache `{}` has no verdict for {} programs with the interpreter hash {interp} (the first: {}). The interpreter sources (`{}`) or the programs changed. Run `cargo run -p weft-gate --release -- oracle --engine {} --tier 1` and commit `tests/gate/{}`",
-            oracle::cache_name(engine),
+            "the oracle cache `{}` has no verdict for {} programs with the interpreter hash {interp} (the first: {}). The interpreter sources (`{}`) or the programs changed. Run `cargo run -p weft-gate --release -- oracle --tier 1` and commit `tests/gate/{}`",
+            oracle::CACHE_NAME,
             missing.len(),
             first.join(", "),
             oracle::INTERP_SRC,
-            engine.name(),
-            oracle::cache_name(engine),
+            oracle::CACHE_NAME,
         ),
     })
 }
@@ -738,7 +727,7 @@ impl Default for RunSettings {
 
 /// Runs the gate on the programs of `manifest` below `base`.
 ///
-/// Reads the verdicts of the engine [`ORACLE_ENGINE`] for the interpreter
+/// Reads the oracle verdicts for the interpreter
 /// `interp` from `cache` first, so a stale cache stops the run before the
 /// snapshot. Then checks each program with both pipelines and the groups
 /// `settings.groups` (`snapshot::run_both`). A program out of scope gets its
@@ -759,7 +748,7 @@ pub fn run(
     settings: &RunSettings,
     alias: Option<&str>,
 ) -> Result<Report, Error> {
-    let verdicts = verdicts(&manifest.entries, cache, ORACLE_ENGINE, interp)?;
+    let verdicts = verdicts(&manifest.entries, cache, interp)?;
     let paths: Vec<Vec<String>> = manifest
         .entries
         .iter()
@@ -815,10 +804,9 @@ pub fn run(
     let mut report = Report::build(&inputs, ledger, &settings.policy);
     report.groups_on = settings.groups.to_string();
     report.used = used;
-    report.notes.push(format!(
-        "oracle: the `{}` engine, interpreter hash {interp}",
-        ORACLE_ENGINE.name()
-    ));
+    report
+        .notes
+        .push(format!("oracle: the IR engine, interpreter hash {interp}"));
     let in_scope = inputs.iter().filter(|i| i.in_scope).count();
     report.notes.push(format!(
         "the `ir` pipeline: {in_scope} of {} programs in scope; a program out of scope gets its `old` record as its `ir` record",
@@ -848,8 +836,7 @@ pub fn run(
 }
 
 /// Runs the gate on tier 1 of the repository `repo`: the manifest of the
-/// tier-1 roots, the committed oracle cache of [`ORACLE_ENGINE`]
-/// (`tests/gate/oracle-ir.tsv`), and
+/// tier-1 roots, the committed oracle cache (`tests/gate/oracle-ir.tsv`), and
 /// the ledger [`ledger::LEDGER`].
 ///
 /// If `settings.baseline` is true, the function also compares the old records
@@ -867,9 +854,7 @@ pub fn run_tier1(repo: &Path, settings: &RunSettings) -> Result<Report, Error> {
             exclude_copies: false,
         },
     )?;
-    let file = repo
-        .join("tests/gate")
-        .join(oracle::cache_name(ORACLE_ENGINE));
+    let file = repo.join("tests/gate").join(oracle::CACHE_NAME);
     let text = std::fs::read_to_string(&file).map_err(|e| Error::io(&file, e))?;
     let cache = Cache::from_tsv(&text)?;
     let interp = oracle::interp_hash(repo)?;

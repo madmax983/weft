@@ -9,7 +9,7 @@ use weft_syntax::diag::Code;
 use anyhow::{bail, Context, Result};
 use weft_check::{agreement, bridge, check_analysis, codes, Checked};
 use weft_datalog::{evaluate, parse_program_named, EvalOptions};
-use weft_interp::{Engine, RunOptions, RuntimeError};
+use weft_interp::{RunOptions, RuntimeError};
 use weft_sema::{FactGen, Groups};
 use weft_syntax::diag::{Diagnostic, Severity};
 
@@ -51,7 +51,7 @@ check the program in full: each body that it does not support and each
 construct with no full facts, not only the first one.
 
 RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]
-[--ir-trace] [--engine=ast|ir].
+[--ir-trace].
 `run` and `test` do not run a program that has errors, unless --unchecked is given.
 --seed (default 0) and --workers (1 to 1024, default 4) set the deterministic scheduler.
 --oracle turns on strict run-time checks: a dangling reference, a moved `Vec`
@@ -62,12 +62,9 @@ run (docs/ir.md 8.5): each step follows an edge of the facts, and the facts of
 each node cover the references, frees, changes, moves and aborts of the run.
 A failure is a run-time error; a note gives what the oracle checked.
 --ir-trace writes the IR location of each step of each frame to standard error.
---engine=ir (the default) runs the core IR (docs/ir.md 8.1). A program with a
-body that has no IR (a type error, an error in a declaration, W0303, a
-conflict in the THIR tables, a variant payload) is not run on the IR: the AST
-compiler runs it, and a note tells why. --engine=ast runs the AST compiler.
-The AST compiler reads an operand where it uses it, not where the IR reads it
-(docs/ir.md 8.3): a program that the checker accepts can stop on it.
+The interpreter runs the core IR (docs/ir.md 8.1). A program with a body that
+has no IR (a type error, an error in a declaration, W0303) does not run: the
+error tells why. The checker rejects these programs.
 
 Exit codes: 0 on success; 1 when the program has errors or fails; 2 on a usage
 error or a file that cannot be read. With --unchecked, the exit code of `run`
@@ -102,7 +99,6 @@ struct Flags {
     rules: Option<String>,
     seed: Option<u64>,
     workers: Option<usize>,
-    engine: Engine,
     facts: FactGen,
     groups: Groups,
     positional: Vec<String>,
@@ -124,7 +120,6 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
             "--oracle",
             "--fact-oracle",
             "--ir-trace",
-            "--engine",
             "--facts",
             "--groups",
         ],
@@ -180,16 +175,6 @@ fn number<T: std::str::FromStr>(it: &mut std::slice::Iter<'_, String>, opt: &str
         .with_context(|| format!("{opt} needs a number, found `{v}`"))
 }
 
-/// Reads the value of `--engine`.
-fn engine(v: Option<&str>) -> Result<Engine> {
-    match v {
-        Some("ast") => Ok(Engine::Ast),
-        Some("ir") => Ok(Engine::Ir),
-        Some(v) => bail!("--engine needs `ast` or `ir`, found `{v}`"),
-        None => bail!("--engine needs `ast` or `ir`"),
-    }
-}
-
 /// Reads the value of `--groups`.
 fn groups(v: Option<&str>) -> Result<Groups> {
     let v = v.context("--groups needs construct groups from A to F")?;
@@ -228,7 +213,6 @@ fn flags(args: &[String]) -> Result<Flags> {
             "--ir-trace" => f.ir_trace = true,
             "--rules" => f.rules = Some(it.next().context("--rules needs a file")?.clone()),
             "--seed" => f.seed = Some(number(&mut it, "--seed")?),
-            "--engine" => f.engine = engine(it.next().map(String::as_str))?,
             "--facts" => f.facts = fact_gen(it.next().map(String::as_str))?,
             "--groups" => f.groups = groups(it.next().map(String::as_str))?,
             s if s.starts_with("--groups=") => {
@@ -239,11 +223,6 @@ fn flags(args: &[String]) -> Result<Flags> {
             s if s.starts_with("--facts=") => {
                 f.facts = fact_gen(s.strip_prefix("--facts="))?;
                 f.given.push("--facts".into());
-                continue;
-            }
-            s if s.starts_with("--engine=") => {
-                f.engine = engine(s.strip_prefix("--engine="))?;
-                f.given.push("--engine".into());
                 continue;
             }
             "--workers" => {
@@ -973,7 +952,6 @@ fn run_options(f: &Flags, pkg: &Package, capture: bool) -> RunOptions {
         capture_output: capture,
         no_runtime: pkg.options(f.profile).no_runtime,
         oracle: f.oracle,
-        engine: f.engine,
         fact_oracle: f.fact_oracle,
         ir_trace: f.ir_trace,
         ..defaults
@@ -1007,11 +985,6 @@ fn trace_notes(o: &weft_interp::RunOutcome) -> String {
     s
 }
 
-/// The note of `--engine=ir` when the AST compiler runs the program.
-fn fallback_note(why: &str) -> String {
-    format!("note: --engine=ir: the AST compiler runs the program: {why}\n")
-}
-
 /// Shows a run-time error, with its location when the program is one file.
 fn runtime_error(pkg: &Package, e: &RuntimeError) -> String {
     let mut s = format!("error: {e}\n");
@@ -1036,9 +1009,6 @@ fn run_main(f: &Flags, live: bool) -> Result<Output> {
         Ok(o) => (o, None),
         Err(e) => (*e.outcome.clone(), Some(e)),
     };
-    if let Some(why) = &outcome.fallback {
-        sink.stderr(&fallback_note(why));
-    }
     sink.stderr(&trace_notes(&outcome));
     if !live {
         sink.stdout(&outcome.stdout);
@@ -1064,12 +1034,16 @@ fn run_tests(f: &Flags, live: bool) -> Result<Output> {
     let opts = run_options(f, &pkg, true);
     let (mut passed, mut failed) = (0, 0);
     let path = path_arg(f)?;
-    let results = weft_interp::run_tests(&c, &opts);
+    let results = match weft_interp::run_tests(&c, &opts) {
+        Ok(results) => results,
+        Err(e) => {
+            sink.stderr(&runtime_error(&pkg, &e));
+            sink.out.code = 1;
+            return Ok(sink.out);
+        }
+    };
     if results.is_empty() {
         sink.stderr(&format!("note: {path} has no test blocks\n"));
-    }
-    if let Some(why) = results.first().and_then(|t| t.outcome.fallback.as_ref()) {
-        sink.stderr(&fallback_note(why));
     }
     for t in results {
         sink.stdout(&t.outcome.stdout);

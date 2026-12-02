@@ -13,8 +13,7 @@
 //! with them. [`claims`] reads the claims file and checks each claim that is on
 //! with the `ir` pipeline. [`thir`] runs test D0 on the THIR tables of each
 //! program. [`ir_build`] builds and verifies the IR of each program.
-//! [`engines`] runs each program with the two engines of the interpreter
-//! and compares the runs (the engine differential). [`sigdiff`] compares
+//! [`sigdiff`] compares
 //! the signatures that the `ir` pipeline infers with those of the old
 //! inference. [`sweep`] generates new programs, checks them with the `ir`
 //! pipeline and runs the oracle on each program that the checker accepts.
@@ -27,7 +26,6 @@ pub mod claims;
 pub mod classify;
 pub mod copy;
 pub mod digest;
-pub mod engines;
 pub mod ir_build;
 pub mod ledger;
 pub mod manifest;

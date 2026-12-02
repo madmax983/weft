@@ -14,13 +14,14 @@
 //! so no task is stealable. The verdict does not depend on the fact generator
 //! or the checker.
 //!
+//! The interpreter runs the core IR. A program with a body that has no IR
+//! does not run: its verdict is [`Verdict::NotRunnable`].
+//!
 //! The key of a verdict is the hash of the program text (the hash of the
-//! manifest entry), the engine ([`Engine`]) and the hash of the interpreter
-//! sources ([`interp_hash`]). The cache is a TSV file ([`Cache`]) for each
-//! engine: for tier 1 `tests/gate/oracle-ast.tsv` and `tests/gate/oracle-ir.tsv`
-//! (committed), for tier 2 the same names in `$WEFT_GATE_CACHE` (default
-//! `target/gate/`). From stage I5 the gate classifies the programs with the
-//! verdicts of the IR engine.
+//! manifest entry) and the hash of the interpreter sources
+//! ([`interp_hash`]). The cache is a TSV file ([`Cache`], [`CACHE_NAME`]):
+//! for tier 1 `tests/gate/oracle-ir.tsv` (committed), for tier 2 the same
+//! name in `$WEFT_GATE_CACHE` (default `target/gate/`).
 //!
 //! Each program runs in child processes (`weft-gate oracle-run`,
 //! [`run_isolated`]), because a run that does not end, or that uses too much
@@ -83,56 +84,16 @@ pub const MAX_MEMORY_MB: u64 = 2048;
 pub const INTERP_SRC: &str = "crates/weft-interp/src";
 
 /// The first line of a cache file.
-pub const HEADER: &str = "hash\tengine\tinterp\tverdict\tdetail\tpath";
+pub const HEADER: &str = "hash\tinterp\tverdict\tdetail\tpath";
+
+/// The name of the cache file.
+pub const CACHE_NAME: &str = "oracle-ir.tsv";
 
 /// The most bytes of the detail of a verdict.
 pub const MAX_DETAIL: usize = 300;
 
 /// The texts in the output of a run that show a fault (the round-3 harness).
 pub const FAULT_MARKERS: [&str; 3] = ["<moved>", "<freed>", "<dangling>"];
-
-/// The interpreter that runs the program.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Engine {
-    /// The interpreter that compiles the AST (`--engine=ast`).
-    #[default]
-    Ast,
-    /// The interpreter that compiles the core IR (`--engine=ir`). A program
-    /// with a body that has no IR runs on the AST compiler
-    /// ([`Observation::fallback`]).
-    Ir,
-}
-
-impl Engine {
-    /// The engines, in the order of the engine differential.
-    pub const ALL: [Self; 2] = [Self::Ast, Self::Ir];
-
-    /// Returns the engine with the name `name`, or `None`.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|e| e.name() == name)
-    }
-
-    /// The name, as `--engine` takes it.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Ast => "ast",
-            Self::Ir => "ir",
-        }
-    }
-
-    /// The engine of the interpreter.
-    pub const fn interp(self) -> weft_interp::Engine {
-        match self {
-            Self::Ast => weft_interp::Engine::Ast,
-            Self::Ir => weft_interp::Engine::Ir,
-        }
-    }
-}
-
-/// The name of the cache file of `engine`.
-pub fn cache_name(engine: Engine) -> String {
-    format!("oracle-{}.tsv", engine.name())
-}
 
 /// The verdict of the oracle. The order of the variants is the order of
 /// precedence: the verdict of a program is the first that one of its runs
@@ -154,7 +115,7 @@ pub enum Verdict {
     /// The run ends with no error.
     Clean,
     /// No `main` and no test block, or the program does not load (for example,
-    /// it does not parse).
+    /// it does not parse), or a body has no IR.
     NotRunnable,
 }
 
@@ -223,8 +184,6 @@ pub struct Settings {
     /// this process, and a relative path that a program reads starts at the
     /// working directory of this process. Use it only for tests.
     pub exe: Option<PathBuf>,
-    /// The engine that runs the programs.
-    pub engine: Engine,
     /// Runs the fact oracle and trace conformance (`docs/ir.md` 8.5) on each
     /// program in scope that the `ir` pipeline accepts ([`run_fact_configs`]),
     /// in place of the oracle verdict.
@@ -246,7 +205,6 @@ impl Default for Settings {
             max_steps: Some(MAX_STEPS),
             max_memory_mb: MAX_MEMORY_MB,
             exe: None,
-            engine: Engine::Ast,
             fact_oracle: false,
             groups: None,
             runs: CONFIGS.len(),
@@ -290,7 +248,7 @@ fn error_verdict(kind: ErrorKind, message: &str) -> Verdict {
         ErrorKind::Fault => Verdict::Fault,
         ErrorKind::StepLimit | ErrorKind::Deadlock => Verdict::Timeout,
         ErrorKind::Failed | ErrorKind::Assertion => Verdict::Fail,
-        ErrorKind::NoMain => Verdict::NotRunnable,
+        ErrorKind::NoMain | ErrorKind::NoIr => Verdict::NotRunnable,
     }
 }
 
@@ -309,14 +267,6 @@ fn location(pkg: &Package, base: &Path, e: &RuntimeError) -> String {
             format!(" at {name}:{line}:{col}")
         }
         _ => String::new(),
-    }
-}
-
-/// The line of a run-time error, for a program of one file.
-fn error_line(pkg: &Package, e: &RuntimeError) -> Option<usize> {
-    match (e.span, pkg.files.as_slice()) {
-        (Some(span), [_, file]) => Some(file.line_col(span.lo).0),
-        _ => None,
     }
 }
 
@@ -462,175 +412,6 @@ impl Step {
     }
 }
 
-/// The most bytes of the output that an [`Observation`] keeps. The hash of
-/// the output covers all of it.
-pub const MAX_OUTPUT: usize = 4000;
-
-/// Each line of an observation in the output of `weft-gate oracle-run
-/// --observe` starts with this text.
-pub const OBSERVE_PREFIX: &str = "@observe";
-
-/// What one run of a program shows: the engine differential
-/// (`crate::engines`) compares the observations of the two engines.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Observation {
-    /// The index of the configuration ([`CONFIGS`]).
-    pub config: usize,
-    /// The verdict of the run.
-    pub verdict: Verdict,
-    /// How the run ends: `ok`, the kind of the run-time error (`fault`,
-    /// `failed`, `assertion`, `step-limit`, `deadlock`, `no-main`), or, from
-    /// the parent process, `timeout` (the time or the memory limit) and
-    /// `stopped` (the interpreter stops with no result). A program that does
-    /// not load, or that has no `main` and no test block, is `not-runnable`.
-    /// For test blocks: the kind of the first test that fails, else `ok`.
-    pub status: String,
-    /// The message of the run-time error. For test blocks: the result of each
-    /// test, one per line.
-    pub message: String,
-    /// The line of the run-time error (a program of one file).
-    pub line: Option<usize>,
-    /// The start of the output: the standard output, then the `Log` output
-    /// after a line `[stderr]`. For test blocks: the output of each test after
-    /// a line with its name. At most [`MAX_OUTPUT`] bytes.
-    pub output: String,
-    /// The SHA-256 of all the output.
-    pub output_hash: String,
-    /// Why the AST compiler ran the program when the IR engine was asked
-    /// (`RunOutcome::fallback`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fallback: Option<String>,
-}
-
-impl Observation {
-    /// An observation with no output.
-    pub fn bare(config: usize, verdict: Verdict, status: &str, message: impl Into<String>) -> Self {
-        Self::with_output(config, verdict, status, message, String::new())
-    }
-
-    /// An observation with the output `output` (all of it).
-    fn with_output(
-        config: usize,
-        verdict: Verdict,
-        status: &str,
-        message: impl Into<String>,
-        output: String,
-    ) -> Self {
-        let output_hash = hex(&Sha256::digest(output.as_bytes()));
-        let mut keep = output;
-        if keep.len() > MAX_OUTPUT {
-            let mut end = MAX_OUTPUT;
-            while !keep.is_char_boundary(end) {
-                end -= 1;
-            }
-            keep.truncate(end);
-        }
-        Self {
-            config,
-            verdict,
-            status: status.to_string(),
-            message: message.into(),
-            line: None,
-            output: keep,
-            output_hash,
-            fallback: None,
-        }
-    }
-
-    /// The observation as one line of the output of `oracle-run --observe`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error of `serde_json`.
-    pub fn to_line(&self) -> Result<String, serde_json::Error> {
-        Ok(format!(
-            "{OBSERVE_PREFIX}\t{}",
-            serde_json::to_string(self)?
-        ))
-    }
-
-    /// Reads a line of [`Observation::to_line`]. Another line gives `None`.
-    pub fn parse_line(line: &str) -> Option<Self> {
-        let json = line.strip_prefix(OBSERVE_PREFIX)?.strip_prefix('\t')?;
-        serde_json::from_str(json).ok()
-    }
-
-    /// True if the run does not end: the time, the memory or the step limit.
-    /// The output of such a run depends on the limit, not on the program.
-    pub fn is_timeout(&self) -> bool {
-        matches!(self.status.as_str(), "timeout" | "step-limit")
-    }
-}
-
-/// The name of an error kind in [`Observation::status`].
-const fn status_name(kind: ErrorKind) -> &'static str {
-    match kind {
-        ErrorKind::Failed => "failed",
-        ErrorKind::Assertion => "assertion",
-        ErrorKind::Fault => "fault",
-        ErrorKind::StepLimit => "step-limit",
-        ErrorKind::Deadlock => "deadlock",
-        ErrorKind::NoMain => "no-main",
-    }
-}
-
-/// The output of a run: the standard output, then the `Log` output.
-fn output_text(out: &RunOutcome) -> String {
-    if out.stderr.is_empty() {
-        out.stdout.clone()
-    } else {
-        format!("{}\n[stderr]\n{}", out.stdout, out.stderr)
-    }
-}
-
-/// The observation of one run of `main`.
-fn main_observation(
-    pkg: &Package,
-    config: usize,
-    verdict: Verdict,
-    run: &Result<RunOutcome, RuntimeError>,
-) -> Observation {
-    match run {
-        Ok(out) => {
-            let mut o = Observation::with_output(config, verdict, "ok", "", output_text(out));
-            o.fallback.clone_from(&out.fallback);
-            o
-        }
-        Err(e) => {
-            let mut o = Observation::with_output(
-                config,
-                verdict,
-                status_name(e.kind),
-                e.message.clone(),
-                output_text(&e.outcome),
-            );
-            o.line = error_line(pkg, e);
-            o.fallback.clone_from(&e.outcome.fallback);
-            o
-        }
-    }
-}
-
-/// The observation of one run of the test blocks.
-fn tests_observation(config: usize, verdict: Verdict, tests: &[TestOutcome]) -> Observation {
-    let mut status = "ok";
-    let mut message = String::new();
-    let mut output = String::new();
-    for t in tests {
-        let result = t.message.as_deref().unwrap_or("ok");
-        if status == "ok" {
-            if let Some(m) = &t.message {
-                status = test_error_kind(m).map_or("fault", |(k, _)| status_name(k));
-            }
-        }
-        let _ = writeln!(message, "test `{}`: {result}", t.name);
-        let _ = writeln!(output, "[test `{}`]\n{}", t.name, output_text(&t.outcome));
-    }
-    let mut o = Observation::with_output(config, verdict, status, message, output);
-    o.fallback = tests.iter().find_map(|t| t.outcome.fallback.clone());
-    o
-}
-
 /// The text of configuration `config` for a detail.
 pub fn config_text(config: usize) -> String {
     CONFIGS.get(config).map_or_else(
@@ -639,13 +420,13 @@ pub fn config_text(config: usize) -> String {
     )
 }
 
-/// Runs the program at `path` below `base` with `engine` in the
-/// configurations of [`CONFIGS`] whose index is in `configs`, on this thread.
+/// Runs the program at `path` below `base` in the configurations of
+/// [`CONFIGS`] whose index is in `configs`, on this thread.
 ///
 /// Calls `start` with the index of each configuration before its run, and
-/// `emit` with each step and the observation of its run (`None` for a
-/// program that does not load). The runs stop after a run that faults,
-/// because no other verdict comes before `fault`.
+/// `emit` with each step. The runs stop after a run that faults, because no
+/// other verdict comes before `fault`. A program with a body that has no IR
+/// gives one [`Step::NotRunnable`].
 ///
 /// A panic of the interpreter continues in the caller.
 pub fn run_configs(
@@ -653,23 +434,21 @@ pub fn run_configs(
     path: &str,
     configs: std::ops::Range<usize>,
     max_steps: Option<u64>,
-    engine: Engine,
     mut start: impl FnMut(usize),
-    mut emit: impl FnMut(Step, Option<Observation>),
+    mut emit: impl FnMut(Step),
 ) {
     let pkg = match package::load(&base.join(path)) {
         Ok(pkg) => pkg,
         Err(e) => {
             let dir = format!("{}/", base.display());
             let text = format!("the program does not load: {e:#}").replace(&dir, "");
-            emit(Step::NotRunnable(text), None);
+            emit(Step::NotRunnable(text));
             return;
         }
     };
     // The run is `--unchecked`, so the verdict does not depend on the fact
-    // pipeline. Name the old pipeline, as before plan stage C3, so that the
-    // exports of the AST engine (`by_value`, `arg_order`, `int_ops`) and the
-    // verdicts of the cache do not change with the default.
+    // pipeline. The run needs no facts of the `ir` pipeline, so the analysis
+    // names the old pipeline, as before plan stage C3.
     let opts = weft_sema::Options {
         facts: weft_sema::FactGen::Old,
         ..pkg.options(Profile::default())
@@ -689,45 +468,45 @@ pub fn run_configs(
             capture_output: true,
             no_runtime: opts.no_runtime,
             oracle: true,
-            engine: engine.interp(),
             ..RunOptions::default()
         };
         let mut best: Option<(Verdict, String)> = None;
         let run = weft_interp::run_analysis_main(&analysis, &run_opts);
-        let observed = if matches!(&run, Err(e) if e.kind == ErrorKind::NoMain) {
-            let tests = weft_interp::run_analysis_tests(&analysis, &run_opts);
+        if let Err(e) = &run {
+            if e.kind == ErrorKind::NoIr {
+                emit(Step::NotRunnable(e.message.clone()));
+                return;
+            }
+        }
+        if matches!(&run, Err(e) if e.kind == ErrorKind::NoMain) {
+            let tests = match weft_interp::run_analysis_tests(&analysis, &run_opts) {
+                Ok(tests) => tests,
+                Err(e) => {
+                    emit(Step::NotRunnable(e.message));
+                    return;
+                }
+            };
             if tests.is_empty() {
-                let text = "no `main` and no test block";
-                let o = Observation::bare(config, Verdict::NotRunnable, "not-runnable", text);
-                emit(Step::NotRunnable(text.to_string()), Some(o));
+                emit(Step::NotRunnable("no `main` and no test block".to_string()));
                 return;
             }
             for t in &tests {
                 keep_first(&mut best, test_verdict(t));
             }
-            Err(tests)
         } else {
             keep_first(&mut best, main_verdict(&pkg, base, &run));
-            Ok(run)
-        };
+        }
         let (verdict, text) = best.unwrap_or((Verdict::Clean, String::new()));
         let detail = if verdict == Verdict::Clean {
             String::new()
         } else {
             format!("{}: {text}", config_text(config))
         };
-        let o = match &observed {
-            Ok(run) => main_observation(&pkg, config, verdict, run),
-            Err(tests) => tests_observation(config, verdict, tests),
-        };
-        emit(
-            Step::Run {
-                config,
-                verdict,
-                detail,
-            },
-            Some(o),
-        );
+        emit(Step::Run {
+            config,
+            verdict,
+            detail,
+        });
         if verdict == Verdict::Fault {
             return;
         }
@@ -770,20 +549,7 @@ impl Combine {
 ///
 /// A panic of the interpreter continues in the caller.
 pub fn run_entry(base: &Path, entry: &Entry, settings: &Settings) -> Outcome {
-    run_entry_observed(base, entry, settings).0
-}
-
-/// Runs the program `entry` below `base` as [`run_entry`] does, and also gives
-/// the observation of each run, in the order of the configurations.
-///
-/// A panic of the interpreter continues in the caller.
-pub fn run_entry_observed(
-    base: &Path,
-    entry: &Entry,
-    settings: &Settings,
-) -> (Outcome, Vec<Observation>) {
     let mut c = Combine::default();
-    let mut seen = Vec::new();
     if settings.fact_oracle {
         run_fact_configs(
             base,
@@ -794,21 +560,17 @@ pub fn run_entry_observed(
             |_| {},
             |s| c.add(s),
         );
-        return (c.outcome(), seen);
+    } else {
+        run_configs(
+            base,
+            &entry.path,
+            0..settings.runs,
+            settings.max_steps,
+            |_| {},
+            |s| c.add(s),
+        );
     }
-    run_configs(
-        base,
-        &entry.path,
-        0..settings.runs,
-        settings.max_steps,
-        settings.engine,
-        |_| {},
-        |s, o| {
-            c.add(s);
-            seen.extend(o);
-        },
-    );
-    (c.outcome(), seen)
+    c.outcome()
 }
 
 /// The class of the outcome of the fact oracle on one program
@@ -1000,14 +762,19 @@ pub fn run_fact_configs(
             capture_output: true,
             no_runtime: opts.no_runtime,
             oracle: true,
-            engine: weft_interp::Engine::Ir,
             fact_oracle: true,
             ..RunOptions::default()
         };
         let mut best: Option<(Verdict, String)> = None;
         let run = weft_interp::run_main(&checked, &run_opts);
         if matches!(&run, Err(e) if e.kind == ErrorKind::NoMain) {
-            let tests = weft_interp::run_tests(&checked, &run_opts);
+            let tests = match weft_interp::run_tests(&checked, &run_opts) {
+                Ok(tests) => tests,
+                Err(e) => {
+                    emit(Step::NotRunnable(e.message));
+                    return;
+                }
+            };
             if tests.is_empty() {
                 emit(Step::NotRunnable("no `main` and no test block".to_string()));
                 return;
@@ -1039,8 +806,6 @@ pub fn run_fact_configs(
 enum ChildMsg {
     /// A step.
     Step(Step),
-    /// An observation of a run.
-    Observe(Box<Observation>),
     /// The child closed its standard output.
     End,
 }
@@ -1063,7 +828,6 @@ fn spawn_child(
     entry: &Entry,
     from: usize,
     settings: &Settings,
-    observe: bool,
     tx: mpsc::Sender<ChildMsg>,
 ) -> std::io::Result<(Child, std::thread::JoinHandle<String>)> {
     let base = std::path::absolute(base).unwrap_or_else(|_| base.to_path_buf());
@@ -1082,8 +846,6 @@ fn spawn_child(
         .arg(settings.limit.as_millis().to_string())
         .arg("--max-memory")
         .arg(settings.max_memory_mb.to_string())
-        .arg("--engine")
-        .arg(settings.engine.name())
         .args(settings.fact_oracle.then_some("--fact-oracle"))
         .args(
             settings
@@ -1097,9 +859,6 @@ fn spawn_child(
     if let Some(n) = settings.max_steps {
         cmd.arg("--max-steps").arg(n.to_string());
     }
-    if observe {
-        cmd.arg("--observe");
-    }
     if let Some(file) = child_profile_file(std::env::var_os("LLVM_PROFILE_FILE").is_some()) {
         cmd.env("LLVM_PROFILE_FILE", file);
     }
@@ -1108,11 +867,8 @@ fn spawn_child(
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines() {
                 let Ok(line) = line else { break };
-                let msg = Step::parse_line(&line).map(ChildMsg::Step).or_else(|| {
-                    Observation::parse_line(&line).map(|o| ChildMsg::Observe(Box::new(o)))
-                });
-                if let Some(msg) = msg {
-                    if tx.send(msg).is_err() {
+                if let Some(step) = Step::parse_line(&line) {
+                    if tx.send(ChildMsg::Step(step)).is_err() {
                         return;
                     }
                 }
@@ -1154,87 +910,25 @@ fn stop_child(child: &mut Child) {
 /// for its run (for example, a stack overflow of the interpreter) gives
 /// [`Verdict::Fault`].
 pub fn run_isolated(exe: &Path, base: &Path, entry: &Entry, settings: &Settings) -> Outcome {
-    isolated(exe, base, entry, settings, false).0
-}
-
-/// Runs the program `entry` below `base` as [`run_isolated`] does, and also
-/// gives the observation of each run.
-///
-/// The observations are in the order of the configurations. A run that the
-/// parent stops at the time limit has the status `timeout`; a child that stops
-/// with no result gives the status `stopped`.
-pub fn run_isolated_observed(
-    exe: &Path,
-    base: &Path,
-    entry: &Entry,
-    settings: &Settings,
-) -> (Outcome, Vec<Observation>) {
-    isolated(exe, base, entry, settings, true)
-}
-
-/// Adds the observation of a run that has no observation from the child.
-fn observe_step(seen: &mut Vec<Observation>, step: &Step, status: &str) {
-    match step {
-        Step::Run {
-            config,
-            verdict,
-            detail,
-        } if !seen.iter().any(|o| o.config == *config) => {
-            seen.push(Observation::bare(*config, *verdict, status, detail.clone()));
-        }
-        Step::NotRunnable(detail) if seen.is_empty() => {
-            seen.push(Observation::bare(
-                0,
-                Verdict::NotRunnable,
-                "not-runnable",
-                detail.clone(),
-            ));
-        }
-        _ => {}
-    }
-}
-
-/// The runs of [`run_isolated`]; with `observe`, also the observations.
-fn isolated(
-    exe: &Path,
-    base: &Path,
-    entry: &Entry,
-    settings: &Settings,
-    observe: bool,
-) -> (Outcome, Vec<Observation>) {
     let mut c = Combine::default();
-    let mut seen: Vec<Observation> = Vec::new();
     let mut next = 0;
     let runs = settings.runs.min(CONFIGS.len());
     while next < runs && !c.is_final() {
         let (tx, rx) = mpsc::channel();
-        let (mut child, errors) = match spawn_child(exe, base, entry, next, settings, observe, tx) {
+        let (mut child, errors) = match spawn_child(exe, base, entry, next, settings, tx) {
             Ok(x) => x,
             Err(e) => {
                 let text = format!("cannot start {}: {e}", exe.display());
-                if observe {
-                    seen.push(Observation::bare(
-                        next,
-                        Verdict::NotRunnable,
-                        "not-runnable",
-                        text.clone(),
-                    ));
-                }
-                return (Outcome::new(Verdict::NotRunnable, text), seen);
+                return Outcome::new(Verdict::NotRunnable, text);
             }
         };
         let mut at = Instant::now();
         loop {
             let wait = settings.limit.saturating_sub(at.elapsed());
             match rx.recv_timeout(wait) {
-                Ok(ChildMsg::Observe(o)) => seen.push(*o),
                 Ok(ChildMsg::Step(step)) => {
                     if let Step::Run { config, .. } = step {
                         next = config + 1;
-                    }
-                    if observe {
-                        // A step with no observation: the memory limit.
-                        observe_step(&mut seen, &step, "timeout");
                     }
                     c.add(step);
                     at = Instant::now();
@@ -1249,7 +943,7 @@ fn isolated(
                     if next < runs && !memory && !c.is_final() {
                         let how = status.map_or_else(|e| e.to_string(), |s| s.to_string());
                         let text = errors.join().unwrap_or_default();
-                        let step = Step::Run {
+                        c.add(Step::Run {
                             config: next,
                             verdict: Verdict::Fault,
                             detail: format!(
@@ -1257,17 +951,13 @@ fn isolated(
                                 config_text(next),
                                 text.trim()
                             ),
-                        };
-                        if observe {
-                            observe_step(&mut seen, &step, "stopped");
-                        }
-                        c.add(step);
+                        });
                     }
                     break;
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     stop_child(&mut child);
-                    let step = Step::Run {
+                    c.add(Step::Run {
                         config: next,
                         verdict: Verdict::Timeout,
                         detail: format!(
@@ -1275,19 +965,14 @@ fn isolated(
                             config_text(next),
                             settings.limit.as_millis()
                         ),
-                    };
-                    if observe {
-                        observe_step(&mut seen, &step, "timeout");
-                    }
-                    c.add(step);
+                    });
                     next += 1;
                     break;
                 }
             }
         }
     }
-    seen.sort_by_key(|o| o.config);
-    (c.outcome(), seen)
+    c.outcome()
 }
 
 /// The exit code of `weft-gate oracle-run` when it stops itself at the memory
@@ -1365,8 +1050,6 @@ pub fn run_all(
 pub struct Row {
     /// The hash of the program text (the hash of the manifest entry).
     pub hash: String,
-    /// The engine.
-    pub engine: Engine,
     /// The hash of the interpreter sources ([`interp_hash`]).
     pub interp: String,
     /// The verdict.
@@ -1382,9 +1065,8 @@ impl Row {
     /// feed in the detail or the path becomes a space.
     pub fn to_line(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}",
             self.hash,
-            self.engine.name(),
             self.interp,
             self.verdict.name(),
             one_line(&self.detail),
@@ -1394,7 +1076,7 @@ impl Row {
 }
 
 /// The key of a row.
-type Key = (String, Engine, String);
+type Key = (String, String);
 
 /// The oracle cache: one row for each key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1408,8 +1090,8 @@ impl Cache {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Cache`] for a line that does not have six columns, or
-    /// whose engine or verdict is not known.
+    /// Returns [`Error::Cache`] for a line that does not have five columns,
+    /// or whose verdict is not known.
     pub fn from_tsv(text: &str) -> Result<Self, Error> {
         let mut cache = Self::default();
         for (i, line) in text.lines().enumerate() {
@@ -1421,15 +1103,13 @@ impl Cache {
                 message,
             };
             let cols: Vec<&str> = line.split('\t').collect();
-            let [hash, engine, interp, verdict, detail, path] = cols.as_slice() else {
-                return Err(bad(format!("{} columns, not 6", cols.len())));
+            let [hash, interp, verdict, detail, path] = cols.as_slice() else {
+                return Err(bad(format!("{} columns, not 5", cols.len())));
             };
-            let engine = Engine::parse(engine).ok_or_else(|| bad(format!("engine `{engine}`")))?;
             let verdict =
                 Verdict::parse(verdict).ok_or_else(|| bad(format!("verdict `{verdict}`")))?;
             cache.insert(Row {
                 hash: (*hash).to_string(),
-                engine,
                 interp: (*interp).to_string(),
                 verdict,
                 detail: (*detail).to_string(),
@@ -1443,9 +1123,7 @@ impl Cache {
     /// order of the paths.
     pub fn to_tsv(&self) -> String {
         let mut rows: Vec<&Row> = self.rows.values().collect();
-        rows.sort_by(|a, b| {
-            (&a.path, &a.hash, a.engine, &a.interp).cmp(&(&b.path, &b.hash, b.engine, &b.interp))
-        });
+        rows.sort_by(|a, b| (&a.path, &a.hash, &a.interp).cmp(&(&b.path, &b.hash, &b.interp)));
         let mut text = String::from(HEADER);
         text.push('\n');
         for r in rows {
@@ -1460,14 +1138,13 @@ impl Cache {
     pub fn insert(&mut self, mut row: Row) {
         row.detail = one_line(&row.detail);
         row.path = row.path.replace(['\t', '\n', '\r'], " ");
-        let key = (row.hash.clone(), row.engine, row.interp.clone());
+        let key = (row.hash.clone(), row.interp.clone());
         self.rows.insert(key, row);
     }
 
     /// The row with this key, if any.
-    pub fn get(&self, hash: &str, engine: Engine, interp: &str) -> Option<&Row> {
-        self.rows
-            .get(&(hash.to_string(), engine, interp.to_string()))
+    pub fn get(&self, hash: &str, interp: &str) -> Option<&Row> {
+        self.rows.get(&(hash.to_string(), interp.to_string()))
     }
 
     /// Adds the rows of `other`. A row of `other` replaces a row with the same
@@ -1503,7 +1180,7 @@ pub struct Summary {
     pub counts: BTreeMap<Verdict, usize>,
 }
 
-/// Gives the verdict of each entry below `base` with `engine`.
+/// Gives the verdict of each entry below `base`.
 ///
 /// The verdict comes from `cache` if it has the key, else from a run
 /// ([`run_all`]). Calls `emit` once for each entry with its row and true for a
@@ -1516,7 +1193,6 @@ pub fn oracle(
     base: &Path,
     entries: Vec<Entry>,
     cache: &Cache,
-    engine: Engine,
     interp: &str,
     settings: &Settings,
     mut emit: impl FnMut(Row, bool),
@@ -1524,7 +1200,7 @@ pub fn oracle(
     let mut summary = Summary::default();
     let mut todo = Vec::new();
     for e in entries {
-        if let Some(row) = cache.get(&e.hash, engine, interp) {
+        if let Some(row) = cache.get(&e.hash, interp) {
             let mut row = row.clone();
             row.path.clone_from(&e.path);
             summary.hits += 1;
@@ -1538,11 +1214,7 @@ pub fn oracle(
         .iter()
         .map(|e| (e.hash.clone(), e.path.clone()))
         .collect();
-    let settings = Settings {
-        engine,
-        ..settings.clone()
-    };
-    run_all(base, todo, &settings, |i, o| {
+    run_all(base, todo, settings, |i, o| {
         let Some((hash, path)) = keys.get(i) else {
             return;
         };
@@ -1551,7 +1223,6 @@ pub fn oracle(
         emit(
             Row {
                 hash: hash.clone(),
-                engine,
                 interp: interp.to_string(),
                 verdict: o.verdict,
                 detail: o.detail,

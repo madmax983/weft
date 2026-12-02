@@ -9,7 +9,7 @@ use weft_sema::types::{AdtId, IntTy, Ty};
 use weft_sema::FnSig;
 use weft_syntax::ast::Span;
 
-use crate::compile::{Compiled, Compiler, Exports};
+use crate::code::Compiled;
 
 /// A function that the interpreter implements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,19 +240,6 @@ fn native_of(prog: &Program, sigs: &[FnSig], f: FnId) -> Option<Native> {
 }
 
 impl<'a> Runtime<'a> {
-    /// Compiles a program and builds its tables. `exports` names the captures
-    /// that each closure takes by value and the order of the arguments of some
-    /// calls (see [`Exports`]).
-    pub fn new(
-        prog: &'a Program,
-        sigs: &'a [FnSig],
-        stealable: BTreeSet<(usize, u32, u32)>,
-        exports: &Exports,
-    ) -> Self {
-        let compiled = Compiler::compile(prog, sigs, exports);
-        Self::with_code(prog, sigs, stealable, compiled)
-    }
-
     /// Builds the tables of a program whose code is already compiled, for
     /// example by [`crate::compile_ir`].
     pub fn with_code(
