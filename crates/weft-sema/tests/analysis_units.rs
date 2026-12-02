@@ -8230,3 +8230,49 @@ mod r0z4c {
         assert!(lib.is_none_or(|i| i.built.program.regions.iter().all(|r| r.kont.is_none())));
     }
 }
+
+/// The join tells each change of a function set that widens (plan stage R0z
+/// WIDEN32). The widening can make the union smaller than the old set, so the
+/// size of the set does not show the change.
+#[test]
+fn widening_join_tells_the_change() {
+    use weft_sema::analysis::domain::FNS_MAX;
+    use weft_sema::analysis::FnVal;
+    let item = |i: usize| {
+        FnVal::Item(
+            weft_ir::FnId(u32::try_from(i).unwrap_or(u32::MAX)),
+            Vec::new(),
+        )
+    };
+    // One item, and a join of `FNS_MAX` other items: the union widens to
+    // `{Unknown}`, a set of size 1, as the old set.
+    let mut a = AbsVal::plain();
+    a.fns.insert(item(0));
+    let mut b = AbsVal::plain();
+    b.fns.extend((1..=FNS_MAX).map(item));
+    assert!(a.join(&b), "the widening changed the set");
+    assert_eq!(a.fns, BTreeSet::from([FnVal::Unknown]));
+    // The widened set and a join of more items: the union is small, it grows.
+    let mut c = AbsVal::plain();
+    c.fns.insert(item(1));
+    assert!(a.join(&c));
+    assert_eq!(a.fns.len(), 2);
+    assert!(a.fns.contains(&FnVal::Unknown));
+    // A join of the same items again does not change the set.
+    assert!(!a.join(&c));
+    // A widened set of values that are not items, and a join of items that
+    // makes it widen again: no change.
+    let mut d = AbsVal::plain();
+    d.fns.insert(FnVal::Unknown);
+    d.fns
+        .extend((0..FNS_MAX).map(|i| FnVal::Param(u32::try_from(i).unwrap_or(u32::MAX))));
+    let mut e = AbsVal::plain();
+    e.fns.insert(item(7));
+    assert!(!d.join(&e), "the item goes again: no change");
+    assert!(!d.fns.contains(&item(7)));
+    // A new value that is not an item is a change.
+    let mut f = AbsVal::plain();
+    f.fns
+        .insert(FnVal::Param(u32::try_from(FNS_MAX).unwrap_or(u32::MAX)));
+    assert!(d.join(&f));
+}

@@ -361,7 +361,10 @@ pub struct Handlers {
     /// (`Run::via`) gives the value to each closure of that code (S-via).
     /// The instantiated facts of the closure body start each parameter of
     /// function type with these values too (`factgen::emit_closure`).
-    pub param_seeds: BTreeMap<(weft_ir::ClosureId, u32), BTreeSet<super::FnVal>>,
+    /// A parameter whose type holds function values in its parts (an
+    /// `Option`, a tuple, a struct, a `Vec`) gets them part by part: the seed
+    /// is a tree with function values only (stage R0zrm P101).
+    pub param_seeds: BTreeMap<(weft_ir::ClosureId, u32), super::Tree>,
     /// The closures that can get parameter seeds (`factgen::seeds`): S-direct
     /// closures for `Handlers::param_seeds` from a run node, S-via closures
     /// from a `via` entry.
