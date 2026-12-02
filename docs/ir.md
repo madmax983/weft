@@ -4326,7 +4326,7 @@ As built (stage RCODE-P1, issue #101): the instantiated facts of a closure body 
   the program pending (R-SEED-ORDER). The summaries come from the emit with no seed.
 
 As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i2/`,
-  corpus `tests/programs/233_issue78_item2.wf`):
+  corpus `tests/programs/234_issue78_item2.wf`):
 
 - S-via with captures. A closure with captures that is one argument of one call gets an
   S-via seed too, if it is plain (as for S-direct) and no capture comes from a local that
@@ -6189,8 +6189,10 @@ in the default set):
   value inside it or behind it), `Capture(k)` (a value of a capture in the summary of a closure),
   and `Unknown`. A function parameter starts with `Param(i)`; a read through a pointer or of an
   element gives the values of the places (`transfer::fns_at`). A set with more than
-  `domain::FNS_MAX` (32) values drops its items for `Unknown` (the widening; the other values are
-  finite). A value with a function part that goes behind a reference (a heap slot) was stage F13:
+  `domain::FNS_MAX` (1024, a limit of the resources; 32 before plan stage R0z WIDEN32) values
+  drops its items for `Unknown` (the widening; the other values are finite). The widening can
+  make the union smaller than the old set, so the join tells a change of the function set by
+  the verified rule `weft_verified::widen::join_changed`, not by its size. A value with a function part that goes behind a reference (a heap slot) was stage F13:
   until F13 the program stayed with the old pipeline (heap slots of function values: 6.6).
 - A closure aggregate holds the references of its `Kept` captures too (a closure that leaves its
   maker, or that a closure gives back, reads them). A call of a value that the analysis does not

@@ -12734,6 +12734,15 @@ codes = ["W0401", "W0403", "W0405"]
 reason = "stage RCODE-P3 (the frame rule of the code of a caller): `mid(g, f)` spawns `|| g(f)` in a clear frame, so the `ir` facts now check the program. Both pipelines reject it at the same place with the real fault (W0301, or W0405 for the sibling task of `bat_a04`, or W0502 in corpus 223). The old pipeline also gives W0403, W0405 or W0401 at the call of `mid`: its worst way for two function arguments. The `ir` facts see the one run order of the frame, so they do not give these codes. The rejection of main stays"
 stage = "R0z"
 
+# Plan stage R0z WIDEN32 (docs/plan/core-ir.md, "WIDEN32 as built"): the join of a
+# function set tells each change of the widening, and `FNS_MAX` is 1024.
+[[entry]]
+class = "changed"
+files = ["tests/programs/233_widen_items.wf"]
+codes = ["W0705"]
+reason = "stage R0z WIDEN32: the corpus file of a local with more than 32 function items. The `ir` pipeline gives W0705 at `pick_bad`, `get_bad` and `vec_bad` (an item that performs `Log` into a parameter whose row does not allow it). The old lowering does not follow the values of a chain of `if`s or of a `Vec` to a row, so its markers are `old:` there; both give W0301 at `direct_bad`. Rejected in both"
+stage = "R0z WIDEN32"
+
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/r0zpopf/b20_spawn_param_log_bad.wf"]
@@ -12768,6 +12777,13 @@ files = [
 ]
 reason = "stage R0z P-OP, review probes, class F19-SIG-NAMED and F19-SIG-RAISES (stage F19): `with_timeout` performs `Fail` (not `Async`) through the row and does not raise; the old inference gives `Async` and `raises` to each `with_timeout`. `mid` of c02 runs its parameter in the block, so `passthrough` differs with the named effects. Both pipelines reject the programs (W0301)"
 stage = "R0z P-OP"
+
+[[entry]]
+class = "sig"
+parts = ["named"]
+files = ["tests/gate/probes/fixes/r0zwiden32/*.wf", "tests/programs/233_widen_items.wf"]
+reason = "stage R0z WIDEN32: the probes and the corpus file of a local with more than 32 function items. The old inference names `Log` in the row of `pick` (and `get_bad`): it names the effects of a function value that a callee gets, as for the probes of W0705X (entry of `r0zw0705x`). The `ir` summary does not name them: `pick` does not run the value, and W0705 at the call rejects the program. WIDEN32 changes no part of a signature in other programs"
+stage = "R0z WIDEN32"
 
 [[entry]]
 class = "sig"
@@ -13088,7 +13104,7 @@ class = "sig"
 parts = ["pins"]
 files = [
     "tests/gate/probes/fixes/r0zrm-78i2/b*.wf",
-    "tests/programs/233_issue78_item2.wf",
+    "tests/programs/234_issue78_item2.wf",
 ]
 reason = "#78 item 2: `main` (and the `code_*` functions of the corpus file) give code of a caller and a value to `mid`. The old inference runs the two function arguments in its worst way (a `fork`), so it pins the function. The `ir` inference has the part `pins` from the facts of the body, as on main for this form (`r0zrcode`). No check of a caller reads the part (no caller of these functions reads `pins`)"
 stage = "#78 item 2"
@@ -13102,7 +13118,7 @@ stage = "#78 item 2"
 
 [[entry]]
 class = "changed"
-files = ["tests/programs/233_issue78_item2.wf"]
+files = ["tests/programs/234_issue78_item2.wf"]
 codes = ["W0301", "W0312", "W0403", "W0405"]
 reason = "#78 item 2: the corpus file of the two holes. `plain_reader_bad` and `plain_reader_item_bad` get W0405 (the old pipeline W0312); `code_ref_across_bad` and `code_ref_twice_bad` get W0301 (the old pipeline W0312, W0403, W0405). The clean functions `code_other_place_ok` and `code_run_before_ref_ok` get the worst way of two function arguments from the old pipeline (W0403, W0405, W0312) and no error from the `ir` pipeline (the probes b02 and b03 of `r0zrm-78i2`, lost-clean). Each bad function faults"
 stage = "#78 item 2"

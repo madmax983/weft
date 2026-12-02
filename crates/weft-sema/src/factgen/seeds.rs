@@ -260,7 +260,7 @@ fn literal_local(p: &Program, m: BodyId, c: ClosureId) -> Option<LocalId> {
 /// and that body has `m` as its parent. So the test looks at the bodies with
 /// parent `m` only. Before #78 item 2 the test looked at each body of the
 /// program, so an upvar local of another function with the same local id
-/// took the seed away (`tests/programs/233_issue78_item2.wf`).
+/// took the seed away (`tests/programs/234_issue78_item2.wf`).
 fn upvar_names(p: &Program, m: BodyId, l: LocalId) -> bool {
     p.bodies
         .iter()
