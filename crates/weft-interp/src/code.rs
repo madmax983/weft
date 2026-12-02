@@ -32,39 +32,6 @@ pub enum VarRef {
     Cap(u32),
 }
 
-/// A literal in a pattern.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LitPat {
-    /// An integer.
-    Int(i64),
-    /// A boolean.
-    Bool(bool),
-    /// A string.
-    Str(Rc<str>),
-    /// `()`.
-    Unit,
-}
-
-/// A compiled `match` pattern.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CPat {
-    /// `_`.
-    Wild,
-    /// A binding into a slot.
-    Bind(u32),
-    /// A literal.
-    Lit(LitPat),
-    /// A tuple.
-    Tuple(Vec<Self>),
-    /// A variant or a positional struct pattern.
-    Variant {
-        /// The variant or struct name.
-        name: Rc<str>,
-        /// The payload patterns.
-        fields: Vec<Self>,
-    },
-}
-
 /// How a closure of the IR holds one capture (`docs/ir.md` 8.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CapHold {
@@ -73,8 +40,7 @@ pub enum CapHold {
     Shared,
     /// The operand is a value that the maker moved: the closure holds it in
     /// a cell of its own (a `ByMove` capture). The closure owns the cell, and
-    /// a call takes its value, as for a capture of [`Op::MakeClosure`] in
-    /// `owned`.
+    /// a call takes its value.
     Moved,
     /// The operand is the reference that `&x` made: the closure holds it in
     /// a cell of its own (a `ByRef` capture). A call does not take it, so
@@ -111,10 +77,6 @@ pub struct HandleSpec {
     pub body: CodeId,
     /// The variables that the body captures.
     pub body_caps: Vec<VarRef>,
-    /// The handled body takes the capability of the handler as its one
-    /// parameter (the code of the IR compiler, `docs/ir.md` 8.1). The code of
-    /// the AST compiler takes no parameter.
-    pub cap: bool,
 }
 
 /// One step of the place of an [`Op::UnwindValue`] (`docs/ir.md` 8.2).
@@ -146,18 +108,12 @@ pub enum Op {
     Dur(u64),
     /// Pushes the place of a variable.
     Var(VarRef),
-    /// Pops a value into a new cell for a slot.
-    Bind(u32),
     /// Makes a slot with no value (`let x` without `=`).
     BindEmpty(u32),
     /// Ends the life of slots at the end of a scope.
     DropSlots(Vec<u32>),
-    /// Place to place: a field by name. Follows references, boxes and `Rc`.
-    Field(Rc<str>),
     /// `[place, index]` to place: an element.
     Index,
-    /// Value to place: a temporary cell.
-    ToTemp,
     /// Place to value: copies a copy value and moves any other value.
     Read,
     /// Place to reference.
@@ -166,13 +122,8 @@ pub enum Op {
     BorrowAll,
     /// `[value, place]`: stores the value and drops the old one.
     Store,
-    /// `[value, place]`: a compound assignment. The new value must fit in the
-    /// integer type, if any (see [`Op::CheckInt`]).
-    CompoundStore(BinOp, Option<IntTy>),
     /// Drops the top value.
     Pop,
-    /// Drops the value under the top value.
-    Nip,
     /// A binary operator.
     Bin(BinOp),
     /// `-x`.
@@ -190,16 +141,6 @@ pub enum Op {
     JumpIfTrue(usize),
     /// A loop back-edge: the scheduler may preempt here.
     BackEdge,
-    /// Records the stack heights at the start of a loop.
-    LoopEnter,
-    /// Forgets the innermost loop.
-    LoopExit,
-    /// Leaves a loop: restores the stack heights, then jumps.
-    Break(usize),
-    /// Starts a statement: temporaries made after this point belong to it.
-    StmtBegin,
-    /// Ends a statement: drops its temporaries.
-    StmtEnd,
     /// Returns the top value from the frame.
     Return,
     /// Pops `n` values into a tuple.
@@ -224,21 +165,10 @@ pub enum Op {
         /// The number of payload values.
         n: u32,
     },
-    /// Splits a tuple (or a reference to one) into `n` values. The first is on top.
-    Untuple(u32),
-    /// Destructures a struct into `n` field values and consumes a linear struct.
-    Unstruct(u32),
     /// Pops `n` strings and pushes their concatenation.
     Concat(u32),
     /// Converts the top value to its display string.
     ToStr,
-    /// Tests the place on top against a pattern; binds on success, else jumps.
-    Match {
-        /// The pattern.
-        pat: Rc<CPat>,
-        /// Where to go if the pattern does not match.
-        fail: usize,
-    },
     /// Calls a function item with `n` arguments.
     Call {
         /// The function.
@@ -275,19 +205,6 @@ pub enum Op {
         op: usize,
         /// The number of arguments.
         n: u32,
-    },
-    /// Makes a closure.
-    MakeClosure {
-        /// The code.
-        code: CodeId,
-        /// The captured variables.
-        caps: Vec<VarRef>,
-        /// The indexes in `caps` of the captures that the closure takes by
-        /// value: it moves each value into a cell of its own.
-        owned: Vec<u32>,
-        /// The closure expression. The checker names the tasks that run the
-        /// closure by it (`stealable`).
-        span: Span,
     },
     /// Makes a closure of the IR (`docs/ir.md` 8.1). It pops one operand
     /// for each capture: a place for a [`CapHold::Shared`] capture, else a
@@ -491,18 +408,16 @@ pub struct Code {
     pub unit: usize,
     /// The number of slots at the end of the slots that hold temporary
     /// cells. A temporary cell is also on the temporary list of the frame,
-    /// so the unwinder finds it there and not with the slots. The AST
-    /// compiler gives 0.
+    /// so the unwinder finds it there and not with the slots.
     pub temp_slots: u32,
-    /// The IR location of each instruction. Empty for code of the AST
-    /// compiler.
+    /// The IR location of each instruction. Empty for hand-made code.
     pub locs: Vec<IrLoc>,
-    /// The IR local of each slot. Empty for code of the AST compiler.
+    /// The IR local of each slot. Empty for hand-made code.
     pub slot_locals: Vec<u32>,
     /// The landing pads (`docs/ir.md` 8.2): the index of each op that can
     /// abort the frame, and the index of the first op of its cleanup chain,
-    /// in the order of the ops. Empty for code of the AST compiler: the
-    /// unwinder scans its frames.
+    /// in the order of the ops. For an op with no pad, the unwinder scans
+    /// the frame.
     pub pads: Vec<(usize, usize)>,
 }
 

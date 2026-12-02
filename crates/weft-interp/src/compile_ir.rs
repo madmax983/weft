@@ -196,7 +196,7 @@ fn top_name(p: &weft_ir::Program, id: BodyId, names: &BTreeMap<BodyId, String>) 
     format!("body b{}", id.0)
 }
 
-/// Returns the name of the code of a clause, as the AST compiler gives it.
+/// Returns the name of the code of a clause.
 fn clause_name(prog: &Program, p: &weft_ir::Program, h: HandlerId, op: OpIdx) -> String {
     p.handlers
         .get(h.index())
@@ -1049,7 +1049,7 @@ impl<'a> BodyCx<'a> {
     }
 
     /// A struct value. A field in `missing` is a field that the literal does
-    /// not give: it gets no value (`Moved`), as with the AST compiler.
+    /// not give: it gets no value (`Moved`).
     fn struct_value(
         &mut self,
         ty: weft_ir::TyId,
@@ -1465,8 +1465,7 @@ impl<'a> BodyCx<'a> {
 
     /// Pushes the place of the receiver of a native method of a task: the
     /// operand `copy s` of a spawn, or `move h` of a `join` or a `detach`.
-    /// The native method reads or moves the value at the place, as with the
-    /// AST compiler.
+    /// The native method reads or moves the value at the place.
     fn receiver(&mut self, o: &Operand) -> S<()> {
         match o {
             Operand::Copy(p) | Operand::Move(p) => self.place(p),
@@ -1510,7 +1509,6 @@ impl<'a> BodyCx<'a> {
             clauses,
             body: decl.handled.index(),
             body_caps: self.child_cells(decl.handled)?,
-            cap: true,
         };
         self.emit(Op::Handle(Rc::new(spec)));
         Ok(())

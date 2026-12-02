@@ -787,19 +787,39 @@ mod ir_ops {
             Op::Int(1),
             Op::Int(2),
             Op::Tuple(2),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Part(1),
         ];
         ops.extend(print_end());
         assert_eq!(out(ops, 1, 0), "2\n");
-        let ops = vec![Op::Int(1), Op::Tuple(1), Op::Bind(0), var(0), Op::Part(3)];
+        let ops = vec![
+            Op::Int(1),
+            Op::Tuple(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Part(3),
+        ];
         assert!(fault(ops, 1, 0).contains("no part 3"));
     }
 
     #[test]
     fn deref_follows_a_reference_and_keeps_a_slice() {
-        let mut ops = vec![Op::Int(7), Op::Bind(0), var(0), Op::Borrow, Op::Bind(1)];
+        let mut ops = vec![
+            Op::Int(7),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Borrow,
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
+        ];
         ops.extend([var(1), Op::Deref]);
         ops.extend(print_end());
         assert_eq!(out(ops, 2, 0), "7\n");
@@ -809,19 +829,30 @@ mod ir_ops {
             Op::Int(2),
             Op::Int(3),
             Op::MakeVec(3),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
         ];
         ops.extend([
             var(0),
             Op::BorrowAll,
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             var(1),
             Op::Deref,
             Op::Len,
         ]);
         ops.extend([Op::Print(1), Op::Pop, Op::Unit, Op::Return]);
         assert_eq!(out(ops, 2, 0), "3\n");
-        let ops = vec![Op::Int(7), Op::Bind(0), var(0), Op::Deref];
+        let ops = vec![
+            Op::Int(7),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Deref,
+        ];
         assert!(fault(ops, 1, 0).contains("a pointer is needed"));
     }
 
@@ -831,7 +862,9 @@ mod ir_ops {
             Op::Int(1),
             Op::Int(2),
             Op::MakeVec(2),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Len,
         ];
@@ -849,7 +882,9 @@ mod ir_ops {
                 variant: 1,
                 n: 1,
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Tag,
         ];
@@ -890,7 +925,13 @@ mod ir_ops {
 
     #[test]
     fn bounds_faults_at_an_index_past_the_end() {
-        let base = vec![Op::Int(4), Op::MakeVec(1), Op::Bind(0)];
+        let base = vec![
+            Op::Int(4),
+            Op::MakeVec(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+        ];
         let mut ops = base.clone();
         ops.extend([var(0), Op::Int(0), Op::Bounds, Op::Unit, Op::Return]);
         assert_eq!(out(ops, 1, 0), "");
@@ -905,7 +946,9 @@ mod ir_ops {
         // value.
         let mut ops = vec![
             Op::Int(4),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Take,
             Op::Print(1),
@@ -927,7 +970,9 @@ mod ir_ops {
         let mut ops = vec![
             Op::Int(4),
             Op::MakeVec(1),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::DropPlace,
         ];
@@ -946,7 +991,9 @@ mod ir_ops {
                 fields: vec![0],
                 total: 1,
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Consume,
         ];
@@ -970,7 +1017,16 @@ mod ir_ops {
             var(1),
             Op::Store,
         ];
-        ops.extend([var(1), Op::Borrow, Op::Bind(0), var(0), Op::Deref, Op::Len]);
+        ops.extend([
+            var(1),
+            Op::Borrow,
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Deref,
+            Op::Len,
+        ]);
         ops.extend([
             Op::Print(1),
             Op::Pop,
@@ -1009,15 +1065,33 @@ mod ir_ops {
             Op::Unit,
             Op::Return,
         ];
-        let mut ops = vec![Op::Int(1), Op::Bind(0), Op::Int(4), Op::MakeVec(1)];
-        ops.extend([Op::Bind(1), var(0), var(1), Op::Take, var(0), Op::Borrow]);
+        let mut ops = vec![
+            Op::Int(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            Op::Int(4),
+            Op::MakeVec(1),
+        ];
+        ops.extend([
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
+            var(0),
+            var(1),
+            Op::Take,
+            var(0),
+            Op::Borrow,
+        ]);
         ops.extend([
             Op::MakeClosureIr {
                 code,
                 holds: vec![CapHold::Shared, CapHold::Moved, CapHold::Ref],
                 span: Span::default(),
             },
-            Op::Bind(2),
+            Op::BindEmpty(2),
+            var(2),
+            Op::Store,
             Op::Int(5),
             var(0),
             Op::Store,
@@ -1042,14 +1116,16 @@ mod ir_ops {
         // a read through it sees a new value of `x`.
         let code = first_extra_unit();
         let body = vec![Op::Unit, Op::Return];
-        let mut ops = vec![Op::Int(1), Op::Bind(0), var(0)];
+        let mut ops = vec![Op::Int(1), Op::BindEmpty(0), var(0), Op::Store, var(0)];
         ops.extend([
             Op::MakeClosureIr {
                 code,
                 holds: vec![CapHold::Shared],
                 span: Span::default(),
             },
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             Op::Int(5),
             var(1),
             Op::EnvCell(0),
@@ -1068,7 +1144,14 @@ mod ir_ops {
         let o = run_units(ops, 2, 0, vec![closure_unit(body, 0, 0)]).unwrap();
         assert_eq!(o.stdout, "5\n7\n");
         // A value that is not a closure has no capture cell.
-        let ops = vec![Op::Int(1), Op::Bind(0), var(0), Op::EnvCell(0)];
+        let ops = vec![
+            Op::Int(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::EnvCell(0),
+        ];
         assert!(fault(ops, 1, 0).contains("names no capture cell"));
     }
 
@@ -1085,13 +1168,17 @@ mod ir_ops {
                 holds: vec![],
                 span: Span::default(),
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::ClosureIs(vec![code]),
             var(0),
             Op::ClosureIs(vec![code + 1]),
             Op::Int(3),
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             var(1),
             Op::ClosureIs(vec![code]),
         ];
@@ -1123,7 +1210,6 @@ mod ir_ops {
             }],
             body,
             body_caps,
-            cap: true,
         }))
     }
 
@@ -1209,14 +1295,23 @@ mod ir_ops {
             Op::Unit,
             Op::Return,
         ];
-        let mut ops = vec![Op::Int(1), Op::Bind(0), var(0), Op::Read];
+        let mut ops = vec![
+            Op::Int(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Read,
+        ];
         ops.extend([
             Op::MakeClosureIr {
                 code,
                 holds: vec![CapHold::Copied],
                 span: Span::default(),
             },
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             Op::Int(5),
             var(0),
             Op::Store,
@@ -1243,7 +1338,9 @@ mod ir_ops {
                 fields: vec![0],
                 total: 1,
             },
-            Op::Bind(slot),
+            Op::BindEmpty(slot),
+            var(slot),
+            Op::Store,
         ]
     }
 
@@ -1296,7 +1393,9 @@ mod ir_ops {
                 variant: 0,
                 n: 0,
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
         ];
         let chain = vec![
             Op::UnwindValue {
@@ -1311,7 +1410,14 @@ mod ir_ops {
         assert!(e.contains("the condition is false"), "{e}");
         let mut setup = vec![Op::Int(0)];
         setup.extend(make("U", 3, 0));
-        setup.extend([var(0), Op::Read, Op::Tuple(2), Op::Bind(0)]);
+        setup.extend([
+            var(0),
+            Op::Read,
+            Op::Tuple(2),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+        ]);
         let chain = vec![
             Op::UnwindValue {
                 var: VarRef::Local(0),

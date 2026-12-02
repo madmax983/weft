@@ -49,10 +49,6 @@ pub struct CodeFrame {
     pub stack: Vec<Value>,
     /// Temporary cells of the current statements.
     pub temps: Vec<CellId>,
-    /// The temporary count at the start of each open statement.
-    pub marks: Vec<usize>,
-    /// Stack and mark heights at the start of each open loop.
-    pub loops: Vec<(usize, usize)>,
     /// The lexical handlers.
     pub henv: HEnv,
     /// The handlers of the frame at the entry of each open copy region, the
@@ -576,8 +572,6 @@ impl<'r, 'a> Machine<'r, 'a> {
             owned: Vec::new(),
             stack: Vec::new(),
             temps: Vec::new(),
-            marks: Vec::new(),
-            loops: Vec::new(),
             henv,
             saved_henv: None,
             chain: None,
