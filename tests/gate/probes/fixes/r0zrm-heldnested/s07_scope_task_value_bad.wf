@@ -1,0 +1,7 @@
+// heldnested probe: the scope body gives a value; the task of the parameter pushes to `v` while `r` is live.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let t = scope { s => s.spawn(f); 1 }; print(r); print(t) }
+    k(h)
+}

@@ -1,0 +1,10 @@
+// heldnested probe (a hole of both pipelines): a direct run with a slot of slots; the value clears `v` two steps behind the argument.
+fn y(v: &Vec<u64>, f: fn(&Vec<&Vec<&Vec<u64>>>)) {
+    let s0 = [v]
+    let s1 = [&s0]
+    let r = &s1
+    let a = v.get(0)
+    f(r)
+    print(a)
+}
+fn main() { let w = [1, 2]; y(&w, |sl| sl[0][0].clear()) }

@@ -9756,8 +9756,8 @@ stage = "R0e fix 4"
 [[entry]]
 class = "changed"
 files = ["tests/programs/194_task_runs.wf"]
-codes = ["W0312", "W0314", "W0403", "W0405"]
-reason = "stage R0f: the corpus file of task runs. Both pipelines give W0403, W0405, W0401, W0502 and W0314 for a foreign function, `http.serve` and code of a caller that run a value as a task. The `ir` pipeline runs a value as code of a caller runs it when it knows that code: no W0403 for a closure that spawns its parameter (no `fork`), W0312 in place of W0405 for a value that the callee runs while its task runs, W0405 at the call of `mid_job` (the old pipeline gives W0314 two times at the scope line), no error for a code that runs the value one time (the old pipeline gives W0403, W0405), and W0405 for a closure that spawns its parameter on a scope of its maker while main changes the place after the call (the old pipeline misses it). Rejected in both"
+codes = ["W0312", "W0314", "W0403", "W0405", "W0502"]
+reason = "stage R0f: the corpus file of task runs. Both pipelines give W0403, W0405, W0401, W0502 and W0314 for a foreign function, `http.serve` and code of a caller that run a value as a task. The `ir` pipeline runs a value as code of a caller runs it when it knows that code: no W0403 for a closure that spawns its parameter (no `fork`), W0312 in place of W0405 for a value that the callee runs while its task runs, W0405 at the call of `mid_job` (the old pipeline gives W0314 two times at the scope line), no error for a code that runs the value one time (the old pipeline gives W0403, W0405), and W0405 for a closure that spawns its parameter on a scope of its maker while main changes the place after the call (the old pipeline misses it). Stage HELD-NESTED: a closure with a scope inside that runs at one call gets the values of that call (parameter seeds), so its own facts give W0405 at the second spawn of the parameter and W0502 again for a `once` value that it spawns two times (the error at the call stays). Rejected in both"
 stage = "R0f"
 
 [[entry]]
@@ -13226,3 +13226,51 @@ codes = ["W0301"]
 reason = "stage R0zrm P101: `g` holds `r = &w[0]` and runs only field `o` (`|| print(1)`) before the last use of `r`; the writer `k` (`|| w.push(3)`) runs after it. The old pipeline gives a false W0301 (each field of `s` is `mut(w)` there). The `ir` pipeline accepts it, on main and with the seed part by part"
 signed_by = "review agent, stage R0zrm P101 (gate lens, independent): a14 is clean. In g, r = &w[0] is live only until print(r). Before that, only field o (|| print(1), no capture of w) runs. The writer k (|| w.push(3)) runs after the last use of r. The old-pipeline W0301 at 5:55 is a false positive: it treats all fields of s as mut(w). Main IR and changed IR both accept a14. The run-time oracle shows no fault for seeds 1-4 x workers 1,2,4 (12/12 clean, output 1 1). Three twins (writer before print(r), fields swapped, both runs before print(r)) are rejected by the changed IR with W0301 and fault under the oracle in 12/12 runs each. All probes in r0zrm-p101 behave as named (_bad: rejected and faults; _ok: accepted and oracle-clean, seeds 1-3)."
 stage = "R0zrm P101"
+
+# Stage HELD-NESTED (Phase R removal): corpus 234.
+[[entry]]
+class = "changed"
+files = ["tests/programs/234_held_nested.wf"]
+codes = ["W0301", "W0403", "W0405"]
+reason = "stage HELD-NESTED: the `ir` pipeline gives W0301 where a closure holds a reference across a task (or a plain run in a scope body) of its parameter whose value changes the place (parameter seeds), and where code of a caller changes a place behind a chain of held references (depth 1, two levels). The old pipeline gives W0403/W0405 at the call for the task forms (also for the clean twin `scope_task_ok`), and misses `made_in_closure_bad` and `two_levels_bad`, which fault. `main` of the corpus program calls the clean functions only"
+stage = "HELD-NESTED"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0f/c06_cc_once_spawn2.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_wrapper_once_bad.wf",
+]
+codes = ["W0502"]
+reason = "stage HELD-NESTED: the closure that spawns its parameter in a scope of its own runs at one call, so it gets the values of that call (parameter seeds). Its own facts then give W0502 for the `once` value that it spawns two times, next to the W0502 that both pipelines give. Rejected in both, the old error stays"
+stage = "HELD-NESTED"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0znref/n20_local_spawner_loan_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n21_spawner_cap_loan_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n24_spawner_join_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n25_spawner_field_place_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n26_spawner_item_inside_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n27_spawner_timeout_bad.wf",
+]
+codes = ["W0301", "W0403", "W0405"]
+reason = "stage HELD-NESTED: the local spawner closure has a scope inside and runs at one call, so it gets the value of that call (parameter seeds) and its task of the parameter changes the place. The `ir` pipeline now decides the program: W0301 (the reference that the closure holds across the task is invalid) on the line where the old pipeline gives W0403/W0405. On main the program was pending and the old pipeline decided it. Rejected in both; each faults"
+stage = "HELD-NESTED"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-heldnested/*_bad.wf"]
+codes = ["W0301", "W0403", "W0405"]
+reason = "stage HELD-NESTED (Phase R removal, holes of main): W0301 where a closure holds a reference across a task (or a plain run in a scope body) of its parameter whose value changes the place (parameter seeds for closures with scope bodies, closures made in closures), and where code of a caller changes a place behind a chain of held references (depth 1, two levels). The old pipeline gives W0403/W0405 for the task forms, or misses the program (s06, h03, h04, h05). Each faults"
+stage = "HELD-NESTED"
+
+[[entry]]
+class = "sig"
+files = [
+    "tests/gate/probes/fixes/r0zrm-heldnested/*.wf",
+    "tests/programs/234_held_nested.wf",
+]
+reason = "stage HELD-NESTED: `clr` changes `*sl` two steps behind its argument (the old summary has no change); `y`/`two_levels_bad` change `*v` through it. A closure with a scope inside that runs at one call: the runtime handles its `Async` (no `raises`). The bodies with `h(|| f(r))` differ in the task parts as the other R0f programs"
+stage = "HELD-NESTED"

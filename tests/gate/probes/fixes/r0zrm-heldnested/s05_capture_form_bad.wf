@@ -1,0 +1,7 @@
+// heldnested probe (c08): s03 in the capture form.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let g = || { let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }; k(h) }
+    g()
+}
