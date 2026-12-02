@@ -121,14 +121,20 @@ pub fn via_closure(p: &Program, c: ClosureId) -> bool {
     matches!(one_use(p, d.maker, l), Some((_, Use::Arg)))
 }
 
-/// True if closure body `cb` has no body inside it but scope bodies (no
-/// closure, handled body or clause), and it and its scope bodies make no
-/// closure and perform nothing themselves.
+/// True if closure body `cb` has no body inside it but scope bodies and
+/// closure bodies (no handled body or clause), and it and these bodies
+/// perform nothing themselves. Each closure that one of them makes stays in
+/// the run of `cb` ([`stays`]).
 ///
 /// A scope body runs in the run of the closure, and each task of its scope
 /// ends there (stage HELD-NESTED). Its state is the state of the closure body
 /// at the `scope`, so it gets the seeds too: the task of a parameter
 /// (`s.spawn(f)`) then has the accesses of the value that the call gives.
+///
+/// A closure that the body makes from a parameter (`let g = || f()`, issue
+/// #160) runs the value of the parameter too. If it only runs in the run of
+/// `cb` (a call of it, or a task of a scope of `cb`), its facts start from
+/// the seeded state of its maker.
 ///
 /// The facts of an S-direct closure start from the state before its one
 /// call. That state does not have the values that a clause of the maker
@@ -140,27 +146,131 @@ fn plain(p: &Program, cb: BodyId) -> bool {
     let inner = super::instantiate::inner_bodies(p, cb);
     if !inner.iter().all(|&b| {
         p.body(b)
-            .is_some_and(|x| matches!(x.kind, BodyKind::Scope(_)))
+            .is_some_and(|x| matches!(x.kind, BodyKind::Scope(_) | BodyKind::Closure(_)))
     }) {
         return false;
     }
     std::iter::once(cb).chain(inner).all(|b| plain_code(p, b))
 }
 
-/// True if body `b` makes no closure and performs nothing itself.
+/// True if body `b` performs nothing itself, and each closure that it makes
+/// stays in the run of the body ([`stays`]).
 fn plain_code(p: &Program, b: BodyId) -> bool {
-    let Some(b) = p.body(b) else {
+    let Some(body) = p.body(b) else {
         return false;
     };
-    b.blocks.iter().all(|blk| {
+    body.blocks.iter().all(|blk| {
         !matches!(blk.term.kind, TermKind::Perform { .. })
-            && blk.stmts.iter().all(|st| {
-                !matches!(
-                    &st.kind,
-                    StmtKind::Assign(_, Rvalue::Aggregate(AggKind::Closure(_), _))
-                )
+            && blk.stmts.iter().all(|st| match &st.kind {
+                StmtKind::Assign(q, Rvalue::Aggregate(AggKind::Closure(_), _)) => {
+                    q.is_local() && stays(p, b, q.local, 0)
+                }
+                _ => true,
             })
     })
+}
+
+/// True if the closure value in local `l` of body `b` runs only in the run
+/// of `b` (issue #160): the literal is the one write of the local, no other
+/// body names the local, and each use of it is the callee of a call, or the
+/// task of a spawn on the scope of `b` itself (a scope body: its tasks end
+/// before `b` ends) that keeps no handle. A copy of the local into a
+/// temporary that is written one time counts as its uses. Each other use
+/// (a move into a place, an argument, a capture, a result) can keep the
+/// value past the run, so it does not stay.
+fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize) -> bool {
+    let Some(body) = p.body(b) else {
+        return false;
+    };
+    if depth > 4
+        || !body
+            .locals
+            .get(l.index())
+            .is_some_and(|d| matches!(d.kind, LocalKind::User | LocalKind::Temp(_)))
+        || upvar_names(p, b, l)
+        || region_names(p, b, l)
+    {
+        return false;
+    }
+    let mut writes = 0usize;
+    for blk in &body.blocks {
+        for st in &blk.stmts {
+            match &st.kind {
+                StmtKind::Live(_) | StmtKind::Dead(_) => {}
+                StmtKind::Drop(q) if q.local == l && q.is_local() => {}
+                StmtKind::Assign(q, rv) if q.local == l => {
+                    let first = match rv {
+                        Rvalue::Aggregate(AggKind::Closure(_), _) => depth == 0,
+                        Rvalue::Use(_) => depth > 0,
+                        _ => false,
+                    };
+                    if !first || !q.is_local() {
+                        return false;
+                    }
+                    writes += 1;
+                }
+                StmtKind::Assign(q, Rvalue::Use(Operand::Copy(o) | Operand::Move(o)))
+                    if o.local == l
+                        && o.is_local()
+                        && q.is_local()
+                        && q.local != l
+                        && body
+                            .locals
+                            .get(q.local.index())
+                            .is_some_and(|d| matches!(d.kind, LocalKind::Temp(_))) =>
+                {
+                    if !stays(p, b, q.local, depth + 1) {
+                        return false;
+                    }
+                }
+                _ => {
+                    let mut ps = Vec::new();
+                    super::instantiate::stmt_places_of(st, &mut ps);
+                    if ps.iter().any(|q| q.local == l) {
+                        return false;
+                    }
+                }
+            }
+        }
+        let t = &blk.term.kind;
+        if t.dest().is_some_and(|q| q.local == l) {
+            return false;
+        }
+        if let TermKind::ScopeWait { orphans, .. } = t {
+            if orphans.contains(&l) {
+                return false;
+            }
+        }
+        let mut ps = Vec::new();
+        super::instantiate::term_places_of(t, &mut ps);
+        if !ps.iter().any(|q| q.local == l) {
+            continue;
+        }
+        let whole = |o: &Operand| o.place().is_some_and(|q| q.local == l && q.is_local());
+        let names = |o: &Operand| o.place().is_some_and(|q| q.local == l);
+        let ok = match t {
+            TermKind::Call { callee, args, .. } => {
+                matches!(callee, Callee::Value(o) if whole(o)) && !args.iter().any(names)
+            }
+            TermKind::Spawn {
+                scope,
+                task,
+                dest: None,
+                ..
+            } => {
+                whole(task)
+                    && matches!(body.kind, BodyKind::Scope(_))
+                    && scope
+                        .place()
+                        .is_some_and(|q| q.is_local() && body.params.first() == Some(&q.local))
+            }
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    writes == 1
 }
 
 /// True if a capture of closure `d` comes from a local of the maker that

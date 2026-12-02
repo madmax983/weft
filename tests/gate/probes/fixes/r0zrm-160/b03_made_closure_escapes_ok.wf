@@ -1,0 +1,10 @@
+// Issue #160: the closure that `k` makes escapes (it is the result of `k`),
+// so `k` gets no seed. `g` runs `f` after `r` is dead: clean.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; print(r); let g = || f(); g }
+    let g = k(h)
+    g()
+    print(v.len())
+}

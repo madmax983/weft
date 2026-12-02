@@ -13272,6 +13272,26 @@ files = [
 reason = "stage HELD-NESTED: `clr` changes `*sl` two steps behind its argument (the old summary has no change); `y`/`two_levels_bad` change `*v` through it. A closure with a scope inside that runs at one call: the runtime handles its `Async` (no `raises`). The bodies with `h(|| f(r))` differ in the task parts as the other R0f programs"
 stage = "HELD-NESTED"
 
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-160/a01_other_async_handler_bad.wf",
+    "tests/programs/235_param_seed_scope.wf",
+]
+codes = ["W0301", "W0403", "W0405"]
+reason = "issue #160 (Phase R removal, hole of main): a `handle Async` in a function that never runs the closure no longer turns off its parameter seeds (only a handler that can be in effect at the run counts), so the task of the parameter changes `v` and the `ir` pipeline gives W0301 where the old pipeline gives W0403/W0405. Rejected in both; each faults. In 235 the old pipeline misses the made-closure functions (W0301 of the `ir` pipeline only)"
+stage = "R0zrm-160"
+
+[[entry]]
+class = "sig"
+parts = ["pins"]
+files = [
+    "tests/gate/probes/fixes/r0zrm-160/*.wf",
+    "tests/programs/235_param_seed_scope.wf",
+]
+reason = "class F19-SIG-PINS (issue #160): the part `pins` of the function whose scope body starts a task of a closure that it makes; the part of the IR comes from the facts of the body (`summarize::task_pins`), and a task that a closure body starts is `opaque` (its captures are not named), as the other entries of the class"
+stage = "R0zrm-160"
+
 # Stage R0zrm guards (Phase R removal): the driver guards R-SELF-AGREE, R-WERR and the
 # safety net of Z1 (`z1_rejects`) are gone, so the verdict of the `ir` facts, of the part
 # view and of the view of the closure runs is final (`weft_check::driver::check_pending`).

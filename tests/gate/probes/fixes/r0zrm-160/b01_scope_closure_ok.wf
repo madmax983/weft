@@ -1,0 +1,7 @@
+// Clean twin of b01: the run of `f` reads `v` only.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; scope { s => let g = || f(); s.spawn(g); () }; print(r) }
+    k(h)
+}
