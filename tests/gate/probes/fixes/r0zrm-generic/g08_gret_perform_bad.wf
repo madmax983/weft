@@ -1,0 +1,9 @@
+// R0z GENERIC gret (bad): a clause of a handler of main clears the place while y holds the
+// result. W0312 at the call. From generic/review/e8_gret_perform.wf.
+effect Poke { fn poke() }
+fn y<T>(k: fn() -> T, u: fn(T)) / Poke { let r = k(); poke(); u(r) }
+fn main() {
+    let w = [1]
+    handle Poke { fn poke() { w.clear(); resume(()) } }
+    in y(|| w.get(0), |r| print(r))
+}

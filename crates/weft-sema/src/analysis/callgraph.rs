@@ -201,6 +201,7 @@ fn stated(
     out.waits.clone_from(&body.waits);
     out.reentry.clone_from(&body.reentry);
     out.row_bounds.clone_from(&body.row_bounds);
+    out.held_results.clone_from(&body.held_results);
     out
 }
 
@@ -256,6 +257,7 @@ fn summary_of(
             sum.forks.clone_from(&inf.forks);
             sum.reentry.clone_from(&inf.reentry);
             sum.row_bounds.clone_from(&inf.row_bounds);
+            sum.held_results.clone_from(&inf.held_results);
             sum.only_self &= inf.runs.is_empty()
                 && inf
                     .lends
@@ -567,6 +569,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         // this function gave (plan stage R0z C10).
                         body.reentry = super::reentry::take_reentry(n.f);
                         body.row_bounds.clone_from(&e.row_bounds);
+                        body.held_results.clone_from(&e.held_results);
                         add_steps(&mut steps, &facts);
                         let new = if sig.declared {
                             stated(sig, decl, tys, &body)

@@ -1,0 +1,4 @@
+// R0z GENERIC gret (clean): h changes the place before k runs; g, which runs while y holds the
+// result, only reads another place. No error.
+fn y<T>(k: fn() -> T, h: fn(), g: fn(), u: fn(T)) { h(); let r = k(); g(); u(r) }
+fn main() { let w = [1]; let z = [2]; y(|| w.get(0), || { w.clear(); w.push(5) }, || print(z.len()), |r| print(r)) }
