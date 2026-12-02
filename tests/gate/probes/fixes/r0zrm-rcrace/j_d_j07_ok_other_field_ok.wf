@@ -1,0 +1,17 @@
+// R0zRM RC-RACE (clean twin): no race through the `rc` handle.
+// From r0z-work/nref/review/j/d_j07_ok_other_field.wf.
+struct R { items: Vec<u64>, n: u64 }
+fn apply(f: fn()) { f() }
+fn evil(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn evilr(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); print(c.items[0]) } }
+fn evilref(f: fn(), c: &Rc<R>) { scope { s => s.spawn(f); c.items.push(1) } }
+fn evilv(f: fn(), w: &Vec<u64>) { scope { s => s.spawn(f); w.push(1) } }
+fn okr(f: fn(), c: Rc<R>) { scope { s => s.spawn(f); print(c.n) } }
+fn okafter(f: fn(), c: Rc<R>) { scope { s => s.spawn(f) }; c.items.push(1) }
+fn main() {
+    let a = Rc.new(R { items: [1], n: 0 })
+    let a2 = Rc.clone(&a)
+    let h = || a.items.push(2)
+    okr(|| h(), Rc.clone(&a2))
+
+}
