@@ -13061,3 +13061,14 @@ files = ["tests/programs/232_capture_item_local.wf"]
 codes = ["W0301"]
 reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
 stage = "issue #148"
+
+# Stage R0zrm P101 (Phase R removal, family P101 W0301; docs/plan/core-ir.md "R0zrm P101
+# as built"): a parameter whose type holds function values in its parts gets a seed part
+# by part, so the closure runs only the reader field before the last use of `r`.
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zrm-p101/a14_struct_other_field_ok.wf"]
+codes = ["W0301"]
+reason = "stage R0zrm P101: `g` holds `r = &w[0]` and runs only field `o` (`|| print(1)`) before the last use of `r`; the writer `k` (`|| w.push(3)`) runs after it. The old pipeline gives a false W0301 (each field of `s` is `mut(w)` there). The `ir` pipeline accepts it, on main and with the seed part by part"
+signed_by = "review agent, stage R0zrm P101 (gate lens, independent): a14 is clean. In g, r = &w[0] is live only until print(r). Before that, only field o (|| print(1), no capture of w) runs. The writer k (|| w.push(3)) runs after the last use of r. The old-pipeline W0301 at 5:55 is a false positive: it treats all fields of s as mut(w). Main IR and changed IR both accept a14. The run-time oracle shows no fault for seeds 1-4 x workers 1,2,4 (12/12 clean, output 1 1). Three twins (writer before print(r), fields swapped, both runs before print(r)) are rejected by the changed IR with W0301 and fault under the oracle in 12/12 runs each. All probes in r0zrm-p101 behave as named (_bad: rejected and faults; _ok: accepted and oracle-clean, seeds 1-3)."
+stage = "R0zrm P101"
