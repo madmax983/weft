@@ -1,0 +1,8 @@
+// As b01, but `w` gets an element write before the call. `w` is plain data,
+// so the write does not take the seed away (review of #78 item 2, c13).
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    w[0] = 2
+    mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))
+}
