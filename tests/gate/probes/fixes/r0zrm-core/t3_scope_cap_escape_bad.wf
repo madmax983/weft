@@ -1,0 +1,17 @@
+// Phase R removal (hole f03 of the R0z hole report, ESCAPE): the closure `g` captures the scope capability `s` and leaves the scope. A run of `g` after the scope ends starts a task on a scope that ended: W0301 at the use of `g`. Before the fix the IR pipeline accepted it, and the program races.
+struct Stats { count: u64 }
+fn mk(x: &Stats) -> fn() / async {
+    let g = || print(0)
+    scope { s =>
+        g = || { s.spawn(|| x.count += 1); () }
+    }
+    g //~ W0301
+}
+fn main() / async {
+    let x = Stats { count: 0 }
+    let g = mk(&x)
+    g()
+    print(x.count)
+    scope { s2 => s2.spawn(|| print(7)) }
+    print(x.count)
+}

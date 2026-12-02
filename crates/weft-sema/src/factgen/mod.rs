@@ -1113,6 +1113,7 @@ pub fn emit_parts(
     let abort_joins: Vec<u32>;
     let fn_then: Vec<(u32, bool)>;
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
+    let fn_task_with: Vec<(weft_facts::TaskId, u32, bool)>;
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_inherited: Vec<(u32, bool, PlaceId, bool)>;
@@ -1180,6 +1181,7 @@ pub fn emit_parts(
         }
         task_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
         fn_inherited = std::mem::take(&mut em.run_during);
@@ -1375,6 +1377,15 @@ pub fn emit_parts(
     facts.task_writes.dedup();
     // The tasks that run while the entry body runs a value of its interface
     // (`Run::during`, stage R0e fix): the places of each task are whole now.
+    // The tasks that closure bodies of the component start (a closure that
+    // the body runs starts a task in a scope of the body: part `tasks`) have
+    // their places now. A value of the interface that runs as a task at the
+    // same time sees their changes and reads (hole f04d of the R0z hole
+    // report: `let k = || s.spawn(|| v.clear()); k(); s.spawn(|| f())`).
+    if !fn_task_runs.is_empty() {
+        task_hows =
+            crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_run_at, &fn_task_with);
+    }
     // A run of a value in a clause runs at the nodes that run the clause
     // (stage R0e fix 4: the callee runs the value in a clause of its own
     // handler while its task runs).
