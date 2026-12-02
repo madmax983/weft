@@ -1,0 +1,5 @@
+// R0z GENERIC gret (bad): a result of type T of code of a caller, held across another
+// run that clears the place (T = &i64). W0312 at the call. Main: 0 errors, and the run faults.
+// From generic/p/v2_gret_bad.wf.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); h(); u(r) }
+fn main() { let w = [1]; y(|| w.get(0), || w.clear(), |r| print(r)) }

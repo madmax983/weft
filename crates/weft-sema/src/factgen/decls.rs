@@ -278,7 +278,8 @@ fn held_refs(
                 let h = roots.capture_deep_of(p, facts, b, k);
                 out.push(facts.wildcard(h));
             }
-            Some(Role::Group | Role::Frame(_) | Role::Caller | Role::Cell(_)) | None => {}
+            Some(Role::Group | Role::Frame(_) | Role::Caller | Role::Cell(_) | Role::Gret(..))
+            | None => {}
         }
     }
     out.sort();

@@ -1,0 +1,4 @@
+// R0z GENERIC gret (clean): T = u64 holds no reference. No error.
+// From generic/p/gret_u64_ok.wf.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); h(); u(r) }
+fn main() { let w = [1]; y(|| 7, || w.clear(), |r| print(r)) }

@@ -597,6 +597,9 @@ pub struct Inferred {
     pub reentry: BTreeSet<u32>,
     /// The row bounds of the parameters (`Summary::row_bounds`, ADR 0014).
     pub row_bounds: super::summary::RowBounds,
+    /// The held results of the body (`Summary::held_results`, plan stage
+    /// R0z GENERIC).
+    pub held_results: BTreeSet<super::summary::HeldResult>,
 }
 
 /// True if interface place `a` is `b` or a place that holds `b`.
@@ -788,6 +791,9 @@ impl Inferred {
             grew |= self.task_effects.insert(e.clone());
         }
         grew |= super::summary::join_bounds(&mut self.row_bounds, &o.row_bounds);
+        for h in &o.held_results {
+            grew |= self.held_results.insert(h.clone());
+        }
         for (e, ps) in &o.waits {
             if !self.waits.contains_key(e) {
                 grew = true;
@@ -1103,6 +1109,7 @@ pub fn build(
     }
     s.muts.clone_from(&inf.muts);
     s.row_bounds.clone_from(&inf.row_bounds);
+    s.held_results.clone_from(&inf.held_results);
     for name in &inf.named {
         let perform = Perform {
             effect: name.clone(),
