@@ -7,6 +7,7 @@
 //! Verify with `verus crates/weft-verified/src/lib.rs --crate-type=lib`.
 
 pub mod dataflow;
+pub mod factgen;
 pub mod lifecycle;
 pub mod modes;
 pub mod places;
