@@ -408,6 +408,9 @@ fn apply_hows(
             continue;
         };
         r.task = true;
+        // A task of the body that is no run of the value by its own code
+        // (issue #165).
+        r.self_via &= h.self_via;
         r.how.thread |= h.thread;
         r.how.twice |= h.twice;
         r.how.with.extend(h.with.iter().copied());
@@ -677,6 +680,7 @@ fn runs_of(
             during: super::summary::Wait::default(),
             via_only: r.via_only,
             via,
+            self_via: r.self_via || !r.task,
             // A run in a task runs with the handlers of another stack (plan
             // stage R0z O97B, part 1).
             handled: if r.task || r.in_task {

@@ -3938,6 +3938,15 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   a value of the code runs the argument so (`transfer::via_code_twice`). So
   `mid(|x| x(), f)` with `fn mid(g: fn(fn()), f: fn()) { g(f) }` is clean, and a `g` that
   spawns `x` two times is W0405.
+- A recursive callee can give a value to the code of the same value: `fn y(f: fn(fn()))
+  { f(|| y(f)) }`. The body runs `f` itself too, so the run is not `via_only`, but each
+  task of it comes from the code of `f` (`Run::self_via`, issue #165; a task of a callee
+  slot keeps it only for the value of the slot itself). A run node that knows each value
+  of `f`, where no value runs a parameter as a task, runs it while a task of its own
+  runs, gives back or keeps a function value, or starts a task, runs `f` as plain code
+  (`transfer::self_plain`). Its count is the count of its own run nodes and of that code
+  (`Run::direct_seq`, `transfer::via_total`). So `y(2, |g| g())` in a handled body of a
+  local `Async` handler is no task and has no W0314 (rule C).
 - A run as a task at depth > 0 of a value that the run node does not know (`Unknown`, a
   parameter of a value of a callee) is no fallback (E7 of R0e fix 2 stays for a known
   value): the callee gives that value to code of a caller, so its own run of the value is
