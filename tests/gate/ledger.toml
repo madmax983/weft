@@ -13082,6 +13082,93 @@ codes = ["W0405"]
 reason = "RC-RACE: the callee spawns the value that it gets and changes (or reads) the object behind its `rc` handle while the task runs; the task changes the same object through another handle (a data race; the oracle faults). The summary of the callee now keeps the places of an `rc` group in `TaskHow::writes`/`reads` (`summarize::apply_hows`). The call is in a closure `g`: the `ir` pipeline gives W0405 at the call in `g` (the line of the old W0405) and also at `g()`, which runs that call. The old pipeline gives it at the call in `g` only"
 stage = "phase-r-removal RC-RACE"
 
+# Phase R removal, part 1 (docs/plan/core-ir.md "Phase R removal as built"):
+# three fixes of the `ir` facts close in-scope holes that the old pipeline
+# catches (f02c, f14, f04d and f03 of the R0z hole report). A program with a
+# self form, a nested slot or a code frame next to such a hole kept the
+# fallback of main (R-SELF-AGREE); now the `ir` pipeline rejects it in scope,
+# with its own errors.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc10/h02_self_plus_f04d_bad.wf",
+    "tests/gate/probes/fixes/r0znref/h02_nref_plus_f04d_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-core/t2_closure_task_with_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_i78_2a_code.wf",
+]
+codes = ["W0312"]
+reason = "Phase R removal (hole f04d): the summary of the callee now has the changes of a task that a closure of the callee starts in its scope (`task_hows` after the closure bodies). The run of the value as a task at the same time is W0405 at the call, the data race that the program has. The old pipeline also gives W0312 there; the `ir` pipeline gives the race only. Each program stays rejected"
+stage = "Phase R removal"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc10/h04_self_plus_f03_bad.wf",
+    "tests/gate/probes/fixes/r0znref/h04_nref_plus_f03_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-core/t3_scope_cap_escape_bad.wf",
+    "tests/gate/probes/fixes/r0z9b/x01_return_escape_bad.wf",
+    "tests/gate/probes/fixes/r0z9b/x03_vec_param_bad.wf",
+]
+codes = ["W0204"]
+reason = "Phase R removal (hole f03, ESCAPE): in a program where a closure captures a scope capability, the capability points into its local (`tasks::captured_cap`), as for a spawn that does not name its scope (R0e). A use of the closure after the end of the scope body is W0301. The old pipeline gives W0204 at the return of such a closure too; the `ir` pipeline gives W0301 at the use (or W0204 once, not twice, for x03). Each program stays rejected"
+stage = "Phase R removal"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0znref/n10_inner_value_call_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_redteam_u01_piggy_old1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_redteam_u02_piggy_old2.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "Phase R removal (holes f02c, f14 and #78 item 2): a value that the callee runs as a task is a run of the value at the start node of the task (`RunKind::Run`, not `RunShared`): the places that the callee keeps across the task are an argument of the run, so a change of them through the environment of the value is W0312 at the call, as for a plain run. These programs left the fallback of main (R-SELF-AGREE, R-NKINNER) because the `ir` pipeline now rejects them: W0312 for the freed cell (u01, n10), W0405 for the race (u02). The old pipeline gives more codes. Each program stays rejected"
+stage = "Phase R removal"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrcode3/review_n5_callee_task_other.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_redteam_b1a_slot_order_plain_then_code_bad.wf",
+]
+codes = ["W0301"]
+reason = "Phase R removal (the slot-order hole f14): the run of a value as a task at the start node of the task checks the places that the callee keeps (W0312 at the call). The program leaves the fallback because the `ir` pipeline now rejects it; the old pipeline also gives W0301. Each program stays rejected"
+stage = "Phase R removal"
+
+[[entry]]
+class = "moved"
+files = ["tests/gate/probes/r2/redteam/p/s_spawn.wf"]
+codes = ["W0405"]
+reason = "Phase R removal (hole f03, ESCAPE): the program has a closure that captures a scope capability, so the capability points into its local (`tasks::captured_cap`). The `ir` pipeline now gives W0301 where the old pipeline gives it too, and one W0405 moves to the line of the capture. The program stays rejected"
+stage = "Phase R removal"
+
+# Phase R removal, part 1, ONCE-a (docs/plan/core-ir.md "Phase R removal as
+# built", item 4).
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0e/h19_nested.wf"]
+codes = ["W0502"]
+reason = "Phase R removal (ONCE-a): the value that the closure given to `g` runs gets `Run::via` with `again`, so the caller counts its runs: two runs of `x` in `g`. The `ir` pipeline gives W0502 at the call and at the `once` closure; the old pipeline gives it once. The program stays rejected"
+stage = "Phase R removal"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "tasks", "task_runs", "pins"]
+files = [
+    "tests/gate/probes/fixes/r0z9cc/b3_r01_alias_seq_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r03_alias_two_nested_calls_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r04_alias_one_level_seq_bad.wf",
+]
+reason = "Phase R removal (ONCE-a): these programs now come into scope, because the `ir` pipeline gives the W0502 that the old pipeline gives (each one uses a moved value). Their `ir` signatures differ from the old ones in the parts of tasks and pins, as the other programs of R0z Z9c-C in scope"
+stage = "Phase R removal"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0zrm-core/t4_once_given_again_ok.wf"]
+codes = ["W0502"]
+reason = "Phase R removal (ONCE-a): `main` never runs the closure that `y` gives to `f`, so `f` runs one time and its `once` capture moves one time. The old pipeline gives a false W0502 (it counts the run of the given closure in the worst way); the `ir` pipeline counts the runs of the code that it knows (`Run::via` with `again`, `transfer::via_total`) and accepts it. The bad twin `t4_once_given_again_bad` runs the closure and gets W0502 in both pipelines"
+signed_by = "review agent, Phase R removal part 1 (independent): y runs f once and gives it || f(|| print(1)); main's code |g| { take(v) } never runs g, so v moves once; the old W0502 is a false positive; oracle seeds 1-4 x workers 1,2,4: 12/12 clean; the bad twin faults (a value is used after it was moved)"
+stage = "Phase R removal"
+
 # Phase R removal, family GENERIC gret (`factgen::gret`, part `held_results`): a
 # generic body holds a result of type `T` of code of a caller across other code of
 # a caller. The `ir` pipeline now rejects the bad twins of Z9c-B R-VIFACE with

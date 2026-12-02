@@ -2563,6 +2563,11 @@ pub struct TaskOf {
     pub twice: bool,
     /// `Run::many`.
     pub many: bool,
+    /// `Run::many` of a run that is not the worst way of a function with no
+    /// body (`TaskHow::no_body`): the callee itself runs the value more than
+    /// once, also when it runs it as code of a caller (ONCE-a of the R0z hole
+    /// report: `fn y(f: fn(fn())) { f(|| f(..)) }`).
+    pub own_many: bool,
     /// `Run::task_seq` (plan stage R0z Z9a).
     pub seq: bool,
     /// `TaskHow::foreign`.
@@ -5084,8 +5089,24 @@ fn via_twice(
     runs: &[super::summary::Run],
     of: &mut RunValues<'_>,
 ) -> Result<bool, AlphaError> {
+    Ok(via_total(cx, run, runs, of)? > 1)
+}
+
+/// The number of runs of the value of `run` through the code of a caller
+/// that gets it (`Run::via`), as [`via_twice`] counts them: 2 stands for
+/// "more than once" (the worst way).
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn via_total(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+) -> Result<u32, AlphaError> {
     if run.via.is_empty() || !run.after.is_empty() {
-        return Ok(true);
+        return Ok(2);
     }
     let mut total = 0u32;
     for v in &run.via {
@@ -5093,16 +5114,16 @@ fn via_twice(
             .iter()
             .find(|x| (x.param, x.capture, x.result) == (v.value, v.capture, false))
         else {
-            return Ok(true);
+            return Ok(2);
         };
         if !code.after.is_empty() {
-            return Ok(true);
+            return Ok(2);
         }
         let Some((fns, _, _)) = of(cx, code)? else {
-            return Ok(true);
+            return Ok(2);
         };
         if fns.is_empty() {
-            return Ok(true);
+            return Ok(2);
         }
         let mut most = 0u32;
         for f in &fns {
@@ -5116,7 +5137,7 @@ fn via_twice(
                 | FnVal::Unknown => None,
             };
             let Some(sum) = sum else {
-                return Ok(true);
+                return Ok(2);
             };
             most = most.max(arg_runs(sum, v.arg));
         }
@@ -5127,7 +5148,7 @@ fn via_twice(
         }
         total = total.saturating_add(most);
     }
-    Ok(total > 1)
+    Ok(total)
 }
 
 /// The places of the tasks of the callee while it runs the code of a caller
@@ -6278,6 +6299,7 @@ fn nested_how(
             thread: how.thread,
             twice: how.twice,
             many: how.many,
+            own_many: how.many && !how.foreign,
             seq: how.seq,
             foreign: how.foreign,
             with: BTreeSet::new(),
@@ -6488,11 +6510,19 @@ fn apply_runs(
         // run node knows runs as that code runs it: two tasks at one time if
         // a value of the code runs the argument so (stage R0f).
         let code_twice = run.via_only && run.how.foreign && via_code_twice(cx, run, runs, of)?;
+        // The callee runs the value more than once on one path by its own
+        // run nodes, or runs it and gives it to code of a caller that runs it
+        // too (ONCE-a of the R0z hole report: `fn y(f: fn(fn())) { f(|| f(..)) }`).
+        // A function with no body has the worst way, which its `many` says.
+        let own_many = !run.via_only
+            && !run.how.no_body
+            && (run.direct_seq || (!run.via.is_empty() && via_total(cx, run, runs, of)? > 0));
         let task_how = if task && depth == 0 {
             Some(TaskOf {
                 thread: run.how.thread,
                 twice: run.how.twice || code_twice,
                 many: run.many,
+                own_many,
                 seq: run.task_seq,
                 foreign: run.how.foreign,
                 with: run.how.with.clone(),
@@ -7424,6 +7454,7 @@ fn apply_value_at(
                             thread: true,
                             twice: true,
                             many: true,
+                            own_many: false,
                             seq: true,
                             foreign: true,
                             with: fn_args.iter().copied().filter(|&j| j != k).collect(),
@@ -7448,10 +7479,21 @@ fn apply_value_at(
                         r.maybe = true;
                         r.via_only = true;
                         // A value that the given value runs in turn can
-                        // run more than once in each run of it: no `via`
-                        // (the worst way).
+                        // run more than once in each run of it: `via` with
+                        // `again` (each run of the code that runs the given
+                        // value counts two runs), so a caller that knows the
+                        // code still counts no run where the code runs no
+                        // argument (ONCE-a).
                         if k == start {
                             r.via.clone_from(&via);
+                        } else {
+                            r.via = via
+                                .iter()
+                                .map(|v| super::summary::Via {
+                                    again: true,
+                                    ..v.clone()
+                                })
+                                .collect();
                         }
                     }
                 }

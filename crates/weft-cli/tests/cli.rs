@@ -1320,11 +1320,11 @@ fn check_reasons_names_the_refusal_r_werr() {
             weft_check::driver::WEAK_ERROR,
         ),
         (
-            "tests/gate/probes/fixes/r0zc16/k01_combo_once_bad.wf",
+            "tests/gate/probes/fixes/r0zc16/l01_old_fp_after_resume_ok.wf",
             weft_check::driver::WEAK_ACCEPTS,
         ),
         (
-            "tests/gate/probes/fixes/r0zc16/d01_lost_w0502_bad.wf",
+            "tests/gate/probes/fixes/r0zc16/d02_fp_hides_real_bad.wf",
             weft_check::driver::WEAK_OTHER,
         ),
     ] {

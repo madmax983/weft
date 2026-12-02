@@ -1,0 +1,13 @@
+// Phase R removal: the clean twin of t3_scope_cap_escape_bad. The closure that captures the scope capability runs only inside the scope.
+struct Stats { count: u64 }
+fn mk(x: &Stats) / async, mut(x.count) {
+    scope { s =>
+        let g = || { s.spawn(|| x.count += 1); () }
+        g()
+    }
+}
+fn main() / async {
+    let x = Stats { count: 0 }
+    mk(&x)
+    print(x.count)
+}
