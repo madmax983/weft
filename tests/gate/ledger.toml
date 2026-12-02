@@ -13060,6 +13060,14 @@ codes = ["W0301"]
 reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
 stage = "issue #148"
 
+[[entry]]
+class = "new-fp"
+reason_class = "precision"
+issue = 152
+files = ["tests/gate/probes/fixes/r0zbrw/c03_two_writes_after_ok.wf"]
+reason = "borrowed locals (follow-up of #148): `m` gets a second item after the closure `c` that shares its cell is made. The analysis takes the values of `m` where the closure is made, so `item_only` refuses a write after the make (`no_write_after_make`) and the run node keeps each local effect (fail-closed). Main gives the same W0301. The run is clean"
+stage = "borrowed locals"
+
 # Phase R removal, family RC-RACE (the `ir` pipeline): the places that a callee
 # accesses through an `rc` handle while its task runs are in its summary.
 [[entry]]
