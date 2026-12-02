@@ -1,0 +1,15 @@
+// #78 item 2: as a01, with an item between (`twice(f)`).
+fn twice(x: fn()) { x(); x() }
+fn call_with(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        let t = s.spawn(|| twice(f))
+        t.join()
+        s.spawn(|| v.clear())
+        twice(f)
+    }
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    call_with(|| print(w.len()), &w)
+}

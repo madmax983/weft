@@ -4343,6 +4343,30 @@ As built (stage RCODE-P1, issue #101): the instantiated facts of a closure body 
   values. A closure body that records a seed for a closure that was already emitted makes
   the program pending (R-SEED-ORDER). The summaries come from the emit with no seed.
 
+As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i2/`,
+  corpus `tests/programs/235_issue78_item2.wf`):
+
+- S-via with captures. A closure with captures that is one argument of one call gets an
+  S-via seed too, if it is plain (as for S-direct) and no capture comes from a local that
+  gets more than one value (`seeds::sites`). Its facts start from the join of the states
+  of the maker, as with no seed, so the seed adds only the run of the value at the run
+  node of the parameter. `mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))`
+  (`fo12`) is W0301 in scope. For S-via, a capture from a local of plain data (no
+  reference and no function value in its type, and a component that is not generic)
+  that gets a new value does not count: such a local keeps its places
+  (`seeds::plain_data`). The one use of the closure can also go through a copy into an
+  operand temporary (`let c = |x| ..; mid(c, || ..)`). Gap that stays: a maker that is a
+  scope body (the capture is an upvar local there), as on main.
+- The upvar test of the seeds (`seeds::upvar_names`) looks only at the bodies whose parent
+  is the maker. An upvar local is the cell of a local of the parent body, so a body
+  deeper in the maker names the local through a body with the maker as parent. Before,
+  an upvar local of another function with the same local id took the seed away.
+- A value that a callee runs as a task and also as plain code (`Run::task` with a
+  `Run::during`). A caller applies such a run at the task nodes of the call only, so
+  `during_check` did not see the part `during`. `summarize::apply_during` now also adds
+  the places of `during` to `Run::how` of such a run: the value runs while the tasks
+  change or read them (`t = s.spawn(|| f()); t.join(); s.spawn(|| v.clear()); f()`).
+
 As built (plan stage R0g: continuations and capabilities in closures):
 
 - A program that the facts do not model whole. Some constructs have no complete
