@@ -1,0 +1,4863 @@
+fn f0 work() -> (): b0
+fn f1 calm0() -> (): b1
+fn f2 calm1() -> (): b2
+fn f3 calm2() -> (): b3
+fn f4 calm3() -> (): b4
+fn f5 calm4() -> (): b5
+fn f6 calm5() -> (): b6
+fn f7 calm6() -> (): b7
+fn f8 calm7() -> (): b8
+fn f9 calm8() -> (): b9
+fn f10 calm9() -> (): b10
+fn f11 calm10() -> (): b11
+fn f12 calm11() -> (): b12
+fn f13 calm12() -> (): b13
+fn f14 calm13() -> (): b14
+fn f15 calm14() -> (): b15
+fn f16 calm15() -> (): b16
+fn f17 calm16() -> (): b17
+fn f18 calm17() -> (): b18
+fn f19 calm18() -> (): b19
+fn f20 calm19() -> (): b20
+fn f21 calm20() -> (): b21
+fn f22 calm21() -> (): b22
+fn f23 calm22() -> (): b23
+fn f24 calm23() -> (): b24
+fn f25 calm24() -> (): b25
+fn f26 calm25() -> (): b26
+fn f27 calm26() -> (): b27
+fn f28 calm27() -> (): b28
+fn f29 calm28() -> (): b29
+fn f30 calm29() -> (): b30
+fn f31 calm30() -> (): b31
+fn f32 calm31() -> (): b32
+fn f33 calm32() -> (): b33
+fn f34 calm33() -> (): b34
+fn f35 wv(u64) -> (): b35
+fn f36 cv0(u64) -> (): b36
+fn f37 cv1(u64) -> (): b37
+fn f38 cv2(u64) -> (): b38
+fn f39 cv3(u64) -> (): b39
+fn f40 cv4(u64) -> (): b40
+fn f41 cv5(u64) -> (): b41
+fn f42 cv6(u64) -> (): b42
+fn f43 cv7(u64) -> (): b43
+fn f44 cv8(u64) -> (): b44
+fn f45 cv9(u64) -> (): b45
+fn f46 cv10(u64) -> (): b46
+fn f47 cv11(u64) -> (): b47
+fn f48 cv12(u64) -> (): b48
+fn f49 cv13(u64) -> (): b49
+fn f50 cv14(u64) -> (): b50
+fn f51 cv15(u64) -> (): b51
+fn f52 cv16(u64) -> (): b52
+fn f53 cv17(u64) -> (): b53
+fn f54 cv18(u64) -> (): b54
+fn f55 cv19(u64) -> (): b55
+fn f56 cv20(u64) -> (): b56
+fn f57 cv21(u64) -> (): b57
+fn f58 cv22(u64) -> (): b58
+fn f59 cv23(u64) -> (): b59
+fn f60 cv24(u64) -> (): b60
+fn f61 cv25(u64) -> (): b61
+fn f62 cv26(u64) -> (): b62
+fn f63 cv27(u64) -> (): b63
+fn f64 cv28(u64) -> (): b64
+fn f65 cv29(u64) -> (): b65
+fn f66 cv30(u64) -> (): b66
+fn f67 cv31(u64) -> (): b67
+fn f68 cv32(u64) -> (): b68
+fn f69 cv33(u64) -> (): b69
+fn f70 runa(fn() -> () / main.Aux) -> (): b70
+fn f71 pick_bad(u64) -> (): b73
+fn f72 get(u64) -> fn() -> (): b74
+fn f73 get_bad(u64) -> (): b75
+fn f74 direct_bad(u64) -> (): b76
+fn f75 pick_ok(u64) -> (): b79
+fn f76 runv(fn(u64) -> () / main.Aux) -> (): b80
+fn f77 vec_ok() -> (): b81
+fn f78 vec_bad() -> (): b82
+fn f79 main() -> (): b83
+fn f80 Vec.new<T0>() -> Vec<T0> / (): extern
+fn f81 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f82 Vec.clear<T0>(&Vec<T0>) -> () / (): extern
+handler h0 main.Log: handled b71, site b70, clauses [log: b72]
+handler h1 main.Log: handled b77, site b76, clauses [log: b78]
+handler h2 main.Aux: handled b84, site b83, clauses [aux: b85]
+handler h3 main.Log: handled b86, site b84, clauses [log: b87]
+cap_env e0
+cap_env e1: parent e0, main.Log _1
+cap_env e2: parent e0, main.Log _1
+cap_env e3: parent e0, main.Aux _1
+cap_env e4: parent e3, main.Log _1
+
+body b0: fn work; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  bb0:
+    _0 = perform Row(main.Log).log(const 1i64) -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b1: fn calm0; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn calm1; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b3: fn calm2; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b4: fn calm3; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b5: fn calm4; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b6: fn calm5; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b7: fn calm6; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b8: fn calm7; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b9: fn calm8; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b10: fn calm9; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b11: fn calm10; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b12: fn calm11; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b13: fn calm12; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b14: fn calm13; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b15: fn calm14; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b16: fn calm15; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b17: fn calm16; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b18: fn calm17; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b19: fn calm18; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b20: fn calm19; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b21: fn calm20; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b22: fn calm21; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b23: fn calm22; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b24: fn calm23; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b25: fn calm24; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b26: fn calm25; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b27: fn calm26; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b28: fn calm27; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b29: fn calm28; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b30: fn calm29; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b31: fn calm30; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b32: fn calm31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b33: fn calm32; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b34: fn calm33; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  bb0:
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b35: fn wv; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    _0 = perform Row(main.Log).log(const 1i64) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b36: fn cv0; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b37: fn cv1; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b38: fn cv2; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b39: fn cv3; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b40: fn cv4; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b41: fn cv5; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b42: fn cv6; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b43: fn cv7; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b44: fn cv8; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b45: fn cv9; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b46: fn cv10; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b47: fn cv11; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b48: fn cv12; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b49: fn cv13; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b50: fn cv14; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b51: fn cv15; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b52: fn cv16; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b53: fn cv17; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b54: fn cv18; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b55: fn cv19; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b56: fn cv20; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b57: fn cv21; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b58: fn cv22; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b59: fn cv23; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b60: fn cv24; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b61: fn cv25; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b62: fn cv26; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b63: fn cv27; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b64: fn cv28; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b65: fn cv29; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b66: fn cv30; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b67: fn cv31; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b68: fn cv32; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b69: fn cv33; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b70: fn runa; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: fn() -> () / main.Aux (Param(0) `f`)
+  _2: Vec<i64> (User `v`)
+  _3: () (Temp(Discarded))
+  _4: &Vec<i64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = call Vec.new<i64>() / e0 -> [bb1]
+  bb1:
+    Live(_3)
+    Live(_4)
+    _4 = &_2
+    _3 = call Vec.push<i64>(move _4, const 1i64) / e0 -> [bb2]
+  bb2:
+    Dead(_4)
+    Dead(_3)
+    _0 = handle h0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b71: handled h0; parent b70; cap_env e1; unwind_exit bb5
+  _0: () (Return)
+  _1: Cap<main.Log> (Cap(main.Log) `Log`)
+  _2: &i64 (User `r`)
+  _3: Vec<i64> (Upvar(_2) `v`)
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: fn() -> () / main.Aux (Upvar(_1) `f`)
+  _7: i64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_3, copy _4)
+    _2 = &_3[_4]
+    Dead(_4)
+    Live(_5)
+    _5 = call (copy _6)() / e1 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_5)
+    Live(_7)
+    _7 = Add<i64>(copy (*_2), const 0i64)
+    Print(copy _7)
+    _0 = const ()
+    Dead(_2)
+    Dead(_7)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_5)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b72: clause h0 log; parent b70; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: i64 (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: () (Temp(Discarded))
+  _4: Vec<i64> (Upvar(_2) `v`)
+  _5: &Vec<i64> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    Live(_5)
+    _5 = &_4
+    _3 = call Vec.clear<i64>(move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_5)
+    Dead(_3)
+    _0 = resume _2(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b73: fn pick_bad; cap_env e0; unwind_exit bb106
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  _2: fn() -> () / () (User `g`)
+  _3: () (Temp(Discarded))
+  _4: bool (Temp(Operand))
+  _5: fn() -> () / main.Log (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: bool (Temp(Operand))
+  _8: fn() -> () / () (Temp(Operand))
+  _9: () (Temp(Discarded))
+  _10: bool (Temp(Operand))
+  _11: fn() -> () / () (Temp(Operand))
+  _12: () (Temp(Discarded))
+  _13: bool (Temp(Operand))
+  _14: fn() -> () / () (Temp(Operand))
+  _15: () (Temp(Discarded))
+  _16: bool (Temp(Operand))
+  _17: fn() -> () / () (Temp(Operand))
+  _18: () (Temp(Discarded))
+  _19: bool (Temp(Operand))
+  _20: fn() -> () / () (Temp(Operand))
+  _21: () (Temp(Discarded))
+  _22: bool (Temp(Operand))
+  _23: fn() -> () / () (Temp(Operand))
+  _24: () (Temp(Discarded))
+  _25: bool (Temp(Operand))
+  _26: fn() -> () / () (Temp(Operand))
+  _27: () (Temp(Discarded))
+  _28: bool (Temp(Operand))
+  _29: fn() -> () / () (Temp(Operand))
+  _30: () (Temp(Discarded))
+  _31: bool (Temp(Operand))
+  _32: fn() -> () / () (Temp(Operand))
+  _33: () (Temp(Discarded))
+  _34: bool (Temp(Operand))
+  _35: fn() -> () / () (Temp(Operand))
+  _36: () (Temp(Discarded))
+  _37: bool (Temp(Operand))
+  _38: fn() -> () / () (Temp(Operand))
+  _39: () (Temp(Discarded))
+  _40: bool (Temp(Operand))
+  _41: fn() -> () / () (Temp(Operand))
+  _42: () (Temp(Discarded))
+  _43: bool (Temp(Operand))
+  _44: fn() -> () / () (Temp(Operand))
+  _45: () (Temp(Discarded))
+  _46: bool (Temp(Operand))
+  _47: fn() -> () / () (Temp(Operand))
+  _48: () (Temp(Discarded))
+  _49: bool (Temp(Operand))
+  _50: fn() -> () / () (Temp(Operand))
+  _51: () (Temp(Discarded))
+  _52: bool (Temp(Operand))
+  _53: fn() -> () / () (Temp(Operand))
+  _54: () (Temp(Discarded))
+  _55: bool (Temp(Operand))
+  _56: fn() -> () / () (Temp(Operand))
+  _57: () (Temp(Discarded))
+  _58: bool (Temp(Operand))
+  _59: fn() -> () / () (Temp(Operand))
+  _60: () (Temp(Discarded))
+  _61: bool (Temp(Operand))
+  _62: fn() -> () / () (Temp(Operand))
+  _63: () (Temp(Discarded))
+  _64: bool (Temp(Operand))
+  _65: fn() -> () / () (Temp(Operand))
+  _66: () (Temp(Discarded))
+  _67: bool (Temp(Operand))
+  _68: fn() -> () / () (Temp(Operand))
+  _69: () (Temp(Discarded))
+  _70: bool (Temp(Operand))
+  _71: fn() -> () / () (Temp(Operand))
+  _72: () (Temp(Discarded))
+  _73: bool (Temp(Operand))
+  _74: fn() -> () / () (Temp(Operand))
+  _75: () (Temp(Discarded))
+  _76: bool (Temp(Operand))
+  _77: fn() -> () / () (Temp(Operand))
+  _78: () (Temp(Discarded))
+  _79: bool (Temp(Operand))
+  _80: fn() -> () / () (Temp(Operand))
+  _81: () (Temp(Discarded))
+  _82: bool (Temp(Operand))
+  _83: fn() -> () / () (Temp(Operand))
+  _84: () (Temp(Discarded))
+  _85: bool (Temp(Operand))
+  _86: fn() -> () / () (Temp(Operand))
+  _87: () (Temp(Discarded))
+  _88: bool (Temp(Operand))
+  _89: fn() -> () / () (Temp(Operand))
+  _90: () (Temp(Discarded))
+  _91: bool (Temp(Operand))
+  _92: fn() -> () / () (Temp(Operand))
+  _93: () (Temp(Discarded))
+  _94: bool (Temp(Operand))
+  _95: fn() -> () / () (Temp(Operand))
+  _96: () (Temp(Discarded))
+  _97: bool (Temp(Operand))
+  _98: fn() -> () / () (Temp(Operand))
+  _99: () (Temp(Discarded))
+  _100: bool (Temp(Operand))
+  _101: fn() -> () / () (Temp(Operand))
+  _102: () (Temp(Discarded))
+  _103: bool (Temp(Operand))
+  _104: fn() -> () / () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const calm0
+    Live(_3)
+    Live(_4)
+    _4 = Eq(copy _1, const 40u64)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    Live(_5)
+    _5 = const work
+    _2 = move _5
+    Dead(_5)
+    _3 = const ()
+    Goto(bb3)
+  bb2:
+    _3 = const ()
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    Live(_7)
+    _7 = Eq(copy _1, const 1u64)
+    switch move _7 -> [1: bb4, otherwise: bb5]
+  bb4:
+    Live(_8)
+    _8 = const calm1
+    _2 = move _8
+    Dead(_8)
+    _6 = const ()
+    Goto(bb6)
+  bb5:
+    _6 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_7)
+    Dead(_6)
+    Live(_9)
+    Live(_10)
+    _10 = Eq(copy _1, const 2u64)
+    switch move _10 -> [1: bb7, otherwise: bb8]
+  bb7:
+    Live(_11)
+    _11 = const calm2
+    _2 = move _11
+    Dead(_11)
+    _9 = const ()
+    Goto(bb9)
+  bb8:
+    _9 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_10)
+    Dead(_9)
+    Live(_12)
+    Live(_13)
+    _13 = Eq(copy _1, const 3u64)
+    switch move _13 -> [1: bb10, otherwise: bb11]
+  bb10:
+    Live(_14)
+    _14 = const calm3
+    _2 = move _14
+    Dead(_14)
+    _12 = const ()
+    Goto(bb12)
+  bb11:
+    _12 = const ()
+    Goto(bb12)
+  bb12:
+    Dead(_13)
+    Dead(_12)
+    Live(_15)
+    Live(_16)
+    _16 = Eq(copy _1, const 4u64)
+    switch move _16 -> [1: bb13, otherwise: bb14]
+  bb13:
+    Live(_17)
+    _17 = const calm4
+    _2 = move _17
+    Dead(_17)
+    _15 = const ()
+    Goto(bb15)
+  bb14:
+    _15 = const ()
+    Goto(bb15)
+  bb15:
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    _19 = Eq(copy _1, const 5u64)
+    switch move _19 -> [1: bb16, otherwise: bb17]
+  bb16:
+    Live(_20)
+    _20 = const calm5
+    _2 = move _20
+    Dead(_20)
+    _18 = const ()
+    Goto(bb18)
+  bb17:
+    _18 = const ()
+    Goto(bb18)
+  bb18:
+    Dead(_19)
+    Dead(_18)
+    Live(_21)
+    Live(_22)
+    _22 = Eq(copy _1, const 6u64)
+    switch move _22 -> [1: bb19, otherwise: bb20]
+  bb19:
+    Live(_23)
+    _23 = const calm6
+    _2 = move _23
+    Dead(_23)
+    _21 = const ()
+    Goto(bb21)
+  bb20:
+    _21 = const ()
+    Goto(bb21)
+  bb21:
+    Dead(_22)
+    Dead(_21)
+    Live(_24)
+    Live(_25)
+    _25 = Eq(copy _1, const 7u64)
+    switch move _25 -> [1: bb22, otherwise: bb23]
+  bb22:
+    Live(_26)
+    _26 = const calm7
+    _2 = move _26
+    Dead(_26)
+    _24 = const ()
+    Goto(bb24)
+  bb23:
+    _24 = const ()
+    Goto(bb24)
+  bb24:
+    Dead(_25)
+    Dead(_24)
+    Live(_27)
+    Live(_28)
+    _28 = Eq(copy _1, const 8u64)
+    switch move _28 -> [1: bb25, otherwise: bb26]
+  bb25:
+    Live(_29)
+    _29 = const calm8
+    _2 = move _29
+    Dead(_29)
+    _27 = const ()
+    Goto(bb27)
+  bb26:
+    _27 = const ()
+    Goto(bb27)
+  bb27:
+    Dead(_28)
+    Dead(_27)
+    Live(_30)
+    Live(_31)
+    _31 = Eq(copy _1, const 9u64)
+    switch move _31 -> [1: bb28, otherwise: bb29]
+  bb28:
+    Live(_32)
+    _32 = const calm9
+    _2 = move _32
+    Dead(_32)
+    _30 = const ()
+    Goto(bb30)
+  bb29:
+    _30 = const ()
+    Goto(bb30)
+  bb30:
+    Dead(_31)
+    Dead(_30)
+    Live(_33)
+    Live(_34)
+    _34 = Eq(copy _1, const 10u64)
+    switch move _34 -> [1: bb31, otherwise: bb32]
+  bb31:
+    Live(_35)
+    _35 = const calm10
+    _2 = move _35
+    Dead(_35)
+    _33 = const ()
+    Goto(bb33)
+  bb32:
+    _33 = const ()
+    Goto(bb33)
+  bb33:
+    Dead(_34)
+    Dead(_33)
+    Live(_36)
+    Live(_37)
+    _37 = Eq(copy _1, const 11u64)
+    switch move _37 -> [1: bb34, otherwise: bb35]
+  bb34:
+    Live(_38)
+    _38 = const calm11
+    _2 = move _38
+    Dead(_38)
+    _36 = const ()
+    Goto(bb36)
+  bb35:
+    _36 = const ()
+    Goto(bb36)
+  bb36:
+    Dead(_37)
+    Dead(_36)
+    Live(_39)
+    Live(_40)
+    _40 = Eq(copy _1, const 12u64)
+    switch move _40 -> [1: bb37, otherwise: bb38]
+  bb37:
+    Live(_41)
+    _41 = const calm12
+    _2 = move _41
+    Dead(_41)
+    _39 = const ()
+    Goto(bb39)
+  bb38:
+    _39 = const ()
+    Goto(bb39)
+  bb39:
+    Dead(_40)
+    Dead(_39)
+    Live(_42)
+    Live(_43)
+    _43 = Eq(copy _1, const 13u64)
+    switch move _43 -> [1: bb40, otherwise: bb41]
+  bb40:
+    Live(_44)
+    _44 = const calm13
+    _2 = move _44
+    Dead(_44)
+    _42 = const ()
+    Goto(bb42)
+  bb41:
+    _42 = const ()
+    Goto(bb42)
+  bb42:
+    Dead(_43)
+    Dead(_42)
+    Live(_45)
+    Live(_46)
+    _46 = Eq(copy _1, const 14u64)
+    switch move _46 -> [1: bb43, otherwise: bb44]
+  bb43:
+    Live(_47)
+    _47 = const calm14
+    _2 = move _47
+    Dead(_47)
+    _45 = const ()
+    Goto(bb45)
+  bb44:
+    _45 = const ()
+    Goto(bb45)
+  bb45:
+    Dead(_46)
+    Dead(_45)
+    Live(_48)
+    Live(_49)
+    _49 = Eq(copy _1, const 15u64)
+    switch move _49 -> [1: bb46, otherwise: bb47]
+  bb46:
+    Live(_50)
+    _50 = const calm15
+    _2 = move _50
+    Dead(_50)
+    _48 = const ()
+    Goto(bb48)
+  bb47:
+    _48 = const ()
+    Goto(bb48)
+  bb48:
+    Dead(_49)
+    Dead(_48)
+    Live(_51)
+    Live(_52)
+    _52 = Eq(copy _1, const 16u64)
+    switch move _52 -> [1: bb49, otherwise: bb50]
+  bb49:
+    Live(_53)
+    _53 = const calm16
+    _2 = move _53
+    Dead(_53)
+    _51 = const ()
+    Goto(bb51)
+  bb50:
+    _51 = const ()
+    Goto(bb51)
+  bb51:
+    Dead(_52)
+    Dead(_51)
+    Live(_54)
+    Live(_55)
+    _55 = Eq(copy _1, const 17u64)
+    switch move _55 -> [1: bb52, otherwise: bb53]
+  bb52:
+    Live(_56)
+    _56 = const calm17
+    _2 = move _56
+    Dead(_56)
+    _54 = const ()
+    Goto(bb54)
+  bb53:
+    _54 = const ()
+    Goto(bb54)
+  bb54:
+    Dead(_55)
+    Dead(_54)
+    Live(_57)
+    Live(_58)
+    _58 = Eq(copy _1, const 18u64)
+    switch move _58 -> [1: bb55, otherwise: bb56]
+  bb55:
+    Live(_59)
+    _59 = const calm18
+    _2 = move _59
+    Dead(_59)
+    _57 = const ()
+    Goto(bb57)
+  bb56:
+    _57 = const ()
+    Goto(bb57)
+  bb57:
+    Dead(_58)
+    Dead(_57)
+    Live(_60)
+    Live(_61)
+    _61 = Eq(copy _1, const 19u64)
+    switch move _61 -> [1: bb58, otherwise: bb59]
+  bb58:
+    Live(_62)
+    _62 = const calm19
+    _2 = move _62
+    Dead(_62)
+    _60 = const ()
+    Goto(bb60)
+  bb59:
+    _60 = const ()
+    Goto(bb60)
+  bb60:
+    Dead(_61)
+    Dead(_60)
+    Live(_63)
+    Live(_64)
+    _64 = Eq(copy _1, const 20u64)
+    switch move _64 -> [1: bb61, otherwise: bb62]
+  bb61:
+    Live(_65)
+    _65 = const calm20
+    _2 = move _65
+    Dead(_65)
+    _63 = const ()
+    Goto(bb63)
+  bb62:
+    _63 = const ()
+    Goto(bb63)
+  bb63:
+    Dead(_64)
+    Dead(_63)
+    Live(_66)
+    Live(_67)
+    _67 = Eq(copy _1, const 21u64)
+    switch move _67 -> [1: bb64, otherwise: bb65]
+  bb64:
+    Live(_68)
+    _68 = const calm21
+    _2 = move _68
+    Dead(_68)
+    _66 = const ()
+    Goto(bb66)
+  bb65:
+    _66 = const ()
+    Goto(bb66)
+  bb66:
+    Dead(_67)
+    Dead(_66)
+    Live(_69)
+    Live(_70)
+    _70 = Eq(copy _1, const 22u64)
+    switch move _70 -> [1: bb67, otherwise: bb68]
+  bb67:
+    Live(_71)
+    _71 = const calm22
+    _2 = move _71
+    Dead(_71)
+    _69 = const ()
+    Goto(bb69)
+  bb68:
+    _69 = const ()
+    Goto(bb69)
+  bb69:
+    Dead(_70)
+    Dead(_69)
+    Live(_72)
+    Live(_73)
+    _73 = Eq(copy _1, const 23u64)
+    switch move _73 -> [1: bb70, otherwise: bb71]
+  bb70:
+    Live(_74)
+    _74 = const calm23
+    _2 = move _74
+    Dead(_74)
+    _72 = const ()
+    Goto(bb72)
+  bb71:
+    _72 = const ()
+    Goto(bb72)
+  bb72:
+    Dead(_73)
+    Dead(_72)
+    Live(_75)
+    Live(_76)
+    _76 = Eq(copy _1, const 24u64)
+    switch move _76 -> [1: bb73, otherwise: bb74]
+  bb73:
+    Live(_77)
+    _77 = const calm24
+    _2 = move _77
+    Dead(_77)
+    _75 = const ()
+    Goto(bb75)
+  bb74:
+    _75 = const ()
+    Goto(bb75)
+  bb75:
+    Dead(_76)
+    Dead(_75)
+    Live(_78)
+    Live(_79)
+    _79 = Eq(copy _1, const 25u64)
+    switch move _79 -> [1: bb76, otherwise: bb77]
+  bb76:
+    Live(_80)
+    _80 = const calm25
+    _2 = move _80
+    Dead(_80)
+    _78 = const ()
+    Goto(bb78)
+  bb77:
+    _78 = const ()
+    Goto(bb78)
+  bb78:
+    Dead(_79)
+    Dead(_78)
+    Live(_81)
+    Live(_82)
+    _82 = Eq(copy _1, const 26u64)
+    switch move _82 -> [1: bb79, otherwise: bb80]
+  bb79:
+    Live(_83)
+    _83 = const calm26
+    _2 = move _83
+    Dead(_83)
+    _81 = const ()
+    Goto(bb81)
+  bb80:
+    _81 = const ()
+    Goto(bb81)
+  bb81:
+    Dead(_82)
+    Dead(_81)
+    Live(_84)
+    Live(_85)
+    _85 = Eq(copy _1, const 27u64)
+    switch move _85 -> [1: bb82, otherwise: bb83]
+  bb82:
+    Live(_86)
+    _86 = const calm27
+    _2 = move _86
+    Dead(_86)
+    _84 = const ()
+    Goto(bb84)
+  bb83:
+    _84 = const ()
+    Goto(bb84)
+  bb84:
+    Dead(_85)
+    Dead(_84)
+    Live(_87)
+    Live(_88)
+    _88 = Eq(copy _1, const 28u64)
+    switch move _88 -> [1: bb85, otherwise: bb86]
+  bb85:
+    Live(_89)
+    _89 = const calm28
+    _2 = move _89
+    Dead(_89)
+    _87 = const ()
+    Goto(bb87)
+  bb86:
+    _87 = const ()
+    Goto(bb87)
+  bb87:
+    Dead(_88)
+    Dead(_87)
+    Live(_90)
+    Live(_91)
+    _91 = Eq(copy _1, const 29u64)
+    switch move _91 -> [1: bb88, otherwise: bb89]
+  bb88:
+    Live(_92)
+    _92 = const calm29
+    _2 = move _92
+    Dead(_92)
+    _90 = const ()
+    Goto(bb90)
+  bb89:
+    _90 = const ()
+    Goto(bb90)
+  bb90:
+    Dead(_91)
+    Dead(_90)
+    Live(_93)
+    Live(_94)
+    _94 = Eq(copy _1, const 30u64)
+    switch move _94 -> [1: bb91, otherwise: bb92]
+  bb91:
+    Live(_95)
+    _95 = const calm30
+    _2 = move _95
+    Dead(_95)
+    _93 = const ()
+    Goto(bb93)
+  bb92:
+    _93 = const ()
+    Goto(bb93)
+  bb93:
+    Dead(_94)
+    Dead(_93)
+    Live(_96)
+    Live(_97)
+    _97 = Eq(copy _1, const 31u64)
+    switch move _97 -> [1: bb94, otherwise: bb95]
+  bb94:
+    Live(_98)
+    _98 = const calm31
+    _2 = move _98
+    Dead(_98)
+    _96 = const ()
+    Goto(bb96)
+  bb95:
+    _96 = const ()
+    Goto(bb96)
+  bb96:
+    Dead(_97)
+    Dead(_96)
+    Live(_99)
+    Live(_100)
+    _100 = Eq(copy _1, const 32u64)
+    switch move _100 -> [1: bb97, otherwise: bb98]
+  bb97:
+    Live(_101)
+    _101 = const calm32
+    _2 = move _101
+    Dead(_101)
+    _99 = const ()
+    Goto(bb99)
+  bb98:
+    _99 = const ()
+    Goto(bb99)
+  bb99:
+    Dead(_100)
+    Dead(_99)
+    Live(_102)
+    Live(_103)
+    _103 = Eq(copy _1, const 33u64)
+    switch move _103 -> [1: bb100, otherwise: bb101]
+  bb100:
+    Live(_104)
+    _104 = const calm33
+    _2 = move _104
+    Dead(_104)
+    _102 = const ()
+    Goto(bb102)
+  bb101:
+    _102 = const ()
+    Goto(bb102)
+  bb102:
+    Dead(_103)
+    Dead(_102)
+    _0 = call runa(copy _2) / e0 -> [bb103, unwind: bb104]
+  bb103:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb104 (cleanup):
+    Dead(_2)
+    Goto(bb105)
+  bb105 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb106)
+  bb106 (cleanup):
+    UnwindExit
+
+body b74: fn get; cap_env e0; unwind_exit bb103
+  _0: fn() -> () (Return)
+  _1: u64 (Param(0) `n`)
+  _2: fn() -> () / () (User `g`)
+  _3: () (Temp(Discarded))
+  _4: bool (Temp(Operand))
+  _5: fn() -> () / main.Log (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: bool (Temp(Operand))
+  _8: fn() -> () / () (Temp(Operand))
+  _9: () (Temp(Discarded))
+  _10: bool (Temp(Operand))
+  _11: fn() -> () / () (Temp(Operand))
+  _12: () (Temp(Discarded))
+  _13: bool (Temp(Operand))
+  _14: fn() -> () / () (Temp(Operand))
+  _15: () (Temp(Discarded))
+  _16: bool (Temp(Operand))
+  _17: fn() -> () / () (Temp(Operand))
+  _18: () (Temp(Discarded))
+  _19: bool (Temp(Operand))
+  _20: fn() -> () / () (Temp(Operand))
+  _21: () (Temp(Discarded))
+  _22: bool (Temp(Operand))
+  _23: fn() -> () / () (Temp(Operand))
+  _24: () (Temp(Discarded))
+  _25: bool (Temp(Operand))
+  _26: fn() -> () / () (Temp(Operand))
+  _27: () (Temp(Discarded))
+  _28: bool (Temp(Operand))
+  _29: fn() -> () / () (Temp(Operand))
+  _30: () (Temp(Discarded))
+  _31: bool (Temp(Operand))
+  _32: fn() -> () / () (Temp(Operand))
+  _33: () (Temp(Discarded))
+  _34: bool (Temp(Operand))
+  _35: fn() -> () / () (Temp(Operand))
+  _36: () (Temp(Discarded))
+  _37: bool (Temp(Operand))
+  _38: fn() -> () / () (Temp(Operand))
+  _39: () (Temp(Discarded))
+  _40: bool (Temp(Operand))
+  _41: fn() -> () / () (Temp(Operand))
+  _42: () (Temp(Discarded))
+  _43: bool (Temp(Operand))
+  _44: fn() -> () / () (Temp(Operand))
+  _45: () (Temp(Discarded))
+  _46: bool (Temp(Operand))
+  _47: fn() -> () / () (Temp(Operand))
+  _48: () (Temp(Discarded))
+  _49: bool (Temp(Operand))
+  _50: fn() -> () / () (Temp(Operand))
+  _51: () (Temp(Discarded))
+  _52: bool (Temp(Operand))
+  _53: fn() -> () / () (Temp(Operand))
+  _54: () (Temp(Discarded))
+  _55: bool (Temp(Operand))
+  _56: fn() -> () / () (Temp(Operand))
+  _57: () (Temp(Discarded))
+  _58: bool (Temp(Operand))
+  _59: fn() -> () / () (Temp(Operand))
+  _60: () (Temp(Discarded))
+  _61: bool (Temp(Operand))
+  _62: fn() -> () / () (Temp(Operand))
+  _63: () (Temp(Discarded))
+  _64: bool (Temp(Operand))
+  _65: fn() -> () / () (Temp(Operand))
+  _66: () (Temp(Discarded))
+  _67: bool (Temp(Operand))
+  _68: fn() -> () / () (Temp(Operand))
+  _69: () (Temp(Discarded))
+  _70: bool (Temp(Operand))
+  _71: fn() -> () / () (Temp(Operand))
+  _72: () (Temp(Discarded))
+  _73: bool (Temp(Operand))
+  _74: fn() -> () / () (Temp(Operand))
+  _75: () (Temp(Discarded))
+  _76: bool (Temp(Operand))
+  _77: fn() -> () / () (Temp(Operand))
+  _78: () (Temp(Discarded))
+  _79: bool (Temp(Operand))
+  _80: fn() -> () / () (Temp(Operand))
+  _81: () (Temp(Discarded))
+  _82: bool (Temp(Operand))
+  _83: fn() -> () / () (Temp(Operand))
+  _84: () (Temp(Discarded))
+  _85: bool (Temp(Operand))
+  _86: fn() -> () / () (Temp(Operand))
+  _87: () (Temp(Discarded))
+  _88: bool (Temp(Operand))
+  _89: fn() -> () / () (Temp(Operand))
+  _90: () (Temp(Discarded))
+  _91: bool (Temp(Operand))
+  _92: fn() -> () / () (Temp(Operand))
+  _93: () (Temp(Discarded))
+  _94: bool (Temp(Operand))
+  _95: fn() -> () / () (Temp(Operand))
+  _96: () (Temp(Discarded))
+  _97: bool (Temp(Operand))
+  _98: fn() -> () / () (Temp(Operand))
+  _99: () (Temp(Discarded))
+  _100: bool (Temp(Operand))
+  _101: fn() -> () / () (Temp(Operand))
+  _102: () (Temp(Discarded))
+  _103: bool (Temp(Operand))
+  _104: fn() -> () / () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const calm0
+    Live(_3)
+    Live(_4)
+    _4 = Eq(copy _1, const 40u64)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    Live(_5)
+    _5 = const work
+    _2 = move _5
+    Dead(_5)
+    _3 = const ()
+    Goto(bb3)
+  bb2:
+    _3 = const ()
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    Live(_7)
+    _7 = Eq(copy _1, const 1u64)
+    switch move _7 -> [1: bb4, otherwise: bb5]
+  bb4:
+    Live(_8)
+    _8 = const calm1
+    _2 = move _8
+    Dead(_8)
+    _6 = const ()
+    Goto(bb6)
+  bb5:
+    _6 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_7)
+    Dead(_6)
+    Live(_9)
+    Live(_10)
+    _10 = Eq(copy _1, const 2u64)
+    switch move _10 -> [1: bb7, otherwise: bb8]
+  bb7:
+    Live(_11)
+    _11 = const calm2
+    _2 = move _11
+    Dead(_11)
+    _9 = const ()
+    Goto(bb9)
+  bb8:
+    _9 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_10)
+    Dead(_9)
+    Live(_12)
+    Live(_13)
+    _13 = Eq(copy _1, const 3u64)
+    switch move _13 -> [1: bb10, otherwise: bb11]
+  bb10:
+    Live(_14)
+    _14 = const calm3
+    _2 = move _14
+    Dead(_14)
+    _12 = const ()
+    Goto(bb12)
+  bb11:
+    _12 = const ()
+    Goto(bb12)
+  bb12:
+    Dead(_13)
+    Dead(_12)
+    Live(_15)
+    Live(_16)
+    _16 = Eq(copy _1, const 4u64)
+    switch move _16 -> [1: bb13, otherwise: bb14]
+  bb13:
+    Live(_17)
+    _17 = const calm4
+    _2 = move _17
+    Dead(_17)
+    _15 = const ()
+    Goto(bb15)
+  bb14:
+    _15 = const ()
+    Goto(bb15)
+  bb15:
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    _19 = Eq(copy _1, const 5u64)
+    switch move _19 -> [1: bb16, otherwise: bb17]
+  bb16:
+    Live(_20)
+    _20 = const calm5
+    _2 = move _20
+    Dead(_20)
+    _18 = const ()
+    Goto(bb18)
+  bb17:
+    _18 = const ()
+    Goto(bb18)
+  bb18:
+    Dead(_19)
+    Dead(_18)
+    Live(_21)
+    Live(_22)
+    _22 = Eq(copy _1, const 6u64)
+    switch move _22 -> [1: bb19, otherwise: bb20]
+  bb19:
+    Live(_23)
+    _23 = const calm6
+    _2 = move _23
+    Dead(_23)
+    _21 = const ()
+    Goto(bb21)
+  bb20:
+    _21 = const ()
+    Goto(bb21)
+  bb21:
+    Dead(_22)
+    Dead(_21)
+    Live(_24)
+    Live(_25)
+    _25 = Eq(copy _1, const 7u64)
+    switch move _25 -> [1: bb22, otherwise: bb23]
+  bb22:
+    Live(_26)
+    _26 = const calm7
+    _2 = move _26
+    Dead(_26)
+    _24 = const ()
+    Goto(bb24)
+  bb23:
+    _24 = const ()
+    Goto(bb24)
+  bb24:
+    Dead(_25)
+    Dead(_24)
+    Live(_27)
+    Live(_28)
+    _28 = Eq(copy _1, const 8u64)
+    switch move _28 -> [1: bb25, otherwise: bb26]
+  bb25:
+    Live(_29)
+    _29 = const calm8
+    _2 = move _29
+    Dead(_29)
+    _27 = const ()
+    Goto(bb27)
+  bb26:
+    _27 = const ()
+    Goto(bb27)
+  bb27:
+    Dead(_28)
+    Dead(_27)
+    Live(_30)
+    Live(_31)
+    _31 = Eq(copy _1, const 9u64)
+    switch move _31 -> [1: bb28, otherwise: bb29]
+  bb28:
+    Live(_32)
+    _32 = const calm9
+    _2 = move _32
+    Dead(_32)
+    _30 = const ()
+    Goto(bb30)
+  bb29:
+    _30 = const ()
+    Goto(bb30)
+  bb30:
+    Dead(_31)
+    Dead(_30)
+    Live(_33)
+    Live(_34)
+    _34 = Eq(copy _1, const 10u64)
+    switch move _34 -> [1: bb31, otherwise: bb32]
+  bb31:
+    Live(_35)
+    _35 = const calm10
+    _2 = move _35
+    Dead(_35)
+    _33 = const ()
+    Goto(bb33)
+  bb32:
+    _33 = const ()
+    Goto(bb33)
+  bb33:
+    Dead(_34)
+    Dead(_33)
+    Live(_36)
+    Live(_37)
+    _37 = Eq(copy _1, const 11u64)
+    switch move _37 -> [1: bb34, otherwise: bb35]
+  bb34:
+    Live(_38)
+    _38 = const calm11
+    _2 = move _38
+    Dead(_38)
+    _36 = const ()
+    Goto(bb36)
+  bb35:
+    _36 = const ()
+    Goto(bb36)
+  bb36:
+    Dead(_37)
+    Dead(_36)
+    Live(_39)
+    Live(_40)
+    _40 = Eq(copy _1, const 12u64)
+    switch move _40 -> [1: bb37, otherwise: bb38]
+  bb37:
+    Live(_41)
+    _41 = const calm12
+    _2 = move _41
+    Dead(_41)
+    _39 = const ()
+    Goto(bb39)
+  bb38:
+    _39 = const ()
+    Goto(bb39)
+  bb39:
+    Dead(_40)
+    Dead(_39)
+    Live(_42)
+    Live(_43)
+    _43 = Eq(copy _1, const 13u64)
+    switch move _43 -> [1: bb40, otherwise: bb41]
+  bb40:
+    Live(_44)
+    _44 = const calm13
+    _2 = move _44
+    Dead(_44)
+    _42 = const ()
+    Goto(bb42)
+  bb41:
+    _42 = const ()
+    Goto(bb42)
+  bb42:
+    Dead(_43)
+    Dead(_42)
+    Live(_45)
+    Live(_46)
+    _46 = Eq(copy _1, const 14u64)
+    switch move _46 -> [1: bb43, otherwise: bb44]
+  bb43:
+    Live(_47)
+    _47 = const calm14
+    _2 = move _47
+    Dead(_47)
+    _45 = const ()
+    Goto(bb45)
+  bb44:
+    _45 = const ()
+    Goto(bb45)
+  bb45:
+    Dead(_46)
+    Dead(_45)
+    Live(_48)
+    Live(_49)
+    _49 = Eq(copy _1, const 15u64)
+    switch move _49 -> [1: bb46, otherwise: bb47]
+  bb46:
+    Live(_50)
+    _50 = const calm15
+    _2 = move _50
+    Dead(_50)
+    _48 = const ()
+    Goto(bb48)
+  bb47:
+    _48 = const ()
+    Goto(bb48)
+  bb48:
+    Dead(_49)
+    Dead(_48)
+    Live(_51)
+    Live(_52)
+    _52 = Eq(copy _1, const 16u64)
+    switch move _52 -> [1: bb49, otherwise: bb50]
+  bb49:
+    Live(_53)
+    _53 = const calm16
+    _2 = move _53
+    Dead(_53)
+    _51 = const ()
+    Goto(bb51)
+  bb50:
+    _51 = const ()
+    Goto(bb51)
+  bb51:
+    Dead(_52)
+    Dead(_51)
+    Live(_54)
+    Live(_55)
+    _55 = Eq(copy _1, const 17u64)
+    switch move _55 -> [1: bb52, otherwise: bb53]
+  bb52:
+    Live(_56)
+    _56 = const calm17
+    _2 = move _56
+    Dead(_56)
+    _54 = const ()
+    Goto(bb54)
+  bb53:
+    _54 = const ()
+    Goto(bb54)
+  bb54:
+    Dead(_55)
+    Dead(_54)
+    Live(_57)
+    Live(_58)
+    _58 = Eq(copy _1, const 18u64)
+    switch move _58 -> [1: bb55, otherwise: bb56]
+  bb55:
+    Live(_59)
+    _59 = const calm18
+    _2 = move _59
+    Dead(_59)
+    _57 = const ()
+    Goto(bb57)
+  bb56:
+    _57 = const ()
+    Goto(bb57)
+  bb57:
+    Dead(_58)
+    Dead(_57)
+    Live(_60)
+    Live(_61)
+    _61 = Eq(copy _1, const 19u64)
+    switch move _61 -> [1: bb58, otherwise: bb59]
+  bb58:
+    Live(_62)
+    _62 = const calm19
+    _2 = move _62
+    Dead(_62)
+    _60 = const ()
+    Goto(bb60)
+  bb59:
+    _60 = const ()
+    Goto(bb60)
+  bb60:
+    Dead(_61)
+    Dead(_60)
+    Live(_63)
+    Live(_64)
+    _64 = Eq(copy _1, const 20u64)
+    switch move _64 -> [1: bb61, otherwise: bb62]
+  bb61:
+    Live(_65)
+    _65 = const calm20
+    _2 = move _65
+    Dead(_65)
+    _63 = const ()
+    Goto(bb63)
+  bb62:
+    _63 = const ()
+    Goto(bb63)
+  bb63:
+    Dead(_64)
+    Dead(_63)
+    Live(_66)
+    Live(_67)
+    _67 = Eq(copy _1, const 21u64)
+    switch move _67 -> [1: bb64, otherwise: bb65]
+  bb64:
+    Live(_68)
+    _68 = const calm21
+    _2 = move _68
+    Dead(_68)
+    _66 = const ()
+    Goto(bb66)
+  bb65:
+    _66 = const ()
+    Goto(bb66)
+  bb66:
+    Dead(_67)
+    Dead(_66)
+    Live(_69)
+    Live(_70)
+    _70 = Eq(copy _1, const 22u64)
+    switch move _70 -> [1: bb67, otherwise: bb68]
+  bb67:
+    Live(_71)
+    _71 = const calm22
+    _2 = move _71
+    Dead(_71)
+    _69 = const ()
+    Goto(bb69)
+  bb68:
+    _69 = const ()
+    Goto(bb69)
+  bb69:
+    Dead(_70)
+    Dead(_69)
+    Live(_72)
+    Live(_73)
+    _73 = Eq(copy _1, const 23u64)
+    switch move _73 -> [1: bb70, otherwise: bb71]
+  bb70:
+    Live(_74)
+    _74 = const calm23
+    _2 = move _74
+    Dead(_74)
+    _72 = const ()
+    Goto(bb72)
+  bb71:
+    _72 = const ()
+    Goto(bb72)
+  bb72:
+    Dead(_73)
+    Dead(_72)
+    Live(_75)
+    Live(_76)
+    _76 = Eq(copy _1, const 24u64)
+    switch move _76 -> [1: bb73, otherwise: bb74]
+  bb73:
+    Live(_77)
+    _77 = const calm24
+    _2 = move _77
+    Dead(_77)
+    _75 = const ()
+    Goto(bb75)
+  bb74:
+    _75 = const ()
+    Goto(bb75)
+  bb75:
+    Dead(_76)
+    Dead(_75)
+    Live(_78)
+    Live(_79)
+    _79 = Eq(copy _1, const 25u64)
+    switch move _79 -> [1: bb76, otherwise: bb77]
+  bb76:
+    Live(_80)
+    _80 = const calm25
+    _2 = move _80
+    Dead(_80)
+    _78 = const ()
+    Goto(bb78)
+  bb77:
+    _78 = const ()
+    Goto(bb78)
+  bb78:
+    Dead(_79)
+    Dead(_78)
+    Live(_81)
+    Live(_82)
+    _82 = Eq(copy _1, const 26u64)
+    switch move _82 -> [1: bb79, otherwise: bb80]
+  bb79:
+    Live(_83)
+    _83 = const calm26
+    _2 = move _83
+    Dead(_83)
+    _81 = const ()
+    Goto(bb81)
+  bb80:
+    _81 = const ()
+    Goto(bb81)
+  bb81:
+    Dead(_82)
+    Dead(_81)
+    Live(_84)
+    Live(_85)
+    _85 = Eq(copy _1, const 27u64)
+    switch move _85 -> [1: bb82, otherwise: bb83]
+  bb82:
+    Live(_86)
+    _86 = const calm27
+    _2 = move _86
+    Dead(_86)
+    _84 = const ()
+    Goto(bb84)
+  bb83:
+    _84 = const ()
+    Goto(bb84)
+  bb84:
+    Dead(_85)
+    Dead(_84)
+    Live(_87)
+    Live(_88)
+    _88 = Eq(copy _1, const 28u64)
+    switch move _88 -> [1: bb85, otherwise: bb86]
+  bb85:
+    Live(_89)
+    _89 = const calm28
+    _2 = move _89
+    Dead(_89)
+    _87 = const ()
+    Goto(bb87)
+  bb86:
+    _87 = const ()
+    Goto(bb87)
+  bb87:
+    Dead(_88)
+    Dead(_87)
+    Live(_90)
+    Live(_91)
+    _91 = Eq(copy _1, const 29u64)
+    switch move _91 -> [1: bb88, otherwise: bb89]
+  bb88:
+    Live(_92)
+    _92 = const calm29
+    _2 = move _92
+    Dead(_92)
+    _90 = const ()
+    Goto(bb90)
+  bb89:
+    _90 = const ()
+    Goto(bb90)
+  bb90:
+    Dead(_91)
+    Dead(_90)
+    Live(_93)
+    Live(_94)
+    _94 = Eq(copy _1, const 30u64)
+    switch move _94 -> [1: bb91, otherwise: bb92]
+  bb91:
+    Live(_95)
+    _95 = const calm30
+    _2 = move _95
+    Dead(_95)
+    _93 = const ()
+    Goto(bb93)
+  bb92:
+    _93 = const ()
+    Goto(bb93)
+  bb93:
+    Dead(_94)
+    Dead(_93)
+    Live(_96)
+    Live(_97)
+    _97 = Eq(copy _1, const 31u64)
+    switch move _97 -> [1: bb94, otherwise: bb95]
+  bb94:
+    Live(_98)
+    _98 = const calm31
+    _2 = move _98
+    Dead(_98)
+    _96 = const ()
+    Goto(bb96)
+  bb95:
+    _96 = const ()
+    Goto(bb96)
+  bb96:
+    Dead(_97)
+    Dead(_96)
+    Live(_99)
+    Live(_100)
+    _100 = Eq(copy _1, const 32u64)
+    switch move _100 -> [1: bb97, otherwise: bb98]
+  bb97:
+    Live(_101)
+    _101 = const calm32
+    _2 = move _101
+    Dead(_101)
+    _99 = const ()
+    Goto(bb99)
+  bb98:
+    _99 = const ()
+    Goto(bb99)
+  bb99:
+    Dead(_100)
+    Dead(_99)
+    Live(_102)
+    Live(_103)
+    _103 = Eq(copy _1, const 33u64)
+    switch move _103 -> [1: bb100, otherwise: bb101]
+  bb100:
+    Live(_104)
+    _104 = const calm33
+    _2 = move _104
+    Dead(_104)
+    _102 = const ()
+    Goto(bb102)
+  bb101:
+    _102 = const ()
+    Goto(bb102)
+  bb102:
+    Dead(_103)
+    Dead(_102)
+    _0 = copy _2
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb103 (cleanup):
+    UnwindExit
+
+body b75: fn get_bad; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  _2: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call get(copy _1) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = call runa(move _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b76: fn direct_bad; cap_env e0; unwind_exit bb109
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  _2: fn() -> () / () (User `g`)
+  _3: () (Temp(Discarded))
+  _4: bool (Temp(Operand))
+  _5: fn() -> () / main.Log (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: bool (Temp(Operand))
+  _8: fn() -> () / () (Temp(Operand))
+  _9: () (Temp(Discarded))
+  _10: bool (Temp(Operand))
+  _11: fn() -> () / () (Temp(Operand))
+  _12: () (Temp(Discarded))
+  _13: bool (Temp(Operand))
+  _14: fn() -> () / () (Temp(Operand))
+  _15: () (Temp(Discarded))
+  _16: bool (Temp(Operand))
+  _17: fn() -> () / () (Temp(Operand))
+  _18: () (Temp(Discarded))
+  _19: bool (Temp(Operand))
+  _20: fn() -> () / () (Temp(Operand))
+  _21: () (Temp(Discarded))
+  _22: bool (Temp(Operand))
+  _23: fn() -> () / () (Temp(Operand))
+  _24: () (Temp(Discarded))
+  _25: bool (Temp(Operand))
+  _26: fn() -> () / () (Temp(Operand))
+  _27: () (Temp(Discarded))
+  _28: bool (Temp(Operand))
+  _29: fn() -> () / () (Temp(Operand))
+  _30: () (Temp(Discarded))
+  _31: bool (Temp(Operand))
+  _32: fn() -> () / () (Temp(Operand))
+  _33: () (Temp(Discarded))
+  _34: bool (Temp(Operand))
+  _35: fn() -> () / () (Temp(Operand))
+  _36: () (Temp(Discarded))
+  _37: bool (Temp(Operand))
+  _38: fn() -> () / () (Temp(Operand))
+  _39: () (Temp(Discarded))
+  _40: bool (Temp(Operand))
+  _41: fn() -> () / () (Temp(Operand))
+  _42: () (Temp(Discarded))
+  _43: bool (Temp(Operand))
+  _44: fn() -> () / () (Temp(Operand))
+  _45: () (Temp(Discarded))
+  _46: bool (Temp(Operand))
+  _47: fn() -> () / () (Temp(Operand))
+  _48: () (Temp(Discarded))
+  _49: bool (Temp(Operand))
+  _50: fn() -> () / () (Temp(Operand))
+  _51: () (Temp(Discarded))
+  _52: bool (Temp(Operand))
+  _53: fn() -> () / () (Temp(Operand))
+  _54: () (Temp(Discarded))
+  _55: bool (Temp(Operand))
+  _56: fn() -> () / () (Temp(Operand))
+  _57: () (Temp(Discarded))
+  _58: bool (Temp(Operand))
+  _59: fn() -> () / () (Temp(Operand))
+  _60: () (Temp(Discarded))
+  _61: bool (Temp(Operand))
+  _62: fn() -> () / () (Temp(Operand))
+  _63: () (Temp(Discarded))
+  _64: bool (Temp(Operand))
+  _65: fn() -> () / () (Temp(Operand))
+  _66: () (Temp(Discarded))
+  _67: bool (Temp(Operand))
+  _68: fn() -> () / () (Temp(Operand))
+  _69: () (Temp(Discarded))
+  _70: bool (Temp(Operand))
+  _71: fn() -> () / () (Temp(Operand))
+  _72: () (Temp(Discarded))
+  _73: bool (Temp(Operand))
+  _74: fn() -> () / () (Temp(Operand))
+  _75: () (Temp(Discarded))
+  _76: bool (Temp(Operand))
+  _77: fn() -> () / () (Temp(Operand))
+  _78: () (Temp(Discarded))
+  _79: bool (Temp(Operand))
+  _80: fn() -> () / () (Temp(Operand))
+  _81: () (Temp(Discarded))
+  _82: bool (Temp(Operand))
+  _83: fn() -> () / () (Temp(Operand))
+  _84: () (Temp(Discarded))
+  _85: bool (Temp(Operand))
+  _86: fn() -> () / () (Temp(Operand))
+  _87: () (Temp(Discarded))
+  _88: bool (Temp(Operand))
+  _89: fn() -> () / () (Temp(Operand))
+  _90: () (Temp(Discarded))
+  _91: bool (Temp(Operand))
+  _92: fn() -> () / () (Temp(Operand))
+  _93: () (Temp(Discarded))
+  _94: bool (Temp(Operand))
+  _95: fn() -> () / () (Temp(Operand))
+  _96: () (Temp(Discarded))
+  _97: bool (Temp(Operand))
+  _98: fn() -> () / () (Temp(Operand))
+  _99: () (Temp(Discarded))
+  _100: bool (Temp(Operand))
+  _101: fn() -> () / () (Temp(Operand))
+  _102: () (Temp(Discarded))
+  _103: bool (Temp(Operand))
+  _104: fn() -> () / () (Temp(Operand))
+  _105: Vec<i64> (User `v`)
+  _106: () (Temp(Discarded))
+  _107: &Vec<i64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = const calm0
+    Live(_3)
+    Live(_4)
+    _4 = Eq(copy _1, const 40u64)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    Live(_5)
+    _5 = const work
+    _2 = move _5
+    Dead(_5)
+    _3 = const ()
+    Goto(bb3)
+  bb2:
+    _3 = const ()
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    Live(_7)
+    _7 = Eq(copy _1, const 1u64)
+    switch move _7 -> [1: bb4, otherwise: bb5]
+  bb4:
+    Live(_8)
+    _8 = const calm1
+    _2 = move _8
+    Dead(_8)
+    _6 = const ()
+    Goto(bb6)
+  bb5:
+    _6 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_7)
+    Dead(_6)
+    Live(_9)
+    Live(_10)
+    _10 = Eq(copy _1, const 2u64)
+    switch move _10 -> [1: bb7, otherwise: bb8]
+  bb7:
+    Live(_11)
+    _11 = const calm2
+    _2 = move _11
+    Dead(_11)
+    _9 = const ()
+    Goto(bb9)
+  bb8:
+    _9 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_10)
+    Dead(_9)
+    Live(_12)
+    Live(_13)
+    _13 = Eq(copy _1, const 3u64)
+    switch move _13 -> [1: bb10, otherwise: bb11]
+  bb10:
+    Live(_14)
+    _14 = const calm3
+    _2 = move _14
+    Dead(_14)
+    _12 = const ()
+    Goto(bb12)
+  bb11:
+    _12 = const ()
+    Goto(bb12)
+  bb12:
+    Dead(_13)
+    Dead(_12)
+    Live(_15)
+    Live(_16)
+    _16 = Eq(copy _1, const 4u64)
+    switch move _16 -> [1: bb13, otherwise: bb14]
+  bb13:
+    Live(_17)
+    _17 = const calm4
+    _2 = move _17
+    Dead(_17)
+    _15 = const ()
+    Goto(bb15)
+  bb14:
+    _15 = const ()
+    Goto(bb15)
+  bb15:
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    _19 = Eq(copy _1, const 5u64)
+    switch move _19 -> [1: bb16, otherwise: bb17]
+  bb16:
+    Live(_20)
+    _20 = const calm5
+    _2 = move _20
+    Dead(_20)
+    _18 = const ()
+    Goto(bb18)
+  bb17:
+    _18 = const ()
+    Goto(bb18)
+  bb18:
+    Dead(_19)
+    Dead(_18)
+    Live(_21)
+    Live(_22)
+    _22 = Eq(copy _1, const 6u64)
+    switch move _22 -> [1: bb19, otherwise: bb20]
+  bb19:
+    Live(_23)
+    _23 = const calm6
+    _2 = move _23
+    Dead(_23)
+    _21 = const ()
+    Goto(bb21)
+  bb20:
+    _21 = const ()
+    Goto(bb21)
+  bb21:
+    Dead(_22)
+    Dead(_21)
+    Live(_24)
+    Live(_25)
+    _25 = Eq(copy _1, const 7u64)
+    switch move _25 -> [1: bb22, otherwise: bb23]
+  bb22:
+    Live(_26)
+    _26 = const calm7
+    _2 = move _26
+    Dead(_26)
+    _24 = const ()
+    Goto(bb24)
+  bb23:
+    _24 = const ()
+    Goto(bb24)
+  bb24:
+    Dead(_25)
+    Dead(_24)
+    Live(_27)
+    Live(_28)
+    _28 = Eq(copy _1, const 8u64)
+    switch move _28 -> [1: bb25, otherwise: bb26]
+  bb25:
+    Live(_29)
+    _29 = const calm8
+    _2 = move _29
+    Dead(_29)
+    _27 = const ()
+    Goto(bb27)
+  bb26:
+    _27 = const ()
+    Goto(bb27)
+  bb27:
+    Dead(_28)
+    Dead(_27)
+    Live(_30)
+    Live(_31)
+    _31 = Eq(copy _1, const 9u64)
+    switch move _31 -> [1: bb28, otherwise: bb29]
+  bb28:
+    Live(_32)
+    _32 = const calm9
+    _2 = move _32
+    Dead(_32)
+    _30 = const ()
+    Goto(bb30)
+  bb29:
+    _30 = const ()
+    Goto(bb30)
+  bb30:
+    Dead(_31)
+    Dead(_30)
+    Live(_33)
+    Live(_34)
+    _34 = Eq(copy _1, const 10u64)
+    switch move _34 -> [1: bb31, otherwise: bb32]
+  bb31:
+    Live(_35)
+    _35 = const calm10
+    _2 = move _35
+    Dead(_35)
+    _33 = const ()
+    Goto(bb33)
+  bb32:
+    _33 = const ()
+    Goto(bb33)
+  bb33:
+    Dead(_34)
+    Dead(_33)
+    Live(_36)
+    Live(_37)
+    _37 = Eq(copy _1, const 11u64)
+    switch move _37 -> [1: bb34, otherwise: bb35]
+  bb34:
+    Live(_38)
+    _38 = const calm11
+    _2 = move _38
+    Dead(_38)
+    _36 = const ()
+    Goto(bb36)
+  bb35:
+    _36 = const ()
+    Goto(bb36)
+  bb36:
+    Dead(_37)
+    Dead(_36)
+    Live(_39)
+    Live(_40)
+    _40 = Eq(copy _1, const 12u64)
+    switch move _40 -> [1: bb37, otherwise: bb38]
+  bb37:
+    Live(_41)
+    _41 = const calm12
+    _2 = move _41
+    Dead(_41)
+    _39 = const ()
+    Goto(bb39)
+  bb38:
+    _39 = const ()
+    Goto(bb39)
+  bb39:
+    Dead(_40)
+    Dead(_39)
+    Live(_42)
+    Live(_43)
+    _43 = Eq(copy _1, const 13u64)
+    switch move _43 -> [1: bb40, otherwise: bb41]
+  bb40:
+    Live(_44)
+    _44 = const calm13
+    _2 = move _44
+    Dead(_44)
+    _42 = const ()
+    Goto(bb42)
+  bb41:
+    _42 = const ()
+    Goto(bb42)
+  bb42:
+    Dead(_43)
+    Dead(_42)
+    Live(_45)
+    Live(_46)
+    _46 = Eq(copy _1, const 14u64)
+    switch move _46 -> [1: bb43, otherwise: bb44]
+  bb43:
+    Live(_47)
+    _47 = const calm14
+    _2 = move _47
+    Dead(_47)
+    _45 = const ()
+    Goto(bb45)
+  bb44:
+    _45 = const ()
+    Goto(bb45)
+  bb45:
+    Dead(_46)
+    Dead(_45)
+    Live(_48)
+    Live(_49)
+    _49 = Eq(copy _1, const 15u64)
+    switch move _49 -> [1: bb46, otherwise: bb47]
+  bb46:
+    Live(_50)
+    _50 = const calm15
+    _2 = move _50
+    Dead(_50)
+    _48 = const ()
+    Goto(bb48)
+  bb47:
+    _48 = const ()
+    Goto(bb48)
+  bb48:
+    Dead(_49)
+    Dead(_48)
+    Live(_51)
+    Live(_52)
+    _52 = Eq(copy _1, const 16u64)
+    switch move _52 -> [1: bb49, otherwise: bb50]
+  bb49:
+    Live(_53)
+    _53 = const calm16
+    _2 = move _53
+    Dead(_53)
+    _51 = const ()
+    Goto(bb51)
+  bb50:
+    _51 = const ()
+    Goto(bb51)
+  bb51:
+    Dead(_52)
+    Dead(_51)
+    Live(_54)
+    Live(_55)
+    _55 = Eq(copy _1, const 17u64)
+    switch move _55 -> [1: bb52, otherwise: bb53]
+  bb52:
+    Live(_56)
+    _56 = const calm17
+    _2 = move _56
+    Dead(_56)
+    _54 = const ()
+    Goto(bb54)
+  bb53:
+    _54 = const ()
+    Goto(bb54)
+  bb54:
+    Dead(_55)
+    Dead(_54)
+    Live(_57)
+    Live(_58)
+    _58 = Eq(copy _1, const 18u64)
+    switch move _58 -> [1: bb55, otherwise: bb56]
+  bb55:
+    Live(_59)
+    _59 = const calm18
+    _2 = move _59
+    Dead(_59)
+    _57 = const ()
+    Goto(bb57)
+  bb56:
+    _57 = const ()
+    Goto(bb57)
+  bb57:
+    Dead(_58)
+    Dead(_57)
+    Live(_60)
+    Live(_61)
+    _61 = Eq(copy _1, const 19u64)
+    switch move _61 -> [1: bb58, otherwise: bb59]
+  bb58:
+    Live(_62)
+    _62 = const calm19
+    _2 = move _62
+    Dead(_62)
+    _60 = const ()
+    Goto(bb60)
+  bb59:
+    _60 = const ()
+    Goto(bb60)
+  bb60:
+    Dead(_61)
+    Dead(_60)
+    Live(_63)
+    Live(_64)
+    _64 = Eq(copy _1, const 20u64)
+    switch move _64 -> [1: bb61, otherwise: bb62]
+  bb61:
+    Live(_65)
+    _65 = const calm20
+    _2 = move _65
+    Dead(_65)
+    _63 = const ()
+    Goto(bb63)
+  bb62:
+    _63 = const ()
+    Goto(bb63)
+  bb63:
+    Dead(_64)
+    Dead(_63)
+    Live(_66)
+    Live(_67)
+    _67 = Eq(copy _1, const 21u64)
+    switch move _67 -> [1: bb64, otherwise: bb65]
+  bb64:
+    Live(_68)
+    _68 = const calm21
+    _2 = move _68
+    Dead(_68)
+    _66 = const ()
+    Goto(bb66)
+  bb65:
+    _66 = const ()
+    Goto(bb66)
+  bb66:
+    Dead(_67)
+    Dead(_66)
+    Live(_69)
+    Live(_70)
+    _70 = Eq(copy _1, const 22u64)
+    switch move _70 -> [1: bb67, otherwise: bb68]
+  bb67:
+    Live(_71)
+    _71 = const calm22
+    _2 = move _71
+    Dead(_71)
+    _69 = const ()
+    Goto(bb69)
+  bb68:
+    _69 = const ()
+    Goto(bb69)
+  bb69:
+    Dead(_70)
+    Dead(_69)
+    Live(_72)
+    Live(_73)
+    _73 = Eq(copy _1, const 23u64)
+    switch move _73 -> [1: bb70, otherwise: bb71]
+  bb70:
+    Live(_74)
+    _74 = const calm23
+    _2 = move _74
+    Dead(_74)
+    _72 = const ()
+    Goto(bb72)
+  bb71:
+    _72 = const ()
+    Goto(bb72)
+  bb72:
+    Dead(_73)
+    Dead(_72)
+    Live(_75)
+    Live(_76)
+    _76 = Eq(copy _1, const 24u64)
+    switch move _76 -> [1: bb73, otherwise: bb74]
+  bb73:
+    Live(_77)
+    _77 = const calm24
+    _2 = move _77
+    Dead(_77)
+    _75 = const ()
+    Goto(bb75)
+  bb74:
+    _75 = const ()
+    Goto(bb75)
+  bb75:
+    Dead(_76)
+    Dead(_75)
+    Live(_78)
+    Live(_79)
+    _79 = Eq(copy _1, const 25u64)
+    switch move _79 -> [1: bb76, otherwise: bb77]
+  bb76:
+    Live(_80)
+    _80 = const calm25
+    _2 = move _80
+    Dead(_80)
+    _78 = const ()
+    Goto(bb78)
+  bb77:
+    _78 = const ()
+    Goto(bb78)
+  bb78:
+    Dead(_79)
+    Dead(_78)
+    Live(_81)
+    Live(_82)
+    _82 = Eq(copy _1, const 26u64)
+    switch move _82 -> [1: bb79, otherwise: bb80]
+  bb79:
+    Live(_83)
+    _83 = const calm26
+    _2 = move _83
+    Dead(_83)
+    _81 = const ()
+    Goto(bb81)
+  bb80:
+    _81 = const ()
+    Goto(bb81)
+  bb81:
+    Dead(_82)
+    Dead(_81)
+    Live(_84)
+    Live(_85)
+    _85 = Eq(copy _1, const 27u64)
+    switch move _85 -> [1: bb82, otherwise: bb83]
+  bb82:
+    Live(_86)
+    _86 = const calm27
+    _2 = move _86
+    Dead(_86)
+    _84 = const ()
+    Goto(bb84)
+  bb83:
+    _84 = const ()
+    Goto(bb84)
+  bb84:
+    Dead(_85)
+    Dead(_84)
+    Live(_87)
+    Live(_88)
+    _88 = Eq(copy _1, const 28u64)
+    switch move _88 -> [1: bb85, otherwise: bb86]
+  bb85:
+    Live(_89)
+    _89 = const calm28
+    _2 = move _89
+    Dead(_89)
+    _87 = const ()
+    Goto(bb87)
+  bb86:
+    _87 = const ()
+    Goto(bb87)
+  bb87:
+    Dead(_88)
+    Dead(_87)
+    Live(_90)
+    Live(_91)
+    _91 = Eq(copy _1, const 29u64)
+    switch move _91 -> [1: bb88, otherwise: bb89]
+  bb88:
+    Live(_92)
+    _92 = const calm29
+    _2 = move _92
+    Dead(_92)
+    _90 = const ()
+    Goto(bb90)
+  bb89:
+    _90 = const ()
+    Goto(bb90)
+  bb90:
+    Dead(_91)
+    Dead(_90)
+    Live(_93)
+    Live(_94)
+    _94 = Eq(copy _1, const 30u64)
+    switch move _94 -> [1: bb91, otherwise: bb92]
+  bb91:
+    Live(_95)
+    _95 = const calm30
+    _2 = move _95
+    Dead(_95)
+    _93 = const ()
+    Goto(bb93)
+  bb92:
+    _93 = const ()
+    Goto(bb93)
+  bb93:
+    Dead(_94)
+    Dead(_93)
+    Live(_96)
+    Live(_97)
+    _97 = Eq(copy _1, const 31u64)
+    switch move _97 -> [1: bb94, otherwise: bb95]
+  bb94:
+    Live(_98)
+    _98 = const calm31
+    _2 = move _98
+    Dead(_98)
+    _96 = const ()
+    Goto(bb96)
+  bb95:
+    _96 = const ()
+    Goto(bb96)
+  bb96:
+    Dead(_97)
+    Dead(_96)
+    Live(_99)
+    Live(_100)
+    _100 = Eq(copy _1, const 32u64)
+    switch move _100 -> [1: bb97, otherwise: bb98]
+  bb97:
+    Live(_101)
+    _101 = const calm32
+    _2 = move _101
+    Dead(_101)
+    _99 = const ()
+    Goto(bb99)
+  bb98:
+    _99 = const ()
+    Goto(bb99)
+  bb99:
+    Dead(_100)
+    Dead(_99)
+    Live(_102)
+    Live(_103)
+    _103 = Eq(copy _1, const 33u64)
+    switch move _103 -> [1: bb100, otherwise: bb101]
+  bb100:
+    Live(_104)
+    _104 = const calm33
+    _2 = move _104
+    Dead(_104)
+    _102 = const ()
+    Goto(bb102)
+  bb101:
+    _102 = const ()
+    Goto(bb102)
+  bb102:
+    Dead(_103)
+    Dead(_102)
+    Live(_105)
+    _105 = call Vec.new<i64>() / e0 -> [bb103]
+  bb103:
+    Live(_106)
+    Live(_107)
+    _107 = &_105
+    _106 = call Vec.push<i64>(move _107, const 1i64) / e0 -> [bb104]
+  bb104:
+    Dead(_107)
+    Dead(_106)
+    _0 = handle h1 -> [bb105, unwind: bb106]
+  bb105:
+    Dead(_105)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb106 (cleanup):
+    UnwindValue(_105, Drop)
+    Dead(_105)
+    Goto(bb107)
+  bb107 (cleanup):
+    Dead(_2)
+    Goto(bb108)
+  bb108 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb109)
+  bb109 (cleanup):
+    UnwindExit
+
+body b77: handled h1; parent b76; cap_env e2; unwind_exit bb5
+  _0: () (Return)
+  _1: Cap<main.Log> (Cap(main.Log) `Log`)
+  _2: &i64 (User `r`)
+  _3: Vec<i64> (Upvar(_105) `v`)
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: fn() -> () / () (Upvar(_2) `g`)
+  _7: i64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_3, copy _4)
+    _2 = &_3[_4]
+    Dead(_4)
+    Live(_5)
+    _5 = call (copy _6)() / e2 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_5)
+    Live(_7)
+    _7 = Add<i64>(copy (*_2), const 0i64)
+    Print(copy _7)
+    _0 = const ()
+    Dead(_2)
+    Dead(_7)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_5)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b78: clause h1 log; parent b76; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: i64 (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: () (Temp(Discarded))
+  _4: Vec<i64> (Upvar(_105) `v`)
+  _5: &Vec<i64> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    Live(_5)
+    _5 = &_4
+    _3 = call Vec.clear<i64>(move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_5)
+    Dead(_3)
+    _0 = resume _2(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b79: fn pick_ok; cap_env e0; unwind_exit bb106
+  _0: () (Return)
+  _1: u64 (Param(0) `n`)
+  _2: fn() -> () / () (User `g`)
+  _3: () (Temp(Discarded))
+  _4: bool (Temp(Operand))
+  _5: fn() -> () / () (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: bool (Temp(Operand))
+  _8: fn() -> () / () (Temp(Operand))
+  _9: () (Temp(Discarded))
+  _10: bool (Temp(Operand))
+  _11: fn() -> () / () (Temp(Operand))
+  _12: () (Temp(Discarded))
+  _13: bool (Temp(Operand))
+  _14: fn() -> () / () (Temp(Operand))
+  _15: () (Temp(Discarded))
+  _16: bool (Temp(Operand))
+  _17: fn() -> () / () (Temp(Operand))
+  _18: () (Temp(Discarded))
+  _19: bool (Temp(Operand))
+  _20: fn() -> () / () (Temp(Operand))
+  _21: () (Temp(Discarded))
+  _22: bool (Temp(Operand))
+  _23: fn() -> () / () (Temp(Operand))
+  _24: () (Temp(Discarded))
+  _25: bool (Temp(Operand))
+  _26: fn() -> () / () (Temp(Operand))
+  _27: () (Temp(Discarded))
+  _28: bool (Temp(Operand))
+  _29: fn() -> () / () (Temp(Operand))
+  _30: () (Temp(Discarded))
+  _31: bool (Temp(Operand))
+  _32: fn() -> () / () (Temp(Operand))
+  _33: () (Temp(Discarded))
+  _34: bool (Temp(Operand))
+  _35: fn() -> () / () (Temp(Operand))
+  _36: () (Temp(Discarded))
+  _37: bool (Temp(Operand))
+  _38: fn() -> () / () (Temp(Operand))
+  _39: () (Temp(Discarded))
+  _40: bool (Temp(Operand))
+  _41: fn() -> () / () (Temp(Operand))
+  _42: () (Temp(Discarded))
+  _43: bool (Temp(Operand))
+  _44: fn() -> () / () (Temp(Operand))
+  _45: () (Temp(Discarded))
+  _46: bool (Temp(Operand))
+  _47: fn() -> () / () (Temp(Operand))
+  _48: () (Temp(Discarded))
+  _49: bool (Temp(Operand))
+  _50: fn() -> () / () (Temp(Operand))
+  _51: () (Temp(Discarded))
+  _52: bool (Temp(Operand))
+  _53: fn() -> () / () (Temp(Operand))
+  _54: () (Temp(Discarded))
+  _55: bool (Temp(Operand))
+  _56: fn() -> () / () (Temp(Operand))
+  _57: () (Temp(Discarded))
+  _58: bool (Temp(Operand))
+  _59: fn() -> () / () (Temp(Operand))
+  _60: () (Temp(Discarded))
+  _61: bool (Temp(Operand))
+  _62: fn() -> () / () (Temp(Operand))
+  _63: () (Temp(Discarded))
+  _64: bool (Temp(Operand))
+  _65: fn() -> () / () (Temp(Operand))
+  _66: () (Temp(Discarded))
+  _67: bool (Temp(Operand))
+  _68: fn() -> () / () (Temp(Operand))
+  _69: () (Temp(Discarded))
+  _70: bool (Temp(Operand))
+  _71: fn() -> () / () (Temp(Operand))
+  _72: () (Temp(Discarded))
+  _73: bool (Temp(Operand))
+  _74: fn() -> () / () (Temp(Operand))
+  _75: () (Temp(Discarded))
+  _76: bool (Temp(Operand))
+  _77: fn() -> () / () (Temp(Operand))
+  _78: () (Temp(Discarded))
+  _79: bool (Temp(Operand))
+  _80: fn() -> () / () (Temp(Operand))
+  _81: () (Temp(Discarded))
+  _82: bool (Temp(Operand))
+  _83: fn() -> () / () (Temp(Operand))
+  _84: () (Temp(Discarded))
+  _85: bool (Temp(Operand))
+  _86: fn() -> () / () (Temp(Operand))
+  _87: () (Temp(Discarded))
+  _88: bool (Temp(Operand))
+  _89: fn() -> () / () (Temp(Operand))
+  _90: () (Temp(Discarded))
+  _91: bool (Temp(Operand))
+  _92: fn() -> () / () (Temp(Operand))
+  _93: () (Temp(Discarded))
+  _94: bool (Temp(Operand))
+  _95: fn() -> () / () (Temp(Operand))
+  _96: () (Temp(Discarded))
+  _97: bool (Temp(Operand))
+  _98: fn() -> () / () (Temp(Operand))
+  _99: () (Temp(Discarded))
+  _100: bool (Temp(Operand))
+  _101: fn() -> () / () (Temp(Operand))
+  _102: () (Temp(Discarded))
+  _103: bool (Temp(Operand))
+  _104: fn() -> () / () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const calm0
+    Live(_3)
+    Live(_4)
+    _4 = Eq(copy _1, const 40u64)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    Live(_5)
+    _5 = const calm0
+    _2 = move _5
+    Dead(_5)
+    _3 = const ()
+    Goto(bb3)
+  bb2:
+    _3 = const ()
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    Live(_7)
+    _7 = Eq(copy _1, const 1u64)
+    switch move _7 -> [1: bb4, otherwise: bb5]
+  bb4:
+    Live(_8)
+    _8 = const calm1
+    _2 = move _8
+    Dead(_8)
+    _6 = const ()
+    Goto(bb6)
+  bb5:
+    _6 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_7)
+    Dead(_6)
+    Live(_9)
+    Live(_10)
+    _10 = Eq(copy _1, const 2u64)
+    switch move _10 -> [1: bb7, otherwise: bb8]
+  bb7:
+    Live(_11)
+    _11 = const calm2
+    _2 = move _11
+    Dead(_11)
+    _9 = const ()
+    Goto(bb9)
+  bb8:
+    _9 = const ()
+    Goto(bb9)
+  bb9:
+    Dead(_10)
+    Dead(_9)
+    Live(_12)
+    Live(_13)
+    _13 = Eq(copy _1, const 3u64)
+    switch move _13 -> [1: bb10, otherwise: bb11]
+  bb10:
+    Live(_14)
+    _14 = const calm3
+    _2 = move _14
+    Dead(_14)
+    _12 = const ()
+    Goto(bb12)
+  bb11:
+    _12 = const ()
+    Goto(bb12)
+  bb12:
+    Dead(_13)
+    Dead(_12)
+    Live(_15)
+    Live(_16)
+    _16 = Eq(copy _1, const 4u64)
+    switch move _16 -> [1: bb13, otherwise: bb14]
+  bb13:
+    Live(_17)
+    _17 = const calm4
+    _2 = move _17
+    Dead(_17)
+    _15 = const ()
+    Goto(bb15)
+  bb14:
+    _15 = const ()
+    Goto(bb15)
+  bb15:
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    _19 = Eq(copy _1, const 5u64)
+    switch move _19 -> [1: bb16, otherwise: bb17]
+  bb16:
+    Live(_20)
+    _20 = const calm5
+    _2 = move _20
+    Dead(_20)
+    _18 = const ()
+    Goto(bb18)
+  bb17:
+    _18 = const ()
+    Goto(bb18)
+  bb18:
+    Dead(_19)
+    Dead(_18)
+    Live(_21)
+    Live(_22)
+    _22 = Eq(copy _1, const 6u64)
+    switch move _22 -> [1: bb19, otherwise: bb20]
+  bb19:
+    Live(_23)
+    _23 = const calm6
+    _2 = move _23
+    Dead(_23)
+    _21 = const ()
+    Goto(bb21)
+  bb20:
+    _21 = const ()
+    Goto(bb21)
+  bb21:
+    Dead(_22)
+    Dead(_21)
+    Live(_24)
+    Live(_25)
+    _25 = Eq(copy _1, const 7u64)
+    switch move _25 -> [1: bb22, otherwise: bb23]
+  bb22:
+    Live(_26)
+    _26 = const calm7
+    _2 = move _26
+    Dead(_26)
+    _24 = const ()
+    Goto(bb24)
+  bb23:
+    _24 = const ()
+    Goto(bb24)
+  bb24:
+    Dead(_25)
+    Dead(_24)
+    Live(_27)
+    Live(_28)
+    _28 = Eq(copy _1, const 8u64)
+    switch move _28 -> [1: bb25, otherwise: bb26]
+  bb25:
+    Live(_29)
+    _29 = const calm8
+    _2 = move _29
+    Dead(_29)
+    _27 = const ()
+    Goto(bb27)
+  bb26:
+    _27 = const ()
+    Goto(bb27)
+  bb27:
+    Dead(_28)
+    Dead(_27)
+    Live(_30)
+    Live(_31)
+    _31 = Eq(copy _1, const 9u64)
+    switch move _31 -> [1: bb28, otherwise: bb29]
+  bb28:
+    Live(_32)
+    _32 = const calm9
+    _2 = move _32
+    Dead(_32)
+    _30 = const ()
+    Goto(bb30)
+  bb29:
+    _30 = const ()
+    Goto(bb30)
+  bb30:
+    Dead(_31)
+    Dead(_30)
+    Live(_33)
+    Live(_34)
+    _34 = Eq(copy _1, const 10u64)
+    switch move _34 -> [1: bb31, otherwise: bb32]
+  bb31:
+    Live(_35)
+    _35 = const calm10
+    _2 = move _35
+    Dead(_35)
+    _33 = const ()
+    Goto(bb33)
+  bb32:
+    _33 = const ()
+    Goto(bb33)
+  bb33:
+    Dead(_34)
+    Dead(_33)
+    Live(_36)
+    Live(_37)
+    _37 = Eq(copy _1, const 11u64)
+    switch move _37 -> [1: bb34, otherwise: bb35]
+  bb34:
+    Live(_38)
+    _38 = const calm11
+    _2 = move _38
+    Dead(_38)
+    _36 = const ()
+    Goto(bb36)
+  bb35:
+    _36 = const ()
+    Goto(bb36)
+  bb36:
+    Dead(_37)
+    Dead(_36)
+    Live(_39)
+    Live(_40)
+    _40 = Eq(copy _1, const 12u64)
+    switch move _40 -> [1: bb37, otherwise: bb38]
+  bb37:
+    Live(_41)
+    _41 = const calm12
+    _2 = move _41
+    Dead(_41)
+    _39 = const ()
+    Goto(bb39)
+  bb38:
+    _39 = const ()
+    Goto(bb39)
+  bb39:
+    Dead(_40)
+    Dead(_39)
+    Live(_42)
+    Live(_43)
+    _43 = Eq(copy _1, const 13u64)
+    switch move _43 -> [1: bb40, otherwise: bb41]
+  bb40:
+    Live(_44)
+    _44 = const calm13
+    _2 = move _44
+    Dead(_44)
+    _42 = const ()
+    Goto(bb42)
+  bb41:
+    _42 = const ()
+    Goto(bb42)
+  bb42:
+    Dead(_43)
+    Dead(_42)
+    Live(_45)
+    Live(_46)
+    _46 = Eq(copy _1, const 14u64)
+    switch move _46 -> [1: bb43, otherwise: bb44]
+  bb43:
+    Live(_47)
+    _47 = const calm14
+    _2 = move _47
+    Dead(_47)
+    _45 = const ()
+    Goto(bb45)
+  bb44:
+    _45 = const ()
+    Goto(bb45)
+  bb45:
+    Dead(_46)
+    Dead(_45)
+    Live(_48)
+    Live(_49)
+    _49 = Eq(copy _1, const 15u64)
+    switch move _49 -> [1: bb46, otherwise: bb47]
+  bb46:
+    Live(_50)
+    _50 = const calm15
+    _2 = move _50
+    Dead(_50)
+    _48 = const ()
+    Goto(bb48)
+  bb47:
+    _48 = const ()
+    Goto(bb48)
+  bb48:
+    Dead(_49)
+    Dead(_48)
+    Live(_51)
+    Live(_52)
+    _52 = Eq(copy _1, const 16u64)
+    switch move _52 -> [1: bb49, otherwise: bb50]
+  bb49:
+    Live(_53)
+    _53 = const calm16
+    _2 = move _53
+    Dead(_53)
+    _51 = const ()
+    Goto(bb51)
+  bb50:
+    _51 = const ()
+    Goto(bb51)
+  bb51:
+    Dead(_52)
+    Dead(_51)
+    Live(_54)
+    Live(_55)
+    _55 = Eq(copy _1, const 17u64)
+    switch move _55 -> [1: bb52, otherwise: bb53]
+  bb52:
+    Live(_56)
+    _56 = const calm17
+    _2 = move _56
+    Dead(_56)
+    _54 = const ()
+    Goto(bb54)
+  bb53:
+    _54 = const ()
+    Goto(bb54)
+  bb54:
+    Dead(_55)
+    Dead(_54)
+    Live(_57)
+    Live(_58)
+    _58 = Eq(copy _1, const 18u64)
+    switch move _58 -> [1: bb55, otherwise: bb56]
+  bb55:
+    Live(_59)
+    _59 = const calm18
+    _2 = move _59
+    Dead(_59)
+    _57 = const ()
+    Goto(bb57)
+  bb56:
+    _57 = const ()
+    Goto(bb57)
+  bb57:
+    Dead(_58)
+    Dead(_57)
+    Live(_60)
+    Live(_61)
+    _61 = Eq(copy _1, const 19u64)
+    switch move _61 -> [1: bb58, otherwise: bb59]
+  bb58:
+    Live(_62)
+    _62 = const calm19
+    _2 = move _62
+    Dead(_62)
+    _60 = const ()
+    Goto(bb60)
+  bb59:
+    _60 = const ()
+    Goto(bb60)
+  bb60:
+    Dead(_61)
+    Dead(_60)
+    Live(_63)
+    Live(_64)
+    _64 = Eq(copy _1, const 20u64)
+    switch move _64 -> [1: bb61, otherwise: bb62]
+  bb61:
+    Live(_65)
+    _65 = const calm20
+    _2 = move _65
+    Dead(_65)
+    _63 = const ()
+    Goto(bb63)
+  bb62:
+    _63 = const ()
+    Goto(bb63)
+  bb63:
+    Dead(_64)
+    Dead(_63)
+    Live(_66)
+    Live(_67)
+    _67 = Eq(copy _1, const 21u64)
+    switch move _67 -> [1: bb64, otherwise: bb65]
+  bb64:
+    Live(_68)
+    _68 = const calm21
+    _2 = move _68
+    Dead(_68)
+    _66 = const ()
+    Goto(bb66)
+  bb65:
+    _66 = const ()
+    Goto(bb66)
+  bb66:
+    Dead(_67)
+    Dead(_66)
+    Live(_69)
+    Live(_70)
+    _70 = Eq(copy _1, const 22u64)
+    switch move _70 -> [1: bb67, otherwise: bb68]
+  bb67:
+    Live(_71)
+    _71 = const calm22
+    _2 = move _71
+    Dead(_71)
+    _69 = const ()
+    Goto(bb69)
+  bb68:
+    _69 = const ()
+    Goto(bb69)
+  bb69:
+    Dead(_70)
+    Dead(_69)
+    Live(_72)
+    Live(_73)
+    _73 = Eq(copy _1, const 23u64)
+    switch move _73 -> [1: bb70, otherwise: bb71]
+  bb70:
+    Live(_74)
+    _74 = const calm23
+    _2 = move _74
+    Dead(_74)
+    _72 = const ()
+    Goto(bb72)
+  bb71:
+    _72 = const ()
+    Goto(bb72)
+  bb72:
+    Dead(_73)
+    Dead(_72)
+    Live(_75)
+    Live(_76)
+    _76 = Eq(copy _1, const 24u64)
+    switch move _76 -> [1: bb73, otherwise: bb74]
+  bb73:
+    Live(_77)
+    _77 = const calm24
+    _2 = move _77
+    Dead(_77)
+    _75 = const ()
+    Goto(bb75)
+  bb74:
+    _75 = const ()
+    Goto(bb75)
+  bb75:
+    Dead(_76)
+    Dead(_75)
+    Live(_78)
+    Live(_79)
+    _79 = Eq(copy _1, const 25u64)
+    switch move _79 -> [1: bb76, otherwise: bb77]
+  bb76:
+    Live(_80)
+    _80 = const calm25
+    _2 = move _80
+    Dead(_80)
+    _78 = const ()
+    Goto(bb78)
+  bb77:
+    _78 = const ()
+    Goto(bb78)
+  bb78:
+    Dead(_79)
+    Dead(_78)
+    Live(_81)
+    Live(_82)
+    _82 = Eq(copy _1, const 26u64)
+    switch move _82 -> [1: bb79, otherwise: bb80]
+  bb79:
+    Live(_83)
+    _83 = const calm26
+    _2 = move _83
+    Dead(_83)
+    _81 = const ()
+    Goto(bb81)
+  bb80:
+    _81 = const ()
+    Goto(bb81)
+  bb81:
+    Dead(_82)
+    Dead(_81)
+    Live(_84)
+    Live(_85)
+    _85 = Eq(copy _1, const 27u64)
+    switch move _85 -> [1: bb82, otherwise: bb83]
+  bb82:
+    Live(_86)
+    _86 = const calm27
+    _2 = move _86
+    Dead(_86)
+    _84 = const ()
+    Goto(bb84)
+  bb83:
+    _84 = const ()
+    Goto(bb84)
+  bb84:
+    Dead(_85)
+    Dead(_84)
+    Live(_87)
+    Live(_88)
+    _88 = Eq(copy _1, const 28u64)
+    switch move _88 -> [1: bb85, otherwise: bb86]
+  bb85:
+    Live(_89)
+    _89 = const calm28
+    _2 = move _89
+    Dead(_89)
+    _87 = const ()
+    Goto(bb87)
+  bb86:
+    _87 = const ()
+    Goto(bb87)
+  bb87:
+    Dead(_88)
+    Dead(_87)
+    Live(_90)
+    Live(_91)
+    _91 = Eq(copy _1, const 29u64)
+    switch move _91 -> [1: bb88, otherwise: bb89]
+  bb88:
+    Live(_92)
+    _92 = const calm29
+    _2 = move _92
+    Dead(_92)
+    _90 = const ()
+    Goto(bb90)
+  bb89:
+    _90 = const ()
+    Goto(bb90)
+  bb90:
+    Dead(_91)
+    Dead(_90)
+    Live(_93)
+    Live(_94)
+    _94 = Eq(copy _1, const 30u64)
+    switch move _94 -> [1: bb91, otherwise: bb92]
+  bb91:
+    Live(_95)
+    _95 = const calm30
+    _2 = move _95
+    Dead(_95)
+    _93 = const ()
+    Goto(bb93)
+  bb92:
+    _93 = const ()
+    Goto(bb93)
+  bb93:
+    Dead(_94)
+    Dead(_93)
+    Live(_96)
+    Live(_97)
+    _97 = Eq(copy _1, const 31u64)
+    switch move _97 -> [1: bb94, otherwise: bb95]
+  bb94:
+    Live(_98)
+    _98 = const calm31
+    _2 = move _98
+    Dead(_98)
+    _96 = const ()
+    Goto(bb96)
+  bb95:
+    _96 = const ()
+    Goto(bb96)
+  bb96:
+    Dead(_97)
+    Dead(_96)
+    Live(_99)
+    Live(_100)
+    _100 = Eq(copy _1, const 32u64)
+    switch move _100 -> [1: bb97, otherwise: bb98]
+  bb97:
+    Live(_101)
+    _101 = const calm32
+    _2 = move _101
+    Dead(_101)
+    _99 = const ()
+    Goto(bb99)
+  bb98:
+    _99 = const ()
+    Goto(bb99)
+  bb99:
+    Dead(_100)
+    Dead(_99)
+    Live(_102)
+    Live(_103)
+    _103 = Eq(copy _1, const 33u64)
+    switch move _103 -> [1: bb100, otherwise: bb101]
+  bb100:
+    Live(_104)
+    _104 = const calm33
+    _2 = move _104
+    Dead(_104)
+    _102 = const ()
+    Goto(bb102)
+  bb101:
+    _102 = const ()
+    Goto(bb102)
+  bb102:
+    Dead(_103)
+    Dead(_102)
+    _0 = call runa(copy _2) / e0 -> [bb103, unwind: bb104]
+  bb103:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb104 (cleanup):
+    Dead(_2)
+    Goto(bb105)
+  bb105 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb106)
+  bb106 (cleanup):
+    UnwindExit
+
+body b80: fn runv; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn(u64) -> () / main.Aux (Param(0) `g`)
+  bb0:
+    _0 = call (copy _1)(const 1u64) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b81: fn vec_ok; cap_env e0; unwind_exit bb41
+  _0: () (Return)
+  _1: Vec<fn(u64) -> () / ()> (User `fs`)
+  _2: () (Temp(Discarded))
+  _3: fn(u64) -> () / () (Temp(Operand))
+  _4: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _5: () (Temp(Discarded))
+  _6: fn(u64) -> () / () (Temp(Operand))
+  _7: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _8: () (Temp(Discarded))
+  _9: fn(u64) -> () / () (Temp(Operand))
+  _10: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _11: () (Temp(Discarded))
+  _12: fn(u64) -> () / () (Temp(Operand))
+  _13: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _14: () (Temp(Discarded))
+  _15: fn(u64) -> () / () (Temp(Operand))
+  _16: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _17: () (Temp(Discarded))
+  _18: fn(u64) -> () / () (Temp(Operand))
+  _19: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _20: () (Temp(Discarded))
+  _21: fn(u64) -> () / () (Temp(Operand))
+  _22: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _23: () (Temp(Discarded))
+  _24: fn(u64) -> () / () (Temp(Operand))
+  _25: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _26: () (Temp(Discarded))
+  _27: fn(u64) -> () / () (Temp(Operand))
+  _28: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _29: () (Temp(Discarded))
+  _30: fn(u64) -> () / () (Temp(Operand))
+  _31: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _32: () (Temp(Discarded))
+  _33: fn(u64) -> () / () (Temp(Operand))
+  _34: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _35: () (Temp(Discarded))
+  _36: fn(u64) -> () / () (Temp(Operand))
+  _37: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _38: () (Temp(Discarded))
+  _39: fn(u64) -> () / () (Temp(Operand))
+  _40: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _41: () (Temp(Discarded))
+  _42: fn(u64) -> () / () (Temp(Operand))
+  _43: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _44: () (Temp(Discarded))
+  _45: fn(u64) -> () / () (Temp(Operand))
+  _46: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _47: () (Temp(Discarded))
+  _48: fn(u64) -> () / () (Temp(Operand))
+  _49: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _50: () (Temp(Discarded))
+  _51: fn(u64) -> () / () (Temp(Operand))
+  _52: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _53: () (Temp(Discarded))
+  _54: fn(u64) -> () / () (Temp(Operand))
+  _55: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _56: () (Temp(Discarded))
+  _57: fn(u64) -> () / () (Temp(Operand))
+  _58: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _59: () (Temp(Discarded))
+  _60: fn(u64) -> () / () (Temp(Operand))
+  _61: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _62: () (Temp(Discarded))
+  _63: fn(u64) -> () / () (Temp(Operand))
+  _64: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _65: () (Temp(Discarded))
+  _66: fn(u64) -> () / () (Temp(Operand))
+  _67: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _68: () (Temp(Discarded))
+  _69: fn(u64) -> () / () (Temp(Operand))
+  _70: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _71: () (Temp(Discarded))
+  _72: fn(u64) -> () / () (Temp(Operand))
+  _73: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _74: () (Temp(Discarded))
+  _75: fn(u64) -> () / () (Temp(Operand))
+  _76: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _77: () (Temp(Discarded))
+  _78: fn(u64) -> () / () (Temp(Operand))
+  _79: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _80: () (Temp(Discarded))
+  _81: fn(u64) -> () / () (Temp(Operand))
+  _82: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _83: () (Temp(Discarded))
+  _84: fn(u64) -> () / () (Temp(Operand))
+  _85: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _86: () (Temp(Discarded))
+  _87: fn(u64) -> () / () (Temp(Operand))
+  _88: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _89: () (Temp(Discarded))
+  _90: fn(u64) -> () / () (Temp(Operand))
+  _91: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _92: () (Temp(Discarded))
+  _93: fn(u64) -> () / () (Temp(Operand))
+  _94: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _95: () (Temp(Discarded))
+  _96: fn(u64) -> () / () (Temp(Operand))
+  _97: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _98: () (Temp(Discarded))
+  _99: fn(u64) -> () / () (Temp(Operand))
+  _100: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _101: () (Temp(Discarded))
+  _102: fn(u64) -> () / () (Temp(Operand))
+  _103: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _104: () (Temp(Discarded))
+  _105: fn(u64) -> () / () (Temp(Operand))
+  _106: &Vec<fn(u64) -> () / ()> (Temp(Receiver))
+  _107: fn(u64) -> () / () (User `g`)
+  _108: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = call Vec.new<fn(u64) -> () / ()>() / e0 -> [bb1]
+  bb1:
+    Live(_2)
+    Live(_3)
+    _3 = const cv0
+    Live(_4)
+    _4 = &_1
+    _2 = call Vec.push<fn(u64) -> () / ()>(move _4, move _3) / e0 -> [bb2]
+  bb2:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Live(_5)
+    Live(_6)
+    _6 = const cv1
+    Live(_7)
+    _7 = &_1
+    _5 = call Vec.push<fn(u64) -> () / ()>(move _7, move _6) / e0 -> [bb3]
+  bb3:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Live(_8)
+    Live(_9)
+    _9 = const cv2
+    Live(_10)
+    _10 = &_1
+    _8 = call Vec.push<fn(u64) -> () / ()>(move _10, move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Live(_11)
+    Live(_12)
+    _12 = const cv3
+    Live(_13)
+    _13 = &_1
+    _11 = call Vec.push<fn(u64) -> () / ()>(move _13, move _12) / e0 -> [bb5]
+  bb5:
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    Live(_14)
+    Live(_15)
+    _15 = const cv4
+    Live(_16)
+    _16 = &_1
+    _14 = call Vec.push<fn(u64) -> () / ()>(move _16, move _15) / e0 -> [bb6]
+  bb6:
+    Dead(_16)
+    Dead(_15)
+    Dead(_14)
+    Live(_17)
+    Live(_18)
+    _18 = const cv5
+    Live(_19)
+    _19 = &_1
+    _17 = call Vec.push<fn(u64) -> () / ()>(move _19, move _18) / e0 -> [bb7]
+  bb7:
+    Dead(_19)
+    Dead(_18)
+    Dead(_17)
+    Live(_20)
+    Live(_21)
+    _21 = const cv6
+    Live(_22)
+    _22 = &_1
+    _20 = call Vec.push<fn(u64) -> () / ()>(move _22, move _21) / e0 -> [bb8]
+  bb8:
+    Dead(_22)
+    Dead(_21)
+    Dead(_20)
+    Live(_23)
+    Live(_24)
+    _24 = const cv7
+    Live(_25)
+    _25 = &_1
+    _23 = call Vec.push<fn(u64) -> () / ()>(move _25, move _24) / e0 -> [bb9]
+  bb9:
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Live(_26)
+    Live(_27)
+    _27 = const cv8
+    Live(_28)
+    _28 = &_1
+    _26 = call Vec.push<fn(u64) -> () / ()>(move _28, move _27) / e0 -> [bb10]
+  bb10:
+    Dead(_28)
+    Dead(_27)
+    Dead(_26)
+    Live(_29)
+    Live(_30)
+    _30 = const cv9
+    Live(_31)
+    _31 = &_1
+    _29 = call Vec.push<fn(u64) -> () / ()>(move _31, move _30) / e0 -> [bb11]
+  bb11:
+    Dead(_31)
+    Dead(_30)
+    Dead(_29)
+    Live(_32)
+    Live(_33)
+    _33 = const cv10
+    Live(_34)
+    _34 = &_1
+    _32 = call Vec.push<fn(u64) -> () / ()>(move _34, move _33) / e0 -> [bb12]
+  bb12:
+    Dead(_34)
+    Dead(_33)
+    Dead(_32)
+    Live(_35)
+    Live(_36)
+    _36 = const cv11
+    Live(_37)
+    _37 = &_1
+    _35 = call Vec.push<fn(u64) -> () / ()>(move _37, move _36) / e0 -> [bb13]
+  bb13:
+    Dead(_37)
+    Dead(_36)
+    Dead(_35)
+    Live(_38)
+    Live(_39)
+    _39 = const cv12
+    Live(_40)
+    _40 = &_1
+    _38 = call Vec.push<fn(u64) -> () / ()>(move _40, move _39) / e0 -> [bb14]
+  bb14:
+    Dead(_40)
+    Dead(_39)
+    Dead(_38)
+    Live(_41)
+    Live(_42)
+    _42 = const cv13
+    Live(_43)
+    _43 = &_1
+    _41 = call Vec.push<fn(u64) -> () / ()>(move _43, move _42) / e0 -> [bb15]
+  bb15:
+    Dead(_43)
+    Dead(_42)
+    Dead(_41)
+    Live(_44)
+    Live(_45)
+    _45 = const cv14
+    Live(_46)
+    _46 = &_1
+    _44 = call Vec.push<fn(u64) -> () / ()>(move _46, move _45) / e0 -> [bb16]
+  bb16:
+    Dead(_46)
+    Dead(_45)
+    Dead(_44)
+    Live(_47)
+    Live(_48)
+    _48 = const cv15
+    Live(_49)
+    _49 = &_1
+    _47 = call Vec.push<fn(u64) -> () / ()>(move _49, move _48) / e0 -> [bb17]
+  bb17:
+    Dead(_49)
+    Dead(_48)
+    Dead(_47)
+    Live(_50)
+    Live(_51)
+    _51 = const cv16
+    Live(_52)
+    _52 = &_1
+    _50 = call Vec.push<fn(u64) -> () / ()>(move _52, move _51) / e0 -> [bb18]
+  bb18:
+    Dead(_52)
+    Dead(_51)
+    Dead(_50)
+    Live(_53)
+    Live(_54)
+    _54 = const cv17
+    Live(_55)
+    _55 = &_1
+    _53 = call Vec.push<fn(u64) -> () / ()>(move _55, move _54) / e0 -> [bb19]
+  bb19:
+    Dead(_55)
+    Dead(_54)
+    Dead(_53)
+    Live(_56)
+    Live(_57)
+    _57 = const cv18
+    Live(_58)
+    _58 = &_1
+    _56 = call Vec.push<fn(u64) -> () / ()>(move _58, move _57) / e0 -> [bb20]
+  bb20:
+    Dead(_58)
+    Dead(_57)
+    Dead(_56)
+    Live(_59)
+    Live(_60)
+    _60 = const cv19
+    Live(_61)
+    _61 = &_1
+    _59 = call Vec.push<fn(u64) -> () / ()>(move _61, move _60) / e0 -> [bb21]
+  bb21:
+    Dead(_61)
+    Dead(_60)
+    Dead(_59)
+    Live(_62)
+    Live(_63)
+    _63 = const cv20
+    Live(_64)
+    _64 = &_1
+    _62 = call Vec.push<fn(u64) -> () / ()>(move _64, move _63) / e0 -> [bb22]
+  bb22:
+    Dead(_64)
+    Dead(_63)
+    Dead(_62)
+    Live(_65)
+    Live(_66)
+    _66 = const cv21
+    Live(_67)
+    _67 = &_1
+    _65 = call Vec.push<fn(u64) -> () / ()>(move _67, move _66) / e0 -> [bb23]
+  bb23:
+    Dead(_67)
+    Dead(_66)
+    Dead(_65)
+    Live(_68)
+    Live(_69)
+    _69 = const cv22
+    Live(_70)
+    _70 = &_1
+    _68 = call Vec.push<fn(u64) -> () / ()>(move _70, move _69) / e0 -> [bb24]
+  bb24:
+    Dead(_70)
+    Dead(_69)
+    Dead(_68)
+    Live(_71)
+    Live(_72)
+    _72 = const cv23
+    Live(_73)
+    _73 = &_1
+    _71 = call Vec.push<fn(u64) -> () / ()>(move _73, move _72) / e0 -> [bb25]
+  bb25:
+    Dead(_73)
+    Dead(_72)
+    Dead(_71)
+    Live(_74)
+    Live(_75)
+    _75 = const cv24
+    Live(_76)
+    _76 = &_1
+    _74 = call Vec.push<fn(u64) -> () / ()>(move _76, move _75) / e0 -> [bb26]
+  bb26:
+    Dead(_76)
+    Dead(_75)
+    Dead(_74)
+    Live(_77)
+    Live(_78)
+    _78 = const cv25
+    Live(_79)
+    _79 = &_1
+    _77 = call Vec.push<fn(u64) -> () / ()>(move _79, move _78) / e0 -> [bb27]
+  bb27:
+    Dead(_79)
+    Dead(_78)
+    Dead(_77)
+    Live(_80)
+    Live(_81)
+    _81 = const cv26
+    Live(_82)
+    _82 = &_1
+    _80 = call Vec.push<fn(u64) -> () / ()>(move _82, move _81) / e0 -> [bb28]
+  bb28:
+    Dead(_82)
+    Dead(_81)
+    Dead(_80)
+    Live(_83)
+    Live(_84)
+    _84 = const cv27
+    Live(_85)
+    _85 = &_1
+    _83 = call Vec.push<fn(u64) -> () / ()>(move _85, move _84) / e0 -> [bb29]
+  bb29:
+    Dead(_85)
+    Dead(_84)
+    Dead(_83)
+    Live(_86)
+    Live(_87)
+    _87 = const cv28
+    Live(_88)
+    _88 = &_1
+    _86 = call Vec.push<fn(u64) -> () / ()>(move _88, move _87) / e0 -> [bb30]
+  bb30:
+    Dead(_88)
+    Dead(_87)
+    Dead(_86)
+    Live(_89)
+    Live(_90)
+    _90 = const cv29
+    Live(_91)
+    _91 = &_1
+    _89 = call Vec.push<fn(u64) -> () / ()>(move _91, move _90) / e0 -> [bb31]
+  bb31:
+    Dead(_91)
+    Dead(_90)
+    Dead(_89)
+    Live(_92)
+    Live(_93)
+    _93 = const cv30
+    Live(_94)
+    _94 = &_1
+    _92 = call Vec.push<fn(u64) -> () / ()>(move _94, move _93) / e0 -> [bb32]
+  bb32:
+    Dead(_94)
+    Dead(_93)
+    Dead(_92)
+    Live(_95)
+    Live(_96)
+    _96 = const cv31
+    Live(_97)
+    _97 = &_1
+    _95 = call Vec.push<fn(u64) -> () / ()>(move _97, move _96) / e0 -> [bb33]
+  bb33:
+    Dead(_97)
+    Dead(_96)
+    Dead(_95)
+    Live(_98)
+    Live(_99)
+    _99 = const cv32
+    Live(_100)
+    _100 = &_1
+    _98 = call Vec.push<fn(u64) -> () / ()>(move _100, move _99) / e0 -> [bb34]
+  bb34:
+    Dead(_100)
+    Dead(_99)
+    Dead(_98)
+    Live(_101)
+    Live(_102)
+    _102 = const cv33
+    Live(_103)
+    _103 = &_1
+    _101 = call Vec.push<fn(u64) -> () / ()>(move _103, move _102) / e0 -> [bb35]
+  bb35:
+    Dead(_103)
+    Dead(_102)
+    Dead(_101)
+    Live(_104)
+    Live(_105)
+    _105 = const cv0
+    Live(_106)
+    _106 = &_1
+    _104 = call Vec.push<fn(u64) -> () / ()>(move _106, move _105) / e0 -> [bb36]
+  bb36:
+    Dead(_106)
+    Dead(_105)
+    Dead(_104)
+    Live(_107)
+    Live(_108)
+    _108 = const 1usize
+    Bounds(_1, copy _108)
+    _107 = copy _1[_108]
+    Dead(_108)
+    _0 = call runv(copy _107) / e0 -> [bb37, unwind: bb38]
+  bb37:
+    Dead(_107)
+    Dead(_1)
+    Return
+  bb38 (cleanup):
+    Dead(_107)
+    Goto(bb39)
+  bb39 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_0)
+    Goto(bb41)
+  bb41 (cleanup):
+    UnwindExit
+
+body b82: fn vec_bad; cap_env e0; unwind_exit bb41
+  _0: () (Return)
+  _1: Vec<fn(u64) -> () / main.Log> (User `fs`)
+  _2: () (Temp(Discarded))
+  _3: fn(u64) -> () / main.Log (Temp(Operand))
+  _4: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _5: () (Temp(Discarded))
+  _6: fn(u64) -> () / () (Temp(Operand))
+  _7: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _8: () (Temp(Discarded))
+  _9: fn(u64) -> () / () (Temp(Operand))
+  _10: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _11: () (Temp(Discarded))
+  _12: fn(u64) -> () / () (Temp(Operand))
+  _13: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _14: () (Temp(Discarded))
+  _15: fn(u64) -> () / () (Temp(Operand))
+  _16: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _17: () (Temp(Discarded))
+  _18: fn(u64) -> () / () (Temp(Operand))
+  _19: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _20: () (Temp(Discarded))
+  _21: fn(u64) -> () / () (Temp(Operand))
+  _22: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _23: () (Temp(Discarded))
+  _24: fn(u64) -> () / () (Temp(Operand))
+  _25: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _26: () (Temp(Discarded))
+  _27: fn(u64) -> () / () (Temp(Operand))
+  _28: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _29: () (Temp(Discarded))
+  _30: fn(u64) -> () / () (Temp(Operand))
+  _31: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _32: () (Temp(Discarded))
+  _33: fn(u64) -> () / () (Temp(Operand))
+  _34: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _35: () (Temp(Discarded))
+  _36: fn(u64) -> () / () (Temp(Operand))
+  _37: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _38: () (Temp(Discarded))
+  _39: fn(u64) -> () / () (Temp(Operand))
+  _40: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _41: () (Temp(Discarded))
+  _42: fn(u64) -> () / () (Temp(Operand))
+  _43: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _44: () (Temp(Discarded))
+  _45: fn(u64) -> () / () (Temp(Operand))
+  _46: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _47: () (Temp(Discarded))
+  _48: fn(u64) -> () / () (Temp(Operand))
+  _49: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _50: () (Temp(Discarded))
+  _51: fn(u64) -> () / () (Temp(Operand))
+  _52: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _53: () (Temp(Discarded))
+  _54: fn(u64) -> () / () (Temp(Operand))
+  _55: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _56: () (Temp(Discarded))
+  _57: fn(u64) -> () / () (Temp(Operand))
+  _58: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _59: () (Temp(Discarded))
+  _60: fn(u64) -> () / () (Temp(Operand))
+  _61: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _62: () (Temp(Discarded))
+  _63: fn(u64) -> () / () (Temp(Operand))
+  _64: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _65: () (Temp(Discarded))
+  _66: fn(u64) -> () / () (Temp(Operand))
+  _67: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _68: () (Temp(Discarded))
+  _69: fn(u64) -> () / () (Temp(Operand))
+  _70: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _71: () (Temp(Discarded))
+  _72: fn(u64) -> () / () (Temp(Operand))
+  _73: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _74: () (Temp(Discarded))
+  _75: fn(u64) -> () / () (Temp(Operand))
+  _76: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _77: () (Temp(Discarded))
+  _78: fn(u64) -> () / () (Temp(Operand))
+  _79: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _80: () (Temp(Discarded))
+  _81: fn(u64) -> () / () (Temp(Operand))
+  _82: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _83: () (Temp(Discarded))
+  _84: fn(u64) -> () / () (Temp(Operand))
+  _85: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _86: () (Temp(Discarded))
+  _87: fn(u64) -> () / () (Temp(Operand))
+  _88: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _89: () (Temp(Discarded))
+  _90: fn(u64) -> () / () (Temp(Operand))
+  _91: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _92: () (Temp(Discarded))
+  _93: fn(u64) -> () / () (Temp(Operand))
+  _94: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _95: () (Temp(Discarded))
+  _96: fn(u64) -> () / () (Temp(Operand))
+  _97: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _98: () (Temp(Discarded))
+  _99: fn(u64) -> () / () (Temp(Operand))
+  _100: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _101: () (Temp(Discarded))
+  _102: fn(u64) -> () / () (Temp(Operand))
+  _103: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _104: () (Temp(Discarded))
+  _105: fn(u64) -> () / () (Temp(Operand))
+  _106: &Vec<fn(u64) -> () / main.Log> (Temp(Receiver))
+  _107: fn(u64) -> () / main.Log (User `g`)
+  _108: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = call Vec.new<fn(u64) -> () / main.Log>() / e0 -> [bb1]
+  bb1:
+    Live(_2)
+    Live(_3)
+    _3 = const wv
+    Live(_4)
+    _4 = &_1
+    _2 = call Vec.push<fn(u64) -> () / main.Log>(move _4, move _3) / e0 -> [bb2]
+  bb2:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Live(_5)
+    Live(_6)
+    _6 = const cv0
+    Live(_7)
+    _7 = &_1
+    _5 = call Vec.push<fn(u64) -> () / main.Log>(move _7, move _6) / e0 -> [bb3]
+  bb3:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Live(_8)
+    Live(_9)
+    _9 = const cv1
+    Live(_10)
+    _10 = &_1
+    _8 = call Vec.push<fn(u64) -> () / main.Log>(move _10, move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Live(_11)
+    Live(_12)
+    _12 = const cv2
+    Live(_13)
+    _13 = &_1
+    _11 = call Vec.push<fn(u64) -> () / main.Log>(move _13, move _12) / e0 -> [bb5]
+  bb5:
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    Live(_14)
+    Live(_15)
+    _15 = const cv3
+    Live(_16)
+    _16 = &_1
+    _14 = call Vec.push<fn(u64) -> () / main.Log>(move _16, move _15) / e0 -> [bb6]
+  bb6:
+    Dead(_16)
+    Dead(_15)
+    Dead(_14)
+    Live(_17)
+    Live(_18)
+    _18 = const cv4
+    Live(_19)
+    _19 = &_1
+    _17 = call Vec.push<fn(u64) -> () / main.Log>(move _19, move _18) / e0 -> [bb7]
+  bb7:
+    Dead(_19)
+    Dead(_18)
+    Dead(_17)
+    Live(_20)
+    Live(_21)
+    _21 = const cv5
+    Live(_22)
+    _22 = &_1
+    _20 = call Vec.push<fn(u64) -> () / main.Log>(move _22, move _21) / e0 -> [bb8]
+  bb8:
+    Dead(_22)
+    Dead(_21)
+    Dead(_20)
+    Live(_23)
+    Live(_24)
+    _24 = const cv6
+    Live(_25)
+    _25 = &_1
+    _23 = call Vec.push<fn(u64) -> () / main.Log>(move _25, move _24) / e0 -> [bb9]
+  bb9:
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Live(_26)
+    Live(_27)
+    _27 = const cv7
+    Live(_28)
+    _28 = &_1
+    _26 = call Vec.push<fn(u64) -> () / main.Log>(move _28, move _27) / e0 -> [bb10]
+  bb10:
+    Dead(_28)
+    Dead(_27)
+    Dead(_26)
+    Live(_29)
+    Live(_30)
+    _30 = const cv8
+    Live(_31)
+    _31 = &_1
+    _29 = call Vec.push<fn(u64) -> () / main.Log>(move _31, move _30) / e0 -> [bb11]
+  bb11:
+    Dead(_31)
+    Dead(_30)
+    Dead(_29)
+    Live(_32)
+    Live(_33)
+    _33 = const cv9
+    Live(_34)
+    _34 = &_1
+    _32 = call Vec.push<fn(u64) -> () / main.Log>(move _34, move _33) / e0 -> [bb12]
+  bb12:
+    Dead(_34)
+    Dead(_33)
+    Dead(_32)
+    Live(_35)
+    Live(_36)
+    _36 = const cv10
+    Live(_37)
+    _37 = &_1
+    _35 = call Vec.push<fn(u64) -> () / main.Log>(move _37, move _36) / e0 -> [bb13]
+  bb13:
+    Dead(_37)
+    Dead(_36)
+    Dead(_35)
+    Live(_38)
+    Live(_39)
+    _39 = const cv11
+    Live(_40)
+    _40 = &_1
+    _38 = call Vec.push<fn(u64) -> () / main.Log>(move _40, move _39) / e0 -> [bb14]
+  bb14:
+    Dead(_40)
+    Dead(_39)
+    Dead(_38)
+    Live(_41)
+    Live(_42)
+    _42 = const cv12
+    Live(_43)
+    _43 = &_1
+    _41 = call Vec.push<fn(u64) -> () / main.Log>(move _43, move _42) / e0 -> [bb15]
+  bb15:
+    Dead(_43)
+    Dead(_42)
+    Dead(_41)
+    Live(_44)
+    Live(_45)
+    _45 = const cv13
+    Live(_46)
+    _46 = &_1
+    _44 = call Vec.push<fn(u64) -> () / main.Log>(move _46, move _45) / e0 -> [bb16]
+  bb16:
+    Dead(_46)
+    Dead(_45)
+    Dead(_44)
+    Live(_47)
+    Live(_48)
+    _48 = const cv14
+    Live(_49)
+    _49 = &_1
+    _47 = call Vec.push<fn(u64) -> () / main.Log>(move _49, move _48) / e0 -> [bb17]
+  bb17:
+    Dead(_49)
+    Dead(_48)
+    Dead(_47)
+    Live(_50)
+    Live(_51)
+    _51 = const cv15
+    Live(_52)
+    _52 = &_1
+    _50 = call Vec.push<fn(u64) -> () / main.Log>(move _52, move _51) / e0 -> [bb18]
+  bb18:
+    Dead(_52)
+    Dead(_51)
+    Dead(_50)
+    Live(_53)
+    Live(_54)
+    _54 = const cv16
+    Live(_55)
+    _55 = &_1
+    _53 = call Vec.push<fn(u64) -> () / main.Log>(move _55, move _54) / e0 -> [bb19]
+  bb19:
+    Dead(_55)
+    Dead(_54)
+    Dead(_53)
+    Live(_56)
+    Live(_57)
+    _57 = const cv17
+    Live(_58)
+    _58 = &_1
+    _56 = call Vec.push<fn(u64) -> () / main.Log>(move _58, move _57) / e0 -> [bb20]
+  bb20:
+    Dead(_58)
+    Dead(_57)
+    Dead(_56)
+    Live(_59)
+    Live(_60)
+    _60 = const cv18
+    Live(_61)
+    _61 = &_1
+    _59 = call Vec.push<fn(u64) -> () / main.Log>(move _61, move _60) / e0 -> [bb21]
+  bb21:
+    Dead(_61)
+    Dead(_60)
+    Dead(_59)
+    Live(_62)
+    Live(_63)
+    _63 = const cv19
+    Live(_64)
+    _64 = &_1
+    _62 = call Vec.push<fn(u64) -> () / main.Log>(move _64, move _63) / e0 -> [bb22]
+  bb22:
+    Dead(_64)
+    Dead(_63)
+    Dead(_62)
+    Live(_65)
+    Live(_66)
+    _66 = const cv20
+    Live(_67)
+    _67 = &_1
+    _65 = call Vec.push<fn(u64) -> () / main.Log>(move _67, move _66) / e0 -> [bb23]
+  bb23:
+    Dead(_67)
+    Dead(_66)
+    Dead(_65)
+    Live(_68)
+    Live(_69)
+    _69 = const cv21
+    Live(_70)
+    _70 = &_1
+    _68 = call Vec.push<fn(u64) -> () / main.Log>(move _70, move _69) / e0 -> [bb24]
+  bb24:
+    Dead(_70)
+    Dead(_69)
+    Dead(_68)
+    Live(_71)
+    Live(_72)
+    _72 = const cv22
+    Live(_73)
+    _73 = &_1
+    _71 = call Vec.push<fn(u64) -> () / main.Log>(move _73, move _72) / e0 -> [bb25]
+  bb25:
+    Dead(_73)
+    Dead(_72)
+    Dead(_71)
+    Live(_74)
+    Live(_75)
+    _75 = const cv23
+    Live(_76)
+    _76 = &_1
+    _74 = call Vec.push<fn(u64) -> () / main.Log>(move _76, move _75) / e0 -> [bb26]
+  bb26:
+    Dead(_76)
+    Dead(_75)
+    Dead(_74)
+    Live(_77)
+    Live(_78)
+    _78 = const cv24
+    Live(_79)
+    _79 = &_1
+    _77 = call Vec.push<fn(u64) -> () / main.Log>(move _79, move _78) / e0 -> [bb27]
+  bb27:
+    Dead(_79)
+    Dead(_78)
+    Dead(_77)
+    Live(_80)
+    Live(_81)
+    _81 = const cv25
+    Live(_82)
+    _82 = &_1
+    _80 = call Vec.push<fn(u64) -> () / main.Log>(move _82, move _81) / e0 -> [bb28]
+  bb28:
+    Dead(_82)
+    Dead(_81)
+    Dead(_80)
+    Live(_83)
+    Live(_84)
+    _84 = const cv26
+    Live(_85)
+    _85 = &_1
+    _83 = call Vec.push<fn(u64) -> () / main.Log>(move _85, move _84) / e0 -> [bb29]
+  bb29:
+    Dead(_85)
+    Dead(_84)
+    Dead(_83)
+    Live(_86)
+    Live(_87)
+    _87 = const cv27
+    Live(_88)
+    _88 = &_1
+    _86 = call Vec.push<fn(u64) -> () / main.Log>(move _88, move _87) / e0 -> [bb30]
+  bb30:
+    Dead(_88)
+    Dead(_87)
+    Dead(_86)
+    Live(_89)
+    Live(_90)
+    _90 = const cv28
+    Live(_91)
+    _91 = &_1
+    _89 = call Vec.push<fn(u64) -> () / main.Log>(move _91, move _90) / e0 -> [bb31]
+  bb31:
+    Dead(_91)
+    Dead(_90)
+    Dead(_89)
+    Live(_92)
+    Live(_93)
+    _93 = const cv29
+    Live(_94)
+    _94 = &_1
+    _92 = call Vec.push<fn(u64) -> () / main.Log>(move _94, move _93) / e0 -> [bb32]
+  bb32:
+    Dead(_94)
+    Dead(_93)
+    Dead(_92)
+    Live(_95)
+    Live(_96)
+    _96 = const cv30
+    Live(_97)
+    _97 = &_1
+    _95 = call Vec.push<fn(u64) -> () / main.Log>(move _97, move _96) / e0 -> [bb33]
+  bb33:
+    Dead(_97)
+    Dead(_96)
+    Dead(_95)
+    Live(_98)
+    Live(_99)
+    _99 = const cv31
+    Live(_100)
+    _100 = &_1
+    _98 = call Vec.push<fn(u64) -> () / main.Log>(move _100, move _99) / e0 -> [bb34]
+  bb34:
+    Dead(_100)
+    Dead(_99)
+    Dead(_98)
+    Live(_101)
+    Live(_102)
+    _102 = const cv32
+    Live(_103)
+    _103 = &_1
+    _101 = call Vec.push<fn(u64) -> () / main.Log>(move _103, move _102) / e0 -> [bb35]
+  bb35:
+    Dead(_103)
+    Dead(_102)
+    Dead(_101)
+    Live(_104)
+    Live(_105)
+    _105 = const cv33
+    Live(_106)
+    _106 = &_1
+    _104 = call Vec.push<fn(u64) -> () / main.Log>(move _106, move _105) / e0 -> [bb36]
+  bb36:
+    Dead(_106)
+    Dead(_105)
+    Dead(_104)
+    Live(_107)
+    Live(_108)
+    _108 = const 1usize
+    Bounds(_1, copy _108)
+    _107 = copy _1[_108]
+    Dead(_108)
+    _0 = call runv(copy _107) / e0 -> [bb37, unwind: bb38]
+  bb37:
+    Dead(_107)
+    Dead(_1)
+    Return
+  bb38 (cleanup):
+    Dead(_107)
+    Goto(bb39)
+  bb39 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_0)
+    Goto(bb41)
+  bb41 (cleanup):
+    UnwindExit
+
+body b83: fn main; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  bb0:
+    _0 = handle h2 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b84: handled h2; parent b83; cap_env e3; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Aux> (Cap(main.Aux) `Aux`)
+  bb0:
+    _0 = handle h3 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b85: clause h2 aux; parent b83; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b86: handled h3; parent b84; cap_env e4; unwind_exit bb5
+  _0: () (Return)
+  _1: Cap<main.Log> (Cap(main.Log) `Log`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call pick_ok(const 3u64) / e4 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call vec_ok() / e4 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b87: clause h3 log; parent b84; cap_env e3; unwind_exit bb4
+  _0: () (Return)
+  _1: i64 (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    _0 = resume _2(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
