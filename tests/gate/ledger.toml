@@ -13496,7 +13496,7 @@ stage = "R0zrm 159"
 
 [[entry]]
 class = "changed"
-files = ["tests/programs/235_twin_tasks_frame.wf"]
+files = ["tests/programs/236_twin_tasks_frame.wf"]
 codes = ["W0403", "W0405"]
 reason = "issue #159: as the probes of r0zrm-159. The old pipeline rejects `y_two` and `y_own` by the worst way of the code of a caller; the `ir` pipeline gives W0405 at the calls that give a writing `f` and an `h` that spawns two tasks, and accepts the clean twins"
 stage = "R0zrm 159"
@@ -13536,7 +13536,7 @@ files = [
     "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_bad.wf",
     "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_ok.wf",
     "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_one_task_ok.wf",
-    "tests/programs/235_twin_tasks_frame.wf",
+    "tests/programs/236_twin_tasks_frame.wf",
 ]
 reason = "issue #159: passthrough, lent, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13 for each file); the `ir` summary has them in `runs`. pins: the old inference pins a function that gives a closure to code of a caller that can run it as a task; the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS, `summarize::task_pins`). The callers check the tasks with the values that they give"
 stage = "R0zrm 159"
