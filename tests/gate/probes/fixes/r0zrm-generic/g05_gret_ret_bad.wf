@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): the held result is the result of y. W0312 at the call.
+// From generic/review/e4_gret_ret.wf.
+fn y<T>(k: fn() -> T, h: fn()) -> T { let r = k(); h(); r }
+fn main() { let w = [1]; let r = y(|| w.get(0), || w.clear()); print(r) }

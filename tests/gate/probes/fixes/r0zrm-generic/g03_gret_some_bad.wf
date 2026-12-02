@@ -1,0 +1,4 @@
+// R0z GENERIC gret (bad): the held result is in an Option. W0312 at the call.
+// From generic/review/e2_gret_some.wf.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(Option<T>)) { let r = Some(k()); h(); u(r) }
+fn main() { let w = [1]; y(|| w.get(0), || w.clear(), |o| match o { Some(r) => print(r), None => {} }) }

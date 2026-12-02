@@ -1,0 +1,4 @@
+// R0z GENERIC gret (clean): a generic mid gives its values to y; h clears another place.
+fn y<T>(k: fn() -> T, h: fn(), u: fn(T)) { let r = k(); h(); u(r) }
+fn mid<U>(k: fn() -> U, h: fn(), u: fn(U)) { y(k, h, u) }
+fn main() { let w = [1]; let z = [2]; mid(|| w.get(0), || z.clear(), |r| print(r)) }
