@@ -1,0 +1,7 @@
+// Clean twin of b01: `f` pushes to `k`, not to `w`.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    mid(|x| { let r = &w[0]; x(); print(r) }, || k.push(3))
+}

@@ -1,0 +1,9 @@
+// #78 item 2 (`fo12`, issue #101): the code `g` holds `r` into `w` across
+// the run of its parameter, and `mid` gives it `f`, which pushes to `w`.
+// `r` dangles.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))
+}
