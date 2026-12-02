@@ -181,6 +181,21 @@ pub fn summarize(
         })
     };
     let mut runs = runs_of(ir, fv.runs, false, &run_place, ir.body(entry));
+    // A run that gets a place of the frame reaches what the references
+    // there point into (issue #171): the part `frame_held`.
+    for (r, _) in fv.runs {
+        if r.capture
+            || !r
+                .places
+                .iter()
+                .any(|&q| place(q).is_none() && run_place(q).is_some())
+        {
+            continue;
+        }
+        changed
+            .frame_held
+            .extend(r.deep.iter().filter_map(|&q| place(q)));
+    }
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }

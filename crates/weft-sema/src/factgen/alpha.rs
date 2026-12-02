@@ -124,6 +124,9 @@ pub struct Roots {
     handle_groups: HashMap<PlaceId, PlaceId>,
     /// The callee frame root of each run node.
     frames: HashMap<u32, PlaceId>,
+    /// For each callee frame root: what the references in the frame can
+    /// point into (`Summary::frame_held`, issue #171).
+    frame_helds: HashMap<PlaceId, BTreeSet<PlaceId>>,
     /// The root of the places of a caller, if α made it.
     caller: Option<PlaceId>,
     /// The root of what the result of a run of each value of the interface
@@ -483,6 +486,21 @@ impl Roots {
         self.frames.insert(inst, r);
         self.roles.insert(facts.place(r).root, Role::Frame(inst));
         r
+    }
+
+    /// Notes that the references in the callee frame root `frame` can point
+    /// into the places `held` (`Summary::frame_held`, issue #171).
+    pub fn add_frame_held(&mut self, frame: PlaceId, held: impl IntoIterator<Item = PlaceId>) {
+        self.frame_helds.entry(frame).or_default().extend(held);
+    }
+
+    /// What the references in the callee frame root `frame` can point into,
+    /// as far as the summaries of the callee tell ([`Self::add_frame_held`]).
+    pub fn frame_held(&self, frame: PlaceId) -> Vec<PlaceId> {
+        self.frame_helds
+            .get(&frame)
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     /// The group root of the `rc` objects of definition `a` (a signature
