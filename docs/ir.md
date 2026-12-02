@@ -333,6 +333,8 @@ pub struct Program {
     pub dispatches: Vec<Dispatch>,  // the dispatches of the fact generator (6.1, plan stage R0z Z6)
     pub resume_runs: Vec<ResumeRun>, // the runtime resume nodes of the fact generator (6.1, plan stage R0z Z4b)
     pub resume_handles: Vec<ResumeHandle>, // the handled bodies with a resume point of a clause (6.1, plan stage R0z Z4 Part B)
+    pub unrun: Vec<ClosureId>,      // the closures that no code runs (6.1, plan stage R0z C16)
+    pub copied_calls: Vec<CopiedCall>, // the calls of items that got a copy of the callee (6.1, issue #166)
 }
 /// A test block: its name (the interpreter runs tests by name) and its body.
 pub struct TestDecl { pub name: String, pub body: BodyId }
@@ -3199,6 +3201,27 @@ As built (plan stage R0z C16, the copies of the closure runs; `factgen/instantia
   inside them). With the fact oracle on, the trap fails ("fact oracle (copy): the body of a
   closure that never runs ran"); else it does nothing. The mutation
   `RunOptions::closures_never_run` marks each closure that runs, and the trap fails.
+
+#### The alias check of a copied call (issue #166)
+
+A copy of a function item at a call (`What::Fn`) replaces the `Call` terminator with a
+`Goto` to the entry of the copy. The callee is a unit of its own: it sees its parameters
+as separate places, so the call must keep its check of the arguments against the callee
+(W0312, `call_arg` and `call_mut`). Before the fix the copy lost this check, in each view
+with copies (the view of main and the part view of Z6 Part C).
+
+- `copy_code` adds a record `weft_ir::CopiedCall` (`Program::copied_calls`) with the body,
+  the block and the old `Call` terminator. It adds no record for a call in the code of
+  another copy (a block of `Inst::sites` or a body of `Inst::body_sites`): that call is a
+  call of the copied callee, and the facts of that callee check it with its own places.
+- The fact generator gives the `Goto` of the record the alias check of the call
+  (`templates::copied_call`, `apply::copied_alias`): σ of the callee at the state before
+  the `Goto`, then the `call_arg` and `call_mut` facts that `apply::main` gives with
+  `RunKind::Item`, and no other fact. The node keeps the name of the callee
+  (`nodes::callee_names`), so W0312 names it.
+- Limits: a copy of a closure body at a run (`What::Closure`) and a dispatch get no record
+  (issue #170).
+  A callee with no summary in the view (`Summaries::get` fails) gets no check, as before.
 
 ### 6.2 Nodes and phases
 

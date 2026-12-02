@@ -13325,14 +13325,6 @@ stage = "R0zrm guards"
 
 [[entry]]
 class = "changed"
-files = ["tests/gate/probes/fixes/r0z6c/w2_alias_put_bad.wf"]
-codes = ["W0312"]
-reason = "stage R0zrm guards: the part view checks the program with no guard R-WERR. It gives the W0301 of the old pipeline and not its W0312 at the call of `put3` (a true error of the rule: `m = &b.n`, and `put3` writes `b.n`; the part view misses it, issue #166). The program stays rejected"
-signed_by = "review agent, stage R0zrm guards (independent): base/old W0312 17:9 + W0301 24:9; new IR W0301 24:9 only, still rejected, faults 9/9. The lost W0312 is a true rule error (m=&b.n, put3 writes b.n) that the part view misses, not an old false positive."
-stage = "R0zrm guards"
-
-[[entry]]
-class = "changed"
 files = ["tests/gate/probes/fixes/r0zc16/d02_fp_hides_real_bad.wf"]
 codes = ["W0405"]
 reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR. It gives the true W0502 of the old pipeline and the W0405 of ADR 0006 at `give` (as `w01_uncalled_borrow_ok`). The program stays rejected"
@@ -13345,14 +13337,6 @@ files = ["tests/gate/probes/fixes/r0zc16/a17_scope_task_bad.wf"]
 codes = ["W0405"]
 reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR, and its W0405 is at the perform in the copy (line 8), not at the run `c()` (line 18) of the old pipeline. The program stays rejected"
 signed_by = "review agent, stage R0zrm guards (independent): a17 W0405 18:13 -> 8:52 (perform in the copy), faults 9/9 (index out of bounds). d05 W0405 29:61 -> 12:5 (give), races 9/9. The Rc race alone is accepted by base and new IR (an IR miss that was already there, RC-RACE), so in d05 the program is now rejected only by the stricter give W0405."
-stage = "R0zrm guards"
-
-[[entry]]
-class = "lost-clean"
-files = ["tests/gate/probes/fixes/r0z6c/w2_alias_put_ok.wf"]
-codes = ["W0312"]
-reason = "stage R0zrm guards: a lost static rule, not an old false positive. `m = &b.n`, and `put3` (`mut(b)`) writes `b.n`, so the call is W0312 by the rule; the part view checks the program with no guard R-WERR and misses it (issue #166). The run is clean: an `i64` store frees nothing, and a twin that frees (`b.w = Vec.new()` with `m = &b.w[0]`) is still rejected by the part view (W0301) and faults"
-signed_by = "review agent, stage R0zrm guards (independent): oracle clean 9/9; base IR falls back with W0312 17:9, new IR accepts. The lost W0312 is a true rule error (an IR miss of the part view, not an old FP). Twins that free (b.w = Vec.new(), b.w.clear()) stay rejected and fault 9/9. Agree with this row only as a recorded miss with issue #166."
 stage = "R0zrm guards"
 
 [[entry]]

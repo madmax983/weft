@@ -1,0 +1,20 @@
+// Phase R removal (issue #166): `wrap` gets a copy, and its call of `put3`
+// gets a copy in it. The alias check is at the call of `wrap` only: `wrap`
+// sees `b` and `m` as separate places, so its own call of `put3` is clean.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run, n: i64 }
+fn mk_box() -> Bx { Bx { f: || print(1), n: 1 } }
+fn noop() {}
+fn put3(b: &Bx, m: &i64, f: fn() / Run) / mut(b) { b.f = f
+    b.n = 7
+    print(m) }
+fn wrap(b: &Bx, m: &i64, f: fn() / Run) / mut(b), Run { put3(b, m, f) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        wrap(&b, &b.n, || run(noop)) //~ W0312
+        print(b.n)
+    }
+}
+fn main() { outer() }

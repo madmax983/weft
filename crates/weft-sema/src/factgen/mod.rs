@@ -4309,6 +4309,9 @@ fn emit_block(
             let after = table.first(bid, *next, NORMAL);
             templates::detach(em, n, &st, block, task, after)?;
         }
+        weft_ir::TermKind::Goto(_) if em.p.copied_call_at(bid, block).is_some() => {
+            templates::copied_call(em, n, &st, block)?;
+        }
         _ => templates::term(em, n, &st, &blk.term.kind, blk.term.origin.span)?,
     }
     // The part `row_refs` of the summary (plan stage R0z Z2, fix 1): the
