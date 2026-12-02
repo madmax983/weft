@@ -531,7 +531,7 @@ pub fn unowned(p: &weft_ir::Program) -> bool {
 ///
 /// In a program with a spawn on a scope that the spawn does not name
 /// ([`unowned`]), or with a closure that captures a scope capability
-/// ([`captured_cap`]), the value points into the root of the local: the analysis
+/// (`captured_cap`), the value points into the root of the local: the analysis
 /// finds the scope of such a spawn from the references of its scope operand
 /// ([`SiteScope`]), and a copy of the capability is invalid after the end of
 /// the scope body (as a closure that captures the capability, RR4). In
