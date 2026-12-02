@@ -13507,7 +13507,7 @@ stage = "ALIASRUN"
 [[entry]]
 class = "moved"
 files = [
-    "tests/programs/235_alias_runs.wf",
+    "tests/programs/236_alias_runs.wf",
     "tests/gate/probes/fixes/r0zrm-aliasrun/lends3_p2_rt07_alias_in_middle_bad.wf",
     "tests/gate/probes/fixes/r0zrm-aliasrun/lends3ev_al1_mid_alias_depth0_bad.wf",
     "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r04_passup_alias_bad.wf",
@@ -13515,7 +13515,7 @@ files = [
     "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r01_mid_alias_bad.wf",
 ]
 codes = ["W0312"]
-reason = "stage ALIASRUN: both pipelines give W0312. The old pipeline gives it at the outer call that gives the aliased places (a blanket rule for each run of a function value). The `ir` pipeline gives it at the call where the kept reference and the write of the value meet (the run node of the caller, `roots::KEPT`). In 235 the old pipeline also rejects `nolive_ok` (no live reference) and misses `capture_bad`. Each bad function faults at run time (a read of a freed cell)"
+reason = "stage ALIASRUN: both pipelines give W0312. The old pipeline gives it at the outer call that gives the aliased places (a blanket rule for each run of a function value). The `ir` pipeline gives it at the call where the kept reference and the write of the value meet (the run node of the caller, `roots::KEPT`). In 236 the old pipeline also rejects `nolive_ok` (no live reference) and misses `capture_bad`. Each bad function faults at run time (a read of a freed cell)"
 stage = "ALIASRUN"
 
 [[entry]]
