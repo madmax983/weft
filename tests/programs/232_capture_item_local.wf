@@ -1,0 +1,74 @@
+// A closure that runs a captured local that holds one function item runs
+// that item only (issue #148). The item runs with the handlers where the
+// closure was made. A local that can get another value is not known.
+effect Log { fn log(m: i64) }
+
+fn rep_log() { log(1) }
+fn nop() { print(2) }
+
+// The captured item performs nothing: no error.
+fn item_nop_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        let c = || { m() }
+        c()
+        print(r + 0)
+    }
+}
+
+// A closure in a closure runs the captured item: no error.
+fn nested_nop_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        let c = || { let d = || { m() }
+            d() }
+        c()
+        print(r + 0)
+    }
+}
+
+// The captured item performs `log`: the clause clears `v`.
+fn item_log_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = rep_log
+        let c = || { m() }
+        c()
+        print(r + 0)   //~ W0301
+    }
+}
+
+// The closure shares the cell of `m`: the write after the closure is made
+// changes the item that it runs. The old pipeline misses it (`old:`): it
+// takes the value of `m` when the closure is made.
+fn write_after_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        let m = nop
+        let c = || { m() }
+        m = rep_log
+        c()
+        print(r + 0)   //~ W0301 old:
+    }
+}
+
+fn main() {
+    handle Log { fn log(m) { resume(()) } } in {
+        item_nop_ok()
+        nested_nop_ok()
+    }
+}

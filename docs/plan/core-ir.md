@@ -9698,8 +9698,34 @@ Issue #147 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z147/`
   too. In the part `ret`, `CaptureResult(k)` is `RetFn::Capture(k)` (the values and what
   they give back). Each other use treats it as `Capture`.
 - Limit. A closure that runs a captured local of its maker that holds an item
-  (`let m = mk; let c = || { let h = m(); print(1) }`) gets a false W0301
-  (`c03_cap_item_local_irfp`); main has it too.
+  (`let m = mk; let c = || { let h = m(); print(1) }`) got a false W0301
+  (`c03_cap_item_local`); main had it too. Issue #148 removes it.
+
+Issue #148 as built (the `ir` pipeline; probes `tests/gate/probes/fixes/r0z148/`, corpus
+`232_capture_item_local.wf`):
+
+- The false error. At a run of a closure value with no stated row in the handled body of a
+  local handler, `frames::value_effects` gives the effects of the run node. A closure that
+  captures a function value that is not such a closure (`plain_closures`) got each local
+  effect, because a captured value runs with the handlers where the closure was made. So
+  `let m = nop; let c = || m(); c()` ran the clause of each local handler.
+- The rule. `plain_closures` with `items` (only `value_effects` sets it) also accepts a
+  capture operand whose place has one value for its whole life, a function item
+  (`item_source`): a local that the program writes one time only, with an item or a copy
+  of a local with the same property, with no reference to it and no closure that shares
+  its cell and can write it (`item_only`); or a field `env.k` of the maker closure, also
+  through upvar locals of a handled body or a clause in it (a `Kept` or `ByMove` capture
+  that no body writes) whose source has the same property. The
+  closure body does not write the capture (`writes_capture_deep`: a closure that captures
+  the place again counts only if it can write it). The analysis applies the item at the
+  run of the closure, and `clause::note_value_dests` gives its row effects to the
+  handlers.
+- HENV-SHADOW does not change: `henv_unknown` calls `plain_closures` with no `items`, so
+  a closure that runs an item still has a handler environment that the facts do not know
+  (`a15_shadow`). An escaping closure that runs a captured item (`a23_escape`) gets W0313
+  only, as in the old pipeline; main also gave W0301 at the later use.
+- Limit. A second write of the local, a reference to it, or a value that is not an item
+  (a parameter, a result, a field) keeps each local effect (main has the same result).
 
 Z6 Part C as built (Z6C: the value set of a part of a local; `docs/ir.md` 6.1, "As built
 (plan stage R0z Z6 Part C)"; the design: `weft-work/z6c/design.md`, its review
