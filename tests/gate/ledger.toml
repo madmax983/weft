@@ -13045,3 +13045,105 @@ files = ["tests/programs/232_capture_item_local.wf"]
 codes = ["W0301"]
 reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
 stage = "issue #148"
+
+# Stage ALIASRUN (Phase R removal, the `ir` pipeline): a callee keeps a
+# reference across the run of a function value (`Run::kept`, the liveness of
+# the body facts), and the value of the caller changes a place that makes it
+# invalid through a place that aliases at the caller. W0312 at the run node of
+# the caller (`roots::KEPT`). A closure that keeps a reference into its
+# capture across a change of its parameter is the same check
+# (`Summary::self_kept`). Probes: `tests/gate/probes/fixes/r0zrm-aliasrun/`.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0znref/a02_g_ref_scope_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n09_inner_ref_param_apply_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n09_inner_ref_param_sim_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n17_inner_ref_local_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n19_local_spawner_ref_param_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode/cap1.wf",
+    "tests/gate/probes/fixes/r0zrcode/tw_task.wf",
+]
+codes = ["W0312"]
+reason = "stage ALIASRUN: the `ir` pipeline rejects these programs as before, and gives one more W0312 at the call: the callee (or the closure that the call runs) keeps a reference across the run of the function value that the caller gives (`Run::kept`, `Summary::self_kept`), and that value changes the place of the reference. The errors of main stay. Each program faults at run time (a read of a freed cell)"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0znref/n10_inner_value_call_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n20_local_spawner_loan_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n22_made_spawner_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n23_field_spawner_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n24_spawner_join_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n25_spawner_field_place_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n26_spawner_item_inside_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n27_spawner_timeout_bad.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "stage ALIASRUN: on main these NREF programs are pending (a function value that a value of a callee runs as a task, R-NKINNER), the `ir` facts find no error, and the old pipeline gives W0403 and W0405. Now the `ir` facts find the real fault: the closure `k` keeps `r = &v[0]` across the task that runs the pusher of the caller (`Run::kept` of a run in a task: the references that are live while the task can run). So the `ir` pipeline rejects the program with W0312 at the call (the rule of R0g for a pending program), in place of the W0403 and W0405 of the old pipeline. Both pipelines reject; each program faults at run time (a read of a freed cell)"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "sig"
+parts = ["tasks", "task_runs", "pins", "ret", "reaches", "ret_refs", "raises"]
+files = [
+    "tests/gate/probes/fixes/r0z9cb/b25_cap_rc_iface_ref_held_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b26_cap_rc_iface_closure_ref_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n22_made_spawner_bad.wf",
+]
+reason = "stage ALIASRUN: on main these programs are pending, and the old pipeline checks them, so sigdiff does not compare them. Now the `ir` pipeline rejects them with W0312 (a reference that `par` or the closure of `mkk` keeps across the run of a value of the caller that pushes the place), so they are in scope. The parts differ as for the other task-run probes of Z9c-B and NREF (the `ir` summary has the task runs and the pins in its own parts). Rejected; each faults at run time"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "moved"
+files = [
+    "tests/programs/233_alias_runs.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/lends3_p2_rt07_alias_in_middle_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/lends3ev_al1_mid_alias_depth0_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r04_passup_alias_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r19_recursive_alias_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r01_mid_alias_bad.wf",
+]
+codes = ["W0312"]
+reason = "stage ALIASRUN: both pipelines give W0312. The old pipeline gives it at the outer call that gives the aliased places (a blanket rule for each run of a function value). The `ir` pipeline gives it at the call where the kept reference and the write of the value meet (the run node of the caller, `roots::KEPT`). In 233 the old pipeline also rejects `nolive_ok` (no live reference) and misses `capture_bad`. Each bad function faults at run time (a read of a freed cell)"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3_held_param_nested_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r06b_depth1_root_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r23_via_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/x_c02d_kmade_bad.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "stage ALIASRUN: both pipelines reject. The old pipeline gives W0403 and W0405 for a reference that a value keeps across a function value (a blanket rule). The `ir` pipeline gives W0312 at the call where the kept reference meets the write of the value. Each program faults at run time (a read of a freed cell)"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "sig"
+parts = ["pins", "passthrough", "lent", "tasks", "task_runs", "repeats", "muts", "ret", "reaches", "ret_refs", "raises"]
+files = [
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3_held_param_nested_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3b_held_param_nested_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_rt06_held_param_item_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/x_c02d_kmade_bad.wf",
+]
+reason = "stage ALIASRUN: new probes. The parts differ as for the other probes of held parameters and task runs (R0z HELD, Z9c-B, NREF): the `ir` summary has the task runs, the pins and the passthrough in its own parts, `clr` of rt06 mutates `*sl` (`sl[0].clear()`; the old summary misses it), and `mkk` of c02d raises nothing (the old summary joins the raises of the task). Not a change of the stage"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_a01_alias_nolive.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3b_held_param_nested_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r04r_passup_alias_reader.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r06_depth1_root_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r13_parent_field_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r23r_via_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/x_d2_capture_param_mid_ok.wf",
+]
+reason = "stage ALIASRUN: the clean twins of the bad probes. The old pipeline rejects each one with a blanket rule for a reference across a function value (W0312, W0403, W0405). No kept reference is live across a write of the value that makes it invalid: the value only reads, or it writes a separate place (another Vec, another field), or no reference is live. The oracle runs (seeds 1 to 10) are clean, and a bad twin of the same shape faults and is rejected"
+signed_by = "review agent, stage ALIASRUN (independent)"
+stage = "ALIASRUN"

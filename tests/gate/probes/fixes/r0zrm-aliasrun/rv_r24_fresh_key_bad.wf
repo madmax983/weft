@@ -1,0 +1,9 @@
+// Phase R removal, stage ALIASRUN (bad: a callee keeps a reference across the run of a value that makes it invalid through an aliased place; W0312 at the caller).
+// review: one closure value runs through two parameters with the same places in other positions.
+fn y(v: &Vec<u64>, u: &Vec<u64>, x: &Vec<u64>, k1: fn(&Vec<u64>, &Vec<u64>), k2: fn(&Vec<u64>, &Vec<u64>)) {
+    let a = v.get(0)
+    k1(u, x)
+    k2(x, u)
+    print(a)
+}
+fn main() { let w = [1, 2]; let z = [3]; let c = |p: &Vec<u64>, q: &Vec<u64>| { print(q.len()); p.clear() }; y(&w, &z, &w, c, c) }

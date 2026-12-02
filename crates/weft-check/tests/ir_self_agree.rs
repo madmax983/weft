@@ -64,7 +64,6 @@ fn the_self_form_checks_a_program_only_if_the_old_pipeline_agrees() {
     // stage): the `ir` facts find no error, and the old pipeline rejects. The
     // program keeps the fallback of main and the old errors.
     for (name, want) in [
-        ("h01_self_plus_f02c_bad", vec!["W0312"]),
         ("h02_self_plus_f04d_bad", vec!["W0312", "W0405"]),
         ("h03_self_plus_f14_bad", vec!["W0312"]),
         ("h04_self_plus_f03_bad", vec!["W0204", "W0301"]),
@@ -75,6 +74,13 @@ fn the_self_form_checks_a_program_only_if_the_old_pipeline_agrees() {
         assert!(why.contains("with no nested slot"), "{name}: {why}");
         assert_eq!(errors(&c), want, "{name}");
     }
+    // Stage ALIASRUN closes the hole f02c: `par` keeps `r` across the task
+    // that runs the pusher of `main`. The `ir` facts find the error, so the
+    // program is in scope and has the W0312 of the `ir` pipeline.
+    let name = "h01_self_plus_f02c_bad";
+    let c = checked(name);
+    assert_eq!(fallback(&c), None, "{name}");
+    assert_eq!(errors(&c), vec!["W0312"], "{name}");
 }
 
 /// The same guard for the marker of plan stage R0z NREF (R-NKAGREE, review
@@ -88,7 +94,6 @@ fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_ag
         assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
     }
     for (name, want) in [
-        ("h01_nref_plus_f02c_bad", vec!["W0312"]),
         ("h02_nref_plus_f04d_bad", vec!["W0312", "W0405"]),
         ("h03_nref_plus_f14_bad", vec!["W0312"]),
         ("h04_nref_plus_f03_bad", vec!["W0204", "W0301"]),
@@ -98,6 +103,13 @@ fn the_nested_slot_of_a_known_value_checks_a_program_only_if_the_old_pipeline_ag
         assert!(why.contains(SELF_ACCEPTS), "{name}: {why}");
         assert_eq!(errors(&c), want, "{name}");
     }
+    // Stage ALIASRUN closes the hole f02c: `par` keeps `r` across the task
+    // that runs the pusher of `main`. The `ir` facts find the error, so the
+    // program is in scope and has the W0312 of the `ir` pipeline.
+    let name = "h01_nref_plus_f02c_bad";
+    let c = checked_in("r0znref", name);
+    assert_eq!(fallback(&c), None, "{name}");
+    assert_eq!(errors(&c), vec!["W0312"], "{name}");
     // The twin of row 28 of tier 2: the old pipeline gave a false W0405
     // there (the join through a tuple, O3-9), so the guard kept the
     // fallback. Plan stage R0z AGGT fixes the old pipeline (a task handle in

@@ -532,6 +532,9 @@ fn gives_frame(
 /// `Return` nodes.
 #[derive(Clone, Copy, Debug)]
 pub struct FnParts<'a> {
+    /// In a closure body: each change and each place that a live reference
+    /// points into across it (`Summary::self_kept`, stage ALIASRUN).
+    pub self_kept: &'a [(PlaceId, PlaceId)],
     /// A call of the body passes on the part `caller_muts` of its callee
     /// (stage R0h fix).
     pub caller_muts: bool,
@@ -631,6 +634,19 @@ fn runs_of(
         let mut args: Vec<IPlace> = r.places.iter().filter_map(|&q| place(q)).collect();
         args.sort();
         args.dedup();
+        let mut kept: Vec<IPlace> = r.kept.iter().filter_map(|&q| place(q)).collect();
+        kept.sort();
+        kept.dedup();
+        let by_arg: Option<Vec<Vec<IPlace>>> = r.by_arg.as_ref().map(|ps| {
+            ps.iter()
+                .map(|q| {
+                    let mut v: Vec<IPlace> = q.iter().filter_map(|&x| place(x)).collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                })
+                .collect()
+        });
         // A value that the body gives to code of a caller (stage R0e fix 3):
         // one argument that two blocks give is a second run of the value.
         let via: Vec<super::summary::Via> = r
@@ -680,6 +696,8 @@ fn runs_of(
             } else {
                 r.handled.clone()
             },
+            kept,
+            by_arg,
         };
         // A second run node of the value runs it again.
         if let Some(x) = out
@@ -1747,6 +1765,28 @@ pub fn closure(
         &|q| closure_place(ir, facts, roots, body, q, true).map(|x| x.0),
         Some(b),
     );
+    // A change through a parameter and a live reference into a capture, or
+    // the reverse (stage ALIASRUN): the body sees them as separate places.
+    let capture = |r: &IRoot| {
+        matches!(
+            r,
+            IRoot::Capture(_) | IRoot::CaptureHeld(_) | IRoot::CaptureDeep(_)
+        )
+    };
+    let param = |r: &IRoot| matches!(r, IRoot::Param(_) | IRoot::Held(_));
+    for &(m, k) in fv.self_kept {
+        let (Some((im, _)), Some((ik, _))) = (
+            closure_place(ir, facts, roots, body, m, true),
+            closure_place(ir, facts, roots, body, k, true),
+        ) else {
+            continue;
+        };
+        if (capture(&im.root) && param(&ik.root)) || (param(&im.root) && capture(&ik.root)) {
+            out.self_kept.push((im, ik));
+        }
+    }
+    out.self_kept.sort();
+    out.self_kept.dedup();
     for r in &mut out.runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }

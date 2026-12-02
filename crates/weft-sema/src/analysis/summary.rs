@@ -267,6 +267,20 @@ pub struct Run {
     /// effect to that handler, not to a handler of a caller. A must part:
     /// the join keeps the effects that both runs have.
     pub handled: std::collections::BTreeSet<String>,
+    /// The interface places that a reference of the body keeps across a run
+    /// node of the value: the reference is live before the node and the
+    /// body uses it after the node (stage ALIASRUN, Phase R removal). A
+    /// caller that gives a value that changes such a place (through a place
+    /// that the body gives to the run, which can alias one of these places
+    /// at the caller) makes the reference of the body invalid (W0312 at the
+    /// run node of the caller).
+    pub kept: Vec<IPlace>,
+    /// The interface places of each position of the run, if the body gives
+    /// the same number of arguments at each run node (stage ALIASRUN).
+    /// `args` is the union of them. A caller uses them to find which
+    /// position a change of the value goes through. `None` means the
+    /// positions are not known: each change can go through each position.
+    pub by_arg: Option<Vec<Vec<IPlace>>>,
 }
 
 /// A run of a value of the interface that gets another value of the
@@ -673,6 +687,14 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
+    /// A closure body only (stage ALIASRUN): each pair of a place that the
+    /// body changes and a place that a reference of the body points into
+    /// while it is live across that change, with roots that the body sees
+    /// as separate (a capture and a parameter). A caller can give the
+    /// closure a parameter that aliases its capture: then the change can
+    /// make the reference invalid. A node that runs the closure checks each
+    /// pair with its σ (W0312).
+    pub self_kept: Vec<(IPlace, IPlace)>,
 }
 
 /// One step of the path of a row bound (ADR 0014).

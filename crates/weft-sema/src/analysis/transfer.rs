@@ -2547,6 +2547,21 @@ pub struct RunOf {
     /// The effects that a local handler serves around the run
     /// (`Run::handled`, plan stage R0z O97B, part 1).
     pub handled: BTreeSet<String>,
+    /// The places that a reference of a callee keeps across the run
+    /// (`Run::kept` of the callee, through σ), and then the places that a
+    /// reference of the body keeps across the run node (the fact
+    /// generator adds them, `crate::factgen` `kept_runs`; stage ALIASRUN).
+    pub kept: Vec<PlaceId>,
+    /// The nodes of the run in the facts of the body (the fact generator
+    /// sets them): the liveness of the references there gives `kept`.
+    pub nodes: Vec<weft_facts::NodeId>,
+    /// The places of each position of the run (`Run::by_arg`, stage
+    /// ALIASRUN); `None` if they are not known.
+    pub by_arg: Option<Vec<Vec<PlaceId>>>,
+    /// The task of the facts of the body that runs the value (the fact
+    /// generator sets it): the references that are live while the task can
+    /// run are kept across the run (`kept`, stage ALIASRUN).
+    pub task_id: Option<weft_facts::TaskId>,
 }
 
 /// How a callee runs a value as a task (`Applied::task_how`, stage R0f):
@@ -3040,6 +3055,9 @@ struct Apps {
     /// Each value that the node applies, with `None` for a value of the
     /// callee (`Given::Args`) and the places of a run (`Given::Opaque`).
     modes: BTreeSet<(FnVal, Option<Vec<PlaceId>>)>,
+    /// The app of each value that a run gives places (`Given::Opaque`), by
+    /// the value and the places (stage ALIASRUN, `Run::by_arg`).
+    at_places: std::collections::HashMap<(FnVal, Vec<PlaceId>), usize>,
     /// Each value that the node asks to apply, in order, also a value that
     /// it applied before (a value applies one time, so `seen` does not show
     /// a second run of it). [`apply_runs`] finds a value that two runs reach
@@ -5438,6 +5456,25 @@ fn all_iplaces(
     Ok(out)
 }
 
+/// The join of the places of each position of two runs (`Run::by_arg`):
+/// `None` if one is `None` or the numbers of positions differ.
+fn join_by_arg(
+    a: Option<Vec<Vec<PlaceId>>>,
+    b: Option<&Vec<Vec<PlaceId>>>,
+) -> Option<Vec<Vec<PlaceId>>> {
+    match (a, b) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                have.extend(more.iter().copied());
+                have.sort();
+                have.dedup();
+            }
+            Some(a)
+        }
+        _ => None,
+    }
+}
+
 /// The flags of a run of depth 1 that [`nested_how`] needs.
 #[derive(Clone, Copy, Debug)]
 struct NestFlags {
@@ -6403,6 +6440,19 @@ fn apply_runs(
         }
         others.sort();
         others.dedup();
+        // The places that a reference of the callee keeps across the run
+        // (`Run::kept`, stage ALIASRUN): the value must not change them so
+        // that the reference becomes invalid (W0312).
+        let kept = all_iplaces(cx, sigma, &run.kept)?;
+        // The places of each position of the run, at the caller.
+        let by_arg: Option<Vec<Vec<PlaceId>>> = match &run.by_arg {
+            Some(ps) => Some(
+                ps.iter()
+                    .map(|p| all_iplaces(cx, sigma, p))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            None => None,
+        };
         // The places of the tasks of the callee that run while it runs the
         // value (`Run::during`, stage R0e fix, OR7).
         // A value that runs as plain code where code of a caller runs it runs
@@ -6506,6 +6556,29 @@ fn apply_runs(
             apps.nest = saved;
             drop(outer);
             applied?;
+            // The positions of the run go to the app of `g` itself (stage
+            // ALIASRUN). An app that is not fresh is the app of an earlier
+            // run with the same places: it gets the join of both.
+            let own = if fresh && apps.out.len() > start {
+                apps.at_places.insert((g.clone(), places.clone()), start);
+                Some((start, true))
+            } else {
+                apps.at_places
+                    .get(&(g.clone(), places.clone()))
+                    .map(|&k| (k, false))
+            };
+            if let Some(a) = own.and_then(|(k, _)| apps.out.get_mut(k)) {
+                let first = own.is_some_and(|(_, f)| f);
+                let slot = match a.run.as_mut() {
+                    Some(x) => &mut x.by_arg,
+                    None => &mut a.sigma.by_arg,
+                };
+                *slot = if first {
+                    by_arg.clone()
+                } else {
+                    join_by_arg(slot.take(), by_arg.as_ref())
+                };
+            }
             if fresh {
                 // A deeper value is a value of one of the values that `g`
                 // asks for (plan stage R0z Z10).
@@ -6574,6 +6647,22 @@ fn apply_runs(
                     a.callee_capture = Some(run.param);
                 }
                 a.sigma.others.clone_from(&others);
+                // Each run that the value does happens while the callee
+                // keeps these places (stage ALIASRUN): the runs of the
+                // values inside it too, and a run that the body passes on
+                // to its own caller (`RunOf::kept`).
+                // Code of a caller (an app with a run of the body) runs
+                // in the worst way here: its caller checks the value that
+                // it gives with the places of the run.
+                for &q in &kept {
+                    if let Some(x) = a.run.as_mut() {
+                        if !x.kept.contains(&q) {
+                            x.kept.push(q);
+                        }
+                    } else if !a.sigma.kept.contains(&q) {
+                        a.sigma.kept.push(q);
+                    }
+                }
                 // A value that the closure runs through a capture changes
                 // the places of the environment through the environment.
                 if run.capture {
@@ -7058,6 +7147,11 @@ fn apply_value_at(
                     capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
                     result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: given_places(cx, body, st, args)?,
+                    by_arg: Some(
+                        args.iter()
+                            .map(|a| given_places(cx, body, st, std::slice::from_ref(a)))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
                     multi: summary.multi,
                     task: false,
                     block: r.block,
@@ -7070,6 +7164,9 @@ fn apply_value_at(
                     via_only: false,
                     via: Vec::new(),
                     handled: BTreeSet::new(),
+                    kept: Vec::new(),
+                    nodes: Vec::new(),
+                    task_id: None,
                 }),
                 (
                     FnVal::Param(i)
@@ -7082,6 +7179,7 @@ fn apply_value_at(
                     capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
                     result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: ps.to_vec(),
+                    by_arg: None,
                     multi: summary.multi,
                     task: false,
                     block: r.block,
@@ -7094,6 +7192,9 @@ fn apply_value_at(
                     via_only: false,
                     via: Vec::new(),
                     handled: BTreeSet::new(),
+                    kept: Vec::new(),
+                    nodes: Vec::new(),
+                    task_id: None,
                 }),
                 _ => None,
             };
