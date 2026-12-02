@@ -7765,6 +7765,15 @@ fn apply_value_at(
                 || (summary.tasks.is_empty()
                     && summary.performs.iter().all(|pf| pf.effect == "Async")
                     && !async_handled(cx.p, cx.tys));
+            // The parameters whose seed has each function value of the
+            // argument of this node (stage ALIASRUN). The facts of the body
+            // run these values at the run nodes of the parameter, as they run
+            // the value of a capture. So the check of the body finds a write
+            // of such a value that makes a reference into a capture invalid
+            // (W0301), and the node does not also give that place of
+            // `Run::kept` (W0312). A reference into a parameter stays: only
+            // the caller sees an alias of two parameters.
+            let mut seeded: BTreeSet<u32> = BTreeSet::new();
             if let (false, Given::Args(args), true) =
                 (made, given, quiet && cx.hx.seed_ok.0.contains(c))
             {
@@ -7772,11 +7781,18 @@ fn apply_value_at(
                     let k = u32::try_from(k).unwrap_or(u32::MAX);
                     if fn_param(cx, *c, k) {
                         let fns = operand(cx, body, st, a)?.flat().fns;
+                        if !fns.is_empty() && fns.iter().all(|f| seed_fn(cx, f)) {
+                            seeded.insert(k);
+                        }
                         note_param_seed(cx, *c, k, fns);
                     } else if fns_param(cx, *c, k) {
                         // The function values of each part of the
                         // argument (stage R0zrm P101).
                         let arg = operand(cx, body, st, a)?;
+                        let fns = arg.flat().fns;
+                        if !fns.is_empty() && fns.iter().all(|f| seed_fn(cx, f)) {
+                            seeded.insert(k);
+                        }
                         let t = seed_tree(cx, &arg);
                         note_seed_tree(cx, *c, k, &t);
                     }
@@ -7942,7 +7958,20 @@ fn apply_value_at(
                     }
                 }
             }
-            let runs = summary.runs.clone();
+            let mut runs = summary.runs.clone();
+            for run in &mut runs {
+                if !run.result && (run.capture || seeded.contains(&run.param)) {
+                    run.kept.retain(|x| {
+                        !matches!(
+                            x.root,
+                            super::summary::IRoot::Capture(_)
+                                | super::summary::IRoot::CaptureCell(_)
+                                | super::summary::IRoot::CaptureHeld(_)
+                                | super::summary::IRoot::CaptureDeep(_)
+                        )
+                    });
+                }
+            }
             let deep = capture_chains(cx, decl, &sigma);
             let first = apps.out.len();
             apps.out.push(Applied {

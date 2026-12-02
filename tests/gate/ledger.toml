@@ -13404,21 +13404,6 @@ stage = "R0zrm guards"
 [[entry]]
 class = "changed"
 files = [
-    "tests/gate/probes/fixes/r0znref/a02_g_ref_scope_bad.wf",
-    "tests/gate/probes/fixes/r0znref/n09_inner_ref_param_apply_bad.wf",
-    "tests/gate/probes/fixes/r0znref/n09_inner_ref_param_sim_bad.wf",
-    "tests/gate/probes/fixes/r0znref/n17_inner_ref_local_bad.wf",
-    "tests/gate/probes/fixes/r0znref/n19_local_spawner_ref_param_bad.wf",
-    "tests/gate/probes/fixes/r0zrcode/cap1.wf",
-    "tests/gate/probes/fixes/r0zrcode/tw_task.wf",
-]
-codes = ["W0312"]
-reason = "stage ALIASRUN: the `ir` pipeline rejects these programs as before, and gives one more W0312 at the call: the callee (or the closure that the call runs) keeps a reference across the run of the function value that the caller gives (`Run::kept`, `Summary::self_kept`), and that value changes the place of the reference. The errors of main stay. Each program faults at run time (a read of a freed cell)"
-stage = "ALIASRUN"
-
-[[entry]]
-class = "changed"
-files = [
     "tests/gate/probes/fixes/r0znref/n10_inner_value_call_bad.wf",
     "tests/gate/probes/fixes/r0znref/n20_local_spawner_loan_bad.wf",
     "tests/gate/probes/fixes/r0znref/n22_made_spawner_bad.wf",
@@ -13446,7 +13431,7 @@ stage = "ALIASRUN"
 [[entry]]
 class = "moved"
 files = [
-    "tests/programs/234_alias_runs.wf",
+    "tests/programs/235_alias_runs.wf",
     "tests/gate/probes/fixes/r0zrm-aliasrun/lends3_p2_rt07_alias_in_middle_bad.wf",
     "tests/gate/probes/fixes/r0zrm-aliasrun/lends3ev_al1_mid_alias_depth0_bad.wf",
     "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r04_passup_alias_bad.wf",
@@ -13454,7 +13439,7 @@ files = [
     "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r01_mid_alias_bad.wf",
 ]
 codes = ["W0312"]
-reason = "stage ALIASRUN: both pipelines give W0312. The old pipeline gives it at the outer call that gives the aliased places (a blanket rule for each run of a function value). The `ir` pipeline gives it at the call where the kept reference and the write of the value meet (the run node of the caller, `roots::KEPT`). In 234 the old pipeline also rejects `nolive_ok` (no live reference) and misses `capture_bad`. Each bad function faults at run time (a read of a freed cell)"
+reason = "stage ALIASRUN: both pipelines give W0312. The old pipeline gives it at the outer call that gives the aliased places (a blanket rule for each run of a function value). The `ir` pipeline gives it at the call where the kept reference and the write of the value meet (the run node of the caller, `roots::KEPT`). In 235 the old pipeline also rejects `nolive_ok` (no live reference) and misses `capture_bad`. Each bad function faults at run time (a read of a freed cell)"
 stage = "ALIASRUN"
 
 [[entry]]

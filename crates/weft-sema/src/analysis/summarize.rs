@@ -637,7 +637,14 @@ fn runs_of(
         let mut args: Vec<IPlace> = r.places.iter().filter_map(|&q| place(q)).collect();
         args.sort();
         args.dedup();
-        let mut kept: Vec<IPlace> = r.kept.iter().filter_map(|&q| place(q)).collect();
+        // A reference into a local of the body (`IRoot::Frame`) is the
+        // check of the body only: the caller has no place that aliases it.
+        let mut kept: Vec<IPlace> = r
+            .kept
+            .iter()
+            .filter_map(|&q| place(q))
+            .filter(|x| !matches!(x.root, IRoot::Frame))
+            .collect();
         kept.sort();
         kept.dedup();
         let by_arg: Option<Vec<Vec<IPlace>>> = r.by_arg.as_ref().map(|ps| {

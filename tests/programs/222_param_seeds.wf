@@ -5,8 +5,6 @@
 // has the accesses of that value. The old pipeline does not see the write
 // in the code, and accepts the bad forms. They fault at runtime. The probes
 // `tests/gate/probes/fixes/r0zrcode/` have these forms with `main`.
-// Stage ALIASRUN also gives W0312 at each call of `g`: `g` keeps `r`
-// into its capture `w` across the run of the code, and the code changes `w`.
 
 fn twice(x: fn()) { x(); x() }
 
@@ -17,7 +15,7 @@ fn ref_across_bad() {
     w.push(1)
     let g = |x: fn()| { let r = &w[0]; x(); print(r) }   //~ W0301 old:
     let f = || w.push(3)
-    g(f)   //~ W0312 old:
+    g(f)
 }
 
 // The code is a literal argument of the one call.
@@ -25,7 +23,7 @@ fn ref_across_literal_bad() {
     let w = Vec.new()
     w.push(1)
     let g = |x: fn()| { let r = &w[0]; x(); print(r) }   //~ W0301 old:
-    g(|| w.push(3))   //~ W0312 old:
+    g(|| w.push(3))
 }
 
 // The body gives the code to an item that runs it two times.
@@ -33,7 +31,7 @@ fn ref_across_item_bad() {
     let w = Vec.new()
     w.push(1)
     let g = |x: fn()| { let r = &w[0]; twice(x); print(r) }   //~ W0301 old:
-    g(|| w.push(3))   //~ W0312 old:
+    g(|| w.push(3))
 }
 
 // Clean: the code only reads `w`.
