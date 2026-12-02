@@ -11145,7 +11145,7 @@ facts, and the old pipeline does not decide. A pending program whose `ir` facts 
 views find an error keeps that result (the guards are gone: "R0zrm guards as built").
 Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
 `stricter` entry, signed by an independent review) and 175 bad programs `changed`
-(W0708 in place of the old codes); the corpus has `235_refused_construct` and
+(W0708 in place of the old codes); the corpus has `236_refused_construct` and
 `225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
 
 #### R0zrm guards as built

@@ -13989,7 +13989,7 @@ files = [
     "tests/gate/probes/fixes/r0zrcode/b6_t.wf",
     "tests/gate/probes/fixes/r0zrcode/fo11.wf",
     "tests/gate/probes/fixes/r0zrcode3/r01_code_capture_use_bad.wf",
-    "tests/programs/235_refused_construct.wf",
+    "tests/programs/236_refused_construct.wf",
 ]
 codes = ["W0312", "W0403", "W0405", "W0708"]
 reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
