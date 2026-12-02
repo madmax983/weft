@@ -4213,6 +4213,9 @@ struct TaskSlot {
     pub twice: bool,
     /// The callee can run the value more than once (`Run::many`).
     pub many: bool,
+    /// `many`, and not only by the worst way of a function with no body
+    /// (`transfer::TaskOf::own_many`).
+    pub own_many: bool,
     /// The tasks of the callee can run the value more than once on one path
     /// (`Run::task_seq`).
     pub seq: bool,
@@ -4304,6 +4307,9 @@ fn item_slots(
             thread: run.how.thread,
             twice: run.how.twice || code_twice,
             many: run.many,
+            own_many: mine
+                .iter()
+                .any(|a| a.task_how.as_ref().is_some_and(|h| h.own_many)),
             seq: run.task_seq,
             via_only: run.via_only,
             foreign: run.how.foreign,
@@ -4339,6 +4345,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
                 thread: false,
                 twice: false,
                 many: false,
+                own_many: false,
                 seq: false,
                 via_only: true,
                 foreign: false,
@@ -4354,6 +4361,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
         x.thread |= how.thread;
         x.twice |= how.twice;
         x.many |= how.many;
+        x.own_many |= how.own_many;
         x.seq |= how.seq;
         x.foreign |= how.foreign;
         x.with.extend(how.with.iter().copied());
@@ -4402,6 +4410,7 @@ fn capture_slots(
             thread: false,
             twice: false,
             many: false,
+            own_many: false,
             seq: false,
             via_only: false,
             foreign: false,
@@ -4419,6 +4428,7 @@ fn capture_slots(
             slot.thread |= how.thread;
             slot.twice |= how.twice;
             slot.many |= how.many;
+            slot.own_many |= how.own_many;
             slot.seq |= how.seq;
             slot.foreign |= how.foreign;
             slot.with.extend(how.with.iter().copied());
@@ -4491,6 +4501,7 @@ fn nested_slots(
             thread: how.thread,
             twice: how.twice,
             many: how.many,
+            own_many: how.own_many,
             seq: how.seq,
             via_only: false,
             foreign: how.foreign,
@@ -4655,7 +4666,7 @@ fn call_tasks(
         // A `once` value of a capture that the closure runs more than once:
         // the run of the closure moves it at `Main`, and the second start
         // uses it (plan stage R0z Z9c-B, part 1).
-        if slot.twice || (slot.many && !slot.foreign) {
+        if slot.twice || slot.own_many || (slot.many && !slot.foreign) {
             for (mb, src) in &slot.once_caps {
                 if let Some(v) = em.base_var(*mb, src)? {
                     em.facts.uses.push((v, d));
@@ -4663,7 +4674,7 @@ fn call_tasks(
             }
         }
         for app in mine {
-            if slot.twice || (slot.many && !slot.foreign) || app.via_twice {
+            if slot.twice || slot.own_many || (slot.many && !slot.foreign) || app.via_twice {
                 for (mb, op) in app
                     .once_args
                     .iter()
@@ -5266,8 +5277,13 @@ fn emit_apps(
                 spans: spans.to_vec(),
                 bases: bases.to_vec(),
             };
+            // A run at the start node of a task of the call (`call_tasks`)
+            // is no `Main` node of the call: the call has no check of its
+            // arguments there, so the run checks the places that the callee
+            // keeps across the task against the changes of the value
+            // (W0312, as for a plain run at `Ret`).
             let kind = match app.kind {
-                crate::analysis::apply::RunKind::Run if n == main => {
+                crate::analysis::apply::RunKind::Run if n == main && em.in_task.is_none() => {
                     crate::analysis::apply::RunKind::RunShared
                 }
                 k => k,

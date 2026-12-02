@@ -1,0 +1,13 @@
+// Phase R removal: the clean twin of t2_closure_task_with_bad. `f` reads another vector.
+fn call_with(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        let k = || s.spawn(|| v.clear())
+        k()
+        s.spawn(|| f())
+    }
+}
+fn main() / async {
+    let w = [1]
+    let u = [2]
+    call_with(|| print(u.len()), &w)
+}

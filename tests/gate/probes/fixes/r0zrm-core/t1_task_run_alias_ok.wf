@@ -1,0 +1,13 @@
+// Phase R removal: the clean twin of t1_task_run_alias_bad. The task pushes to another vector, so no argument points into the place that it changes.
+fn par(h: fn(), v: &Vec<u64>) / async {
+    let r = &v[0]
+    scope { s => s.spawn(h); () }
+    print(r)
+}
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    let u = Vec.new()
+    par(|| u.push(2), &w)
+    print(u.len())
+}

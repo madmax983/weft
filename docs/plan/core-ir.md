@@ -11008,6 +11008,54 @@ The facts criterion holds for each function (issue #62).
 
 ---
 
+#### Phase R removal as built
+
+Status 2026-12-02. The census rows of R0z are closed, but the old pipeline still
+decides in four places: the fallback of a program whose facts are not full, the
+agreement guards (R-SELF-AGREE, R-WERR, the Z1 safety net), the AST engine, and the
+gate (the `old` side). A measure with no old pipeline (the switch `WEFT_SOLO`, not
+committed) gives:
+
+- Tier 1: 577 fallbacks, all in the R0z probes `tests/gate/probes/fixes/` (and corpus
+  225, which both pipelines reject). 378 of them the old pipeline accepts. 14 reason
+  classes (F14 `OP_KEPT` 141, Z9d task run 127, F16 `KONT_CAPTURED` 103, ...).
+- Tier 2: 0 fallbacks. With no guard, 38 programs that both pipelines reject get one
+  more W0314 (rule G).
+- The probes of the notes branch (`r0z-work/`): 114 programs in scope where the `ir`
+  pipeline accepts, the old pipeline rejects, and the oracle faults.
+
+Part 1 (this change) closes 25 of the 114 with these fixes of the `ir` facts:
+
+1. A value that the callee runs as a task runs at the start node of the task as
+   `RunKind::Run`, not `RunShared` (`templates::emit_apps`): the places that the
+   callee keeps across the task are an argument of the run, and a change of them
+   through the environment of the value is W0312 at the call, as for a plain run
+   (holes f02c, f05b, f05c, f14 and the slot-order forms).
+2. `task_hows` runs again after the closure bodies of the component
+   (`factgen::run`): a task that a closure of the body starts in its scope has its
+   places only then, and a value that runs as a task at the same time sees them
+   (hole f04d, #78 item 2a).
+3. In a program where a closure captures a scope capability
+   (`tasks::captured_cap`), the capability points into its local, as for a spawn
+   that does not name its scope (R0e). A use of the closure after the end of the
+   scope body is W0301 (hole f03, ESCAPE).
+
+4. ONCE-a (holes f06a, f02b and the C10 probes `u_b6`, `u_c5`, `u_c6`): a run of a
+   value that the callee does itself and that code of a caller can do again (the
+   callee gives the value to that code inside a closure) counts two runs for a `once`
+   value. `Run::direct_seq` keeps the runs of the run nodes of the body apart from the
+   runs of code of a caller; a run that only the given value does gets `Run::via`
+   with `again` (no longer the worst way), so a caller that knows the code counts no
+   run where the code runs no argument (`TaskOf::own_many`, `transfer::via_total`).
+
+With item 4 the part closes 29 of the 118 holes that `lost.sh` finds when it also
+counts the faults "a value is used after it was moved".
+
+The other 89 holes go to one worker stage for each family (ALIASRUN, GENERIC,
+HELD-NESTED, RC-RACE, P101 W0301, #78 item 2): the list and the tools are in the
+project brief `briefs/phase-r-removal/`. The probes of part 1 are in
+`tests/gate/probes/fixes/r0zrm-core/`. Tier 1: 0 blockers (5 new ledger entries).
+
 ## 6. Track P: precision and proofs (after R5)
 
 These stages are not on the path of the migration. Each one is one commit with the same
