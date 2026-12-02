@@ -442,6 +442,21 @@ fn apply_during(
                 have.sort();
                 have.dedup();
             }
+            // A value that the body also runs as a task (#78 item 2): a
+            // caller applies such a run at the task nodes of the call only,
+            // and does not check its part `during` there. The places of the
+            // tasks that run with the plain run are places of the task run
+            // too: the value runs while they change or read them.
+            if r.task {
+                for (have, more) in [
+                    (&mut r.how.writes, &r.during.writes),
+                    (&mut r.how.reads, &r.during.reads),
+                ] {
+                    have.extend(more.iter().cloned());
+                    have.sort();
+                    have.dedup();
+                }
+            }
         }
     }
 }

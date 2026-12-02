@@ -60,7 +60,7 @@ fn serve_once(env: Env) / io {
 // Code of the caller spawns the value two times.
 fn code_spawns_twice() / async {
     let n = 0
-    mid(|x| { scope { s => s.spawn(x); s.spawn(x); () } }, || n += 1)   //~ W0403 W0405
+    mid(|x| { scope { s => s.spawn(x); s.spawn(x); () } }, || n += 1)   //~ W0403 W0405 W0405 old: W0403 W0405
     print(n)
 }
 fn item_spawns_twice() / async {
@@ -70,7 +70,7 @@ fn item_spawns_twice() / async {
 }
 fn once_spawned_twice() / async {
     let v = [1, 2]
-    mid(|x| { scope { s => s.spawn(x); s.spawn(x); () } }, || take(v))   //~ W0502
+    mid(|x| { scope { s => s.spawn(x); s.spawn(x); () } }, || take(v))   //~ W0502 W0502 old: W0502
 }
 fn handler_in_task() / async {
     handle Ask { fn ask() { resume(1) } } in {

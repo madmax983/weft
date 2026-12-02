@@ -1,0 +1,105 @@
+// Issue #78 item 2: holes of the `ir` pipeline that the old pipeline
+// catches. The gate probes `tests/gate/probes/fixes/r0zrm-78i2/` have these
+// forms with `main`.
+//
+// 1. A callee runs a value as a task, joins the task, then runs the value as
+//    plain code while another task changes a place. The value runs at the
+//    same time as that task. The callee also runs the value as a task, so a
+//    caller applies the run at the task nodes of the call only. The places
+//    of the tasks that run with the plain run are places of the task run
+//    too (`summarize::apply_during`).
+// 2. Code of a caller with captures (`|x| { let r = &w[0]; x(); print(r) }`)
+//    that a callee runs with a value of the caller. The code now gets an
+//    S-via parameter seed (`factgen::seeds`), so the run node of `x` has the
+//    accesses of the value.
+
+fn twice(x: fn()) { x(); x() }
+
+fn joined_then_plain(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        let t = s.spawn(|| f())
+        t.join()
+        s.spawn(|| v.clear())
+        f()
+    }
+}
+
+fn joined_then_plain_item(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        let t = s.spawn(|| twice(f))
+        t.join()
+        s.spawn(|| v.clear())
+        twice(f)
+    }
+}
+
+fn joined_then_reader(f: fn(), v: &Vec<u64>) / async {
+    scope { s =>
+        let t = s.spawn(|| f())
+        t.join()
+        s.spawn(|| print(v.len()))
+        f()
+    }
+}
+
+fn plain_reader_bad() / async {
+    let w = Vec.new()
+    w.push(1)
+    joined_then_plain(|| print(w.len()), &w)   //~ W0405 old: W0312
+}
+
+fn plain_reader_item_bad() / async {
+    let w = Vec.new()
+    w.push(1)
+    joined_then_plain_item(|| print(w.len()), &w)   //~ W0405 old: W0312
+}
+
+fn plain_other_place_ok() / async {
+    let w = Vec.new()
+    let k = Vec.new()
+    w.push(1)
+    k.push(1)
+    joined_then_plain(|| print(k.len()), &w)
+}
+
+fn plain_two_readers_ok() / async {
+    let w = Vec.new()
+    w.push(1)
+    joined_then_reader(|| print(w.len()), &w)
+}
+
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+
+fn code_ref_across_bad() {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))   //~ W0301 old: W0312 W0405 W0403
+}
+
+fn code_ref_twice_bad() {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { let r = &w[0]; x(); x(); print(r) }, || w.push(3))   //~ W0301 old: W0312 W0405 W0403
+}
+
+fn code_other_place_ok() {
+    let w = [1]
+    let k = [1]
+    mid(|x| { let r = &w[0]; x(); print(r) }, || k.push(3))   //~ old: W0405 W0403
+}
+
+fn code_run_before_ref_ok() {
+    let w = [1]
+    mid(|x| { x(); let r = &w[0]; print(r) }, || w.push(3))   //~ old: W0312 W0405 W0403
+}
+
+fn main() / async {
+    plain_reader_bad()
+    plain_reader_item_bad()
+    plain_other_place_ok()
+    plain_two_readers_ok()
+    code_ref_across_bad()
+    code_ref_twice_bad()
+    code_other_place_ok()
+    code_run_before_ref_ok()
+}
