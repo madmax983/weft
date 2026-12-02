@@ -1,0 +1,17 @@
+// R0zRM RC-RACE (bad): a place behind an `rc` handle that the callee changes or reads
+// while its task runs. Main: 0 errors, the old pipeline W0405, the run faults (data race).
+// From r0z-work/holes/f02d_u13_direct.wf.
+// Finding 2d (census C, the direct form of `b1_u13_effect_rc_g_writes_bad`).
+// In scope on main. A data race. `par` gets an `rc` handle from an
+// operation. It writes the object while its task runs `h`. `h` writes the
+// same object through another handle. The old pipeline gives W0405.
+struct Box1 { n: Vec<u64> }
+effect GetBox { fn get_box() -> Rc<Box1> }
+fn par(h: fn()) / GetBox, mut(Box1), async {
+    let c = get_box()
+    scope { s => s.spawn(h); c.n.push(3); () }
+}
+fn main() {
+    let b = Rc.new(Box1 { n: [1] })
+    handle GetBox { fn get_box() { resume(b.clone()) } } in par(|| b.n.push(2))
+}

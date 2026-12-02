@@ -2697,6 +2697,7 @@ files = [
     "verify/s5/p/i2_fp_closure_call.wf",
     "verify/s5/p/i4_fp_with_timeout.wf",
     "verify/s5/p/st1.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/blocker_x9_row28_form_ok_ok.wf",
 ]
 reason = "class F19-SIG-PINS (stage F19): the part `pins` of the IR comes from the facts of the body (`summarize::task_pins`: an `opaque` task or a task that captures a nonportable value or mutates through a shared capture), not counting a task that is `opaque` only because it runs code of a caller; a task that a closure body starts is `opaque` (its captures are not named). The old inference pins for other reasons (a value from a field that it does not follow)"
 stage = "F19"
@@ -13061,6 +13062,25 @@ files = ["tests/programs/232_capture_item_local.wf"]
 codes = ["W0301"]
 reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
 stage = "issue #148"
+
+# Phase R removal, family RC-RACE (the `ir` pipeline): the places that a callee
+# accesses through an `rc` handle while its task runs are in its summary.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-rcrace/blocker_x1_inner_rc_arg_capture_form_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/i_v_i01_item_slot_callee_writes_rc_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/j_v_j01_clone_arg_wrap_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/j_v_j02_clone_arg_direct_h_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/j_v_j03_local_clone_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/j_v_j04_ref_to_handle_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/j_v_j05_callee_reads_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/j_v_j09_reader_task_callee_writes_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-rcrace/q2_v_u02_two_task_callee_bad.wf",
+]
+codes = ["W0405"]
+reason = "RC-RACE: the callee spawns the value that it gets and changes (or reads) the object behind its `rc` handle while the task runs; the task changes the same object through another handle (a data race; the oracle faults). The summary of the callee now keeps the places of an `rc` group in `TaskHow::writes`/`reads` (`summarize::apply_hows`). The call is in a closure `g`: the `ir` pipeline gives W0405 at the call in `g` (the line of the old W0405) and also at `g()`, which runs that call. The old pipeline gives it at the call in `g` only"
+stage = "phase-r-removal RC-RACE"
 
 # Phase R removal, part 1 (docs/plan/core-ir.md "Phase R removal as built"):
 # three fixes of the `ir` facts close in-scope holes that the old pipeline
