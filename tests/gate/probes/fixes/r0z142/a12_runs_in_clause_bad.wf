@@ -1,0 +1,18 @@
+effect Log { fn log(m: i64) }
+fn rep_log() { log(1) }
+effect Give { fn give() -> fn() }
+fn usegive() { let g = give()
+ g() }
+effect Ping { fn ping() }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle Give { fn give() { resume(rep_log) } } in {
+          handle Ping { fn ping() { usegive()
+            resume(()) } } in { ping() } }
+        print(r + 0)
+    }
+}
+fn main() { outer() }

@@ -13029,12 +13029,19 @@ reason = "issue #147: the closure `|| f()` runs `mk` only, and `mk` performs not
 signed_by = "review agent, issue #147 (independent)"
 stage = "issue #147"
 
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p/or9_v2_multi_body_task.wf"]
+codes = ["W0314"]
+reason = "issue #142: the task in the handled body runs `f`, the closure that the `Ask` clause resumes with. The closure resumes the continuation, so the rest of the handled body, with `note(1)`, runs on the task. The old lowering now resolves the value at the run inside the task closure: each local handler can take an operation there, so W0314 at the run (main: only W0313). The program faults; W0313 stays"
+stage = "issue #142"
+
 # Issue #148 (the `ir` pipeline, docs/plan/core-ir.md "Issue #148 as built"): a
 # closure that runs a captured local that holds one function item runs that item
 # only.
 [[entry]]
 class = "changed"
-files = ["tests/programs/231_capture_item_local.wf"]
+files = ["tests/programs/232_capture_item_local.wf"]
 codes = ["W0301"]
 reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
 stage = "issue #148"

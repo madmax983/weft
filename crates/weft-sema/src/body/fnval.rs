@@ -204,7 +204,7 @@ fn after_nodes(succ: &[Vec<NodeId>], from: &[NodeId]) -> Vec<bool> {
 }
 
 /// Where a place of a summary is rooted.
-enum Rooted {
+pub(super) enum Rooted {
     /// Below the root of parameter `k` of the value.
     Param(PlaceId, usize),
     /// Below a root that the value makes: invisible outside.
@@ -734,7 +734,7 @@ impl Lower<'_> {
         }
     }
 
-    fn rooted(&self, sum: &Summary, p: PlaceId) -> Rooted {
+    pub(super) fn rooted(&self, sum: &Summary, p: PlaceId) -> Rooted {
         let r = self.root_place(p);
         if let Some(&k) = sum.param_roots.get(&r) {
             Rooted::Param(r, k)

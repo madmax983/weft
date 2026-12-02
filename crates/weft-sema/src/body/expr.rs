@@ -2056,6 +2056,7 @@ impl Lower<'_> {
             multi: def.has_multi(),
             frames: self.frames.len(),
             jumps: self.jumps.len(),
+            sums: self.sums.len() + 1,
         });
         self.sum().own_caps.insert(cap);
         self.sums.push(Summary::default());
@@ -2105,6 +2106,8 @@ impl Lower<'_> {
             self.rec.clause = u32::try_from(ci).unwrap_or(u32::MAX);
             self.lower_clause(c, &around, &mut done);
         }
+        // A callee in the body can run a value that a clause resumes with.
+        self.resolve_resume_runs(cap);
         let ClausesDone {
             mut footprint,
             mut lent,

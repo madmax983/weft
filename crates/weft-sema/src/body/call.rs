@@ -1433,6 +1433,22 @@ impl Lower<'_> {
                 self.reach(n, &given, again, (BTreeSet::new(), roots::STORED));
             }
         }
+        // The callee can run a function value that a clause gives it (issue
+        // #142). A local handler gives the values that its clauses resume
+        // with: the handler resolves the call after its clauses. A value
+        // that a handler of a caller gives can perform through each local
+        // handler here.
+        let (local, from_outer) = self.resumes_fns_to(f);
+        for cap in local {
+            self.resume_runs_pending.push(super::ResumeRun {
+                node: n,
+                cap,
+                handlers: self.handlers.clone(),
+            });
+        }
+        if from_outer {
+            self.perform_all_local(n, &[]);
+        }
         // A function value inside an argument at a parameter of a type
         // parameter, such as `Some(f)` for `a: T`, can go to a carrier of the
         // parameter (`Lower::carriers`). The carrier runs it as a stored value.
@@ -1465,6 +1481,111 @@ impl Lower<'_> {
         if sig.effects.multi {
             self.multi_node(n);
             self.unknown_multi = true;
+        }
+    }
+
+    /// Returns, for callee `f`, the handlers that can give it a function
+    /// value: it performs an effect whose operation returns a type that can
+    /// hold a function value. The first part has the capabilities of the
+    /// local handlers that take such an effect. The second part is true if a
+    /// handler of a caller takes one: the body does not know the value
+    /// (issue #142).
+    fn resumes_fns_to(&self, f: FnId) -> (Vec<CapId>, bool) {
+        let mut out = (Vec::new(), false);
+        for e in &self.sigs[f].effects.named {
+            let gives = super::effects::by_identity(self.prog, e).is_some_and(|id| {
+                self.prog.effects[id]
+                    .ops
+                    .iter()
+                    .any(|o| self.has_fn(&o.ret))
+            });
+            if !gives {
+                continue;
+            }
+            // A call inside a closure or a clause of the handled body is
+            // resolved now: its summary closes before the clauses of the
+            // handler are lowered.
+            match self.handlers.iter().rev().find(|h| &h.effect == e) {
+                Some(h) if h.sums == self.sums.len() => out.0.push(h.cap),
+                _ => out.1 = true,
+            }
+        }
+        out
+    }
+
+    /// Resolves the calls of the handled body of the handler behind `cap`
+    /// whose callee can run a value that a clause resumes with (issue #142).
+    /// The clauses are lowered now: the effects of each value that they
+    /// resume with go to the handlers around the call.
+    pub(super) fn resolve_resume_runs(&mut self, cap: CapId) {
+        let runs: Vec<super::ResumeRun> = self
+            .resume_runs_pending
+            .iter()
+            .filter(|r| r.cap == cap)
+            .cloned()
+            .collect();
+        self.resume_runs_pending.retain(|r| r.cap != cap);
+        let fns = self.resumed_fns.get(&cap).cloned().unwrap_or_default();
+        if runs.is_empty() || fns.is_empty() {
+            return;
+        }
+        let mut u = super::Summary::default();
+        for (info, row) in &fns {
+            self.add_fn(&mut u, info, row.as_deref());
+        }
+        let mut named: BTreeSet<String> = u.escapes.iter().chain(&u.row).cloned().collect();
+        for &f in &u.items {
+            named.extend(self.sigs[f].effects.named.iter().cloned());
+        }
+        let caps: Vec<CapId> = u.performs.iter().copied().collect();
+        for r in runs {
+            let outer = std::mem::replace(&mut self.handlers, r.handlers);
+            for e in &named {
+                self.perform_effect(r.node, e);
+            }
+            for &c in &caps {
+                self.facts.performs_at.push((r.node, c));
+                self.sum().performs.insert(c);
+            }
+            if u.unknown {
+                self.perform_all_local(r.node, &[]);
+            }
+            // A closure that a clause resumes with changes and reads its
+            // captured places where it runs.
+            for (info, _) in &fns {
+                if let Some(s) = info.summary {
+                    self.capture_access(r.node, s);
+                }
+            }
+            self.handlers = outer;
+        }
+    }
+
+    /// Node `n` runs closure `s` that a clause resumes with: it changes and
+    /// reads the places of the body that the closure captures (issue #142).
+    fn capture_access(&mut self, n: NodeId, s: usize) {
+        let sum = self.closures[s].clone();
+        for &m in &sum.muts {
+            if matches!(self.rooted(&sum, m), super::fnval::Rooted::Outer) {
+                self.mutate(n, m);
+            }
+        }
+        for &r in &sum.reads {
+            if matches!(self.rooted(&sum, r), super::fnval::Rooted::Outer) {
+                self.facts.reads_at.push((n, r));
+                self.sum().reads.insert(r);
+            }
+        }
+    }
+
+    /// Node `n` runs a function value that the body does not know, and whose
+    /// effects it does not know: each local handler around the node can take
+    /// an operation of it (issue #142). `args` are the places that the node
+    /// gives to the value.
+    pub(super) fn perform_all_local(&mut self, n: NodeId, args: &[(PlaceId, u32)]) {
+        let effects: Vec<String> = self.handlers.iter().map(|h| h.effect.clone()).collect();
+        for e in effects {
+            self.perform_at(n, &e, args);
         }
     }
 
@@ -1574,6 +1695,13 @@ impl Lower<'_> {
         let rt = self.inf.shallow(&ret);
         if !no_body && !matches!(rt, Ty::Fn(_)) && self.has_fn(&rt) {
             out.caps.insert(super::caps::MADE);
+        }
+        // A function value in the result can be one that a handler of a
+        // caller gives the callee (issue #142). A call of it can perform
+        // through each local handler at that call.
+        if self.has_fn(&rt) && self.resumes_fns_to(f).1 {
+            out.caps.insert(super::caps::OUTER_OP);
+            out.caps.insert(super::caps::UNKNOWN_FN);
         }
         out
     }
@@ -2371,6 +2499,21 @@ impl Lower<'_> {
         self.note_cap_run(l, &direct);
         // The value runs with the arguments.
         self.apply_value(n, &callee, fty.effects.as_deref(), roots::STORED, &direct);
+        // A value from an operation of a handler of a caller can perform
+        // through each local handler here (issue #142).
+        // A value that a local handler gives a closure or a clause of its
+        // handled body is resolved here too: the summary of that closure or
+        // clause closes before the clauses of the handler are lowered.
+        let late = self.locals[l].caps.iter().any(|c| match c {
+            super::caps::Held::Resumed(k) => self
+                .handlers
+                .iter()
+                .any(|h| h.cap == *k && h.sums < self.sums.len()),
+            _ => false,
+        });
+        if late || self.locals[l].caps.contains(&super::caps::OUTER_OP) {
+            self.perform_all_local(n, &Given::args(&direct));
+        }
         // A value that runs a function value that it holds more than once runs it
         // again right after.
         if callee.summary.is_some_and(|s| self.closures[s].repeat_runs) {
@@ -2887,6 +3030,14 @@ impl Lower<'_> {
             // a stored value (`apply_stored`).
             if self.has_fn(&v.ty) {
                 self.escape_all(&v);
+                let mut held = Vec::new();
+                self.val_fns(&v, &mut held);
+                // A value that the body cannot follow, such as a function
+                // value in a field of a struct, is unknown.
+                if held.is_empty() {
+                    held.push((super::FnInfo::default(), None));
+                }
+                self.resumed_fns.entry(cap).or_default().extend(held);
             }
             let caps = self.val_caps(&v);
             // A closure that resumes a continuation of a clause cannot go to the
@@ -3357,6 +3508,9 @@ impl Lower<'_> {
             // A clause of a handler of a caller gives a value that the body cannot
             // follow.
             caps.insert(cap.map_or(super::caps::UNKNOWN_FN, super::caps::resumed_cap));
+            if cap.is_none() {
+                caps.insert(super::caps::OUTER_OP);
+            }
         }
         let refs = if self.holds_refs(&o.ret) {
             self.op_result_refs(cap, Some(op))
@@ -3958,6 +4112,7 @@ impl Lower<'_> {
                 multi: false,
                 frames: self.frames.len(),
                 jumps: self.jumps.len(),
+                sums: self.sums.len() + 1,
             });
             self.root_caps.insert(cap);
         }
