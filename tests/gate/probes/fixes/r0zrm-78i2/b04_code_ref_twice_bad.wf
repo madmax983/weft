@@ -1,0 +1,7 @@
+// #78 item 2 (`l8`): as b01, with two runs of the parameter.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { let r = &w[0]; x(); x(); print(r) }, || w.push(3))
+}

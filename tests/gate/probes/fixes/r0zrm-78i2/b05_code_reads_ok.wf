@@ -1,0 +1,8 @@
+// Clean twin of b01 (`n2`): the code and `f` only read `w`.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { print(w.len()); x() }, || print(w.len()))
+    w.push(2)
+}

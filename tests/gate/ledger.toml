@@ -13394,6 +13394,82 @@ codes = ["W0405"]
 reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR. It gives the W0405 of the old pipeline at 29:61 (the race through an `Rc` handle; RC-RACE, PR #163) and the W0405 of ADR 0006 at `give` (12:5, as `w01_uncalled_borrow_ok`). The program stays rejected and races"
 stage = "R0zrm guards"
 
+# #78 item 2 (Phase R removal; docs/ir.md 6.4 "As built (#78 item 2)"): a value
+# that a callee runs as a task and also as plain code while a task runs gets the
+# places of `Run::during` in `Run::how`; a plain closure with captures gets an
+# S-via parameter seed; the upvar test of the seeds looks at the children of the
+# maker only.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-78i2/a01_joined_task_then_plain_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/a02_joined_task_then_plain_item_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/a06_value_writes_reader_task_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_i78_2d_code_join.wf",
+]
+codes = ["W0312", "W0405"]
+reason = "#78 item 2: the callee joins a task of `f`, starts a task that clears (or reads) `v`, and runs `f` as plain code while that task runs. The old pipeline gives W0312 at the call. The `ir` pipeline now gives the places of the task to the task run of `f` (`Run::how`), so the call gets W0405 (main accepted a01, a02 and the review form, and they fault: a data race). `review_i78_2d_code_join` is pending (group E) and was in the fallback on main; the `ir` pipeline now rejects it in its own way (W0405 at the same line). a06 keeps W0312 and gets W0405 too. Each faults"
+stage = "#78 item 2"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-78i2/b01_code_ref_across_param_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b04_code_ref_twice_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b07_elem_write_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b08_rebound_vec_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b09_let_code_bad.wf",
+]
+codes = ["W0301", "W0312", "W0403", "W0405"]
+reason = "#78 item 2 (`fo12`, issue #101): the code `|x| { let r = &w[0]; x(); print(r) }` holds `r` across the run of `x`, and `mid` gives it `|| w.push(3)`. The code now gets an S-via seed, so `x()` applies the push and `r` is W0301 (main accepted both, and they fault: a dangling reference). The old pipeline gives its worst way of two function arguments (W0312, W0403, W0405). b07 and b08 give `w` a new value before the call (`w` is plain data, so it keeps its places), and b09 gives the code through an operand temporary (`let c = ..; mid(c, || ..)`): the review of #78 item 2 found these three holes of main"
+stage = "#78 item 2"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-78i2/b12_rebound_ref_capture_bad.wf"]
+codes = ["W0312", "W0403", "W0405"]
+reason = "#78 item 2: a captured reference `a` that gets a new value (`a = &k; a = &w`) gives no seed, as on main; the `ir` pipeline gives W0312 at the call as on main, the old pipeline W0312, W0403 and W0405. The program faults"
+stage = "#78 item 2"
+
+[[entry]]
+class = "sig"
+parts = ["pins"]
+files = [
+    "tests/gate/probes/fixes/r0zrm-78i2/b*.wf",
+    "tests/programs/235_issue78_item2.wf",
+]
+reason = "#78 item 2: `main` (and the `code_*` functions of the corpus file) give code of a caller and a value to `mid`. The old inference runs the two function arguments in its worst way (a `fork`), so it pins the function. The `ir` inference has the part `pins` from the facts of the body, as on main for this form (`r0zrcode`). No check of a caller reads the part (no caller of these functions reads `pins`)"
+stage = "#78 item 2"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0f/c06_cc_once_spawn2.wf"]
+codes = ["W0502"]
+reason = "#78 item 2: the code `|x| { scope { s => s.spawn(x); s.spawn(x); () } }` gets its S-via seed (an upvar local of another body with the same local id took it away on main), so the code also gives W0502 in its own body: `take(v)` runs two times. Rejected in both, with W0502 at the same line"
+stage = "#78 item 2"
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/235_issue78_item2.wf"]
+codes = ["W0301", "W0312", "W0403", "W0405"]
+reason = "#78 item 2: the corpus file of the two holes. `plain_reader_bad` and `plain_reader_item_bad` get W0405 (the old pipeline W0312); `code_ref_across_bad` and `code_ref_twice_bad` get W0301 (the old pipeline W0312, W0403, W0405). The clean functions `code_other_place_ok` and `code_run_before_ref_ok` get the worst way of two function arguments from the old pipeline (W0403, W0405, W0312) and no error from the `ir` pipeline (the probes b02 and b03 of `r0zrm-78i2`, lost-clean). Each bad function faults"
+stage = "#78 item 2"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-78i2/a05_writer_joined_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b02_code_ref_other_place_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b03_code_run_before_ref_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b06_code_rebound_capture_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b10_rebound_vec_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2/b11_let_code_ok.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "#78 item 2, clean twins: a05 joins the task that clears `v` before the plain run of `f`; in b02 and b10 the value pushes to `k`, not to `w`; in b03 and b11 the code takes `r` after the run of `x`; in b06 `a` points into `k` when the closure is made. The old pipeline gives its worst way (W0312 for a05; W0312, W0403, W0405 for the two function arguments of `mid`). The `ir` pipeline accepts each, on main too"
+signed_by = "review agent, #78 item 2 (independent, 2 rounds): each is clean; oracle seeds 1-4 x workers 1,2,4: 12/12 clean on each; faulty twins (a05 with `u.join()` after `f()`: data race, stage W0405; b02/b10 with `|| w.push(3)` and b03/b11 with `r` before `x()`: dangling read, stage W0301; b06 with `a = &k; a = &w`: dangling read, W0312 on main and stage)"
+stage = "#78 item 2"
+
 # Issue #159 (Phase R removal): the tasks of a call share the frame of its callee.
 [[entry]]
 class = "changed"
