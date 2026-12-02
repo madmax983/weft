@@ -68,7 +68,8 @@ fn the_view_checks_a_program_with_its_own_verdict() {
         ("r0zc16/w02_uncalled_borrow_two_runs_ok.wf", vec!["W0405"]),
         ("r0zc16/d02_fp_hides_real_ok.wf", vec!["W0405"]),
         ("r0zc16/d05_same_code_moved_ok.wf", vec!["W0405"]),
-        ("r0zc16/d05_same_code_moved_bad.wf", vec!["W0405"]),
+        // The race through an `Rc` handle (RC-RACE) and the W0405 of `give`.
+        ("r0zc16/d05_same_code_moved_bad.wf", vec!["W0405", "W0405"]),
     ] {
         let c = checked(rel);
         assert_eq!(fallback(&c), None, "{rel}");

@@ -11169,8 +11169,8 @@ entries (block "Stage R0zrm guards" of `tests/gate/ledger.toml`):
 - 1 loss of precision (`new-fp`, `precision`, issue #165): `r0zc10/r16_local_handler_value`
   gets W0314 of rule C of Z1 through the worst way of a recursive callee.
 - 6 programs stay rejected with other errors (`changed`, `moved`). In
-  `r0zc16/d05_same_code_moved_bad` the old W0405 is a race through an `Rc` handle (the
-  RC-RACE family, PR #163); the program stays rejected by the W0405 of ADR 0006.
+  `r0zc16/d05_same_code_moved_bad` the view gives the race through an `Rc` handle (with
+  PR #163, RC-RACE) and the W0405 of ADR 0006 at `give`.
 
 A precise alternative for the ADR 0006 rows exists: in a program that is not a library,
 an operation whose clauses in the program only call the closure before `resume` runs it

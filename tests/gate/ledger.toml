@@ -13341,12 +13341,9 @@ stage = "R0zrm guards"
 
 [[entry]]
 class = "moved"
-files = [
-    "tests/gate/probes/fixes/r0zc16/a17_scope_task_bad.wf",
-    "tests/gate/probes/fixes/r0zc16/d05_same_code_moved_bad.wf",
-]
+files = ["tests/gate/probes/fixes/r0zc16/a17_scope_task_bad.wf"]
 codes = ["W0405"]
-reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR, and its W0405 is at `give` (ADR 0006, as `w01_uncalled_borrow_ok`) or at the line of the view, not at the line of the old pipeline. In `d05` the old W0405 is a race through an `Rc` handle (the RC-RACE family of the Phase R removal, PR #163); the program stays rejected"
+reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR, and its W0405 is at the perform in the copy (line 8), not at the run `c()` (line 18) of the old pipeline. The program stays rejected"
 signed_by = "review agent, stage R0zrm guards (independent): a17 W0405 18:13 -> 8:52 (perform in the copy), faults 9/9 (index out of bounds). d05 W0405 29:61 -> 12:5 (give), races 9/9. The Rc race alone is accepted by base and new IR (an IR miss that was already there, RC-RACE), so in d05 the program is now rejected only by the stricter give W0405."
 stage = "R0zrm guards"
 
@@ -13388,4 +13385,11 @@ files = [
     "tests/gate/probes/fixes/r0z9cc/b1_e01_effect_ref_ok.wf",
 ]
 reason = "stage R0zrm guards: the program has a body whose analysis stops (rule G), and with no safety net of Z1 the `ir` view of `par` checks it (the W0301 of map N2). The parts `tasks`, `task_runs` and `pins` of `par` are the parts of that view (the task of `h` in `sim.run`); the old inference has no task there. No check of a caller of `par` reads them: the analysis of `main` stops"
+stage = "R0zrm guards"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zc16/d05_same_code_moved_bad.wf"]
+codes = ["W0405"]
+reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR. It gives the W0405 of the old pipeline at 29:61 (the race through an `Rc` handle; RC-RACE, PR #163) and the W0405 of ADR 0006 at `give` (12:5, as `w01_uncalled_borrow_ok`). The program stays rejected and races"
 stage = "R0zrm guards"
