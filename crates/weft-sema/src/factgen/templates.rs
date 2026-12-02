@@ -1490,6 +1490,41 @@ fn whole(em: &mut Em<'_>, n: NodeId, st: &State, k: Key, v: &Tree) {
     }
 }
 
+/// The local with key `k` can get the new value `v` at node `n`, or keep
+/// its old value (a weak update, stage R0zrm P101): a closure that rebinds
+/// a capture runs on some paths only (`transfer::Applied::alt`). No
+/// variable is rebound: each one can hold the places of the new value too.
+fn whole_weak(em: &mut Em<'_>, n: NodeId, st: &State, k: Key, v: &Tree) {
+    let flat = v.flat();
+    let inside = v.kids.values().any(|t| t.flat().linear);
+    mark_fn_linear_in(em, k, &flat, inside);
+    mark_fn_once(em, k, &flat);
+    let s = em.s_var(k);
+    if let Some(s) = s {
+        em.meet_uniq(s, flat.uniq);
+    }
+    let hs = em.h_below(k, &[]);
+    let all: Vec<&[PathStep]> = hs.iter().map(|(p, _)| p.as_slice()).collect();
+    for (rel, var) in &hs {
+        let deeper: Vec<&[PathStep]> = hs
+            .iter()
+            .filter(|(o, _)| o.len() > rel.len() && is_prefix(rel, o))
+            .filter_map(|(o, _)| o.get(rel.len()..))
+            .collect();
+        let refs: Vec<PlaceId> = v.get(rel).flat_without(&deeper).refs.into_iter().collect();
+        em.hold(Some(n), *var, &refs);
+    }
+    if let Some(s) = s {
+        let refs: Vec<PlaceId> = v.flat_without(&all).refs.into_iter().collect();
+        em.hold(Some(n), s, &refs);
+    }
+    if em.source_local(k) && st.may_hold(k) {
+        if let Ok(r) = em.roots.local(em.p, em.tys, em.facts, k.0, k.1) {
+            em.facts.mutates_at.push((n, r));
+        }
+    }
+}
+
 /// The destination of an `Assign` is the part `path` of the local with key
 /// `k`.
 fn part(
@@ -5542,7 +5577,13 @@ fn emit_apps(
             // Review round 3 of Z9a: a cycle that only the re-entry of a
             // `multi` operation makes is no run again on one path here (the
             // rule of main: one run).
-            let looped = cyclic && crate::analysis::summarize::in_loop(em.p, (em.body, block));
+            // A block after a node that waits at a `multi` operation runs
+            // again after each later `resume` (stage R0zrm P101): that
+            // re-entry is a run again on one path, as a loop is. A block
+            // before the perform is not (`Cycles::after_multi`).
+            let looped = cyclic
+                && (crate::analysis::summarize::in_loop(em.p, (em.body, block))
+                    || em.cycles.after_multi(em.body, block));
             r.seq = (app.again && !app.order && app.seq) || cyclic;
             r.seq_loop = (app.again && !app.order && app.seq_loop) || looped;
             em.runs.push((r, (app.again && !app.order) || cyclic));
@@ -5774,7 +5815,11 @@ fn apps_at_ret(em: &mut Em<'_>, r: NodeId, st: &State, apps: &[transfer::Applied
             store(em, r, *q, refs, at, true, None);
         }
         for (k, v) in &app.rebinds {
-            whole(em, r, st, *k, v);
+            if app.alt {
+                whole_weak(em, r, st, *k, v);
+            } else {
+                whole(em, r, st, *k, v);
+            }
         }
         if app.rebinds.is_empty() || app.summary.late_muts.is_empty() {
             continue;
