@@ -11138,6 +11138,16 @@ HELD-NESTED, RC-RACE, P101 W0301, #78 item 2): the list and the tools are in the
 project brief `briefs/phase-r-removal/`. The probes of part 1 are in
 `tests/gate/probes/fixes/r0zrm-core/`. Tier 1: 0 blockers (5 new ledger entries).
 
+Part 2, the refusal W0708 (ADR 0016, accepted: the user chose the recommended option):
+a program whose facts are not full (`Scope::fallback`) gets the error W0708 with the
+reason of the fallback (`weft_check::driver::refuse`). The checker does not run on such
+facts, and the old pipeline does not decide. A pending program whose `ir` facts or
+views find an error keeps that result (the guards are gone: "R0zrm guards as built").
+Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
+`stricter` entry, signed by an independent review) and 175 bad programs `changed`
+(W0708 in place of the old codes); the corpus has `236_refused_construct` and
+`225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+
 #### R0zrm guards as built
 
 Status 2026-12-02. The driver (`weft_check::driver::check_pending`) no longer asks the
