@@ -1,0 +1,10 @@
+// A captured reference that gets a new value keeps the facts of main (no
+// seed): this form must stay as on main.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    let k = [2]
+    let a = &w
+    a = &k
+    mid(|x| { let r = &a[0]; x(); print(r) }, || w.push(3))
+}
