@@ -13062,10 +13062,10 @@ codes = ["W0301"]
 reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
 stage = "issue #148"
 
-# Stage HELD-NESTED (Phase R removal): corpus 233.
+# Stage HELD-NESTED (Phase R removal): corpus 234.
 [[entry]]
 class = "changed"
-files = ["tests/programs/233_held_nested.wf"]
+files = ["tests/programs/234_held_nested.wf"]
 codes = ["W0301", "W0403", "W0405"]
 reason = "stage HELD-NESTED: the `ir` pipeline gives W0301 where a closure holds a reference across a task (or a plain run in a scope body) of its parameter whose value changes the place (parameter seeds), and where code of a caller changes a place behind a chain of held references (depth 1, two levels). The old pipeline gives W0403/W0405 at the call for the task forms (also for the clean twin `scope_task_ok`), and misses `made_in_closure_bad` and `two_levels_bad`, which fault. `main` of the corpus program calls the clean functions only"
 stage = "HELD-NESTED"
@@ -13105,7 +13105,7 @@ stage = "HELD-NESTED"
 class = "sig"
 files = [
     "tests/gate/probes/fixes/r0zrm-heldnested/*.wf",
-    "tests/programs/233_held_nested.wf",
+    "tests/programs/234_held_nested.wf",
 ]
 reason = "stage HELD-NESTED: `clr` changes `*sl` two steps behind its argument (the old summary has no change); `y`/`two_levels_bad` change `*v` through it. A closure with a scope inside that runs at one call: the runtime handles its `Async` (no `raises`). The bodies with `h(|| f(r))` differ in the task parts as the other R0f programs"
 stage = "HELD-NESTED"
