@@ -1,0 +1,5 @@
+// 180 probe: `h` runs the closure two times, and `f` moves a value.
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn y(f: fn(), h: fn(fn())) { h(|| f()) }
+fn z(f: fn(), h: fn(fn())) { y(f, h) }
+fn main() { let v = Vec.new(); v.push(1); z(|| print(take(v)), |k| { k(); k() }) }

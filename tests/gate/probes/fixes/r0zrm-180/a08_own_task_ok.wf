@@ -1,0 +1,7 @@
+// 180 probe: a task of `y` changes `v` while `h` runs `f`. `u` and `v` are
+// two vectors.
+fn y(u: &Vec<u64>, v: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) {
+    scope { s => s.spawn(|| v.push(1)); h(|| f(u)); () }
+}
+fn z(u: &Vec<u64>, v: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { y(u, v, f, h) }
+fn main() { let x = [3, 4, 5]; let w = [1]; z(&x, &w, |q| print(q.len()), |k| k()) }

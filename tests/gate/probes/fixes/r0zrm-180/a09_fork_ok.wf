@@ -1,0 +1,4 @@
+// 180 probe: `h` runs the closure in two `fork` branches. `f` only reads.
+fn y(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { h(|| f(u)) }
+fn z(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { y(u, f, h) }
+fn main() { let x = [3, 4, 5]; z(&x, |q| print(q.len()), |k| { fork(|| k(), || k()); () }) }

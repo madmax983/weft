@@ -11156,7 +11156,7 @@ views find an error keeps that result (the guards are gone: "R0zrm guards as bui
 Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
 `stricter` entry, signed by an independent review) and 175 bad programs `changed`
 (W0708 in place of the old codes); the corpus has `240_refused_construct` and
-`225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+`225_generic_fn_values` (refused, with `old:` markers; issue #180 later made the `ir` pipeline check 225, with the errors of its `old:` markers). Tier 2 has no fallback.
 
 #### R0zrm guards as built
 
