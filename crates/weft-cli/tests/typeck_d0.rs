@@ -23,11 +23,8 @@ fn repo() -> PathBuf {
 /// lines of text, or an error text.
 fn check(path: &Path) -> Result<Vec<String>, String> {
     let pkg = weft_cli::package::load(path).map_err(|e| format!("{e:#}"))?;
-    // The tables of the old lowering: name the old pipeline.
-    let opts = weft_sema::Options {
-        facts: weft_sema::FactGen::Old,
-        ..pkg.options(weft_cli::package::Profile::default())
-    };
+    // The tables of the old lowering (`Analysis::thir`).
+    let opts = pkg.options(weft_cli::package::Profile::default());
     let units = pkg.units.clone();
     let out = std::panic::catch_unwind(move || {
         let a = weft_sema::analyze(&units, opts);
