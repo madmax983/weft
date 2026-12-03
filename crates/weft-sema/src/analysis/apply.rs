@@ -1337,6 +1337,57 @@ fn flow_refs(
     Ok(refs)
 }
 
+/// The alias check of a call of an item whose callee body got a copy.
+///
+/// Issue #166, `weft_ir::CopiedCall`: the `call_arg` and `call_mut` facts
+/// that [`main`] gives with [`RunKind::Item`] at node `n`, and no other fact.
+/// The copy gives the other facts of the call. The callee is a unit of its own:
+/// it does not see that two of its arguments overlap (W0312).
+///
+/// # Errors
+///
+/// The errors of σ.
+pub fn copied_alias(
+    cx: &mut Cx<'_>,
+    n: NodeId,
+    sum: &Summary,
+    s: &Sigma,
+) -> Result<(), AlphaError> {
+    for (i, pi) in sum.params.iter().enumerate() {
+        let args = s.args.get(i).cloned().unwrap_or_default();
+        let given = if args.is_empty() {
+            s.values.get(i).cloned().unwrap_or_default()
+        } else {
+            args
+        };
+        let held = s.helds.get(i).cloned().unwrap_or_default();
+        cx.facts
+            .call_arg
+            .extend(given.into_iter().chain(held).map(|p| (n, p, pi.root)));
+    }
+    for (p, idx) in muts(cx, sum, s)? {
+        cx.facts.call_mut.push((n, p, idx));
+    }
+    for l in &sum.lends {
+        if s.local_ops && !sum.code_lends.contains(l) {
+            continue;
+        }
+        let root = match l.root {
+            IRoot::Param(i) => sum.params.get(i as usize).map_or(0, |p| p.root),
+            // A place of a caller is no argument of the call.
+            IRoot::Caller => continue,
+            IRoot::Capture(_) | IRoot::CaptureHeld(_) | IRoot::CaptureDeep(_) => {
+                crate::roots::STORED
+            }
+            _ => 0,
+        };
+        for p in places(cx, s, l, Base::Args)? {
+            cx.facts.call_mut.push((n, p, root));
+        }
+    }
+    Ok(())
+}
+
 /// What [`main`] needs to know about the call besides σ.
 #[derive(Clone, Debug)]
 pub struct Site<'a> {

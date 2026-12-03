@@ -1,0 +1,16 @@
+// Review of #78 item 2: two parameters that hold function values, two sites.
+// Each site gives disjoint values, so the program is clean. No S-multi seed.
+// clean: each site's (x,y) pair is disjoint, but the join is not.
+fn main() / async {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| {
+        scope { s =>
+            let t = s.spawn(x)
+            y()
+            t.join()
+        }
+    }
+    c(|| w.push(1), || k.push(1))
+    c(|| k.push(2), || w.push(2))
+}

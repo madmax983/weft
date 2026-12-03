@@ -13060,6 +13060,14 @@ codes = ["W0301"]
 reason = "issue #148: in `write_after_bad` the closure shares the cell of `m` (`Kept`), and `m = rep_log` after the closure is made changes the item that `c()` runs, so the clause that clears `v` runs while `r` is live. The `ir` pipeline gives W0301 (a second write of `m`: each local effect). The old pipeline takes the value of `m` when the closure is made and misses it (probe `r0z148/a08_mut_after_bad`, which faults). `main` of the corpus program calls the clean functions only"
 stage = "issue #148"
 
+[[entry]]
+class = "new-fp"
+reason_class = "precision"
+issue = 152
+files = ["tests/gate/probes/fixes/r0zbrw/c03_two_writes_after_ok.wf"]
+reason = "borrowed locals (follow-up of #148): `m` gets a second item after the closure `c` that shares its cell is made. The analysis takes the values of `m` where the closure is made, so `item_only` refuses a write after the make (`no_write_after_make`) and the run node keeps each local effect (fail-closed). Main gives the same W0301. The run is clean"
+stage = "borrowed locals"
+
 # Phase R removal, family RC-RACE (the `ir` pipeline): the places that a callee
 # accesses through an `rc` handle while its task runs are in its summary.
 [[entry]]
@@ -13316,14 +13324,6 @@ stage = "R0zrm guards"
 
 [[entry]]
 class = "changed"
-files = ["tests/gate/probes/fixes/r0z6c/w2_alias_put_bad.wf"]
-codes = ["W0312"]
-reason = "stage R0zrm guards: the part view checks the program with no guard R-WERR. It gives the W0301 of the old pipeline and not its W0312 at the call of `put3` (a true error of the rule: `m = &b.n`, and `put3` writes `b.n`; the part view misses it, issue #166). The program stays rejected"
-signed_by = "review agent, stage R0zrm guards (independent): base/old W0312 17:9 + W0301 24:9; new IR W0301 24:9 only, still rejected, faults 9/9. The lost W0312 is a true rule error (m=&b.n, put3 writes b.n) that the part view misses, not an old false positive."
-stage = "R0zrm guards"
-
-[[entry]]
-class = "changed"
 files = ["tests/gate/probes/fixes/r0zc16/d02_fp_hides_real_bad.wf"]
 codes = ["W0405"]
 reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR. It gives the true W0502 of the old pipeline and the W0405 of ADR 0006 at `give` (as `w01_uncalled_borrow_ok`). The program stays rejected"
@@ -13336,14 +13336,6 @@ files = ["tests/gate/probes/fixes/r0zc16/a17_scope_task_bad.wf"]
 codes = ["W0405"]
 reason = "stage R0zrm guards: the view of the closure runs checks the program with no guard R-WERR, and its W0405 is at the perform in the copy (line 8), not at the run `c()` (line 18) of the old pipeline. The program stays rejected"
 signed_by = "review agent, stage R0zrm guards (independent): a17 W0405 18:13 -> 8:52 (perform in the copy), faults 9/9 (index out of bounds). d05 W0405 29:61 -> 12:5 (give), races 9/9. The Rc race alone is accepted by base and new IR (an IR miss that was already there, RC-RACE), so in d05 the program is now rejected only by the stricter give W0405."
-stage = "R0zrm guards"
-
-[[entry]]
-class = "lost-clean"
-files = ["tests/gate/probes/fixes/r0z6c/w2_alias_put_ok.wf"]
-codes = ["W0312"]
-reason = "stage R0zrm guards: a lost static rule, not an old false positive. `m = &b.n`, and `put3` (`mut(b)`) writes `b.n`, so the call is W0312 by the rule; the part view checks the program with no guard R-WERR and misses it (issue #166). The run is clean: an `i64` store frees nothing, and a twin that frees (`b.w = Vec.new()` with `m = &b.w[0]`) is still rejected by the part view (W0301) and faults"
-signed_by = "review agent, stage R0zrm guards (independent): oracle clean 9/9; base IR falls back with W0312 17:9, new IR accepts. The lost W0312 is a true rule error (an IR miss of the part view, not an old FP). Twins that free (b.w = Vec.new(), b.w.clear()) stay rejected and fault 9/9. Agree with this row only as a recorded miss with issue #166."
 stage = "R0zrm guards"
 
 [[entry]]
@@ -13468,6 +13460,42 @@ files = [
 codes = ["W0312", "W0403", "W0405"]
 reason = "#78 item 2, clean twins: a05 joins the task that clears `v` before the plain run of `f`; in b02 and b10 the value pushes to `k`, not to `w`; in b03 and b11 the code takes `r` after the run of `x`; in b06 `a` points into `k` when the closure is made. The old pipeline gives its worst way (W0312 for a05; W0312, W0403, W0405 for the two function arguments of `mid`). The `ir` pipeline accepts each, on main too"
 signed_by = "review agent, #78 item 2 (independent, 2 rounds): each is clean; oracle seeds 1-4 x workers 1,2,4: 12/12 clean on each; faulty twins (a05 with `u.join()` after `f()`: data race, stage W0405; b02/b10 with `|| w.push(3)` and b03/b11 with `r` before `x()`: dangling read, stage W0301; b06 with `a = &k; a = &w`: dangling read, W0312 on main and stage)"
+stage = "#78 item 2"
+
+# #78 item 2, part 2 (docs/ir.md 6.4 "As built (#78 item 2)"): S-multi seeds
+# (a closure with more than one run site, also through an upvar local of a
+# scope body) and plain-data captures through an upvar local.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-78i2b/c01_scope_maker_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2b/c05_nested_scopes_two_sites_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2b/d01_two_arg_sites_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2b/d03_arg_and_callee_bad.wf",
+]
+codes = ["W0301", "W0312", "W0403", "W0405"]
+reason = "#78 item 2, part 2: the code `|x| { let r = &w[0]; x(); print(r) }` runs a value that pushes to `w`, so `r` dangles. c01 makes the code in a scope body (the capture is an upvar local there); c05, d01 and d03 run the code at two sites (S-multi). The `ir` pipeline now gives W0301 in the code (main accepted each, and each faults: a read of a freed cell). The old pipeline gives its worst way of two function arguments (W0312, W0403, W0405)"
+stage = "#78 item 2"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-78i2b/c02_scope_maker_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2b/c06_nested_scopes_two_sites_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2b/d02_two_arg_sites_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2b/d04_arg_and_callee_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-78i2b/e01_two_fn_params_sites_ok.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "#78 item 2, part 2, clean twins: in c02, c06 and d02 no value changes `w` while `r` lives (they push to `k` or read `w`); in d04 the code takes `r` after the run of `x`; in e01 each site gives `x` and `y` values that change different places. The old pipeline gives its worst way of function arguments. The `ir` pipeline accepts each, on main too"
+signed_by = "review agent, #78 item 2 part 2 (independent): c02, c04, c06, d02, d04 clean by reading; oracle seeds 1-4 x workers 1,2,4: 12/12 clean on each; faulty near twins (c02x `{ k.push(3); w.clear() }`, c06x bad value at the outer site, d02x second value pushes `w`, d04x a second `x()` after `let r`) are rejected by the stage with W0301 and fault; e01 is the review's own program b03 (oracle clean), the false W0405 that the one-parameter rule of S-multi removes"
+stage = "#78 item 2"
+
+[[entry]]
+class = "sig"
+parts = ["pins", "raises"]
+files = ["tests/gate/probes/fixes/r0zrm-78i2b/*.wf"]
+reason = "#78 item 2, part 2: `main` gives code of a caller and a value to `mid`, or runs the code in a scope. The old inference runs the function arguments in its worst way (a `fork`), so it pins `main`, and it gives `raises` to each scope (class F19-SIG-RAISES). The `ir` inference has `pins` from the facts of the body and no `raises` for a scope, as on main for these forms. No check of a caller reads the parts (`main` has no caller)"
 stage = "#78 item 2"
 
 [[entry]]
