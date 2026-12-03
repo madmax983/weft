@@ -5811,11 +5811,17 @@ fn emit_apps(
         }
         if let Some(r) = &app.run {
             let mut r = r.clone();
+            // The nodes of the run: the references that are live after them
+            // are the references that the body keeps across the run
+            // (`RunOf::kept`, stage ALIASRUN, `super::kept_runs`).
+            r.nodes.push(main);
+            r.nodes.extend(nodes.ret);
             // A run of a value of the interface in a task: the body runs it
             // as a task (part `runs`, plan stage F19).
             if let Some((t, thread)) = em.in_task {
                 r.task = true;
                 r.in_task = true;
+                r.task_id = Some(t);
                 em.task_runs.push((t, r.param, r.capture, thread));
             } else {
                 // A run in a task of a scope of the maker (stage R0f).

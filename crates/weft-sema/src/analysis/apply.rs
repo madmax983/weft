@@ -110,6 +110,16 @@ pub struct Sigma {
     /// callee can keep them across the run, so the value must not change
     /// them through its environment (W0312).
     pub others: Vec<PlaceId>,
+    /// For a run that a callee does ([`RunKind::Run`]): the places that a
+    /// reference of the callee (or of a callee around it) keeps across the
+    /// run (`Run::kept`, stage ALIASRUN). A change of the value that makes
+    /// such a reference invalid is W0312 at the node.
+    pub kept: Vec<PlaceId>,
+    /// For a run that a callee does ([`RunKind::Run`]): the places that the
+    /// callee gives at each position of the run (`Run::by_arg`, stage
+    /// ALIASRUN), if they are known. A change through parameter `i` of the
+    /// value goes to the places of position `i` only.
+    pub by_arg: Option<Vec<Vec<PlaceId>>>,
     /// σ(`CaptureDeep(k)`) of a closure: what the references behind those
     /// point into at the run node.
     pub cap_deeps: Vec<Vec<PlaceId>>,
@@ -143,6 +153,152 @@ fn at_or_below(facts: &weft_facts::FnFacts, p: PlaceId, e: PlaceId) -> bool {
             return true;
         }
         at = facts.places.get(q.index()).and_then(|i| i.parent);
+    }
+    false
+}
+
+/// The check of `Summary::self_kept` of a closure at a node `n` that runs
+/// it (stage ALIASRUN): a change of the closure through one root and a live
+/// reference of it into another root, where σ gives both roots places that
+/// overlap. If the change can make the reference invalid
+/// ([`may_invalidate`]), the node gets `call_arg` of the place of the
+/// reference (root `roots::KEPT`) and `call_mut` of the change (root
+/// `roots::KEPT_CHANGE`): W0312.
+///
+/// With the positions of a run known (`Sigma::by_arg`), parameter `i` has
+/// the places of position `i` only.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn self_kept(cx: &mut Cx<'_>, n: NodeId, sum: &Summary, s: &Sigma) -> Result<(), AlphaError> {
+    for (m, k) in &sum.self_kept {
+        let ms = own_places(cx, s, m)?;
+        let ks = own_places(cx, s, k)?;
+        for &x in &ks {
+            let bad: Vec<PlaceId> = ms
+                .iter()
+                .copied()
+                .filter(|&q| may_invalidate(cx.facts, q, x))
+                .collect();
+            if bad.is_empty() {
+                continue;
+            }
+            if through_op_result(sum) {
+                kept_refusal();
+                continue;
+            }
+            cx.facts.call_arg.push((n, x, crate::roots::KEPT));
+            cx.facts
+                .call_mut
+                .extend(bad.iter().map(|&q| (n, q, crate::roots::KEPT_CHANGE)));
+        }
+    }
+    Ok(())
+}
+
+/// Why a program with a conflict of stage ALIASRUN goes to the old pipeline.
+///
+/// The value changes a place through the result of an operation of a
+/// caller (`through_op_result`). Its summary then has changes of its
+/// parameters that the result can name, also where the clause gives back
+/// another place (review probe r12 of ALIASRUN). The conflict can be a
+/// false one, so the node gets no row, and the program is in scope only if
+/// another error rejects it (`clause::note_pending`).
+pub const KEPT_CALLER_MUTS: &str =
+    "a function value that changes a place through the result of an operation, where a callee keeps a reference that the change can make invalid (stage ALIASRUN)";
+
+/// True if the value of summary `sum` changes a place through the result of
+/// an operation of a caller: the part `caller_muts`, or a change with the
+/// root `Caller` (the summary of a closure, review probe r12 of ALIASRUN).
+fn through_op_result(sum: &Summary) -> bool {
+    sum.caller_muts
+        || sum.muts.iter().any(|(p, _)| p.root == IRoot::Caller)
+        || sum.lends.iter().any(|p| p.root == IRoot::Caller)
+}
+
+/// Notes the refusal [`KEPT_CALLER_MUTS`].
+fn kept_refusal() {
+    super::clause::note_pending(crate::factgen::Unsupported {
+        group: crate::irbuild::scope::Group::C,
+        reason: KEPT_CALLER_MUTS.to_string(),
+    });
+}
+
+/// σ of `place`, where a `Param(i)` root has only the places of position `i`
+/// of the run if `Sigma::by_arg` is known (stage ALIASRUN).
+///
+/// # Errors
+///
+/// The errors of σ.
+fn own_places(cx: &mut Cx<'_>, s: &Sigma, place: &IPlace) -> Result<Vec<PlaceId>, AlphaError> {
+    let out = places(cx, s, place, Base::Args)?;
+    let (IRoot::Param(i), Some(by)) = (&place.root, s.by_arg.as_ref()) else {
+        return Ok(out);
+    };
+    let Some(own) = by.get(*i as usize) else {
+        return Ok(out);
+    };
+    let facts = &*cx.facts;
+    Ok(out
+        .into_iter()
+        .filter(|&p| {
+            own.iter().any(|&q| at_or_below(facts, p, q))
+                || !by.iter().flatten().any(|&q| at_or_below(facts, p, q))
+        })
+        .collect())
+}
+
+/// True if a change at fact place `m` can make a reference to fact place
+/// `x` invalid. These are the rules of W0301 (`invalidated_at` in
+/// `spec/weft.dl`) for a change and a reference that is not the reference
+/// of the change:
+///
+/// - `m` is a strict prefix of `x`, with an unstable step after the length
+///   of `m` (rule 3);
+/// - `x` is below a wildcard step whose base overlaps `m`;
+/// - `m` is below a wildcard step whose base is a strict prefix of `x`.
+///
+/// The test of `same_one` is not done: two places inside one one-place
+/// wildcard place count as places that can make each other invalid (a
+/// conservative result).
+pub(crate) fn may_invalidate(facts: &weft_facts::FnFacts, m: PlaceId, x: PlaceId) -> bool {
+    let (Some(pm), Some(px)) = (facts.places.get(m.index()), facts.places.get(x.index())) else {
+        return true;
+    };
+    if pm.root != px.root {
+        return false;
+    }
+    let (sm, sx) = (&pm.steps, &px.steps);
+    // The first `k` steps of `a` and `b` can name the same place.
+    let alias_to = |a: &[weft_facts::Step], b: &[weft_facts::Step], k: usize| {
+        k <= a.len()
+            && k <= b.len()
+            && a.iter()
+                .zip(b.iter())
+                .take(k)
+                .all(|(p, q)| weft_verified::places::step_alias(p, q))
+    };
+    // Rule 3: a strict prefix and an unstable step below it.
+    if sm.len() < sx.len()
+        && alias_to(sm, sx, sm.len())
+        && sx.iter().skip(sm.len()).any(|st| st.unstable)
+    {
+        return true;
+    }
+    // A wildcard step of `x` at index `k`: its base (the first `k` steps)
+    // overlaps `m`.
+    for (k, st) in sx.iter().enumerate() {
+        if weft_facts::is_wild_step(st) && alias_to(sm, sx, k.min(sm.len())) {
+            return true;
+        }
+    }
+    // A wildcard step of `m` at index `k`: its base is a strict prefix of
+    // `x`.
+    for (k, st) in sm.iter().enumerate() {
+        if weft_facts::is_wild_step(st) && k < sx.len() && alias_to(sm, sx, k) {
+            return true;
+        }
     }
     false
 }
@@ -1517,7 +1673,10 @@ pub fn main(
             cx.hx.caller_muts_at.insert(n);
         }
     }
+    // The places that the value changes at the node (stage ALIASRUN).
+    let mut writes: Vec<(PlaceId, Option<usize>)> = Vec::new();
     for &(p, idx) in &changed {
+        writes.push((p, sum.params.iter().position(|x| x.root == idx)));
         cx.facts.mutates_at.push((n, p));
         if item || run {
             let root = if in_env(cx.facts, p) {
@@ -1545,7 +1704,12 @@ pub fn main(
             }
             _ => Some(0),
         };
+        let pos = match l.root {
+            IRoot::Param(i) => usize::try_from(i).ok(),
+            _ => None,
+        };
         for p in places(cx, s, l, Base::Args)? {
+            writes.push((p, pos));
             cx.facts.lends_mut.push((n, p));
             // A place of a caller is no argument of the call: no alias
             // check (W0312) compares it.
@@ -1559,6 +1723,60 @@ pub fn main(
             }
         }
     }
+    // Stage ALIASRUN: a callee keeps a reference into each place of
+    // `kept` across the run. A change of the value that makes such a
+    // reference invalid (`may_invalidate`, the rules of W0301) is a change
+    // of a place that another argument points into: W0312, with the root
+    // `roots::KEPT` for the place of the reference. Only such places get a
+    // `call_arg`, so a change that leaves the reference valid (the place of
+    // the reference itself, or a stable step) is no error.
+    let shared = kind == RunKind::RunShared;
+    if (run || shared) && !s.kept.is_empty() {
+        // A change through parameter `i` of the value changes a place of
+        // position `i` of the run. With the positions known (`by_arg`), a
+        // change that is only in the places of other positions is not a
+        // change of the value (σ gives each parameter all the places).
+        let facts = &*cx.facts;
+        let through = |p: PlaceId, pos: Option<usize>| -> bool {
+            let (Some(by), Some(i)) = (s.by_arg.as_ref(), pos) else {
+                return true;
+            };
+            let Some(own) = by.get(i) else {
+                return true;
+            };
+            own.iter().any(|&q| at_or_below(facts, p, q))
+                || !by.iter().flatten().any(|&q| at_or_below(facts, p, q))
+        };
+        let writes: Vec<PlaceId> = writes
+            .iter()
+            .filter(|&&(p, pos)| through(p, pos))
+            .map(|&(p, _)| p)
+            .collect();
+        for &x in &s.kept {
+            let bad: Vec<PlaceId> = writes
+                .iter()
+                .copied()
+                .filter(|&m| may_invalidate(cx.facts, m, x))
+                .collect();
+            if bad.is_empty() {
+                continue;
+            }
+            if through_op_result(sum) {
+                kept_refusal();
+                continue;
+            }
+            cx.facts.call_arg.push((n, x, crate::roots::KEPT));
+            // A run at the `Main` node of the call has no `call_mut` of the
+            // value (the check of the call is there): the change gets one
+            // with a root of its own.
+            if shared {
+                cx.facts
+                    .call_mut
+                    .extend(bad.iter().map(|&m| (n, m, crate::roots::KEPT_CHANGE)));
+            }
+        }
+    }
+    self_kept(cx, n, sum, s)?;
     if !acts {
         // The root handlers serve the effects of an `on abort` function:
         // no effect leaves the code that aborts, and no clause resumes it.
@@ -1680,3 +1898,56 @@ pub(crate) fn check_args(
 
 /// The result of a check.
 type R = Result<(), AlphaError>;
+
+#[cfg(test)]
+mod kept_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::may_invalidate;
+    use weft_facts::{FnFacts, RootKind, Step, StepKind};
+
+    const ELEM: Step = Step {
+        kind: StepKind::Elem,
+        unstable: true,
+    };
+    const FIELD: Step = Step {
+        kind: StepKind::Field { id: 0 },
+        unstable: false,
+    };
+
+    /// A change of a vector makes a reference into an element invalid
+    /// (rule 3 of W0301), and a reference to the vector itself stays valid.
+    #[test]
+    fn a_change_above_an_unstable_step_makes_the_reference_invalid() {
+        let mut f = FnFacts::default();
+        let w = f.add_root("w", RootKind::Local);
+        let e = f.child(w, ELEM, "[]");
+        assert!(may_invalidate(&f, w, e));
+        assert!(!may_invalidate(&f, w, w));
+        assert!(!may_invalidate(&f, e, w));
+    }
+
+    /// A change above a stable step only (a field) leaves the reference
+    /// valid, and a place of another root is never invalid.
+    #[test]
+    fn stable_steps_and_other_roots_keep_the_reference_valid() {
+        let mut f = FnFacts::default();
+        let w = f.add_root("w", RootKind::Local);
+        let x = f.add_root("x", RootKind::Local);
+        let fld = f.child(w, FIELD, ".a");
+        let xe = f.child(x, ELEM, "[]");
+        assert!(!may_invalidate(&f, w, fld));
+        assert!(!may_invalidate(&f, w, xe));
+    }
+
+    /// A reference below a wildcard step is invalid after a change that
+    /// overlaps the base of the wildcard.
+    #[test]
+    fn a_wildcard_reference_is_invalid_after_a_change_of_its_base() {
+        let mut f = FnFacts::default();
+        let w = f.add_root("w", RootKind::Local);
+        let wild = f.wildcard(w);
+        let e = f.child(w, ELEM, "[]");
+        assert!(may_invalidate(&f, e, wild));
+        assert!(may_invalidate(&f, w, wild));
+    }
+}
