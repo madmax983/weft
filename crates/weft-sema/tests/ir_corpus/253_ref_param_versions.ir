@@ -1,0 +1,172 @@
+fn f0 pick(&Vec<u64>, &Vec<u64>) -> (): b0
+fn f1 pick_on_one_path(&Vec<u64>, &Vec<u64>, bool) -> (): b1
+fn f2 main() -> (): b2
+fn f3 Vec.new<T0>() -> Vec<T0> / (): extern
+fn f4 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+cap_env e0
+
+body b0: fn pick; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `a`)
+  _2: &Vec<u64> (Param(1) `b`)
+  _3: &u64 (User `r`)
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: &u64 (Temp(Operand))
+  _7: usize (Temp(Operand))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1), copy _4)
+    _3 = &(*_1)[_4]
+    Dead(_4)
+    Live(_5)
+    Print(copy _3)
+    _5 = const ()
+    Dead(_5)
+    Live(_6)
+    Live(_7)
+    _7 = const 0usize
+    Bounds((*_2), copy _7)
+    _6 = &(*_2)[_7]
+    _3 = move _6
+    Dead(_7)
+    Dead(_6)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn pick_on_one_path; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `a`)
+  _2: &Vec<u64> (Param(1) `b`)
+  _3: bool (Param(2) `c`)
+  _4: &u64 (User `r`)
+  _5: usize (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: &u64 (Temp(Operand))
+  _8: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*_1), copy _5)
+    _4 = &(*_1)[_5]
+    Dead(_5)
+    Live(_6)
+    switch copy _3 -> [1: bb1, otherwise: bb2]
+  bb1:
+    Live(_7)
+    Live(_8)
+    _8 = const 0usize
+    Bounds((*_2), copy _8)
+    _7 = &(*_2)[_8]
+    _4 = move _7
+    Dead(_8)
+    Dead(_7)
+    _6 = const ()
+    Goto(bb3)
+  bb2:
+    _6 = const ()
+    Goto(bb3)
+  bb3:
+    Dead(_6)
+    Print(copy _4)
+    _0 = const ()
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindExit
+
+body b2: fn main; cap_env e0; unwind_exit bb15
+  _0: () (Return)
+  _1: Vec<u64> (User `v`)
+  _2: () (Temp(Discarded))
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: Vec<u64> (User `w`)
+  _5: () (Temp(Discarded))
+  _6: &Vec<u64> (Temp(Receiver))
+  _7: () (Temp(Discarded))
+  _8: &Vec<u64> (Temp(Operand))
+  _9: &Vec<u64> (Temp(Operand))
+  _10: &Vec<u64> (Temp(Operand))
+  _11: &Vec<u64> (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = call Vec.new<u64>() / e0 -> [bb1]
+  bb1:
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    _2 = call Vec.push<u64>(move _3, const 1u64) / e0 -> [bb2]
+  bb2:
+    Dead(_3)
+    Dead(_2)
+    Live(_4)
+    _4 = call Vec.new<u64>() / e0 -> [bb3]
+  bb3:
+    Live(_5)
+    Live(_6)
+    _6 = &_4
+    _5 = call Vec.push<u64>(move _6, const 2u64) / e0 -> [bb4]
+  bb4:
+    Dead(_6)
+    Dead(_5)
+    Live(_7)
+    Live(_8)
+    _8 = &_1
+    Live(_9)
+    _9 = &_4
+    _7 = call pick(move _8, move _9) / e0 -> [bb5, unwind: bb9]
+  bb5:
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Live(_10)
+    _10 = &_1
+    Live(_11)
+    _11 = &_4
+    _0 = call pick_on_one_path(move _10, move _11, const true) / e0 -> [bb6, unwind: bb7]
+  bb6:
+    Dead(_4)
+    Dead(_1)
+    Dead(_11)
+    Dead(_10)
+    Return
+  bb7 (cleanup):
+    Dead(_11)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_10)
+    Goto(bb12)
+  bb9 (cleanup):
+    Dead(_9)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_8)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_7)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_0)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindExit

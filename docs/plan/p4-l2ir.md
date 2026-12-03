@@ -97,7 +97,7 @@ fragment; part 2 adds the end of a version (the `unb` of L2 covers it).
   and `thm_ir_w0301_no_ub`, the vacuity examples and the mutation rows. No glue.
 - **Part 2:** the glue in sema and the corpus test with the coverage. The end of a
   version moved to part 3.
-- **Part 3:** a larger fragment: the end of a version, frees (needs B1+ of P5),
+- **Part 3:** a larger fragment: parameters and the end of a version (done), frees (needs B1+ of P5),
   closures (needs P8).
 
 ## Part 2 as built
@@ -107,7 +107,7 @@ binds a reference gets its instruction from its IR statement (`NodeKey`):
 
 | IR statement | Mirror |
 | --- | --- |
-| the entry node, for a reference parameter | `Borrow` of the root of its place (the place must be the root) |
+| the entry node, for a reference parameter | `Borrow` of the root of its place (part 3: bound in the start state, see below) |
 | `dst = &x`, `x` a local | `Borrow` of the root of `x` |
 | `dst = &(*s)[i]` | `Child { src: s, label: 0 }` |
 | `dst = &(*s).f[i]` | `Child { src: s, label: f }` |
@@ -144,6 +144,28 @@ The end of a version stays for part 3.
 No call in the fragment has a mutable argument above the group of a reference: the
 corpus changes places through effects (`mut(w.entities)`), not through `&mut`
 arguments. Rule 3 at a call is proved, but the corpus does not reach it yet.
+
+## Part 3 as built (first step)
+
+- **Parameters.** `EmbedBody::params` are the reference parameters. B1 binds them in the
+  start state (`embed_ss0`), so a body with more than one reference parameter is in the
+  fragment. The check needs no edge into node 0 (the fact generator makes the entry node
+  `n0` with no predecessor). The glue takes as parameters the kills at the entry node
+  whose local is a parameter of the body; another kill there is out of the fragment.
+- **The end of a version.** `spec_facts_ok` no longer needs each checker kill to be a
+  binding. A kill of a variable that the instruction does not bind is an end
+  (`spec_ends`): `spec_bound_ok` makes `unb` hold at that node, so no node uses the old
+  version before a new binding. The checker can then stop its fixpoint there:
+  `lemma_embed_lfp` proves that the B1 fixpoint is in the checker fixpoint or in `unb`.
+  The glue gives a binding statement the version whose group fits the instruction; each
+  other kill must be a version of a local with more than one version.
+- Link 359 verified; mutations e4 and e5 caught. Corpus 253 has the versions of a
+  reference local in a body with reference parameters; the test needs at least 2
+  components with an end. Coverage: 1057 of 2879 components (278 with references).
+
+The rest of part 3: places that are not group paths (a field with no elements, 259),
+joins (103), `&v[i]` of a local (60, B1 has no borrow of a path), the `Ret` node of a
+call, and closures, clauses and handled bodies (1225).
 
 ## Limits
 

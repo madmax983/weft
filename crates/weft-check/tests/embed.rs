@@ -44,16 +44,42 @@ fn invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
         .collect()
 }
 
-/// Adds a binding of variable 0 at the first node that binds nothing. The
-/// instruction there does not bind it.
-fn add_a_false_binding(m: &mut EmbedBody) -> bool {
-    if m.groups.is_empty() {
-        return false;
+/// The variable that the instruction binds.
+const fn bound(i: &EmbedInstr) -> Option<usize> {
+    match i {
+        EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::Child { dst, .. }
+        | EmbedInstr::Copy { dst, .. } => Some(*dst),
+        _ => None,
     }
-    for node in &mut m.nodes {
-        if node.kill.is_empty() {
-            node.kill.push(0);
-            return true;
+}
+
+/// The variables that the instruction uses.
+fn used(i: &EmbedInstr) -> Vec<usize> {
+    match i {
+        EmbedInstr::Call { args } => args.iter().map(|a| a.0).collect(),
+        EmbedInstr::Child { src, .. }
+        | EmbedInstr::Copy { src, .. }
+        | EmbedInstr::Read { src }
+        | EmbedInstr::Write { src } => vec![*src],
+        _ => Vec::new(),
+    }
+}
+
+/// Adds a false end: a kill of variable `v` at a node (not the entry, where
+/// the kill of a parameter is allowed) before a node that uses `v`, where
+/// the node does not bind `v`. Then `v` is unbound at the
+/// use.
+fn add_a_false_end(m: &mut EmbedBody) -> bool {
+    for q in 0..m.nodes.len() {
+        for v in used(&m.nodes[q].instr) {
+            let pred = (0..m.nodes.len()).find(|&p| {
+                p != 0 && m.nodes[p].succs.contains(&q) && bound(&m.nodes[p].instr) != Some(v)
+            });
+            if let Some(p) = pred {
+                m.nodes[p].kill.push(v);
+                return true;
+            }
         }
     }
     false
@@ -111,7 +137,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         .filter(|p| p.extension().is_some_and(|x| x == "wf"))
         .collect();
     paths.sort();
-    let (mut all, mut inside, mut with_refs) = (0usize, 0usize, 0usize);
+    let (mut all, mut inside, mut with_refs, mut with_ends) = (0usize, 0usize, 0usize, 0usize);
     let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut failures = Vec::new();
     // (mutations made, mutations caught).
@@ -143,6 +169,12 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 Ok(m) => {
                     inside += 1;
                     with_refs += usize::from(!m.groups.is_empty());
+                    with_ends += usize::from(
+                        m.nodes
+                            .iter()
+                            .skip(1)
+                            .any(|d| d.kill.iter().any(|&v| bound(&d.instr) != Some(v))),
+                    );
                     let errs = embed_errors(&m);
                     if !errs.is_empty() {
                         failures.push(format!("{name}: `{}`: {errs:?}", comp.facts.name));
@@ -153,7 +185,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                             .expect("the mirror is the same")
                     };
                     let mut m = m;
-                    if add_a_false_binding(&mut m) {
+                    if add_a_false_end(&mut m) {
                         killed.0 += 1;
                         killed.1 += usize::from(!embed_errors(&m).is_empty());
                     }
@@ -171,17 +203,20 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
             }
         }
     }
-    eprintln!("{inside} of {all} components in the fragment ({with_refs} with references)");
+    eprintln!(
+        "{inside} of {all} components in the fragment ({with_refs} with references, \
+         {with_ends} with the end of a version)"
+    );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
     }
     eprintln!(
-        "mutations caught: {} of {} false bindings, {} of {} dropped uses, {} of {} dropped invalidations",
+        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped invalidations",
         killed.1, killed.0, used.1, used.0, gens.1, gens.0
     );
     assert_eq!(
         killed.0, killed.1,
-        "a false binding that the check does not see"
+        "a false end that the check does not see"
     );
     assert_eq!(used.0, used.1, "a dropped use that the check does not see");
     assert_eq!(
@@ -194,7 +229,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "the embedding check fails:\n{}",
         failures.join("\n")
     );
-    assert!(inside > 900, "only {inside} components in the fragment");
+    assert!(inside > 1000, "only {inside} components in the fragment");
     assert!(
         with_refs > 200,
         "only {with_refs} components with references"
