@@ -205,6 +205,15 @@ and plan stage R4 removes it.
   clause frame first. The engine differential of the gate records this difference
   (ledger class `unwind-order`).
 
+## The AST compiler is gone (plan stage R4)
+
+Plan stage R4 removed the AST compiler (`compile.rs`), `Engine` and `--engine`. The
+interpreter compiles only the core IR. A program with a body that has no IR (a type
+error, an error in a declaration, W0303) does not run: the run stops with the error
+"not run: the program has no IR". Before R4 the AST compiler ran these programs. The
+checker rejects each of them, so no program that the checker accepts changes. The text
+above that names the AST engine records the state before R4.
+
 ## Consequences
 
 - The interpreter demonstrates the runtime design. It does not measure task density or

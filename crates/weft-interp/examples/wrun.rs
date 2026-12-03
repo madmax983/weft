@@ -42,7 +42,14 @@ fn main() {
             }
         }
     } else {
-        for t in weft_interp::run_tests(&checked, &opts) {
+        let tests = match weft_interp::run_tests(&checked, &opts) {
+            Ok(tests) => tests,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return;
+            }
+        };
+        for t in tests {
             print!("{}", t.outcome.stdout);
             println!(
                 "test {}: {}",

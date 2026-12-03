@@ -617,7 +617,7 @@ impl Heap {
     /// The walk does not go into a kept cell of a closure (the cell of a
     /// variable: a frame owns it, or it is shared), into a cell of a capture
     /// that the closure moved, or into an `Rc` object. A copy of a frame
-    /// shares these cells, as on the AST engine.
+    /// shares these cells.
     pub fn owned_cells(&self, v: &Value, out: &mut Vec<CellId>) {
         let mut work = vec![v];
         while let Some(v) = work.pop() {

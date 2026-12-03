@@ -35,11 +35,12 @@ flowchart LR
 | interpreter on the IR | `crates/weft-interp/src/compile_ir.rs` |
 
 Plan stage R3 removed the old fact pipeline (`--facts=old`). The old lowering
-(`crates/weft-sema/src/body/`) still gives the types and the THIR tables. `--engine=ast`
-(the AST compiler of the interpreter, `crates/weft-interp/src/compile.rs`) stays until
-plan stage R4. The checker refuses a program that the `ir` pipeline does not cover (a
-body that the analysis does not support, `irbuild/scope.rs`, or a construct with no
-full facts) with W0708 (ADR 0016), and `weft check` writes a note.
+(`crates/weft-sema/src/body/`) still gives the types and the THIR tables. Plan stage
+R4 removed the AST compiler of the interpreter (`compile.rs`) and `--engine`: the
+interpreter runs only the IR, and a program with a body that has no IR does not run.
+The checker refuses a program that the `ir` pipeline does not cover (a body that the
+analysis does not support, `irbuild/scope.rs`, or a construct with no full facts) with
+W0708 (ADR 0016), and `weft check` writes a note.
 
 The sections below that name `body/` describe the old lowering. The rules of the spec,
 the checker and the facts schema are the same in both pipelines.
@@ -199,7 +200,7 @@ handler (`Held::Cap`) or a mark, such as `Held::Nonportable`, `Held::NotMany` or
 | --- | --- |
 | `weft check` | load (file or package, with the module files of each unit, ADR 0015) → sema → checker and, for a package, dependency authority (W0901, W0902) → diagnostics; `--explain` adds the spec derivations, each with the diagnostic that reports its fact |
 | `weft agree` | load → sema → checker and spec → compare the violation sets, and the evidence of W0301 and W0405 with the derivations of the spec (`weft_check::evidence`) |
-| `weft run`, `weft test` | load → sema → checker → refuse on errors (unless `--unchecked`) → interpreter (the IR engine; `--engine=ast` for the AST compiler) |
+| `weft run`, `weft test` | load → sema → checker → refuse on errors (unless `--unchecked`) → interpreter (the IR engine; a program with a body that has no IR does not run) |
 | `weft deps` | load → sema → dependency authority (W0901, W0902) |
 
 Authority names only the standard effects: a user effect of a dependency needs a
@@ -313,4 +314,4 @@ meaning, and it is not done yet.
 
 The core IR is the default pipeline from plan stage C3. See ADR 0012, `docs/ir.md` and
 `docs/plan/core-ir.md`. Plan stages R1 to R5 remove the old lowering
-(`crates/weft-sema/src/body/`) and the AST compiler of the interpreter.
+(`crates/weft-sema/src/body/`) and the AST compiler of the interpreter (R4: done).

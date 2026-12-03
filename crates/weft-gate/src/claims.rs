@@ -422,10 +422,7 @@ impl IrPipeline for NoIrPipeline {
 /// cache has no verdict for the program.
 pub fn ir_oracle_verdict(repo: &Path, repro: &str) -> Result<OracleVerdict, String> {
     use sha2::{Digest as _, Sha256};
-    let engine = crate::oracle::Engine::Ir;
-    let file = repo
-        .join("tests/gate")
-        .join(crate::oracle::cache_name(engine));
+    let file = repo.join("tests/gate").join(crate::oracle::CACHE_NAME);
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let cache = crate::oracle::Cache::from_tsv(&text).map_err(|e| e.to_string())?;
     let interp = crate::oracle::interp_hash(repo).map_err(|e| e.to_string())?;
@@ -437,11 +434,11 @@ pub fn ir_oracle_verdict(repo: &Path, repro: &str) -> Result<OracleVerdict, Stri
         crate::manifest::hex(&Sha256::digest(&bytes))
     };
     cache
-        .get(&hash, engine, &interp)
+        .get(&hash, &interp)
         .map(|r| r.verdict)
         .ok_or_else(|| {
             format!(
-                "`{}` has no verdict for {repro} with the interpreter hash {interp}: run `cargo run -p weft-gate --release -- oracle --engine ir --tier 1`",
+                "`{}` has no verdict for {repro} with the interpreter hash {interp}: run `cargo run -p weft-gate --release -- oracle --tier 1`",
                 file.display()
             )
         })

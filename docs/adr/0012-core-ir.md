@@ -229,7 +229,8 @@ sections of the specification.
   L3. We change the interpreter instead; no user program depends on this order.
 - **Delete `compile.rs` when the interpreter first runs the IR (machine S3a).** Then the
   old checker checks a different compiler for months, and nothing is left to compare with
-  during the review rounds. We keep `--engine=ast` until the removal stages.
+  during the review rounds. We keep `--engine=ast` until the removal stages (plan stage
+  R4 removed it).
 - **Reference versions in the migration (MIR D8).** They make `points_into`
   flow-sensitive with no spec change, but they add variables and need the `Copy` rule.
   They come after the removal (track P), before the link step L2-IR.

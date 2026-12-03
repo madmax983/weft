@@ -677,61 +677,46 @@ fn run_takes_seed_and_workers() {
 }
 
 #[test]
-fn run_and_test_take_an_engine() {
-    // `root_handlers.wf` uses only the construct groups A and B: the IR
-    // engine runs it.
+fn run_and_test_use_the_ir_engine() {
     let path = format!("{INTERP}/root_handlers.wf");
-    for engine in ["--engine=ir", "--engine=ast"] {
-        let out = cmd(&["run", engine, &path]);
-        assert_eq!(out.code, 1, "{engine}");
-        assert_eq!(out.text, "rollback 3\n", "{engine}");
-        assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
-    }
-    let out = cmd(&["run", "--engine", "ir", &path]);
+    let out = cmd(&["run", &path]);
+    assert_eq!(out.code, 1);
     assert_eq!(out.text, "rollback 3\n");
     // A program with a handler runs on the IR engine (plan stage I3).
-    let out = cmd(&["run", "--engine=ir", &format!("{INTERP}/effects_log.wf")]);
+    let out = cmd(&["run", &format!("{INTERP}/effects_log.wf")]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(out.text, "stepped 1 hp=9\nstepped 2 hp=19\n");
-    assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
     // A program with a scope runs on the IR engine (plan stage I4).
-    let out = cmd(&["run", "--engine=ir", &format!("{INTERP}/scope_join.wf")]);
+    let out = cmd(&["run", &format!("{INTERP}/scope_join.wf")]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(out.text, "a\nc\nb\n6\n");
-    assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
-    // A program with a body that has no IR (W0303) falls back to the AST
-    // compiler, and says so.
-    let out = cmd(&[
-        "run",
-        "--engine=ir",
-        "--unchecked",
-        "tests/programs/12_aliasing.wf",
-    ]);
-    assert!(
-        out.stderr
-            .contains("\nnote: --engine=ir: the AST compiler runs the program: `steal` has no IR"),
-        "{}",
-        out.stderr
-    );
-    let out = cmd(&["test", "--engine=ir", &format!("{INTERP}/int_width.wf")]);
+    // A program with a body that has no IR (W0303) does not run (plan stage
+    // R4 removed the AST engine), and the error tells why.
+    for command in ["run", "test"] {
+        let out = cmd(&[command, "--unchecked", "tests/programs/12_aliasing.wf"]);
+        assert_eq!(out.code, 1, "{command}");
+        assert!(
+            out.stderr
+                .contains("error: not run: the program has no IR: `steal` has no IR"),
+            "{command}: {}",
+            out.stderr
+        );
+    }
+    let out = cmd(&["test", &format!("{INTERP}/int_width.wf")]);
     assert_eq!(out.code, 1);
     assert!(
         out.text.contains("test values that fit: ok"),
         "{}",
         out.text
     );
-    assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
+    // Plan stage R4 removed `--engine`.
     assert_eq!(
-        usage_error(&["run", "--engine=jit", &path]),
-        "--engine needs `ast` or `ir`, found `jit`"
+        usage_error(&["run", "--engine=ast", &path]),
+        "unknown option `--engine=ast`"
     );
     assert_eq!(
-        usage_error(&["run", "--engine"]),
-        "--engine needs `ast` or `ir`"
-    );
-    assert_eq!(
-        usage_error(&["check", "--engine=ir", &path]),
-        "`check` does not take --engine; see `weft help`"
+        usage_error(&["run", "--engine", "ir", &path]),
+        "unknown option `--engine`"
     );
 }
 
@@ -1262,20 +1247,14 @@ fn a_branch_temporary_ends_before_the_join() {
     assert!(out.text.contains("error[W0301]"), "{}", out.text);
 }
 
-/// Plan stage C3: the IR engine is the default of `run`, and `--engine=ast`
-/// still runs the AST compiler. The IR reads a place operand where it is
-/// written (choice A, `docs/ir.md` 5.1.1): `x + { x = 5; 1 }` gives 2 on
-/// the IR engine and 6 on the AST engine.
+/// The IR reads a place operand where it is written (choice A, `docs/ir.md`
+/// 5.1.1): `x + { x = 5; 1 }` gives 2.
 #[test]
-fn the_ir_engine_is_the_default_and_engine_ast_still_works() {
+fn the_ir_reads_a_place_operand_where_it_is_written() {
     let path = "tests/gate/probes/ir/probes/p1_late_operand.wf";
-    let default = cmd(&["run", path]);
-    assert_eq!(default.code, 0, "{}", default.stderr);
-    assert_eq!(default.text, "2\n");
-    assert_eq!(cmd(&["run", "--engine=ir", path]), default);
-    let ast = cmd(&["run", "--engine=ast", path]);
-    assert_eq!(ast.code, 0, "{}", ast.stderr);
-    assert_eq!(ast.text, "6\n");
+    let out = cmd(&["run", path]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.text, "2\n");
 }
 
 /// `check --reasons` for a program that the view of the copies of the

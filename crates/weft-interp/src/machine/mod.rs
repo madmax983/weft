@@ -49,10 +49,6 @@ pub struct CodeFrame {
     pub stack: Vec<Value>,
     /// Temporary cells of the current statements.
     pub temps: Vec<CellId>,
-    /// The temporary count at the start of each open statement.
-    pub marks: Vec<usize>,
-    /// Stack and mark heights at the start of each open loop.
-    pub loops: Vec<(usize, usize)>,
     /// The lexical handlers.
     pub henv: HEnv,
     /// The handlers of the frame at the entry of each open copy region, the
@@ -172,9 +168,6 @@ pub enum Frame {
 
 /// An index into the simulations of a run.
 pub type SimId = usize;
-
-/// The number of simulated workers of `sim.run` when the call gives none.
-pub const SIM_WORKERS: usize = 4;
 
 /// A simulation: the root handlers that `sim.run` gives its body (ADR 0010).
 ///
@@ -416,7 +409,10 @@ impl<'r, 'a> Machine<'r, 'a> {
                     None,
                 )
             }
-            (None, true) => (None, Some("the AST compiler runs the program".to_string())),
+            (None, true) => (
+                None,
+                Some("the run has no facts of the `ir` pipeline".to_string()),
+            ),
             _ => (None, None),
         };
         Self {
@@ -468,7 +464,6 @@ impl<'r, 'a> Machine<'r, 'a> {
             trace: self.trace.clone(),
             leaked_rc: self.heap.leaked_rc(),
             blocking_calls: self.blocking_calls,
-            fallback: None,
             ir_trace: self.ir_trace.clone(),
             fact_oracle: self.opts.fact_oracle.then(|| {
                 self.facts.as_ref().map_or_else(
@@ -577,8 +572,6 @@ impl<'r, 'a> Machine<'r, 'a> {
             owned: Vec::new(),
             stack: Vec::new(),
             temps: Vec::new(),
-            marks: Vec::new(),
-            loops: Vec::new(),
             henv,
             saved_henv: None,
             chain: None,

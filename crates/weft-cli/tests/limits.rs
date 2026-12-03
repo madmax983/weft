@@ -587,7 +587,8 @@ fn the_library_has_its_own_stack() {
                 assert!(a.is_ok(), "{name}: analysis");
                 let checked = weft_check::check_source("deep.wf", &src, Options::default());
                 let tests = weft_interp::run_tests(&checked, &RunOptions::default());
-                assert!(tests.is_empty(), "{name}: tests");
+                // A deep program with no IR does not run its tests.
+                assert!(tests.map_or(true, |t| t.is_empty()), "{name}: tests");
                 if !checked.ok() {
                     return Ok(String::new());
                 }
