@@ -858,6 +858,9 @@ pub struct Emitted {
     /// The `lends_mut` of the summaries that the entry body applies and that
     /// a caller does not apply again (`templates::Em::own_lends`).
     pub own_lends: Vec<(weft_facts::NodeId, PlaceId)>,
+    /// The nodes that perform an effect only for the row (issue #187,
+    /// `Handlers::row_only_at`).
+    pub row_only_at: std::collections::BTreeSet<(weft_facts::NodeId, String)>,
     /// A call of the entry body applies a summary with the part
     /// `caller_muts` and passes it on (stage R0h fix,
     /// `Handlers::caller_muts_at`).
@@ -1593,6 +1596,7 @@ pub fn emit_parts(
         // their own.
         code_unknown: code_unknown || hx.clause_unknown || !hx.unknown_runs_at.is_empty(),
         own_lends,
+        row_only_at: hx.row_only_at.clone(),
         caller_muts: hx.caller_muts_at.iter().any(|n| n.index() < entry_nodes),
         made: unions.remove(&entry).map(|mut u| {
             if let Some(l) = &last {
@@ -2750,6 +2754,7 @@ fn closure_summary(
             rebind_nodes: &rebind_nodes,
             cap_performs: &hx.cap_performs,
             cap_callers: &hx.cap_callers,
+            row_only_at: &hx.row_only_at,
             joins: &joins,
             abort_joins: &abort_joins,
             then_runs: &closure_then,
@@ -3180,6 +3185,7 @@ fn merge_handlers(
     into.w0314_bodies.append(&mut from.w0314_bodies);
     into.cap_performs.append(&mut from.cap_performs);
     into.cap_callers.append(&mut from.cap_callers);
+    into.row_only_at.append(&mut from.row_only_at);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
     into.cap_runs.append(&mut from.cap_runs);

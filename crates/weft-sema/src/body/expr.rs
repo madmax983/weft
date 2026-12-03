@@ -495,7 +495,10 @@ impl Lower<'_> {
                 .map(|p| super::subst(&p.ty, &targs))
                 .collect(),
             ret: super::subst(&sig.ret, &targs),
-            effects: Some(effects::close(&sig.effects.named).into_iter().collect()),
+            // The first lowering does not know the row of an item that
+            // states none (`crate::rows`).
+            effects: (sig.declared || !self.open_item_rows)
+                .then(|| effects::close(&sig.effects.named).into_iter().collect()),
             summary: None,
             item: Some(f),
         }));

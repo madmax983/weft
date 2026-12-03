@@ -1864,7 +1864,12 @@ pub fn main(
     }
     for pf in &sum.performs {
         match pf.cap {
-            CapIface::Row => cx.facts.escapes_at.push((n, pf.effect.clone())),
+            CapIface::Row => {
+                cx.facts.escapes_at.push((n, pf.effect.clone()));
+                if sum.row_only.contains(&pf.effect) {
+                    cx.hx.row_only_at.insert((n, pf.effect.clone()));
+                }
+            }
             // A perform through a captured capability of a local handler:
             // the node runs the clause of the handler (plan stage F16,
             // `clause::call_clauses`); the effect does not leave the body.
