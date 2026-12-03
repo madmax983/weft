@@ -1,0 +1,108 @@
+# Track P stage P4: L2-IR (design)
+
+The row of plan track P (`docs/plan/core-ir.md`, section 6): "The embedding of
+`ir §9.1` with the two-node call; `facts(ir) == link_facts(embed(ir))` for the B1
+relations, with versions. Exit: `proofs/verify-all.sh`; the hypotheses `facts_ok`,
+`bound_before_use`, `no_gen_kill` become lemmas for the fragment."
+
+## What exists
+
+- L2 (`proofs/link/src/dataflow_link.rs`) proves `thm_w0301_no_ub` on a B1 CFG. The
+  facts of the checker are spec functions of the CFG (`binds`, `uses`,
+  `invalidated_at`, the static groups `g`). The theorem has three hypotheses on the
+  facts: `facts_ok`, `bound_before_use` and (for exactness) `no_gen_kill`.
+- Today only tests check the hypotheses: `crates/weft-check/tests/hypotheses.rs` runs
+  the Datalog lints of `proofs/link/lints/` on the clean bodies of the corpus.
+- P2 put the reference rules of the templates into verified code
+  (`weft_verified::factgen`). P3 checks the IR rules V1 to V12 with verified code on a
+  mirror of each body (translation validation: unverified glue builds the mirror,
+  verified code checks it, and its postcondition is exact).
+
+## The approach: translation validation of the facts
+
+P4 takes the approach of P3. The fact generator is about 47 000 lines of unverified
+code, so a proof that it gives the B1 facts for each program is not practical. A
+verified check proves the result for each body that the checker sees:
+
+1. **The mirror** (`weft_verified::ir_embed`, exec types). A small CFG: one node for
+   each fact node of a component, with the `cfg_edge` successors, and one
+   instruction from the table of `ir §9.1`:
+
+   | Mirror | Source | B1 |
+   | --- | --- | --- |
+   | `Borrow { dst, x }` | `dst = &x`, `x` a local with no reference | `Borrow` |
+   | `Child { dst, src, label }` | `dst = &(*src).f[i]` | `Child` |
+   | `Copy { dst, src }` | `dst = copy src`, the `Ret` of a call that returns an argument | `Copy` |
+   | `Read { src }`, `Write { src }` | a read or a write of a scalar through `src` | `Read`, `Write` |
+   | `Call { args }` | the `Main` node of a call; `is_mut` from `muts` | `Call { args, ret: None }` |
+   | `Nop` | a node that touches no reference of the fragment | `Call { args: [], ret: None }` |
+
+   The two-node call of `ir §9.1`: the `Main` node never binds, and the `Ret` node is a
+   `Copy` or a `Child`. A `Call` with no arguments touches nothing (B1: a callee
+   touches only what it reaches from its mutable arguments), so `Nop` needs no new B1
+   instruction.
+
+   The mirror also has the facts of the body for the reference variables of the
+   fragment: `rebound_at`, `uses`, `mutates_at` (as groups) and the one place of each
+   variable (`points_into`, as a group).
+
+2. **The check** (`weft_verified::ir_embed::embed_errors`, verified). Its result is
+   empty exactly when `spec_embed_ok` holds:
+   - the facts are the facts of the instructions: `rebound_at(v, n)` iff the
+     instruction at `n` binds `v`; `uses(v, n)` iff it uses `v`; the groups of
+     `mutates_at(n, _)` are the groups of the mutable arguments of a `Call`;
+   - the groups are the groups of the bindings (`instr_groups_ok` on the mirror);
+   - `no_gen_kill`: no node binds a variable and also mutates a group that
+     invalidates it (true by the two-node call, but checked);
+   - `bound_before_use`: the check computes `unb` (the nodes where a variable can be
+     unbound: from the entry, along the edges of nodes that do not bind it) and finds
+     no use there.
+
+3. **The link** (`proofs/link/src/embed_link.rs`, new). `spec_embed(m) -> Cfg` maps
+   the mirror to a B1 CFG. Lemmas: `spec_embed_ok(m)` implies `facts_ok`,
+   `bound_before_use` (with the `unb` of the check) and `no_gen_kill` on
+   `spec_embed(m)`, and the checker facts of the mirror are the spec facts of
+   `spec_embed(m)`. Then `thm_ir_w0301_no_ub`: if the check passes and W0301 accepts
+   the body, no run of `spec_embed(m)` has UB.
+
+4. **The glue** (`weft_sema`, unverified). For each body of the fragment, build the
+   mirror from the IR statements of the fact nodes (`NodeKey`) and from the facts,
+   and run the check. A body is in the fragment if each fact node maps to a mirror
+   instruction and each place of a reference variable maps to a group.
+   `crates/weft-sema/tests/embed.rs` runs it on the corpus: each body in the fragment
+   passes, and the test prints the coverage (bodies in the fragment, of all bodies).
+
+## Groups
+
+A B1 group is a root local and a path of labels. `gsteps` gives its weft steps: label
+`l` is `.l[]` (the field that holds the elements, then the elements). A fact place maps
+to a group when its steps are pairs (`Field { id }`, `Elem`); a place whose first step
+is `Elem` (the elements of a collection local, such as `v[]`) maps to label 0 first.
+A root is either a collection or a struct, so label 0 of a collection does not meet a
+field 0. Lemma `lemma_grp_invalidates` (L1) gives rule 3 on these groups.
+
+## Versions
+
+With P1 each new value of a whole `&T` local is a variable of its own. A B1 `Var` is
+one fact variable (one version). A use of a local at a node uses the versions that
+reach it, so the mirror has one `uses` for each of them. The `rebound_at` of an old
+version at a new definition is a kill in the facts but not a binding of the old version
+in B1: the check treats the node as a binding of the new version and as an end of the
+old one. Part 1 leaves bodies with more than one version of a local out of the
+fragment; part 2 adds the end of a version (the `unb` of L2 covers it).
+
+## Parts
+
+- **Part 1:** the mirror, `embed_errors` with its exact postcondition, the link lemmas
+  and `thm_ir_w0301_no_ub`, the vacuity examples and the mutation rows. No glue.
+- **Part 2:** the glue in sema, the corpus test with the coverage, and the versions.
+- **Part 3:** a larger fragment: frees (needs B1+ of P5), closures (needs P8).
+
+## Limits
+
+- The check proves the facts of the fragment, not the fragment rule of the glue: a
+  body that the glue leaves out has no proof (the coverage number shows how many).
+- The other rules of `invalidated_at` (frees, wildcard places, lent places) are not in
+  B1; a body with them is out of the fragment until P5.
+- `ret_ok` (a returned reference comes from an argument that the call does not kill)
+  stays a hypothesis: it is false for the `in` form (ADR 0005).

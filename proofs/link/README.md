@@ -19,12 +19,12 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 16 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 323 verified, 0 errors
+check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 358 verified, 0 errors
 ```
 
-The count is from track P stage P3 part 2 (2026-12-03), with the modules
-`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells` and `ir_temps`. The per-module counts of `tasks` and `window` are not
+The count is from track P stage P4 part 1 (2026-12-03), with the modules
+`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
 recorded.
 
 | Module | Verified | What it is |
@@ -36,11 +36,13 @@ recorded.
 | `ir_wf` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 1: the IR edge rules V1, V2, V3, V7; `weft_ir::verify` calls them) |
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
+| `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet) |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | 20 | L2: `propagate` and the B1 CFG checker |
+| `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
 | `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
 | `examples` | 23 | Vacuity guards and gap witnesses |
 
@@ -227,6 +229,32 @@ static groups marks `v` invalid.
   node and `rebound_at` at the next node). Thus sema CFGs do not have this
   shape.
 
+## L2-IR. The embedding of the reference facts (`src/embed_link.rs`)
+
+Track P stage P4 part 1 (`docs/plan/p4-l2ir.md`, `docs/ir.md` 9.1).
+`ir_embed::embed_errors` checks a mirror of the reference fragment of a
+body: one instruction for each fact node (`Borrow`, `Child`, `Copy`,
+`Read`, `Write`, the `Main` node of a `Call`, `Nop`), the successors, the
+group of each variable, and the facts of the checker at each node
+(`rebound_at`, `uses`, `invalidated_at`). If its result is empty, the facts
+are the facts of the instructions (the checker can only have more uses and
+invalidations, and fewer kills), and `unb` exists.
+
+`embed` maps the mirror to a B1 CFG with the two-node call of `ir §9.1`: a
+`Call` has no result, and the `Ret` node of the IR call is a `Copy` or a
+`Child` of its own. `Nop` is a call with no arguments.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_embed_facts_ok` | If the check passes, `facts_ok` holds on `embed(b)` with the groups of the mirror. |
+| `lemma_embed_bound` | The `unb` of the check gives `bound_before_use`. |
+| `lemma_embed_no_gen_kill` | `no_gen_kill` holds for each variable: a `Call` binds nothing. |
+| `lemma_embed_lfp` | The B1 fixpoint of a variable is inside the fixpoint of the checker facts of the mirror. |
+| `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
+
+Part 1 has no glue: no code builds the mirror from a body yet. Part 2 adds
+the glue in sema and a corpus test with the coverage of the fragment.
+
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
 The interpreter keeps one exec record per continuation (`Continuation`) and
@@ -313,6 +341,7 @@ The link states these differences in the theorems. It does not hide them.
 | `ex_loop_accepted` | Vacuity guard with a back edge. A call in a loop invalidates `e`. A rebind of `e` at the loop head stops the propagation. The CFG meets the static hypotheses. |
 | `ex_rejected` | W0301 rejects a read of the child reference after the call. No model annotation with the static groups passes `cfg_check`. |
 | `ex_gen_and_kill` | Gap witness for `no_gen_kill` (see "Which direction"). |
+| `ex_embed_ok_not_vacuous` | Vacuity guard for L2-IR: a mirror with one `Nop` passes `spec_embed_ok` and `spec_bound_ok`; a mirror whose checker facts miss the use of a `Read` does not. |
 | `ex_double_resume` | A second exec resume of a `once` continuation fails where the model state is `err_resume_used`. |
 | `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi`. |
 | `ex_multi_dropped_resume` | Gap witness: an exec resume after the `multi` abort fails, and the model allows it. |
@@ -325,7 +354,7 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 33 mutations make
+`python3` and `verus`. It takes about ten minutes. All 36 mutations make
 `verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -375,6 +404,9 @@ that postcondition.
 | c2 | `cell_errors` does not check the state of a root against the state at the end of its predecessor (exec only). | no | `weft-verified ir_cells.rs` |
 | c3 | `cell_errors` walks into a block that is not a root a second time, from another edge (exec only). | no | `weft-verified ir_cells.rs` |
 | t1 | `temp_errors` accepts a temporary with two `Live` statements (exec only). | no | `weft-verified ir_temps.rs` |
+| e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
+| e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
+| e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
 
 ## What stays only tested
 
@@ -396,7 +428,9 @@ that postcondition.
   `mutates_at`, `rebound_at`, `uses` and `cfg_edge`. The link takes them as
   hypotheses (`facts_ok`, `bound_before_use`). The sema unit tests, the corpus
   diagnostics and the lints of `crates/weft-check/tests/hypotheses.rs` test
-  them.
+  them. For a body whose mirror passes `ir_embed::embed_errors`, L2-IR makes
+  them lemmas (track P stage P4); the glue that builds the mirror comes in
+  part 2.
 * The B1 condition `ret_ok` in `facts_ok`. It is false for some accepted
   programs (see "Hypotheses").
 * The glue in `crates/weft-check/src/rules.rs` that builds `succ`, `gen` and
