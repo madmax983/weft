@@ -120,6 +120,24 @@ pub struct Sigma {
     /// ALIASRUN), if they are known. A change through parameter `i` of the
     /// value goes to the places of position `i` only.
     pub by_arg: Option<Vec<Vec<PlaceId>>>,
+    /// The places that the results of the runs of the callee point into,
+    /// for the runs whose results the callee changes (`Run::ret_changed`,
+    /// issue #156): the places that the values of the run node give back.
+    /// The node changes them.
+    pub ret_changed: Vec<PlaceId>,
+    /// The parameters of the callee whose runs give back what the callee
+    /// changes, with values that the node does not know (issue #156): the
+    /// places that the node gives at that position (`by_arg`, else `args`).
+    pub ret_changed_pos: Vec<u32>,
+    /// As `ret_changed` and `ret_changed_pos`, for the runs whose results
+    /// the callee reads (`Run::ret_read`, issue #156): the node reads them.
+    pub ret_read: Vec<PlaceId>,
+    /// See `ret_read`.
+    pub ret_read_pos: Vec<u32>,
+    /// For code of a caller: the places that the values that it gets give
+    /// back (issue #156). The code lends them, as it lends the places that
+    /// it gets.
+    pub ret_lent: Vec<PlaceId>,
     /// σ(`CaptureDeep(k)`) of a closure: what the references behind those
     /// point into at the run node.
     pub cap_deeps: Vec<Vec<PlaceId>>,
@@ -465,7 +483,7 @@ pub fn sigma_with(
 /// The walk stops when no new place comes (the places are finite), or after
 /// [`HELD_STEPS`] steps (then it adds the wildcard of each place that it
 /// has: a reference at a deeper step can point anywhere below them).
-fn held_closure(cx: &mut Cx<'_>, st: &State, start: &[PlaceId]) -> Vec<PlaceId> {
+pub(crate) fn held_closure(cx: &mut Cx<'_>, st: &State, start: &[PlaceId]) -> Vec<PlaceId> {
     let mut seen: std::collections::BTreeSet<PlaceId> = std::collections::BTreeSet::new();
     let mut work: Vec<(PlaceId, bool)> = Vec::new();
     for &q in start {
@@ -1299,6 +1317,48 @@ pub fn ret_value(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: TyId) -> Result
     Ok(t)
 }
 
+/// The places `at` and the places that the node gives at each position of
+/// `pos` (`Sigma::ret_changed_pos`, issue #156): `by_arg` if it is known,
+/// else `args`.
+fn ret_at(s: &Sigma, at: &[PlaceId], pos: &[u32]) -> Vec<PlaceId> {
+    let mut out = at.to_vec();
+    for &j in pos {
+        let given = s
+            .by_arg
+            .as_ref()
+            .and_then(|b| b.get(j as usize))
+            .or_else(|| s.args.get(j as usize));
+        out.extend(given.into_iter().flatten().copied());
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The places that a result of the run node of `sum` with σ `s` can point
+/// into (part `ret`, the stated places and the flows), for any result type.
+///
+/// # Errors
+///
+/// The errors of σ.
+pub fn ret_places(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma) -> Result<Vec<PlaceId>, AlphaError> {
+    let mut out = Vec::new();
+    for p in &sum.ret.places {
+        out.extend(stated_places(cx, s, p)?);
+    }
+    for (_, ps, _) in &sum.ret.parts {
+        for p in ps {
+            out.extend(stated_places(cx, s, p)?);
+        }
+    }
+    for p in &sum.ret.flows {
+        out.extend(places(cx, s, p, Base::Values(false))?);
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 /// The places that the run node of `sum` with σ `s` changes (part
 /// `muts`), each with the callee root index of its parameter.
 ///
@@ -1687,6 +1747,22 @@ pub fn main(
             cx.facts.call_mut.push((n, p, root));
         }
     }
+    // The places that the values of the runs of the callee give back, where
+    // the callee changes the result (issue #156). They are no arguments of
+    // the call: no `call_mut`.
+    let ret_changed = ret_at(s, &s.ret_changed, &s.ret_changed_pos);
+    for &p in &ret_changed {
+        writes.push((p, None));
+        cx.facts.mutates_at.push((n, p));
+    }
+    for p in ret_at(s, &s.ret_read, &s.ret_read_pos) {
+        cx.facts.reads_at.push((n, p));
+    }
+    for &p in &s.ret_lent {
+        writes.push((p, None));
+        cx.facts.reads_at.push((n, p));
+        cx.facts.lends_mut.push((n, p));
+    }
     for l in &sum.lends {
         // The root handlers do not change a place of a caller.
         if !acts && l.root == IRoot::Caller {
@@ -1761,19 +1837,23 @@ pub fn main(
             if bad.is_empty() {
                 continue;
             }
-            if through_op_result(sum) {
+            // A change of what a run of the value gives back (issue #156)
+            // is known: it is no change through an op result.
+            let from_ret = bad.iter().any(|m| ret_changed.contains(m));
+            if !from_ret && through_op_result(sum) {
                 kept_refusal();
                 continue;
             }
             cx.facts.call_arg.push((n, x, crate::roots::KEPT));
             // A run at the `Main` node of the call has no `call_mut` of the
-            // value (the check of the call is there): the change gets one
-            // with a root of its own.
-            if shared {
-                cx.facts
-                    .call_mut
-                    .extend(bad.iter().map(|&m| (n, m, crate::roots::KEPT_CHANGE)));
-            }
+            // value (the check of the call is there), and a change of what a
+            // run gives back has none either: the change gets one with a
+            // root of its own.
+            cx.facts.call_mut.extend(
+                bad.iter()
+                    .filter(|m| shared || ret_changed.contains(m))
+                    .map(|&m| (n, m, crate::roots::KEPT_CHANGE)),
+            );
         }
     }
     self_kept(cx, n, sum, s)?;

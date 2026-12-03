@@ -1,0 +1,18 @@
+// Phase R removal (issue #170): the run of `h` gets a copy of the closure body.
+// `h` writes its capture `b.n`, and its argument points into `b.n`: W0312 at the
+// run. Before the fix the copy lost the check.
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn noop() {}
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = Bx { n: 1 }
+        let h = |m: &i64| { b.n = 7
+            run(noop)
+            print(m) }
+        h(&b.n) //~ W0312
+        print(b.n)
+    }
+}
+fn main() { outer() }

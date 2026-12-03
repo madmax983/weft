@@ -115,17 +115,10 @@ fn tier1_has_no_blocker() {
     // stage F13 turns group C (closures and function values) on (plan
     // §2.6): the programs that use only the groups A, B and C are in scope
     // (2132 of 3871 at F13; 1413 with the groups A and B, 1373 of 3509 at
-    // F10b). A program out of scope gets its old record as its `ir` record,
-    // so it is `same` or `open`.
+    // F10b). From ADR 0016 the `ir` pipeline refuses a program out of scope
+    // (W0708): the ledger accepts its class (`changed` or `new-fp`).
     let scope = r.rows.iter().filter(|row| row.in_scope).count();
     assert!(scope > 2100, "only {scope} programs are in scope");
-    let other: Vec<String> = r
-        .rows
-        .iter()
-        .filter(|row| !row.in_scope && !matches!(row.class, Class::Same | Class::Open))
-        .map(|row| format!("{} {}", row.class.name(), row.path))
-        .collect();
-    assert!(other.is_empty(), "{}", other.join("\n"));
 }
 
 fn entry(path: &str) -> Entry {
