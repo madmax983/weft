@@ -1,0 +1,202 @@
+//! The embedding check of track P stage P4 on the corpus
+//! (`docs/plan/p4-l2ir.md`, part 2).
+//!
+//! For each component of each corpus program in scope, the glue of sema
+//! (`weft_sema::factgen::embed::mirror`) builds the mirror of the reference
+//! fragment from the IR and the facts. `gen` is `invalidated_at` of the
+//! Datalog spec on the facts. The verified check
+//! (`weft_verified::ir_embed::embed_errors`) must find no error on each
+//! mirror. Then `thm_ir_w0301_no_ub` of `proofs/link` applies to the body.
+//! The test prints the coverage: the components in the fragment, of all.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use weft_check::{bridge, check_source};
+use weft_datalog::{evaluate, EvalOptions};
+use weft_facts::{FnFacts, NodeId, VarId};
+use weft_sema::Options;
+use weft_verified::ir_embed::{embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
+
+/// `invalidated_at` of the spec on facts `f`.
+fn invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
+    let out = evaluate(
+        bridge::spec(),
+        bridge::database(f),
+        EvalOptions { provenance: false },
+    )
+    .expect("the spec runs");
+    let id = |s: &str, p: char| -> u32 {
+        s.strip_prefix(p)
+            .and_then(|i| i.parse().ok())
+            .unwrap_or_else(|| panic!("an id `{s}`"))
+    };
+    out.tuples("invalidated_at")
+        .iter()
+        .map(|t| {
+            let v = out.display_value(t[0]);
+            let n = out.display_value(t[1]);
+            (VarId(id(&v, 'v')), NodeId(id(&n, 'n')))
+        })
+        .collect()
+}
+
+/// Adds a binding of variable 0 at the first node that binds nothing. The
+/// instruction there does not bind it.
+fn add_a_false_binding(m: &mut EmbedBody) -> bool {
+    if m.groups.is_empty() {
+        return false;
+    }
+    for node in &mut m.nodes {
+        if node.kill.is_empty() {
+            node.kill.push(0);
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes the use of a variable at the first node whose instruction uses
+/// a variable: a `Call` argument, or the source of a `Child` or a `Copy`.
+fn drop_a_use(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        let v = match &node.instr {
+            EmbedInstr::Call { args } => args.first().map(|a| a.0),
+            EmbedInstr::Child { src, .. } | EmbedInstr::Copy { src, .. } => Some(*src),
+            _ => None,
+        };
+        if let Some(v) = v {
+            node.uses.retain(|&u| u != v);
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes the invalidation of a variable at the first `Call` that
+/// invalidates it by rule 3 (a mutable argument above its group).
+fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
+    let groups = &m.groups;
+    let above = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
+    };
+    for node in &mut m.nodes {
+        let EmbedInstr::Call { args } = &node.instr else {
+            continue;
+        };
+        let hit = node.gen.iter().position(|&v| {
+            groups.get(v).is_some_and(|g| {
+                args.iter()
+                    .any(|&(a, is_mut)| is_mut && groups.get(a).is_some_and(|ga| above(ga, g)))
+            })
+        });
+        if let Some(i) = hit {
+            node.gen.remove(i);
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<_> = fs::read_dir(root.join("tests/programs"))
+        .expect("tests/programs exists")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    let (mut all, mut inside, mut with_refs) = (0usize, 0usize, 0usize);
+    let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut failures = Vec::new();
+    // (mutations made, mutations caught).
+    let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    for path in paths {
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        if !c
+            .analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope)
+        {
+            continue;
+        }
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let Ok(comps) = comps else {
+            continue;
+        };
+        for comp in &comps {
+            all += 1;
+            let gen = invalidated_at(&comp.facts);
+            match weft_sema::factgen::embed::mirror(&prog.program, comp, &gen) {
+                Err(why) => *reasons.entry(why).or_default() += 1,
+                Ok(m) => {
+                    inside += 1;
+                    with_refs += usize::from(!m.groups.is_empty());
+                    let errs = embed_errors(&m);
+                    if !errs.is_empty() {
+                        failures.push(format!("{name}: `{}`: {errs:?}", comp.facts.name));
+                    }
+                    // The mutations: the check must see a fact that is gone.
+                    let again = || {
+                        weft_sema::factgen::embed::mirror(&prog.program, comp, &gen)
+                            .expect("the mirror is the same")
+                    };
+                    let mut m = m;
+                    if add_a_false_binding(&mut m) {
+                        killed.0 += 1;
+                        killed.1 += usize::from(!embed_errors(&m).is_empty());
+                    }
+                    let mut m = again();
+                    if drop_a_use(&mut m) {
+                        used.0 += 1;
+                        used.1 += usize::from(!embed_errors(&m).is_empty());
+                    }
+                    let mut m = again();
+                    if drop_a_needed_gen(&mut m) {
+                        gens.0 += 1;
+                        gens.1 += usize::from(!embed_errors(&m).is_empty());
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{inside} of {all} components in the fragment ({with_refs} with references)");
+    for (why, n) in &reasons {
+        eprintln!("  out: {n:4} {why}");
+    }
+    eprintln!(
+        "mutations caught: {} of {} false bindings, {} of {} dropped uses, {} of {} dropped invalidations",
+        killed.1, killed.0, used.1, used.0, gens.1, gens.0
+    );
+    assert_eq!(
+        killed.0, killed.1,
+        "a false binding that the check does not see"
+    );
+    assert_eq!(used.0, used.1, "a dropped use that the check does not see");
+    assert_eq!(
+        gens.0, gens.1,
+        "a dropped invalidation that the check does not see"
+    );
+    assert!(killed.0 > 20 && used.0 > 20, "too few mutations");
+    assert!(
+        failures.is_empty(),
+        "the embedding check fails:\n{}",
+        failures.join("\n")
+    );
+    assert!(inside > 900, "only {inside} components in the fragment");
+    assert!(
+        with_refs > 200,
+        "only {with_refs} components with references"
+    );
+}

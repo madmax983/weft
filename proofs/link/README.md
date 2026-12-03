@@ -252,8 +252,15 @@ invalidations, and fewer kills), and `unb` exists.
 | `lemma_embed_lfp` | The B1 fixpoint of a variable is inside the fixpoint of the checker facts of the mirror. |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
 
-Part 1 has no glue: no code builds the mirror from a body yet. Part 2 adds
-the glue in sema and a corpus test with the coverage of the fragment.
+The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror`.
+It builds the mirror of a component from the IR statement of each node that
+binds a reference (`dst = &x`, `dst = &(*s)[i]`, `dst = &(*s).f[i]`,
+`dst = copy s`, and a reference parameter at the entry) and from the facts.
+`crates/weft-check/tests/embed.rs` runs it on each component of the corpus
+and runs `embed_errors` on each mirror: 1023 of 2852 components are in the
+fragment (253 with references), and each one passes. On each mirror with
+references, the test also adds a false binding and drops a use: the check
+finds each change.
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
@@ -429,8 +436,12 @@ that postcondition.
   hypotheses (`facts_ok`, `bound_before_use`). The sema unit tests, the corpus
   diagnostics and the lints of `crates/weft-check/tests/hypotheses.rs` test
   them. For a body whose mirror passes `ir_embed::embed_errors`, L2-IR makes
-  them lemmas (track P stage P4); the glue that builds the mirror comes in
-  part 2.
+  them lemmas (track P stage P4). The glue that builds the mirror
+  (`factgen::embed`) is not verified. At a call it takes the arguments and
+  their `is_mut` flags from `uses` and `mutates_at`, so for calls the check
+  proves that the facts agree with a B1 call, not that they are the effects
+  of the callee. The fragment rule of the glue is not verified either: a
+  body out of the fragment has no proof.
 * The B1 condition `ret_ok` in `facts_ok`. It is false for some accepted
   programs (see "Hypotheses").
 * The glue in `crates/weft-check/src/rules.rs` that builds `succ`, `gen` and
