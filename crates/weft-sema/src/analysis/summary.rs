@@ -282,6 +282,35 @@ pub struct Run {
     /// effect to that handler, not to a handler of a caller. A must part:
     /// the join keeps the effects that both runs have.
     pub handled: std::collections::BTreeSet<String>,
+    /// The interface places that a reference of the body keeps across a run
+    /// node of the value: the reference is live before the node and the
+    /// body uses it after the node (stage ALIASRUN, Phase R removal). A
+    /// caller that gives a value that changes such a place (through a place
+    /// that the body gives to the run, which can alias one of these places
+    /// at the caller) makes the reference of the body invalid (W0312 at the
+    /// run node of the caller).
+    pub kept: Vec<IPlace>,
+    /// The interface places of each position of the run, if the body gives
+    /// the same number of arguments at each run node (stage ALIASRUN).
+    /// `args` is the union of them. A caller uses them to find which
+    /// position a change of the value goes through. `None` means the
+    /// positions are not known: each change can go through each position.
+    pub by_arg: Option<Vec<Vec<IPlace>>>,
+    /// The body changes a place that a result of the run points into (a
+    /// result that holds a reference, issue #156). The body does not know
+    /// that place: it is a place of the value. A caller changes the places
+    /// that each value that it gives for the run gives back.
+    pub ret_changed: bool,
+    /// The body reads a place that a result of the run points into (issue
+    /// #156). A caller reads the places that its values give back.
+    pub ret_read: bool,
+    /// The interface places behind each position of the run (issue #157):
+    /// what the references in the argument point into, at each level. It is
+    /// `Held(i)` of the value for position `i`. A body can give a local that
+    /// holds references into a parameter (`f(&[u])`): the local is no
+    /// interface place, but these places are. `None` if the body gives other
+    /// numbers of arguments at its run nodes.
+    pub held_by_arg: Option<Vec<Vec<IPlace>>>,
 }
 
 /// A run of a value of the interface that gets another value of the
@@ -688,6 +717,14 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
+    /// A closure body only (stage ALIASRUN): each pair of a place that the
+    /// body changes and a place that a reference of the body points into
+    /// while it is live across that change, with roots that the body sees
+    /// as separate (a capture and a parameter). A caller can give the
+    /// closure a parameter that aliases its capture: then the change can
+    /// make the reference invalid. A node that runs the closure checks each
+    /// pair with its σ (W0312).
+    pub self_kept: Vec<(IPlace, IPlace)>,
     /// The results of runs of values of the interface that the body holds
     /// across code of a caller, where the result type names a type
     /// parameter (plan stage R0z GENERIC, gret). The body gives no error for

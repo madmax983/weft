@@ -1,0 +1,9 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+// clean twin: t aliases nothing that c clears... c clears q: k1 clears u (w2), k2 clears v (w1): t points into w3
+fn y(v: &Vec<u64>, u: &Vec<u64>, t: &Vec<u64>, k1: fn(&Vec<u64>, &Vec<u64>), k2: fn(&Vec<u64>, &Vec<u64>)) {
+    let a = t.get(0)
+    k1(v, u)
+    k2(u, v)
+    print(a)
+}
+fn main() { let w1 = [1, 2]; let w2 = [3]; let w3 = [4]; let c = |p: &Vec<u64>, q: &Vec<u64>| q.clear(); y(&w1, &w2, &w3, c, c) }

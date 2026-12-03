@@ -334,7 +334,7 @@ pub struct Program {
     pub resume_runs: Vec<ResumeRun>, // the runtime resume nodes of the fact generator (6.1, plan stage R0z Z4b)
     pub resume_handles: Vec<ResumeHandle>, // the handled bodies with a resume point of a clause (6.1, plan stage R0z Z4 Part B)
     pub unrun: Vec<ClosureId>,      // the closures that no code runs (6.1, plan stage R0z C16)
-    pub copied_calls: Vec<CopiedCall>, // the calls of items that got a copy of the callee (6.1, issue #166)
+    pub copied_calls: Vec<CopiedCall>, // the calls that got a copy of the callee (6.1, issues #166 and #170)
 }
 /// A test block: its name (the interpreter runs tests by name) and its body.
 pub struct TestDecl { pub name: String, pub body: BodyId }
@@ -3202,7 +3202,7 @@ As built (plan stage R0z C16, the copies of the closure runs; `factgen/instantia
   closure that never runs ran"); else it does nothing. The mutation
   `RunOptions::closures_never_run` marks each closure that runs, and the trap fails.
 
-#### The alias check of a copied call (issue #166)
+#### The alias check of a copied call (issues #166 and #170)
 
 A copy of a function item at a call (`What::Fn`) replaces the `Call` terminator with a
 `Goto` to the entry of the copy. The callee is a unit of its own: it sees its parameters
@@ -3219,9 +3219,16 @@ with copies (the view of main and the part view of Z6 Part C).
   the `Goto`, then the `call_arg` and `call_mut` facts that `apply::main` gives with
   `RunKind::Item`, and no other fact. The node keeps the name of the callee
   (`nodes::callee_names`), so W0312 names it.
-- Limits: a copy of a closure body at a run (`What::Closure`) and a dispatch get no record
-  (issue #170).
-  A callee with no summary in the view (`Summaries::get` fails) gets no check, as before.
+- Issue #170: a copy of a closure body at a run of a closure value (`What::Closure`) gets
+  a record too, with `CopiedCall::closure`. σ is that of a run of the closure
+  (`apply::closure_sigma`), with the summary of the closure: W0312 compares the arguments
+  of the run and the places that the closure changes, also through a capture.
+- Limits: a dispatch gets no record. A closure copy gets no record if the value can be
+  more than one closure (`RunPlan::also`, a heap slot), if the copy moves a `once` value
+  first, or if the closure captures a continuation (the copies of `instantiate_kont`: its
+  σ needs the facts of the clause, and the view would stop). A callee with no summary in
+  the view (`Summaries::get` fails), or a σ that the view cannot make, gets no check, as
+  before.
 
 ### 6.2 Nodes and phases
 

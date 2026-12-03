@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use proptest::prelude::*;
-use weft_check::{bridge, check, evidence, Cause};
+use weft_check::{bridge, check, check_counted, evidence, Cause};
 use weft_facts::{
     CapId, FnFacts, HandlerId, HandlerInfo, NodeId, PlaceId, RootKind, Span, Step, StepKind,
     TaskId, TaskKind, VarId, VarInfo, VarKind,
@@ -251,6 +251,37 @@ fn shared_shape() -> impl Strategy<Value = Shape> {
         prop::collection::vec((0usize..2, any::<u8>(), any::<u8>(), any::<bool>()), 0..3),
         prop::collection::vec(any::<[bool; 6]>(), 4..12),
         prop::collection::vec((0usize..SHARED_RELS.len(), 0usize..24, 0usize..24), 20..80),
+    )
+        .prop_map(|(nodes, edges, places, vars, rels)| Shape {
+            nodes,
+            edges,
+            roots: vec![1],
+            places,
+            vars,
+            rels: rels
+                .into_iter()
+                .map(|(k, a, b)| (SHARED_RELS[k], a, b, 0))
+                .collect(),
+            tasks: Vec::new(),
+            handlers: Vec::new(),
+            flags: (false, false, false, false),
+            std: (false, false),
+        })
+}
+
+/// Facts with more than `REGION_MIN` (32) nodes that change one root: each
+/// reference has many candidate witnesses, so the checker looks for them in
+/// the region of the reference only (`Ctx::region`, `rules::invalidation`).
+fn region_shape() -> impl Strategy<Value = Shape> {
+    (
+        40usize..100,
+        prop::collection::vec((0usize..100, 0usize..100), 30..160),
+        prop::collection::vec((0usize..2, any::<u8>(), any::<u8>(), any::<bool>()), 0..3),
+        prop::collection::vec(any::<[bool; 6]>(), 4..16),
+        prop::collection::vec(
+            (0usize..SHARED_RELS.len(), 0usize..100, 0usize..100),
+            100..300,
+        ),
     )
         .prop_map(|(nodes, edges, places, vars, rels)| Shape {
             nodes,
@@ -523,6 +554,18 @@ proptest! {
     #[test]
     fn shared_witnesses_agree_with_spec(s in shared_shape()) {
         let f = build(&s);
+        agrees(&f)?;
+        evidence_agrees(&f)?;
+        first_evidence(&f)?;
+    }
+
+    /// The same, for references with many candidate witnesses, which the
+    /// checker looks for in the region of the reference only.
+    #[test]
+    fn region_witnesses_agree_with_spec(s in region_shape()) {
+        let f = build(&s);
+        let (_, work) = check_counted(&f);
+        prop_assume!(work.region_nodes > 0);
         agrees(&f)?;
         evidence_agrees(&f)?;
         first_evidence(&f)?;

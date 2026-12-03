@@ -1,0 +1,10 @@
+// Phase R removal, stage ALIASRUN (clean; the value changes a place through the result of an operation, so the conflict is refused (the old pipeline checks it)).
+// review: the value changes a place that a clause of main gives back (caller_muts); v and u alias; the value only reads r: clean.
+effect Get { fn get() -> &Vec<u64> }
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>) / Get) / Get { let a = v.get(0); k(u); print(a) }
+fn main() {
+    let w = [1, 2]
+    let z = [3]
+    handle Get { fn get() { resume(&z) } } in { y(&w, &w, |r| { print(r.len()); get().clear() }) }
+    print(z.len())
+}

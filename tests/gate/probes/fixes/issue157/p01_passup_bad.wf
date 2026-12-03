@@ -1,0 +1,4 @@
+// Issue #157 (the `ir` pipeline): a value of a caller changes a place behind a local that the callee gives to the run. (bad)
+fn y(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) { let s0 = [u]; f(&s0) }
+fn mid(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) { y(u, f) }
+fn main() { let x = [3]; let e = &x[0]; mid(&x, |sl| sl[0].clear()); print(e) }

@@ -194,6 +194,41 @@ pub fn finish(
     out
 }
 
+/// The keys of the values of the interface whose results the body changes
+/// or reads (issue #156).
+///
+/// A node changes or reads a place below the `Gret` root of the key. Call
+/// it before [`finish`], which removes the changes. A caller then changes or
+/// reads the places that its values for the key give back
+/// (`Run::ret_changed`, `Run::ret_read`).
+pub fn changed_keys(facts: &FnFacts, roots: &Roots) -> RetKeys {
+    let by_root: BTreeMap<RootId, (u32, bool)> = roots
+        .grets()
+        .filter_map(|(k, p, _, _)| facts.places.get(p.index()).map(|i| (i.root, k)))
+        .collect();
+    if by_root.is_empty() {
+        return (BTreeSet::new(), BTreeSet::new());
+    }
+    let key = |q: PlaceId| {
+        facts
+            .places
+            .get(q.index())
+            .and_then(|i| by_root.get(&i.root).copied())
+    };
+    let changed = facts
+        .lends_mut
+        .iter()
+        .chain(&facts.mutates_at)
+        .filter_map(|&(_, q)| key(q))
+        .collect();
+    let read = facts.reads_at.iter().filter_map(|&(_, q)| key(q)).collect();
+    (changed, read)
+}
+
+/// The keys of [`changed_keys`]: the keys whose results the body changes,
+/// and the keys whose results it reads.
+pub type RetKeys = (BTreeSet<(u32, bool)>, BTreeSet<(u32, bool)>);
+
 /// True if fact place `q` is no place of a local of the component and no
 /// place of a caller: a place behind a parameter, of a capture or of an `rc`
 /// group.

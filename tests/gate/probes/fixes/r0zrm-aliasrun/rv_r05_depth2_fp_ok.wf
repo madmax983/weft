@@ -1,0 +1,4 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+// review: a05 with the change one value deeper (a captured closure); clean.
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn main() { let w = [1, 2]; let x = [3]; let c = |r: &Vec<u64>| r.clear(); y(&w, &x, |r| c(r)) }

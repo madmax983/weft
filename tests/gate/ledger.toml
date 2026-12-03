@@ -13498,6 +13498,880 @@ files = ["tests/gate/probes/fixes/r0zrm-78i2b/*.wf"]
 reason = "#78 item 2, part 2: `main` gives code of a caller and a value to `mid`, or runs the code in a scope. The old inference runs the function arguments in its worst way (a `fork`), so it pins `main`, and it gives `raises` to each scope (class F19-SIG-RAISES). The `ir` inference has `pins` from the facts of the body and no `raises` for a scope, as on main for these forms. No check of a caller reads the parts (`main` has no caller)"
 stage = "#78 item 2"
 
+# Stage ALIASRUN (Phase R removal, the `ir` pipeline): a callee keeps a
+# reference across the run of a function value (`Run::kept`, the liveness of
+# the body facts), and the value of the caller changes a place that makes it
+# invalid through a place that aliases at the caller. W0312 at the run node of
+# the caller (`roots::KEPT`). A closure that keeps a reference into its
+# capture across a change of its parameter is the same check
+# (`Summary::self_kept`). Probes: `tests/gate/probes/fixes/r0zrm-aliasrun/`.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0znref/n10_inner_value_call_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n20_local_spawner_loan_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n22_made_spawner_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n23_field_spawner_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n24_spawner_join_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n25_spawner_field_place_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n26_spawner_item_inside_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n27_spawner_timeout_bad.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "stage ALIASRUN: on main these NREF programs are pending (a function value that a value of a callee runs as a task, R-NKINNER), the `ir` facts find no error, and the old pipeline gives W0403 and W0405. Now the `ir` facts find the real fault: the closure `k` keeps `r = &v[0]` across the task that runs the pusher of the caller (`Run::kept` of a run in a task: the references that are live while the task can run). So the `ir` pipeline rejects the program with W0312 at the call (the rule of R0g for a pending program), in place of the W0403 and W0405 of the old pipeline. Both pipelines reject; each program faults at run time (a read of a freed cell)"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "sig"
+parts = ["tasks", "task_runs", "pins", "ret", "reaches", "ret_refs", "raises"]
+files = [
+    "tests/gate/probes/fixes/r0z9cb/b25_cap_rc_iface_ref_held_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b26_cap_rc_iface_closure_ref_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n22_made_spawner_bad.wf",
+]
+reason = "stage ALIASRUN: on main these programs are pending, and the old pipeline checks them, so sigdiff does not compare them. Now the `ir` pipeline rejects them with W0312 (a reference that `par` or the closure of `mkk` keeps across the run of a value of the caller that pushes the place), so they are in scope. The parts differ as for the other task-run probes of Z9c-B and NREF (the `ir` summary has the task runs and the pins in its own parts). Rejected; each faults at run time"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "moved"
+files = [
+    "tests/programs/236_alias_runs.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/lends3_p2_rt07_alias_in_middle_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/lends3ev_al1_mid_alias_depth0_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r04_passup_alias_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r19_recursive_alias_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r01_mid_alias_bad.wf",
+]
+codes = ["W0312"]
+reason = "stage ALIASRUN: both pipelines give W0312. The old pipeline gives it at the outer call that gives the aliased places (a blanket rule for each run of a function value). The `ir` pipeline gives it at the call where the kept reference and the write of the value meet (the run node of the caller, `roots::KEPT`). In 236 the old pipeline also rejects `nolive_ok` (no live reference) and misses `capture_bad`. Each bad function faults at run time (a read of a freed cell)"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3_held_param_nested_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r06b_depth1_root_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r23_via_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/x_c02d_kmade_bad.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "stage ALIASRUN: both pipelines reject. The old pipeline gives W0403 and W0405 for a reference that a value keeps across a function value (a blanket rule). The `ir` pipeline gives W0312 at the call where the kept reference meets the write of the value. Each program faults at run time (a read of a freed cell)"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "sig"
+parts = ["pins", "passthrough", "lent", "tasks", "task_runs", "repeats", "muts", "ret", "reaches", "ret_refs", "raises"]
+files = [
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3_held_param_nested_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3b_held_param_nested_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_rt06_held_param_item_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/x_c02d_kmade_bad.wf",
+]
+reason = "stage ALIASRUN: new probes. The parts differ as for the other probes of held parameters and task runs (R0z HELD, Z9c-B, NREF): the `ir` summary has the task runs, the pins and the passthrough in its own parts, `clr` of rt06 mutates `*sl` (`sl[0].clear()`; the old summary misses it), and `mkk` of c02d raises nothing (the old summary joins the raises of the task). Not a change of the stage"
+stage = "ALIASRUN"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_a01_alias_nolive.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/p_m3b_held_param_nested_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r04r_passup_alias_reader.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rt_r06_depth1_root_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r13_parent_field_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/rv_r23r_via_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-aliasrun/x_d2_capture_param_mid_ok.wf",
+]
+reason = "stage ALIASRUN: the clean twins of the bad probes. The old pipeline rejects each one with a blanket rule for a reference across a function value (W0312, W0403, W0405). No kept reference is live across a write of the value that makes it invalid: the value only reads, or it writes a separate place (another Vec, another field), or no reference is live. The oracle runs (seeds 1 to 10) are clean, and a bad twin of the same shape faults and is rejected"
+signed_by = "review agent, stage ALIASRUN (independent)"
+stage = "ALIASRUN"
+
+# ADR 0016 (Phase R removal): the checker refuses a program whose facts are not
+# full (W0708). It does not run the checker on such facts, and the old pipeline
+# does not decide. Each program below had a fallback reason on main: the old
+# pipeline checked it. A clean program becomes a false positive of the refusal
+# (`new-fp`, a stricter rule than the old pipeline), and a bad program keeps an
+# error, W0708 in place of the old codes (`changed`). A later stage that gives
+# full facts to the construct removes the program from these entries.
+[[entry]]
+class = "new-fp"
+files = [
+    "tests/gate/probes/fixes/r0z/d3_clause_keep_ok.wf",
+    "tests/gate/probes/fixes/r0z/e1_nested_once_ok.wf",
+    "tests/gate/probes/fixes/r0z/g1_other_body_ok.wf",
+    "tests/gate/probes/fixes/r0z/rv_a01_cap_unused_ok.wf",
+    "tests/gate/probes/fixes/r0z/rv_e02_param_other_ok.wf",
+    "tests/gate/probes/fixes/r0z/rv_e06_two_values_ok.wf",
+    "tests/gate/probes/fixes/r0z/rv_e09_outer_two_ok.wf",
+    "tests/gate/probes/fixes/r0z10/c_task_mid_100_ok.wf",
+    "tests/gate/probes/fixes/r0z10/c_task_mid_10_ok.wf",
+    "tests/gate/probes/fixes/r0z10/c_task_mid_200_ok.wf",
+    "tests/gate/probes/fixes/r0z10/c_task_mid_65_ok.wf",
+    "tests/gate/probes/fixes/r0z10/f_once_100_ok.wf",
+    "tests/gate/probes/fixes/r0z10/f_once_200_ok.wf",
+    "tests/gate/probes/fixes/r0z10/f_once_65_ok.wf",
+    "tests/gate/probes/fixes/r0z10/g_once_mid_100_ok.wf",
+    "tests/gate/probes/fixes/r0z10/g_once_mid_200_ok.wf",
+    "tests/gate/probes/fixes/r0z10/g_once_mid_65_ok.wf",
+    "tests/gate/probes/fixes/r0z10/kont_chain_12_ok.wf",
+    "tests/gate/probes/fixes/r0z10/kont_chain_70_ok.wf",
+    "tests/gate/probes/fixes/r0z3/a3_loop_writes_ok.wf",
+    "tests/gate/probes/fixes/r0z3/a5_second_run_ok.wf",
+    "tests/gate/probes/fixes/r0z3/c1_fn_field_read_ok.wf",
+    "tests/gate/probes/fixes/r0z3/f2_two_regs_ok.wf",
+    "tests/gate/probes/fixes/r0z3/n1_two_runs_keep_ok.wf",
+    "tests/gate/probes/fixes/r0z3/n2_two_runs_field_ok.wf",
+    "tests/gate/probes/fixes/r0z3/w1_clause_callee_ok.wf",
+    "tests/gate/probes/fixes/r0z3/w2_after_resume_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r01_loop_push_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r02_perform_between_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r03_clause_keeps_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r05_borrow_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r06_scope_names_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r07_push_after_run_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r08_branch_push_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r09_two_vecs_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r12_len_loop_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r13_change_between_pushes_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/s03_change_before_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/x4_same_block_order_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev1_r03_recursive_rest_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev1_r04_recursive_a5_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev2_oc09_scope_run_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev2_oc10_scope_make_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev2_sc_k_scope_then_run_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev3_o03_once_rec_region_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev3_o06_once_rec_outer_n2_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev3_o09_rec_n3_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev4_v1_fnval_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev4_v2_helper_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev4_v3_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_b01_inner_runs_before_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_b02_inner_in_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_b06_g_multi_after_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_b07_g_post_after_rest_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_j2_rest_ref_outer_op_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_m01_maker_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_n01_nested_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_n02_nested_handle_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_r03_local_multi_g_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_w03_two_origins_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_z01_timeout_spawn_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_z02_block_calls_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_z04_timeout_local_fail_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_z06_sim_task_ok.wf",
+    "tests/gate/probes/fixes/r0z4/t07_once_capture_after_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/b01_block_mut_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/c01_closure_in_block_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/c02_advance_late_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/f01_outer_fail_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/k01_multi_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/n02_nested_blocks_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/u01_onabort_sleep_ok.wf",
+    "tests/gate/probes/fixes/r0z4b/u01e_onabort_short_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f01_site_scope_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f02_once_dropped_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f03_site_clause_call_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f04_site_fnval_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f05_site_in_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f06_site_in_handled_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f07_recursive_site_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f08_advance_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/f09_onabort_wait_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s01_vec_byref_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s02_vec_loop_push_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s03_vec_two_origins_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s05_vec_callee_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s06_slot_write_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s07_callee_push_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s08_vec_moved_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s09_push_no_run_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s10_two_ids_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s11_push_after_read_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s12_slot_closure_risky_op_ok.wf",
+    "tests/gate/probes/fixes/r0z4c/s13_elem_in_upvar_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a06_inner_after_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a06_inner_before_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a07_in_inner_clause_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a09_multi_loop_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a12_callee_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a14_no_resume_after_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a15b_timeout_inside_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a16_sim_around_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a16b_sim_inside_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a18_cap_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a20_make_outside_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a23_scope_around_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a23_scope_inside_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a26_advance_late_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a31_fail_after_ok.wf",
+    "tests/gate/probes/fixes/r0z4pb/a32_fail_read_ok.wf",
+    "tests/gate/probes/fixes/r0z5/x1_runs_again_ok.wf",
+    "tests/gate/probes/fixes/r0z5/y1_callee_twice_ok.wf",
+    "tests/gate/probes/fixes/r0z5/y2_local_twice_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_fp_d06_unrolled_j3_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev2_b05_mkff_callee_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t08_unknown_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t09b_clause_row_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t11_loop_changes_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t12_field_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t13_vec_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t14_nested_region_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t20_loop_join_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r01_two_runs_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r02_reads_old_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r04_scope_put_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r05_loop_run_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r09_first_performs_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r12_put_after_read_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r15_struct_copy_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/r16_direct_only_ok.wf",
+    "tests/gate/probes/fixes/r0z7/c4_capture_outer_ok.wf",
+    "tests/gate/probes/fixes/r0z7/g1_splice_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z7/g3_closure_outside_ok.wf",
+    "tests/gate/probes/fixes/r0z7/m1_clause_ref_arg_ok.wf",
+    "tests/gate/probes/fixes/r0z7/m2_clause_local_ref_ok.wf",
+    "tests/gate/probes/fixes/r0z7/m3_ret_ref_ok.wf",
+    "tests/gate/probes/fixes/r0z7/o1_other_clause_ok.wf",
+    "tests/gate/probes/fixes/r0z7/r1_repeats_ok.wf",
+    "tests/gate/probes/fixes/r0z7/s5_capture_known_ok.wf",
+    "tests/gate/probes/fixes/r0z7/t3_capture_v_push_after_ok.wf",
+    "tests/gate/probes/fixes/r0z7/z1_reentry_assign_ok.wf",
+    "tests/gate/probes/fixes/r0z7/z3_value_noreentry_ok.wf",
+    "tests/gate/probes/fixes/r0z8/a02_two_values_ok.wf",
+    "tests/gate/probes/fixes/r0z8/a03_capture_ok.wf",
+    "tests/gate/probes/fixes/r0z8/a05_multi_ok.wf",
+    "tests/gate/probes/fixes/r0z8/a07_rec_ok.wf",
+    "tests/gate/probes/fixes/r0z8/b09_nested_ok.wf",
+    "tests/gate/probes/fixes/r0z8/c25_dead_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z9a/h04_reassign_loop_ok.wf",
+    "tests/gate/probes/fixes/r0z9a/i01_code_ref_across_param_ok.wf",
+    "tests/gate/probes/fixes/r0z9a/i03_task_multi_after_ok.wf",
+    "tests/gate/probes/fixes/r0z9a/i04_once_beside_twice_ok.wf",
+    "tests/gate/probes/fixes/r0z9a/r01_fork_ok.wf",
+    "tests/gate/probes/fixes/r0z9a/r02_inner_task_ok.wf",
+    "tests/gate/probes/fixes/r0z9b/w02_before_make_ok.wf",
+    "tests/gate/probes/fixes/r0z9b/w09_join_outside_ok.wf",
+    "tests/gate/probes/fixes/r0z9b/w10_clause_scope_ok.wf",
+    "tests/gate/probes/fixes/r0z9b/w15_task_scope_ok.wf",
+    "tests/gate/probes/fixes/r0z9b/w17_closure_maker_ok.wf",
+    "tests/gate/probes/fixes/r0z9b/w20_loop_after_scope_ok.wf",
+    "tests/gate/probes/fixes/r0z9b/x01_return_fn_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b02_cap_two_calls_once_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b04_cap_and_arg_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b05_cap_local_clause_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b06_cap_in_closure_body_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b10_cap_task_then_plain_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b13_cap_iface_ref_param_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b15_cap_inner_handler_call_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b16_cap_closure_ref_arg_known_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b17_cap_generic_ref_iface_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b18_cap_w0312_closure_two_args_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b19_cap_closure_option_ref_arg_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b20_cap_generic_plain_ref_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b21_cap_getter_closure_arg_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b22_cap_generic_getter_held_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b23_cap_generic_held_in_caller_of_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b24_cap_generic_known_task_wrapper_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b25_cap_rc_iface_ref_held_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b26_cap_rc_iface_closure_ref_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b27_cap_generic_caller_task_race_ok.wf",
+    "tests/gate/probes/fixes/r0z9cb/b28_cap_assign_captured_ref_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_u13_effect_rc_g_writes_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_v02_g_read_after_h_write_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_v03_g_none_h_write_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_v05_g_local_during_h_write_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_v17_effect_rc_main_task_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r01_alias_branch_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r03_alias_two_nested_calls_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r04_alias_one_level_branch_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r04b_alias_one_level_branch_false_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r06_tuple_branch_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r08_shadow_branch_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r09_alias_closure_k_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/b3_r10_alias_pass_item_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/c08_rec_ref_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/c09_code_spawns_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/f1_k05_branch_two_calls_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/f1_k05f_branch_sim_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/f1_k05g_branch_match_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/f1_k05i_branch_one_nested_one_plain_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_g05_run1_code_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n01_ref_param_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n02_generic_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n03_getter_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n04_rc_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n05_with_plain_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n06_two_tasks_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n07_local_clause_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n08_caller_clause_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n09_closure_body_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n11_two_params_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/n12_twice_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n01_runs_other_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n02_rebind_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n04_scope_body_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n05_twice_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n06_callee_twice_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n09_writer_main_task_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n10_callee_task_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n11_iface_value_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n12_once_one_ok.wf",
+    "tests/gate/probes/fixes/r0z9d/n13_made_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/c01_kont_view_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/c02_fn_op_under_handler_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/c03_rest_view_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/c07_other_reason_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/d01_vec_node_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/d02_field_node_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/d09_field_two_nodes_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/d10_field_node_and_spawn_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n01_other_callee_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n02_mutual_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n03_extra_run_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n04_two_closures_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n05_two_fn_params_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n06_sim_node_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n07_loop_node_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n08_wrapper_rec_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n10_closure_also_called_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n12_root_also_recurses_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n17_mutual_caller_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n17_mutual_reader_value_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n17_mutual_reader_value_rev_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n25_struct_param_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n26_second_closure_direct_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n27_vec_capture_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n29_two_params_same_code_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/n30_par_fork_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r02_ref_across_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r03_reader_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r04_spawn_g_read_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r06_pass_on_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_arg_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_field_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_local_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_result_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_spawn_arg_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r13_escape_vec_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r15_extern_item_value.wf",
+    "tests/gate/probes/fixes/r0zc10/r19_value_local_task_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r21_item_value_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r22_item_value_calls_y_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r26_item_value_pure_calls_y_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/r27_timeout_in_value_ok.wf",
+    "tests/gate/probes/fixes/r0zc10/s11d_once_elsewhere_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r01_apply_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r02_scope_run_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r03_handled_run_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r04_two_closures_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r07_three_levels_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r09_site_borrow_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r10_called_borrow_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r15_source_ends_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/r16_stored_too_ok.wf",
+    "tests/gate/probes/fixes/r0zi94/w10_once_dead_after_row_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n01_store_capture_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n02_arg_ref_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n03_iface_in_g_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n04_g_uses_before_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n05_timeout_use_before_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n06_h_env_ref_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n07_rc_value_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n08_inner_rc_arg_other_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n11_param_value_ref_local_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n12_callee_ref_local_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n15_g_captures_closure_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n17_inner_rc_local_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n18_value_calls_spawner_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n19_local_spawner_ref_param_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n21_spawner_cap_loan_reader_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q40_rescue_outer_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q41_rescue_caller_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q42_rescue_rec_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q43_rescue_rec_value_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q44_rescue_rec_closure_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q45_rescue_test_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q46_std_effect_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q47_vec_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q48_param_vec_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q49_param_join_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q50_weak_upvar_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q51_weak_arg_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q52_lib_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q53_test_block_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q60_abort_rest_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q61_abort_callee_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q62_abort_a12_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q63_std_fail_rest_ok.wf",
+    "tests/gate/probes/fixes/r0zr29/r06_plain_runs_value_ok.wf",
+    "tests/gate/probes/fixes/r0zr29/r07_plain_twice_ok.wf",
+    "tests/gate/probes/fixes/r0zrcode/c1_clause_made_cap.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k04_item_code_ok.wf",
+    "tests/gate/probes/fixes/r0zrcode3/r01_code_capture_use_ok.wf",
+    "tests/gate/probes/fixes/r0zrcode3/r02_code_variable_ok.wf",
+    "tests/gate/probes/fixes/r0zrcode3/r08_code_for_ok.wf",
+    "tests/gate/probes/fixes/r0zrcode3/r09_code_nested_ok.wf",
+    "tests/gate/probes/fixes/r0zw0705x/g06_bound_via_op_ok.wf",
+    "tests/gate/probes/fixes/r0zw0705x/g07_bound_capture_ok.wf",
+]
+reason_class = "stricter"
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program (the note of W0708 names it), so the checker refuses the program. The old pipeline accepts it"
+signed_by = "review agent, Phase R removal W0708 (independent): for each of the 318 programs of this entry, weft check (the default --facts=ir) gives exactly 1 error, W0708, with exit code 1 and the note of the refusal (318/318); weft check --facts=old gives 0 errors (318/318), so each program is new-fp. The driver emits W0708 only when the scope has a fallback reason and the IR facts found no error; in ir mode the old verdict is never the result; a refused program always fails. In 5 spot-checked programs the note names a construct that is in the source. The ADR 0016 rule is correct for each listed program"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9b/x02_struct_return_bad.wf",
+]
+codes = ["W0204", "W0301", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrcode/v3.wf",
+]
+codes = ["W0301", "W0312", "W0403", "W0405", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z3/d3_once_abort_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/p_v1.wf",
+    "tests/gate/probes/fixes/r0zrcode3/p_v2.wf",
+]
+codes = ["W0301", "W0312", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z6c/r08_param_struct_bad.wf",
+]
+codes = ["W0301", "W0313", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z134/a12_mono_struct_bad.wf",
+]
+codes = ["W0301", "W0314", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z3/g3_recursive_bad.wf",
+]
+codes = ["W0301", "W0403", "W0405", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z6/rev1_r01_local_multi_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r02_local_multi_callee_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r03_multi_in_scope_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r04_multi_branch_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r05_multi_before_write_bad.wf",
+]
+codes = ["W0301", "W0502", "W0503", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z6c/r17_one_closure_bad.wf",
+]
+codes = ["W0301", "W0502", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z6c/r06_multi_bad.wf",
+]
+codes = ["W0301", "W0503", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc16/r12_timeout_block_bad.wf",
+]
+codes = ["W0301", "W0702", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z134/a01_issue_recursive_bad.wf",
+    "tests/gate/probes/fixes/r0z134/a03_closure_carrier_bad.wf",
+    "tests/gate/probes/fixes/r0z134/a06_struct_carrier_bad.wf",
+    "tests/gate/probes/fixes/r0z134/a09_option_at_t_recursive_bad.wf",
+    "tests/gate/probes/fixes/r0z134/a13_two_runs_bad.wf",
+    "tests/gate/probes/fixes/r0z134/a14_use_before_and_after_bad.wf",
+    "tests/gate/probes/fixes/r0z134/c04_other_op_ok.wf",
+    "tests/gate/probes/fixes/r0z142/a12_runs_in_clause_bad.wf",
+    "tests/gate/probes/fixes/r0z3/c1_fn_field_read_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r03_clause_keeps_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r11_result_kept_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev2_oc09_scope_run_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev2_oc10_scope_make_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev2_sc_k_scope_then_run_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev3_o03_once_rec_region_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev3_o06_once_rec_outer_n2_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev4_v1_fnval_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev4_v2_helper_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev_b03_inner_cap_closure_ok.wf",
+    "tests/gate/probes/fixes/r0z4/rev_b07_g_post_after_rest_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev_b08_g_post_direct_bad.wf",
+    "tests/gate/probes/fixes/r0z4/rev_z05_timeout_cut_ref_bad.wf",
+    "tests/gate/probes/fixes/r0z4b/c01_closure_in_block_bad.wf",
+    "tests/gate/probes/fixes/r0z4b/k01_multi_bad.wf",
+    "tests/gate/probes/fixes/r0z4b/n02_nested_blocks_bad.wf",
+    "tests/gate/probes/fixes/r0z4pb/a07_in_inner_clause_bad.wf",
+    "tests/gate/probes/fixes/r0z4pb/a12_callee_bad.wf",
+    "tests/gate/probes/fixes/r0z4pb/a16_sim_around_bad.wf",
+    "tests/gate/probes/fixes/r0z4pb/a20_make_outside_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev2_b05_mkff_callee_bad.wf",
+    "tests/gate/probes/fixes/r0z6/t12_field_bad.wf",
+    "tests/gate/probes/fixes/r0z6/t13_vec_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/a1_capture_ref_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/a2_closure_puts_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/d1_term_dest_part_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/fp1_first_made_clears_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/fp3_first_fnitem_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/fp7_copied_maker_ok.wf",
+    "tests/gate/probes/fixes/r0z6c/g1_mixed_group_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/m3_ref_two_targets_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r01_two_runs_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r02_reads_old_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r04_scope_put_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r05_loop_run_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r07_direct_then_put_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r09_first_performs_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r12_put_after_read_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r15_struct_copy_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r16_direct_only_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r18_put_and_run_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r19_callee_handle_body_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r20_callee_closure_ref_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r23_struct_arg_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/r24_ref_to_part_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/s1_self_capture_bad.wf",
+    "tests/gate/probes/fixes/r0z6c/s2_plain_arm_reads_cell_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n09_closure_body_bad.wf",
+    "tests/gate/probes/fixes/r0zc16/r02_scope_run_bad.wf",
+    "tests/gate/probes/fixes/r0zc16/r07_three_levels_bad.wf",
+    "tests/programs/225_generic_fn_values.wf",
+]
+codes = ["W0301", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9a/g07_stored_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9a/g08_stored_once_twice_bad.wf",
+]
+codes = ["W0302", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9a/i01_code_ref_across_param_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/n05_two_fn_params_bad.wf",
+    "tests/gate/probes/fixes/r0zc16/r11_live_maker_bad.wf",
+    "tests/gate/probes/fixes/r0zc16/r14_alias_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n23_field_spawner_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode/b6_t.wf",
+    "tests/gate/probes/fixes/r0zrcode/fo11.wf",
+    "tests/gate/probes/fixes/r0zrcode3/r01_code_capture_use_bad.wf",
+    "tests/programs/240_refused_construct.wf",
+]
+codes = ["W0312", "W0403", "W0405", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrcode3/review_redteam_b3a_inner_scope_in_task_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/review_redteam_b3b_inner_closure_task_bad.wf",
+]
+codes = ["W0312", "W0405", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9cb/b16_cap_closure_ref_arg_known_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b18_cap_w0312_closure_two_args_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b19_cap_closure_option_ref_arg_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b21_cap_getter_closure_arg_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w16_item_spawns_k_code_writes_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w32_one_k_code_spawn_after_x_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w33_method_code_task_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w35_code_sim_task_writes_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w37_code_task_writes_reader_fn_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w38_lib_style_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w38_lib_style_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w39_code_task_writes_after_x_spawn_ok.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w40_code_two_closures_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h1_w41_code_task_writes_k_spawned_twice_item_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n01_ref_param_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n02_generic_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n03_getter_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n19_local_spawner_ref_param_bad.wf",
+]
+codes = ["W0312", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z3b/m1_user_vec_ok.wf",
+]
+codes = ["W0313", "W0314", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z3b/n3_nested_perform_ok.wf",
+    "tests/gate/probes/fixes/r0z8/a11_param_bad.wf",
+    "tests/gate/probes/fixes/r0z8/c15_after_resume_bad.wf",
+    "tests/gate/probes/fixes/r0zq01/q09_scope_resume_bad.wf",
+    "tests/gate/probes/fixes/r0zq01/q17_two_escapes_bad.wf",
+    "tests/gate/probes/fixes/r0zq01/q20_callee_runs_bad.wf",
+    "tests/gate/probes/fixes/r0zq01/q22_nested_app_bad.wf",
+    "tests/gate/probes/fixes/r0zq01/q23_visits_bad.wf",
+    "tests/gate/probes/fixes/r0zq01/q26_wrap_bad.wf",
+    "tests/gate/probes/fixes/r0zq01/q34_callee_print_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q35_closure_body_print_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q36_param_print_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q37_callee_param_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q38_closure_run_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q54_std_direct_ok.wf",
+    "tests/gate/probes/fixes/r0zq01/q60b_abort_rest_direct_ok.wf",
+]
+codes = ["W0313", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc16/r06_spawn_bad.wf",
+]
+codes = ["W0314", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc10/r05_maker_scope_bad.wf",
+]
+codes = ["W0401", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc10/r02_ref_across_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r03_writer_task_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r04_spawn_g_write_bad.wf",
+    "tests/gate/probes/fixes/r0zc16/r13_site_writes_bad.wf",
+    "tests/gate/probes/fixes/r0znref/n20_local_spawner_loan_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n21_spawner_cap_loan_ok.wf",
+    "tests/gate/probes/fixes/r0znref/n22_made_spawner_bad.wf",
+]
+codes = ["W0403", "W0405", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z5/y1_callee_twice_bad.wf",
+    "tests/gate/probes/fixes/r0z5/y2_local_twice_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_u13_effect_rc_g_writes_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_u17_effect_rc_g_reads_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_u18_effect_rc_g_writes_h_reads_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_u19_effect_rc_run1_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_v04_g_print_during_h_write_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b1_v15_effect_struct_rc_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n05_with_plain_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n06_two_tasks_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/n11_two_params_bad.wf",
+    "tests/gate/probes/fixes/r0z9d/n11_iface_value_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/r10_caller_task_bad.wf",
+]
+codes = ["W0405", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z10/kont_chain_70_bad.wf",
+]
+codes = ["W0501", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z6/rev1_r01_local_multi_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r02_local_multi_callee_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r03_multi_in_scope_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r04_multi_branch_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r05_multi_before_write_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r11_resume_ref_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r11_resume_ref_ok.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r13_first_resume_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r13_first_resume_ok.wf",
+]
+codes = ["W0502", "W0503", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z10/f_once_100_bad.wf",
+    "tests/gate/probes/fixes/r0z10/f_once_200_bad.wf",
+    "tests/gate/probes/fixes/r0z10/f_once_65_bad.wf",
+    "tests/gate/probes/fixes/r0z10/g_once_mid_100_bad.wf",
+    "tests/gate/probes/fixes/r0z10/g_once_mid_200_bad.wf",
+    "tests/gate/probes/fixes/r0z10/g_once_mid_65_bad.wf",
+    "tests/gate/probes/fixes/r0z3/d2_once_moved_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r14_outer_first_bad.wf",
+    "tests/gate/probes/fixes/r0z6/rev1_r14_outer_first_ok.wf",
+    "tests/gate/probes/fixes/r0z6/t10_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/b2_r13_alias_in_struct_returned_once_bad.wf",
+    "tests/gate/probes/fixes/r0zc10/s11e_old_hole_in_y_value_bad.wf",
+    "tests/gate/probes/fixes/r0zc16/l02_once_one_run_ok.wf",
+    "tests/gate/probes/fixes/r0zc16/l03_once_two_runs_bad.wf",
+    "tests/gate/probes/fixes/r0zc16/r05_once_twice_bad.wf",
+]
+codes = ["W0502", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z3b/m2_lib_multi_ok.wf",
+    "tests/gate/probes/fixes/r0z3b/r04_multi_bad.wf",
+    "tests/gate/probes/fixes/r0z3b/r04_multi_ok.wf",
+]
+codes = ["W0503", "W0708"]
+reason = "ADR 0016: the facts of the `ir` pipeline do not model a construct of the program, so the checker refuses it with W0708. The old pipeline rejects it with its own codes. The program stays rejected"
+stage = "Phase R removal (W0708)"
+
+[[entry]]
+class = "new-fp"
+files = ["tests/gate/probes/fixes/r0zrm-aliasrun/rv_r12_callermuts_fp_ok.wf"]
+reason_class = "stricter"
+reason = "ADR 0016: stage ALIASRUN (#162) refuses this program (a function value changes a place through the result of an operation, where a callee keeps a reference that the change can make invalid), so the checker refuses it with W0708. The old pipeline accepts it"
+signed_by = "review agent, Phase R removal W0708 after the merge of ALIASRUN (independent): weft check gives exactly 1 error, W0708, exit 1, with the note of the refusal; weft check --facts=old gives 0 errors; the construct of the note is in the source (the closure `get().clear()` while `y` keeps `a = v.get(0)` across `k(u)`); the refusal is the sound ADR 0016 outcome"
+stage = "Phase R removal (W0708)"
+
+# Issue #159 (Phase R removal): the tasks of a call share the frame of its callee.
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a06_ref_copy_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a07_two_levels_read_after_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a08_three_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a09_local_closure_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a10_own_vec_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_bad.wf",
+]
+codes = ["W0403", "W0405"]
+reason = "issue #159: `h` spawns the closure of `y` two times, and `f` writes through a reference that the closure gives it. The old pipeline rejects in `y` by the worst way of the code of a caller (W0405, W0403 at the run of `h`). The `ir` pipeline checks the whole program: it gives W0405 at the call of `y` in its caller, where it knows `f` and `h` (the two tasks share the frame of `y`, or the place of the caller). No W0403: the `ir` pipeline gives W0403 only for a `fork` branch it knows. Each program stays rejected and races"
+stage = "R0zrm 159"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-159/a03_held_depth1_bad.wf"]
+codes = ["W0405"]
+reason = "issue #159: the old pipeline and the `ir` pipeline both give W0405 and W0403 in `y`. The `ir` pipeline also gives W0405 at the call of `y` in `main`: the two tasks of `h` write the frame of `y` (`slot`). The program stays rejected and races"
+stage = "R0zrm 159"
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/250_twin_tasks_frame.wf"]
+codes = ["W0403", "W0405"]
+reason = "issue #159: as the probes of r0zrm-159. The old pipeline rejects `y_two` and `y_own` by the worst way of the code of a caller; the `ir` pipeline gives W0405 at the calls that give a writing `f` and an `h` that spawns two tasks, and accepts the clean twins"
+stage = "R0zrm 159"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a04_one_task_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a05_seq_runs_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_one_task_ok.wf",
+]
+codes = ["W0403", "W0405"]
+reason = "issue #159: clean twins. In a01, a02 and a12_frame_write_ok the two tasks of `h` only read; in a04 and a12_frame_write_one_task `h` spawns one task; in a05 `h` runs the closure two times in sequence and starts no task. The old W0405/W0403 come from the worst way of the code of a caller in `y`; the `ir` pipeline checks the values at the caller. The runs are clean"
+signed_by = "review agent, stage R0zrm 159 (independent): I read each program and judge it clean. In a01, a02 and a12_ok the two tasks of `h` only read. In a04 and a12_one_task `h` spawns one task. In a05 `h` runs the closure in sequence and starts no task. The oracle is clean on 9/9 runs each (seeds 1-3 x workers 1-3). The old pipeline's W0403/W0405 come from the worst-way modular view of `f` and `h` in `y`, so they are false positives for these whole programs. The new IR pipeline accepts all six, and it rejects every bad twin."
+stage = "R0zrm 159"
+
+[[entry]]
+class = "sig"
+parts = ["passthrough", "lent", "tasks", "task_runs", "pins", "repeats"]
+files = [
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a03_held_depth1_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a04_one_task_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a05_seq_runs_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a06_ref_copy_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a07_two_levels_read_after_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a08_three_levels_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a09_local_closure_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a10_own_vec_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a11_main_inline_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_one_task_ok.wf",
+    "tests/programs/250_twin_tasks_frame.wf",
+]
+reason = "issue #159: passthrough, lent, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13 for each file); the `ir` summary has them in `runs`. pins: the old inference pins a function that gives a closure to code of a caller that can run it as a task; the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS, `summarize::task_pins`). The callers check the tasks with the values that they give"
+stage = "R0zrm 159"
+
 [[entry]]
 class = "changed"
 files = [

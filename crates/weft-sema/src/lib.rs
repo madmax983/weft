@@ -524,6 +524,7 @@ fn analyze_bounded(
             }
             None => false,
         };
+        scope.ir_view = opts.facts == FactGen::Ir;
         a.ir_scope = Some(scope);
         a.ir_facts = ir;
         if opts.facts == FactGen::Ir && !pending {
@@ -623,6 +624,19 @@ pub const IR_DROPS: [Code; 10] = [
     Code::W0706,
     Code::W0707,
 ];
+
+/// The diagnostics of `diags` that the `ir` pipeline keeps.
+///
+/// These are the checks of `typeck` (`docs/ir.md` 2.4): no code of
+/// [`IR_DROPS`] and of [`OLD_INFERENCE_CODES`]. The check of a program that
+/// the `ir` pipeline refuses (W0708) gives these diagnostics.
+#[must_use]
+pub fn kept_diags(diags: &[Diagnostic]) -> Vec<Diagnostic> {
+    typeck_only(diags)
+        .into_iter()
+        .filter(|d| !OLD_INFERENCE_CODES.contains(&d.code))
+        .collect()
+}
 
 /// The diagnostics of the old lowering that the `ir` pipeline keeps: the
 /// checks of `typeck` (`docs/ir.md` 2.4).

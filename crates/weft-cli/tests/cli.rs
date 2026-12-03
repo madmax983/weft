@@ -1079,13 +1079,22 @@ fn facts_switch_falls_back_to_the_old_pipeline_with_a_note() {
     assert_eq!(cmd(&["check", path]), cmd(&["check", "--facts=ir", path]));
     for f in ["--facts=ir", "--facts=both"] {
         let out = cmd(&["check", f, path]);
-        assert_eq!(out.text, old.text, "{f}");
+        // The `ir` pipeline refuses the program (W0708, ADR 0016); with
+        // `--facts=both` the result is the one of the old pipeline.
+        if f == "--facts=ir" {
+            assert!(out.text.starts_with("error[W0708]"), "{f}: {}", out.text);
+        } else {
+            assert_eq!(out.text, old.text, "{f}");
+        }
         assert_eq!(out.code, old.code, "{f}");
         let note = format!(
-            "note: {f}: the old pipeline checks the program: the fact generator does not support group D"
+            "note: {f}: the checker refuses the program (W0708): the fact generator does not support group D"
         );
         assert!(out.stderr.starts_with(&note), "{f}: {}", out.stderr);
-        assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+        // With `--facts=both` the notes of the difference follow: the old
+        // error and the refusal.
+        let lines = if f == "--facts=both" { 3 } else { 1 };
+        assert_eq!(out.stderr.lines().count(), lines, "{}", out.stderr);
     }
     let out = cmd(&["check", "--facts", "ir", "--json", path]);
     assert!(out.text.starts_with("{\"code\""), "{}", out.text);
@@ -1108,7 +1117,7 @@ fn facts_switch_falls_back_to_the_old_pipeline_with_a_note() {
         let out = cmd(&args);
         assert!(
             out.stderr
-                .contains("note: --facts=ir: the old pipeline checks the program"),
+                .contains("note: --facts=ir: the checker refuses the program (W0708)"),
             "{args:?}: {}",
             out.stderr
         );
@@ -1260,7 +1269,8 @@ fn the_fact_oracle_and_the_ir_trace_write_notes() {
     // once, a fallback of stage R0j; a `multi` operation of a handler of a
     // caller in a clause is in scope from stage R0k-c2; from stage R0z Z9a
     // the task is a branch of a `fork`, which has no second node of the run):
-    // the oracle checks nothing.
+    // the checker refuses it (W0708), and with `--unchecked` the oracle
+    // checks nothing.
     let dir = scratch(
         "fact_oracle_out",
         &[(
@@ -1270,6 +1280,8 @@ fn the_fact_oracle_and_the_ir_trace_write_notes() {
     );
     let nested = format!("{dir}/again.wf");
     let out = cmd(&["run", "--fact-oracle", &nested]);
+    assert!(out.stderr.contains("error[W0708]"), "{}", out.stderr);
+    let out = cmd(&["run", "--fact-oracle", "--unchecked", &nested]);
     assert!(
         out.stderr.contains("the oracle checks nothing"),
         "{}",

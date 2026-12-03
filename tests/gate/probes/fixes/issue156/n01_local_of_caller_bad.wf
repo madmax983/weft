@@ -1,0 +1,4 @@
+// Issue #156 (the `ir` pipeline): a callee reads or changes what a function value that it runs gives back. (bad: the place is a local of the middle caller)
+fn y(x: &Vec<u64>, k: fn(fn() -> &Vec<u64>)) { let a = x.get(0); k(|| x); print(a) }
+fn z(k: fn(fn() -> &Vec<u64>)) { let w = [1, 2]; y(&w, k) }
+fn main() { z(|g| g().clear()) }
