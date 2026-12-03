@@ -613,12 +613,16 @@ fn walks_check_quickly(opts: Options) {
             );
             let (r, work) = check_counted(&body.facts);
             let facts = &body.facts;
+            // The versions of `cur` (track P stage P1) give one error each
+            // at the same use: count the uses.
             let cur = r
                 .violations
                 .error
                 .iter()
                 .filter(|(v, _)| facts.var(*v).name == "cur")
-                .count();
+                .map(|(_, n)| *n)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
             assert_eq!(cur, usize::from(push), "{src}");
             assert!(
                 work.overlaps < 20_000,
