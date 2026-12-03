@@ -1,0 +1,18 @@
+// Phase R removal (issue #170): the clean twin of `d1_closure_args_bad`. The
+// second argument points into another box `o`.
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn noop() {}
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = Bx { n: 1 }
+        let h = |x: &Bx, m: &i64| { x.n = 7
+            run(noop)
+            print(m) }
+        let o = Bx { n: 2 }
+        h(&b, &o.n)
+        print(b.n)
+    }
+}
+fn main() { outer() }

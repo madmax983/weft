@@ -1,0 +1,5 @@
+// Issue #156 (the `ir` pipeline): a callee reads or changes what a function value that it runs gives back. (clean: the value clears a place that aliases nothing)
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+// clean: the value reads r (aliased) and clears what g gives back (x = z, not aliased)
+fn y(v: &Vec<u64>, u: &Vec<u64>, x: &Vec<u64>, k: fn(&Vec<u64>, fn() -> &Vec<u64>)) { let a = v.get(0); k(u, || x); print(a) }
+fn main() { let w = [1, 2]; let z = [3]; y(&w, &w, &z, |r, g| { print(r.len()); g().clear() }) }
