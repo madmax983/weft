@@ -70,7 +70,7 @@ for f in "$@"; do
   ir_out=$(timeout 60 "$WEFT" check --facts=ir "$f" 2>&1)
   old=$(codes "$old_out")
   ir=$(codes "$ir_out")
-  fb=$(grep -m1 -o 'the old pipeline checks the program: .*' <<<"$ir_out" | sed 's/^the old pipeline checks the program: //')
+  fb=$(grep -m1 -o 'the checker refuses the program (W0708): .*' <<<"$ir_out" | sed 's/^the checker refuses the program (W0708): //')
   irc=$ir
   [ -n "$fb" ] && irc="$ir(FB:$fb)"
   IFS=$'\t' read -r ast ast_line < <(oracle ast "$f")

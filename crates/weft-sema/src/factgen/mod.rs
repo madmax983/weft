@@ -4966,6 +4966,10 @@ pub struct Scope {
     /// the `ir` pipeline checks it only if it rejects it. Else the old
     /// pipeline checks it, for this reason (`weft_check::check_analysis`).
     pub pending: Option<Pending>,
+    /// True if the pipeline is [`crate::FactGen::Ir`]: the check gives the
+    /// `ir` view alone, also for a program that the `ir` pipeline refuses
+    /// (W0708, `weft_check::check_analysis`).
+    pub ir_view: bool,
 }
 
 /// A program that the `ir` pipeline checks only if it rejects it (stage
@@ -5114,6 +5118,7 @@ pub(crate) fn run(
         used,
         fallback: None,
         pending: None,
+        ir_view: false,
     };
     if let Some(e) = built.entries.iter().find_map(|e| match &e.outcome {
         Outcome::Unsupported(u) => Some((e, *u)),
@@ -5863,6 +5868,7 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
         used,
         fallback: None,
         pending: None,
+        ir_view: false,
     };
     // `first`: the program of the builder (R-SELF-ALONE of plan stage R0z
     // C10, `clause::alone`); else the copies, with the notes of main.

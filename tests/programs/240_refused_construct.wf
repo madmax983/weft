@@ -1,0 +1,14 @@
+// W0708 (ADR 0016): the facts do not model a construct. //~ W0708 old:
+// `mid` starts a task that runs `g`, and `g` runs the callback `f` that it
+// gets: the facts of the `ir` pipeline do not model a task that runs a
+// callback more than once, so they could miss an error. The checker refuses
+// the program. It does not accept a program that it cannot check. Here the
+// code is bad: `f` pushes to `w` (a push can move the items) while the code
+// of `g` holds `r` into `w`.
+// The old pipeline gives the errors of the old markers.
+fn mid(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn main() / async {
+    let w = Vec.new()
+    w.push(1)
+    mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3)) //~ old: W0312 W0405 W0403
+}
