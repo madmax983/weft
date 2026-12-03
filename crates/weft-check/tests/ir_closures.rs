@@ -2,7 +2,7 @@
 //! `docs/ir.md` 5.1.7, 5.22, 6.5, 6.7).
 //!
 //! Group C stays off by default until stage F13. Each test checks a program
-//! of `tests/data/closures/` with `--facts=ir` and the groups A, B and C on.
+//! of `tests/data/closures/` with the groups A, B and C on.
 //! The program must be in scope, and the `//~ CODE` markers are the
 //! diagnostics of the `ir` pipeline.
 
@@ -15,7 +15,6 @@ use weft_sema::{analyze_source, Options};
 /// The options of the `ir` pipeline with the groups A, B and C on.
 fn abc(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }
@@ -238,10 +237,7 @@ fn a_closure_program_is_in_scope_with_the_default_groups() {
     // Group C stayed off by default in stages F11 and F12. Stage F13 turns
     // it on (plan §2.6): the ir pipeline checks a closure program.
     let src = program("rr7_late_ref.wf");
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts).unwrap_or_else(|d| panic!("{}", d.message));
     let fallback = a.ir_scope.as_ref().and_then(|s| s.fallback.clone());
     assert!(

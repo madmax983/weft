@@ -10,7 +10,7 @@
 //! of its function.
 //!
 //! Group D stays off until stage F17. Each test checks a program of
-//! `tests/data/handlers/` with `--facts=ir` and the groups A, B, C and D on.
+//! `tests/data/handlers/` with the groups A, B, C and D on.
 //! The program must be in scope, and the `//~ CODE` markers are the
 //! diagnostics of the `ir` pipeline.
 
@@ -23,7 +23,6 @@ use weft_sema::{analyze_source, Options};
 /// The options of the `ir` pipeline with the groups A, B, C and D on.
 fn abcd(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABCD").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }
@@ -727,10 +726,7 @@ fn c15_codes(name: &str) -> (Vec<(String, usize)>, Option<String>, String) {
 fn stage_codes(dir: &str, name: &str) -> (Vec<(String, usize)>, Option<String>, String) {
     let file = format!("{dir}/{name}");
     let src = program(&file);
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts)
         .unwrap_or_else(|d| panic!("{name} does not parse: {}", d.message));
     // The check decides the scope of a program with a construct that the
@@ -1206,10 +1202,7 @@ fn henv_codes(name: &str) -> Vec<(String, usize)> {
         .join("../../tests/gate/probes/fixes/henv")
         .join(name);
     let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts)
         .unwrap_or_else(|d| panic!("{name} does not parse: {}", d.message));
     let c = check_analysis(a, &[]);
@@ -1298,10 +1291,7 @@ fn a_run_that_runs_no_clause_gives_nothing_to_the_clause_parameters() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes/r0z6");
     let codes = |name: &str| {
         let src = std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let opts = Options {
-            facts: weft_sema::FactGen::Ir,
-            ..Options::from_markers(&src)
-        };
+        let opts = Options::from_markers(&src);
         let a = analyze_source(&src, opts).unwrap_or_else(|d| panic!("{name}: {}", d.message));
         let c = check_analysis(a, &[]);
         let fallback = c

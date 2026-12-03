@@ -26,7 +26,8 @@
 //! - V12: the verifier checks that each temporary has one `Live`, and that at a
 //!   `Return` the parameters, the capability and the continuation end last, after
 //!   `_0` gets its value and after the temporaries end. A missing `Dead` of a
-//!   temporary is a [`Rule::LeakedCell`] (V6).
+//!   temporary is a [`Rule::LeakedCell`] (V6). The verified rules of
+//!   `weft_verified::ir_temps` decide V12 on a mirror of the body.
 //! - V4, V5, V6 and a promoted temporary (`docs/ir.md` 5.10): its one `Live`
 //!   can run again in a loop (each run makes a new cell), and can be on one
 //!   path only. Its `Dead` is at each exit of the frame and needs no cell.
@@ -37,6 +38,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashSet};
 use std::fmt;
+
+use weft_verified::ir_cells::{CellBlock, CellBody, CellError, CellOp, ExitClass};
+use weft_verified::ir_temps::{EndOp, TempBody, TempError};
 
 use crate::ty::{AdtKind, ExternDeref, FnTy, Lang, Ty};
 use crate::{
@@ -79,6 +83,10 @@ pub enum Rule {
     /// V6: a local still has a cell at `Return` (other than `_0`) or at `UnwindExit`.
     /// The upvar locals and the environment are not in this rule.
     LeakedCell,
+    /// V4 to V6: the state of the cells that the analysis gives at the start of
+    /// this block is not a valid must state (`weft_verified::ir_cells`). This is
+    /// an error of the analysis, not of the body.
+    CellState,
     /// V7: `UnwindExit` is in a block that is not the unwind exit, or the unwind exit
     /// has another terminator.
     UnwindExit,
@@ -187,7 +195,7 @@ impl Rule {
             Self::NoBlock(_) => 1,
             Self::CleanupEdge(_) => 2,
             Self::CleanupTerm => 3,
-            Self::NotLive => 4,
+            Self::NotLive | Self::CellState => 4,
             Self::LiveTwice => 5,
             Self::LeakedCell => 6,
             Self::UnwindExit => 7,
@@ -220,6 +228,7 @@ impl Rule {
             Self::NotLive => "a local is used where it can have no cell".to_string(),
             Self::LiveTwice => "a local gets `Live` while it has a cell".to_string(),
             Self::LeakedCell => "a local still has a cell at the end of the frame".to_string(),
+            Self::CellState => "the analysis of the cells gave a wrong state".to_string(),
             Self::UnwindExit => "`UnwindExit` is not only in the unwind exit".to_string(),
             Self::BadProj(i) => format!("projection {i} does not fit the type"),
             Self::VariantUntested => {
@@ -590,10 +599,8 @@ struct Graph {
     succs: Vec<Vec<usize>>,
     /// The predecessors of each block, one for each edge.
     preds: Vec<Vec<usize>>,
-    /// The blocks that the entry reaches, in reverse post-order.
-    rpo: Vec<usize>,
-    /// The index of each block in [`Graph::rpo`], or `usize::MAX` for a block
-    /// that the entry does not reach.
+    /// The index of each block that the entry reaches in reverse post-order,
+    /// or `usize::MAX` for a block that the entry does not reach.
     pos: Vec<usize>,
     /// The immediate dominator of each block that the entry reaches. The entry is
     /// its own dominator.
@@ -654,7 +661,6 @@ impl Graph {
         Self {
             succs,
             preds,
-            rpo,
             pos,
             idom,
         }
@@ -911,6 +917,21 @@ const fn use_place<'a>(u: &Use<'a>) -> Option<&'a Place> {
     }
 }
 
+/// Adds a [`CellOp::Use`] for each local that use `u` names: the local, or
+/// the base local of the place and each index local of it (V4).
+fn use_locals(u: &Use<'_>, ops: &mut Vec<CellOp>) {
+    if let Use::Local(l) = u {
+        ops.push(CellOp::Use(l.index()));
+    }
+    let Some(p) = use_place(u) else { return };
+    ops.push(CellOp::Use(p.local.index()));
+    for pr in &p.proj {
+        if let Proj::Index(i) = pr {
+            ops.push(CellOp::Use(i.index()));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The type of a place
 // ---------------------------------------------------------------------------
@@ -991,13 +1012,6 @@ impl Cells {
         }
     }
 
-    /// Returns true if local `i` has a cell.
-    fn has(&self, i: usize) -> bool {
-        self.words
-            .get(i / 64)
-            .is_some_and(|w| (w >> (i % 64)) & 1 == 1)
-    }
-
     /// Gives local `i` a cell, or ends its cell.
     fn set(&mut self, i: usize, on: bool) {
         if i >= self.len {
@@ -1024,15 +1038,6 @@ impl Cells {
             }
         }
         changed
-    }
-
-    /// Returns the locals that have a cell, in order.
-    fn ones(&self) -> impl Iterator<Item = usize> + '_ {
-        self.words.iter().enumerate().flat_map(|(k, &w)| {
-            (0..64)
-                .filter(move |b| (w >> b) & 1 == 1)
-                .map(move |b| k * 64 + b)
-        })
     }
 }
 
@@ -1080,40 +1085,45 @@ impl<'a> Cx<'a> {
             || self.body.kont.is_some_and(|(k, _)| k == l)
     }
 
-    /// V1, V2, V3, V7: the edges and the exits.
+    /// V1, V2, V3, V7: the edges and the exits. The verified rules of
+    /// `weft_verified::ir_wf` decide them on a mirror of the body.
     fn edges(&mut self) {
-        let n = self.body.blocks.len();
-        if self.body.entry.index() >= n {
-            self.push(Rule::NoBlock(self.body.entry), None, None);
-        }
-        if self.body.unwind_exit.index() >= n {
-            self.push(Rule::NoBlock(self.body.unwind_exit), None, None);
-        }
-        for (i, blk) in self.body.blocks.iter().enumerate() {
-            let id = bid(i);
-            for s in blk.term.kind.normal_successors() {
-                match self.body.block(s) {
-                    None => self.push(Rule::NoBlock(s), Some(id), None),
-                    Some(t) if t.cleanup != blk.cleanup => {
-                        self.push(Rule::CleanupEdge(s), Some(id), None);
-                    }
-                    Some(_) => {}
+        use weft_verified::ir_wf::{EdgeError, TermClass, WfBlock, WfBody};
+        let mirror = WfBody {
+            entry: self.body.entry.index(),
+            unwind_exit: self.body.unwind_exit.index(),
+            blocks: self
+                .body
+                .blocks
+                .iter()
+                .map(|blk| WfBlock {
+                    cleanup: blk.cleanup,
+                    normal: blk
+                        .term
+                        .kind
+                        .normal_successors()
+                        .iter()
+                        .map(|s| s.index())
+                        .collect(),
+                    unwind: blk.term.kind.unwind().map(BlockId::index),
+                    term: match blk.term.kind {
+                        TermKind::Goto(_) => TermClass::Goto,
+                        TermKind::UnwindExit => TermClass::UnwindExit,
+                        _ => TermClass::Other,
+                    },
+                })
+                .collect(),
+        };
+        for e in weft_verified::ir_wf::edge_errors(&mirror) {
+            match e {
+                EdgeError::NoBlock { from, to } => {
+                    self.push(Rule::NoBlock(bid(to)), from.map(bid), None);
                 }
-            }
-            if let Some(u) = blk.term.kind.unwind() {
-                match self.body.block(u) {
-                    None => self.push(Rule::NoBlock(u), Some(id), None),
-                    Some(t) if !t.cleanup => self.push(Rule::CleanupEdge(u), Some(id), None),
-                    Some(_) => {}
+                EdgeError::CleanupEdge { at, to } => {
+                    self.push(Rule::CleanupEdge(bid(to)), Some(bid(at)), None);
                 }
-            }
-            let is_exit = id == self.body.unwind_exit;
-            match &blk.term.kind {
-                TermKind::UnwindExit if !is_exit => self.push(Rule::UnwindExit, Some(id), None),
-                TermKind::Goto(_) | TermKind::UnwindExit => {}
-                _ if blk.cleanup => self.push(Rule::CleanupTerm, Some(id), None),
-                _ if is_exit => self.push(Rule::UnwindExit, Some(id), None),
-                _ => {}
+                EdgeError::CleanupTerm { at } => self.push(Rule::CleanupTerm, Some(bid(at)), None),
+                EdgeError::UnwindExit { at } => self.push(Rule::UnwindExit, Some(bid(at)), None),
             }
         }
     }
@@ -1142,6 +1152,7 @@ impl<'a> Cx<'a> {
         for l in self.body.entry_locals() {
             entry.set(l.index(), true);
         }
+        let entry_cells = entry.words.clone();
         let e = self.body.entry.index();
         let root = |b: usize| b == e || g.preds.get(b).is_none_or(|p| p.len() != 1);
         let mut at: Vec<Option<Cells>> = vec![None; self.body.blocks.len()];
@@ -1188,105 +1199,76 @@ impl<'a> Cx<'a> {
                 }
             }
         }
-        // The checks, with the final states: a walk from each root that the
-        // entry reaches, in reverse post-order.
-        for &r in &g.rpo {
-            if !root(r) {
-                continue;
-            }
-            let Some(start) = at[r].clone() else {
-                continue;
-            };
-            let mut walk = vec![(r, start)];
-            while let Some((b, mut cells)) = walk.pop() {
-                self.check_block(b, &mut cells);
-                let mut inner: Vec<usize> =
-                    g.succs[b].iter().copied().filter(|&s| !root(s)).collect();
-                if let Some(last) = inner.pop() {
-                    for s in inner {
-                        walk.push((s, cells.clone()));
-                    }
-                    walk.push((last, cells));
+        // The checks: the verified rules of `weft_verified::ir_cells` check
+        // the states of the roots, compute the states of the other blocks, and
+        // decide V4, V5 and V6 with them.
+        let roots: Vec<Option<Vec<u64>>> = at.into_iter().map(|c| c.map(|c| c.words)).collect();
+        let mirror = self.cell_mirror(g, entry_cells);
+        for e in weft_verified::ir_cells::cell_errors(&mirror, &roots) {
+            match e {
+                CellError::NotLive { at, local } => {
+                    self.push(Rule::NotLive, Some(bid(at)), Some(lid(local)));
                 }
+                CellError::LiveTwice { at, local } => {
+                    self.push(Rule::LiveTwice, Some(bid(at)), Some(lid(local)));
+                }
+                CellError::Leaked { at, local } => {
+                    self.push(Rule::LeakedCell, Some(bid(at)), Some(lid(local)));
+                }
+                CellError::BadState { block } => self.push(Rule::CellState, block.map(bid), None),
             }
         }
     }
 
-    /// V4, V5, V6 in block `b` with the cells at its start. At the end `cells`
-    /// holds the cells at the end of the block.
-    fn check_block(&mut self, b: usize, cells: &mut Cells) {
+    /// The mirror of the body for the cell rules: the cell operations of each
+    /// block, as [`Cx::check_cells`] and [`Cx::step_cells`] see them.
+    fn cell_mirror(&self, g: &Graph, entry_cells: Vec<u64>) -> CellBody {
         let body = self.body;
-        let id = bid(b);
-        let blk = &body.blocks[b];
-        for s in &blk.stmts {
-            self.check_cells(&s.kind, cells, id);
-            self.step_cells(&s.kind, cells);
-        }
-        let mut uses = Vec::new();
-        term_uses(&blk.term.kind, &mut |u| uses.push(u));
-        for u in uses {
-            self.need_use(u, cells, id);
-        }
-        let normal = match blk.term.kind {
-            TermKind::Return => true,
-            TermKind::UnwindExit => false,
-            _ => return,
-        };
-        let leaked: Vec<usize> = cells.ones().collect();
-        for i in leaked {
-            let l = lid(i);
+        let n = body.locals.len();
+        let flags = |f: &dyn Fn(LocalId) -> bool| (0..n).map(|i| f(lid(i))).collect::<Vec<_>>();
+        let blocks = body
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(b, blk)| {
+                let mut ops = Vec::new();
+                for s in &blk.stmts {
+                    match &s.kind {
+                        StmtKind::Live(l) => ops.push(CellOp::Live(l.index())),
+                        StmtKind::Dead(l) if self.promoted(*l) => ops.push(CellOp::Kill(l.index())),
+                        StmtKind::Dead(l) => {
+                            ops.push(CellOp::Use(l.index()));
+                            if !self.foreign(*l) {
+                                ops.push(CellOp::Kill(l.index()));
+                            }
+                        }
+                        StmtKind::UnwindKont(l) => ops.push(CellOp::Use(l.index())),
+                        k => stmt_uses(k, &mut |u| use_locals(&u, &mut ops)),
+                    }
+                }
+                term_uses(&blk.term.kind, &mut |u| use_locals(&u, &mut ops));
+                CellBlock {
+                    ops,
+                    succs: g.succs[b].clone(),
+                    exit: match blk.term.kind {
+                        TermKind::Return => ExitClass::Return,
+                        TermKind::UnwindExit => ExitClass::Unwind,
+                        _ => ExitClass::Other,
+                    },
+                }
+            })
+            .collect();
+        CellBody {
+            entry: body.entry.index(),
+            locals: n,
+            entry_cells,
+            renew: flags(&|l| self.promoted(l)),
             // An upvar local and the environment keep their cells; `_0` keeps
             // its cell at a `Return`. No cleanup chain ends a promoted
             // temporary.
-            let kept =
-                self.foreign(l) || (normal && l == body.ret) || (!normal && self.promoted(l));
-            if !kept {
-                self.push(Rule::LeakedCell, Some(id), Some(l));
-            }
-        }
-    }
-
-    /// Records V4 if local `l` has no cell.
-    fn need(&mut self, l: LocalId, cells: &Cells, b: BlockId) {
-        if !cells.has(l.index()) {
-            self.push(Rule::NotLive, Some(b), Some(l));
-        }
-    }
-
-    /// Records V4 for each local that use `u` names.
-    fn need_use(&mut self, u: Use<'_>, cells: &Cells, b: BlockId) {
-        if let Use::Local(l) = u {
-            self.need(l, cells, b);
-        }
-        let Some(p) = use_place(&u) else { return };
-        self.need(p.local, cells, b);
-        for pr in &p.proj {
-            if let Proj::Index(i) = pr {
-                self.need(*i, cells, b);
-            }
-        }
-    }
-
-    /// V4 and V5 at one statement.
-    fn check_cells(&mut self, k: &StmtKind, cells: &Cells, b: BlockId) {
-        match k {
-            StmtKind::Live(l) => {
-                // A `Live` of a promoted temporary in a loop makes a new cell:
-                // the old cell does not end.
-                if cells.has(l.index()) && !self.promoted(*l) {
-                    self.push(Rule::LiveTwice, Some(b), Some(*l));
-                }
-            }
-            // The `Live` of a promoted temporary can be on one path only.
-            StmtKind::Dead(l) if self.promoted(*l) => {}
-            StmtKind::Dead(l) | StmtKind::UnwindKont(l) => self.need(*l, cells, b),
-            _ => {
-                let mut uses = Vec::new();
-                stmt_uses(k, &mut |u| uses.push(u));
-                for u in uses {
-                    self.need_use(u, cells, b);
-                }
-            }
+            kept_return: flags(&|l| self.foreign(l) || l == body.ret),
+            kept_unwind: flags(&|l| self.foreign(l) || self.promoted(l)),
+            blocks,
         }
     }
 
@@ -1784,50 +1766,64 @@ impl<'a> Cx<'a> {
 
     /// V12: each temporary has one `Live`; at a `Return` the parameters end last.
     fn temps(&mut self) {
-        let mut lives: Vec<(u32, Option<BlockId>)> = vec![(0, None); self.body.locals.len()];
-        for (i, blk) in self.body.blocks.iter().enumerate() {
-            for s in &blk.stmts {
-                if let StmtKind::Live(l) = s.kind {
-                    if let Some(x) = lives.get_mut(l.index()) {
-                        x.0 += 1;
-                        if x.0 == 2 {
-                            x.1 = Some(bid(i));
-                        }
-                    }
+        let body = self.body;
+        let mirror = TempBody {
+            temp: body
+                .locals
+                .iter()
+                .map(|d| matches!(d.kind, LocalKind::Temp(_)))
+                .collect(),
+            lives: body
+                .blocks
+                .iter()
+                .map(|blk| {
+                    blk.stmts
+                        .iter()
+                        .filter_map(|s| match s.kind {
+                            StmtKind::Live(l) => Some(l.index()),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .collect(),
+            ends: body
+                .blocks
+                .iter()
+                .map(|blk| {
+                    (blk.term.kind == TermKind::Return)
+                        .then(|| blk.stmts.iter().map(|s| self.end_op(&s.kind)).collect())
+                })
+                .collect(),
+        };
+        for e in weft_verified::ir_temps::temp_errors(&mirror) {
+            match e {
+                TempError::TempLive { local, block } => {
+                    self.push(Rule::TempLive, block.map(bid), Some(lid(local)));
+                }
+                TempError::EndOrder { at, named } => {
+                    self.push(Rule::FrameEndOrder, Some(bid(at)), named.map(lid));
                 }
             }
         }
-        for (i, d) in self.body.locals.iter().enumerate() {
-            if matches!(d.kind, LocalKind::Temp(_)) && lives[i].0 != 1 {
-                self.push(Rule::TempLive, lives[i].1, Some(lid(i)));
+    }
+
+    /// The kind of statement `k` in a block that ends with `Return` (V12): the
+    /// end of a parameter, the capability or the continuation, or another
+    /// statement with the local that it names first.
+    fn end_op(&self, k: &StmtKind) -> EndOp {
+        match k {
+            StmtKind::Dead(l) if self.is_param(*l) => EndOp::Param,
+            StmtKind::Live(l) | StmtKind::Dead(l) | StmtKind::UnwindKont(l) => {
+                EndOp::Other(Some(l.index()))
             }
-        }
-        for (i, blk) in self.body.blocks.iter().enumerate() {
-            if blk.term.kind != TermKind::Return {
-                continue;
-            }
-            let mut ended = false;
-            for s in &blk.stmts {
-                let local = match &s.kind {
-                    StmtKind::Dead(l) if self.is_param(*l) => {
-                        ended = true;
-                        continue;
+            other => {
+                let mut first = None;
+                stmt_uses(other, &mut |u| {
+                    if first.is_none() {
+                        first = use_place(&u).map(|p| p.local.index());
                     }
-                    StmtKind::Live(l) | StmtKind::Dead(l) | StmtKind::UnwindKont(l) => Some(*l),
-                    other => {
-                        let mut first = None;
-                        stmt_uses(other, &mut |u| {
-                            if first.is_none() {
-                                first = use_place(&u).map(|p| p.local);
-                            }
-                        });
-                        first
-                    }
-                };
-                if ended {
-                    self.push(Rule::FrameEndOrder, Some(bid(i)), local);
-                    break;
-                }
+                });
+                EndOp::Other(first)
             }
         }
     }

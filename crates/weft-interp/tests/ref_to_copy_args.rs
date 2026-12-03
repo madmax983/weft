@@ -12,33 +12,24 @@
 
 use weft_check::check_source;
 use weft_interp::{run_main, Engine, RunOptions};
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 
-/// Runs `fn main` of `src` on the IR engine with the oracle on, under both
-/// fact pipelines. Each run must give `want` with no fallback.
+/// Runs `fn main` of `src` on the IR engine with the oracle on. The run
+/// must give `want` with no fallback.
 fn ir_output(src: &str, want: &str) {
-    for facts in [FactGen::Old, FactGen::Ir] {
-        let c = check_source(
-            "ref-to-copy.wf",
-            src,
-            Options {
-                facts,
-                ..Options::default()
-            },
-        );
-        assert!(c.ok(), "{facts:?}: {:?}", c.diags);
-        let out = run_main(
-            &c,
-            &RunOptions {
-                engine: Engine::Ir,
-                oracle: true,
-                ..RunOptions::default()
-            },
-        )
-        .unwrap_or_else(|e| panic!("{facts:?}: {e:?}"));
-        assert_eq!(out.fallback, None, "{facts:?}: the IR engine must run it");
-        assert_eq!(out.stdout, want, "{facts:?}");
-    }
+    let c = check_source("ref-to-copy.wf", src, Options::default());
+    assert!(c.ok(), "{:?}", c.diags);
+    let out = run_main(
+        &c,
+        &RunOptions {
+            engine: Engine::Ir,
+            oracle: true,
+            ..RunOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(out.fallback, None, "the IR engine must run it");
+    assert_eq!(out.stdout, want);
 }
 
 const P: &str = "struct P { x: u64 }\n";

@@ -1125,6 +1125,7 @@ pub fn emit_parts(
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
     let fn_task_with: Vec<(weft_facts::TaskId, u32, bool)>;
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
+    let fn_unself: std::collections::BTreeSet<(u32, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_inherited: Vec<(u32, bool, PlaceId, bool)>;
     let task_effects: std::collections::BTreeSet<String>;
@@ -1166,6 +1167,8 @@ pub fn emit_parts(
             then_runs: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
+            in_task_self: false,
+            unself: std::collections::BTreeSet::new(),
             code_opaque: Vec::new(),
             task_nodes: Vec::new(),
             late_nodes: Vec::new(),
@@ -1191,6 +1194,7 @@ pub fn emit_parts(
         }
         task_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        fn_unself = std::mem::take(&mut em.unself);
         fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
@@ -1396,6 +1400,7 @@ pub fn emit_parts(
         task_hows =
             crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_run_at, &fn_task_with);
     }
+    crate::analysis::tasks::mark_self(&mut task_hows, &fn_unself);
     // A run of a value in a clause runs at the nodes that run the clause
     // (stage R0e fix 4: the callee runs the value in a clause of its own
     // handler while its task runs).
@@ -2524,6 +2529,8 @@ fn closure_summary(
             then_runs: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
+            in_task_self: false,
+            unself: std::collections::BTreeSet::new(),
             code_opaque: Vec::new(),
             task_nodes: Vec::new(),
             late_nodes: Vec::new(),
@@ -2549,6 +2556,7 @@ fn closure_summary(
         }
         closure_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        crate::analysis::tasks::mark_self(&mut closure_hows, &em.unself);
         closure_task_runs = std::mem::take(&mut em.task_runs);
         closure_maker_runs = std::mem::take(&mut em.maker_runs);
         closure_run_at = em.run_at.clone();
@@ -3023,6 +3031,8 @@ fn emit_closure(
         then_runs: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
+        in_task_self: false,
+        unself: std::collections::BTreeSet::new(),
         code_opaque: Vec::new(),
         task_nodes: Vec::new(),
         late_nodes: Vec::new(),
@@ -3384,6 +3394,8 @@ fn emit_clause(
         then_runs: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
+        in_task_self: false,
+        unself: std::collections::BTreeSet::new(),
         code_opaque: Vec::new(),
         task_nodes: Vec::new(),
         late_nodes: Vec::new(),
@@ -5034,13 +5046,9 @@ pub struct Scope {
     /// error.
     pub fallback: Option<String>,
     /// A program with a construct that the facts do not model (stage R0g):
-    /// the `ir` pipeline checks it only if it rejects it. Else the old
-    /// pipeline checks it, for this reason (`weft_check::check_analysis`).
+    /// the `ir` pipeline checks it only if it rejects it. Else it refuses
+    /// it (W0708), for this reason (`weft_check::check_analysis`).
     pub pending: Option<Pending>,
-    /// True if the pipeline is [`crate::FactGen::Ir`]: the check gives the
-    /// `ir` view alone, also for a program that the `ir` pipeline refuses
-    /// (W0708, `weft_check::check_analysis`).
-    pub ir_view: bool,
 }
 
 /// A program that the `ir` pipeline checks only if it rejects it (stage
@@ -5050,11 +5058,6 @@ pub struct Pending {
     /// Why the facts are not whole: the reason of the fallback if the `ir`
     /// pipeline finds no error.
     pub reason: String,
-    /// The analysis keeps the facts of the old lowering in
-    /// [`Analysis::bodies`] and those of the `ir` pipeline in
-    /// [`Analysis::ir_facts`]. True if the pipeline is [`crate::FactGen::Ir`]:
-    /// the check then gives the `ir` view alone.
-    pub ir_view: bool,
     /// The facts of the program with the copies of stage R0k-c1
     /// (`instantiate::instantiate_kont`), if each construct with no full
     /// facts is a `resume` of a captured continuation and the copies cover
@@ -5095,7 +5098,6 @@ pub struct Pending {
 impl PartialEq for Pending {
     fn eq(&self, other: &Self) -> bool {
         self.reason == other.reason
-            && self.ir_view == other.ir_view
             && self.rule_g == other.rule_g
             && self.copy.is_some() == other.copy.is_some()
             && self.weak.is_some() == other.weak.is_some()
@@ -5189,7 +5191,6 @@ pub(crate) fn run(
         used,
         fallback: None,
         pending: None,
-        ir_view: false,
     };
     if let Some(e) = built.entries.iter().find_map(|e| match &e.outcome {
         Outcome::Unsupported(u) => Some((e, *u)),
@@ -5352,7 +5353,6 @@ pub(crate) fn run(
     if let Some(main) = self_alone {
         s.pending = Some(Pending {
             reason: main.reason,
-            ir_view: false,
             copy: None,
             rule_g: false,
             weak: None,
@@ -5377,7 +5377,6 @@ pub(crate) fn run(
         };
         s.pending = Some(Pending {
             reason: u.to_string(),
-            ir_view: false,
             copy,
             rule_g: false,
             weak: None,
@@ -5619,7 +5618,6 @@ fn weak_or_rule_g(
             None => {
                 s.pending = Some(Pending {
                     reason: why,
-                    ir_view: false,
                     copy: None,
                     rule_g: true,
                     weak: Some(w),
@@ -5776,7 +5774,6 @@ fn rule_g(
     s.fallback = Some(why.clone());
     s.pending = Some(Pending {
         reason: why,
-        ir_view: false,
         copy: None,
         rule_g: true,
         weak: None,
@@ -5939,7 +5936,6 @@ pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
         used,
         fallback: None,
         pending: None,
-        ir_view: false,
     };
     // `first`: the program of the builder (R-SELF-ALONE of plan stage R0z
     // C10, `clause::alone`); else the copies, with the notes of main.

@@ -1,0 +1,23 @@
+// Phase R removal (gaps after #185), the clean twin of s1: the arguments of the
+// run of the slot value do not overlap. No error.
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn mk(r: &u64) -> fn(&Bx, &i64) / Run { |x: &Bx, m: &i64| { x.n = 7
+    run(|| print(r))
+    print(m) } }
+fn outer() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Bx { n: 1 }
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&a[0]))
+        let f0 = fs[0]
+        let c = Bx { n: 2 }
+        f0(&b, &c.n)
+        print(b.n)
+    }
+}
+fn main() { outer() }

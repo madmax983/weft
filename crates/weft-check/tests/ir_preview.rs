@@ -11,15 +11,12 @@ use std::path::Path;
 use weft_check::{agreement, check_analysis};
 use weft_sema::{analyze_source, factgen, irbuild, Options};
 
-/// The options of the file markers with the old pipeline: the preview
-/// compares the facts of the IR with the bodies of the old lowering
-/// (`Analysis::bodies`), so it names the old pipeline. The default is the
-/// `ir` pipeline from plan stage C3.
+/// The options of the file markers. The preview compares the facts of the
+/// IR with the bodies of the analysis (`Analysis::bodies`). Plan stage R3
+/// removed the old lowering: these are the final facts of the `ir`
+/// pipeline, so the tests check that the preview gives the same result.
 fn old_options(src: &str) -> Options {
-    Options {
-        facts: weft_sema::FactGen::Old,
-        ..Options::from_markers(src)
-    }
+    Options::from_markers(src)
 }
 
 #[test]
@@ -213,7 +210,6 @@ fn the_ir_pipeline_finds_the_references_that_a_match_through_a_reference_copies(
     let full = fs::read_to_string(path).unwrap_or_default();
     let src = full.split("fn mkw").next().unwrap_or_default().to_string();
     let opts = Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::of(weft_sema::Group::A),
         ..Options::from_markers(&src)
     };
@@ -251,7 +247,6 @@ fn the_ir_pipeline_finds_the_references_that_a_match_through_a_reference_copies(
 /// and group A on.
 fn ir_codes(src: &str) -> Vec<(String, usize)> {
     let opts = Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("A").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     };
@@ -312,7 +307,7 @@ fn main() {
 fn the_result_of_an_operation_of_a_caller_points_into_its_argument() {
     // `ir/work/map/opres.wf` (map N1): the clause of a caller can give back
     // a reference into `v`, and `v.clear()` frees it. The old pipeline
-    // accepts `body` (open-old); the facts of the IR give W0301 at the read.
+    // accepted `body` (open-old); the facts of the IR give W0301 at the read.
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/ir/work/map/opres.wf");
     let src = fs::read_to_string(path).unwrap_or_default();
@@ -336,7 +331,6 @@ fn the_result_of_an_operation_of_a_caller_points_into_its_argument() {
         .map(|(c, lo)| (c, line(lo)))
         .collect();
     assert_eq!(ir, vec![("W0301".to_string(), 8)]);
-    assert!(body_diags(&a, a.bodies[i].clone()).is_empty());
 }
 
 #[test]
@@ -645,23 +639,6 @@ fn main() {}
     assert_eq!(got, want);
 }
 
-/// The codes and lines of the diagnostics of `src` with the old pipeline.
-fn old_codes(src: &str) -> Vec<(String, usize)> {
-    let a = analyze_source(src, old_options(src))
-        .unwrap_or_else(|d| panic!("the program does not parse: {}", d.message));
-    let line = |lo: u32| {
-        src.get(..lo as usize)
-            .map_or(0, |s| s.matches('\n').count() + 1)
-    };
-    let mut v: Vec<(String, usize)> = check_analysis(a, &[])
-        .diags
-        .iter()
-        .map(|d| (format!("{:?}", d.code), line(d.span.lo)))
-        .collect();
-    v.sort();
-    v
-}
-
 #[test]
 fn a_returned_reference_into_a_local_is_w0204_at_the_returned_expression() {
     // `docs/ir.md` 6.9: `error(_0, Return)` of a function is W0204 at the
@@ -698,7 +675,6 @@ fn main() {}
 ";
     let mut got = ir_codes(src);
     got.sort();
-    assert_eq!(got, old_codes(src));
     assert!(
         got.iter().filter(|(c, _)| c == "W0204").count() >= 7,
         "{got:?}"
@@ -731,14 +707,18 @@ fn main() {}
 ";
     let mut got = ir_codes(src);
     got.sort();
-    assert_eq!(got, old_codes(src));
+    let want: Vec<(String, usize)> = [3, 6, 15]
+        .into_iter()
+        .map(|l| ("W0601".to_string(), l))
+        .collect();
+    assert_eq!(got, want);
 }
 
 #[test]
 fn a_receiver_that_a_later_argument_moves_is_rejected() {
     // `docs/ir.md` 5.19: the receiver is read after the arguments. In
     // 33_rc_deps line 32 (`a.items.push(eat(a))`) `eat` moves `a` before the
-    // receiver reads it: W0302 (the old pipeline says W0301). The IR engine
+    // receiver reads it: W0302 (the old pipeline said W0301). The IR engine
     // faults on it (weft-interp `compile_ir.rs`).
     let src = "struct Cell2 { items: Vec<u64>, n: u64 }
 fn mk() -> Rc<Cell2> { Rc.new(Cell2 { items: Vec.new(), n: 4 }) }
@@ -750,7 +730,6 @@ fn receiver_moved() {
 fn main() {}
 ";
     assert_eq!(ir_codes(src), vec![("W0302".to_string(), 6)]);
-    assert_eq!(old_codes(src), vec![("W0301".to_string(), 6)]);
 }
 
 #[test]

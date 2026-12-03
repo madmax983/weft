@@ -2,7 +2,7 @@
 //! `docs/ir.md` 5.21, 5.22, 5.23, 5.35, 6.6, 6.7).
 //!
 //! Group C stays off by default until stage F13. Each test checks a program
-//! of `tests/data/fn_values/` with `--facts=ir` and the groups A, B and C on.
+//! of `tests/data/fn_values/` with the groups A, B and C on.
 //! The program must be in scope, and the `//~ CODE` markers are the
 //! diagnostics of the `ir` pipeline. A marker can hold more than one code.
 
@@ -15,7 +15,6 @@ use weft_sema::{analyze_source, Options};
 /// The options of the `ir` pipeline with the groups A, B and C on.
 fn abc(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }

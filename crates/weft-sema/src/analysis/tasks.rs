@@ -914,6 +914,18 @@ pub struct RawHow {
     pub writes: BTreeSet<weft_facts::PlaceId>,
     /// The places that the body reads while the task runs.
     pub reads: BTreeSet<weft_facts::PlaceId>,
+    /// Each task of the value is a task of a call slot whose run of the
+    /// value has `Run::self_via` (issue #165). The fact generator sets it
+    /// (`templates::Em::unself`); false by default.
+    pub self_via: bool,
+}
+
+/// Sets `RawHow::self_via` of each entry of `hows`: true if no task of the
+/// body runs its value with no `Run::self_via` (`unself`, issue #165).
+pub fn mark_self(hows: &mut [RawHow], unself: &BTreeSet<(u32, bool)>) {
+    for h in hows {
+        h.self_via = !unself.contains(&(h.param, h.capture));
+    }
 }
 
 /// How the body of the facts `facts` runs the values of its interface as

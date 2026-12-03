@@ -46,10 +46,7 @@ fn codes_with(
 /// pipeline, and the fallback note (`None` if the program is in scope).
 fn codes(dir: &str, name: &str) -> (Vec<String>, Option<String>) {
     let src = probe(dir, name);
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts).unwrap_or_else(|d| panic!("{name}: {}", d.message));
     let c = check_analysis(a, &[]);
     let fallback = c
@@ -194,10 +191,7 @@ fn the_slot_filter_keeps_each_error_of_a_bad_twin() {
 #[test]
 fn the_bad_twin_of_a02_is_rejected_by_the_use_of_the_vec() {
     let src = probe("r0kb2", "a02_vec_same_id_bad.wf");
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts).unwrap_or_else(|d| panic!("{}", d.message));
     let c = check_analysis(a, &[]);
     let line = |lo: u32| {
