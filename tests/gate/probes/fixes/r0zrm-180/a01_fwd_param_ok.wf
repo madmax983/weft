@@ -1,0 +1,5 @@
+// 180 probe: `z` forwards `u`, `f` and `h` to `y`. `h` runs the closure as
+// two tasks, and `f` only reads. `z` leaves the check to `main`.
+fn y(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { h(|| f(u)) }
+fn z(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { y(u, f, h) }
+fn main() { let x = [3, 4, 5]; z(&x, |q| print(q.len()), |k| scope { s => s.spawn(k); s.spawn(k); () }) }

@@ -11538,3 +11538,21 @@ files = ["tests/gate/probes/fixes/c1/n56_made_b.wf"]
 codes = ["W0503", "W0602"]
 reason = "issue #187: `wrap` only makes the closure; it has `Pick` in its row because the closure performs it. A call of `wrap` no longer performs the effect (row-only, `Summary::row_only`). W0503 and W0602 move from the call of `wrap` (line 11) to the call of `apply` (line 12), which runs the closure that resumes two times. The program stays rejected with the same codes"
 stage = "Phase R removal"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/verify/partb/S4diff/p/ref3.wf",
+    "tests/gate/probes/verify/review_core/Core_S1/rt1/clean.wf",
+]
+codes = ["W0301"]
+reason = "track P stage P1 (reference versions, OL-NR-flow): `r` gets a new reference before the old place changes or ends. In ref3 the last value of `r` points into `b.entities`, and `a.entities.clear()` does not change it. In clean.wf (11, `rebind_before_end`) the last value of `r` points into `keep`, and the end of `e` does not end it. The old pipeline has one variable for `r` with all its places; the `ir` pipeline has one version for each new value, and a use uses only the versions that reach it"
+signed_by = "track P stage P1 (author check): I read both programs and judge them clean. Each use of `r` after the change sees only a reference into a place that is alive and not changed. The rule of `docs/ir.md` 9.6 (versions, OL-NR-flow) accepts them. The bad twins stay rejected: `tests/programs/252_ref_versions.wf` (`rebind_on_one_path`), J4."
+stage = "P1"
+
+[[entry]]
+class = "changed"
+files = ["tests/programs/252_ref_versions.wf"]
+codes = ["W0301"]
+reason = "track P stage P1: the old pipeline has one variable for `r`, so it gives W0301 also in `rebind_then_clear` and `rebind_in_both_branches`, where each path gives `r` a new reference before `a.clear()`. The `ir` pipeline gives W0301 only where a path keeps the old reference, and one error for two versions at one use"
+stage = "P1"
