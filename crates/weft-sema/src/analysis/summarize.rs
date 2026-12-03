@@ -753,7 +753,27 @@ fn runs_of(
             maybe: body.is_none_or(|b| returns_without(b, &blocks)),
             then: false,
             after: r.after.clone(),
-            during: super::summary::Wait::default(),
+            // The tasks of a callee that run while code of a caller runs the
+            // value that the body gives to it (issue #180): the places of a
+            // parameter and of an `rc` group, as `apply_during`.
+            during: {
+                let up = |qs: &[PlaceId]| {
+                    let mut v: Vec<IPlace> = qs
+                        .iter()
+                        .filter_map(|&q| place(q))
+                        .filter(|ip| {
+                            matches!(ip.root, IRoot::Param(_) | IRoot::Held(_) | IRoot::Group(_))
+                        })
+                        .collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                };
+                super::summary::Wait {
+                    writes: up(&r.during.0),
+                    reads: up(&r.during.1),
+                }
+            },
             via_only: r.via_only,
             via,
             self_via: r.self_via || !r.task,

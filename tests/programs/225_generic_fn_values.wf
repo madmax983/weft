@@ -1,10 +1,13 @@
-// A function value at a parameter of a type parameter (issue #134). A //~ W0708 old:
+// A function value at a parameter of a type parameter (issue #134). A
 // generic body cannot call a value of type `T`. But it can give the value to
 // a carrier: a parameter whose type holds a function value and names `T`,
 // such as `f: fn(T)`. So a call with `T = fn()` can run the value, and the
 // clause of a local handler runs too. A value inside an `Option` or a struct
 // at `T` can go to the carrier in the same way. A callee that runs a stored
 // value runs it inside the local handlers of the call.
+// Issue #180: `run` gives `a` to the carrier `f` (`Run::via`), so the
+// callers check the run with the values that they know. Before, the checker
+// refused the program (W0708).
 effect Log { fn log(m: i64) }
 
 fn rep_log() { log(1) }
@@ -27,7 +30,7 @@ fn carried_bad() {
             resume(()) } } in {
         let r = &v[0]
         run(app, rep_log, 1)
-        print(r + 0)   //~ old: W0301
+        print(r + 0)   //~ W0301 old: W0301
     }
 }
 
@@ -39,7 +42,7 @@ fn held_bad() {
             resume(()) } } in {
         let r = &v[0]
         run1(app_opt, Some(rep_log))
-        print(r + 0)   //~ old: W0301
+        print(r + 0)   //~ W0301 old: W0301
     }
 }
 
@@ -51,7 +54,7 @@ fn stored_bad() {
             resume(()) } } in {
         let r = &v[0]
         call_w(W { h: rep_log })
-        print(r + 0)   //~ old: W0301
+        print(r + 0)   //~ W0301 old: W0301
     }
 }
 
