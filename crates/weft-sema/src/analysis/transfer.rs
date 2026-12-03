@@ -2520,7 +2520,7 @@ pub struct RunOf {
     /// The places that the run node gives to the run.
     pub places: Vec<PlaceId>,
     /// The places that the references at or behind `places` point into, at
-    /// each depth ([`super::apply::held_closure`] at the run node). A
+    /// each depth (`apply::held_closure` at the run node). A
     /// place of the frame in `places` holds references into them: the
     /// part `frame_held` of the summary (issue #171).
     pub deep: Vec<PlaceId>,
