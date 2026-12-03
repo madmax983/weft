@@ -297,6 +297,11 @@ impl<'p> Tc<'p> {
     fn finish(mut self) -> Typed {
         self.check_int_lits();
         self.rec.settle(&self.inf);
+        // A diagnostic is in the unit of the body.
+        let unit = self.prog.mods[self.module].unit;
+        for d in &mut self.diags {
+            d.unit = unit;
+        }
         Typed {
             rec: self.rec,
             diags: self.diags,
@@ -973,22 +978,18 @@ fn d0_part2_here(a: &crate::Analysis) -> Vec<Diff> {
     let mut out = Vec::new();
     let mut table = a.thir_tys.clone();
     let funcs = a.bodies.iter().filter(|b| b.func.is_some()).count();
-    for (i, (b, old)) in a.bodies.iter().zip(&a.thir).enumerate() {
+    for (i, b) in a.bodies.iter().enumerate() {
+        // The old lowering of the body, with the final signatures.
+        let Some((name, span, block_span, l)) = old_lowering(a, b.func, i - funcs.min(i)) else {
+            continue;
+        };
+        let old = super::record::build(&a.program, &mut table, *l.thir, &l.facts.vars);
+        // The type pass with the same signatures. (`a.thir` has the tables
+        // of the signatures before the `ir` view of `a`.)
         let Some(typed) = check_one(&a.program, &a.sigs, b.func, i.saturating_sub(funcs)) else {
             continue;
         };
-        let (name, span) = b.func.map_or_else(
-            || {
-                let t = &a.program.tests[i - funcs];
-                (format!("test \"{}\"", t.name), t.span)
-            },
-            |f| (a.program.fns[f].path.clone(), a.program.fns[f].span),
-        );
-        let block_span = match b.func {
-            Some(f) => a.program.fns[f].decl.body.as_ref().map_or(span, |x| x.span),
-            None => a.program.tests[i - funcs].body.span,
-        };
-        let new = super::record::build(&a.program, &mut table, *typed.rec, &[]);
+        let new = &super::record::build(&a.program, &mut table, *typed.rec.clone(), &[]);
         let mut diff = |text: String| {
             out.push(Diff {
                 body: name.clone(),
@@ -997,36 +998,52 @@ fn d0_part2_here(a: &crate::Analysis) -> Vec<Diff> {
                 text,
             });
         };
-        compare_tables(&table, old, &new, &mut diff);
-        // The diagnostics of the old lowering in the block of the body. A
-        // diagnostic of the signature comes from the declarations.
-        let keep = |d: &&Diagnostic| {
-            d.unit == b.unit
-                && (d.code.as_str().starts_with("W01") || d.code == Code::W0504)
+        compare_tables(&table, &old, new, &mut diff);
+        // The diagnostics in the block of the body. A diagnostic of the
+        // signature comes from the declarations.
+        let typeck = |d: &&Diagnostic| {
+            (d.code.as_str().starts_with("W01") || d.code == Code::W0504)
                 && d.span.lo >= block_span.lo
                 && d.span.hi <= block_span.hi
         };
-        let mut olds: Vec<(String, u32, u32)> = a
-            .diags
-            .iter()
-            .filter(keep)
-            .map(|d| (d.code.as_str().to_string(), d.span.lo, d.span.hi))
-            .collect();
-        let mut news: Vec<(String, u32, u32)> = typed
-            .diags
-            .iter()
-            .filter(|d| d.span.lo >= block_span.lo && d.span.hi <= block_span.hi)
-            .map(|d| (d.code.as_str().to_string(), d.span.lo, d.span.hi))
-            .collect();
-        olds.sort();
-        olds.dedup();
-        news.sort();
-        news.dedup();
+        let show = |ds: &mut dyn Iterator<Item = &Diagnostic>| {
+            let mut v: Vec<(String, u32, u32)> = ds
+                .filter(typeck)
+                .map(|d| (d.code.as_str().to_string(), d.span.lo, d.span.hi))
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let olds = show(&mut l.diags.iter());
+        let news = show(&mut typed.diags.iter());
         if olds != news {
             diff(format!("diagnostics: old {olds:?}, typeck {news:?}"));
         }
     }
     out
+}
+
+/// The old lowering of body `func` (a function, or else test `test`) with
+/// the final signatures: the name, the span and the block span of the body,
+/// and the result of the lowering.
+fn old_lowering(
+    a: &crate::Analysis,
+    func: Option<FnId>,
+    test: usize,
+) -> Option<(String, Span, Span, crate::body::Lowered)> {
+    if let Some(f) = func {
+        let def = &a.program.fns[f];
+        let body = def.decl.body.as_ref()?;
+        let l =
+            crate::body::Lower::new(&a.program, &a.sigs, def.module, &def.path, false).lower_fn(f);
+        return Some((def.path.clone(), def.span, body.span, l));
+    }
+    let t = a.program.tests.get(test)?;
+    let name = format!("test \"{}\"", t.name);
+    let l = crate::body::Lower::new(&a.program, &a.sigs, t.module, &name, false)
+        .lower_test(&t.body, t.span);
+    Some((name, t.span, t.body.span, l))
 }
 
 /// Reports each difference between the tables `old` and `new`, except the

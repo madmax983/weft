@@ -36,31 +36,15 @@ use crate::types::Ty;
 
 /// Infers the rows of the functions `fns` that state no row, into `sigs`.
 ///
-/// A first lowering of each function gives its THIR tables, with no row for
-/// a function item that states none (`body::Lower::with_open_item_rows`).
-/// The rows come from the tables ([`infer`]). `library(f)` is true if `f` is
-/// in a library.
-pub fn infer_program(
-    prog: &Program,
-    sigs: &mut [FnSig],
-    fns: &[FnId],
-    library: &dyn Fn(FnId) -> bool,
-) {
+/// A first type pass over each function (`thir::typeck`) gives its THIR
+/// tables, with no row for a function item that states none. The rows come
+/// from the tables ([`infer`]).
+pub fn infer_program(prog: &Program, sigs: &mut [FnSig], fns: &[FnId]) {
     let mut tys = crate::types::ir_ty_table(prog).unwrap_or_else(|_| weft_ir::TyTable::new());
-    let first: Vec<Tables> = fns
-        .iter()
-        .map(|&f| {
-            let l = crate::body::Lower::new(
-                prog,
-                sigs,
-                prog.fns[f].module,
-                &prog.fns[f].path,
-                library(f),
-            )
-            .with_open_item_rows()
-            .lower_fn(f);
-            crate::thir::record::build(prog, &mut tys, *l.thir, &l.facts.vars)
-        })
+    let funcs: Vec<Option<FnId>> = fns.iter().map(|&f| Some(f)).collect();
+    let first: Vec<Tables> = crate::thir::typeck::check_bodies(prog, sigs, &funcs, true)
+        .into_iter()
+        .map(|t| crate::thir::record::build(prog, &mut tys, *t.rec, &[]))
         .collect();
     let tables: Vec<&Tables> = first.iter().collect();
     infer(prog, sigs, fns, &tables, &tys);
