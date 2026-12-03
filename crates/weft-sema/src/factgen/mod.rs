@@ -1125,6 +1125,7 @@ pub fn emit_parts(
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
     let fn_task_with: Vec<(weft_facts::TaskId, u32, bool)>;
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
+    let fn_unself: std::collections::BTreeSet<(u32, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_inherited: Vec<(u32, bool, PlaceId, bool)>;
     let task_effects: std::collections::BTreeSet<String>;
@@ -1166,6 +1167,8 @@ pub fn emit_parts(
             then_runs: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
+            in_task_self: false,
+            unself: std::collections::BTreeSet::new(),
             code_opaque: Vec::new(),
             task_nodes: Vec::new(),
             late_nodes: Vec::new(),
@@ -1191,6 +1194,7 @@ pub fn emit_parts(
         }
         task_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        fn_unself = std::mem::take(&mut em.unself);
         fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
@@ -1396,6 +1400,7 @@ pub fn emit_parts(
         task_hows =
             crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_run_at, &fn_task_with);
     }
+    crate::analysis::tasks::mark_self(&mut task_hows, &fn_unself);
     // A run of a value in a clause runs at the nodes that run the clause
     // (stage R0e fix 4: the callee runs the value in a clause of its own
     // handler while its task runs).
@@ -2524,6 +2529,8 @@ fn closure_summary(
             then_runs: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
+            in_task_self: false,
+            unself: std::collections::BTreeSet::new(),
             code_opaque: Vec::new(),
             task_nodes: Vec::new(),
             late_nodes: Vec::new(),
@@ -2549,6 +2556,7 @@ fn closure_summary(
         }
         closure_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        crate::analysis::tasks::mark_self(&mut closure_hows, &em.unself);
         closure_task_runs = std::mem::take(&mut em.task_runs);
         closure_maker_runs = std::mem::take(&mut em.maker_runs);
         closure_run_at = em.run_at.clone();
@@ -3023,6 +3031,8 @@ fn emit_closure(
         then_runs: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
+        in_task_self: false,
+        unself: std::collections::BTreeSet::new(),
         code_opaque: Vec::new(),
         task_nodes: Vec::new(),
         late_nodes: Vec::new(),
@@ -3384,6 +3394,8 @@ fn emit_clause(
         then_runs: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
+        in_task_self: false,
+        unself: std::collections::BTreeSet::new(),
         code_opaque: Vec::new(),
         task_nodes: Vec::new(),
         late_nodes: Vec::new(),

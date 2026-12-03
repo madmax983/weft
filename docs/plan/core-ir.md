@@ -11206,6 +11206,19 @@ rules. They follow `ir §9` and §11.
 | P7 | The effects CFG lift and L4 | The join of `SS` (`env` equal, `lin` equal, `k` the conjunction); L4: acceptance of W0601, W0602, W0501, W0503 on the facts implies `check(embed_eff(program))` for the fragment with no tasks. | `proofs/verify-all.sh` |
 | P8 | B1 closure values and L2-clo | A B1 extension for closure values as call arguments; L2 with `MkClosure` and `Invoke`. | `proofs/verify-all.sh` |
 
+P2 as built (PR #181): `crates/weft-verified/src/factgen.rs` has the rules `read`,
+`mention`, `borrow`, `copy_ref`, `read_through` and `write_through`, with exact
+postconditions. `factgen/kernel.rs` in sema is an adapter.
+
+P3 as built (parts 1 and 2): `ir_wf.rs` has the edge rules V1, V2, V3 and V7
+(`edge_errors`, result empty exactly when `spec_edges_wf`). `ir_cells.rs` has the cell
+rules V4, V5 and V6 on bit sets (`cell_errors`, result empty only when a valid must
+annotation exists that keeps the rules; `lemma_use_has_cell` gives V4 on each path from
+the entry). The must analysis in `weft_ir::verify` stays unverified: it gives the states of
+the roots, and `cell_errors` checks them and computes the states of the other blocks, so
+a wrong state is `Rule::CellState`, not a wrong pass. V5 and V6 use the must state, as
+before. `ir_temps.rs` has V12 (`temp_errors`, result empty exactly when `spec_temps_ok`).
+
 ---
 
 ## 7. Estimates and risks

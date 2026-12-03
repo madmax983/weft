@@ -155,6 +155,13 @@ pub struct Em<'a> {
     /// branch: a run of a function value of the interface there is a run
     /// as a task (`task_runs`).
     pub in_task: Option<(weft_facts::TaskId, bool)>,
+    /// The task of `in_task` is a task of a call slot whose run of the
+    /// value has `Run::self_via` (issue #165).
+    pub in_task_self: bool,
+    /// The values of the interface (index, capture) that a task of the body
+    /// runs with no `Run::self_via` (issue #165): their `TaskHow` has no
+    /// `RawHow::self_via`.
+    pub unself: std::collections::BTreeSet<(u32, bool)>,
     /// The tasks that are `opaque` only because they run code of a caller:
     /// the body does not pin for them (`Summary::pins`), as the caller
     /// checks the value that it gives.
@@ -2799,29 +2806,47 @@ pub fn copied_call(em: &mut Em<'_>, n: NodeId, st: &State, block: weft_ir::Block
         return Ok(());
     };
     let inst = transfer::run_inst(body, block);
+    // A `once` value that the copy moved first is in its new local.
+    let moved = rec
+        .value
+        .map(|t| weft_ir::Operand::Copy(weft_ir::Place::local(t)));
     let local_ops = super::frames::row_local(p, em.tys, em.sums, &rec.call);
     let (args_len, muts_len) = (em.facts.call_arg.len(), em.facts.call_mut.len());
-    let sigma = match (callee, rec.closure) {
+    let done = match (callee, rec.closure) {
         (weft_ir::Callee::Fn(f, targs), _) => p
             .fns
             .get(f.index())
             .ok_or_else(|| AlphaError::BadPlace(format!("no function f{}", f.0)))
-            .and_then(|decl| apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst)),
-        (weft_ir::Callee::Value(v), Some(c)) => apply::closure_sigma(
-            &mut em.cx(),
-            body,
-            st,
-            c,
-            (v, body),
-            transfer::Given::Args(args),
-            inst,
-        ),
+            .and_then(|decl| apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst))
+            .and_then(|mut s| {
+                s.local_ops = local_ops;
+                apply::copied_alias(&mut em.cx(), n, &sum, &s)
+            }),
+        // A value that can be more than one closure: the check of each.
+        (weft_ir::Callee::Value(v), Some(c)) => std::iter::once(Ok((c, sum)))
+            .chain(rec.also.iter().map(|&x| {
+                em.sums
+                    .closure(x)
+                    .cloned()
+                    .map(|s| (x, s))
+                    .map_err(|e| AlphaError::BadPlace(e.to_string()))
+            }))
+            .try_for_each(|x| {
+                let (c, sum) = x?;
+                let mut s = apply::closure_sigma(
+                    &mut em.cx(),
+                    body,
+                    st,
+                    c,
+                    (moved.as_ref().unwrap_or(v), body),
+                    transfer::Given::Args(args),
+                    inst,
+                )?;
+                s.local_ops = local_ops;
+                apply::copied_alias(&mut em.cx(), n, &sum, &s)
+            }),
         (weft_ir::Callee::Value(_), None) => return Ok(()),
     };
-    let done = sigma.and_then(|mut s| {
-        s.local_ops = local_ops;
-        apply::copied_alias(&mut em.cx(), n, &sum, &s)
-    });
     // A σ that the view cannot make: no check, as before the fix (the copy
     // gives the other facts of the call). A limit of issue #166.
     if done.is_err() {
@@ -4540,6 +4565,9 @@ struct TaskSlot {
     pub via_only: bool,
     /// The callee is code of a caller (`TaskHow::foreign`).
     pub foreign: bool,
+    /// Each task of the value comes from code of the value itself
+    /// (`Run::self_via`, issue #165).
+    pub self_via: bool,
     /// The parameters whose values the callee runs while the task runs.
     pub with: std::collections::BTreeSet<u32>,
     /// The places that the callee changes while the task runs.
@@ -4628,6 +4656,7 @@ fn item_slots(
             seq: run.task_seq,
             via_only: run.via_only,
             foreign: run.how.foreign,
+            self_via: run.self_via,
             with: run.how.with.clone(),
             writes,
             reads,
@@ -4664,6 +4693,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
                 seq: false,
                 via_only: true,
                 foreign: false,
+                self_via: false,
                 with: std::collections::BTreeSet::new(),
                 writes: Vec::new(),
                 reads: Vec::new(),
@@ -4729,6 +4759,7 @@ fn capture_slots(
             seq: false,
             via_only: false,
             foreign: false,
+            self_via: false,
             with: std::collections::BTreeSet::new(),
             writes: Vec::new(),
             reads: Vec::new(),
@@ -4820,6 +4851,7 @@ fn nested_slots(
             seq: how.seq,
             via_only: false,
             foreign: how.foreign,
+            self_via: false,
             with: std::collections::BTreeSet::new(),
             writes: how.writes,
             reads: how.reads,
@@ -4974,8 +5006,10 @@ fn call_tasks(
             local_code: !seq,
         };
         em.in_task = Some((t, slot.thread));
+        em.in_task_self = slot.self_via;
         let frames = emit_apps(em, &at_s, st, block, &[], mine, at, &[], &[]);
         em.in_task = None;
+        em.in_task_self = false;
         let frames = frames?;
         end_frames(em, &at_s, &frames);
         // A `once` value that the callee runs as a task more than once: two
@@ -5868,6 +5902,10 @@ fn emit_apps(
             if let Some((t, thread)) = em.in_task {
                 r.task = true;
                 r.in_task = true;
+                r.self_via &= em.in_task_self;
+                if !r.self_via {
+                    em.unself.insert((r.param, r.capture));
+                }
                 r.task_id = Some(t);
                 em.task_runs.push((t, r.param, r.capture, thread));
             } else {
@@ -8019,6 +8057,8 @@ fn task_start(
     };
     let thread = em.p.spawns.get(site.index()).is_some_and(|d| d.fork);
     em.in_task = em.hx.task_ids.get(&site).map(|&t| (t, thread));
+    // A spawn of the body is no task of code of a value (issue #165).
+    em.in_task_self = false;
     em.maker_site = em.in_task.is_none().then_some(site.0);
     let frames = emit_apps(em, &nodes, st, block, &[], &out.apps, at, &[], &[]);
     em.in_task = None;

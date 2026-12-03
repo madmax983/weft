@@ -7295,7 +7295,7 @@ mod r0zc10 {
     }
 
     /// The probes of the stage that are in scope with no reason.
-    const IN_SCOPE: [&str; 28] = [
+    const IN_SCOPE: [&str; 29] = [
         "s01_counter_ok",
         "s02_spawn_twice_ok",
         "s03_sim_ok",
@@ -7323,6 +7323,7 @@ mod r0zc10 {
         "r17_dead_call",
         "r24_test_block_inert_ok",
         "r25_item_value_pure_ok",
+        "r16_local_handler_value",
         "c10",
     ];
 
@@ -7375,10 +7376,15 @@ mod r0zc10 {
             "n15_g_writes_kept_bad",
             "n19_user_effect_bad",
             "n27_vec_capture_ok",
-            "c04_async_handler_same_fn_bad",
         ] {
             assert!(summary(&probe(name), "y").reentry.is_empty(), "{name}");
         }
+        // R-SELF-NOHANDLER (issue #165): a `handle` in another function does
+        // not refuse the definition side; the use side needs plain values.
+        assert_eq!(
+            summary(&probe("c04_async_handler_same_fn_bad"), "y").reentry,
+            set(&[1])
+        );
     }
 
     /// Each other probe of the stage keeps `NESTED_TASK_RUN` (the reason of
@@ -7397,7 +7403,7 @@ mod r0zc10 {
             .filter(|n| !AGREE.contains(&n.as_str()))
             .collect();
         names.sort();
-        assert_eq!(names.len(), 84, "{names:?}");
+        assert_eq!(names.len(), 83, "{names:?}");
         for n in &names {
             let path = probe(n);
             let list = reasons(&path);
@@ -7539,11 +7545,6 @@ mod r0zc10 {
             // The other order of `y` and `z`: the definition side refuses
             // there (a loss of precision only; the W0502 stays).
             "n17_mutual_caller_once_rev_bad",
-            "c01_kont_view_ok",
-            "c02_fn_op_under_handler_ok",
-            "c04_async_handler_same_fn_bad",
-            "c05_async_handler_above_bad",
-            "r16_local_handler_value",
             // R-SELF-ONE: the closure goes to the node through an element
             // or a field (review round 1 of the stage).
             "d01_vec_node_ok",
@@ -7554,6 +7555,20 @@ mod r0zc10 {
             let c = counts(&probe(name));
             assert_eq!(c.skips, 0, "{name}: {c:?}");
         }
+        // R-SELF-NOHANDLER and rule P (issue #165): with a `handle` in the
+        // program, a value that spawns its argument (c04, c05) or that the
+        // node does not run as plain code (c02) is refused by the use side;
+        // a plain value (r16) is not.
+        for name in [
+            "c02_fn_op_under_handler_ok",
+            "c04_async_handler_same_fn_bad",
+            "c05_async_handler_above_bad",
+        ] {
+            let c = counts(&probe(name));
+            assert!(c.skips > 0 && c.values > 0, "{name}: {c:?}");
+        }
+        let c = counts(&probe("r16_local_handler_value"));
+        assert!(c.skips > 0 && c.values == 0, "{c:?}");
         // Another reason (R-SELF-ALONE): the skip and an inert value, and
         // the note of main all the same.
         let c = counts(&probe("c07_other_reason_ok"));

@@ -3223,11 +3223,16 @@ with copies (the view of main and the part view of Z6 Part C).
   a record too, with `CopiedCall::closure`. σ is that of a run of the closure
   (`apply::closure_sigma`), with the summary of the closure: W0312 compares the arguments
   of the run and the places that the closure changes, also through a capture.
-- Limits: a dispatch gets no record. A closure copy gets no record if the value can be
-  more than one closure (`RunPlan::also`, a heap slot), if the copy moves a `once` value
-  first, or if the closure captures a continuation (the copies of `instantiate_kont`: its
-  σ needs the facts of the clause, and the view would stop). A callee with no summary in
-  the view (`Summaries::get` fails), or a σ that the view cannot make, gets no check, as
+- The gaps after #185: a closure copy whose value can be more than one closure
+  (`RunPlan::also`, a heap slot) gets a record too, with the other closures in
+  `CopiedCall::also`: the check compares the arguments with each closure. A copy that
+  moves a `once` value first gets a record with `CopiedCall::value`, the local that holds
+  the value at the `Goto`: σ reads the captures there. Each arm of a dispatch is a closure
+  copy, so it gets a record of its own.
+- Limits: a closure that captures a continuation (the copies of `instantiate_kont`) gets
+  no record: its σ needs the facts of the clause, and the view would stop. The probes of
+  this form keep W0312 from the facts of the clause body. A callee with no summary in the
+  view (`Summaries::get` fails), or a σ that the view cannot make, gets no check, as
   before.
 
 ### 6.2 Nodes and phases
@@ -3968,6 +3973,15 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   a value of the code runs the argument so (`transfer::via_code_twice`). So
   `mid(|x| x(), f)` with `fn mid(g: fn(fn()), f: fn()) { g(f) }` is clean, and a `g` that
   spawns `x` two times is W0405.
+- A recursive callee can give a value to the code of the same value: `fn y(f: fn(fn()))
+  { f(|| y(f)) }`. The body runs `f` itself too, so the run is not `via_only`, but each
+  task of it comes from the code of `f` (`Run::self_via`, issue #165; a task of a callee
+  slot keeps it only for the value of the slot itself). A run node that knows each value
+  of `f`, where no value runs a parameter as a task, runs it while a task of its own
+  runs, gives back or keeps a function value, or starts a task, runs `f` as plain code
+  (`transfer::self_plain`). Its count is the count of its own run nodes and of that code
+  (`Run::direct_seq`, `transfer::via_total`). So `y(2, |g| g())` in a handled body of a
+  local `Async` handler is no task and has no W0314 (rule C).
 - A run as a task at depth > 0 of a value that the run node does not know (`Unknown`, a
   parameter of a value of a callee) is no fallback (E7 of R0e fix 2 stays for a known
   value): the callee gives that value to code of a caller, so its own run of the value is
@@ -4146,8 +4160,9 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
 - As built (plan stage R0z C10): the self form (`analysis::reentry`). Only one form of
   part 4 has no note: a function item `Y` gives the code of its parameter `i` a closure
   `g`, and `g` calls `Y` again with the same value (`transfer::apply_value`, branch
-  `Param(i)`; `reentry::self_code`). The conditions: the program has no `handle`
-  (R-SELF-NOHANDLER) and no `once` closure (R-SELF-ONCE: the facts do not bound the
+  `Param(i)`; `reentry::self_code`). The conditions: no handler of the program can resume
+  more than once, and the bodies of `Y` have no `handle` (R-SELF-NOHANDLER; before issue
+  #165 the program had to have no `handle`) and the program has no `once` closure (R-SELF-ONCE: the facts do not bound the
   runs of a `once` value in each form, so the form of two levels of issue #78 elsewhere
   in the program keeps the pending note and the W0502 of main; stage ONCE, which counts
   the runs of each value, can remove the condition); the node is in the root body of `Y`, not in a cycle (R-SELF-ROOT);
@@ -4168,7 +4183,14 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   - The use side (`reentry::reentry_args`, in `transfer::call_out`): a call of `Y` is the
     self call of a closure of a self form that a node of the same fixpoint found (rule A),
     or argument `i` reaches only inert values (rule B); else it notes `NESTED_TASK_RUN`
-    (R-SELF-VALUE). An inert value (`reentry::inert_value`, fail-closed) is a closure with
+    (R-SELF-VALUE). In a program with a `handle`, rule B is rule P (issue #165,
+    `reentry::plain_value`): each value runs as plain code at the node. The run of `i` in
+    the summary of `Y` is no task, or `Run::self_via` with no `Run::after`; the value is a
+    closure that is not `once` and holds no continuation, or a function item with a body and
+    no `reentry`; its summary runs its arguments as plain code (`transfer::plain_code`),
+    resumes at most once and runs only code that it knows. So no task runs in the
+    recursion, and a clause of a handler runs on the task of the call, which the facts of
+    the caller check as for each plain run (`fixes/r0zrm-nohandler`). An inert value (`reentry::inert_value`, fail-closed) is a closure with
     no capture (in each mode) that is not `once`, or a function item with a body and no
     `reentry`, whose summary changes, lends, puts, stores, rebinds and moves nothing, starts
     no task in a scope of a maker, performs only `Async`, waits at none, resumes at most

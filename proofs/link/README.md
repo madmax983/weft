@@ -19,12 +19,12 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 13 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 267 verified, 0 errors
+check-copies: 16 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 323 verified, 0 errors
 ```
 
-The count is from track P stage P2 (2026-12-02), with the modules `tasks`,
-`window` and `factgen`. The per-module counts of `tasks` and `window` are not
+The count is from track P stage P3 part 2 (2026-12-03), with the modules
+`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells` and `ir_temps`. The per-module counts of `tasks` and `window` are not
 recorded.
 
 | Module | Verified | What it is |
@@ -33,6 +33,9 @@ recorded.
 | `tasks` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-A, P1) |
 | `window` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-B, P2) |
 | `factgen` | in the total | Included from `crates/weft-verified/src/` (track P stage P2: the reference-fragment rules of the fact templates) |
+| `ir_wf` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 1: the IR edge rules V1, V2, V3, V7; `weft_ir::verify` calls them) |
+| `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
+| `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
@@ -322,7 +325,7 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 26 mutations make
+`python3` and `verus`. It takes about ten minutes. All 33 mutations make
 `verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -365,9 +368,30 @@ that postcondition.
 | l6 | `unwind` also runs `on abort` for a consumed value (spec and exec). | yes | `lifecycle_link.rs` |
 | l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
+| w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
+| w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
+| f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
+| c1 | `cell_errors` does not check that the local of a use has a cell (exec only). | no | `weft-verified ir_cells.rs` |
+| c2 | `cell_errors` does not check the state of a root against the state at the end of its predecessor (exec only). | no | `weft-verified ir_cells.rs` |
+| c3 | `cell_errors` walks into a block that is not a root a second time, from another edge (exec only). | no | `weft-verified ir_cells.rs` |
+| t1 | `temp_errors` accepts a temporary with two `Live` statements (exec only). | no | `weft-verified ir_temps.rs` |
 
 ## What stays only tested
 
+* The IR rules V1 to V7 and V12 are verified, on mirrors of the body. The
+  edge rules V1, V2, V3 and V7 are verified (`ir_wf::edge_errors`; vacuity
+  guard `ex_edges_wf_not_vacuous`). The cell rules V4, V5 and V6 are
+  verified (`ir_cells::cell_errors`; vacuity guard
+  `ex_cells_ok_not_vacuous`); the lemma `ir_cells::lemma_use_has_cell`
+  gives V4 on each path. The must analysis that gives the states of the
+  roots stays unverified: `cell_errors` checks its states, so a wrong state
+  is an error (`Rule::CellState`), not a wrong pass. V5 and V6 are checked
+  against the must state, so they find a second `Live` or a cell at an exit
+  only when it is there on each path. V12 is verified
+  (`ir_temps::temp_errors`; vacuity guard `ex_temps_ok_not_vacuous`).
+* The mirrors that `weft_ir::verify` builds for `ir_wf`, `ir_cells` and `ir_temps` (the
+  successors, the cell operations of each statement and the flags of the
+  locals).
 * The fact generation in sema (`crates/weft-sema/src/body/`): `points_into`,
   `mutates_at`, `rebound_at`, `uses` and `cfg_edge`. The link takes them as
   hypotheses (`facts_ok`, `bound_before_use`). The sema unit tests, the corpus

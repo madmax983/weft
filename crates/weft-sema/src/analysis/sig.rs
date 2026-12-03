@@ -270,6 +270,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         during: super::summary::Wait::default(),
                         via_only: false,
                         via: Vec::new(),
+                        self_via: false,
                         handled: std::collections::BTreeSet::new(),
                         kept: Vec::new(),
                         ret_changed: false,
@@ -480,6 +481,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 during: super::summary::Wait::default(),
                 via_only: false,
                 via: Vec::new(),
+                self_via: true,
                 handled: std::collections::BTreeSet::new(),
                 kept: Vec::new(),
                 ret_changed: false,
@@ -920,7 +922,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.how.clone(),
         x.after.len(),
         x.during.clone(),
-        (x.via_only, x.via.clone()),
+        (x.via_only, x.via.clone(), x.self_via),
         x.handled.clone(),
         (
             x.kept.len(),
@@ -1017,7 +1019,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.how.clone(),
             x.after.len(),
             x.during.clone(),
-            (x.via_only, x.via.clone()),
+            (x.via_only, x.via.clone(), x.self_via),
             x.handled.clone(),
             (
                 x.kept.len(),
@@ -1055,6 +1057,7 @@ fn join_positions(
 /// join a run of its own, and one argument that two runs give is `again`.
 fn join_via(x: &mut Run, r: &Run) {
     x.via_only &= r.via_only;
+    x.self_via &= r.self_via;
     for v in &r.via {
         match x
             .via

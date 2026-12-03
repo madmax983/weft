@@ -13312,15 +13312,6 @@ signed_by = "review agent, stage R0zrm guards (independent): all 4: base and old
 stage = "R0zrm guards"
 
 [[entry]]
-class = "new-fp"
-reason_class = "precision"
-issue = 165
-files = ["tests/gate/probes/fixes/r0zc10/r16_local_handler_value.wf"]
-reason = "rule C of Z1 (`transfer::task_run_w0314`): the summary of the recursive `y` gives `|| y(n - 1, f)` to its parameter `f`, so in the worst way of code of a caller `f` runs as a task, and `|g| g()` holds the capability of the local `Async` handler (W0314). `main` knows the code of `f`, which runs `g` once as plain code; the run node applies the worst way only because the value reaches `f` again through recursion. The safety net of Z1 kept the fallback of main, where the old pipeline accepts. The run is clean"
-signed_by = "review agent, stage R0zrm guards (independent): base IR and old accept, new IR W0314 at 5:64, oracle clean 9/9 (prints 1). main knows f = |g| g(), which runs g as plain code; the worst way comes only from the recursion in y. Precision loss as stated; #165 is cited in docs."
-stage = "R0zrm guards"
-
-[[entry]]
 class = "changed"
 files = [
     "tests/gate/probes/fixes/r0z6c/c05_kept_bad.wf",
@@ -13402,6 +13393,15 @@ files = [
 codes = ["W0312", "W0405"]
 reason = "#78 item 2: the callee joins a task of `f`, starts a task that clears (or reads) `v`, and runs `f` as plain code while that task runs. The old pipeline gives W0312 at the call. The `ir` pipeline now gives the places of the task to the task run of `f` (`Run::how`), so the call gets W0405 (main accepted a01, a02 and the review form, and they fault: a data race). `review_i78_2d_code_join` is pending (group E) and was in the fallback on main; the `ir` pipeline now rejects it in its own way (W0405 at the same line). a06 keeps W0312 and gets W0405 too. Each faults"
 stage = "#78 item 2"
+
+# Issue #165 (Phase R removal): a recursive callee that gives a value to the
+# code of that value (`Run::self_via`). The probes of `fixes/r0zrm-165`.
+[[entry]]
+class = "sig"
+parts = ["passthrough", "tasks", "task_runs", "pins", "repeats", "reaches", "reach_repeats", "task_effects", "multi"]
+files = ["tests/gate/probes/fixes/r0zrm-165/*.wf"]
+reason = "issue #165, the self form `fn y(f) { f(|| y(f)) }` of the entry of `fixes/r0zc10/*.wf`: the summary of `y` has the worst way of the code of a caller at the node (a task run of the value, `pins`), as the old inference has it in another form. Its task runs now have `Run::self_via`; the parts are the same as for the C10 probes"
+stage = "R0zrm 165"
 
 [[entry]]
 class = "changed"
@@ -14371,6 +14371,68 @@ files = [
 ]
 reason = "issue #159: passthrough, lent, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13 for each file); the `ir` summary has them in `runs`. pins: the old inference pins a function that gives a closure to code of a caller that can run it as a task; the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS, `summarize::task_pins`). The callers check the tasks with the values that they give"
 stage = "R0zrm 159"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-165/a02_self_spawn_handler_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-165/a04_self_item_spawn_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-165/a05_other_code_spawn_bad.wf",
+]
+codes = ["W0314"]
+reason = "issue #165, the bad twins of `a01_self_plain_handler_ok`: the code of `f` (or of `h`) runs its argument as a task, so `self_plain` does not apply and the value of `main`, which holds the capability of the local `Async` handler, runs as a task (rule C). Both pipelines give W0314: the old pipeline at the task of `y` and at the value, the `ir` pipeline once at the value"
+stage = "R0zrm 165"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z134/a12_mono_struct_bad.wf"]
+codes = ["W0314"]
+reason = "issue #165: `go` gives `p.a` to the code `p.f`, both values of the parameter `p`, so the task of the run of `p` has `Run::self_via`. `outer` knows each value of `p` (`app`, `rep_log`), and `app` runs its argument once as plain code, so the value runs on the task of `outer` (`transfer::self_plain`). The program is now in scope (no nested task run of `go`). The old W0314 (`rep_log` performs `log` through the local handler from a task) is a false positive of the worst way: no task runs. Both pipelines give the W0301 at 17:15, which is the fault of the program"
+stage = "R0zrm 165"
+
+[[entry]]
+class = "sig"
+parts = ["reaches", "reach_repeats", "tasks", "pins"]
+files = ["tests/gate/probes/fixes/r0z134/a12_mono_struct_bad.wf"]
+reason = "issue #165: `go`, `outer` and `main` of this program are now in scope (see the `changed` entry of this file). The `ir` summary of `go` has no task where the run node knows the code (`Run::self_via`), and the old inference has the worst way of code of a caller (a task, its reaches and pins)"
+stage = "R0zrm 165"
+
+# Issue #165 follow-up: R-SELF-NOHANDLER relaxed (rule P of `reentry::reentry_args`).
+# The probes of `fixes/r0zrm-nohandler`.
+[[entry]]
+class = "sig"
+parts = ["passthrough", "tasks", "task_runs", "pins", "repeats", "reaches", "reach_repeats", "task_effects", "multi"]
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/*.wf"]
+reason = "R-SELF-NOHANDLER (issue #165 follow-up), the self form `fn y(f) { f(|| y(f)) }` of the entry of `fixes/r0zc10/*.wf`: the summary of `y` has the worst way of the code of a caller at the node (a task run of the value, `pins`), as the old inference has it in another form. The part `pins` of `main` in h02 is the part of the pending facts (the use side keeps the note of main)"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h02_plain_value_writes_bad.wf"]
+codes = ["W0403", "W0405"]
+reason = "R-SELF-NOHANDLER, rule P: the value writes `c`, so it is not inert, and the use side keeps the note of main. The program is pending, and the `ir` facts give W0301 at the read of `r` (the pending rule), the fault of the program. The old pipeline gives W0301 and also W0403 and W0405 of its worst way (a `fork` of the value). On main the `ir` facts gave W0314 (rule C, issue #165)"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h03_handle_in_y.wf"]
+codes = ["W0313"]
+reason = "R-SELF-NOHANDLER: `y` has a `handle` in its body, so the definition side keeps the note of main. Both pipelines give W0314; the old pipeline also gives W0313 (the closure that performs `Async` escapes its handler to the code of `f`), as on main"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h02_plain_value_writes_ok.wf"]
+codes = ["W0403", "W0405", "W0708"]
+reason = "R-SELF-NOHANDLER, rule P: the value writes `c`, so it is not inert, and the use side keeps `NESTED_TASK_RUN`. The facts are not full, so the checker refuses the program (W0708, ADR 0016). The old pipeline gives W0403 and W0405 of its worst way (a `fork` of the value); the run is clean"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h04_multi_handler_ok.wf"]
+reason = "R-SELF-NOHANDLER: the program has a handler that can resume more than once, so the definition side keeps `NESTED_TASK_RUN`, as on main. The facts are not full, so the checker refuses the program (W0708, ADR 0016, the entry of the refusals above). The old pipeline accepts it"
+stage = "R0zrm 165 nohandler"
 
 # Issue #171 (Phase R removal): what the frame of a callee holds (`Summary::frame_held`).
 [[entry]]
