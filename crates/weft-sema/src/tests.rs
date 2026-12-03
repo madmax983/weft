@@ -1331,3 +1331,81 @@ fn the_retired_codes_w0704_and_w0707_are_never_kept() {
         assert!(crate::kept_diags(&[d]).is_empty(), "{code}");
     }
 }
+
+/// The inferred row (named effects, passthrough parameters) of function
+/// `name` of `src` (`crate::rows`).
+fn row_of(src: &str, name: &str) -> (Vec<String>, Vec<usize>) {
+    let units = [prelude(), unit("", src)];
+    let (prog, _) = crate::program::Collector::collect(&units);
+    let mut sigs: Vec<_> = prog.fns.iter().map(|f| f.sig.clone()).collect();
+    let fns: Vec<_> = prog
+        .fn_ids()
+        .filter(|&f| !prog.fns[f].is_std && prog.fns[f].decl.body.is_some())
+        .collect();
+    crate::rows::infer_program(&prog, &mut sigs, &fns, &|_| false);
+    let Some(f) = fns.iter().find(|&&f| prog.fns[f].path == name) else {
+        panic!("no function `{name}`");
+    };
+    let e = &sigs[f.index()].effects;
+    (
+        e.named.iter().cloned().collect(),
+        e.passthrough.iter().copied().collect(),
+    )
+}
+
+/// A perform, a call of an item, and a value with a stated row give the
+/// named effects. A `handle` around takes its effect.
+#[test]
+fn the_row_has_the_effects_of_the_body() {
+    let src = "effect Log { fn log(m: i64) }
+effect Tick { fn tick() }
+fn rep() { log(1) }
+fn via() { rep() }
+fn both(g: fn() / tick) { g()
+    tick() }
+fn handled() { handle Log { fn log(m) { resume(()) } } in { rep() } }
+fn main() { handle Log { fn log(m) { resume(()) } } in {
+    handle Tick { fn tick() { resume(()) } } in { via(); handled(); both(|| tick()) } } }
+";
+    assert_eq!(row_of(src, "rep").0, ["main.Log"]);
+    assert_eq!(row_of(src, "via").0, ["main.Log"]);
+    assert_eq!(row_of(src, "both").0, ["main.Tick"]);
+    assert!(row_of(src, "handled").0.is_empty());
+}
+
+/// A parameter that the body calls, or gives to a callee that calls it,
+/// passes its effects through. A closure that the body only returns does
+/// not run the parameter. A closure that the body runs does.
+#[test]
+fn the_row_has_the_parameters_that_the_body_runs() {
+    let src = "fn call(f: fn()) { f() }
+fn give(f: fn()) { call(f) }
+fn wrap(f: fn()) -> fn() { || f() }
+fn local(f: fn()) { let g = || f()
+    g() }
+fn main() { call(|| print(1)); give(|| print(2)); let w = wrap(|| print(3))
+    w(); local(|| print(4)) }
+";
+    assert_eq!(row_of(src, "call").1, [0]);
+    assert_eq!(row_of(src, "give").1, [0]);
+    assert!(row_of(src, "wrap").1.is_empty());
+    assert_eq!(row_of(src, "local").1, [0]);
+}
+
+/// A task performs `Async`; `sim.run` handles each standard effect of its
+/// block; an item that a callee runs gives its effects.
+#[test]
+fn the_row_has_the_effects_of_tasks_and_items_that_a_callee_runs() {
+    let src = "effect Log { fn log(m: i64) }
+fn rep() { log(1) }
+fn call(f: fn()) { f() }
+fn runs_item() { call(rep) }
+fn tasks() { scope { s => s.spawn(|| print(1)); () } }
+fn in_sim() { sim.run(seed: 1) { scope { s => s.spawn(|| print(1)); () } } }
+fn main() { handle Log { fn log(m) { resume(()) } } in { runs_item() }
+    tasks(); in_sim() }
+";
+    assert_eq!(row_of(src, "runs_item").0, ["main.Log"]);
+    assert_eq!(row_of(src, "tasks").0, ["Async"]);
+    assert!(row_of(src, "in_sim").0.is_empty());
+}

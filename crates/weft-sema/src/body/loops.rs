@@ -824,6 +824,7 @@ impl Lower<'_> {
             has_place_fields: _,
             generic: _,
             loop_bound: _,
+            open_item_rows: _,
             in_stored_results: _,
             // Tables that stay from pass to pass.
             inf: _,
@@ -1028,6 +1029,7 @@ impl Lower<'_> {
             has_place_fields: _,
             generic: _,
             loop_bound: _,
+            open_item_rows: _,
             in_stored_results: _,
             inf: _,
             closures: _,
