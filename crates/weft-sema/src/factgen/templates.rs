@@ -691,7 +691,12 @@ impl Em<'_> {
         }
         if let Some(w) = whole {
             let refs: Vec<PlaceId> = v.flat_without(&all).refs.into_iter().collect();
-            self.hold(Some(n), w, &refs);
+            // A new value of a whole local with versions is a strong
+            // definition at the node: a version of its own (track P stage
+            // P1).
+            if !(path.is_empty() && self.holders.value_at(n, w, &refs, self.facts)) {
+                self.hold(Some(n), w, &refs);
+            }
         }
     }
 

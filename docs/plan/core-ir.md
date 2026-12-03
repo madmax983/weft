@@ -11146,7 +11146,7 @@ views find an error keeps that result (the guards are gone: "R0zrm guards as bui
 Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
 `stricter` entry, signed by an independent review) and 175 bad programs `changed`
 (W0708 in place of the old codes); the corpus has `240_refused_construct` and
-`225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+`225_generic_fn_values` (refused, with `old:` markers; issue #180 later made the `ir` pipeline check 225, with the errors of its `old:` markers). Tier 2 has no fallback.
 
 #### R0zrm guards as built
 
@@ -11218,6 +11218,21 @@ the entry). The must analysis in `weft_ir::verify` stays unverified: it gives th
 the roots, and `cell_errors` checks them and computes the states of the other blocks, so
 a wrong state is `Rule::CellState`, not a wrong pass. V5 and V6 use the must state, as
 before. `ir_temps.rs` has V12 (`temp_errors`, result empty exactly when `spec_temps_ok`).
+
+P1 as built (part 1): versions of a whole local, in the fact generator
+(`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
+when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
+no closure captures it (an `Upvar` or a capture source of a closure) and it has no cell.
+Each strong definition (a new value of the whole local) is a version of its own. A use
+uses the versions whose definitions reach the node on the CFG with no other strong
+definition between; if no version reaches the node, all versions count. More than 8
+versions of one local fold into one version (`WHOLE_VERSIONS`), so the overlaps stay
+linear. W0301 gives one error for the versions of one local at one use
+(`diagnose::same_local`). Closed: OL-NR-flow, OL-R2b-holds (V069 and R3RT10 were already
+accepted by the part holders). J4 stays rejected. Open: the J3 variant
+`resume; u.clear(); &u[0]`, which needs the order of the effects of a clause at the
+`handle post` node, not versions (issue #198); and the versions of a part of a local and of a
+captured local.
 
 ---
 

@@ -2591,6 +2591,10 @@ pub struct RunOf {
     pub held_by_arg: Option<Vec<Vec<PlaceId>>>,
     /// A run of the caller passed `held_by_arg` up to this run (issue #157).
     pub held_seen: bool,
+    /// The places that the tasks of a callee change and read while code of
+    /// a caller runs the value (`Run::during` of the callee, issue #180): the
+    /// body gives the value to that code (`via_up`).
+    pub during: (Vec<PlaceId>, Vec<PlaceId>),
 }
 
 /// How a callee runs a value as a task (`Applied::task_how`, stage R0f):
@@ -5233,6 +5237,69 @@ fn via_total(
     Ok(total)
 }
 
+/// The entries of `Run::via` of the body for a value `fns` of a parameter
+/// that the callee only gives to code of a caller (`run`, `Run::via_only`,
+/// the worst way: a task), if that code is a parameter (or a capture) of the
+/// body too (issue #180); else `None`.
+///
+/// Each value of `fns` must be a parameter or a capture of the body, each
+/// entry of `run.via` must name code whose one value at the node (from `of`)
+/// is a parameter or a capture of the body. Then the body gives the
+/// value to that code, as a run node of the body that gives `f` to `h` in
+/// `h(|| f(..))`, and the callers of the body check the run.
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn via_up(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+    fns: &BTreeSet<FnVal>,
+) -> Result<Option<Vec<super::summary::Via>>, AlphaError> {
+    let iface = |f: &FnVal| match f {
+        FnVal::Param(j) => Some((*j, false)),
+        FnVal::Capture(j) => Some((*j, true)),
+        _ => None,
+    };
+    if fns.is_empty()
+        || !fns.iter().all(|f| iface(f).is_some())
+        || run.via.is_empty()
+        || !run.after.is_empty()
+    {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    for v in &run.via {
+        let Some(code) = runs
+            .iter()
+            .find(|x| (x.param, x.capture, x.result) == (v.value, v.capture, false))
+        else {
+            return Ok(None);
+        };
+        let Some((code_fns, _, _)) = of(cx, code)? else {
+            return Ok(None);
+        };
+        let mut it = code_fns.iter();
+        let (Some(only), None) = (it.next(), it.next()) else {
+            return Ok(None);
+        };
+        let Some((value, capture)) = iface(only) else {
+            return Ok(None);
+        };
+        out.push(super::summary::Via {
+            value,
+            capture,
+            arg: v.arg,
+            again: v.again,
+        });
+    }
+    out.sort();
+    out.dedup();
+    Ok(Some(out))
+}
+
 /// The places of the tasks of the callee while it runs the code of a caller
 /// that gets a value (`run`, `Run::via_only`, a task in the worst way), if the
 /// value runs there as plain code (stage R0f); else `None`.
@@ -6739,7 +6806,21 @@ fn apply_runs(
         let own_many = !run.via_only
             && !run.how.no_body
             && (run.direct_seq || (!run.via.is_empty() && via_total(cx, run, runs, of)? > 0));
-        let task_how = if task && depth == 0 {
+        // Issue #180: a value of a parameter that the callee only gives to
+        // code of a caller, where that code is a parameter of the body too
+        // (`fn z(f, h) { y(f, h) }` with `fn y(f, h) { h(|| f(..)) }`): the
+        // body knows neither value. It gives `f` to `h` as a run of its own
+        // (`Run::via` names `h`), as for `h(|| f(..))` in the body, and its
+        // callers check the run with the values that they know. The node
+        // makes no task for it. Only a call of an item (`Apps::nest_ok`): a
+        // spawn of a closure that does `g(f)` keeps the rules of its task
+        // (R-CODE of `templates::two_runs`).
+        let up = if task && depth == 0 && apps.nest_ok && run.how.foreign && run.via_only {
+            via_up(cx, run, runs, of, &fns)?
+        } else {
+            None
+        };
+        let task_how = if task && depth == 0 && up.is_none() {
             Some(TaskOf {
                 thread: run.how.thread,
                 twice: run.how.twice || code_twice,
@@ -7013,12 +7094,29 @@ fn apply_runs(
                         x.self_via &= own;
                     }
                 }
-                if task && depth == 0 {
+                if task && depth == 0 && up.is_none() {
                     a.task_run = Some(index);
                     a.task_how.clone_from(&task_how);
                 } else if task {
                     if let Some(x) = a.run.as_mut() {
                         x.task = true;
+                        // Issue #180: the run of the body gives the value
+                        // to its own code of a caller.
+                        // The tasks of the callee that run while that code
+                        // runs the value go up too (`Run::during`).
+                        if let Some(via) = &up {
+                            x.via_only = true;
+                            x.via.clone_from(via);
+                            x.maybe = true;
+                            for (have, more) in [
+                                (&mut x.during.0, &during_writes),
+                                (&mut x.during.1, &during_reads),
+                            ] {
+                                have.extend(more.iter().copied());
+                                have.sort();
+                                have.dedup();
+                            }
+                        }
                     }
                 }
                 if !run.capture {
@@ -7666,6 +7764,7 @@ fn apply_value_at(
                         out
                     }),
                     held_seen: false,
+                    during: (Vec::new(), Vec::new()),
                     multi: summary.multi,
                     task: false,
                     block: r.block,
@@ -7699,6 +7798,7 @@ fn apply_value_at(
                     by_arg: None,
                     held_by_arg: None,
                     held_seen: false,
+                    during: (Vec::new(), Vec::new()),
                     deep: super::apply::held_closure(cx, st, ps),
                     multi: summary.multi,
                     task: false,
