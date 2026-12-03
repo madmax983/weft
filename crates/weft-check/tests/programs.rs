@@ -5,9 +5,9 @@
 //! A line that ends with `//~ CODE ...` expects those error codes on that line.
 //! A code that occurs two times expects two errors with that code: the test
 //! counts the errors. The test checks with the default options: the `ir`
-//! pipeline from plan stage C3. The codes after the word `old:` are the result
-//! of the old pipeline on that line (`--facts=old`), and the test `corpus_old`
-//! checks them (see `common::expected_for`).
+//! pipeline from plan stage C3. The codes after the word `old:` were the result
+//! of the old pipeline on that line. Plan stage R3 removed the old pipeline:
+//! the test ignores them (see `common::expected_for`).
 //! The words `stealable` and `pinned` after `//~` expect each task closure on
 //! that line to be stealable, or not. A file that uses one of these words must
 //! mark every line with a task closure.
@@ -45,13 +45,9 @@ fn task_lines(checked: &Checked, file: &SourceFile) -> Marks {
     out
 }
 
+/// Checks the program at `path` with the default options and compares the
+/// result with its markers.
 fn run(path: &Path) -> Result<(), String> {
-    run_with(path, Pipeline::Ir)
-}
-
-/// [`run`] with the pipeline `pipe`: the default options for
-/// [`Pipeline::Ir`], and `--facts=old` for [`Pipeline::Old`].
-fn run_with(path: &Path, pipe: Pipeline) -> Result<(), String> {
     let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let name = path
         .file_name()
@@ -64,14 +60,11 @@ fn run_with(path: &Path, pipe: Pipeline) -> Result<(), String> {
     if !unknown.is_empty() {
         return Err(format!("unknown file markers {unknown:?}"));
     }
-    let mut opts = Options::from_markers(&src);
-    if pipe == Pipeline::Old {
-        opts.facts = weft_sema::FactGen::Old;
-    }
+    let opts = Options::from_markers(&src);
     let checked = check_source(&name, &src, opts);
     let file = SourceFile::new(&name, src.as_str());
     let found = actual(&checked, &file);
-    let (want, want_tasks) = expected_for(&src, pipe);
+    let (want, want_tasks) = expected_for(&src, Pipeline::Ir);
     let mut msg = String::new();
     if found != want {
         let _ = writeln!(msg, "{name}: expected {want:?}\n  found {found:?}");
@@ -125,39 +118,25 @@ fn corpus_exercises_every_rule() {
     program.extend(parse_program_named("rule probes", &probes).expect("the probes parse"));
     let mut want: BTreeSet<&str> = bridge::VIOLATION_RELATIONS.into_iter().collect();
     want.insert("stealable");
-    let (mut seen, mut fired, mut fired_old) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    // The facts of the default pipeline must fire each rule and derive each
-    // sink. The one exception: the `ir` facts have no `footprint` (a clause
-    // runs at the node of its perform), so a rule with `footprint` in its
-    // body fires only on the old facts. Up to plan stage R0k-b1' a program
-    // out of scope of the `ir` pipeline (`83_kept_values`) gave those facts
-    // with the default options. Such a rule must fire on the old facts.
-    let runs = corpus_paths().into_iter().flat_map(|path| {
+    let (mut seen, mut fired) = (BTreeSet::new(), BTreeSet::new());
+    // The facts must fire each rule and derive each sink. The one exception:
+    // the `ir` facts have no `footprint` (a clause runs at the node of its
+    // perform), so a rule with `footprint` in its body does not fire. Only
+    // the old facts had `footprint`, and plan stage R3 removed them.
+    for path in corpus_paths() {
         let src = fs::read_to_string(&path).expect("the program is readable");
-        let mut old = Options::from_markers(&src);
-        old.facts = weft_sema::FactGen::Old;
-        [(false, Options::from_markers(&src)), (true, old)]
-            .map(|(is_old, o)| (is_old, src.clone(), o))
-    });
-    for (is_old, src, opts) in runs {
-        let checked = check_source("corpus.wf", &src, opts);
+        let checked = check_source("corpus.wf", &src, Options::from_markers(&src));
         for b in &checked.analysis.bodies {
             let opts = EvalOptions { provenance: false };
             let out = evaluate(&program, bridge::database(&b.facts), opts).expect("the spec runs");
-            if !is_old {
-                for rel in &want {
-                    if !out.tuples(rel).is_empty() {
-                        seen.insert(*rel);
-                    }
+            for rel in &want {
+                if !out.tuples(rel).is_empty() {
+                    seen.insert(*rel);
                 }
             }
             for t in out.tuples("rule_fired") {
                 if let [Value::Int(i)] = t.as_slice() {
-                    if is_old {
-                        fired_old.insert(*i);
-                    } else {
-                        fired.insert(*i);
-                    }
+                    fired.insert(*i);
                 }
             }
         }
@@ -177,7 +156,7 @@ fn corpus_exercises_every_rule() {
             let Ok(i) = i64::try_from(*i) else {
                 return true;
             };
-            !(fired.contains(&i) || (old_only(r) && fired_old.contains(&i)))
+            !(fired.contains(&i) || old_only(r))
         })
         .map(|(_, r)| format!("{}: {r}", r.loc))
         .collect();
@@ -203,7 +182,6 @@ fn each_violation_has_one_diagnostic() {
 #[test]
 fn each_violation_has_one_diagnostic_in_ir_mode() {
     violations_have_one_diagnostic(|src| Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABCD").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     });
@@ -262,25 +240,6 @@ fn corpus() {
     assert!(
         failures.is_empty(),
         "{} of {} programs failed:\n{}",
-        failures.len(),
-        paths.len(),
-        failures.join("\n")
-    );
-}
-
-/// The old pipeline stays behind `--facts=old` until plan stage R3: each
-/// program gives the codes of its `old:` markers, and the codes of the
-/// markers with no `old:` word, with the old pipeline.
-#[test]
-fn corpus_old() {
-    let paths = corpus_paths();
-    let failures: Vec<String> = paths
-        .iter()
-        .filter_map(|p| run_with(p, Pipeline::Old).err())
-        .collect();
-    assert!(
-        failures.is_empty(),
-        "{} of {} programs failed with --facts=old:\n{}",
         failures.len(),
         paths.len(),
         failures.join("\n")

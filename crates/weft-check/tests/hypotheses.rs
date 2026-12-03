@@ -3,10 +3,10 @@
 //! The link theorem `thm_w0301_no_ub` takes `bound_before_use` as a
 //! hypothesis, and `thm_dataflow_exact` takes `no_gen_kill`. No proof shows
 //! that sema gives them. This test runs the lint rules of
-//! `proofs/link/lints/` on each function of the corpus with no expected error.
-//! A lint there is a function that the theorems do not cover. The test also
-//! shows that the lints can fire: on a function with an expected error, and on
-//! a synthetic fact set.
+//! `proofs/link/lints/` on each body of the corpus with no expected error,
+//! with the facts of the `ir` pipeline (the old lowering went in plan stage
+//! R3). A lint there is a body that the theorems do not cover. The test also
+//! shows that the lints can fire on a synthetic fact set.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -52,83 +52,6 @@ fn spec_and_lints(root: &Path) -> Program {
         program.extend(parse_program_named(name, &src).expect("the lint file parses"));
     }
     program
-}
-
-/// Returns each lint of `program` on facts `f`: the name of the lint and its node.
-fn lints(program: &Program, f: &FnFacts) -> Vec<String> {
-    let out = evaluate(
-        program,
-        bridge::database(f),
-        EvalOptions { provenance: false },
-    )
-    .expect("the spec and the lints run");
-    out.tuples("lint")
-        .iter()
-        .map(|t| {
-            let shown: Vec<String> = t.iter().map(|v| out.display_value(*v)).collect();
-            shown.join(" at ")
-        })
-        .collect()
-}
-
-#[test]
-fn the_corpus_functions_meet_the_hypotheses_of_the_link() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let program = spec_and_lints(&root);
-    let mut paths: Vec<_> = fs::read_dir(root.join("tests/programs"))
-        .expect("tests/programs exists")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
-        .collect();
-    paths.sort();
-    let (mut checked_bodies, mut failures, mut marked_lints) = (0, Vec::new(), Vec::new());
-    for path in paths {
-        let src = fs::read_to_string(&path).expect("the program is readable");
-        let name = path
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let file = SourceFile::new(&name, src.as_str());
-        let marked = marked_lines(&src);
-        // The facts of the old lowering, one function at a time: the test
-        // `the_corpus_components_in_ir_mode_meet_the_hypotheses_of_the_link`
-        // checks the components of the `ir` pipeline (the default from plan
-        // stage C3).
-        let opts = Options {
-            facts: weft_sema::FactGen::Old,
-            ..Options::from_markers(&src)
-        };
-        let c = check_source(&name, &src, opts);
-        for b in c.analysis.bodies.iter().filter(|b| b.unit == ROOT_UNIT) {
-            let Some((first, last)) = body_lines(&c.analysis, b, &file) else {
-                continue;
-            };
-            let found = lints(&program, &b.facts);
-            let shown = found
-                .iter()
-                .map(|l| format!("{name}: `{}`: {l}", b.facts.name));
-            if marked.iter().any(|l| (first..=last).contains(l)) {
-                marked_lints.extend(shown);
-                continue;
-            }
-            checked_bodies += 1;
-            failures.extend(shown);
-        }
-    }
-    assert!(checked_bodies > 500, "only {checked_bodies} bodies");
-    assert!(
-        failures.is_empty(),
-        "the B6 hypotheses fail:\n{}",
-        failures.join("\n")
-    );
-    // The lints can fire: a function with an expected error fails one. If a
-    // relation of the lints is renamed or empty, this fails.
-    assert!(
-        marked_lints
-            .iter()
-            .any(|l| l.starts_with("37_fn_values.wf: `stored_in_loop`: use_where_unbound at ")),
-        "no lint in `stored_in_loop`: {marked_lints:?}"
-    );
 }
 
 /// The lints of `program` on facts `f` with the variable of each one: the
@@ -205,10 +128,7 @@ fn the_corpus_components_in_ir_mode_meet_the_hypotheses_of_the_link() {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let file = SourceFile::new(&name, src.as_str());
         let marked = marked_lines(&src);
-        let opts = Options {
-            facts: weft_sema::FactGen::Ir,
-            ..Options::from_markers(&src)
-        };
+        let opts = Options::from_markers(&src);
         let c = check_source(&name, &src, opts);
         if !c
             .analysis

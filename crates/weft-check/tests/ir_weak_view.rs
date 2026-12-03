@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::{check_source, Checked};
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 
 /// The check of the probe `rel` of `tests/gate/probes/fixes` with the `ir`
 /// pipeline.
@@ -16,10 +16,7 @@ fn checked(rel: &str) -> Checked {
         .join("../../tests/gate/probes/fixes")
         .join(rel);
     let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let opts = Options {
-        facts: FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     check_source(rel, &src, opts)
 }
 
