@@ -97,19 +97,6 @@ pub fn lookup(code: &str) -> Option<&'static Code> {
 mod tests {
     /// The text of W0704 names each part of a signature that a body always
     /// infers, so that a user knows what can still change.
-    #[test]
-    fn w0704_names_each_inferred_part() {
-        let Some(code) = super::lookup("W0704") else {
-            panic!("W0704 has no text");
-        };
-        let missing: Vec<&str> = weft_sema::infer::PARTS
-            .iter()
-            .copied()
-            .filter(|p| !code.text.contains(&format!("`{p}`")))
-            .collect();
-        assert!(missing.is_empty(), "W0704 does not name {missing:?}");
-    }
-
     /// A code whose rule names a relation, such as `error(R, P)`, names a
     /// violation relation of the spec. Each violation relation has a code.
     #[test]

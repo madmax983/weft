@@ -324,21 +324,13 @@ pub fn on_current_stack<T>(f: impl FnOnce() -> T) -> T {
 /// [`ROOT_UNIT`] the root. The analysis runs on a large stack
 /// ([`on_large_stack`]).
 ///
-/// Effect inference ([`infer`]) gives a row to each function that does not
-/// state its effects. Each function, also one that states its effects, also
-/// gets the parts of its signature that its body always infers
-/// ([`infer::PARTS`]), for example what it lends to its function parameters
-/// and what its returned function value does. If these other parts of a function still
-/// change after [`infer::parts_limit`] changes, the function gets W0704. If a
-/// row grows past the height of its lattice, the inference has a bug: it
-/// stops, and each function whose signature can still change gets W0706.
-///
-/// With the `ir` pipeline, the effect
-/// inference of a program in scope is a fixpoint over the summaries
-/// (`docs/ir.md` 6.8): the parts only grow, so W0704 and W0707 are not
-/// reported ([`IR_DROPS`]), and W0706 stays as a guard.
+/// The row inference ([`infer`]) gives a row to each function that does not
+/// state its effects: the types read it. The `ir` pipeline infers the
+/// signatures from its summaries, a fixpoint (`docs/ir.md` 6.8). If a row
+/// there grows past the height of its lattice, the inference has a bug, and
+/// the function gets W0706.
 pub fn analyze(units: &[Unit], opts: Options) -> Analysis {
-    on_large_stack(|| analyze_bounded(units, opts, None, None, factgen::emit))
+    on_large_stack(|| analyze_inner(units, opts, factgen::emit))
 }
 
 /// Analyzes the units as [`analyze`] does, with the fact generator `emit` in
@@ -346,16 +338,10 @@ pub fn analyze(units: &[Unit], opts: Options) -> Analysis {
 /// scope with a fact generator of its own.
 #[doc(hidden)]
 pub fn analyze_with_emit(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis {
-    on_large_stack(|| analyze_bounded(units, opts, None, None, emit))
+    on_large_stack(|| analyze_inner(units, opts, emit))
 }
 
-fn analyze_bounded(
-    units: &[Unit],
-    opts: Options,
-    limit: Option<usize>,
-    loop_bound: Option<usize>,
-    emit: factgen::Emit,
-) -> Analysis {
+fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis {
     let (prog, mut diags) = program::Collector::collect(units);
     // The diagnostics that the `ir` pipeline keeps (`docs/ir.md` 2.4).
     let mut kept = diags.clone();
@@ -369,10 +355,9 @@ fn analyze_bounded(
     let lower = |sigs: &[FnSig], f: FnId| {
         let lib = library_of(&prog, f);
         body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib)
-            .with_loop_bound(loop_bound)
             .lower_fn(f)
     };
-    let inferred = infer::infer(&prog, &mut sigs, &user_fns, limit, &lower);
+    let inferred = infer::infer(&prog, &mut sigs, &user_fns, &lower);
     kept.extend(typeck_only(&inferred.diags));
     diags.extend(inferred.diags);
     // W0118 of the old inference. The `ir` pipeline asks the summaries
@@ -416,7 +401,6 @@ fn analyze_bounded(
         let name = format!("test \"{}\"", t.name);
         let lib = opts.library || unit_of(&prog, t.module) > ROOT_UNIT;
         let mut l = body::Lower::new(&prog, &sigs, t.module, &name, lib)
-            .with_loop_bound(loop_bound)
             .lower_test(&t.body, t.span);
         kept.extend(typeck_only(&l.diags));
         diags.extend(l.diags);
