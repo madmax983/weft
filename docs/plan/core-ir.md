@@ -11250,7 +11250,7 @@ and a call with a `&mut` argument above a reference stay for part 3.
 
 P4 as built (part 3, first step): reference parameters bound in the B1 start state, and
 the end of a version (a checker kill that is not a binding, with `unb` from that node
-on). Link 359; mutations e4, e5. 1057 of 2879 components in the fragment, all pass;
+on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
 
 P1 as built (part 1): versions of a whole local, in the fact generator

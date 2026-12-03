@@ -159,9 +159,11 @@ arguments. Rule 3 at a call is proved, but the corpus does not reach it yet.
   `lemma_embed_lfp` proves that the B1 fixpoint is in the checker fixpoint or in `unb`.
   The glue gives a binding statement the version whose group fits the instruction; each
   other kill must be a version of a local with more than one version.
+  A node that uses two versions of one local (a join of paths) is out of the fragment:
+  B1 has one variable for each use, and the old version can be unbound on one path.
 - Link 359 verified; mutations e4 and e5 caught. Corpus 253 has the versions of a
   reference local in a body with reference parameters; the test needs at least 2
-  components with an end. Coverage: 1057 of 2879 components (278 with references).
+  components with an end. Coverage: 1057 of 2880 components (278 with references).
 
 The rest of part 3: places that are not group paths (a field with no elements, 259),
 joins (103), `&v[i]` of a local (60, B1 has no borrow of a path), the `Ret` node of a

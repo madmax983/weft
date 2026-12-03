@@ -287,6 +287,16 @@ pub fn mirror(
     let mut params = Vec::new();
     let mut nodes = Vec::with_capacity(nn);
     for n in 0..nn {
+        // A use of two versions of one local: a join of the paths that give
+        // the local its values. B1 has one variable for each use.
+        let mut seen_locals = BTreeSet::new();
+        for &i in uses.get(n).map_or(&[][..], Vec::as_slice) {
+            if let Some(l) = local_of(i) {
+                if !seen_locals.insert(l) {
+                    return Err("a use of two versions of a local (a join)");
+                }
+            }
+        }
         let k = kill.get(n).cloned().unwrap_or_default();
         let bound = if n == 0 {
             // The reference parameters are bound at the start (to the places

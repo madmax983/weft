@@ -270,7 +270,7 @@ and runs `embed_errors` on each mirror: 1023 of 2852 components are in the
 fragment (253 with references), and each one passes. On each mirror with
 references, the test also adds a false end and drops a use: the check
 finds each change. With part 3 (parameters and the end of a version), 1057
-of 2879 components are in the fragment.
+of 2880 components are in the fragment.
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
