@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::check_analysis;
-use weft_sema::{analyze_source, FactGen, Options};
+use weft_sema::{analyze_source, Options};
 
 /// The text of file `rel` of the repository.
 fn read(rel: &str) -> String {
@@ -25,10 +25,7 @@ fn read(rel: &str) -> String {
 /// The diagnostics (code, unit, span, text) and the fallback of `src`, and
 /// the number of the errors of Z1 that the analysis notes.
 fn result(src: &str) -> (Vec<String>, Option<String>, usize) {
-    let opts = Options {
-        facts: FactGen::Ir,
-        ..Options::from_markers(src)
-    };
+    let opts = Options::from_markers(src);
     let a = analyze_source(src, opts).unwrap_or_else(|d| panic!("parse: {}", d.message));
     let notes = a.ir_facts.as_ref().map_or(0, |f| f.z1.len());
     let c = check_analysis(a, &[]);

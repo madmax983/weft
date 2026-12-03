@@ -33,9 +33,9 @@ files that shared a number (`52_raw_pointers`, `53_overwritten`, `54_stealable`,
 
 ## Core IR: each rule to its template and summary part (ADR 0012, plan stage C3)
 
-From plan stage C3, the `ir` pipeline gives the facts (`--facts=ir` is the default). The
-tables below still name the modules of the old lowering (`body/`) in the column
-**Sema**: they hold for `--facts=old` until plan stage R3. This table gives, for each
+From plan stage C3, the `ir` pipeline gives the facts. Plan stage R3 removed the old
+fact pipeline. The tables above name the modules of the old lowering (`body/`) in the
+column **Sema** as a record of the old pipeline. This table gives, for each
 rule of the spec, the part of the `ir` pipeline that gives its facts:
 
 - **Templates** names the functions of `crates/weft-sema/src/factgen/` that emit the

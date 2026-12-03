@@ -17,7 +17,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use weft_interp::RunOptions;
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 
 /// The stack of a test thread.
 const STACK: usize = 2 * 1024 * 1024;
@@ -36,24 +36,9 @@ fn pipeline(src: String) -> Option<String> {
                 }
                 assert!(!format!("{file:?}").is_empty());
                 drop(file);
-                // The old pipeline, named: the verdict of the `ir` pipeline
-                // (the default from plan stage C3) is compared with it.
-                let old_opts = Options {
-                    facts: FactGen::Old,
-                    ..Options::default()
-                };
-                let checked = weft_check::check_source("limit.wf", &src, old_opts);
+                // The facts of the IR (plan §2.7.4) take the same stack.
+                let checked = weft_check::check_source("limit.wf", &src, Options::default());
                 assert!(weft_check::agreement(&checked).is_ok());
-                // The facts of the IR (plan §2.7.4) take the same stack and
-                // give the same verdict.
-                let ir_opts = Options {
-                    facts: FactGen::Ir,
-                    ..Options::default()
-                };
-                let ir_checked = weft_check::check_source("limit.wf", &src, ir_opts);
-                assert!(weft_check::agreement(&ir_checked).is_ok());
-                assert_eq!(ir_checked.ok(), checked.ok(), "the verdict of the ir facts");
-                drop(ir_checked);
                 let ir = weft_sema::irbuild::build(&checked.analysis);
                 assert!(ir.broken.is_empty(), "the IR breaks rules: {:?}", ir.broken);
                 // The builder is total: each body is built or has a reason for
@@ -415,21 +400,14 @@ fn long_multi(n: usize) -> String {
     s
 }
 
-/// Checks `src` and renders the derivation of each violation on a 2 MiB
-/// thread. The library calls run on this thread, so the renderer must not
-/// recurse.
+/// Checks `src` with all groups on and renders the derivation of each
+/// violation on a 2 MiB thread. The library calls run on this thread, so
+/// the renderer must not recurse.
 fn explain_on_small_stack(src: String) -> String {
-    explain_with(src, FactGen::Old)
-}
-
-/// [`explain_on_small_stack`] with the facts `facts` (all groups for the
-/// facts of the IR, plan stage C1).
-fn explain_with(src: String, facts: FactGen) -> String {
     std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
             let opts = Options {
-                facts,
                 ir_groups: weft_sema::Groups::ALL,
                 ..Options::default()
             };
@@ -456,29 +434,7 @@ fn assert_short(text: &str) {
     assert!(widest.is_some_and(|w| w <= 64), "indent {widest:?}");
 }
 
-/// The long derivations of [`explain_folds_a_long_derivation`].
-fn long_derivations() -> [(String, &'static str, &'static str); 2] {
-    [
-        (long_path(10_000), "error(", "more `invalid` steps ..."),
-        (
-            long_multi(10_000),
-            "live_across_multi(",
-            "more `live_in`, `live_out` steps ...",
-        ),
-    ]
-}
-
-#[test]
-fn explain_folds_a_long_derivation() {
-    for (src, relation, fold) in long_derivations() {
-        let text = explain_on_small_stack(src);
-        assert!(text.starts_with(relation), "{text}");
-        assert!(text.contains(fold), "{text}");
-        assert_short(&text);
-    }
-}
-
-/// The long derivations of [`long_derivations`] for the facts of the IR.
+/// The long derivations of the facts of the IR.
 /// The IR takes a node with no fact out of the graph (`docs/ir.md` 6.2,
 /// stage C1.4), so `print(1)` gives no step. Each statement of the chain
 /// reads a reference `q` into another vector here: its node has a fact.
@@ -507,11 +463,12 @@ fn long_ir_derivations() -> [(String, &'static str, &'static str); 2] {
 /// The number of statements of the chains of [`long_ir_derivations`].
 const N_LONG: usize = 10_000;
 
-/// The same with the facts of the IR (plan stage C1, §2.7.4).
+/// The printer folds a long derivation of the facts of the IR (plan stage
+/// C1, §2.7.4).
 #[test]
-fn explain_folds_a_long_derivation_with_the_ir_facts() {
+fn explain_folds_a_long_derivation() {
     for (src, relation, fold) in long_ir_derivations() {
-        let text = explain_with(src, FactGen::Ir);
+        let text = explain_on_small_stack(src);
         assert!(text.starts_with(relation), "{text}");
         assert!(text.contains(fold), "{text}");
         assert_short(&text);
@@ -523,14 +480,12 @@ fn explain_folds_a_long_derivation_with_the_ir_facts() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
 fn explain_folds_a_long_derivation_in_time() {
-    for facts in [FactGen::Old, FactGen::Ir] {
-        for (src, _, _) in long_derivations() {
-            let start = std::time::Instant::now();
-            let text = explain_with(src, facts);
-            let time = start.elapsed();
-            assert_short(&text);
-            assert!(time.as_secs() < 20, "{facts:?}: {time:?}");
-        }
+    for (src, _, _) in long_ir_derivations() {
+        let start = std::time::Instant::now();
+        let text = explain_on_small_stack(src);
+        let time = start.elapsed();
+        assert_short(&text);
+        assert!(time.as_secs() < 20, "{time:?}");
     }
 }
 

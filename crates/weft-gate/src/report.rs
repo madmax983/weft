@@ -7,9 +7,10 @@
 //! [`Report::to_markdown`] gives the text of `target/gate/report.md`.
 //!
 //! From stage F1 on, one analysis of each program gives both records
-//! (`--facts=both`, `crate::snapshot::check_both`). A program out of scope
-//! (§2.6) gets its `old` record as its `ir` record. The report gives the
-//! coverage: the share of the programs of each set in scope.
+//! (`crate::snapshot::check_both`). From plan stage R3 the old pipeline is
+//! gone: the `old` record is a copy of the `ir` record, or the record of a
+//! committed baseline. The report gives the coverage: the share of the
+//! programs of each set in scope (not refused, W0708).
 //!
 //! From stage G6 on, the report also compares the old records with the
 //! baseline of the tier ([`Report::compare_baseline`], `crate::baseline`), and
@@ -17,7 +18,7 @@
 //!
 //! From the Phase R removal on, the `old` records of tier 1 come from the
 //! committed baseline ([`run_with_old`]): the old pipeline does not run. The
-//! `ir` pipeline checks each program alone (`--facts=ir`). A program with no
+//! `ir` pipeline checks each program alone. A program with no
 //! record in the baseline, or whose text changed, gets its `ir` record as its
 //! `old` record: the oracle still checks it (`open`).
 
@@ -719,17 +720,13 @@ pub struct RunSettings {
     pub limit: Duration,
     /// The rules of this stage.
     pub policy: Policy,
-    /// True if [`run_tier1`] compares the old records with the committed
-    /// baseline. False when the run writes a new baseline.
+    /// True if the caller compares the old records with a baseline. False
+    /// when the run writes a new baseline.
     pub baseline: bool,
     /// The construct groups that are on in the `ir` pipeline (§2.6). The
     /// default is the default of `weft_sema::Options`; `run --groups` forces
     /// more groups on for a preview report.
     pub groups: weft_sema::Groups,
-    /// True if [`run_tier1`] runs the old pipeline for the `old` records
-    /// (`--facts=both`). False (the default): the `old` records come from the
-    /// committed baseline ([`run_with_old`]).
-    pub live_old: bool,
 }
 
 impl Default for RunSettings {
@@ -742,7 +739,6 @@ impl Default for RunSettings {
             policy: Policy::default(),
             baseline: true,
             groups: weft_sema::Options::default().ir_groups,
-            live_old: false,
         }
     }
 }
@@ -920,10 +916,9 @@ const REFUSED: &str = "W0708";
 /// (`tests/gate/oracle-ir.tsv`), and
 /// the ledger [`ledger::LEDGER`].
 ///
-/// With `settings.live_old`, the old pipeline gives the `old` records, and
-/// if `settings.baseline` is true the function also compares them with the
-/// committed baseline [`baseline::TIER1`]. Else the `old` records come from
-/// that baseline ([`run_with_old`]), and a missing baseline is an error.
+/// The `old` records come from the committed baseline [`baseline::TIER1`]
+/// ([`run_with_old`]): plan stage R3 removed the old pipeline. A missing
+/// baseline is an error.
 ///
 /// # Errors
 ///
@@ -944,42 +939,33 @@ pub fn run_tier1(repo: &Path, settings: &RunSettings) -> Result<Report, Error> {
     let cache = Cache::from_tsv(&text)?;
     let interp = oracle::interp_hash(repo)?;
     let ledger = Ledger::read(&repo.join(ledger::LEDGER))?;
-    if !settings.live_old {
-        let file = repo.join(baseline::TIER1);
-        let Some(base) = baseline::read(&file)? else {
-            return Err(Error::io(
-                &file,
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "the committed baseline gives the `old` records of tier 1",
-                ),
-            ));
-        };
-        let old: BTreeMap<String, Record> = base.into_iter().map(|r| (r.path.clone(), r)).collect();
-        let mut report = run_with_old(
-            repo,
-            m,
-            &cache,
-            &interp,
-            &ledger,
-            settings,
-            None,
-            Some(&old),
-        )?;
-        report.notes.insert(
-            0,
-            format!(
-                "tier 1; the `old` records come from `{}` (the old pipeline does not run)",
-                baseline::TIER1
+    let file = repo.join(baseline::TIER1);
+    let Some(base) = baseline::read(&file)? else {
+        return Err(Error::io(
+            &file,
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "the committed baseline gives the `old` records of tier 1",
             ),
-        );
-        return Ok(report);
-    }
-    let mut report = run(repo, m, &cache, &interp, &ledger, settings, None)?;
-    report.notes.insert(0, "tier 1".to_string());
-    if settings.baseline {
-        let base = baseline::read(&repo.join(baseline::TIER1))?;
-        report.compare_baseline(base, baseline::TIER1);
-    }
+        ));
+    };
+    let old: BTreeMap<String, Record> = base.into_iter().map(|r| (r.path.clone(), r)).collect();
+    let mut report = run_with_old(
+        repo,
+        m,
+        &cache,
+        &interp,
+        &ledger,
+        settings,
+        None,
+        Some(&old),
+    )?;
+    report.notes.insert(
+        0,
+        format!(
+            "tier 1; the `old` records come from `{}` (the old pipeline does not run)",
+            baseline::TIER1
+        ),
+    );
     Ok(report)
 }

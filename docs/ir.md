@@ -106,8 +106,9 @@ source ──parse──► AST (an ExprId on each expression)
        ──compile_ir──► stack code ──► machine (frames, effects, unwinder, scheduler)
 ```
 
-During the migration the old pipeline runs next to the new one
-(`--facts=old|ir|both`, `--engine=ast|ir`). Section 8 and `plan.md` give the details.
+During the migration the old pipeline ran next to the new one (`--facts=old|ir|both`,
+`--engine=ast|ir`). Plan stage R3 removed `--facts`. Section 8 and `plan.md` give the
+details.
 
 ### 1.4 Where the code goes
 
@@ -252,8 +253,7 @@ budget), W0504 (a clause of `Fail.fail` resumes), the into-plain-data form of W0
 `fip` checks (W1001 to W1004) and the struct-declaration form of W0605. They read types
 and the syntax tree, not places or flow. ADR 0002 lists them already.
 
-Until stage R2 of the plan, the old lowering is the `typeck`. In `--facts=ir` mode the
-pipeline keeps only these diagnostics of the old lowering. It drops each other
+The old lowering is the `typeck`. The pipeline keeps only these diagnostics of the old lowering. It drops each other
 diagnostic of the old lowering (W0204, W0313, W0314, W0315, W0701, W0704, W0707)
 and its facts, and the IR pipeline gives its own (5.36, 6.8, 6.9). W0303 stays a
 diagnostic of the old lowering: a body with W0303 gets no IR (5.36).

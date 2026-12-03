@@ -6,7 +6,7 @@
 //! the place. A later read of the place gets the stored values, a run of a
 //! stored function value applies its summary, and code of a caller runs each
 //! value that its arguments reach. Each test checks a program of
-//! `tests/data/stored/` with `--facts=ir` and the groups A, B and C on. The
+//! `tests/data/stored/` with the groups A, B and C on. The
 //! program must be in scope, and the `//~ CODE` markers are the diagnostics
 //! of the `ir` pipeline.
 
@@ -19,7 +19,6 @@ use weft_sema::{analyze_source, Options};
 /// The options of the `ir` pipeline with the groups A, B and C on.
 fn abc(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }
@@ -29,7 +28,6 @@ fn abc(src: &str) -> Options {
 /// groups before stage F13 part 2).
 fn ab(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("AB").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }

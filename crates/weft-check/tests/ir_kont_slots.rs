@@ -30,10 +30,7 @@ fn probe(path: &str) -> String {
 /// pipeline, and the fallback note (`None` if the program is in scope).
 fn codes(path: &str) -> (Vec<String>, Option<String>) {
     let src = probe(path);
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message));
     let c = check_analysis(a, &[]);
     let fallback = c
