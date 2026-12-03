@@ -21,6 +21,14 @@ pub mod lifecycle;
 pub mod tasks;
 #[path = "../../../crates/weft-verified/src/window.rs"]
 pub mod window;
+#[path = "../../../crates/weft-verified/src/factgen.rs"]
+pub mod factgen;
+#[path = "../../../crates/weft-verified/src/ir_wf.rs"]
+pub mod ir_wf;
+#[path = "../../../crates/weft-verified/src/ir_cells.rs"]
+pub mod ir_cells;
+#[path = "../../../crates/weft-verified/src/ir_temps.rs"]
+pub mod ir_temps;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG) and B3
 // (layout, its soundness proof and its examples). Source:

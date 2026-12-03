@@ -85,6 +85,11 @@ pub struct Work {
     /// The searches of the whole graph that references with the same witness
     /// nodes share (`Ctx::whole`).
     pub shared: u64,
+    /// The nodes that the searches for the region of a reference saw
+    /// (`Ctx::region`). Each search stops when it sees more nodes than the
+    /// reference has candidate witnesses, so this count is at most the count
+    /// of the candidate witnesses.
+    pub region_nodes: u64,
 }
 
 /// The checker result: violations plus the evidence for diagnostics.
@@ -132,6 +137,8 @@ struct Ctx<'a> {
     part_nodes: std::cell::Cell<u64>,
     /// The shared searches (`Work::shared`).
     shared: std::cell::Cell<u64>,
+    /// The nodes of the region searches (`Work::region_nodes`).
+    region_nodes: std::cell::Cell<u64>,
     /// The work space of [`part_of`].
     scratch: std::cell::RefCell<Scratch>,
 }
@@ -285,6 +292,7 @@ impl<'a> Ctx<'a> {
             searches: std::cell::Cell::new(0),
             part_nodes: std::cell::Cell::new(0),
             shared: std::cell::Cell::new(0),
+            region_nodes: std::cell::Cell::new(0),
             scratch: std::cell::RefCell::new(Scratch::new(n)),
         };
         cx.frees = cx.frees_at();
@@ -519,6 +527,74 @@ impl<'a> Ctx<'a> {
             .iter()
             .map(|&t| (out[t], first[t].map(|k| from[k])))
             .collect()
+    }
+
+    /// The region of a reference: the nodes that can reach one of its uses
+    /// `targets` with no kill node of `kill` on the way. It is one backward
+    /// search from the targets, which stops at a kill node that is not a
+    /// target. These are the nodes of the part of [`part_of`] with no floor,
+    /// so a gen node outside the region reaches no target. The result is in
+    /// the order of the nodes. It is `None` if the search sees more than
+    /// `budget` nodes.
+    fn region(&self, kill: &[NodeId], targets: &[NodeId], budget: usize) -> Option<Vec<usize>> {
+        /// The mark in `local` of a target. Other nodes of the region get 0.
+        const TARGET: usize = 1;
+        let mut scratch = self.scratch.borrow_mut();
+        let Scratch { local, killed, .. } = &mut *scratch;
+        for k in kill {
+            killed[k.index()] = true;
+        }
+        let mut seen: Vec<usize> = Vec::new();
+        for t in targets {
+            let t = t.index();
+            if local[t] == NOT_IN_PART {
+                local[t] = TARGET;
+                seen.push(t);
+            }
+        }
+        let mut next = 0;
+        let mut over = false;
+        while let Some(&q) = seen.get(next) {
+            next += 1;
+            if killed[q] && local[q] != TARGET {
+                continue;
+            }
+            for &p in &self.pred[q] {
+                if local[p] == NOT_IN_PART {
+                    local[p] = 0;
+                    seen.push(p);
+                }
+            }
+            if seen.len() > budget {
+                over = true;
+                break;
+            }
+        }
+        for &q in &seen {
+            local[q] = NOT_IN_PART;
+        }
+        for k in kill {
+            killed[k.index()] = false;
+        }
+        let size = u64::try_from(seen.len()).unwrap_or(u64::MAX);
+        self.region_nodes
+            .set(self.region_nodes.get().saturating_add(size));
+        if over {
+            return None;
+        }
+        seen.sort_unstable();
+        Some(seen)
+    }
+
+    /// True if node `q` mutates, gives to a function value or frees a place
+    /// of a root of `ps`: `q` is in `changers` of such a root.
+    fn changes_root_of(&self, q: usize, ps: &Paths) -> bool {
+        let f = self.f;
+        let changes = self.muts[q].iter().chain(&self.lends[q]).copied();
+        let freed = self.frees[q].iter().map(|&(m, _)| m);
+        changes
+            .chain(freed)
+            .any(|m| ps.contains_key(&f.place(m).root))
     }
 
     /// The least rank of a node of `gens`.
@@ -805,6 +881,7 @@ pub fn check_counted(f: &FnFacts) -> (Report, Work) {
         searches: cx.searches.get(),
         part_nodes: cx.part_nodes.get(),
         shared: cx.shared.get(),
+        region_nodes: cx.region_nodes.get(),
     };
     (r, work)
 }
@@ -824,7 +901,6 @@ type Paths = BTreeMap<RootId, Vec<PlaceId>>;
 /// causes, so it is the witness of the node, except at a node with
 /// `writes_via(P, R)` ([`pick`]).
 fn witnesses(cx: &Ctx<'_>, ps: &Paths) -> Vec<NodeWitness> {
-    let of_root = |m: PlaceId| ps.get(&cx.f.place(m).root).map_or(&[][..], Vec::as_slice);
     let mut nodes: Vec<usize> = ps
         .keys()
         .filter_map(|rt| cx.changers.get(rt))
@@ -833,6 +909,22 @@ fn witnesses(cx: &Ctx<'_>, ps: &Paths) -> Vec<NodeWitness> {
         .collect();
     nodes.sort_unstable();
     nodes.dedup();
+    witnesses_at(cx, ps, nodes)
+}
+
+/// The count of the candidate witnesses of a reference that points into the
+/// places `ps`: the sum of the counts of `changers` of each root of `ps`.
+fn candidates(cx: &Ctx<'_>, ps: &Paths) -> usize {
+    ps.keys()
+        .filter_map(|rt| cx.changers.get(rt))
+        .map(Vec::len)
+        .sum()
+}
+
+/// The witnesses of [`witnesses`] at the nodes `nodes` only, in the order of
+/// the nodes. `nodes` is in the order of the nodes, with no node two times.
+fn witnesses_at(cx: &Ctx<'_>, ps: &Paths, nodes: Vec<usize>) -> Vec<NodeWitness> {
+    let of_root = |m: PlaceId| ps.get(&cx.f.place(m).root).map_or(&[][..], Vec::as_slice);
     let hit = |changes: &[PlaceId]| {
         changes.iter().find_map(|&m| {
             of_root(m)
@@ -885,6 +977,32 @@ struct GenSet {
     whole: Option<Whole>,
 }
 
+/// The least count of candidate witnesses for which a reference gets the
+/// witnesses in its region only ([`Ctx::region`]). With fewer candidates, the
+/// witnesses of all candidates cost little, and references with the same
+/// places share them.
+const REGION_MIN: usize = 32;
+
+/// The index in `sets` of the gen set with the witness nodes of `all`. A new
+/// list of nodes gets a new gen set.
+fn gen_set(
+    cx: &Ctx<'_>,
+    sets: &mut Vec<GenSet>,
+    set_of: &mut BTreeMap<Vec<usize>, usize>,
+    all: &[NodeWitness],
+) -> usize {
+    let nodes: Vec<usize> = all.iter().map(|w| w.node).collect();
+    *set_of.entry(nodes).or_insert_with_key(|nodes| {
+        sets.push(GenSet {
+            low: cx.low(nodes),
+            nodes: nodes.clone(),
+            spent: 0,
+            whole: None,
+        });
+        sets.len() - 1
+    })
+}
+
 /// W0301: `error(R, P)`.
 ///
 /// References that point into the same places share their witnesses
@@ -921,24 +1039,42 @@ fn invalidation(
     let mut set_of: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
     for (&v, ps) in &paths {
         let Some(used) = uses.get(&v) else { continue };
-        let (all, set) = shared.entry(ps).or_insert_with(|| {
-            let all = witnesses(cx, ps);
-            let nodes: Vec<usize> = all.iter().map(|w| w.node).collect();
-            let set = *set_of.entry(nodes).or_insert_with_key(|nodes| {
-                sets.push(GenSet {
-                    low: cx.low(nodes),
-                    nodes: nodes.clone(),
-                    spent: 0,
-                    whole: None,
-                });
-                sets.len() - 1
+        let kill = rebound.get(&v).map_or(&[][..], Vec::as_slice);
+        // A reference with many candidate witnesses and a small region (a
+        // temporary in a long function) gets the witnesses in its region
+        // only. A gen node outside the region reaches no use, so the result
+        // and the evidence are the same, but the work is the size of the
+        // region, not the count of the candidates (a chain of calls of a
+        // function value, where each call gives a place of one root).
+        let own_region = if shared.contains_key(ps) {
+            None
+        } else {
+            let budget = candidates(cx, ps);
+            (budget > REGION_MIN)
+                .then(|| cx.region(kill, used, budget))
+                .flatten()
+        };
+        // The witnesses of the reference in its own region.
+        let region_all: Vec<NodeWitness>;
+        let (all, set): (&[NodeWitness], usize) = if let Some(region) = own_region {
+            let nodes: Vec<usize> = region
+                .into_iter()
+                .filter(|&q| cx.changes_root_of(q, ps))
+                .collect();
+            region_all = witnesses_at(cx, ps, nodes);
+            let set = gen_set(cx, &mut sets, &mut set_of, &region_all);
+            (&region_all, set)
+        } else {
+            let (all, set) = shared.entry(ps).or_insert_with(|| {
+                let all = witnesses(cx, ps);
+                let set = gen_set(cx, &mut sets, &mut set_of, &all);
+                (all, set)
             });
-            (all, set)
-        });
+            (all, *set)
+        };
         if all.is_empty() {
             continue;
         }
-        let kill = rebound.get(&v).map_or(&[][..], Vec::as_slice);
         let via_v = via.get(&v);
         // A node in `via` with a mutation only is no gen node here.
         let skips = via_v.is_some_and(|ns| {
@@ -962,7 +1098,7 @@ fn invalidation(
             let nodes: Vec<usize> = own.iter().map(|w| w.node).collect();
             cx.reach(&nodes, kill, used, true)
         } else {
-            let gs = &mut sets[*set];
+            let gs = &mut sets[set];
             let whole = gs
                 .whole
                 .as_ref()

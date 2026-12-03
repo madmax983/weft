@@ -16,20 +16,25 @@ use crate::rules::{check, Report};
 pub struct Checked {
     /// The analysis, with all facts.
     pub analysis: Analysis,
-    /// One checker report per body, in the order of `analysis.bodies`.
+    /// One checker report per body, in the order of `analysis.bodies`. Empty
+    /// for a program that the `ir` pipeline refuses ([`Checked::refused`]):
+    /// the checker does not run on its facts.
     pub reports: Vec<Report>,
     /// All diagnostics, sorted by unit and location.
     pub diags: Vec<Diagnostic>,
-    /// With `--facts=both` and a program in scope (plan §2.6): the check of
-    /// the facts of the `ir` pipeline ([`Analysis::ir_facts`]). `None` when
-    /// the `ir` pipeline gives the facts of the old lowering.
-    pub ir: Option<Box<Self>>,
 }
 
 impl Checked {
     /// Returns true if no error was found.
     pub fn ok(&self) -> bool {
         !self.diags.iter().any(|d| d.severity == Severity::Error)
+    }
+
+    /// Returns true if the `ir` pipeline refuses the program (W0708, ADR
+    /// 0016): the checker did not run on its facts, so [`Checked::reports`]
+    /// is empty.
+    pub fn refused(&self) -> bool {
+        self.diags.iter().any(|d| d.code == Code::W0708)
     }
 
     /// Returns the codes of all diagnostics, in order.
@@ -47,14 +52,37 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
     if let Some(p) = analysis.ir_scope.as_mut().and_then(|s| s.pending.take()) {
         return check_pending(analysis, files, p);
     }
-    let ir = analysis.ir_facts.take().map(|facts| {
-        let mut view = analysis.clone();
-        view.bodies = facts.bodies;
-        view.diags = facts.diags;
-        Box::new(check_bodies(view, files))
-    });
-    let mut c = check_bodies(analysis, files);
-    c.ir = ir;
+    if let Some(why) = analysis.ir_scope.as_ref().and_then(|s| s.fallback.clone()) {
+        // The `ir` pipeline does not check the program: it refuses it
+        // (W0708). The old pipeline does not decide.
+        let kept = weft_sema::kept_diags(&analysis.diags);
+        return refuse(&analysis, files, kept, &why);
+    }
+    check_bodies(analysis.ir_view(), files)
+}
+
+/// The check of a program that the `ir` pipeline refuses: the facts of the
+/// `ir` pipeline do not model a construct of the program, so they can miss
+/// an error ([`weft_sema::factgen::Scope::fallback`] gives the reason `why`).
+///
+/// The result has the diagnostics `kept` (those of `typeck` and of the fact
+/// generator) and the error W0708 with the reason. The checker does not run
+/// on facts that are not full (no report), and the old pipeline does not
+/// decide. The analysis keeps its bodies (the AST engine of `--unchecked`
+/// runs them).
+fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why: &str) -> Checked {
+    let mut view = analysis.clone();
+    view.bodies = Vec::new();
+    view.diags = kept;
+    let mut d = Diagnostic::error(
+        Code::W0708,
+        format!("the checker does not support a construct of this program: {why}"),
+        weft_syntax::ast::Span { lo: 0, hi: 0 },
+    );
+    d.unit = weft_sema::ROOT_UNIT;
+    view.diags.push(d);
+    let mut c = check_bodies(view, files);
+    c.analysis = analysis.clone();
     c
 }
 
@@ -75,8 +103,9 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// (`weft_sema::factgen::Pending::part`) checks the program, if it has one.
 /// Else the view of the copies of the closure runs of plan stage R0z C16
 /// (`weft_sema::factgen::Pending::weak`) checks it, if it has one. Else the
-/// facts can miss an error, so the old pipeline checks the program: the
-/// scope gets the reason of the fallback.
+/// facts can miss an error, so the `ir` pipeline refuses the program (W0708,
+/// ADR 0016): the scope gets the reason of the fallback, and the old
+/// pipeline does not decide.
 ///
 /// The verdict of the `ir` facts and of each view is final. Plan stage
 /// R0zrm (the removal of the old pipeline) removed the guards that asked the
@@ -85,11 +114,11 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 ///
 /// The rules of plan stage R0z (Z1) keep two rules here:
 ///
-/// 1. They change only a program that goes to the old pipeline without them.
+/// 1. They change only a program that is refused (W0708) without them.
 ///    The checks of the `ir` facts and of the copies use the diagnostics of
 ///    the facts only ([`weft_sema::factgen::IrFacts::diags`]), so a program
 ///    that is in scope without Z1 gets the result that it gets without Z1.
-///    A program of rule G (`Pending::rule_g`) goes to the old pipeline
+///    A program of rule G (`Pending::rule_g`) is refused (W0708)
 ///    without Z1: each error of its `ir` view is an error of Z1.
 /// 2. An error of Z1 is an error of its own list
 ///    ([`weft_sema::factgen::IrFacts::z1`]), never a diagnostic of the check
@@ -102,33 +131,31 @@ fn check_pending(
     let z1_on = weft_sema::analysis::clause::z1_on();
     let weak = p.weak.take();
     let part = p.part.take();
-    let in_scope = |mut ir: Checked, mut analysis: Analysis| {
-        for s in [&mut ir.analysis.ir_scope, &mut analysis.ir_scope]
-            .into_iter()
-            .flatten()
-        {
+    let mut kept = weft_sema::kept_diags(&analysis.diags);
+    let in_scope = |mut ir: Checked| {
+        if let Some(s) = ir.analysis.ir_scope.as_mut() {
             s.fallback = None;
         }
-        (ir, analysis)
+        ir
     };
     if let Some(facts) = analysis.ir_facts.take() {
         let z1 = if z1_on { facts.z1 } else { Vec::new() };
+        kept.clone_from(&facts.diags);
         let mut view = analysis.clone();
         view.bodies = facts.bodies;
         view.diags = facts.diags;
         view.sigs = facts.sigs;
         if p.rule_g {
-            // Without Z1 the program goes to the old pipeline.
+            // Without Z1 the program is refused (W0708).
             let mut ir = check_bodies(view, files);
             add_z1(&mut ir, z1);
             if !ir.ok() && z1_on {
-                let (ir, analysis) = in_scope(ir, analysis);
-                return with_old(ir, analysis, files, p.ir_view);
+                return in_scope(ir);
             }
         } else {
             let mut ir = check_bodies(view, files);
             if !ir.ok() {
-                return with_old(ir, analysis, files, p.ir_view);
+                return ir;
             }
             // The facts without the copies find no error: the facts of the
             // program with the copies of stage R0k-c1, if they cover each
@@ -140,24 +167,22 @@ fn check_pending(
                 view.diags = copy.diags;
                 view.sigs = copy.sigs;
                 let ir = check_bodies(view, files);
-                return with_old(ir, analysis, files, p.ir_view);
+                return ir;
             }
-            // Without Z1 the program goes to the old pipeline here.
+            // Without Z1 the program is refused (W0708) here.
             if z1.iter().any(|d| d.severity == Severity::Error) {
                 add_z1(&mut ir, z1);
-                let (ir, analysis) = in_scope(ir, analysis);
-                return with_old(ir, analysis, files, p.ir_view);
+                return in_scope(ir);
             }
             // The marker forms of plan stages R0z C10, NREF and RCODE-P3: the
             // facts are full and find no error.
             if p.markers_only {
-                let (ir, analysis) = in_scope(ir, analysis);
-                return with_old(ir, analysis, files, p.ir_view);
+                return in_scope(ir);
             }
         }
     }
-    // The program goes to the old pipeline here. The part view (plan stage
-    // R0z Z6 Part C) checks it in place of the old pipeline. A program with
+    // The program is refused (W0708) here. The part view (plan stage
+    // R0z Z6 Part C) checks it in place of the refusal. A program with
     // the part view has no view of the closure runs. Else the view of the
     // copies of the closure runs (plan stage R0z C16) checks it.
     if let Some(w) = part.or(weak) {
@@ -166,24 +191,14 @@ fn check_pending(
         view.diags = w.diags;
         view.sigs = w.sigs;
         let ir = check_bodies(view, files);
-        let (ir, analysis) = in_scope(ir, analysis);
-        return with_old(ir, analysis, files, p.ir_view);
+        return in_scope(ir);
     }
+    // The facts are not full, so the `ir` pipeline refuses the program
+    // (W0708). The old pipeline does not decide.
     if let Some(s) = analysis.ir_scope.as_mut() {
-        s.fallback = Some(p.reason);
+        s.fallback = Some(p.reason.clone());
     }
-    check_bodies(analysis, files)
-}
-
-/// The result of the check `ir` of the `ir` pipeline: alone (`ir_view`),
-/// or as [`Checked::ir`] next to the check of the old facts of `analysis`.
-fn with_old(ir: Checked, analysis: Analysis, files: &[SourceFile], ir_view: bool) -> Checked {
-    if ir_view {
-        return ir;
-    }
-    let mut c = check_bodies(analysis, files);
-    c.ir = Some(Box::new(ir));
-    c
+    refuse(&analysis, files, kept, &p.reason)
 }
 
 /// Adds the errors of the rules of Z1 `z1` to the check `ir`, in the order
@@ -225,7 +240,6 @@ fn check_bodies(analysis: Analysis, files: &[SourceFile]) -> Checked {
         analysis,
         reports,
         diags,
-        ir: None,
     }
 }
 
@@ -323,7 +337,6 @@ fn check_source_here(name: &str, src: &str, opts: Options) -> Checked {
             },
             reports: Vec::new(),
             diags: vec![d],
-            ir: None,
         },
     }
 }
@@ -426,9 +439,8 @@ mod tests {
         Ok(())
     }
 
-    /// The analysis of `src` with the hook [`empty`], every group on, and the
-    /// pipeline `facts`.
-    fn hooked(src: &str, facts: weft_sema::FactGen) -> Analysis {
+    /// The analysis of `src` with the hook [`empty`] and every group on.
+    fn hooked(src: &str) -> Analysis {
         let units = vec![
             weft_sema::prelude_unit().expect("the prelude"),
             weft_sema::Unit {
@@ -438,7 +450,6 @@ mod tests {
             },
         ];
         let opts = Options {
-            facts,
             ir_groups: weft_sema::Groups::ALL,
             ..Options::default()
         };
@@ -452,31 +463,14 @@ fn as_result() {
 ";
 
     #[test]
-    fn the_both_mode_checks_both_fact_sets() {
+    fn the_empty_hook_gives_no_error() {
         let files = [
             SourceFile::new("prelude.wf", weft_sema::PRELUDE_SRC),
             SourceFile::new("a.wf", ESCAPE),
         ];
-        let c = check_analysis(hooked(ESCAPE, weft_sema::FactGen::Both), &files);
-        assert!(c.codes().contains(&Code::W0313), "{:?}", c.codes());
-        let ir = c.ir.as_ref().expect("the ir side");
-        assert!(ir.diags.is_empty(), "{:?}", ir.codes());
-        assert!(ir.ir.is_none());
-        assert_eq!(ir.reports.len(), 1);
-        // The ir side is the result of the ir mode.
-        let alone = check_analysis(hooked(ESCAPE, weft_sema::FactGen::Ir), &files);
-        assert_eq!(alone.codes(), ir.codes());
-        assert!(alone.ir.is_none());
-        // Out of scope, the both mode has no ir side.
-        let old = check_source(
-            "a.wf",
-            ESCAPE,
-            Options {
-                facts: weft_sema::FactGen::Old,
-                ..Options::default()
-            },
-        );
-        assert!(old.ir.is_none());
+        let c = check_analysis(hooked(ESCAPE), &files);
+        assert!(c.diags.is_empty(), "{:?}", c.codes());
+        assert_eq!(c.reports.len(), 1);
     }
 
     #[test]

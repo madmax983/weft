@@ -1,0 +1,19 @@
+// Phase R removal (issue #166): the clean twin of `c1_copied_put_bad`. The
+// second argument points into another box `o`, so no argument overlaps `b`.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run, n: i64 }
+fn mk_box() -> Bx { Bx { f: || print(1), n: 1 } }
+fn noop() {}
+fn put3(b: &Bx, m: &i64, f: fn() / Run) / mut(b) { b.f = f
+    b.n = 7
+    print(m) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        let o = mk_box()
+        put3(&b, &o.n, || run(noop))
+        print(b.n)
+    }
+}
+fn main() { outer() }

@@ -1,0 +1,4 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+// review: r23 where u does not alias v, and the place of h's own position 0 has root 0 at y: clean.
+fn y(u: &Vec<u64>, v: &Vec<u64>, k: fn(&Vec<u64>), h: fn(fn(&Vec<u64>), &Vec<u64>)) { let a = v.get(0); h(k, u); print(a) }
+fn main() { let w = [1, 2]; let x = [3]; y(&x, &w, |r| r.clear(), |kk, uu| kk(uu)) }

@@ -270,7 +270,13 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         during: super::summary::Wait::default(),
                         via_only: false,
                         via: Vec::new(),
+                        self_via: false,
                         handled: std::collections::BTreeSet::new(),
+                        kept: Vec::new(),
+                        ret_changed: false,
+                        ret_read: false,
+                        held_by_arg: None,
+                        by_arg: None,
                     },
                 );
             }
@@ -475,7 +481,13 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 during: super::summary::Wait::default(),
                 via_only: false,
                 via: Vec::new(),
+                self_via: true,
                 handled: std::collections::BTreeSet::new(),
+                kept: Vec::new(),
+                ret_changed: false,
+                ret_read: false,
+                held_by_arg: None,
+                by_arg: None,
             });
         }
     }
@@ -570,6 +582,9 @@ pub struct Inferred {
     /// The body can give a place of its own frame to an operation of a
     /// caller (`Summary::gives_frame`, plan stage F15).
     pub gives_frame: bool,
+    /// What the references in the frame of the body point into
+    /// (`Summary::frame_held`, issue #171).
+    pub frame_held: BTreeSet<IPlace>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller
     /// (`Summary::row_refs`, plan stage R0z Z2, fix 1).
@@ -770,6 +785,9 @@ impl Inferred {
             self.gives_frame = true;
             grew = true;
         }
+        for h in &o.frame_held {
+            grew |= self.frame_held.insert(h.clone());
+        }
         grew |= self.row_refs.join(&o.row_refs);
         if o.caller_muts && !self.caller_muts {
             self.caller_muts = true;
@@ -904,8 +922,14 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.how.clone(),
         x.after.len(),
         x.during.clone(),
-        (x.via_only, x.via.clone()),
+        (x.via_only, x.via.clone(), x.self_via),
         x.handled.clone(),
+        (
+            x.kept.len(),
+            x.by_arg.clone(),
+            (x.ret_changed, x.ret_read),
+            x.held_by_arg.clone(),
+        ),
     );
     // A must part (plan stage R0z O97B, part 1): an effect that a handler
     // serves around each run of both.
@@ -961,6 +985,29 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         }
     }
     x.args.sort();
+    for a in &r.kept {
+        if !x.kept.contains(a) {
+            x.kept.push(a.clone());
+        }
+    }
+    x.kept.sort();
+    x.ret_changed |= r.ret_changed;
+    x.ret_read |= r.ret_read;
+    x.held_by_arg = join_positions(x.held_by_arg.take(), r.held_by_arg.as_ref());
+    x.by_arg = match (x.by_arg.take(), &r.by_arg) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                for q in more {
+                    if !have.contains(q) {
+                        have.push(q.clone());
+                    }
+                }
+                have.sort();
+            }
+            Some(a)
+        }
+        _ => None,
+    };
     before
         != (
             (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
@@ -972,9 +1019,37 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.how.clone(),
             x.after.len(),
             x.during.clone(),
-            (x.via_only, x.via.clone()),
+            (x.via_only, x.via.clone(), x.self_via),
             x.handled.clone(),
+            (
+                x.kept.len(),
+                x.by_arg.clone(),
+                (x.ret_changed, x.ret_read),
+                x.held_by_arg.clone(),
+            ),
         )
+}
+
+/// Joins two lists of places by position (`Run::held_by_arg`): `None` if
+/// one is `None` or their lengths differ.
+fn join_positions(
+    x: Option<Vec<Vec<IPlace>>>,
+    r: Option<&Vec<Vec<IPlace>>>,
+) -> Option<Vec<Vec<IPlace>>> {
+    match (x, r) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                for q in more {
+                    if !have.contains(q) {
+                        have.push(q.clone());
+                    }
+                }
+                have.sort();
+            }
+            Some(a)
+        }
+        _ => None,
+    }
 }
 
 /// Joins the parts `via_only` and `via` of run `r` into run `x` (stage R0e
@@ -982,6 +1057,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
 /// join a run of its own, and one argument that two runs give is `again`.
 fn join_via(x: &mut Run, r: &Run) {
     x.via_only &= r.via_only;
+    x.self_via &= r.self_via;
     for v in &r.via {
         match x
             .via
@@ -1182,6 +1258,7 @@ pub fn build(
     }
     put_parts(&mut s, inf);
     s.gives_frame = inf.gives_frame;
+    s.frame_held = inf.frame_held.iter().cloned().collect();
     s.row_refs.clone_from(&inf.row_refs);
     s.caller_muts = inf.caller_muts;
     s.unknown_runs = inf.unknown_runs;

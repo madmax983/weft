@@ -16,6 +16,7 @@
 
 pub mod d0;
 pub(crate) mod record;
+pub mod typeck;
 
 use std::collections::BTreeMap;
 

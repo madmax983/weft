@@ -19,12 +19,11 @@
 use weft_check::{check_source, Checked};
 use weft_facts::FnFacts;
 use weft_interp::{run_main_with_facts, RunOptions};
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 
-/// Checks `src` with both pipelines and the groups A, B and C on.
+/// Checks `src` with the groups A, B and C on.
 fn check_abc(src: &str) -> Checked {
     let opts = Options {
-        facts: FactGen::Both,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap(),
         ..Options::default()
     };
@@ -55,7 +54,7 @@ const GROW: &str = "struct W { xs: Vec<u64>, n: u64 }\n\
 /// facts as the generator gives them pass, and the edited facts fail.
 fn broken(src: &str, edit: fn(&mut FnFacts)) -> String {
     let c = check_abc(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let ok = run_main_with_facts(&c, &opts(), |_| {});
     let report = match ok {
         Ok(o) => o.fact_oracle.expect("a fact oracle report"),
@@ -158,7 +157,7 @@ fn stored_function_values_pass_the_summary_oracle() {
         print(w.xs.len())\n\
         }\n";
     let c = check_abc(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let o = run_main_with_facts(&c, &opts(), |_| {}).unwrap_or_else(|e| panic!("{}", e.message));
     let r = o.fact_oracle.expect("a fact oracle report");
     assert!(r.skipped.is_none(), "{:?}", r.skipped);
@@ -301,16 +300,15 @@ fn a_value_that_a_body_runs_and_that_no_caller_gives_passes_the_summary_oracle()
         print(w.xs.len())\n\
         }\n";
     let c = check_abc(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let o = run_main_with_facts(&c, &opts(), |_| {}).unwrap_or_else(|e| panic!("{}", e.message));
     let r = o.fact_oracle.expect("a fact oracle report");
     assert!(r.summary > 0, "{r:?}");
 }
 
-/// Checks `src` with both pipelines and the groups A to D on.
+/// Checks `src` with the groups A to D on.
 fn check_abcd(src: &str) -> Checked {
     let opts = Options {
-        facts: FactGen::Both,
         ir_groups: weft_sema::Groups::parse("ABCD").unwrap(),
         ..Options::default()
     };
@@ -335,7 +333,7 @@ fn no_resume_summary(f: &mut FnFacts) {
 /// With no summary at the `resume` nodes, the run fails with A4.
 fn broken_resume(src: &str) -> String {
     let c = check_abcd(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let report = match run_main_with_facts(&c, &opts(), |_| {}) {
         Ok(o) => o.fact_oracle.expect("a fact oracle report"),
         Err(e) => panic!("{}", e.message),
@@ -428,12 +426,11 @@ fn no_copy_uses(f: &mut FnFacts) {
 fn a_copy_of_a_callee_frame_needs_a_use_at_the_copy_node() {
     let c = check_abcd(MULTI_MID);
     assert!(
-        c.ir.as_ref().is_some_and(|ir| ir
-            .diags
+        c.diags
             .iter()
-            .any(|d| d.code == weft_syntax::diag::Code::W0301)),
+            .any(|d| d.code == weft_syntax::diag::Code::W0301),
         "{:?}",
-        c.ir.as_ref().map(|ir| &ir.diags)
+        c.codes()
     );
     let m = match run_main_with_facts(&c, &opts(), |_| {}) {
         Ok(_) => panic!("the run of the copy passes"),
@@ -497,12 +494,11 @@ fn no_clause_runs(f: &mut FnFacts) {
 fn a_clause_run_from_a_node_that_sends_the_effect_past_fails_the_clause_cover() {
     let c = check_abcd(FNVAL_ROW);
     assert!(
-        c.ir.as_ref().is_some_and(|ir| ir
-            .diags
+        c.diags
             .iter()
-            .any(|d| d.code == weft_syntax::diag::Code::W0312)),
+            .any(|d| d.code == weft_syntax::diag::Code::W0312),
         "{:?}",
-        c.ir.as_ref().map(|ir| &ir.diags)
+        c.codes()
     );
     let m = match run_main_with_facts(&c, &opts(), |_| {}) {
         Ok(_) => panic!("the run of the clause passes"),
@@ -530,12 +526,9 @@ fn a_clause_that_resumes_with_a_site_local_reads_it_at_the_perform_node() {
         let h = handle Get { fn get() { resume(k) } } in { get() }\n\
         print(h)\n\
         }\n";
-    let opts_d = Options {
-        facts: FactGen::Both,
-        ..Options::default()
-    };
+    let opts_d = Options::default();
     let c = check_source("test.wf", src, opts_d);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let ok = run_main_with_facts(&c, &opts(), |_| {});
     let report = match ok {
         Ok(o) => o.fact_oracle.expect("a fact oracle report"),
@@ -590,7 +583,7 @@ const HENV_SHADOW: &str = "effect Run { fn run(x: u64) }\n\
 #[test]
 fn a_clause_that_no_node_runs_fails_the_clause_cover() {
     let c = check_abcd(HENV_SHADOW);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let report = match run_main_with_facts(&c, &opts(), |_| {}) {
         Ok(o) => o.fact_oracle.expect("a fact oracle report"),
         Err(e) => panic!("{}", e.message),
@@ -646,15 +639,12 @@ fn probe(set: &str, name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-/// Checks `src` with both pipelines and the default groups. The `ir`
+/// Checks `src` with the default groups. The `ir`
 /// pipeline checks it and accepts it.
 fn checked(src: &str) -> Checked {
-    let opts = Options {
-        facts: FactGen::Both,
-        ..Options::default()
-    };
+    let opts = Options::default();
     let c = check_source("test.wf", src, opts);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     c
 }
 

@@ -31,9 +31,6 @@ pub enum EntryClass {
     Moved,
     /// A `changed` program.
     Changed,
-    /// A difference of the signature diff (`crate::sigdiff`, plan stage F6),
-    /// not a class of the gate.
-    Sig,
 }
 
 impl EntryClass {
@@ -47,13 +44,11 @@ impl EntryClass {
             Self::LostClean => "lost-clean",
             Self::Moved => "moved",
             Self::Changed => "changed",
-            Self::Sig => "sig",
         }
     }
 
     /// The class of the programs that an entry of this class accepts in the
-    /// gate. A `sig` entry accepts no program of the gate: it accepts a
-    /// difference of the signature diff.
+    /// gate. Each class names programs of the gate.
     pub const fn program_class(self) -> Option<Class> {
         match self {
             Self::Open | Self::Edge | Self::OpenOld => Some(Class::Open),
@@ -61,7 +56,6 @@ impl EntryClass {
             Self::LostClean => Some(Class::LostClean),
             Self::Moved => Some(Class::Moved),
             Self::Changed => Some(Class::Changed),
-            Self::Sig => None,
         }
     }
 }
@@ -112,10 +106,6 @@ pub struct Entry {
     /// The stage that added the entry.
     #[serde(default)]
     pub stage: Option<String>,
-    /// The parts of a signature that the entry accepts (class `sig`): names
-    /// of `crate::sigdiff::compare`. Empty means each part.
-    #[serde(default)]
-    pub parts: Vec<String>,
     /// A rule for a class of programs (classes `moved` and `changed`, stage
     /// F8): the entry accepts a program only if each pipeline gives an error
     /// whose code matches one of these patterns ([`glob_match`], for example
@@ -184,8 +174,7 @@ impl Entry {
             EntryClass::LostClean if !given(self.signed_by.as_ref()) => {
                 "`signed_by` (a reviewer that is not the author of the stage)"
             }
-            EntryClass::Sig if !reason => "a `reason`",
-            _ => return None,
+             _ => return None,
         };
         Some(format!("the entry needs {text}"))
     }

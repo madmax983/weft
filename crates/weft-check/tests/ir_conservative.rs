@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::check_analysis;
-use weft_sema::{analyze_source, FactGen, Options};
+use weft_sema::{analyze_source, Options};
 
 /// The line of byte offset `lo` of `src`.
 fn line_of(src: &str, lo: u32) -> usize {
@@ -33,10 +33,7 @@ fn probe(name: &str) -> String {
 /// options, and the reason of the fallback, if any.
 fn codes(name: &str) -> (Vec<(String, usize)>, Option<String>) {
     let src = probe(name);
-    let opts = Options {
-        facts: FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts)
         .unwrap_or_else(|d| panic!("{name} does not parse: {}", d.message));
     let c = check_analysis(a, &[]);
@@ -64,8 +61,19 @@ fn twins(bad: &str, want: &[(&str, usize)], ok: &str, ok_in_scope: bool) {
     let want: Vec<(String, usize)> = want.iter().map(|&(c, l)| (c.to_string(), l)).collect();
     assert_eq!(got, want, "{bad}");
     let (got, fallback) = codes(ok);
-    assert!(got.is_empty(), "{ok}: {got:?}");
+    clean_or_refused(ok, &got, fallback.as_ref());
     assert_eq!(fallback.is_none(), ok_in_scope, "{ok}: {fallback:?}");
+}
+
+/// A clean program `name` with the errors `got`: no error if it is in scope,
+/// else (it keeps a fallback reason) only the refusal W0708 at line 1 (ADR
+/// 0016).
+fn clean_or_refused(name: &str, got: &[(String, usize)], fallback: Option<&String>) {
+    if fallback.is_some() {
+        assert_eq!(got, [("W0708".to_string(), 1)], "{name}: {fallback:?}");
+    } else {
+        assert!(got.is_empty(), "{name}: {got:?}");
+    }
 }
 
 /// Rule A: a task that holds a continuation is W0314 at the spawn. The
@@ -195,7 +203,8 @@ fn main() {
 ";
     let a = analyze_source(src, Options::default()).expect("parses");
     let c = check_analysis(a, &[]);
-    assert!(c.ok(), "{:?}", c.codes());
+    // The facts are not full: the program is refused (ADR 0016).
+    assert!(c.refused(), "{:?}", c.codes());
     let fallback = c.analysis.ir_scope.and_then(|s| s.fallback);
     assert!(fallback.is_some_and(|f| f.contains("an operation gives to a handler")));
 }
@@ -213,10 +222,7 @@ fn asks() {
 }
 fn main() { asks() }
 ";
-    let opts = Options {
-        facts: FactGen::Old,
-        ..Options::default()
-    };
+    let opts = Options::default();
     let a = analyze_source(src, opts).expect("parses");
     let list = weft_sema::factgen::reasons(&a, weft_sema::DEFAULT_GROUPS, false);
     let has = |what: &str| list.iter().any(|r| r.contains(what));
@@ -253,8 +259,8 @@ fn the_review_probes_of_z1_keep_the_verdict_of_the_old_pipeline() {
         "rv_a01_cap_unused_ok.wf",
         "rv2_n06_collide_e_ok.wf",
     ] {
-        let (got, _) = codes(name);
-        assert!(got.is_empty(), "{name}: {got:?}");
+        let (got, fallback) = codes(name);
+        clean_or_refused(name, &got, fallback.as_ref());
     }
     // ADR 0006: a clause of a caller can run the closure that `f` gives to
     // `reg` as a task, after `f` frees `x` (W0405). ADR 0012, map N2: a

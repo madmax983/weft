@@ -34,13 +34,13 @@ flowchart LR
 | fact generator, templates, the relation table `RELS` | `crates/weft-sema/src/factgen/` |
 | interpreter on the IR | `crates/weft-interp/src/compile_ir.rs` |
 
-The old pipeline stays behind its flag for one review round: `--facts=old` (the
-facts of the old lowering, `crates/weft-sema/src/body/`). Plan stage R3 removes it.
-Plan stage R4 removed the AST compiler of the interpreter (`compile.rs`) and
-`--engine`: the interpreter runs only the IR, and a program with a body that has no
-IR does not run. A program that the `ir` pipeline does not cover (a body that the
-analysis does not support, `irbuild/scope.rs`) goes to the old pipeline, and
-`weft check` writes a note.
+Plan stage R3 removed the old fact pipeline (`--facts=old`). The old lowering
+(`crates/weft-sema/src/body/`) still gives the types and the THIR tables. Plan stage
+R4 removed the AST compiler of the interpreter (`compile.rs`) and `--engine`: the
+interpreter runs only the IR, and a program with a body that has no IR does not run.
+The checker refuses a program that the `ir` pipeline does not cover (a body that the
+analysis does not support, `irbuild/scope.rs`, or a construct with no full facts) with
+W0708 (ADR 0016), and `weft check` writes a note.
 
 The sections below that name `body/` describe the old lowering. The rules of the spec,
 the checker and the facts schema are the same in both pipelines.
@@ -123,8 +123,8 @@ of the parts) are not reported. W0706 stays as a guard: a row that grows past th
 height of its lattice (`infer::growth_limit`) shows a bug. `analysis::sig::to_effect_sig`
 projects a summary onto the `EffectSig` that W0701, `weft deps` and the interpreter read.
 
-The old pipeline (`--facts=old`) infers the effects as described in the rest of this
-section.
+The old inference, which plan stage R3 removes, infers the effects as described in
+the rest of this section. Only the typeck reads it now.
 
 Sema infers the effects of each function that does not state them
 (`crates/weft-sema/src/infer.rs`). A worklist lowers callees before callers. When a
@@ -266,6 +266,17 @@ the whole graph, the checker propagates their gen nodes in the whole graph with 
 node (`Ctx::whole`). A reference with no kill node in that result has the same result
 as its own search, as no kill node can stop a path from a gen node. So the shared
 search costs at most as much as the parts before it.
+
+A reference with many candidate witnesses (more than `REGION_MIN` nodes that change a
+root of its list) can have a small region: the nodes that can reach one of its uses with
+no kill node on the way (`Ctx::region`). A gen node outside the region reaches no use.
+So the checker looks for the witnesses of the reference in its region only, and the
+result and the evidence do not change. The search of the region stops when it sees more
+nodes than the reference has candidates; then the checker uses the shared witnesses of
+the list. This keeps a chain of calls of a function value linear on the IR facts: each
+call result is a one-place wildcard place of its own in one root, so each call is a
+candidate witness of each temporary, but the region of a temporary has a few nodes
+(`Work::region_nodes`).
 
 Thus the cost is linear for a reference with a small part, for many references that
 live long with no witness or with one invalidating node before their uses, and for

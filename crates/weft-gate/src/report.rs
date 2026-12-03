@@ -7,13 +7,20 @@
 //! [`Report::to_markdown`] gives the text of `target/gate/report.md`.
 //!
 //! From stage F1 on, one analysis of each program gives both records
-//! (`--facts=both`, `crate::snapshot::check_both`). A program out of scope
-//! (§2.6) gets its `old` record as its `ir` record. The report gives the
-//! coverage: the share of the programs of each set in scope.
+//! (`crate::snapshot::check_both`). From plan stage R3 the old pipeline is
+//! gone: the `old` record is a copy of the `ir` record, or the record of a
+//! committed baseline. The report gives the coverage: the share of the
+//! programs of each set in scope (not refused, W0708).
 //!
 //! From stage G6 on, the report also compares the old records with the
 //! baseline of the tier ([`Report::compare_baseline`], `crate::baseline`), and
 //! an `open` program needs a ledger entry ([`Policy`]).
+//!
+//! From the Phase R removal on, the `old` records of tier 1 come from the
+//! committed baseline ([`run_with_old`]): the old pipeline does not run. The
+//! `ir` pipeline checks each program alone. A program with no
+//! record in the baseline, or whose text changed, gets its `ir` record as its
+//! `old` record: the oracle still checks it (`open`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -702,8 +709,8 @@ pub struct RunSettings {
     pub limit: Duration,
     /// The rules of this stage.
     pub policy: Policy,
-    /// True if [`run_tier1`] compares the old records with the committed
-    /// baseline. False when the run writes a new baseline.
+    /// True if the caller compares the old records with a baseline. False
+    /// when the run writes a new baseline.
     pub baseline: bool,
     /// The construct groups that are on in the `ir` pipeline (§2.6). The
     /// default is the default of `weft_sema::Options`; `run --groups` forces
@@ -748,6 +755,33 @@ pub fn run(
     settings: &RunSettings,
     alias: Option<&str>,
 ) -> Result<Report, Error> {
+    run_with_old(base, manifest, cache, interp, ledger, settings, alias, None)
+}
+
+/// Runs the gate as [`run`] does, with an optional frozen `old` side.
+///
+/// With `old` (the records of a committed
+/// baseline, by path), the old pipeline does not run: the `ir` pipeline
+/// checks each program alone, and the `old` record of a program is its
+/// record in `old` if the hash of its text is the same. Else (a new program,
+/// or a changed text, or a timeout of the `ir` side) the `old` record is a
+/// copy of the `ir` record, so the
+/// classes compare nothing and the oracle checks the `ir` verdict.
+///
+/// # Errors
+///
+/// As [`run`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_old(
+    base: &Path,
+    manifest: Manifest,
+    cache: &Cache,
+    interp: &str,
+    ledger: &Ledger,
+    settings: &RunSettings,
+    alias: Option<&str>,
+    old: Option<&BTreeMap<String, Record>>,
+) -> Result<Report, Error> {
     let verdicts = verdicts(&manifest.entries, cache, interp)?;
     let paths: Vec<Vec<String>> = manifest
         .entries
@@ -772,16 +806,42 @@ pub fn run(
     };
     snapshot::install_panic_hook();
     let mut records: Vec<Option<snapshot::Both>> = vec![None; total];
-    snapshot::run_both(base, manifest.entries, &snap, |i, mut b| {
-        // The report reads the records only: the text of the fact digest of
-        // each program (its hash is in the record) would hold gigabytes on
-        // tier 2.
-        b.old.digest = String::new();
-        b.ir.digest = String::new();
-        if let Some(slot) = records.get_mut(i) {
-            *slot = Some(b);
-        }
-    })?;
+    if let Some(old) = old {
+        snapshot::snapshot(base, manifest.entries, &snap, |i, mut ir| {
+            ir.digest = String::new();
+            let mut o = ir.clone();
+            // A timeout of the `ir` side compares nothing: the baseline
+            // comes from a release build, and a debug build can be slower.
+            match old.get(&ir.record.path) {
+                Some(r) if r.hash == ir.record.hash && ir.record.kind != Kind::Timeout => {
+                    o.record = r.clone();
+                    o.record.ms = ir.record.ms;
+                }
+                _ => o.record.pipeline = Pipeline::Old.name().to_string(),
+            }
+            let in_scope = !ir.record.diagnostics.iter().any(|d| d.0 == REFUSED);
+            let b = snapshot::Both {
+                old: o,
+                ir,
+                in_scope,
+                used: weft_sema::Groups::NONE,
+            };
+            if let Some(slot) = records.get_mut(i) {
+                *slot = Some(b);
+            }
+        })?;
+    } else {
+        snapshot::run_both(base, manifest.entries, &snap, |i, mut b| {
+            // The report reads the records only: the text of the fact digest
+            // of each program (its hash is in the record) would hold
+            // gigabytes on tier 2.
+            b.old.digest = String::new();
+            b.ir.digest = String::new();
+            if let Some(slot) = records.get_mut(i) {
+                *slot = Some(b);
+            }
+        })?;
+    }
     let mut inputs = Vec::with_capacity(total);
     let mut used = Vec::with_capacity(total);
     let mut not_ok = BTreeMap::<Kind, usize>::new();
@@ -835,12 +895,17 @@ pub fn run(
     Ok(report)
 }
 
+/// The code of the refusal of the `ir` pipeline (W0708, ADR 0016): a program
+/// with it is not in scope.
+const REFUSED: &str = "W0708";
+
 /// Runs the gate on tier 1 of the repository `repo`: the manifest of the
 /// tier-1 roots, the committed oracle cache (`tests/gate/oracle-ir.tsv`), and
 /// the ledger [`ledger::LEDGER`].
 ///
-/// If `settings.baseline` is true, the function also compares the old records
-/// with the committed baseline [`baseline::TIER1`].
+/// The `old` records come from the committed baseline [`baseline::TIER1`]
+/// ([`run_with_old`]): plan stage R3 removed the old pipeline. A missing
+/// baseline is an error.
 ///
 /// # Errors
 ///
@@ -859,11 +924,33 @@ pub fn run_tier1(repo: &Path, settings: &RunSettings) -> Result<Report, Error> {
     let cache = Cache::from_tsv(&text)?;
     let interp = oracle::interp_hash(repo)?;
     let ledger = Ledger::read(&repo.join(ledger::LEDGER))?;
-    let mut report = run(repo, m, &cache, &interp, &ledger, settings, None)?;
-    report.notes.insert(0, "tier 1".to_string());
-    if settings.baseline {
-        let base = baseline::read(&repo.join(baseline::TIER1))?;
-        report.compare_baseline(base, baseline::TIER1);
-    }
+    let file = repo.join(baseline::TIER1);
+    let Some(base) = baseline::read(&file)? else {
+        return Err(Error::io(
+            &file,
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "the committed baseline gives the `old` records of tier 1",
+            ),
+        ));
+    };
+    let old: BTreeMap<String, Record> = base.into_iter().map(|r| (r.path.clone(), r)).collect();
+    let mut report = run_with_old(
+        repo,
+        m,
+        &cache,
+        &interp,
+        &ledger,
+        settings,
+        None,
+        Some(&old),
+    )?;
+    report.notes.insert(
+        0,
+        format!(
+            "tier 1; the `old` records come from `{}` (the old pipeline does not run)",
+            baseline::TIER1
+        ),
+    );
     Ok(report)
 }

@@ -23,22 +23,17 @@ use std::path::{Path, PathBuf};
 use weft_check::{check_source, Checked};
 use weft_facts::FnFacts;
 use weft_interp::{run_main, run_main_with_facts, run_tests, RunOptions};
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 
-/// Checks `src` with both pipelines (the `ir` check is in `Checked::ir`).
+/// Checks `src`.
 fn check(src: &str) -> Checked {
-    let opts = Options {
-        facts: FactGen::Both,
-        ..Options::default()
-    };
-    check_source("test.wf", src, opts)
+    check_source("test.wf", src, Options::default())
 }
 
-/// Checks `src` with both pipelines and the groups A and B on (the loops
+/// Checks `src` with the groups A and B on (the loops
 /// of stage F10a, a preview).
 fn check_ab(src: &str) -> Checked {
     let opts = Options {
-        facts: FactGen::Both,
         ir_groups: weft_sema::Groups::parse("AB").unwrap(),
         ..Options::default()
     };
@@ -48,18 +43,16 @@ fn check_ab(src: &str) -> Checked {
 /// The options of a run with the fact oracle and the memory oracle.
 fn check_abc(src: &str) -> Checked {
     let opts = Options {
-        facts: FactGen::Both,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap(),
         ..Options::default()
     };
     check_source("test.wf", src, opts)
 }
 
-/// Checks `src` with both pipelines and the groups A, B, C and D on (the
+/// Checks `src` with the groups A, B, C and D on (the
 /// handlers of stage F14, a preview).
 fn check_abcd(src: &str) -> Checked {
     let opts = Options {
-        facts: FactGen::Both,
         ir_groups: weft_sema::Groups::parse("ABCD").unwrap(),
         ..Options::default()
     };
@@ -91,7 +84,7 @@ const SMALL: &str = "struct P { x: u64, v: Vec<u64> }\n\
 /// The error message of a run of `src` whose facts `edit` changes.
 fn broken(src: &str, edit: fn(&mut FnFacts)) -> String {
     let c = check(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     // The facts as the generator gives them pass.
     let ok = run_main_with_facts(&c, &opts(), |_| {});
     assert!(ok.is_ok(), "{:?}", ok.err().map(|e| e.message));
@@ -148,7 +141,7 @@ fn a_missing_mutates_at_fails_the_change_cover() {
 /// facts `edit` changes.
 fn broken_abc(src: &str, edit: fn(&mut FnFacts)) -> String {
     let c = check_abc(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let ok = run_main_with_facts(&c, &opts(), |_| {});
     assert!(ok.is_ok(), "{:?}", ok.err().map(|e| e.message));
     match run_main_with_facts(&c, &opts(), edit) {
@@ -353,7 +346,7 @@ fn the_clean_twins_of_the_abc_review_pass_with_named_captured_cells() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check_abc(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -408,7 +401,7 @@ const CLAUSE_FAILS: &str = "linear struct Tx { n: u64 }\n\
 #[test]
 fn a_missing_may_abort_at_a_perform_whose_clause_fails_fails_the_suspension_cover() {
     let c = check_abcd(CLAUSE_FAILS);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     // The facts as the generator gives them pass: the run ends with the
     // failure of the clause.
     let first = run_main_with_facts(&c, &opts(), |_| {});
@@ -443,7 +436,7 @@ fn the_frames_of_a_handled_body_and_of_a_clause_are_followed() {
 }
 ";
     let c = check_abcd(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(failure(&r).is_none(), "{:?}", failure(&r));
     let report = r.unwrap().fact_oracle.unwrap();
@@ -470,7 +463,7 @@ fn the_frames_of_a_handled_body_and_of_a_clause_are_followed() {
 }
 ";
     let c = check_abcd(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(failure(&r).is_none(), "{:?}", failure(&r));
     let report = r.unwrap().fact_oracle.unwrap();
@@ -494,7 +487,7 @@ fn the_defects_that_the_fact_oracle_found_are_fixed() {
     for p in files {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{}", p.display());
+        assert!(c.ok(), "{}", p.display());
         let r = run_main(&c, &opts());
         assert!(failure(&r).is_none(), "{}: {:?}", p.display(), failure(&r));
     }
@@ -507,7 +500,7 @@ fn a_slice_of_a_split_is_inside_its_side() {
     let src = "fn main() {\n let v = Vec.new()\n v.push(1)\n v.push(2)\n\
         let (l, r) = v.split_mut(1)\n print(l[0])\n print(r[0])\n}\n";
     let c = check(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(failure(&r).is_none(), "{:?}", failure(&r));
     assert!(r.unwrap().fact_oracle.unwrap().checks > 0);
@@ -570,7 +563,7 @@ fn the_frames_of_a_closure_body_are_followed() {
 }
 ";
     let c = check_abc(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(failure(&r).is_none(), "{:?}", failure(&r));
     let report = r.unwrap().fact_oracle.unwrap();
@@ -587,9 +580,8 @@ fn the_defects_of_the_closures_are_fixed() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check_abc(&src);
-        let Some(ir) = &c.ir else {
-            panic!("{} is not in scope", p.display());
-        };
+        assert!(!c.refused(), "{} is not in scope", p.display());
+        let ir = &c;
         if !ir.ok() {
             continue;
         }
@@ -608,7 +600,7 @@ fn a_reference_of_an_earlier_iteration_into_a_promoted_temporary_has_a_name() {
     let src = "fn main() {\n let v = Vec.new()\n let i = 0\n while i < 4 { v.push(i)\n i += 1 }\n\
         let rs = Vec.new()\n for x in v[] { rs.push(&(x + 1)) }\n print(rs.len())\n}\n";
     let c = check_ab(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(failure(&r).is_none(), "{:?}", failure(&r));
     let report = r.unwrap().fact_oracle.unwrap();
@@ -632,7 +624,7 @@ fn a_place_below_a_wildcard_place_covers_each_place_inside_its_base() {
         m.next.push(Node { val: 3, next: Vec.new() })\n\
         n.next.push(m)\n set_last(&n, 7)\n}\n";
     let c = check_ab(src);
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(failure(&r).is_none(), "{:?}", failure(&r));
 }
@@ -645,9 +637,8 @@ fn the_defects_of_the_loops_are_fixed() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check_ab(&src);
-        let Some(ir) = &c.ir else {
-            panic!("{} is not in scope", p.display());
-        };
+        assert!(!c.refused(), "{} is not in scope", p.display());
+        let ir = &c;
         if !ir.ok() {
             continue;
         }
@@ -673,9 +664,10 @@ fn a_store_through_a_held_reference_in_a_callee_passes_the_fact_oracle() {
     for p in files {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        let Some(ir) = &c.ir else {
+        if c.refused() {
             continue;
-        };
+        }
+        let ir = &c;
         if !ir.ok() {
             continue;
         }
@@ -702,9 +694,10 @@ fn corpus_passes(check: fn(&str) -> Checked) {
     for p in files {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        let Some(ir) = &c.ir else {
+        if c.refused() {
             continue;
-        };
+        }
+        let ir = &c;
         if !ir.ok() {
             continue;
         }
@@ -811,12 +804,11 @@ fn joins_at_main(f: &mut FnFacts) {
 fn a_task_that_joined_at_ends_must_be_joined_when_the_run_leaves_the_node() {
     let c = check(JOIN_LATE);
     assert!(
-        c.ir.as_ref().is_some_and(|ir| ir
-            .diags
+        c.diags
             .iter()
-            .any(|d| d.code == weft_syntax::diag::Code::W0405)),
+            .any(|d| d.code == weft_syntax::diag::Code::W0405),
         "{:?}",
-        c.ir.as_ref().map(|ir| &ir.diags)
+        c.codes()
     );
     let m = match run_main_with_facts(&c, &opts(), |_| {}) {
         Ok(_) => panic!("the run of the race passes"),
@@ -1037,11 +1029,7 @@ fn a_copy_node_that_does_not_bind_an_owned_reference_again_fails_a4() {
 fn a_copy_node_that_binds_a_shared_reference_again_fails_a4() {
     for src in [r0kc2c("p27_op_arg_main_bad.wf"), r0kc2("m7_rc_shared.wf")] {
         let c = check(&src);
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| !ir.ok()),
-            "{src}: {:?}",
-            c.diags
-        );
+        assert!((!c.ok() && !c.refused()), "{src}: {:?}", c.diags);
         let m = match run_main_with_facts(&c, &opts(), |_| {}) {
             Ok(_) => panic!("{src}: the fault does not show"),
             Err(e) => e.message,
@@ -1104,11 +1092,7 @@ fn no_arg_shadows(f: &mut FnFacts) {
 fn a_clause_parameter_that_stays_valid_at_the_copy_after_a_free_fails_a4() {
     for name in ["p30_c8_op_arg_between_bad.wf", "n05_two_runs_rebind_bad.wf"] {
         let c = check(&r0kc2c(name));
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| !ir.ok()),
-            "{name}: {:?}",
-            c.diags
-        );
+        assert!((!c.ok() && !c.refused()), "{name}: {:?}", c.diags);
         let m = match run_main_with_facts(&c, &opts(), |_| {}) {
             Ok(_) => panic!("{name}: the fault does not show"),
             Err(e) => e.message,
@@ -1210,11 +1194,7 @@ fn a_copy_of_a_frame_with_no_place_in_the_rc_groups_of_the_call_fails_a4() {
         r0z2("z02_root_moved_bad.wf"),
     ] {
         let c = check(&src);
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| !ir.ok()),
-            "{src}: {:?}",
-            c.diags
-        );
+        assert!((!c.ok() && !c.refused()), "{src}: {:?}", c.diags);
         let m = match run_main_with_facts(&c, &opts(), |_| {}) {
             Ok(_) => panic!("{src}: the fault does not show"),
             Err(e) => e.message,
@@ -1244,7 +1224,7 @@ fn a_copy_of_a_frame_with_no_place_in_the_rc_groups_of_the_call_fails_a4() {
 #[test]
 fn a_frame_that_waits_over_a_change_of_its_group_needs_an_invalid_variable() {
     let c = check(&r0z2("z06_own_clear_first_bad.wf"));
-    assert!(c.ir.as_ref().is_some_and(|ir| !ir.ok()), "{:?}", c.diags);
+    assert!((!c.ok() && !c.refused()), "{:?}", c.diags);
     let m = match run_main_with_facts(&c, &opts(), |_| {}) {
         Ok(_) => panic!("the fault does not show"),
         Err(e) => e.message,
@@ -1313,11 +1293,7 @@ fn a_change_of_a_clause_after_its_last_resume_before_another_copy_fails_a4() {
         "z32_body_two_calls_bad.wf",
     ] {
         let c = check(&r0z2(name));
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| !ir.ok()),
-            "{name}: {:?}",
-            c.diags
-        );
+        assert!((!c.ok() && !c.refused()), "{name}: {:?}", c.diags);
         let m = match run_main_with_facts(&c, &opts(), |_| {}) {
             Ok(_) => panic!("{name}: the fault does not show"),
             Err(e) => e.message,
@@ -1347,11 +1323,7 @@ fn a_reference_through_a_copied_handle_with_no_shadow_of_its_group_fails_a4() {
         r0kc2c("p04_struct_rc_field_bad.wf"),
     ] {
         let c = check(&src);
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| !ir.ok()),
-            "{src}: {:?}",
-            c.diags
-        );
+        assert!((!c.ok() && !c.refused()), "{src}: {:?}", c.diags);
         let m = match run_main_with_facts(&c, &opts(), |_| {}) {
             Ok(_) => panic!("{src}: the fault does not show"),
             Err(e) => e.message,
@@ -1378,7 +1350,7 @@ fn the_probes_of_the_rc_groups_of_a_copied_frame_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -1402,7 +1374,7 @@ fn the_probes_of_the_reentry_of_a_clause_pass_the_fact_oracle() {
         for p in programs(&dir) {
             let src = fs::read_to_string(&p).unwrap();
             let c = check(&src);
-            if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+            if !c.ok() {
                 continue;
             }
             let r = run_main(&c, &opts());
@@ -1435,11 +1407,7 @@ fn r0kb1(name: &str) -> String {
 fn a_copy_region_that_runs_with_the_handlers_of_the_run_node_fails_a5() {
     for name in ["n01_nested_run_ok.wf", "n06_row_value_ok.wf"] {
         let c = check(&r0kb1(name));
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{name}: {:?}",
-            c.diags
-        );
+        assert!(c.ok(), "{name}: {:?}", c.diags);
         let r = run_main(&c, &opts());
         assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
         let site = RunOptions {
@@ -1467,7 +1435,7 @@ fn the_probes_of_the_copy_regions_pass_the_fact_oracle() {
         for p in programs(&dir) {
             let src = fs::read_to_string(&p).unwrap();
             let c = check(&src);
-            if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+            if !c.ok() {
                 continue;
             }
             let r = run_main(&c, &opts());
@@ -1498,7 +1466,7 @@ fn the_probes_of_the_handler_environment_leftovers_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -1528,7 +1496,7 @@ fn the_probes_of_the_window_of_an_outer_scope_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -1559,7 +1527,7 @@ fn the_probes_of_a_task_that_runs_a_value_again_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -1635,7 +1603,7 @@ fn the_probes_of_the_capture_slots_pass_the_fact_oracle() {
     for p in paths {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -1711,11 +1679,7 @@ fn a_copy_region_that_names_another_closure_fails_the_fact_oracle() {
             .join("../../tests/gate/probes/fixes/r0kb2")
             .join(name);
         let c = check(&fs::read_to_string(&p).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{name}: {:?}",
-            c.diags
-        );
+        assert!(c.ok(), "{name}: {:?}", c.diags);
         let r = run_main(&c, &opts());
         assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
         let wrong = RunOptions {
@@ -1742,7 +1706,7 @@ fn the_slot_probes_pass_the_fact_oracle() {
     for p in paths {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) || !src.contains("fn main") {
+        if !c.ok() || !src.contains("fn main") {
             continue;
         }
         for workers in [1, 4] {
@@ -1769,11 +1733,7 @@ fn a_slot_region_that_names_another_closure_fails_the_fact_oracle() {
             .join(dir)
             .join(name);
         let c = check(&fs::read_to_string(&p).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{name}: {:?}",
-            c.diags
-        );
+        assert!(c.ok(), "{name}: {:?}", c.diags);
         let r = run_main(&c, &opts());
         assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
         let wrong = RunOptions {
@@ -1802,11 +1762,7 @@ fn a_dispatch_whose_arms_test_other_closures_fails_the_fact_oracle() {
             .join("../../tests/gate/probes/fixes/r0z6")
             .join(name);
         let c = check(&fs::read_to_string(&p).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{name}: {:?}",
-            c.diags
-        );
+        assert!(c.ok(), "{name}: {:?}", c.diags);
         let r = run_main(&c, &opts());
         assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
         let wrong = RunOptions {
@@ -1845,7 +1801,7 @@ fn a_kont_region_with_no_region_of_its_resume_fails_a4() {
         .join("../../tests/gate/probes/fixes/r0z4")
         .join("t06_clause_ref_ok.wf");
     let c = check(&fs::read_to_string(&p).unwrap());
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(r.is_ok(), "{:?}", r.err().map(|e| e.message));
     let m = match run_main_with_facts(&c, &opts(), no_resume_region) {
@@ -1867,7 +1823,7 @@ fn the_probes_of_the_with_of_slot_tasks_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -1931,7 +1887,7 @@ fn the_probes_of_the_runtime_resumes_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if c.ir.is_none() {
+        if c.refused() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -1973,7 +1929,7 @@ fn a_runtime_resume_node_with_no_region_fails_a4() {
         .join("../../tests/gate/probes/fixes/r0z4b")
         .join("t01_ref_rest_frees_ok.wf");
     let c = check(&fs::read_to_string(&p).unwrap());
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(r.is_ok(), "{:?}", r.err().map(|e| e.message));
     let m = match run_main_with_facts(&c, &opts(), no_runtime_resume_region) {
@@ -1997,7 +1953,7 @@ fn the_probes_of_the_handled_resumes_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if c.ir.is_none() {
+        if c.refused() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -2030,7 +1986,7 @@ fn the_programs_of_issue_94_pass_the_fact_oracle() {
         for p in programs(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)) {
             let src = fs::read_to_string(&p).unwrap();
             let c = check(&src);
-            if c.ir.is_none() {
+            if c.refused() {
                 continue;
             }
             for workers in [1, 4] {
@@ -2055,7 +2011,7 @@ fn a_resume_in_a_handled_body_with_no_region_fails_a4() {
         .join("../../tests/gate/probes/fixes/r0z4pb")
         .join("a02_param_after_ok.wf");
     let c = check(&fs::read_to_string(&p).unwrap());
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(r.is_ok(), "{:?}", r.err().map(|e| e.message));
     let m = match run_main_with_facts(&c, &opts(), no_resume_region) {
@@ -2102,7 +2058,7 @@ fn resumes_at_with_no_record_fails_the_oracle() {
         .join("../../tests/gate/probes/fixes/r0z4b")
         .join("t01_ref_rest_frees_ok.wf");
     let c = check(&fs::read_to_string(&p).unwrap());
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(r.is_ok(), "{:?}", r.err().map(|e| e.message));
     let m = match run_main_with_facts(&c, &opts(), more_resumes_at) {
@@ -2142,11 +2098,7 @@ fn a_record_with_no_resumes_at_fails_the_oracle() {
         ),
     ] {
         let c = check(&fs::read_to_string(dir.join(path)).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{path}: {:?}",
-            c.diags
-        );
+        assert!(c.ok(), "{path}: {:?}", c.diags);
         let r = run_main(&c, &opts());
         assert!(r.is_ok(), "{path}: {:?}", r.err().map(|e| e.message));
         let m = match run_main_with_facts(&c, &opts(), |f| no_resumes_at(f, kind)) {
@@ -2173,7 +2125,7 @@ fn the_probes_of_the_closure_runs_pass_the_fact_oracle() {
     for p in paths {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -2212,11 +2164,7 @@ fn a_closure_body_that_runs_and_never_runs_for_the_facts_fails_the_fact_oracle()
             .join("../../tests/gate/probes/fixes/r0zc16")
             .join(name);
         let c = check(&fs::read_to_string(&p).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{name}: {:?}",
-            c.diags
-        );
+        assert!(c.ok(), "{name}: {:?}", c.diags);
         let r = run_main(&c, &opts());
         assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
         let wrong = RunOptions {
@@ -2251,7 +2199,7 @@ fn the_probes_of_the_scope_resumes_pass_the_fact_oracle() {
         for p in programs(&probes.join(set)) {
             let src = fs::read_to_string(&p).unwrap();
             let c = check(&src);
-            if c.ir.is_none() {
+            if c.refused() {
                 continue;
             }
             let r = run_main(&c, &opts());
@@ -2280,7 +2228,7 @@ fn the_probes_of_the_runs_of_a_handler_pass_the_fact_oracle() {
     for p in programs(&dir) {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if c.ir.is_none() {
+        if c.refused() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -2315,7 +2263,7 @@ fn the_clean_programs_of_issue_95_pass_the_fact_oracle() {
         for p in programs(&probes.join(set)) {
             let src = fs::read_to_string(&p).unwrap();
             let c = check(&src);
-            if c.ir.is_none() {
+            if c.refused() {
                 continue;
             }
             let r = run_main(&c, &opts());
@@ -2374,7 +2322,7 @@ fn cap_of(f: &FnFacts, effect: &str) -> weft_facts::CapId {
 /// changes it fails A5. Returns the message.
 fn o95_broken(name: &str, edit: fn(&mut FnFacts)) -> String {
     let c = check(&o95(name));
-    assert!(c.ir.as_ref().is_some_and(|ir| ir.ok()), "{:?}", c.diags);
+    assert!(c.ok(), "{:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
     match run_main_with_facts(&c, &opts(), edit) {
@@ -2527,7 +2475,7 @@ fn the_probes_of_the_part_view_pass_the_fact_oracle() {
     for p in paths {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -2562,11 +2510,7 @@ fn a_dispatch_of_the_part_view_with_swapped_arms_fails_the_fact_oracle() {
             .join("../../tests/gate/probes/fixes")
             .join(path);
         let c = check(&fs::read_to_string(&p).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{path}: {:?}",
-            c.diags
-        );
+        assert!(c.ok(), "{path}: {:?}", c.diags);
         let r = run_main(&c, &opts());
         assert!(r.is_ok(), "{path}: {:?}", r.err().map(|e| e.message));
         let wrong = RunOptions {
@@ -2598,7 +2542,7 @@ fn the_waits_of_copied_clause_frames_pass_the_fact_oracle() {
         for p in programs(&probes.join(set)) {
             let src = fs::read_to_string(&p).unwrap();
             let c = check(&src);
-            if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+            if !c.ok() {
                 continue;
             }
             let r = run_main(&c, &opts());
@@ -2630,12 +2574,7 @@ fn a_copied_clause_frame_with_no_region_of_its_resume_fails_a4() {
             continue;
         }
         let c = check(&fs::read_to_string(&p).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{}: {:?}",
-            p.display(),
-            c.diags
-        );
+        assert!(c.ok(), "{}: {:?}", p.display(), c.diags);
         let r = run_main(&c, &opts());
         assert!(
             r.is_ok(),
@@ -2683,7 +2622,7 @@ fn the_probes_of_the_kont_regions_of_the_new_class_pass_the_fact_oracle() {
     for p in paths {
         let src = fs::read_to_string(&p).unwrap();
         let c = check(&src);
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         let r = run_main(&c, &opts());
@@ -2723,11 +2662,7 @@ fn no_capture_copies_fails(name: &str) {
         .join("../../tests/gate/probes/verify/s5/R2c: effects, continuations, on abort and drops/p")
         .join(name);
     let c = check(&fs::read_to_string(&p).unwrap());
-    assert!(
-        c.ir.as_ref().is_some_and(|ir| ir.ok()),
-        "{name}: {:?}",
-        c.diags
-    );
+    assert!(c.ok(), "{name}: {:?}", c.diags);
     let r = run_main(&c, &opts());
     assert!(r.is_ok(), "{name}: {:?}", r.err().map(|e| e.message));
     let o = RunOptions {
@@ -2757,7 +2692,7 @@ fn a_kont_region_of_the_new_class_with_no_region_of_its_resume_fails_a4() {
             continue;
         }
         let c = check(&fs::read_to_string(&p).unwrap());
-        if !c.ir.as_ref().is_some_and(|ir| ir.ok()) {
+        if !c.ok() {
             continue;
         }
         if let Err(e) = run_main_with_facts(&c, &opts(), no_resume_region) {
@@ -2789,10 +2724,7 @@ fn a_parameter_seed_gives_the_run_node_the_accesses_of_the_code() {
             .join("../../tests/gate/probes/fixes/r0zrcode")
             .join(name);
         let c = check(&fs::read_to_string(&p).unwrap());
-        assert!(
-            c.ir.as_ref().is_some_and(|ir| ir.ok()),
-            "{name}: not in scope and clean"
-        );
+        assert!(c.ok(), "{name}: not in scope and clean");
         let r = run_main(&c, &opts());
         assert!(failure(&r).is_none(), "{name}: {:?}", failure(&r));
         let wrong = RunOptions {

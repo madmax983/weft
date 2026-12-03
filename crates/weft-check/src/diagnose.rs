@@ -1138,26 +1138,39 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
     pairs.dedup_by_key(|p| p.0);
     for (n, m, a) in pairs {
         let at = f.node(n);
+        // Stage ALIASRUN: the place `a` is a place that a reference of the
+        // callee (or of the closure that runs) keeps across the change
+        // (`weft_sema::roots::KEPT`).
+        let kept = f
+            .call_arg
+            .iter()
+            .any(|&(p, q, r)| p == n && q == a && r == weft_sema::roots::KEPT);
         // The error reports each pair of the call.
         let keys = v
             .alias_conflict
             .iter()
             .filter(|t| t.0 == n)
             .map(|(n, m, a)| fact_key("alias_conflict", &[n, m, a]));
-        out.push(
-            Diagnostic::error(
-                Code::W0312,
-                format!(
-                    "`{}` mutates `{}` while another argument points into `{}`",
-                    at.label,
-                    f.place(m).display,
-                    f.place(a).display
-                ),
-                at.span,
-            )
-            .note("the callee sees them as separate places, so it cannot protect the references")
-            .with_facts(keys),
-        );
+        let mut d = Diagnostic::error(
+            Code::W0312,
+            format!(
+                "`{}` mutates `{}` while another argument points into `{}`",
+                at.label,
+                f.place(m).display,
+                f.place(a).display
+            ),
+            at.span,
+        )
+        .note("the callee sees them as separate places, so it cannot protect the references");
+        if kept {
+            d = d.note(format!(
+                "`{}` keeps a reference into `{}` while it runs a function value that you give, and that value changes `{}`",
+                at.label,
+                f.place(a).display,
+                f.place(m).display
+            ));
+        }
+        out.push(d.with_facts(keys));
     }
 }
 

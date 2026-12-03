@@ -1,0 +1,9 @@
+// Issue #156 (the `ir` pipeline): a callee reads or changes what a function value that it runs gives back. (bad)
+fn main() {
+    let w = [1, 2]
+    let g = || &w
+    let h = || g().clear()
+    let a = w.get(0)
+    h()
+    print(a)
+}

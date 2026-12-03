@@ -11148,6 +11148,16 @@ HELD-NESTED, RC-RACE, P101 W0301, #78 item 2): the list and the tools are in the
 project brief `briefs/phase-r-removal/`. The probes of part 1 are in
 `tests/gate/probes/fixes/r0zrm-core/`. Tier 1: 0 blockers (5 new ledger entries).
 
+Part 2, the refusal W0708 (ADR 0016, accepted: the user chose the recommended option):
+a program whose facts are not full (`Scope::fallback`) gets the error W0708 with the
+reason of the fallback (`weft_check::driver::refuse`). The checker does not run on such
+facts, and the old pipeline does not decide. A pending program whose `ir` facts or
+views find an error keeps that result (the guards are gone: "R0zrm guards as built").
+Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
+`stricter` entry, signed by an independent review) and 175 bad programs `changed`
+(W0708 in place of the old codes); the corpus has `240_refused_construct` and
+`225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+
 #### R0zrm guards as built
 
 Status 2026-12-02. The driver (`weft_check::driver::check_pending`) no longer asks the
@@ -11205,6 +11215,19 @@ rules. They follow `ir §9` and §11.
 | P6 | The effects model order and moves | `max_slot` compares slots; `Call { block, caps, moves }`; `inv_b` (`own.rs`, `own_steps.rs`), L3 (`unwind_linked` in `proofs/link/src/lifecycle_link.rs`), the examples and the mutation tables follow. | `proofs/verify-all.sh` |
 | P7 | The effects CFG lift and L4 | The join of `SS` (`env` equal, `lin` equal, `k` the conjunction); L4: acceptance of W0601, W0602, W0501, W0503 on the facts implies `check(embed_eff(program))` for the fragment with no tasks. | `proofs/verify-all.sh` |
 | P8 | B1 closure values and L2-clo | A B1 extension for closure values as call arguments; L2 with `MkClosure` and `Invoke`. | `proofs/verify-all.sh` |
+
+P2 as built (PR #181): `crates/weft-verified/src/factgen.rs` has the rules `read`,
+`mention`, `borrow`, `copy_ref`, `read_through` and `write_through`, with exact
+postconditions. `factgen/kernel.rs` in sema is an adapter.
+
+P3 as built (parts 1 and 2): `ir_wf.rs` has the edge rules V1, V2, V3 and V7
+(`edge_errors`, result empty exactly when `spec_edges_wf`). `ir_cells.rs` has the cell
+rules V4, V5 and V6 on bit sets (`cell_errors`, result empty only when a valid must
+annotation exists that keeps the rules; `lemma_use_has_cell` gives V4 on each path from
+the entry). The must analysis in `weft_ir::verify` stays unverified: it gives the states of
+the roots, and `cell_errors` checks them and computes the states of the other blocks, so
+a wrong state is `Rule::CellState`, not a wrong pass. V5 and V6 use the must state, as
+before. `ir_temps.rs` has V12 (`temp_errors`, result empty exactly when `spec_temps_ok`).
 
 ---
 

@@ -1125,6 +1125,7 @@ pub fn emit_parts(
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
     let fn_task_with: Vec<(weft_facts::TaskId, u32, bool)>;
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
+    let fn_unself: std::collections::BTreeSet<(u32, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_inherited: Vec<(u32, bool, PlaceId, bool)>;
     let task_effects: std::collections::BTreeSet<String>;
@@ -1166,6 +1167,8 @@ pub fn emit_parts(
             then_runs: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
+            in_task_self: false,
+            unself: std::collections::BTreeSet::new(),
             code_opaque: Vec::new(),
             task_nodes: Vec::new(),
             late_nodes: Vec::new(),
@@ -1191,6 +1194,7 @@ pub fn emit_parts(
         }
         task_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        fn_unself = std::mem::take(&mut em.unself);
         fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
@@ -1396,6 +1400,7 @@ pub fn emit_parts(
         task_hows =
             crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_run_at, &fn_task_with);
     }
+    crate::analysis::tasks::mark_self(&mut task_hows, &fn_unself);
     // A run of a value in a clause runs at the nodes that run the clause
     // (stage R0e fix 4: the callee runs the value in a clause of its own
     // handler while its task runs).
@@ -1525,6 +1530,8 @@ pub fn emit_parts(
     } else {
         generic::Found::default()
     };
+    // The runs whose results the body changes (issue #156).
+    mark_ret_changed(gret::changed_keys(facts, &roots), &mut runs);
     // The part `held_results` (plan stage R0z GENERIC).
     let held_results = gret::finish(
         facts,
@@ -1533,6 +1540,7 @@ pub fn emit_parts(
         (&hx.gret_puts, &hx.gret_up),
     );
     facts.normalize();
+    kept_runs(facts, &mut runs);
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
     // the clause from a node that performs through the capability.
@@ -1777,6 +1785,173 @@ fn new_rows(
         .collect();
     known.extend(new.iter().copied());
     new
+}
+
+/// The places that the variables that are live after each node of `at`
+/// point into (`points_into`). The liveness is the liveness of
+/// `spec/weft.dl` (`live_in`, `live_out`), with the value that a variable
+/// has before the node: a variable that the node binds again
+/// (`rebound_at`) does not count there.
+fn live_points(
+    facts: &FnFacts,
+    at: &std::collections::BTreeSet<weft_facts::NodeId>,
+) -> std::collections::BTreeMap<weft_facts::NodeId, std::collections::BTreeSet<PlaceId>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut into: BTreeMap<weft_facts::VarId, Vec<PlaceId>> = BTreeMap::new();
+    for &(v, q) in &facts.points_into {
+        into.entry(v).or_default().push(q);
+    }
+    let mut preds: BTreeMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        preds.entry(b).or_default().push(a);
+    }
+    let rebound: BTreeSet<(weft_facts::VarId, weft_facts::NodeId)> =
+        facts.rebound_at.iter().copied().collect();
+    let mut uses: BTreeMap<weft_facts::VarId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(v, n) in &facts.uses {
+        if into.contains_key(&v) {
+            uses.entry(v).or_default().push(n);
+        }
+    }
+    let mut kept: BTreeMap<weft_facts::NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
+    for (v, starts) in &uses {
+        let mut live_in: BTreeSet<weft_facts::NodeId> = starts.iter().copied().collect();
+        let mut work: Vec<weft_facts::NodeId> = live_in.iter().copied().collect();
+        while let Some(q) = work.pop() {
+            for &p in preds.get(&q).into_iter().flatten() {
+                // `live_out(v, p)`, with the value that `v` has before the
+                // node (no `rebound_at` of `v` at the node).
+                let fresh = rebound.contains(&(*v, p));
+                if at.contains(&p) && !fresh {
+                    kept.entry(p)
+                        .or_default()
+                        .extend(into.get(v).into_iter().flatten().copied());
+                }
+                if !fresh && live_in.insert(p) {
+                    work.push(p);
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// The places that the references of the body keep across each run of
+/// `runs` (`RunOf::kept`, stage ALIASRUN): what each variable that is live
+/// after a node of the run points into (`points_into`). The liveness is the
+/// liveness of `spec/weft.dl` (`live_in`, `live_out`): a variable is live
+/// after a node if a path from the node reaches a use of it with no
+/// `rebound_at` of it before the use.
+/// Sets `RunOf::ret_changed` and `RunOf::ret_read` of each run of a key of
+/// `changed` and `read` (issue #156).
+fn mark_ret_changed(
+    (changed, read): gret::RetKeys,
+    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
+) {
+    for (r, _) in runs.iter_mut() {
+        if r.result {
+            continue;
+        }
+        let key = (r.param, r.capture);
+        r.ret_changed |= changed.contains(&key);
+        r.ret_read |= read.contains(&key);
+    }
+}
+
+fn kept_runs(facts: &FnFacts, runs: &mut [(crate::analysis::transfer::RunOf, bool)]) {
+    use std::collections::{BTreeMap, BTreeSet};
+    // A run in a task of the body runs while the task can run: at the
+    // spawn node and at each node where the task is active (`active` of
+    // `spec/weft.dl`: up to a node that joins it).
+    let mut succs: BTreeMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succs.entry(a).or_default().push(b);
+    }
+    let joins: BTreeSet<(weft_facts::TaskId, weft_facts::NodeId)> =
+        facts.joined_at.iter().copied().collect();
+    for (r, _) in runs.iter_mut() {
+        let Some(t) = r.task_id else {
+            continue;
+        };
+        let mut seen: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
+        let mut work: Vec<weft_facts::NodeId> = Vec::new();
+        for &(u, p) in &facts.spawned_at {
+            if u == t {
+                r.nodes.push(p);
+                work.push(p);
+            }
+        }
+        while let Some(p) = work.pop() {
+            for &q in succs.get(&p).into_iter().flatten() {
+                if seen.insert(q) {
+                    r.nodes.push(q);
+                    if !joins.contains(&(t, q)) {
+                        work.push(q);
+                    }
+                }
+            }
+        }
+        r.nodes.sort();
+        r.nodes.dedup();
+    }
+    let at: BTreeSet<weft_facts::NodeId> = runs
+        .iter()
+        .flat_map(|(r, _)| r.nodes.iter().copied())
+        .collect();
+    if at.is_empty() {
+        return;
+    }
+    let kept = live_points(facts, &at);
+    // A change of the body at the node (a lend of the places that it gives
+    // to the run) that makes the reference invalid is W0301 in the body
+    // already: such a place is not kept for a caller.
+    let mut own: BTreeMap<weft_facts::NodeId, Vec<PlaceId>> = BTreeMap::new();
+    for &(n, m) in facts.lends_mut.iter().chain(&facts.mutates_at) {
+        if at.contains(&n) {
+            own.entry(n).or_default().push(m);
+        }
+    }
+    for (r, _) in runs.iter_mut() {
+        let mine: Vec<PlaceId> = r
+            .nodes
+            .iter()
+            .flat_map(|n| own.get(n).into_iter().flatten().copied())
+            .collect();
+        for n in &r.nodes {
+            for &q in kept.get(n).into_iter().flatten() {
+                if mine
+                    .iter()
+                    .any(|&m| crate::analysis::apply::may_invalidate(facts, m, q))
+                {
+                    continue;
+                }
+                if !r.kept.contains(&q) {
+                    r.kept.push(q);
+                }
+            }
+        }
+        r.kept.sort();
+    }
+}
+
+/// The pairs of `Summary::self_kept` (stage ALIASRUN): each place that a
+/// node changes (`mutates_at`, `lends_mut`) with each place that a variable
+/// that is live after the node points into.
+fn self_kept(facts: &FnFacts) -> Vec<(PlaceId, PlaceId)> {
+    use std::collections::BTreeSet;
+    let mut writes: Vec<(weft_facts::NodeId, PlaceId)> = facts.mutates_at.clone();
+    writes.extend(facts.lends_mut.iter().copied());
+    let at: BTreeSet<weft_facts::NodeId> = writes.iter().map(|&(n, _)| n).collect();
+    let live = live_points(facts, &at);
+    let mut out = Vec::new();
+    for (n, m) in writes {
+        for &k in live.get(&n).into_iter().flatten() {
+            out.push((m, k));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The part `after` of each run of `runs` (`Run::after`, hole C1-H1 of
@@ -2354,6 +2529,8 @@ fn closure_summary(
             then_runs: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
+            in_task_self: false,
+            unself: std::collections::BTreeSet::new(),
             code_opaque: Vec::new(),
             task_nodes: Vec::new(),
             late_nodes: Vec::new(),
@@ -2379,6 +2556,7 @@ fn closure_summary(
         }
         closure_hows =
             crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        crate::analysis::tasks::mark_self(&mut closure_hows, &em.unself);
         closure_task_runs = std::mem::take(&mut em.task_runs);
         closure_maker_runs = std::mem::take(&mut em.maker_runs);
         closure_run_at = em.run_at.clone();
@@ -2502,6 +2680,9 @@ fn closure_summary(
         handlers::late_uses(&mut facts, &late);
     }
     runs_after(&mut runs, &cycles);
+    kept_runs(&facts, &mut runs);
+    mark_ret_changed(gret::changed_keys(&facts, &roots), &mut runs);
+    let self_kept = self_kept(&facts);
     let rebind_nodes = rebind_nodes(p, &table, cb);
     let joins = crate::analysis::tasks::must_joins(
         &facts.cfg_edge,
@@ -2554,6 +2735,7 @@ fn closure_summary(
         cb,
         &aborts,
         &crate::analysis::summarize::FnParts {
+            self_kept: &self_kept,
             runs: &runs,
             returns: &returns,
             code_multi: false,
@@ -2849,6 +3031,8 @@ fn emit_closure(
         then_runs: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
+        in_task_self: false,
+        unself: std::collections::BTreeSet::new(),
         code_opaque: Vec::new(),
         task_nodes: Vec::new(),
         late_nodes: Vec::new(),
@@ -3210,6 +3394,8 @@ fn emit_clause(
         then_runs: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
+        in_task_self: false,
+        unself: std::collections::BTreeSet::new(),
         code_opaque: Vec::new(),
         task_nodes: Vec::new(),
         late_nodes: Vec::new(),
@@ -4319,6 +4505,9 @@ fn emit_block(
             let after = table.first(bid, *next, NORMAL);
             templates::detach(em, n, &st, block, task, after)?;
         }
+        weft_ir::TermKind::Goto(_) if em.p.copied_call_at(bid, block).is_some() => {
+            templates::copied_call(em, n, &st, block)?;
+        }
         _ => templates::term(em, n, &st, &blk.term.kind, blk.term.origin.span)?,
     }
     // The part `row_refs` of the summary (plan stage R0z Z2, fix 1): the
@@ -4805,8 +4994,8 @@ pub struct Scope {
     /// error.
     pub fallback: Option<String>,
     /// A program with a construct that the facts do not model (stage R0g):
-    /// the `ir` pipeline checks it only if it rejects it. Else the old
-    /// pipeline checks it, for this reason (`weft_check::check_analysis`).
+    /// the `ir` pipeline checks it only if it rejects it. Else it refuses
+    /// it (W0708), for this reason (`weft_check::check_analysis`).
     pub pending: Option<Pending>,
 }
 
@@ -4817,11 +5006,6 @@ pub struct Pending {
     /// Why the facts are not whole: the reason of the fallback if the `ir`
     /// pipeline finds no error.
     pub reason: String,
-    /// The analysis keeps the facts of the old lowering in
-    /// [`Analysis::bodies`] and those of the `ir` pipeline in
-    /// [`Analysis::ir_facts`]. True if the pipeline is [`crate::FactGen::Ir`]:
-    /// the check then gives the `ir` view alone.
-    pub ir_view: bool,
     /// The facts of the program with the copies of stage R0k-c1
     /// (`instantiate::instantiate_kont`), if each construct with no full
     /// facts is a `resume` of a captured continuation and the copies cover
@@ -4862,7 +5046,6 @@ pub struct Pending {
 impl PartialEq for Pending {
     fn eq(&self, other: &Self) -> bool {
         self.reason == other.reason
-            && self.ir_view == other.ir_view
             && self.rule_g == other.rule_g
             && self.copy.is_some() == other.copy.is_some()
             && self.weak.is_some() == other.weak.is_some()
@@ -5118,7 +5301,6 @@ pub(crate) fn run(
     if let Some(main) = self_alone {
         s.pending = Some(Pending {
             reason: main.reason,
-            ir_view: false,
             copy: None,
             rule_g: false,
             weak: None,
@@ -5143,7 +5325,6 @@ pub(crate) fn run(
         };
         s.pending = Some(Pending {
             reason: u.to_string(),
-            ir_view: false,
             copy,
             rule_g: false,
             weak: None,
@@ -5385,7 +5566,6 @@ fn weak_or_rule_g(
             None => {
                 s.pending = Some(Pending {
                     reason: why,
-                    ir_view: false,
                     copy: None,
                     rule_g: true,
                     weak: Some(w),
@@ -5542,7 +5722,6 @@ fn rule_g(
     s.fallback = Some(why.clone());
     s.pending = Some(Pending {
         reason: why,
-        ir_view: false,
         copy: None,
         rule_g: true,
         weak: None,
@@ -6244,4 +6423,50 @@ fn worst_case(a: &Analysis, built: &Built, f: crate::FnId, sig: &mut crate::FnSi
     } else {
         worst
     };
+}
+
+#[cfg(test)]
+mod kept_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::{live_points, self_kept};
+    use std::collections::BTreeSet;
+    use weft_facts::{FnFacts, NodeId, RootKind, VarId};
+
+    /// The facts of `let a = &w[0]; <n2: change>; print(a)` with the nodes
+    /// n0 -> n1 -> n2 -> n3 and `a` = v0.
+    fn facts() -> (FnFacts, weft_facts::PlaceId) {
+        let mut f = FnFacts::default();
+        let w = f.add_root("w", RootKind::Local);
+        f.cfg_edge = vec![
+            (NodeId(0), NodeId(1)),
+            (NodeId(1), NodeId(2)),
+            (NodeId(2), NodeId(3)),
+        ];
+        f.points_into.push((VarId(0), w));
+        f.rebound_at.push((VarId(0), NodeId(1)));
+        f.uses.push((VarId(0), NodeId(3)));
+        f.mutates_at.push((NodeId(2), w));
+        (f, w)
+    }
+
+    /// A reference that is used after a node is live after it; before its
+    /// binding, and at the node that binds it, it is not.
+    #[test]
+    fn a_reference_is_live_between_its_binding_and_its_use() {
+        let (f, w) = facts();
+        let at: BTreeSet<NodeId> = [NodeId(0), NodeId(1), NodeId(2), NodeId(3)].into();
+        let live = live_points(&f, &at);
+        assert!(live.get(&NodeId(2)).is_some_and(|s| s.contains(&w)));
+        assert!(!live.contains_key(&NodeId(1)));
+        assert!(!live.contains_key(&NodeId(0)));
+        assert!(!live.contains_key(&NodeId(3)));
+    }
+
+    /// Each change gets a pair with each place that a live reference points
+    /// into (`Summary::self_kept`).
+    #[test]
+    fn a_change_pairs_with_the_live_references() {
+        let (f, w) = facts();
+        assert_eq!(self_kept(&f), vec![(w, w)]);
+    }
 }

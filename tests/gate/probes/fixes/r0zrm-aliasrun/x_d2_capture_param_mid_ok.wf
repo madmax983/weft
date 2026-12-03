@@ -1,0 +1,7 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+fn mid(g: fn(&Vec<u64>), v: &Vec<u64>) / mut(v) { g(v) }
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    mid(|v| { print(w.len()); v.push(3); print(w.len()) }, &w)
+}

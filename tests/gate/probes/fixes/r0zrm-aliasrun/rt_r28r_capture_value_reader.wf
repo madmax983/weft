@@ -1,0 +1,7 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+fn main() {
+    let w = [1, 2]
+    let k = |r: &Vec<u64>| print(r.len())
+    let cl = |v: &Vec<u64>, u: &Vec<u64>| { let a = v.get(0); k(u); print(a) }
+    cl(&w, &w)
+}

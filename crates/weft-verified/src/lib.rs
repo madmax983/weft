@@ -7,6 +7,10 @@
 //! Verify with `verus crates/weft-verified/src/lib.rs --crate-type=lib`.
 
 pub mod dataflow;
+pub mod factgen;
+pub mod ir_cells;
+pub mod ir_temps;
+pub mod ir_wf;
 pub mod lifecycle;
 pub mod modes;
 pub mod places;

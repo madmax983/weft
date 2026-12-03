@@ -9,7 +9,7 @@
 //! part `forks` (OL-NR-ptrfork). Follow-up F8.1: a reference in a place
 //! field behind a `Box` goes with a move of the `Box`.
 //!
-//! Each test checks a program of `tests/data/generics/` with `--facts=ir`
+//! Each test checks a program of `tests/data/generics/` with the `ir` facts
 //! and all groups on. The program must be in scope, and the `//~ CODE`
 //! markers are the diagnostics of the `ir` pipeline.
 
@@ -22,7 +22,6 @@ use weft_sema::{analyze_source, Options};
 /// The options of the `ir` pipeline with all groups on.
 fn all_groups(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::ALL,
         ..Options::from_markers(src)
     }

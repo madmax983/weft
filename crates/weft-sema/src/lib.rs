@@ -39,11 +39,8 @@ pub struct Options {
     pub library: bool,
     /// The embedded profile: no `std.rt`, so `main` must handle every standard effect.
     pub no_runtime: bool,
-    /// The fact pipeline (`--facts`, plan §2.6). The default is
-    /// [`FactGen::Ir`] (plan stage C3).
-    pub facts: FactGen,
     /// The construct groups that the `ir` pipeline checks (plan §2.6). A
-    /// program that uses a group that is off goes to the old pipeline. The
+    /// program that uses a group that is off is refused (W0708). The
     /// default is [`DEFAULT_GROUPS`].
     pub ir_groups: Groups,
 }
@@ -62,56 +59,13 @@ pub const DEFAULT_GROUPS: Groups = Groups::of(Group::A)
     .with(Group::F);
 
 impl Default for Options {
-    /// A program that is not a library, with the standard runtime, the `ir`
-    /// fact pipeline ([`FactGen::Ir`], plan stage C3), and the groups
-    /// [`DEFAULT_GROUPS`] (each group is on).
+    /// A program that is not a library, with the standard runtime and the
+    /// groups [`DEFAULT_GROUPS`] (each group is on).
     fn default() -> Self {
         Self {
             library: false,
             no_runtime: false,
-            facts: FactGen::Ir,
             ir_groups: DEFAULT_GROUPS,
-        }
-    }
-}
-
-/// The fact pipeline (`--facts`, plan §2.6 and stage F1).
-///
-/// From plan stage C3, [`FactGen::Ir`] is the default. [`FactGen::Old`]
-/// stays behind its flag (`--facts=old`) until plan stage R3 removes it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum FactGen {
-    /// The old lowering gives the facts (`crates/weft-sema/src/body/`).
-    Old,
-    /// The fact generator of the IR gives the facts of a program in scope
-    /// (`crate::factgen`). For a program out of scope, the old lowering
-    /// gives them, and [`Analysis::ir_scope`] says why. It is the default.
-    #[default]
-    Ir,
-    /// Both: [`Analysis::bodies`] and [`Analysis::diags`] are those of the
-    /// old lowering, and [`Analysis::ir_facts`] holds those of the IR for a
-    /// program in scope.
-    Both,
-}
-
-impl FactGen {
-    /// Returns the pipeline with the name `name` (`old`, `ir`, `both`), or
-    /// `None`.
-    pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "old" => Some(Self::Old),
-            "ir" => Some(Self::Ir),
-            "both" => Some(Self::Both),
-            _ => None,
-        }
-    }
-
-    /// The name, as `--facts` takes it.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Old => "old",
-            Self::Ir => "ir",
-            Self::Both => "both",
         }
     }
 }
@@ -262,19 +216,18 @@ pub struct Analysis {
     /// Why the declarations of the program have no final types. The type
     /// table then has no declarations.
     pub thir_decl_error: Option<types::IrTyError>,
-    /// The scope of the program for the `ir` pipeline (plan §2.6), with
-    /// [`FactGen::Ir`] and [`FactGen::Both`]. `None` with [`FactGen::Old`].
+    /// The scope of the program for the `ir` pipeline (plan §2.6). `analyze`
+    /// always sets it.
     pub ir_scope: Option<Scope>,
-    /// With [`FactGen::Both`], the facts and the diagnostics of the `ir`
-    /// pipeline for a program in scope. `None` for a program out of scope:
-    /// there the `ir` pipeline gives the facts of the old lowering.
+    /// The facts and the diagnostics of the `ir` pipeline for a program that
+    /// `weft_check::check_analysis` decides ([`Scope::pending`]). `None`
+    /// when [`Analysis::bodies`] already holds them.
     pub ir_facts: Option<IrFacts>,
 }
 
 impl Analysis {
-    /// The analysis as the `ir` pipeline gives it: with [`FactGen::Both`]
-    /// and a program in scope, the facts, the diagnostics and the signatures
-    /// of [`Analysis::ir_facts`]; else the analysis as it is.
+    /// The analysis with the facts, the diagnostics and the signatures of
+    /// [`Analysis::ir_facts`], if it has them; else the analysis as it is.
     #[must_use]
     pub fn ir_view(mut self) -> Self {
         if let Some(ir) = self.ir_facts.take() {
@@ -371,21 +324,13 @@ pub fn on_current_stack<T>(f: impl FnOnce() -> T) -> T {
 /// [`ROOT_UNIT`] the root. The analysis runs on a large stack
 /// ([`on_large_stack`]).
 ///
-/// Effect inference ([`infer`]) gives a row to each function that does not
-/// state its effects. Each function, also one that states its effects, also
-/// gets the parts of its signature that its body always infers
-/// ([`infer::PARTS`]), for example what it lends to its function parameters
-/// and what its returned function value does. If these other parts of a function still
-/// change after [`infer::parts_limit`] changes, the function gets W0704. If a
-/// row grows past the height of its lattice, the inference has a bug: it
-/// stops, and each function whose signature can still change gets W0706.
-///
-/// With the `ir` pipeline (the default, [`FactGen::Ir`]), the effect
-/// inference of a program in scope is a fixpoint over the summaries
-/// (`docs/ir.md` 6.8): the parts only grow, so W0704 and W0707 are not
-/// reported ([`IR_DROPS`]), and W0706 stays as a guard.
+/// The row inference ([`infer`]) gives a row to each function that does not
+/// state its effects: the types read it. The `ir` pipeline infers the
+/// signatures from its summaries, a fixpoint (`docs/ir.md` 6.8). If a row
+/// there grows past the height of its lattice, the inference has a bug, and
+/// the function gets W0706.
 pub fn analyze(units: &[Unit], opts: Options) -> Analysis {
-    on_large_stack(|| analyze_bounded(units, opts, None, None, factgen::emit))
+    on_large_stack(|| analyze_inner(units, opts, factgen::emit))
 }
 
 /// Analyzes the units as [`analyze`] does, with the fact generator `emit` in
@@ -393,28 +338,10 @@ pub fn analyze(units: &[Unit], opts: Options) -> Analysis {
 /// scope with a fact generator of its own.
 #[doc(hidden)]
 pub fn analyze_with_emit(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis {
-    on_large_stack(|| analyze_bounded(units, opts, None, None, emit))
+    on_large_stack(|| analyze_inner(units, opts, emit))
 }
 
-/// Analyzes the units. The row of a function may grow at most `limit` times.
-#[cfg(test)]
-pub(crate) fn analyze_with_limit(units: &[Unit], opts: Options, limit: usize) -> Analysis {
-    analyze_bounded(units, opts, Some(limit), None, factgen::emit)
-}
-
-/// Analyzes the units. The lowering of a loop may take at most `passes` passes.
-#[cfg(test)]
-pub(crate) fn analyze_with_loop_bound(units: &[Unit], opts: Options, passes: usize) -> Analysis {
-    analyze_bounded(units, opts, None, Some(passes), factgen::emit)
-}
-
-fn analyze_bounded(
-    units: &[Unit],
-    opts: Options,
-    limit: Option<usize>,
-    loop_bound: Option<usize>,
-    emit: factgen::Emit,
-) -> Analysis {
+fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis {
     let (prog, mut diags) = program::Collector::collect(units);
     // The diagnostics that the `ir` pipeline keeps (`docs/ir.md` 2.4).
     let mut kept = diags.clone();
@@ -427,11 +354,9 @@ fn analyze_bounded(
         |prog: &Program, f: FnId| opts.library || unit_of(prog, prog.fns[f].module) > ROOT_UNIT;
     let lower = |sigs: &[FnSig], f: FnId| {
         let lib = library_of(&prog, f);
-        body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib)
-            .with_loop_bound(loop_bound)
-            .lower_fn(f)
+        body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib).lower_fn(f)
     };
-    let inferred = infer::infer(&prog, &mut sigs, &user_fns, limit, &lower);
+    let inferred = infer::infer(&prog, &mut sigs, &user_fns, &lower);
     kept.extend(typeck_only(&inferred.diags));
     diags.extend(inferred.diags);
     // W0118 of the old inference. The `ir` pipeline asks the summaries
@@ -474,9 +399,8 @@ fn analyze_bounded(
     for t in &prog.tests {
         let name = format!("test \"{}\"", t.name);
         let lib = opts.library || unit_of(&prog, t.module) > ROOT_UNIT;
-        let mut l = body::Lower::new(&prog, &sigs, t.module, &name, lib)
-            .with_loop_bound(loop_bound)
-            .lower_test(&t.body, t.span);
+        let mut l =
+            body::Lower::new(&prog, &sigs, t.module, &name, lib).lower_test(&t.body, t.span);
         kept.extend(typeck_only(&l.diags));
         diags.extend(l.diags);
         work.add(l.work);
@@ -512,23 +436,15 @@ fn analyze_bounded(
         ir_scope: None,
         ir_facts: None,
     };
-    if opts.facts != FactGen::Old {
-        let (mut scope, ir) = factgen::run(&a, opts.ir_groups, emit, kept, opts.no_runtime);
-        // A program that the `ir` pipeline checks only if it rejects it
-        // keeps both views (stage R0g): `weft_check::check_analysis`
-        // decides.
-        let pending = match scope.pending.as_mut() {
-            Some(p) => {
-                p.ir_view = opts.facts == FactGen::Ir;
-                true
-            }
-            None => false,
-        };
-        a.ir_scope = Some(scope);
-        a.ir_facts = ir;
-        if opts.facts == FactGen::Ir && !pending {
-            a = a.ir_view();
-        }
+    let (scope, ir) = factgen::run(&a, opts.ir_groups, emit, kept, opts.no_runtime);
+    // A program that the `ir` pipeline checks only if it rejects it keeps
+    // the facts of the `ir` pipeline apart (stage R0g):
+    // `weft_check::check_analysis` decides.
+    let pending = scope.pending.is_some();
+    a.ir_scope = Some(scope);
+    a.ir_facts = ir;
+    if !pending {
+        a = a.ir_view();
     }
     a
 }
@@ -623,6 +539,19 @@ pub const IR_DROPS: [Code; 10] = [
     Code::W0706,
     Code::W0707,
 ];
+
+/// The diagnostics of `diags` that the `ir` pipeline keeps.
+///
+/// These are the checks of `typeck` (`docs/ir.md` 2.4): no code of
+/// [`IR_DROPS`] and of [`OLD_INFERENCE_CODES`]. The check of a program that
+/// the `ir` pipeline refuses (W0708) gives these diagnostics.
+#[must_use]
+pub fn kept_diags(diags: &[Diagnostic]) -> Vec<Diagnostic> {
+    typeck_only(diags)
+        .into_iter()
+        .filter(|d| !OLD_INFERENCE_CODES.contains(&d.code))
+        .collect()
+}
 
 /// The diagnostics of the old lowering that the `ir` pipeline keeps: the
 /// checks of `typeck` (`docs/ir.md` 2.4).

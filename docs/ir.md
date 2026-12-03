@@ -106,9 +106,9 @@ source ──parse──► AST (an ExprId on each expression)
        ──compile_ir──► stack code ──► machine (frames, effects, unwinder, scheduler)
 ```
 
-During the migration the old pipeline runs next to the new one
-(`--facts=old|ir|both`; `--engine=ast|ir` until plan stage R4 removed the AST
-engine). Section 8 and `plan.md` give the details.
+During the migration the old pipeline ran next to the new one (`--facts=old|ir|both`,
+`--engine=ast|ir`). Plan stage R3 removed `--facts`, and plan stage R4 removed the AST
+engine and `--engine`. Section 8 and `plan.md` give the details.
 
 ### 1.4 Where the code goes
 
@@ -253,8 +253,7 @@ budget), W0504 (a clause of `Fail.fail` resumes), the into-plain-data form of W0
 `fip` checks (W1001 to W1004) and the struct-declaration form of W0605. They read types
 and the syntax tree, not places or flow. ADR 0002 lists them already.
 
-Until stage R2 of the plan, the old lowering is the `typeck`. In `--facts=ir` mode the
-pipeline keeps only these diagnostics of the old lowering. It drops each other
+The old lowering is the `typeck`. The pipeline keeps only these diagnostics of the old lowering. It drops each other
 diagnostic of the old lowering (W0204, W0313, W0314, W0315, W0701, W0704, W0707)
 and its facts, and the IR pipeline gives its own (5.36, 6.8, 6.9). W0303 stays a
 diagnostic of the old lowering: a body with W0303 gets no IR (5.36).
@@ -334,6 +333,8 @@ pub struct Program {
     pub dispatches: Vec<Dispatch>,  // the dispatches of the fact generator (6.1, plan stage R0z Z6)
     pub resume_runs: Vec<ResumeRun>, // the runtime resume nodes of the fact generator (6.1, plan stage R0z Z4b)
     pub resume_handles: Vec<ResumeHandle>, // the handled bodies with a resume point of a clause (6.1, plan stage R0z Z4 Part B)
+    pub unrun: Vec<ClosureId>,      // the closures that no code runs (6.1, plan stage R0z C16)
+    pub copied_calls: Vec<CopiedCall>, // the calls that got a copy of the callee (6.1, issues #166 and #170)
 }
 /// A test block: its name (the interpreter runs tests by name) and its body.
 pub struct TestDecl { pub name: String, pub body: BodyId }
@@ -3201,6 +3202,39 @@ As built (plan stage R0z C16, the copies of the closure runs; `factgen/instantia
   closure that never runs ran"); else it does nothing. The mutation
   `RunOptions::closures_never_run` marks each closure that runs, and the trap fails.
 
+#### The alias check of a copied call (issues #166 and #170)
+
+A copy of a function item at a call (`What::Fn`) replaces the `Call` terminator with a
+`Goto` to the entry of the copy. The callee is a unit of its own: it sees its parameters
+as separate places, so the call must keep its check of the arguments against the callee
+(W0312, `call_arg` and `call_mut`). Before the fix the copy lost this check, in each view
+with copies (the view of main and the part view of Z6 Part C).
+
+- `copy_code` adds a record `weft_ir::CopiedCall` (`Program::copied_calls`) with the body,
+  the block and the old `Call` terminator. It adds no record for a call in the code of
+  another copy (a block of `Inst::sites` or a body of `Inst::body_sites`): that call is a
+  call of the copied callee, and the facts of that callee check it with its own places.
+- The fact generator gives the `Goto` of the record the alias check of the call
+  (`templates::copied_call`, `apply::copied_alias`): σ of the callee at the state before
+  the `Goto`, then the `call_arg` and `call_mut` facts that `apply::main` gives with
+  `RunKind::Item`, and no other fact. The node keeps the name of the callee
+  (`nodes::callee_names`), so W0312 names it.
+- Issue #170: a copy of a closure body at a run of a closure value (`What::Closure`) gets
+  a record too, with `CopiedCall::closure`. σ is that of a run of the closure
+  (`apply::closure_sigma`), with the summary of the closure: W0312 compares the arguments
+  of the run and the places that the closure changes, also through a capture.
+- The gaps after #185: a closure copy whose value can be more than one closure
+  (`RunPlan::also`, a heap slot) gets a record too, with the other closures in
+  `CopiedCall::also`: the check compares the arguments with each closure. A copy that
+  moves a `once` value first gets a record with `CopiedCall::value`, the local that holds
+  the value at the `Goto`: σ reads the captures there. Each arm of a dispatch is a closure
+  copy, so it gets a record of its own.
+- Limits: a closure that captures a continuation (the copies of `instantiate_kont`) gets
+  no record: its σ needs the facts of the clause, and the view would stop. The probes of
+  this form keep W0312 from the facts of the clause body. A callee with no summary in the
+  view (`Summaries::get` fails), or a σ that the view cannot make, gets no check, as
+  before.
+
 ### 6.2 Nodes and phases
 
 Each statement is one node. Each terminator is one node (phase `Main`), and some
@@ -3939,6 +3973,15 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   a value of the code runs the argument so (`transfer::via_code_twice`). So
   `mid(|x| x(), f)` with `fn mid(g: fn(fn()), f: fn()) { g(f) }` is clean, and a `g` that
   spawns `x` two times is W0405.
+- A recursive callee can give a value to the code of the same value: `fn y(f: fn(fn()))
+  { f(|| y(f)) }`. The body runs `f` itself too, so the run is not `via_only`, but each
+  task of it comes from the code of `f` (`Run::self_via`, issue #165; a task of a callee
+  slot keeps it only for the value of the slot itself). A run node that knows each value
+  of `f`, where no value runs a parameter as a task, runs it while a task of its own
+  runs, gives back or keeps a function value, or starts a task, runs `f` as plain code
+  (`transfer::self_plain`). Its count is the count of its own run nodes and of that code
+  (`Run::direct_seq`, `transfer::via_total`). So `y(2, |g| g())` in a handled body of a
+  local `Async` handler is no task and has no W0314 (rule C).
 - A run as a task at depth > 0 of a value that the run node does not know (`Unknown`, a
   parameter of a value of a callee) is no fallback (E7 of R0e fix 2 stays for a known
   value): the callee gives that value to code of a caller, so its own run of the value is
@@ -4117,8 +4160,9 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
 - As built (plan stage R0z C10): the self form (`analysis::reentry`). Only one form of
   part 4 has no note: a function item `Y` gives the code of its parameter `i` a closure
   `g`, and `g` calls `Y` again with the same value (`transfer::apply_value`, branch
-  `Param(i)`; `reentry::self_code`). The conditions: the program has no `handle`
-  (R-SELF-NOHANDLER) and no `once` closure (R-SELF-ONCE: the facts do not bound the
+  `Param(i)`; `reentry::self_code`). The conditions: no handler of the program can resume
+  more than once, and the bodies of `Y` have no `handle` (R-SELF-NOHANDLER; before issue
+  #165 the program had to have no `handle`) and the program has no `once` closure (R-SELF-ONCE: the facts do not bound the
   runs of a `once` value in each form, so the form of two levels of issue #78 elsewhere
   in the program keeps the pending note and the W0502 of main; stage ONCE, which counts
   the runs of each value, can remove the condition); the node is in the root body of `Y`, not in a cycle (R-SELF-ROOT);
@@ -4139,7 +4183,14 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   - The use side (`reentry::reentry_args`, in `transfer::call_out`): a call of `Y` is the
     self call of a closure of a self form that a node of the same fixpoint found (rule A),
     or argument `i` reaches only inert values (rule B); else it notes `NESTED_TASK_RUN`
-    (R-SELF-VALUE). An inert value (`reentry::inert_value`, fail-closed) is a closure with
+    (R-SELF-VALUE). In a program with a `handle`, rule B is rule P (issue #165,
+    `reentry::plain_value`): each value runs as plain code at the node. The run of `i` in
+    the summary of `Y` is no task, or `Run::self_via` with no `Run::after`; the value is a
+    closure that is not `once` and holds no continuation, or a function item with a body and
+    no `reentry`; its summary runs its arguments as plain code (`transfer::plain_code`),
+    resumes at most once and runs only code that it knows. So no task runs in the
+    recursion, and a clause of a handler runs on the task of the call, which the facts of
+    the caller check as for each plain run (`fixes/r0zrm-nohandler`). An inert value (`reentry::inert_value`, fail-closed) is a closure with
     no capture (in each mode) that is not `once`, or a function item with a body and no
     `reentry`, whose summary changes, lends, puts, stores, rebinds and moves nothing, starts
     no task in a scope of a maker, performs only `Async`, waits at none, resumes at most

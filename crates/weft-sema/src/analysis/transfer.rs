@@ -263,6 +263,8 @@ pub fn held_at(
                 top = up;
             }
             let mut out = vec![facts.wildcard(top)];
+            // What the callee put into its frame (issue #171).
+            out.extend(roots.frame_held(top));
             out.extend(stored_at(facts, st, at));
             Ok(out)
         }
@@ -1682,7 +1684,9 @@ pub fn call_out(
                     .any(|&h| super::clause::gives_refs(p, cx.tys, h))
             });
     if summary.ret_in_frame() || gives {
-        sigma.frame = Some(cx.roots.frame(cx.facts, inst, &decl.name));
+        let frame = cx.roots.frame(cx.facts, inst, &decl.name);
+        sigma.frame = Some(frame);
+        frame_held(cx, frame, &summary, &sigma)?;
     }
     sigma.local_ops = p
         .body(body)
@@ -1712,7 +1716,7 @@ pub fn call_out(
         ..Apps::default()
     };
     let given = Given::Args(args);
-    apply_runs(
+    let back = apply_runs(
         cx,
         r,
         &summary.runs,
@@ -1722,6 +1726,9 @@ pub fn call_out(
         0,
         &mut apps,
     )?;
+    // The places that the values of the runs give back, where the callee
+    // changes the result (issue #156).
+    back.into_sigma(&mut sigma);
     add_served(cx, (body, block), &mut apps.out);
     let late = nested_slots(
         cx,
@@ -2512,6 +2519,11 @@ pub struct RunOf {
     pub result: bool,
     /// The places that the run node gives to the run.
     pub places: Vec<PlaceId>,
+    /// The places that the references at or behind `places` point into, at
+    /// each depth (`apply::held_closure` at the run node). A
+    /// place of the frame in `places` holds references into them: the
+    /// part `frame_held` of the summary (issue #171).
+    pub deep: Vec<PlaceId>,
     /// Code of a caller there can resume more than once (the row of the
     /// function type of the value).
     pub multi: bool,
@@ -2547,9 +2559,38 @@ pub struct RunOf {
     /// The values of the interface whose code gets the value
     /// (`Run::via`).
     pub via: Vec<super::summary::Via>,
+    /// Each run as a task (`task`) comes from code of the value itself
+    /// (`Run::self_via`, issue #165). True with no `task`.
+    pub self_via: bool,
     /// The effects that a local handler serves around the run
     /// (`Run::handled`, plan stage R0z O97B, part 1).
     pub handled: BTreeSet<String>,
+    /// The places that a reference of a callee keeps across the run
+    /// (`Run::kept` of the callee, through σ), and then the places that a
+    /// reference of the body keeps across the run node (the fact
+    /// generator adds them, `crate::factgen` `kept_runs`; stage ALIASRUN).
+    pub kept: Vec<PlaceId>,
+    /// The nodes of the run in the facts of the body (the fact generator
+    /// sets them): the liveness of the references there gives `kept`.
+    pub nodes: Vec<weft_facts::NodeId>,
+    /// The places of each position of the run (`Run::by_arg`, stage
+    /// ALIASRUN); `None` if they are not known.
+    pub by_arg: Option<Vec<Vec<PlaceId>>>,
+    /// The task of the facts of the body that runs the value (the fact
+    /// generator sets it): the references that are live while the task can
+    /// run are kept across the run (`kept`, stage ALIASRUN).
+    pub task_id: Option<weft_facts::TaskId>,
+    /// The body changes a place that a result of the run points into
+    /// (`Run::ret_changed`, issue #156; the fact generator sets it).
+    pub ret_changed: bool,
+    /// The body reads a place that a result of the run points into
+    /// (`Run::ret_read`, issue #156).
+    pub ret_read: bool,
+    /// The places behind each position of the run (`Run::held_by_arg`,
+    /// issue #157); `None` if they are not known.
+    pub held_by_arg: Option<Vec<Vec<PlaceId>>>,
+    /// A run of the caller passed `held_by_arg` up to this run (issue #157).
+    pub held_seen: bool,
 }
 
 /// How a callee runs a value as a task (`Applied::task_how`, stage R0f):
@@ -3039,6 +3080,28 @@ fn given_places(
     Ok(out)
 }
 
+/// Gives the callee frame root `frame` of a run node with σ `sigma` the
+/// places that the references in the frame point into (part `frame_held` of
+/// `summary`, issue #171): a value that gets a place of the frame reaches
+/// them (`held_at`).
+///
+/// # Errors
+///
+/// The errors of α.
+fn frame_held(
+    cx: &mut Cx<'_>,
+    frame: PlaceId,
+    summary: &super::summary::Summary,
+    sigma: &super::apply::Sigma,
+) -> Result<(), AlphaError> {
+    let mut held = Vec::new();
+    for ip in &summary.frame_held {
+        held.extend(super::apply::iplaces(cx, sigma, ip)?);
+    }
+    cx.roots.add_frame_held(frame, held);
+    Ok(())
+}
+
 /// The applications of one run node: the summaries in order, and the value
 /// that each one is for. A value applies one time as a value of the callee
 /// (with the arguments of the call) and one time for each set of places
@@ -3054,6 +3117,9 @@ struct Apps {
     /// Each value that the node applies, with `None` for a value of the
     /// callee (`Given::Args`) and the places of a run (`Given::Opaque`).
     modes: BTreeSet<(FnVal, Option<Vec<PlaceId>>)>,
+    /// The app of each value that a run gives places (`Given::Opaque`), by
+    /// the value and the places (stage ALIASRUN, `Run::by_arg`).
+    at_places: std::collections::HashMap<(FnVal, Vec<PlaceId>), usize>,
     /// Each value that the node asks to apply, in order, also a value that
     /// it applied before (a value applies one time, so `seen` does not show
     /// a second run of it). [`apply_runs`] finds a value that two runs reach
@@ -5256,6 +5322,71 @@ fn via_plain(
     Ok(Some(during))
 }
 
+/// True if the value of `run`, whose tasks only its own code makes
+/// (`Run::self_via`), runs as plain code at the run node (issue #165).
+///
+/// The run node must know each value of `run` (a closure or an item with a
+/// summary, from `of`), and no code of a caller can resume more than once
+/// before the run (`Run::after`). No value may run a parameter as a task,
+/// run it while a task of its own runs, give it back, put it into a place,
+/// or start a task. Then no run of the value starts a task: each task of it
+/// comes from such a run of a value of it.
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn self_plain(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    of: &mut RunValues<'_>,
+) -> Result<bool, AlphaError> {
+    if !run.after.is_empty() {
+        return Ok(false);
+    }
+    let Some((fns, _, _)) = of(cx, run)? else {
+        return Ok(false);
+    };
+    if fns.is_empty() {
+        return Ok(false);
+    }
+    Ok(fns.iter().all(|f| plain_code(cx, f)))
+}
+
+/// True if the function value `f` is code that runs its arguments as plain
+/// code ([`self_plain`], issue #165): the run node knows its summary (a
+/// closure or a function item), and it runs no parameter as a task or while
+/// a task of its own runs, gives back or keeps no function value but an
+/// item, and starts no task.
+pub(super) fn plain_code(cx: &Cx<'_>, f: &FnVal) -> bool {
+    use super::summary::RetFn;
+    let sum = match f {
+        FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+        FnVal::Item(g, _) => cx.sums.get(*g).ok(),
+        FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
+        | FnVal::Unknown => None,
+    };
+    let Some(sum) = sum else {
+        return false;
+    };
+    // A function value that the value gives back or keeps can hold a
+    // parameter: only a function item cannot.
+    let given = |fs: &[RetFn]| fs.iter().any(|x| !matches!(x, RetFn::Item(..)));
+    if given(&sum.ret.fns) || sum.put_fns.iter().any(|(_, fs)| given(fs)) {
+        return false;
+    }
+    sum.tasks.is_empty()
+        && !sum.runs.iter().any(|r| {
+            !r.capture
+                && (r.task
+                    || !r.how.tasks.is_empty()
+                    || !r.during.writes.is_empty()
+                    || !r.during.reads.is_empty())
+        })
+}
+
 /// The effects that a local handler serves around each run of the value of
 /// `run`, which the callee only gives to code of a caller (`Run::via_only`)
 /// that runs it as plain code (plan stage R0z O97B, part 1).
@@ -5547,6 +5678,25 @@ fn all_iplaces(
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// The join of the places of each position of two runs (`Run::by_arg`):
+/// `None` if one is `None` or the numbers of positions differ.
+fn join_by_arg(
+    a: Option<Vec<Vec<PlaceId>>>,
+    b: Option<&Vec<Vec<PlaceId>>>,
+) -> Option<Vec<Vec<PlaceId>>> {
+    match (a, b) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                have.extend(more.iter().copied());
+                have.sort();
+                have.dedup();
+            }
+            Some(a)
+        }
+        _ => None,
+    }
 }
 
 /// The flags of a run of depth 1 that [`nested_how`] needs.
@@ -6345,7 +6495,11 @@ fn apply_runs(
     in_value: &dyn Fn(&super::summary::Run) -> bool,
     depth: usize,
     apps: &mut Apps,
-) -> Result<(), AlphaError> {
+) -> Result<RetBack, AlphaError> {
+    // The places that the values of runs give back, where the body of
+    // `runs` changes the result (`Run::ret_changed`, issue #156), and the
+    // parameters of the body whose values the node does not know.
+    let mut back = RetBack::default();
     // A body that runs two values can run them in each order: each run can
     // come after the other one. A run of a parameter and a run of its
     // result are one value and the values that it gives back: the body runs
@@ -6406,15 +6560,44 @@ fn apply_runs(
         if run.via_only {
             via_tasks(cx, run, runs, of, &mut maker_tasks)?;
         }
-        let task = run.task && !plain_via;
+        // Issue #165: a value whose tasks only its own code makes
+        // (`Run::self_via`, a recursive callee), where the run node knows
+        // each value of it and no one of them runs an argument as a task or
+        // keeps it, runs as plain code. Its counts stay.
+        let plain_self = run.task && !plain_via && run.self_via && self_plain(cx, run, of)?;
+        let task = run.task && !plain_via && !plain_self;
         // A value that the callee only gives to code of a caller: can that
         // code run it more than once (stage R0e fix 3, H19)?
         let twice_via = run.via_only && via_twice(cx, run, runs, of)?;
-        let run_many = if plain_via { twice_via } else { run.many };
+        // A value that runs as plain code by issue #165 runs again if the
+        // body runs it again on one path by its own run nodes, or if a value
+        // of its code runs the argument that gets it (ONCE-a): the worst way
+        // of the code made `many`, and the node knows the code.
+        let twice_self = plain_self
+            && (run.direct_seq || (!run.via.is_empty() && via_total(cx, run, runs, of)? > 0));
+        let run_many = if plain_via {
+            twice_via
+        } else if plain_self {
+            twice_self
+        } else {
+            run.many
+        };
         // A run on more than one exclusive path of the callee runs the value
         // at most one time on each path (`Run::seq`, plan stage R0z Z9a).
-        let run_seq = if plain_via { twice_via } else { run.seq };
-        let run_seq_loop = if plain_via { twice_via } else { run.seq_loop };
+        let run_seq = if plain_via {
+            twice_via
+        } else if plain_self {
+            twice_self
+        } else {
+            run.seq
+        };
+        let run_seq_loop = if plain_via {
+            twice_via
+        } else if plain_self {
+            twice_self
+        } else {
+            run.seq_loop
+        };
         let many = run_many || two;
         // A function value that a value of the callee runs as a task (a
         // closure with a scope that spawns a value of its maker, and a callee
@@ -6515,6 +6698,29 @@ fn apply_runs(
         }
         others.sort();
         others.dedup();
+        // The places that a reference of the callee keeps across the run
+        // (`Run::kept`, stage ALIASRUN): the value must not change them so
+        // that the reference becomes invalid (W0312).
+        let kept = all_iplaces(cx, sigma, &run.kept)?;
+        // The places of each position of the run, at the caller.
+        let by_arg: Option<Vec<Vec<PlaceId>>> = match &run.by_arg {
+            Some(ps) => Some(
+                ps.iter()
+                    .map(|p| all_iplaces(cx, sigma, p))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            None => None,
+        };
+        // The places behind each position of the run, at the caller (issue
+        // #157): `Held(i)` of the value.
+        let held_by: Option<Vec<Vec<PlaceId>>> = match &run.held_by_arg {
+            Some(ps) => Some(
+                ps.iter()
+                    .map(|p| all_iplaces(cx, sigma, p))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            None => None,
+        };
         // The places of the tasks of the callee that run while it runs the
         // value (`Run::during`, stage R0e fix, OR7).
         // A value that runs as plain code where code of a caller runs it runs
@@ -6627,6 +6833,111 @@ fn apply_runs(
             apps.nest = saved;
             drop(outer);
             applied?;
+            // The positions of the run go to the app of `g` itself (stage
+            // ALIASRUN). An app that is not fresh is the app of an earlier
+            // run with the same places: it gets the join of both.
+            let own = if fresh && apps.out.len() > start {
+                apps.at_places.insert((g.clone(), places.clone()), start);
+                Some((start, true))
+            } else {
+                apps.at_places
+                    .get(&(g.clone(), places.clone()))
+                    .map(|&k| (k, false))
+            };
+            if let Some(a) = own.and_then(|(k, _)| apps.out.get_mut(k)) {
+                let first = own.is_some_and(|(_, f)| f);
+                let slot = match a.run.as_mut() {
+                    Some(x) => &mut x.by_arg,
+                    None => &mut a.sigma.by_arg,
+                };
+                *slot = if first {
+                    by_arg.clone()
+                } else {
+                    join_by_arg(slot.take(), by_arg.as_ref())
+                };
+            }
+            // The places behind each position of the run (issue #157): the
+            // value gets them as `Held(i)`. A value that is code of a caller
+            // passes them up to its own run.
+            if let (Some(k), Some(hb)) = (own.map(|(k, _)| k), held_by.as_ref()) {
+                if let Some(a) = apps.out.get_mut(k) {
+                    if let Some(x) = a.run.as_mut() {
+                        // The first run sets the positions; a run with
+                        // another number of them makes them unknown.
+                        x.held_by_arg = match (x.held_by_arg.take(), x.held_seen) {
+                            (_, false) => Some(hb.clone()),
+                            (Some(have), true) if have.len() == hb.len() => Some(
+                                have.into_iter()
+                                    .zip(hb)
+                                    .map(|(mut h, more)| {
+                                        h.extend(more.iter().copied());
+                                        h.sort();
+                                        h.dedup();
+                                        h
+                                    })
+                                    .collect(),
+                            ),
+                            _ => None,
+                        };
+                        x.held_seen = true;
+                    } else {
+                        let mut grew = false;
+                        for (i, more) in hb.iter().enumerate() {
+                            if let Some(h) = a.sigma.helds.get_mut(i) {
+                                for &q in more {
+                                    if !h.contains(&q) {
+                                        h.push(q);
+                                        grew = true;
+                                    }
+                                }
+                            }
+                        }
+                        if grew {
+                            let (sum, sg) = (a.summary.clone(), a.sigma.clone());
+                            let muts = super::apply::muts(cx, &sum, &sg)?;
+                            if let Some(a) = apps.out.get_mut(k) {
+                                a.muts = muts;
+                            }
+                        }
+                    }
+                }
+            }
+            // The callee changes a place that a result of the run points
+            // into (issue #156): the places that `g` gives back. A value
+            // that is code of a caller passes the change up to its own run.
+            if run.ret_changed || run.ret_read {
+                if let Some(k) = own.map(|(k, _)| k) {
+                    let up = apps.out.get_mut(k).and_then(|a| a.run.as_mut());
+                    if let Some(x) = up {
+                        x.ret_changed |= run.ret_changed;
+                        x.ret_read |= run.ret_read;
+                    } else if let Some(a) = apps.out.get(k) {
+                        let (sum, sg) = (a.summary.clone(), a.sigma.clone());
+                        let mut at = super::apply::ret_places(cx, &sum, &sg)?;
+                        // A value that the node does not know (a value that
+                        // code of a callee gives): it can give back what the
+                        // run node gives at the position of the parameter
+                        // (`Sigma::ret_pos`), or for a capture each place
+                        // that σ of the body of `runs` has.
+                        let mut pos = Vec::new();
+                        if matches!(g, FnVal::Unknown) {
+                            if run.capture {
+                                at.extend(sigma.args.iter().flatten().copied());
+                                at.extend(sigma.others.iter().copied());
+                                at.extend(sigma.captures.iter().flatten().copied());
+                            } else {
+                                pos.push(run.param);
+                            }
+                        }
+                        if run.ret_changed {
+                            back.add(&at, &pos, true);
+                        }
+                        if run.ret_read {
+                            back.add(&at, &pos, false);
+                        }
+                    }
+                }
+            }
             if fresh {
                 // A deeper value is a value of one of the values that `g`
                 // asks for (plan stage R0z Z10).
@@ -6639,7 +6950,7 @@ fn apply_runs(
             // The run has more than one value: each one runs on some paths
             // only (stage R0zrm P101).
             let alt = fns.len() > 1;
-            for a in apps.out.iter_mut().skip(start) {
+            for (k, a) in apps.out.iter_mut().enumerate().skip(start) {
                 a.kind = super::apply::RunKind::Run;
                 a.late = true;
                 a.alt |= alt;
@@ -6683,6 +6994,25 @@ fn apply_runs(
                 }
                 // The callee runs the value as a task: the run node applies
                 // it at its task nodes (plan stage F19).
+                // A task of the callee that only code of the value itself
+                // makes (`Run::self_via`) is such a task of the value of `g`
+                // too, but only at the first app of `g`: a value that `g`
+                // runs in turn runs in that task as plain code of `g`
+                // (issue #165).
+                if task {
+                    let own = k == start
+                        && run.self_via
+                        && matches!(
+                            g,
+                            FnVal::Param(_)
+                                | FnVal::ParamResult(_)
+                                | FnVal::Capture(_)
+                                | FnVal::CaptureResult(_)
+                        );
+                    if let Some(x) = a.run.as_mut() {
+                        x.self_via &= own;
+                    }
+                }
                 if task && depth == 0 {
                     a.task_run = Some(index);
                     a.task_how.clone_from(&task_how);
@@ -6699,6 +7029,22 @@ fn apply_runs(
                     a.callee_capture = Some(run.param);
                 }
                 a.sigma.others.clone_from(&others);
+                // Each run that the value does happens while the callee
+                // keeps these places (stage ALIASRUN): the runs of the
+                // values inside it too, and a run that the body passes on
+                // to its own caller (`RunOf::kept`).
+                // Code of a caller (an app with a run of the body) runs
+                // in the worst way here: its caller checks the value that
+                // it gives with the places of the run.
+                for &q in &kept {
+                    if let Some(x) = a.run.as_mut() {
+                        if !x.kept.contains(&q) {
+                            x.kept.push(q);
+                        }
+                    } else if !a.sigma.kept.contains(&q) {
+                        a.sigma.kept.push(q);
+                    }
+                }
                 // A value that the closure runs through a capture changes
                 // the places of the environment through the environment.
                 if run.capture {
@@ -6950,7 +7296,7 @@ fn apply_runs(
             }
         }
     }
-    Ok(())
+    Ok(back)
 }
 
 /// The places that code of a caller can read and that body `body` can
@@ -6985,6 +7331,70 @@ fn caller_reads(cx: &mut Cx<'_>, body: BodyId) -> Result<Vec<PlaceId>, AlphaErro
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// Gives the app `first` the places of `back` (the result of
+/// [`apply_runs`]): the places that the values of its runs give back, where
+/// its body reads or changes the result (issue #156).
+fn ret_changed_into(
+    apps: &mut Apps,
+    first: usize,
+    back: Result<RetBack, AlphaError>,
+) -> Result<(), AlphaError> {
+    let back = back?;
+    if let Some(a) = apps.out.get_mut(first) {
+        back.into_sigma(&mut a.sigma);
+    }
+    Ok(())
+}
+
+/// The result of [`apply_runs`] (issue #156): the places that the values of
+/// its runs give back where the body reads or changes the result, and the
+/// parameters of the body whose values the node does not know there.
+#[derive(Default)]
+struct RetBack {
+    /// The places that the body changes.
+    changed: Vec<PlaceId>,
+    /// The parameters whose given places the body changes.
+    changed_pos: Vec<u32>,
+    /// The places that the body reads.
+    read: Vec<PlaceId>,
+    /// The parameters whose given places the body reads.
+    read_pos: Vec<u32>,
+}
+
+impl RetBack {
+    /// Adds the places `at` and the parameters `pos`: changed if `changed`,
+    /// else read.
+    fn add(&mut self, at: &[PlaceId], pos: &[u32], changed: bool) {
+        let (p, j) = if changed {
+            (&mut self.changed, &mut self.changed_pos)
+        } else {
+            (&mut self.read, &mut self.read_pos)
+        };
+        p.extend(at.iter().copied());
+        j.extend(pos.iter().copied());
+    }
+
+    /// Joins the places into σ `s`.
+    fn into_sigma(self, s: &mut super::apply::Sigma) {
+        for (have, more) in [
+            (&mut s.ret_changed, self.changed),
+            (&mut s.ret_read, self.read),
+        ] {
+            have.extend(more);
+            have.sort();
+            have.dedup();
+        }
+        for (have, more) in [
+            (&mut s.ret_changed_pos, self.changed_pos),
+            (&mut s.ret_read_pos, self.read_pos),
+        ] {
+            have.extend(more);
+            have.sort_unstable();
+            have.dedup();
+        }
+    }
 }
 
 /// Applies the function value `fv` at the run node `r`: its summary, and the
@@ -7238,6 +7648,24 @@ fn apply_value_at(
                     capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
                     result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: given_places(cx, body, st, args)?,
+                    deep: {
+                        let at = given_places(cx, body, st, args)?;
+                        super::apply::held_closure(cx, st, &at)
+                    },
+                    by_arg: Some(
+                        args.iter()
+                            .map(|a| given_places(cx, body, st, std::slice::from_ref(a)))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
+                    held_by_arg: Some({
+                        let mut out = Vec::new();
+                        for a in args {
+                            let at = given_places(cx, body, st, std::slice::from_ref(a))?;
+                            out.push(super::apply::held_closure(cx, st, &at));
+                        }
+                        out
+                    }),
+                    held_seen: false,
                     multi: summary.multi,
                     task: false,
                     block: r.block,
@@ -7249,7 +7677,13 @@ fn apply_value_at(
                     after: BTreeSet::new(),
                     via_only: false,
                     via: Vec::new(),
+                    self_via: true,
                     handled: BTreeSet::new(),
+                    kept: Vec::new(),
+                    nodes: Vec::new(),
+                    task_id: None,
+                    ret_changed: false,
+                    ret_read: false,
                 }),
                 (
                     FnVal::Param(i)
@@ -7262,6 +7696,10 @@ fn apply_value_at(
                     capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
                     result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: ps.to_vec(),
+                    by_arg: None,
+                    held_by_arg: None,
+                    held_seen: false,
+                    deep: super::apply::held_closure(cx, st, ps),
                     multi: summary.multi,
                     task: false,
                     block: r.block,
@@ -7273,7 +7711,13 @@ fn apply_value_at(
                     after: BTreeSet::new(),
                     via_only: false,
                     via: Vec::new(),
+                    self_via: true,
                     handled: BTreeSet::new(),
+                    kept: Vec::new(),
+                    nodes: Vec::new(),
+                    task_id: None,
+                    ret_changed: false,
+                    ret_read: false,
                 }),
                 _ => None,
             };
@@ -7319,6 +7763,7 @@ fn apply_value_at(
                 Operand::Const(_) => "the function value".to_string(),
             };
             let multi = summary.multi;
+            let me = apps.out.len();
             apps.out.push(Applied {
                 kind: super::apply::RunKind::Unknown,
                 name,
@@ -7464,6 +7909,17 @@ fn apply_value_at(
                 );
                 apps.self_code = saved;
                 applied?;
+                // The code can read and change what the value gives back, as
+                // it reads and lends the places that it gets (issue #156).
+                if let Some(a) = apps.out.get(start).filter(|a| a.run.is_none()) {
+                    let (sum, sg) = (a.summary.clone(), a.sigma.clone());
+                    let at = super::apply::ret_places(cx, &sum, &sg)?;
+                    if let Some(u) = apps.out.get_mut(me) {
+                        u.sigma.ret_lent.extend(at);
+                        u.sigma.ret_lent.sort();
+                        u.sigma.ret_lent.dedup();
+                    }
+                }
                 // The code that gets the value (stage R0e fix 3, H19): a value
                 // of the interface, and the arguments that give the value. A
                 // caller that knows the code counts its runs of them.
@@ -7508,6 +7964,12 @@ fn apply_value_at(
                     a.kind = super::apply::RunKind::Run;
                     // Code of a caller can drop the value with no run.
                     if let Some(r) = a.run.as_mut() {
+                        // The code is the value itself (issue #165): each
+                        // `via` entry names the value of the run.
+                        r.self_via &= !via.is_empty()
+                            && via
+                                .iter()
+                                .all(|v| (v.value, v.capture) == (r.param, r.capture));
                         r.task = true;
                         r.maybe = true;
                         r.via_only = true;
@@ -7562,7 +8024,9 @@ fn apply_value_at(
             let mut sigma = given_sigma(cx, r, &pairs, given)?;
             sigma.cyclic = cx.cycles.has(body, r.block);
             if summary.ret_in_frame() {
-                sigma.frame = Some(cx.roots.frame(cx.facts, r.inst, &decl.name));
+                let frame = cx.roots.frame(cx.facts, r.inst, &decl.name);
+                sigma.frame = Some(frame);
+                frame_held(cx, frame, &summary, &sigma)?;
             }
             let ret = match ret_ty {
                 Some(t) => {
@@ -7631,7 +8095,8 @@ fn apply_value_at(
                 stand_in: false,
                 ops: crate::factgen::frames::item_row_ops(cx.p, cx.tys, *f),
             });
-            apply_runs(
+            let first = apps.out.len() - 1;
+            let back = apply_runs(
                 cx,
                 r,
                 &runs,
@@ -7640,7 +8105,8 @@ fn apply_value_at(
                 &|_| false,
                 depth,
                 apps,
-            )
+            );
+            ret_changed_into(apps, first, back)
         }
         FnVal::Closure(c) | FnVal::Made(c) => {
             let made = matches!(fv, FnVal::Made(_));
@@ -7664,6 +8130,15 @@ fn apply_value_at(
                 || (summary.tasks.is_empty()
                     && summary.performs.iter().all(|pf| pf.effect == "Async")
                     && !async_handled(cx.p, cx.tys));
+            // The parameters whose seed has each function value of the
+            // argument of this node (stage ALIASRUN). The facts of the body
+            // run these values at the run nodes of the parameter, as they run
+            // the value of a capture. So the check of the body finds a write
+            // of such a value that makes a reference into a capture invalid
+            // (W0301), and the node does not also give that place of
+            // `Run::kept` (W0312). A reference into a parameter stays: only
+            // the caller sees an alias of two parameters.
+            let mut seeded: BTreeSet<u32> = BTreeSet::new();
             if let (false, Given::Args(args), true) =
                 (made, given, quiet && cx.hx.seed_ok.0.contains(c))
             {
@@ -7671,11 +8146,18 @@ fn apply_value_at(
                     let k = u32::try_from(k).unwrap_or(u32::MAX);
                     if fn_param(cx, *c, k) {
                         let fns = operand(cx, body, st, a)?.flat().fns;
+                        if !fns.is_empty() && fns.iter().all(|f| seed_fn(cx, f)) {
+                            seeded.insert(k);
+                        }
                         note_param_seed(cx, *c, k, fns);
                     } else if fns_param(cx, *c, k) {
                         // The function values of each part of the
                         // argument (stage R0zrm P101).
                         let arg = operand(cx, body, st, a)?;
+                        let fns = arg.flat().fns;
+                        if !fns.is_empty() && fns.iter().all(|f| seed_fn(cx, f)) {
+                            seeded.insert(k);
+                        }
                         let t = seed_tree(cx, &arg);
                         note_seed_tree(cx, *c, k, &t);
                     }
@@ -7841,7 +8323,20 @@ fn apply_value_at(
                     }
                 }
             }
-            let runs = summary.runs.clone();
+            let mut runs = summary.runs.clone();
+            for run in &mut runs {
+                if !run.result && (run.capture || seeded.contains(&run.param)) {
+                    run.kept.retain(|x| {
+                        !matches!(
+                            x.root,
+                            super::summary::IRoot::Capture(_)
+                                | super::summary::IRoot::CaptureCell(_)
+                                | super::summary::IRoot::CaptureHeld(_)
+                                | super::summary::IRoot::CaptureDeep(_)
+                        )
+                    });
+                }
+            }
             let deep = capture_chains(cx, decl, &sigma);
             let first = apps.out.len();
             apps.out.push(Applied {
@@ -7902,7 +8397,7 @@ fn apply_value_at(
                     }
                 }
                 let held = operand(cx, cb, st, callee)?.flat().fns;
-                return apply_runs(
+                let back = apply_runs(
                     cx,
                     r,
                     &runs,
@@ -7922,6 +8417,7 @@ fn apply_value_at(
                     depth,
                     apps,
                 );
+                return ret_changed_into(apps, first, back);
             }
             let maker = decl.maker;
             // The `ByMove` captures: the value of the closure holds their
@@ -7933,7 +8429,7 @@ fn apply_value_at(
                 .filter(|(_, cap)| cap.mode == weft_ir::CaptureMode::ByMove)
                 .map(|(k, _)| u32::try_from(k).unwrap_or(u32::MAX))
                 .collect();
-            apply_runs(
+            let back = apply_runs(
                 cx,
                 r,
                 &runs,
@@ -7978,7 +8474,8 @@ fn apply_value_at(
                 &|run| run.capture && by_move.contains(&run.param),
                 depth,
                 apps,
-            )?;
+            );
+            ret_changed_into(apps, first, back)?;
             // A `once` value that the closure runs through a capture moves.
             for (k, cap) in decl.captures.iter().enumerate() {
                 let k = u32::try_from(k).unwrap_or(u32::MAX);

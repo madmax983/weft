@@ -43,16 +43,10 @@ fn violation(file: &str, function: &str, relation: &str, args: &[&str]) -> Viola
     }
 }
 
-/// Counts the facts of `relation` in the output of `weft facts --facts=old
-/// PATH`: the records of these tests are those of the old pipeline, and the
-/// default is the `ir` pipeline from plan stage C3.
+/// Counts the facts of `relation` in the output of `weft facts PATH`.
 fn facts_count(path: &str, relation: &str) -> usize {
     let full = data().join(path);
-    let args = [
-        "facts".to_string(),
-        "--facts=old".to_string(),
-        full.display().to_string(),
-    ];
+    let args = ["facts".to_string(), full.display().to_string()];
     let out = weft_cli::run(&args).expect("weft facts");
     assert_eq!(out.code, 0, "weft facts {path}: {}", out.stderr);
     let head = format!("{relation}(");
@@ -61,7 +55,7 @@ fn facts_count(path: &str, relation: &str) -> usize {
 
 /// Checks that the counts of three relations agree with `weft facts`.
 fn assert_counts_match_weft_facts(path: &str, o: &Outcome) {
-    for rel in ["cfg_edge", "points_into", "scope_end"] {
+    for rel in ["cfg_edge", "points_into", "uses"] {
         let expected = facts_count(path, rel);
         assert!(expected > 0, "{path} has no `{rel}` facts");
         assert_eq!(
@@ -425,4 +419,88 @@ fn the_gate_reports_the_coverage_of_the_fact_generator() {
     // A only.
     assert_eq!(r.used.len(), 3);
     assert!(md.contains("## Groups that the programs use"), "{md}");
+}
+
+/// Phase R removal: with the `old` records of a committed baseline
+/// (`report::run_with_old`), the old pipeline does not run, and the rows are
+/// the rows of a run with both pipelines. A program with no record in the
+/// baseline (or with another hash) gets its `ir` record as its `old` record:
+/// class `same`, and the oracle still decides `open`.
+#[test]
+fn the_gate_takes_the_old_records_from_a_baseline() {
+    use std::collections::BTreeMap;
+    use weft_gate::classify::Class;
+    use weft_gate::oracle::{Cache, Row, Verdict};
+    use weft_gate::report::{self, RunSettings};
+    let interp = "interp-of-the-test";
+    let mut cache = Cache::default();
+    for e in ir_entries() {
+        cache.insert(Row {
+            hash: e.hash.clone(),
+            interp: interp.to_string(),
+            verdict: Verdict::Clean,
+            detail: String::new(),
+            path: e.path.clone(),
+        });
+    }
+    let manifest = || weft_gate::manifest::Manifest {
+        entries: ir_entries(),
+        missing: Vec::new(),
+    };
+    let settings = RunSettings {
+        workers: 2,
+        baseline: false,
+        ..RunSettings::default()
+    };
+    let ledger = weft_gate::ledger::Ledger::default();
+    let live = report::run(
+        &data(),
+        manifest(),
+        &cache,
+        interp,
+        &ledger,
+        &settings,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("the gate runs: {e}"));
+    let mut old: BTreeMap<String, weft_gate::snapshot::Record> = live
+        .records
+        .iter()
+        .map(|r| (r.path.clone(), r.clone()))
+        .collect();
+    let frozen = report::run_with_old(
+        &data(),
+        manifest(),
+        &cache,
+        interp,
+        &ledger,
+        &settings,
+        None,
+        Some(&old),
+    )
+    .unwrap_or_else(|e| panic!("the gate runs: {e}"));
+    let classes = |r: &report::Report| -> Vec<(String, Class)> {
+        r.rows.iter().map(|x| (x.path.clone(), x.class)).collect()
+    };
+    assert_eq!(classes(&frozen), classes(&live));
+    // A record with another hash does not count: the program is `same`.
+    let first = live.rows[0].path.clone();
+    if let Some(r) = old.get_mut(&first) {
+        r.hash = "another".to_string();
+        r.diagnostics.clear();
+        r.kind = weft_gate::snapshot::Kind::Crash;
+    }
+    let frozen = report::run_with_old(
+        &data(),
+        manifest(),
+        &cache,
+        interp,
+        &ledger,
+        &settings,
+        None,
+        Some(&old),
+    )
+    .unwrap_or_else(|e| panic!("the gate runs: {e}"));
+    assert_eq!(frozen.rows[0].path, first);
+    assert_eq!(frozen.rows[0].class, Class::Same);
 }

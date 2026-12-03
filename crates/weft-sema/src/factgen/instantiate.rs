@@ -5575,6 +5575,42 @@ impl Inst<'_> {
             }
         }
         site.blocks.extend(blocks);
+        // The call keeps its checks against the callee (issue #166): the
+        // callee does not see that two of its arguments overlap (W0312). A
+        // call in the code of a copy is a call of the copied callee: the
+        // facts of that callee check it, with the places that the callee
+        // sees (its parameters are separate places).
+        // A copy of a closure body at a run of a closure value is the same
+        // (issue #170), if the value can be only that closure.
+        let nested = self.sites.contains_key(&(b, k)) || self.body_sites.contains_key(&b);
+        let closure = match what {
+            What::Closure(cid) => Some(cid),
+            What::Fn(_) | What::Dispatch => None,
+        };
+        // A `once` value that the copy moves first is in the new local at
+        // the `Goto`: the record names that local (`CopiedCall::value`).
+        // A closure that captures a continuation (the copies of
+        // `instantiate_kont`) gets no record either: its σ needs the facts
+        // of the clause (stage F16), so the view would stop (a limit).
+        let kont_cap = closure.is_some_and(|cid| {
+            self.p.closures.get(cid.index()).is_some_and(|d| {
+                d.captures
+                    .iter()
+                    .any(|x| x.mode == weft_ir::CaptureMode::Kont)
+            })
+        });
+        // A value that can be more than one closure (`RunPlan::also`, a heap
+        // slot): the record names each of them.
+        if !nested && !kont_cap {
+            self.p.copied_calls.push(weft_ir::CopiedCall {
+                body: b,
+                block: k,
+                call: call.kind,
+                value: moved_to,
+                closure,
+                also: plan.as_ref().map(|r| r.also.clone()).unwrap_or_default(),
+            });
+        }
         // A copy at a call inside a copy region is a part of the region: its
         // code runs with the handlers of the closure value of the region.
         let first = c.block_base;
@@ -9515,10 +9551,7 @@ mod tests {
             .join("../../tests/gate/probes/fixes/r0zc16/b01_two_handlers_local_ok.wf");
         let src =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let opts = crate::Options {
-            facts: crate::FactGen::Old,
-            ..crate::Options::default()
-        };
+        let opts = crate::Options::default();
         let a = crate::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
         let built = crate::irbuild::build(&a);

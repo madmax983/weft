@@ -1,0 +1,4 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+// ALIASRUN probe: rt04 with no reference across the run: the program runs clean.
+fn y(v: &Vec<u64>, s: &Vec<&Vec<u64>>, k: fn(&Vec<&Vec<u64>>)) { k(s); print(v.len()) }
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, &s, |sl| sl[0].clear()) }

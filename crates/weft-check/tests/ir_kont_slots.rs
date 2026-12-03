@@ -30,10 +30,7 @@ fn probe(path: &str) -> String {
 /// pipeline, and the fallback note (`None` if the program is in scope).
 fn codes(path: &str) -> (Vec<String>, Option<String>) {
     let src = probe(path);
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message));
     let c = check_analysis(a, &[]);
     let fallback = c
@@ -102,13 +99,14 @@ fn a_run_of_a_vec_element_in_a_clause_is_in_scope() {
 }
 
 /// The refusals (R-KSLOT-ONE, R-KSLOT-CAPS, R-KSLOT-QUIET and the rules of
-/// the slot walk of Z3b) keep the fallback.
+/// the slot walk of Z3b) keep the fallback, so the checker refuses the
+/// program (W0708, ADR 0016).
 #[test]
 fn the_refusals_of_a_kont_slot_keep_the_fallback() {
     for name in REFUSED {
         let (got, fallback) = codes(&format!("fixes/r0z4c/{name}"));
         assert!(fallback.is_some(), "{name}: in scope, {got:?}");
-        assert!(got.is_empty(), "{name}: {got:?}");
+        assert_eq!(got, ["W0708"], "{name}");
     }
 }
 
