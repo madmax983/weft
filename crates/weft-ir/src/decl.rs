@@ -44,6 +44,33 @@ pub struct Program {
     /// closure runs of the fact generator has them. Sorted, with no id two
     /// times.
     pub unrun: Vec<ClosureId>,
+    /// The calls that got a copy of the callee body (issues #166 and #170,
+    /// `docs/ir.md` 6.1). The block of the call now goes to the copy.
+    /// Only a program with the copies of the fact generator has them.
+    pub copied_calls: Vec<CopiedCall>,
+}
+
+/// A call that got a copy of the callee body (issue #166, `docs/ir.md` 6.1): a
+/// call of a function item, or a run of a closure value (issue #170).
+///
+/// The terminator of block [`CopiedCall::block`] of body [`CopiedCall::body`]
+/// was [`CopiedCall::call`]. It is now a `Goto` to the entry of the copy. The
+/// copy has the code of the callee, but the checks of the call against the
+/// callee stay at the call: the callee is a unit of its own, and it does not
+/// see that two of its arguments overlap (W0312). The fact generator gives the
+/// `Goto` the alias check of the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopiedCall {
+    /// The body of the call.
+    pub body: BodyId,
+    /// The block of the call.
+    pub block: BlockId,
+    /// The terminator of the call before the copy: a `Call` of a function
+    /// item, or of a closure value (issue #170).
+    pub call: crate::TermKind,
+    /// The closure whose body the copy has, for a run of a closure value
+    /// (issue #170). `None` for a call of a function item.
+    pub closure: Option<ClosureId>,
 }
 
 /// A handled body with a resume point of a clause (plan stage R0z Z4 Part B,
@@ -384,6 +411,14 @@ impl Program {
     /// handled body has a resume point of a clause.
     pub fn resume_handle(&self, h: crate::HandlerId) -> Option<&ResumeHandle> {
         self.resume_handles.iter().find(|r| r.handler == h)
+    }
+
+    /// Returns the copied call at the terminator of block `b` of body `body`
+    /// (issue #166), if one is there.
+    pub fn copied_call_at(&self, body: BodyId, b: BlockId) -> Option<&CopiedCall> {
+        self.copied_calls
+            .iter()
+            .find(|r| r.body == body && r.block == b)
     }
 
     /// Returns the dispatch of block `b` of body `body` (plan stage R0z Z6): a

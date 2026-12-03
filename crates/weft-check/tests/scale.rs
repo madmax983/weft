@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use weft_check::{check_counted, check_source, Cause};
+use weft_check::{check_counted, check_source, Cause, Work as CheckWork};
 use weft_sema::Options;
 use weft_syntax::SourceFile;
 
@@ -573,10 +573,28 @@ fn walk(calls: usize, loops: usize, push: bool) -> String {
 /// time 2^depth: 32 calls took 47 s, and 4 loops did not finish.
 #[test]
 fn nested_wildcard_places_check_quickly() {
+    walks_check_quickly(old_facts());
+}
+
+/// [`nested_wildcard_places_check_quickly`] on the IR facts. Each call result
+/// is a one-place wildcard place of its own, in one root, so each node of a
+/// call gives to the function value a place that overlaps the places of each
+/// temporary. The checker looks for the witnesses of a temporary only in its
+/// region, the nodes that can reach its uses ([`weft_check::Work`]
+/// `region_nodes`). Before, it looked at each node of a call for each
+/// temporary: 1000 calls took 1,001,000 overlaps.
+#[test]
+fn nested_wildcard_places_check_quickly_on_ir_facts() {
+    walks_check_quickly(Options::default());
+}
+
+/// The checks of [`nested_wildcard_places_check_quickly`] with the options
+/// `opts`.
+fn walks_check_quickly(opts: Options) {
     for (calls, loops) in [(32, 0), (0, 4), (64, 8), (1000, 0)] {
         for push in [false, true] {
             let src = walk(calls, loops, push);
-            let c = check_source("walk.wf", &src, old_facts());
+            let c = check_source("walk.wf", &src, opts);
             assert!(c.analysis.diags.is_empty(), "{:?}", c.analysis.diags);
             let body = c.analysis.bodies.iter().find(|b| b.facts.name == "walk");
             let Some(body) = body else { panic!("no body") };
@@ -606,22 +624,34 @@ fn nested_wildcard_places_check_quickly() {
                 work.overlaps < 20_000,
                 "{calls} calls, {loops} loops: {work:?}"
             );
+            // The region searches see each node a few times at most.
+            let nodes = u64::try_from(facts.nodes.len()).unwrap_or(u64::MAX);
+            assert!(
+                work.region_nodes <= 2 * nodes,
+                "{calls} calls, {loops} loops: {work:?}"
+            );
         }
     }
 }
 
 /// The work of sema and of the checker for a program: the counts of sema, and
 /// the sum of the counts of the checker over the bodies.
-fn work_of(src: &str) -> (weft_sema::Work, usize, u64, u64) {
-    let c = check_source("work.wf", src, old_facts());
+fn work_of(src: &str) -> (weft_sema::Work, usize, CheckWork) {
+    work_with(src, old_facts())
+}
+
+/// [`work_of`] with the options `opts`.
+fn work_with(src: &str, opts: Options) -> (weft_sema::Work, usize, CheckWork) {
+    let c = check_source("work.wf", src, opts);
     assert!(c.analysis.diags.is_empty(), "{:?}", c.analysis.diags);
-    let (mut overlaps, mut searches) = (0, 0);
+    let mut sum = CheckWork::default();
     for b in &c.analysis.bodies {
         let (_, w) = check_counted(&b.facts);
-        overlaps += w.overlaps;
-        searches += w.searches;
+        sum.overlaps += w.overlaps;
+        sum.searches += w.searches;
+        sum.part_nodes += w.part_nodes;
     }
-    (c.analysis.work, c.analysis.lowerings, overlaps, searches)
+    (c.analysis.work, c.analysis.lowerings, sum)
 }
 
 /// `n` loops one after the other (QA7), and `n` updates of an untyped integer
@@ -647,6 +677,19 @@ type Shape = (&'static str, fn(usize) -> String, usize);
 /// count for `2n` is at most a little more than twice the count for `n`.
 #[test]
 fn sema_and_check_work_grow_linearly() {
+    work_grows_linearly(old_facts());
+}
+
+/// [`sema_and_check_work_grow_linearly`] on the IR facts. Before the region
+/// search, the walk in a line took 40,401 overlaps for 200 calls and 160,801
+/// for 400.
+#[test]
+fn sema_and_check_work_grow_linearly_on_ir_facts() {
+    work_grows_linearly(Options::default());
+}
+
+/// The checks of [`sema_and_check_work_grow_linearly`] with the options `opts`.
+fn work_grows_linearly(opts: Options) {
     let shapes: [Shape; 4] = [
         ("walk in a line", |n| walk(n, 0, true), 200),
         ("walk in loops", |n| walk(0, n, true), 8),
@@ -664,8 +707,8 @@ fn sema_and_check_work_grow_linearly() {
     ];
     let linear = |a: u64, b: u64| b <= 2 * a + a / 4 + 64;
     for (name, make, n) in shapes {
-        let (wa, la, oa, sa) = work_of(&make(n));
-        let (wb, lb, ob, sb) = work_of(&make(2 * n));
+        let (wa, la, ca) = work_with(&make(n), opts);
+        let (wb, lb, cb) = work_with(&make(2 * n), opts);
         let as_u64 = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
         let pairs = [
             ("lowerings", as_u64(la), as_u64(lb)),
@@ -685,8 +728,9 @@ fn sema_and_check_work_grow_linearly() {
                 as_u64(wa.holder_steps),
                 as_u64(wb.holder_steps),
             ),
-            ("overlaps", oa, ob),
-            ("searches", sa, sb),
+            ("overlaps", ca.overlaps, cb.overlaps),
+            ("searches", ca.searches, cb.searches),
+            ("part nodes", ca.part_nodes, cb.part_nodes),
         ];
         for (what, a, b) in pairs {
             assert!(

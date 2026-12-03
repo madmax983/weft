@@ -2767,6 +2767,70 @@ pub const fn goto(_em: &mut Em<'_>, _n: NodeId) -> R {
     Ok(())
 }
 
+/// The `Goto` of a call whose callee body got a copy.
+///
+/// Issues #166 and #170, `weft_ir::CopiedCall`: the alias check of the call
+/// at node `n` (`crate::analysis::apply::copied_alias`), with the state `st`
+/// before it. The copy gives the other facts of the call. For a function item
+/// σ is that of a call of the item; for a closure value it is that of a run
+/// of the closure (`apply::closure_sigma`).
+///
+/// # Errors
+///
+/// None: a check that the view cannot make is left out.
+pub fn copied_call(em: &mut Em<'_>, n: NodeId, st: &State, block: weft_ir::BlockId) -> R {
+    use crate::analysis::apply;
+    let p = em.p;
+    let body = em.body;
+    let Some(rec) = p.copied_call_at(body, block) else {
+        return Ok(());
+    };
+    let TermKind::Call { callee, args, .. } = &rec.call else {
+        return Ok(());
+    };
+    // A callee with no summary in this view (its body is only in the
+    // copies): no check, as before the fix. A limit of issue #166.
+    let sum = match (callee, rec.closure) {
+        (weft_ir::Callee::Fn(f, _), None) => em.sums.get(*f).cloned(),
+        (weft_ir::Callee::Value(_), Some(c)) => em.sums.closure(c).cloned(),
+        _ => return Ok(()),
+    };
+    let Ok(sum) = sum else {
+        return Ok(());
+    };
+    let inst = transfer::run_inst(body, block);
+    let local_ops = super::frames::row_local(p, em.tys, em.sums, &rec.call);
+    let (args_len, muts_len) = (em.facts.call_arg.len(), em.facts.call_mut.len());
+    let sigma = match (callee, rec.closure) {
+        (weft_ir::Callee::Fn(f, targs), _) => p
+            .fns
+            .get(f.index())
+            .ok_or_else(|| AlphaError::BadPlace(format!("no function f{}", f.0)))
+            .and_then(|decl| apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst)),
+        (weft_ir::Callee::Value(v), Some(c)) => apply::closure_sigma(
+            &mut em.cx(),
+            body,
+            st,
+            c,
+            (v, body),
+            transfer::Given::Args(args),
+            inst,
+        ),
+        (weft_ir::Callee::Value(_), None) => return Ok(()),
+    };
+    let done = sigma.and_then(|mut s| {
+        s.local_ops = local_ops;
+        apply::copied_alias(&mut em.cx(), n, &sum, &s)
+    });
+    // A σ that the view cannot make: no check, as before the fix (the copy
+    // gives the other facts of the call). A limit of issue #166.
+    if done.is_err() {
+        em.facts.call_arg.truncate(args_len);
+        em.facts.call_mut.truncate(muts_len);
+    }
+    Ok(())
+}
+
 /// `Unreachable`: the edge only.
 ///
 /// # Errors
@@ -3243,6 +3307,7 @@ pub fn call(
             args,
             (&plain, &ifaces),
             (&spans, at, origin, &callee),
+            shared_frame(&out),
         )?;
         frames
     } else if tasks {
@@ -3279,6 +3344,7 @@ pub fn call(
             args,
             (&plain, &ifaces),
             (&spans, at, origin, &callee),
+            shared_frame(&out),
         )?;
     }
     // The results that the callee holds across code of a caller (part
@@ -4765,6 +4831,18 @@ fn nested_slots(
     Some(out)
 }
 
+/// The frame root of the callee of an item call that its tasks share
+/// (issue #159, [`call_tasks`]): only if the call runs no code of a
+/// caller (but a stand-in, `Applied::stand_in`: the values that it stands
+/// for apply too). Code of a caller changes each place that it gets in the
+/// worst way, also a place of the frame that only the environment of a
+/// value reaches. A caller that knows the code checks the frame.
+fn shared_frame(out: &transfer::CallOut) -> Option<PlaceId> {
+    out.sigma
+        .frame
+        .filter(|_| out.apps.iter().all(|a| !a.code || a.stand_in))
+}
+
 /// The function values that a callee runs as tasks, at the task nodes
 /// of a call (`docs/ir.md` 6.7, plan stage F19; OR7, V126, V127, V132).
 ///
@@ -4788,6 +4866,9 @@ fn nested_slots(
 ///   `TaskHow::reads`);
 /// - the end (`joined_at`).
 ///
+/// `frame` is the frame root of the callee of a call of an item that the
+/// tasks of the call share ([`shared_frame`], issue #159).
+///
 /// The values of the interface of the body that these values of `with` run
 /// (`ifaces`) go to `Em::task_with`: the how of the value of the task in the
 /// summary of the body gets them (plan stage R0z Z9c-A, C1).
@@ -4805,6 +4886,7 @@ fn call_tasks(
     args: &[Operand],
     (plain, ifaces): (&PlainPlaces, &IfaceValues),
     (spans, at, origin, callee): (&[Span], Span, weft_ir::Span, &str),
+    frame: Option<PlaceId>,
 ) -> R {
     let task_nodes = std::mem::take(&mut em.task_nodes);
     let body = em.body;
@@ -4936,14 +5018,25 @@ fn call_tasks(
                 }
             }
         }
+        // The frame of the callee of the call (issue #159:
+        // `fn y(.., h: fn(fn())) { let s = [u]; let r = &s; h(|| f(r)) }`)
+        // is no frame of the task: the tasks of the call share it, as they
+        // share a place of the body. Each other frame is of a callee that
+        // the task runs: the task has its own. As for `shared_frame`, a
+        // task that runs code of a caller does not share it.
+        let call_frame = frame
+            .filter(|_| mine.iter().all(|a| !a.code || a.stand_in))
+            .and_then(|r| em.facts.places.get(r.index()).map(|i| i.root));
         let roots = &*em.roots;
         let shared = |q: PlaceId| {
-            em.facts.places.get(q.index()).is_none_or(|i| {
-                !matches!(
-                    roots.role(i.root),
-                    Some(super::alpha::Role::Caller | super::alpha::Role::Frame(_))
-                )
-            })
+            em.facts
+                .places
+                .get(q.index())
+                .is_none_or(|i| match roots.role(i.root) {
+                    Some(super::alpha::Role::Caller) => false,
+                    Some(super::alpha::Role::Frame(_)) => Some(i.root) == call_frame,
+                    _ => true,
+                })
         };
         let (writes, reads) = places_since(em.facts, marks, shared);
         em.facts.task_writes.extend(writes.iter().map(|&q| (t, q)));
@@ -5288,6 +5381,7 @@ fn value_run(
                 args,
                 (&plain, &ifaces),
                 (&spans, at, origin, &label),
+                None,
             )?;
             frames
         }
@@ -5764,11 +5858,17 @@ fn emit_apps(
         }
         if let Some(r) = &app.run {
             let mut r = r.clone();
+            // The nodes of the run: the references that are live after them
+            // are the references that the body keeps across the run
+            // (`RunOf::kept`, stage ALIASRUN, `super::kept_runs`).
+            r.nodes.push(main);
+            r.nodes.extend(nodes.ret);
             // A run of a value of the interface in a task: the body runs it
             // as a task (part `runs`, plan stage F19).
             if let Some((t, thread)) = em.in_task {
                 r.task = true;
                 r.in_task = true;
+                r.task_id = Some(t);
                 em.task_runs.push((t, r.param, r.capture, thread));
             } else {
                 // A run in a task of a scope of the maker (stage R0f).

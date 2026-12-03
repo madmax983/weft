@@ -63,17 +63,17 @@ fn the_part_view_checks_a_program_with_the_verdict_of_the_old_pipeline() {
     }
 }
 
-/// The part view finds no error, and the old pipeline rejects (a false
-/// W0312 at the call of `put3`, a third argument that points into `b`; the
-/// oracle runs the program to the end). The part view decides: in scope,
-/// no error.
+/// The part view keeps the alias check of the call of a copied callee
+/// (issue #166): `put3` (`mut(b)`) gets `&b` and `&b.n`, so the call is
+/// W0312, as in the old pipeline. Before the fix the part view lost it.
 #[test]
-fn the_part_view_decides_where_the_old_pipeline_rejects() {
-    let rel = "r0z6c/w2_alias_put_ok.wf";
-    let c = checked(rel, FactGen::Ir);
-    assert_eq!(fallback(&c), None, "{rel}");
-    assert!(errors(&c).is_empty(), "{rel}: {:?}", errors(&c));
-    let old = checked(rel, FactGen::Old);
-    let codes: Vec<String> = errors(&old).into_iter().map(|(x, _)| x).collect();
-    assert_eq!(codes, vec!["W0312".to_string()], "{rel}");
+fn the_part_view_keeps_the_alias_check_of_a_copied_callee() {
+    for rel in ["r0z6c/w2_alias_put_ok.wf", "r0z6c/w2_alias_put_bad.wf"] {
+        let c = checked(rel, FactGen::Ir);
+        assert_eq!(fallback(&c), None, "{rel}");
+        let old = checked(rel, FactGen::Old);
+        assert_eq!(errors(&c), errors(&old), "{rel}");
+        let codes: Vec<String> = errors(&c).into_iter().map(|(x, _)| x).collect();
+        assert_eq!(codes.first().map(String::as_str), Some("W0312"), "{rel}");
+    }
 }

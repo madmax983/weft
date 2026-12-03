@@ -1,0 +1,83 @@
+// Issues #156 and #157: a value of a caller changes a place that the callee
+// cannot name.
+//
+// #156: a callee changes (or reads) what a function value that it runs
+// gives back (`g().clear()`). That place is a place of the value, so the
+// caller changes the places that each value that it gives returns
+// (`Run::ret_changed`, `Run::ret_read`). Code of a caller lends what the
+// values that it gets give back, as it lends the places that it gets.
+//
+// #157: a callee gives a local that holds references into a parameter to a
+// run (`f(&[u])`). The places behind each position of the run
+// (`Run::held_by_arg`) are `Held(i)` of the value of the caller.
+//
+// The old pipeline misses each bad form. They fault at run time.
+
+fn clear_result(g: fn() -> &Vec<u64>) { g().clear() }
+
+fn read_result(g: fn() -> &Vec<u64>) { print(g().len()) }
+
+fn give_back(v: &Vec<u64>, x: &Vec<u64>, k: fn(fn() -> &Vec<u64>)) {
+    let a = v.get(0)
+    k(|| x)
+    print(a)
+}
+
+fn held(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) { let s0 = [u]; f(&s0) }
+
+fn result_bad() {
+    let w = [1, 2]
+    let a = w.get(0)
+    clear_result(|| &w)
+    print(a)   //~ W0301 old:
+}
+
+fn result_ok() {
+    let w = [1, 2]
+    let z = [3]
+    let a = z.get(0)
+    clear_result(|| &w)
+    print(a)
+}
+
+fn read_ok() {
+    let w = [1, 2]
+    let a = w.get(0)
+    read_result(|| &w)
+    print(a)
+}
+
+// `v` and `x` are one place, and the value clears what `|| x` gives back.
+fn give_back_bad() {
+    let w = [1, 2]
+    give_back(&w, &w, |g| g().clear())   //~ W0312 old:
+}
+
+fn give_back_ok() {
+    let w = [1, 2]
+    let z = [3]
+    give_back(&w, &z, |g| g().clear())
+}
+
+fn held_bad() {
+    let x = [3]
+    let e = &x[0]
+    held(&x, |sl| sl[0].clear())
+    print(e)   //~ W0301 old:
+}
+
+fn held_ok() {
+    let x = [3]
+    let e = &x[0]
+    held(&x, |sl| print(sl[0].len()))
+    print(e)
+}
+
+// `main` runs the clean forms, then one bad form: it reads a freed cell.
+fn main() {
+    result_ok()
+    read_ok()
+    give_back_ok()
+    held_ok()
+    held_bad()
+}

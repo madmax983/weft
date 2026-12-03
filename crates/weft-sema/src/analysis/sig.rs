@@ -271,6 +271,11 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         via_only: false,
                         via: Vec::new(),
                         handled: std::collections::BTreeSet::new(),
+                        kept: Vec::new(),
+                        ret_changed: false,
+                        ret_read: false,
+                        held_by_arg: None,
+                        by_arg: None,
                     },
                 );
             }
@@ -476,6 +481,11 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 via_only: false,
                 via: Vec::new(),
                 handled: std::collections::BTreeSet::new(),
+                kept: Vec::new(),
+                ret_changed: false,
+                ret_read: false,
+                held_by_arg: None,
+                by_arg: None,
             });
         }
     }
@@ -906,6 +916,12 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.during.clone(),
         (x.via_only, x.via.clone()),
         x.handled.clone(),
+        (
+            x.kept.len(),
+            x.by_arg.clone(),
+            (x.ret_changed, x.ret_read),
+            x.held_by_arg.clone(),
+        ),
     );
     // A must part (plan stage R0z O97B, part 1): an effect that a handler
     // serves around each run of both.
@@ -961,6 +977,29 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         }
     }
     x.args.sort();
+    for a in &r.kept {
+        if !x.kept.contains(a) {
+            x.kept.push(a.clone());
+        }
+    }
+    x.kept.sort();
+    x.ret_changed |= r.ret_changed;
+    x.ret_read |= r.ret_read;
+    x.held_by_arg = join_positions(x.held_by_arg.take(), r.held_by_arg.as_ref());
+    x.by_arg = match (x.by_arg.take(), &r.by_arg) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                for q in more {
+                    if !have.contains(q) {
+                        have.push(q.clone());
+                    }
+                }
+                have.sort();
+            }
+            Some(a)
+        }
+        _ => None,
+    };
     before
         != (
             (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
@@ -974,7 +1013,35 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.during.clone(),
             (x.via_only, x.via.clone()),
             x.handled.clone(),
+            (
+                x.kept.len(),
+                x.by_arg.clone(),
+                (x.ret_changed, x.ret_read),
+                x.held_by_arg.clone(),
+            ),
         )
+}
+
+/// Joins two lists of places by position (`Run::held_by_arg`): `None` if
+/// one is `None` or their lengths differ.
+fn join_positions(
+    x: Option<Vec<Vec<IPlace>>>,
+    r: Option<&Vec<Vec<IPlace>>>,
+) -> Option<Vec<Vec<IPlace>>> {
+    match (x, r) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                for q in more {
+                    if !have.contains(q) {
+                        have.push(q.clone());
+                    }
+                }
+                have.sort();
+            }
+            Some(a)
+        }
+        _ => None,
+    }
 }
 
 /// Joins the parts `via_only` and `via` of run `r` into run `x` (stage R0e

@@ -5582,6 +5582,43 @@ impl Inst<'_> {
             }
         }
         site.blocks.extend(blocks);
+        // The call keeps its checks against the callee (issue #166): the
+        // callee does not see that two of its arguments overlap (W0312). A
+        // call in the code of a copy is a call of the copied callee: the
+        // facts of that callee check it, with the places that the callee
+        // sees (its parameters are separate places).
+        // A copy of a closure body at a run of a closure value is the same
+        // (issue #170), if the value can be only that closure.
+        let nested = self.sites.contains_key(&(b, k)) || self.body_sites.contains_key(&b);
+        let closure = match what {
+            What::Closure(cid) => Some(cid),
+            What::Fn(_) | What::Dispatch => None,
+        };
+        // A `once` value that the copy moves first is not at the `Goto`
+        // any more: no record (a limit).
+        // A closure that captures a continuation (the copies of
+        // `instantiate_kont`) gets no record either: its σ needs the facts
+        // of the clause (stage F16), so the view would stop (a limit).
+        let kont_cap = closure.is_some_and(|cid| {
+            self.p.closures.get(cid.index()).is_some_and(|d| {
+                d.captures
+                    .iter()
+                    .any(|x| x.mode == weft_ir::CaptureMode::Kont)
+            })
+        });
+        let one = moved_to.is_none()
+            && !kont_cap
+            && plan
+                .as_ref()
+                .is_none_or(|r| r.also.is_empty() && r.slot.is_none());
+        if !nested && one {
+            self.p.copied_calls.push(weft_ir::CopiedCall {
+                body: b,
+                block: k,
+                call: call.kind,
+                closure,
+            });
+        }
         // A copy at a call inside a copy region is a part of the region: its
         // code runs with the handlers of the closure value of the region.
         let first = c.block_base;
