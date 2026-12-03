@@ -1,0 +1,6 @@
+// 171 probe (clean twin of a01): the two tasks only read `x` through the reference in `slot`.
+fn y(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) {
+    let slot = [u]
+    f(&slot)
+}
+fn main() { let x = [3]; scope { s => s.spawn(|| y(&x, |q| print(q[0].len()))); s.spawn(|| y(&x, |q| print(q[0].len()))); () } }

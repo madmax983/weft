@@ -1,0 +1,8 @@
+// 171 probe: #159 through `z`, which gives `y` its own `f` and forwards `h`.
+fn y(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [u]
+    let r = &slot
+    h(|| f(r))
+}
+fn z(u: &Vec<u64>, h: fn(fn())) { y(u, |q| q[0].push(1), h) }
+fn main() { let x = [3, 4, 5]; z(&x, |k| scope { s => s.spawn(k); s.spawn(k); () }) }
