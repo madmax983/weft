@@ -2769,9 +2769,11 @@ pub const fn goto(_em: &mut Em<'_>, _n: NodeId) -> R {
 
 /// The `Goto` of a call whose callee body got a copy.
 ///
-/// Issue #166, `weft_ir::CopiedCall`: the alias check of the call at node `n`
-/// (`crate::analysis::apply::copied_alias`), with the state `st` before it.
-/// The copy gives the other facts of the call.
+/// Issues #166 and #170, `weft_ir::CopiedCall`: the alias check of the call
+/// at node `n` (`crate::analysis::apply::copied_alias`), with the state `st`
+/// before it. The copy gives the other facts of the call. For a function item
+/// σ is that of a call of the item; for a closure value it is that of a run
+/// of the closure (`apply::closure_sigma`).
 ///
 /// # Errors
 ///
@@ -2780,28 +2782,43 @@ pub fn copied_call(em: &mut Em<'_>, n: NodeId, st: &State, block: weft_ir::Block
     use crate::analysis::apply;
     let p = em.p;
     let body = em.body;
-    let Some(TermKind::Call {
-        callee: weft_ir::Callee::Fn(f, targs),
-        args,
-        ..
-    }) = p.copied_call_at(body, block).map(|c| &c.call)
-    else {
+    let Some(rec) = p.copied_call_at(body, block) else {
+        return Ok(());
+    };
+    let TermKind::Call { callee, args, .. } = &rec.call else {
         return Ok(());
     };
     // A callee with no summary in this view (its body is only in the
     // copies): no check, as before the fix. A limit of issue #166.
-    let Ok(sum) = em.sums.get(*f).cloned() else {
+    let sum = match (callee, rec.closure) {
+        (weft_ir::Callee::Fn(f, _), None) => em.sums.get(*f).cloned(),
+        (weft_ir::Callee::Value(_), Some(c)) => em.sums.closure(c).cloned(),
+        _ => return Ok(()),
+    };
+    let Ok(sum) = sum else {
         return Ok(());
     };
-    let decl = p
-        .fns
-        .get(f.index())
-        .ok_or_else(|| AlphaError::BadPlace(format!("no function f{}", f.0)))?;
     let inst = transfer::run_inst(body, block);
-    let call = p.copied_call_at(body, block).map(|c| &c.call);
-    let local_ops = call.is_some_and(|t| super::frames::row_local(p, em.tys, em.sums, t));
+    let local_ops = super::frames::row_local(p, em.tys, em.sums, &rec.call);
     let (args_len, muts_len) = (em.facts.call_arg.len(), em.facts.call_mut.len());
-    let done = apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst).and_then(|mut s| {
+    let sigma = match (callee, rec.closure) {
+        (weft_ir::Callee::Fn(f, targs), _) => p
+            .fns
+            .get(f.index())
+            .ok_or_else(|| AlphaError::BadPlace(format!("no function f{}", f.0)))
+            .and_then(|decl| apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst)),
+        (weft_ir::Callee::Value(v), Some(c)) => apply::closure_sigma(
+            &mut em.cx(),
+            body,
+            st,
+            c,
+            (v, body),
+            transfer::Given::Args(args),
+            inst,
+        ),
+        (weft_ir::Callee::Value(_), None) => return Ok(()),
+    };
+    let done = sigma.and_then(|mut s| {
         s.local_ops = local_ops;
         apply::copied_alias(&mut em.cx(), n, &sum, &s)
     });
