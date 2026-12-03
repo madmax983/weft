@@ -23,7 +23,6 @@ use weft_sema::{analyze_source, Options};
 /// The options of the `ir` pipeline with the groups A to E on.
 fn abcde(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABCDE").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }

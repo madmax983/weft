@@ -13,7 +13,7 @@
 //! weft-gate oracle-run --base DIR --path PATH [--from K] [--runs K] [--limit-ms MS]
 //!                      [--max-steps N] [--max-memory MB] [--engine ast|ir] [--observe]
 //! weft-gate run --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
-//!               [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline] [--live-old]
+//!               [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline]
 //! weft-gate thir --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
 //!                [--repo DIR] [--probes DIR]
 //! weft-gate ir-build --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
@@ -21,7 +21,6 @@
 //! weft-gate engines --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
 //!                   [--max-steps N] [--max-memory MB] [--sample PERCENT] [--seed N]
 //!                   [--repo DIR] [--probes DIR]
-//! weft-gate sigdiff --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
 //!                   [--limit SECONDS] [--repo DIR] [--probes DIR]
 //! weft-gate sweep --n N --seed-base B [--generators gen3,gen4,mutate3,gen,sweep4]
 //!                 [--out DIR] [--report FILE] [--workers N] [--runs K] [--oracle-all]
@@ -77,8 +76,8 @@
 //! ledger `tests/gate/ledger.toml`, and writes the report (default
 //! `target/gate/report.md`). The exit code is 1 if the gate has a blocker. A
 //! cache with no verdict for a program (a stale key) is an error: run
-//! `oracle` first. One analysis of each program gives both records
-//! (`--facts=both`). `--groups` puts more construct groups on, for a preview
+//! `oracle` first. The `ir` pipeline checks each program; the `old` record
+//! comes from the baseline (plan stage R3 removed the old pipeline). `--groups` puts more construct groups on, for a preview
 //! report (plan §2.6); the report gives the coverage of each set.
 //!
 //! `run` also compares the old records with the baseline of the tier
@@ -87,8 +86,8 @@
 //! difference is a blocker. `--write-baseline` writes the old records to that
 //! file and does not compare them. Write a baseline with a release build: a
 //! debug build can give timeouts. On tier 1 the `old` records come from the
-//! committed baseline by default (the old pipeline does not run, Phase R
-//! removal); `--live-old` (and `--write-baseline`) runs the old pipeline. In tier 2 an `open` program with no ledger
+//! committed baseline. A program with no baseline record, or a changed one,
+//! gets a copy of its `ir` record. In tier 2 an `open` program with no ledger
 //! entry does not block (`weft_gate::report::Policy::for_tier`).
 //!
 //! `thir` runs test D0 (plan stage T3, `weft_gate::thir`) on each program of
@@ -118,18 +117,10 @@
 //! it. The exit code is 1 if a difference has no entry. Run it with a release
 //! build.
 //!
-//! `sigdiff` is the signature diff (plan stage F6, `weft_gate::sigdiff`): for
-//! each program of the tier in scope of the `ir` pipeline with the groups of
-//! `--groups`, it compares the `EffectSig` of each function that the `ir`
-//! pipeline infers with the one of the old inference. Each difference needs a
-//! ledger entry of class `sig`. It writes the report (default
-//! `target/gate/sigdiff-tier<N>.md`). The exit code is 1 if a difference has
-//! no entry or a program panics. Run it with a release build.
-//!
 //! `sweep` is the fresh sweep (plan stage C2, `weft_gate::sweep`): the
 //! generators of `tools/gate/gen` make `N` new programs (divided among the
 //! generators of `--generators`, default all five), with the seeds from `B`.
-//! The sweep checks each program with `--facts=ir` and runs the oracle with
+//! The sweep checks each program with the `ir` pipeline and runs the oracle with
 //! the `ir` engine on each program that the checker accepts (with
 //! `--oracle-all`, on each program), in the first `K` configurations of the
 //! oracle (default 3: the seeds 1, 2 and 3). It keeps each accepted program
@@ -178,7 +169,7 @@ const USAGE: &str = "usage:
   weft-gate fact-oracle --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N] [--limit SECONDS]
                         [--max-steps N] [--max-memory MB] [--repo DIR] [--probes DIR]
   weft-gate run --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
-                [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline] [--live-old]
+                [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline]
   weft-gate thir --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
                  [--repo DIR] [--probes DIR]
   weft-gate ir-build --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
@@ -186,7 +177,6 @@ const USAGE: &str = "usage:
   weft-gate engines --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
                     [--max-steps N] [--max-memory MB] [--sample PERCENT] [--seed N]
                     [--repo DIR] [--probes DIR]
-  weft-gate sigdiff --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
                     [--limit SECONDS] [--repo DIR] [--probes DIR]
   weft-gate sweep --n N --seed-base B [--generators gen3,gen4,mutate3,gen,sweep4]
                   [--out DIR] [--report FILE] [--workers N] [--runs K] [--oracle-all]
@@ -226,7 +216,6 @@ struct Flags {
     groups: Option<String>,
     report: Option<PathBuf>,
     write_baseline: bool,
-    live_old: bool,
     observe: bool,
     fact_oracle: bool,
     rejudge: bool,
@@ -273,7 +262,6 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
     let mut groups = None;
     let mut report = None;
     let mut write_baseline = false;
-    let mut live_old = false;
     let mut observe = false;
     let mut fact_oracle = false;
     let mut rejudge = false;
@@ -325,7 +313,6 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
             "--groups" => groups = Some(value()?.clone()),
             "--report" => report = Some(PathBuf::from(value()?)),
             "--write-baseline" => write_baseline = true,
-            "--live-old" => live_old = true,
             "--observe" => observe = true,
             "--fact-oracle" => fact_oracle = true,
             "--rejudge" => rejudge = true,
@@ -404,7 +391,6 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
         groups,
         report,
         write_baseline,
-        live_old,
         observe,
         fact_oracle,
         rejudge,
@@ -444,9 +430,6 @@ fn run(args: &[String]) -> Result<bool> {
     }
     if cmd == "engines" {
         return run_engines(&flags);
-    }
-    if cmd == "sigdiff" {
-        return run_sigdiff(&flags);
     }
     if cmd == "fact-oracle" {
         return run_fact_oracle(&flags);
@@ -558,7 +541,6 @@ fn run_gate(flags: &Flags) -> Result<bool> {
         limit: flags.limit.map_or(snapshot::LIMIT, Duration::from_secs),
         policy: report::Policy::for_tier(tier),
         baseline: !flags.write_baseline,
-        live_old: flags.live_old || flags.write_baseline,
     };
     let out = flags
         .report
@@ -709,56 +691,6 @@ fn run_ir_build(flags: &Flags) -> Result<bool> {
         "{} programs in {:.1} s; wrote {}",
         sum.programs,
         start.elapsed().as_secs_f64(),
-        out.display()
-    );
-    Ok(sum.holds())
-}
-
-/// `sigdiff`: the signature diff on the programs of the tier. Returns false
-/// if a difference has no ledger entry or a program panics.
-fn run_sigdiff(flags: &Flags) -> Result<bool> {
-    let tier = flags.tier.context("--tier is necessary")?;
-    let (m, base) = if tier == 1 {
-        (tier1(flags)?, flags.repo.clone())
-    } else {
-        let probes = flags.probes()?;
-        (tier2(&probes)?, probes)
-    };
-    let groups = groups_on(flags)?;
-    let workers = flags.workers.unwrap_or_else(|| {
-        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
-    });
-    let limit = flags.limit.map_or(snapshot::LIMIT, Duration::from_secs);
-    let out = flags.report.clone().unwrap_or_else(|| {
-        flags
-            .repo
-            .join(format!("target/gate/sigdiff-tier{tier}.md"))
-    });
-    let ledger = Ledger::read(&flags.repo.join(ledger::LEDGER))?;
-    snapshot::install_panic_hook();
-    let total = m.entries.len();
-    println!("sigdiff on {total} programs of tier {tier} with {workers} workers, groups {groups}");
-    let start = Instant::now();
-    let sum =
-        weft_gate::sigdiff::run(&base, m.entries, workers, limit, groups, &ledger, |ended| {
-            if ended % 2000 == 0 {
-                println!(
-                    "{ended} of {total} programs in {:.1} s",
-                    start.elapsed().as_secs_f64()
-                );
-            }
-        })?;
-    let text = sum.to_markdown(&format!("tier {tier}, groups {groups}"));
-    write_text(&out, &text)?;
-    println!(
-        "{} programs in {:.1} s: {} in scope, {} functions, {} same, {} differ, {} with no entry; wrote {}",
-        sum.programs,
-        start.elapsed().as_secs_f64(),
-        sum.in_scope,
-        sum.fns,
-        sum.same,
-        sum.fns.saturating_sub(sum.same),
-        sum.unledgered,
         out.display()
     );
     Ok(sum.holds())

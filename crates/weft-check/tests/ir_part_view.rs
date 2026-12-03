@@ -2,29 +2,25 @@
 //! check takes the facts of the copies of the callees and the dispatch of a
 //! field value (`weft_sema::factgen::Pending::part`). Its verdict is final:
 //! plan stage R0zrm removed the guard R-WERR, which kept the fallback of
-//! main where the view and the old pipeline did not agree.
+//! main where the view and the old pipeline did not agree. Plan stage R3
+//! removed the old pipeline.
 
 use std::fs;
 use std::path::Path;
 
 use weft_check::{check_source, Checked};
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 
-/// The check of the probe `rel` of `tests/gate/probes/fixes` with the
-/// pipeline `facts`.
-fn checked(rel: &str, facts: FactGen) -> Checked {
+/// The check of the probe `rel` of `tests/gate/probes/fixes`.
+fn checked(rel: &str) -> Checked {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/fixes")
         .join(rel);
     let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let opts = Options {
-        facts,
-        ..Options::from_markers(&src)
-    };
-    check_source(rel, &src, opts)
+    check_source(rel, &src, Options::from_markers(&src))
 }
 
-/// The reason of the fallback of `c`, if the old pipeline checks it.
+/// The reason of the fallback of `c`, if the checker refuses it.
 fn fallback(c: &Checked) -> Option<String> {
     c.analysis
         .ir_scope
@@ -42,9 +38,9 @@ fn errors(c: &Checked) -> Vec<(String, u32)> {
 }
 
 /// The rows of the census and the probes that the part view brings into
-/// scope: the check of the view gives the errors of the old pipeline.
+/// scope: a bad program gets an error, and a clean program gets none.
 #[test]
-fn the_part_view_checks_a_program_with_the_verdict_of_the_old_pipeline() {
+fn the_part_view_checks_a_program() {
     for rel in [
         "r0kb2/a03_put_fns_bad.wf",
         "r0kb2/a03_put_fns_ok.wf",
@@ -56,24 +52,20 @@ fn the_part_view_checks_a_program_with_the_verdict_of_the_old_pipeline() {
         "r0z6c/c10_plain_arm_runs_bad.wf",
         "r0z6c/c10_plain_arm_runs_ok.wf",
     ] {
-        let c = checked(rel, FactGen::Ir);
+        let c = checked(rel);
         assert_eq!(fallback(&c), None, "{rel}");
-        let old = checked(rel, FactGen::Old);
-        assert_eq!(errors(&c), errors(&old), "{rel}");
+        let bad = rel.ends_with("_bad.wf");
+        assert_eq!(!errors(&c).is_empty(), bad, "{rel}: {:?}", errors(&c));
     }
 }
 
-/// The part view finds no error, and the old pipeline rejects (a false
-/// W0312 at the call of `put3`, a third argument that points into `b`; the
-/// oracle runs the program to the end). The part view decides: in scope,
-/// no error.
+/// The part view finds no error (the old pipeline gave a false W0312 at
+/// the call of `put3`, a third argument that points into `b`; the oracle
+/// runs the program to the end). The part view decides: in scope, no error.
 #[test]
-fn the_part_view_decides_where_the_old_pipeline_rejects() {
+fn the_part_view_decides_where_the_old_pipeline_rejected() {
     let rel = "r0z6c/w2_alias_put_ok.wf";
-    let c = checked(rel, FactGen::Ir);
+    let c = checked(rel);
     assert_eq!(fallback(&c), None, "{rel}");
     assert!(errors(&c).is_empty(), "{rel}: {:?}", errors(&c));
-    let old = checked(rel, FactGen::Old);
-    let codes: Vec<String> = errors(&old).into_iter().map(|(x, _)| x).collect();
-    assert_eq!(codes, vec!["W0312".to_string()], "{rel}");
 }

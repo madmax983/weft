@@ -1,13 +1,13 @@
 //! Tests of the switch between the fact pipelines (plan stage F1): the
 //! construct groups of each body (`weft_sema::irbuild::scope`, plan §2.6), the
-//! scope of a program, the fallback to the old pipeline, `--facts=both`, and
-//! what the `ir` mode keeps of the old lowering (`docs/ir.md` 2.4).
+//! scope of a program, the refusal of a program out of scope (W0708), and
+//! the diagnostics that the `ir` pipeline keeps (`docs/ir.md` 2.4).
 
 use std::collections::BTreeSet;
 
 use weft_facts::FnFacts;
 use weft_sema::factgen::{Input, Unsupported};
-use weft_sema::{analyze_with_emit, prelude_unit, Analysis, FactGen, Group, Groups, Options, Unit};
+use weft_sema::{analyze_with_emit, prelude_unit, Analysis, Group, Groups, Options, Unit};
 use weft_syntax::diag::Code;
 use weft_syntax::parse_file;
 
@@ -25,21 +25,10 @@ fn units(src: &str) -> Vec<Unit> {
     ]
 }
 
-/// Options with the pipeline `facts` and the groups `on`.
-fn opts(facts: FactGen, on: Groups) -> Options {
+/// Options with the groups `on`.
+fn opts(on: Groups) -> Options {
     Options {
-        facts,
         ir_groups: on,
-        ..Options::default()
-    }
-}
-
-/// The default options with the old pipeline: a test that compares with
-/// the old pipeline names it, because the default is the `ir` pipeline from
-/// plan stage C3.
-fn old_options() -> Options {
-    Options {
-        facts: FactGen::Old,
         ..Options::default()
     }
 }
@@ -57,13 +46,13 @@ const fn empty(_: &Input<'_>, _: &mut [FnFacts]) -> Result<(), Unsupported> {
 }
 
 /// Analyzes `src` with the hook [`empty`] and every group on.
-fn analyze_empty(src: &str, facts: FactGen) -> Analysis {
-    analyze_with_emit(&units(src), opts(facts, Groups::ALL), empty)
+fn analyze_empty(src: &str) -> Analysis {
+    analyze_with_emit(&units(src), opts(Groups::ALL), empty)
 }
 
 /// The groups of each body of `src`, by name, as text.
 fn groups_of(src: &str) -> Vec<(String, String)> {
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("the ir pipeline gives a scope");
     a.bodies
         .iter()
@@ -176,7 +165,7 @@ fn the_scope_of_a_program_is_the_union_of_its_bodies() {
     let src = "fn a() -> u64 { let i = 0; while i < 3 { i += 1 }; i }
         fn b() -> u64 { let g = || 1; g() }
         test \"t\" { print(a() + b()) }";
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.expect("a scope");
     assert_eq!(scope.used.to_string(), "ABC");
     let names: Vec<String> = scope.bodies.iter().map(ToString::to_string).collect();
@@ -201,20 +190,6 @@ fn diags(a: &Analysis) -> Vec<String> {
         .collect();
     v.sort();
     v
-}
-
-/// The names and the fact counts of the bodies.
-fn shape(bodies: &[weft_sema::BodyFacts]) -> Vec<(String, usize, usize)> {
-    bodies
-        .iter()
-        .map(|b| {
-            (
-                b.facts.name.clone(),
-                b.facts.nodes.len(),
-                b.facts.cfg_edge.len(),
-            )
-        })
-        .collect()
 }
 
 const ESCAPE: &str = "effect Log { fn log(msg: String) }
@@ -243,36 +218,28 @@ fn plain(n: u64) -> u64 { n + 1 }
 ";
 
 #[test]
-fn the_old_pipeline_checks_a_program_out_of_scope_and_says_why() {
-    let old = analyze(ESCAPE, old_options());
-    assert!(old.ir_scope.is_none(), "the old pipeline computes no scope");
-    assert!(old.ir_facts.is_none());
+fn a_program_out_of_scope_says_why() {
     // No group is on.
-    let ir = analyze(ESCAPE, opts(FactGen::Ir, Groups::NONE));
+    let ir = analyze(ESCAPE, opts(Groups::NONE));
     let scope = ir.ir_scope.as_ref().expect("a scope");
     let why = scope.fallback.as_deref().expect("out of scope");
     assert!(why.contains("group A"), "{why}");
     assert!(!scope.in_scope());
-    assert_eq!(shape(&ir.bodies), shape(&old.bodies));
-    assert_eq!(diags(&ir), diags(&old));
     // Every group is on, but the fact generator does not support the
     // program.
-    let old = analyze(KONT, old_options());
-    let ir = analyze(KONT, opts(FactGen::Ir, Groups::ALL));
+    let ir = analyze(KONT, opts(Groups::ALL));
     let why = ir
         .ir_scope
         .as_ref()
         .and_then(|s| s.fallback.clone())
         .expect("out of scope");
     assert!(why.contains("fact generator"), "{why}");
-    assert_eq!(shape(&ir.bodies), shape(&old.bodies));
-    assert_eq!(diags(&ir), diags(&old));
 }
 
 #[test]
 fn a_group_that_is_off_keeps_the_program_out_of_scope_with_the_hook() {
     let src = "fn f() -> u64 { let g = || 1; g() }";
-    let a = analyze_with_emit(&units(src), opts(FactGen::Ir, Groups::of(Group::A)), empty);
+    let a = analyze_with_emit(&units(src), opts(Groups::of(Group::A)), empty);
     let why = a
         .ir_scope
         .as_ref()
@@ -282,49 +249,33 @@ fn a_group_that_is_off_keeps_the_program_out_of_scope_with_the_hook() {
 }
 
 #[test]
-fn the_ir_mode_keeps_only_the_typeck_diagnostics_of_the_old_lowering() {
-    let old = analyze(ESCAPE, old_options());
+fn the_ir_pipeline_keeps_only_the_typeck_diagnostics() {
     let codes = |a: &Analysis| -> BTreeSet<Code> { a.diags.iter().map(|d| d.code).collect() };
-    assert!(codes(&old).contains(&Code::W0313), "{:?}", codes(&old));
-    assert!(codes(&old).contains(&Code::W0101), "{:?}", codes(&old));
-    let ir = analyze_empty(ESCAPE, FactGen::Ir);
+    let ir = analyze_empty(ESCAPE);
     assert!(ir.ir_scope.as_ref().is_some_and(weft_sema::Scope::in_scope));
-    // W0313 of the old lowering goes away; W0101 of typeck stays.
+    // No W0313 of a lowering; W0101 of typeck stays.
     assert!(!codes(&ir).contains(&Code::W0313), "{:?}", codes(&ir));
     assert!(codes(&ir).contains(&Code::W0101), "{:?}", codes(&ir));
     // The facts are the facts of the emit: here none, with the names.
     let names: Vec<&str> = ir.bodies.iter().map(|b| b.facts.name.as_str()).collect();
     assert_eq!(names, ["as_result", "typo", "plain"]);
     assert!(ir.bodies.iter().all(|b| b.facts.nodes.is_empty()));
-    assert!(ir.ir_facts.is_none(), "the ir mode gives one fact set");
+    assert!(ir.ir_facts.is_none(), "the ir pipeline gives one fact set");
 }
 
+/// With a program that the fact generator does not support, the scope has
+/// the fallback. From plan stage R0z (rule G) it is pending too, and the `ir`
+/// facts hold the errors that do not need the body that stops: here the
+/// W0101 of `typo`, so the check rejects the program
+/// (`weft_check::check_analysis`).
 #[test]
-fn the_both_mode_gives_both_fact_sets() {
-    let old = analyze(ESCAPE, old_options());
-    let both = analyze_empty(ESCAPE, FactGen::Both);
-    assert_eq!(shape(&both.bodies), shape(&old.bodies));
-    assert_eq!(diags(&both), diags(&old));
-    let ir = both.ir_facts.as_ref().expect("the ir facts");
-    assert!(ir.bodies.iter().all(|b| b.facts.nodes.is_empty()));
-    assert!(!ir.diags.iter().any(|d| d.code == Code::W0313));
-    assert!(ir.diags.iter().any(|d| d.code == Code::W0101));
-    // With a program that the fact generator does not support, the scope
-    // has the fallback. From plan stage R0z (rule G) it is pending too, and
-    // the ir side holds the facts and the errors that do not need the body
-    // that stops: here the W0101 of `typo`, so the check rejects the
-    // program with the ir side (`weft_check::check_analysis`).
-    let stub = analyze(KONT, opts(FactGen::Both, Groups::ALL));
+fn a_body_that_stops_keeps_the_errors_of_rule_g() {
+    let stub = analyze(KONT, opts(Groups::ALL));
     let ir = stub.ir_facts.as_ref().expect("the ir facts of rule G");
     assert!(ir.diags.iter().any(|d| d.code == Code::W0101));
     let scope = stub.ir_scope.expect("a scope");
     assert!(scope.fallback.is_some());
     assert!(scope.pending.is_some());
-    // The ir view of the both mode is the analysis of the ir mode.
-    let view = both.clone().ir_view();
-    let ir_mode = analyze_empty(ESCAPE, FactGen::Ir);
-    assert_eq!(shape(&view.bodies), shape(&ir_mode.bodies));
-    assert_eq!(diags(&view), diags(&ir_mode));
 }
 
 #[test]
@@ -335,9 +286,7 @@ fn the_ir_mode_gives_the_w0315_of_the_builder() {
                 handle E { fn op() { resume(()) } } in { break }
             }
         }";
-    let old = analyze(src, old_options());
-    assert!(old.diags.iter().any(|d| d.code == Code::W0315));
-    let ir = analyze_empty(src, FactGen::Ir);
+    let ir = analyze_empty(src);
     let n = ir.diags.iter().filter(|d| d.code == Code::W0315).count();
     assert_eq!(n, 1, "{:?}", diags(&ir));
 }
@@ -391,98 +340,32 @@ fn the_ir_pipeline_fills_the_exports_of_the_interpreter() {
             c
         }
         fn neg(a: i32) -> i32 { -a }";
-    let old = analyze(src, old_options());
-    let want = exports(&old.bodies);
-    assert!(!want.0.is_empty() && !want.1.is_empty() && !want.2.is_empty());
-    let ir = analyze_empty(src, FactGen::Ir);
-    assert_eq!(exports(&ir.bodies), want);
-}
-
-/// The programs of the corpus with a capture of class `closure-copy`
-/// (`crates/weft-sema/tests/exports_parity.rs`): a closure body that copies a
-/// function value out of a capture. The old lowering moves the capture; the
-/// IR copies the function value.
-const CLOSURE_COPY: [&str; 2] = ["143_arg_roots.wf", "177_o3_5_field_closure_tasks.wf"];
-
-/// Each program of the corpus: the exports of the `ir` pipeline (with the hook)
-/// are the exports of the old lowering. The captures of function values that
-/// a closure body copies are the one expected difference (`closure-copy`,
-/// `crates/weft-sema/tests/exports_parity.rs`).
-#[test]
-fn the_exports_of_the_corpus_are_the_exports_of_the_old_lowering() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs");
-    let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .expect("the corpus")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
-        .collect();
-    files.sort();
-    let mut bad = Vec::new();
-    for f in &files {
-        let src = std::fs::read_to_string(f).expect("read");
-        let Ok(file) = parse_file(&src) else {
-            continue;
-        };
-        let us = vec![
-            prelude_unit().expect("the prelude"),
-            Unit {
-                name: String::new(),
-                file,
-                is_std: false,
-            },
-        ];
-        let a = analyze_with_emit(&us, opts(FactGen::Both, Groups::ALL), empty);
-        let Some(ir) = &a.ir_facts else {
-            bad.push(format!("{}: not in scope", f.display()));
-            continue;
-        };
-        let (old, new) = (exports(&a.bodies), exports(&ir.bodies));
-        if old.1 != new.1 || old.2 != new.2 {
-            bad.push(format!("{}: argument orders or integer types", f.display()));
-        }
-        // A capture that only one side moves. In a program of
-        // [`CLOSURE_COPY`] the old lowering moves more captures.
-        let copies = f
-            .file_name()
-            .is_some_and(|n| CLOSURE_COPY.contains(&n.to_string_lossy().as_ref()));
-        let diff: Vec<_> = if copies {
-            new.0.difference(&old.0).collect()
-        } else {
-            old.0.symmetric_difference(&new.0).collect()
-        };
-        if !diff.is_empty() {
-            bad.push(format!("{}: captures {diff:?}", f.display()));
-        }
-    }
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    let ir = analyze_empty(src);
+    let got = exports(&ir.bodies);
+    assert!(!got.0.is_empty() && !got.1.is_empty() && !got.2.is_empty());
 }
 
 #[test]
 fn with_no_group_on_no_program_is_in_scope() {
     // Each body has a type error: the bodies have no IR and use no group.
     let src = "fn f() -> u64 { true }\nfn g() -> u64 { nope }\n";
-    let a = analyze(src, opts(FactGen::Ir, Groups::NONE));
+    let a = analyze(src, opts(Groups::NONE));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert!(scope.used.is_empty());
     let why = scope.fallback.as_deref().expect("out of scope");
     assert!(why.contains("no construct group is on"), "{why}");
     // With a group on, the program is in scope: its diagnostics are those
     // of `typeck`.
-    let a = analyze(src, opts(FactGen::Ir, Groups::of(Group::A)));
+    let a = analyze(src, opts(Groups::of(Group::A)));
     assert!(a.ir_scope.as_ref().is_some_and(weft_sema::Scope::in_scope));
 }
 
 /// Plan stage C3: the `ir` pipeline is the default, with each construct
-/// group on. `--facts=old` stays behind its flag until plan stage R3.
+/// group on. Plan stage R3 removed the old pipeline.
 #[test]
 fn the_ir_pipeline_is_the_default() {
-    assert_eq!(Options::default().facts, FactGen::Ir);
-    assert_eq!(FactGen::default(), FactGen::Ir);
     let a = analyze(ESCAPE, Options::default());
     assert!(a.ir_scope.is_some(), "the ir pipeline computes a scope");
-    let old = analyze(ESCAPE, old_options());
-    assert!(old.ir_scope.is_none(), "the old pipeline computes no scope");
 }
 
 #[test]
@@ -493,10 +376,7 @@ fn each_group_is_on_by_default() {
     // F20 turns group F (type parameters) on (plan §2.6): the default
     // options put a program of each group in scope.
     assert_eq!(Options::default().ir_groups, Groups::ALL);
-    let o = Options {
-        facts: FactGen::Ir,
-        ..Options::default()
-    };
+    let o = Options::default();
     let a = analyze("fn main() { let x = 1; print(x) }\n", o);
     assert!(a.ir_scope.as_ref().is_some_and(weft_sema::Scope::in_scope));
     let a = analyze("fn main() { let i = 0; while i < 3 { i += 1 } }\n", o);
@@ -517,7 +397,7 @@ fn each_group_is_on_by_default() {
 /// The fallback note of `src` with the `ir` pipeline, group A and the fact
 /// generator of the pipeline.
 fn fallback_a(src: &str) -> Option<String> {
-    let a = analyze(src, opts(FactGen::Ir, Groups::of(Group::A)));
+    let a = analyze(src, opts(Groups::of(Group::A)));
     a.ir_scope.and_then(|s| s.fallback)
 }
 
@@ -554,7 +434,7 @@ fn a_variant_payload_of_no_field_or_of_more_fields_is_w0121() {
     ];
     for src in cases {
         assert_eq!(fallback_a(src), None, "{src}");
-        let a = analyze(src, opts(FactGen::Ir, Groups::of(Group::A)));
+        let a = analyze(src, opts(Groups::of(Group::A)));
         assert!(
             a.diags.iter().any(|d| d.code == Code::W0121),
             "{src}: {:?}",
@@ -792,20 +672,15 @@ fn a_loop_that_builds_a_recursive_value_ends() {
 fn a_construct_with_no_full_facts_keeps_both_views_for_the_check() {
     // Stage R0g: a `resume` in a closure has no full facts. The program is
     // pending: the scope names the reason, and the analysis keeps the facts
-    // of the old lowering and those of the `ir` pipeline, also in the `ir`
-    // mode. `weft_check::check_analysis` decides.
+    // of the `ir` pipeline apart. `weft_check::check_analysis` decides.
     let src = "effect Ask { fn ask() -> u64 }
         fn kont() -> u64 { handle Ask { fn ask() { let k = || resume(1); k() } } in ask() }";
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(scope.fallback, None);
     let p = scope.pending.as_ref().expect("pending");
     assert!(p.reason.contains("captured continuation"), "{}", p.reason);
-    assert!(p.ir_view);
-    assert!(a.ir_facts.is_some(), "both views");
-    let both = analyze(src, opts(FactGen::Both, Groups::ALL));
-    let p = both.ir_scope.and_then(|s| s.pending).expect("pending");
-    assert!(!p.ir_view);
+    assert!(a.ir_facts.is_some(), "the ir facts");
 }
 
 #[test]
@@ -889,7 +764,7 @@ fn the_task_fallbacks_are_pending() {
         ),
     ];
     for (src, reason) in pending {
-        let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+        let a = analyze(src, opts(Groups::ALL));
         let scope = a.ir_scope.as_ref().expect("a scope");
         assert_eq!(scope.fallback, None, "{src}");
         let p = scope.pending.as_ref().expect("pending");
@@ -898,7 +773,7 @@ fn the_task_fallbacks_are_pending() {
     // Stage R0z Z9c-B: the call of `f` in `j04_value_ok` runs the capture
     // `g` of `f` as a task at its late slot (part 1): full facts.
     let src = include_str!("../../../tests/gate/probes/fixes/r0j/j04_value_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (scope.fallback.as_deref(), scope.pending.is_some()),
@@ -908,7 +783,7 @@ fn the_task_fallbacks_are_pending() {
     // window of the task (one before the spawn, one after the `join`): the
     // program has full facts.
     let src = include_str!("../../../tests/gate/probes/fixes/r0j/j02_late_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (scope.fallback.as_deref(), scope.pending.is_some()),
@@ -919,7 +794,7 @@ fn the_task_fallbacks_are_pending() {
     // variable are in `main` before the scope (out of the window of the
     // task): the program has full facts.
     let src = include_str!("../../../tests/gate/probes/fixes/r0kd2/s4_spawn_in_closure_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (scope.fallback.as_deref(), scope.pending.is_some()),
@@ -930,20 +805,20 @@ fn the_task_fallbacks_are_pending() {
     // code of a caller that runs a value of the body (`j01_again_ok`) keeps
     // the rule of R0j (R-CODE, review round 3).
     let src = include_str!("../../../tests/gate/probes/fixes/r0z9a/e02_twice_once_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (scope.fallback.as_deref(), scope.pending.is_some()),
         (None, false)
     );
     let src = include_str!("../../../tests/gate/probes/fixes/r0j/j01_again_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert!(scope.pending.is_some(), "j01_again_ok");
     // A spawn on one of two nested scopes has full facts: the task ends at
     // the outer scope (`SiteScope::end`).
     let src = include_str!("../../../tests/gate/probes/fixes/r0j/j06_unowned_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (scope.fallback.as_deref(), scope.pending.is_some()),
@@ -955,7 +830,7 @@ fn the_task_fallbacks_are_pending() {
     // and `main` applies it at its item slot: full facts (before Z9c-C the
     // program stayed with the old pipeline, `TASK_RUN`).
     let src = include_str!("../../../tests/gate/probes/fixes/r0j/j07_run_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (scope.fallback.as_deref(), scope.pending.is_some()),
@@ -965,7 +840,7 @@ fn the_task_fallbacks_are_pending() {
     // that `run2` gives it, and the call has a nested slot for it: full
     // facts (before Z9d the program stayed with the old pipeline).
     let src = include_str!("../../../tests/gate/probes/fixes/r0j/j03_nested_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (scope.fallback.as_deref(), scope.pending.is_some()),
@@ -979,7 +854,7 @@ fn the_task_fallbacks_are_pending() {
     // runs, but the plain run of the field is quiet and ends before the
     // scope, so the two keys do not make the task run `many`.
     let src = include_str!("../../../tests/gate/probes/fixes/r0z9d/n08_apply_cap_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (
@@ -989,7 +864,7 @@ fn the_task_fallbacks_are_pending() {
         (None, false)
     );
     let src = include_str!("../../../tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_ok.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert_eq!(
         (
@@ -1001,7 +876,7 @@ fn the_task_fallbacks_are_pending() {
     // The plain run in the scope, while the task runs, keeps the reason
     // (R-NBUSY: the run is in `TaskHow::with` of the task run).
     let src = include_str!("../../../tests/gate/probes/fixes/r0znref/n16_struct_fn_call_h_bad.wf");
-    let a = analyze(src, opts(FactGen::Ir, Groups::ALL));
+    let a = analyze(src, opts(Groups::ALL));
     let scope = a.ir_scope.as_ref().expect("a scope");
     let p = scope.pending.as_ref().expect("pending");
     assert!(p.reason.contains("with no nested slot"), "{}", p.reason);

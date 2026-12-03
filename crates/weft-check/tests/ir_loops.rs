@@ -15,7 +15,6 @@ use weft_sema::{analyze_source, factgen, irbuild, Options};
 /// The options of the `ir` pipeline with the groups A and B on.
 fn ab(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("AB").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }

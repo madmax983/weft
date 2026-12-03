@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::check_analysis;
-use weft_sema::{analyze_source, FactGen, Options};
+use weft_sema::{analyze_source, Options};
 
 /// The text of file `rel` of the repository.
 fn read(rel: &str) -> String {
@@ -26,10 +26,7 @@ fn read(rel: &str) -> String {
 /// The codes of the errors of `src` with the `ir` pipeline, in their order,
 /// and the fallback.
 fn result(src: &str) -> (Vec<String>, Option<String>) {
-    let opts = Options {
-        facts: FactGen::Ir,
-        ..Options::from_markers(src)
-    };
+    let opts = Options::from_markers(src);
     let a = analyze_source(src, opts).unwrap_or_else(|d| panic!("parse: {}", d.message));
     let c = check_analysis(a, &[]);
     let fallback = c

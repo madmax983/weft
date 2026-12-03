@@ -22,7 +22,6 @@ use weft_sema::{analyze_source, Options};
 /// The options of the `ir` pipeline with all groups on.
 fn all_groups(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::ALL,
         ..Options::from_markers(src)
     }

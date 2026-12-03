@@ -1020,10 +1020,9 @@ fn a_place_of_a_summary_is_cut_at_eight_steps() {
 
 // ------------------------------------------ summaries of bodies (F6)
 
-/// The analysis of `src` with both pipelines and group A on.
-fn both_a(src: &str) -> weft_sema::Analysis {
+/// The analysis of `src` with group A on.
+fn group_a(src: &str) -> weft_sema::Analysis {
     let opts = weft_sema::Options {
-        facts: weft_sema::FactGen::Both,
         ir_groups: weft_sema::Groups::parse("A").unwrap_or(weft_sema::Groups::NONE),
         ..weft_sema::Options::default()
     };
@@ -1037,23 +1036,6 @@ fn sema_fn(a: &weft_sema::Analysis, name: &str) -> weft_sema::FnId {
         .fn_ids()
         .find(|&f| a.program.fns[f].name == name)
         .unwrap_or_else(|| panic!("no function `{name}`"))
-}
-
-/// A signature as the gate compares it: each part, and each `mut` place with
-/// no text.
-fn sig_key(e: &weft_sema::program::EffectSig) -> String {
-    let mut c = e.clone();
-    for m in &mut c.muts {
-        m.text.clear();
-        for s in &mut m.steps {
-            if let weft_sema::program::SigStep::Step(_, t) = s {
-                t.clear();
-            }
-        }
-    }
-    c.muts
-        .sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
-    format!("{c:?}")
 }
 
 /// A recursive pair: `ping` and `pong` call each other; only `pong` changes
@@ -1079,7 +1061,7 @@ fn pong(v: &Vec<u64>, n: u64) {
 #[test]
 fn a_recursive_pair_of_functions_reaches_a_fixpoint() {
     use weft_sema::analysis::summary::{IPlace, IRoot};
-    let a = both_a(PAIR);
+    let a = group_a(PAIR);
     let b = weft_sema::irbuild::build(&a);
     let inf = weft_sema::analysis::callgraph::infer(&a, &b, None);
     assert!(inf.diags.is_empty(), "{:?}", inf.diags);
@@ -1107,16 +1089,6 @@ fn a_recursive_pair_of_functions_reaches_a_fixpoint() {
     // The pair needs more than one round for each function: the first
     // round of `ping` sees an empty summary of `pong`.
     assert!(inf.rounds > 2, "{} rounds", inf.rounds);
-    // The `EffectSig` of each function is the one of the old inference.
-    let ir = a.ir_facts.as_ref().expect("the program is in scope");
-    for name in ["ping", "pong"] {
-        let f = sema_fn(&a, name);
-        assert_eq!(
-            sig_key(&ir.sigs[f.index()].effects),
-            sig_key(&a.sigs[f.index()].effects),
-            "`{name}`"
-        );
-    }
 }
 
 #[test]
@@ -1158,7 +1130,7 @@ fn a_row_only_grows() {
 
 #[test]
 fn the_guard_w0706_stops_a_fixpoint_that_grows_past_its_limit() {
-    let a = both_a(PAIR);
+    let a = group_a(PAIR);
     let b = weft_sema::irbuild::build(&a);
     let inf = weft_sema::analysis::callgraph::infer(&a, &b, Some(0));
     let mut codes: Vec<String> = inf
@@ -1177,7 +1149,7 @@ const OPRES: &str = include_str!("../../../tests/gate/probes/ir/work/map/opres.w
 
 #[test]
 fn a_perform_through_the_row_points_into_the_arguments_and_the_callers() {
-    let a = both_a(OPRES);
+    let a = group_a(OPRES);
     let b = weft_sema::irbuild::build(&a);
     let i = b
         .entries
@@ -1246,17 +1218,12 @@ fn main() {
     print(v.len())
 }
 ";
-    let a = both_a(src);
+    let a = group_a(src);
     let scope = a.ir_scope.as_ref().expect("a scope");
     assert!(scope.in_scope(), "{:?}", scope.fallback);
-    let ir = a.ir_facts.as_ref().expect("the facts of the ir pipeline");
     let f = sema_fn(&a, "grow");
-    assert_eq!(ir.sigs[f.index()].effects.muts.len(), 1);
-    assert_eq!(ir.sigs[f.index()].effects.muts[0].text, "v");
-    assert_eq!(
-        sig_key(&ir.sigs[f.index()].effects),
-        sig_key(&a.sigs[f.index()].effects)
-    );
+    assert_eq!(a.sigs[f.index()].effects.muts.len(), 1);
+    assert_eq!(a.sigs[f.index()].effects.muts[0].text, "v");
 }
 
 #[test]
@@ -1269,104 +1236,38 @@ pub fn tell(v: &Vec<u64>) {
 }
 ";
     let mut opts = weft_sema::Options::from_markers("// weft: library\n");
-    opts.facts = weft_sema::FactGen::Both;
     opts.ir_groups = weft_sema::Groups::parse("A").unwrap_or(weft_sema::Groups::NONE);
     let a = weft_sema::analyze_source(src, opts)
         .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
-    let ir = a.ir_facts.as_ref().expect("the program is in scope");
-    let msg = |ds: &[weft_syntax::diag::Diagnostic]| -> Vec<String> {
-        ds.iter()
-            .filter(|d| format!("{:?}", d.code) == "W0701")
-            .map(|d| d.message.clone())
-            .collect()
-    };
-    let old = msg(&a.diags);
-    assert_eq!(old.len(), 1, "{:?}", a.diags);
-    assert_eq!(msg(&ir.diags), old);
+    assert!(a.ir_scope.as_ref().is_some_and(weft_sema::Scope::in_scope));
+    let n = a
+        .diags
+        .iter()
+        .filter(|d| format!("{:?}", d.code) == "W0701")
+        .count();
+    assert_eq!(n, 1, "{:?}", a.diags);
 }
 
 #[test]
-fn the_effect_sig_of_each_corpus_function_of_group_a_is_the_one_of_the_old_inference() {
-    // The signature diff of the gate (`weft-gate sigdiff`, class `sig` of
-    // the ledger) on the corpus: no difference.
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs");
-    let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .map(|d| {
-            d.filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|x| x == "wf"))
-                .collect()
-        })
-        .unwrap_or_default();
-    files.sort();
-    let (mut programs, mut fns) = (0usize, 0usize);
-    let mut bad = Vec::new();
-    for f in &files {
-        let Ok(src) = std::fs::read_to_string(f) else {
-            continue;
-        };
-        let mut opts = weft_sema::Options::from_markers(&src);
-        opts.facts = weft_sema::FactGen::Both;
-        opts.ir_groups = weft_sema::Groups::parse("A").unwrap_or(weft_sema::Groups::NONE);
-        let Ok(a) = weft_sema::analyze_source(&src, opts) else {
-            continue;
-        };
-        let Some(ir) = a.ir_facts.as_ref() else {
-            continue;
-        };
-        programs += 1;
-        for g in a.program.fn_ids() {
-            let def = &a.program.fns[g];
-            // A function whose body has no IR has the worst case of its
-            // declaration (plan stage R0i), as `weft-gate sigdiff` says.
-            if def.is_std || def.decl.body.is_none() || ir.no_ir.contains(&g) {
-                continue;
-            }
-            fns += 1;
-            let (old, new) = (&a.sigs[g.index()].effects, &ir.sigs[g.index()].effects);
-            let same_text = old.muts.iter().map(|m| &m.text).collect::<BTreeSet<_>>()
-                == new.muts.iter().map(|m| &m.text).collect::<BTreeSet<_>>();
-            if sig_key(old) != sig_key(new) || !same_text {
-                bad.push(format!("{}: `{}`", f.display(), def.path));
-            }
-        }
-    }
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
-    assert!(
-        programs >= 10 && fns >= 40,
-        "{programs} programs, {fns} functions"
-    );
-}
-
-#[test]
-fn a_change_of_a_by_value_parameter_is_in_the_row_as_the_old_inference_says() {
-    // `tests/gate/probes/partb/p/bv.wf`: the old inference names a change of
-    // a by-value parameter with no reference in the row (`mut(v)`), so W0701
-    // asks for it. The `EffectSig` of the summary is the same.
+fn a_change_of_a_by_value_parameter_is_in_the_row() {
+    // `tests/gate/probes/partb/p/bv.wf`: the summary names a change of a
+    // by-value parameter with no reference in the row (`mut(v)`), so W0701
+    // asks for it.
     let src = "pub fn f(v: Vec<u64>) { v.push(1) }
 fn k(v: Vec<u64>) { v.push(1) }
 fn m(v: Vec<u64>) { k(v) }
 ";
-    let a = both_a(src);
-    let ir = a.ir_facts.as_ref().expect("the program is in scope");
-    for name in ["f", "k", "m"] {
-        let f = sema_fn(&a, name);
-        assert_eq!(
-            sig_key(&ir.sigs[f.index()].effects),
-            sig_key(&a.sigs[f.index()].effects),
-            "`{name}`"
-        );
-    }
-    assert_eq!(ir.sigs[sema_fn(&a, "k").index()].effects.muts.len(), 1);
-    assert!(ir.sigs[sema_fn(&a, "m").index()].effects.muts.is_empty());
+    let a = group_a(src);
+    assert!(a.ir_scope.as_ref().is_some_and(weft_sema::Scope::in_scope));
+    assert_eq!(a.sigs[sema_fn(&a, "k").index()].effects.muts.len(), 1);
+    assert!(a.sigs[sema_fn(&a, "m").index()].effects.muts.is_empty());
     let w0701 = |ds: &[weft_syntax::diag::Diagnostic]| {
         ds.iter()
             .filter(|d| format!("{:?}", d.code) == "W0701")
             .map(|d| d.message.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(w0701(&ir.diags), w0701(&a.diags));
-    assert_eq!(w0701(&ir.diags).len(), 1);
+    assert_eq!(w0701(&a.diags).len(), 1);
 }
 
 /// The W0118 lines "calls a function value that it does not know" of each
@@ -4658,10 +4559,7 @@ mod r0z9a {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/gate/probes/fixes/r0z9a/e02_twice_once_ok.wf");
         let src = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         // The `ir` view: the facts of the IR are the facts of the bodies.
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
@@ -4682,10 +4580,7 @@ mod r0z9a {
             .join("../../tests/gate/probes/fixes/r0z9a")
             .join(path);
         let src = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
         assert!(a.ir_scope.as_ref().is_some_and(weft_sema::Scope::in_scope));
@@ -4876,10 +4771,7 @@ mod r0z9c {
             .join("../../tests/gate/probes/fixes/r0z9c")
             .join(name);
         let src = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{name}: the source does not parse: {}", d.message));
         assert!(
@@ -5079,10 +4971,7 @@ mod r0z9cb {
             .join("../../tests/gate/probes")
             .join(path);
         let src = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
@@ -5436,10 +5325,7 @@ mod r0z9cc {
     /// pipeline.
     fn analysis(path: &str) -> weft_sema::Analysis {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
@@ -5557,10 +5443,7 @@ mod r0z9cc {
     /// The reasons of the program `path` (`check --reasons`).
     fn reasons(path: &str) -> Vec<String> {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Old,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
@@ -5694,10 +5577,7 @@ mod r0z9d {
     /// pipeline.
     fn analysis(path: &str) -> weft_sema::Analysis {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
@@ -5746,10 +5626,7 @@ mod r0z9d {
     /// The reasons of the program `path` (`check --reasons`).
     fn reasons(path: &str) -> Vec<String> {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Old,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
@@ -5903,10 +5780,7 @@ mod r0znref {
     /// pipeline.
     fn analysis(path: &str) -> weft_sema::Analysis {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
@@ -5947,10 +5821,7 @@ mod r0znref {
     /// --reasons`).
     fn keeps_the_reason(path: &str) -> bool {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Old,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
@@ -6177,10 +6048,7 @@ mod r0z10 {
     /// pipeline.
     fn analysis(path: &str) -> weft_sema::Analysis {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
@@ -6427,10 +6295,7 @@ mod r0z4b {
     /// program).
     fn facts_of(path: &str) -> FnFacts {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         let copy = a
@@ -6681,10 +6546,7 @@ mod r0z4pb {
     /// program).
     fn facts_of(path: &str) -> FnFacts {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         let copy = a
@@ -6852,19 +6714,16 @@ mod r0zc16 {
         std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
     }
 
-    /// The analysis of the probe `path` with the fact pipeline `facts`.
-    fn analysis(path: &str, facts: weft_sema::FactGen) -> weft_sema::Analysis {
+    /// The analysis of the probe `path`.
+    fn analysis(path: &str) -> weft_sema::Analysis {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
     /// The IR of the probe `path`.
     fn built(path: &str) -> (weft_sema::Analysis, Built) {
-        let a = analysis(path, weft_sema::FactGen::Old);
+        let a = analysis(path);
         let b = weft_sema::irbuild::build(&a);
         (a, b)
     }
@@ -7122,10 +6981,7 @@ mod r0zc16 {
     /// The reasons of the program `path` (`check --reasons`).
     fn reasons(path: &str) -> Vec<String> {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Old,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
@@ -7136,7 +6992,7 @@ mod r0zc16 {
     /// probe `path`.
     fn users(path: &str) -> (bool, bool, bool) {
         // `factgen::run`: the pending record of the scope has the view.
-        let a = analysis(path, weft_sema::FactGen::Ir);
+        let a = analysis(path);
         let run = a
             .ir_scope
             .as_ref()
@@ -7196,7 +7052,7 @@ mod r0zc16 {
     #[test]
     fn a_program_in_scope_does_not_get_the_view() {
         let path = "fixes/r0zc16/z01_in_scope_nested_known_ok.wf";
-        let a = analysis(path, weft_sema::FactGen::Ir);
+        let a = analysis(path);
         let s = a.ir_scope.expect("a scope");
         assert_eq!((s.fallback, s.pending), (None, None));
         let (a2, b) = built(path);
@@ -7213,7 +7069,7 @@ mod r0zc16 {
     #[test]
     fn the_scope_keeps_the_fallback_until_the_check_decides() {
         let path = "fixes/r0kb1/c16_c2_nested_ok.wf";
-        let a = analysis(path, weft_sema::FactGen::Ir);
+        let a = analysis(path);
         let s = a.ir_scope.expect("a scope");
         let why = s.fallback.expect("a fallback");
         assert!(why.contains("with the copies of the callees"), "{why}");
@@ -7244,20 +7100,14 @@ mod r0zc10 {
     /// pipeline.
     fn analysis(path: &str) -> weft_sema::Analysis {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
     /// The reasons of the program `path` (`check --reasons`).
     fn reasons(path: &str) -> Vec<String> {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Old,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
@@ -7662,10 +7512,7 @@ mod r0zq01 {
     /// with the facts of the `ir` pipeline.
     fn check(path: &str) -> (Option<String>, Option<String>) {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         let s = a.ir_scope.expect("a scope");
@@ -7859,19 +7706,16 @@ mod r0z6c {
         std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
     }
 
-    /// The analysis of the probe `path` with the fact pipeline `facts`.
-    fn analysis(path: &str, facts: weft_sema::FactGen) -> weft_sema::Analysis {
+    /// The analysis of the probe `path`.
+    fn analysis(path: &str) -> weft_sema::Analysis {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         weft_sema::analyze_source(&src, opts).unwrap_or_else(|d| panic!("{path}: {}", d.message))
     }
 
     /// The IR of the probe `path`.
     fn built(path: &str) -> (weft_sema::Analysis, Built) {
-        let a = analysis(path, weft_sema::FactGen::Old);
+        let a = analysis(path);
         let b = weft_sema::irbuild::build(&a);
         (a, b)
     }
@@ -7959,10 +7803,7 @@ mod r0z6c {
     /// The reasons of the program `path` (`check --reasons`).
     fn reasons(path: &str) -> Vec<String> {
         let src = source(path);
-        let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Old,
-            ..weft_sema::Options::from_markers(&src)
-        };
+        let opts = weft_sema::Options::from_markers(&src);
         let a = weft_sema::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("{path}: {}", d.message));
         weft_sema::factgen::reasons(&a, opts.ir_groups, opts.no_runtime)
@@ -7974,7 +7815,7 @@ mod r0z6c {
     fn users(path: &str) -> (bool, bool, bool) {
         // `factgen::run`: the pending record of the scope has the facts of
         // the part view (the check applies the guard R-WERR to them).
-        let a = analysis(path, weft_sema::FactGen::Ir);
+        let a = analysis(path);
         let run = a
             .ir_scope
             .as_ref()
@@ -8028,7 +7869,7 @@ mod r0z6c {
             "n2_ref_op_live_bad.wf",
         ] {
             let path = format!("fixes/r0z6c/{name}");
-            let a = analysis(&path, weft_sema::FactGen::Ir);
+            let a = analysis(&path);
             let s = a.ir_scope.as_ref().expect("a scope");
             assert_eq!((&s.fallback, &s.pending), (&None, &None), "{path}");
             let (a2, b) = built(&path);

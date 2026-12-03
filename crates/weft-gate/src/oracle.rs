@@ -666,12 +666,8 @@ pub fn run_configs(
             return;
         }
     };
-    // The run is `--unchecked`, so the verdict does not depend on the fact
-    // pipeline. Name the old pipeline, as before plan stage C3, so that the
-    // exports of the AST engine (`by_value`, `arg_order`, `int_ops`) and the
-    // verdicts of the cache do not change with the default.
+    // The run is `--unchecked`, so the verdict does not depend on the facts.
     let opts = weft_sema::Options {
-        facts: weft_sema::FactGen::Old,
         ..pkg.options(Profile::default())
     };
     let analysis = weft_sema::analyze(&pkg.units, opts);
@@ -966,10 +962,7 @@ pub fn run_fact_configs(
             return;
         }
     };
-    let mut opts = weft_sema::Options {
-        facts: weft_sema::FactGen::Both,
-        ..pkg.options(Profile::default())
-    };
+    let mut opts = pkg.options(Profile::default());
     if let Some(g) = groups {
         opts.ir_groups = g;
     }
@@ -982,12 +975,12 @@ pub fn run_fact_configs(
         .and_then(|s| s.fallback.clone());
     // A program that the `ir` pipeline refuses (W0708, ADR 0016) has no
     // full facts: it is out of scope.
-    let Some(ir) = checked.ir.as_deref().filter(|ir| !ir.refused()) else {
+    if checked.refused() {
         let why = fallback.unwrap_or_else(|| "no scope".to_string());
         emit(Step::NotRunnable(format!("{FACT_SKIP}out of scope: {why}")));
         return;
-    };
-    if !ir.ok() {
+    }
+    if !checked.ok() {
         emit(Step::NotRunnable(format!(
             "{FACT_SKIP}the ir pipeline rejects it"
         )));
