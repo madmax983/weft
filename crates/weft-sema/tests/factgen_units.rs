@@ -1237,7 +1237,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // (stage F8d, `docs/ir.md` 6.3).
         // The `Copy` node of a `handle` whose clauses can run more than once
         // (plan stages F15, F16): `Post` runs again after it.
-        "live" | "handle copy" => (&["cfg_edge", "rebound_at"], &[]),
+        // `PostValue` of a `handle` (issue #198): its value binds again after
+        // the code of the clauses after `resume`.
+        "live" | "handle copy" | "handle post value" => (&["cfg_edge", "rebound_at"], &[]),
         // A `once` closure that one call gets two times (`once_twice`): the
         // first node moves it, and the second one uses it (issue #136).
         "moved twice" => (&["cfg_edge", "moved_at", "uses"], &[]),
@@ -1507,9 +1509,6 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // later `resume` of a `multi` clause runs the handled body again
         // there: the values outside it are spared (plan stage F16).
         "handle post" => (&CLAUSE_PART, &[]),
-        // `PostValue` (issue #198): the value of the `handle` binds again
-        // after the code of the clauses after `resume`.
-        "handle post value" => (&["cfg_edge", "rebound_at"], &[]),
         // The `Copy` node of a node that a `multi` resume runs again (plan
         // stage F16): the locals of the copied frames get new values, a call
         // runs the code of its callee after the perform again, and the
