@@ -447,7 +447,7 @@ pub fn ir_oracle_verdict(repo: &Path, repro: &str) -> Result<OracleVerdict, Stri
         })
 }
 
-/// The `ir` pipeline of the analysis (`--facts=ir`, stage F1), with the
+/// The `ir` pipeline of the analysis (stage F1), with the
 /// construct groups `on`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FactPipeline {
@@ -496,7 +496,6 @@ impl IrPipeline for FactPipeline {
             Err(e) => return Err(format!("{e:#}")),
         };
         let opts = weft_sema::Options {
-            facts: weft_sema::FactGen::Ir,
             ir_groups: self.on,
             ..pkg.options(weft_cli::package::Profile::default())
         };

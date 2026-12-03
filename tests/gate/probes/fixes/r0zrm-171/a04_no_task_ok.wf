@@ -1,0 +1,7 @@
+// 171 probe: clean twin of a04: no task; `main` reads `x` after the call.
+fn y(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [u]
+    let r = &slot
+    h(|| f(r))
+}
+fn main() { let x = [3]; y(&x, |q| q[0].push(9), |k| k()); print(x.len()) }

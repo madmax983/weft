@@ -181,6 +181,21 @@ pub fn summarize(
         })
     };
     let mut runs = runs_of(ir, fv.runs, false, &run_place, ir.body(entry));
+    // A run that gets a place of the frame reaches what the references
+    // there point into (issue #171): the part `frame_held`.
+    for (r, _) in fv.runs {
+        if r.capture
+            || !r
+                .places
+                .iter()
+                .any(|&q| place(q).is_none() && run_place(q).is_some())
+        {
+            continue;
+        }
+        changed
+            .frame_held
+            .extend(r.deep.iter().filter_map(|&q| place(q)));
+    }
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }
@@ -418,6 +433,9 @@ fn apply_hows(
             continue;
         };
         r.task = true;
+        // A task of the body that is no run of the value by its own code
+        // (issue #165).
+        r.self_via &= h.self_via;
         r.how.thread |= h.thread;
         r.how.twice |= h.twice;
         r.how.with.extend(h.with.iter().copied());
@@ -738,6 +756,7 @@ fn runs_of(
             during: super::summary::Wait::default(),
             via_only: r.via_only,
             via,
+            self_via: r.self_via || !r.task,
             // A run in a task runs with the handlers of another stack (plan
             // stage R0z O97B, part 1).
             handled: if r.task || r.in_task {

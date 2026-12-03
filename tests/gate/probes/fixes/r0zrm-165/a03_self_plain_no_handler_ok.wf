@@ -1,0 +1,6 @@
+// #165 probe: a01 with no handler (the C10 self form, in scope). The value of `main` runs as plain code: the facts of `main` have no task for it.
+fn y(n: u64, f: fn(fn())) { if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async {
+    y(2, |g| g())
+    print(1)
+}

@@ -1007,6 +1007,7 @@ name = "weft-ir"
 version = "0.1.0"
 dependencies = [
  "weft-syntax",
+ "weft-verified",
 ]
 
 [[package]]

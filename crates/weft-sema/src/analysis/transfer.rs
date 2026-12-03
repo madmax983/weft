@@ -263,6 +263,8 @@ pub fn held_at(
                 top = up;
             }
             let mut out = vec![facts.wildcard(top)];
+            // What the callee put into its frame (issue #171).
+            out.extend(roots.frame_held(top));
             out.extend(stored_at(facts, st, at));
             Ok(out)
         }
@@ -1682,7 +1684,9 @@ pub fn call_out(
                     .any(|&h| super::clause::gives_refs(p, cx.tys, h))
             });
     if summary.ret_in_frame() || gives {
-        sigma.frame = Some(cx.roots.frame(cx.facts, inst, &decl.name));
+        let frame = cx.roots.frame(cx.facts, inst, &decl.name);
+        sigma.frame = Some(frame);
+        frame_held(cx, frame, &summary, &sigma)?;
     }
     sigma.local_ops = p
         .body(body)
@@ -2515,6 +2519,11 @@ pub struct RunOf {
     pub result: bool,
     /// The places that the run node gives to the run.
     pub places: Vec<PlaceId>,
+    /// The places that the references at or behind `places` point into, at
+    /// each depth (`apply::held_closure` at the run node). A
+    /// place of the frame in `places` holds references into them: the
+    /// part `frame_held` of the summary (issue #171).
+    pub deep: Vec<PlaceId>,
     /// Code of a caller there can resume more than once (the row of the
     /// function type of the value).
     pub multi: bool,
@@ -2550,6 +2559,9 @@ pub struct RunOf {
     /// The values of the interface whose code gets the value
     /// (`Run::via`).
     pub via: Vec<super::summary::Via>,
+    /// Each run as a task (`task`) comes from code of the value itself
+    /// (`Run::self_via`, issue #165). True with no `task`.
+    pub self_via: bool,
     /// The effects that a local handler serves around the run
     /// (`Run::handled`, plan stage R0z O97B, part 1).
     pub handled: BTreeSet<String>,
@@ -3066,6 +3078,28 @@ fn given_places(
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// Gives the callee frame root `frame` of a run node with σ `sigma` the
+/// places that the references in the frame point into (part `frame_held` of
+/// `summary`, issue #171): a value that gets a place of the frame reaches
+/// them (`held_at`).
+///
+/// # Errors
+///
+/// The errors of α.
+fn frame_held(
+    cx: &mut Cx<'_>,
+    frame: PlaceId,
+    summary: &super::summary::Summary,
+    sigma: &super::apply::Sigma,
+) -> Result<(), AlphaError> {
+    let mut held = Vec::new();
+    for ip in &summary.frame_held {
+        held.extend(super::apply::iplaces(cx, sigma, ip)?);
+    }
+    cx.roots.add_frame_held(frame, held);
+    Ok(())
 }
 
 /// The applications of one run node: the summaries in order, and the value
@@ -5288,6 +5322,71 @@ fn via_plain(
     Ok(Some(during))
 }
 
+/// True if the value of `run`, whose tasks only its own code makes
+/// (`Run::self_via`), runs as plain code at the run node (issue #165).
+///
+/// The run node must know each value of `run` (a closure or an item with a
+/// summary, from `of`), and no code of a caller can resume more than once
+/// before the run (`Run::after`). No value may run a parameter as a task,
+/// run it while a task of its own runs, give it back, put it into a place,
+/// or start a task. Then no run of the value starts a task: each task of it
+/// comes from such a run of a value of it.
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn self_plain(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    of: &mut RunValues<'_>,
+) -> Result<bool, AlphaError> {
+    if !run.after.is_empty() {
+        return Ok(false);
+    }
+    let Some((fns, _, _)) = of(cx, run)? else {
+        return Ok(false);
+    };
+    if fns.is_empty() {
+        return Ok(false);
+    }
+    Ok(fns.iter().all(|f| plain_code(cx, f)))
+}
+
+/// True if the function value `f` is code that runs its arguments as plain
+/// code ([`self_plain`], issue #165): the run node knows its summary (a
+/// closure or a function item), and it runs no parameter as a task or while
+/// a task of its own runs, gives back or keeps no function value but an
+/// item, and starts no task.
+pub(super) fn plain_code(cx: &Cx<'_>, f: &FnVal) -> bool {
+    use super::summary::RetFn;
+    let sum = match f {
+        FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+        FnVal::Item(g, _) => cx.sums.get(*g).ok(),
+        FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
+        | FnVal::Unknown => None,
+    };
+    let Some(sum) = sum else {
+        return false;
+    };
+    // A function value that the value gives back or keeps can hold a
+    // parameter: only a function item cannot.
+    let given = |fs: &[RetFn]| fs.iter().any(|x| !matches!(x, RetFn::Item(..)));
+    if given(&sum.ret.fns) || sum.put_fns.iter().any(|(_, fs)| given(fs)) {
+        return false;
+    }
+    sum.tasks.is_empty()
+        && !sum.runs.iter().any(|r| {
+            !r.capture
+                && (r.task
+                    || !r.how.tasks.is_empty()
+                    || !r.during.writes.is_empty()
+                    || !r.during.reads.is_empty())
+        })
+}
+
 /// The effects that a local handler serves around each run of the value of
 /// `run`, which the callee only gives to code of a caller (`Run::via_only`)
 /// that runs it as plain code (plan stage R0z O97B, part 1).
@@ -6461,15 +6560,44 @@ fn apply_runs(
         if run.via_only {
             via_tasks(cx, run, runs, of, &mut maker_tasks)?;
         }
-        let task = run.task && !plain_via;
+        // Issue #165: a value whose tasks only its own code makes
+        // (`Run::self_via`, a recursive callee), where the run node knows
+        // each value of it and no one of them runs an argument as a task or
+        // keeps it, runs as plain code. Its counts stay.
+        let plain_self = run.task && !plain_via && run.self_via && self_plain(cx, run, of)?;
+        let task = run.task && !plain_via && !plain_self;
         // A value that the callee only gives to code of a caller: can that
         // code run it more than once (stage R0e fix 3, H19)?
         let twice_via = run.via_only && via_twice(cx, run, runs, of)?;
-        let run_many = if plain_via { twice_via } else { run.many };
+        // A value that runs as plain code by issue #165 runs again if the
+        // body runs it again on one path by its own run nodes, or if a value
+        // of its code runs the argument that gets it (ONCE-a): the worst way
+        // of the code made `many`, and the node knows the code.
+        let twice_self = plain_self
+            && (run.direct_seq || (!run.via.is_empty() && via_total(cx, run, runs, of)? > 0));
+        let run_many = if plain_via {
+            twice_via
+        } else if plain_self {
+            twice_self
+        } else {
+            run.many
+        };
         // A run on more than one exclusive path of the callee runs the value
         // at most one time on each path (`Run::seq`, plan stage R0z Z9a).
-        let run_seq = if plain_via { twice_via } else { run.seq };
-        let run_seq_loop = if plain_via { twice_via } else { run.seq_loop };
+        let run_seq = if plain_via {
+            twice_via
+        } else if plain_self {
+            twice_self
+        } else {
+            run.seq
+        };
+        let run_seq_loop = if plain_via {
+            twice_via
+        } else if plain_self {
+            twice_self
+        } else {
+            run.seq_loop
+        };
         let many = run_many || two;
         // A function value that a value of the callee runs as a task (a
         // closure with a scope that spawns a value of its maker, and a callee
@@ -6822,7 +6950,7 @@ fn apply_runs(
             // The run has more than one value: each one runs on some paths
             // only (stage R0zrm P101).
             let alt = fns.len() > 1;
-            for a in apps.out.iter_mut().skip(start) {
+            for (k, a) in apps.out.iter_mut().enumerate().skip(start) {
                 a.kind = super::apply::RunKind::Run;
                 a.late = true;
                 a.alt |= alt;
@@ -6866,6 +6994,25 @@ fn apply_runs(
                 }
                 // The callee runs the value as a task: the run node applies
                 // it at its task nodes (plan stage F19).
+                // A task of the callee that only code of the value itself
+                // makes (`Run::self_via`) is such a task of the value of `g`
+                // too, but only at the first app of `g`: a value that `g`
+                // runs in turn runs in that task as plain code of `g`
+                // (issue #165).
+                if task {
+                    let own = k == start
+                        && run.self_via
+                        && matches!(
+                            g,
+                            FnVal::Param(_)
+                                | FnVal::ParamResult(_)
+                                | FnVal::Capture(_)
+                                | FnVal::CaptureResult(_)
+                        );
+                    if let Some(x) = a.run.as_mut() {
+                        x.self_via &= own;
+                    }
+                }
                 if task && depth == 0 {
                     a.task_run = Some(index);
                     a.task_how.clone_from(&task_how);
@@ -7501,6 +7648,10 @@ fn apply_value_at(
                     capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
                     result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: given_places(cx, body, st, args)?,
+                    deep: {
+                        let at = given_places(cx, body, st, args)?;
+                        super::apply::held_closure(cx, st, &at)
+                    },
                     by_arg: Some(
                         args.iter()
                             .map(|a| given_places(cx, body, st, std::slice::from_ref(a)))
@@ -7526,6 +7677,7 @@ fn apply_value_at(
                     after: BTreeSet::new(),
                     via_only: false,
                     via: Vec::new(),
+                    self_via: true,
                     handled: BTreeSet::new(),
                     kept: Vec::new(),
                     nodes: Vec::new(),
@@ -7547,6 +7699,7 @@ fn apply_value_at(
                     by_arg: None,
                     held_by_arg: None,
                     held_seen: false,
+                    deep: super::apply::held_closure(cx, st, ps),
                     multi: summary.multi,
                     task: false,
                     block: r.block,
@@ -7558,6 +7711,7 @@ fn apply_value_at(
                     after: BTreeSet::new(),
                     via_only: false,
                     via: Vec::new(),
+                    self_via: true,
                     handled: BTreeSet::new(),
                     kept: Vec::new(),
                     nodes: Vec::new(),
@@ -7810,6 +7964,12 @@ fn apply_value_at(
                     a.kind = super::apply::RunKind::Run;
                     // Code of a caller can drop the value with no run.
                     if let Some(r) = a.run.as_mut() {
+                        // The code is the value itself (issue #165): each
+                        // `via` entry names the value of the run.
+                        r.self_via &= !via.is_empty()
+                            && via
+                                .iter()
+                                .all(|v| (v.value, v.capture) == (r.param, r.capture));
                         r.task = true;
                         r.maybe = true;
                         r.via_only = true;
@@ -7864,7 +8024,9 @@ fn apply_value_at(
             let mut sigma = given_sigma(cx, r, &pairs, given)?;
             sigma.cyclic = cx.cycles.has(body, r.block);
             if summary.ret_in_frame() {
-                sigma.frame = Some(cx.roots.frame(cx.facts, r.inst, &decl.name));
+                let frame = cx.roots.frame(cx.facts, r.inst, &decl.name);
+                sigma.frame = Some(frame);
+                frame_held(cx, frame, &summary, &sigma)?;
             }
             let ret = match ret_ty {
                 Some(t) => {

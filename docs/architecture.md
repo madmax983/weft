@@ -34,12 +34,12 @@ flowchart LR
 | fact generator, templates, the relation table `RELS` | `crates/weft-sema/src/factgen/` |
 | interpreter on the IR | `crates/weft-interp/src/compile_ir.rs` |
 
-The old pipeline stays behind its flags for one review round: `--facts=old` (the
-facts of the old lowering, `crates/weft-sema/src/body/`) and `--engine=ast` (the AST
-compiler of the interpreter, `crates/weft-interp/src/compile.rs`). Plan stages R3 and
-R4 remove them. A program that the `ir` pipeline does not cover (a body that the
-analysis does not support, `irbuild/scope.rs`) goes to the old pipeline, and
-`weft check` writes a note.
+Plan stage R3 removed the old fact pipeline (`--facts=old`). The old lowering
+(`crates/weft-sema/src/body/`) still gives the types and the THIR tables. `--engine=ast`
+(the AST compiler of the interpreter, `crates/weft-interp/src/compile.rs`) stays until
+plan stage R4. The checker refuses a program that the `ir` pipeline does not cover (a
+body that the analysis does not support, `irbuild/scope.rs`, or a construct with no
+full facts) with W0708 (ADR 0016), and `weft check` writes a note.
 
 The sections below that name `body/` describe the old lowering. The rules of the spec,
 the checker and the facts schema are the same in both pipelines.
@@ -122,8 +122,8 @@ of the parts) are not reported. W0706 stays as a guard: a row that grows past th
 height of its lattice (`infer::growth_limit`) shows a bug. `analysis::sig::to_effect_sig`
 projects a summary onto the `EffectSig` that W0701, `weft deps` and the interpreter read.
 
-The old pipeline (`--facts=old`) infers the effects as described in the rest of this
-section.
+The old inference, which plan stage R3 removes, infers the effects as described in
+the rest of this section. Only the typeck reads it now.
 
 Sema infers the effects of each function that does not state them
 (`crates/weft-sema/src/infer.rs`). A worklist lowers callees before callers. When a

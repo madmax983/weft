@@ -1,6 +1,6 @@
 //! The program corpus with the facts of the core IR (plan stage F8).
 //!
-//! The test checks each program of `tests/programs` with `--facts=ir` and the
+//! The test checks each program of `tests/programs` with the
 //! default construct groups (`weft_sema::DEFAULT_GROUPS`). For each program
 //! in scope (plan §2.6), the errors must be the `//~` markers of the `ir`
 //! pipeline (`common::expected_for`), and the checker must agree with the
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use common::{actual, expected_for, has_pipeline_markers, write_disagreements, Pipeline};
 use weft_check::check_source;
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 use weft_syntax::SourceFile;
 
 fn root() -> PathBuf {
@@ -51,10 +51,7 @@ fn run_with(path: &Path, groups: Option<weft_sema::Groups>) -> Option<String> {
     let name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let mut opts = Options {
-        facts: FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let mut opts = Options::from_markers(&src);
     if let Some(g) = groups {
         opts.ir_groups = g;
     }
@@ -159,7 +156,7 @@ fn the_corpus_in_scope_of_all_groups_gives_the_markers_of_the_ir_pipeline() {
 }
 
 /// The precision programs of the corpus (plan stage C1): each one gives its
-/// markers with `--facts=ir` and all groups. Four of them are in scope; the
+/// markers with all groups. Four of them are in scope; the
 /// other two keep the old pipeline, because an operation gives a function
 /// value to a handler (stage F14), and the old pipeline gives the markers.
 #[test]
@@ -180,7 +177,6 @@ fn the_precision_programs_of_the_corpus_keep_their_markers_with_the_ir_pipeline(
         let path = root().join("tests/programs").join(name);
         let src = fs::read_to_string(&path).expect("the program is readable");
         let opts = Options {
-            facts: FactGen::Ir,
             ir_groups: weft_sema::Groups::ALL,
             ..Options::from_markers(&src)
         };
@@ -189,36 +185,6 @@ fn the_precision_programs_of_the_corpus_keep_their_markers_with_the_ir_pipeline(
         let (want, _) = expected_for(&src, Pipeline::Ir);
         assert_eq!(actual(&checked, &file), want, "{name}");
     }
-}
-
-#[test]
-fn a_marker_of_one_pipeline_needs_a_ledger_entry() {
-    let ledger =
-        fs::read_to_string(root().join("tests/gate/ledger.toml")).expect("the ledger is readable");
-    let mut found = 0;
-    let mut missing = Vec::new();
-    for path in corpus_paths() {
-        let src = fs::read_to_string(&path).expect("the program is readable");
-        // A program that the old pipeline accepts and the ir pipeline
-        // rejects is `fixed` (or `new-fp`, which the gate blocks in the
-        // corpus): it needs no entry.
-        if !has_pipeline_markers(&src) || expected_for(&src, Pipeline::Old).0.is_empty() {
-            continue;
-        }
-        found += 1;
-        let name = path
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let rel = format!("\"tests/programs/{name}\"");
-        if !ledger.contains(&rel) {
-            missing.push(rel);
-        }
-    }
-    assert!(found > 0, "no corpus program has a marker of one pipeline");
-    assert!(
-        missing.is_empty(),
-        "these programs have a marker of one pipeline, but the ledger does not name them: {missing:?}"
-    );
 }
 
 #[test]
@@ -262,21 +228,19 @@ fn no_corpus_marker_has_the_word_ir() {
     }
 }
 
-/// The diagnostics of `src` with the pipeline `facts` and the groups A, B
-/// and C: `None` if the ir pipeline does not check the program.
-fn diags_of(name: &str, src: &str, facts: FactGen) -> Option<Vec<(usize, String, String, String)>> {
+/// The diagnostics of `src` with the groups A, B and C: `None` if the ir
+/// pipeline does not check the program.
+fn diags_of(name: &str, src: &str) -> Option<Vec<(usize, String, String, String)>> {
     let opts = Options {
-        facts,
         ir_groups: weft_sema::Groups::parse("ABC").expect("the groups parse"),
         ..Options::from_markers(src)
     };
     let checked = check_source(name, src, opts);
-    if facts == FactGen::Ir
-        && !checked
-            .analysis
-            .ir_scope
-            .as_ref()
-            .is_some_and(weft_sema::Scope::in_scope)
+    if !checked
+        .analysis
+        .ir_scope
+        .as_ref()
+        .is_some_and(weft_sema::Scope::in_scope)
     {
         return None;
     }
@@ -298,33 +262,26 @@ fn diags_of(name: &str, src: &str, facts: FactGen) -> Option<Vec<(usize, String,
 }
 
 #[test]
-fn a_diagnostic_at_a_call_names_the_callee_as_the_old_pipeline() {
+fn a_diagnostic_at_a_call_names_the_callee_not_the_ir() {
     // The ir pipeline labels the nodes of a call with the name of the
     // callee (a function item, the local of a function value, an
-    // operation), as the old pipeline. Before, the text named the kind of
-    // the IR node (`call performs Note`), and a note showed the IR location
-    // (`call : b1 bb0`). Each code here names the node of a call in its
-    // message; the test compares that name.
-    const CODES: [&str; 6] = ["W0312", "W0402", "W0503", "W0602", "W0702", "W0703"];
-    let mut compared = 0;
+    // operation), as the old pipeline did. Before, the text named the kind
+    // of the IR node (`call performs Note`), and a note showed the IR
+    // location (`call : b1 bb0`). Plan stage R3 removed the old pipeline:
+    // the test checks that no text names the IR.
+    let mut checked = 0;
     let mut problems = Vec::new();
     for path in corpus_paths() {
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let Some(ir) = diags_of(&name, &src, FactGen::Ir) else {
+        let Some(ir) = diags_of(&name, &src) else {
             continue;
         };
-        let old = diags_of(&name, &src, FactGen::Old).unwrap_or_default();
-        for (line, code, msg, text) in &ir {
-            let same: Vec<&String> = old
-                .iter()
-                .filter(|(l, c, _, _)| l == line && c == code)
-                .map(|(_, _, m, _)| m)
-                .collect();
+        for (line, code, _, text) in &ir {
             // No text shows an IR location or the kind of a call node (a
-            // callee can have the name `call`: the old text has it then).
+            // callee can have the name `call` or `perform`).
             let ir_words = ["`call`", "`perform`", "call ret", "call frame end"];
             let location = text
                 .split_whitespace()
@@ -336,32 +293,16 @@ fn a_diagnostic_at_a_call_names_the_callee_as_the_old_pipeline() {
                             .is_some_and(|n| n.parse::<u32>().is_ok())
                 });
             let named = src.contains("fn call(") || src.contains("fn perform(");
-            let kind = !named
-                && ir_words
-                    .iter()
-                    .any(|w| text.contains(w) && !same.iter().any(|m| m.contains(w)));
+            let kind = !named && ir_words.iter().any(|w| text.contains(w));
             if location || kind {
                 problems.push(format!(
                     "{name}:{line}: {code}: the text names the IR:\n{text}"
                 ));
             }
-            if !CODES.contains(&code.as_str()) || same.is_empty() {
-                continue;
-            }
-            // The name of the node: the first quoted word, or the word after
-            // `live across`. The places of the message can differ (the ir
-            // pipeline can be more precise).
-            let label = |m: &str| -> String {
-                let m = m.split("live across ").nth(1).unwrap_or(m);
-                m.split('`').nth(1).unwrap_or("").to_string()
-            };
-            compared += 1;
-            if !same.iter().any(|m| label(m) == label(msg)) {
-                problems.push(format!("{name}:{line}: {code}: ir `{msg}`, old {same:?}"));
-            }
+            checked += 1;
         }
     }
-    eprintln!("{compared} messages compared");
-    assert!(compared >= 10, "only {compared} messages compared");
+    eprintln!("{checked} messages checked");
+    assert!(checked >= 10, "only {checked} messages checked");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

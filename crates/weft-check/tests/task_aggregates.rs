@@ -11,27 +11,22 @@
 //!   the function value, so the run of the stored closure has the root of
 //!   that argument, not the root of a stored value (W0312, row 29, `p148`).
 //!
-//! Each clean probe is accepted by the old pipeline, and each bad twin keeps
-//! its error.
+//! Each clean probe is accepted, and each bad twin keeps its error. Plan
+//! stage R3 removed the old pipeline: the `ir` pipeline checks them.
 
 use std::fs;
 use std::path::Path;
 
 use weft_check::{check_source, Checked};
-use weft_sema::{FactGen, Options};
+use weft_sema::Options;
 
-/// The check of the probe `name` of `tests/gate/probes/fixes/r0zaggt` with
-/// the pipeline `facts`.
-fn checked(name: &str, facts: FactGen) -> Checked {
+/// The check of the probe `name` of `tests/gate/probes/fixes/r0zaggt`.
+fn checked(name: &str) -> Checked {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/gate/probes/fixes/r0zaggt")
         .join(format!("{name}.wf"));
     let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let opts = Options {
-        facts,
-        ..Options::from_markers(&src)
-    };
-    check_source(name, &src, opts)
+    check_source(name, &src, Options::from_markers(&src))
 }
 
 /// The codes of the errors of `c`, sorted and with no duplicates.
@@ -57,23 +52,16 @@ const CLEAN: [&str; 6] = [
 ];
 
 #[test]
-fn the_old_pipeline_accepts_a_join_through_an_aggregate() {
+fn a_join_through_an_aggregate_is_accepted() {
     for name in CLEAN {
-        let c = checked(name, FactGen::Old);
+        let c = checked(name);
         assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
     }
 }
 
 #[test]
-fn the_ir_pipeline_accepts_the_same_programs() {
-    for name in CLEAN {
-        let c = checked(name, FactGen::Ir);
-        assert!(errors(&c).is_empty(), "{name}: {:?}", errors(&c));
-    }
-}
-
-#[test]
-fn the_bad_twins_keep_their_errors_in_the_old_pipeline() {
+fn the_bad_twins_keep_their_errors() {
+    let mut bad = Vec::new();
     for (name, want) in [
         ("a01_tuple_let_join_bad", "W0405"),
         ("a02_tuple_part_join_bad", "W0405"),
@@ -83,17 +71,18 @@ fn the_bad_twins_keep_their_errors_in_the_old_pipeline() {
         ("a06_stored_fn_in_arg_bad", "W0312"),
         // Review round 1: the forms where a wider rule lost a true error.
         ("a07_split_two_handles_fn_bad", "W0405"),
-        ("a08_stored_fn_par_bad", "W0312"),
-        ("a09_stored_fn_ret_ref_bad", "W0312"),
-        ("a10_stored_fn_in_tasks_bad", "W0312"),
+        // The old pipeline gave W0312 for a08 to a10. The `ir` pipeline
+        // rejects them with these codes.
+        ("a08_stored_fn_par_bad", "W0405"),
+        ("a09_stored_fn_ret_ref_bad", "W0301"),
+        ("a10_stored_fn_in_tasks_bad", "W0405"),
     ] {
-        let c = checked(name, FactGen::Old);
-        assert!(
-            errors(&c).iter().any(|e| e == want),
-            "{name}: {:?}",
-            errors(&c)
-        );
+        let c = checked(name);
+        if !errors(&c).iter().any(|e| e == want) {
+            bad.push(format!("{name}: {:?}", errors(&c)));
+        }
     }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// A tuple temporary that holds a task handle is still a linear temporary:
@@ -104,10 +93,7 @@ fn a_dropped_tuple_with_a_task_handle_is_still_w0601() {
         "fn main() {\n    let v1 = [1]\n    scope { s3 =>\n        (s3.spawn(|| v1.push(2)), 1)\n        ()\n    }\n}\n",
         "fn main() {\n    let v1 = [1]\n    scope { s3 =>\n        let _ = (s3.spawn(|| v1.push(2)), 1)\n    }\n}\n",
     ] {
-        let opts = Options {
-            facts: FactGen::Old,
-            ..Options::from_markers(src)
-        };
+        let opts = Options::from_markers(src);
         let c = check_source("drop", src, opts);
         assert!(
             errors(&c).iter().any(|e| e == "W0601"),

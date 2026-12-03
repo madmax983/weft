@@ -266,6 +266,16 @@ pub struct Run {
     /// (with `via_only`): a caller that knows these values counts how many
     /// times their summaries run the argument (W0502 for a `once` value).
     pub via: Vec<Via>,
+    /// True if each run of the value as a task comes from a run that gives
+    /// the value to code of the same value as an argument (issue #165): the
+    /// worst way of that code (`via_only` with each `via` entry the value
+    /// itself), or a task of a callee whose run of the value has
+    /// `self_via` too. A recursive callee has it: `fn y(f: fn(fn())) { f(||
+    /// y(f)) }`. A caller that knows each value of the value, where no one
+    /// of them runs an argument as a task or keeps it, runs the value as
+    /// plain code. A must part: the join keeps it only if both runs have it.
+    /// A run with no task has it.
+    pub self_via: bool,
     /// The identities of the effects that a local handler of the body
     /// serves around each run of the value (plan stage R0z O97B, part 1). A
     /// function item, or code of a caller that is an item, performs such an
@@ -677,6 +687,12 @@ pub struct Summary {
     /// (plan stage F15): a local clause that a call runs can get a
     /// reference into the callee frame (`clause::given`).
     pub gives_frame: bool,
+    /// The interface places that the references in the frame of the body
+    /// can point into, where a run of a value of the interface gets a
+    /// place of the frame (issue #171: `let s = [u]; f(&s)`). A run node
+    /// gives them to its frame root: a value that gets the frame reaches
+    /// them through it (`transfer::held_at`).
+    pub frame_held: Vec<IPlace>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller ([`RowRefs`]).
     pub row_refs: RowRefs,

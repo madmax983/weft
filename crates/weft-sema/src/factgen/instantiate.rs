@@ -9551,10 +9551,7 @@ mod tests {
             .join("../../tests/gate/probes/fixes/r0zc16/b01_two_handlers_local_ok.wf");
         let src =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let opts = crate::Options {
-            facts: crate::FactGen::Old,
-            ..crate::Options::default()
-        };
+        let opts = crate::Options::default();
         let a = crate::analyze_source(&src, opts)
             .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
         let built = crate::irbuild::build(&a);

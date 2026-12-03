@@ -2477,7 +2477,6 @@ fn a_reference_into_a_local_behind_a_reference_parameter_is_w0204() {
     let a = analyze_source(
         src,
         Options {
-            facts: weft_sema::FactGen::Ir,
             ir_groups: weft_sema::Groups::of(weft_sema::Group::A),
             ..Options::default()
         },
@@ -3153,7 +3152,6 @@ fn main() {}
 /// The options of the `ir` pipeline with the groups A to D on.
 fn abcd() -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABCD").unwrap_or(weft_sema::Groups::NONE),
         ..Options::default()
     }
@@ -3257,16 +3255,10 @@ fn the_components_of_the_fact_oracle_have_the_facts_of_the_checker() {
     let mut bad = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).expect("read");
-        let ir_opts = Options {
-            facts: weft_sema::FactGen::Ir,
-            ..Options::default()
-        };
+        let ir_opts = Options::default();
         // The old pipeline, named: the default is the `ir` pipeline from
         // plan stage C3.
-        let old_opts = Options {
-            facts: weft_sema::FactGen::Old,
-            ..Options::default()
-        };
+        let old_opts = Options::default();
         let (Ok(old), Ok(ir)) = (
             analyze_source(&src, old_opts),
             analyze_source(&src, ir_opts),
@@ -3324,7 +3316,6 @@ fn the_components_of_the_fact_oracle_have_the_facts_of_the_checker() {
 /// default groups from stage F13).
 fn abc() -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap_or(weft_sema::Groups::NONE),
         ..Options::default()
     }
@@ -3550,7 +3541,6 @@ fn a_multi_resume_runs_the_code_after_the_perform_again_from_copied_frames() {
 /// F18: group E is a preview).
 fn abcde() -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABCDE").unwrap_or(weft_sema::Groups::NONE),
         ..Options::default()
     }
