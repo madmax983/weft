@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use weft_interp::{run_main, run_tests, RunOptions};
+use weft_interp::{run_main, run_tests, ErrorKind, RunOptions};
 use weft_sema::Options;
 use weft_syntax::SourceFile;
 
@@ -102,7 +102,7 @@ fn run_program(path: &Path) -> Result<String, String> {
             }
         }
     } else {
-        for t in run_tests(&checked, &opts) {
+        for t in run_tests(&checked, &opts).map_err(|e| format!("{name}: {e}"))? {
             out.push_str(&t.outcome.stdout);
             match t.message {
                 None => writeln!(out, "test {}: ok", t.name).unwrap(),
@@ -168,7 +168,17 @@ fn static_corpus_runs() {
             ..RunOptions::default()
         };
         if has_tests {
-            for t in run_tests(&checked, &opts) {
+            // A program with no IR does not run (plan stage R4). The checker
+            // rejects it.
+            let tests = match run_tests(&checked, &opts) {
+                Ok(tests) => tests,
+                Err(e) => {
+                    assert_eq!(e.kind, ErrorKind::NoIr, "{}: {e}", path.display());
+                    assert!(!checked.ok(), "{}: {e}", path.display());
+                    Vec::new()
+                }
+            };
+            for t in tests {
                 assert!(
                     t.passed,
                     "{}: test {} failed: {:?}",
@@ -194,8 +204,11 @@ fn static_corpus_runs() {
                 // from `main` to show the fault (164: the IR engine, the
                 // default from plan stage C3, ends the temporary of a branch
                 // before the join). Only an oracle fault is allowed then.
+                // A program with no IR does not run.
                 Err(e) => assert!(
-                    main_rejected || (!checked.ok() && e.message.starts_with("oracle:")),
+                    main_rejected
+                        || (!checked.ok()
+                            && (e.message.starts_with("oracle:") || e.kind == ErrorKind::NoIr)),
                     "{}: main failed at run time: {e}",
                     path.display()
                 ),

@@ -107,8 +107,8 @@ source ──parse──► AST (an ExprId on each expression)
 ```
 
 During the migration the old pipeline ran next to the new one (`--facts=old|ir|both`,
-`--engine=ast|ir`). Plan stage R3 removed `--facts`. Section 8 and `plan.md` give the
-details.
+`--engine=ast|ir`). Plan stage R3 removed `--facts`, and plan stage R4 removed the AST
+engine and `--engine`. Section 8 and `plan.md` give the details.
 
 ### 1.4 Where the code goes
 
@@ -122,7 +122,7 @@ details.
 | `crates/weft-sema/src/factgen/` (new) | nodes and phases, roots and α, variables, templates, frames (splices, cleanup copies, re-entry), `RELS`, the Rust checks (W0313, W0314, W0204 stores), the reference-fragment kernel |
 | `crates/weft-interp/src/compile_ir.rs` (new) | IR to the stack code of today; landing pads |
 | `crates/weft-gate` (new, not published) | the diff gate, the oracle cache, the ledger, the claims test, the sweeps |
-| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed at the end (stages R3, R4 of the plan) |
+| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed at the end (stages R3, R4 of the plan; R4 removed `compile.rs`) |
 
 ### 1.5 Principles
 
@@ -7331,7 +7331,8 @@ versions, one group for each variable), `bound_before_use` (A6), `no_gen_kill` (
 The interpreter keeps `machine/` (frames, handlers, continuations, the unwinder, the
 scheduler, the oracle). A new module `crates/weft-interp/src/compile_ir.rs` translates
 each body to one `Code` unit of the stack code of today. It replaces `compile.rs` (1 544
-lines) at the end of the migration.
+lines) at the end of the migration. Plan stage R4 removed `compile.rs`: see "As built
+(R4)" at the end of this section.
 
 | IR | Stack code |
 | --- | --- |
@@ -7539,11 +7540,24 @@ As built (plan stage I4, tasks, `sim.run` and `with_timeout`):
   checker rejects each of them, so their verdict does not depend on the
   engine; with the fallback, `weft run --unchecked --engine=ir` and the
   engine differential (plan stage I5) still run them, and they show as
-  "fallback", not as a difference.
+  "fallback", not as a difference. Plan stage R4 changed this decision: see
+  "As built (R4)".
 - The preemption points of the scheduler are the same (`BackEdge`), but the
   IR engine runs more ops between them, so a quantum ends at another point.
   The output of a program whose output does not depend on the schedule is the
   same; the trace (`Run`, `Preempt`, `Steal`) can be different.
+
+**As built (R4).** Plan stage R4 removed `crates/weft-interp/src/compile.rs`,
+`Engine` (`Engine::Ast`), `RunOptions::engine`, `RunOutcome::fallback` and the
+`--engine` option of `weft run` and `weft test`. The interpreter compiles only the IR.
+The IR compiler gives `compile_ir::NoIr` for a program with a body that has no IR (a
+type error, an error in a declaration, W0303); then the program does not run, and the
+run gives the error kind `ErrorKind::NoIr` ("not run: the program has no IR: ...").
+`run_tests` and `run_analysis_tests` give this error before a test runs. The checker
+rejects each of these programs, so no program that `weft check` accepts changes. The
+oracle of the gate gives such a program the verdict `not-runnable`. The span-keyed
+exports `FnFacts::by_value`, `arg_order` and `int_ops` have no user in the interpreter
+now; plan stage R3 removes them with `body/`.
 
 ### 8.2 Landing pads
 
@@ -7651,7 +7665,7 @@ Each one has a unit test in `crates/weft-interp/tests/semantics.rs`.
 | --- | --- | --- |
 | D0 types | T3, R2 | the THIR tables against the types of the old lowering (T3: no inference variable, each callee resolved; R2: standalone `typeck` against the recorded tables) |
 | D1 exports | I5 | the capture modes of the IR against `FnFacts::by_value` (expected differences: rule CAPTURE), the argument order against `arg_order`, the integer types against `int_ops` |
-| engine differential | I5 to R4 | `--engine=ast` and `--engine=ir` on each program with `main` or tests, with `--oracle`, the six configurations of the harness (seeds and workers (1,1), (2,4), (3,2), (7,4), (11,1), (42,3)): the output, the exit status, the kind and line of each fault. Each difference must be in the ledger (choice A, loop temporaries, unwind order, captures) |
+| engine differential (removed at R4) | I5 to R4 | `--engine=ast` and `--engine=ir` on each program with `main` or tests, with `--oracle`, the six configurations of the harness (seeds and workers (1,1), (2,4), (3,2), (7,4), (11,1), (42,3)): the output, the exit status, the kind and line of each fault. Each difference must be in the ledger (choice A, loop temporaries, unwind order, captures) |
 | trace conformance (A1) | F9 on | with `--ir-trace`, the machine records the IR location of each step. A checker tests that each two steps of one frame follow a `cfg_edge` of the facts of the component, also a splice, an abort path (the copy for the destination that the run took) and a re-entry |
 | fact oracle (B6 hypotheses on runs) | F9 on | the machine maps each cell to a fact root (a slot to the root of its local; a slot of a frame that the component does not hold to `F(n)`, `K(h)`, `R(n)` or the caller root; a heap cell to the place on its ownership path; an `Rc` object to its group root). At each step: each free of a cell has `frees_at` at the node for a covering place (C4); each pointer that a used variable holds is inside a place of `points_into` of the variable (C1); each read and write of a cell has `reads_at` or `mutates_at`, `lends_mut` or a footprint at the node (C5, F4); each move has `moved_at` or `moved_part` (D1); each suspension with a live linear value in a frame that the abort can unwind has `may_abort` (D4) |
 | summary oracle (A3) | F13 on | at each call of a body, the machine records the cells that the body changes, frees and reads, and the pointers in its result; a checker maps them through σ of the run node and tests that each one is inside the applied summary |
@@ -7691,6 +7705,12 @@ Stage F8e adds `variant-place`: the AST engine faults at each payload place of a
 variant (`e.A`, `o.Some`), and the IR engine reads the payload (8.1).
 From stage I5 the gate classifies the programs with the oracle of the `ir` engine
 (`tests/gate/oracle-ir.tsv`).
+
+**As built (R4).** Plan stage R4 removed the AST engine, so the engine differential
+(`weft-gate engines`, `engines.rs`), its ledger class `engine` (29 entries) and the
+cache `tests/gate/oracle-ast.tsv` are gone. The oracle cache has no engine column now
+(`hash`, `interp`, `verdict`, `detail`, `path`). A program with a body that has no IR
+is `not-runnable` in the cache.
 
 **As built (F8e): references into an enum payload.** The payload of an enum value is in
 place, as the fields of a struct are, but its layout depends on the variant. So the oracle

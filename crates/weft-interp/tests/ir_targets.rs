@@ -202,6 +202,7 @@ fn first_fault(name: &str, src: &str, bad: &str) -> Option<(u64, usize, String)>
     for seed in SEEDS {
         for workers in WORKERS {
             let outcome = run_tests(&checked, &options(seed, workers))
+                .ok()?
                 .into_iter()
                 .find(|t| t.name == bad)?;
             if let Some(m) = outcome.message.filter(|m| is_fault(m)) {
@@ -220,7 +221,10 @@ fn clean_failures(name: &str, src: &str) -> Vec<String> {
     let mut out = Vec::new();
     for seed in SEEDS {
         for workers in WORKERS {
-            let tests = run_tests(&checked, &options(seed, workers));
+            let tests = match run_tests(&checked, &options(seed, workers)) {
+                Ok(tests) => tests,
+                Err(e) => return vec![format!("{name}: {e}")],
+            };
             if tests.is_empty() {
                 return vec![format!("{name}: no test block runs a clean case")];
             }

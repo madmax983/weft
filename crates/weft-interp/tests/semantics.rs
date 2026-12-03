@@ -69,7 +69,7 @@ fn main_gets_env_capabilities() {
 #[test]
 fn test_blocks_run_and_report() {
     let c = checked_ok("test \"one\" { print(1) }\ntest \"two\" { assert 1 == 2 }\n");
-    let ts = run_tests(&c, &opts(0));
+    let ts = run_tests(&c, &opts(0)).unwrap();
     assert_eq!(ts.len(), 2);
     assert!(ts[0].passed);
     assert_eq!(ts[0].outcome.stdout, "1\n");
@@ -147,23 +147,11 @@ fn integer_overflow_and_division_by_zero_are_errors() {
 fn unsigned_underflow_is_an_error() {
     let src = "struct C { n: u64 }\nfn main() {\n let c = C { n: 1 }\n c.n -= 1\n print(c.n)\n c.n -= 1\n}";
     let e = run(src, &opts(0)).unwrap_err();
-    // The IR engine (the default from plan stage C3) checks the result of
-    // the operation against the integer type (`docs/ir.md` 5.7); the AST
-    // engine checks the field.
+    // The IR engine checks the result of the operation against the integer
+    // type (`docs/ir.md` 5.7).
     assert!(
         e.message
             .contains("integer underflow: -1 does not fit in `u64`"),
-        "{e}"
-    );
-    assert_eq!(e.outcome.stdout, "0\n");
-    let ast = RunOptions {
-        engine: weft_interp::Engine::Ast,
-        ..opts(0)
-    };
-    let e = run(src, &ast).unwrap_err();
-    assert!(
-        e.message
-            .contains("unsigned underflow: field `n` would be -1"),
         "{e}"
     );
     assert_eq!(e.outcome.stdout, "0\n");
@@ -595,7 +583,7 @@ fn step_limit_stops_a_loop() {
 fn design_doc_simulation_test_passes() {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/10_sim.wf");
     let c = checked_ok(&fs::read_to_string(p).unwrap());
-    let ts = run_tests(&c, &opts(0));
+    let ts = run_tests(&c, &opts(0)).unwrap();
     assert_eq!(ts.len(), 1);
     assert!(ts[0].passed, "{:?}", ts[0].message);
     let t = &ts[0].outcome.trace;
@@ -612,8 +600,8 @@ fn design_doc_simulation_test_passes() {
 fn simulation_replaces_root_handlers() {
     let src = "test \"r\" {\n sim.run(seed: 5) {\n let a = random()\n sleep(2.s)\n print(a % 1000, Clock.now())\n }\n}";
     let c = checked_ok(src);
-    let first = run_tests(&c, &opts(0));
-    let other = run_tests(&c, &opts(123));
+    let first = run_tests(&c, &opts(0)).unwrap();
+    let other = run_tests(&c, &opts(123)).unwrap();
     assert!(first[0].passed);
     // The simulation seed, not the run seed, gives the random values.
     assert_eq!(first[0].outcome.stdout, other[0].outcome.stdout);
@@ -622,7 +610,7 @@ fn simulation_replaces_root_handlers() {
     let six = five.replace("seed: 5", "seed: 6");
     let c6 = checked_ok(&six);
     assert_ne!(
-        run_tests(&c6, &opts(0))[0].outcome.stdout,
+        run_tests(&c6, &opts(0)).unwrap()[0].outcome.stdout,
         first[0].outcome.stdout
     );
 }
@@ -630,7 +618,7 @@ fn simulation_replaces_root_handlers() {
 #[test]
 fn simulation_runs_tasks_on_virtual_time() {
     let c = checked_ok(&program("sim"));
-    let ts = run_tests(&c, &opts(0));
+    let ts = run_tests(&c, &opts(0)).unwrap();
     let t = ts
         .iter()
         .find(|t| t.name == "tasks in a simulation")
@@ -663,10 +651,10 @@ mod ir_ops {
     use std::collections::BTreeSet;
     use std::rc::Rc;
 
+    use weft_interp::code::Compiled;
     use weft_interp::code::{
         CapHold, ClauseSpec, Code, CodeKind, HandleSpec, Op, UnwindStep, VarRef,
     };
-    use weft_interp::compile::{Compiler, Exports};
     use weft_interp::runtime::Runtime;
     use weft_interp::{run_runtime_main, RunOptions, RunOutcome, RuntimeError};
     use weft_sema::program::ItemRef;
@@ -687,9 +675,12 @@ mod ir_ops {
     /// The id of the first code unit that `run_units` adds.
     fn first_extra_unit() -> usize {
         let a = weft_sema::analyze_source(SRC, Options::default()).unwrap();
-        Compiler::compile(&a.program, &a.sigs, &Exports::default())
-            .codes
-            .len()
+        compiled(&a).codes.len()
+    }
+
+    /// The code of the IR compiler for the analysis `a`.
+    fn compiled(a: &weft_sema::Analysis) -> Compiled {
+        weft_interp::compile_ir::compile_ir(&a.program, &weft_sema::irbuild::build(a)).unwrap()
     }
 
     /// A closure code unit with hand-made code and `params` parameters.
@@ -736,7 +727,7 @@ mod ir_ops {
         extra: Vec<Code>,
     ) -> Result<RunOutcome, RuntimeError> {
         let a = weft_sema::analyze_source(SRC, Options::default()).unwrap();
-        let mut compiled = Compiler::compile(&a.program, &a.sigs, &Exports::default());
+        let mut compiled = compiled(&a);
         let Some(ItemRef::Fn(f)) = a.program.mods[a.program.root].items.get("main").copied() else {
             panic!("no main");
         };
@@ -796,19 +787,39 @@ mod ir_ops {
             Op::Int(1),
             Op::Int(2),
             Op::Tuple(2),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Part(1),
         ];
         ops.extend(print_end());
         assert_eq!(out(ops, 1, 0), "2\n");
-        let ops = vec![Op::Int(1), Op::Tuple(1), Op::Bind(0), var(0), Op::Part(3)];
+        let ops = vec![
+            Op::Int(1),
+            Op::Tuple(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Part(3),
+        ];
         assert!(fault(ops, 1, 0).contains("no part 3"));
     }
 
     #[test]
     fn deref_follows_a_reference_and_keeps_a_slice() {
-        let mut ops = vec![Op::Int(7), Op::Bind(0), var(0), Op::Borrow, Op::Bind(1)];
+        let mut ops = vec![
+            Op::Int(7),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Borrow,
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
+        ];
         ops.extend([var(1), Op::Deref]);
         ops.extend(print_end());
         assert_eq!(out(ops, 2, 0), "7\n");
@@ -818,19 +829,30 @@ mod ir_ops {
             Op::Int(2),
             Op::Int(3),
             Op::MakeVec(3),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
         ];
         ops.extend([
             var(0),
             Op::BorrowAll,
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             var(1),
             Op::Deref,
             Op::Len,
         ]);
         ops.extend([Op::Print(1), Op::Pop, Op::Unit, Op::Return]);
         assert_eq!(out(ops, 2, 0), "3\n");
-        let ops = vec![Op::Int(7), Op::Bind(0), var(0), Op::Deref];
+        let ops = vec![
+            Op::Int(7),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Deref,
+        ];
         assert!(fault(ops, 1, 0).contains("a pointer is needed"));
     }
 
@@ -840,7 +862,9 @@ mod ir_ops {
             Op::Int(1),
             Op::Int(2),
             Op::MakeVec(2),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Len,
         ];
@@ -858,7 +882,9 @@ mod ir_ops {
                 variant: 1,
                 n: 1,
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Tag,
         ];
@@ -899,7 +925,13 @@ mod ir_ops {
 
     #[test]
     fn bounds_faults_at_an_index_past_the_end() {
-        let base = vec![Op::Int(4), Op::MakeVec(1), Op::Bind(0)];
+        let base = vec![
+            Op::Int(4),
+            Op::MakeVec(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+        ];
         let mut ops = base.clone();
         ops.extend([var(0), Op::Int(0), Op::Bounds, Op::Unit, Op::Return]);
         assert_eq!(out(ops, 1, 0), "");
@@ -914,7 +946,9 @@ mod ir_ops {
         // value.
         let mut ops = vec![
             Op::Int(4),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Take,
             Op::Print(1),
@@ -936,7 +970,9 @@ mod ir_ops {
         let mut ops = vec![
             Op::Int(4),
             Op::MakeVec(1),
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::DropPlace,
         ];
@@ -955,7 +991,9 @@ mod ir_ops {
                 fields: vec![0],
                 total: 1,
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::Consume,
         ];
@@ -979,7 +1017,16 @@ mod ir_ops {
             var(1),
             Op::Store,
         ];
-        ops.extend([var(1), Op::Borrow, Op::Bind(0), var(0), Op::Deref, Op::Len]);
+        ops.extend([
+            var(1),
+            Op::Borrow,
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Deref,
+            Op::Len,
+        ]);
         ops.extend([
             Op::Print(1),
             Op::Pop,
@@ -1018,15 +1065,33 @@ mod ir_ops {
             Op::Unit,
             Op::Return,
         ];
-        let mut ops = vec![Op::Int(1), Op::Bind(0), Op::Int(4), Op::MakeVec(1)];
-        ops.extend([Op::Bind(1), var(0), var(1), Op::Take, var(0), Op::Borrow]);
+        let mut ops = vec![
+            Op::Int(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            Op::Int(4),
+            Op::MakeVec(1),
+        ];
+        ops.extend([
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
+            var(0),
+            var(1),
+            Op::Take,
+            var(0),
+            Op::Borrow,
+        ]);
         ops.extend([
             Op::MakeClosureIr {
                 code,
                 holds: vec![CapHold::Shared, CapHold::Moved, CapHold::Ref],
                 span: Span::default(),
             },
-            Op::Bind(2),
+            Op::BindEmpty(2),
+            var(2),
+            Op::Store,
             Op::Int(5),
             var(0),
             Op::Store,
@@ -1051,14 +1116,16 @@ mod ir_ops {
         // a read through it sees a new value of `x`.
         let code = first_extra_unit();
         let body = vec![Op::Unit, Op::Return];
-        let mut ops = vec![Op::Int(1), Op::Bind(0), var(0)];
+        let mut ops = vec![Op::Int(1), Op::BindEmpty(0), var(0), Op::Store, var(0)];
         ops.extend([
             Op::MakeClosureIr {
                 code,
                 holds: vec![CapHold::Shared],
                 span: Span::default(),
             },
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             Op::Int(5),
             var(1),
             Op::EnvCell(0),
@@ -1077,7 +1144,14 @@ mod ir_ops {
         let o = run_units(ops, 2, 0, vec![closure_unit(body, 0, 0)]).unwrap();
         assert_eq!(o.stdout, "5\n7\n");
         // A value that is not a closure has no capture cell.
-        let ops = vec![Op::Int(1), Op::Bind(0), var(0), Op::EnvCell(0)];
+        let ops = vec![
+            Op::Int(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::EnvCell(0),
+        ];
         assert!(fault(ops, 1, 0).contains("names no capture cell"));
     }
 
@@ -1094,13 +1168,17 @@ mod ir_ops {
                 holds: vec![],
                 span: Span::default(),
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
             var(0),
             Op::ClosureIs(vec![code]),
             var(0),
             Op::ClosureIs(vec![code + 1]),
             Op::Int(3),
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             var(1),
             Op::ClosureIs(vec![code]),
         ];
@@ -1132,7 +1210,6 @@ mod ir_ops {
             }],
             body,
             body_caps,
-            cap: true,
         }))
     }
 
@@ -1218,14 +1295,23 @@ mod ir_ops {
             Op::Unit,
             Op::Return,
         ];
-        let mut ops = vec![Op::Int(1), Op::Bind(0), var(0), Op::Read];
+        let mut ops = vec![
+            Op::Int(1),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+            var(0),
+            Op::Read,
+        ];
         ops.extend([
             Op::MakeClosureIr {
                 code,
                 holds: vec![CapHold::Copied],
                 span: Span::default(),
             },
-            Op::Bind(1),
+            Op::BindEmpty(1),
+            var(1),
+            Op::Store,
             Op::Int(5),
             var(0),
             Op::Store,
@@ -1252,7 +1338,9 @@ mod ir_ops {
                 fields: vec![0],
                 total: 1,
             },
-            Op::Bind(slot),
+            Op::BindEmpty(slot),
+            var(slot),
+            Op::Store,
         ]
     }
 
@@ -1305,7 +1393,9 @@ mod ir_ops {
                 variant: 0,
                 n: 0,
             },
-            Op::Bind(0),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
         ];
         let chain = vec![
             Op::UnwindValue {
@@ -1320,7 +1410,14 @@ mod ir_ops {
         assert!(e.contains("the condition is false"), "{e}");
         let mut setup = vec![Op::Int(0)];
         setup.extend(make("U", 3, 0));
-        setup.extend([var(0), Op::Read, Op::Tuple(2), Op::Bind(0)]);
+        setup.extend([
+            var(0),
+            Op::Read,
+            Op::Tuple(2),
+            Op::BindEmpty(0),
+            var(0),
+            Op::Store,
+        ]);
         let chain = vec![
             Op::UnwindValue {
                 var: VarRef::Local(0),
@@ -1363,28 +1460,19 @@ mod ir_ops {
 // ---------------------------------------------------------------------------
 
 /// Runs the unchecked program `src` on the IR engine with the oracle checks.
-/// Returns the output and the error message, if any.
+/// Returns the output and the error message, if any. The program must have
+/// IR.
 fn run_ir_unchecked(src: &str) -> (String, Option<String>) {
-    run_unchecked(src, weft_interp::Engine::Ir)
-}
-
-/// Runs the unchecked program `src` on `engine` with the oracle checks.
-/// Returns the output and the error message, if any.
-fn run_unchecked(src: &str, engine: weft_interp::Engine) -> (String, Option<String>) {
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
     let o = RunOptions {
         max_steps: Some(1_000_000),
         oracle: true,
-        engine,
         ..RunOptions::default()
     };
     match run_analysis_main(&a, &o) {
-        Ok(out) => {
-            assert_eq!(out.fallback, None);
-            (out.stdout, None)
-        }
+        Ok(out) => (out.stdout, None),
         Err(e) => {
-            assert_eq!(e.outcome.fallback, None);
+            assert_ne!(e.kind, weft_interp::ErrorKind::NoIr, "{}", e.message);
             (e.outcome.stdout.clone(), Some(e.message))
         }
     }
@@ -1458,7 +1546,7 @@ struct H { t: Two }
 fn flip(h: &H) -> i32 / mut(h.t) { h.t = Two.B(Other { b: 1000 }); 0 }
 fn mkh() -> H { H { t: Two.A(ent(1)) } }
 ";
-    let ir_only = [
+    let payload = [
         // a15: a match binds `x` into the payload, an argument flips it.
         "fn main() { let h = mkh(); let r = &h.t; match r { Two.A(x) => print(x.plus(flip(&h))), Two.B(o) => {} } }",
         // b07: a returned reference into the payload, then a flip.
@@ -1469,26 +1557,19 @@ fn mkh() -> H { H { t: Two.A(ent(1)) } }
         "fn main() { let h = mkh(); let x = h.t.A.me(0); h = mkh(); print(x.hp) }",
         // An enum in an element of a `Vec`.
         "fn main() { let v = Vec.new(); v.push(Two.A(ent(1))); let x = v[0].A.me(0); v[0] = Two.B(Other { b: 1000 }); print(x.hp) }",
-    ];
-    // A match through a reference binds by reference on both engines.
-    let both = [
+        // A match through a reference binds by reference.
         "fn main() { let h = mkh(); let r = &h.t; match r { Two.A(x) => { let n = flip(&h); print(x.hp + n) }, Two.B(o) => {} } }",
         "fn main() { let o = Some(ent(1)); let r = &o; match r { Some(x) => { o = None; print(x.hp) }, None => {} } }",
     ];
-    let engines = [weft_interp::Engine::Ast, weft_interp::Engine::Ir];
-    let runs = ir_only
-        .iter()
-        .map(|b| (*b, weft_interp::Engine::Ir))
-        .chain(both.iter().flat_map(|b| engines.map(|e| (*b, e))));
-    for (b, e) in runs {
-        let (out, err) = run_unchecked(&format!("{head}{b}"), e);
-        assert_eq!(out, "", "{e:?} {b}");
+    for b in payload {
+        let (out, err) = run_ir_unchecked(&format!("{head}{b}"));
+        assert_eq!(out, "", "{b}");
         let err = err.unwrap_or_default();
         assert!(
             err.contains("oracle:")
                 && err.contains("an enum value")
                 && err.contains("(a dangling reference)"),
-            "{e:?} {b}: {err}"
+            "{b}: {err}"
         );
     }
 }
@@ -1525,9 +1606,7 @@ fn mkh() -> H { H { t: Two.A(Entity { hp: 1 }) } }
         ),
     ];
     for (g, want) in good {
-        for e in [weft_interp::Engine::Ast, weft_interp::Engine::Ir] {
-            let (out, err) = run_unchecked(&format!("{head}{g}"), e);
-            assert_eq!((out.as_str(), err), (want, None), "{e:?} {g}");
-        }
+        let (out, err) = run_ir_unchecked(&format!("{head}{g}"));
+        assert_eq!((out.as_str(), err), (want, None), "{g}");
     }
 }

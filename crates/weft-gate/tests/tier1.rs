@@ -1,8 +1,8 @@
 //! The diff gate on tier 1 (plan `docs/plan/core-ir.md`, §1 rule 3 and stage G5).
 //!
 //! The test checks each program of tier 1, reads the oracle verdicts from the
-//! committed cache of the IR engine `tests/gate/oracle-ir.tsv` (from stage I5;
-//! before it `tests/gate/oracle-ast.tsv`), classifies each program and
+//! committed cache of the IR engine `tests/gate/oracle-ir.tsv`, classifies
+//! each program and
 //! writes the report to `target/gate/report-tier1.md`. A blocker of §2.5 makes
 //! the test fail. The test does not run the interpreter: if the cache has no
 //! verdict for the current interpreter sources, the test fails and tells you
@@ -24,7 +24,7 @@ use std::time::Instant;
 use weft_gate::classify::Class;
 use weft_gate::ledger::{self, EntryClass, Ledger};
 use weft_gate::manifest::{Entry, Mode};
-use weft_gate::oracle::{Cache, Engine, Row, Verdict};
+use weft_gate::oracle::{Cache, Row, Verdict};
 use weft_gate::report::{self, RunSettings};
 use weft_gate::Error;
 
@@ -138,14 +138,13 @@ fn a_stale_cache_key_gives_a_clear_message() {
     let mut cache = Cache::default();
     cache.insert(Row {
         hash: "hash-of-a.wf".to_string(),
-        engine: Engine::Ast,
         interp: "old-interpreter".to_string(),
         verdict: Verdict::Clean,
         detail: String::new(),
         path: "a.wf".to_string(),
     });
     let entries = [entry("a.wf"), entry("b.wf")];
-    let found = report::verdicts(&entries, &cache, Engine::Ast, "new-interpreter");
+    let found = report::verdicts(&entries, &cache, "new-interpreter");
     let Err(e @ Error::Stale { .. }) = found else {
         panic!("a stale key is not an error: {found:?}");
     };
@@ -158,6 +157,6 @@ fn a_stale_cache_key_gives_a_clear_message() {
     ] {
         assert!(text.contains(part), "the message has no `{part}`: {text}");
     }
-    let ok = report::verdicts(&entries[..1], &cache, Engine::Ast, "old-interpreter");
+    let ok = report::verdicts(&entries[..1], &cache, "old-interpreter");
     assert_eq!(ok.ok(), Some(vec![Verdict::Clean]));
 }

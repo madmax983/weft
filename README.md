@@ -54,10 +54,10 @@ exit code shows only the run. A command rejects an option that it does not use.
 
 The checker and the interpreter use the core IR (ADR 0012, `docs/ir.md`). The
 checker refuses a program with a construct that the facts of the IR do not model
-(W0708, ADR 0016). The old fact pipeline is gone (plan stage R3). `--engine=ast` runs
-the AST compiler of the interpreter until plan stage R4 removes it. The AST compiler reads an operand where it uses it, not where the IR
-reads it, so a program that the checker accepts can stop on it (`docs/design.md`,
-"Order of evaluation and cleanup").
+(W0708, ADR 0016). The old fact pipeline is gone (plan stage R3). The interpreter has
+one engine: it compiles the core IR (plan stage R4 removed the AST compiler and
+`--engine`). A program with a body that has no IR (a type error, an error in a
+declaration, W0303) does not run, also with `--unchecked`.
 
 A single file sets its options with marker lines. `// weft: library` checks it as a
 library (no root handlers). `// weft: no-runtime` selects the embedded profile (`main`

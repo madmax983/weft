@@ -39,7 +39,7 @@ use weft_sema::Groups;
 use crate::classify;
 use crate::digest;
 use crate::manifest::{self, Entry, Mode};
-use crate::oracle::{self, Engine, Verdict};
+use crate::oracle::{self, Verdict};
 use crate::snapshot::{self, Both, Kind, Pipeline};
 use crate::Error;
 
@@ -105,7 +105,7 @@ pub struct Settings {
     pub groups: Groups,
     /// The time limit of the check of one program.
     pub check_limit: Duration,
-    /// The settings of the oracle (the engine is always [`Engine::Ir`]).
+    /// The settings of the oracle.
     pub oracle: oracle::Settings,
     /// Runs the oracle on each program, not only on the programs that the
     /// checker accepts. The counts then show how many faults the checker
@@ -352,7 +352,6 @@ pub fn run(
     let mut rows = std::fs::File::create(&rows_file).map_err(|e| Error::io(&rows_file, e))?;
     writeln!(rows, "{ROWS_HEADER}").map_err(|e| Error::io(&rows_file, e))?;
     let oracle_settings = oracle::Settings {
-        engine: Engine::Ir,
         workers: settings.workers,
         ..settings.oracle.clone()
     };
