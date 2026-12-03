@@ -364,9 +364,9 @@ about 4 core-hours once for each interpreter version.
 | R0a to R0z | The fallbacks to the old pipeline (Phase R, R0) | C3 | yes |
 | R1 | Standalone `typeck`, part 1 | C3 and one review round | yes (D0) |
 | R2 | Standalone `typeck`, part 2; switch the THIR source | R1 | yes |
-| R3 | Remove the old fact generator | R2, R0z | yes |
+| R3 | Remove the old fact generator (done) | R2, R0z | yes |
 | R4 | Remove the AST compiler of the interpreter (done) | R3 | yes |
-| R5 | Documents and checklists | R4 | |
+| R5 | Documents and checklists (done) | R4 | |
 
 T2 can run in parallel with phase G after S00. T1 and T3 change code of the old pipeline
 (the parser, `body/`), so they wait for the baseline of G6: the gate must show that the
@@ -10851,6 +10851,24 @@ As built (`docs/ir.md` 6.5, "As built (HENV-SHADOW fix)"):
 - Gate: the common gates; tier 2 against the R0z snapshot.
 - Exit: `body/` is gone; no gate difference against the R0z baseline.
 
+**R3 as built (2026-12-03).** Four PRs. #192 (R3a): `FactGen::Old` and `Both`, the
+`--facts` option, the signature diff and the ledger class `sig` went; W0704 and W0707
+are "no longer reported"; the gate takes the `old` records of tier 1 from the frozen
+baseline (#177). #195 (R3b): `crates/weft-sema/src/rows.rs` infers the effect rows
+(`named` and pass-through parameters) of the functions that state none from the THIR
+tables, so the re-lowering loop of `infer.rs` went (`infer.rs` keeps
+`SIG_PLACE_STEPS`, `growth_limit` and `not_converged`). #199 (other thread): the type
+pass is the source of the tables for both passes. #202: `body/` (about 21 000 lines),
+test D0 part 2 and test D1 went; `Analysis::bodies` holds the facts of the `ir`
+pipeline only (none for a refused program); `Analysis::lowerings` and the work counters
+of the old lowering went. Gate of #202: the tier-1 snapshot gives the same diagnostics
+as main on all 8173 programs (540 refused programs lost only the counts of their old
+facts); tier 1 0 blockers; fact oracle tier 1 0 failures. Kept, with a reason:
+`thir/record.rs` (the type pass writes into the recorder); `Options::ir_groups` and
+`irbuild/scope.rs` (the scope test also gives the refusals of W0708, and the unit
+tests of the groups use the options); the closure summary of `Ty::Fn` (the type pass
+uses it); `fip_diags` (the `ir` pipeline runs it with its own signatures).
+
 #### R4 Remove the AST compiler of the interpreter
 
 - Depends on: R3.
@@ -10891,6 +10909,16 @@ built (R4)"); the oracle gives such a program `not-runnable`. Not removed here:
 - Do: update the documents; record the final gate counts.
 - Gate: the common gates; tier 1.
 - Exit: the documents match the code; the migration is complete.
+
+**R5 as built (2026-12-03).** The code that only R3 and R4 left without a user went:
+`FnFacts::by_value`, `arg_order`, `int_ops`, `FnFacts::mark`/`rewind`/`FactMark`,
+`crates/weft-sema/src/factgen/exports.rs`, check (c) of test D0 part 1 against the
+facts and its check (d) (`Check::IntTy`), and the W0118 and `fip` checks that `analyze`
+ran on the old signatures (`program::check_on_abort_rows`). The documents:
+`CLAUDE.md` (the modules of the fact generation; step 9 of a rule change),
+ADR 0002 (the fact generation of a rule change), `docs/architecture.md`, `docs/ir.md`
+(2.2, 2.4, 8.4, 8.5). The sections that name `body/` stay as a record of the old
+pipeline.
 
 ---
 

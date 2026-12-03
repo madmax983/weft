@@ -12,8 +12,7 @@
 //!   says why.
 //! - For a program in scope, [`emit`] writes the facts. It starts from the
 //!   facts of the declarations of each body (the name, the effect names, the
-//!   flags of the driver). The `ir` pipeline then fills the exports of the
-//!   interpreter from the IR (module `exports`), and keeps the diagnostics of
+//!   flags of the driver). The `ir` pipeline then keeps the diagnostics of
 //!   `typeck` (`docs/ir.md` 2.4) and of the builder.
 //!
 //! Stage F4: [`emit`] writes the facts of the bodies with no call, no
@@ -46,7 +45,6 @@ pub mod alpha;
 pub mod checks;
 pub mod code_frame;
 pub mod decls;
-mod exports;
 mod flows;
 pub mod frames;
 pub mod generic;
@@ -3710,7 +3708,6 @@ fn components_of(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsuppor
             .and_then(|k| inf.sums.get(weft_ir::FnId(k)).ok().cloned());
         tables.push((i, entry, emitted, summary));
     }
-    exports::fill(a, built, &mut facts);
     Ok(tables
         .into_iter()
         .filter_map(|(index, entry, emitted, summary)| {
@@ -6207,8 +6204,7 @@ type EmitCells = (
 );
 
 /// The result of [`run`] from the facts `facts` of an emit of program
-/// `built`: the exports, the pruned rows, the signatures and the
-/// diagnostics.
+/// `built`: the pruned rows, the signatures and the diagnostics.
 fn finish(
     a: &Analysis,
     built: &Built,
@@ -6217,7 +6213,6 @@ fn finish(
     (emitted, effects, on_abort): EmitCells,
     no_runtime: bool,
 ) -> IrFacts {
-    exports::fill(a, built, &mut facts);
     // The rows that no rule reads go (stage C1.4).
     for f in &mut facts {
         prune::prune(f);

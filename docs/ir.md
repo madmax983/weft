@@ -122,7 +122,7 @@ engine and `--engine`. Section 8 and `plan.md` give the details.
 | `crates/weft-sema/src/factgen/` (new) | nodes and phases, roots and α, variables, templates, frames (splices, cleanup copies, re-entry), `RELS`, the Rust checks (W0313, W0314, W0204 stores), the reference-fragment kernel |
 | `crates/weft-interp/src/compile_ir.rs` (new) | IR to the stack code of today; landing pads |
 | `crates/weft-gate` (new, not published) | the diff gate, the oracle cache, the ledger, the claims test, the sweeps |
-| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed at the end (stages R3, R4 of the plan; R4 removed `compile.rs`) |
+| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed (stages R3 and R4 of the plan) |
 
 ### 1.5 Principles
 
@@ -205,6 +205,13 @@ splits the risk:
    of the gate (test D0). When D0 holds, `typeck` becomes the source of the tables, and
    the recorder goes away with `body/`.
 
+As built (plan stages R2 and R3): `typeck` is the source of the tables and of the
+W01xx and W0504 diagnostics. It writes its decisions into the recorder
+(`thir/record.rs`), so the recorder stays: only the calls of the old lowering went
+away. The effect rows of the functions that state none come from the tables
+(`crates/weft-sema/src/rows.rs`). Plan stage R3 removed `body/` and test D0 part 2,
+which compared `typeck` with it.
+
 ### 2.3 Final types and properties
 
 `crates/weft-ir/src/ty.rs` holds the final type table: an interner of `Ty` values with
@@ -261,10 +268,9 @@ diagnostic of the old lowering: a body with W0303 gets no IR (5.36).
 As built (plan stage F1): the drop list is by code, and only for the diagnostics of the
 lowering and of its effect inference (`weft_sema::IR_DROPS`); the item checks (also the
 W0204 of a signature) stay. The W0315 of the builder replaces the W0315 of the lowering.
-The `ir` pipeline also gives the exports of the AST compiler from the IR: the `ByMove`
-captures (and a moved `once` continuation) as `by_value`, the THIR argument order of a
-call of a method of a value or of a local with named arguments as `arg_order`, and the
-THIR integer types as `int_ops`. A body with no IR keeps the exports of the old lowering.
+Until plan stage R5 the `ir` pipeline also gave the exports of the AST compiler
+(`FnFacts::by_value`, `arg_order`, `int_ops`). Plan stage R4 removed the AST compiler,
+and plan stage R5 removed the exports.
 
 ---
 
@@ -6636,7 +6642,7 @@ a function that gives the closure on.
 
 As built (plan stage R0i, part a): the `ir` pipeline reads no part of the old inference
 and no fact of the old lowering, but the exports of a body with no IR
-(`factgen::exports::copy_old`, plan stage R4). The parts:
+(`factgen::exports::copy_old`; plan stage R3 removed it with the old lowering). The parts:
 
 - The declaration of each body (`BodyDecl` in `Analysis::decls`: the function, the
   unit, the module, the name, `library()`, `started()`, `no_runtime()`) comes from the
@@ -7547,7 +7553,7 @@ run gives the error kind `ErrorKind::NoIr` ("not run: the program has no IR: ...
 rejects each of these programs, so no program that `weft check` accepts changes. The
 oracle of the gate gives such a program the verdict `not-runnable`. The span-keyed
 exports `FnFacts::by_value`, `arg_order` and `int_ops` have no user in the interpreter
-now; plan stage R3 removes them with `body/`.
+now; plan stage R5 removed them, with `factgen/exports.rs`.
 
 ### 8.2 Landing pads
 
@@ -7653,8 +7659,8 @@ Each one has a unit test in `crates/weft-interp/tests/semantics.rs`.
 
 | Check | Stage | What it compares |
 | --- | --- | --- |
-| D0 types | T3, R2 | the THIR tables against the types of the old lowering (T3: no inference variable, each callee resolved; R2: standalone `typeck` against the recorded tables) |
-| D1 exports | I5 | the capture modes of the IR against `FnFacts::by_value` (expected differences: rule CAPTURE), the argument order against `arg_order`, the integer types against `int_ops` |
+| D0 types | T3, R2 | the THIR tables against the types of the old lowering (T3: no inference variable, each callee resolved; R2: standalone `typeck` against the recorded tables). Plan stage R3 removed part 2 with the old lowering; part 1 checks the tables against the syntax tree and the final types |
+| D1 exports (removed at R3) | I5 to R3 | the capture modes of the IR against `FnFacts::by_value` (expected differences: rule CAPTURE), the argument order against `arg_order`, the integer types against `int_ops` |
 | engine differential (removed at R4) | I5 to R4 | `--engine=ast` and `--engine=ir` on each program with `main` or tests, with `--oracle`, the six configurations of the harness (seeds and workers (1,1), (2,4), (3,2), (7,4), (11,1), (42,3)): the output, the exit status, the kind and line of each fault. Each difference must be in the ledger (choice A, loop temporaries, unwind order, captures) |
 | trace conformance (A1) | F9 on | with `--ir-trace`, the machine records the IR location of each step. A checker tests that each two steps of one frame follow a `cfg_edge` of the facts of the component, also a splice, an abort path (the copy for the destination that the run took) and a re-entry |
 | fact oracle (B6 hypotheses on runs) | F9 on | the machine maps each cell to a fact root (a slot to the root of its local; a slot of a frame that the component does not hold to `F(n)`, `K(h)`, `R(n)` or the caller root; a heap cell to the place on its ownership path; an `Rc` object to its group root). At each step: each free of a cell has `frees_at` at the node for a covering place (C4); each pointer that a used variable holds is inside a place of `points_into` of the variable (C1); each read and write of a cell has `reads_at` or `mutates_at`, `lends_mut` or a footprint at the node (C5, F4); each move has `moved_at` or `moved_part` (D1); each suspension with a live linear value in a frame that the abort can unwind has `may_abort` (D4) |

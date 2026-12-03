@@ -998,35 +998,6 @@ fn pins_says_a_body_can_start_a_pinned_task() {
 }
 
 #[test]
-fn arg_order_gives_the_order_of_named_calls_that_the_interpreter_cannot_resolve() {
-    let src = "struct E { hp: i32 }\n\
-        impl E { fn diff(self, a: i32, b: i32) -> i32 { a - b } }\n\
-        fn diff(a: i32, b: i32) -> i32 { a - b }\n\
-        fn named(x: &E) {\n let g = diff\n print(g(b: 1, a: 2))\n print(x.diff(b: 3, a: 4))\n }\n\
-        fn plain(x: &E) {\n let g = diff\n print(g(1, 2))\n print(x.diff(3, 4))\n print(diff(b: 1, a: 2))\n }";
-    let a = analyze_units(src, &[]);
-    assert_eq!(codes(&a), Vec::new());
-    let body = |name: &str| {
-        a.bodies
-            .iter()
-            .find(|b| b.facts.name == name)
-            .expect("the body exists")
-    };
-    let orders: Vec<&Vec<Option<u32>>> = body("named")
-        .facts
-        .arg_order
-        .iter()
-        .map(|(_, o)| o)
-        .collect();
-    assert_eq!(
-        orders,
-        vec![&vec![Some(1), Some(0)], &vec![Some(1), Some(0)]]
-    );
-    // A call with no named argument, and a direct call of an item, need no order.
-    assert!(body("plain").facts.arg_order.is_empty());
-}
-
-#[test]
 fn a_body_names_only_the_effects_that_its_facts_have() {
     // Each body gets the written names of the effects that it states, performs
     // or handles, not of every effect of the program: that cost grew with the
@@ -1199,9 +1170,6 @@ fn the_ir_pipeline_reads_no_old_signature_and_no_old_fact() {
             b.effects.named.insert("Wrong".into());
             b.facts = FnFacts {
                 vars: b.facts.vars.clone(),
-                by_value: b.facts.by_value.clone(),
-                arg_order: b.facts.arg_order.clone(),
-                int_ops: b.facts.int_ops.clone(),
                 name: "wrong".into(),
                 library: !b.facts.library,
                 started: !b.facts.started,

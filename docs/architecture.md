@@ -27,23 +27,25 @@ flowchart LR
 
 | Step | Code |
 | --- | --- |
-| THIR tables | `crates/weft-sema/src/thir/` (until plan stage R2, the old lowering records them) |
+| type pass and THIR tables | `crates/weft-sema/src/thir/` (`thir/typeck/`, plan stage R2) |
 | IR builder and scope of the groups | `crates/weft-sema/src/irbuild/` |
 | IR types, printer, verifier | `crates/weft-ir` |
 | analysis, summaries, effect inference | `crates/weft-sema/src/analysis/` |
 | fact generator, templates, the relation table `RELS` | `crates/weft-sema/src/factgen/` |
 | interpreter on the IR | `crates/weft-interp/src/compile_ir.rs` |
 
-Plan stage R3 removed the old fact pipeline (`--facts=old`). The old lowering
-(`crates/weft-sema/src/body/`) still gives the types and the THIR tables. Plan stage
-R4 removed the AST compiler of the interpreter (`compile.rs`) and `--engine`: the
+Plan stage R3 removed the old fact pipeline (`--facts=old`) and the old lowering
+(`crates/weft-sema/src/body/`). The type pass (`thir/typeck/`) gives the types, the
+THIR tables and the W01xx diagnostics, and the row inference (`rows.rs`) gives the
+effect rows of the functions that state none. Plan stage R4 removed the AST compiler of the interpreter (`compile.rs`) and `--engine`: the
 interpreter runs only the IR, and a program with a body that has no IR does not run.
 The checker refuses a program that the `ir` pipeline does not cover (a body that the
 analysis does not support, `irbuild/scope.rs`, or a construct with no full facts) with
 W0708 (ADR 0016), and `weft check` writes a note.
 
-The sections below that name `body/` describe the old lowering. The rules of the spec,
-the checker and the facts schema are the same in both pipelines.
+The sections below that name `body/` describe the old lowering, which plan stage R3
+removed. They stay as a record. The rules of the spec, the checker and the facts
+schema did not change with the pipeline.
 
 ## One mechanism for borrows and effects
 
@@ -313,5 +315,6 @@ meaning, and it is not done yet.
 ## Core IR
 
 The core IR is the default pipeline from plan stage C3. See ADR 0012, `docs/ir.md` and
-`docs/plan/core-ir.md`. Plan stages R1 to R5 remove the old lowering
-(`crates/weft-sema/src/body/`) and the AST compiler of the interpreter (R4: done).
+`docs/plan/core-ir.md`. Plan stages R1 to R5 removed the old lowering
+(`crates/weft-sema/src/body/`) and the AST compiler of the interpreter: the `ir`
+pipeline is the only pipeline.

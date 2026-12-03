@@ -1,28 +1,24 @@
-//! Test D0, part 1 (plan stage T3): the THIR tables against the syntax tree,
-//! the facts and the final types.
+//! Test D0, part 1 (plan stage T3): the THIR tables against the syntax tree
+//! and the final types.
 //!
 //! For each body with no `typeck` error, D0 checks:
 //!
 //! - (a) each expression that the old lowering lowers as a value has a type,
 //!   and no two visits of a key gave different values ([`Tables::conflicts`]);
 //! - (b) each name has a [`Res`];
-//! - (c) each call has a [`CallInfo`], and its argument order equals
-//!   `FnFacts::arg_order` for its span;
-//! - (d) each integer type of [`Tables::int_ty`] equals `FnFacts::int_ops` for
-//!   its span, and the reverse (the facts are those of the `ir` pipeline,
-//!   [`Analysis::bodies`], when the analysis has them);
-//! - (e) the implicit dereferences of [`Tables::adjust`] fit the final types: a
+//! - (c) each call has a [`CallInfo`];
+//! - (d) the implicit dereferences of [`Tables::adjust`] fit the final types: a
 //!   field, an index, a method receiver, a borrow, an operator, a condition and
 //!   a destructuring pattern see a value of the right type after them.
 //!
 //! The interpreter (`compile.rs`) follows pointers at run time and emits no
-//! dereference, so (e) compares with the final types, not with `compile.rs`.
+//! dereference, so (d) compares with the final types, not with `compile.rs`.
 //!
 //! A body is not checked if its tables hold the error type, if the program
 //! has no final declarations, or if a `typeck` diagnostic (W01xx) is inside it:
 //! such a body gets no IR (`docs/ir.md` 2.4, 5).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use weft_ir::ty::{AdtKind, ExternDeref, Ty as T};
 use weft_syntax::ast::Span;
@@ -40,22 +36,19 @@ pub enum Check {
     Type,
     /// (b) A name has no meaning.
     Res,
-    /// (c) A call has no call record, or its argument order differs from the facts.
+    /// (c) A call has no call record.
     Call,
-    /// (d) An integer type differs from the facts.
-    IntTy,
-    /// (e) The dereferences do not fit the final types.
+    /// (d) The dereferences do not fit the final types.
     Adjust,
 }
 
 impl Check {
     /// All checks, in order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Conflict,
         Self::Type,
         Self::Res,
         Self::Call,
-        Self::IntTy,
         Self::Adjust,
     ];
 
@@ -66,8 +59,7 @@ impl Check {
             Self::Type => "a-type",
             Self::Res => "b-res",
             Self::Call => "c-call",
-            Self::IntTy => "d-int-ty",
-            Self::Adjust => "e-adjust",
+            Self::Adjust => "d-adjust",
         }
     }
 }
@@ -182,11 +174,6 @@ pub fn d0(a: &Analysis) -> Report {
         }
         w.block(block);
         w.conflicts();
-        // The exports of the facts of the `ir` pipeline, if the analysis
-        // has them (`factgen::exports`).
-        if let Some(f) = a.bodies.get(i) {
-            w.facts(&f.facts);
-        }
         r.exprs += w.exprs;
         r.free += t.free.len();
         for e in &t.free {
@@ -764,50 +751,6 @@ impl Walk<'_> {
                 span,
                 text,
             });
-        }
-    }
-
-    fn facts(&mut self, f: &weft_facts::FnFacts) {
-        let by_span: BTreeMap<(u32, u32), Vec<ast::ExprId>> =
-            self.spans.iter().fold(BTreeMap::new(), |mut m, (&e, s)| {
-                m.entry((s.lo, s.hi)).or_insert_with(Vec::new).push(e);
-                m
-            });
-        // (c) The argument order of the facts.
-        for (span, order) in &f.arg_order {
-            let calls: Vec<&CallInfo> = by_span
-                .get(&(span.lo, span.hi))
-                .into_iter()
-                .flatten()
-                .filter_map(|e| self.t.call.get(e))
-                .collect();
-            if !calls.iter().any(|c| &c.args == order) {
-                let text = format!(
-                    "the facts give the argument order {order:?}, the call records {:?}",
-                    calls.iter().map(|c| &c.args).collect::<Vec<_>>()
-                );
-                self.fail(Check::Call, *span, text);
-            }
-        }
-        // (d) The integer types of the facts.
-        let facts: BTreeSet<((u32, u32), String)> = f
-            .int_ops
-            .iter()
-            .map(|(s, n)| ((s.lo, s.hi), n.clone()))
-            .collect();
-        let mut tables: BTreeSet<((u32, u32), String)> = BTreeSet::new();
-        for (e, i) in &self.t.int_ty {
-            if let Some(s) = self.spans.get(e) {
-                tables.insert(((s.lo, s.hi), i.name().to_string()));
-            }
-        }
-        for ((lo, hi), n) in facts.difference(&tables) {
-            let text = format!("the facts give `{n}`, the tables give none or another");
-            self.fail(Check::IntTy, Span::new(*lo, *hi), text);
-        }
-        for ((lo, hi), n) in tables.difference(&facts) {
-            let text = format!("the tables give `{n}`, the facts give none or another");
-            self.fail(Check::IntTy, Span::new(*lo, *hi), text);
         }
     }
 }
