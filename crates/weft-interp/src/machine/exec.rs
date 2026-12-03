@@ -8,7 +8,7 @@ use weft_syntax::ast::Span;
 use weft_verified::lifecycle::LinState;
 
 use super::{CodeFrame, Flow, Frame, HandleMark, LinRec, ScopeRec, TaskResult, Wait, R};
-use crate::code::{CPat, CapHold, Code, LitPat, Op, VarRef};
+use crate::code::{CapHold, Code, Op, VarRef};
 use crate::error::{ErrorKind, RuntimeError};
 use crate::heap::SlotKind;
 use crate::oracle::facts::IrStep;
@@ -446,10 +446,6 @@ impl super::Machine<'_, '_> {
                 let c = self.cell_of(*v)?;
                 self.push(Value::Loc(Place::root(c), false))?;
             }
-            Op::Bind(s) => {
-                let v = self.pop()?;
-                self.bind_slot(*s, v)?;
-            }
             Op::BindEmpty(s) => self.bind_slot(*s, Value::Moved)?,
             Op::DropSlots(slots) => {
                 let fr = self.fr()?;
@@ -460,23 +456,6 @@ impl super::Machine<'_, '_> {
                     }
                 }
                 self.end_cells(cells);
-            }
-            Op::Field(name) => {
-                let (p, tr) = self.pop_loc()?;
-                let (p, tr) = self.resolve(p, tr)?;
-                let idx = match self.hget(&p)? {
-                    Value::Struct(o) => self.rt.adts[o.adt.index()]
-                        .fields
-                        .iter()
-                        .position(|f| f == name),
-                    Value::Tuple(vs) => name.parse::<usize>().ok().filter(|&i| i < vs.len()),
-                    Value::Moved => return Err(self.fault("a value is used after it was moved")),
-                    _ => None,
-                };
-                let Some(i) = idx else {
-                    return Err(self.fault(format!("this value has no field `{name}`")));
-                };
-                self.push(Value::Loc(p.child(u32_of(i)), tr))?;
             }
             Op::Index => {
                 let i = self.pop()?;
@@ -491,12 +470,6 @@ impl super::Machine<'_, '_> {
                         self.fault(format!("index {i} is out of bounds (length {})", hi - lo))
                     })?;
                 self.push(Value::Loc(Place::root(buf).child(lo + i), tr))?;
-            }
-            Op::ToTemp => {
-                let v = self.pop()?;
-                let c = self.heap.alloc(SlotKind::Temp, v);
-                self.fr()?.temps.push(c);
-                self.push(Value::Loc(Place::root(c), false))?;
             }
             Op::Read => {
                 let (p, _) = self.pop_loc()?;
@@ -521,28 +494,9 @@ impl super::Machine<'_, '_> {
                 let old = std::mem::replace(self.hget_mut(&p)?, v);
                 self.heap.drop_value(old);
             }
-            Op::CompoundStore(op, int) => {
-                let (p, _) = self.pop_loc()?;
-                let v = self.pop()?;
-                let p = self.follow_refs(p)?;
-                let cur = self.hget(&p)?.clone();
-                let new = self.binop(*op, cur, v)?;
-                // The check of a field names the field, so it comes first.
-                self.check_unsigned(&p, &new)?;
-                if let Some(it) = int {
-                    self.check_int(*it, &new)?;
-                }
-                *self.hget_mut(&p)? = new;
-            }
             Op::Pop => {
                 let v = self.pop()?;
                 self.heap.drop_value(v);
-            }
-            Op::Nip => {
-                let top = self.pop()?;
-                let under = self.pop()?;
-                self.heap.drop_value(under);
-                self.push(top)?;
             }
             Op::Bin(op) => {
                 let b = self.pop()?;
@@ -588,40 +542,6 @@ impl super::Machine<'_, '_> {
                 if self.quantum_expired() {
                     return Ok(Flow::Preempt);
                 }
-            }
-            Op::LoopEnter => {
-                let fr = self.fr()?;
-                let h = (fr.stack.len(), fr.marks.len());
-                fr.loops.push(h);
-            }
-            Op::LoopExit => {
-                self.fr()?.loops.pop();
-            }
-            Op::Break(t) => {
-                let fr = self.fr()?;
-                let (sl, ml) = fr.loops.last().copied().unwrap_or((0, 0));
-                let vals: Vec<Value> = fr.stack.drain(sl.min(fr.stack.len())..).collect();
-                let mut cells = Vec::new();
-                while fr.marks.len() > ml {
-                    let m = fr.marks.pop().unwrap_or(0).min(fr.temps.len());
-                    cells.extend(fr.temps.drain(m..));
-                }
-                fr.pc = *t;
-                for v in vals {
-                    self.heap.drop_value(v);
-                }
-                self.end_cells(cells);
-            }
-            Op::StmtBegin => {
-                let fr = self.fr()?;
-                let n = fr.temps.len();
-                fr.marks.push(n);
-            }
-            Op::StmtEnd => {
-                let fr = self.fr()?;
-                let m = fr.marks.pop().unwrap_or(fr.temps.len()).min(fr.temps.len());
-                let cells: Vec<CellId> = fr.temps.drain(m..).collect();
-                self.end_cells(cells);
             }
             Op::Return => {
                 let v = self.pop()?;
@@ -673,8 +593,6 @@ impl super::Machine<'_, '_> {
                     id,
                 })))?;
             }
-            Op::Untuple(n) => self.untuple(*n as usize)?,
-            Op::Unstruct(n) => self.unstruct(*n as usize)?,
             Op::Concat(n) => {
                 let vs = self.pop_n(*n as usize)?;
                 let mut s = String::new();
@@ -688,17 +606,6 @@ impl super::Machine<'_, '_> {
                 let s = self.show(&v);
                 self.heap.drop_value(v);
                 self.push(Value::str(&s))?;
-            }
-            Op::Match { pat, fail } => {
-                let (p, tr) = match self.fr()?.stack.last() {
-                    Some(Value::Loc(p, tr)) => (p.clone(), *tr),
-                    _ => return Err(self.fault("internal: `match` needs a place")),
-                };
-                if self.pat_test(pat, &p)? {
-                    self.pat_bind(pat, &p, tr)?;
-                } else {
-                    self.set_pc(*fail)?;
-                }
             }
             Op::Call { f, n } => {
                 let args = self.pop_n(*n as usize)?;
@@ -734,41 +641,6 @@ impl super::Machine<'_, '_> {
                     "the machine does not find the handler of the capability"
                 );
                 return self.perform(effect, *op, args, &henv);
-            }
-            Op::MakeClosure {
-                code,
-                caps,
-                owned,
-                span,
-            } => {
-                let mut cells = Vec::new();
-                let mut own = Vec::new();
-                for (i, c) in caps.iter().enumerate() {
-                    let cell = self.cell_of(*c)?;
-                    if owned.contains(&u32_of(i)) {
-                        // A capture that the closure moves: the closure takes the
-                        // value now, into a cell of its own.
-                        let p = Place::root(cell);
-                        if matches!(self.hget(&p)?, Value::Moved) {
-                            return Err(self.fault("a value is used after it was moved"));
-                        }
-                        let v = self.heap.take(&p).map_err(|e| self.fault(e))?;
-                        let cell = self.heap.alloc(SlotKind::Local, v);
-                        cells.push(cell);
-                        own.push(cell);
-                    } else {
-                        cells.push(cell);
-                    }
-                }
-                let henv = self.fr()?.henv.clone();
-                self.push(Value::Closure(Rc::new(ClosureVal {
-                    code: *code,
-                    cells,
-                    owned: own,
-                    henv,
-                    span: *span,
-                    made_in: None,
-                })))?;
             }
             Op::MakeClosureIr { code, holds, span } => {
                 let ops = self.pop_n(holds.len())?;
@@ -851,15 +723,11 @@ impl super::Machine<'_, '_> {
                     outer: henv,
                 }));
                 // The handled body of the IR takes the capability of the
-                // handler (`docs/ir.md` 5.24).
-                let args = if spec.cap {
-                    vec![Value::Cap(Cap::Handler {
-                        effect: spec.effect,
-                        id,
-                    })]
-                } else {
-                    Vec::new()
-                };
+                // handler as its one parameter (`docs/ir.md` 5.24).
+                let args = vec![Value::Cap(Cap::Handler {
+                    effect: spec.effect,
+                    id,
+                })];
                 let f = self.code_frame(spec.body, args, Rc::from(cells), inner)?;
                 self.task().frames.push(Frame::Code(f));
             }
@@ -1280,80 +1148,6 @@ impl super::Machine<'_, '_> {
         }
     }
 
-    fn untuple(&mut self, n: usize) -> R<()> {
-        let v = self.pop()?;
-        match v {
-            Value::Tuple(vs) if vs.len() == n => {
-                for v in vs.into_iter().rev() {
-                    self.push(v)?;
-                }
-            }
-            Value::Ref(p) | Value::Loc(p, _) => {
-                self.heap.check_ref(&p);
-                let (p, _) = self.resolve(p, true)?;
-                let len = match self.hget(&p)? {
-                    Value::Tuple(vs) => vs.len(),
-                    _ => return Err(self.fault("this value is not a tuple")),
-                };
-                if len != n {
-                    return Err(self.fault("this tuple has another size"));
-                }
-                for i in (0..n).rev() {
-                    let q = p.child(u32_of(i));
-                    let x = self.hget(&q)?;
-                    // A scalar part behind the reference is copied: a read.
-                    let item = if is_scalar(x) {
-                        let x = x.clone();
-                        self.heap.log_read(&q);
-                        x
-                    } else {
-                        Value::Ref(self.heap.mark(q))
-                    };
-                    self.push(item)?;
-                }
-            }
-            _ => return Err(self.fault("this value is not a tuple of that size")),
-        }
-        Ok(())
-    }
-
-    fn unstruct(&mut self, n: usize) -> R<()> {
-        let v = self.pop()?;
-        match v {
-            Value::Struct(o) if o.fields.len() == n => {
-                if let Some(id) = o.lin {
-                    self.consume_lin(id)?;
-                }
-                for f in o.fields.into_iter().rev() {
-                    self.push(f)?;
-                }
-            }
-            Value::Ref(p) | Value::Loc(p, _) => {
-                self.heap.check_ref(&p);
-                let (p, _) = self.resolve(p, true)?;
-                if !matches!(self.hget(&p)?, Value::Struct(o) if o.fields.len() == n) {
-                    return Err(self.fault("this value is not a struct of that size"));
-                }
-                for i in (0..n).rev() {
-                    let q = p.child(u32_of(i));
-                    let x = self.hget(&q)?;
-                    // A scalar part behind the reference is copied: a read.
-                    let item = if is_scalar(x) {
-                        let x = x.clone();
-                        self.heap.log_read(&q);
-                        x
-                    } else {
-                        Value::Ref(self.heap.mark(q))
-                    };
-                    self.push(item)?;
-                }
-            }
-            Value::Moved => return Err(self.fault("a value is used after it was moved")),
-            _ => return Err(self.fault("this value is not a struct of that size")),
-        }
-        Ok(())
-    }
-
     /// Consumes a linear value on the normal path. A value that is already
     /// finished is a fault: the verified record refuses the consume.
     pub(crate) fn consume_lin(&mut self, id: usize) -> R<()> {
@@ -1373,101 +1167,6 @@ impl super::Machine<'_, '_> {
 
     // -----------------------------------------------------------------------
     // Patterns
-    // -----------------------------------------------------------------------
-
-    fn pat_test(&self, pat: &CPat, p: &Place) -> R<bool> {
-        Ok(match pat {
-            CPat::Wild | CPat::Bind(_) => true,
-            CPat::Lit(l) => {
-                let (p, _) = self.resolve(p.clone(), false)?;
-                self.heap.log_read(&p);
-                match (l, self.hget(&p)?) {
-                    (LitPat::Int(a), Value::Int(b)) => a == b,
-                    (LitPat::Bool(a), Value::Bool(b)) => a == b,
-                    (LitPat::Str(a), Value::Str(b)) => a == b,
-                    (LitPat::Unit, Value::Unit) => true,
-                    _ => false,
-                }
-            }
-            CPat::Tuple(ps) => {
-                let (p, _) = self.resolve(p.clone(), false)?;
-                match self.hget(&p)? {
-                    Value::Tuple(vs) if vs.len() == ps.len() => {
-                        for (i, q) in ps.iter().enumerate() {
-                            if !self.pat_test(q, &p.child(u32_of(i)))? {
-                                return Ok(false);
-                            }
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            }
-            CPat::Variant { name, fields } => {
-                let (p, _) = self.resolve(p.clone(), false)?;
-                self.heap.log_read(&p);
-                let ok = match self.hget(&p)? {
-                    Value::Enum(e) => {
-                        self.rt.adts[e.adt.index()]
-                            .variants
-                            .get(e.variant as usize)
-                            .is_some_and(|(n, _)| n == name)
-                            && e.fields.len() == fields.len()
-                    }
-                    Value::Struct(o) => {
-                        self.rt.adts[o.adt.index()].name == *name && o.fields.len() == fields.len()
-                    }
-                    _ => false,
-                };
-                if !ok {
-                    return Ok(false);
-                }
-                for (i, q) in fields.iter().enumerate() {
-                    if !self.pat_test(q, &p.child(u32_of(i)))? {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
-        })
-    }
-
-    fn pat_bind(&mut self, pat: &CPat, p: &Place, tr: bool) -> R<()> {
-        match pat {
-            CPat::Wild | CPat::Lit(_) => {}
-            CPat::Bind(s) => {
-                let v = if tr {
-                    let x = self.hget(p)?;
-                    if is_scalar(x) {
-                        // A part behind a reference is copied: a read.
-                        self.heap.log_read(p);
-                        x.clone()
-                    } else {
-                        Value::Ref(self.heap.mark(p.clone()))
-                    }
-                } else {
-                    self.use_place(p)?
-                };
-                self.bind_slot(*s, v)?;
-            }
-            CPat::Tuple(ps) | CPat::Variant { fields: ps, .. } => {
-                let (q, tr) = self.resolve(p.clone(), tr)?;
-                if let Some(id) = match self.hget(&q)? {
-                    Value::Struct(o) if !tr => o.lin,
-                    _ => None,
-                } {
-                    self.consume_lin(id)?;
-                }
-                for (i, x) in ps.iter().enumerate() {
-                    self.pat_bind(x, &q.child(u32_of(i)), tr)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    // -----------------------------------------------------------------------
-    // Calls
     // -----------------------------------------------------------------------
 
     /// Calls a function item. `henv` holds the caller's handlers.

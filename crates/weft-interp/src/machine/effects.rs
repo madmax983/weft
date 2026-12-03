@@ -760,8 +760,7 @@ impl super::Machine<'_, '_> {
     /// A value on the operand stack is the result of the aborting op on its
     /// way to its destination: a handler gave it, and an interrupt that the
     /// unwinding deferred aborts the frame before the store. It is in no
-    /// cell of the chain, so the unwinder finishes it first, as the AST
-    /// engine does with its operand stack.
+    /// cell of the chain, so the unwinder finishes it first.
     fn enter_pad(&mut self, mut cf: CodeFrame) -> R<Option<CodeFrame>> {
         if cf.chain.is_some() {
             return Ok(Some(cf));
@@ -1435,8 +1434,6 @@ impl super::Machine<'_, '_> {
                         owned: cf.owned.iter().map(m).collect(),
                         stack,
                         temps: cf.temps.iter().map(m).collect(),
-                        marks: cf.marks.clone(),
-                        loops: cf.loops.clone(),
                         henv: cf.henv.clone(),
                         saved_henv: cf.saved_henv.clone(),
                         chain: cf.chain.as_ref().map(|cs| cs.iter().map(m).collect()),

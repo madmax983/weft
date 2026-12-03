@@ -365,7 +365,7 @@ about 4 core-hours once for each interpreter version.
 | R1 | Standalone `typeck`, part 1 | C3 and one review round | yes (D0) |
 | R2 | Standalone `typeck`, part 2; switch the THIR source | R1 | yes |
 | R3 | Remove the old fact generator | R2, R0z | yes |
-| R4 | Remove the AST compiler of the interpreter | R3 | yes |
+| R4 | Remove the AST compiler of the interpreter (done) | R3 | yes |
 | R5 | Documents and checklists | R4 | |
 
 T2 can run in parallel with phase G after S00. T1 and T3 change code of the old pipeline
@@ -10865,6 +10865,16 @@ As built (`docs/ir.md` 6.5, "As built (HENV-SHADOW fix)"):
 - Do: delete; fix the imports.
 - Gate: the common gates; tier 2 oracle recomputation with no verdict change.
 - Exit: `compile.rs` is gone; no verdict changes.
+
+**R4 as built (2026-12-02).** Done before R3 (it does not depend on the code that R3
+removes). Removed: `compile.rs`, `Engine`, `RunOptions::engine`,
+`RunOutcome::fallback`, `weft_interp::{by_value_captures, arg_orders, int_ops,
+exports}`, `Runtime::new`, the option `--engine` of `weft run` and `weft test` (an
+unknown option now), `weft-gate engines`, `engines.rs`, the 29 ledger entries of class
+`engine`, `tests/gate/oracle-ast.tsv` and the engine column of the oracle cache. A body
+with no IR is now the run error `ErrorKind::NoIr`, not a fallback (`docs/ir.md` 8.1 "As
+built (R4)"); the oracle gives such a program `not-runnable`. Not removed here:
+`FnFacts::by_value`, `arg_order`, `int_ops` (they are in `body/`, so R3 removes them).
 
 #### R5 Documents and checklists
 
