@@ -1,0 +1,9 @@
+// #175: two parameters that hold function values, two run sites. The
+// second site gives `y` a write of `w` while `r` is live.
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) }
+    c(|| k.push(1), || print(1))
+    c(|| print(2), || w.push(2))
+}

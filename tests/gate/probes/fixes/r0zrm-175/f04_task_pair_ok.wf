@@ -1,0 +1,15 @@
+// #175: clean twin of f03. Each site gives disjoint values, but the join
+// of the sites does not (the review case of #78 item 2).
+fn main() / async {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| {
+        scope { s =>
+            let t = s.spawn(x)
+            y()
+            t.join()
+        }
+    }
+    c(|| w.push(1), || k.push(1))
+    c(|| k.push(2), || w.push(2))
+}

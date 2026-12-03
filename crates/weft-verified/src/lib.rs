@@ -9,6 +9,7 @@
 pub mod dataflow;
 pub mod factgen;
 pub mod ir_cells;
+pub mod ir_embed;
 pub mod ir_temps;
 pub mod ir_wf;
 pub mod lifecycle;

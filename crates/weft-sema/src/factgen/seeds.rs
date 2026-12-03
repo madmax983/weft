@@ -109,8 +109,11 @@ pub fn sites(
             // gets no S-multi seed: the join of the values of each site
             // pairs values that no one site gives together (review of #78
             // item 2: `c(|| w.push(1), || k.push(1)); c(|| k.push(2), ||
-            // w.push(2))` is clean).
-            if via_ok(p) && fn_params(p, tys, cb) <= 1 {
+            // w.push(2))` is clean). The site copies of issue #175 put the
+            // code of the closure at each run in the maker
+            // ([`site_closures`]). With one use left (a run in a scope body),
+            // the join is the values of that one site.
+            if via_ok(p) && (fn_params(p, tys, cb) <= 1 || uses.len() == 1) {
                 out.multi.insert(c);
             }
             continue;
@@ -133,6 +136,53 @@ pub fn sites(
                 out.via.insert(c);
             }
             _ => {}
+        }
+    }
+    out
+}
+
+/// The closures that get a copy of their body at each run in their maker
+/// (issue #175, `instantiate::instantiate_sites`).
+///
+/// Such a closure has two or more parameters that can hold function values,
+/// more than one use, and at least one use that is the callee of a call in
+/// the maker.
+///
+/// Such a closure gets no S-multi seed: the join of the values of each site
+/// pairs values that no one site gives together. With no seed, a run of a
+/// parameter is code of a caller, and the facts of the closure body miss
+/// the accesses of the values that the sites give. A copy of the body at a
+/// run gives the parameters the values of that run only. A use that gets no
+/// copy (one argument of a call) keeps the facts of main, or gets an S-via
+/// seed if it is the last use.
+pub fn site_closures(p: &Program, tys: &weft_ir::TyTable) -> BTreeSet<ClosureId> {
+    let mut out = BTreeSet::new();
+    if NO_PARAM_SEED.with(std::cell::Cell::get) {
+        return out;
+    }
+    let upvars = upvars(p);
+    for (ci, d) in p.closures.iter().enumerate() {
+        let Ok(c) = u32::try_from(ci).map(ClosureId) else {
+            continue;
+        };
+        if d.once || fn_params(p, tys, d.body) < 2 {
+            continue;
+        }
+        let Some(l) = literal_local(p, d.maker, c) else {
+            continue;
+        };
+        if region_names(p, d.maker, l) {
+            continue;
+        }
+        let Some(uses) = all_uses(p, &upvars, d.maker, l) else {
+            continue;
+        };
+        if uses.len() > 1
+            && uses
+                .iter()
+                .any(|&(bid, _, how)| bid == d.maker && how == Use::Callee)
+        {
+            out.insert(c);
         }
     }
     out
@@ -464,6 +514,9 @@ fn uses_in(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<Vec<(Bloc
                 // The one write of the callee temporary (the copy).
                 StmtKind::Assign(q, Rvalue::Use(_))
                     if q.local == l && q.is_local() && depth > 0 => {}
+                // The site copy of a call names the callee temporary and does
+                // not read it (issue #175).
+                StmtKind::Mention(q) if q.local == l && q.is_local() && depth > 0 => {}
                 StmtKind::Assign(q, Rvalue::Use(Operand::Copy(o) | Operand::Move(o)))
                     if o.local == l
                         && o.is_local()
@@ -542,7 +595,14 @@ fn uses_in(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<Vec<(Bloc
             .locals
             .get(t.index())
             .is_some_and(|d| d.kind == LocalKind::Temp(weft_ir::TempKind::Operand));
-        let one = one_use_at(p, m, t, depth + 1)?;
+        // A callee temporary with no use: the site copies of issue #175
+        // put the code of the closure at its call, and no code runs the
+        // copy.
+        let one = match uses_in(p, m, t, depth + 1)?.as_slice() {
+            [] if !operand => continue,
+            [one] => *one,
+            _ => return None,
+        };
         if operand && one.1 != Use::Arg {
             return None;
         }

@@ -11229,6 +11229,18 @@ the roots, and `cell_errors` checks them and computes the states of the other bl
 a wrong state is `Rule::CellState`, not a wrong pass. V5 and V6 use the must state, as
 before. `ir_temps.rs` has V12 (`temp_errors`, result empty exactly when `spec_temps_ok`).
 
+P4 as built (part 1; the design: `docs/plan/p4-l2ir.md`): `ir_embed.rs` has the
+embedding check `embed_errors` on a mirror of the reference fragment of a body (one
+instruction for each fact node, the two-node call, the group of each variable, the
+checker facts `rebound_at`, `uses` and `invalidated_at` of each node). Its result is
+empty only when `spec_embed_ok` holds and an `unb` exists. `proofs/link/src/embed_link.rs`
+maps the mirror to a B1 CFG and proves `facts_ok`, `bound_before_use` and `no_gen_kill`
+as lemmas, then `thm_ir_w0301_no_ub` (link 358 verified; mutations e1 to e3). The
+checker facts can have more uses and invalidations and fewer kills than the
+instructions: the checker is then only stricter. Part 1 has no glue: part 2 builds the
+mirror in sema from the IR statements of the fact nodes (`NodeKey`) and the facts, and
+runs the check on the corpus with the coverage of the fragment.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
