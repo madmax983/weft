@@ -218,9 +218,12 @@ fn group_uses<'a>(
     };
     let mut groups: Vec<Vec<(&Invalidation, Vec<NodeId>)>> = Vec::new();
     for e in entries {
-        let found = groups
-            .iter_mut()
-            .find(|g| g.iter().any(|(o, _)| o.at == e.0.at && one_use(o, e.0)));
+        let found = groups.iter_mut().find(|g| {
+            g.iter().any(|(o, _)| {
+                (o.at == e.0.at && one_use(o, e.0))
+                    || (o.used_at == e.0.used_at && same_local(f, o.var, e.0.var))
+            })
+        });
         match found {
             Some(g) => g.push(e),
             None => groups.push(vec![e]),
@@ -236,6 +239,15 @@ fn group_uses<'a>(
         });
     }
     groups
+}
+
+/// The variables `a` and `b` are versions of one local of the program
+/// (track P stage P1): each new value of the local is a variable of its own,
+/// with the name, the kind and the declaration of the local. Two versions
+/// that are invalid at one use give one error.
+fn same_local(f: &FnFacts, a: VarId, b: VarId) -> bool {
+    let (x, y) = (f.var(a), f.var(b));
+    x.name == y.name && x.span == y.span && x.kind == y.kind
 }
 
 /// The character around a marker of node offsets in the text of a note
@@ -404,6 +416,9 @@ fn w0301(f: &FnFacts, r: &Report, out: &mut Vec<Diagnostic>) {
         };
         let mut d = note_more(d, f, rest, ("use", "uses"));
         for (other, _) in others {
+            if same_local(f, other.var, inv.var) {
+                continue;
+            }
             let text = format!("also {}", holder_text(f, other, true));
             d = d.note_at(text, f.var(other.var).span);
         }

@@ -1,0 +1,39 @@
+// Track P stage P1 (OL-NR-flow): a new reference in a local is a new
+// version of the local. A change of the old place does not make the new
+// reference invalid. A path that keeps the old reference is still an error.
+fn mkv() -> Vec<u64> { let v = Vec.new(); v.push(1); v }
+fn rebind_then_clear() {
+    let a = mkv()
+    let b = mkv()
+    let r = &a[0]
+    print(r)
+    r = &b[0]
+    a.clear()
+    // old: the old pipeline has one variable for `r`, with no versions
+    print(r)   //~ old: W0301
+}
+fn rebind_in_both_branches(c: bool) {
+    let a = mkv()
+    let b = mkv()
+    let r = &a[0]
+    if c { r = &b[0] } else { r = &b[0] }
+    a.clear()
+    // old: the old pipeline has one variable for `r`, with no versions
+    print(r)   //~ old: W0301
+}
+fn rebind_on_one_path(c: bool) {
+    let a = mkv()
+    let b = mkv()
+    let r = &a[0]
+    if c { r = &b[0] }
+    a.clear()
+    print(r)   //~ W0301
+}
+fn one_error_for_two_versions() {
+    let r = if 1 < 2 { &mkv()[0] } else { &mkv()[1] }
+    print(r)   //~ W0301
+}
+fn main() {
+    rebind_then_clear()
+    rebind_in_both_branches(true)
+}
