@@ -1,0 +1,23 @@
+// Phase R removal (gaps after #185): the run of `h` gets a copy of the closure
+// body, and `h` is a `once` closure (it moves `v`), so the copy moves the value
+// first. `h` writes `x.n` and gets `&b` and `&b.n`: W0312 at the run. Before the
+// fix the copy lost the check.
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn noop() {}
+fn take(v: Vec<i64>) { print(v.len()) }
+fn outer() {
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = Bx { n: 1 }
+        let v = Vec.new()
+        v.push(1)
+        let h = |x: &Bx, m: &i64| { x.n = 7
+            run(noop)
+            take(v)
+            print(m) }
+        h(&b, &b.n) //~ W0312
+        print(b.n)
+    }
+}
+fn main() { outer() }

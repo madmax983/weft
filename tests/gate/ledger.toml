@@ -36,36 +36,7 @@
 # (in the order of this file) whose files match the program, whose `checker`
 # holds, and whose class has the shape of the difference.
 #
-# Stage G6: the `open` programs of tier 1 with the old pipeline. The old
-# pipeline accepts each program, and the `ast` oracle faults on it. Each group
-# has one fault kind and one shape. The finding id comes from the file name,
-# from `docs/ir.md` section 10 or from
-# `docs/plan/core-ir-inputs/root_causes.md`. The ids `sem-N1` to `sem-N4` are
-# the findings N1 to N4 of `docs/plan/core-ir-inputs/semantics.md`; `map-N1`
-# and `map-N2` are N1 and N2 of `docs/plan/core-ir-inputs/map_lowering.md`
-# (`docs/ir.md` section 10.2 has both lists).
-
-# Stage R0h removed the `edge` entry of `opres.wf` (map-N1, issue #48): the
-# program is in scope, and the `ir` pipeline rejects it (`fixed`, W0301 in the
-# callee).
-
-# Stage F13 removed the entries of j5_kept_borrow.wf (J5),
-# j5d_maker_borrow.wf (J5d), fnres2.wf (map-N2) and the four RR7 programs
-# (stale_mut.wf, nc7_late_mut.wf, rr10_eff.wf, nc6_late_eff.wf): group C is
-# on, and the `ir` pipeline rejects them (`fixed`; claims J5, J5d, map-N2 and
-# RR7).
-
-# Stage I5 removed the entries of p2_late_operand_ref.wf (sem-N1) and
-# p9_print_late.wf (sem-N2): from stage I5 the gate reads the oracle of the
-# `ir` engine, which reads each operand where the facts say (choice A), so the
-# oracle does not fault on them. An engine entry below accepts the difference
-# of the engines on them.
-
-# Stage F8 removed the entries of p10_index_late.wf (sem-N3) and of
-# p25_assert_abort.wf and p27_assert_callee.wf (sem-N4): group A is on, and
-# the `ir` pipeline rejects them (`fixed`; claims sem-N3 and sem-N4).
-
-[[entry]]
+# [[entry]]
 class = "open-old"
 files = [
     "tests/gate/probes/r3/oracle/probes/rf1_field_rc_rebind.wf",
@@ -1750,13 +1721,6 @@ stage = "F13"
 # there is a change that the `ir` summary does not have, and a caller of the
 # function misses it (holes of group C, reported at stage F13 part 2).
 
-# ----------------------------------------------------------------------
-# Stage F14: handlers (group D, part 1; group D is off until stage F17).
-
-# ----------------------------------------------------------------------
-# Stage F15: abort destinations of local handlers (group D, part 2; group D
-# is off until stage F17).
-
 [[entry]]
 class = "moved"
 files = ["tests/gate/probes/fixes/crr/crr01_direct.wf"]
@@ -2661,10 +2625,6 @@ codes = ["W0302", "W0405"]
 reason = "class F19-W0405 of group E (stage F19, tier 2): mutants and copies of tier-1 programs of the class F19-W0405: the task of a value that a callee runs is a task of the call, a spawn in a closure or a clause starts at the node that runs it, so W0405 (and W0403 of a fork branch) comes at each access while the task runs, also where the old pipeline gives W0312, and W0301 where a task changes what a reference points into; rejected by both pipelines"
 stage = "F19"
 
-# ----------------------------------------------------------------------
-# Follow-up F19.2: class C1-ONCE, a closure that a callee made runs a
-# `once` capture two times (probes tests/gate/probes/fixes/c1once).
-
 [[entry]]
 class = "moved"
 files = [
@@ -2963,13 +2923,6 @@ files = ["tests/gate/probes/fixes/f195/r33_clause_other_place_b.wf"]
 codes = ["W0312", "W0405"]
 reason = "class R3-3 (follow-up F19.5): the bad twin of `r33_clause_other_place_c.wf`. The old pipeline reports W0312 (the callee changes the place that another argument, the closure, points into); the `ir` pipeline reports W0405 at the call: the task that the closure starts runs while the clause of the local handler changes the place. Both pipelines reject the program, and it faults"
 stage = "F19.5"
-
-# Stage F20 (generic bodies, group F). The end of the group-F fallback brings
-# into scope each program with a function with a type parameter. Most of the
-# differences below are in functions with no type parameter: the rules of the
-# groups A to E on programs that the type parameter of another function kept
-# out of scope (class F20-HIDDEN). The probes of `r3/oracle/probes/` share a
-# header with `fn id<T>`.
 
 [[entry]]
 class = "changed"
@@ -3619,10 +3572,6 @@ reason = "class F20-T2-HIDDEN (stage F20, tier 2, `verify/s5`): moved lines (the
 stage = "F20"
 
 # Stage F20: the signature diff of the groups A to F (tier 1, then tier 2).
-
-# ----------------------------------------------------------------------------
-# Follow-up F20.1 (issue 47): an arm of a variant with no payload consumes a
-# local or a temporary that holds a linear closure in an `Option`.
 
 [[entry]]
 class = "moved"
@@ -6329,10 +6278,6 @@ stage = "F20"
 
 # Follow-up F20.2: the signature diff of the probes `fixes/f20_2` (tier 1).
 
-# ----------------------------------------------------------------------------
-# Follow-up F20.3: the second review of group F (`freview2/review.md`, at
-# 088dcdb and b6a417f).
-
 [[entry]]
 class = "lost-clean"
 files = ["tests/gate/probes/verify/s5/p/f1_closure_stash.wf"]
@@ -6387,9 +6332,6 @@ codes = ["W0301"]
 reason = "stage C1 (issue #56): the extra W0502 at line 114 of the `ir` pipeline is gone (a re-entry after code of a caller does not run the values of the interface again), so the row is `moved` now: W0301 at line 96 (the use) where the old pipeline gives line 94. The run faults at the dangling read, and both pipelines reject the program"
 stage = "C1"
 
-# Stage C1 tier-2 lost-clean rows: entries signed by an independent review.
-# 8 of 25 rows signed. The other 17 rows are refused: see report.md (hole C1-H1).
-
 [[entry]]
 class = "lost-clean"
 files = [
@@ -6441,15 +6383,6 @@ codes = ["W0301", "W0502", "W0503", "W0601"]
 reason = "hole C1-H1 (follow-up C1.1): a callee runs a value that can resume more than once and then a `once` closure. Both pipelines reject each program; the old pipeline also gives W0301 and W0601 (the old checks of the closure literal and of the linear capture), the `ir` pipeline W0502 and W0503 at the call (`Run::after`). The run faults (the closure runs again)"
 stage = "C1.1"
 
-# Stage C1.2 (0d5581b), third independent review.
-# None of the 7 rows that the earlier reviews refused can be signed. Each one
-# has a HOLE variant of hole H4 (see the report). H4 also gives HOLE variants
-# for 5 of the 10 rows that entries2.toml signed: p7192, p10437, p31046,
-# p31901 and p7514. Withdraw those signatures.
-# This entry REPLACES the first entry of entries2.toml. It keeps the 5 rows
-# with no HOLE variant that this review could find. The second entry of
-# entries2.toml (p7192, p31046) is withdrawn.
-
 [[entry]]
 class = "lost-clean"
 files = [
@@ -6475,17 +6408,12 @@ codes = ["W0301", "W0502", "W0503"]
 reason = "holes C1-H2 and C1-H3 (follow-up C1.2): a callee runs a value that can resume more than once and gives a `once` closure argument out again (back, in a field, a struct, an `Option`, a tuple, through a callee, in a closure that it makes), or a closure that a callee made runs such a value before a `once` capture. Both pipelines reject each program (h3_ret_first_b only the `ir` pipeline: `fixed`); the old pipeline also gives W0301 and W0502 at the call, the `ir` pipeline W0503 for the closure that the callee holds across the call (`templates::given_out`) and W0502 for the made closure. The run faults (the closure runs again)"
 stage = "C1.2"
 
-# Follow-up C1.3: hole C1-H4 of the third review of stage C1.
-
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/c1/h4_*.wf"]
 codes = ["W0301", "W0302", "W0502", "W0503"]
 reason = "hole C1-H4 (follow-up C1.3): a closure performs a `multi` operation through a captured capability and then runs or gives out a `once` closure (a capture, a parameter). Both pipelines reject each program (h4_param_b only the `ir` pipeline: `fixed`); the old pipeline gives W0503 (and W0301, W0302, W0502 for the given-out forms), the `ir` pipeline W0502 and W0503 at the run of the closure (`frames::captured_multi_nodes`, a `ByMove` capture in the value of the closure, `templates::captures_given_out`). The run faults (the closure runs again)"
 stage = "C1.3"
-
-# ----------------------------------------------------------------------------
-# Follow-up F20.4: B-2 and I-8 of the third review of group F.
 
 [[entry]]
 class = "changed"
@@ -6544,9 +6472,6 @@ codes = ["W0301", "W0302", "W0502", "W0503"]
 reason = "stage C1.5 (holes C1-H5, C1-H6; gaps G1, G3): a `once` closure runs or is given out again after a value that resumes two times, inside or after a nested body, or as a result of the run of such a value. Both pipelines reject each program (`g_row_fwd_b` and `h6_oldmiss_min_b` only the `ir` pipeline: `fixed`); the old pipeline gives W0301 (the closure captures `v`) or W0302 and W0503 there too, the `ir` pipeline W0502 and W0503 at the call that gives the closure. The run faults (the closure runs again)"
 stage = "C1.5"
 
-# ----------------------------------------------------------------------------
-# Stage C1.6: issue #71 (holes C1-HA, C1-HB, C1-HC of the review of C1.5).
-
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/c1/c16_*_b.wf"]
@@ -6554,9 +6479,6 @@ codes = ["W0502", "W0503"]
 reason = "stage C1.6 (issue #71; holes C1-HA, C1-HB, C1-HC): a `once` closure is live across a value that resumes two times, in a local that gets it from a call result or by a store, or in a value that a callee gives out after a late run of the value. Both pipelines reject each program (`ha_tuple_b`, `ha_proj_b` and `ha_nested_b` only the `ir` pipeline: `fixed`). The old pipeline gives W0502 at the call that takes the closure and W0503 at other lines; the `ir` pipeline gives W0503 at the value that resumes two times (the local is live across it) or at the call that gives the closure out again. The run faults (the closure runs again)"
 stage = "C1.6"
 
-# ----------------------------------------------------------------------------
-# Stage C1.6: the 8 other tier-2 lost-clean rows of issue #67, signed by the
-# independent review r67b after the fix of #71 (holes C1-HA, C1-HB, C1-HC).
 [[entry]]
 class = "lost-clean"
 files = [
@@ -8016,10 +7938,6 @@ codes = ["W0301", "W0503", "W0602"]
 reason = "stage R0e, tier 2 (4 programs): a scope in a closure comes into scope; the same code at another line of the same function (the node of the run of the closure, or of the join). `ereview/ev.sh`: the fault line is in both"
 stage = "R0e"
 
-# Stage R0e fix (OR7): a task of a callee runs while the callee runs a
-# function value that captures a local of the caller (Run::during). The
-# lost-clean rows wait for the independent review of the R0e fix.
-
 [[entry]]
 class = "changed"
 files = ["tests/programs/191_value_runs_with_tasks.wf"]
@@ -8086,10 +8004,6 @@ files = ["tests/gate/probes/fixes/r0e/rv1_o1_ok.wf"]
 reason = "stage R0e fix 2 (the clean twin of O1): the clause of the handler in the closure spawns on the scope of the maker and resumes; the handled body does not access `c`, and the write comes after the scope. The old pipeline gives W0405 at the line of the clause; the `ir` pipeline starts the task at the run of the closure and ends it at the end of the scope, so no access overlaps it. The interpreter runs it with no fault (seeds 1 to 3, both engines)"
 signed_by = "reviewer R0e round 2: the write is after the end of the scope, and the task of the clause ends there; the twin c14_ok is accepted, c13 is held; no fault seeds 1-12, both engines"
 stage = "R0e fix 2"
-
-# Stage R0e fix 3 (H19): a callee gives a `once` value to code of a caller, a
-# function value of the interface (Run::via_only, Run::via). The lost-clean
-# rows wait for the independent review of R0e fix 3.
 
 [[entry]]
 class = "changed"
@@ -8439,8 +8353,6 @@ codes = ["W0304", "W0313", "W0503"]
 reason = "stage R0g: each program comes into scope and the `ir` pipeline rejects it with the codes of the old pipeline at other lines: W0313 for a continuation at the span of the clause (the old pipeline gives the line of the closure), W0313 for a capability at the span of the `handle`, W0503 and W0304 at the node of the facts. Rejected in both"
 stage = "R0g"
 
-# Stage R0g, tier 2: programs that come into scope; both pipelines reject each one.
-
 [[entry]]
 class = "changed"
 files = [
@@ -8505,16 +8417,6 @@ reason = "stage R0g fix (the clean twins of B1): a closure that a clause gives t
 signed_by = "reviewer R0g round 2: both programs are clean (the task ends in the scope, before the resume returns, while v is live; only reads of v overlap r, or r is not used after the closure is made); ev.sh nofault with seeds 1-8, fact oracle ok; the old W0301 at the spawn line is a false positive of the old pipeline; the ir facts keep the task writes"
 stage = "R0g fix"
 
-# Stage R0h: function values and references across operations (C2, D3). An
-# operation of a handler of a caller with a function value in an argument is
-# code of a caller that gets the value (the worst way); a clause of a local
-# handler gets a function value of the callee as code of a caller; a reference
-# that a clause gives back to the callee is a place of a caller at the call
-# (`Handlers::back`); a function value that a clause gives back runs at the
-# call as code of a caller runs it. A value that the code can keep with a
-# reference in it, and a value that a clause gives back and that can race,
-# keep the old pipeline. Each program below was a fallback at R0g fix.
-
 [[entry]]
 class = "changed"
 files = ["tests/programs/197_fn_values_across_ops.wf"]
@@ -8566,8 +8468,6 @@ files = [
 reason = "stage R0h: the program comes into scope. `c4_resume_arg_ok`: the clause gives the handled body a closure that reads a vector of the clause; the clause frame lives while the handled body runs, so the old W0301 (`v` goes out of scope when `get` returns) is a false positive. `dbg2`: the clause gives back a closure that performs nothing; the old W0313 at the `handle` of `a` is a false positive (the old pipeline does not give it for `b`, the same closure with a direct perform). The `ir` pipeline gives no error; the interpreter runs both with no fault"
 signed_by = "reviewer R0h: both programs are clean (c4_resume_arg_ok: the closure reads the clause local v only while resume runs, and the clause frame is live; dbg2: the given-back closure performs nothing, so the old W0313 at the handle of a is a false positive); ev.sh nofault, fact oracle ok, seeds 1-8 clean with the ir and ast engines (dbg2 with a main added); the tier-2 copy of dbg2 is the same file; the old diagnostics are false positives of the old pipeline"
 stage = "R0h"
-
-# Stage R0h, tier 2: programs that come into scope; both pipelines reject each one.
 
 [[entry]]
 class = "changed"
@@ -8627,30 +8527,6 @@ files = [
 codes = ["W0304"]
 reason = "stage R0h (tier 2): copies and mutants of the corpus file 89 that come into scope; the `ir` pipeline gives W0304 at the node of the facts (the entry of R0h for 89). Rejected in both"
 stage = "R0h"
-
-# Stage R0i fix: a function whose body has no IR has the worst case of its
-# declaration in `IrFacts::sigs` (`factgen::ir_sigs`), so the authority of a
-# dependency does not get weaker for it (`weft deps`, W0901;
-# `tests/gate/probes/fixes/r0i/pkg1_deps_noir`). Four packages of tier 2 then
-# get a W0901 that names each standard effect but `io`: the function calls an
-# unknown name (W0101: `verify/partb/S3/pkg1`, `verify/review_edge/Edge/pkg2`),
-# or its module or its item has a declaration error (W0107, W0117, W0119:
-# `verify/quality/manifests/depitems`, `verify/review_edge/Edge/pkg3`). The
-# worst case is sound, but it is not precise: `pkg3/deps/log` `info` only
-# prints. Each program has the error of the body already, and entry 6 (class
-# `changed`, both pipelines have the W01xx) accepts the rows.
-
-# Stage R0i fix: the probes of `tests/gate/probes/fixes/r0i/` (the review of
-# R0i). Entry 6 accepts their `changed` rows (W0118 is a W01xx code): the
-# old pipeline gives W0118 (`reaches`); the `ir` pipeline gives the same
-# W0118 from the summary and, for the task forms (r31 to r41), W0601 and
-# W0602 of the linear function part of the value that the old ValueProps
-# give (stage R0i-b looks at them). r17 and r28: one more W0118 line of the
-# summary of the callee (`raises`, the worst case of a callee with no IR).
-# f06: the old W1004 of a `fip` function with no IR goes (its declaration
-# has no row; W1003 and W0102 stay). pkg1: W0901 in both (the worst case of
-# the declaration). r18 is `fixed`: the old pipeline misses the W0118 of a
-# callee that runs an extern result.
 
 [[entry]]
 class = "changed"
@@ -9490,7 +9366,6 @@ finding = "R0z-Z9c-B-refusal"
 reason = "plan stage R0z Z9c-B (part 1), the refusal probes R-VARG, R-VCLAUSE and R-VIFACE: a closure runs a capture as a task while it runs a value of an argument (`b04`), or while a clause of a local handler runs a value of the interface (`b05`: the handler is at the call; `b15`, review round 1, B2: the handler is in the closure body, and its clause runs at a call of that body), and R-VIFACE: the task of a closure runs a value of the interface of `par` while `par` holds a reference through an `rc` handle (`b25`, `b26`, review round 3, B6). The call keeps the rule of main (`VALUE_TASKS`, pending), and the old pipeline accepts both programs, as on main (an old miss of the old pipeline). Each program faults (the race oracle)"
 stage = "R0z"
 
-# Plan stage R0z Z9c-B: the lost-clean row of tier 2.
 [[entry]]
 class = "lost-clean"
 files = ["r3/oracle/runs/g3b/p18574.wf"]
@@ -9571,8 +9446,6 @@ codes = ["W0302", "W0312", "W0405", "W0502", "W0602"]
 reason = "plan stage R0z Z9d (part 3), refusal probes: the call keeps `NESTED_TASK_RUN` (pending), as on main, and the `ir` pipeline rejects the program (the pending rule) at the line where the old pipeline rejects it, with other codes or counts: `n10` (R-OUTER-TASK: the callee runs a writer as its own task while it runs the closure) W0405 where the old pipeline gives W0312 and W0405; `n12` (R-NMULTI: a `once` value that the closure spawns two times) W0302 where the old pipeline gives W0502; `n15` (a linear value with no `on abort` in a value of `with_timeout`) two W0602 where the old pipeline gives one. `n10` and `n12` fault (the race oracle, the move oracle); `n15` does not fault in the runs of the oracle (the time limit does not end the block), and both pipelines reject it"
 stage = "R0z"
 
-# Plan stage R0z Z10: the memo of the walk of a run node, so a chain of function values
-# deeper than 64 has full facts. The probes of `fixes/r0z10`.
 [[entry]]
 class = "changed"
 files = [
@@ -9713,8 +9586,6 @@ stage = "R0z"
 # "I94 as built"). The stage changes no checker code. The two probes below are
 # new files with a body that the old inference and the `ir` summary give
 # different rows, of the classes of stage F19.
-# Plan stage R0z C10: the re-entrant parameter of a recursive higher-order
-# function (the self form). The probes of `fixes/r0zc10`.
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/r0zc10/c04_async_handler_same_fn_bad.wf"]
@@ -9729,9 +9600,6 @@ codes = ["W0405"]
 reason = "plan stage R0z C10, the probe of R-SELF-PLAIN: `y` gets a reference parameter `v` and pushes to it, and the value spawns the closure two times. The node of `y` keeps `NESTED_TASK_RUN` (pending), as on main. Both pipelines give W0405 and W0403 (the old pipeline at the call of the callee, the `ir` pipeline at the access of `v`, two times)"
 stage = "R0z"
 
-# Plan stage R0z C16: the copies of the closure runs (a static copy of a closure run in the
-# weak form, and the closures that no code runs; docs/plan/core-ir.md, "C16 as built").
-# The probes of `fixes/r0zc16`.
 [[entry]]
 class = "open-old"
 files = ["tests/gate/probes/fixes/r0zc16/w03_spawn_handler_bad.wf"]
@@ -9739,19 +9607,6 @@ finding = "R0z-C16-SPAWN-NESTED"
 issue = 78
 reason = "plan stage R0z C16 (review 1, `c1_spawn_nested`): the clause of the local handler spawns the closure that the nested closure of `give` gives, and that closure reads `w`, a local of `give`, which ends first. The facts of the site are not full with the copies of the closure runs (the dead closure body of the site keeps VALUE_TASKS), so the program keeps the fallback, and the old pipeline accepts it: a hole of main and of the old pipeline (fb-miss; the ir engine faults with a dangling reference at line 10, the ast engine with a use after a move). The flat form `|| run(|| print(w[0]))` is rejected in scope on main (W0405). A fix stage must give the site full facts for this form. The same class with no spawn (review round 1 of the stage): the clause resumes, then runs `g` after `give` returns (`fn give() / Run { let w = Vec.new(); w.push(1); let k = || run(|| print(w[0])); k() }` with `handle Run { fn run(g) { resume(()); g() } } in { give() }`), or keeps `g` in an outer cell and runs it after the `handle` (`weft-work/c16/rev1/p/f2_give_store_bad`, `f1_store_g_nested_bad`, `f1_store_g_flat_bad`): fb-miss on main and with the stage. Review round 2 of the stage: `weft-work/c16/rev2/p/g04_handled_local_after_resume_bad`, `e01_saved_after_handle_bad` and `e02_after_resume_bad` (the smallest forms): the check of the view rejects them, and the old pipeline accepts them, so R-WERR keeps the fallback; the fix stage must close them"
 stage = "R0z"
-
-# Plan stage R0z NREF: the narrow R-NREF of the locals for a value that the run node knows.
-# The probes of `fixes/r0znref`.
-# The probe `n16_struct_fn_call_h_bad` needs no entry since plan stage R0z AGGT: the old
-# pipeline no longer gives the conservative W0312 of `apply`, so both pipelines give W0405.
-
-# Plan stage R0z Q01: rule D, form 3, a closure that a clause keeps across its
-# `resume` (docs/plan/core-ir.md, "Q01 as built"). R-KEPT-RESCUE of the rule
-# goes in plan stage DEADCAP (a perform through a capability whose handler
-# ended is a fault of the run), with the change of the interpreter. It keeps
-# these probes out of the rule today (they run clean through the rescue, and
-# need no entry while they keep the fallback): fixes/r0zq01/q40 to q46, q52,
-# q53, q54, and q24 (R0zQ01-CLOSURE-HANDLER below).
 
 [[entry]]
 class = "changed"
@@ -9806,11 +9661,6 @@ codes = ["W0602"]
 reason = "stage O96 (the fact oracle, issue #96): a probe of D4 after a resume in a scope body. The linear value `t` has no `on abort`, and the clause of Stop aborts after the scope body resumed. Both pipelines give W0602, at different lines: the `ir` pipeline at line 11 (the `handle` of Tick, where the run faults), the old pipeline at line 17. No change of the checker in the stage; main gives the same codes and lines"
 stage = "O96"
 
-# Plan stage R0z W0705X (ADR 0014; docs/plan/core-ir.md, "W0705X as built"): W0705
-# at each receiving position, at each depth of a declared type, in both
-# pipelines. The old lowering checks the top of each declared type for the
-# values that it knows; the `ir` pipeline also checks the deep positions and
-# the row bounds of the parameters.
 [[entry]]
 class = "changed"
 files = ["tests/programs/217_row_flows.wf"]
@@ -9854,11 +9704,6 @@ codes = ["W0301", "W0313", "W0314", "W0702", "W0705", "W0805"]
 reason = "stage R0z W0705X (ADR 0014): the probes of the receiving positions. The `ir` pipeline gives W0705 at each deep position, at a perform argument, at a resume value and at a call against a row bound; the old lowering checks the top of each declared type only, and it gives W0301, W0313, W0314 or W0805 where the `ir` pipeline does not (its imprecision of handlers and of the values of callees). The cost probe `i02` (a stored false row: `o97b/review2/t_types`) is rejected in both: W0705 in the `ir` pipeline, the false W0805 of the old lowering. Rejected in both"
 stage = "R0z W0705X"
 
-# Plan stage R0z O97B (docs/plan/core-ir.md, "O97B as built"): a function
-# value that a callee runs performs with the handlers of the frame that runs
-# it. Part 1: `Run::handled` (an effect that a local handler of the callee
-# serves around the run does not leave the callee). Part 2: the destinations
-# of such a value (the local handlers of the run node).
 [[entry]]
 class = "changed"
 files = ["tests/programs/219_callee_runs_value.wf"]
@@ -10326,11 +10171,6 @@ codes = ["W0301", "W0312", "W0405"]
 reason = "plan stage R0z AGGT, the guard probes of review round 1 (a stored closure that a closure argument runs in two tasks, or two times with a kept result reference). The program faults, and both pipelines reject it, as on main. The `ir` facts give the real fault (W0405 of the two tasks, or W0301 of the dangling result). The old pipeline gives only its conservative W0312 at the call: the stored value keeps the root of a stored value because the run is not a plain run of one time (`Lower::plain_runs`). The codes are the same on main"
 stage = "R0z"
 
-# Issue #136 (the old lowering, docs/plan/core-ir.md "Issue #136 as built"): a
-# call of a function parameter gives a value that runs what the argument there
-# returns (`EffectSig::ret_runs`, `RetFn::param_rets`), and a `once` closure at
-# two callback parameters moves two times. The output of `check` does not
-# change: only the view of the old pipeline changes.
 [[entry]]
 class = "changed"
 files = ["tests/programs/175_maker_to_callee.wf"]
@@ -10352,9 +10192,6 @@ codes = ["W0302", "W0502"]
 reason = "issue #136: `run_both(f1, f1)` gets one `once` closure at two callback parameters. The old lowering moved it two times at the call node, so it gave no error (main: a miss; the run faults). The second move is now after the call node: W0502. The `ir` pipeline gives W0502 and W0302. Rejected in both"
 stage = "issue #136"
 
-# Issue #139 (the `ir` pipeline, docs/plan/core-ir.md "Issue #139 as built"): the
-# result of a call keeps its function values and the places of their
-# environments when its type names a type parameter (`transfer::with_fns`).
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/r0z9cb/b27_cap_generic_caller_task_race_bad.wf"]
@@ -10390,9 +10227,6 @@ codes = ["W0301", "W0314"]
 reason = "issue #144: `give(g, f)` gives `f` to code of a caller (`g`). The `ir` pipeline applies code of a caller in the worst way (ADR 0006): it can run each value that it gets, and now also what the value gives back (`rep_log`), on another thread. So the clause of the local handler of `outer` can run on another task: W0314 at the call. Before, the result ran as plain code at the call (the caller applied each run of a parameter with what it gives back): W0301. The old pipeline gives W0301. `a03` faults (the code runs `rep_log` after the reference); `c02` does not run it, a false error in both pipelines, as on main (W0301 there)"
 stage = "issue #144"
 
-# Issue #147 (the `ir` pipeline, docs/plan/core-ir.md "Issue #147 as built"): a
-# run of a capture runs its values only; a run of a result of it is a run of
-# `FnVal::CaptureResult`.
 [[entry]]
 class = "lost-clean"
 files = [
@@ -10528,10 +10362,6 @@ stage = "Phase R removal"
 # generic body holds a result of type `T` of code of a caller across other code of
 # a caller. The `ir` pipeline now rejects the bad twins of Z9c-B R-VIFACE with
 # W0312 at the call, so they come into scope.
-# Phase R removal, family GENERIC gret: clean twins that the old pipeline rejects
-# (its W0312 compares each function argument that returns a reference with each
-# one that changes the place, held or not). A review agent that is not the author
-# signed each entry (seeds 1-20, workers 1 and 2; no task, so no schedule).
 [[entry]]
 class = "lost-clean"
 files = ["tests/gate/probes/fixes/r0zrm-generic/k02_not_held.wf"]
@@ -10603,10 +10433,6 @@ codes = ["W0301", "W0403", "W0405"]
 reason = "stage HELD-NESTED (Phase R removal, holes of main): W0301 where a closure holds a reference across a task (or a plain run in a scope body) of its parameter whose value changes the place (parameter seeds for closures with scope bodies, closures made in closures), and where code of a caller changes a place behind a chain of held references (depth 1, two levels). The old pipeline gives W0403/W0405 for the task forms, or misses the program (s06, h03, h04, h05). Each faults"
 stage = "HELD-NESTED"
 
-# Stage R0zrm guards (Phase R removal): the driver guards R-SELF-AGREE, R-WERR and the
-# safety net of Z1 (`z1_rejects`) are gone, so the verdict of the `ir` facts, of the part
-# view and of the view of the closure runs is final (`weft_check::driver::check_pending`).
-# These rows change on tier 1.
 [[entry]]
 class = "new-fp"
 reason_class = "stricter"
@@ -10632,15 +10458,6 @@ files = [
 ]
 reason = "ADR 0012, map N2 (docs/ir.md, 'Stricter than the old pipeline by design'; the entry of `fixes/f12c/n2/tw.wf`): a result of code of a caller (`let g = m()`, `let h = mk()`, `let r = peek()`, can point into `Caller..`, and a later run of code of a caller (a second `m()`, the task of a parameter in `sim.run`) can change `Caller..`, so the use is W0301. In `rv_g02` the abort edge part of N2 applies: a `fail` of `join` runs the clause that clears `v` while `r = &v[0]` is live. Each program has a body whose analysis stops (rule G), and the safety net of Z1 kept the fallback of main, where the old pipeline accepts. Callers that fault: `r0z9cc/b1_e01_effect_ref_bad` (the old pipeline misses it), `r0z9cc/n10_result_bad`, `r0z/rv_g02_fp_a03_bad`"
 signed_by = "review agent, stage R0zrm guards (independent): all 4: base and old accept, new IR W0301, oracle clean 9/9. Matches map N2 (docs/ir.md; result of caller code / fail abort edge). Stopper-free rv_g02/rv_g03 already W0301 on base IR. b1_e01_bad (base and old miss, new catches), n10_bad, rv_g02_bad: rejected by new, fault 9/9."
-stage = "R0zrm guards"
-
-[[entry]]
-class = "new-fp"
-reason_class = "precision"
-issue = 165
-files = ["tests/gate/probes/fixes/r0zc10/r16_local_handler_value.wf"]
-reason = "rule C of Z1 (`transfer::task_run_w0314`): the summary of the recursive `y` gives `|| y(n - 1, f)` to its parameter `f`, so in the worst way of code of a caller `f` runs as a task, and `|g| g()` holds the capability of the local `Async` handler (W0314). `main` knows the code of `f`, which runs `g` once as plain code; the run node applies the worst way only because the value reaches `f` again through recursion. The safety net of Z1 kept the fallback of main, where the old pipeline accepts. The run is clean"
-signed_by = "review agent, stage R0zrm guards (independent): base IR and old accept, new IR W0314 at 5:64, oracle clean 9/9 (prints 1). main knows f = |g| g(), which runs g as plain code; the worst way comes only from the recursion in y. Precision loss as stated; #165 is cited in docs."
 stage = "R0zrm guards"
 
 [[entry]]
@@ -10716,6 +10533,8 @@ codes = ["W0312", "W0405"]
 reason = "#78 item 2: the callee joins a task of `f`, starts a task that clears (or reads) `v`, and runs `f` as plain code while that task runs. The old pipeline gives W0312 at the call. The `ir` pipeline now gives the places of the task to the task run of `f` (`Run::how`), so the call gets W0405 (main accepted a01, a02 and the review form, and they fault: a data race). `review_i78_2d_code_join` is pending (group E) and was in the fallback on main; the `ir` pipeline now rejects it in its own way (W0405 at the same line). a06 keeps W0312 and gets W0405 too. Each faults"
 stage = "#78 item 2"
 
+# Issue #165 (Phase R removal): a recursive callee that gives a value to the
+# code of that value (`Run::self_via`). The probes of `fixes/r0zrm-165`.
 [[entry]]
 class = "changed"
 files = [
@@ -11613,3 +11432,48 @@ reason = "issue #159: clean twins. In a01, a02 and a12_frame_write_ok the two ta
 signed_by = "review agent, stage R0zrm 159 (independent): I read each program and judge it clean. In a01, a02 and a12_ok the two tasks of `h` only read. In a04 and a12_one_task `h` spawns one task. In a05 `h` runs the closure in sequence and starts no task. The oracle is clean on 9/9 runs each (seeds 1-3 x workers 1-3). The old pipeline's W0403/W0405 come from the worst-way modular view of `f` and `h` in `y`, so they are false positives for these whole programs. The new IR pipeline accepts all six, and it rejects every bad twin."
 stage = "R0zrm 159"
 
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-165/a02_self_spawn_handler_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-165/a04_self_item_spawn_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-165/a05_other_code_spawn_bad.wf",
+]
+codes = ["W0314"]
+reason = "issue #165, the bad twins of `a01_self_plain_handler_ok`: the code of `f` (or of `h`) runs its argument as a task, so `self_plain` does not apply and the value of `main`, which holds the capability of the local `Async` handler, runs as a task (rule C). Both pipelines give W0314: the old pipeline at the task of `y` and at the value, the `ir` pipeline once at the value"
+stage = "R0zrm 165"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z134/a12_mono_struct_bad.wf"]
+codes = ["W0314"]
+reason = "issue #165: `go` gives `p.a` to the code `p.f`, both values of the parameter `p`, so the task of the run of `p` has `Run::self_via`. `outer` knows each value of `p` (`app`, `rep_log`), and `app` runs its argument once as plain code, so the value runs on the task of `outer` (`transfer::self_plain`). The program is now in scope (no nested task run of `go`). The old W0314 (`rep_log` performs `log` through the local handler from a task) is a false positive of the worst way: no task runs. Both pipelines give the W0301 at 17:15, which is the fault of the program"
+stage = "R0zrm 165"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h02_plain_value_writes_bad.wf"]
+codes = ["W0403", "W0405"]
+reason = "R-SELF-NOHANDLER, rule P: the value writes `c`, so it is not inert, and the use side keeps the note of main. The program is pending, and the `ir` facts give W0301 at the read of `r` (the pending rule), the fault of the program. The old pipeline gives W0301 and also W0403 and W0405 of its worst way (a `fork` of the value). On main the `ir` facts gave W0314 (rule C, issue #165)"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h03_handle_in_y.wf"]
+codes = ["W0313"]
+reason = "R-SELF-NOHANDLER: `y` has a `handle` in its body, so the definition side keeps the note of main. Both pipelines give W0314; the old pipeline also gives W0313 (the closure that performs `Async` escapes its handler to the code of `f`), as on main"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h02_plain_value_writes_ok.wf"]
+codes = ["W0403", "W0405", "W0708"]
+reason = "R-SELF-NOHANDLER, rule P: the value writes `c`, so it is not inert, and the use side keeps `NESTED_TASK_RUN`. The facts are not full, so the checker refuses the program (W0708, ADR 0016). The old pipeline gives W0403 and W0405 of its worst way (a `fork` of the value); the run is clean"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h04_multi_handler_ok.wf"]
+reason = "R-SELF-NOHANDLER: the program has a handler that can resume more than once, so the definition side keeps `NESTED_TASK_RUN`, as on main. The facts are not full, so the checker refuses the program (W0708, ADR 0016, the entry of the refusals above). The old pipeline accepts it"
+stage = "R0zrm 165 nohandler"
