@@ -1,0 +1,11 @@
+// Issue #184 (ok): the first call pushes `w` through `x`, before `r` exists, and the second
+// call gives `y` no change of `w`. A join of the values of the two calls would pair the
+// push of `w` with `y`; each call keeps its own values, so no error.
+fn mid2(g: fn(fn(), fn()), a: fn(), b: fn()) { g(a, b) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { x(); let r = &w[0]; y(); print(r) }
+    mid2(c, || w.push(1), || k.push(1))
+    mid2(c, || k.push(2), || print(2))
+}
