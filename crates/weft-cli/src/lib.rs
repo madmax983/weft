@@ -204,8 +204,6 @@ fn flags(args: &[String]) -> Result<Flags> {
                 f.given.push("--groups".into());
                 continue;
             }
-                continue;
-            }
             "--workers" => {
                 let v = it.next().context("--workers needs a number")?;
                 match v.parse::<usize>() {

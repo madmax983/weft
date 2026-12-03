@@ -174,7 +174,7 @@ impl Entry {
             EntryClass::LostClean if !given(self.signed_by.as_ref()) => {
                 "`signed_by` (a reviewer that is not the author of the stage)"
             }
-             _ => return None,
+            _ => return None,
         };
         Some(format!("the entry needs {text}"))
     }
