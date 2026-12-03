@@ -389,7 +389,7 @@ fn all_terms() -> Vec<TermKind> {
 /// phase at the end of an abort to a handler.
 #[test]
 fn the_phases_of_each_terminator_follow_ir_6_2() {
-    use Phase::{AbortValue, Exit, FrameEnd, Landing, Main, Post, Ret};
+    use Phase::{AbortValue, Exit, FrameEnd, Landing, Main, Post, PostValue, Ret};
     let mut seen = Vec::new();
     for t in all_terms() {
         let name = nodes::term_name(&t);
@@ -418,7 +418,7 @@ fn the_phases_of_each_terminator_follow_ir_6_2() {
                 assert_eq!(normal, v, "{name}: normal path");
                 (&[Main, Ret], &[Main], &[Main, AbortValue], &[])
             }
-            "handle" => (&[Main, Exit, Post], &[Main], &[Main], &[Landing]),
+            "handle" => (&[Main, Exit, Post, PostValue], &[Main], &[Main], &[Landing]),
             "scope" => (&[Main, Exit, FrameEnd], &[Main], &[Main], &[]),
             "scope wait" => (&[Main], &[Main], &[Main, AbortValue], &[]),
             "assert" => (&[Main], &[Main], &[Main], &[]),
@@ -1237,7 +1237,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // (stage F8d, `docs/ir.md` 6.3).
         // The `Copy` node of a `handle` whose clauses can run more than once
         // (plan stages F15, F16): `Post` runs again after it.
-        "live" | "handle copy" => (&["cfg_edge", "rebound_at"], &[]),
+        // `PostValue` of a `handle` (issue #198): its value binds again after
+        // the code of the clauses after `resume`.
+        "live" | "handle copy" | "handle post value" => (&["cfg_edge", "rebound_at"], &[]),
         // A `once` closure that one call gets two times (`once_twice`): the
         // first node moves it, and the second one uses it (issue #136).
         "moved twice" => (&["cfg_edge", "moved_at", "uses"], &[]),

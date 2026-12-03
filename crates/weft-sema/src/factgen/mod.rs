@@ -4712,10 +4712,23 @@ fn emit_handle(
         dest: NORMAL,
     };
     let exit = table.get(at(Phase::Exit));
-    if let (Some(x), Some(ex)) = (exit, &out.exit) {
+    // The variables that `Exit` binds (`rebound_at`): `PostValue` binds them
+    // again (issue #198).
+    let bound: Vec<weft_facts::VarId> = if let (Some(x), Some(ex)) = (exit, &out.exit) {
         em.holders.before(x, ex, em.facts);
+        let from = em.facts.rebound_at.len();
         handlers::handle_exit(em, x, ex, h, dest, &out.value)?;
-    }
+        em.facts
+            .rebound_at
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|&&(_, n)| n == x)
+            .map(|&(v, _)| v)
+            .collect()
+    } else {
+        Vec::new()
+    };
     if let Some(post) = table.get(at(Phase::Post)) {
         em.holders.before(post, &out.after, em.facts);
         // A clause that can run more than once runs its code after
@@ -4731,6 +4744,16 @@ fn emit_handle(
             .then(|| frames.rerun_spares(p, h))
             .flatten();
         handlers::handle_post(em, exit, &[post], (h, spares));
+        // A clause that resumes gives the value of the `handle` after its
+        // code after `resume` ran (issue #198, `docs/ir.md` 6.4): the value
+        // binds again after `Post`, so a change at `Post` does not reach it.
+        // The facts of the clause check its value at its end (the variable
+        // `clause value`, and `x` of `let x = resume(..)`). Without a clause
+        // run, `Post` changes nothing. A linear variable keeps one binding.
+        if let Some(pv) = table.get(at(Phase::PostValue)) {
+            em.holders.before(pv, &out.after, em.facts);
+            handlers::handle_post_value(em, pv, &bound);
+        }
         // A clause that can wait at a `multi` operation of a caller after its
         // `resume` (stage R0k-c2): a later `resume` runs its rest again, then
         // the code after the `handle`, from a copy of the frames.

@@ -1,0 +1,16 @@
+// Issue #198 (ok): the clause changes `u` after `resume`, then makes a new
+// reference into `u`. The value of the `handle` binds after that code, so
+// the change does not reach `r`. Clean.
+effect Tick { fn tick() }
+
+fn main() {
+    let u = Vec.new()
+    u.push(7)
+    let v = Vec.new()
+    v.push(1)
+    let r = handle Tick { fn tick() { let x = resume(()); u.clear(); u.push(2); &u[0] } } in {
+        tick()
+        &v[0]
+    }
+    print(r + 1)
+}

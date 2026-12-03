@@ -1,0 +1,18 @@
+// Issue #198 (bad): two runs of the clause. The inner run gives a new
+// reference into `u[]`; the outer run clears `u`, then gives back that
+// reference (`x`): W0301 at the use of `x`.
+effect Tick { fn tick() }
+
+fn main() {
+    let u = Vec.new()
+    u.push(7)
+    let v = Vec.new()
+    v.push(1)
+    let n = Vec.new()
+    let r = handle Tick { fn tick() { let x = resume(()); u.clear(); u.push(2); if n.len() == 0 { n.push(1); &u[0] } else { x } } } in { //~ W0301
+        tick()
+        tick()
+        &v[0]
+    }
+    print(r + 1)
+}

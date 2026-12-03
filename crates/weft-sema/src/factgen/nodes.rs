@@ -47,6 +47,10 @@ pub enum Phase {
     /// After `Exit` of a `handle`: the code of each clause after its `resume`
     /// runs; then the capability and the frames of the clauses end.
     Post,
+    /// After `Post` of a `handle`: the value of the `handle` binds again
+    /// (issue #198). A clause that resumes gives its value only after its code
+    /// after `resume` ran, so a change there does not reach the value.
+    PostValue,
     /// The unwinding of a handled body ended at its `handle`: the capability
     /// and the frames of the clauses end.
     Landing,
@@ -78,6 +82,7 @@ impl Phase {
             Self::AbortValue => "abort value",
             Self::Exit => "exit",
             Self::Post => "post",
+            Self::PostValue => "post value",
             Self::Landing => "landing",
             Self::Copy => "copy",
             Self::Task(_) => "task",
@@ -367,7 +372,7 @@ pub fn normal_phases(t: &TermKind) -> Vec<Phase> {
 /// for each branch and a node where the branches end, between `Main` and
 /// `Ret` (plan stage F19): the abort edge of `Main` has no task that runs.
 pub fn phases_with(t: &TermKind, tasks: u32) -> Vec<Phase> {
-    use Phase::{Exit, FrameEnd, Main, Post, Ret, Task};
+    use Phase::{Exit, FrameEnd, Main, Post, PostValue, Ret, Task};
     match t {
         TermKind::Call { .. } => {
             let mut v = vec![Main];
@@ -392,7 +397,7 @@ pub fn phases_with(t: &TermKind, tasks: u32) -> Vec<Phase> {
             v
         }
         TermKind::Join { .. } => vec![Main, Ret],
-        TermKind::Handle { .. } => vec![Main, Exit, Post],
+        TermKind::Handle { .. } => vec![Main, Exit, Post, PostValue],
         TermKind::Scope { .. } => vec![Main, Exit, FrameEnd],
         _ => vec![Main],
     }

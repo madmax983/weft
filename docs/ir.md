@@ -3255,7 +3255,7 @@ pub struct NodeKey {
 | `Call`, `Resume` | `Main` → `Ret` → `FrameEnd` → next | `Main` → [`AbortValue(d)` if `d` is a local handler whose clause gives a value] → `FrameEnd(d)` → the cleanup copy for `d` |
 | `Perform` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)`] → the cleanup copy for `d` |
 | `Join`, `Fork` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
-| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next |
+| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → `PostValue` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next |
 | `Scope` | `Main` → (the spliced scope body) → `Exit` → `FrameEnd` → next | through the chain of the scope body to the cleanup copy of the `Scope` |
 | `ScopeWait` | `Main` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler] → the cleanup copy for `d` |
 | `Assert` | `Main` → next | `Main` → the cleanup copy past the function (a failed `assert` ends the task, `abort_task`) |
@@ -3657,6 +3657,12 @@ aggregate emits `uses` and `reads_at` of the variable and no reference.
   `empty_at` only if all of them are empty (V073).
 - `Handle` `Post`: `apply` of the post part of each clause of `h` (6.7), with σ of the
   performs that ran it; then `scope_end(K(h), n)`.
+- `Handle` `PostValue` (issue #198; probes `tests/gate/probes/fixes/issue198/`): the
+  `rebound_at` of `Exit` again, for each variable that is not linear. A clause that
+  resumes gives the value of the `handle` at its end, after its code after `resume`. So a
+  change at `Post` does not reach `dest`. The facts of the clause check that value at the
+  end of the clause (the variable `clause value`, and the variable of `resume`). Without
+  a clause run, `Post` changes nothing.
 - `Handle` `Landing`: `scope_end(K(h), n)`.
 - `Scope` `Main`: `rebound_at` and `points_into` of the scope capability (RR4, V134);
   `performs_at` or `escapes_at` of `Async`; `may_abort`.

@@ -1,0 +1,15 @@
+// Issue #198 (bad): the clause makes `a` into `u[]` before `resume`, clears
+// `u` after it, then gives back `a`: W0301 at the use of `a`.
+effect Tick { fn tick() }
+
+fn main() {
+    let u = Vec.new()
+    u.push(7)
+    let v = Vec.new()
+    v.push(1)
+    let r = handle Tick { fn tick() { let a = &u[0]; let x = resume(()); u.clear(); a } } in { //~ W0301
+        tick()
+        &v[0]
+    }
+    print(r + 1)
+}

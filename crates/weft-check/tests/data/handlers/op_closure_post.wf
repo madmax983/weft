@@ -6,5 +6,5 @@ fn main() {
         run(|| v.clear())
         &v[0]
     }
-    print(r + 1) //~ W0301
+    print(r + 1)
 }
