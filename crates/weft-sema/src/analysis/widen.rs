@@ -6,7 +6,7 @@
 //! walk such as `cur = &cur.next[0]` gives a place one step deeper at each
 //! visit, so with no widening the state never stops changing. The widening
 //! rules are the rules of the loop passes of the old lowering
-//! (`body/loops.rs`: `widen_deeper`, `widen_place`, `collapse_places`;
+//! (`widen_deeper`, `widen_place`, `collapse_places`;
 //! RR1, QA4, QA7, S101, S102), applied to the state at a loop head:
 //!
 //! 1. A place below a wildcard place `b..` (not a one-place instance) is one

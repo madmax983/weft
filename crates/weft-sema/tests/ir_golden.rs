@@ -526,7 +526,7 @@ fn the_builder_is_total_on_the_corpus() {
             p.display(),
             rules(&b)
         );
-        assert_eq!(b.entries.len(), a.bodies.len(), "{}", p.display());
+        assert_eq!(b.entries.len(), a.decls.len(), "{}", p.display());
         for e in &b.entries {
             match &e.outcome {
                 Outcome::Built(_) => built += 1,

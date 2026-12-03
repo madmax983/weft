@@ -46,8 +46,8 @@ pub type Work = pool::Work<Outcome>;
 /// record. A check always runs the `ir` pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pipeline {
-    /// The old pipeline (`crates/weft-sema/src/body/` facts), as the
-    /// baseline holds it.
+    /// The old pipeline (the facts of the old lowering, which plan stage R3
+    /// removed), as the baseline holds it.
     Old,
     /// The fact generator of the IR (`crates/weft-sema/src/factgen/`). It
     /// refuses a program out of scope (W0708).

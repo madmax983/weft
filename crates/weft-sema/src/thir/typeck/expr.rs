@@ -1272,7 +1272,7 @@ fn payload_fields(prog: &crate::Program, t: &Ty, name: &str) -> Option<usize> {
 }
 
 /// Returns true if each clause of `clauses` resumes at most once each time
-/// it runs (`body::expr::resumes_at_most_once`).
+/// it runs (as the old lowering did).
 fn resumes_at_most_once(clauses: &[ast::HandlerClause]) -> bool {
     clauses.iter().all(|c| {
         let mut seen = Resumes::default();

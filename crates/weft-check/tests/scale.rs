@@ -649,14 +649,9 @@ fn walks_check_quickly(opts: Options) {
     }
 }
 
-/// The work of sema and of the checker for a program: the counts of sema, and
-/// the sum of the counts of the checker over the bodies.
-fn work_of(src: &str) -> (weft_sema::Work, usize, CheckWork) {
-    work_with(src, defaults())
-}
-
-/// [`work_of`] with the options `opts`.
-fn work_with(src: &str, opts: Options) -> (weft_sema::Work, usize, CheckWork) {
+/// The work of the checker for a program: the sum of the counts of the
+/// checker over the bodies.
+fn work_with(src: &str, opts: Options) -> CheckWork {
     let c = check_source("work.wf", src, opts);
     assert!(c.analysis.diags.is_empty(), "{:?}", c.analysis.diags);
     let mut sum = CheckWork::default();
@@ -666,7 +661,7 @@ fn work_with(src: &str, opts: Options) -> (weft_sema::Work, usize, CheckWork) {
         sum.searches += w.searches;
         sum.part_nodes += w.part_nodes;
     }
-    (c.analysis.work, c.analysis.lowerings, sum)
+    sum
 }
 
 /// `n` loops one after the other (QA7), and `n` updates of an untyped integer
@@ -686,7 +681,7 @@ fn seq_loops(n: usize) -> String {
 /// A name, a program of size `n`, and a size.
 type Shape = (&'static str, fn(usize) -> String, usize);
 
-/// The work of sema and of the checker grows linearly with the shapes of the
+/// The work of the checker grows linearly with the shapes of the
 /// round-2 reports: a walk through a function value in a line and in loops
 /// (QA4), many loops (QA7) and many updates of an untyped integer (QA8). Each
 /// count for `2n` is at most a little more than twice the count for `n`.
@@ -717,27 +712,9 @@ fn work_grows_linearly(opts: Options) {
     ];
     let linear = |a: u64, b: u64| b <= 2 * a + a / 4 + 64;
     for (name, make, n) in shapes {
-        let (wa, la, ca) = work_with(&make(n), opts);
-        let (wb, lb, cb) = work_with(&make(2 * n), opts);
-        let as_u64 = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
+        let ca = work_with(&make(n), opts);
+        let cb = work_with(&make(2 * n), opts);
         let pairs = [
-            ("lowerings", as_u64(la), as_u64(lb)),
-            (
-                "loop passes",
-                as_u64(wa.loop_passes),
-                as_u64(wb.loop_passes),
-            ),
-            (
-                "loop copies",
-                as_u64(wa.loop_copies),
-                as_u64(wb.loop_copies),
-            ),
-            ("type steps", as_u64(wa.type_steps), as_u64(wb.type_steps)),
-            (
-                "holder steps",
-                as_u64(wa.holder_steps),
-                as_u64(wb.holder_steps),
-            ),
             ("overlaps", ca.overlaps, cb.overlaps),
             ("searches", ca.searches, cb.searches),
             ("part nodes", ca.part_nodes, cb.part_nodes),
@@ -796,40 +773,6 @@ fn mutual_types(n: usize) -> String {
     }
     s.push_str("fn make() -> A0 { make() }\nfn f() {\n    let a = make()\n    let b = make()\n    print(1)\n}\n");
     s
-}
-
-/// The search for place fields walks each full type once for a body, so its
-/// work grows with the number of types, not with the `f` to the power `d`
-/// paths through them (Q3-4). Before the table of paths, depth 16 with three
-/// fields and five locals took about a minute. A cycle of types, types that
-/// each hold all the others, and a type that grows at each depth (review of
-/// R3a) also cost linear work.
-#[test]
-fn place_fields_of_a_deep_type_are_found_in_linear_work() {
-    for back in [false, true] {
-        let (wa, ..) = work_of(&type_dag(16, 3, 5, back));
-        let (wb, ..) = work_of(&type_dag(32, 3, 5, back));
-        // With no cycle the search walks each level. With the cycle it stops
-        // at the first level below the root.
-        let least = if back { 1 } else { 16 };
-        assert!(
-            wa.place_types >= least && wa.place_types <= 2 * 16 + 16,
-            "{wa:?}"
-        );
-        assert!(wb.place_types <= 2 * wa.place_types + 16, "{wa:?} {wb:?}");
-    }
-    let (wa, ..) = work_of(&mutual_types(8));
-    let (wb, ..) = work_of(&mutual_types(16));
-    assert!(wa.place_types >= 8 && wa.place_types <= 4 * 8 + 8, "{wa:?}");
-    assert!(wb.place_types <= 2 * wa.place_types + 8, "{wa:?} {wb:?}");
-    // Each depth of `G` makes a new type: `G<(T, T)>`, `G<(T, Frame)>` and so
-    // on. The search stops at the second `G` on the way.
-    let (wg, ..) = work_of(
-        "struct Frame: !Move { buf: [u8; 4], cur: &u8 in self.buf[] }\n\
-         struct G<T> { x: T, a: Option<Box<G<(T, T)>>>, b: Option<Box<G<(T, Frame)>>> }\n\
-         fn f() {\n    let g = G { x: 1, a: None, b: None }\n    print(g.x)\n}\n",
-    );
-    assert!(wg.place_types >= 1 && wg.place_types <= 8, "{wg:?}");
 }
 
 /// A chain of `n` closures in the form of the census rows
@@ -905,25 +848,6 @@ fn helper_closures(n: usize, back: usize) -> String {
     s
 }
 
-/// A property query looks at each closure summary one time, so closures that
-/// call each other cost polynomial work, not work that grows by a factor for
-/// each closure (Q3-2). Before the fix, 16 helpers that each call the two
-/// helpers before them took about 4 s in a release build.
-#[test]
-fn closures_that_call_closures_cost_polynomial_work() {
-    for back in [1, 2, 16] {
-        let (wa, ..) = work_of(&helper_closures(8, back));
-        let (wb, ..) = work_of(&helper_closures(16, back));
-        assert!(wa.closure_queries > 0, "{wa:?}");
-        // Two times the closures: at most eight times the work (a cubic
-        // bound: n queries of n closures, and a closure that calls n others).
-        assert!(
-            wb.closure_queries <= 8 * wa.closure_queries + 64,
-            "back {back}: {wa:?} {wb:?}"
-        );
-    }
-}
-
 /// The default options. The tests of the work of the checker on the
 /// causes of W0301, QA4, QA7 and QA8 used the old facts. Plan stage R3
 /// removed the old pipeline: they use the facts of the `ir` pipeline.
@@ -955,6 +879,10 @@ fn ir_cases() -> Vec<(String, String)> {
     out.push(("walk".to_string(), walk(40, 10, true)));
     out.push(("loops".to_string(), seq_loops(40)));
     out.push(("closures".to_string(), helper_closures(20, 3)));
+    for back in [false, true] {
+        out.push((format!("type dag {back}"), type_dag(16, 3, 5, back)));
+    }
+    out.push(("mutual types".to_string(), mutual_types(8)));
     out
 }
 

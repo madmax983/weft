@@ -6,7 +6,7 @@
 //! call of a local that holds one function item is a call of the item
 //! ([`super::Callee::Item`] with the argument order of the item), and a call
 //! of another function value is a call of the value. So the pass keeps what
-//! each function value can be, as the old lowering (`crate::body`) does, with
+//! each function value can be, as the old lowering did, with
 //! the same joins (`Tc::unify`, `Tc::join_fn`) and the same loop passes
 //! (`Tc::lower_loop`).
 //!
@@ -14,9 +14,10 @@
 //! (`docs/ir.md` 2.4). It writes its decisions into the recorder of the old
 //! lowering (`super::record`), so the tables have the same form.
 //!
-//! The order of the work follows the old lowering: the unifications happen
-//! in the same order, so the types, the integer types and the diagnostics are
-//! the same. Test D0, part 2 ([`d0_part2`]), compares the two.
+//! The order of the work follows the old lowering, which plan stage R3
+//! removed: the unifications happen in the same order, so the types, the
+//! integer types and the diagnostics are the same as before. Test D0, part 2
+//! compared the two until then.
 
 mod args;
 mod call;
@@ -935,184 +936,4 @@ pub fn check_bodies(
         out.push(typed);
     }
     out
-}
-
-/// Checks body `func` (a function, or else test `test`) with the type pass.
-pub(crate) fn check_one(
-    prog: &Program,
-    sigs: &[FnSig],
-    func: Option<FnId>,
-    test: usize,
-) -> Option<Typed> {
-    if let Some(f) = func {
-        return Some(Tc::check_fn(prog, sigs, f, false));
-    }
-    let t = prog.tests.get(test)?;
-    Some(Tc::check_test(prog, sigs, t.module, &t.body, false))
-}
-
-/// One difference that test D0, part 2 finds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Diff {
-    /// The name of the body.
-    pub body: String,
-    /// The unit of the body.
-    pub unit: usize,
-    /// The location in the unit.
-    pub span: Span,
-    /// What differs.
-    pub text: String,
-}
-
-/// Test D0, part 2 (plan stages R1 and R2).
-///
-/// For each body of `a`, the tables of the type pass equal the tables that the old lowering records, and its
-/// diagnostics equal the W01xx and W0504 diagnostics of the old lowering in
-/// the body. The properties of the values of the bindings
-/// ([`super::Binding::value`]) come from the facts: they do not count.
-pub fn d0_part2(a: &crate::Analysis) -> Vec<Diff> {
-    crate::on_large_stack(|| d0_part2_here(a))
-}
-
-fn d0_part2_here(a: &crate::Analysis) -> Vec<Diff> {
-    let mut out = Vec::new();
-    let mut table = a.thir_tys.clone();
-    let funcs = a.bodies.iter().filter(|b| b.func.is_some()).count();
-    for (i, b) in a.bodies.iter().enumerate() {
-        // The old lowering of the body, with the final signatures.
-        let Some((name, span, block_span, l)) = old_lowering(a, b.func, i - funcs.min(i)) else {
-            continue;
-        };
-        let old = super::record::build(&a.program, &mut table, *l.thir, &l.facts.vars);
-        // The type pass with the same signatures. (`a.thir` has the tables
-        // of the signatures before the `ir` view of `a`.)
-        let Some(typed) = check_one(&a.program, &a.sigs, b.func, i.saturating_sub(funcs)) else {
-            continue;
-        };
-        let new = &super::record::build(&a.program, &mut table, *typed.rec.clone(), &[]);
-        let mut diff = |text: String| {
-            out.push(Diff {
-                body: name.clone(),
-                unit: b.unit,
-                span,
-                text,
-            });
-        };
-        compare_tables(&table, &old, new, &mut diff);
-        // The diagnostics in the block of the body. A diagnostic of the
-        // signature comes from the declarations.
-        let typeck = |d: &&Diagnostic| {
-            (d.code.as_str().starts_with("W01") || d.code == Code::W0504)
-                && d.span.lo >= block_span.lo
-                && d.span.hi <= block_span.hi
-        };
-        let show = |ds: &mut dyn Iterator<Item = &Diagnostic>| {
-            let mut v: Vec<(String, u32, u32)> = ds
-                .filter(typeck)
-                .map(|d| (d.code.as_str().to_string(), d.span.lo, d.span.hi))
-                .collect();
-            v.sort();
-            v.dedup();
-            v
-        };
-        let olds = show(&mut l.diags.iter());
-        let news = show(&mut typed.diags.iter());
-        if olds != news {
-            diff(format!("diagnostics: old {olds:?}, typeck {news:?}"));
-        }
-    }
-    out
-}
-
-/// The old lowering of body `func` (a function, or else test `test`) with
-/// the final signatures: the name, the span and the block span of the body,
-/// and the result of the lowering.
-fn old_lowering(
-    a: &crate::Analysis,
-    func: Option<FnId>,
-    test: usize,
-) -> Option<(String, Span, Span, crate::body::Lowered)> {
-    if let Some(f) = func {
-        let def = &a.program.fns[f];
-        let body = def.decl.body.as_ref()?;
-        let l =
-            crate::body::Lower::new(&a.program, &a.sigs, def.module, &def.path, false).lower_fn(f);
-        return Some((def.path.clone(), def.span, body.span, l));
-    }
-    let t = a.program.tests.get(test)?;
-    let name = format!("test \"{}\"", t.name);
-    let l = crate::body::Lower::new(&a.program, &a.sigs, t.module, &name, false)
-        .lower_test(&t.body, t.span);
-    Some((name, t.span, t.body.span, l))
-}
-
-/// Reports each difference between the tables `old` and `new`, except the
-/// properties of the values of the bindings.
-fn compare_tables(
-    tys: &weft_ir::TyTable,
-    old: &super::Tables,
-    new: &super::Tables,
-    diff: &mut dyn FnMut(String),
-) {
-    fn each<K: Ord + std::fmt::Debug + Copy, V: PartialEq + std::fmt::Debug>(
-        name: &str,
-        a: &BTreeMap<K, V>,
-        b: &BTreeMap<K, V>,
-        show: &dyn Fn(&V) -> String,
-        diff: &mut dyn FnMut(String),
-    ) {
-        let keys: BTreeSet<K> = a.keys().chain(b.keys()).copied().collect();
-        for k in keys {
-            match (a.get(&k), b.get(&k)) {
-                (Some(x), Some(y)) if x == y => {}
-                (x, y) => diff(format!(
-                    "{name} {k:?}: old {}, typeck {}",
-                    x.map_or_else(|| "-".to_string(), show),
-                    y.map_or_else(|| "-".to_string(), show)
-                )),
-            }
-        }
-    }
-    let ty = |t: &super::TyId| tys.show(*t);
-    let dbg = |x: &dyn std::fmt::Debug| format!("{x:?}");
-    each("expr_ty", &old.expr_ty, &new.expr_ty, &ty, diff);
-    each("pat_ty", &old.pat_ty, &new.pat_ty, &ty, diff);
-    each("res", &old.res, &new.res, &|x| dbg(x), diff);
-    each("call", &old.call, &new.call, &|x| dbg(x), diff);
-    each("adjust", &old.adjust, &new.adjust, &|x| dbg(x), diff);
-    each(
-        "pat_adjust",
-        &old.pat_adjust,
-        &new.pat_adjust,
-        &|x| dbg(x),
-        diff,
-    );
-    each("field", &old.field, &new.field, &|x| dbg(x), diff);
-    each("int_ty", &old.int_ty, &new.int_ty, &|x| dbg(x), diff);
-    each("closure", &old.closure, &new.closure, &|x| dbg(x), diff);
-    each("handle", &old.handle, &new.handle, &|x| dbg(x), diff);
-    each("effect", &old.effect, &new.effect, &|x| dbg(x), diff);
-    each("binding", &old.binding, &new.binding, &|x| dbg(x), diff);
-    let strip = |t: &super::Tables| -> Vec<(super::Binder, String, String)> {
-        t.bindings
-            .iter()
-            .map(|b| (b.binder, b.name.clone(), tys.show(b.ty)))
-            .collect()
-    };
-    if strip(old) != strip(new) {
-        diff(format!(
-            "bindings: old {:?}, typeck {:?}",
-            strip(old),
-            strip(new)
-        ));
-    }
-    if old.error != new.error {
-        diff(format!("error: old {}, typeck {}", old.error, new.error));
-    }
-    if old.free != new.free {
-        diff(format!("free: old {:?}, typeck {:?}", old.free, new.free));
-    }
-    if !new.conflicts.is_empty() {
-        diff(format!("typeck conflicts: {:?}", new.conflicts));
-    }
 }

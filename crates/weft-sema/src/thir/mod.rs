@@ -4,15 +4,16 @@
 //! [`ExprId`] and [`PatId`]. The builder of the IR reads only the tree and the
 //! tables. It never infers a type.
 //!
-//! Until plan stage R2 the old lowering (`body/`) fills the tables: it records
-//! its decisions during each lowering (`record.rs`), and the analysis keeps the
-//! tables of the last lowering of each body (`docs/ir.md` 2.2, phase 1). Test D0
-//! ([`d0`]) checks the tables against the syntax tree and the facts.
+//! The type pass ([`typeck`], plan stage R2) fills the tables: it records its
+//! decisions in the recorder (`record.rs`), and the analysis keeps the tables
+//! of each body (`docs/ir.md` 2.2). Until plan stage R3 the old lowering
+//! recorded them. Test D0 ([`d0`]) checks the tables against the syntax tree
+//! and the facts.
 //!
-//! The old lowering can visit an expression more than once in one lowering: the
-//! passes of a loop, a handled body that runs again, a place that the lowering
-//! reads again. The recorder keeps each different value. A key with two
-//! different values is a conflict ([`Tables::conflicts`]): D0 fails on it.
+//! The type pass can visit an expression more than once: the passes of a
+//! loop, a handled body that runs again. The recorder keeps each different
+//! value. A key with two different values is a conflict
+//! ([`Tables::conflicts`]): D0 fails on it.
 
 pub mod d0;
 pub(crate) mod record;

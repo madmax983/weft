@@ -120,9 +120,8 @@ fn by_key<K: Ord, V>(m: HashMap<K, Visits<V>>) -> BTreeMap<K, Vec<V>> {
 /// The decisions of one lowering of a body.
 #[derive(Clone, Debug, Default)]
 pub struct Recorder {
-    /// The expressions that the lowering is in, the innermost last
-    /// ([`crate::body`] pushes each expression that `expr` lowers, and each
-    /// closure literal).
+    /// The expressions that the type pass is in, the innermost last (it
+    /// pushes each expression that it checks, and each closure literal).
     pub open: Vec<ExprId>,
     /// The expression whose place the lowering found through a reference: a
     /// local of a reference type, or a temporary reference. The place of its
