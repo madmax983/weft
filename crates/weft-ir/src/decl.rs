@@ -71,6 +71,13 @@ pub struct CopiedCall {
     /// The closure whose body the copy has, for a run of a closure value
     /// (issue #170). `None` for a call of a function item.
     pub closure: Option<ClosureId>,
+    /// The local that holds the closure value at the `Goto`, if the copy
+    /// moved the value there first (a `once` closure, plan stage R0z Z3,
+    /// part d). `None` if the callee of [`CopiedCall::call`] holds it.
+    pub value: Option<crate::LocalId>,
+    /// The other closures that the value can be (`CopyRegion::also`): the
+    /// alias check compares the arguments with each of them too.
+    pub also: Vec<ClosureId>,
 }
 
 /// A handled body with a resume point of a clause (plan stage R0z Z4 Part B,

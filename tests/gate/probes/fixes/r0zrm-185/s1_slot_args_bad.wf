@@ -1,0 +1,24 @@
+// Phase R removal (gaps after #185): the run of `f0`, an element of a `Vec` of
+// closures of `mk`, gets a slot copy of the closure body (the value can be each
+// closure of the `Vec`). The closure writes `x.n` and gets `&b` and `&b.n`: W0312
+// at the run. Before the fix the copy lost the check.
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn mk(r: &u64) -> fn(&Bx, &i64) / Run { |x: &Bx, m: &i64| { x.n = 7
+    run(|| print(r))
+    print(m) } }
+fn outer() {
+    let a = Vec.new()
+    a.push(1)
+    let b = Bx { n: 1 }
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let fs = Vec.new()
+        fs.push(mk(&a[0]))
+        fs.push(mk(&a[0]))
+        let f0 = fs[0]
+        f0(&b, &b.n) //~ W0312
+        print(b.n)
+    }
+}
+fn main() { outer() }

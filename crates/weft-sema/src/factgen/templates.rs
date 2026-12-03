@@ -2799,29 +2799,47 @@ pub fn copied_call(em: &mut Em<'_>, n: NodeId, st: &State, block: weft_ir::Block
         return Ok(());
     };
     let inst = transfer::run_inst(body, block);
+    // A `once` value that the copy moved first is in its new local.
+    let moved = rec
+        .value
+        .map(|t| weft_ir::Operand::Copy(weft_ir::Place::local(t)));
     let local_ops = super::frames::row_local(p, em.tys, em.sums, &rec.call);
     let (args_len, muts_len) = (em.facts.call_arg.len(), em.facts.call_mut.len());
-    let sigma = match (callee, rec.closure) {
+    let done = match (callee, rec.closure) {
         (weft_ir::Callee::Fn(f, targs), _) => p
             .fns
             .get(f.index())
             .ok_or_else(|| AlphaError::BadPlace(format!("no function f{}", f.0)))
-            .and_then(|decl| apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst)),
-        (weft_ir::Callee::Value(v), Some(c)) => apply::closure_sigma(
-            &mut em.cx(),
-            body,
-            st,
-            c,
-            (v, body),
-            transfer::Given::Args(args),
-            inst,
-        ),
+            .and_then(|decl| apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst))
+            .and_then(|mut s| {
+                s.local_ops = local_ops;
+                apply::copied_alias(&mut em.cx(), n, &sum, &s)
+            }),
+        // A value that can be more than one closure: the check of each.
+        (weft_ir::Callee::Value(v), Some(c)) => std::iter::once(Ok((c, sum)))
+            .chain(rec.also.iter().map(|&x| {
+                em.sums
+                    .closure(x)
+                    .cloned()
+                    .map(|s| (x, s))
+                    .map_err(|e| AlphaError::BadPlace(e.to_string()))
+            }))
+            .try_for_each(|x| {
+                let (c, sum) = x?;
+                let mut s = apply::closure_sigma(
+                    &mut em.cx(),
+                    body,
+                    st,
+                    c,
+                    (moved.as_ref().unwrap_or(v), body),
+                    transfer::Given::Args(args),
+                    inst,
+                )?;
+                s.local_ops = local_ops;
+                apply::copied_alias(&mut em.cx(), n, &sum, &s)
+            }),
         (weft_ir::Callee::Value(_), None) => return Ok(()),
     };
-    let done = sigma.and_then(|mut s| {
-        s.local_ops = local_ops;
-        apply::copied_alias(&mut em.cx(), n, &sum, &s)
-    });
     // A σ that the view cannot make: no check, as before the fix (the copy
     // gives the other facts of the call). A limit of issue #166.
     if done.is_err() {
