@@ -1525,6 +1525,8 @@ pub fn emit_parts(
     } else {
         generic::Found::default()
     };
+    // The runs whose results the body changes (issue #156).
+    mark_ret_changed(gret::changed_keys(facts, &roots), &mut runs);
     // The part `held_results` (plan stage R0z GENERIC).
     let held_results = gret::finish(
         facts,
@@ -1835,6 +1837,22 @@ fn live_points(
 /// liveness of `spec/weft.dl` (`live_in`, `live_out`): a variable is live
 /// after a node if a path from the node reaches a use of it with no
 /// `rebound_at` of it before the use.
+/// Sets `RunOf::ret_changed` and `RunOf::ret_read` of each run of a key of
+/// `changed` and `read` (issue #156).
+fn mark_ret_changed(
+    (changed, read): gret::RetKeys,
+    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
+) {
+    for (r, _) in runs.iter_mut() {
+        if r.result {
+            continue;
+        }
+        let key = (r.param, r.capture);
+        r.ret_changed |= changed.contains(&key);
+        r.ret_read |= read.contains(&key);
+    }
+}
+
 fn kept_runs(facts: &FnFacts, runs: &mut [(crate::analysis::transfer::RunOf, bool)]) {
     use std::collections::{BTreeMap, BTreeSet};
     // A run in a task of the body runs while the task can run: at the
@@ -2655,6 +2673,7 @@ fn closure_summary(
     }
     runs_after(&mut runs, &cycles);
     kept_runs(&facts, &mut runs);
+    mark_ret_changed(gret::changed_keys(&facts, &roots), &mut runs);
     let self_kept = self_kept(&facts);
     let rebind_nodes = rebind_nodes(p, &table, cb);
     let joins = crate::analysis::tasks::must_joins(
