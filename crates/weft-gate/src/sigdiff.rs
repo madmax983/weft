@@ -196,7 +196,8 @@ pub fn check(base: &Path, entry: &Entry, groups: Groups) -> Outcome {
             .map(|f| f.no_ir.clone())
             .unwrap_or_default();
         let c = weft_check::check_analysis(a, &pkg.files);
-        let Some(ir) = c.ir else {
+        // A refused program (W0708, ADR 0016) is out of scope.
+        let Some(ir) = c.ir.filter(|ir| !ir.refused()) else {
             return Outcome::default();
         };
         a = c.analysis;
