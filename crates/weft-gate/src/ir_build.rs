@@ -56,9 +56,7 @@ pub fn check(base: &Path, entry: &Entry) -> Outcome {
             }
         }
     };
-    let opts = weft_sema::Options {
-        ..pkg.options(weft_cli::package::Profile::default())
-    };
+    let opts = pkg.options(weft_cli::package::Profile::default());
     let start = Instant::now();
     let analysis = weft_sema::analyze(&pkg.units, opts);
     let analyze_ms = ms_since(start);

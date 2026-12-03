@@ -47,7 +47,7 @@ pub fn expected(src: &str) -> (Codes, Marks) {
 /// line. A code that occurs two times expects two errors with that code.
 /// The codes before the word `old:` are the result of the `ir` pipeline (the
 /// default from plan stage C3). The codes after `old:` are the result of the
-/// old pipeline (`--facts=old`) on that line: `//~ W0302 old: W0301` expects
+/// old pipeline (removed in plan stage R3) on that line: `//~ W0302 old: W0301` expects
 /// W0302 from the ir pipeline and W0301 from the old pipeline, and
 /// `//~ W0301 old:` expects nothing from the old pipeline. A line with no
 /// `old:` expects the same codes from both pipelines.

@@ -1,7 +1,7 @@
 //! Loops in the `ir` pipeline (plan stage F10, group B; `docs/ir.md` 5.14,
 //! 6.6).
 //!
-//! Each test checks a program with `--facts=ir` and the groups A and B on
+//! Each test checks a program with the groups A and B on
 //! (the preview of stage F10a; the default groups from stage F10b). The
 //! `//~ CODE` markers are the diagnostics of the `ir` pipeline.
 

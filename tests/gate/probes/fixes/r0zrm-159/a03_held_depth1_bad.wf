@@ -1,0 +1,7 @@
+// 159 probe (f1): the reference is held one level deep. Two tasks of `h` write through it. A read follows.
+fn y(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [u]
+    h(|| f(&slot))
+    print(slot[0].len())
+}
+fn main() { let x = [3, 4, 5]; y(&x, |q| q[0].push(9), |k| scope { s => s.spawn(k); s.spawn(k); () }) }

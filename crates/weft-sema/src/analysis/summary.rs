@@ -286,6 +286,21 @@ pub struct Run {
     /// position a change of the value goes through. `None` means the
     /// positions are not known: each change can go through each position.
     pub by_arg: Option<Vec<Vec<IPlace>>>,
+    /// The body changes a place that a result of the run points into (a
+    /// result that holds a reference, issue #156). The body does not know
+    /// that place: it is a place of the value. A caller changes the places
+    /// that each value that it gives for the run gives back.
+    pub ret_changed: bool,
+    /// The body reads a place that a result of the run points into (issue
+    /// #156). A caller reads the places that its values give back.
+    pub ret_read: bool,
+    /// The interface places behind each position of the run (issue #157):
+    /// what the references in the argument point into, at each level. It is
+    /// `Held(i)` of the value for position `i`. A body can give a local that
+    /// holds references into a parameter (`f(&[u])`): the local is no
+    /// interface place, but these places are. `None` if the body gives other
+    /// numbers of arguments at its run nodes.
+    pub held_by_arg: Option<Vec<Vec<IPlace>>>,
 }
 
 /// A run of a value of the interface that gets another value of the

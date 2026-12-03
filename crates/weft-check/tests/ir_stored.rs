@@ -6,7 +6,7 @@
 //! the place. A later read of the place gets the stored values, a run of a
 //! stored function value applies its summary, and code of a caller runs each
 //! value that its arguments reach. Each test checks a program of
-//! `tests/data/stored/` with `--facts=ir` and the groups A, B and C on. The
+//! `tests/data/stored/` with the groups A, B and C on. The
 //! program must be in scope, and the `//~ CODE` markers are the diagnostics
 //! of the `ir` pipeline.
 

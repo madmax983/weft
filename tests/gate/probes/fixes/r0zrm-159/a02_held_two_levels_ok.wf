@@ -1,0 +1,7 @@
+// 159 probe (clean twin of a02): the two tasks only read through the held reference.
+fn y(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [u]
+    let r = &slot
+    h(|| f(r))
+}
+fn main() { let x = [3, 4, 5]; y(&x, |q| print(q[0].len()), |k| scope { s => s.spawn(k); s.spawn(k); () }) }

@@ -667,9 +667,7 @@ pub fn run_configs(
         }
     };
     // The run is `--unchecked`, so the verdict does not depend on the facts.
-    let opts = weft_sema::Options {
-        ..pkg.options(Profile::default())
-    };
+    let opts = pkg.options(Profile::default());
     let analysis = weft_sema::analyze(&pkg.units, opts);
     for (config, &(seed, workers)) in CONFIGS
         .iter()

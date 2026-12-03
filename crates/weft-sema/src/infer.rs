@@ -1,6 +1,6 @@
 //! The bounds of the effect inference of the `ir` pipeline
 //! (`crate::analysis::callgraph`): [`SIG_PLACE_STEPS`], [`growth_limit`]
-//! and [`not_converged`].
+//! and `not_converged`.
 //!
 //! Plan stage R3 removed the old effect inference, which lowered the bodies
 //! again until no signature changed. The rows of a function that states none
