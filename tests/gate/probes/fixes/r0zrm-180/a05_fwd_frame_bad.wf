@@ -1,0 +1,8 @@
+// 180 probe: the frame form, and `f` changes the vector.
+fn y(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [u]
+    let r = &slot
+    h(|| f(r))
+}
+fn z(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) { y(u, f, h) }
+fn main() { let x = [3, 4, 5]; z(&x, |q| q[0].push(1), |k| scope { s => s.spawn(k); s.spawn(k); () }) }

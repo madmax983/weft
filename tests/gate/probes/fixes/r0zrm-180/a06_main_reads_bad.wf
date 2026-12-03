@@ -1,0 +1,4 @@
+// 180 probe: one task changes the vector while `h` reads it.
+fn y(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { h(|| f(u)) }
+fn z(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { y(u, f, h) }
+fn main() { let x = [3, 4, 5]; z(&x, |q| q.push(1), |k| scope { s => s.spawn(k); print(x.len()); () }) }
