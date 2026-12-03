@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 weft-syntax.workspace = true
+weft-verified.workspace = true
 
 [lints]
 workspace = true

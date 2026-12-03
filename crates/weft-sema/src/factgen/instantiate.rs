@@ -5587,8 +5587,8 @@ impl Inst<'_> {
             What::Closure(cid) => Some(cid),
             What::Fn(_) | What::Dispatch => None,
         };
-        // A `once` value that the copy moves first is not at the `Goto`
-        // any more: no record (a limit).
+        // A `once` value that the copy moves first is in the new local at
+        // the `Goto`: the record names that local (`CopiedCall::value`).
         // A closure that captures a continuation (the copies of
         // `instantiate_kont`) gets no record either: its σ needs the facts
         // of the clause (stage F16), so the view would stop (a limit).
@@ -5599,17 +5599,16 @@ impl Inst<'_> {
                     .any(|x| x.mode == weft_ir::CaptureMode::Kont)
             })
         });
-        let one = moved_to.is_none()
-            && !kont_cap
-            && plan
-                .as_ref()
-                .is_none_or(|r| r.also.is_empty() && r.slot.is_none());
-        if !nested && one {
+        // A value that can be more than one closure (`RunPlan::also`, a heap
+        // slot): the record names each of them.
+        if !nested && !kont_cap {
             self.p.copied_calls.push(weft_ir::CopiedCall {
                 body: b,
                 block: k,
                 call: call.kind,
+                value: moved_to,
                 closure,
+                also: plan.as_ref().map(|r| r.also.clone()).unwrap_or_default(),
             });
         }
         // A copy at a call inside a copy region is a part of the region: its
