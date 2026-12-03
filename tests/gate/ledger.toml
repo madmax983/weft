@@ -14371,3 +14371,10 @@ files = [
 ]
 reason = "issue #159: passthrough, lent, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13 for each file); the `ir` summary has them in `runs`. pins: the old inference pins a function that gives a closure to code of a caller that can run it as a task; the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS, `summarize::task_pins`). The callers check the tasks with the values that they give"
 stage = "R0zrm 159"
+
+[[entry]]
+class = "moved"
+files = ["tests/gate/probes/fixes/c1/n56_made_b.wf"]
+codes = ["W0503", "W0602"]
+reason = "issue #187: `wrap` only makes the closure; it has `Pick` in its row because the closure performs it. A call of `wrap` no longer performs the effect (row-only, `Summary::row_only`). W0503 and W0602 move from the call of `wrap` (line 11) to the call of `apply` (line 12), which runs the closure that resumes two times. The program stays rejected with the same codes"
+stage = "Phase R removal"
