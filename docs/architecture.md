@@ -266,6 +266,17 @@ node (`Ctx::whole`). A reference with no kill node in that result has the same r
 as its own search, as no kill node can stop a path from a gen node. So the shared
 search costs at most as much as the parts before it.
 
+A reference with many candidate witnesses (more than `REGION_MIN` nodes that change a
+root of its list) can have a small region: the nodes that can reach one of its uses with
+no kill node on the way (`Ctx::region`). A gen node outside the region reaches no use.
+So the checker looks for the witnesses of the reference in its region only, and the
+result and the evidence do not change. The search of the region stops when it sees more
+nodes than the reference has candidates; then the checker uses the shared witnesses of
+the list. This keeps a chain of calls of a function value linear on the IR facts: each
+call result is a one-place wildcard place of its own in one root, so each call is a
+candidate witness of each temporary, but the region of a temporary has a few nodes
+(`Work::region_nodes`).
+
 Thus the cost is linear for a reference with a small part, for many references that
 live long with no witness or with one invalidating node before their uses, and for
 moved variables that are declared early and moved late. `crates/weft-check/tests/scale.rs`
