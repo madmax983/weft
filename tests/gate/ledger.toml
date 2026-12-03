@@ -11522,24 +11522,6 @@ reason = "issue #171: `y` keeps `u` in its local `slot` and gives a reference to
 stage = "R0zrm 171"
 
 [[entry]]
-class = "sig"
-parts = ["muts", "passthrough", "tasks", "task_runs", "pins", "repeats"]
-files = [
-    "tests/gate/probes/fixes/r0zrm-171/a01_task_calls_y_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a02_task_calls_y_ref_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a03_task_runs_k_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a04_no_task_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a04_one_task_main_reads_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a05_two_calls_nested_scope_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a05_two_calls_own_vec_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-171/b01_forward_all_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/b02_forward_h_bad.wf",
-    "tests/programs/251_frame_held.wf",
-]
-reason = "issue #171: passthrough, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13); the `ir` summary has them in `runs`. pins: the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS). muts (b02 `z`): `z` gives `y` the closure `|q| q[0].push(1)`, and `y` gives it a reference to `slot`, which holds `u`; the `ir` summary of `z` changes `*u` through the frame of `y` (`Summary::frame_held`), which the old inference does not see"
-stage = "R0zrm 171"
-
-[[entry]]
 class = "lost-clean"
 files = [
     "tests/gate/probes/fixes/r0zrm-171/a04_no_task_ok.wf",
@@ -11549,27 +11531,3 @@ codes = ["W0403", "W0405"]
 reason = "issue #171, clean twins: in a04 `h` runs the closure as plain code and `main` reads `x` after the call; in a05 each task's call of `y` writes a Vec of its own frame in one joined task. The old pipeline gives W0405/W0403 by the worst way of `h` in `y`; the `ir` pipeline checks the values that the callers give. The runs are clean"
 signed_by = "review agent, stage R0zrm 171 (independent): a04_no_task_ok and a05_two_calls_own_vec_ok are free of races and faults (oracle clean on 9 runs each, seeds 1-3 x workers 1-3), the new checker accepts them, the old W0403/W0405 are false positives, and the faulting twins (a04: the call in a task while main reads x; a05: both calls write x through u) are rejected (W0405) and race 9/9."
 stage = "R0zrm 171"
-
-# Issue #175 (docs/ir.md 6.4 "As built (#78 item 2)", site copies): a closure
-# with two or more parameters that hold function values gets a copy of its body
-# at each run (`instantiate::instantiate_sites`).
-[[entry]]
-class = "changed"
-files = [
-    "tests/gate/probes/fixes/r0zrm-175/f03_task_pair_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-175/f07_arg_and_callee_bad.wf",
-]
-codes = ["W0301", "W0312", "W0403", "W0405"]
-reason = "#175: f03 runs two writes of `w` as two tasks at its second site (W0405 in the copy of the code at that site; main gives W0405 too); f07 gives `mid` a value that pushes to `w` while `r` lives (W0301; main accepted it, and it faults: a read of a freed cell). The old pipeline gives its worst way of two function arguments (W0312, W0403, W0405)"
-stage = "#175"
-
-[[entry]]
-class = "lost-clean"
-files = [
-    "tests/gate/probes/fixes/r0zrm-175/f04_task_pair_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-175/f08_arg_and_callee_ok.wf",
-]
-codes = ["W0312", "W0403", "W0405"]
-reason = "#175 clean twins: in f04 each site gives `x` and `y` values that change different places (the join of the sites does not); in f08 no value changes `w` while `r` lives. The old pipeline gives its worst way of two function arguments. The `ir` pipeline accepts each, on main too"
-signed_by = "review agent, #175 (independent, adversarial): each clean probe of r0zrm-175 has the same result on the stage and on main; oracle seeds 1-8 with 2 workers on each probe: no fault and no fact miss on the clean probes; the faulty twins f03 and f07 fault (data race, a read of a freed cell)"
-stage = "#175"
