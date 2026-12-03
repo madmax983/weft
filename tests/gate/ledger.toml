@@ -14396,3 +14396,40 @@ parts = ["reaches", "reach_repeats", "tasks", "pins"]
 files = ["tests/gate/probes/fixes/r0z134/a12_mono_struct_bad.wf"]
 reason = "issue #165: `go`, `outer` and `main` of this program are now in scope (see the `changed` entry of this file). The `ir` summary of `go` has no task where the run node knows the code (`Run::self_via`), and the old inference has the worst way of code of a caller (a task, its reaches and pins)"
 stage = "R0zrm 165"
+
+# Issue #165 follow-up: R-SELF-NOHANDLER relaxed (rule P of `reentry::reentry_args`).
+# The probes of `fixes/r0zrm-nohandler`.
+[[entry]]
+class = "sig"
+parts = ["passthrough", "tasks", "task_runs", "pins", "repeats", "reaches", "reach_repeats", "task_effects", "multi"]
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/*.wf"]
+reason = "R-SELF-NOHANDLER (issue #165 follow-up), the self form `fn y(f) { f(|| y(f)) }` of the entry of `fixes/r0zc10/*.wf`: the summary of `y` has the worst way of the code of a caller at the node (a task run of the value, `pins`), as the old inference has it in another form. The part `pins` of `main` in h02 is the part of the pending facts (the use side keeps the note of main)"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h02_plain_value_writes_bad.wf"]
+codes = ["W0403", "W0405"]
+reason = "R-SELF-NOHANDLER, rule P: the value writes `c`, so it is not inert, and the use side keeps the note of main. The program is pending, and the `ir` facts give W0301 at the read of `r` (the pending rule), the fault of the program. The old pipeline gives W0301 and also W0403 and W0405 of its worst way (a `fork` of the value). On main the `ir` facts gave W0314 (rule C, issue #165)"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h03_handle_in_y.wf"]
+codes = ["W0313"]
+reason = "R-SELF-NOHANDLER: `y` has a `handle` in its body, so the definition side keeps the note of main. Both pipelines give W0314; the old pipeline also gives W0313 (the closure that performs `Async` escapes its handler to the code of `f`), as on main"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h02_plain_value_writes_ok.wf"]
+codes = ["W0403", "W0405", "W0708"]
+reason = "R-SELF-NOHANDLER, rule P: the value writes `c`, so it is not inert, and the use side keeps `NESTED_TASK_RUN`. The facts are not full, so the checker refuses the program (W0708, ADR 0016). The old pipeline gives W0403 and W0405 of its worst way (a `fork` of the value); the run is clean"
+stage = "R0zrm 165 nohandler"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+files = ["tests/gate/probes/fixes/r0zrm-nohandler/h04_multi_handler_ok.wf"]
+reason = "R-SELF-NOHANDLER: the program has a handler that can resume more than once, so the definition side keeps `NESTED_TASK_RUN`, as on main. The facts are not full, so the checker refuses the program (W0708, ADR 0016, the entry of the refusals above). The old pipeline accepts it"
+stage = "R0zrm 165 nohandler"

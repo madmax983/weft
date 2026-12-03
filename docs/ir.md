@@ -4155,8 +4155,9 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
 - As built (plan stage R0z C10): the self form (`analysis::reentry`). Only one form of
   part 4 has no note: a function item `Y` gives the code of its parameter `i` a closure
   `g`, and `g` calls `Y` again with the same value (`transfer::apply_value`, branch
-  `Param(i)`; `reentry::self_code`). The conditions: the program has no `handle`
-  (R-SELF-NOHANDLER) and no `once` closure (R-SELF-ONCE: the facts do not bound the
+  `Param(i)`; `reentry::self_code`). The conditions: no handler of the program can resume
+  more than once, and the bodies of `Y` have no `handle` (R-SELF-NOHANDLER; before issue
+  #165 the program had to have no `handle`) and the program has no `once` closure (R-SELF-ONCE: the facts do not bound the
   runs of a `once` value in each form, so the form of two levels of issue #78 elsewhere
   in the program keeps the pending note and the W0502 of main; stage ONCE, which counts
   the runs of each value, can remove the condition); the node is in the root body of `Y`, not in a cycle (R-SELF-ROOT);
@@ -4177,7 +4178,14 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   - The use side (`reentry::reentry_args`, in `transfer::call_out`): a call of `Y` is the
     self call of a closure of a self form that a node of the same fixpoint found (rule A),
     or argument `i` reaches only inert values (rule B); else it notes `NESTED_TASK_RUN`
-    (R-SELF-VALUE). An inert value (`reentry::inert_value`, fail-closed) is a closure with
+    (R-SELF-VALUE). In a program with a `handle`, rule B is rule P (issue #165,
+    `reentry::plain_value`): each value runs as plain code at the node. The run of `i` in
+    the summary of `Y` is no task, or `Run::self_via` with no `Run::after`; the value is a
+    closure that is not `once` and holds no continuation, or a function item with a body and
+    no `reentry`; its summary runs its arguments as plain code (`transfer::plain_code`),
+    resumes at most once and runs only code that it knows. So no task runs in the
+    recursion, and a clause of a handler runs on the task of the call, which the facts of
+    the caller check as for each plain run (`fixes/r0zrm-nohandler`). An inert value (`reentry::inert_value`, fail-closed) is a closure with
     no capture (in each mode) that is not `once`, or a function item with a body and no
     `reentry`, whose summary changes, lends, puts, stores, rebinds and moves nothing, starts
     no task in a scope of a maker, performs only `Async`, waits at none, resumes at most

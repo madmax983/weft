@@ -5309,7 +5309,6 @@ fn self_plain(
     run: &super::summary::Run,
     of: &mut RunValues<'_>,
 ) -> Result<bool, AlphaError> {
-    use super::summary::RetFn;
     if !run.after.is_empty() {
         return Ok(false);
     }
@@ -5319,38 +5318,42 @@ fn self_plain(
     if fns.is_empty() {
         return Ok(false);
     }
-    for f in &fns {
-        let sum = match f {
-            FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
-            FnVal::Item(g, _) => cx.sums.get(*g).ok(),
-            FnVal::Param(_)
-            | FnVal::ParamResult(_)
-            | FnVal::Capture(_)
-            | FnVal::CaptureResult(_)
-            | FnVal::Unknown => None,
-        };
-        let Some(sum) = sum else {
-            return Ok(false);
-        };
-        // A function value that the value gives back or keeps can hold a
-        // parameter: only a function item cannot.
-        let given = |fs: &[RetFn]| fs.iter().any(|x| !matches!(x, RetFn::Item(..)));
-        if given(&sum.ret.fns) || sum.put_fns.iter().any(|(_, fs)| given(fs)) {
-            return Ok(false);
-        }
-        if !sum.tasks.is_empty()
-            || sum.runs.iter().any(|r| {
-                !r.capture
-                    && (r.task
-                        || !r.how.tasks.is_empty()
-                        || !r.during.writes.is_empty()
-                        || !r.during.reads.is_empty())
-            })
-        {
-            return Ok(false);
-        }
+    Ok(fns.iter().all(|f| plain_code(cx, f)))
+}
+
+/// True if the function value `f` is code that runs its arguments as plain
+/// code ([`self_plain`], issue #165): the run node knows its summary (a
+/// closure or a function item), and it runs no parameter as a task or while
+/// a task of its own runs, gives back or keeps no function value but an
+/// item, and starts no task.
+pub(super) fn plain_code(cx: &Cx<'_>, f: &FnVal) -> bool {
+    use super::summary::RetFn;
+    let sum = match f {
+        FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+        FnVal::Item(g, _) => cx.sums.get(*g).ok(),
+        FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
+        | FnVal::Unknown => None,
+    };
+    let Some(sum) = sum else {
+        return false;
+    };
+    // A function value that the value gives back or keeps can hold a
+    // parameter: only a function item cannot.
+    let given = |fs: &[RetFn]| fs.iter().any(|x| !matches!(x, RetFn::Item(..)));
+    if given(&sum.ret.fns) || sum.put_fns.iter().any(|(_, fs)| given(fs)) {
+        return false;
     }
-    Ok(true)
+    sum.tasks.is_empty()
+        && !sum.runs.iter().any(|r| {
+            !r.capture
+                && (r.task
+                    || !r.how.tasks.is_empty()
+                    || !r.during.writes.is_empty()
+                    || !r.during.reads.is_empty())
+        })
 }
 
 /// The effects that a local handler serves around each run of the value of
