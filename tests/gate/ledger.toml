@@ -11522,24 +11522,6 @@ reason = "issue #171: `y` keeps `u` in its local `slot` and gives a reference to
 stage = "R0zrm 171"
 
 [[entry]]
-class = "sig"
-parts = ["muts", "passthrough", "tasks", "task_runs", "pins", "repeats"]
-files = [
-    "tests/gate/probes/fixes/r0zrm-171/a01_task_calls_y_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a02_task_calls_y_ref_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a03_task_runs_k_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a04_no_task_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a04_one_task_main_reads_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a05_two_calls_nested_scope_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/a05_two_calls_own_vec_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-171/b01_forward_all_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-171/b02_forward_h_bad.wf",
-    "tests/programs/251_frame_held.wf",
-]
-reason = "issue #171: passthrough, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13); the `ir` summary has them in `runs`. pins: the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS). muts (b02 `z`): `z` gives `y` the closure `|q| q[0].push(1)`, and `y` gives it a reference to `slot`, which holds `u`; the `ir` summary of `z` changes `*u` through the frame of `y` (`Summary::frame_held`), which the old inference does not see"
-stage = "R0zrm 171"
-
-[[entry]]
 class = "lost-clean"
 files = [
     "tests/gate/probes/fixes/r0zrm-171/a04_no_task_ok.wf",
