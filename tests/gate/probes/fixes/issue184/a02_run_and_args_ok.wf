@@ -1,0 +1,10 @@
+// Issue #184 (ok): the clean twin of a02.
+fn mid(g: fn(fn(), fn()), f: fn()) { g(f, || print(0)) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) }
+    c(|| k.push(1), || print(1))
+    mid(c, || k.push(2))
+    mid(c, || k.push(3))
+}

@@ -3475,6 +3475,29 @@ pub fn components(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsuppo
 /// choice for `run`, [`components_built`] and [`reasons`], so the fact
 /// oracle runs the program that the check uses.
 pub fn site_view(a: &Analysis, built: Built) -> Built {
+    // Issue #184: a new closure for each argument use of a closure that
+    // would get no seed (`seeds::split_arg_uses`), if the facts of that
+    // program are full.
+    if let Some(program) = seeds::split_arg_uses(&built.program, &built.tys) {
+        let split = Built {
+            program,
+            ..built.clone()
+        };
+        let view = site_copies(a, split);
+        let full = components_with(a, &view, true).is_ok();
+        let _ = crate::analysis::clause::take_pending();
+        let _ = crate::analysis::clause::take_z1_sink();
+        if full {
+            return view;
+        }
+    }
+    site_copies(a, built)
+}
+
+/// The program `built` with the site copies of issue #175, if the program
+/// has a closure that gets them and the facts of that program are full
+/// ([`site_view`]).
+fn site_copies(a: &Analysis, built: Built) -> Built {
     let closures = seeds::site_closures(&built.program, &built.tys);
     let Some(inst) = instantiate::instantiate_sites(&built, closures) else {
         return built;
