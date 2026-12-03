@@ -572,6 +572,12 @@ pub struct Summary {
     pub lends: Vec<IPlace>,
     /// The operations that the body performs.
     pub performs: BTreeSet<Perform>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// are only in the row (issue #187): a closure that the body gives back
+    /// or stores performs them when it runs, and the body does not. A call
+    /// of the function gives them to the row of the caller, but runs no
+    /// clause of them and cannot abort through them.
+    pub row_only: BTreeSet<String>,
     /// The ways the body can abort.
     pub aborts: BTreeSet<Abort>,
     /// The body can resume a `multi` continuation more than once.
