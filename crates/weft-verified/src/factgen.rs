@@ -324,7 +324,7 @@ pub open spec fn spec_det<P, F: Fn(P, P) -> bool>(f: F) -> bool {
     &&& forall|m: P, d: P| #[trigger] f.ensures((m, d), true) ==> !f.ensures((m, d), false)
 }
 
-/// The relation that a [`spec_det`] function `f` computes.
+/// The relation that a `spec_det` function `f` computes.
 pub open spec fn spec_rel<P, F: Fn(P, P) -> bool>(f: F) -> spec_fn(P, P) -> bool {
     |m: P, d: P| f.ensures((m, d), true)
 }
@@ -342,7 +342,7 @@ pub open spec fn spec_rel<P, F: Fn(P, P) -> bool>(f: F) -> spec_fn(P, P) -> bool
 /// wildcard place (a walk in a loop, `docs/ir.md` 6.6).
 ///
 /// `below` must have no precondition and give the same result for the
-/// same arguments ([`spec_det`]). The postcondition gives `writes_via` exactly: the variable of `via` if the
+/// same arguments (`spec_det`). The postcondition gives `writes_via` exactly: the variable of `via` if the
 /// place list is not empty and each place is at or below a place of `via`,
 /// else nothing. The soundness of the borrow rules needs the `only if`
 /// direction: a node with `writes_via` does not invalidate the reference.
