@@ -681,6 +681,12 @@ pub struct Summary {
     /// (plan stage F15): a local clause that a call runs can get a
     /// reference into the callee frame (`clause::given`).
     pub gives_frame: bool,
+    /// The interface places that the references in the frame of the body
+    /// can point into, where a run of a value of the interface gets a
+    /// place of the frame (issue #171: `let s = [u]; f(&s)`). A run node
+    /// gives them to its frame root: a value that gets the frame reaches
+    /// them through it (`transfer::held_at`).
+    pub frame_held: Vec<IPlace>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller ([`RowRefs`]).
     pub row_refs: RowRefs,

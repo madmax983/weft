@@ -11506,3 +11506,28 @@ reason_class = "stricter"
 files = ["tests/gate/probes/fixes/r0zrm-nohandler/h04_multi_handler_ok.wf"]
 reason = "R-SELF-NOHANDLER: the program has a handler that can resume more than once, so the definition side keeps `NESTED_TASK_RUN`, as on main. The facts are not full, so the checker refuses the program (W0708, ADR 0016, the entry of the refusals above). The old pipeline accepts it"
 stage = "R0zrm 165 nohandler"
+
+# Issue #171 (Phase R removal): what the frame of a callee holds (`Summary::frame_held`).
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-171/a03_task_runs_k_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-171/a04_one_task_main_reads_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-171/a05_two_calls_nested_scope_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-171/b01_forward_all_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-171/b02_forward_h_bad.wf",
+]
+codes = ["W0403", "W0405"]
+reason = "issue #171: `y` keeps `u` in its local `slot` and gives a reference to `slot` to `f` (or to a closure that `h` runs). The old pipeline rejects in `y` (and `z`) by the worst way of the code of a caller (W0405, W0403). The `ir` pipeline knows what the frame of `y` holds (`Summary::frame_held`), so the write of `f` through `slot` is a write of `x`: W0405 where the tasks that write `x` run, in `main` (and in `z` for the forward forms, by the worst way of its own `f` and `h`, as for places of a parameter on main, issue #180). Each program stays rejected and races"
+stage = "R0zrm 171"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-171/a04_no_task_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-171/a05_two_calls_own_vec_ok.wf",
+]
+codes = ["W0403", "W0405"]
+reason = "issue #171, clean twins: in a04 `h` runs the closure as plain code and `main` reads `x` after the call; in a05 each task's call of `y` writes a Vec of its own frame in one joined task. The old pipeline gives W0405/W0403 by the worst way of `h` in `y`; the `ir` pipeline checks the values that the callers give. The runs are clean"
+signed_by = "review agent, stage R0zrm 171 (independent): a04_no_task_ok and a05_two_calls_own_vec_ok are free of races and faults (oracle clean on 9 runs each, seeds 1-3 x workers 1-3), the new checker accepts them, the old W0403/W0405 are false positives, and the faulting twins (a04: the call in a task while main reads x; a05: both calls write x through u) are rejected (W0405) and race 9/9."
+stage = "R0zrm 171"

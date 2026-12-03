@@ -263,6 +263,8 @@ pub fn held_at(
                 top = up;
             }
             let mut out = vec![facts.wildcard(top)];
+            // What the callee put into its frame (issue #171).
+            out.extend(roots.frame_held(top));
             out.extend(stored_at(facts, st, at));
             Ok(out)
         }
@@ -1682,7 +1684,9 @@ pub fn call_out(
                     .any(|&h| super::clause::gives_refs(p, cx.tys, h))
             });
     if summary.ret_in_frame() || gives {
-        sigma.frame = Some(cx.roots.frame(cx.facts, inst, &decl.name));
+        let frame = cx.roots.frame(cx.facts, inst, &decl.name);
+        sigma.frame = Some(frame);
+        frame_held(cx, frame, &summary, &sigma)?;
     }
     sigma.local_ops = p
         .body(body)
@@ -2515,6 +2519,11 @@ pub struct RunOf {
     pub result: bool,
     /// The places that the run node gives to the run.
     pub places: Vec<PlaceId>,
+    /// The places that the references at or behind `places` point into, at
+    /// each depth (`apply::held_closure` at the run node). A
+    /// place of the frame in `places` holds references into them: the
+    /// part `frame_held` of the summary (issue #171).
+    pub deep: Vec<PlaceId>,
     /// Code of a caller there can resume more than once (the row of the
     /// function type of the value).
     pub multi: bool,
@@ -3069,6 +3078,28 @@ fn given_places(
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// Gives the callee frame root `frame` of a run node with σ `sigma` the
+/// places that the references in the frame point into (part `frame_held` of
+/// `summary`, issue #171): a value that gets a place of the frame reaches
+/// them (`held_at`).
+///
+/// # Errors
+///
+/// The errors of α.
+fn frame_held(
+    cx: &mut Cx<'_>,
+    frame: PlaceId,
+    summary: &super::summary::Summary,
+    sigma: &super::apply::Sigma,
+) -> Result<(), AlphaError> {
+    let mut held = Vec::new();
+    for ip in &summary.frame_held {
+        held.extend(super::apply::iplaces(cx, sigma, ip)?);
+    }
+    cx.roots.add_frame_held(frame, held);
+    Ok(())
 }
 
 /// The applications of one run node: the summaries in order, and the value
@@ -7617,6 +7648,10 @@ fn apply_value_at(
                     capture: matches!(fv, FnVal::Capture(_) | FnVal::CaptureResult(_)),
                     result: matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)),
                     places: given_places(cx, body, st, args)?,
+                    deep: {
+                        let at = given_places(cx, body, st, args)?;
+                        super::apply::held_closure(cx, st, &at)
+                    },
                     by_arg: Some(
                         args.iter()
                             .map(|a| given_places(cx, body, st, std::slice::from_ref(a)))
@@ -7664,6 +7699,7 @@ fn apply_value_at(
                     by_arg: None,
                     held_by_arg: None,
                     held_seen: false,
+                    deep: super::apply::held_closure(cx, st, ps),
                     multi: summary.multi,
                     task: false,
                     block: r.block,
@@ -7988,7 +8024,9 @@ fn apply_value_at(
             let mut sigma = given_sigma(cx, r, &pairs, given)?;
             sigma.cyclic = cx.cycles.has(body, r.block);
             if summary.ret_in_frame() {
-                sigma.frame = Some(cx.roots.frame(cx.facts, r.inst, &decl.name));
+                let frame = cx.roots.frame(cx.facts, r.inst, &decl.name);
+                sigma.frame = Some(frame);
+                frame_held(cx, frame, &summary, &sigma)?;
             }
             let ret = match ret_ty {
                 Some(t) => {
