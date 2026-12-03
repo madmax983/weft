@@ -316,7 +316,8 @@ impl Tc<'_> {
                 .map(|p| crate::types::subst(&p.ty, &targs))
                 .collect(),
             ret: crate::types::subst(&sig.ret, &targs),
-            effects: Some(effects::close(&sig.effects.named).into_iter().collect()),
+            effects: (sig.declared || !self.open_item_rows)
+                .then(|| effects::close(&sig.effects.named).into_iter().collect()),
             summary: None,
             item: Some(f),
         }));

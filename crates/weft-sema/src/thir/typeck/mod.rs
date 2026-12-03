@@ -189,6 +189,10 @@ pub(super) struct Tc<'p> {
     loops: Vec<LoopFrame>,
     /// The number of open `scope` bodies.
     scopes: usize,
+    /// The rows of the functions with no stated effects are not known yet
+    /// (the first pass of the row inference): the type of such an item as a
+    /// value has no row.
+    open_item_rows: bool,
     /// Each integer literal: its value, negated, its type and its span.
     int_lits: Vec<(u64, bool, Ty, Span)>,
     lit_span: Span,
@@ -216,6 +220,7 @@ impl<'p> Tc<'p> {
             jumps: Vec::new(),
             loops: Vec::new(),
             scopes: 0,
+            open_item_rows: false,
             int_lits: Vec::new(),
             lit_span: Span::default(),
             self_fn: None,
@@ -224,9 +229,15 @@ impl<'p> Tc<'p> {
     }
 
     /// Checks the body of function `f`.
-    pub(super) fn check_fn(prog: &'p Program, sigs: &'p [FnSig], f: FnId) -> Typed {
+    pub(super) fn check_fn(
+        prog: &'p Program,
+        sigs: &'p [FnSig],
+        f: FnId,
+        open_item_rows: bool,
+    ) -> Typed {
         let def = &prog.fns[f];
         let mut me = Self::new(prog, sigs, def.module);
+        me.open_item_rows = open_item_rows;
         let sig = &sigs[f];
         me.self_fn = Some(f);
         me.ret_ty = sig.ret.clone();
@@ -265,8 +276,10 @@ impl<'p> Tc<'p> {
         sigs: &'p [FnSig],
         m: ModId,
         body: &Block,
+        open_item_rows: bool,
     ) -> Typed {
         let mut me = Self::new(prog, sigs, m);
+        me.open_item_rows = open_item_rows;
         me.bodies = 1;
         me.jumps.push(Jump::Function);
         let _ = me.block(body);
@@ -895,18 +908,26 @@ fn expr_tail(e: &Expr) -> Span {
 
 /// Checks each body of `a` with the type pass, in the order of
 /// [`crate::Analysis::bodies`]: the functions, then the tests.
-pub fn check_bodies(prog: &Program, sigs: &[FnSig], funcs: &[Option<FnId>]) -> Vec<Typed> {
+///
+/// With `open_item_rows`, the type of a function item with no stated effects
+/// as a value has no row: its row is not known yet.
+pub fn check_bodies(
+    prog: &Program,
+    sigs: &[FnSig],
+    funcs: &[Option<FnId>],
+    open_item_rows: bool,
+) -> Vec<Typed> {
     let mut out = Vec::new();
     let mut tests = prog.tests.iter();
     for f in funcs {
-        match f {
-            Some(f) => out.push(Tc::check_fn(prog, sigs, *f)),
-            None => {
-                if let Some(t) = tests.next() {
-                    out.push(Tc::check_test(prog, sigs, t.module, &t.body));
-                }
-            }
-        }
+        let typed = match f {
+            Some(f) => Tc::check_fn(prog, sigs, *f, open_item_rows),
+            None => match tests.next() {
+                Some(t) => Tc::check_test(prog, sigs, t.module, &t.body, open_item_rows),
+                None => continue,
+            },
+        };
+        out.push(typed);
     }
     out
 }
@@ -919,10 +940,10 @@ pub(crate) fn check_one(
     test: usize,
 ) -> Option<Typed> {
     if let Some(f) = func {
-        return Some(Tc::check_fn(prog, sigs, f));
+        return Some(Tc::check_fn(prog, sigs, f, false));
     }
     let t = prog.tests.get(test)?;
-    Some(Tc::check_test(prog, sigs, t.module, &t.body))
+    Some(Tc::check_test(prog, sigs, t.module, &t.body, false))
 }
 
 /// One difference that test D0, part 2 finds.
