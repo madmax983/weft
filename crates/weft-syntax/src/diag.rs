@@ -154,6 +154,8 @@ codes! {
     W0706,
     /// W0707: loop analysis does not converge.
     W0707,
+    /// W0708: construct not supported by the checker.
+    W0708,
     /// W0801: root handler in a library.
     W0801,
     /// W0802: simulation in a library.

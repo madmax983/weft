@@ -980,7 +980,9 @@ pub fn run_fact_configs(
         .ir_scope
         .as_ref()
         .and_then(|s| s.fallback.clone());
-    let Some(ir) = &checked.ir else {
+    // A program that the `ir` pipeline refuses (W0708, ADR 0016) has no
+    // full facts: it is out of scope.
+    let Some(ir) = checked.ir.as_deref().filter(|ir| !ir.refused()) else {
         let why = fallback.unwrap_or_else(|| "no scope".to_string());
         emit(Step::NotRunnable(format!("{FACT_SKIP}out of scope: {why}")));
         return;
