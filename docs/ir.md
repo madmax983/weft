@@ -8323,6 +8323,12 @@ this order.
   change (OL-NR-flow, OL-R2b-holds, V069, R3RT10). They must keep the `Copy` rule of 6.5:
   a re-entry rebinds a version only if all its places are in the copied frames (J4; the
   MIR `Recopy` broke it).
+  As built (track P stage P1, part 1): only a whole `&T` `User` local that is not
+  linear, `once` or `uniq`, that no closure captures and that has no cell gets versions.
+  A use uses the versions that reach it on the CFG; if none reaches it, all versions
+  count. More than 8 versions of one local fold into one. The J3 variant
+  `resume; u.clear(); &u[0]` stays a false positive: the `handle post` node has the
+  effects of the clause with no order.
 - **The verified kernel** (MIR 7.5): the templates of the reference fragment (`Borrow`,
   `Child`, `Copy`, `Read`, `Write`, `Call`, `MkClosure`, `Invoke`, `Alloc`, `Free`) move
   into `crates/weft-verified/src/factgen.rs`. The fact generator calls them; the link

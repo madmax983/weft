@@ -61,6 +61,10 @@ struct Part {
     deeper: Vec<Vec<PathStep>>,
     /// The placeholder: the variable that the templates use.
     var: VarId,
+    /// The part is a whole local (track P stage P1). Its versions are
+    /// current where a definition reaches on the edges of the facts, not
+    /// where the state of the analysis lets the local hold their places.
+    whole: bool,
 }
 
 /// A heap slot with a variable of its own (see the module comment).
@@ -71,6 +75,10 @@ struct Slot {
     /// The placeholder: the variable that the templates use.
     var: VarId,
 }
+
+/// The most versions of a whole local (track P stage P1). A local with more
+/// values keeps one variable.
+const WHOLE_VERSIONS: usize = 8;
 
 /// True if fact place `a` is at or below `b`.
 fn at_or_below(facts: &FnFacts, a: PlaceId, b: PlaceId) -> bool {
@@ -102,13 +110,20 @@ struct Version {
     all: BTreeSet<PlaceId>,
     /// The variable.
     var: VarId,
+    /// The nodes that give the part a value of this version (a whole
+    /// local only).
+    defs: BTreeSet<NodeId>,
+    /// The version can be current at each node (a whole local only: a
+    /// value that a template gave with no node).
+    always: bool,
 }
 
 /// What a template gives to a part.
 #[derive(Clone, Debug)]
 enum Event {
-    /// A new value with the places `refs` at a node.
+    /// A new value with the places `refs` (at node `n`, for a whole local).
     Value {
+        n: Option<NodeId>,
         part: usize,
         refs: BTreeSet<PlaceId>,
     },
@@ -144,6 +159,11 @@ pub struct Holders {
     /// The node of each value that a callee holds, with its call node
     /// (`super::generic::copy_held`, follow-up F20.2).
     held: Vec<(NodeId, NodeId)>,
+    /// The `points_into` facts of the placeholders of whole locals that
+    /// [`Holders::value_at`] also writes at once: the code that runs before
+    /// [`Holders::finish`] sees all places of the local. `finish` takes them
+    /// out again.
+    echo: Vec<(VarId, PlaceId)>,
 }
 
 /// The versions of one part, as [`Holders::finish`] makes them: what the
@@ -197,6 +217,7 @@ impl Holders {
                 steps: steps.clone(),
                 deeper,
                 var: *var,
+                whole: steps.is_empty(),
             });
         }
         out
@@ -267,10 +288,36 @@ impl Holders {
         };
         if !refs.is_empty() {
             self.events.push(Event::Value {
+                n: None,
                 part,
                 refs: refs.iter().copied().collect(),
             });
         }
+        true
+    }
+
+    /// The whole local `var` gets a new value that points into `refs` at
+    /// node `n` (track P stage P1). Returns false if `var` is not the
+    /// variable of a part.
+    pub fn value_at(
+        &mut self,
+        n: NodeId,
+        var: VarId,
+        refs: &[PlaceId],
+        facts: &mut FnFacts,
+    ) -> bool {
+        let Some(&part) = self.by_var.get(&var) else {
+            return false;
+        };
+        for &q in refs {
+            facts.points_into.push((var, q));
+            self.echo.push((var, q));
+        }
+        self.events.push(Event::Value {
+            n: Some(n),
+            part,
+            refs: refs.iter().copied().collect(),
+        });
         true
     }
 
@@ -323,6 +370,12 @@ impl Holders {
                 facts.add_var(info)
             }
         };
+        // The echoes of the new values of whole locals go out first.
+        for e in &self.echo {
+            if let Some(i) = facts.points_into.iter().position(|x| x == e) {
+                facts.points_into.swap_remove(i);
+            }
+        }
         // A place that a template gave to a placeholder itself goes to each
         // version, as a weak definition at no node.
         let mut events = self.events.clone();
@@ -341,22 +394,72 @@ impl Holders {
             });
         // The new values first: a weak definition adds to the versions that
         // the part can hold.
+        // The nodes of the new values of each whole local.
+        let mut strong: Vec<BTreeSet<NodeId>> = vec![BTreeSet::new(); self.parts.len()];
         for e in &events {
-            let Event::Value { part, refs } = e else {
+            let Event::Value { n, part, refs } = e else {
                 continue;
             };
             let (Some(p), Some(vs)) = (self.parts.get(*part), versions.get_mut(*part)) else {
                 continue;
             };
-            if !vs.iter().any(|v| v.key == *refs) {
+            if let (Some(n), Some(st)) = (n, strong.get_mut(*part)) {
+                st.insert(*n);
+            }
+            if let Some(v) = vs.iter_mut().find(|v| v.key == *refs) {
+                v.defs.extend(n.iter().copied());
+            } else {
                 let var = new_var(facts, p, vs.is_empty());
                 vs.push(Version {
                     key: refs.clone(),
                     all: refs.clone(),
                     var,
+                    defs: n.iter().copied().collect(),
+                    always: false,
                 });
             }
         }
+        // A whole local with many values keeps one variable for all of them
+        // (as before track P stage P1): the versions of a long walk would
+        // make the work of the checker grow with the square of the walk.
+        for (i, vs) in versions.iter_mut().enumerate() {
+            if !self.parts.get(i).is_some_and(|p| p.whole) || vs.len() <= WHOLE_VERSIONS {
+                continue;
+            }
+            let all: BTreeSet<PlaceId> = vs.iter().flat_map(|v| v.all.iter().copied()).collect();
+            let Some(var) = vs.first().map(|v| v.var) else {
+                continue;
+            };
+            *vs = vec![Version {
+                key: BTreeSet::new(),
+                all,
+                var,
+                defs: BTreeSet::new(),
+                always: true,
+            }];
+        }
+        // The nodes that the values of each version of a whole local reach
+        // on the edges of the facts, with no new value of the local between.
+        let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for &(a, b) in &facts.cfg_edge {
+            succ.entry(a).or_default().push(b);
+        }
+        let reach_of = |defs: &BTreeSet<NodeId>, stop: &BTreeSet<NodeId>| {
+            let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+            let mut work: Vec<NodeId> = defs
+                .iter()
+                .flat_map(|d| succ.get(d).into_iter().flatten().copied())
+                .collect();
+            while let Some(m) = work.pop() {
+                if !seen.insert(m) || stop.contains(&m) {
+                    continue;
+                }
+                work.extend(succ.get(&m).into_iter().flatten().copied());
+            }
+            seen
+        };
+        // The reach of each version of a whole local, made once.
+        let mut cache: HashMap<VarId, BTreeSet<NodeId>> = HashMap::new();
         for e in &events {
             let Event::Add { n, part, refs } = e else {
                 continue;
@@ -364,6 +467,37 @@ impl Holders {
             let (Some(p), Some(vs)) = (self.parts.get(*part), versions.get_mut(*part)) else {
                 continue;
             };
+            if p.whole {
+                let st = strong.get(*part).cloned().unwrap_or_default();
+                let mut found = false;
+                for v in vs.iter_mut() {
+                    let here = match n {
+                        None => true,
+                        Some(n) => {
+                            v.always
+                                || cache
+                                    .entry(v.var)
+                                    .or_insert_with(|| reach_of(&v.defs, &st))
+                                    .contains(n)
+                        }
+                    };
+                    if here {
+                        v.all.extend(refs.iter().copied());
+                        found = true;
+                    }
+                }
+                if !found {
+                    let var = new_var(facts, p, vs.is_empty());
+                    vs.push(Version {
+                        key: refs.clone(),
+                        all: refs.clone(),
+                        var,
+                        defs: n.iter().copied().collect(),
+                        always: n.is_none(),
+                    });
+                }
+                continue;
+            }
             let mut found = false;
             let cur = n.map(|n| {
                 let mut c = self
@@ -387,9 +521,23 @@ impl Holders {
                     key: refs.clone(),
                     all: refs.clone(),
                     var,
+                    defs: BTreeSet::new(),
+                    always: false,
                 });
             }
         }
+        // The nodes where each version of a whole local is current.
+        let reach: Vec<Vec<Option<BTreeSet<NodeId>>>> = versions
+            .iter()
+            .enumerate()
+            .map(|(i, vs)| {
+                let whole = self.parts.get(i).is_some_and(|p| p.whole);
+                let st = strong.get(i).cloned().unwrap_or_default();
+                vs.iter()
+                    .map(|v| (whole && !v.always).then(|| reach_of(&v.defs, &st)))
+                    .collect()
+            })
+            .collect();
         // The places of each version.
         for vs in &versions {
             for v in vs {
@@ -405,6 +553,21 @@ impl Holders {
         };
         let current = |i: usize, n: NodeId| -> Vec<VarId> {
             let vs = versions.get(i).map_or(&[][..], Vec::as_slice);
+            if self.parts.get(i).is_some_and(|p| p.whole) {
+                let rs = reach.get(i).map_or(&[][..], Vec::as_slice);
+                let here: Vec<VarId> = vs
+                    .iter()
+                    .zip(rs)
+                    .filter(|(_, r)| r.as_ref().is_none_or(|r| r.contains(&n)))
+                    .map(|(v, _)| v.var)
+                    .collect();
+                // A node that no value reaches on the edges (a copy of a
+                // frame, for example): each version can be current there.
+                if here.is_empty() {
+                    return vs.iter().map(|v| v.var).collect();
+                }
+                return here;
+            }
             match self.before.get(&n).and_then(|c| c.get(i)) {
                 Some(cur) => vs
                     .iter()
@@ -438,11 +601,46 @@ impl Holders {
         spread(&mut facts.scope_end, false);
         spread(&mut facts.unwound_at, false);
         spread(&mut facts.spared_at, false);
+        // The other facts of a whole local with versions (track P stage
+        // P1): a write through the local at a node goes to the versions
+        // that are current there; each other fact goes to each version.
+        spread(&mut facts.moved_at, false);
+        spread(&mut facts.overwrites, false);
+        spread(&mut facts.unset_at, false);
+        spread(&mut facts.empty_at, false);
+        spread(&mut facts.rest_linear, false);
+        let mut via = Vec::with_capacity(facts.writes_via.len());
+        for &(n, v) in &facts.writes_via {
+            match part_of(v) {
+                Some(i) => via.extend(current(i, n).into_iter().map(|w| (n, w))),
+                None => via.push((n, v)),
+            }
+        }
+        facts.writes_via = via;
+        let mut owner = Vec::with_capacity(facts.owner.len());
+        for &(q, v) in &facts.owner {
+            match part_of(v) {
+                Some(i) => owner.extend(each(i).into_iter().map(|w| (q, w))),
+                None => owner.push((q, v)),
+            }
+        }
+        facts.owner = owner;
+        let mut by_value = Vec::with_capacity(facts.by_value.len());
+        for &(sp, v) in &facts.by_value {
+            match part_of(v) {
+                Some(i) => by_value.extend(each(i).into_iter().map(|w| (sp, w))),
+                None => by_value.push((sp, v)),
+            }
+        }
+        facts.by_value = by_value;
         // An old value that the part no longer holds: the version binds
         // again at each node where it is not current, so its invalid state
         // stops there.
         for (n, cur) in &self.before {
             for (i, vs) in versions.iter().enumerate() {
+                if self.parts.get(i).is_some_and(|p| p.whole) {
+                    continue;
+                }
                 let Some(c) = cur.get(i) else {
                     continue;
                 };
