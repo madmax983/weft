@@ -86,7 +86,7 @@ pub struct Work {
     /// nodes share (`Ctx::whole`).
     pub shared: u64,
     /// The nodes that the searches for the region of a reference saw
-    /// ([`Ctx::region`]). Each search stops when it sees more nodes than the
+    /// (`Ctx::region`). Each search stops when it sees more nodes than the
     /// reference has candidate witnesses, so this count is at most the count
     /// of the candidate witnesses.
     pub region_nodes: u64,
