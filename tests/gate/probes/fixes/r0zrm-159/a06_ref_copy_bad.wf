@@ -1,0 +1,6 @@
+// 159 probe: a copy of the reference parameter is captured. Two tasks of `h` write through it.
+fn y(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) {
+    let r = u
+    h(|| f(r))
+}
+fn main() { let x = [3, 4, 5]; y(&x, |q| q.push(9), |k| scope { s => s.spawn(k); s.spawn(k); () }) }

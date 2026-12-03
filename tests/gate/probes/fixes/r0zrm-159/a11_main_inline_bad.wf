@@ -1,0 +1,9 @@
+// 159 probe: all in main. Two tasks of `h` write through a reference held two levels deep.
+fn main() {
+    let x = [3, 4, 5]
+    let slot = [&x]
+    let r = &slot
+    let f = |q: &Vec<&Vec<u64>>| q[0].push(9)
+    let h = |k| scope { s => s.spawn(k); s.spawn(k); () }
+    h(|| f(r))
+}
