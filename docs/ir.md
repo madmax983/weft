@@ -3223,11 +3223,16 @@ with copies (the view of main and the part view of Z6 Part C).
   a record too, with `CopiedCall::closure`. σ is that of a run of the closure
   (`apply::closure_sigma`), with the summary of the closure: W0312 compares the arguments
   of the run and the places that the closure changes, also through a capture.
-- Limits: a dispatch gets no record. A closure copy gets no record if the value can be
-  more than one closure (`RunPlan::also`, a heap slot), if the copy moves a `once` value
-  first, or if the closure captures a continuation (the copies of `instantiate_kont`: its
-  σ needs the facts of the clause, and the view would stop). A callee with no summary in
-  the view (`Summaries::get` fails), or a σ that the view cannot make, gets no check, as
+- The gaps after #185: a closure copy whose value can be more than one closure
+  (`RunPlan::also`, a heap slot) gets a record too, with the other closures in
+  `CopiedCall::also`: the check compares the arguments with each closure. A copy that
+  moves a `once` value first gets a record with `CopiedCall::value`, the local that holds
+  the value at the `Goto`: σ reads the captures there. Each arm of a dispatch is a closure
+  copy, so it gets a record of its own.
+- Limits: a closure that captures a continuation (the copies of `instantiate_kont`) gets
+  no record: its σ needs the facts of the clause, and the view would stop. The probes of
+  this form keep W0312 from the facts of the clause body. A callee with no summary in the
+  view (`Summaries::get` fails), or a σ that the view cannot make, gets no check, as
   before.
 
 ### 6.2 Nodes and phases
