@@ -1,0 +1,8 @@
+// Clean twin of c03: the code takes `r` after the run of `x`.
+fn main() / async {
+    let w = [1]
+    let c = |x: fn()| { x(); let r = &w[0]; print(r) }
+    scope { s =>
+        c(|| w.push(3))
+    }
+}

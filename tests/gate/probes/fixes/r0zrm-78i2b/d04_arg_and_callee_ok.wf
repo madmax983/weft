@@ -1,0 +1,8 @@
+// Clean twin of d03: the code takes `r` after the run of `x`.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    let c = |x: fn()| { x(); let r = &w[0]; print(r) }
+    mid(c, || w.push(1))
+    c(|| print(1))
+}

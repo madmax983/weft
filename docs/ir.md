@@ -4347,8 +4347,20 @@ As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i
   reference and no function value in its type, and a component that is not generic)
   that gets a new value does not count: such a local keeps its places
   (`seeds::plain_data`). The one use of the closure can also go through a copy into an
-  operand temporary (`let c = |x| ..; mid(c, || ..)`). Gap that stays: a maker that is a
-  scope body (the capture is an upvar local there), as on main.
+  operand temporary (`let c = |x| ..; mid(c, || ..)`). The plain-data test comes
+  before the upvar test, so a maker that is a scope body (the capture is an upvar local
+  there) gets the seed too.
+- S-multi (`seeds::Sites::multi`). A closure with more than one use, each one the callee
+  of a call or one argument of a call, also through an upvar local of a body inside the
+  maker (`scope { s => c(f) }`; `seeds::all_uses`), gets seeds from each run site (the
+  S-direct arm of `apply_value`) and each `via` entry (the S-via rule for captures). Its
+  facts start from the join of the states of the maker, as S-via, so the run node of the
+  parameter applies the join of the values of each site
+  (`tests/gate/probes/fixes/r0zrm-78i2b/`). Only a closure with at most one parameter
+  that can hold a function value is S-multi: with two, the join pairs values that no one
+  site gives together (a false W0405 of the review). A site in a clause body or in a
+  nested closure body gives no value to the seed; the parameter keeps its interface
+  value, so that run stays code of a caller, as on main (a gap).
 - The upvar test of the seeds (`seeds::upvar_names`) looks only at the bodies whose parent
   is the maker. An upvar local is the cell of a local of the parent body, so a body
   deeper in the maker names the local through a body with the maker as parent. Before,
