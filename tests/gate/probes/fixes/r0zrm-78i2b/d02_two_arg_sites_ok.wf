@@ -1,0 +1,9 @@
+// Clean twin of d01: neither value changes `w`.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn()| { let r = &w[0]; x(); print(r) }
+    mid(c, || k.push(1))
+    mid(c, || print(w.len()))
+}

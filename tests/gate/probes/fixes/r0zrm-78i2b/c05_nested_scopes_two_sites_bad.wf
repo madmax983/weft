@@ -1,0 +1,13 @@
+// #78 item 2: two sites, one through two scope bodies.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() / async {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn()| { let r = &w[0]; x(); print(r) }
+    scope { s =>
+        scope { s2 =>
+            c(|| w.push(3))
+        }
+    }
+    mid(c, || k.push(1))
+}
