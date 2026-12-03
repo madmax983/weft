@@ -68,8 +68,7 @@ pub fn check_analysis(mut analysis: Analysis, files: &[SourceFile]) -> Checked {
 /// The result has the diagnostics `kept` (those of `typeck` and of the fact
 /// generator) and the error W0708 with the reason. The checker does not run
 /// on facts that are not full (no report), and the old pipeline does not
-/// decide. The analysis keeps its bodies (the AST engine of `--unchecked`
-/// runs them).
+/// decide.
 fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why: &str) -> Checked {
     let mut view = analysis.clone();
     view.bodies = Vec::new();
@@ -89,8 +88,8 @@ fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why:
 /// Checks a program with a construct that the facts of the `ir` pipeline
 /// do not model (stage R0g, `weft_sema::factgen::Scope::pending`).
 ///
-/// `analysis` has the facts of the old lowering and, in
-/// [`Analysis::ir_facts`], those of the `ir` pipeline. If the check of the
+/// `analysis` has no facts of its own: [`Analysis::ir_facts`] has those of
+/// the `ir` pipeline. If the check of the
 /// `ir` facts finds an error, the `ir` pipeline rejects the program and
 /// gives the result (alone, or as [`Checked::ir`] next to the check of the
 /// old facts). Else, if the program has the facts of the copies of stage
@@ -327,7 +326,6 @@ fn check_source_here(name: &str, src: &str, opts: Options) -> Checked {
                 bodies: Vec::new(),
                 decls: Vec::new(),
                 diags: Vec::new(),
-                lowerings: 0,
                 work: weft_sema::Work::default(),
                 thir: Vec::new(),
                 thir_tys: weft_sema::thir::TyTable::new(),

@@ -23,7 +23,7 @@
 //! uses as a value. The rows only grow, so the fixpoint over the functions
 //! ends. The `ir` pipeline infers the rest of each summary itself
 //! (`crate::analysis`). The row of a function item used as a value is the
-//! closed `named` part (`body::expr`).
+//! closed `named` part (`effects::close`).
 
 use std::collections::BTreeSet;
 

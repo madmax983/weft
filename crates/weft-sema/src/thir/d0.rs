@@ -9,7 +9,8 @@
 //! - (c) each call has a [`CallInfo`], and its argument order equals
 //!   `FnFacts::arg_order` for its span;
 //! - (d) each integer type of [`Tables::int_ty`] equals `FnFacts::int_ops` for
-//!   its span, and the reverse;
+//!   its span, and the reverse (the facts are those of the `ir` pipeline,
+//!   [`Analysis::bodies`], when the analysis has them);
 //! - (e) the implicit dereferences of [`Tables::adjust`] fit the final types: a
 //!   field, an index, a method receiver, a borrow, an operator, a condition and
 //!   a destructuring pattern see a value of the right type after them.
@@ -117,11 +118,11 @@ impl Report {
 /// Runs D0 on each body of `a`.
 pub fn d0(a: &Analysis) -> Report {
     let mut r = Report {
-        bodies: a.bodies.len(),
+        bodies: a.decls.len(),
         ..Report::default()
     };
-    let funcs = a.bodies.iter().filter(|b| b.func.is_some()).count();
-    for (i, (b, t)) in a.bodies.iter().zip(&a.thir).enumerate() {
+    let funcs = a.decls.iter().filter(|b| b.func.is_some()).count();
+    for (i, (b, t)) in a.decls.iter().zip(&a.thir).enumerate() {
         let (name, block, span, params) = if let Some(f) = b.func {
             let def = &a.program.fns[f];
             let Some(body) = def.decl.body.as_ref() else {
@@ -181,7 +182,11 @@ pub fn d0(a: &Analysis) -> Report {
         }
         w.block(block);
         w.conflicts();
-        w.facts(&b.facts);
+        // The exports of the facts of the `ir` pipeline, if the analysis
+        // has them (`factgen::exports`).
+        if let Some(f) = a.bodies.get(i) {
+            w.facts(&f.facts);
+        }
         r.exprs += w.exprs;
         r.free += t.free.len();
         for e in &t.free {

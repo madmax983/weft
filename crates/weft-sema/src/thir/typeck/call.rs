@@ -1,7 +1,7 @@
 //! Calls: of function items, of function values, of continuations, of
 //! constructors, of operations and of the built-ins.
 //!
-//! The order of the work follows `crate::body::call`: the arguments are
+//! The order of the work follows the calls of the old lowering: the arguments are
 //! checked in the order of the parameters, and each argument unifies with its
 //! parameter type before the next argument.
 
@@ -367,7 +367,7 @@ impl Tc<'_> {
 
     /// Returns true if a generic callee can return what a call of a function
     /// argument returns, as a function value of a type parameter
-    /// (`body::call::generic_result`): then the result is a new value.
+    /// (as `generic_result` of the old lowering): then the result is a new value.
     fn generic_result(&self, call: &ItemCall<'_>, ret: &Ty) -> bool {
         if !self.has_fn(ret) || !matches!(self.inf.shallow(ret), Ty::Fn(_)) {
             return false;

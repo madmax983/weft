@@ -22,7 +22,10 @@ Weft Phase 1: a checker for places, modes and effects, specified in Datalog
   7. a program in `tests/programs` with `//~ CODE` markers, with a bad case and a clean case;
   8. the generator in `crates/weft-check/tests/agreement_random.rs` for a new input relation.
   The agreement tests must pass.
-- Facts: `crates/weft-facts`. Fact generation: `crates/weft-sema/src/body/`.
+- Facts: `crates/weft-facts`. Fact generation (the `ir` pipeline): the type pass
+  `crates/weft-sema/src/thir/typeck/`, the IR builder `crates/weft-sema/src/irbuild/`,
+  the analysis `crates/weft-sema/src/analysis/` and the fact generator
+  `crates/weft-sema/src/factgen/` (ADR 0012, `docs/ir.md`).
 - Verified code (`crates/weft-verified`) must verify: no `assume`, `admit`,
   `external_body`. Run `proofs/verify-all.sh` (it also runs `proofs/link`, which includes
   the `weft-verified` sources).

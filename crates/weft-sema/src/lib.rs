@@ -5,7 +5,6 @@
 //! The checker in `weft-check` runs the rules on these facts.
 
 pub mod analysis;
-pub mod body;
 pub mod effects;
 pub mod factgen;
 pub mod fip;
@@ -117,38 +116,8 @@ impl Options {
 /// clock cannot be stable on a loaded machine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
-    /// The passes of the loop bodies, also of nested loops.
-    pub loop_passes: usize,
-    /// The values that the loop heads copied and the rewinds put back: the
-    /// state at each head, and the locals that each pass changed.
-    pub loop_copies: usize,
-    /// The links between type variables that the type inference followed.
-    pub type_steps: usize,
-    /// The part holders that the lowering looked at: a use of a local and a new
-    /// value of a part look at the holders.
-    pub holder_steps: usize,
     /// The steps of the item checks ([`program::Program::item_steps`]).
     pub item_steps: usize,
-    /// The full types whose place fields the lowering walked: each one once
-    /// for a body (review round 3, Q3-4).
-    pub place_types: usize,
-    /// The closure summaries that the property queries looked at
-    /// (`Lower::closure_has`). A query looks at each summary one time
-    /// (review round 3, Q3-2).
-    pub closure_queries: usize,
-}
-
-impl Work {
-    /// Adds the counts of `o`.
-    pub const fn add(&mut self, o: Self) {
-        self.loop_passes += o.loop_passes;
-        self.loop_copies += o.loop_copies;
-        self.type_steps += o.type_steps;
-        self.holder_steps += o.holder_steps;
-        self.item_steps += o.item_steps;
-        self.place_types += o.place_types;
-        self.closure_queries += o.closure_queries;
-    }
 }
 
 /// The facts of one body.
@@ -197,20 +166,19 @@ pub struct Analysis {
     pub program: Program,
     /// The final signatures, with inferred effects.
     pub sigs: Vec<FnSig>,
-    /// The facts of every user body.
+    /// The facts of every user body: the facts of the `ir` pipeline. Empty
+    /// while [`Analysis::ir_facts`] holds them, and for a program that the
+    /// `ir` pipeline refuses (W0708).
     pub bodies: Vec<BodyFacts>,
     /// The declaration of each body, in the order of [`Analysis::bodies`]
     /// (plan stage R0i).
     pub decls: Vec<BodyDecl>,
     /// Diagnostics from analysis (not from the checker).
     pub diags: Vec<Diagnostic>,
-    /// The number of first lowerings of the row inference (`rows`): one for
-    /// each function with a body. The second lowering of each is not counted.
-    pub lowerings: usize,
-    /// The work of the last lowering of each body.
+    /// The work of the analysis.
     pub work: Work,
-    /// The THIR tables of each body, in the order of [`Analysis::bodies`]
-    /// (`docs/ir.md` 2.1). The last lowering of each body records them.
+    /// The THIR tables of each body, in the order of [`Analysis::decls`]
+    /// (`docs/ir.md` 2.1). The type pass (`thir::typeck`) gives them.
     pub thir: Vec<thir::Tables>,
     /// The final types of the THIR tables, with the declarations of the
     /// program (`types::ir_ty_table`).
@@ -352,20 +320,11 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         .fn_ids()
         .filter(|&i| !prog.fns[i].is_std && prog.fns[i].decl.body.is_some())
         .collect();
-    let library_of =
-        |prog: &Program, f: FnId| opts.library || unit_of(prog, prog.fns[f].module) > ROOT_UNIT;
-    let lower = |sigs: &[FnSig], f: FnId| {
-        let lib = library_of(&prog, f);
-        body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib).lower_fn(f)
-    };
     // The rows of the functions that state none (`rows`).
     rows::infer_program(&prog, &mut sigs, &user_fns);
-    let lowered: Vec<body::Lowered> = user_fns.iter().map(|&f| lower(&sigs, f)).collect();
     // W0118 of the old inference. The `ir` pipeline asks the summaries
     // (`factgen::checks`).
     diags.extend(program::check_on_abort_rows(&prog, &sigs, opts.no_runtime));
-    let mut bodies = Vec::new();
-    let mut work = Work::default();
     let (mut thir_tys, thir_decl_error) = match types::ir_ty_table(&prog) {
         Ok(t) => (t, None),
         Err(e) => (weft_ir::TyTable::new(), Some(e)),
@@ -385,54 +344,26 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         .map(|&f| Some(f))
         .chain(prog.tests.iter().map(|_| None))
         .collect();
-    let mut typed = thir::typeck::check_bodies(&prog, &sigs, &funcs, false).into_iter();
-    let mut take_typed = |thir: &mut Vec<thir::Tables>, kept: &mut Vec<Diagnostic>| {
-        if let Some(t) = typed.next() {
-            kept.extend(t.diags);
-            thir.push(thir::record::build(&prog, &mut thir_tys, *t.rec, &[]));
-        }
-    };
-    for (&f, mut l) in user_fns.iter().zip(lowered) {
-        take_typed(&mut thir, &mut kept);
-        diags.extend(l.diags);
-        work.add(l.work);
-        let unit = unit_of(&prog, prog.fns[f].module);
-        l.facts.started = unit == ROOT_UNIT && main == Some(f);
-        l.facts.no_runtime = l.facts.started && opts.no_runtime;
-        bodies.push(BodyFacts {
-            func: Some(f),
-            unit,
-            facts: l.facts,
-            effects: l.effects,
-        });
-    }
-    for t in &prog.tests {
-        let name = format!("test \"{}\"", t.name);
-        let lib = opts.library || unit_of(&prog, t.module) > ROOT_UNIT;
-        let mut l =
-            body::Lower::new(&prog, &sigs, t.module, &name, lib).lower_test(&t.body, t.span);
-        take_typed(&mut thir, &mut kept);
-        diags.extend(l.diags);
-        work.add(l.work);
-        l.facts.started = unit_of(&prog, t.module) == ROOT_UNIT;
-        bodies.push(BodyFacts {
-            func: None,
-            unit: unit_of(&prog, t.module),
-            facts: l.facts,
-            effects: l.effects,
-        });
+    // The diagnostics of `typeck` are in the diagnostics of the analysis too:
+    // the check of a program that the `ir` pipeline refuses (W0708) gives
+    // them (`kept_diags`).
+    for t in thir::typeck::check_bodies(&prog, &sigs, &funcs, false) {
+        diags.extend(t.diags.iter().cloned());
+        kept.extend(t.diags);
+        thir.push(thir::record::build(&prog, &mut thir_tys, *t.rec, &[]));
     }
     // The `ir` pipeline checks the `fip` functions with its own signatures
     // (`factgen::run`).
     diags.extend(fip_diags(&prog, &sigs, &user_fns));
-    work.item_steps = prog.item_steps();
+    let work = Work {
+        item_steps: prog.item_steps(),
+    };
     let mut a = Analysis {
         program: prog,
         sigs,
-        bodies,
+        bodies: Vec::new(),
         decls,
         diags,
-        lowerings: user_fns.len(),
         work,
         thir,
         thir_tys,

@@ -16,8 +16,8 @@
 //! - `int_ops`: the integer type of each operator of the IR (THIR `int_ty`;
 //!   a compound assignment has its entry at its value).
 //!
-//! A body with no IR keeps the exports of the old lowering: the IR has no
-//! decision for it.
+//! A body with no IR gets the exports of its THIR tables only (`arg_order`
+//! and `int_ops`): the IR has no capture for it.
 
 use std::collections::BTreeMap;
 
@@ -29,26 +29,18 @@ use weft_ir::{
 use weft_syntax::ast::{self, ExprKind, Span};
 
 use crate::irbuild::scope::body_entries;
-use crate::irbuild::{walk_block, Built, Outcome};
+use crate::irbuild::{walk_block, Built};
 use crate::thir::{Callee, Tables};
 use crate::Analysis;
 
 /// Fills the exports of `facts` (one for each body of `a`) from the IR of
-/// `built`, or from the old facts for a body with no IR (the only read of
-/// the facts of the old lowering in the `ir` pipeline: plan stage R4 removes
-/// it with the AST compiler of the interpreter).
+/// `built` and the THIR tables of `a`.
 pub(super) fn fill(a: &Analysis, built: &Built, facts: &mut [FnFacts]) {
     let funcs = a.decls.iter().filter(|b| b.func.is_some()).count();
-    for (i, e) in built.entries.iter().enumerate() {
+    for i in 0..built.entries.len() {
         let (Some(d), Some(f)) = (a.decls.get(i), facts.get_mut(i)) else {
             continue;
         };
-        if !matches!(e.outcome, Outcome::Built(_)) {
-            if let Some(old) = a.bodies.get(i) {
-                copy_old(&old.facts, f);
-            }
-            continue;
-        }
         let block = match d.func {
             Some(id) => a
                 .program
@@ -65,17 +57,6 @@ pub(super) fn fill(a: &Analysis, built: &Built, facts: &mut [FnFacts]) {
         }
     }
     captures(built, facts);
-}
-
-/// Copies the exports of the old lowering.
-fn copy_old(old: &FnFacts, f: &mut FnFacts) {
-    for &(span, v) in &old.by_value {
-        let name = old.var(v).name.clone();
-        let v = var_named(f, &name);
-        f.by_value.push((span, v));
-    }
-    f.arg_order.clone_from(&old.arg_order);
-    f.int_ops.clone_from(&old.int_ops);
 }
 
 /// The variable of `f` with the name `name`: an existing one, or a new one

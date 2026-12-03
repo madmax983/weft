@@ -768,8 +768,6 @@ fn many_locals_and_part_values_are_fast() {
         .filter(|v| v.name.starts_with("value in"))
         .count();
     assert_eq!(holders, 1);
-    // A use and a new value of the part look at one holder each time.
-    assert!(a.work.holder_steps <= 10 * 2_000, "{:?}", a.work);
 }
 
 /// A loop with a chain of `n` reference locals. The last one gets a place in
@@ -821,7 +819,6 @@ fn a_loop_chain_iterates_until_the_values_are_stable() {
     for n in [3, 10, 30] {
         let a = analyze_units(&ref_chain(n), &[]);
         assert_eq!(codes(&a), Vec::new(), "n={n}");
-        assert_eq!(a.work.loop_passes, n + 1, "n={n}");
         assert!(
             points_of(&a, "r0").contains(&"w[].hp".to_string()),
             "n={n}: {:?}",
@@ -862,7 +859,6 @@ fn f(head: &Node, n: u64) -> u64 {{
         );
         let a = analyze_units(&src, &[]);
         assert_eq!(codes(&a), Vec::new(), "k={k}");
-        assert!(a.work.loop_passes <= 12, "k={k}: {}", a.work.loop_passes);
         let points = points_of(&a, "x");
         assert!(points.len() <= 100, "k={k}: {} places", points.len());
     }
@@ -939,70 +935,6 @@ fn a_join_ends_a_task_only_if_no_other_handle_can_hold_it() {
         .next_back()
         .unwrap();
     assert_eq!(at(second), 2, "{:?}", f.facts.joined_at);
-}
-
-/// `n` loops one after the other, each with a new local and a counter.
-fn seq_loops(n: usize) -> String {
-    let mut s = String::from("fn f(n: u64) {\n    let s: u64 = 0\n");
-    for i in 0..n {
-        let _ = writeln!(
-            s,
-            "    let i{i}: u64 = 0\n    while i{i} < n {{ s += 1\n        i{i} += 1 }}"
-        );
-    }
-    s.push_str("    print(s)\n}\n");
-    s
-}
-
-#[test]
-fn loops_one_after_the_other_cost_linear_work() {
-    // Each pass copied the whole lowering state, so a function with many loops
-    // was quadratic (QA7: 2000 loops took 5.7 s). A pass now copies the state
-    // of the head only, and a rewind puts back the locals that the pass changed.
-    let small = analyze_units(&seq_loops(500), &[]);
-    let large = analyze_units(&seq_loops(1000), &[]);
-    assert_eq!(codes(&large), Vec::new());
-    assert_eq!(small.work.loop_passes, 500);
-    assert_eq!(large.work.loop_passes, 1000);
-    let (a, b) = (small.work.loop_copies, large.work.loop_copies);
-    assert!(b <= 2 * a + 100, "500 loops: {a}, 1000 loops: {b}");
-    assert!(b <= 20 * 1000, "{b}");
-}
-
-#[test]
-fn a_grow_set_cuts_back_to_a_mark() {
-    let mut g: crate::body::Grow<u32> = [3, 1].into_iter().collect();
-    let mark = g.mark();
-    assert!(g.insert(2));
-    assert!(!g.insert(1));
-    g.extend([5, 4]);
-    assert_eq!(g.iter().copied().collect::<Vec<_>>(), vec![1, 2, 3, 4, 5]);
-    g.cut(mark);
-    assert_eq!(g.iter().copied().collect::<Vec<_>>(), vec![1, 3]);
-    assert!(!g.contains(&2) && g.contains(&3));
-    let empty = crate::body::Grow::<u32>::default();
-    assert!(empty.is_empty() && empty.mark() == 0 && empty == crate::body::Grow::default());
-}
-
-/// One untyped integer local, updated `n` times.
-fn int_updates(n: usize) -> String {
-    format!(
-        "fn f() {{\n    let s = 0\n{}    print(s)\n}}\n",
-        "    s += 1\n".repeat(n)
-    )
-}
-
-#[test]
-fn integer_variables_unify_in_linear_work() {
-    // Each `s += 1` bound the end of the variable chain of `s` to the variable
-    // of the new literal, and each lookup walked the whole chain (QA8: 16000
-    // updates took 10.9 s). Union by rank keeps the chains short.
-    let small = analyze_units(&int_updates(1000), &[]);
-    let large = analyze_units(&int_updates(2000), &[]);
-    assert_eq!(codes(&large), Vec::new());
-    let (a, b) = (small.work.type_steps, large.work.type_steps);
-    assert!(b <= 2 * a + 1000, "1000 updates: {a}, 2000 updates: {b}");
-    assert!(b <= 40 * 2000, "{b}");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Statements, blocks, loops, assignments and the patterns of `let` and `for`.
 //!
-//! The order of the work follows `crate::body::stmt`.
+//! The order of the work follows the statements of the old lowering.
 
 use weft_syntax::ast::{
     self, AssignOp, Block, ExprKind, Pattern, PatternKind, Span, Stmt, StmtKind,
