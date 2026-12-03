@@ -1,0 +1,9 @@
+// #78 item 2: the code is made in a scope body; its capture `w` is an upvar
+// local there. `w` is plain data, so the code gets its S-via seed.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() / async {
+    let w = [1]
+    scope { s =>
+        mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))
+    }
+}

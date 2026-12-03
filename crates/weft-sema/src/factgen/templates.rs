@@ -2767,6 +2767,53 @@ pub const fn goto(_em: &mut Em<'_>, _n: NodeId) -> R {
     Ok(())
 }
 
+/// The `Goto` of a call whose callee body got a copy.
+///
+/// Issue #166, `weft_ir::CopiedCall`: the alias check of the call at node `n`
+/// (`crate::analysis::apply::copied_alias`), with the state `st` before it.
+/// The copy gives the other facts of the call.
+///
+/// # Errors
+///
+/// None: a check that the view cannot make is left out.
+pub fn copied_call(em: &mut Em<'_>, n: NodeId, st: &State, block: weft_ir::BlockId) -> R {
+    use crate::analysis::apply;
+    let p = em.p;
+    let body = em.body;
+    let Some(TermKind::Call {
+        callee: weft_ir::Callee::Fn(f, targs),
+        args,
+        ..
+    }) = p.copied_call_at(body, block).map(|c| &c.call)
+    else {
+        return Ok(());
+    };
+    // A callee with no summary in this view (its body is only in the
+    // copies): no check, as before the fix. A limit of issue #166.
+    let Ok(sum) = em.sums.get(*f).cloned() else {
+        return Ok(());
+    };
+    let decl = p
+        .fns
+        .get(f.index())
+        .ok_or_else(|| AlphaError::BadPlace(format!("no function f{}", f.0)))?;
+    let inst = transfer::run_inst(body, block);
+    let call = p.copied_call_at(body, block).map(|c| &c.call);
+    let local_ops = call.is_some_and(|t| super::frames::row_local(p, em.tys, em.sums, t));
+    let (args_len, muts_len) = (em.facts.call_arg.len(), em.facts.call_mut.len());
+    let done = apply::sigma(&mut em.cx(), body, st, decl, targs, args, inst).and_then(|mut s| {
+        s.local_ops = local_ops;
+        apply::copied_alias(&mut em.cx(), n, &sum, &s)
+    });
+    // A σ that the view cannot make: no check, as before the fix (the copy
+    // gives the other facts of the call). A limit of issue #166.
+    if done.is_err() {
+        em.facts.call_arg.truncate(args_len);
+        em.facts.call_mut.truncate(muts_len);
+    }
+    Ok(())
+}
+
 /// `Unreachable`: the edge only.
 ///
 /// # Errors
@@ -5764,11 +5811,17 @@ fn emit_apps(
         }
         if let Some(r) = &app.run {
             let mut r = r.clone();
+            // The nodes of the run: the references that are live after them
+            // are the references that the body keeps across the run
+            // (`RunOf::kept`, stage ALIASRUN, `super::kept_runs`).
+            r.nodes.push(main);
+            r.nodes.extend(nodes.ret);
             // A run of a value of the interface in a task: the body runs it
             // as a task (part `runs`, plan stage F19).
             if let Some((t, thread)) = em.in_task {
                 r.task = true;
                 r.in_task = true;
+                r.task_id = Some(t);
                 em.task_runs.push((t, r.param, r.capture, thread));
             } else {
                 // A run in a task of a scope of the maker (stage R0f).

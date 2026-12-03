@@ -1,0 +1,9 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+// ALIASRUN probe: the reader twin of review rt06 (a fn item that only reads).
+fn rd(sl: &Vec<&Vec<u64>>) { print(sl[0].len()) }
+fn y(v: &Vec<u64>, s: &Vec<&Vec<u64>>, k: fn(&Vec<&Vec<u64>>)) {
+    let a = v.get(0)
+    k(s)
+    print(a)
+}
+fn main() { let w = [1, 2]; let s = [&w]; y(&w, &s, rd) }

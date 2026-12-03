@@ -1,6 +1,6 @@
-// R0z Z6C probe of the design review (ok, R-WERR): a third argument of `put3`
-// points into `b`. The old pipeline gives W0312 at the call (a false positive). The
-// part view finds no error, so the guard keeps the fallback and the old error.
+// R0z Z6C probe of the design review: a second argument of `put3` points into `b`,
+// and `put3` (`mut(b)`) writes `b.n`: W0312 at the call, as in the old pipeline. The
+// part view lost it before issue #166 was fixed. The run is clean (an `i64` store).
 effect Run { fn run(g: fn()) }
 struct Bx { f: fn() / Run, n: i64 }
 fn mk_box() -> Bx { Bx { f: || print(1), n: 1 } }
