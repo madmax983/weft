@@ -3293,6 +3293,34 @@ pub fn components(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsuppo
     components_with(a, built, true)
 }
 
+/// The program that the `ir` pipeline checks first (issue #175).
+///
+/// It is the program of the builder `built`, or the program with the site
+/// copies (`instantiate::instantiate_sites`) if the program has a closure
+/// that gets them and the facts of that program are full. The one
+/// choice for [`run`], [`components_built`] and [`reasons`], so the fact
+/// oracle runs the program that the check uses.
+pub fn site_view(a: &Analysis, built: Built) -> Built {
+    let closures = seeds::site_closures(&built.program, &built.tys);
+    let Some(inst) = instantiate::instantiate_sites(&built, closures) else {
+        return built;
+    };
+    let res = components_with(a, &inst.built, true);
+    if std::env::var_os("WEFT_INST_DEBUG").is_some() {
+        if let Err(u) = &res {
+            eprintln!("site view: not full: {u}");
+        }
+    }
+    let full = res.is_ok();
+    let _ = crate::analysis::clause::take_pending();
+    let _ = crate::analysis::clause::take_z1_sink();
+    if full {
+        inst.built
+    } else {
+        built
+    }
+}
+
 /// The function items of the IR of `built` that only code of the program
 /// can call: a function of the root unit that is not a library (plan stage
 /// R0z O97B, class U1). A copy of a function (an id that the builder did not
@@ -3356,6 +3384,7 @@ pub fn components_built(
     a: &Analysis,
     built: Built,
 ) -> (Built, Result<Vec<Component>, Unsupported>) {
+    let built = site_view(a, built);
     let first = components(a, &built);
     let Err(u) = &first else {
         return (built, first);
@@ -4946,8 +4975,8 @@ pub(crate) fn run(
     kept: Vec<Diagnostic>,
     no_runtime: bool,
 ) -> (Scope, Option<IrFacts>) {
+    let built = site_view(a, irbuild::build(a));
     let _ = crate::analysis::clause::take_z1_sink();
-    let built = irbuild::build(a);
     let _closed = frames::ClosedFns::enter(closed_fns(a, &built));
     let bodies = scope::groups(&built);
     let used = bodies.iter().fold(Groups::NONE, |g, b| g.union(*b));
@@ -5670,7 +5699,7 @@ pub(crate) fn term_operands(t: &weft_ir::TermKind) -> Vec<&weft_ir::Operand> {
 /// the same for the copies of the callees (stage R0k-a) if the first reason
 /// asks for them.
 pub fn reasons(a: &Analysis, on: Groups, no_runtime: bool) -> Vec<String> {
-    let built = irbuild::build(a);
+    let built = site_view(a, irbuild::build(a));
     let mut out = Vec::new();
     let name = |i: usize| a.decls.get(i).map_or_else(String::new, |d| d.name.clone());
     for e in &built.entries {

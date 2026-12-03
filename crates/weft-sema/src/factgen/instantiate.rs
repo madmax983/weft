@@ -450,6 +450,10 @@ struct Inst<'a> {
     part: bool,
     /// The number of dispatches whose value set has a part of a local.
     part_cells: usize,
+    /// The mode of the site copies (issue #175, [`instantiate_sites`]): the
+    /// closures whose runs get a static copy of their body. With a closure
+    /// here, the sweep makes only these copies.
+    site_copy: BTreeSet<ClosureId>,
 }
 
 /// The state of the mode of the closure runs (plan stage R0z C16,
@@ -1169,7 +1173,10 @@ impl Inst<'_> {
         // the captures gave no region.
         let served = kont || self.served(decl, &inner, region, run_env);
         let weak = !served && !region && self.weak_run(decl, &inner, env, run_env);
-        if !served && !weak {
+        // A site copy (issue #175): a static copy, or a copy region at a run
+        // in a body inside the maker (a scope body, a handled body).
+        let site = self.site_copy.contains(&cid);
+        if !served && !weak && !site {
             return Err(NoPlan::No);
         }
         if region
@@ -6953,6 +6960,45 @@ fn instantiate_steps(
     (kont, binary, weak): (bool, bool, bool),
     part: bool,
 ) -> Option<Instantiated> {
+    instantiate_full(built, bounds, (kont, binary, weak), part, BTreeSet::new())
+}
+
+/// The site copies of issue #175.
+///
+/// A copy of the body of each closure of `closures` at each of its runs, and
+/// no other copy. A run in the body that
+/// makes the closure gets a static copy; a run in a body inside it (a scope
+/// body, a handled body) gets a copy region, with the rules of R0k-b1'.
+/// `None` if no run gets a copy.
+///
+/// The fact generator takes this program in place of the program of the
+/// builder only if its facts are full (`factgen::site_view`). A copy at
+/// each run gives each run the values of its own arguments: the facts of
+/// one closure body that all the runs share would join the values of the
+/// runs, and a closure with two parameters that hold function values would
+/// then pair values that no one run gives.
+pub fn instantiate_sites(built: &Built, closures: BTreeSet<ClosureId>) -> Option<Instantiated> {
+    if closures.is_empty() {
+        return None;
+    }
+    instantiate_full(
+        built,
+        Bounds::default(),
+        (false, false, false),
+        false,
+        closures,
+    )
+}
+
+/// [`instantiate_steps`] with the closures of the site copies
+/// ([`instantiate_sites`]).
+fn instantiate_full(
+    built: &Built,
+    bounds: Bounds,
+    (kont, binary, weak): (bool, bool, bool),
+    part: bool,
+    site_copy: BTreeSet<ClosureId>,
+) -> Option<Instantiated> {
     let orig = &built.program;
     let needs = Needs::of(orig, &built.tys);
     let mut inst = Inst {
@@ -6992,6 +7038,7 @@ fn instantiate_steps(
         },
         part,
         part_cells: 0,
+        site_copy,
     };
     // The pre-scan of plan stage R0z Z6, Part B.
     if !inst.kont {
@@ -7001,7 +7048,7 @@ fn instantiate_steps(
     // The second sweep (plan stage R0z Z3, part a): the runs whose value can
     // be one of more copies of the same closure. The first sweep makes the
     // copies of the makers first.
-    if !inst.kont {
+    if !inst.kont && inst.site_copy.is_empty() {
         inst.multi = true;
         sweep(&mut inst);
         inst.multi = false;
@@ -7042,6 +7089,15 @@ fn sweep(inst: &mut Inst<'_>) {
                 } else {
                     w
                 }
+            } else if !inst.site_copy.is_empty() {
+                // The mode of the site copies (issue #175): only the runs of
+                // the closures of `site_copy`.
+                let run = inst
+                    .closure_copy(b, blk)
+                    .filter(|x| inst.site_copy.contains(&x.closure));
+                let w = run.as_ref().map(|x| What::Closure(x.closure));
+                inst.run_plan = run;
+                w
             } else if inst.kont {
                 match inst.kont_wants(b, blk) {
                     Some(f) if inst.can_copy(b, blk, f) => Some(What::Fn(f)),

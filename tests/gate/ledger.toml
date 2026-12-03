@@ -13513,3 +13513,34 @@ parts = ["pins", "raises"]
 files = ["tests/gate/probes/fixes/r0zrm-78i2b/*.wf"]
 reason = "#78 item 2, part 2: `main` gives code of a caller and a value to `mid`, or runs the code in a scope. The old inference runs the function arguments in its worst way (a `fork`), so it pins `main`, and it gives `raises` to each scope (class F19-SIG-RAISES). The `ir` inference has `pins` from the facts of the body and no `raises` for a scope, as on main for these forms. No check of a caller reads the parts (`main` has no caller)"
 stage = "#78 item 2"
+
+# Issue #175 (docs/ir.md 6.4 "As built (#78 item 2)", site copies): a closure
+# with two or more parameters that hold function values gets a copy of its body
+# at each run (`instantiate::instantiate_sites`).
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrm-175/f03_task_pair_bad.wf",
+    "tests/gate/probes/fixes/r0zrm-175/f07_arg_and_callee_bad.wf",
+]
+codes = ["W0301", "W0312", "W0403", "W0405"]
+reason = "#175: f03 runs two writes of `w` as two tasks at its second site (W0405 in the copy of the code at that site; main gives W0405 too); f07 gives `mid` a value that pushes to `w` while `r` lives (W0301; main accepted it, and it faults: a read of a freed cell). The old pipeline gives its worst way of two function arguments (W0312, W0403, W0405)"
+stage = "#175"
+
+[[entry]]
+class = "lost-clean"
+files = [
+    "tests/gate/probes/fixes/r0zrm-175/f04_task_pair_ok.wf",
+    "tests/gate/probes/fixes/r0zrm-175/f08_arg_and_callee_ok.wf",
+]
+codes = ["W0312", "W0403", "W0405"]
+reason = "#175 clean twins: in f04 each site gives `x` and `y` values that change different places (the join of the sites does not); in f08 no value changes `w` while `r` lives. The old pipeline gives its worst way of two function arguments. The `ir` pipeline accepts each, on main too"
+signed_by = "review agent, #175 (independent, adversarial): each clean probe of r0zrm-175 has the same result on the stage and on main; oracle seeds 1-8 with 2 workers on each probe: no fault and no fact miss on the clean probes; the faulty twins f03 and f07 fault (data race, a read of a freed cell)"
+stage = "#175"
+
+[[entry]]
+class = "sig"
+parts = ["pins", "raises"]
+files = ["tests/gate/probes/fixes/r0zrm-175/*.wf"]
+reason = "#175: `main` gives code of a caller and values to `mid`, or runs the code in a scope. The old inference runs the function arguments in its worst way (a `fork`), so it pins `main`, and it gives `raises` to each scope (class F19-SIG-RAISES). The `ir` inference has `pins` from the facts of the body and no `raises` for a scope, as on main for these forms. No check of a caller reads the parts (`main` has no caller)"
+stage = "#175"

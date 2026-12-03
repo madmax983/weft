@@ -4357,9 +4357,26 @@ As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i
   parameter applies the join of the values of each site
   (`tests/gate/probes/fixes/r0zrm-78i2b/`). Only a closure with at most one parameter
   that can hold a function value is S-multi: with two, the join pairs values that no one
-  site gives together (a false W0405 of the review). A site in a clause body or in a
-  nested closure body gives no value to the seed; the parameter keeps its interface
-  value, so that run stays code of a caller, as on main (a gap).
+  site gives together (a false W0405 of the review), unless the closure has one use
+  left after the site copies (below). A site in a clause body or in a nested closure
+  body gives no value to the seed; the parameter keeps its interface value, so that run
+  stays code of a caller, as on main (a gap).
+- Site copies (issue #175; probes `tests/gate/probes/fixes/r0zrm-175/`). A closure with
+  two or more parameters that can hold function values and more than one use, with at
+  least one use that is the callee of a call in the maker (`seeds::site_closures`), gets
+  a copy of its body at each run (`instantiate::instantiate_sites`): a static copy (as
+  R0k-a2) at a run in the maker, and a copy region (as R0k-b1', with its extent and
+  agreement rules) at a run in a scope body or a handled body inside the maker. No
+  served operation is needed. The copy binds the parameters to the operands of that
+  run, so the facts see the values of each run apart. The fact generator takes the
+  program with the copies only if its facts are full (`factgen::site_view`), and `run`,
+  `components_built` and `reasons` make the same choice, so the fact oracle runs that
+  program. A use that gets no copy (one argument of a call) stays. If it is the one use
+  left, it gets an S-via or an S-multi seed: with one use, the join is the values of that
+  use. The callee temporary of a copied call keeps its copy and a `Mention` and has no
+  use, so `seeds::uses_in` lets it pass. A diagnostic in the copied code points into the
+  closure body, not at the call. Gaps: a copy into a user local (`let d = c`), and two or
+  more uses left that are arguments of calls (`mid(c, f); mid(c, g)`, issue #184).
 - The upvar test of the seeds (`seeds::upvar_names`) looks only at the bodies whose parent
   is the maker. An upvar local is the cell of a local of the parent body, so a body
   deeper in the maker names the local through a body with the maker as parent. Before,
