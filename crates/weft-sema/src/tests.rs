@@ -1342,7 +1342,7 @@ fn row_of(src: &str, name: &str) -> (Vec<String>, Vec<usize>) {
         .fn_ids()
         .filter(|&f| !prog.fns[f].is_std && prog.fns[f].decl.body.is_some())
         .collect();
-    crate::rows::infer_program(&prog, &mut sigs, &fns, &|_| false);
+    crate::rows::infer_program(&prog, &mut sigs, &fns);
     let Some(f) = fns.iter().find(|&&f| prog.fns[f].path == name) else {
         panic!("no function `{name}`");
     };

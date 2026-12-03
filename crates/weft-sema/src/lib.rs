@@ -359,7 +359,7 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib).lower_fn(f)
     };
     // The rows of the functions that state none (`rows`).
-    rows::infer_program(&prog, &mut sigs, &user_fns, &|f| library_of(&prog, f));
+    rows::infer_program(&prog, &mut sigs, &user_fns);
     let lowered: Vec<body::Lowered> = user_fns.iter().map(|&f| lower(&sigs, f)).collect();
     // W0118 of the old inference. The `ir` pipeline asks the summaries
     // (`factgen::checks`).
@@ -378,16 +378,24 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         _ => None,
     };
     let decls = body_decls(&prog, &user_fns, main, opts);
+    // The THIR tables and the diagnostics of `typeck` come from the type
+    // pass (plan stage R2): the functions, then the tests.
+    let funcs: Vec<Option<FnId>> = user_fns
+        .iter()
+        .map(|&f| Some(f))
+        .chain(prog.tests.iter().map(|_| None))
+        .collect();
+    let mut typed = thir::typeck::check_bodies(&prog, &sigs, &funcs, false).into_iter();
+    let mut take_typed = |thir: &mut Vec<thir::Tables>, kept: &mut Vec<Diagnostic>| {
+        if let Some(t) = typed.next() {
+            kept.extend(t.diags);
+            thir.push(thir::record::build(&prog, &mut thir_tys, *t.rec, &[]));
+        }
+    };
     for (&f, mut l) in user_fns.iter().zip(lowered) {
-        kept.extend(typeck_only(&l.diags));
+        take_typed(&mut thir, &mut kept);
         diags.extend(l.diags);
         work.add(l.work);
-        thir.push(thir::record::build(
-            &prog,
-            &mut thir_tys,
-            *l.thir,
-            &l.facts.vars,
-        ));
         let unit = unit_of(&prog, prog.fns[f].module);
         l.facts.started = unit == ROOT_UNIT && main == Some(f);
         l.facts.no_runtime = l.facts.started && opts.no_runtime;
@@ -403,15 +411,9 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         let lib = opts.library || unit_of(&prog, t.module) > ROOT_UNIT;
         let mut l =
             body::Lower::new(&prog, &sigs, t.module, &name, lib).lower_test(&t.body, t.span);
-        kept.extend(typeck_only(&l.diags));
+        take_typed(&mut thir, &mut kept);
         diags.extend(l.diags);
         work.add(l.work);
-        thir.push(thir::record::build(
-            &prog,
-            &mut thir_tys,
-            *l.thir,
-            &l.facts.vars,
-        ));
         l.facts.started = unit_of(&prog, t.module) == ROOT_UNIT;
         bodies.push(BodyFacts {
             func: None,
