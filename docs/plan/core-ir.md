@@ -11241,6 +11241,18 @@ instructions: the checker is then only stricter. Part 1 has no glue: part 2 buil
 mirror in sema from the IR statements of the fact nodes (`NodeKey`) and the facts, and
 runs the check on the corpus with the coverage of the fragment.
 
+P4 as built (part 2): `factgen/embed.rs` builds the mirror; `weft-check/tests/embed.rs`
+runs the check on the corpus. 1023 of 2852 components are in the fragment (253 with
+references) and each one passes; a false binding or a dropped use on each mirror is
+found. The table of the reasons out of the fragment is in `docs/plan/p4-l2ir.md`. The
+largest is closures, clauses and handled bodies (1213, part 3). The end of a version
+and a call with a `&mut` argument above a reference stay for part 3.
+
+P4 as built (part 3, first step): reference parameters bound in the B1 start state, and
+the end of a version (a checker kill that is not a binding, with `unb` from that node
+on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
+corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

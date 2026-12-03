@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 358 verified, 0 errors
+verification results:: 359 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 1 (2026-12-03), with the modules
@@ -244,6 +244,15 @@ invalidations, and fewer kills), and `unb` exists.
 `Call` has no result, and the `Ret` node of the IR call is a `Copy` or a
 `Child` of its own. `Nop` is a call with no arguments.
 
+Part 3 adds two things. The reference parameters of the mirror (`params`)
+are bound in the B1 start state (`embed_ss0`) to their groups, so no edge
+goes into node 0, and the checker kill of a parameter at the entry is not a
+binding. A checker kill of a variable that the instruction does not bind is
+the end of an old version (`spec_ends`): `unb` holds from that node on, so no
+node uses the old version after it. `lemma_embed_lfp` then gives: the B1
+fixpoint of a variable is in the checker fixpoint, or the variable is
+unbound there.
+
 | Theorem | Statement |
 | --- | --- |
 | `lemma_embed_facts_ok` | If the check passes, `facts_ok` holds on `embed(b)` with the groups of the mirror. |
@@ -252,8 +261,16 @@ invalidations, and fewer kills), and `unb` exists.
 | `lemma_embed_lfp` | The B1 fixpoint of a variable is inside the fixpoint of the checker facts of the mirror. |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
 
-Part 1 has no glue: no code builds the mirror from a body yet. Part 2 adds
-the glue in sema and a corpus test with the coverage of the fragment.
+The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror`.
+It builds the mirror of a component from the IR statement of each node that
+binds a reference (`dst = &x`, `dst = &(*s)[i]`, `dst = &(*s).f[i]`,
+`dst = copy s`, and a reference parameter at the entry) and from the facts.
+`crates/weft-check/tests/embed.rs` runs it on each component of the corpus
+and runs `embed_errors` on each mirror: 1023 of 2852 components are in the
+fragment (253 with references), and each one passes. On each mirror with
+references, the test also adds a false end and drops a use: the check
+finds each change. With part 3 (parameters and the end of a version), 1057
+of 2880 components are in the fragment.
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
@@ -354,7 +371,7 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 36 mutations make
+`python3` and `verus`. It takes about ten minutes. All 38 mutations make
 `verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -407,6 +424,8 @@ that postcondition.
 | e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
 | e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
+| e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
+| e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
 
 ## What stays only tested
 
@@ -429,8 +448,12 @@ that postcondition.
   hypotheses (`facts_ok`, `bound_before_use`). The sema unit tests, the corpus
   diagnostics and the lints of `crates/weft-check/tests/hypotheses.rs` test
   them. For a body whose mirror passes `ir_embed::embed_errors`, L2-IR makes
-  them lemmas (track P stage P4); the glue that builds the mirror comes in
-  part 2.
+  them lemmas (track P stage P4). The glue that builds the mirror
+  (`factgen::embed`) is not verified. At a call it takes the arguments and
+  their `is_mut` flags from `uses` and `mutates_at`, so for calls the check
+  proves that the facts agree with a B1 call, not that they are the effects
+  of the callee. The fragment rule of the glue is not verified either: a
+  body out of the fragment has no proof.
 * The B1 condition `ret_ok` in `facts_ok`. It is false for some accepted
   programs (see "Hypotheses").
 * The glue in `crates/weft-check/src/rules.rs` that builds `succ`, `gen` and

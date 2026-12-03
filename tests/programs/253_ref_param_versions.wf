@@ -1,0 +1,32 @@
+// Track P stage P4 part 3: versions of a reference local in a body with
+// reference parameters. The embedding check covers it: the parameters are
+// bound at the start, and the kill of an old version is its end.
+fn pick(a: &Vec<u64>, b: &Vec<u64>) {
+    let r = &a[0]
+    print(r)
+    r = &b[0]
+    print(r)
+}
+fn pick_three(a: &Vec<u64>, b: &Vec<u64>) {
+    let r = &a[0]
+    print(r)
+    r = &b[0]
+    print(r)
+    r = &a[0]
+    print(r)
+}
+// A use of two versions at a join: out of the fragment of the check.
+fn pick_on_one_path(a: &Vec<u64>, b: &Vec<u64>, c: bool) {
+    let r = &a[0]
+    if c { r = &b[0] }
+    print(r)
+}
+fn main() {
+    let v = Vec.new()
+    v.push(1)
+    let w = Vec.new()
+    w.push(2)
+    pick(&v, &w)
+    pick_three(&v, &w)
+    pick_on_one_path(&v, &w, true)
+}

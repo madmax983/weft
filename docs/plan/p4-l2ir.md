@@ -95,13 +95,88 @@ fragment; part 2 adds the end of a version (the `unb` of L2 covers it).
 
 - **Part 1:** the mirror, `embed_errors` with its exact postcondition, the link lemmas
   and `thm_ir_w0301_no_ub`, the vacuity examples and the mutation rows. No glue.
-- **Part 2:** the glue in sema, the corpus test with the coverage, and the versions.
-- **Part 3:** a larger fragment: frees (needs B1+ of P5), closures (needs P8).
+- **Part 2:** the glue in sema and the corpus test with the coverage. The end of a
+  version moved to part 3.
+- **Part 3:** a larger fragment: parameters and the end of a version (done), frees (needs B1+ of P5),
+  closures (needs P8).
+
+## Part 2 as built
+
+`weft_sema::factgen::embed::mirror` builds the mirror of a component. A node that
+binds a reference gets its instruction from its IR statement (`NodeKey`):
+
+| IR statement | Mirror |
+| --- | --- |
+| the entry node, for a reference parameter | `Borrow` of the root of its place (part 3: bound in the start state, see below) |
+| `dst = &x`, `x` a local | `Borrow` of the root of `x` |
+| `dst = &(*s)[i]` | `Child { src: s, label: 0 }` |
+| `dst = &(*s).f[i]` | `Child { src: s, label: f }` |
+| `dst = copy s`, `dst = move s` | `Copy` |
+
+Each other node is the `Main` node of a call: its arguments are the variables that
+the facts use there, and `is_mut` is true when `mutates_at` names the place of the
+argument. A node that mutates a place above a reference, with no used reference to
+that place, is out of the fragment (B1 cannot state the change).
+
+`crates/weft-check/tests/embed.rs` runs it on the corpus with `gen` from
+`invalidated_at` of the Datalog spec. Result: 1023 of 2852 components are in the
+fragment, 253 of them with references, and each one passes `embed_errors`. The test
+also changes each mirror with references (a false binding, a dropped use) and the
+check finds each change. The reasons out of the fragment, with the count:
+
+| Reason | Components |
+| --- | --- |
+| closures, clauses or handled bodies (part 3) | 1213 |
+| a place that is not a group path (a field with no elements, a variant) | 258 |
+| a reference with more than one place (a join) | 103 |
+| a binding that is not in the fragment, or not a statement (the `Ret` node of a call) | 101 |
+| a node that binds two references (two reference parameters) | 50 |
+| a borrow that is not in the fragment (`&v[i]` of a local) | 45 |
+| a node of another body (a copy of a callee) | 37 |
+| a change of a place with no reference to it | 20 |
+| other | 2 |
+
+Versions: the `rebound_at` of an old version at the definition of a new one is a kill
+of a variable that the instruction does not bind, so a body with two versions of a
+local is out of the fragment ("a node that binds two references" or a failed check).
+The end of a version stays for part 3.
+
+No call in the fragment has a mutable argument above the group of a reference: the
+corpus changes places through effects (`mut(w.entities)`), not through `&mut`
+arguments. Rule 3 at a call is proved, but the corpus does not reach it yet.
+
+## Part 3 as built (first step)
+
+- **Parameters.** `EmbedBody::params` are the reference parameters. B1 binds them in the
+  start state (`embed_ss0`), so a body with more than one reference parameter is in the
+  fragment. The check needs no edge into node 0 (the fact generator makes the entry node
+  `n0` with no predecessor). The glue takes as parameters the kills at the entry node
+  whose local is a parameter of the body; another kill there is out of the fragment.
+- **The end of a version.** `spec_facts_ok` no longer needs each checker kill to be a
+  binding. A kill of a variable that the instruction does not bind is an end
+  (`spec_ends`): `spec_bound_ok` makes `unb` hold at that node, so no node uses the old
+  version before a new binding. The checker can then stop its fixpoint there:
+  `lemma_embed_lfp` proves that the B1 fixpoint is in the checker fixpoint or in `unb`.
+  The glue gives a binding statement the version whose group fits the instruction; each
+  other kill must be a version of a local with more than one version.
+  A node that uses two versions of one local (a join of paths) is out of the fragment:
+  B1 has one variable for each use, and the old version can be unbound on one path.
+- Link 359 verified; mutations e4 and e5 caught. Corpus 253 has the versions of a
+  reference local in a body with reference parameters; the test needs at least 2
+  components with an end. Coverage: 1057 of 2880 components (278 with references).
+
+The rest of part 3: places that are not group paths (a field with no elements, 259),
+joins (103), `&v[i]` of a local (60, B1 has no borrow of a path), the `Ret` node of a
+call, and closures, clauses and handled bodies (1225).
 
 ## Limits
 
 - The check proves the facts of the fragment, not the fragment rule of the glue: a
   body that the glue leaves out has no proof (the coverage number shows how many).
+- At a call the glue takes the B1 arguments from the facts (`uses`, `mutates_at`).
+  The check proves that the facts agree with that B1 call, not that the call has the
+  effects of its callee. The effects of a callee are the job of the summaries (E1 to
+  E5).
 - The other rules of `invalidated_at` (frees, wildcard places, lent places) are not in
   B1; a body with them is out of the fragment until P5.
 - `ret_ok` (a returned reference comes from an argument that the call does not kill)

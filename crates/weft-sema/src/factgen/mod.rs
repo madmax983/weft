@@ -46,6 +46,7 @@ pub mod alpha;
 pub mod checks;
 pub mod code_frame;
 pub mod decls;
+pub mod embed;
 mod exports;
 mod flows;
 pub mod frames;
