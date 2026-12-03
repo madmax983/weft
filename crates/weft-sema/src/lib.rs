@@ -15,6 +15,7 @@ pub mod irbuild;
 pub mod program;
 pub mod props;
 pub mod roots;
+mod rows;
 pub mod thir;
 pub mod types;
 
@@ -203,7 +204,8 @@ pub struct Analysis {
     pub decls: Vec<BodyDecl>,
     /// Diagnostics from analysis (not from the checker).
     pub diags: Vec<Diagnostic>,
-    /// The number of body lowerings that effect inference used.
+    /// The number of first lowerings of the row inference (`rows`): one for
+    /// each function with a body. The second lowering of each is not counted.
     pub lowerings: usize,
     /// The work of the last lowering of each body.
     pub work: Work,
@@ -354,12 +356,28 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         |prog: &Program, f: FnId| opts.library || unit_of(prog, prog.fns[f].module) > ROOT_UNIT;
     let lower = |sigs: &[FnSig], f: FnId| {
         let lib = library_of(&prog, f);
-        body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib)
-            .lower_fn(f)
+        body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib).lower_fn(f)
     };
-    let inferred = infer::infer(&prog, &mut sigs, &user_fns, &lower);
-    kept.extend(typeck_only(&inferred.diags));
-    diags.extend(inferred.diags);
+    // The rows of the functions that state none (`rows`): a first lowering
+    // gives the THIR tables, with no row for a function item that states
+    // none. The rows come from the tables. The second lowering has the final
+    // signatures.
+    {
+        let mut tys = types::ir_ty_table(&prog).unwrap_or_else(|_| weft_ir::TyTable::new());
+        let first: Vec<thir::Tables> = user_fns
+            .iter()
+            .map(|&f| {
+                let lib = library_of(&prog, f);
+                let l = body::Lower::new(&prog, &sigs, prog.fns[f].module, &prog.fns[f].path, lib)
+                    .with_open_item_rows()
+                    .lower_fn(f);
+                thir::record::build(&prog, &mut tys, *l.thir, &l.facts.vars)
+            })
+            .collect();
+        let tables: Vec<&thir::Tables> = first.iter().collect();
+        rows::infer(&prog, &mut sigs, &user_fns, &tables, &tys);
+    }
+    let lowered: Vec<body::Lowered> = user_fns.iter().map(|&f| lower(&sigs, f)).collect();
     // W0118 of the old inference. The `ir` pipeline asks the summaries
     // (`factgen::checks`).
     diags.extend(program::check_on_abort_rows(&prog, &sigs, opts.no_runtime));
@@ -377,7 +395,7 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         _ => None,
     };
     let decls = body_decls(&prog, &user_fns, main, opts);
-    for (&f, mut l) in user_fns.iter().zip(inferred.lowered) {
+    for (&f, mut l) in user_fns.iter().zip(lowered) {
         kept.extend(typeck_only(&l.diags));
         diags.extend(l.diags);
         work.add(l.work);
@@ -400,8 +418,8 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
     for t in &prog.tests {
         let name = format!("test \"{}\"", t.name);
         let lib = opts.library || unit_of(&prog, t.module) > ROOT_UNIT;
-        let mut l = body::Lower::new(&prog, &sigs, t.module, &name, lib)
-            .lower_test(&t.body, t.span);
+        let mut l =
+            body::Lower::new(&prog, &sigs, t.module, &name, lib).lower_test(&t.body, t.span);
         kept.extend(typeck_only(&l.diags));
         diags.extend(l.diags);
         work.add(l.work);
@@ -429,7 +447,7 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         bodies,
         decls,
         diags,
-        lowerings: inferred.lowerings,
+        lowerings: user_fns.len(),
         work,
         thir,
         thir_tys,
