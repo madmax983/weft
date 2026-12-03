@@ -11193,3 +11193,10 @@ codes = ["W0403", "W0405"]
 reason = "issue #171, clean twins: in a04 `h` runs the closure as plain code and `main` reads `x` after the call; in a05 each task's call of `y` writes a Vec of its own frame in one joined task. The old pipeline gives W0405/W0403 by the worst way of `h` in `y`; the `ir` pipeline checks the values that the callers give. The runs are clean"
 signed_by = "review agent, stage R0zrm 171 (independent): a04_no_task_ok and a05_two_calls_own_vec_ok are free of races and faults (oracle clean on 9 runs each, seeds 1-3 x workers 1-3), the new checker accepts them, the old W0403/W0405 are false positives, and the faulting twins (a04: the call in a task while main reads x; a05: both calls write x through u) are rejected (W0405) and race 9/9."
 stage = "R0zrm 171"
+
+[[entry]]
+class = "moved"
+files = ["tests/gate/probes/fixes/c1/n56_made_b.wf"]
+codes = ["W0503", "W0602"]
+reason = "issue #187: `wrap` only makes the closure; it has `Pick` in its row because the closure performs it. A call of `wrap` no longer performs the effect (row-only, `Summary::row_only`). W0503 and W0602 move from the call of `wrap` (line 11) to the call of `apply` (line 12), which runs the closure that resumes two times. The program stays rejected with the same codes"
+stage = "Phase R removal"

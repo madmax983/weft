@@ -381,6 +381,7 @@ fn body_worst_case(
             .effect_ids()
             .map(|e| crate::effects::identity(prog, e))
             .collect();
+        inf.all_performed = true;
     }
     inf.raises = true;
     inf.assert = true;
@@ -535,6 +536,15 @@ pub struct Inferred {
     pub muts: Vec<(IPlace, u32)>,
     /// The effects that the body performs through a capability of a caller.
     pub named: BTreeSet<String>,
+    /// The effects of `named` that the body or a callee performs (issue
+    /// #187). An effect of `named` that is not here is only in the row: a
+    /// closure that the body gives back or stores performs it when it runs
+    /// (`summarize::made_effects`). [`Inferred::all_performed`] says that
+    /// each effect of `named` counts.
+    pub performed: BTreeSet<String>,
+    /// Each effect of `named` is performed: a stated row, or a function with
+    /// no body.
+    pub all_performed: bool,
     /// The body can raise a failure that the runtime makes.
     pub raises: bool,
     /// The body can end with a failed `assert`, also in a callee (part
@@ -760,6 +770,13 @@ impl Inferred {
         for n in &o.named {
             grew |= self.named.insert(n.clone());
         }
+        for n in &o.performed {
+            grew |= self.performed.insert(n.clone());
+        }
+        if o.all_performed && !self.all_performed {
+            self.all_performed = true;
+            grew = true;
+        }
         for d in &o.drops {
             grew |= self.drops.insert(*d);
         }
@@ -892,6 +909,7 @@ impl Inferred {
             out.muts.push((sig_place(m), idx));
         }
         out.named.clone_from(&e.named);
+        out.all_performed = sig.declared;
         out.raises = e.raises;
         out.multi = e.multi;
         out.drops = e.drops.iter().map(|&j| u32_of(j)).collect();
@@ -1112,6 +1130,8 @@ pub fn from_signature(
     let def = prog.fns.get(f.index());
     let foreign = def.is_some_and(|d| d.decl.body.is_none() && !d.is_std);
     let mut inf = Inferred::of_signature(sig, decl, tys);
+    // A summary from a signature performs each effect of its row.
+    inf.all_performed = true;
     if !body {
         foreign_fn_parts(decl, tys, &mut inf);
         // A foreign function can run a function value on another thread
@@ -1189,13 +1209,21 @@ pub fn build(
     s.muts.clone_from(&inf.muts);
     s.row_bounds.clone_from(&inf.row_bounds);
     s.held_results.clone_from(&inf.held_results);
+    // An effect that is only in the row (a closure that the body gives back
+    // performs it, issue #187) is a perform of the row: no abort, no
+    // `multi`, and no lend at the call. The run of the closure does these.
+    let performed = |n: &String| inf.all_performed || inf.performed.contains(n);
     for name in &inf.named {
         let perform = Perform {
             effect: name.clone(),
             cap: CapIface::Row,
         };
-        s.aborts.insert(Abort::Perform(perform.clone()));
-        s.performs.insert(perform);
+        s.performs.insert(perform.clone());
+        if !performed(name) {
+            s.row_only.insert(name.clone());
+            continue;
+        }
+        s.aborts.insert(Abort::Perform(perform));
         if effect_multi(prog, name) {
             s.multi = true;
         }
@@ -1210,12 +1238,16 @@ pub fn build(
         s.multi = true;
         s.unknown_multi = true;
     }
-    if inf.named.iter().any(|n| effect_lends(prog, n)) {
+    if inf
+        .named
+        .iter()
+        .any(|n| performed(n) && effect_lends(prog, n))
+    {
         s.lends = (0..sig.params.len())
             .map(|i| IPlace::root(IRoot::Param(u(i))))
             .collect();
     }
-    if !inf.named.is_empty() {
+    if inf.named.iter().any(performed) {
         s.lends.push(IPlace::wild(IRoot::Caller));
     }
     s.ret = ret_of(sig, decl, tys);

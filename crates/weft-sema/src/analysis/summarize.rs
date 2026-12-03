@@ -302,6 +302,16 @@ pub fn summarize(
         .filter(|(n, _)| n.index() < nodes)
         .map(|(_, e)| e.clone())
         .collect();
+    out.performed = out
+        .named
+        .iter()
+        .filter(|e| {
+            facts.escapes_at.iter().any(|(n, f)| {
+                f == *e && n.index() < nodes && !fv.row_only_at.contains(&(*n, f.clone()))
+            })
+        })
+        .cloned()
+        .collect();
     out.named.extend(made_named);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
@@ -615,6 +625,9 @@ pub struct FnParts<'a> {
     /// The nodes of `cap_performs` where an operation can pass on to a
     /// caller (stage R0d, `clause::Handlers::cap_callers`).
     pub cap_callers: &'a [weft_facts::NodeId],
+    /// The nodes that perform an effect only for the row (issue #187,
+    /// `Handlers::row_only_at`): the body does not perform it there.
+    pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
     /// The task handles of the interface that the body joins on each path
     /// (part `joins`, plan stage F18).
     pub joins: &'a [u32],
