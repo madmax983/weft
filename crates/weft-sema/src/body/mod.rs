@@ -1499,6 +1499,9 @@ pub struct Lower<'p> {
     closure_queries: std::cell::Cell<usize>,
     /// The most passes of one loop, for a test. `None`: [`loops::loop_pass_bound`].
     loop_bound: Option<usize>,
+    /// The first lowering of `crate::rows`: a function item that states no
+    /// row has no row in its type, because the rows are not known yet.
+    open_item_rows: bool,
     /// The recorder of the THIR tables (`crate::thir::record`). It only adds:
     /// no decision of the lowering reads it.
     rec: Box<crate::thir::record::Recorder>,
@@ -1637,6 +1640,7 @@ impl<'p> Lower<'p> {
             work: crate::Work::default(),
             closure_queries: std::cell::Cell::new(0),
             loop_bound: None,
+            open_item_rows: false,
             rec: Box::default(),
         }
     }
@@ -1646,6 +1650,14 @@ impl<'p> Lower<'p> {
     #[must_use]
     pub const fn with_loop_bound(mut self, bound: Option<usize>) -> Self {
         self.loop_bound = bound;
+        self
+    }
+
+    /// Makes the first lowering of `crate::rows`: the type of a function
+    /// item that states no row has no row.
+    #[must_use]
+    pub const fn with_open_item_rows(mut self) -> Self {
+        self.open_item_rows = true;
         self
     }
 
