@@ -35,8 +35,37 @@
 # For each difference, the engine differential takes the first engine entry
 # (in the order of this file) whose files match the program, whose `checker`
 # holds, and whose class has the shape of the difference.
-#
-# [[entry]]
+
+# Stage G6: the `open` programs of tier 1 with the old pipeline. The old
+# pipeline accepts each program, and the `ast` oracle faults on it. Each group
+# has one fault kind and one shape. The finding id comes from the file name,
+# from `docs/ir.md` section 10 or from
+# `docs/plan/core-ir-inputs/root_causes.md`. The ids `sem-N1` to `sem-N4` are
+# the findings N1 to N4 of `docs/plan/core-ir-inputs/semantics.md`; `map-N1`
+# and `map-N2` are N1 and N2 of `docs/plan/core-ir-inputs/map_lowering.md`
+# (`docs/ir.md` section 10.2 has both lists).
+
+# Stage R0h removed the `edge` entry of `opres.wf` (map-N1, issue #48): the
+# program is in scope, and the `ir` pipeline rejects it (`fixed`, W0301 in the
+# callee).
+
+# Stage F13 removed the entries of j5_kept_borrow.wf (J5),
+# j5d_maker_borrow.wf (J5d), fnres2.wf (map-N2) and the four RR7 programs
+# (stale_mut.wf, nc7_late_mut.wf, rr10_eff.wf, nc6_late_eff.wf): group C is
+# on, and the `ir` pipeline rejects them (`fixed`; claims J5, J5d, map-N2 and
+# RR7).
+
+# Stage I5 removed the entries of p2_late_operand_ref.wf (sem-N1) and
+# p9_print_late.wf (sem-N2): from stage I5 the gate reads the oracle of the
+# `ir` engine, which reads each operand where the facts say (choice A), so the
+# oracle does not fault on them. An engine entry below accepts the difference
+# of the engines on them.
+
+# Stage F8 removed the entries of p10_index_late.wf (sem-N3) and of
+# p25_assert_abort.wf and p27_assert_callee.wf (sem-N4): group A is on, and
+# the `ir` pipeline rejects them (`fixed`; claims sem-N3 and sem-N4).
+
+[[entry]]
 class = "open-old"
 files = [
     "tests/gate/probes/r3/oracle/probes/rf1_field_rc_rebind.wf",
