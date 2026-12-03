@@ -11,7 +11,7 @@
 //! program and the parameters), so the inference always reaches a fixpoint.
 //! Plan stage R3 removed the other inferred parts of a signature and the
 //! `mut` places of a row: the `ir` pipeline infers them from its summaries
-//! (`crate::analysis`). [`growth_limit`] and [`not_converged`] serve that
+//! (`crate::analysis`). [`growth_limit`] and `not_converged` serve that
 //! inference.
 //!
 //! A worklist holds the functions to lower. It starts with callees before
@@ -137,7 +137,9 @@ fn grow_row(sig: &mut FnSig, body: &crate::program::EffectSig) -> bool {
     }
     let before = (sig.effects.named.len(), sig.effects.passthrough.len());
     sig.effects.named.extend(body.named.iter().cloned());
-    sig.effects.passthrough.extend(body.passthrough.iter().copied());
+    sig.effects
+        .passthrough
+        .extend(body.passthrough.iter().copied());
     (sig.effects.named.len(), sig.effects.passthrough.len()) != before
 }
 

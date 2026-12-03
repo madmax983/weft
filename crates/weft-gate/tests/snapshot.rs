@@ -55,7 +55,7 @@ fn facts_count(path: &str, relation: &str) -> usize {
 
 /// Checks that the counts of three relations agree with `weft facts`.
 fn assert_counts_match_weft_facts(path: &str, o: &Outcome) {
-    for rel in ["cfg_edge", "points_into", "scope_end"] {
+    for rel in ["cfg_edge", "points_into", "uses"] {
         let expected = facts_count(path, rel);
         assert!(expected > 0, "{path} has no `{rel}` facts");
         assert_eq!(

@@ -42,8 +42,9 @@
 //! each program (plan §2.3). The default output is
 //! `target/gate/snapshot-tier<N>-<pipeline>.jsonl`. `--full-digest DIR` also writes
 //! the canonical fact digest of each program to `DIR/<hash>.<pipeline>.digest`.
-//! `--facts ir` checks with the `ir` pipeline (plan §2.6): a program out of
-//! scope gets the result of the old pipeline. `--groups` puts more construct
+//! `--facts old|ir` names the pipeline of the records (default `old`). From
+//! plan stage R3 both check with the `ir` pipeline: the old pipeline is gone,
+//! and an `old` record is a copy of the `ir` record. `--groups` puts more construct
 //! groups on. The default number of workers is the number of CPUs, and the default time limit
 //! is 60 s for each program.
 //!

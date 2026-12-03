@@ -125,9 +125,7 @@ pub fn check(base: &Path, entry: &Entry) -> Outcome {
             }
         }
     };
-    let opts = weft_sema::Options {
-        ..pkg.options(weft_cli::package::Profile::default())
-    };
+    let opts = pkg.options(weft_cli::package::Profile::default());
     let analysis = weft_sema::analyze(&pkg.units, opts);
     let report = d0::d0(&analysis);
     let ir = ir_counts(&analysis);

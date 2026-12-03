@@ -1326,7 +1326,8 @@ fn the_retired_codes_w0704_and_w0707_are_never_kept() {
         let Some(c) = weft_syntax::diag::Code::parse(code) else {
             panic!("{code} parses");
         };
-        let d = weft_syntax::diag::Diagnostic::error(c, "x", weft_syntax::ast::Span { lo: 0, hi: 0 });
+        let d =
+            weft_syntax::diag::Diagnostic::error(c, "x", weft_syntax::ast::Span { lo: 0, hi: 0 });
         assert!(crate::kept_diags(&[d]).is_empty(), "{code}");
     }
 }

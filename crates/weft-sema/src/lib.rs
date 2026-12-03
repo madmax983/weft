@@ -354,8 +354,7 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         |prog: &Program, f: FnId| opts.library || unit_of(prog, prog.fns[f].module) > ROOT_UNIT;
     let lower = |sigs: &[FnSig], f: FnId| {
         let lib = library_of(&prog, f);
-        body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib)
-            .lower_fn(f)
+        body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib).lower_fn(f)
     };
     let inferred = infer::infer(&prog, &mut sigs, &user_fns, &lower);
     kept.extend(typeck_only(&inferred.diags));
@@ -400,8 +399,8 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
     for t in &prog.tests {
         let name = format!("test \"{}\"", t.name);
         let lib = opts.library || unit_of(&prog, t.module) > ROOT_UNIT;
-        let mut l = body::Lower::new(&prog, &sigs, t.module, &name, lib)
-            .lower_test(&t.body, t.span);
+        let mut l =
+            body::Lower::new(&prog, &sigs, t.module, &name, lib).lower_test(&t.body, t.span);
         kept.extend(typeck_only(&l.diags));
         diags.extend(l.diags);
         work.add(l.work);
