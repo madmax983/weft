@@ -1,6 +1,6 @@
 //! The program corpus with the facts of the core IR (plan stage F8).
 //!
-//! The test checks each program of `tests/programs` with `--facts=ir` and the
+//! The test checks each program of `tests/programs` with the
 //! default construct groups (`weft_sema::DEFAULT_GROUPS`). For each program
 //! in scope (plan §2.6), the errors must be the `//~` markers of the `ir`
 //! pipeline (`common::expected_for`), and the checker must agree with the
@@ -156,7 +156,7 @@ fn the_corpus_in_scope_of_all_groups_gives_the_markers_of_the_ir_pipeline() {
 }
 
 /// The precision programs of the corpus (plan stage C1): each one gives its
-/// markers with `--facts=ir` and all groups. Four of them are in scope; the
+/// markers with all groups. Four of them are in scope; the
 /// other two keep the old pipeline, because an operation gives a function
 /// value to a handler (stage F14), and the old pipeline gives the markers.
 #[test]

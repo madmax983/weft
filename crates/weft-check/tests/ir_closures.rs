@@ -2,7 +2,7 @@
 //! `docs/ir.md` 5.1.7, 5.22, 6.5, 6.7).
 //!
 //! Group C stays off by default until stage F13. Each test checks a program
-//! of `tests/data/closures/` with `--facts=ir` and the groups A, B and C on.
+//! of `tests/data/closures/` with the groups A, B and C on.
 //! The program must be in scope, and the `//~ CODE` markers are the
 //! diagnostics of the `ir` pipeline.
 

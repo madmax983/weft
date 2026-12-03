@@ -10,7 +10,7 @@
 //! of its function.
 //!
 //! Group D stays off until stage F17. Each test checks a program of
-//! `tests/data/handlers/` with `--facts=ir` and the groups A, B, C and D on.
+//! `tests/data/handlers/` with the groups A, B, C and D on.
 //! The program must be in scope, and the `//~ CODE` markers are the
 //! diagnostics of the `ir` pipeline.
 

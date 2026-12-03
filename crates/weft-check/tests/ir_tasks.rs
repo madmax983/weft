@@ -10,7 +10,7 @@
 //! Stage F19 adds `fork`, `sim.run`, `with_timeout`, a value that a callee
 //! runs as a task (part `runs`), a spawn in a closure body or a clause on a
 //! scope of the maker (part `tasks`), and W0314. Each test checks a program
-//! of `tests/data/tasks/` with `--facts=ir` and the groups A to E on. The
+//! of `tests/data/tasks/` with the groups A to E on. The
 //! program must be in scope, and the `//~ CODE` markers are the diagnostics
 //! of the `ir` pipeline.
 
