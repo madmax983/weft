@@ -3472,7 +3472,7 @@ pub fn components(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsuppo
 /// It is the program of the builder `built`, or the program with the site
 /// copies (`instantiate::instantiate_sites`) if the program has a closure
 /// that gets them and the facts of that program are full. The one
-/// choice for [`run`], [`components_built`] and [`reasons`], so the fact
+/// choice for `run`, [`components_built`] and [`reasons`], so the fact
 /// oracle runs the program that the check uses.
 pub fn site_view(a: &Analysis, built: Built) -> Built {
     let closures = seeds::site_closures(&built.program, &built.tys);
