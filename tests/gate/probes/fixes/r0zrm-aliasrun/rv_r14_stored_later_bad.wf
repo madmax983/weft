@@ -1,0 +1,5 @@
+// Phase R removal, stage ALIASRUN (bad: a callee keeps a reference across the run of a value that makes it invalid through an aliased place; W0312 at the caller).
+// review: main stores the value in a struct; a later callee runs it with aliased places.
+struct H { k: fn(&Vec<u64>) }
+fn run2(h: &H, v: &Vec<u64>, u: &Vec<u64>) { let a = v.get(0); let f = h.k; f(u); print(a) }
+fn main() { let w = [1, 2]; let h = H { k: |r| r.clear() }; run2(&h, &w, &w) }
