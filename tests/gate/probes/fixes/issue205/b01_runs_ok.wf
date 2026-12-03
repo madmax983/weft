@@ -1,0 +1,9 @@
+// Issue #205 (ok): as b01_runs_bad, but no run changes `w`. Clean.
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) }
+    let d = c
+    d(|| k.push(1), || print(1))
+    d(|| print(2), || k.push(2))
+}

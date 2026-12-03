@@ -251,8 +251,8 @@ pub fn split_arg_uses(p: &Program, tys: &weft_ir::TyTable) -> Option<Program> {
         if runs == 0 {
             args.remove(0);
         }
-        for &(blk, at, t) in args.iter().rev() {
-            split_one(&mut out, d, l, &ops, (blk, at, t))?;
+        for &arg in args.iter().rev() {
+            split_one(&mut out, d, &ops, arg)?;
             changed = true;
         }
     }
@@ -265,9 +265,11 @@ struct SplitPlan {
     /// For each operand of the literal: the operand, and the temporary and
     /// the value that make it (`_4 = &_1`), if a temporary holds it.
     ops: Vec<(Operand, Option<(LocalId, Rvalue)>)>,
-    /// Each copy of the local into an operand temporary (`_9 = copy _3`):
-    /// the block, the statement index, and the temporary.
-    args: Vec<(BlockId, usize, LocalId)>,
+    /// Each copy of the local, or of a user local that is a copy of it
+    /// (`let d = c`, issue #205), into an operand temporary (`_9 = copy
+    /// _3`): the block, the statement index, the temporary, and the local
+    /// that the copy reads.
+    args: Vec<(BlockId, usize, LocalId, LocalId)>,
 }
 
 /// The [`SplitPlan`] of the closure in local `l` of maker `m`, or `None`
@@ -276,6 +278,24 @@ fn split_plan(p: &Program, m: BodyId, l: LocalId) -> Option<SplitPlan> {
     let b = p.body(m)?;
     let mut lit: Option<Vec<Operand>> = None;
     let mut args = Vec::new();
+    // The closure local and its user-local copies ([`uses_from`]).
+    let mut srcs = vec![l];
+    for blk in &b.blocks {
+        for st in &blk.stmts {
+            if let StmtKind::Assign(q, Rvalue::Use(Operand::Copy(o) | Operand::Move(o))) = &st.kind
+            {
+                if o.local == l
+                    && o.is_local()
+                    && q.is_local()
+                    && b.locals
+                        .get(q.local.index())
+                        .is_some_and(|d| d.kind == LocalKind::User)
+                {
+                    srcs.push(q.local);
+                }
+            }
+        }
+    }
     for (bi, blk) in b.blocks.iter().enumerate() {
         for (si, st) in blk.stmts.iter().enumerate() {
             match &st.kind {
@@ -285,14 +305,14 @@ fn split_plan(p: &Program, m: BodyId, l: LocalId) -> Option<SplitPlan> {
                     lit = Some(ops.clone());
                 }
                 StmtKind::Assign(q, Rvalue::Use(Operand::Copy(o) | Operand::Move(o)))
-                    if o.local == l && o.is_local() && q.is_local() =>
+                    if srcs.contains(&o.local) && o.is_local() && q.is_local() =>
                 {
                     let operand = b
                         .locals
                         .get(q.local.index())
                         .is_some_and(|d| d.kind == LocalKind::Temp(weft_ir::TempKind::Operand));
                     if operand {
-                        args.push((BlockId(u32::try_from(bi).ok()?), si, q.local));
+                        args.push((BlockId(u32::try_from(bi).ok()?), si, q.local, o.local));
                     }
                 }
                 _ => {}
@@ -337,15 +357,14 @@ fn split_plan(p: &Program, m: BodyId, l: LocalId) -> Option<SplitPlan> {
     Some(SplitPlan { ops, args })
 }
 
-/// Gives the argument copy `(blk, at, t)` of local `l` a new closure: a
+/// Gives the argument copy `(blk, at, t, l)` of local `l` a new closure: a
 /// copy of the closure with declaration `d` and of its body, made again with
 /// the operands `ops` of the literal ([`SplitPlan`]).
 fn split_one(
     out: &mut Program,
     d: &weft_ir::ClosureDecl,
-    l: LocalId,
     ops: &[(Operand, Option<(LocalId, Rvalue)>)],
-    (blk, at, t): (BlockId, usize, LocalId),
+    (blk, at, t, l): (BlockId, usize, LocalId, LocalId),
 ) -> Option<()> {
     let nc = ClosureId(u32::try_from(out.closures.len()).ok()?);
     let nb = BodyId(u32::try_from(out.bodies.len()).ok()?);
@@ -721,9 +740,23 @@ fn fn_params(p: &Program, tys: &weft_ir::TyTable, cb: BodyId) -> usize {
 
 /// [`uses_at`], and `Some` with no use if the local has none.
 fn uses_in(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<Vec<(BlockId, Use)>> {
+    uses_from(p, m, l, depth, false)
+}
+
+/// [`uses_in`]. If `alias` is true, local `l` is a user local whose one
+/// write is a copy of the closure local (`let d = c`, issue #205): that write
+/// is not a use, and the uses of `l` are uses of the closure.
+fn uses_from(
+    p: &Program,
+    m: BodyId,
+    l: LocalId,
+    depth: usize,
+    alias: bool,
+) -> Option<Vec<(BlockId, Use)>> {
     let b = p.body(m)?;
     let mut found: Vec<(BlockId, Use)> = Vec::new();
     let mut copies: Vec<LocalId> = Vec::new();
+    let mut aliases: Vec<LocalId> = Vec::new();
     for (bi, blk) in b.blocks.iter().enumerate() {
         for st in &blk.stmts {
             match &st.kind {
@@ -733,7 +766,7 @@ fn uses_in(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<Vec<(Bloc
                     if q.local == l && depth == 0 => {}
                 // The one write of the callee temporary (the copy).
                 StmtKind::Assign(q, Rvalue::Use(_))
-                    if q.local == l && q.is_local() && depth > 0 => {}
+                    if q.local == l && q.is_local() && (depth > 0 || alias) => {}
                 // The site copy of a call names the callee temporary and does
                 // not read it (issue #175).
                 StmtKind::Mention(q) if q.local == l && q.is_local() && depth > 0 => {}
@@ -753,6 +786,20 @@ fn uses_in(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<Vec<(Bloc
                         }) =>
                 {
                     copies.push(q.local);
+                }
+                // A copy into a user local (`let d = c`, issue #205): the
+                // uses of that local are uses of the closure.
+                StmtKind::Assign(q, Rvalue::Use(Operand::Copy(o) | Operand::Move(o)))
+                    if o.local == l
+                        && o.is_local()
+                        && q.is_local()
+                        && q.local != l
+                        && depth == 0
+                        && b.locals
+                            .get(q.local.index())
+                            .is_some_and(|d| d.kind == LocalKind::User) =>
+                {
+                    aliases.push(q.local);
                 }
                 _ => {
                     let mut ps = Vec::new();
@@ -793,6 +840,12 @@ fn uses_in(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<Vec<(Bloc
         };
         found.push((BlockId(u32::try_from(bi).unwrap_or(u32::MAX)), how));
     }
+    for a in aliases {
+        if !one_write(b, a) || upvar_names(p, m, a) || region_names(p, m, a) {
+            return None;
+        }
+        found.extend(uses_from(p, m, a, 0, true)?);
+    }
     for t in copies {
         // The temporary has one write: the copy.
         let writes = b
@@ -829,6 +882,21 @@ fn uses_in(p: &Program, m: BodyId, l: LocalId, depth: usize) -> Option<Vec<(Bloc
         found.push(one);
     }
     Some(found)
+}
+
+/// True if local `l` of body `b` has one write, by a statement.
+fn one_write(b: &weft_ir::Body, l: LocalId) -> bool {
+    let writes = b
+        .blocks
+        .iter()
+        .flat_map(|blk| blk.stmts.iter())
+        .filter(|st| matches!(&st.kind, StmtKind::Assign(q, _) if q.local == l))
+        .count();
+    writes == 1
+        && !b
+            .blocks
+            .iter()
+            .any(|blk| blk.term.kind.dest().is_some_and(|q| q.local == l))
 }
 
 thread_local! {

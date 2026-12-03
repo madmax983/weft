@@ -1,0 +1,11 @@
+// Issue #205 (ok): as b02_chain_bad, but the value changes another
+// vector. Clean.
+fn mid(g: fn(fn(), fn()), f: fn()) { g(f, || print(0)) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) }
+    let d = c
+    let e = d
+    mid(e, || k.push(2))
+}
