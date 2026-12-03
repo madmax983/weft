@@ -1,7 +1,7 @@
 //! Loops in the `ir` pipeline (plan stage F10, group B; `docs/ir.md` 5.14,
 //! 6.6).
 //!
-//! Each test checks a program with `--facts=ir` and the groups A and B on
+//! Each test checks a program with the groups A and B on
 //! (the preview of stage F10a; the default groups from stage F10b). The
 //! `//~ CODE` markers are the diagnostics of the `ir` pipeline.
 
@@ -15,7 +15,6 @@ use weft_sema::{analyze_source, factgen, irbuild, Options};
 /// The options of the `ir` pipeline with the groups A and B on.
 fn ab(src: &str) -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("AB").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     }

@@ -1,0 +1,8 @@
+// 171 probe: clean twin of a05: each call of `y` writes a Vec of its own frame.
+fn y(f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let v = [1]
+    let slot = [&v]
+    let r = &slot
+    h(|| f(r))
+}
+fn main() { scope { s => s.spawn(|| y(|q| q[0].push(9), |k| scope { t => t.spawn(k); () })); s.spawn(|| y(|q| q[0].push(9), |k| scope { t => t.spawn(k); () })); () } }

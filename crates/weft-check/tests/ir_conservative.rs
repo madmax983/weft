@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::check_analysis;
-use weft_sema::{analyze_source, FactGen, Options};
+use weft_sema::{analyze_source, Options};
 
 /// The line of byte offset `lo` of `src`.
 fn line_of(src: &str, lo: u32) -> usize {
@@ -33,10 +33,7 @@ fn probe(name: &str) -> String {
 /// options, and the reason of the fallback, if any.
 fn codes(name: &str) -> (Vec<(String, usize)>, Option<String>) {
     let src = probe(name);
-    let opts = Options {
-        facts: FactGen::Ir,
-        ..Options::from_markers(&src)
-    };
+    let opts = Options::from_markers(&src);
     let a = analyze_source(&src, opts)
         .unwrap_or_else(|d| panic!("{name} does not parse: {}", d.message));
     let c = check_analysis(a, &[]);
@@ -225,10 +222,7 @@ fn asks() {
 }
 fn main() { asks() }
 ";
-    let opts = Options {
-        facts: FactGen::Old,
-        ..Options::default()
-    };
+    let opts = Options::default();
     let a = analyze_source(src, opts).expect("parses");
     let list = weft_sema::factgen::reasons(&a, weft_sema::DEFAULT_GROUPS, false);
     let has = |what: &str| list.iter().any(|r| r.contains(what));

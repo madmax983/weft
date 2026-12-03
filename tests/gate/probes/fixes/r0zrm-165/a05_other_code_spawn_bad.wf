@@ -1,0 +1,7 @@
+// #165 probe: `y` gives `f` to its own code and also to the code of `h`, which spawns it. Only code of `f` itself can make the plain run; the value runs as a task and performs through the local handler of `main` (W0314).
+fn y(n: u64, f: fn(fn()), h: fn(fn())) / async { suspend(); if n > 0 { f(|| y(n - 1, f, h)); h(|| f(|| ())) } }
+fn main() / async {
+    let c = [0]
+    handle Async { fn suspend() { c.push(1); resume(()) } } in y(2, |g| g(), |g| scope { s => s.spawn(g); () })
+    print(c.len())
+}
