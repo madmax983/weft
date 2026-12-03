@@ -358,25 +358,8 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         let lib = library_of(&prog, f);
         body::Lower::new(&prog, sigs, prog.fns[f].module, &prog.fns[f].path, lib).lower_fn(f)
     };
-    // The rows of the functions that state none (`rows`): a first lowering
-    // gives the THIR tables, with no row for a function item that states
-    // none. The rows come from the tables. The second lowering has the final
-    // signatures.
-    {
-        let mut tys = types::ir_ty_table(&prog).unwrap_or_else(|_| weft_ir::TyTable::new());
-        let first: Vec<thir::Tables> = user_fns
-            .iter()
-            .map(|&f| {
-                let lib = library_of(&prog, f);
-                let l = body::Lower::new(&prog, &sigs, prog.fns[f].module, &prog.fns[f].path, lib)
-                    .with_open_item_rows()
-                    .lower_fn(f);
-                thir::record::build(&prog, &mut tys, *l.thir, &l.facts.vars)
-            })
-            .collect();
-        let tables: Vec<&thir::Tables> = first.iter().collect();
-        rows::infer(&prog, &mut sigs, &user_fns, &tables, &tys);
-    }
+    // The rows of the functions that state none (`rows`).
+    rows::infer_program(&prog, &mut sigs, &user_fns, &|f| library_of(&prog, f));
     let lowered: Vec<body::Lowered> = user_fns.iter().map(|&f| lower(&sigs, f)).collect();
     // W0118 of the old inference. The `ir` pipeline asks the summaries
     // (`factgen::checks`).

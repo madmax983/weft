@@ -3,18 +3,27 @@
 //! A function with no stated row gets two parts of a row from its body:
 //!
 //! - `named`: the effects that the body performs and that no `handle` of the
-//!   body around the perform takes. A call of a function item gives the
-//!   effects of the row of the item. A closure keeps the handlers of the
+//!   body around the perform takes. A perform, a call of a function item (the
+//!   `named` part of the item), a call of a value whose type states a row, a
+//!   task (`spawn`, `join` and `scope` perform `Async`, `fork` performs
+//!   `Par`), and the item that a callee runs (an argument at a passthrough
+//!   parameter of the callee) count. A closure keeps the handlers of the
 //!   place where it is made, so the effects of each closure that the body
-//!   makes count, also if the body does not call it.
-//! - `passthrough`: the function parameters with no stated row that the body
-//!   calls. The effects of the argument of a caller pass through.
+//!   makes count, also if the body does not call it. `sim.run` handles each
+//!   standard effect of its block.
+//! - `passthrough`: the function parameters that the body can run: it calls
+//!   them, gives them to a callee that runs them, or runs a local value or a
+//!   closure that can hold or call them. A closure that the body only
+//!   returns or stores does not count.
 //!
-//! The rows only grow, so the fixpoint over the functions stops. The row is
-//! a type: it comes from the THIR tables (names, calls, `handle`s), not from
-//! the flow of the values. The `ir` pipeline infers the rest of each
-//! summary itself (`crate::analysis`). The row of a function item used as a
-//! value is the closed `named` part (`body::expr`).
+//! The row is a type: it comes from the THIR tables (names, calls,
+//! `handle`s), not from the flow of the values. Where the tables do not show
+//! which value a local holds, the rule is wide: a call of a local with no
+//! row counts each function item and each function parameter that the body
+//! uses as a value. The rows only grow, so the fixpoint over the functions
+//! ends. The `ir` pipeline infers the rest of each summary itself
+//! (`crate::analysis`). The row of a function item used as a value is the
+//! closed `named` part (`body::expr`).
 
 use std::collections::BTreeSet;
 
@@ -25,9 +34,41 @@ use crate::program::{FnSig, Program};
 use crate::thir::{Binder, Callee, Res, Tables};
 use crate::types::Ty;
 
+/// Infers the rows of the functions `fns` that state no row, into `sigs`.
+///
+/// A first lowering of each function gives its THIR tables, with no row for
+/// a function item that states none (`body::Lower::with_open_item_rows`).
+/// The rows come from the tables ([`infer`]). `library(f)` is true if `f` is
+/// in a library.
+pub fn infer_program(
+    prog: &Program,
+    sigs: &mut [FnSig],
+    fns: &[FnId],
+    library: &dyn Fn(FnId) -> bool,
+) {
+    let mut tys = crate::types::ir_ty_table(prog).unwrap_or_else(|_| weft_ir::TyTable::new());
+    let first: Vec<Tables> = fns
+        .iter()
+        .map(|&f| {
+            let l = crate::body::Lower::new(
+                prog,
+                sigs,
+                prog.fns[f].module,
+                &prog.fns[f].path,
+                library(f),
+            )
+            .with_open_item_rows()
+            .lower_fn(f);
+            crate::thir::record::build(prog, &mut tys, *l.thir, &l.facts.vars)
+        })
+        .collect();
+    let tables: Vec<&Tables> = first.iter().collect();
+    infer(prog, sigs, fns, &tables, &tys);
+}
+
 /// Infers the rows of the functions `fns` that state no row. `tables[i]`
 /// are the THIR tables of the body of `fns[i]`, and `tys` their types.
-pub(crate) fn infer(
+pub fn infer(
     prog: &Program,
     sigs: &mut [FnSig],
     fns: &[FnId],
