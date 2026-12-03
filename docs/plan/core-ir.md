@@ -11231,7 +11231,7 @@ linear. W0301 gives one error for the versions of one local at one use
 (`diagnose::same_local`). Closed: OL-NR-flow, OL-R2b-holds (V069 and R3RT10 were already
 accepted by the part holders). J4 stays rejected. Open: the J3 variant
 `resume; u.clear(); &u[0]`, which needs the order of the effects of a clause at the
-`handle post` node, not versions; and the versions of a part of a local and of a
+`handle post` node, not versions (issue #198); and the versions of a part of a local and of a
 captured local.
 
 ---
