@@ -272,7 +272,11 @@ fn callee_names(p: &Program, tys: &TyTable, id: BodyId, b: &Body) -> BTreeMap<Bl
     };
     let mut out = BTreeMap::new();
     for (bi, blk) in b.blocks.iter().enumerate() {
-        let name = match &blk.term.kind {
+        let at = BlockId(u32::try_from(bi).unwrap_or(u32::MAX));
+        // A call whose callee got a copy keeps the name of its callee (issue
+        // #166): its alias check (W0312) is at the `Goto`.
+        let term = p.copied_call_at(id, at).map_or(&blk.term.kind, |c| &c.call);
+        let name = match term {
             TermKind::Call {
                 callee: Callee::Fn(f, _),
                 ..

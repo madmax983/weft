@@ -1,0 +1,9 @@
+// Clean twin of c01: the value pushes to `k`, not to `w`.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() / async {
+    let w = [1]
+    let k = [1]
+    scope { s =>
+        mid(|x| { let r = &w[0]; x(); print(r) }, || k.push(3))
+    }
+}

@@ -5575,6 +5575,19 @@ impl Inst<'_> {
             }
         }
         site.blocks.extend(blocks);
+        // The call keeps its checks against the callee (issue #166): the
+        // callee does not see that two of its arguments overlap (W0312). A
+        // call in the code of a copy is a call of the copied callee: the
+        // facts of that callee check it, with the places that the callee
+        // sees (its parameters are separate places).
+        let nested = self.sites.contains_key(&(b, k)) || self.body_sites.contains_key(&b);
+        if matches!(what, What::Fn(_)) && !nested {
+            self.p.copied_calls.push(weft_ir::CopiedCall {
+                body: b,
+                block: k,
+                call: call.kind,
+            });
+        }
         // A copy at a call inside a copy region is a part of the region: its
         // code runs with the handlers of the closure value of the region.
         let first = c.block_base;

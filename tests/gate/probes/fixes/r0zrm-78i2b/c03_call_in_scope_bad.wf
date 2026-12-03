@@ -1,0 +1,9 @@
+// #78 item 2: the code runs through an upvar local of a scope body
+// (S-multi: the join of the states of the maker).
+fn main() / async {
+    let w = [1]
+    let c = |x: fn()| { let r = &w[0]; x(); print(r) }
+    scope { s =>
+        c(|| w.push(3))
+    }
+}
