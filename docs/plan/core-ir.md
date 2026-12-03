@@ -365,7 +365,7 @@ about 4 core-hours once for each interpreter version.
 | R1 | Standalone `typeck`, part 1 | C3 and one review round | yes (D0) |
 | R2 | Standalone `typeck`, part 2; switch the THIR source | R1 | yes |
 | R3 | Remove the old fact generator | R2, R0z | yes |
-| R4 | Remove the AST compiler of the interpreter | R3 | yes |
+| R4 | Remove the AST compiler of the interpreter (done) | R3 | yes |
 | R5 | Documents and checklists | R4 | |
 
 T2 can run in parallel with phase G after S00. T1 and T3 change code of the old pipeline
@@ -10866,6 +10866,16 @@ As built (`docs/ir.md` 6.5, "As built (HENV-SHADOW fix)"):
 - Gate: the common gates; tier 2 oracle recomputation with no verdict change.
 - Exit: `compile.rs` is gone; no verdict changes.
 
+**R4 as built (2026-12-02).** Done before R3 (it does not depend on the code that R3
+removes). Removed: `compile.rs`, `Engine`, `RunOptions::engine`,
+`RunOutcome::fallback`, `weft_interp::{by_value_captures, arg_orders, int_ops,
+exports}`, `Runtime::new`, the option `--engine` of `weft run` and `weft test` (an
+unknown option now), `weft-gate engines`, `engines.rs`, the 29 ledger entries of class
+`engine`, `tests/gate/oracle-ast.tsv` and the engine column of the oracle cache. A body
+with no IR is now the run error `ErrorKind::NoIr`, not a fallback (`docs/ir.md` 8.1 "As
+built (R4)"); the oracle gives such a program `not-runnable`. Not removed here:
+`FnFacts::by_value`, `arg_order`, `int_ops` (they are in `body/`, so R3 removes them).
+
 #### R5 Documents and checklists
 
 - Depends on: R4.
@@ -11146,7 +11156,7 @@ views find an error keeps that result (the guards are gone: "R0zrm guards as bui
 Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
 `stricter` entry, signed by an independent review) and 175 bad programs `changed`
 (W0708 in place of the old codes); the corpus has `240_refused_construct` and
-`225_generic_fn_values` (refused, with `old:` markers). Tier 2 has no fallback.
+`225_generic_fn_values` (refused, with `old:` markers; issue #180 later made the `ir` pipeline check 225, with the errors of its `old:` markers). Tier 2 has no fallback.
 
 #### R0zrm guards as built
 
@@ -11218,6 +11228,33 @@ the entry). The must analysis in `weft_ir::verify` stays unverified: it gives th
 the roots, and `cell_errors` checks them and computes the states of the other blocks, so
 a wrong state is `Rule::CellState`, not a wrong pass. V5 and V6 use the must state, as
 before. `ir_temps.rs` has V12 (`temp_errors`, result empty exactly when `spec_temps_ok`).
+
+P4 as built (part 1; the design: `docs/plan/p4-l2ir.md`): `ir_embed.rs` has the
+embedding check `embed_errors` on a mirror of the reference fragment of a body (one
+instruction for each fact node, the two-node call, the group of each variable, the
+checker facts `rebound_at`, `uses` and `invalidated_at` of each node). Its result is
+empty only when `spec_embed_ok` holds and an `unb` exists. `proofs/link/src/embed_link.rs`
+maps the mirror to a B1 CFG and proves `facts_ok`, `bound_before_use` and `no_gen_kill`
+as lemmas, then `thm_ir_w0301_no_ub` (link 358 verified; mutations e1 to e3). The
+checker facts can have more uses and invalidations and fewer kills than the
+instructions: the checker is then only stricter. Part 1 has no glue: part 2 builds the
+mirror in sema from the IR statements of the fact nodes (`NodeKey`) and the facts, and
+runs the check on the corpus with the coverage of the fragment.
+
+P1 as built (part 1): versions of a whole local, in the fact generator
+(`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
+when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
+no closure captures it (an `Upvar` or a capture source of a closure) and it has no cell.
+Each strong definition (a new value of the whole local) is a version of its own. A use
+uses the versions whose definitions reach the node on the CFG with no other strong
+definition between; if no version reaches the node, all versions count. More than 8
+versions of one local fold into one version (`WHOLE_VERSIONS`), so the overlaps stay
+linear. W0301 gives one error for the versions of one local at one use
+(`diagnose::same_local`). Closed: OL-NR-flow, OL-R2b-holds (V069 and R3RT10 were already
+accepted by the part holders). J4 stays rejected. Open: the J3 variant
+`resume; u.clear(); &u[0]`, which needs the order of the effects of a clause at the
+`handle post` node, not versions (issue #198); and the versions of a part of a local and of a
+captured local.
 
 ---
 

@@ -8131,3 +8131,81 @@ fn widening_join_tells_the_change() {
         .insert(FnVal::Param(u32::try_from(FNS_MAX).unwrap_or(u32::MAX)));
     assert!(d.join(&f));
 }
+
+/// Issue #175: the site copies (`instantiate_sites`). A closure with two
+/// parameters that hold function values and more than one run in its maker
+/// gets a static copy of its body at each run. The facts of the program with
+/// the copies give each run the values of its own arguments.
+mod i175 {
+    use weft_sema::factgen::instantiate::instantiate_sites;
+    use weft_sema::factgen::seeds::site_closures;
+
+    /// The analysis and the IR of the probe `name` of `fixes/r0zrm-175`.
+    fn built(name: &str) -> (weft_sema::Analysis, weft_sema::irbuild::Built) {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/gate/probes/fixes/r0zrm-175")
+            .join(name);
+        let src = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let a = weft_sema::analyze_source(&src, weft_sema::Options::from_markers(&src))
+            .unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        let b = weft_sema::irbuild::build(&a);
+        (a, b)
+    }
+
+    /// Each run of the closure in its maker gets a copy.
+    #[test]
+    fn each_run_in_the_maker_gets_a_copy() {
+        for (name, runs) in [
+            ("f01_two_fn_params_bad.wf", 2),
+            ("f04_task_pair_ok.wf", 2),
+            ("f05_three_sites_bad.wf", 3),
+        ] {
+            let (_, b) = built(name);
+            let cs = site_closures(&b.program, &b.tys);
+            assert_eq!(cs.len(), 1, "{name}");
+            let i = instantiate_sites(&b, cs.clone()).expect("the site copies");
+            assert_eq!(i.closure_calls, runs, "{name}");
+        }
+    }
+
+    /// A run in the maker gets a copy; the use as an argument of a call
+    /// does not.
+    #[test]
+    fn an_argument_use_gets_no_copy() {
+        let (_, b) = built("f07_arg_and_callee_bad.wf");
+        let cs = site_closures(&b.program, &b.tys);
+        assert_eq!(cs.len(), 1);
+        let i = instantiate_sites(&b, cs).expect("the site copies");
+        assert_eq!(i.closure_calls, 1);
+        assert_eq!(i.regions, 0);
+    }
+
+    /// A run in a scope body or in a handled body gets a copy region.
+    #[test]
+    fn a_run_in_an_inner_body_gets_a_copy_region() {
+        for (name, runs, regions) in [
+            ("f09_scope_site_bad.wf", 2, 1),
+            ("f11_two_scope_sites_bad.wf", 3, 2),
+            ("f13_handled_site_bad.wf", 2, 1),
+        ] {
+            let (_, b) = built(name);
+            let cs = site_closures(&b.program, &b.tys);
+            assert_eq!(cs.len(), 1, "{name}");
+            let i = instantiate_sites(&b, cs).expect("the site copies");
+            assert_eq!(i.closure_calls, runs, "{name}");
+            assert_eq!(i.regions, regions, "{name}");
+        }
+    }
+
+    /// A closure with one parameter that holds a function value, or with
+    /// one use, gets no site copy: the seeds of #78 item 2 are exact there.
+    #[test]
+    fn other_closures_get_no_site_copy() {
+        let src = "fn main() {\n    let w = [1]\n    let c = |x: fn()| { x() }\n    c(|| w.push(1))\n    c(|| print(1))\n    let d = |x: fn(), y: fn()| { x(); y() }\n    d(|| print(2), || print(3))\n}\n";
+        let a = weft_sema::analyze_source(src, weft_sema::Options::from_markers(src))
+            .unwrap_or_else(|d| panic!("{}", d.message));
+        let b = weft_sema::irbuild::build(&a);
+        assert!(site_closures(&b.program, &b.tys).is_empty());
+        assert!(instantiate_sites(&b, std::collections::BTreeSet::new()).is_none());
+    }
+}

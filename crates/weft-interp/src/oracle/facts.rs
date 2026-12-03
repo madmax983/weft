@@ -173,7 +173,7 @@ pub struct IrStep {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FactReport {
     /// Why the oracle checked nothing (a program that is not in scope, or a
-    /// run of the AST compiler), or `None`.
+    /// run with no facts of the `ir` pipeline), or `None`.
     pub skipped: Option<String>,
     /// The frames that the oracle followed.
     pub frames: u64,

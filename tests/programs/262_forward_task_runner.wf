@@ -1,0 +1,42 @@
+// Issue #180: a function forwards a function value `f` and the code `h` that
+// runs it as tasks to a callee. The function knows neither value: it gives
+// `f` to `h` (`Run::via`), and its callers check the run with the values
+// that they know. Two tasks that only read do not race. Two tasks that
+// change the vector race (W0405).
+
+fn y(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { h(|| f(u)) }
+fn z(u: &Vec<u64>, f: fn(&Vec<u64>), h: fn(fn())) { y(u, f, h) }
+
+fn yf(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let slot = [u]
+    let r = &slot
+    h(|| f(r))
+}
+fn zf(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) { yf(u, f, h) }
+
+fn read_ok() {
+    let x = [3, 4, 5]
+    z(&x, |q| print(q.len()), |k| scope { s => s.spawn(k); s.spawn(k); () })
+}
+
+fn frame_read_ok() {
+    let x = [3, 4, 5]
+    zf(&x, |q| print(q[0].len()), |k| scope { s => s.spawn(k); s.spawn(k); () })
+}
+
+fn change_bad() {
+    let x = [3, 4, 5]
+    z(&x, |q| q.push(1), |k| scope { s => s.spawn(k); s.spawn(k); () })   //~ W0405 old: W0405
+}
+
+fn frame_change_bad() {
+    let x = [3, 4, 5]
+    zf(&x, |q| q[0].push(1), |k| scope { s => s.spawn(k); s.spawn(k); () })   //~ W0405 old: W0405
+}
+
+fn main() {
+    read_ok()
+    frame_read_ok()
+    change_bad()
+    frame_change_bad()
+}

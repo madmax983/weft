@@ -388,7 +388,6 @@ fn the_gate_reports_the_coverage_of_the_fact_generator() {
     for e in ir_entries() {
         cache.insert(Row {
             hash: e.hash.clone(),
-            engine: report::ORACLE_ENGINE,
             interp: interp.to_string(),
             verdict: Verdict::Clean,
             detail: String::new(),
@@ -438,7 +437,6 @@ fn the_gate_takes_the_old_records_from_a_baseline() {
     for e in ir_entries() {
         cache.insert(Row {
             hash: e.hash.clone(),
-            engine: report::ORACLE_ENGINE,
             interp: interp.to_string(),
             verdict: Verdict::Clean,
             detail: String::new(),

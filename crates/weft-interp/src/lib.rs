@@ -30,7 +30,6 @@
 //! Entry points: [`run_main`] and [`run_tests`].
 
 pub mod code;
-pub mod compile;
 pub mod compile_ir;
 pub mod error;
 pub mod heap;
@@ -50,30 +49,9 @@ pub use error::{ErrorKind, RuntimeError};
 pub use oracle::facts::{FactReport, IrStep};
 pub use trace::{SuspendReason, TaskEnd, TraceEvent};
 
-use crate::compile::{ArgOrder, ByValue, Exports, IntOps};
 use crate::machine::{Machine, TaskResult};
 use crate::runtime::Runtime;
 use crate::value::{Cap, Obj, Value};
-
-/// The compiler that makes the code of a run.
-///
-/// From plan stage C3, [`Engine::Ir`] is the default. [`Engine::Ast`]
-/// stays behind its flag (`--engine=ast`) until plan stage R4 removes it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Engine {
-    /// The AST compiler ([`compile`]). It reads an operand where it uses
-    /// it, not where the IR copies it (`docs/ir.md` 8.3). So a program that
-    /// the checker accepts can stop on this engine where the IR engine runs
-    /// it.
-    Ast,
-    /// The IR compiler ([`compile_ir`]): it compiles the core IR of the
-    /// program (`docs/ir.md` 8.1). For a program with a body that has no
-    /// IR (a type error, an error in a declaration, W0303), the AST compiler
-    /// runs the program, and [`RunOutcome::fallback`] tells why. The checker
-    /// rejects these programs. It is the default.
-    #[default]
-    Ir,
-}
 
 /// Options for one run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,12 +75,9 @@ pub struct RunOptions {
     /// buffer that a `Vec` moves, a linear leak, a data race and a stealable
     /// task that reaches a nonportable value are faults. Off by default.
     pub oracle: bool,
-    /// The compiler that makes the code. The default is [`Engine::Ir`].
-    pub engine: Engine,
     /// Turns on the fact oracle and trace conformance
     /// ([`oracle::facts`], `docs/ir.md` 8.5): the run checks the facts of
-    /// the `ir` pipeline against what it does. The IR engine runs the
-    /// program, whatever [`RunOptions::engine`] says. A failure is a fault
+    /// the `ir` pipeline against what it does. A failure is a fault
     /// whose message starts with `fact oracle` or `trace conformance`.
     /// Off by default.
     pub fact_oracle: bool,
@@ -168,7 +143,6 @@ impl Default for RunOptions {
             quantum: 1000,
             no_runtime: false,
             oracle: false,
-            engine: Engine::Ir,
             fact_oracle: false,
             ir_trace: false,
             site_henv_in_copies: false,
@@ -196,9 +170,6 @@ pub struct RunOutcome {
     pub leaked_rc: usize,
     /// The number of calls that ran on the blocking pool.
     pub blocking_calls: usize,
-    /// With [`Engine::Ir`]: the reason why the AST compiler ran the program,
-    /// if it did.
-    pub fallback: Option<String>,
     /// With [`RunOptions::ir_trace`]: each step of the IR trace.
     pub ir_trace: Vec<IrStep>,
     /// With [`RunOptions::fact_oracle`]: what the fact oracle saw.
@@ -233,69 +204,22 @@ pub fn stealable_spans(checked: &Checked) -> BTreeSet<(usize, u32, u32)> {
     out
 }
 
-/// Returns the captures that each closure takes by value when it is made.
-///
-/// These are the captures that the closure moves, as semantic analysis gives
-/// them (`FnFacts::by_value`). The checker sees each of these moves where the
-/// closure is made, so the interpreter moves the value there too.
-pub fn by_value_captures(analysis: &Analysis) -> ByValue {
-    let mut out = ByValue::new();
-    for b in &analysis.bodies {
-        for &(span, v) in &b.facts.by_value {
-            let name = b.facts.var(v).name.clone();
-            out.entry((b.unit, span.lo, span.hi))
-                .or_default()
-                .insert(name);
-        }
-    }
-    out
-}
-
-/// Returns the order of the arguments of the calls with named arguments whose
-/// callee the compiler does not know (see [`ArgOrder`]), as semantic analysis
-/// gives it (`FnFacts::arg_order`).
-pub fn arg_orders(analysis: &Analysis) -> ArgOrder {
-    let mut out = ArgOrder::new();
-    for b in &analysis.bodies {
-        for (span, order) in &b.facts.arg_order {
-            out.insert((b.unit, span.lo, span.hi), order.clone());
-        }
-    }
-    out
-}
-
-/// Returns the integer type of each arithmetic result (see [`IntOps`]), as
-/// semantic analysis gives it (`FnFacts::int_ops`).
-pub fn int_ops(analysis: &Analysis) -> IntOps {
-    let mut out = IntOps::new();
-    for b in &analysis.bodies {
-        for (span, name) in &b.facts.int_ops {
-            if let Some(it) = weft_sema::types::IntTy::from_name(name) {
-                out.insert((b.unit, span.lo, span.hi), it);
-            }
-        }
-    }
-    out
-}
-
-/// Returns what the compiler needs from semantic analysis.
-pub fn exports(analysis: &Analysis) -> Exports {
-    Exports {
-        by_value: by_value_captures(analysis),
-        arg_order: arg_orders(analysis),
-        int_ops: int_ops(analysis),
-    }
-}
-
 /// Runs `fn main` of a checked program.
 ///
 /// The interpreter does not refuse a program with diagnostics. Run-time guards
 /// catch some errors that the checker rejects, for example a second resume of a
 /// `once` continuation. The run is on a large stack ([`weft_sema::on_large_stack`]).
+///
+/// # Errors
+///
+/// A [`RuntimeError`] if the run stops with an error. A program with a body
+/// that has no IR (a type error, an error in a declaration, W0303) does not
+/// run: the error is of kind [`ErrorKind::NoIr`]. The checker rejects these
+/// programs.
 pub fn run_main(checked: &Checked, opts: &RunOptions) -> Result<RunOutcome, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let (rt, fallback) = runtime(&checked.analysis, stealable_spans(checked), opts, None);
-        with_fallback(run_main_with(&rt, opts), fallback)
+        let rt = runtime(&checked.analysis, stealable_spans(checked), opts, None)?;
+        run_main_with(&rt, opts)
     })
 }
 
@@ -304,23 +228,20 @@ pub fn run_main(checked: &Checked, opts: &RunOptions) -> Result<RunOutcome, Runt
 ///
 /// A call gets a copy of its callee if a local handler serves an operation
 /// of the callee with a function value or a reference
-/// (`weft_sema::factgen::instantiate`). The IR engine runs the program; with
-/// no such call, it runs the program as it is. A test compares the two
-/// runs: the copies must not change what the program does.
+/// (`weft_sema::factgen::instantiate`). With no such call, it runs the
+/// program as it is. A test compares the two runs: the copies must not
+/// change what the program does.
+///
+/// # Errors
+///
+/// As [`run_main`].
 pub fn run_main_copied(checked: &Checked, opts: &RunOptions) -> Result<RunOutcome, RuntimeError> {
     weft_sema::on_large_stack(|| {
         let analysis = &checked.analysis;
-        let (prog, sigs) = (&analysis.program, analysis.sigs.as_slice());
         let built = weft_sema::irbuild::build(analysis);
         let built = weft_sema::factgen::instantiate::instantiate(&built).map_or(built, |i| i.built);
-        let rt = match compile_ir::compile_ir(prog, &built) {
-            Ok(code) => Runtime::with_code(prog, sigs, stealable_spans(checked), code),
-            Err(f) => {
-                let rt = Runtime::new(prog, sigs, stealable_spans(checked), &exports(analysis));
-                return with_fallback(run_main_with(&rt, opts), Some(f.to_string()));
-            }
-        };
-        with_fallback(run_main_with(&rt, opts), None)
+        let rt = runtime_of(analysis, stealable_spans(checked), &built)?;
+        run_main_with(&rt, opts)
     })
 }
 
@@ -329,142 +250,181 @@ pub fn run_main_copied(checked: &Checked, opts: &RunOptions) -> Result<RunOutcom
 /// The program is the program of the third view of the fact generator
 /// (`weft_sema::factgen::instantiate::instantiate_weak_runs`). With no such
 /// copy, it runs the program as it is.
+///
+/// # Errors
+///
+/// As [`run_main`].
 pub fn run_main_weak_copied(
     checked: &Checked,
     opts: &RunOptions,
 ) -> Result<RunOutcome, RuntimeError> {
     weft_sema::on_large_stack(|| {
         let analysis = &checked.analysis;
-        let (prog, sigs) = (&analysis.program, analysis.sigs.as_slice());
         let built = weft_sema::irbuild::build(analysis);
         let built = weft_sema::factgen::instantiate::instantiate_weak_runs(&built)
             .map_or(built, |i| i.built);
-        let rt = match compile_ir::compile_ir(prog, &built) {
-            Ok(code) => Runtime::with_code(prog, sigs, stealable_spans(checked), code),
-            Err(f) => {
-                let rt = Runtime::new(prog, sigs, stealable_spans(checked), &exports(analysis));
-                return with_fallback(run_main_with(&rt, opts), Some(f.to_string()));
-            }
-        };
-        with_fallback(run_main_with(&rt, opts), None)
+        let rt = runtime_of(analysis, stealable_spans(checked), &built)?;
+        run_main_with(&rt, opts)
+    })
+}
+
+/// [`run_main_copied`] on the program with the site copies of issue #175.
+///
+/// The program is that of `weft_sema::factgen::site_view`: the program that
+/// the fact generator takes for a closure with two parameters that hold
+/// function values and more than one run. With no such copy, it runs the
+/// program as it is.
+///
+/// # Errors
+///
+/// As [`run_main`].
+pub fn run_main_site_copied(
+    checked: &Checked,
+    opts: &RunOptions,
+) -> Result<RunOutcome, RuntimeError> {
+    weft_sema::on_large_stack(|| {
+        let analysis = &checked.analysis;
+        let built = weft_sema::factgen::site_view(analysis, weft_sema::irbuild::build(analysis));
+        let rt = runtime_of(analysis, stealable_spans(checked), &built)?;
+        run_main_with(&rt, opts)
     })
 }
 
 /// Runs `fn main` of an analysis that the checker did not see. No task is
 /// stealable. The run is on a large stack ([`weft_sema::on_large_stack`]).
+///
+/// # Errors
+///
+/// As [`run_main`].
 pub fn run_analysis_main(
     analysis: &Analysis,
     opts: &RunOptions,
 ) -> Result<RunOutcome, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let (rt, fallback) = runtime(analysis, BTreeSet::new(), opts, None);
-        with_fallback(run_main_with(&rt, opts), fallback)
+        let rt = runtime(analysis, BTreeSet::new(), opts, None)?;
+        run_main_with(&rt, opts)
     })
 }
 
 /// Runs every test block of a checked program, in source order, on a large
 /// stack ([`weft_sema::on_large_stack`]).
-pub fn run_tests(checked: &Checked, opts: &RunOptions) -> Vec<TestOutcome> {
+///
+/// # Errors
+///
+/// A [`RuntimeError`] of kind [`ErrorKind::NoIr`] if a body of the program
+/// has no IR: then no test runs. The result of each test is in its
+/// [`TestOutcome`].
+pub fn run_tests(checked: &Checked, opts: &RunOptions) -> Result<Vec<TestOutcome>, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let (rt, fallback) = runtime(&checked.analysis, stealable_spans(checked), opts, None);
-        tests_with_fallback(run_tests_with(&rt, opts), fallback.as_deref())
+        let rt = runtime(&checked.analysis, stealable_spans(checked), opts, None)?;
+        Ok(run_tests_with(&rt, opts))
     })
 }
 
 /// Runs every test block of an analysis that the checker did not see, on a
 /// large stack ([`weft_sema::on_large_stack`]).
-pub fn run_analysis_tests(analysis: &Analysis, opts: &RunOptions) -> Vec<TestOutcome> {
+///
+/// # Errors
+///
+/// As [`run_tests`].
+pub fn run_analysis_tests(
+    analysis: &Analysis,
+    opts: &RunOptions,
+) -> Result<Vec<TestOutcome>, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let (rt, fallback) = runtime(analysis, BTreeSet::new(), opts, None);
-        tests_with_fallback(run_tests_with(&rt, opts), fallback.as_deref())
+        let rt = runtime(analysis, BTreeSet::new(), opts, None)?;
+        Ok(run_tests_with(&rt, opts))
     })
 }
 
 /// A change of the facts of each component, for a test of the fact oracle.
 pub type FactEdit<'e> = &'e (dyn Fn(&mut weft_facts::FnFacts) + Sync);
 
-/// Makes the tables and the code of a run with the engine of `opts`. With
-/// [`Engine::Ir`], the second value is the reason why the AST compiler
-/// compiled the program, if it did. With the fact oracle, the IR engine
-/// runs the program, and the runtime gets the components of its facts
+/// The run-time error for a program that the IR compiler does not compile.
+fn no_ir(e: &compile_ir::NoIr) -> RuntimeError {
+    RuntimeError::new(
+        ErrorKind::NoIr,
+        format!("the program has no IR: {}", e.reason),
+        None,
+    )
+}
+
+/// Compiles the IR `built` of `analysis` and makes the tables of a run.
+fn runtime_of<'a>(
+    analysis: &'a Analysis,
+    stealable: BTreeSet<(usize, u32, u32)>,
+    built: &weft_sema::irbuild::Built,
+) -> Result<Runtime<'a>, RuntimeError> {
+    let (prog, sigs) = (&analysis.program, analysis.sigs.as_slice());
+    let code = compile_ir::compile_ir(prog, built).map_err(|e| no_ir(&e))?;
+    Ok(Runtime::with_code(prog, sigs, stealable, code))
+}
+
+/// Makes the tables and the code of a run. With the fact oracle, the
+/// runtime also gets the components of the facts of the `ir` pipeline
 /// (changed by `edit`, for a test).
+///
+/// # Errors
+///
+/// A [`RuntimeError`] of kind [`ErrorKind::NoIr`] if a body has no IR.
 fn runtime<'a>(
     analysis: &'a Analysis,
     stealable: BTreeSet<(usize, u32, u32)>,
     opts: &RunOptions,
     edit: Option<FactEdit<'_>>,
-) -> (Runtime<'a>, Option<String>) {
-    let (prog, sigs) = (&analysis.program, analysis.sigs.as_slice());
-    if opts.engine == Engine::Ir || opts.fact_oracle {
-        let mut built = weft_sema::irbuild::build(analysis);
-        // The fact oracle runs the program that the `ir` pipeline checks: with
-        // the copies of the callees at their calls, if it needs them (stage
-        // R0k-a).
-        let comps = if opts.fact_oracle {
-            let mutation = opts
-                .no_slot_with
-                .then(weft_sema::analysis::tasks::NoSlotWith::enter);
-            let seeds = opts
-                .no_param_seed
-                .then(weft_sema::factgen::seeds::NoParamSeed::enter);
-            let (b, c) = weft_sema::factgen::components_built(analysis, built);
-            drop(seeds);
-            drop(mutation);
-            built = b;
-            if opts.site_henv_in_copies {
-                built.program.regions.clear();
-            }
-            if opts.wrong_arm_in_dispatch {
-                swap_arms(&mut built.program);
-            }
-            if opts.closures_never_run {
-                never_run(&mut built.program);
-            }
-            if opts.wrong_closure_in_copies {
-                let n = built.program.closures.len();
-                for r in &mut built.program.regions {
-                    if let Some(other) = (0..n)
-                        .map(|i| weft_ir::ClosureId(u32::try_from(i).unwrap_or(u32::MAX)))
-                        .find(|&c| c != r.closure)
-                    {
-                        r.closure = other;
-                        r.also.clear();
-                    }
-                }
-            }
-            Some(c)
-        } else {
-            None
-        };
-        match compile_ir::compile_ir(prog, &built) {
-            Ok(code) => {
-                let mut rt = Runtime::with_code(prog, sigs, stealable, code);
-                if let Some(comps) = comps {
-                    let mut comps = comps.map_err(|u| format!("the program is not in scope: {u}"));
-                    if let (Ok(cs), Some(edit)) = (&mut comps, edit) {
-                        for c in cs {
-                            edit(&mut c.facts);
-                        }
-                    }
-                    if let (Ok(cs), true) = (&mut comps, opts.no_cap_runs) {
-                        for c in cs {
-                            c.emitted.cap_runs.clear();
-                        }
-                    }
-                    rt.facts = Some(std::rc::Rc::new(oracle::facts::FactInput { built, comps }));
-                }
-                return (rt, None);
-            }
-            Err(f) => {
-                let rt = Runtime::new(prog, sigs, stealable, &exports(analysis));
-                return (rt, Some(f.to_string()));
+) -> Result<Runtime<'a>, RuntimeError> {
+    let mut built = weft_sema::irbuild::build(analysis);
+    if !opts.fact_oracle {
+        return runtime_of(analysis, stealable, &built);
+    }
+    // The fact oracle runs the program that the `ir` pipeline checks: with
+    // the copies of the callees at their calls, if it needs them (stage
+    // R0k-a).
+    let mutation = opts
+        .no_slot_with
+        .then(weft_sema::analysis::tasks::NoSlotWith::enter);
+    let seeds = opts
+        .no_param_seed
+        .then(weft_sema::factgen::seeds::NoParamSeed::enter);
+    let (b, comps) = weft_sema::factgen::components_built(analysis, built);
+    drop(seeds);
+    drop(mutation);
+    built = b;
+    if opts.site_henv_in_copies {
+        built.program.regions.clear();
+    }
+    if opts.wrong_arm_in_dispatch {
+        swap_arms(&mut built.program);
+    }
+    if opts.closures_never_run {
+        never_run(&mut built.program);
+    }
+    if opts.wrong_closure_in_copies {
+        let n = built.program.closures.len();
+        for r in &mut built.program.regions {
+            if let Some(other) = (0..n)
+                .map(|i| weft_ir::ClosureId(u32::try_from(i).unwrap_or(u32::MAX)))
+                .find(|&c| c != r.closure)
+            {
+                r.closure = other;
+                r.also.clear();
             }
         }
     }
-    (
-        Runtime::new(prog, sigs, stealable, &exports(analysis)),
-        None,
-    )
+    let mut rt = runtime_of(analysis, stealable, &built)?;
+    let mut comps = comps.map_err(|u| format!("the program is not in scope: {u}"));
+    if let (Ok(cs), Some(edit)) = (&mut comps, edit) {
+        for c in cs {
+            edit(&mut c.facts);
+        }
+    }
+    if let (Ok(cs), true) = (&mut comps, opts.no_cap_runs) {
+        for c in cs {
+            c.emitted.cap_runs.clear();
+        }
+    }
+    rt.facts = Some(std::rc::Rc::new(oracle::facts::FactInput { built, comps }));
+    Ok(rt)
 }
 
 /// The mutation [`RunOptions::closures_never_run`] on program `p`: each copy
@@ -490,39 +450,14 @@ pub fn run_main_with_facts(
     edit: impl Fn(&mut weft_facts::FnFacts) + Sync,
 ) -> Result<RunOutcome, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let (rt, fallback) = runtime(
+        let rt = runtime(
             &checked.analysis,
             stealable_spans(checked),
             opts,
             Some(&edit),
-        );
-        with_fallback(run_main_with(&rt, opts), fallback)
+        )?;
+        run_main_with(&rt, opts)
     })
-}
-
-/// Writes the reason of a fallback into the outcome of a run.
-fn with_fallback(
-    r: Result<RunOutcome, RuntimeError>,
-    fallback: Option<String>,
-) -> Result<RunOutcome, RuntimeError> {
-    match r {
-        Ok(mut o) => {
-            o.fallback = fallback;
-            Ok(o)
-        }
-        Err(mut e) => {
-            e.outcome.fallback = fallback;
-            Err(e)
-        }
-    }
-}
-
-/// Writes the reason of a fallback into the outcome of each test.
-fn tests_with_fallback(mut ts: Vec<TestOutcome>, fallback: Option<&str>) -> Vec<TestOutcome> {
-    for t in &mut ts {
-        t.outcome.fallback = fallback.map(str::to_string);
-    }
-    ts
 }
 
 fn env_value(rt: &Runtime<'_>) -> Value {
@@ -689,7 +624,8 @@ mod tests {
             }
         }
         assert!(!all.is_empty(), "the program has no task");
-        let rt = Runtime::new(&a.program, &a.sigs, all, &exports(&a));
+        let built = weft_sema::irbuild::build(&a);
+        let rt = runtime_of(&a, all, &built).unwrap();
         let opts = RunOptions {
             max_steps: Some(100_000),
             workers: 4,

@@ -107,8 +107,8 @@ source ──parse──► AST (an ExprId on each expression)
 ```
 
 During the migration the old pipeline ran next to the new one (`--facts=old|ir|both`,
-`--engine=ast|ir`). Plan stage R3 removed `--facts`. Section 8 and `plan.md` give the
-details.
+`--engine=ast|ir`). Plan stage R3 removed `--facts`, and plan stage R4 removed the AST
+engine and `--engine`. Section 8 and `plan.md` give the details.
 
 ### 1.4 Where the code goes
 
@@ -122,7 +122,7 @@ details.
 | `crates/weft-sema/src/factgen/` (new) | nodes and phases, roots and α, variables, templates, frames (splices, cleanup copies, re-entry), `RELS`, the Rust checks (W0313, W0314, W0204 stores), the reference-fragment kernel |
 | `crates/weft-interp/src/compile_ir.rs` (new) | IR to the stack code of today; landing pads |
 | `crates/weft-gate` (new, not published) | the diff gate, the oracle cache, the ledger, the claims test, the sweeps |
-| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed at the end (stages R3, R4 of the plan) |
+| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed at the end (stages R3, R4 of the plan; R4 removed `compile.rs`) |
 
 ### 1.5 Principles
 
@@ -4409,9 +4409,26 @@ As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i
   parameter applies the join of the values of each site
   (`tests/gate/probes/fixes/r0zrm-78i2b/`). Only a closure with at most one parameter
   that can hold a function value is S-multi: with two, the join pairs values that no one
-  site gives together (a false W0405 of the review). A site in a clause body or in a
-  nested closure body gives no value to the seed; the parameter keeps its interface
-  value, so that run stays code of a caller, as on main (a gap).
+  site gives together (a false W0405 of the review), unless the closure has one use
+  left after the site copies (below). A site in a clause body or in a nested closure
+  body gives no value to the seed; the parameter keeps its interface value, so that run
+  stays code of a caller, as on main (a gap).
+- Site copies (issue #175; probes `tests/gate/probes/fixes/r0zrm-175/`). A closure with
+  two or more parameters that can hold function values and more than one use, with at
+  least one use that is the callee of a call in the maker (`seeds::site_closures`), gets
+  a copy of its body at each run (`instantiate::instantiate_sites`): a static copy (as
+  R0k-a2) at a run in the maker, and a copy region (as R0k-b1', with its extent and
+  agreement rules) at a run in a scope body or a handled body inside the maker. No
+  served operation is needed. The copy binds the parameters to the operands of that
+  run, so the facts see the values of each run apart. The fact generator takes the
+  program with the copies only if its facts are full (`factgen::site_view`), and `run`,
+  `components_built` and `reasons` make the same choice, so the fact oracle runs that
+  program. A use that gets no copy (one argument of a call) stays. If it is the one use
+  left, it gets an S-via or an S-multi seed: with one use, the join is the values of that
+  use. The callee temporary of a copied call keeps its copy and a `Mention` and has no
+  use, so `seeds::uses_in` lets it pass. A diagnostic in the copied code points into the
+  closure body, not at the call. Gaps: a copy into a user local (`let d = c`), and two or
+  more uses left that are arguments of calls (`mid(c, f); mid(c, g)`, issue #184).
 - The upvar test of the seeds (`seeds::upvar_names`) looks only at the bodies whose parent
   is the maker. An upvar local is the cell of a local of the parent body, so a body
   deeper in the maker names the local through a body with the maker as parent. Before,
@@ -7304,7 +7321,8 @@ versions, one group for each variable), `bound_before_use` (A6), `no_gen_kill` (
 The interpreter keeps `machine/` (frames, handlers, continuations, the unwinder, the
 scheduler, the oracle). A new module `crates/weft-interp/src/compile_ir.rs` translates
 each body to one `Code` unit of the stack code of today. It replaces `compile.rs` (1 544
-lines) at the end of the migration.
+lines) at the end of the migration. Plan stage R4 removed `compile.rs`: see "As built
+(R4)" at the end of this section.
 
 | IR | Stack code |
 | --- | --- |
@@ -7512,11 +7530,24 @@ As built (plan stage I4, tasks, `sim.run` and `with_timeout`):
   checker rejects each of them, so their verdict does not depend on the
   engine; with the fallback, `weft run --unchecked --engine=ir` and the
   engine differential (plan stage I5) still run them, and they show as
-  "fallback", not as a difference.
+  "fallback", not as a difference. Plan stage R4 changed this decision: see
+  "As built (R4)".
 - The preemption points of the scheduler are the same (`BackEdge`), but the
   IR engine runs more ops between them, so a quantum ends at another point.
   The output of a program whose output does not depend on the schedule is the
   same; the trace (`Run`, `Preempt`, `Steal`) can be different.
+
+**As built (R4).** Plan stage R4 removed `crates/weft-interp/src/compile.rs`,
+`Engine` (`Engine::Ast`), `RunOptions::engine`, `RunOutcome::fallback` and the
+`--engine` option of `weft run` and `weft test`. The interpreter compiles only the IR.
+The IR compiler gives `compile_ir::NoIr` for a program with a body that has no IR (a
+type error, an error in a declaration, W0303); then the program does not run, and the
+run gives the error kind `ErrorKind::NoIr` ("not run: the program has no IR: ...").
+`run_tests` and `run_analysis_tests` give this error before a test runs. The checker
+rejects each of these programs, so no program that `weft check` accepts changes. The
+oracle of the gate gives such a program the verdict `not-runnable`. The span-keyed
+exports `FnFacts::by_value`, `arg_order` and `int_ops` have no user in the interpreter
+now; plan stage R3 removes them with `body/`.
 
 ### 8.2 Landing pads
 
@@ -7624,7 +7655,7 @@ Each one has a unit test in `crates/weft-interp/tests/semantics.rs`.
 | --- | --- | --- |
 | D0 types | T3, R2 | the THIR tables against the types of the old lowering (T3: no inference variable, each callee resolved; R2: standalone `typeck` against the recorded tables) |
 | D1 exports | I5 | the capture modes of the IR against `FnFacts::by_value` (expected differences: rule CAPTURE), the argument order against `arg_order`, the integer types against `int_ops` |
-| engine differential | I5 to R4 | `--engine=ast` and `--engine=ir` on each program with `main` or tests, with `--oracle`, the six configurations of the harness (seeds and workers (1,1), (2,4), (3,2), (7,4), (11,1), (42,3)): the output, the exit status, the kind and line of each fault. Each difference must be in the ledger (choice A, loop temporaries, unwind order, captures) |
+| engine differential (removed at R4) | I5 to R4 | `--engine=ast` and `--engine=ir` on each program with `main` or tests, with `--oracle`, the six configurations of the harness (seeds and workers (1,1), (2,4), (3,2), (7,4), (11,1), (42,3)): the output, the exit status, the kind and line of each fault. Each difference must be in the ledger (choice A, loop temporaries, unwind order, captures) |
 | trace conformance (A1) | F9 on | with `--ir-trace`, the machine records the IR location of each step. A checker tests that each two steps of one frame follow a `cfg_edge` of the facts of the component, also a splice, an abort path (the copy for the destination that the run took) and a re-entry |
 | fact oracle (B6 hypotheses on runs) | F9 on | the machine maps each cell to a fact root (a slot to the root of its local; a slot of a frame that the component does not hold to `F(n)`, `K(h)`, `R(n)` or the caller root; a heap cell to the place on its ownership path; an `Rc` object to its group root). At each step: each free of a cell has `frees_at` at the node for a covering place (C4); each pointer that a used variable holds is inside a place of `points_into` of the variable (C1); each read and write of a cell has `reads_at` or `mutates_at`, `lends_mut` or a footprint at the node (C5, F4); each move has `moved_at` or `moved_part` (D1); each suspension with a live linear value in a frame that the abort can unwind has `may_abort` (D4) |
 | summary oracle (A3) | F13 on | at each call of a body, the machine records the cells that the body changes, frees and reads, and the pointers in its result; a checker maps them through σ of the run node and tests that each one is inside the applied summary |
@@ -7664,6 +7695,12 @@ Stage F8e adds `variant-place`: the AST engine faults at each payload place of a
 variant (`e.A`, `o.Some`), and the IR engine reads the payload (8.1).
 From stage I5 the gate classifies the programs with the oracle of the `ir` engine
 (`tests/gate/oracle-ir.tsv`).
+
+**As built (R4).** Plan stage R4 removed the AST engine, so the engine differential
+(`weft-gate engines`, `engines.rs`), its ledger class `engine` (29 entries) and the
+cache `tests/gate/oracle-ast.tsv` are gone. The oracle cache has no engine column now
+(`hash`, `interp`, `verdict`, `detail`, `path`). A program with a body that has no IR
+is `not-runnable` in the cache.
 
 **As built (F8e): references into an enum payload.** The payload of an enum value is in
 place, as the fields of a struct are, but its layout depends on the variant. So the oracle
@@ -8323,6 +8360,12 @@ this order.
   change (OL-NR-flow, OL-R2b-holds, V069, R3RT10). They must keep the `Copy` rule of 6.5:
   a re-entry rebinds a version only if all its places are in the copied frames (J4; the
   MIR `Recopy` broke it).
+  As built (track P stage P1, part 1): only a whole `&T` `User` local that is not
+  linear, `once` or `uniq`, that no closure captures and that has no cell gets versions.
+  A use uses the versions that reach it on the CFG; if none reaches it, all versions
+  count. More than 8 versions of one local fold into one. The J3 variant
+  `resume; u.clear(); &u[0]` stays a false positive: the `handle post` node has the
+  effects of the clause with no order.
 - **The verified kernel** (MIR 7.5): the templates of the reference fragment (`Borrow`,
   `Child`, `Copy`, `Read`, `Write`, `Call`, `MkClosure`, `Invoke`, `Alloc`, `Free`) move
   into `crates/weft-verified/src/factgen.rs`. The fact generator calls them; the link

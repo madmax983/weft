@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use weft_check::{agreement, check_source, Checked};
-use weft_interp::{run_main, run_tests, Engine, RunOptions};
+use weft_interp::{run_main, run_tests, RunOptions};
 use weft_sema::Options;
 use weft_syntax::diag::{Code, Severity};
 use weft_syntax::SourceFile;
@@ -24,21 +24,19 @@ fn ecs_agrees_with_the_spec() {
     assert!(agreement(&c).is_ok(), "checker and spec differ");
 }
 
-/// The IR engine runs the example. The AST compiler is not a target: plan
-/// stage R4 removes it.
+/// The IR engine runs the example.
 #[test]
 fn ecs_contracts_run_on_the_ir_engine() {
     let c = checked();
     for (seed, workers) in [(1, 1), (3, 2), (42, 4), (7, 8)] {
         let opts = RunOptions {
-            engine: Engine::Ir,
             seed,
             workers,
             oracle: true,
             max_steps: Some(5_000_000),
             ..RunOptions::default()
         };
-        let results = run_tests(&c, &opts);
+        let results = run_tests(&c, &opts).expect("the IR engine runs the tests");
         assert_eq!(results.len(), 20);
         for result in results {
             assert!(
@@ -46,10 +44,6 @@ fn ecs_contracts_run_on_the_ir_engine() {
                 "seed {seed} workers {workers}: {}: {:?}",
                 result.name,
                 result.message
-            );
-            assert!(
-                result.outcome.fallback.is_none(),
-                "IR must run without fallback"
             );
         }
     }
@@ -243,7 +237,6 @@ fn the_parallel_demo_matches_on_many_schedules() {
         let out = run_main(
             &c,
             &RunOptions {
-                engine: Engine::Ir,
                 seed,
                 workers,
                 oracle: true,
@@ -252,7 +245,6 @@ fn the_parallel_demo_matches_on_many_schedules() {
             },
         )
         .expect("the ECS demo runs");
-        assert_eq!(out.fallback, None, "IR must run without fallback");
         assert_eq!(
             out.stdout, "entities=64 ticks=10 checksum=12768\n",
             "seed {seed} workers {workers}"

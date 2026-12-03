@@ -29,6 +29,7 @@ EXPECTED=(
     ../../../crates/weft-verified/src/ir_wf.rs
     ../../../crates/weft-verified/src/ir_cells.rs
     ../../../crates/weft-verified/src/ir_temps.rs
+    ../../../crates/weft-verified/src/ir_embed.rs
     ../../borrowing/src/model.rs
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs

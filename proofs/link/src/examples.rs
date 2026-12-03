@@ -1133,4 +1133,30 @@ pub fn ex_temps_ok_not_vacuous() {
     assert(!spec_temps_ok(&bad));
 }
 
+/// A mirror with one node that touches no reference passes the embedding
+/// check, and a mirror whose checker facts miss the use of a `Read` does
+/// not: `spec_embed_ok` is neither always true nor always false.
+pub fn ex_embed_ok_not_vacuous() {
+    use crate::ir_embed::*;
+    let mut nodes: Vec<EmbedNode> = Vec::new();
+    nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
+    let good = EmbedBody { nodes, groups: Vec::new() };
+    assert(spec_node_shape(good.nodes@[0], 1, 0));
+    assert(spec_facts_ok(good.nodes@[0], good.groups@));
+    assert(spec_embed_ok(good));
+    assert(spec_bound_ok(good, |v: int, n: int| false));
+
+    let mut nodes2: Vec<EmbedNode> = Vec::new();
+    nodes2.push(
+        EmbedNode { instr: EmbedInstr::Read { src: 0 }, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() },
+    );
+    let mut groups: Vec<EmbedGroup> = Vec::new();
+    groups.push(EmbedGroup { root: 0, path: Vec::new() });
+    let bad = EmbedBody { nodes: nodes2, groups };
+    assert(spec_uses(bad.nodes@[0].instr, 0));
+    assert(!bad.nodes@[0].uses@.contains(0));
+    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
+    assert(!spec_embed_ok(bad));
+}
+
 } // verus!

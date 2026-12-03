@@ -247,6 +247,10 @@ pub struct Vars {
     /// The temporaries of the borrows of `ByRef` captures
     /// ([`Vars::is_capture_ref`]).
     capture_refs: HashSet<(BodyId, LocalId)>,
+    /// The owner locals whose `S` variable has versions (`docs/ir.md` 9.6,
+    /// track P stage P1): each value of the local gets a variable of its
+    /// own (`super::holders`).
+    versioned: Vec<(BodyId, LocalId)>,
 }
 
 /// The flag `linear` of a value of type `t`, and the type parameters that make it linear in
@@ -605,6 +609,10 @@ impl Vars {
                         linear: generic,
                     },
                 };
+                let plain_ref = matches!(tys.try_get(d.ty), Some(Ty::Ref(_)));
+                if plain_ref && d.kind == LocalKind::User && !linear && !once && !d.props.uniq {
+                    v.versioned.push((bid, l));
+                }
                 v.add(facts, VarKey::S(bid, l), info);
             }
         }
@@ -613,6 +621,33 @@ impl Vars {
         }
         v.relocated(p, tys, facts, comp);
         v.cells(p, tys, facts, comp);
+        // Versions only for a local that no other body of the program
+        // names (through an upvar local) and that no closure captures: the
+        // edges of the facts then show each value of it.
+        let mut shared: HashSet<(BodyId, LocalId)> = HashSet::new();
+        for (bi, b) in p.bodies.iter().enumerate() {
+            let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+            for (i, d) in b.locals.iter().enumerate() {
+                if matches!(d.kind, LocalKind::Upvar(_)) {
+                    let l = LocalId(u32::try_from(i).unwrap_or(u32::MAX));
+                    if let Ok(k) = owner_local(p, bid, l) {
+                        shared.insert(k);
+                    }
+                }
+            }
+        }
+        // A local that a closure captures, in any mode: the closure body
+        // reads and writes it through the environment.
+        for c in &p.closures {
+            for cap in &c.captures {
+                if let Ok(k) = owner_local(p, c.maker, cap.source.local) {
+                    shared.insert(k);
+                }
+            }
+        }
+        let ids = &v.ids;
+        v.versioned
+            .retain(|&(b, l)| !shared.contains(&(b, l)) && !ids.contains_key(&VarKey::C(b, l)));
         v.env_values(p, tys, facts, comp);
         v.capture_refs = capture_refs(p, comp);
         for &bid in comp {
@@ -945,6 +980,11 @@ impl Vars {
                 .collect();
             if let Some(steps) = steps {
                 out.push(((*b, pl.local), steps, *v));
+            }
+        }
+        for &(b, l) in &self.versioned {
+            if let Some(v) = self.ids.get(&VarKey::S(b, l)) {
+                out.push(((b, l), Vec::new(), *v));
             }
         }
         out
