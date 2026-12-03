@@ -2593,7 +2593,7 @@ pub struct RunOf {
     pub held_seen: bool,
     /// The places that the tasks of a callee change and read while code of
     /// a caller runs the value (`Run::during` of the callee, issue #180): the
-    /// body gives the value to that code ([`via_up`]).
+    /// body gives the value to that code (`via_up`).
     pub during: (Vec<PlaceId>, Vec<PlaceId>),
 }
 
