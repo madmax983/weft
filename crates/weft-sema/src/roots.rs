@@ -59,6 +59,21 @@ pub const STORED: u32 = 4 * KIND;
 /// The root of what the closure of a task does at its spawn node.
 pub const TASK: u32 = 5 * KIND;
 
+/// The root of the places that a reference of a callee keeps across a run.
+///
+/// See `Run::kept` (stage ALIASRUN). A change of the value
+/// at the run node that makes such a reference invalid conflicts with it
+/// (W0312).
+pub const KEPT: u32 = 6 * KIND;
+
+/// The root of a change of a function value that makes a [`KEPT`] place
+/// invalid.
+///
+/// It is for a run at the `Main` node of a call (`RunKind::RunShared`), where the change makes a
+/// reference of [`KEPT`] invalid (stage ALIASRUN). The node has no other
+/// `call_mut` of the value.
+pub const KEPT_CHANGE: u32 = 6 * KIND + 1;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +91,9 @@ mod tests {
         }
         assert_eq!(STORED / KIND, 4);
         assert_eq!(TASK / KIND, 5);
+        assert_eq!(KEPT / KIND, 6);
+        assert_eq!(KEPT_CHANGE / KIND, 6);
+        assert_ne!(KEPT, KEPT_CHANGE);
         // The first roots: the old numbers 800 + i, 810 + i, 900 + a and
         // 1000 + c could be equal for two kinds.
         assert_ne!(fn_arg(0), STORED);

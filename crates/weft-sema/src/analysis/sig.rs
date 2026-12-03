@@ -271,6 +271,8 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         via_only: false,
                         via: Vec::new(),
                         handled: std::collections::BTreeSet::new(),
+                        kept: Vec::new(),
+                        by_arg: None,
                     },
                 );
             }
@@ -476,6 +478,8 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 via_only: false,
                 via: Vec::new(),
                 handled: std::collections::BTreeSet::new(),
+                kept: Vec::new(),
+                by_arg: None,
             });
         }
     }
@@ -906,6 +910,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.during.clone(),
         (x.via_only, x.via.clone()),
         x.handled.clone(),
+        (x.kept.len(), x.by_arg.clone()),
     );
     // A must part (plan stage R0z O97B, part 1): an effect that a handler
     // serves around each run of both.
@@ -961,6 +966,26 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         }
     }
     x.args.sort();
+    for a in &r.kept {
+        if !x.kept.contains(a) {
+            x.kept.push(a.clone());
+        }
+    }
+    x.kept.sort();
+    x.by_arg = match (x.by_arg.take(), &r.by_arg) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                for q in more {
+                    if !have.contains(q) {
+                        have.push(q.clone());
+                    }
+                }
+                have.sort();
+            }
+            Some(a)
+        }
+        _ => None,
+    };
     before
         != (
             (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
@@ -974,6 +999,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.during.clone(),
             (x.via_only, x.via.clone()),
             x.handled.clone(),
+            (x.kept.len(), x.by_arg.clone()),
         )
 }
 

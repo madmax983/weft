@@ -1317,3 +1317,16 @@ fn the_ir_pipeline_reads_no_old_signature_and_no_old_fact() {
     }
     assert!(checked >= 6, "{checked} programs in scope");
 }
+
+/// W0704 and W0707 are no longer reported (plan stage R3): `kept_diags`
+/// drops them, so no check gives them.
+#[test]
+fn the_retired_codes_w0704_and_w0707_are_never_kept() {
+    for code in ["W0704", "W0707"] {
+        let Some(c) = weft_syntax::diag::Code::parse(code) else {
+            panic!("{code} parses");
+        };
+        let d = weft_syntax::diag::Diagnostic::error(c, "x", weft_syntax::ast::Span { lo: 0, hi: 0 });
+        assert!(crate::kept_diags(&[d]).is_empty(), "{code}");
+    }
+}

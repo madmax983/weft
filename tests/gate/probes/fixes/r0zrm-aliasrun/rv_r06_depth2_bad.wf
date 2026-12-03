@@ -1,0 +1,4 @@
+// Phase R removal, stage ALIASRUN (bad: a callee keeps a reference across the run of a value that makes it invalid through an aliased place; W0312 at the caller).
+// review: rt07 with the change one value deeper (a captured closure).
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { let a = v.get(0); k(u); print(a) }
+fn main() { let w = [1, 2]; let c = |r: &Vec<u64>| r.clear(); y(&w, &w, |r| c(r)) }

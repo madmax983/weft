@@ -1,0 +1,7 @@
+// Phase R removal, stage ALIASRUN (bad: a callee keeps a reference across the run of a value that makes it invalid through an aliased place; W0312 at the caller).
+fn main() {
+    let w = Vec.new()
+    w.push(1)
+    let c = |v: &Vec<u64>| { let r = &w[0]; v.push(3); print(r) }
+    c(&w)
+}

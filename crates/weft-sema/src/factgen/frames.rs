@@ -3058,7 +3058,7 @@ fn writes_capture_by(p: &Program, c: &weft_ir::ClosureDecl, k: usize, deep: Opti
 /// handler that it performs through, but another function value that it
 /// captures runs with the handlers where that value was made (HENV-SHADOW).
 ///
-/// With `items`, a capture of a local that can only hold one function item
+/// With `items`, a capture of a local that can only hold function items
 /// ([`item_only`]) counts too (issue #148). Such a closure runs the item
 /// with the handlers where the closure was made, so the handler
 /// environment of the closure is not known for HENV-SHADOW: only the
@@ -3107,7 +3107,7 @@ fn plain_closures(
                                         ))
                                     || (items
                                         && decl.is_some_and(|c| !writes_capture_deep(p, c, k, 0))
-                                        && item_source(p, bid, src, 0))
+                                        && item_source(p, tys, sums, bid, src, 0))
                             }
                         })
                     }
@@ -3123,13 +3123,21 @@ fn plain_closures(
 }
 
 /// True if place `src` of body `body`, a capture operand of a new closure,
-/// has one value for its whole life: a function item (issue #148).
+/// can only hold function items that the analysis finds where the closure
+/// is made (issue #148).
 ///
 /// The place is a local ([`item_only`]) or a field `env.k` of the
 /// environment of the closure that `body` is or is in (a `Kept` or `ByMove` capture
 /// that the closure body does not write, whose source has the same
 /// property).
-fn item_source(p: &Program, body: BodyId, src: &weft_ir::Place, depth: usize) -> bool {
+fn item_source(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    body: BodyId,
+    src: &weft_ir::Place,
+    depth: usize,
+) -> bool {
     if depth > COPY_DEPTH {
         return false;
     }
@@ -3138,7 +3146,7 @@ fn item_source(p: &Program, body: BodyId, src: &weft_ir::Place, depth: usize) ->
             .body(body)
             .and_then(|b| b.local(src.local))
             .is_some_and(|d| matches!(d.kind, weft_ir::LocalKind::Env));
-        return !env && item_only(p, (body, src.local), depth);
+        return !env && item_only(p, (tys, sums), (body, src.local), RowOf::Own, depth);
     }
     let [weft_ir::Proj::Field(k)] = src.proj.as_slice() else {
         return false;
@@ -3162,25 +3170,45 @@ fn item_source(p: &Program, body: BodyId, src: &weft_ir::Place, depth: usize) ->
         cap.mode,
         weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByMove
     ) && !writes_capture_deep(p, c, k.index(), 0)
-        && item_source(p, c.maker, &cap.source, depth + 1)
+        && item_source(p, tys, sums, c.maker, &cap.source, depth + 1)
 }
 
-/// True if local `l` of body `body` (also through upvar locals) has one
-/// value for its whole life: a function item (issue #148).
+/// True if local `l` of body `body` (also through upvar locals) can only
+/// hold function items, and each closure that captures it sees only the
+/// values that the local can hold where the closure is made (issue #148).
 ///
-/// The program writes the local one time only, with a function item or
-/// with a copy of a local with the same property. No body takes a
-/// reference to the local, and no closure shares its cell and can write it
-/// (as [`shares_cell`], with [`writes_capture_deep`]). A closure that
-/// captures the local (`Kept` shares the cell) thus sees that item at each
-/// run. A parameter, a result of a terminator, a second write and each
-/// other value give false.
-fn item_only(p: &Program, (body, l): (BodyId, weft_ir::LocalId), depth: usize) -> bool {
+/// Each write of the local is a function item or a copy of a local with
+/// the same property. A body can take a reference to the local, because no
+/// write goes through the whole target of a reference ([`writes_pointee`]).
+/// No closure shares its cell and can write it (as [`shares_cell`], with
+/// [`writes_capture_deep`]). With more than one write, all writes are in
+/// one body and no write comes after a closure that captures the local is
+/// made ([`no_write_after_make`]). A parameter, a result of a terminator
+/// and each other value give false.
+fn item_only(
+    p: &Program,
+    (tys, sums): (&TyTable, &Summaries),
+    (body, l): (BodyId, weft_ir::LocalId),
+    row: RowOf<'_>,
+    depth: usize,
+) -> bool {
     if depth > COPY_DEPTH {
         return false;
     }
     let Ok(owner) = super::alpha::owner_local(p, body, l) else {
         return false;
+    };
+    // The row of the type of the captured local: the closure gets the
+    // capabilities of that row only (`irbuild::caps`). A copy keeps the row
+    // of the first local.
+    let ty = p.body(owner.0).and_then(|b| b.local(owner.1)).map(|d| d.ty);
+    let own_row = match ty.and_then(|t| tys.try_get(t)) {
+        Some(weft_ir::Ty::Fn(f)) => f.row.as_deref(),
+        _ => None,
+    };
+    let row = match row {
+        RowOf::Own => own_row,
+        RowOf::Kept(r) => r,
     };
     let user = p
         .body(owner.0)
@@ -3206,7 +3234,7 @@ fn item_only(p: &Program, (body, l): (BodyId, weft_ir::LocalId), depth: usize) -
     let is_owner = |b: BodyId, q: &weft_ir::Place| {
         super::alpha::owner_local(p, b, q.local).ok() == Some(owner)
     };
-    let mut writes = 0usize;
+    let mut writes = Vec::new();
     for (i, b) in p.bodies.iter().enumerate() {
         let bid = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
         for blk in &b.blocks {
@@ -3214,24 +3242,32 @@ fn item_only(p: &Program, (body, l): (BodyId, weft_ir::LocalId), depth: usize) -
                 let weft_ir::StmtKind::Assign(q, rv) = &s.kind else {
                     continue;
                 };
-                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src)) {
+                if matches!(rv, weft_ir::Rvalue::Ref(src) if is_owner(bid, src))
+                    && writes_pointee(p)
+                {
                     return false;
                 }
                 if !is_owner(bid, q) {
                     continue;
                 }
-                writes += 1;
+                writes.push(bid);
                 let item = q.proj.is_empty()
                     && match rv {
-                        weft_ir::Rvalue::Use(weft_ir::Operand::Const(weft_ir::Const::Fn(..))) => {
-                            true
+                        weft_ir::Rvalue::Use(weft_ir::Operand::Const(weft_ir::Const::Fn(g, _))) => {
+                            item_in_row(tys, sums, *g, row)
                         }
                         weft_ir::Rvalue::Use(
                             weft_ir::Operand::Copy(src) | weft_ir::Operand::Move(src),
-                        ) if src.proj.is_empty() => item_only(p, (bid, src.local), depth + 1),
+                        ) if src.proj.is_empty() => item_only(
+                            p,
+                            (tys, sums),
+                            (bid, src.local),
+                            RowOf::Kept(row),
+                            depth + 1,
+                        ),
                         _ => false,
                     };
-                if !item || writes > 1 {
+                if !item {
                     return false;
                 }
             }
@@ -3240,7 +3276,126 @@ fn item_only(p: &Program, (body, l): (BodyId, weft_ir::LocalId), depth: usize) -
             }
         }
     }
-    writes == 1
+    match writes.as_slice() {
+        [] => false,
+        [_] => true,
+        [w, rest @ ..] => rest.iter().all(|x| x == w) && no_write_after_make(p, *w, &is_owner),
+    }
+}
+
+/// True if no write of a local (`is_owner`, all writes in body `body`) can
+/// come after a closure that captures the local is made (issue #148, a
+/// local with more than one write). The analysis applies the values that
+/// the local can hold where the closure is made, so a later write that the
+/// closure sees (a capture that shares the cell) is not in them. Each such
+/// closure must be made in `body`, and no write can be reached from the
+/// statement that makes it (also through a loop).
+fn no_write_after_make(
+    p: &Program,
+    body: BodyId,
+    is_owner: &dyn Fn(BodyId, &weft_ir::Place) -> bool,
+) -> bool {
+    let Some(b) = p.body(body) else {
+        return false;
+    };
+    let writes_from = |blk: &weft_ir::Block, from: usize| {
+        blk.stmts
+            .iter()
+            .skip(from)
+            .any(|s| matches!(&s.kind, weft_ir::StmtKind::Assign(q, _) if is_owner(body, q)))
+    };
+    // The blocks reachable from the end of `blk` (also `blk` itself through
+    // a loop) have no write.
+    let none_after = |blk: &weft_ir::Block| {
+        let mut seen = vec![false; b.blocks.len()];
+        let mut work = blk.term.kind.successors();
+        while let Some(n) = work.pop() {
+            let (Some(nb), Some(mark)) = (b.blocks.get(n.index()), seen.get_mut(n.index())) else {
+                return false;
+            };
+            if std::mem::replace(mark, true) {
+                continue;
+            }
+            if writes_from(nb, 0) {
+                return false;
+            }
+            work.extend(nb.term.kind.successors());
+        }
+        true
+    };
+    p.closures.iter().enumerate().all(|(cid, c)| {
+        if !c.captures.iter().any(|cap| is_owner(c.maker, &cap.source)) {
+            return true;
+        }
+        c.maker == body
+            && b.blocks.iter().all(|blk| {
+                blk.stmts.iter().enumerate().all(|(si, st)| {
+                    let made = matches!(
+                        &st.kind,
+                        weft_ir::StmtKind::Assign(
+                            _,
+                            weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(id), _),
+                        ) if id.index() == cid
+                    );
+                    !made || (!writes_from(blk, si + 1) && none_after(blk))
+                })
+            })
+    })
+}
+
+/// The row that [`item_only`] checks the items against.
+#[derive(Clone, Copy)]
+enum RowOf<'a> {
+    /// The row of the type of the local itself.
+    Own,
+    /// The row of the type of the captured local that the copies go to
+    /// (`None`: no stated row).
+    Kept(Option<&'a [weft_ir::EffectId]>),
+}
+
+/// True if function item `g` can perform only effects of `row` (a stated
+/// row), or `row` is `None` (no stated row: a closure that runs the value
+/// gets each capability). A local can get an item with more effects than
+/// the row that its type has from its first value, and a closure that
+/// captures the local then has no capability for them (issue #148).
+fn item_in_row(
+    tys: &TyTable,
+    sums: &Summaries,
+    g: weft_ir::FnId,
+    row: Option<&[weft_ir::EffectId]>,
+) -> bool {
+    let Some(row) = row else {
+        return true;
+    };
+    let in_row = |effect: &str| row.iter().any(|&e| identity(tys, e) == Some(effect));
+    // The effects of a value that the item runs: a parameter gets a value
+    // of the code in the closure body (its capabilities come from that
+    // code), so only a run of a value that the item does not know counts.
+    sums.get(g).is_ok_and(|s| {
+        !s.unknown_runs
+            && s.performs.iter().all(|pf| in_row(&pf.effect))
+            && s.aborts.iter().all(|a| match a {
+                Abort::Perform(pf) => in_row(&pf.effect),
+                Abort::Raises => in_row(FAIL) || !tys.effects().iter().any(|d| d.identity == FAIL),
+                Abort::Assert => true,
+            })
+    })
+}
+
+/// True if a statement or a terminator of program `p` writes the whole
+/// target of a reference: its place ends with a `Deref` step. The source
+/// language has no such write (an assignment `r = v` to a reference `r`
+/// writes `r`), but the check does not depend on this.
+fn writes_pointee(p: &Program) -> bool {
+    let whole = |q: &weft_ir::Place| matches!(q.proj.last(), Some(weft_ir::Proj::Deref(_)));
+    p.bodies.iter().any(|b| {
+        b.blocks.iter().any(|blk| {
+            blk.stmts.iter().any(|s| match &s.kind {
+                weft_ir::StmtKind::Assign(q, _) => whole(q),
+                _ => false,
+            }) || term_dest(&blk.term.kind).is_some_and(whole)
+        })
+    })
 }
 
 /// True if local `l` of body `body` is a parameter of a function or a

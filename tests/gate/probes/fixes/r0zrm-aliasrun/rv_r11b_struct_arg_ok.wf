@@ -1,0 +1,5 @@
+// Phase R removal, stage ALIASRUN (clean: the twin of a bad probe; no change of the value makes a kept reference invalid).
+// review: r11 where the value gets the other field: clean.
+struct P { a: Vec<u64>, b: Vec<u64> }
+fn y(v: &Vec<u64>, p: &P, k: fn(&Vec<u64>)) { let x = v.get(0); k(&p.a); print(x) }
+fn main() { let p = P { a: [1], b: [1, 2] }; y(&p.b, &p, |r| r.clear()) }

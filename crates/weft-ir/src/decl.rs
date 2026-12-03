@@ -44,6 +44,29 @@ pub struct Program {
     /// closure runs of the fact generator has them. Sorted, with no id two
     /// times.
     pub unrun: Vec<ClosureId>,
+    /// The calls of function items that got a copy of the callee body (issue
+    /// #166, `docs/ir.md` 6.1). The block of the call now goes to the copy.
+    /// Only a program with the copies of the fact generator has them.
+    pub copied_calls: Vec<CopiedCall>,
+}
+
+/// A call of a function item that got a copy of the callee body (issue #166,
+/// `docs/ir.md` 6.1).
+///
+/// The terminator of block [`CopiedCall::block`] of body [`CopiedCall::body`]
+/// was [`CopiedCall::call`]. It is now a `Goto` to the entry of the copy. The
+/// copy has the code of the callee, but the checks of the call against the
+/// callee stay at the call: the callee is a unit of its own, and it does not
+/// see that two of its arguments overlap (W0312). The fact generator gives the
+/// `Goto` the alias check of the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopiedCall {
+    /// The body of the call.
+    pub body: BodyId,
+    /// The block of the call.
+    pub block: BlockId,
+    /// The terminator of the call before the copy: a `Call` of a function item.
+    pub call: crate::TermKind,
 }
 
 /// A handled body with a resume point of a clause (plan stage R0z Z4 Part B,
@@ -384,6 +407,14 @@ impl Program {
     /// handled body has a resume point of a clause.
     pub fn resume_handle(&self, h: crate::HandlerId) -> Option<&ResumeHandle> {
         self.resume_handles.iter().find(|r| r.handler == h)
+    }
+
+    /// Returns the copied call at the terminator of block `b` of body `body`
+    /// (issue #166), if one is there.
+    pub fn copied_call_at(&self, body: BodyId, b: BlockId) -> Option<&CopiedCall> {
+        self.copied_calls
+            .iter()
+            .find(|r| r.body == body && r.block == b)
     }
 
     /// Returns the dispatch of block `b` of body `body` (plan stage R0z Z6): a
