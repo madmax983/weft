@@ -672,6 +672,16 @@ fn runs_of(
                 })
                 .collect()
         });
+        let held_by_arg: Option<Vec<Vec<IPlace>>> = r.held_by_arg.as_ref().map(|ps| {
+            ps.iter()
+                .map(|q| {
+                    let mut v: Vec<IPlace> = q.iter().filter_map(|&x| place(x)).collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                })
+                .collect()
+        });
         // A value that the body gives to code of a caller (stage R0e fix 3):
         // one argument that two blocks give is a second run of the value.
         let via: Vec<super::summary::Via> = r
@@ -724,6 +734,9 @@ fn runs_of(
             },
             kept,
             by_arg,
+            ret_changed: r.ret_changed && !r.result,
+            ret_read: r.ret_read && !r.result,
+            held_by_arg,
         };
         // A second run node of the value runs it again.
         if let Some(x) = out
