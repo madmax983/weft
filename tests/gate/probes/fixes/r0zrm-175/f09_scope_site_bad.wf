@@ -1,0 +1,11 @@
+// #175: one site in the maker gets a copy; the site in a scope body is the
+// one use left, and gets an S-multi seed. That site writes `w`.
+fn main() / async {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) }
+    c(|| k.push(1), || print(1))
+    scope { s =>
+        c(|| print(2), || w.push(2))
+    }
+}

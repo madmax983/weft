@@ -350,6 +350,31 @@ pub fn run_main_weak_copied(
     })
 }
 
+/// [`run_main_copied`] on the program with the site copies of issue #175.
+///
+/// The program is that of `weft_sema::factgen::site_view`: the program that
+/// the fact generator takes for a closure with two parameters that hold
+/// function values and more than one run. With no such copy, it runs the
+/// program as it is.
+pub fn run_main_site_copied(
+    checked: &Checked,
+    opts: &RunOptions,
+) -> Result<RunOutcome, RuntimeError> {
+    weft_sema::on_large_stack(|| {
+        let analysis = &checked.analysis;
+        let (prog, sigs) = (&analysis.program, analysis.sigs.as_slice());
+        let built = weft_sema::factgen::site_view(analysis, weft_sema::irbuild::build(analysis));
+        let rt = match compile_ir::compile_ir(prog, &built) {
+            Ok(code) => Runtime::with_code(prog, sigs, stealable_spans(checked), code),
+            Err(f) => {
+                let rt = Runtime::new(prog, sigs, stealable_spans(checked), &exports(analysis));
+                return with_fallback(run_main_with(&rt, opts), Some(f.to_string()));
+            }
+        };
+        with_fallback(run_main_with(&rt, opts), None)
+    })
+}
+
 /// Runs `fn main` of an analysis that the checker did not see. No task is
 /// stealable. The run is on a large stack ([`weft_sema::on_large_stack`]).
 pub fn run_analysis_main(

@@ -16,7 +16,8 @@
 //! have a test of their own, with the probes of `fixes/r0kc` and `fixes/r0g`.
 //! The copies of the closure runs (plan stage R0z C16,
 //! `instantiate_weak_runs`) have a test of their own, with the probes of
-//! `fixes/r0zc16`.
+//! `fixes/r0zc16`, and so do the site copies of issue #175
+//! (`instantiate_sites`), with the probes of `fixes/r0zrm-175`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
@@ -24,7 +25,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use weft_check::check_source;
-use weft_interp::{run_main, run_main_copied, run_main_weak_copied, RunOptions, RuntimeError};
+use weft_interp::{
+    run_main, run_main_copied, run_main_site_copied, run_main_weak_copied, RunOptions, RuntimeError,
+};
 use weft_sema::Options;
 
 /// The probes of the stages that the copies are for, and the files in
@@ -393,4 +396,44 @@ fn the_part_view_does_not_change_the_runs() {
         assert_eq!(a, b, "{name}: the run of the part view differs");
     }
     assert!(copied >= 24, "only {copied} probes have the part view");
+}
+
+/// The site copies of issue #175 (`instantiate_sites`, the program of
+/// `weft_sema::factgen::site_view`) do not change what a program does. Each
+/// probe of `fixes/r0zrm-175` runs with the same output and the same fault
+/// as the program of the builder.
+#[test]
+fn the_site_copies_do_not_change_the_runs() {
+    let opts = RunOptions {
+        oracle: true,
+        workers: 1,
+        max_steps: Some(5_000_000),
+        ..RunOptions::default()
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/gate/probes/fixes/r0zrm-175");
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    let mut copied = 0;
+    for p in paths {
+        let src = fs::read_to_string(&p).unwrap();
+        let name = p.display().to_string();
+        let c = check_source(&name, &src, Options::default());
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let site = weft_sema::factgen::site_view(&c.analysis, built.clone());
+        let print =
+            |b: &weft_sema::irbuild::Built| weft_ir::print::print_program(&b.program, &b.tys);
+        if print(&site) == print(&built) {
+            continue;
+        }
+        copied += 1;
+        let a = seen(run_main(&c, &opts));
+        let b = seen(run_main_site_copied(&c, &opts));
+        assert_eq!(a, b, "{name}: the run of the copy differs");
+    }
+    assert!(copied >= 12, "only {copied} probes have site copies");
 }

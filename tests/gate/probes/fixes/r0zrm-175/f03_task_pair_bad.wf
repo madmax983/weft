@@ -1,0 +1,14 @@
+// #175: the second site runs two writes of `w` at the same time.
+fn main() / async {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| {
+        scope { s =>
+            let t = s.spawn(x)
+            y()
+            t.join()
+        }
+    }
+    c(|| w.push(1), || k.push(1))
+    c(|| w.push(2), || w.push(3))
+}
