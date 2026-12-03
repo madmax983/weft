@@ -389,7 +389,7 @@ fn all_terms() -> Vec<TermKind> {
 /// phase at the end of an abort to a handler.
 #[test]
 fn the_phases_of_each_terminator_follow_ir_6_2() {
-    use Phase::{AbortValue, Exit, FrameEnd, Landing, Main, Post, Ret};
+    use Phase::{AbortValue, Exit, FrameEnd, Landing, Main, Post, PostValue, Ret};
     let mut seen = Vec::new();
     for t in all_terms() {
         let name = nodes::term_name(&t);
@@ -418,7 +418,7 @@ fn the_phases_of_each_terminator_follow_ir_6_2() {
                 assert_eq!(normal, v, "{name}: normal path");
                 (&[Main, Ret], &[Main], &[Main, AbortValue], &[])
             }
-            "handle" => (&[Main, Exit, Post], &[Main], &[Main], &[Landing]),
+            "handle" => (&[Main, Exit, Post, PostValue], &[Main], &[Main], &[Landing]),
             "scope" => (&[Main, Exit, FrameEnd], &[Main], &[Main], &[]),
             "scope wait" => (&[Main], &[Main], &[Main, AbortValue], &[]),
             "assert" => (&[Main], &[Main], &[Main], &[]),
@@ -1507,6 +1507,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // later `resume` of a `multi` clause runs the handled body again
         // there: the values outside it are spared (plan stage F16).
         "handle post" => (&CLAUSE_PART, &[]),
+        // `PostValue` (issue #198): the value of the `handle` binds again
+        // after the code of the clauses after `resume`.
+        "handle post value" => (&["cfg_edge", "rebound_at"], &[]),
         // The `Copy` node of a node that a `multi` resume runs again (plan
         // stage F16): the locals of the copied frames get new values, a call
         // runs the code of its callee after the perform again, and the
