@@ -6606,6 +6606,17 @@ the interpreter read them; W0701 comes from them, with the text of the old lower
 `weft-gate sigdiff` compares them with the old ones on each program in scope; each
 difference needs a ledger entry of class `sig`.
 
+Issue #187: an effect that a body has in its row only because a closure that it gives
+back or stores performs it (`summarize::made_effects`) is a row-only effect
+(`Inferred::performed`, `Summary::row_only`). The row and `to_effect_sig` keep it. But a
+call of the function does not perform it: the summary has no abort and no `multi` for
+it, and lends no place for it. At the call node `apply::main` gives `escapes_at` for the
+row, and notes the node in `Handlers::row_only_at`. A local handler of the effect
+handles it there for the row (`handlers::row_only_handled` removes the `escapes_at`), but
+no clause runs at the node: the run node of the closure runs the clause. The summary of
+the caller does not count such a node as a perform, so the effect stays row-only through
+a function that gives the closure on.
+
 As built (plan stage R0i, part a): the `ir` pipeline reads no part of the old inference
 and no fact of the old lowering, but the exports of a body with no IR
 (`factgen::exports::copy_old`, plan stage R4). The parts:

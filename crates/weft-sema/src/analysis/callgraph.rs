@@ -553,6 +553,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 lends: &e.own_lends,
                                 cap_performs: &[],
                                 cap_callers: &[],
+                                row_only_at: &e.row_only_at,
                                 joins: &e.joins,
                                 abort_joins: &e.abort_joins,
                                 then_runs: &e.then_runs,

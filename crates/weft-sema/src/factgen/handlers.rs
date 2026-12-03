@@ -739,6 +739,41 @@ fn spares(em: &Em<'_>, body: BodyId, t: &TermKind) -> Option<Vec<BodyId>> {
     Some(out)
 }
 
+/// The effects that the callee of call `t` has only in its row (issue #187,
+/// `Summary::row_only`) and that a local handler handles.
+///
+/// The effect does not leave the function at the node, as for a perform
+/// that the handler serves. But no clause runs there and the node does not
+/// abort through it: the closure that performs it runs later, and its run
+/// node runs the clause.
+fn row_only_handled(em: &mut Em<'_>, nodes: &CallNodes, t: &TermKind) {
+    let n = nodes.main;
+    let TermKind::Call {
+        caps: weft_ir::CapArgs::Lexical(env),
+        ..
+    } = t
+    else {
+        return;
+    };
+    let effects: Vec<String> = em
+        .hx
+        .row_only_at
+        .iter()
+        .filter(|(x, _)| *x == n)
+        .map(|(_, e)| e.clone())
+        .collect();
+    for e in effects {
+        let handled = matches!(
+            super::frames::resolve(em.p, em.tys, *env, &e, true),
+            super::frames::Dest::Handler { .. }
+        );
+        if handled {
+            let at = |x: &NodeId| *x == n || Some(*x) == nodes.ret;
+            em.facts.escapes_at.retain(|(x, f)| !at(x) || *f != e);
+        }
+    }
+}
+
 /// A call that runs clauses of local handlers (plan stages F14, F15).
 ///
 /// Its `Main` node performs through the capability of each handler
@@ -774,6 +809,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
             em.facts.reads_at.push((n, q));
         }
     }
+    row_only_handled(em, nodes, t);
     let hs = clause::run_handlers(&em.cx(), body, block, t);
     // A node that a `multi` resume runs again (its `Copy` node goes on at
     // `Ret`): the callee runs again from the operation that resumed, and
@@ -790,7 +826,6 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     let ops = super::frames::call_row_ops(em.p, em.tys, body, t);
     for h in hs {
         let (_, cap) = ids(em, h);
-        em.facts.performs_at.push((n, cap));
         // The effect of the handler does not leave the function there: the
         // local handler handles it (W0702, W0805).
         let effect =
@@ -798,6 +833,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
                 .get(h.index())
                 .and_then(|d| em.tys.effects().get(d.effect.index()))
                 .map(|e| e.identity.clone());
+        em.facts.performs_at.push((n, cap));
         if let Some(e) = effect {
             // A handler with no clause for an operation passes it on (stage
             // R0d): to a caller (the effect leaves the function), or out of
