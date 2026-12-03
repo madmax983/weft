@@ -1,0 +1,20 @@
+// Issue #187 (ok): `mk` gives back a closure that writes its capture `r.n` and
+// performs `run`. The call of `mk` performs nothing: the effect is only in the row
+// of `mk`. The clause runs at the run of `c`, not at the call. No error (the IR
+// gave a false W0312 at the call).
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn noop() {}
+fn mk(r: &Bx) -> fn(&i64) / Run { |m: &i64| { r.n = 7
+    run(noop)
+    print(m) } }
+fn outer() {
+    let a = Bx { n: 2 }
+    let z = 3
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = mk(&a)
+        c(&z)
+    }
+}
+fn main() { outer() }

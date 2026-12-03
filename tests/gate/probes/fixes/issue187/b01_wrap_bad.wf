@@ -1,0 +1,19 @@
+// Issue #187 (bad): `wrap` gives back the closure of `mk`. The row-only effect
+// passes through `wrap`, and the run of `c` still gets W0312.
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn mk(r: &Bx) -> fn(&i64) / Run { |m: &i64| { r.n = 7
+    run(|| print(0))
+    print(m) } }
+fn wrap(r: &Bx) -> fn(&i64) / Run { mk(r) }
+fn outer() {
+    let a = Bx { n: 2 }
+    let z = 1
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let c = wrap(&a)
+        c(&z)
+        c(&a.n) //~ W0312
+    }
+}
+fn main() { outer() }
