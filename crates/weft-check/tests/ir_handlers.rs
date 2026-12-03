@@ -86,7 +86,9 @@ fn check(name: &str) {
 
 /// M1: the clause changes a place after `resume`, and the value of the
 /// handled body points into it (`Post` applies the `post` part). The clause
-/// reads the resume result after the change too.
+/// reads the resume result after the change: W0301 there. The value of the
+/// `handle` binds again after `Post` (issue #198), so the use of `r` after
+/// the `handle` is not a second error.
 #[test]
 fn a_change_after_resume_invalidates_the_value_of_the_handled_body() {
     check("m1_post_resume.wf");

@@ -1,6 +1,7 @@
 // M1 (plan stage F14): the clause changes `v` after `resume`, and the value of
 // the handled body points into `v`. The clause value `x` is the value of the
-// body: the clause reads it after the change.
+// body: the clause reads it after the change. The value of the `handle` binds
+// after the clause code (issue #198), so the error is at `x` only.
 effect Tick { fn tick() }
 
 fn main() {
@@ -16,5 +17,5 @@ fn main() {
         tick()
         &v[0]
     }
-    print(r) //~ W0301
+    print(r)
 }
