@@ -11613,27 +11613,3 @@ reason = "issue #159: clean twins. In a01, a02 and a12_frame_write_ok the two ta
 signed_by = "review agent, stage R0zrm 159 (independent): I read each program and judge it clean. In a01, a02 and a12_ok the two tasks of `h` only read. In a04 and a12_one_task `h` spawns one task. In a05 `h` runs the closure in sequence and starts no task. The oracle is clean on 9/9 runs each (seeds 1-3 x workers 1-3). The old pipeline's W0403/W0405 come from the worst-way modular view of `f` and `h` in `y`, so they are false positives for these whole programs. The new IR pipeline accepts all six, and it rejects every bad twin."
 stage = "R0zrm 159"
 
-[[entry]]
-class = "sig"
-parts = ["passthrough", "lent", "tasks", "task_runs", "pins", "repeats"]
-files = [
-    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a01_param_ref_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a03_held_depth1_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a04_one_task_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a05_seq_runs_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a06_ref_copy_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a07_two_levels_read_after_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a08_three_levels_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a09_local_closure_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a10_own_vec_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a11_main_inline_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_bad.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_ok.wf",
-    "tests/gate/probes/fixes/r0zrm-159/a12_frame_write_one_task_ok.wf",
-    "tests/programs/250_twin_tasks_frame.wf",
-]
-reason = "issue #159: passthrough, lent, tasks, task_runs, repeats: the old parts for the function values of a body (as the `sig` entry of stage F13 for each file); the `ir` summary has them in `runs`. pins: the old inference pins a function that gives a closure to code of a caller that can run it as a task; the part `pins` of the IR counts no task that runs only code of a caller (class F19-SIG-PINS, `summarize::task_pins`). The callers check the tasks with the values that they give"
-stage = "R0zrm 159"
