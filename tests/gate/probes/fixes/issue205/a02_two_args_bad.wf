@@ -1,0 +1,12 @@
+// Issue #205 (bad): `d` is a copy of `c`, and `d` is an argument of two
+// calls. Each argument use gets its own copy of `c` (issue #184). The
+// second call gives `x` a push of `w` while `r` points into `w[]`: W0301.
+fn mid(g: fn(fn(), fn()), f: fn()) { g(f, || print(0)) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) } //~ W0301
+    let d = c
+    mid(d, || k.push(2))
+    mid(d, || w.push(2))
+}

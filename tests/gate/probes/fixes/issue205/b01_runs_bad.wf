@@ -1,0 +1,11 @@
+// Issue #205 (bad): `d` is a copy of `c`, and `d` runs at two calls. The
+// second run gives `y` a push of `w` while `r` points into `w[]`: W0301 in
+// the body of `c` (before #205, W0312 at the call).
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) } //~ W0301
+    let d = c
+    d(|| k.push(1), || print(1))
+    d(|| print(2), || w.push(2))
+}

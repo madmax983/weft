@@ -1,0 +1,10 @@
+// Issue #205 (ok): as c01_one_fn_param_bad, but the value changes another
+// vector. Clean.
+fn mid(g: fn(fn()), f: fn()) { g(f) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn()| { let r = &w[0]; x(); print(r) }
+    let d = c
+    mid(d, || k.push(2))
+}

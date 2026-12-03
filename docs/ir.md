@@ -4427,7 +4427,7 @@ As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i
   left, it gets an S-via or an S-multi seed: with one use, the join is the values of that
   use. The callee temporary of a copied call keeps its copy and a `Mention` and has no
   use, so `seeds::uses_in` lets it pass. A diagnostic in the copied code points into the
-  closure body, not at the call. Gap: a copy into a user local (`let d = c`).
+  closure body, not at the call.
 - Argument splits (issue #184; probes `tests/gate/probes/fixes/issue184/`). Two or more
   uses that are arguments of calls (`mid(c, f); mid(c, g)`) get no copy, and the S-multi
   seed would pair values that no one call gives. `seeds::split_arg_uses` gives each
@@ -4439,6 +4439,12 @@ As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i
   there. Only a plain closure with no body inside it, and only `ByRef` and `Cap`
   captures. `factgen::site_view` takes the split program (with its site copies) only if
   its facts are full.
+- Copies into a user local (issue #205; probes `tests/gate/probes/fixes/issue205/`). A
+  user local whose one write is a copy of the closure local (`let d = c`, also a chain
+  `let e = d`) is an alias: `seeds::uses_from` counts its uses as uses of the closure.
+  The site copies, the seeds and the argument splits (`split_plan` reads the alias at
+  the use) then see each use. An alias with an upvar local, a copy region, or a second
+  write gives no seed, as before.
 - The upvar test of the seeds (`seeds::upvar_names`) looks only at the bodies whose parent
   is the maker. An upvar local is the cell of a local of the parent body, so a body
   deeper in the maker names the local through a body with the maker as parent. Before,
