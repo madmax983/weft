@@ -129,6 +129,12 @@ pub proof fn progress(prog: Prog, s: State)
                 assert(step_return(prog, s, do_return(s)));
                 assert(step(prog, s, do_return(s)));
             },
+            Instr::Goto { targets } => {
+                assert(targets.len() > 0);
+                let s2 = do_goto(s, targets[0]);
+                assert(step_goto(prog, s, s2));
+                assert(step(prog, s, s2));
+            },
         }
     }
 }

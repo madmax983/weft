@@ -11290,6 +11290,34 @@ P6 as built: the effects model has the static unwind order and moves into calls
 `example_move_is_error`, `example_move_trace`, `example_unwind_order`. New mutation rows:
 effects `mv1` to `mv5` and `order`, link `l9`. Effects 144 verified, link 362.
 
+P7 as built (part 1, the CFG lift): `Instr::Goto { targets }` in
+`proofs/effects/src/model.rs`; the checker states are an annotation (`ann_ok`,
+`flows`, `the_anns` in `checker.rs`): `env` and `lin` equal on each edge, `k` the
+conjunction, and a new field `kmay`, the disjunction, for the multi rule (the
+conjunction alone lets a `multi` operation copy a fresh `once` continuation after a
+join; mutation `j4`). `inv_a` and `inv_b` hold over `Goto` (`lemma_a_goto`,
+`lemma_b_goto`); `k_sync` is now "`k` implies fresh, fresh implies `kmay`".
+`src/line.rs` gives the one annotation of a straight-line block (`ss_line`), so the old
+guards keep their proofs. New guards: `example_join_checks`,
+`example_join_resume_rejected`. Mutations `j1` to `j4`. Effects 155 verified.
+
+P7 open (L4): no link to the facts yet. L4 needs, in the pattern of P4: (1) a mirror of
+the effects fragment of a body in `crates/weft-verified` (one instruction for each fact
+node that acquires, consumes or moves a linear value, calls with capability arguments,
+handles, performs, resumes or returns, and `Goto` for the CFG edges; slots in the order
+of the unwind chain, `ir §9.5`; the signatures `caps`, `rets`, `kmode`, `lins`); (2) an
+exec check of the mirror against the facts with a spec, and a theorem in
+`proofs/link` that acceptance of W0601, W0602, W0501 and W0503 on those facts gives
+`ann_ok` for an annotation built from them (`lin` from `live_linear`, `k` and `kmay`
+from `moved` of the continuation), so `check(embed_eff(program))`; (3) the glue in
+`factgen` and a corpus test with the coverage of the fragment (no tasks, no closure
+values). One difference must close first: W0503 counts a `once` continuation only while
+it is live, but the model counts a fresh one also when it is dead. The probe
+`handle Ask { fn ask() { if choose() { 1 } else { 2 } } }` in a `multi` handler of
+`choose` passes `weft check`, and the model rejects its embedding (`err_dup`; the run
+aborts the body once, so no double abort shows). Either the model treats a dead fresh
+`once` continuation as clean, or W0503 also counts it.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

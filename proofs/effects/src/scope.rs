@@ -564,7 +564,7 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
         st.last() is Code,
         cf_ok(prog, s, f2),
         same_set(f2.env, st.last()->Code_0.env),
-        forall|h: HId| #[trigger] up_has(prog, f2, h) ==> st.last()->Code_0.env.contains(h),
+        ext.len() > 0 ==> forall|h: HId| #[trigger] up_has(prog, f2, h) ==> st.last()->Code_0.env.contains(h),
         ext_ok(prog, s, f2, ext),
     ensures
         stack_seq_ok(prog, s, st.update(st.len() - 1, Frame::Code(f2)) + ext),

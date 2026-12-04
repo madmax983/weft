@@ -8377,6 +8377,13 @@ Changes of the model:
    equal on each edge (it is static), `lin` equal on each edge (W0601 rejects a
    difference), `k` the conjunction (a `once` continuation that one path resumed is not
    usable after the join). The lift is the B1 argument (`lemma_inv_sub`).
+   As built (track P stage P7, part 1): `Instr::Goto { targets }` gives a block a CFG.
+   The checker states are an annotation (`ann_ok`): `entry` at pc 0, `post` (equal)
+   after an instruction other than `Goto`, and `flows` on each edge of a `Goto`. The
+   conjunction alone is not sound for the multi rule: after a join, a `once`
+   continuation that one path did not resume is fresh on that path, and a `multi`
+   operation then copies it. So `SS` has a fourth field `kmay` (the disjunction), and
+   the multi rule uses it.
 
 What does not change: the order of a clause frame and its fresh continuation. The IR
 takes the order of the model (`UnwindKont` first, `step_unwind_drop` before

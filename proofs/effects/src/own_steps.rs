@@ -21,6 +21,7 @@ pub open spec fn same_hold(prog: Prog, f: CFrame, f2: CFrame) -> bool {
     &&& code_ok(prog, f2)
     &&& ss_of(prog, f2).lin == ss_of(prog, f).lin
     &&& ss_of(prog, f2).k == ss_of(prog, f).k
+    &&& ss_of(prog, f2).kmay == ss_of(prog, f).kmay
 }
 
 /// `s2` keeps the resources of `f` live with the same flags, and keeps the
@@ -886,6 +887,40 @@ pub proof fn lemma_b_call(prog: Prog, s: State, s2: State)
     }
 }
 
+/// `inv_b` survives `goto`: only the pc of the top frame changes. `lin` is
+/// the same at the target, `k` can only be lost, and `kmay` only gained.
+pub proof fn lemma_b_goto(prog: Prog, s: State, s2: State)
+    requires
+        check(prog),
+        inv_a(prog, s),
+        inv_b(prog, s),
+        step_goto(prog, s, s2),
+    ensures
+        inv_b(prog, s2),
+{
+    let f = tf(s);
+    let t = (s.stack.len() - 1) as nat;
+    let p0 = Pos::Stk(t);
+    lemma_top_ok(prog, s);
+    lemma_instr_ok(prog, f);
+    let targets = instr_at(prog, f)->Goto_targets;
+    let i = choose|i: int| 0 <= i < targets.len() && s2 == do_goto(s, #[trigger] targets[i]);
+    let f2 = CFrame { pc: targets[i], ..f };
+    assert(targets[i] < prog.blocks[f.block].code.len());
+    assert(flows(ss_of(prog, f), ss_of(prog, f2)));
+    assert(s2.stack[t as int] == Frame::Code(f2));
+    assert(ocode(s, p0));
+    assert(pos_ok(prog, s, p0));
+    lemma_top_positions(s, s2, 0);
+    assert(frame_good(prog, s2, f2, true, false));
+    assert(local_res_ok(s, s2, f, f2));
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && p != p0 implies (ocode(s, p) && cf_at(s2, p) == cf_at(
+        s,
+        p,
+    )) || empty_new(prog, s2, p) by {}
+    lemma_b_local(prog, s, s2, p0);
+}
+
 /// `inv_b` survives `handle`.
 pub proof fn lemma_b_handle(prog: Prog, s: State, s2: State)
     requires
@@ -1503,9 +1538,10 @@ pub proof fn lemma_many_clean(prog: Prog, s: State, s2: State, g: CFrame)
         if !s.konts[kid].multi {
             assert(sig_of(prog, g).kmode != Some(Mode::Multi));
             assert(sig_of(prog, g).kmode == Some(Mode::Once));
-            assert(!ss_of(prog, g).k);
+            assert(!ss_of(prog, g).kmay);
             assert(k_sync(prog, s, g));
             assert(s.konts[kid].used);
+            assert(!ss_of(prog, g).k);
         }
     }
 }
@@ -1899,6 +1935,8 @@ pub proof fn lemma_b_step(prog: Prog, s: State, s2: State)
         lemma_b_unwind_pop(prog, s, s2);
     } else if step_unwind_drop(s, s2) {
         lemma_b_unwind_drop(prog, s, s2);
+    } else if step_goto(prog, s, s2) {
+        lemma_b_goto(prog, s, s2);
     } else {
         lemma_b_unwind_abort(prog, s, s2);
     }

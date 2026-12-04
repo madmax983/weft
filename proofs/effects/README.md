@@ -5,7 +5,7 @@ A formal model of Weft's algebraic effects (lexical handlers, capability passing
 [Verus](https://github.com/verus-lang/verus) proof that the effect checker is sound.
 
 ```
-verification results:: 144 verified, 0 errors     (~15 s)
+verification results:: 155 verified, 0 errors     (~20 s)
 ```
 
 No `assume`, `admit`, `external_body` or extra axioms. Every theorem quantifies over
@@ -31,7 +31,9 @@ all executions of all checked programs.
 A small first-order abstract machine.
 
 * **Program.** A map from block ids to blocks. A block has a signature and a
-  straight-line instruction sequence. An effect is a sequence of operations, each
+  sequence of instructions. Each instruction goes on to the next one, except `Goto`,
+  which jumps to one of its targets in the block (a CFG: a branch, a join, a loop;
+  track P stage P7). An effect is a sequence of operations, each
   `Once` or `Multi`.
 * **Signature.** `caps`: the effect of each capability parameter (the effect row).
   `rets`: the capability parameters that the block returns, as closures that capture
@@ -39,7 +41,7 @@ A small first-order abstract machine.
   `lins`: the linear parameters, each with the `on abort` flag of its type. A call
   moves parameter `j` into slot `j` of the callee.
 * **Instructions.** `Acquire{slot, on_abort}`, `Consume{slot}`, `Call{block, caps, moves}`,
-  `Handle{eff, clauses, body}`, `Perform{cap, op}`, `Resume`, `Return`.
+  `Handle{eff, clauses, body}`, `Perform{cap, op}`, `Resume`, `Return`, `Goto{targets}`.
 * **State.** A stack of frames. A code frame has a block, a pc, a capability
   environment `env` (handler ids), linear `slots` (slot to resource id), and, for a
   clause, a continuation id `k`. A handler frame holds a handler id. The state also has
@@ -95,16 +97,32 @@ disjunction.
 | `err_unwind_dead` | the unwinder finds a resource that is not live (E3, E5) |
 | `err_no_on_abort` | the unwinder must abort a value whose type has no `on abort` (E3) |
 | `err_dup` | a live linear resource is in two slots, or a fresh `once` continuation is in two frames, of frames that can still run (stack, pending, fresh `once` and all `multi` continuations) (E5) |
-| `err_malformed` | missing block, callee, body or clause; capability index out of range |
+| `err_malformed` | missing block, callee, body or clause; capability index out of range; a `Goto` with no target |
 
 `progress` proves that a state that is not final and not an error always has a next
 state. So no error hides as a missing step.
 
 ## The checker (`src/checker.rs`)
 
-The checker walks each block once. Its state at each pc (`SS`) holds the effect of
+The checker gives each pc of a block a state (`SS`). The state holds the effect of
 each capability in scope (`env`), the live linear slots with their `on abort` flags
-(`lin`), and whether the continuation is usable (`k`).
+(`lin`), whether the continuation is usable on each path (`k`), and whether it can be
+unused on some path (`kmay`).
+
+The states of a block are an annotation (`ann_ok`, track P stage P7). The state at pc 0
+is `entry`. An instruction other than `Goto` gives the state of the next pc with
+`post` (equal). A `Goto` flows into each target (`flows`): `env` and `lin` are equal
+on each edge (W0601 rejects a difference), `k` at the target is at most the
+conjunction of the edges, and `kmay` is at least their disjunction. `check` uses the
+annotation `the_anns` (one that keeps the rules, if one exists). A block with no
+`Goto` has one annotation, `ss_line`, the states before P7 (`src/line.rs`).
+
+`kmay` is new in P7. The conjunction alone (`docs/ir.md` 9.5, change 3) is not
+sound for the multi rule: a clause that resumes on one path only has `k` false after
+the join, but on the other path its `once` continuation is fresh. A `multi` operation
+after the join copies the clause frame with a fresh `once` continuation (`err_dup`).
+So the multi rule uses `kmay` (mutation `j4`), and `k_sync` in `inv_b` says: `k`
+implies fresh, and fresh implies `kmay`.
 
 | Weft rule | Checker clause in `instr_ok` |
 | --- | --- |
@@ -257,6 +275,7 @@ Each guard is a verified lemma.
 | E3 | `example_ok_checks`, `example_lex_checks` (abort path) | `example_no_abort_rejected`, `example_no_abort_is_error`: a value with no `on abort` is live across a perform whose clause drops the continuation; 5 states to `err_no_on_abort`. `example_leak_rejected`, `example_leak_is_error`: `err_leak` | `example_hypotheses_satisfiable`, `example_lexical` |
 | E4 | `example_lex_checks` | `example_escape_rejected`, `example_escape_is_error`: the body returns its own capability; 4 states to `err_dead_cap` | `example_lexical` |
 | E5 | `example_multi_ok_checks` | `example_multi_rejected`, `example_multi_is_error`: a linear value is live across a `multi` perform; after the first resume it is duplicated (`err_dup`), and the second resume consumes it again; 9 states to `err_consumed_twice` | `example_multi_ok` |
+| E2, join (P7) | `example_join_checks` | `example_join_resume_rejected`: a clause resumes on one path, joins, and resumes again; no annotation has `k` at the second resume | none (the E2 trace above) |
 | E3, moves (P6) | `example_move_checks` | `example_move_rejected`, `example_move_is_error`: `main` moves `x` into `f`, `f` consumes it, then `main` consumes `x` again; 5 states to `err_use_moved` | `example_move_trace` |
 
 * `example_hypotheses_satisfiable`: a full 10-state execution of the accepted program
@@ -272,6 +291,10 @@ Each guard is a verified lemma.
   linear value into a call. The callee consumes it, and the run ends.
 * `example_unwind_order`: slot 0 holds the newer value and slot 1 the older one. The
   unwinder takes slot 1 first (`max_slot`).
+* `example_join_checks`: a clause branches, resumes on one path only, and joins. The
+  checker accepts it with `k` false and `kmay` true at the join (P7).
+  `example_join_resume_rejected`: a resume after that join is rejected for each
+  annotation.
 
 ## Mutation tests
 
@@ -292,22 +315,26 @@ mutations/run.sh call     # one mutation
 
 | Name | Mutation | Result | Soundness lemma that fails |
 | --- | --- | --- | --- |
-| `a` | (a) drop `cap < env.len()` at `Perform` | 142 verified, 2 errors | `lemma_no_struct_error` (E1) |
-| `b` | (b) `Resume` keeps a `once` `k` usable | 141 verified, 3 errors | `lemma_b_resume` (E2: `k_sync`) |
-| `c1` | (c) drop the abort rule at a `once` perform | 142 verified, 2 errors | `lemma_capture_rules` (E3) |
-| `c2` | (c) `Return` without the empty-`lin` check | 142 verified, 2 errors | `lemma_no_own_error` (E3: `err_leak`) |
-| `d` | (d) allow `rets[j] <= env.len()` at `Handle` | 141 verified, 3 errors | `lemma_a_handle` (`based`: E1, E4), `lemma_up_rule` |
-| `multi` | drop the multi rule at a `multi` perform | 142 verified, 2 errors | `lemma_capture_rules` (E5) |
-| `call` | drop the suspension rule at `Call` | 143 verified, 1 error | `lemma_up_rule` (E3, E5) |
-| `resume` | drop the suspension rule at `Resume` | 143 verified, 1 error | `lemma_up_rule` (E3, E5) |
-| `mv1` | (c) `Call` moves a slot that is not live | 143 verified, 1 error | `lemma_no_own_error` (E3: `err_use_moved`) |
-| `mv2` | (c) `Call` can move one slot twice | 143 verified, 1 error | `lemma_b_call` (E5: one owner) |
-| `mv3` | (c) `Call` moves a value whose `on abort` flag is not the one of the parameter | 143 verified, 1 error | `lemma_b_call` (E3) |
-| `mv4` | (c) after `Call`, the moved slots stay live in the caller | 142 verified, 2 errors | `lemma_b_call` (E3), `lemma_mv_states` |
-| `mv5` | (c) a handle body can take linear parameters | 143 verified, 1 error | `lemma_b_handle` (E3) |
-| `order` | model: the unwinder takes the newest value, not the highest slot | 142 verified, 2 errors | `lemma_max_slot_exists`, `example_unwind_order` |
+| `a` | (a) drop `cap < env.len()` at `Perform` | 153 verified, 2 errors | `lemma_no_struct_error` (E1) |
+| `b` | (b) `Resume` keeps a `once` `k` usable | 150 verified, 5 errors | `lemma_b_resume` (E2: `k_sync`) |
+| `c1` | (c) drop the abort rule at a `once` perform | 153 verified, 2 errors | `lemma_capture_rules` (E3) |
+| `c2` | (c) `Return` without the empty-`lin` check | 153 verified, 2 errors | `lemma_no_own_error` (E3: `err_leak`) |
+| `d` | (d) allow `rets[j] <= env.len()` at `Handle` | 152 verified, 3 errors | `lemma_a_handle` (`based`: E1, E4), `lemma_up_rule` |
+| `multi` | drop the multi rule at a `multi` perform | 153 verified, 2 errors | `lemma_capture_rules` (E5) |
+| `call` | drop the suspension rule at `Call` | 154 verified, 1 error | `lemma_up_rule` (E3, E5) |
+| `resume` | drop the suspension rule at `Resume` | 154 verified, 1 error | `lemma_up_rule` (E3, E5) |
+| `mv1` | (c) `Call` moves a slot that is not live | 154 verified, 1 error | `lemma_no_own_error` (E3: `err_use_moved`) |
+| `mv2` | (c) `Call` can move one slot twice | 154 verified, 1 error | `lemma_b_call` (E5: one owner) |
+| `mv3` | (c) `Call` moves a value whose `on abort` flag is not the one of the parameter | 154 verified, 1 error | `lemma_b_call` (E3) |
+| `mv4` | (c) after `Call`, the moved slots stay live in the caller | 153 verified, 2 errors | `lemma_b_call` (E3), `lemma_mv_states` |
+| `mv5` | (c) a handle body can take linear parameters | 154 verified, 1 error | `lemma_b_handle` (E3) |
+| `order` | model: the unwinder takes the newest value, not the highest slot | 153 verified, 2 errors | `lemma_max_slot_exists`, `example_unwind_order` |
+| `j1` | (b) the join keeps `k` that one edge does not have (no conjunction) | 153 verified, 2 errors | `lemma_b_goto` (E2: `k_sync`), `example_join_resume_rejected` |
+| `j2` | the join drops `kmay` (no disjunction) | 154 verified, 1 error | `lemma_b_goto` (E5: `k_sync`) |
+| `j3` | (c) the join lets `lin` differ on an edge | 154 verified, 1 error | `lemma_b_goto` (E3) |
+| `j4` | multi rule with `k`, not `kmay` | 154 verified, 1 error | `lemma_many_clean` (E5) |
 
-The source in this directory has no mutation. It verifies with 144 verified, 0 errors.
+The source in this directory has no mutation. It verifies with 155 verified, 0 errors.
 
 ## Rules that the Weft checker must mirror
 
@@ -351,6 +378,15 @@ The proof needs these rules. Some are not obvious from the language description.
    value that it gets. It cannot call a function value that it does not know (W0118,
    ADR 0007). A root handler serves the operation on the task itself: it does not capture
    frames into a handler of the program.
+9. **After a join, a `once` continuation that one path did not resume is fresh for
+   the multi rule** (P7, `kmay`). It is not usable for a `resume` (`k` is the
+   conjunction). The model counts it with no regard to later uses: a clause that never
+   resumes its `once` continuation and then performs a `multi` operation through an
+   outer capability is rejected (`err_dup` on the copies). The Weft checker counts the
+   continuation only while it is live (`live_across_multi` with `once_var`): it accepts
+   such a clause (probe: `handle Ask { fn ask() { if choose() { 1 } else { 2 } } }`
+   inside a `multi` handler of `choose`; the run aborts the body once). This is a
+   difference to close for L4 (`docs/plan/core-ir.md`, P7 as built).
 
 ## Scope and limitations
 
@@ -359,8 +395,8 @@ The proof needs these rules. Some are not obvious from the language description.
   explicitly.
 * **Linear values move only into a call.** A call can move linear values into the
   callee (`moves`). A result, an operation payload and a resume value carry no data.
-* **Straight-line blocks.** A block has no branches or loops. Branches need a join of
-  checker states (as in the borrowing proof).
+* **CFG blocks with no data.** `Goto` chooses its target freely. The model has no
+  conditions, so each path of the CFG can run.
 * **One task.** Cancellation is a nondeterministic abort at any perform, up to the
   handler of that perform. Whole-task cancellation is the case where that handler is
   the root (scheduler) handler. `fail` is an operation whose clause does not resume
@@ -380,6 +416,7 @@ The proof needs these rules. Some are not obvious from the language description.
 | --- | --- |
 | `src/model.rs` | machine: programs, states, steps, error predicates |
 | `src/checker.rs` | static checker |
+| `src/line.rs` | straight-line blocks: `ss_line` is their one annotation |
 | `src/scope.rs`, `src/scope_steps.rs` | `inv_a` and its preservation |
 | `src/lexical.rs` | E1, E4 |
 | `src/own.rs`, `src/own_steps.rs` | `inv_b` and its preservation |

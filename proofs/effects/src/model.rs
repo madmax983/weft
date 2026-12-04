@@ -3,7 +3,8 @@
 //! This file defines the dynamic semantics. `checker.rs` defines the static rules.
 //!
 //! * A program is a map from block ids to blocks. A block has a signature and
-//!   a straight-line instruction sequence.
+//!   an instruction sequence. Each instruction goes on to the next one, except
+//!   `Goto`, which jumps to one of its targets (a CFG).
 //! * The state has a stack of frames. A frame is a code frame or a handler frame.
 //! * `Handle` mints a fresh handler id `c`. The id is the capability. The body
 //!   receives `c` in its capability environment `env`. A call passes
@@ -86,6 +87,10 @@ pub enum Instr {
     Resume,
     /// Return. A clause that returns before it resumes drops its continuation.
     Return,
+    /// Jump to one of the instructions `targets` of the block. The model keeps
+    /// no data, so the choice is free. This gives a block a CFG: a branch, a
+    /// join and a loop (track P stage P7).
+    Goto { targets: Seq<nat> },
 }
 
 pub struct Block {
@@ -660,6 +665,20 @@ pub open spec fn step_unwind_abort(s: State, s2: State) -> bool {
             && s.res[pf(s).slots[sl]].on_abort && s2 == do_abort(s, sl)
 }
 
+/// The state after a jump of the top frame to instruction `pc`.
+pub open spec fn do_goto(s: State, pc: nat) -> State {
+    State { stack: upd_top(s, CFrame { pc, ..tf(s) }), ..s }
+}
+
+/// Step: `goto` one of the targets.
+pub open spec fn step_goto(prog: Prog, s: State, s2: State) -> bool {
+    at_instr(prog, s) && match instr_at(prog, tf(s)) {
+        Instr::Goto { targets } => exists|i: int|
+            0 <= i < targets.len() && s2 == do_goto(s, #[trigger] targets[i]),
+        _ => false,
+    }
+}
+
 /// One machine step.
 pub open spec fn step(prog: Prog, s: State, s2: State) -> bool {
     ||| step_pop(s, s2)
@@ -674,6 +693,7 @@ pub open spec fn step(prog: Prog, s: State, s2: State) -> bool {
     ||| step_unwind_pop(s, s2)
     ||| step_unwind_drop(s, s2)
     ||| step_unwind_abort(s, s2)
+    ||| step_goto(prog, s, s2)
 }
 
 /// An execution: each state steps to the next.
@@ -687,7 +707,8 @@ pub open spec fn is_trace(prog: Prog, tr: Seq<State>) -> bool {
 // ---------------------------------------------------------------------------
 
 /// The code is malformed: no block, no instruction, an unknown callee, body
-/// or clause, or an index past the end of a capability list.
+/// or clause, an index past the end of a capability list, or a `goto` with
+/// no target.
 pub open spec fn err_malformed(prog: Prog, s: State) -> bool {
     top_code(s) && (!code_ok(prog, tf(s)) || match instr_at(prog, tf(s)) {
         Instr::Call { block, caps, .. } => !call_ok_dyn(prog, tf(s), block, caps),
@@ -695,6 +716,7 @@ pub open spec fn err_malformed(prog: Prog, s: State) -> bool {
         Instr::Perform { cap, op } => handled(prog, s, tf(s), cap, op) && !prog.blocks.contains_key(
             s.hinfo[tf(s).env[cap as int]].clauses[op as int],
         ),
+        Instr::Goto { targets } => targets.len() == 0,
         _ => false,
     })
 }

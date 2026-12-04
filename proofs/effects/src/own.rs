@@ -77,10 +77,13 @@ pub open spec fn slots_typed(prog: Prog, s: State, f: CFrame, full: bool) -> boo
     &&& full ==> forall|sl: Slot| #[trigger] lin.contains_key(sl) ==> f.slots.contains_key(sl)
 }
 
-/// A `once` continuation of `f` is usable in the checker iff it is fresh.
+/// A `once` continuation of `f` that is usable in the checker (`k`) is
+/// fresh, and a fresh one has `kmay` in the checker.
 pub open spec fn k_sync(prog: Prog, s: State, f: CFrame) -> bool {
-    f.k is Some && s.konts.contains_key(f.k->0) && !s.konts[f.k->0].multi ==> ss_of(prog, f).k
-        == !s.konts[f.k->0].used
+    f.k is Some && s.konts.contains_key(f.k->0) && !s.konts[f.k->0].multi ==> {
+        &&& ss_of(prog, f).k ==> !s.konts[f.k->0].used
+        &&& !s.konts[f.k->0].used ==> ss_of(prog, f).kmay
+    }
 }
 
 /// The continuation of `f`, if any, exists.
