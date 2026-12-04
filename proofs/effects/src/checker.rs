@@ -26,9 +26,9 @@ pub struct SS {
     pub k: bool,
 }
 
-/// The checker state at the start of a block.
+/// The checker state at the start of a block. Linear parameter `j` is live in slot `j`.
 pub open spec fn entry(sig: Sig) -> SS {
-    SS { env: sig.caps, lin: Map::empty(), k: sig.kmode is Some }
+    SS { env: sig.caps, lin: seq_map(sig.lins), k: sig.kmode is Some }
 }
 
 /// Effect `e` is declared and has an operation of mode `m`.
@@ -77,7 +77,11 @@ pub open spec fn post(prog: Prog, sig: Sig, ss: SS, i: Instr) -> SS {
     match i {
         Instr::Acquire { slot, on_abort } => SS { lin: ss.lin.insert(slot, on_abort), ..ss },
         Instr::Consume { slot } => SS { lin: ss.lin.remove(slot), ..ss },
-        Instr::Call { block, caps } => SS { env: ss.env + call_ret_effs(prog, ss.env, block, caps), ..ss },
+        Instr::Call { block, caps, moves } => SS {
+            env: ss.env + call_ret_effs(prog, ss.env, block, caps),
+            lin: remove_all(ss.lin, moves),
+            ..ss
+        },
         Instr::Handle { eff, body, .. } => SS {
             env: ss.env + handle_ret_effs(prog, ss.env, eff, body),
             ..ss
@@ -120,6 +124,7 @@ pub open spec fn clause_sig_ok(prog: Prog, env: Seq<EffId>, eff: EffId, clauses:
             caps: env,
             rets: Seq::empty(),
             kmode: Some(prog.effs[eff][o]),
+            lins: Seq::empty(),
         })
 }
 
@@ -130,14 +135,20 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
         Instr::Acquire { slot, .. } => !ss.lin.contains_key(slot),
         // (c) consume only a live linear value
         Instr::Consume { slot } => ss.lin.contains_key(slot),
-        // (a) the callee's row is in scope; (c) and multi rule at the call
-        Instr::Call { block, caps } => {
+        // (a) the callee's row is in scope; (c) each moved value is live, with
+        // the type of the parameter; (c) and multi rule at the call
+        Instr::Call { block, caps, moves } => {
             &&& prog.blocks.contains_key(block)
             &&& prog.blocks[block].sig.kmode is None
             &&& caps.len() == prog.blocks[block].sig.caps.len()
             &&& forall|j: int|
                 0 <= j < caps.len() ==> #[trigger] caps[j] < ss.env.len() && ss.env[caps[j] as int]
                     == prog.blocks[block].sig.caps[j]
+            &&& moves.len() == prog.blocks[block].sig.lins.len()
+            &&& moves.no_duplicates()
+            &&& forall|j: int|
+                0 <= j < moves.len() ==> ss.lin.contains_key(#[trigger] moves[j]) && ss.lin[moves[j]]
+                    == prog.blocks[block].sig.lins[j]
             &&& susp_ok(prog, sig, post(prog, sig, ss, i), prog.blocks[block].sig.caps)
         },
         // (a) the handle adds a capability for `eff`; (d) the body cannot return it
@@ -148,6 +159,7 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& prog.blocks.contains_key(body)
             &&& prog.blocks[body].sig.caps == ss.env.push(eff)
             &&& prog.blocks[body].sig.kmode is None
+            &&& prog.blocks[body].sig.lins.len() == 0
             &&& forall|j: int|
                 0 <= j < prog.blocks[body].sig.rets.len() ==> #[trigger] prog.blocks[body].sig.rets[j]
                     < ss.env.len()
@@ -185,7 +197,12 @@ pub open spec fn block_ok(prog: Prog, b: BlockId) -> bool {
 /// The checker accepts the program.
 pub open spec fn check(prog: Prog) -> bool {
     &&& prog.blocks.contains_key(prog.main)
-    &&& prog.blocks[prog.main].sig == (Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: None })
+    &&& prog.blocks[prog.main].sig == (Sig {
+        caps: Seq::empty(),
+        rets: Seq::empty(),
+        kmode: None,
+        lins: Seq::empty(),
+    })
     &&& forall|b: BlockId| prog.blocks.contains_key(b) ==> #[trigger] block_ok(prog, b)
 }
 

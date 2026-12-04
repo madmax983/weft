@@ -20,10 +20,13 @@ The results must be:
 
 ```text
 check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 359 verified, 0 errors
+verification results:: 362 verified, 0 errors
 ```
 
-The count is from track P stage P4 part 1 (2026-12-03), with the modules
+The count is from track P stage P6 (2026-12-04): the effects model has two new
+recursive spec functions (`seq_map`, `remove_all`; their termination proofs count)
+and `lifecycle_link` has `move_linked`. Before, the count was from track P stage P4
+part 1 (2026-12-03), with the modules
 `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
 recorded.
 
@@ -43,7 +46,7 @@ recorded.
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | 20 | L2: `propagate` and the B1 CFG checker |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
-| `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
+| `lifecycle_link` | 9 | L3: the lifecycle state machines and the effects machine |
 | `examples` | 23 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -305,7 +308,8 @@ of that operation. Each model step is the model function itself.
 | `unwind_drop_linked` | `drop_now` in the unwinder | If the model drops (`holds_fresh`), the exec aborts and the step is `step_unwind_drop`. Else the records stay related. |
 | `acquire_linked` | `Linear::new` | `do_acquire` adds a model resource. The new exec record and that resource satisfy `lin_rel`. The interpreter gives the `on abort` flag of the type. |
 | `consume_linked` | `consume` | A success is the model step `step_consume`. If the model state is `err_consumed_twice`, the exec consume fails and does not change the record. |
-| `unwind_linked` | `unwind` | The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
+| `move_linked` | none (the record moves with the value) | A call that moves linear values (`Call { moves }`) does not change the resource table. The value in slot `j` of the callee is the value of the moved slot `moves[j]`, and `lin_rel` holds for it again. |
+| `unwind_linked` | `unwind` | The unwinder takes the highest slot of the top pending frame (`max_slot`, a static order since track P stage P6). The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
 
 Each function requires the relation and gives it again after a model step.
 Thus the relations hold along each sequence of these operations, while each
@@ -371,8 +375,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 38 mutations make
-`verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about ten minutes. All 39 mutations make
+`verify.sh` fail. For 18 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -414,6 +418,7 @@ that postcondition.
 | l6 | `unwind` also runs `on abort` for a consumed value (spec and exec). | yes | `lifecycle_link.rs` |
 | l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
+| l9 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |

@@ -203,6 +203,7 @@ pub open spec fn clause_ok(prog: Prog, s: State, hi: HInfo, o: int) -> bool {
     &&& env_typed(s, hi.env, prog.blocks[b].sig.caps)
     &&& prog.blocks[b].sig.rets.len() == 0
     &&& prog.blocks[b].sig.kmode == Some(prog.effs[hi.eff][o])
+    &&& prog.blocks[b].sig.lins.len() == 0
 }
 
 /// A well-formed handler instance.

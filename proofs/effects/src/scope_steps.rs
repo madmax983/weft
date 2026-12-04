@@ -328,15 +328,19 @@ pub proof fn lemma_a_call(prog: Prog, s: State, s2: State)
     lemma_top_ok(prog, s);
     lemma_instr_ok(prog, f);
     match instr_at(prog, f) {
-        Instr::Call { block, caps } => {
+        Instr::Call { block, caps, moves } => {
             let ss = ss_of(prog, f);
             let cs = prog.blocks[block].sig;
-            let f2 = CFrame { env: f.env + call_rets(prog, f.env, block, caps), ..adv(f) };
+            let f2 = CFrame {
+                env: f.env + call_rets(prog, f.env, block, caps),
+                slots: remove_all(f.slots, moves),
+                ..adv(f)
+            };
             let callee = CFrame {
                 block,
                 pc: 0,
                 env: call_env(f.env, caps),
-                slots: Map::empty(),
+                slots: seq_map(moved_vals(f.slots, moves)),
                 k: None,
             };
             let ext = seq![Frame::Code(callee)];

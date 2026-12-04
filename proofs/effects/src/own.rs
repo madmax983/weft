@@ -169,6 +169,65 @@ pub open spec fn inv_b(prog: Prog, s: State) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Maps of moved values
+// ---------------------------------------------------------------------------
+
+/// The keys and the values of `seq_map(vals)`.
+pub proof fn lemma_seq_map<V>(vals: Seq<V>)
+    ensures
+        forall|k: Slot| #[trigger] seq_map(vals).contains_key(k) <==> k < vals.len(),
+        forall|k: Slot| k < vals.len() ==> #[trigger] seq_map(vals)[k] == vals[k as int],
+    decreases vals.len(),
+{
+    if vals.len() > 0 {
+        let d = vals.drop_last();
+        let n = (vals.len() - 1) as nat;
+        lemma_seq_map(d);
+        assert(seq_map(vals) == seq_map(d).insert(n, vals.last()));
+        assert forall|k: Slot| #[trigger] seq_map(vals).contains_key(k) <==> k < vals.len() by {
+            if k != n {
+                assert(seq_map(vals).contains_key(k) == seq_map(d).contains_key(k));
+            }
+        }
+        assert forall|k: Slot| k < vals.len() implies #[trigger] seq_map(vals)[k] == vals[k as int] by {
+            if k != n {
+                assert(seq_map(vals)[k] == seq_map(d)[k]);
+                assert(d[k as int] == vals[k as int]);
+            }
+        }
+    }
+}
+
+/// The keys and the values of `remove_all(m, ks)`.
+pub proof fn lemma_remove_all<V>(m: Map<Slot, V>, ks: Seq<Slot>)
+    ensures
+        forall|k: Slot| #[trigger] remove_all(m, ks).contains_key(k) <==> m.contains_key(k) && !ks.contains(k),
+        forall|k: Slot| #[trigger] remove_all(m, ks).contains_key(k) ==> remove_all(m, ks)[k] == m[k],
+    decreases ks.len(),
+{
+    if ks.len() > 0 {
+        let d = ks.drop_last();
+        let m1 = remove_all(m, d);
+        lemma_remove_all(m, d);
+        assert(remove_all(m, ks) == m1.remove(ks.last()));
+        assert forall|k: Slot| #[trigger] remove_all(m, ks).contains_key(k) <==> m1.contains_key(k) && k != ks.last() by {}
+        assert forall|k: Slot| #[trigger] remove_all(m, ks).contains_key(k) implies remove_all(m, ks)[k] == m1[k] by {}
+        assert forall|k: Slot| #[trigger] ks.contains(k) <==> ks.drop_last().contains(k) || k == ks.last() by {
+            if ks.contains(k) {
+                let i = choose|i: int| 0 <= i < ks.len() && ks[i] == k;
+                if i < ks.len() - 1 {
+                    assert(ks.drop_last()[i] == k);
+                }
+            }
+            if ks.drop_last().contains(k) {
+                let i = choose|i: int| 0 <= i < ks.drop_last().len() && ks.drop_last()[i] == k;
+                assert(ks[i] == k);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Relabeling
 // ---------------------------------------------------------------------------
 

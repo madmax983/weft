@@ -164,7 +164,7 @@ pub proof fn lemma_up_rule(prog: Prog, s: State, f: CFrame, h: HId, mode: Mode)
     let ss = ss_of(prog, f);
     let sig = sig_of(prog, f);
     match susp_instr(prog, f) {
-        Instr::Call { block, caps } => {
+        Instr::Call { block, caps, .. } => {
             let jj = choose|jj: int| 0 <= jj < caps.len() && f.env[#[trigger] caps[jj] as int] == h;
             assert(caps[jj] < pre.env.len());
             assert(ss.env[caps[jj] as int] == pre.env[caps[jj] as int]);
@@ -667,7 +667,133 @@ pub proof fn lemma_b_push(prog: Prog, s: State, s2: State, f2: CFrame, n: nat)
     lemma_b_local(prog, s, s2, p0);
 }
 
-/// `inv_b` survives a call.
+/// The top frame `f` of `s` and the callee `g` of a call that moves the
+/// values in the slots `moves` into `g`.
+pub open spec fn call_split(prog: Prog, s: State, s2: State, f2: CFrame, g: CFrame, moves: Seq<Slot>) -> bool {
+    let f = tf(s);
+    &&& running(s)
+    &&& s.stack.last() is Code
+    &&& s2.pending == s.pending
+    &&& s2.konts == s.konts
+    &&& s2.res == s.res
+    &&& s2.stack.len() == s.stack.len() + 1
+    &&& forall|i: int| 0 <= i < s.stack.len() - 1 ==> s2.stack[i] == s.stack[i]
+    &&& s2.stack[s.stack.len() - 1] == Frame::Code(f2)
+    &&& s2.stack[s.stack.len() as int] == Frame::Code(g)
+    &&& f2.k == f.k
+    &&& g.k is None
+    &&& moves.no_duplicates()
+    &&& moves_held(f, moves)
+    &&& forall|sl: Slot| #[trigger] f2.slots.contains_key(sl) <==> f.slots.contains_key(sl) && !moves.contains(sl)
+    &&& forall|sl: Slot| #[trigger] f2.slots.contains_key(sl) ==> f2.slots[sl] == f.slots[sl]
+    &&& forall|j: Slot| #[trigger] g.slots.contains_key(j) <==> j < moves.len()
+    &&& forall|j: Slot| j < moves.len() ==> #[trigger] g.slots[j] == f.slots[moves[j as int]]
+    &&& frame_good(prog, s2, f2, true, false)
+    &&& frame_good(prog, s2, g, true, false)
+}
+
+/// `inv_b` survives a step that splits the top frame into itself and a new
+/// callee frame above it (`call_split`). Each resource keeps one owner.
+pub proof fn lemma_b_split(prog: Prog, s: State, s2: State, f2: CFrame, g: CFrame, moves: Seq<Slot>)
+    requires
+        inv_b(prog, s),
+        call_split(prog, s, s2, f2, g, moves),
+    ensures
+        inv_b(prog, s2),
+{
+    let f = tf(s);
+    let t = (s.stack.len() - 1) as nat;
+    let p0 = Pos::Stk(t);
+    let p1 = Pos::Stk(t + 1);
+    lemma_top_positions(s, s2, 1);
+    assert(cf_at(s2, p0) == f2);
+    assert(cf_at(s2, p1) == g);
+    assert(ocode(s, p0));
+    // The positions of `s2` other than `p0` and `p1` are the ones of `s`.
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && p != p0 && p != p1 implies ocode(s, p) && cf_at(s2, p) == cf_at(s, p) by {}
+    // b_pos
+    assert forall|p: Pos| #[trigger] ocode(s2, p) implies pos_ok(prog, s2, p) by {
+        if p != p0 && p != p1 {
+            let h = cf_at(s, p);
+            assert(pos_ok(prog, s, p));
+            assert(frame_good(prog, s2, h, !(p is Pnd), !(p is Stk)));
+        }
+    }
+    // Each holder in `s2` maps to a holder in `s`.
+    let bk = |p: Pos| if p == p1 { p0 } else { p };
+    assert forall|p: Pos, r: ResId| #[trigger] holds(s2, p, r) implies holds(s, bk(p), r) by {
+        if p == p1 {
+            let j = choose|j: Slot| #[trigger] g.slots.contains_key(j) && g.slots[j] == r;
+            assert(f.slots.contains_key(moves[j as int]));
+        } else if p == p0 {
+            let sl = choose|sl: Slot| #[trigger] f2.slots.contains_key(sl) && f2.slots[sl] == r;
+            assert(f.slots.contains_key(sl));
+        }
+    }
+    // b_unique_res
+    assert forall|p1x: Pos, p2x: Pos, r: ResId| #[trigger] holds(s2, p1x, r) && #[trigger] holds(s2, p2x, r) implies p1x
+        == p2x by {
+        assert(holds(s, bk(p1x), r));
+        assert(holds(s, bk(p2x), r));
+        if p1x != p2x {
+            // bk(p1x) == bk(p2x), so they are p0 and p1
+            assert((p1x == p0 && p2x == p1) || (p1x == p1 && p2x == p0));
+            let sl = choose|sl: Slot| #[trigger] f2.slots.contains_key(sl) && f2.slots[sl] == r;
+            let j = choose|j: Slot| #[trigger] g.slots.contains_key(j) && g.slots[j] == r;
+            assert(pos_ok(prog, s, p0));
+            assert(f.slots.contains_key(moves[j as int]));
+            assert(f.slots.contains_key(sl));
+            assert(f.slots[moves[j as int]] == f.slots[sl]);
+            assert(moves[j as int] == sl);
+            assert(moves.contains(sl));
+        }
+    }
+    // b_owned
+    assert forall|r: ResId| #[trigger] live(s2, r) implies exists|p: Pos| #[trigger] holds(s2, p, r) by {
+        assert(live(s, r));
+        let q = choose|q: Pos| #[trigger] holds(s, q, r);
+        if q == p0 {
+            let sl = choose|sl: Slot| #[trigger] f.slots.contains_key(sl) && f.slots[sl] == r;
+            if moves.contains(sl) {
+                let j = choose|j: int| 0 <= j < moves.len() && moves[j] == sl;
+                assert(g.slots.contains_key(j as nat));
+                assert(holds(s2, p1, r));
+            } else {
+                assert(f2.slots.contains_key(sl));
+                assert(holds(s2, p0, r));
+            }
+        } else {
+            assert(holds(s2, q, r));
+        }
+    }
+    // continuations
+    assert forall|p: Pos, kid: KId| #[trigger] holdsk(s2, p, kid) implies holdsk(s, p, kid) && p != p1 by {}
+    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) implies holdsk(s2, q, kid) by {}
+    assert forall|p1x: Pos, p2x: Pos, kid: KId|
+        fresh_once(s2, kid) && #[trigger] holdsk(s2, p1x, kid) && #[trigger] holdsk(s2, p2x, kid) implies p1x
+        == p2x by {
+        assert(holdsk(s, p1x, kid));
+        assert(holdsk(s, p2x, kid));
+    }
+    assert forall|kid: KId| #[trigger] fresh_once(s2, kid) implies exists|p: Pos| #[trigger] holdsk(s2, p, kid) by {
+        assert(fresh_once(s, kid));
+        let q = choose|q: Pos| #[trigger] holdsk(s, q, kid);
+        assert(holdsk(s2, q, kid));
+    }
+    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_once(s2, kid) implies kid
+        < k2 by {
+        assert(holdsk(s, Pos::Knt(k2, i), kid));
+    }
+    assert forall|k: KId| #[trigger] s2.konts.contains_key(k) && s2.konts[k].multi implies all_clean(
+        prog,
+        s2,
+        s2.konts[k].frames,
+    ) by {
+        assert(all_clean(prog, s, s.konts[k].frames));
+    }
+}
+
+/// `inv_b` survives a call. The moved values change owner from the caller to the callee.
 pub proof fn lemma_b_call(prog: Prog, s: State, s2: State)
     requires
         check(prog),
@@ -678,17 +804,83 @@ pub proof fn lemma_b_call(prog: Prog, s: State, s2: State)
         inv_b(prog, s2),
 {
     let f = tf(s);
+    let t = (s.stack.len() - 1) as nat;
+    let p0 = Pos::Stk(t);
     lemma_top_ok(prog, s);
     lemma_instr_ok(prog, f);
     match instr_at(prog, f) {
-        Instr::Call { block, caps } => {
-            let f2 = CFrame { env: f.env + call_rets(prog, f.env, block, caps), ..adv(f) };
-            let callee = CFrame { block, pc: 0, env: call_env(f.env, caps), slots: Map::empty(), k: None };
+        Instr::Call { block, caps, moves } => {
+            let f2 = CFrame {
+                env: f.env + call_rets(prog, f.env, block, caps),
+                slots: remove_all(f.slots, moves),
+                ..adv(f)
+            };
+            let g = CFrame {
+                block,
+                pc: 0,
+                env: call_env(f.env, caps),
+                slots: seq_map(moved_vals(f.slots, moves)),
+                k: None,
+            };
+            let ss = ss_of(prog, f);
+            let lins = prog.blocks[block].sig.lins;
             assert(block_ok(prog, block));
-            assert(ss_of(prog, callee) == entry(prog.blocks[block].sig));
+            assert(ss_of(prog, g) == entry(prog.blocks[block].sig));
             assert(ss_of(prog, f2) == ss_of(prog, adv(f)));
-            assert(s2.stack[s.stack.len() as int] == Frame::Code(callee));
-            lemma_b_push(prog, s, s2, f2, 1);
+            assert(ss_of(prog, f2).lin == remove_all(ss.lin, moves));
+            assert(s2.stack[s.stack.len() as int] == Frame::Code(g));
+            assert(ocode(s, p0));
+            assert(pos_ok(prog, s, p0));
+            lemma_remove_all(f.slots, moves);
+            lemma_remove_all(ss.lin, moves);
+            lemma_seq_map(moved_vals(f.slots, moves));
+            lemma_seq_map(lins);
+            assert(s2.res == s.res);
+            // the caller
+            assert forall|sl: Slot| #[trigger] f2.slots.contains_key(sl) implies ss_of(prog, f2).lin.contains_key(sl)
+                && live(s2, f2.slots[sl]) && s2.res[f2.slots[sl]].on_abort == ss_of(prog, f2).lin[sl] by {
+                assert(f.slots.contains_key(sl));
+                assert(remove_all(f.slots, moves).contains_key(sl));
+                assert(f2.slots[sl] == f.slots[sl]);
+                assert(ss.lin.contains_key(sl));
+                assert(remove_all(ss.lin, moves).contains_key(sl));
+                assert(ss_of(prog, f2).lin[sl] == ss.lin[sl]);
+            }
+            assert forall|sl: Slot| #[trigger] ss_of(prog, f2).lin.contains_key(sl) implies f2.slots.contains_key(sl) by {
+                assert(ss.lin.contains_key(sl));
+            }
+            assert forall|a: Slot, b: Slot|
+                #[trigger] f2.slots.contains_key(a) && #[trigger] f2.slots.contains_key(b) && f2.slots[a] == f2.slots[b] implies a
+                == b by {
+                assert(f.slots.contains_key(a));
+                assert(f.slots.contains_key(b));
+            }
+            assert(frame_good(prog, s2, f2, true, false));
+            // the callee
+            assert forall|j: Slot| #[trigger] g.slots.contains_key(j) implies ss_of(prog, g).lin.contains_key(j)
+                && live(s2, g.slots[j]) && s2.res[g.slots[j]].on_abort == ss_of(prog, g).lin[j] by {
+                let m = moves[j as int];
+                assert(ss.lin.contains_key(m));
+                assert(f.slots.contains_key(m));
+                assert(g.slots[j] == f.slots[m]);
+            }
+            assert forall|a: Slot, b: Slot|
+                #[trigger] g.slots.contains_key(a) && #[trigger] g.slots.contains_key(b) && g.slots[a] == g.slots[b] implies a
+                == b by {
+                let ma = moves[a as int];
+                let mb = moves[b as int];
+                assert(ss.lin.contains_key(ma));
+                assert(ss.lin.contains_key(mb));
+                assert(f.slots.contains_key(ma));
+                assert(f.slots.contains_key(mb));
+                assert(ma == mb);
+            }
+            assert(frame_good(prog, s2, g, true, false));
+            assert forall|j: int| 0 <= j < moves.len() implies f.slots.contains_key(#[trigger] moves[j]) by {
+                assert(ss.lin.contains_key(moves[j]));
+            }
+            assert(call_split(prog, s, s2, f2, g, moves));
+            lemma_b_split(prog, s, s2, f2, g, moves);
         },
         _ => {},
     }

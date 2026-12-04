@@ -59,9 +59,9 @@ pub open spec fn prog_of(
     Prog {
         effs: map![E() => seq![m]],
         blocks: map![
-            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None }, code: main_code },
-            BODY() => Block { sig: Sig { caps: seq![E()], rets, kmode: None }, code: body_code },
-            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(m) }, code: clause_code },
+            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![] }, code: main_code },
+            BODY() => Block { sig: Sig { caps: seq![E()], rets, kmode: None, lins: seq![] }, code: body_code },
+            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(m), lins: seq![] }, code: clause_code },
         ],
         main: MAIN(),
     }
@@ -827,20 +827,20 @@ pub open spec fn p_lex() -> Prog {
         effs: map![E() => seq![Mode::Once]],
         blocks: map![
             MAIN() => Block {
-                sig: Sig { caps: seq![], rets: seq![], kmode: None },
+                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![] },
                 code: seq![Instr::Handle { eff: E(), clauses: seq![LCA()], body: LBA() }, Instr::Return],
             },
             LBA() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: None },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![] },
                 code: seq![Instr::Handle { eff: E(), clauses: seq![LCB()], body: LBB() }, Instr::Return],
             },
             LBB() => Block {
-                sig: Sig { caps: seq![E(), E()], rets: seq![], kmode: None },
+                sig: Sig { caps: seq![E(), E()], rets: seq![], kmode: None, lins: seq![] },
                 code: seq![Instr::Perform { cap: 0, op: 0 }, Instr::Return],
             },
-            LCA() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once) }, code: seq![Instr::Return] },
+            LCA() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Once), lins: seq![] }, code: seq![Instr::Return] },
             LCB() => Block {
-                sig: Sig { caps: seq![E()], rets: seq![], kmode: Some(Mode::Once) },
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: Some(Mode::Once), lins: seq![] },
                 code: seq![Instr::Resume, Instr::Return],
             },
         ],
@@ -1229,6 +1229,260 @@ pub proof fn example_multi_ok()
     let d0 = do_resume(v(0, 0));
     assert(d0.stack =~= v(1, 2).stack);
     assert(step_resume(prog, v(0, 0), v(1, 2)));
+}
+
+// ---------------------------------------------------------------------------
+// 8. A move into a call, and the unwind order (track P stage P6)
+// ---------------------------------------------------------------------------
+//
+//   main:    acquire x (on abort) ; call f(move x) ; return
+//   f(y):    consume y ; return
+//
+// The rejected variant consumes `x` again after the move.
+
+/// The block of `f`.
+pub open spec fn FN() -> BlockId {
+    3
+}
+
+/// `call f(move x)`
+pub open spec fn call_f() -> Instr {
+    Instr::Call { block: FN(), caps: seq![], moves: seq![0] }
+}
+
+/// A program with no effect: `main` and `f`. `f` takes one linear value (with
+/// `on abort`) in slot 0 and consumes it.
+pub open spec fn prog_mv(main_code: Seq<Instr>) -> Prog {
+    Prog {
+        effs: Map::empty(),
+        blocks: map![
+            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![] }, code: main_code },
+            FN() => Block {
+                sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![true] },
+                code: seq![Instr::Consume { slot: 0 }, Instr::Return],
+            },
+        ],
+        main: MAIN(),
+    }
+}
+
+/// `acquire x ; call f(move x) ; return`
+pub open spec fn main_mv() -> Seq<Instr> {
+    seq![Instr::Acquire { slot: 0, on_abort: true }, call_f(), Instr::Return]
+}
+
+/// `acquire x ; call f(move x) ; consume x ; return`
+pub open spec fn main_mv_bad() -> Seq<Instr> {
+    seq![Instr::Acquire { slot: 0, on_abort: true }, call_f(), Instr::Consume { slot: 0 }, Instr::Return]
+}
+
+/// The checker state of `main` after the call, and of `f` at its entry.
+pub proof fn lemma_mv_states(main_code: Seq<Instr>)
+    requires
+        main_code.len() >= 2,
+        main_code[0] == (Instr::Acquire { slot: 0, on_abort: true }),
+        main_code[1] == call_f(),
+    ensures
+        ss_at(prog_mv(main_code), MAIN(), 1) == (SS {
+            env: seq![],
+            lin: Map::<Slot, bool>::empty().insert(0, true),
+            k: false,
+        }),
+        ss_at(prog_mv(main_code), MAIN(), 2).lin == Map::<Slot, bool>::empty(),
+        ss_at(prog_mv(main_code), MAIN(), 2).env =~= Seq::<EffId>::empty(),
+        ss_at(prog_mv(main_code), FN(), 0).lin == Map::<Slot, bool>::empty().insert(0, true),
+        ss_at(prog_mv(main_code), FN(), 1).lin == Map::<Slot, bool>::empty(),
+{
+    let prog = prog_mv(main_code);
+    reveal_with_fuel(seq_map, 2);
+    reveal_with_fuel(remove_all, 2);
+    let m0 = ss_at(prog, MAIN(), 0);
+    assert(m0.lin == seq_map(Seq::<bool>::empty()));
+    assert(m0.lin == Map::<Slot, bool>::empty());
+    let m1 = ss_at(prog, MAIN(), 1);
+    assert(m1 == post(prog, prog.blocks[MAIN()].sig, m0, main_code[0]));
+    let m2 = ss_at(prog, MAIN(), 2);
+    assert(m2 == post(prog, prog.blocks[MAIN()].sig, m1, call_f()));
+    assert(remove_all(m1.lin, seq![0nat]) == remove_all(m1.lin, seq![0nat].drop_last()).remove(0));
+    assert(seq![0nat].drop_last() =~= Seq::<Slot>::empty());
+    assert(m2.lin =~= Map::<Slot, bool>::empty());
+    assert(call_ret_effs(prog, m1.env, FN(), seq![]) =~= Seq::<EffId>::empty());
+    let lins = seq![true];
+    assert(lins.drop_last() =~= Seq::<bool>::empty());
+    assert(seq_map(lins) == seq_map(lins.drop_last()).insert(0, true));
+    let f1 = ss_at(prog, FN(), 1);
+    assert(f1 == post(prog, prog.blocks[FN()].sig, ss_at(prog, FN(), 0), Instr::Consume { slot: 0 }));
+    assert(f1.lin =~= Map::<Slot, bool>::empty());
+}
+
+/// The checker accepts the program with the move.
+pub proof fn example_move_checks()
+    ensures
+        check(prog_mv(main_mv())),
+{
+    let prog = prog_mv(main_mv());
+    lemma_mv_states(main_mv());
+    assert(prog.blocks.dom() =~= set![MAIN(), FN()]);
+    let msig = prog.blocks[MAIN()].sig;
+    let m1 = ss_at(prog, MAIN(), 1);
+    assert(seq![0nat].no_duplicates());
+    assert(!any_mode(prog, seq![], Mode::Once));
+    assert(!any_mode(prog, seq![], Mode::Multi));
+    assert(instr_ok(prog, msig, m1, call_f()));
+    assert forall|pc: nat| pc < prog.blocks[MAIN()].code.len() implies #[trigger] instr_ok(
+        prog,
+        msig,
+        ss_at(prog, MAIN(), pc),
+        prog.blocks[MAIN()].code[pc as int],
+    ) by {
+        if pc == 0 {
+            assert(ss_at(prog, MAIN(), 0).lin == seq_map(Seq::<bool>::empty()));
+        }
+    }
+    assert(block_ok(prog, MAIN()));
+    let fsig = prog.blocks[FN()].sig;
+    assert forall|pc: nat| pc < prog.blocks[FN()].code.len() implies #[trigger] instr_ok(
+        prog,
+        fsig,
+        ss_at(prog, FN(), pc),
+        prog.blocks[FN()].code[pc as int],
+    ) by {}
+    assert(block_ok(prog, FN()));
+}
+
+/// The checker rejects the second consume: the move ended `x` in `main`.
+pub proof fn example_move_rejected()
+    ensures
+        !check(prog_mv(main_mv_bad())),
+{
+    let prog = prog_mv(main_mv_bad());
+    lemma_mv_states(main_mv_bad());
+    let m2 = ss_at(prog, MAIN(), 2);
+    assert(!instr_ok(prog, prog.blocks[MAIN()].sig, m2, prog.blocks[MAIN()].code[2]));
+    assert(!block_ok(prog, MAIN()));
+}
+
+/// After `call f(move x)`: `x` is in slot 0 of `f`, and `main` holds nothing.
+pub open spec fn w2() -> State {
+    State {
+        stack: seq![cf(MAIN(), 2, seq![], no_slots(), None), cf(FN(), 0, seq![], x_slots(), None)],
+        ..s_leak()
+    }
+}
+
+/// After `consume y` in `f`.
+pub open spec fn w3() -> State {
+    State {
+        stack: seq![cf(MAIN(), 2, seq![], no_slots(), None), cf(FN(), 1, seq![], no_slots(), None)],
+        res: Map::empty().insert(0, Res { st: RState::Consumed, on_abort: true }),
+        ..s_leak()
+    }
+}
+
+/// After the return of `f`.
+pub open spec fn w4() -> State {
+    State { stack: seq![cf(MAIN(), 2, seq![], no_slots(), None)], ..w3() }
+}
+
+/// The steps of both programs up to the return of `f`.
+pub proof fn lemma_mv_steps(main_code: Seq<Instr>)
+    requires
+        main_code.len() >= 3,
+        main_code[0] == (Instr::Acquire { slot: 0, on_abort: true }),
+        main_code[1] == call_f(),
+    ensures
+        step(prog_mv(main_code), s0(), s_leak()),
+        step(prog_mv(main_code), s_leak(), w2()),
+        step(prog_mv(main_code), w2(), w3()),
+        step(prog_mv(main_code), w3(), w4()),
+        init(prog_mv(main_code)) == s0(),
+{
+    let prog = prog_mv(main_code);
+    reveal_with_fuel(seq_map, 2);
+    reveal_with_fuel(remove_all, 2);
+    let d = do_acquire(s0(), 0, true);
+    assert(d.stack =~= s_leak().stack);
+    assert(d.res =~= s_leak().res);
+    assert(step_acquire(prog, s0(), s_leak()));
+    // the call
+    let f = tf(s_leak());
+    assert(f.slots == x_slots());
+    assert(seq![0nat].drop_last() =~= Seq::<Slot>::empty());
+    assert(remove_all(x_slots(), seq![0nat]) =~= no_slots());
+    let vals = moved_vals(x_slots(), seq![0nat]);
+    assert(vals =~= seq![0nat]);
+    assert(vals.drop_last() =~= Seq::<ResId>::empty());
+    assert(seq_map(vals) =~= x_slots());
+    assert(call_env(f.env, seq![]) =~= seq![]);
+    assert(call_rets(prog, f.env, FN(), seq![]) =~= seq![]);
+    assert(f.env + seq![] =~= f.env);
+    assert(call_ok_dyn(prog, f, FN(), seq![]));
+    assert(x_slots().contains_key(0));
+    assert(moves_held(f, seq![0nat]));
+    let dc = do_call(prog, s_leak(), FN(), seq![], seq![0nat]);
+    assert(dc.stack =~= w2().stack);
+    assert(step_call(prog, s_leak(), w2()));
+    // `consume y` in `f`
+    assert(slot_live(w2(), tf(w2()), 0));
+    let dn = do_consume(w2(), 0);
+    assert(dn.stack[1] == w3().stack[1]);
+    assert(dn.stack =~= w3().stack);
+    assert(dn.res =~= w3().res);
+    assert(step_consume(prog, w2(), w3()));
+    // the return of `f`
+    assert(!nonempty(tf(w3()).slots));
+    assert(do_return(w3()).stack =~= w4().stack);
+    assert(step_return(prog, w3(), w4()));
+}
+
+/// An execution of the accepted program: the move, the consume in `f`, and
+/// the returns. The resource ends consumed.
+pub proof fn example_move_trace()
+    ensures
+        check(prog_mv(main_mv())),
+        is_trace(prog_mv(main_mv()), seq![s0(), s_leak(), w2(), w3(), w4(), State { stack: seq![], ..w4() }]),
+        final_state(State { stack: seq![], ..w4() }),
+{
+    let prog = prog_mv(main_mv());
+    example_move_checks();
+    lemma_mv_steps(main_mv());
+    let w5 = State { stack: seq![], ..w4() };
+    assert(!nonempty(tf(w4()).slots));
+    assert(do_return(w4()).stack =~= w5.stack);
+    assert(step_return(prog, w4(), w5));
+    let tr = seq![s0(), s_leak(), w2(), w3(), w4(), w5];
+    assert forall|i: int| 0 <= i < tr.len() - 1 implies step(prog, #[trigger] tr[i], tr[i + 1]) by {
+        if i == 4 {
+            assert(step(prog, w4(), w5));
+        }
+    }
+}
+
+/// Without the rule, `main` consumes the slot that the call emptied: a use
+/// after move (`err_use_moved`).
+pub proof fn example_move_is_error()
+    ensures
+        is_trace(prog_mv(main_mv_bad()), seq![s0(), s_leak(), w2(), w3(), w4()]),
+        init(prog_mv(main_mv_bad())) == s0(),
+        err_use_moved(prog_mv(main_mv_bad()), w4()),
+{
+    let prog = prog_mv(main_mv_bad());
+    lemma_mv_steps(main_mv_bad());
+    let tr = seq![s0(), s_leak(), w2(), w3(), w4()];
+    assert forall|i: int| 0 <= i < tr.len() - 1 implies step(prog, #[trigger] tr[i], tr[i + 1]) by {}
+    assert(at_instr(prog, w4()));
+}
+
+/// The unwinder takes the highest slot first, also when a lower slot holds a
+/// newer value: slot 0 holds resource 1 and slot 1 holds resource 0.
+pub proof fn example_unwind_order()
+    ensures
+        max_slot(Map::<Slot, ResId>::empty().insert(0, 1).insert(1, 0), 1),
+        !max_slot(Map::<Slot, ResId>::empty().insert(0, 1).insert(1, 0), 0),
+{
+    let m = Map::<Slot, ResId>::empty().insert(0, 1).insert(1, 0);
+    assert(m.contains_key(1));
+    assert forall|sl2: Slot| #[trigger] m.contains_key(sl2) implies sl2 <= 1 by {}
 }
 
 } // verus!

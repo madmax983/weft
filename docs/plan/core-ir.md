@@ -11281,6 +11281,15 @@ the end of a version (a checker kill that is not a binding, with `unb` from that
 on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
 
+P6 as built: the effects model has the static unwind order and moves into calls
+(`docs/ir.md` 9.5, changes 1 and 2). `max_slot` takes the highest slot. `Sig::lins` and
+`Call { block, caps, moves }` move linear values into the callee; the checker rule is in
+`instr_ok` and `post` (`checker.rs`). `inv_b` holds with the move (`lemma_b_split`,
+`lemma_b_call` in `own_steps.rs`). L3 verifies with no change to `unwind_linked`;
+`move_linked` adds the move. New guards: `example_move_checks`, `example_move_rejected`,
+`example_move_is_error`, `example_move_trace`, `example_unwind_order`. New mutation rows:
+effects `mv1` to `mv5` and `order`, link `l9`. Effects 144 verified, link 362.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
