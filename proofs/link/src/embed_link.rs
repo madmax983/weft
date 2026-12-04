@@ -26,7 +26,7 @@
 use vstd::prelude::*;
 use crate::ir_embed::{
     EmbedBody, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_node_shape, spec_group_ok,
-    spec_facts_ok, spec_below, spec_ends,
+    spec_facts_ok, spec_below, spec_ends, spec_locals_ok, spec_next_live, spec_instr_live_ok,
 };
 use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
@@ -38,7 +38,7 @@ use crate::soundness::inv;
 use crate::dataflow_link::{
     facts_ok, bound_before_use, w0301_ok, no_gen_kill, binds, uses, invalidated_at, call_invalidates,
     grp_invalidates, lfp, cfg_succ, gen_seq, kill_seq, cfg_wf, instr_groups_ok, fits, arg_uses,
-    lemma_grp_invalidates, thm_w0301_no_ub,
+    lemma_grp_invalidates, thm_w0301_no_ub, facts_ok_l, instr_groups_ok_l, locals_ok, next_locals, thm_w0301_no_ub_l,
 };
 
 verus! {
@@ -64,6 +64,8 @@ pub open spec fn embed_instr(i: EmbedInstr) -> Instr {
         EmbedInstr::Write { src } => Instr::Write { src: src as nat, field: 0, val: 0 },
         EmbedInstr::Call { args } => Instr::Call { args: embed_args(args@), ret: None },
         EmbedInstr::Nop => Instr::Call { args: Seq::empty(), ret: None },
+        EmbedInstr::Alloc { x } => Instr::Alloc { x: x as nat },
+        EmbedInstr::Free { x } => Instr::Free { x: x as nat },
     }
 }
 
@@ -109,17 +111,28 @@ pub open spec fn embed_groups(b: EmbedBody) -> Map<Var, Group> {
     Map::new(var_dom(b), |v: Var| embed_group(b.groups@[v as int]))
 }
 
-/// The local of a `Borrow`, or 0.
-pub open spec fn borrowed(i: Instr) -> Local {
-    match i {
-        Instr::Borrow { x, .. } => x,
-        _ => 0,
+/// B1+: the locals at node `n` of the mirror.
+pub open spec fn live_set(b: EmbedBody, n: int) -> Set<Local> {
+    Seq::new(b.nl as nat, |x: int| x as nat).to_set().filter(|x: Local| b.live@[n]@[x as int])
+}
+
+/// A local is at node `n` exactly when the mirror has it there.
+pub proof fn lemma_live_set(b: EmbedBody, n: int)
+    ensures
+        forall|x: Local| #[trigger] live_set(b, n).contains(x) <==> x < b.nl && b.live@[n]@[x as int],
+{
+    let s = Seq::new(b.nl as nat, |x: int| x as nat);
+    s.to_set_ensures();
+    assert forall|x: Local| #[trigger] live_set(b, n).contains(x) <==> x < b.nl && b.live@[n]@[x as int] by {
+        if x < b.nl {
+            assert(s[x as int] == x);
+        }
     }
 }
 
-/// The locals that the mirror borrows.
-pub open spec fn embed_locals(b: EmbedBody) -> Set<Local> {
-    Seq::new(b.nodes@.len(), |n: int| borrowed(embed(b)[n].instr)).to_set()
+/// B1+: the locals of each node of the mirror.
+pub open spec fn embed_ls(b: EmbedBody) -> Seq<Set<Local>> {
+    Seq::new(b.nodes@.len(), |n: int| live_set(b, n))
 }
 
 /// The reference parameters of the mirror.
@@ -127,11 +140,11 @@ pub open spec fn embed_params(b: EmbedBody) -> Set<Var> {
     Seq::new(b.params@.len(), |k: int| b.params@[k] as nat).to_set()
 }
 
-/// The start state of the checker: the borrowed locals, and each reference
+/// The start state of the checker: the locals of the entry, and each reference
 /// parameter with its group (a place of the caller).
 pub open spec fn embed_ss0(b: EmbedBody) -> SState {
     SState {
-        locals: embed_locals(b),
+        locals: live_set(b, 0),
         vars: Map::new(embed_params(b), |v: Var| embed_group(b.groups@[v as int])),
         clos: Map::empty(),
     }
@@ -289,6 +302,12 @@ pub proof fn lemma_gen(b: EmbedBody, n: int, v: Var)
         assert(spec_below(b.groups@[args@[k].0 as int], b.groups@[(v as usize) as int]));
         assert(e_invalidates(i, b.groups@, v as usize));
     }
+    if let EmbedInstr::Free { x } = i {
+        assert(g[v].root == x as nat);
+        assert(b.groups@[v as int].root == x);
+        assert(v as usize as int == v as int);
+        assert(e_invalidates(i, b.groups@, v as usize));
+    }
 }
 
 /// The B1 fixpoint of `v` is inside the fixpoint of the checker facts of
@@ -393,7 +412,8 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
     requires
         spec_embed_ok(b),
     ensures
-        facts_ok(embed(b), embed_ss0(b), embed_groups(b)),
+        facts_ok_l(embed(b), embed_groups(b)),
+        locals_ok(embed(b), embed_ss0(b), embed_ls(b)),
 {
     lemma_var_dom(b);
     let cfg = embed(b);
@@ -406,7 +426,7 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
         assert(b.nodes@[n].succs@[j] < nn);
     }
     assert(cfg_wf(cfg));
-    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_groups_ok(cfg[n].instr, g) by {
+    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_groups_ok_l(cfg[n].instr, g) by {
         let i = b.nodes@[n].instr;
         assert(spec_node_shape(b.nodes@[n], nn as nat, nv as nat));
         assert(spec_group_ok(i, b.groups@));
@@ -433,12 +453,48 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
             assert(g[v].path[k] == p[k] as nat);
         }
     }
-    let ls = Seq::new(b.nodes@.len(), |n: int| borrowed(embed(b)[n].instr));
-    ls.to_set_ensures();
-    assert forall|n: int| 0 <= n < cfg.len() && #[trigger] cfg[n].instr is Borrow implies embed_ss0(
-        b,
-    ).locals.contains(cfg[n].instr->x) by {
-        assert(ls[n] == cfg[n].instr->x);
+    let ls = embed_ls(b);
+    assert(spec_locals_ok(b));
+    assert(ls[0] == embed_ss0(b).locals);
+    assert forall|n: int, j: int|
+        0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() && #[trigger] cfg[n].succs[j] < cfg.len() implies ls[cfg[n].succs[j] as int]
+            == next_locals(ls[n], cfg[n].instr) by {
+        let m = b.nodes@[n].succs@[j] as int;
+        assert(cfg[n].succs[j] as int == m);
+        assert(spec_node_shape(b.nodes@[n], nn as nat, nv as nat));
+        assert(0 <= m < nn);
+        let i = b.nodes@[n].instr;
+        lemma_live_set(b, n);
+        lemma_live_set(b, m);
+        assert(spec_instr_live_ok(i, b.live@[n]@, b.nl as nat));
+        assert forall|x: Local| #[trigger] ls[m].contains(x) == next_locals(ls[n], cfg[n].instr).contains(x) by {
+            assert(ls[m] == live_set(b, m));
+            assert(ls[n] == live_set(b, n));
+            if x < b.nl {
+                assert(b.live@[m]@[x as int] == spec_next_live(i, b.live@[n]@, x as int));
+            }
+            match i {
+                EmbedInstr::Alloc { x: y } => {
+                    assert(cfg[n].instr == Instr::Alloc { x: y as nat });
+                },
+                EmbedInstr::Free { x: y } => {
+                    assert(cfg[n].instr == Instr::Free { x: y as nat });
+                },
+                _ => {
+                    assert(next_locals(ls[n], cfg[n].instr) == ls[n]);
+                },
+            }
+        }
+        assert(ls[m] =~= next_locals(ls[n], cfg[n].instr));
+    }
+    assert forall|n: int| 0 <= n < cfg.len() implies match #[trigger] cfg[n].instr {
+        Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::Free { x } => ls[n].contains(x),
+        Instr::Alloc { x } => !ls[n].contains(x),
+        _ => true,
+    } by {
+        lemma_live_set(b, n);
+        assert(spec_instr_live_ok(b.nodes@[n].instr, b.live@[n]@, b.nl as nat));
     }
 }
 
@@ -541,7 +597,7 @@ pub proof fn thm_ir_w0301_no_ub(
     lemma_embed_facts_ok(b);
     lemma_embed_bound(b, unb);
     lemma_embed_w0301(b, unb);
-    thm_w0301_no_ub(embed(b), embed_ss0(b), embed_groups(b), embed_unb(b, unb), path, trace);
+    thm_w0301_no_ub_l(embed(b), embed_ss0(b), embed_ls(b), embed_groups(b), embed_unb(b, unb), path, trace);
 }
 
 } // verus!

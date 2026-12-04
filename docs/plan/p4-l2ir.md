@@ -97,8 +97,9 @@ fragment; part 2 adds the end of a version (the `unb` of L2 covers it).
   and `thm_ir_w0301_no_ub`, the vacuity examples and the mutation rows. No glue.
 - **Part 2:** the glue in sema and the corpus test with the coverage. The end of a
   version moved to part 3.
-- **Part 3:** a larger fragment: parameters and the end of a version (done), frees (needs B1+ of P5),
-  closures (needs P8).
+- **Part 3:** a larger fragment: parameters and the end of a version (done), closure and
+  clause bodies as bodies of their own (done), frees (needs B1+ of P5), closure values as
+  call arguments (needs P8).
 
 ## Part 2 as built
 
@@ -168,6 +169,70 @@ arguments. Rule 3 at a call is proved, but the corpus does not reach it yet.
 The rest of part 3: places that are not group paths (a field with no elements, 259),
 joins (103), `&v[i]` of a local (60, B1 has no borrow of a path), the `Ret` node of a
 call, and closures, clauses and handled bodies (1225).
+
+## Part 3 as built (second step): closure and clause bodies
+
+The facts of a component have an island for each closure body and each
+clause body: an entry node (`closure entry`, `clause entry`) with no
+predecessor, where the parameters and the captures (or the continuation)
+bind, and the nodes of the body after it. No edge goes from the entry body
+into an island: a run of the closure in the maker (and a `perform` of a
+clause) is a node of the maker that uses the captured references. That is the
+B2 form: an invoke is a call whose arguments are the captured references
+(`lemma_perform_is_call`).
+
+So `weft_sema::factgen::embed::mirrors` gives one mirror for each body of a
+component: the entry body (with the handled bodies that splice into it),
+each closure body and each clause body. For each entry, the island is the
+set of nodes that the entry reaches. The rules of the glue:
+
+- Two entries that reach one node, or an edge from one island into another,
+  put the whole component out of the fragment.
+- A node that no entry reaches is left out, with its edges. A B1 run starts
+  at the entry, so it never reaches such a node. In the corpus these are the
+  `handle landing` nodes (405 components). They have no predecessor in the
+  facts.
+- The entry of an island has no statement. Its kills are bound at the start
+  (`EmbedBody::params`).
+- A captured reference of the maker that the island uses and never binds is
+  a parameter too. The glue asks for a use of it in another body of the
+  component (the run). Else the body is out ("a captured reference with no use
+  at a run").
+- A statement of a node can be in another body (a handled body or a clause
+  inside a closure). The glue reads the statement from the body of its
+  `NodeKey`, and it maps an upvar local to its site local
+  (`alpha::owner_local`) for the variables and the roots.
+- The groups are computed for each island, from the variables that its facts
+  touch. A variable with two places stops only the islands that touch it.
+
+Result: 1525 of 2880 components have each body in the fragment (was 1057),
+and 2984 of 4931 bodies are in it, 1422 of them closure or clause bodies, 740
+with references. Each one passes `embed_errors`. The mutations: 326 false
+ends, 681 dropped uses and 72 dropped invalidations of rule 3 at a call, each
+one found. Rule 3 at a call is now exercised by the corpus (the closures and
+clauses change places through their mutable captures).
+
+The reasons out of the fragment, by body:
+
+| Reason | Bodies |
+| --- | --- |
+| a place that is not a group path (a field with no elements, a variant) | 488 |
+| a borrow that is not in the fragment (`&v[i]` of a local, `&s.f`) | 410 |
+| a reference with more than one place (a join) | 370 |
+| a binding that is not in the fragment (the `Ret` node of a call) | 364 |
+| a kill that is not a binding or the end of a version | 247 |
+| a change of a place with no reference to it | 63 |
+| two entries that reach one node | 8 (components) |
+| other | 6 |
+
+The proof of an island is modular, as for the parameters of a function: it
+holds for each run of the body that starts with live captured references in
+their groups. The maker gives that: its run node uses the captured
+references, and W0301 there accepts only valid ones. The summary of the
+body (the `is_mut` flags of the captured references at the run node) stays a
+tested hypothesis (`ir §9.8`, gap 6). A closure value that leaves the maker (a
+call argument, a stored value) is B2's gap 2: the island proof still holds,
+but no maker node runs it.
 
 ## Limits
 

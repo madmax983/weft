@@ -20,15 +20,13 @@ The results must be:
 
 ```text
 check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 362 verified, 0 errors
+verification results:: 377 verified, 0 errors
 ```
 
-The count is from track P stage P6 (2026-12-04): the effects model has two new
-recursive spec functions (`seq_map`, `remove_all`; their termination proofs count)
-and `lifecycle_link` has `move_linked`. Before, the count was from track P stage P4
-part 1 (2026-12-03), with the modules
-`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
-recorded.
+The count is from track P stage P6 on top of P5 part 2 (2026-12-04): P5 part 2 gave 374
+with the modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
+`ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
+`move_linked`). The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -44,7 +42,7 @@ recorded.
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
-| `dataflow_link` | 20 | L2: `propagate` and the B1 CFG checker |
+| `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
 | `lifecycle_link` | 9 | L3: the lifecycle state machines and the effects machine |
 | `examples` | 23 | Vacuity guards and gap witnesses |
@@ -264,7 +262,7 @@ unbound there.
 | `lemma_embed_lfp` | The B1 fixpoint of a variable is inside the fixpoint of the checker facts of the mirror. |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
 
-The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror`.
+The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror` (now `mirrors`).
 It builds the mirror of a component from the IR statement of each node that
 binds a reference (`dst = &x`, `dst = &(*s)[i]`, `dst = &(*s).f[i]`,
 `dst = copy s`, and a reference parameter at the entry) and from the facts.
@@ -274,6 +272,16 @@ fragment (253 with references), and each one passes. On each mirror with
 references, the test also adds a false end and drops a use: the check
 finds each change. With part 3 (parameters and the end of a version), 1057
 of 2880 components are in the fragment.
+
+Part 3, second step: `weft_sema::factgen::embed::mirrors` gives one mirror
+for each body of a component. A closure body and a clause body are islands
+of the facts with an entry node of their own, so each is a B1 body. Its
+entry binds its kills at the start, and the captured references of the maker
+that it uses are parameters (B2: the run of the body in the maker is a call
+that uses them). 1525 of 2880 components have each body in the fragment, and
+2984 of 4931 bodies are in it (1422 closure or clause bodies). Each one
+passes. The dropped invalidations of rule 3 at a call are now in the test
+(72 of 72 found).
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
@@ -418,7 +426,7 @@ that postcondition.
 | l6 | `unwind` also runs `on abort` for a consumed value (spec and exec). | yes | `lifecycle_link.rs` |
 | l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
-| l9 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
+| l10 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
@@ -431,6 +439,8 @@ that postcondition.
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
 | e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
+| f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
+| l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
 
 ## What stays only tested
 

@@ -1140,7 +1140,9 @@ pub fn ex_embed_ok_not_vacuous() {
     use crate::ir_embed::*;
     let mut nodes: Vec<EmbedNode> = Vec::new();
     nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
-    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new() };
+    let mut live: Vec<Vec<bool>> = Vec::new();
+    live.push(Vec::new());
+    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live };
     assert(spec_node_shape(good.nodes@[0], 1, 0));
     assert(spec_facts_ok(good.nodes@[0], good.groups@));
     assert(spec_embed_ok(good));
@@ -1152,7 +1154,9 @@ pub fn ex_embed_ok_not_vacuous() {
     );
     let mut groups: Vec<EmbedGroup> = Vec::new();
     groups.push(EmbedGroup { root: 0, path: Vec::new() });
-    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new() };
+    let mut live2: Vec<Vec<bool>> = Vec::new();
+    live2.push(Vec::new());
+    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2 };
     assert(spec_uses(bad.nodes@[0].instr, 0));
     assert(!bad.nodes@[0].uses@.contains(0));
     assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
