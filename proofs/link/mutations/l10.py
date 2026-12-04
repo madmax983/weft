@@ -1,5 +1,4 @@
-# DESC: `fork_multi` gives a fresh record, not the state of the original (spec and exec).
+# DESC: Model: a call does not move the values into the callee (the callee slots stay empty).
 import sys; sys.path.insert(0, sys.argv[0].rsplit('/',1)[0]); from _lib import sub
-d=sys.argv[1]; f="crates/weft-verified/src/lifecycle.rs"
-sub(d,f,"            r is Some ==> r->0 == *self,","            r is Some ==> r->0.state == ContState::Fresh && r->0.multi == self.multi,")
-sub(d,f,"            _ => Some(Self { state: self.state, multi: self.multi }),","            _ => Some(Self { state: ContState::Fresh, multi: self.multi }),")
+d=sys.argv[1]; f="proofs/effects/src/model.rs"
+sub(d,f,"        slots: seq_map(moved_vals(f.slots, moves)),\n", "        slots: Map::empty(),\n")

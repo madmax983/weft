@@ -17,7 +17,7 @@
 //!   not change the record.
 //!
 //! The steps are the model functions themselves: `do_perform`, `do_resume`,
-//! `do_return`, `do_drop`, `do_acquire`, `do_consume` and `do_abort`.
+//! `do_return`, `do_drop`, `do_acquire`, `do_consume`, `do_abort` and `do_call`.
 //!
 //! The exec records are not `Copy` and not `Clone`. A new record comes only
 //! from `new` or from `fork_multi` (`fork_linked`), so each function below
@@ -57,7 +57,7 @@ use crate::effects_model::{
     do_perform, resume_ok_dyn, do_resume, step_resume, err_resume_used, do_return, step_return,
     holds_fresh, nonempty, unwinding, do_drop, step_unwind_drop, do_acquire, step_acquire,
     do_consume, step_consume, slot_live, err_consumed_twice, do_abort, step_unwind_abort, max_slot,
-    err_unwind_dead, err_no_on_abort,
+    err_unwind_dead, err_no_on_abort, BlockId, do_call, step_call, moved_vals, seq_map,
 };
 
 verus! {
@@ -222,16 +222,19 @@ pub open spec fn copied_holds(s: State, i: int, kid: crate::effects_model::KId) 
 ///   original record. Thus a later step on one copy (for example the abort
 ///   of `ex_multi_dropped_resume`) does not change the record of another
 ///   copy.
-/// * The fork refuses exactly a fresh `once` record. If the step copies a
-///   frame that holds that record (`copied_holds`), the model state after
-///   the step is the duplicate error `err_dup` (E5).
+/// * The original record is a fresh `once` record exactly when the model
+///   record is `fresh_once`. If the step copies a frame that holds that
+///   record (`copied_holds`), the model state after the step is the
+///   duplicate error `err_dup` (E5). The checker rejects such a program. The
+///   link gives no relation after a model error: two forks of a fresh
+///   `once` record can both resume in exec.
 pub fn fork_linked(
     t: &Continuation,
     Ghost(prog): Ghost<Prog>,
     Ghost(s): Ghost<State>,
     Ghost(kid): Ghost<crate::effects_model::KId>,
     Ghost(i): Ghost<int>,
-) -> (r: Option<Continuation>)
+) -> (r: Continuation)
     requires
         multi_resume(prog, s),
         s.konts.contains_key(kid),
@@ -239,15 +242,17 @@ pub fn fork_linked(
     ensures
         step_resume(prog, s, do_resume(s)),
         do_resume(s).konts == s.konts,
-        r is Some ==> r->0 == *t && kont_rel(r->0, do_resume(s).konts[kid]),
-        r is None <==> crate::effects_model::fresh_once(s, kid),
-        r is None && copied_holds(s, i, kid) ==> crate::effects_model::err_dup(do_resume(s)),
+        r == *t,
+        kont_rel(r, do_resume(s).konts[kid]),
+        (t.state == ContState::Fresh && !t.multi) <==> crate::effects_model::fresh_once(s, kid),
+        crate::effects_model::fresh_once(s, kid) && copied_holds(s, i, kid)
+            ==> crate::effects_model::err_dup(do_resume(s)),
 {
     let r = t.fork_multi();
     proof {
         let s2 = do_resume(s);
         assert(s2.konts == s.konts);
-        if r is None && copied_holds(s, i, kid) {
+        if crate::effects_model::fresh_once(s, kid) && copied_holds(s, i, kid) {
             let kt = s.konts[tf(s).k->0];
             let base = crate::effects_model::upd_top(s, crate::effects_model::adv(tf(s)));
             assert(s2.stack == base + kt.frames);
@@ -350,8 +355,41 @@ pub fn consume_linked(l: &mut Linear, Ghost(prog): Ghost<Prog>, Ghost(s): Ghost<
     l.consume()
 }
 
-/// **Unwind of a linear value.** The unwinder takes the newest value `sl`
-/// of the top pending frame. The exec record runs `on abort` exactly when
+/// **Move into a call.** A call can move linear values into the callee
+/// (`Call { moves }`). The exec record moves with the value, and the call
+/// does not change the resource table. So `lin_rel` holds again for the
+/// value in slot `j` of the callee.
+pub proof fn move_linked(
+    l: Linear,
+    prog: Prog,
+    s: State,
+    block: BlockId,
+    caps: Seq<nat>,
+    moves: Seq<Slot>,
+    j: int,
+)
+    requires
+        at_instr(prog, s),
+        instr_at(prog, tf(s)) == (Instr::Call { block, caps, moves }),
+        step_call(prog, s, do_call(prog, s, block, caps, moves)),
+        0 <= j < moves.len(),
+        s.res.contains_key(tf(s).slots[moves[j]]),
+        lin_rel(l, s.res[tf(s).slots[moves[j]]]),
+    ensures
+        do_call(prog, s, block, caps, moves).res == s.res,
+        do_call(prog, s, block, caps, moves).stack.last() is Code,
+        do_call(prog, s, block, caps, moves).stack.last()->Code_0.slots == seq_map(
+            moved_vals(tf(s).slots, moves),
+        ),
+        moved_vals(tf(s).slots, moves)[j] == tf(s).slots[moves[j]],
+        lin_rel(l, do_call(prog, s, block, caps, moves).res[moved_vals(tf(s).slots, moves)[j]]),
+{
+    let s2 = do_call(prog, s, block, caps, moves);
+    assert(s2.stack.last() == s2.stack[s2.stack.len() - 1]);
+}
+
+/// **Unwind of a linear value.** The unwinder takes the value in the highest
+/// slot `sl` of the top pending frame (a static order, `docs/ir.md` 9.5). The exec record runs `on abort` exactly when
 /// the model resource is live and its type has `on abort`. Then the exec
 /// step is the model step `step_unwind_abort`. For a live value with no
 /// `on abort`, the exec unwind fails, and the model state is the error

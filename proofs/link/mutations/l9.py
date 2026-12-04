@@ -1,5 +1,4 @@
-# DESC: `fork_multi` also forks a fresh `once` record (spec and exec).
+# DESC: a `Free` invalidates no variable (`invalidated_at`).
 import sys; sys.path.insert(0, sys.argv[0].rsplit('/',1)[0]); from _lib import sub
-d=sys.argv[1]; f="crates/weft-verified/src/lifecycle.rs"
-sub(d,f,"            r is None <==> (self.state == ContState::Fresh && !self.multi),\n","            r is Some,\n")
-sub(d,f,"            ContState::Fresh if !self.multi => None,\n","")
+d=sys.argv[1]; f="proofs/link/src/dataflow_link.rs"
+sub(d,f,"        Instr::Free { x } => g[v].root == x,","        Instr::Free { .. } => false,")

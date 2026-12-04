@@ -1,0 +1,8 @@
+// Issue #173: the user local of the copy gets a second value, so it is not
+// an alias of the made closure. Both values run `f`.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = g; g2 = || f(); g2(); print(r) }
+    k(h)
+}

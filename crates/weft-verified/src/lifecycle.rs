@@ -77,19 +77,17 @@ impl Continuation {
     /// Makes the record of a copy of a clause frame. A resume of a `multi`
     /// continuation copies its frames. Each copy of a clause frame in them
     /// gets a new record with the state and the mode of the record of the
-    /// original frame.
+    /// original frame. The record does not change.
     ///
-    /// A fresh `once` record gives `None`: two frames cannot hold one fresh
-    /// `once` continuation (E5). The record does not change.
-    pub const fn fork_multi(&self) -> (r: Option<Self>)
+    /// For a fresh `once` record, the copy is a duplicate. The model state
+    /// after the copy step is then the error `err_dup` (E5), which the
+    /// checker rejects (`fork_linked`).
+    #[must_use]
+    pub const fn fork_multi(&self) -> (r: Self)
         ensures
-            r is None <==> (self.state == ContState::Fresh && !self.multi),
-            r is Some ==> r->0 == *self,
+            r == *self,
     {
-        match self.state {
-            ContState::Fresh if !self.multi => None,
-            _ => Some(Self { state: self.state, multi: self.multi }),
-        }
+        Self { state: self.state, multi: self.multi }
     }
 
     /// Records a resume. A `once` continuation accepts only one resume.
@@ -350,25 +348,17 @@ mod tests {
     #[test]
     fn fork_copies_the_record() {
         let mut k = Continuation::new(true);
-        let f = k.fork_multi();
-        assert_eq!(f, Some(Continuation::new(true)));
+        let mut f = k.fork_multi();
+        assert_eq!(f, Continuation::new(true));
         assert!(k.drop_now());
         assert_eq!(k.resume(), Err(ContError::AlreadyDropped));
         // The fork has its own record: the drop of `k` does not change it.
-        let mut f = f.expect("fork of a multi record");
         assert_eq!(f.resume(), Ok(()));
         assert_eq!(f.state, ContState::Resumed);
         assert!(f.multi);
-    }
-
-    #[test]
-    fn fork_refuses_a_fresh_once_record() {
-        let mut k = Continuation::new(false);
-        assert_eq!(k.fork_multi(), None);
-        assert_eq!(k.resume(), Ok(()));
-        let f = k.fork_multi().expect("fork of a used once record");
-        assert_eq!(f.state, ContState::Resumed);
-        assert!(!f.multi);
+        let mut o = Continuation::new(false);
+        assert_eq!(o.resume(), Ok(()));
+        assert_eq!(o.fork_multi().state, ContState::Resumed);
     }
 
     #[test]

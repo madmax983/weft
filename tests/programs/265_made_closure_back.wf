@@ -1,0 +1,61 @@
+// Issue #173. A closure that runs its parameter at one call keeps its
+// parameter seeds when its body makes a closure from the parameter and:
+// - copies it into a user local (`let g2 = g`), also with a second value;
+// - gives it to an item that gives it back (`let g2 = pass(g)`), and the
+//   result stays in the run of the closure.
+// The run of the copy or of the result runs the parameter.
+
+fn pass(g: fn()) -> fn() { g }
+
+fn wrap(g: fn()) -> fn() { || g() }
+
+fn back_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = pass(g); g2(); print(r) }   //~ W0301
+    k(h)
+}
+
+fn back_ok() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = pass(g); print(r); g2() }
+    k(h)
+    print(v.len())
+}
+
+fn wrap_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = wrap(pass(g)); g2(); print(r) }   //~ W0301
+    k(h)
+}
+
+fn wrap_ok() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = wrap(pass(g)); print(r); g2() }
+    k(h)
+    print(v.len())
+}
+
+fn copy_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = g; g2 = || f(); g2(); print(r) }   //~ W0301
+    k(h)
+}
+
+fn copy_ok() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = g; g2 = || f(); print(r); g2() }
+    k(h)
+    print(v.len())
+}
+
+fn main() {
+    back_ok()
+    wrap_ok()
+    copy_ok()
+}

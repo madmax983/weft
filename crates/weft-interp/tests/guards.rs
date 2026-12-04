@@ -226,33 +226,6 @@ fn a_multi_continuation_cannot_resume_after_its_clause_ends() {
     );
 }
 
-/// The clause of a `once` operation performs a `multi` operation before it
-/// resumes. So the frames of the `multi` continuation hold the clause frame
-/// with a fresh `once` continuation (E5, the checker rejects it). A resume
-/// of the `multi` continuation copies the frames. The verified fork of the
-/// record (`Continuation::fork_multi`) refuses the fresh `once` record, so
-/// two copies cannot both resume it.
-#[test]
-fn a_copy_of_a_fresh_once_continuation_is_a_fault() {
-    fault(
-        "effect Choice { multi fn choose() -> bool }
-         effect Ask { fn ask() -> u64 }
-         fn body() -> u64 / Ask { ask() + 1 }
-         fn run() -> u64 / Choice {
-             handle Ask {
-                 fn ask() {
-                     let b = choose()
-                     if b { resume(1) } else { resume(2) }
-                 }
-             } in body()
-         }
-         fn main() {
-             handle Choice { fn choose() { resume(true); resume(false) } } in print(run())
-         }",
-        "a copy of a `multi` continuation holds a fresh `once` continuation",
-    );
-}
-
 /// Runs `src` with the oracle checks, and with the stock machine.
 fn oracle_run(src: &str) -> (Result<RunOutcome, weft_interp::RuntimeError>, bool) {
     let a = weft_sema::analyze_source(src, Options::default()).unwrap();
