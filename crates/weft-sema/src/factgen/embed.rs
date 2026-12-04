@@ -414,25 +414,42 @@ pub struct Mirrored {
     pub mirror: Result<EmbedBody, Out>,
 }
 
-/// Builds the mirror of each body of component `c` of program `p`. `gen` is
-/// `invalidated_at` of the checker on the facts of the component.
-///
-/// The nodes of a closure body or a clause body are an island of the facts:
-/// its entry node (`closure entry`, `clause entry`) binds the parameters
-/// and the captures (or the continuation), and no edge goes into it. A run
-/// of the body in the maker is a node that uses the captured references (B2:
-/// an invoke is a call). So each island is a B1 body of its own, with the
-/// references that its entry binds as parameters.
+/// The bodies of a component as islands of its facts: the entry of each
+/// body (the entry body, then the closure bodies and the clause bodies,
+/// each with its body id and its entry node), the nodes of each one (the
+/// entry first, in the order of a search from it), the successors of each
+/// node and whether a node has a predecessor.
+pub(crate) struct Islands {
+    /// The body and the entry node of each island.
+    pub entries: Vec<(BodyId, usize)>,
+    /// The nodes of each island, the entry first.
+    pub members: Vec<Vec<usize>>,
+    /// The successors of each node of the facts.
+    pub succs: Vec<Vec<usize>>,
+    /// A node has a predecessor.
+    pub has_pred: Vec<bool>,
+}
+
+/// The islands of component `c` ([`Islands`]).
 ///
 /// # Errors
 ///
-/// The reason when the islands of the component are not closed: two
-/// entries reach one node, or an edge goes from one island into another.
-pub fn mirrors(
-    p: &weft_ir::Program,
+/// The reason when the islands are not closed: two entries reach one node,
+/// or an edge goes from one island into another.
+pub(crate) fn islands(c: &Component) -> Result<Islands, Out> {
+    islands_with(c, &|_, _| true)
+}
+
+/// As [`islands`], with only the edges `(a, b)` of the facts where
+/// `keep(a, b)` holds.
+///
+/// # Errors
+///
+/// As [`islands`].
+pub(crate) fn islands_with(
     c: &Component,
-    gen: &BTreeSet<(VarId, NodeId)>,
-) -> Result<Vec<Mirrored>, Out> {
+    keep: &dyn Fn(usize, usize) -> bool,
+) -> Result<Islands, Out> {
     let f = &c.facts;
     let e = &c.emitted;
     if e.entry_node != NodeId(0) {
@@ -442,6 +459,9 @@ pub fn mirrors(
     let mut succs: Vec<Vec<usize>> = vec![Vec::new(); nn];
     let mut has_pred = vec![false; nn];
     for &(a, b) in &f.cfg_edge {
+        if !keep(a.index(), b.index()) {
+            continue;
+        }
         if let Some(s) = succs.get_mut(a.index()) {
             s.push(b.index());
         }
@@ -485,12 +505,49 @@ pub fn mirrors(
     // (a `handle landing` with no predecessor) never runs on a path from an
     // entry, so the mirrors leave it out, with its edges.
     for &(a, b) in &f.cfg_edge {
+        if !keep(a.index(), b.index()) {
+            continue;
+        }
         let oa = owner.get(a.index()).copied().flatten();
         let ob = owner.get(b.index()).copied().flatten();
         if oa.is_some() && ob.is_some() && oa != ob {
             return Err("an edge between bodies");
         }
     }
+    Ok(Islands {
+        entries,
+        members,
+        succs,
+        has_pred,
+    })
+}
+
+/// Builds the mirror of each body of component `c` of program `p`. `gen` is
+/// `invalidated_at` of the checker on the facts of the component.
+///
+/// The nodes of a closure body or a clause body are an island of the facts:
+/// its entry node (`closure entry`, `clause entry`) binds the parameters
+/// and the captures (or the continuation), and no edge goes into it. A run
+/// of the body in the maker is a node that uses the captured references (B2:
+/// an invoke is a call). So each island is a B1 body of its own, with the
+/// references that its entry binds as parameters.
+///
+/// # Errors
+///
+/// The reason when the islands of the component are not closed: two
+/// entries reach one node, or an edge goes from one island into another.
+pub fn mirrors(
+    p: &weft_ir::Program,
+    c: &Component,
+    gen: &BTreeSet<(VarId, NodeId)>,
+) -> Result<Vec<Mirrored>, Out> {
+    let f = &c.facts;
+    let Islands {
+        entries,
+        members,
+        succs,
+        has_pred,
+    } = islands(c)?;
     let gs = groups(f);
     let locals = locals_of(c);
     let mut out = Vec::with_capacity(entries.len());

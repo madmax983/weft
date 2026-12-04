@@ -361,7 +361,8 @@ instruction, with the abort rule and the multi rule at each suspension point),
 
 `proofs/link/src/eff_link.rs` proves that `spec_eff_ok(p)` gives `check` of the
 embedding of `p` in the effects model, and thus E1 to E5 and `no_stuck` for it.
-No caller yet: the glue that makes the mirror from the facts is open
-(`docs/plan/core-ir.md`, L4 as built). The unit tests run `eff_check` on the
+The caller is the corpus test `crates/weft-check/tests/eff_embed.rs`: the glue
+`weft_sema::factgen::eff_embed` makes the mirror from the facts
+(`docs/plan/core-ir.md`, L4 part 3 as built). The unit tests run `eff_check` on the
 probe of `proofs/effects/src/dead_copy.rs`, on its twin and on a block with a
 linear value.

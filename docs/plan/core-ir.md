@@ -11442,6 +11442,53 @@ mirror from the facts (`lin` from `live_linear`, `k` from `moved` of the continu
 the CFG from `cfg_edge`), and no corpus test gives the coverage of the fragment. So
 the theorem holds for a mirror that passes `eff_check`; that acceptance of W0601,
 W0602, W0501 and W0503 gives such a mirror is not proved and not yet tested.
+
+L4 part 3 as built (2026-12-04). `crates/weft-sema/src/factgen/eff_embed.rs` is the glue:
+`eff_mirrors(program, component)` gives one mirror program (`EffProg`) for each body of
+the component (the entry body, each closure body and each clause body, the islands of
+`embed.rs`). The mirror has two effects, `A` with one `once` operation and `M` with one
+`multi` operation. The block of the body has the capability `A` if a node can abort
+(`may_abort`) and `M` if a node can copy the frame (`multi_at` of the spec, with its
+three rules). A clause body has the mode of its continuation (`once` of the variable).
+Each fact node becomes a chain of mirror nodes: the `resume` of the clause (a use of the
+continuation at a node of `resumes_at`), a call of a stub that passes up `A` and `M` as
+the node needs and takes the linear values that the node ends (`ends_linear`), one
+`Acquire` for each linear value that the node makes live, and a `Return` at an exit.
+The annotation of the first node of a chain is the state of the checker: `lin` is
+`live_linear` (a fixpoint of the glue, with the `on abort` flag of the type), and `k` is
+"the continuation is live (`live_in`) and not moved (`moved`)"; the entry, which binds
+the continuation, has it if a successor needs it. A harness `main` makes the
+capabilities with `handle` and runs the body (a call, or a `perform` whose clause is the
+body). Only the instructions come from the facts; `eff_check` validates each annotation.
+The glue cuts two kinds of nodes with the edges into them. The nodes of an abort path
+(an abort destination): the `A` capability of the stub call is the abort, and the check
+of a `once` operation covers it. The nodes of a copy of a `multi` resume
+(`Phase::Copy`): the `M` capability is the copy, and the check of a `multi` operation
+covers it. An exit with an `Unreachable` or `UnwindExit` terminator, or a node with only
+abort successors, does not return: its chain stops in a loop.
+
+The corpus test `crates/weft-check/tests/eff_embed.rs` runs `eff_check` on each body.
+A body that the checker accepts (no W0601, W0602, W0501, W0302 or W0502 error at a node
+of the body, and no W0503) and that is in the fragment must pass: 0 disagreements. The
+coverage: 4340 of 5041 bodies in the fragment; 4191 accepted by both, 95 rejected by
+both, 54 rejected only by the checker. The 54 are not errors: the check does not see the
+reason, mostly a `once` value that is not linear (a `once` closure value that runs two
+times, an immovable or `uniq` value across a `multi` operation). The bodies out: a task
+(583), an abort path that comes back to the normal path (57: a local handler that stops
+an abort, such as a clause with no `resume`), a partial move of a linear value (28), a
+continuation that is not resumed by its clause (13), a linear value that another body
+shares (11: a clause sets a variable of the body around it), a linear value whose flags
+depend on a type parameter (5), and a value that a local handler spares (4). Five
+mutations change a mirror as a wrong glue or checker would, and the check finds each
+one: a dropped consume (194 of 194), a false resume (4191 of 4191), a live value that
+the annotation forgets (194 of 194), a missed `on abort` (7 of 7) and a call that copies
+the frame where a linear value is live (4 of 4). The test ratchets these counts. In
+`266_dead_once_copy.wf` the clause of `ask` in the probe passes, and the clause of each
+twin fails (W0503); the entry bodies are out (the clause with no `resume`). So
+`thm_eff_sound` holds for each accepted body in the fragment, on its mirror. Gaps: the
+glue (the instructions from the facts) is not proved; tasks, local handlers that stop
+an abort, and partial moves are out; `weft check --proof-coverage` and
+`--require-proof` do not run the effects certificate yet (only W0301).
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in
