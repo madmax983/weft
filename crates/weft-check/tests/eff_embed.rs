@@ -1,0 +1,503 @@
+//! The effects check of track P stage L4 on the corpus
+//! (`docs/plan/core-ir.md`, "L4 part 3 as built").
+//!
+//! For each component of each corpus program in scope, the glue of sema
+//! (`weft_sema::factgen::eff_embed::eff_mirrors`) builds a mirror program
+//! of each body (the entry body, each closure body and each clause body)
+//! from the facts. The verified check (`weft_verified::eff_embed::eff_check`)
+//! must accept the mirror of each body in the fragment that the checker
+//! accepts for W0601, W0602, W0501 (and W0302, W0502: `use_after_move`) and
+//! W0503. Then `thm_eff_link` of `proofs/link` applies to the mirror. The
+//! test prints the coverage, the reasons for the bodies out of the fragment,
+//! and the bodies that the checker rejects and the check also rejects.
+//!
+//! The mutations change a mirror as a wrong glue or a wrong checker would.
+//! The check must find each change.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use weft_check::check_source;
+use weft_facts::NodeId;
+use weft_sema::factgen::eff_embed::{eff_mirrors, EffMirror};
+use weft_sema::Options;
+use weft_verified::eff_embed::{eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig};
+
+/// The effect with one `multi` operation in a mirror.
+const EFF_MULTI: usize = 1;
+
+/// The nodes where the checker finds W0601, W0602, W0501 (and W0302,
+/// W0502) or W0503 in facts `f`.
+fn effect_violations(f: &weft_facts::FnFacts) -> BTreeSet<NodeId> {
+    let r = weft_check::rules::try_check(f).expect("the facts are well formed");
+    let v = &r.violations;
+    v.unconsumed
+        .iter()
+        .chain(&v.overwritten)
+        .chain(&v.abort_unhandled)
+        .chain(&v.use_after_move)
+        .chain(&v.live_across_multi)
+        .map(|&(_, p)| p)
+        .collect()
+}
+
+/// A callee with the row `caps` and the linear parameters `lins`: it
+/// consumes each parameter, then returns. Returns its block.
+fn add_stub(p: &mut EffProg, caps: &[usize], lins: &[bool]) -> usize {
+    let n = lins.len();
+    let ann = |j: usize| EffAnn {
+        env: caps.to_vec(),
+        lin: lins
+            .iter()
+            .enumerate()
+            .map(|(s, &oa)| (s >= j).then_some(oa))
+            .collect(),
+        k: false,
+    };
+    let mut nodes: Vec<EffNode> = (0..n)
+        .map(|j| EffNode {
+            instr: EffInstr::Consume { slot: j },
+            succ: vec![j + 1],
+            ann: ann(j),
+        })
+        .collect();
+    nodes.push(EffNode {
+        instr: EffInstr::Return,
+        succ: Vec::new(),
+        ann: ann(n),
+    });
+    p.blocks.push(EffBlock {
+        sig: EffSig {
+            caps: caps.to_vec(),
+            rets: Vec::new(),
+            kmode: None,
+            lins: lins.to_vec(),
+        },
+        nslots: n,
+        nodes,
+    });
+    p.blocks.len() - 1
+}
+
+/// A copy of instruction `i` when it is a call.
+fn call_of(i: &EffInstr) -> Option<EffInstr> {
+    match i {
+        EffInstr::Call { block, caps, moves } => Some(EffInstr::Call {
+            block: *block,
+            caps: caps.clone(),
+            moves: moves.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// The body block of a mirror.
+fn body(m: &mut EffMirror) -> &mut EffBlock {
+    &mut m.prog.blocks[m.block]
+}
+
+/// A dropped consume: a call of the body no longer takes a linear value
+/// (its callee does not take it). The value is still live after the call.
+fn drop_a_consume(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    for n in 0..m.prog.blocks[b].nodes.len() {
+        let Some(EffInstr::Call { block, caps, moves }) = call_of(&m.prog.blocks[b].nodes[n].instr)
+        else {
+            continue;
+        };
+        if moves.is_empty() {
+            continue;
+        }
+        let callee = &m.prog.blocks[block].sig;
+        let callee = (callee.caps.clone(), callee.lins.clone());
+        let stub = add_stub(&mut m.prog, &callee.0, &callee.1[1..]);
+        body(m).nodes[n].instr = EffInstr::Call {
+            block: stub,
+            caps,
+            moves: moves[1..].to_vec(),
+        };
+        return true;
+    }
+    false
+}
+
+/// A false resume: a node of the body that is not a resume becomes one
+/// where the continuation is not there (no clause, or a `once`
+/// continuation that a resume before it used).
+fn add_a_false_resume(m: &mut EffMirror) -> bool {
+    let nodes = &mut body(m).nodes;
+    let target = (0..nodes.len()).find(|&n| {
+        !nodes[n].ann.k
+            && !matches!(nodes[n].instr, EffInstr::Resume | EffInstr::Return)
+            && !matches!(&nodes[n].instr, EffInstr::Call { moves, .. } if !moves.is_empty())
+    });
+    let Some(n) = target else {
+        return false;
+    };
+    nodes[n].instr = EffInstr::Resume;
+    true
+}
+
+/// A missed live value: the annotation of a node no longer has a linear
+/// value that is live there (a wrong `live_linear`).
+fn forget_a_live_value(m: &mut EffMirror) -> bool {
+    for node in &mut body(m).nodes {
+        if let Some(x) = node.ann.lin.iter_mut().find(|x| x.is_some()) {
+            *x = None;
+            return true;
+        }
+    }
+    false
+}
+
+/// A missed `on abort`: a linear value with an `on abort` handler that is
+/// live (and not taken) at a call that can abort gets no handler, in the
+/// whole body (each acquire, each annotation and each callee that takes it).
+fn drop_an_on_abort(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    let env = m.prog.blocks[b].sig.caps.clone();
+    let slot = m.prog.blocks[b].nodes.iter().find_map(|nd| {
+        let EffInstr::Call { caps, moves, .. } = &nd.instr else {
+            return None;
+        };
+        let aborts = caps.iter().any(|&c| env.get(c) == Some(&0));
+        let s =
+            (0..nd.ann.lin.len()).find(|&s| nd.ann.lin[s] == Some(true) && !moves.contains(&s))?;
+        aborts.then_some(s)
+    });
+    let Some(s) = slot else {
+        return false;
+    };
+    for n in 0..m.prog.blocks[b].nodes.len() {
+        let node = &mut m.prog.blocks[b].nodes[n];
+        if let Some(x) = node.ann.lin.get_mut(s) {
+            if x.is_some() {
+                *x = Some(false);
+            }
+        }
+        let acquires = matches!(node.instr, EffInstr::Acquire { slot, .. } if slot == s);
+        match call_of(&node.instr) {
+            _ if acquires => {
+                node.instr = EffInstr::Acquire {
+                    slot: s,
+                    on_abort: false,
+                };
+            }
+            Some(EffInstr::Call { block, caps, moves }) if moves.contains(&s) => {
+                let callee = &m.prog.blocks[block].sig;
+                let callee = (callee.caps.clone(), callee.lins.clone());
+                let lins: Vec<bool> = moves
+                    .iter()
+                    .zip(&callee.1)
+                    .map(|(&mv, &oa)| oa && mv != s)
+                    .collect();
+                let stub = add_stub(&mut m.prog, &callee.0, &lins);
+                m.prog.blocks[b].nodes[n].instr = EffInstr::Call {
+                    block: stub,
+                    caps,
+                    moves,
+                };
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// A missed copy: a call of the body where a linear value stays live
+/// passes up the `multi` effect (a wrong `multi_at`).
+fn add_a_copy(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    let env = m.prog.blocks[b].sig.caps.clone();
+    let Some(mc) = env.iter().position(|&e| e == EFF_MULTI) else {
+        return false;
+    };
+    for n in 0..m.prog.blocks[b].nodes.len() {
+        let nd = &m.prog.blocks[b].nodes[n];
+        let Some(EffInstr::Call { block, caps, moves }) = call_of(&nd.instr) else {
+            continue;
+        };
+        let kept = (0..nd.ann.lin.len()).any(|s| nd.ann.lin[s].is_some() && !moves.contains(&s));
+        if !kept || caps.contains(&mc) {
+            continue;
+        }
+        let callee = &m.prog.blocks[block].sig;
+        let callee = (callee.caps.clone(), callee.lins.clone());
+        let mut ccaps = callee.0.clone();
+        ccaps.push(EFF_MULTI);
+        let stub = add_stub(&mut m.prog, &ccaps, &callee.1);
+        let mut caps = caps;
+        caps.push(mc);
+        m.prog.blocks[b].nodes[n].instr = EffInstr::Call {
+            block: stub,
+            caps,
+            moves,
+        };
+        return true;
+    }
+    false
+}
+
+/// The mutations, by name.
+type Mutation = fn(&mut EffMirror) -> bool;
+const MUTATIONS: [(&str, Mutation); 5] = [
+    ("drop a consume", drop_a_consume),
+    ("add a false resume", add_a_false_resume),
+    ("forget a live value", forget_a_live_value),
+    ("drop an on abort", drop_an_on_abort),
+    ("add a copy", add_a_copy),
+];
+
+/// The corpus programs in scope of the `ir` pipeline.
+fn corpus() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<_> = fs::read_dir(root.join("tests/programs"))
+        .expect("tests/programs exists")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter(|p| std::env::var("EFF_FILE").map_or(true, |f| p.ends_with(&f)))
+        .map(|p| {
+            let name = p
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            (
+                name,
+                fs::read_to_string(&p).expect("the program is readable"),
+            )
+        })
+        .collect()
+}
+
+/// The verdict of the effects check on one body.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    /// Out of the fragment, with the reason.
+    Out(&'static str),
+    /// The checker and the check accept it.
+    Accepted,
+    /// The checker and the check reject it.
+    Rejected,
+    /// The checker rejects it and the check accepts it (the check does not
+    /// see the reason of the checker: a gap, not an error).
+    CheckerOnly,
+    /// The checker accepts it and the check rejects it: an error.
+    Disagreement(String),
+}
+
+/// The verdicts of each body of each component of a program, by the name
+/// of the function of the component. With `mutate`, also the mutations on
+/// each body that the check accepts: (made, caught) for each mutation.
+fn verdicts(
+    name: &str,
+    src: &str,
+    mut mutate: Option<&mut [(usize, usize); 5]>,
+) -> Vec<(String, Verdict)> {
+    let c = check_source(name, src, Options::from_markers(src));
+    if !c
+        .analysis
+        .ir_scope
+        .as_ref()
+        .is_some_and(weft_sema::Scope::in_scope)
+    {
+        return Vec::new();
+    }
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let Ok(comps) = comps else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for comp in &comps {
+        let fname = comp.facts.name.clone();
+        let bad = effect_violations(&comp.facts);
+        let ms = match eff_mirrors(&prog.program, comp) {
+            Err(why) => {
+                if std::env::var("EFF_DUMP").is_ok() {
+                    eprintln!(
+                        "{name} `{fname}`: {why}; clauses {:?} closures {:?} handled {:?}",
+                        comp.emitted.clause_entries,
+                        comp.emitted.closure_entries,
+                        comp.emitted.handled_entries
+                    );
+                    eprintln!("{}", weft_check::bridge::facts_text(&comp.facts));
+                }
+                out.push((fname, Verdict::Out(why)));
+                continue;
+            }
+            Ok(ms) => ms,
+        };
+        for (k, one) in ms.into_iter().enumerate() {
+            let m = match one.mirror {
+                Err(why) => {
+                    out.push((fname.clone(), Verdict::Out(why)));
+                    continue;
+                }
+                Ok(m) => m,
+            };
+            let rejected = one.nodes.iter().any(|p| bad.contains(p));
+            let res = eff_check(&m.prog);
+            let v = match (rejected, res) {
+                (false, Ok(())) => Verdict::Accepted,
+                (true, Err(_)) => Verdict::Rejected,
+                (true, Ok(())) => Verdict::CheckerOnly,
+                (false, Err(e)) => {
+                    if std::env::var("EFF_DUMP").is_ok() {
+                        eprintln!("{name} `{fname}` body {k}: {:#?}", m.prog);
+                        eprintln!("first: {:?}, nodes: {:?}", m.first, one.nodes);
+                        eprintln!("{}", weft_check::bridge::facts_text(&comp.facts));
+                    }
+                    Verdict::Disagreement(format!("body {k}: {e:?}"))
+                }
+            };
+            if v == Verdict::Accepted {
+                if let Some(counts) = mutate.as_deref_mut() {
+                    for (i, (_, mutation)) in MUTATIONS.iter().enumerate() {
+                        let mut again = eff_mirrors(&prog.program, comp)
+                            .expect("the mirrors are the same")
+                            .swap_remove(k)
+                            .mirror
+                            .expect("the mirror is the same");
+                        if mutation(&mut again) {
+                            counts[i].0 += 1;
+                            counts[i].1 += usize::from(eff_check(&again.prog).is_err());
+                        }
+                    }
+                }
+            }
+            out.push((fname.clone(), v));
+        }
+    }
+    out
+}
+
+#[test]
+fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
+    let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let (mut all, mut accepted, mut rejected, mut checker_only) = (0usize, 0usize, 0usize, 0usize);
+    let mut disagreements = Vec::new();
+    let mut gaps = Vec::new();
+    let mut counts = [(0usize, 0usize); 5];
+    for (name, src) in corpus() {
+        for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
+            all += 1;
+            match v {
+                Verdict::Out(why) => {
+                    if std::env::var("EFF_WHY").is_ok_and(|w| w == why) {
+                        eprintln!("why: {name} `{fname}`");
+                    }
+                    *reasons.entry(why).or_default() += 1;
+                }
+                Verdict::Accepted => accepted += 1,
+                Verdict::Rejected => rejected += 1,
+                Verdict::CheckerOnly => {
+                    checker_only += 1;
+                    gaps.push(format!("{name}: `{fname}`"));
+                }
+                Verdict::Disagreement(e) => disagreements.push(format!("{name}: `{fname}` {e}")),
+            }
+        }
+    }
+    let inside = accepted + rejected + checker_only + disagreements.len();
+    eprintln!(
+        "{inside} of {all} bodies in the fragment: {accepted} accepted by both, {rejected} \
+         rejected by both, {checker_only} rejected by the checker only, {} disagreements",
+        disagreements.len()
+    );
+    let mut top: Vec<_> = reasons.iter().collect();
+    top.sort_by(|a, b| b.1.cmp(a.1));
+    for (why, n) in top {
+        eprintln!("  out: {n:4} {why}");
+    }
+    for g in &gaps {
+        eprintln!("  checker only: {g}");
+    }
+    for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
+        eprintln!("  mutation `{what}`: {caught} of {made} caught");
+    }
+    assert!(
+        disagreements.is_empty(),
+        "the effects check rejects bodies that the checker accepts:\n{}",
+        disagreements.join("\n")
+    );
+    for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
+        assert_eq!(made, caught, "the check misses the mutation `{what}`");
+    }
+    if std::env::var("EFF_FILE").is_err() {
+        // The ratchet: raise these numbers when the coverage grows.
+        assert!(
+            inside >= 4340,
+            "the coverage fell: {inside} bodies in the fragment"
+        );
+        assert!(
+            accepted >= 4191,
+            "the coverage fell: {accepted} bodies accepted"
+        );
+        assert!(
+            rejected >= 95,
+            "the coverage fell: {rejected} bodies rejected"
+        );
+        let floors = [194, 4191, 194, 7, 4];
+        for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
+            assert!(*made >= floor, "fewer mutations `{what}`: {made}");
+        }
+    }
+}
+
+/// Program 266: the probe (a dead `once` continuation when a `multi`
+/// operation copies the clause) passes the check, and the twins (a live
+/// continuation there: W0503) fail it.
+#[test]
+fn the_dead_once_copy_probe_passes_and_its_twins_fail() {
+    let (name, src) = corpus()
+        .into_iter()
+        .find(|(n, _)| n == "266_dead_once_copy.wf")
+        .expect("program 266 exists");
+    let vs = verdicts(&name, &src, None);
+    let of = |f: &str| -> Vec<&Verdict> {
+        vs.iter()
+            .filter(|(n, _)| n.starts_with(f))
+            .map(|(_, v)| v)
+            .collect()
+    };
+    for (f, v) in &vs {
+        eprintln!("{f}: {v:?}");
+    }
+    // The entry bodies are out: the clause of `Ask` that does not resume
+    // stops the abort of the handled body ("an abort path that comes back
+    // to the normal path"). The clause of `Ask` (the dead continuation
+    // across `choose`) and the clause of `Choice` are in.
+    let inside = |v: &&&Verdict| !matches!(v, Verdict::Out(_));
+    let probe = of("dead_copy");
+    assert!(
+        probe.iter().filter(inside).count() >= 2,
+        "the probe: {probe:?}"
+    );
+    assert!(
+        probe
+            .iter()
+            .filter(inside)
+            .all(|v| **v == Verdict::Accepted),
+        "the probe: {probe:?}"
+    );
+    for twin in ["live_copy", "half_copy"] {
+        let vs = of(twin);
+        assert!(
+            vs.iter().any(|v| **v == Verdict::Rejected),
+            "the twin `{twin}`: {vs:?}"
+        );
+        assert!(
+            vs.iter()
+                .filter(inside)
+                .all(|v| matches!(v, Verdict::Accepted | Verdict::Rejected)),
+            "the twin `{twin}`: {vs:?}"
+        );
+    }
+}

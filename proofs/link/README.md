@@ -710,12 +710,15 @@ its embedding is a checked program) and `ex_twin_rejected` (the twin resumes
 after the `multi` operation; no annotation keeps the rules). The unit tests of
 `eff_embed` run `eff_check` on the same probe and twin.
 
-Limits: the mirror is not made from the facts yet. The glue (`lin` from
-`live_linear`, `k` from `moved` of the continuation, the CFG from `cfg_edge`)
-and a corpus test with the coverage of the fragment are open
-(`docs/plan/core-ir.md`, L4 as built). So the link proves that the rules of
-the model hold on a mirror that passes `eff_check`, not that W0601, W0602,
-W0501 and W0503 give a mirror that passes it.
+Limits: the glue `crates/weft-sema/src/factgen/eff_embed.rs` makes the
+mirror of each body from the facts (`lin` from `live_linear`, `k` from
+`live_in` and `moved` of the continuation, the CFG from `cfg_edge`), and the
+corpus test `crates/weft-check/tests/eff_embed.rs` runs `eff_check` on each
+body in the fragment (`docs/plan/core-ir.md`, L4 part 3 as built): 0
+disagreements, 4191 bodies accepted. The glue is not proved: that W0601,
+W0602, W0501 and W0503 give a mirror that passes `eff_check` is tested on
+the corpus, not proved. Tasks, local handlers that stop an abort and partial
+moves are out of the fragment.
 
 ## Examples (`src/examples.rs`)
 
