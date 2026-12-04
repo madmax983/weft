@@ -387,9 +387,10 @@ pub struct Handlers {
     /// from a `via` entry.
     pub seed_ok: (BTreeSet<weft_ir::ClosureId>, BTreeSet<weft_ir::ClosureId>),
     /// For an S-direct closure: the function items that get a closure that
-    /// its body makes, with the index of the argument
-    /// (`factgen::seeds::Sites::given`, issue #169).
-    pub seed_given: BTreeMap<weft_ir::ClosureId, Vec<(weft_ir::FnId, u32)>>,
+    /// its body makes, with the index of the argument and true if the result
+    /// of the call stays in the run (`factgen::seeds::Sites::given`, issues
+    /// #169 and #173).
+    pub seed_given: BTreeMap<weft_ir::ClosureId, Vec<(weft_ir::FnId, u32, bool)>>,
 }
 
 /// How a closure that captures the capability of a handler leaves the

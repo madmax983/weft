@@ -1,0 +1,10 @@
+// Issue #173: `k` makes `g` from its parameter, gives it to `pass`, and runs
+// the closure that `pass` gives back. That run runs `h`, which pushes to `v`
+// while `r` points into `v`.
+fn pass(g: fn()) -> fn() { g }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = pass(g); g2(); print(r) }
+    k(h)
+}

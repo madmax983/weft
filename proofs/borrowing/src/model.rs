@@ -150,7 +150,16 @@ pub open spec fn wf(s: DState) -> bool {
 // Programs
 // ---------------------------------------------------------------------------
 
-/// A returned reference: it goes to `dst`, and lives below argument `arg`.
+/// A returned reference: it goes to `dst`, and lives in the group of
+/// argument `arg`, then `path`.
+///
+/// `up` is the `in` form of ADR 0005. The callee finds the result from the
+/// allocation `up` steps above the argument (the anchor), along the labels
+/// from the anchor to the argument, then `path`. It walks in the heap after
+/// its effect. So the result can be valid when the call frees the argument
+/// itself: for example `pick(w: &World, e: &Entity in w.entities[]) ->
+/// &Entity in w.entities[] / mut(w.entities)` with `up` 1. With `up` 0 the
+/// anchor is the argument.
 pub struct Ret {
     pub dst: Var,
     /// Index into the call's argument list. For an invoke, the list is the
@@ -158,6 +167,8 @@ pub struct Ret {
     pub arg: nat,
     /// The returned reference lives in child group `args[arg].group ++ path`.
     pub path: Seq<Label>,
+    /// The number of steps from the anchor down to the argument.
+    pub up: nat,
 }
 
 /// The instructions.
@@ -186,6 +197,12 @@ pub enum Instr {
     /// `args` plus the captured references of `clo`. If `once` is true, the
     /// invoke consumes `clo` (a one-shot resume).
     Invoke { clo: CVar, args: Seq<(Var, bool)>, ret: Option<Ret>, once: bool },
+    /// B1+: local `x` gets a new allocation (a `Live` of a local, a local of
+    /// a loop body that starts again). `x` must not exist.
+    Alloc { x: Local },
+    /// B1+: local `x` ends (a `Dead`, a move of the owner). Its root
+    /// allocation goes away, and so can anything below it.
+    Free { x: Local },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -237,6 +254,8 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
             ||| (exists|k: int| 0 <= k < args.len() && #[trigger] dangling(s, args[k].0))
             ||| !caps_live(s, clo)
         },
+        Instr::Alloc { .. } => false,
+        Instr::Free { .. } => false,
     }
 }
 
@@ -304,15 +323,24 @@ pub open spec fn call_result(
 ) -> bool {
     match ret {
         None => s2 == DState { heap: h2, next_stamp: n2, ..s },
-        Some(r) => r.arg < ps.len() && exists|route: Route|
+        Some(r) => r.arg < ps.len() && exists|anc: Addr, down: Route, route: Route|
+            #![trigger anchored(s.heap, anc, down, ps[r.arg as int].0.addr, r.up), resolve(h2, anc, route)]
             {
-                let res = #[trigger] resolve(h2, ps[r.arg as int].0.addr, route);
-                &&& labels(route) == r.path
+                let res = resolve(h2, anc, route);
+                &&& anchored(s.heap, anc, down, ps[r.arg as int].0.addr, r.up)
+                &&& labels(route) == labels(down) + r.path
                 &&& res is Some
                 &&& h2.contains_key(res->0)
                 &&& s2 == DState { heap: h2, vars: s.vars.insert(r.dst, ptr_to(h2, res->0)), next_stamp: n2, ..s }
             },
     }
+}
+
+/// `anc` is the allocation `up` steps above `a` in heap `h`, and `down` is
+/// the route from `anc` to `a` (the `in` form of a returned reference).
+pub open spec fn anchored(h: Heap, anc: Addr, down: Route, a: Addr, up: nat) -> bool {
+    &&& down.len() == up
+    &&& resolve(h, anc, down) == Some(a)
 }
 
 /// A call that passes the pointers `ps`: some callee effect, then the result.
@@ -327,6 +355,24 @@ pub open spec fn consume(s: DState, clo: CVar, once: bool) -> DState {
     } else {
         s
     }
+}
+
+/// The pointer to the root allocation of local `x`, as a mutable argument:
+/// the most general effect of a free of `x` on the allocations below it.
+pub open spec fn free_ptrs(s: DState, x: Local) -> Seq<(Ptr, bool)> {
+    seq![(ptr_to(s.heap, s.locals[x]), true)]
+}
+
+/// The state without local `x` and its root allocation.
+pub open spec fn drop_local(s: DState, x: Local) -> DState {
+    DState { heap: s.heap.remove(s.locals[x]), locals: s.locals.remove(x), ..s }
+}
+
+/// A new allocation `o` at the free address `a`, with the next stamp and no kids.
+pub open spec fn fresh_obj(s: DState, a: Addr, o: Obj) -> bool {
+    &&& !s.heap.contains_key(a)
+    &&& o.stamp == s.next_stamp
+    &&& o.kids.len() == 0
 }
 
 /// One (non-UB) execution step. Nondeterminism models unknown indices and
@@ -373,6 +419,18 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
             &&& caps_live(s, clo)
             &&& call_step(consume(s, clo, once), invoke_ptrs(s, clo, args), ret, s2)
         },
+        Instr::Alloc { x } => !s.locals.contains_key(x) && exists|a: Addr, o: Obj|
+            #[trigger] fresh_obj(s, a, o) && s2 == DState {
+                heap: s.heap.insert(a, o),
+                locals: s.locals.insert(x, a),
+                next_stamp: s.next_stamp + 1,
+                ..s
+            },
+        // A free of `x`: first the effect of a callee that gets `x` as a
+        // mutable argument (it can free anything below the root), then the
+        // root goes away. The real free is one of these runs.
+        Instr::Free { x } => s.locals.contains_key(x) && exists|sm: DState|
+            #[trigger] call_step(s, free_ptrs(s, x), None, sm) && s2 == drop_local(sm, x),
     }
 }
 
@@ -434,11 +492,23 @@ pub open spec fn clos_survivors(ss: SState, gs: Seq<(Group, bool)>) -> Map<CVar,
     Map::new(ss.clos.dom().filter(|c: CVar| !caps_killed(gs, ss.clos[c])), |c: CVar| ss.clos[c])
 }
 
-/// A returned reference must come from an argument that survives the call.
+/// The group `up` labels above group `g`.
+pub open spec fn anchor_group(g: Group, up: nat) -> Group {
+    Group { root: g.root, path: g.path.subrange(0, g.path.len() - up as int) }
+}
+
+/// A returned reference must come from an anchor that survives the call: the
+/// group `up` labels above the group of the argument. With `up` 0, the
+/// argument itself must survive. The argument can die when `up` is not 0
+/// (the `in` form).
 pub open spec fn ret_ok(gs: Seq<(Group, bool)>, ret: Option<Ret>) -> bool {
     match ret {
         None => true,
-        Some(r) => r.arg < gs.len() && !killed(gs, gs[r.arg as int].0),
+        Some(r) => {
+            &&& r.arg < gs.len()
+            &&& r.up <= gs[r.arg as int].0.path.len()
+            &&& !killed(gs, anchor_group(gs[r.arg as int].0, r.up))
+        },
     }
 }
 
@@ -463,6 +533,24 @@ pub open spec fn consume_s(ss: SState, clo: CVar, once: bool) -> SState {
     }
 }
 
+/// The group of the root of local `x`.
+pub open spec fn root_group(x: Local) -> Group {
+    Group { root: x, path: Seq::empty() }
+}
+
+/// The checker state after a free of `x`: `x` is gone, and so is each
+/// reference and each closure value with a group of root `x`.
+pub open spec fn post_free(ss: SState, x: Local) -> SState {
+    SState {
+        locals: ss.locals.remove(x),
+        vars: Map::new(ss.vars.dom().filter(|v: Var| ss.vars[v].root != x), |v: Var| ss.vars[v]),
+        clos: Map::new(
+            ss.clos.dom().filter(|c: CVar| forall|j: int| 0 <= j < ss.clos[c].len() ==> (#[trigger] ss.clos[c][j]).0.root != x),
+            |c: CVar| ss.clos[c],
+        ),
+    }
+}
+
 /// The checker accepts instruction `i` in state `ss`.
 pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
     match i {
@@ -482,6 +570,8 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
             &&& forall|k: int| 0 <= k < args.len() ==> ss.vars.contains_key(#[trigger] args[k].0)
             &&& ret_ok(invoke_groups(ss, clo, args), ret)
         },
+        Instr::Alloc { x } => !ss.locals.contains(x),
+        Instr::Free { x } => ss.locals.contains(x),
     }
 }
 
@@ -516,6 +606,8 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
             invoke_groups(ss, clo, args),
             ret,
         ),
+        Instr::Alloc { x } => SState { locals: ss.locals.insert(x), ..ss },
+        Instr::Free { x } => post_free(ss, x),
     }
 }
 
