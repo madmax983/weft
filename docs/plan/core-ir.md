@@ -11401,6 +11401,47 @@ it is live, but the model counts a fresh one also when it is dead. The probe
 `choose` passes `weft check`, and the model rejects its embedding (`err_dup`; the run
 aborts the body once, so no double abort shows). Either the model treats a dead fresh
 `once` continuation as clean, or W0503 also counts it.
+
+L4 as built (2026-12-04). The difference is closed in the model, and the Weft checker
+does not change. The decision: the error comes at the second use of the continuation,
+not at the copy. The copies of a frame share the record of a fresh `once`
+continuation; `err_dup` is now only a resource in two slots; a second resume is
+`err_resume_used`, and a drop of a used continuation does nothing. The naive change
+alone is not sound for E3 (4): a dropped `multi` continuation that never resumed can
+hold a clause frame with a fresh `once` continuation whose frames hold linear values,
+and these then leak. So the model also drops a fresh `multi` continuation at a return
+and in the unwinder (as `drop_now` of the interpreter does), and marks a `multi`
+continuation used at its first resume (as the exec `Resumed`). The multi rule uses `k`
+(`all_many`: no linear value, and no `once` `k`), and `kmay` is gone: W0503 counts a
+`once` continuation only while it is live, and `k` is "live and not moved" on each
+path. `inv_b` has `b_unique_k` only for a holder that can resume (`ssk`) and the new
+`b_mexcl` (such a continuation is in no frame of a `multi` continuation). The other
+choice (W0503 also counts a dead fresh continuation) rejects programs that are safe,
+such as the probe, and it gives no gain in the proof. The probe is the clean part of
+`tests/programs/266_dead_once_copy.wf`; its twins resume after `choose` on one path or
+on both (W0503). `proofs/effects/src/dead_copy.rs` has the guards
+(`example_dead_copy_checks`, `example_dead_copy_resume_rejected`,
+`example_dead_copy_trace`: two frames hold the fresh `once` continuation, no error).
+Effects 168 verified; mutations `j2` and `j4` (with `kmay`) are gone, `mk`, `md` and
+`mu` are new (19 rows, all caught). The lifecycle link loses one difference:
+`drop_now` of a fresh `multi` continuation is now a model step (`ex_multi_drop`);
+`ex_fork_once_dup` is now `ex_fork_once_shared`.
+
+Then L4 itself, parts (1) and (2): `crates/weft-verified/src/eff_embed.rs` has the
+mirror `EffProg` (blocks with signatures and nodes; each node has one instruction,
+its successors and an annotation `env`, `lin`, `k`) and the exec check `eff_check`
+(`r is Ok ==> spec_eff_ok(p@)`; 41 verified, crate 433). `proofs/link/src/eff_link.rs`
+embeds the mirror (`embed_eff`: node `i` at pc `2i + 1`, its `goto` at `2i + 2`, a
+`goto 1` at the entry, a dead `return` at the end) and proves `lemma_eff_check`
+(`spec_eff_ok(p)` gives `check(embed_eff(p))`) and `thm_eff_sound` (no error state and
+no stuck state, from `soundness` and `no_stuck`). For this, the link now includes the
+whole effects development (`src/effects/mod.rs`; the effects files use `super::`).
+Guards `ex_probe_ok` and `ex_twin_rejected` (`src/eff_examples.rs`); link 885
+verified; mutations `q1` to `q7`. Part (3) is not built: no glue in `factgen` makes the
+mirror from the facts (`lin` from `live_linear`, `k` from `moved` of the continuation,
+the CFG from `cfg_edge`), and no corpus test gives the coverage of the fragment. So
+the theorem holds for a mirror that passes `eff_check`; that acceptance of W0601,
+W0602, W0501 and W0503 gives such a mirror is not proved and not yet tested.
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in

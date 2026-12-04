@@ -43,6 +43,8 @@ pub mod flows_multi;
 pub mod flows_moves;
 #[path = "../../../crates/weft-verified/src/w0301.rs"]
 pub mod w0301;
+#[path = "../../../crates/weft-verified/src/eff_embed.rs"]
+pub mod eff_embed;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG), B3
 // (layout, its soundness proof and its examples) and B4 (tasks). Source:
@@ -67,9 +69,9 @@ pub mod tasks;
 #[path = "../../borrowing/src/tasks_cfg.rs"]
 pub mod tasks_cfg;
 
-// The effects model: the abstract machine. Source: proofs/effects/src/model.rs.
-#[path = "../../effects/src/model.rs"]
-pub mod effects_model;
+// The effects development: the model, the checker and the theorems E1 to E5.
+// Source: proofs/effects/src/. The includes are in src/effects/mod.rs.
+pub mod effects;
 
 /// L1: rule 3 and the B3 kill predicate.
 pub mod places_link;
@@ -85,6 +87,10 @@ pub mod factgen_link;
 pub mod w0301_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
+/// L4: the mirror of the effects fragment and the checker of the effects model.
+pub mod eff_link;
+/// L4: the vacuity guards of the mirror of the effects fragment.
+pub mod eff_examples;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.
 pub mod tasks_link;
 /// Vacuity guards and gap witnesses.

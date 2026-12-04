@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 25 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 713 verified, 0 errors
+check-copies: 34 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 885 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
@@ -29,11 +29,14 @@ modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
 (the new rules of `factgen` and `factgen_link`), to 419. Track P stage P7a (gap 7) adds the four `flows` modules (61), to 480. Gap 10 (affine lifecycle
 records) adds six, to 486: `fork_multi`, `consume_or_fault`, `fork_linked`,
-`consume_fault_linked` and the examples `ex_multi_fork_resume`, `ex_fork_once_dup` and
+`consume_fault_linked` and the examples `ex_multi_fork_resume`, `ex_fork_once_dup` (now `ex_fork_once_shared`) and
 `ex_consume_after_abort`. The counts of `lifecycle`, `lifecycle_link` and `examples` are
 from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. Track P gap 6 adds `w0301` and `w0301_link`, to 661. Track P stage P8 adds
 the closure values (`clo_link`, and the closure instructions and kinds of
-`ir_embed`), to 713. The per-module counts of `tasks` and `window` are not recorded.
+`ir_embed`), to 713. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
+(41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
+`inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 885. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -51,7 +54,8 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
-| `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
+| `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
+| `eff_embed` | 41 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
 | `clo_link` | 17 | L2-clo: `propagate` and the B1 CFG checker with closure values (`MkClosure`, `Invoke`, `CopyClo`, `CallClo`), with `Alloc` and `Free` (track P stage P8) |
@@ -60,6 +64,8 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
 | `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
 | `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
+| `eff_link` | 13 | L4: the mirror of the effects fragment and the effects checker |
+| `eff_examples` | 3 | L4: vacuity guards |
 | `examples` | 32 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -81,8 +87,8 @@ included file breaks a link theorem, `verify.sh` fails.
 
 `check-copies.sh` makes sure of these things:
 
-1. `src/lib.rs` includes exactly the files in the list `EXPECTED` of the
-   script. Each include has the form `#[path = "..."]` on a line of its own.
+1. `src/lib.rs` and `src/effects/mod.rs` include exactly the files in the
+   list `EXPECTED` of the script. Each include has the form `#[path = "..."]` on a line of its own.
    Each included file exists, and its home crate declares it as a module,
    with no `cfg` attribute. Thus the link uses the files that the home crate
    verifies.
@@ -468,9 +474,9 @@ finds a write.
 
 | Exec state | Model record (`kont_rel`) |
 | --- | --- |
-| `Fresh` | `used == false` |
-| `Resumed` | `used == !multi` (the model never marks a `multi` record used) |
-| `Dropped` | `multi || used` |
+| `Fresh` | `used == false`, or `multi` (another copy used the shared record) |
+| `Resumed` | `used` (since L4 the model marks a `multi` record used at its first resume) |
+| `Dropped` | `used` (since L4 the model drops a fresh `multi` record too) |
 
 `lin_rel` maps `Live`, `Consumed` and `Aborted` to the same model states, and
 requires the same `on abort` flag.
@@ -484,13 +490,13 @@ of that operation. Each model step is the model function itself.
 | --- | --- | --- |
 | `perform_linked` | `Continuation::new` | `do_perform` adds a model record. The new exec record and that record satisfy `kont_rel`. |
 | `resume_linked` | `resume` | A success is the model step `step_resume`, and the records stay related. If the model state is `err_resume_used`, the exec resume fails and does not change the record. Before a drop, the exec succeeds exactly when the model allows the resume. After a drop, the exec resume fails. |
-| `return_linked` | `drop_now` at a clause return | The step is `step_return`, and the records stay related. For a `once` continuation, the exec aborts exactly when the model sends the captured frames to the unwinder. |
+| `return_linked` | `drop_now` at a clause return | The step is `step_return`, and the records stay related. The exec aborts when the model sends the captured frames to the unwinder; for a `once` continuation, exactly then. |
 | `end_linked` | `end` after a drop | The model record does not change. The exec record is `Dropped`, and the records stay related. |
 | `unwind_drop_linked` | `drop_now` in the unwinder | If the model drops (`holds_fresh`), the exec aborts and the step is `step_unwind_drop`. Else the records stay related. |
 | `acquire_linked` | `Linear::new` | `do_acquire` adds a model resource. The new exec record and that resource satisfy `lin_rel`. The interpreter gives the `on abort` flag of the type. |
 | `consume_linked` | `consume` | A success is the model step `step_consume`. If the model state is `err_consumed_twice`, the exec consume fails and does not change the record. |
 | `move_linked` | none (the record moves with the value) | A call that moves linear values (`Call { moves }`) does not change the resource table. The value in slot `j` of the callee is the value of the moved slot `moves[j]`, and `lin_rel` holds for it again. |
-| `fork_linked` | `fork_multi` | The model step resumes a `multi` continuation (`multi_resume`). Then `do_resume` does not change the model records. A fork is equal to the original record, and it relates to the same model record after the step. The original is a fresh `once` record exactly when the model record is `fresh_once`. If the step copies a frame that holds that record (`copied_holds`), the model state after the step is `err_dup` (E5). |
+| `fork_linked` | `fork_multi` | The model step resumes a `multi` continuation (`multi_resume`). Then `do_resume` does not change the model records of the other continuations. A fork is equal to the original record, and it relates to the same model record after the step. A fresh `once` original record is a `fresh_once` model record. If the step copies a frame that holds that record (`copied_holds`), two frames hold the shared fresh record after the step (no error since L4; E5 proves that no copy can resume it in a checked program). |
 | `consume_fault_linked` | `consume_or_fault` | As `consume_linked`, and a fault is exactly `err_consumed_twice`. The fault `Twice` is a `Consumed` resource, and `AfterAbort` is an `Aborted` resource. |
 | `unwind_linked` | `unwind` | The unwinder takes the highest slot of the top pending frame (`max_slot`, a static order since track P stage P6). The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
 
@@ -508,36 +514,35 @@ errors `err_resume_used`, `err_consumed_twice`, `err_no_on_abort` and
 
 The link states these differences in the theorems. It does not hide them.
 
-* `drop_now` on a fresh `multi` continuation reports an abort. The model does
-  not unwind a `multi` continuation (`holds_fresh` is false), and its record
-  does not change (`ex_multi_drop`). E5 says that such a continuation holds
-  no linear value and no fresh `once` continuation. Thus the unwind of the
-  interpreter has nothing to finalize. The link does not prove this
-  consequence.
-* After that abort, the exec record is `Dropped`, and an exec resume fails.
-  The model record does not change, and the model allows the resume
-  (`ex_multi_dropped_resume`). For copies of a frame, `fork_linked` closes
-  this difference. A resume of a `multi` continuation copies its frames
+* Since track P stage L4, `drop_now` on a fresh `multi` continuation is a
+  model step: the model drops a fresh `multi` continuation too, and sends
+  its frames to the unwinder (`ex_multi_drop`). P7 had this as a difference.
+* After a drop, the exec record is `Dropped`, and an exec resume fails. The
+  model record is used, and the model allows a resume of a used `multi`
+  record (`ex_multi_dropped_resume`). For copies of a frame, `fork_linked`
+  closes this difference. A resume of a `multi` continuation copies its frames
   (`crates/weft-interp/src/machine/effects.rs`, `copy_frames`), and gives
   each copy of a `Clause` frame a new record from `fork_multi`. In the
-  model, all copies share one record, and the step does not change it. Each
-  fork relates to that record, and a step on one fork does not change
-  another fork. So one copy can return without a resume, and another copy
-  can then resume its own fork where the model allows it
-  (`ex_multi_fork_resume`,
+  model, all copies share one record. Each fork relates to that record, and
+  a step on one fork does not change another fork. So one copy can return
+  without a resume, and another copy can then resume its own fork where the
+  model allows it (`ex_multi_fork_resume`,
   `crates/weft-interp/tests/programs/multi_nested_drop.wf`). The exec resume
-  still fails for the one record that the abort dropped. Its clause frame is
-  gone after the abort, so only a closure that left the clause can resume it
+  still fails for the one record that the drop ended. Its clause frame is
+  gone after the drop, so only a closure that left the clause can resume it
   (W0313, W0314). The link does not prove that the interpreter gives each
   `Clause` frame its own record.
-* A fork of a fresh `once` record is a duplicate: the model state after the
-  copy step is `err_dup` (E5, `ex_fork_once_dup`). The checker rejects such
-  a program. The interpreter does not stop there (no change of behavior),
-  and the link gives no relation after a model error: two forks of the
-  record can both resume in exec. The interpreter also forks the records of
-  clause frames in the frames of nested continuations. The model does not
-  copy those frames. For them, `fork_linked` gives the relation, but not
-  `err_dup` at this step.
+* A fork of a fresh `once` record: the model shares the record between the
+  copies (`ex_fork_once_shared`). Before L4 the model state after the copy
+  step was `err_dup`. E5 proves that in a checked program no copy can resume
+  the shared record (the multi rule with `k`). A drop of the record by one
+  copy aborts its frames once in the model. A drop by another copy does
+  nothing in the model, but in exec each fork is its own record, and the
+  interpreter aborts each copy of the frames. E5 gives that those frames hold
+  no linear value. The link does not prove this consequence. The interpreter
+  also forks the records of clause frames in the frames of nested
+  continuations. The model does not copy those frames. For them,
+  `fork_linked` gives the relation only.
 * When the clause of a continuation ends (a return, an unwind, or a drop of
   frames that do not run), the interpreter ends the exec record with `end`
   (`end_linked`). The record is then `Dropped`, and an exec resume fails. The
@@ -584,6 +589,44 @@ access rule `w0405` holds.
 * The link has no vacuity guard with concrete facts. The vacuity guard of the
   model is `example_spawn_applies` in `proofs/borrowing`.
 
+## L4. The effects fragment (`src/eff_link.rs`)
+
+`crates/weft-verified/src/eff_embed.rs` has a mirror of the effects fragment
+of a program (`EffProg`, with the view `VProg`) and the exec check
+`eff_check`. A block of the mirror has a signature and nodes. A node has one
+instruction (`Acquire`, `Consume`, `Call`, `Handle`, `Perform`, `Resume`,
+`Return`), its successors and an annotation: `env`, `lin` (for each slot,
+`None` or the `on abort` flag) and `k`. The postcondition of `eff_check`: if
+the result is `Ok`, `spec_eff_ok` holds. `spec_eff_ok` is the rules of the
+effects checker (`proofs/effects/src/checker.rs`) on the mirror: the rules of
+each instruction, `post`, and the flow of each CFG edge.
+
+`embed_eff` makes a model program. Node `i` of a block is at pc `2i + 1`, and
+the `goto` to its successors is at pc `2i + 2`. Pc 0 is `goto 1` (an edge from
+the entry can drop `k`), and the last pc is `return` (dead code). `e_ann` makes
+the model annotation from the annotation of the mirror.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_instr`, `lemma_post`, `lemma_flows`, `lemma_entry` | Each rule of the mirror gives the rule of the model on the embedding. |
+| `lemma_ann_ok` | `e_ann` keeps `ann_ok` for each block. |
+| `lemma_eff_check` | `spec_eff_ok(p)` gives `check(embed_eff(p))`. |
+| `thm_eff_sound` | Thus no execution of `embed_eff(p)` reaches an error state, and each state is final or has a next state (`soundness`, `no_stuck`). E2, E3 and E5 need only `check` and hold too. |
+
+Vacuity guards (`src/eff_examples.rs`): `ex_probe_ok` (the mirror of the
+probe of `proofs/effects/src/dead_copy.rs`: a clause of a `once` operation
+performs a `multi` operation with a dead continuation; it keeps the rules, and
+its embedding is a checked program) and `ex_twin_rejected` (the twin resumes
+after the `multi` operation; no annotation keeps the rules). The unit tests of
+`eff_embed` run `eff_check` on the same probe and twin.
+
+Limits: the mirror is not made from the facts yet. The glue (`lin` from
+`live_linear`, `k` from `moved` of the continuation, the CFG from `cfg_edge`)
+and a corpus test with the coverage of the fragment are open
+(`docs/plan/core-ir.md`, L4 as built). So the link proves that the rules of
+the model hold on a mirror that passes `eff_check`, not that W0601, W0602,
+W0501 and W0503 give a mirror that passes it.
+
 ## Examples (`src/examples.rs`)
 
 | Example | What it shows |
@@ -601,10 +644,10 @@ access rule `w0405` holds.
 | `ex_ir_in_form` | Vacuity guard for the `in` form: a mirror with a `CallRet` that mutates the group above its result argument, its `Ret` node and a read of the result passes `spec_embed_ok`, `spec_bound_ok` and the checker, and the call kills the argument. |
 | `ex_embed_ok_not_vacuous` | Vacuity guard for L2-IR: a mirror with one `Nop` passes `spec_embed_ok` and `spec_bound_ok`; a mirror whose checker facts miss the use of a `Read` does not. |
 | `ex_double_resume` | A second exec resume of a `once` continuation fails where the model state is `err_resume_used`. |
-| `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi`. |
-| `ex_multi_dropped_resume` | Gap witness: an exec resume after the `multi` abort fails, and the model allows it. |
+| `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi` (a model step for both since L4). |
+| `ex_multi_dropped_resume` | Gap witness: an exec resume after the `multi` abort fails, and the model allows a resume of the used record. |
 | `ex_multi_fork_resume` | Two forks of one `multi` record: one aborts at a return, the other then resumes. The model allows the resume, and the exec resume succeeds. |
-| `ex_fork_once_dup` | Vacuity guard for E5: a fork of a fresh `once` record, and the model state after the copy step is `err_dup`. |
+| `ex_fork_once_shared` | Vacuity guard for the copy clause of `fork_linked`: a fork of a fresh `once` record, and after the copy step two frames hold the shared record. |
 | `ex_consume_after_abort` | Vacuity guard for `consume_fault_linked`: a consume after `on abort` gives `AfterAbort`, and the model state is `err_consumed_twice`. |
 | `ex_consume_twice` | Vacuity guard for `Linear`: acquire and consume are the model steps. A consume from a duplicated frame fails where the model state is `err_consumed_twice`. |
 | `ex_unwind_once` | The unwinder runs `on abort` once (`step_unwind_abort`). A duplicated pending frame then finds a dead value (`err_unwind_dead`), and the exec unwind does not run `on abort` again. |
@@ -615,8 +658,8 @@ access rule `w0405` holds.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 78 mutations make
-`verify.sh` fail. For 30 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 85 mutations make
+`verify.sh` fail. For 32 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -710,6 +753,13 @@ that postcondition.
 | g6 | Spec only: `moved` and `unset` go on after a node that rebinds the variable. | no | `weft-verified flows_moves.rs` |
 | g7 | `moves_violations` reports each move as `moved_immovable` (exec only). | no | `weft-verified flows_moves.rs` |
 | g8 | `check_monotone` accepts ranks that go down along an edge (exec only). | no | `weft-verified flows.rs` |
+| q1 | L4 spec: `resume` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_twin_rejected`) |
+| q2 | L4 spec: the multi rule forgets `k` (`v_all_many`). | no | `weft-verified eff_embed.rs`, `eff_link.rs`, `eff_examples.rs` |
+| q3 | L4 spec: an edge can add `k` (`v_flows` without `b.k ==> a.k`). | no | `weft-verified eff_embed.rs`, `eff_link.rs`, `eff_examples.rs` |
+| q4 | L4 exec: `instr_ok` checks the abort rule at a `multi` perform (exec only). | no | `weft-verified eff_embed.rs` |
+| q5 | L4 spec: a call keeps the moved slots live in the caller (`v_remove_moves`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
+| q6 | L4 spec: the entry state of each block has `k` (`v_entry`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_entry`) |
+| q7 | L4 spec: a perform does not need its capability in scope. | yes | `eff_link.rs` (`lemma_instr`) |
 
 ## What stays only tested
 
@@ -771,7 +821,9 @@ that postcondition.
 * `spec_overlaps` and `spec_within` (W0405 and signature cover). The link has
   no model predicate for them.
 * The other analyses that use `propagate`: moves, linear liveness, `multi`.
-  The effects model has its own checker. The link does not connect the two.
+  The effects model has its own checker. L4 links a mirror of the effects
+  fragment to it (see "L4" below), but no code makes the mirror from the
+  facts of these analyses yet.
 * The interpreter glue around the exec records. `consume_lin`
   (`crates/weft-interp/src/machine/exec.rs`) is one call of
   `consume_or_fault` (`consume_fault_linked`), and a fault is its result.

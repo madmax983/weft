@@ -37,7 +37,7 @@ use crate::soundness::inv;
 use crate::cfg::{Cfg, Node, cfg_check, sub_state, is_cfg_trace};
 use crate::lifecycle::{Continuation, ContState, Linear, LinState, LinError, ConsumeFault};
 use crate::lifecycle_link::*;
-use crate::effects_model as em;
+use crate::effects::model as em;
 
 verus! {
 
@@ -837,9 +837,9 @@ pub fn ex_double_resume() {
     assert(r2 is Err);
 }
 
-/// **The `multi` drop difference.** A clause returns without a resume of a
-/// fresh `multi` continuation. The exec reports an abort. The model does not
-/// unwind (`holds_fresh` is false), and its record does not change.
+/// **A `multi` drop is a model step.** A clause returns without a resume of
+/// a fresh `multi` continuation. The exec reports an abort, and the model
+/// sends the captured frames to the unwinder (since track P stage L4).
 pub fn ex_multi_drop() {
     let ghost prog = ex_prog(seq![em::Instr::Return], em::Mode::Multi);
     let ghost s = ex_state(0, true);
@@ -850,14 +850,14 @@ pub fn ex_multi_drop() {
     }
     let aborts = return_linked(&mut k, Ghost(prog), Ghost(s));
     assert(aborts);
-    assert(!em::holds_fresh(s, em::tf(s)));
+    assert(em::holds_fresh(s, em::tf(s)));
 }
 
 /// **Gap witness: a resume after the `multi` abort.** A clause returns
 /// without a resume of a fresh `multi` continuation: the exec record is
-/// `Dropped`. Another copy of the clause frame then resumes. The model
-/// record did not change, and the model allows the resume. The exec resume
-/// fails.
+/// `Dropped`, and the model record is used. A frame that holds the same
+/// record then resumes. The model allows the resume of a `multi`
+/// continuation that is used. The exec resume fails.
 pub fn ex_multi_dropped_resume() {
     let ghost prog = ex_prog(seq![em::Instr::Return, em::Instr::Resume], em::Mode::Multi);
     let ghost s = ex_state(0, true);
@@ -869,9 +869,10 @@ pub fn ex_multi_dropped_resume() {
     let aborts = return_linked(&mut k, Ghost(prog), Ghost(s));
     assert(aborts);
     assert(k.state == ContState::Dropped);
-    let ghost s2 = ex_state(1, true);
+    let ghost s2 = em::State { konts: em::do_return(s).konts, ..ex_state(1, true) };
     proof {
-        assert(em::do_return(s).konts[0nat] == s.konts[0nat]);
+        assert(em::holds_fresh(s, em::tf(s)));
+        assert(s2.konts[0nat].used);
         assert(em::at_instr(prog, s2));
         assert(em::resume_ok_dyn(s2, em::tf(s2)));
         assert(kont_rel(k, s2.konts[0nat]));
@@ -1044,14 +1045,14 @@ pub open spec fn ex_fork_state(pc: nat, k: nat, inner_multi: bool) -> em::State 
     }
 }
 
-/// **The fork closes the `multi` abort difference for copies.** A clause of
-/// a `multi` continuation 1 is in the frames of the `multi` continuation 0.
-/// Continuation 0 resumes twice: each copy of the clause frame gets a fork
-/// of the record of continuation 1 (`fork_linked`). The first copy returns
-/// without a resume, and its fork aborts and is `Dropped`. The second copy
-/// then resumes its own fork. The model allows that resume, and the exec
-/// resume succeeds. Compare `ex_multi_dropped_resume`: there one record
-/// both aborts and resumes.
+/// **The fork difference for copies.** A clause of a `multi` continuation 1
+/// is in the frames of the `multi` continuation 0. Continuation 0 resumes
+/// twice: each copy of the clause frame gets a fork of the record of
+/// continuation 1 (`fork_linked`). The first copy returns without a resume:
+/// its fork aborts and is `Dropped`, and the shared model record is used.
+/// The second copy then resumes its own fork. The model allows that resume
+/// (a `multi` record), and the exec resume succeeds. Compare
+/// `ex_multi_dropped_resume`: there one record both aborts and resumes.
 pub fn ex_multi_fork_resume() {
     let ghost prog = ex_prog(seq![em::Instr::Resume, em::Instr::Return, em::Instr::Resume], em::Mode::Multi);
     let ghost s = ex_fork_state(0, 0, true);
@@ -1075,11 +1076,12 @@ pub fn ex_multi_fork_resume() {
     let aborts = return_linked(&mut k1, Ghost(prog), Ghost(sr));
     assert(aborts);
     assert(k1.state == ContState::Dropped);
-    // The model record does not change. The second copy resumes.
-    let ghost sq = ex_fork_state(2, 1, true);
+    // The model record is used. The second copy resumes its own fork.
+    let ghost sq = em::State { konts: em::do_return(sr).konts, ..ex_fork_state(2, 1, true) };
     proof {
-        assert(em::do_return(sr).konts == sr.konts);
-        assert(sq.konts == sr.konts);
+        assert(em::holds_fresh(sr, em::tf(sr)));
+        assert(sq.konts[1nat].used);
+        assert(sq.konts[1nat].multi);
         assert(em::at_instr(prog, sq));
         assert(em::resume_ok_dyn(sq, em::tf(sq)));
     }
@@ -1089,10 +1091,10 @@ pub fn ex_multi_fork_resume() {
     assert(t.state == ContState::Fresh);
 }
 
-/// **Vacuity guard for the E5 clause of `fork_linked`.** The frames of the
-/// `multi` continuation 0 hold a fresh `once` continuation 1. The model
-/// state after the resume is `err_dup`.
-pub fn ex_fork_once_dup() {
+/// **Vacuity guard for the copy clause of `fork_linked`.** The frames of the
+/// `multi` continuation 0 hold a fresh `once` continuation 1. After the
+/// resume, the copy and the frame in continuation 0 hold it (shared).
+pub fn ex_fork_once_shared() {
     let ghost prog = ex_prog(seq![em::Instr::Resume], em::Mode::Multi);
     let ghost s = ex_fork_state(0, 0, false);
     let t = Continuation::new(false);
@@ -1104,7 +1106,7 @@ pub fn ex_fork_once_dup() {
     }
     let f = fork_linked(&t, Ghost(prog), Ghost(s), Ghost(1nat), Ghost(0int));
     assert(f.state == ContState::Fresh && !f.multi);
-    assert(em::err_dup(em::do_resume(s)));
+    assert(em::fresh_once(em::do_resume(s), 1));
 }
 
 /// **Vacuity guard for `consume_fault_linked`.** The unwinder finished a

@@ -3,17 +3,16 @@
 //! The checker gives each pc of a block a state (`SS`, an annotation). It holds
 //! * `env`: the effect of each capability in scope (rule a),
 //! * `lin`: the live linear slots, each with its `on abort` flag (rule c),
-//! * `k`: the continuation is usable on each path (rule b: `resume` consumes a
-//!   `once` `k`),
-//! * `kmay`: the continuation can be unused on some path (the multi rule counts
-//!   it as a `once` value).
+//! * `k`: the frame can still resume its continuation (rule b: `resume` needs
+//!   `k`, and consumes a `once` `k`). `k` is true at the entry of a clause. An
+//!   edge of a `goto` can drop it: the continuation is then dead on that path.
 //!
 //! The annotation of a block starts at `entry`. An instruction other than
 //! `goto` goes on to the next pc, whose state is `post` of the instruction
 //! (equal). A `goto` flows into each target (`flows`): `env` and `lin` are
-//! equal on each edge, `k` at the target is at most the conjunction of the
-//! edges, and `kmay` at least their disjunction (track P stage P7, the join of
-//! `SS`). A block with no `goto` has exactly one annotation (`ss_line`).
+//! equal on each edge, and `k` at the target is at most the conjunction of the
+//! edges (track P stage P7, the join of `SS`). A block with no `goto` has
+//! exactly one annotation (`ss_line`).
 //!
 //! Rules at suspension points (a call, a handle, a resume, a perform). A
 //! suspension point "passes up" some capabilities: the frames above can
@@ -21,11 +20,14 @@
 //! * Abort rule: if a passed-up capability has a `once` operation, the
 //!   continuation can abort, so each live linear value must declare `on abort`.
 //! * Multi rule: if a passed-up capability has a `multi` operation, the frame
-//!   can be copied, so it must hold no linear value and no usable `once` continuation.
+//!   can be copied, so it must hold no linear value, and it must not resume its
+//!   `once` continuation after the copy (`k` false). A fresh `once`
+//!   continuation that is dead can be copied: the copies share it, and none of
+//!   them resumes it (track P stage L4).
 //! * Escape rule (d): a handle body cannot return its own capability.
 
 use vstd::prelude::*;
-use crate::model::*;
+use super::model::*;
 
 verus! {
 
@@ -34,12 +36,11 @@ pub struct SS {
     pub env: Seq<EffId>,
     pub lin: Map<Slot, bool>,
     pub k: bool,
-    pub kmay: bool,
 }
 
 /// The checker state at the start of a block. Linear parameter `j` is live in slot `j`.
 pub open spec fn entry(sig: Sig) -> SS {
-    SS { env: sig.caps, lin: seq_map(sig.lins), k: sig.kmode is Some, kmay: sig.kmode is Some }
+    SS { env: sig.caps, lin: seq_map(sig.lins), k: sig.kmode is Some }
 }
 
 /// Effect `e` is declared and has an operation of mode `m`.
@@ -58,11 +59,11 @@ pub open spec fn all_abortable(ss: SS) -> bool {
     forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) ==> ss.lin[sl]
 }
 
-/// Multi rule: no live linear value, and no `once` continuation that can
-/// be unused.
+/// Multi rule: no live linear value, and no `once` continuation that the
+/// frame can still resume.
 pub open spec fn all_many(sig: Sig, ss: SS) -> bool {
     &&& forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl)
-    &&& !(ss.kmay && sig.kmode == Some(Mode::Once))
+    &&& !(ss.k && sig.kmode == Some(Mode::Once))
 }
 
 /// The rules for a suspension point that passes up capabilities of effects
@@ -105,11 +106,6 @@ pub open spec fn post(prog: Prog, sig: Sig, ss: SS, i: Instr) -> SS {
             } else {
                 ss.k
             },
-            kmay: if sig.kmode == Some(Mode::Once) {
-                false
-            } else {
-                ss.kmay
-            },
             ..ss
         },
         Instr::Return => ss,
@@ -118,12 +114,11 @@ pub open spec fn post(prog: Prog, sig: Sig, ss: SS, i: Instr) -> SS {
 }
 
 /// The state `a` flows into `b` on an edge of a `goto`: `env` and `lin` are
-/// equal, `b` has `k` only if `a` has it, and `b` has `kmay` if `a` has it.
+/// equal, and `b` has `k` only if `a` has it.
 pub open spec fn flows(a: SS, b: SS) -> bool {
     &&& b.env == a.env
     &&& b.lin == a.lin
     &&& b.k ==> a.k
-    &&& a.kmay ==> b.kmay
 }
 
 /// The checker state before instruction `pc` of a block with no `goto`

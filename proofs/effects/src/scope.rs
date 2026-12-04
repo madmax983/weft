@@ -11,8 +11,8 @@
 //! Continuations satisfy the same rules, relative to their clause frame.
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
+use super::model::*;
+use super::checker::*;
 
 verus! {
 
