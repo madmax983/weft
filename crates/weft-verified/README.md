@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 360 verified, 0 errors
+verification results:: 373 verified, 0 errors
 ```
 
-The count is from track P gap 6 (2026-12-04), with all modules.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -30,9 +30,10 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `places` | 27 |
 | `dataflow` | 16 |
 | `modes` | 9 |
-| `lifecycle` | 15 |
+| `lifecycle` | 16 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
+| `task_conflict` | 12 (track P, W0405 against the task model) |
 | `w0301` | in the total (see below) |
 | `flows` | 24 |
 | `flows_linear` | 9 |
@@ -42,7 +43,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above (P2 part 2 included), the crate gives `256 verified, 0 errors` (2026-12-04). With `w0301` (track P gap 6) it gives `360 verified, 0 errors`.
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -151,13 +152,19 @@ the facts (`once_var`, `shared_root`).
 
 The interpreter uses these state machines at run time.
 
+`Continuation` and `Linear` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`: code outside this crate makes a record only with `new` or
+`fork_multi`.
+
 | Exec function | Ensures |
 | --- | --- |
 | `Continuation::new` | The state is `Fresh`. |
 | `Continuation::resume` | The resume succeeds only if the state is `Fresh`, or `Resumed` for a `multi` continuation. A second resume of a `once` continuation fails with `AlreadyResumed`. A resume after a drop fails with `AlreadyDropped`. A failure does not change the state. |
 | `Continuation::drop_now` | The drop aborts only a `Fresh` continuation. Otherwise it does not change the state. The mode does not change. |
+| `Continuation::fork_multi` | The new record is equal to the original (state and mode). The original does not change. |
 | `Linear::new` | The state is `Live`. The record keeps the `on abort` flag of the type. |
 | `Linear::consume` | The consume succeeds only for a `Live` value. A failure (`NotLive`) does not change the record. |
+| `Linear::consume_or_fault` | As `consume`. A failure is `Twice` for a `Consumed` value and `AfterAbort` for an `Aborted` value, and it does not change the record. |
 | `Linear::unwind` | `Ok(true)`: `on abort` runs, only for a `Live` value with `on abort`. `Ok(false)`: the value is finished. `Err(NoOnAbort)`: a `Live` value with no `on abort`. Only `Ok(true)` changes the record. |
 | `Linear::is_finished` | `r == (state != Live)` |
 
@@ -215,6 +222,22 @@ The lemmas do not show that the fact generator builds such a graph
 that added this module had no Verus in its build container: the module was not
 verified there.
 
+## `task_conflict`: W0405 for one task
+
+Track P (W0405 against the task model). `rules.rs::tasks` calls
+`task_conflicts` for each task. It computes `active` with `dataflow::propagate`
+(`gen`: the `spawned_at` nodes, `kill`: the `joined_at` nodes), and then
+`node_conflict` at each active node. The search order is the order of the
+checker before this module, so the diagnostics do not change. The places are
+of any type; the checker gives `Ctx::overlaps` and `kept` as functions.
+
+| Function | Postcondition |
+| --- | --- |
+| `node_conflict` | The result is `Some` if and only if `spec_node_conflict` holds: a task write overlaps a read or a mutation of the node, a task read overlaps a mutation, a lent place overlaps a task place, or a free that the task does not keep overlaps a task place. |
+| `task_conflicts` | The result at node `i` is `Some` if and only if `i` is in the least fixpoint of `active` and `spec_node_conflict` holds at `i`. |
+
+`proofs/link/src/tasks_link.rs` links the result to the access rule `w0405` of
+the task model (`proofs/borrowing/src/tasks_cfg.rs`).
 ## `flows`, `flows_linear`, `flows_multi`, `flows_moves`: the flow analyses
 
 These modules are the checker analyses of W0302, W0304, W0501, W0502, W0503,

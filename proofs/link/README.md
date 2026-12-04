@@ -19,20 +19,26 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 22 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 589 verified, 0 errors
+check-copies: 25 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 661 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
-(the new rules of `factgen` and `factgen_link`), to 419. Track P stage P7a (gap 7) adds the four `flows` modules (61), to 480. Track P gap 6 adds `w0301` and `w0301_link`, to 589. The per-module counts of `tasks` and `window` are not recorded.
+(the new rules of `factgen` and `factgen_link`), to 419. Track P stage P7a (gap 7) adds the four `flows` modules (61), to 480. Gap 10 (affine lifecycle
+records) adds six, to 486: `fork_multi`, `consume_or_fault`, `fork_linked`,
+`consume_fault_linked` and the examples `ex_multi_fork_resume`, `ex_fork_once_dup` and
+`ex_consume_after_abort`. The counts of `lifecycle`, `lifecycle_link` and `examples` are
+from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. The per-module counts of `tasks` and `window` are not recorded. Track P gap 6 adds `w0301` and `w0301_link`, to 661.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
-| `places`, `dataflow`, `lifecycle` | 27, 16, 15 | Included from `crates/weft-verified/src/` |
-| `tasks` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-A, P1) |
+| `places`, `dataflow`, `lifecycle` | 27, 16, 16 | Included from `crates/weft-verified/src/` |
+| `slot_tasks` | not recorded | Included from `crates/weft-verified/src/tasks.rs` (plan stage R0z Z9c-A, P1). The module has the name `slot_tasks` here, because `tasks` is the task model. |
+| `task_conflict` | 12 | Included from `crates/weft-verified/src/` (W0405 for one task: `active` and the conflicts; `rules.rs::tasks` calls it) |
+| `tasks`, `tasks_cfg` | in the total | Included from `proofs/borrowing/src/` (B4 and B4+) |
 | `window` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-B, P2) |
 | `factgen` | in the total | Included from `crates/weft-verified/src/` (track P stage P2: the reference-fragment rules of the fact templates) |
 | `ir_wf` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 1: the IR edge rules V1, V2, V3, V7; `weft_ir::verify` calls them) |
@@ -49,8 +55,9 @@ modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
 | `w0301_link` | in the total | L2-gen: the spec `invalidated_at` of the verified gen sets is the `invalidated_at` of L2 on B1 facts |
 | `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
-| `lifecycle_link` | 9 | L3: the lifecycle state machines and the effects machine |
-| `examples` | 23 | Vacuity guards and gap witnesses |
+| `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
+| `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
+| `examples` | 32 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
@@ -391,6 +398,15 @@ The interpreter keeps one exec record per continuation (`Continuation`) and
 per linear value (`Linear`). The effects model keeps a `Kont` record per
 continuation and a `Res` record per linear resource.
 
+`Continuation` and `Linear` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`. So the interpreter makes a record only with `new` (a
+perform, an acquire, a spawn) or with `Continuation::fork_multi` (a copy of a
+clause frame in a `multi` resume, `fork_linked`). Each operation on a record
+takes `&mut self` (`&self` for `fork_multi`). The fields stay `pub`, because
+Verus does not let the specs of a public function read a private field.
+Thus the interpreter could still write a field. It does not, but no check
+finds a write.
+
 ### The relations
 
 `kont_rel` requires the same mode (`multi`) in each state:
@@ -419,6 +435,8 @@ of that operation. Each model step is the model function itself.
 | `acquire_linked` | `Linear::new` | `do_acquire` adds a model resource. The new exec record and that resource satisfy `lin_rel`. The interpreter gives the `on abort` flag of the type. |
 | `consume_linked` | `consume` | A success is the model step `step_consume`. If the model state is `err_consumed_twice`, the exec consume fails and does not change the record. |
 | `move_linked` | none (the record moves with the value) | A call that moves linear values (`Call { moves }`) does not change the resource table. The value in slot `j` of the callee is the value of the moved slot `moves[j]`, and `lin_rel` holds for it again. |
+| `fork_linked` | `fork_multi` | The model step resumes a `multi` continuation (`multi_resume`). Then `do_resume` does not change the model records. A fork is equal to the original record, and it relates to the same model record after the step. The original is a fresh `once` record exactly when the model record is `fresh_once`. If the step copies a frame that holds that record (`copied_holds`), the model state after the step is `err_dup` (E5). |
+| `consume_fault_linked` | `consume_or_fault` | As `consume_linked`, and a fault is exactly `err_consumed_twice`. The fault `Twice` is a `Consumed` resource, and `AfterAbort` is an `Aborted` resource. |
 | `unwind_linked` | `unwind` | The unwinder takes the highest slot of the top pending frame (`max_slot`, a static order since track P stage P6). The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
 
 Each function requires the relation and gives it again after a model step.
@@ -443,13 +461,28 @@ The link states these differences in the theorems. It does not hide them.
   consequence.
 * After that abort, the exec record is `Dropped`, and an exec resume fails.
   The model record does not change, and the model allows the resume
-  (`ex_multi_dropped_resume`). The interpreter does not get to this state
-  for a copy of a frame. A copy of a `multi` continuation gives each
-  `Clause` frame in it a copy of its continuation record, with copies of its
-  frames (`crates/weft-interp/src/machine/effects.rs`, `copy_frames`). So one
-  copy can return without a resume, and another copy can then resume its own
-  record (`crates/weft-interp/tests/programs/multi_nested_drop.wf`). The
-  exec resume still fails for the one record that the abort dropped.
+  (`ex_multi_dropped_resume`). For copies of a frame, `fork_linked` closes
+  this difference. A resume of a `multi` continuation copies its frames
+  (`crates/weft-interp/src/machine/effects.rs`, `copy_frames`), and gives
+  each copy of a `Clause` frame a new record from `fork_multi`. In the
+  model, all copies share one record, and the step does not change it. Each
+  fork relates to that record, and a step on one fork does not change
+  another fork. So one copy can return without a resume, and another copy
+  can then resume its own fork where the model allows it
+  (`ex_multi_fork_resume`,
+  `crates/weft-interp/tests/programs/multi_nested_drop.wf`). The exec resume
+  still fails for the one record that the abort dropped. Its clause frame is
+  gone after the abort, so only a closure that left the clause can resume it
+  (W0313, W0314). The link does not prove that the interpreter gives each
+  `Clause` frame its own record.
+* A fork of a fresh `once` record is a duplicate: the model state after the
+  copy step is `err_dup` (E5, `ex_fork_once_dup`). The checker rejects such
+  a program. The interpreter does not stop there (no change of behavior),
+  and the link gives no relation after a model error: two forks of the
+  record can both resume in exec. The interpreter also forks the records of
+  clause frames in the frames of nested continuations. The model does not
+  copy those frames. For them, `fork_linked` gives the relation, but not
+  `err_dup` at this step.
 * When the clause of a continuation ends (a return, an unwind, or a drop of
   frames that do not run), the interpreter ends the exec record with `end`
   (`end_linked`). The record is then `Dropped`, and an exec resume fails. The
@@ -457,6 +490,44 @@ The link states these differences in the theorems. It does not hide them.
   `multi` record the model allows a resume. The checker keeps a closure that
   resumes inside its clause (W0313, W0314), so a checked program does not
   resume an ended record. The exec fault catches the rest.
+
+## L4-tasks. W0405 (`src/tasks_link.rs`)
+
+`rules.rs::tasks` computes W0405 for each task with
+`task_conflict::task_conflicts` (`crates/weft-verified`): `active` is the
+`propagate` fixpoint with `gen` = the `spawned_at` nodes and `kill` = the
+`joined_at` nodes, and each active node gets its first conflict. The task model
+(`proofs/borrowing/src/tasks_cfg.rs`, B4+) proves `task_soundness_spawn` for
+each set `act` that is closed under the rules of `active` and on which the
+access rule `w0405` holds.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_act_closed` | The least fixpoint of `active` on a B1 CFG is closed (`act_closed`). |
+| `lemma_overlap_gsteps`, `lemma_core_ov_sound` | Two model groups that overlap give `gsteps` places with the same root and `spec_overlaps`. So the core comparison meets `ov_sound`. |
+| `thm_w0405_model` | If no node of the least fixpoint has a conflict (`no_conflict`), `tfacts_ok` and `ov_sound` hold, then `w0405` holds on the least fixpoint. |
+| `w0405_check` | The exec call of `task_conflicts`: if its result has no conflict, then `act_closed` and `w0405` hold on the least fixpoint. The proof uses only the postcondition of `task_conflicts`. |
+| `thm_w0405_no_race` | With `task_soundness_spawn`: if the checker finds no conflict, and the model accepts the parent (with `spawn_kill`) and the task, then no run has UB, and the pending steps of the parent and the task do not race. |
+
+### Hypotheses
+
+* `tfacts_ok`: the places of `reads_at` and `mutates_at` of each parent node
+  cover the groups that the model instruction accesses and writes, and
+  `task_writes` and `task_reads` cover the writes and the accesses of the
+  child CFG (with the model group of each place, `pl`). No proof shows that
+  sema gives these facts; the corpus and the race oracle test them.
+* `ov_sound`: the overlap function is true on each pair of places whose
+  groups overlap. `lemma_core_ov_sound` proves this for the core comparison.
+  `Ctx::overlaps` adds the wildcard rules (`outermost`, `same_one`), which
+  the link does not prove.
+* `cfg_check` of the parent and of the child, `spawn_start`, and
+  `spawn_kill` (the spawn is a mutation of the task writes for W0301). L2
+  links W0301 on the CFG, but no theorem links the spawn mutation.
+* The model has one instance of the task (a spawn node waits while the task
+  runs), no `Free` instruction and no `lends_mut`. The conflicts of frees and
+  lent places are extra conflicts of the checker: they only reject more.
+* The link has no vacuity guard with concrete facts. The vacuity guard of the
+  model is `example_spawn_applies` in `proofs/borrowing`.
 
 ## Examples (`src/examples.rs`)
 
@@ -477,6 +548,9 @@ The link states these differences in the theorems. It does not hide them.
 | `ex_double_resume` | A second exec resume of a `once` continuation fails where the model state is `err_resume_used`. |
 | `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi`. |
 | `ex_multi_dropped_resume` | Gap witness: an exec resume after the `multi` abort fails, and the model allows it. |
+| `ex_multi_fork_resume` | Two forks of one `multi` record: one aborts at a return, the other then resumes. The model allows the resume, and the exec resume succeeds. |
+| `ex_fork_once_dup` | Vacuity guard for E5: a fork of a fresh `once` record, and the model state after the copy step is `err_dup`. |
+| `ex_consume_after_abort` | Vacuity guard for `consume_fault_linked`: a consume after `on abort` gives `AfterAbort`, and the model state is `err_consumed_twice`. |
 | `ex_consume_twice` | Vacuity guard for `Linear`: acquire and consume are the model steps. A consume from a duplicated frame fails where the model state is `err_consumed_twice`. |
 | `ex_unwind_once` | The unwinder runs `on abort` once (`step_unwind_abort`). A duplicated pending frame then finds a dead value (`err_unwind_dead`), and the exec unwind does not run `on abort` again. |
 | `ex_unwind_no_on_abort` | Vacuity guard for E3: the unwinder finds a live value with no `on abort` (`err_no_on_abort`). The exec unwind fails and does not change the record. |
@@ -486,8 +560,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 64 mutations make
-`verify.sh` fail. For 23 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 73 mutations make
+`verify.sh` fail. For 27 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -522,7 +596,7 @@ that postcondition.
 | d4 | Model: the B1 `killed` also kills through shared arguments. | yes | `dataflow_link.rs` |
 | d5 | Model: `strict_child` also holds for the group itself. | yes | `dataflow_link.rs`, `examples.rs` |
 | l1 | A dropped `multi` continuation can resume (spec and exec). | yes | `lifecycle_link.rs` |
-| l2 | `consume` accepts an `Aborted` value (spec and exec). | yes | `lifecycle_link.rs` |
+| l2 | `consume` accepts an `Aborted` value (spec and exec). | no | `weft-verified lifecycle.rs` (`consume_or_fault`), `lifecycle_link.rs` |
 | l3 | `drop_now` does not abort a fresh `multi` continuation (spec and exec). | yes | `lifecycle_link.rs` |
 | l4 | Model: a used `once` continuation can resume. | yes | `lifecycle_link.rs` |
 | l5 | Model: `do_return` does not mark the dropped `once` record used. | yes | `lifecycle_link.rs` |
@@ -530,6 +604,9 @@ that postcondition.
 | l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
 | l10 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
+| l11 | `consume_or_fault` reports `Twice` for an aborted value (spec and exec). | yes | `lifecycle_link.rs` |
+| l12 | `fork_multi` makes the copy `multi` (spec and exec). | yes | `lifecycle_link.rs` |
+| l13 | `fork_multi` gives a fresh record, not the state of the original (spec and exec). | yes | `lifecycle_link.rs` |
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
@@ -561,6 +638,10 @@ that postcondition.
 | r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
 | r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
 | r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |
+| n1 | W0405 does not check a write of the task against a read of the node (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
+| n2 | W0405 does not check a mutation of the node against a read of the task (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
+| n3 | `task_conflicts` checks only the nodes where the task is not active (exec only). | no | `weft-verified task_conflict.rs` |
+| n4 | `tfacts_ok` does not ask that `mutates_at` covers the parent writes. | yes | `tasks_link.rs` |
 | g1 | `linear_violations` ignores `empty_at`: a new value with no linear part is live (exec only). | no | `weft-verified flows_linear.rs` |
 | g2 | Spec only: the first rule of `abort_unhandled` drops `!spared_at`. | no | `weft-verified flows_linear.rs` |
 | g3 | `multi_violations` drops `once_var(V) :- immovable(V)` (exec only). | no | `weft-verified flows_multi.rs` |
@@ -626,12 +707,18 @@ that postcondition.
   no model predicate for them.
 * The other analyses that use `propagate`: moves, linear liveness, `multi`.
   The effects model has its own checker. The link does not connect the two.
-* The interpreter glue around the exec records. When the exec API refuses
-  an operation, the interpreter stops with a fault: `consume_lin`
-  (`crates/weft-interp/src/machine/exec.rs`) for a consume of a finished
-  value, and `unwind_lin` (`machine/effects.rs`) for a live value with no
-  `on abort`. Tests in `crates/weft-interp/tests/guards.rs` check this. The
-  link does not prove it.
-* `Continuation` and `Linear` derive `Copy`. The link assumes one exec record
-  per model record. The interpreter must not copy a record.
+* The interpreter glue around the exec records. `consume_lin`
+  (`crates/weft-interp/src/machine/exec.rs`) is one call of
+  `consume_or_fault` (`consume_fault_linked`), and a fault is its result.
+  `unwind_lin` (`machine/effects.rs`) is one call of `unwind`
+  (`unwind_linked`), and a fault is its `Err`. The glue that is not proved:
+  the search for the record of a value (a linear struct by its id, a task
+  handle by the task), a value with no record (no fault, no `on abort`), and
+  the fault text. Tests in `crates/weft-interp/tests/guards.rs` check the
+  faults.
+* The map from exec records to model records. Rust's affine types make
+  each record once, with `new` or `fork_multi`. The link does not prove that
+  the interpreter gives each `Clause` frame its own record, that a value
+  with a linear record keeps its id in a copy (the model shares the
+  resource), or that no code writes a field of a record.
 * `modes.rs`.

@@ -11413,6 +11413,38 @@ with references; all pass, and 92 of 92 bent paths are found. Borrowing 217 veri
 link 419, weft-verified 195; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
 Details: `docs/plan/p4-l2ir.md`.
 
+W0405 against the task model as built (gap 9 of the proof review): B4+ in
+`proofs/borrowing/src/tasks_cfg.rs` proves `task_soundness` with the access rule
+`separated_acc` (the writes of one task against the reads and writes of the other) under
+`cfg_check` of each task, and `task_soundness_spawn` for a parent CFG with spawn and join
+nodes and any set `act` closed under the rules of `active` (the spawn is a mutation of the
+child writes: `spawn_kill`). The old straight-line theorem is now `task_soundness_held`.
+`crates/weft-verified/src/task_conflict.rs` has the W0405 loop of `rules.rs::tasks`
+(`task_conflicts`: `propagate` for `active`, then the first conflict at each active node,
+in the old order); `rules.rs` calls it, with no change of behavior.
+`proofs/link/src/tasks_link.rs` proves `thm_w0405_no_race`: no conflict, `tfacts_ok` and
+`ov_sound` give `w0405` on the least fixpoint, and then no UB and no race. The code that runs at the same time as another task has no
+`Alloc` and no `Free` (`cfg_no_frees`, `pno_frees`): B1+ changes the shared locals.
+Borrowing 240, link 468 (20 included files), weft-verified 199; mutations b4c, b4d, b4e and k1 to k4. Open: `tfacts_ok`,
+the wildcard rules of `Ctx::overlaps`, the link of `spawn_kill` to W0301, `Free` in the
+window of a task and `lends_mut` in the model, one instance of a task, and the cut of an IR body (`ir §9.4`).
+
+Gap 10 as built (affine lifecycle records): `Continuation` and `Linear` in
+`crates/weft-verified/src/lifecycle.rs` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`; the interpreter records `Task`, `ContRec` and `LinRec` are not `Clone`.
+`copy_frames` gets the record of each copied clause frame from the verified
+`Continuation::fork_multi` (equal to the original). `proofs/link/src/lifecycle_link.rs:
+fork_linked` proves that a fork relates to the model record that the `multi` copy step
+(`do_resume`) shares and does not change, and that a fork of a fresh `once` record that
+the step copies is `err_dup` after the step. `consume_lin` is one call of
+`Linear::consume_or_fault` (`consume_fault_linked`: a fault is exactly
+`err_consumed_twice`); `unwind_lin` is one call of `unwind` (`unwind_linked`). Examples
+`ex_multi_fork_resume`, `ex_fork_once_dup`, `ex_consume_after_abort`; mutations l11 to
+l13; link 408, weft-verified 188. No `Linear` fork: a copy shares the linear record, as
+the model shares the resource. No change of interpreter behavior. Open: the fields stay
+`pub` (Verus does not let a public spec read a private field); the link does not prove
+that each `Clause` frame has its own record; after `err_dup` the link gives no relation.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

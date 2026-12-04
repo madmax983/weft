@@ -8349,12 +8349,23 @@ the B3 `Variant` instruction; `Index`, `Elems` and `Deref(Box)` are `Kid(label)`
 `Deref(Rc)` is a `Kid` of a group root; `Split` places make L1 (`thm_split_sound`) apply to
 α with no change. B3 programs are straight-line; B3 needs the CFG lift of B1.
 
-### 9.4 B4 (`tasks.rs`)
+### 9.4 B4 (`tasks.rs`) and B4+ (`tasks_cfg.rs`)
 
-B4 runs two straight-line programs at the same time. The link would cut the part of the
-parent between `Spawn` and `Join`, `ScopeWait` or the `Ret` of `Fork` out as the second
-program, and needs a CFG form of B4. B4 also checks a stronger rule than W0405 (held
-groups, not accesses). This stays a documented gap (ADR 0006).
+B4 runs two straight-line programs at the same time and checks a stronger rule than W0405
+(held groups, not accesses). B4+ (`proofs/borrowing/src/tasks_cfg.rs`) closes most of this
+gap. `task_soundness` proves the access rule `separated_acc` for two tasks on CFGs that
+`cfg_check` accepts. `task_soundness_spawn` lifts it to a parent CFG that starts a child task
+at its spawn nodes and waits for it at its join nodes, with `active` any set closed under the
+rules of `spec/weft.dl`, and the spawn as a mutation of the child writes (`spawn_kill`).
+`rules.rs::tasks` calls the verified `task_conflict::task_conflicts` (`active` as a
+`propagate` fixpoint, then the conflicts), and `proofs/link/src/tasks_link.rs` proves that a
+result with no conflict gives the model rule `w0405` (`thm_w0405_no_race`).
+
+Open: the facts are hypotheses (`tfacts_ok`: `reads_at`, `mutates_at`, `task_reads` and
+`task_writes` cover the model accesses); the wildcard rules of `Ctx::overlaps`
+(`ov_sound` is proved only for the core comparison); `spawn_kill` is not linked to the
+W0301 facts; the model has one instance of a task, and no `Free` and no `lends_mut`; the cut
+of an IR body into the parent CFG and the child CFG is not built.
 
 ### 9.5 The effects model (`proofs/effects/src/model.rs`)
 
