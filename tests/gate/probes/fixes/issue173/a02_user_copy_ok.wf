@@ -1,0 +1,8 @@
+// Issue #173, clean twin of a02: the run comes after the last use of `r`.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = g; print(r); g2() }
+    k(h)
+    print(v.len())
+}

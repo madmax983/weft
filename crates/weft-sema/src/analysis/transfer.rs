@@ -5197,8 +5197,14 @@ fn async_handled_at(p: &weft_ir::Program, tys: &TyTable, at: BodyId) -> bool {
 /// starts no task in a scope of a caller, gives no value to code of a caller
 /// (`Run::via`), and runs no code that it does not know. Then a closure
 /// that it gets runs only while the call runs.
-fn keeps_nowhere(s: &super::summary::Summary) -> bool {
-    s.ret.fns.is_empty()
+///
+/// If `back` is true, the result of the call stays in the run of the closure
+/// that makes the value (issue #173: `let g2 = pass(g); g2()`). Then the
+/// function can give the value back: a function value of the result runs
+/// only in that run too. A result that the analysis does not know
+/// (`RetFn::Unknown`) still keeps it.
+fn keeps_nowhere(s: &super::summary::Summary, back: bool) -> bool {
+    (s.ret.fns.is_empty() || (back && !s.ret.fns.contains(&super::summary::RetFn::Unknown)))
         && s.put_fns.is_empty()
         && s.stores.is_empty()
         && s.tasks.is_empty()
@@ -8340,7 +8346,7 @@ fn apply_value_at(
             // in the run of this closure.
             let kept = cx.hx.seed_given.get(c).is_some_and(|g| {
                 g.iter()
-                    .any(|&(f, _)| cx.sums.get(f).map_or(true, |s| !keeps_nowhere(s)))
+                    .any(|&(f, _, back)| cx.sums.get(f).map_or(true, |s| !keeps_nowhere(s, back)))
             });
             // The parameters whose seed has each function value of the
             // argument of this node (stage ALIASRUN). The facts of the body

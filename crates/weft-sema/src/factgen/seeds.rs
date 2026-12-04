@@ -41,9 +41,12 @@ pub struct Sites {
     pub direct: BTreeMap<ClosureId, (BodyId, BlockId)>,
     /// For an S-direct closure: the calls of function items that get a
     /// closure that its body makes, as the function and the index of the
-    /// argument (issue #169). The seed holds only if each such function
-    /// keeps the value nowhere (`analysis::transfer`, `keeps_nowhere`).
-    pub given: BTreeMap<ClosureId, Vec<(FnId, u32)>>,
+    /// argument (issue #169), and true if the result of the call stays in
+    /// the run too (issue #173: `let g2 = pass(g); g2()`). The seed holds
+    /// only if each such function keeps the value nowhere, or only in its
+    /// result when that result stays (`analysis::transfer`,
+    /// `keeps_nowhere`).
+    pub given: BTreeMap<ClosureId, Vec<(FnId, u32, bool)>>,
     /// S-via: the closures whose one use is one argument of one call.
     pub via: BTreeSet<ClosureId>,
     /// S-multi: the closures with more than one use, each one the callee of
@@ -488,7 +491,7 @@ pub fn via_closure(p: &Program, c: ClosureId) -> bool {
 /// a capture has when a closure that the body makes runs after the call
 /// (review of RCODE-P1). So only such a plain body is S-direct. The
 /// analysis also needs a summary with no performs (a perform of a callee).
-fn plain(p: &Program, cb: BodyId) -> Option<Vec<(FnId, u32)>> {
+fn plain(p: &Program, cb: BodyId) -> Option<Vec<(FnId, u32, bool)>> {
     let inner = super::instantiate::inner_bodies(p, cb);
     if !inner.iter().all(|&b| {
         p.body(b)
@@ -518,7 +521,7 @@ fn plain_strict(p: &Program, cb: BodyId) -> bool {
 /// True if body `b` performs nothing itself, and each closure that it makes
 /// stays in the run of the body ([`stays`]). `given` gets the calls of
 /// function items that get such a closure.
-fn plain_code(p: &Program, b: BodyId, given: &mut Vec<(FnId, u32)>) -> bool {
+fn plain_code(p: &Program, b: BodyId, given: &mut Vec<(FnId, u32, bool)>) -> bool {
     let Some(body) = p.body(b) else {
         return false;
     };
@@ -526,7 +529,7 @@ fn plain_code(p: &Program, b: BodyId, given: &mut Vec<(FnId, u32)>) -> bool {
         !matches!(blk.term.kind, TermKind::Perform { .. })
             && blk.stmts.iter().all(|st| match &st.kind {
                 StmtKind::Assign(q, Rvalue::Aggregate(AggKind::Closure(_), _)) => {
-                    q.is_local() && stays(p, b, q.local, 0, given)
+                    q.is_local() && stays(p, b, q.local, 0, false, given)
                 }
                 _ => true,
             })
@@ -534,17 +537,27 @@ fn plain_code(p: &Program, b: BodyId, given: &mut Vec<(FnId, u32)>) -> bool {
 }
 
 /// True if the closure value in local `l` of body `b` runs only in the run
-/// of `b` (issue #160): the literal is the one write of the local, no other
+/// of `b` (issue #160): each write of the local is a closure literal or a
+/// copy (issue #173: a second value stays where the local stays), no other
 /// body names the local, and each use of it is the callee of a call, or the
 /// task of a spawn on the scope of `b` itself (a scope body: its tasks end
 /// before `b` ends) that keeps no handle, or one argument of a call of a
 /// function item (issue #169: `given` gets the function and the index of
 /// the argument, and the analysis checks that the function keeps the value
-/// nowhere). A copy of the local into a temporary that is written one time
-/// counts as its uses. Each other use (a move into a place, an argument of a
-/// function value, a capture, a result) can keep the value past the run, so
-/// it does not stay.
-fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId, u32)>) -> bool {
+/// nowhere). A copy of the local into a temporary or a user local counts as
+/// its uses (issue #173: `let g2 = g`). If the local of the result of such
+/// an item call stays too (`by_call`: that call is a write of it), the item
+/// may give the value back (issue #173: `let g2 = pass(g); g2()`). Each
+/// other use (a move into a place, an argument of a function value, a
+/// capture, a result) can keep the value past the run, so it does not stay.
+fn stays(
+    p: &Program,
+    b: BodyId,
+    l: LocalId,
+    depth: usize,
+    by_call: bool,
+    given: &mut Vec<(FnId, u32, bool)>,
+) -> bool {
     let Some(body) = p.body(b) else {
         return false;
     };
@@ -565,11 +578,13 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId
                 StmtKind::Live(_) | StmtKind::Dead(_) => {}
                 StmtKind::Drop(q) if q.local == l && q.is_local() => {}
                 StmtKind::Assign(q, rv) if q.local == l => {
-                    let first = match rv {
-                        Rvalue::Aggregate(AggKind::Closure(_), _) => depth == 0,
-                        Rvalue::Use(_) => depth > 0,
-                        _ => false,
-                    };
+                    // Issue #173: a local can get more than one value
+                    // (`g2 = || f()` after `let g2 = g`). Each value stays
+                    // where the local stays.
+                    let first = matches!(
+                        rv,
+                        Rvalue::Aggregate(AggKind::Closure(_), _) | Rvalue::Use(_)
+                    );
                     if !first || !q.is_local() {
                         return false;
                     }
@@ -580,12 +595,11 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId
                         && o.is_local()
                         && q.is_local()
                         && q.local != l
-                        && body
-                            .locals
-                            .get(q.local.index())
-                            .is_some_and(|d| matches!(d.kind, LocalKind::Temp(_))) =>
+                        && body.locals.get(q.local.index()).is_some_and(|d| {
+                            matches!(d.kind, LocalKind::User | LocalKind::Temp(_))
+                        }) =>
                 {
-                    if !stays(p, b, q.local, depth + 1, given) {
+                    if !stays(p, b, q.local, depth + 1, false, given) {
                         return false;
                     }
                 }
@@ -599,8 +613,19 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId
             }
         }
         let t = &blk.term.kind;
-        if t.dest().is_some_and(|q| q.local == l) {
-            return false;
+        let names = |o: &Operand| o.place().is_some_and(|q| q.local == l);
+        if let Some(q) = t.dest().filter(|q| q.local == l) {
+            // Issue #173: the local of the result of the item call that got
+            // the closure (`let g2 = pass(g)`). This call is its one write.
+            let ok = by_call
+                && q.is_local()
+                && matches!(t, TermKind::Call { callee: Callee::Fn(..), args, .. }
+                    if !args.iter().any(names));
+            if !ok {
+                return false;
+            }
+            writes += 1;
+            continue;
         }
         if let TermKind::ScopeWait { orphans, .. } = t {
             if orphans.contains(&l) {
@@ -613,7 +638,6 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId
             continue;
         }
         let whole = |o: &Operand| o.place().is_some_and(|q| q.local == l && q.is_local());
-        let names = |o: &Operand| o.place().is_some_and(|q| q.local == l);
         let ok = match t {
             TermKind::Call {
                 callee: Callee::Fn(f, _),
@@ -625,7 +649,20 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId
                     .collect();
                 match at.as_slice() {
                     [i] if args.get(*i).is_some_and(whole) => {
-                        given.push((*f, u32::try_from(*i).unwrap_or(u32::MAX)));
+                        // Issue #173: the item can give the closure back
+                        // (`fn pass(g: fn()) -> fn() { g }`). If the local of
+                        // the result stays in the run too, the item may keep
+                        // the closure in its result.
+                        let mut inner = Vec::new();
+                        let back = blk.term.kind.dest().is_some_and(|q| {
+                            q.is_local()
+                                && q.local != l
+                                && stays(p, b, q.local, depth + 1, true, &mut inner)
+                        });
+                        if back {
+                            given.append(&mut inner);
+                        }
+                        given.push((*f, u32::try_from(*i).unwrap_or(u32::MAX), back));
                         true
                     }
                     _ => false,
@@ -652,7 +689,7 @@ fn stays(p: &Program, b: BodyId, l: LocalId, depth: usize, given: &mut Vec<(FnId
             return false;
         }
     }
-    writes == 1
+    writes >= 1
 }
 
 /// True if a capture of closure `d` comes from a local of the maker that
