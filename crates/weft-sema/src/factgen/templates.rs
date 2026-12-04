@@ -626,13 +626,14 @@ impl Em<'_> {
     /// places on its path (as a borrow of the place).
     fn bind_variant(&mut self, n: NodeId, st: &State, var: VarId, base: &Place, v: u32) -> R {
         let al = self.alpha(st, &super::vars::variant_place(base, v))?;
-        self.facts.rebound_at.push((var, n));
-        let mut refs: Vec<PlaceId> = al.places.iter().chain(&al.handles).copied().collect();
-        refs.sort();
-        refs.dedup();
-        self.facts
-            .points_into
-            .extend(refs.into_iter().map(|q| (var, q)));
+        // The places of a borrow of the variant place: the places, then the
+        // handles, sorted with no duplicates.
+        let a = Access {
+            places: al.places,
+            ..Access::default()
+        };
+        let (_, refs) = kernel::borrow(&a, &al.handles);
+        self.apply(n, kernel::bind(var, &refs));
         Ok(())
     }
 
@@ -643,16 +644,7 @@ impl Em<'_> {
 
     /// Puts the facts of fragment `f` at node `n`.
     fn apply(&mut self, n: NodeId, f: Frag) {
-        let facts = &mut *self.facts;
-        facts.uses.extend(f.uses.into_iter().map(|v| (v, n)));
-        facts.reads_at.extend(f.reads.into_iter().map(|p| (n, p)));
-        facts
-            .mutates_at
-            .extend(f.mutates.into_iter().map(|p| (n, p)));
-        facts.points_into.extend(f.points_into);
-        facts
-            .writes_via
-            .extend(f.writes_via.into_iter().map(|v| (n, v)));
+        kernel::put(self.facts, n, f);
     }
 
     /// The `H` variables of the local with key `k` at or below the move path
@@ -1166,17 +1158,14 @@ pub fn live(em: &mut Em<'_>, n: NodeId, st: &State, l: LocalId) -> R {
 pub fn dead(em: &mut Em<'_>, n: NodeId, l: LocalId) -> R {
     let k = em.key(l)?;
     let vars = em.vars;
-    let vs = em
+    let vs: Vec<VarId> = em
         .s_var(k)
         .into_iter()
         .chain(vars.parts_of(k.0, k.1).iter().map(|(_, _, v)| *v))
-        .chain(vars.get(&VarKey::C(k.0, k.1)));
-    let rel = if em.cleanup {
-        &mut em.facts.unwound_at
-    } else {
-        &mut em.facts.scope_end
-    };
-    rel.extend(vs.map(|v| (v, n)));
+        .chain(vars.get(&VarKey::C(k.0, k.1)))
+        .collect();
+    let cleanup = em.cleanup;
+    em.apply(n, kernel::end(&vs, cleanup));
     Ok(())
 }
 
@@ -1388,7 +1377,7 @@ pub fn assign(
         None => through(em, n, st, place, &v)?,
     }
     if let Some(d) = pair {
-        em.facts.scope_end.push((d, n));
+        em.apply(n, kernel::end(&[d], false));
     }
     // The place fields of a value built in place go with it: a place field
     // with no value has no value in the destination.
@@ -2640,13 +2629,17 @@ pub fn unwind_value(em: &mut Em<'_>, n: NodeId, st: &State, place: &Place, a: &U
     let k = em.key(place.local)?;
     let prefix = move_prefix(place);
     let vars = em.vars;
-    let vs = em.s_var(k).into_iter().chain(
-        vars.parts_of(k.0, k.1)
-            .iter()
-            .filter(|(_, proj, _)| is_prefix(prefix, proj))
-            .map(|(_, _, v)| *v),
-    );
-    em.facts.unwound_at.extend(vs.map(|v| (v, n)));
+    let vs: Vec<VarId> = em
+        .s_var(k)
+        .into_iter()
+        .chain(
+            vars.parts_of(k.0, k.1)
+                .iter()
+                .filter(|(_, proj, _)| is_prefix(prefix, proj))
+                .map(|(_, _, v)| *v),
+        )
+        .collect();
+    em.apply(n, kernel::end(&vs, true));
     scope_unwind(em, n, place);
     if let UnwindAction::OnAbort(f) = a {
         on_abort(em, n, st, place, *f)?;
@@ -2879,7 +2872,7 @@ pub fn unwind_exit(em: &mut Em<'_>, n: NodeId) -> R {
     // The unwinder finishes the `ByMove` captures that the closure owns
     // (`docs/ir.md` 8.2: the owned cells of the frame).
     let es = env_vars(em);
-    em.facts.unwound_at.extend(es.into_iter().map(|v| (v, n)));
+    em.apply(n, kernel::end(&es, true));
     Ok(())
 }
 
@@ -2950,7 +2943,7 @@ pub fn ret(em: &mut Em<'_>, n: NodeId, st: &State, origin: weft_ir::Span) -> R {
     // body does not consume on each path is dropped (W0601, as the end of a
     // local).
     let es = env_vars(em);
-    em.facts.scope_end.extend(es.into_iter().map(|v| (v, n)));
+    em.apply(n, kernel::end(&es, false));
     let Some(allowed) = em.ret_places else {
         return Ok(());
     };
@@ -3595,15 +3588,18 @@ pub fn call(
             .collect();
         fn_stores(em, r, st, args, &changed, at)?;
         apps_at_ret(em, r, st, &out.apps, at)?;
-        em.facts.scope_end.extend(drops.iter().map(|&v| (v, r)));
+        em.apply(r, kernel::end(&drops, false));
     }
     end_frames(em, nodes, &run_frames);
-    if let (Some(fe), Some(v)) = (nodes.frame_end, frame) {
-        em.facts.scope_end.push((v, fe));
+    // The callee frame root ends at `FrameEnd` and on each abort path (the
+    // abort node is the end of the frame there); a dropped value unwinds.
+    let frame: Vec<VarId> = frame.into_iter().collect();
+    if let Some(fe) = nodes.frame_end {
+        em.apply(fe, kernel::end(&frame, false));
     }
     for &a in &nodes.aborts {
-        em.facts.scope_end.extend(frame.map(|v| (v, a)));
-        em.facts.unwound_at.extend(drops.iter().map(|&v| (v, a)));
+        em.apply(a, kernel::end(&frame, false));
+        em.apply(a, kernel::end(&drops, true));
     }
     Ok(())
 }
@@ -5468,11 +5464,11 @@ fn value_run(
                 once_copied_out(em, r, st, &app.summary, args)?;
             }
         }
-        em.facts.scope_end.extend(drops.iter().map(|&v| (v, r)));
+        em.apply(r, kernel::end(&drops, false));
     }
     end_frames(em, nodes, &frames);
     for &a in &nodes.aborts {
-        em.facts.unwound_at.extend(drops.iter().map(|&v| (v, a)));
+        em.apply(a, kernel::end(&drops, true));
     }
     Ok(())
 }
@@ -6289,10 +6285,10 @@ fn fn_stores(
 fn end_frames(em: &mut Em<'_>, nodes: &CallNodes, frames: &[VarId]) {
     for &v in frames {
         if let Some(fe) = nodes.frame_end {
-            em.facts.scope_end.push((v, fe));
+            em.apply(fe, kernel::end(&[v], false));
         }
         for &a in &nodes.aborts {
-            em.facts.scope_end.push((v, a));
+            em.apply(a, kernel::end(&[v], false));
         }
     }
 }

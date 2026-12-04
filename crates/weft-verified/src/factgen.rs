@@ -64,6 +64,23 @@ pub struct Frag<V, P> {
     pub points_into: Vec<(V, P)>,
     /// `writes_via(n, v)`.
     pub writes_via: Vec<V>,
+    /// `lends_mut(n, m)`.
+    pub lends: Vec<P>,
+    /// `rebound_at(v, n)`.
+    pub rebound: Vec<V>,
+    /// `scope_end(v, n)`.
+    pub scope_end: Vec<V>,
+    /// `unwound_at(v, n)`.
+    pub unwound: Vec<V>,
+}
+
+/// The lists of the fragment that the six first rules do not give are
+/// empty: `lends_mut`, `rebound_at`, `scope_end` and `unwound_at`.
+pub open spec fn spec_no_ends<V, P>(f: Frag<V, P>) -> bool {
+    &&& f.lends@.len() == 0
+    &&& f.rebound@.len() == 0
+    &&& f.scope_end@.len() == 0
+    &&& f.unwound@.len() == 0
 }
 
 /// The sequence of an optional value: empty or one item.
@@ -130,12 +147,20 @@ fn extend<V: Copy, P: Copy>(r: &mut Frag<V, P>, o: &Frag<V, P>)
         final(r).mutates@ == old(r).mutates@ + o.mutates@,
         final(r).points_into@ == old(r).points_into@ + o.points_into@,
         final(r).writes_via@ == old(r).writes_via@ + o.writes_via@,
+        final(r).lends@ == old(r).lends@ + o.lends@,
+        final(r).rebound@ == old(r).rebound@ + o.rebound@,
+        final(r).scope_end@ == old(r).scope_end@ + o.scope_end@,
+        final(r).unwound@ == old(r).unwound@ + o.unwound@,
 {
     push_all(&mut r.uses, o.uses.as_slice());
     push_all(&mut r.reads, o.reads.as_slice());
     push_all(&mut r.mutates, o.mutates.as_slice());
     push_all(&mut r.points_into, o.points_into.as_slice());
     push_all(&mut r.writes_via, o.writes_via.as_slice());
+    push_all(&mut r.lends, o.lends.as_slice());
+    push_all(&mut r.rebound, o.rebound.as_slice());
+    push_all(&mut r.scope_end, o.scope_end.as_slice());
+    push_all(&mut r.unwound, o.unwound.as_slice());
 }
 
 impl<V: Copy, P: Copy> Frag<V, P> {
@@ -147,6 +172,10 @@ impl<V: Copy, P: Copy> Frag<V, P> {
             final(self).mutates@ == old(self).mutates@ + o.mutates@,
             final(self).points_into@ == old(self).points_into@ + o.points_into@,
             final(self).writes_via@ == old(self).writes_via@ + o.writes_via@,
+            final(self).lends@ == old(self).lends@ + o.lends@,
+            final(self).rebound@ == old(self).rebound@ + o.rebound@,
+            final(self).scope_end@ == old(self).scope_end@ + o.scope_end@,
+            final(self).unwound@ == old(self).unwound@ + o.unwound@,
     {
         extend(self, o);
     }
@@ -161,6 +190,7 @@ pub fn read<V: Copy, P: Copy>(a: &Access<V, P>) -> (f: Frag<V, P>)
         f.mutates@.len() == 0,
         f.points_into@.len() == 0,
         f.writes_via@.len() == 0,
+        spec_no_ends(f),
 {
     let mut reads = copy_all(a.places.as_slice());
     push_all(&mut reads, a.ptrs.as_slice());
@@ -179,6 +209,10 @@ pub fn read<V: Copy, P: Copy>(a: &Access<V, P>) -> (f: Frag<V, P>)
         mutates: Vec::new(),
         points_into: Vec::new(),
         writes_via: Vec::new(),
+        lends: Vec::new(),
+        rebound: Vec::new(),
+        scope_end: Vec::new(),
+        unwound: Vec::new(),
     }
 }
 
@@ -192,6 +226,7 @@ pub fn mention<V: Copy, P: Copy>(a: &Access<V, P>) -> (f: Frag<V, P>)
         f.mutates@.len() == 0,
         f.points_into@.len() == 0,
         f.writes_via@.len() == 0,
+        spec_no_ends(f),
 {
     Frag {
         uses: copy_all(a.vars.as_slice()),
@@ -199,6 +234,10 @@ pub fn mention<V: Copy, P: Copy>(a: &Access<V, P>) -> (f: Frag<V, P>)
         mutates: Vec::new(),
         points_into: Vec::new(),
         writes_via: Vec::new(),
+        lends: Vec::new(),
+        rebound: Vec::new(),
+        scope_end: Vec::new(),
+        unwound: Vec::new(),
     }
 }
 
@@ -216,6 +255,7 @@ pub fn borrow<V: Copy, P: Copy>(a: &Access<V, P>, handles: &[P]) -> (r: (Frag<V,
         r.0.mutates@.len() == 0,
         r.0.points_into@.len() == 0,
         r.0.writes_via@.len() == 0,
+        spec_no_ends(r.0),
         r.1@ == a.places@ + handles@,
 {
     let mut refs = copy_all(a.places.as_slice());
@@ -227,6 +267,10 @@ pub fn borrow<V: Copy, P: Copy>(a: &Access<V, P>, handles: &[P]) -> (r: (Frag<V,
             mutates: Vec::new(),
             points_into: Vec::new(),
             writes_via: Vec::new(),
+            lends: Vec::new(),
+            rebound: Vec::new(),
+            scope_end: Vec::new(),
+            unwound: Vec::new(),
         },
         refs,
     )
@@ -241,6 +285,7 @@ pub fn copy_ref<V: Copy, P: Copy>(dest: &[V], refs: &[P]) -> (f: Frag<V, P>)
         f.reads@.len() == 0,
         f.mutates@.len() == 0,
         f.writes_via@.len() == 0,
+        spec_no_ends(f),
 {
     let mut out: Vec<(V, P)> = Vec::new();
     let mut i: usize = 0;
@@ -285,6 +330,10 @@ pub fn copy_ref<V: Copy, P: Copy>(dest: &[V], refs: &[P]) -> (f: Frag<V, P>)
         mutates: Vec::new(),
         points_into: out,
         writes_via: Vec::new(),
+        lends: Vec::new(),
+        rebound: Vec::new(),
+        scope_end: Vec::new(),
+        unwound: Vec::new(),
     }
 }
 
@@ -297,6 +346,7 @@ pub fn read_through<V: Copy, P: Copy>(refs: &[P]) -> (f: Frag<V, P>)
         f.mutates@.len() == 0,
         f.points_into@.len() == 0,
         f.writes_via@.len() == 0,
+        spec_no_ends(f),
 {
     Frag {
         uses: Vec::new(),
@@ -304,6 +354,10 @@ pub fn read_through<V: Copy, P: Copy>(refs: &[P]) -> (f: Frag<V, P>)
         mutates: Vec::new(),
         points_into: Vec::new(),
         writes_via: Vec::new(),
+        lends: Vec::new(),
+        rebound: Vec::new(),
+        scope_end: Vec::new(),
+        unwound: Vec::new(),
     }
 }
 
@@ -366,6 +420,7 @@ pub fn write_through<V: Copy, P: Copy, F: Fn(P, P) -> bool>(
             },
             None => Seq::<V>::empty(),
         },
+        spec_no_ends(f),
 {
     let mut writes_via: Vec<V> = Vec::new();
     if let Some((v, ds)) = via {
@@ -379,6 +434,10 @@ pub fn write_through<V: Copy, P: Copy, F: Fn(P, P) -> bool>(
         mutates: copy_all(a.places.as_slice()),
         points_into: Vec::new(),
         writes_via,
+        lends: Vec::new(),
+        rebound: Vec::new(),
+        scope_end: Vec::new(),
+        unwound: Vec::new(),
     }
 }
 
@@ -439,6 +498,288 @@ fn all_below<P: Copy, F: Fn(P, P) -> bool>(
     true
 }
 
+// ---------------------------------------------------------------------------
+// Part 2 of plan stage P2: bindings, ends and the `Main` node of a call.
+// ---------------------------------------------------------------------------
+
+/// A fragment with no facts.
+const fn empty<V, P>() -> (f: Frag<V, P>)
+    ensures
+        f.uses@.len() == 0,
+        f.reads@.len() == 0,
+        f.mutates@.len() == 0,
+        f.points_into@.len() == 0,
+        f.writes_via@.len() == 0,
+        spec_no_ends(f),
+{
+    Frag {
+        uses: Vec::new(),
+        reads: Vec::new(),
+        mutates: Vec::new(),
+        points_into: Vec::new(),
+        writes_via: Vec::new(),
+        lends: Vec::new(),
+        rebound: Vec::new(),
+        scope_end: Vec::new(),
+        unwound: Vec::new(),
+    }
+}
+
+/// A new value of the variable `var` that points into the places `refs`.
+///
+/// It is the `N` variable of a variant step at `Live`, and the `W` variable
+/// of a variant test (`docs/ir.md` 6.3): `rebound_at(var, n)` and
+/// `points_into(var, r)` for each `r` of `refs`. The caller gives the
+/// places of a borrow of the variant place (`borrow`).
+pub fn bind<V: Copy, P: Copy>(var: V, refs: &[P]) -> (f: Frag<V, P>)
+    ensures
+        f.rebound@ == seq![var],
+        f.points_into@ == spec_pairs(seq![var], refs@),
+        f.uses@.len() == 0,
+        f.reads@.len() == 0,
+        f.mutates@.len() == 0,
+        f.writes_via@.len() == 0,
+        f.lends@.len() == 0,
+        f.scope_end@.len() == 0,
+        f.unwound@.len() == 0,
+{
+    let dest: Vec<V> = vec![var];
+    proof {
+        assert(dest@ =~= seq![var]);
+    }
+    let mut f = copy_ref(dest.as_slice(), refs);
+    f.rebound = dest;
+    f
+}
+
+/// The end of the variables `vars` (`Dead(l)`, the end of a callee frame,
+/// the end of the drop pair or of a value that a callee drops):
+/// `scope_end(v, n)` on a normal path, `unwound_at(v, n)` on a cleanup
+/// path.
+pub open spec fn spec_end_scope<V>(vars: Seq<V>, cleanup: bool) -> Seq<V> {
+    if cleanup {
+        Seq::empty()
+    } else {
+        vars
+    }
+}
+
+/// The `unwound_at` part of an end (`spec_end_scope`).
+pub open spec fn spec_end_unwound<V>(vars: Seq<V>, cleanup: bool) -> Seq<V> {
+    if cleanup {
+        vars
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The end of the variables `vars` at the node.
+///
+/// With `cleanup` the node is on a cleanup path: the unwinder leaves the scope (`unwound_at`), else
+/// the scope ends (`scope_end`). Each variable of `vars` gets exactly one
+/// of the two facts.
+pub fn end<V: Copy, P: Copy>(vars: &[V], cleanup: bool) -> (f: Frag<V, P>)
+    ensures
+        f.scope_end@ == spec_end_scope(vars@, cleanup),
+        f.unwound@ == spec_end_unwound(vars@, cleanup),
+        f.uses@.len() == 0,
+        f.reads@.len() == 0,
+        f.mutates@.len() == 0,
+        f.points_into@.len() == 0,
+        f.writes_via@.len() == 0,
+        f.lends@.len() == 0,
+        f.rebound@.len() == 0,
+{
+    let mut f = empty();
+    if cleanup {
+        f.unwound = copy_all(vars);
+    } else {
+        f.scope_end = copy_all(vars);
+    }
+    f
+}
+
+/// `frees_at(n, rt)` of the facts of a node, by the rules of
+/// `spec/weft.dl` that read an end: some variable `v` with
+/// `owner(rt, v)` has `scope_end(v, n)` or `unwound_at(v, n)`. `owner` is
+/// the relation `owner` as a list of pairs.
+pub open spec fn spec_frees<V, P>(owner: Seq<(P, V)>, scope_end: Seq<V>, unwound: Seq<V>, rt: P) -> bool {
+    exists|i: int|
+        0 <= i < owner.len() && owner[i].0 == rt && (scope_end.contains(#[trigger] owner[i].1)
+            || unwound.contains(owner[i].1))
+}
+
+/// **An end frees exactly what its variables own.** The facts of `end`
+/// free the root `rt` on each path (normal or cleanup) if and only if some
+/// variable of `vars` owns `rt`. So `Dead(l)` frees the root of `l` when
+/// `S(l)` owns it, on the normal path and on the cleanup path.
+pub proof fn lemma_end_frees<V, P>(owner: Seq<(P, V)>, vars: Seq<V>, cleanup: bool, rt: P)
+    ensures
+        spec_frees(owner, spec_end_scope(vars, cleanup), spec_end_unwound(vars, cleanup), rt) == (exists|i: int|
+            0 <= i < owner.len() && owner[i].0 == rt && vars.contains(#[trigger] owner[i].1)),
+{
+    let se = spec_end_scope(vars, cleanup);
+    let uw = spec_end_unwound(vars, cleanup);
+    if spec_frees(owner, se, uw, rt) {
+        let i = choose|i: int|
+            0 <= i < owner.len() && owner[i].0 == rt && (se.contains(#[trigger] owner[i].1) || uw.contains(
+                owner[i].1,
+            ));
+        if cleanup {
+            assert(!se.contains(owner[i].1));
+        } else {
+            assert(!uw.contains(owner[i].1));
+        }
+        assert(vars.contains(owner[i].1));
+    }
+    if exists|i: int| 0 <= i < owner.len() && owner[i].0 == rt && vars.contains(#[trigger] owner[i].1) {
+        let i = choose|i: int| 0 <= i < owner.len() && owner[i].0 == rt && vars.contains(#[trigger] owner[i].1);
+        assert(se.contains(owner[i].1) || uw.contains(owner[i].1));
+    }
+}
+
+/// The parts of a summary at the `Main` node of a call, after σ.
+///
+/// σ maps them to places of the caller (`weft_sema::analysis::apply::main`).
+/// The node
+/// runs the callee: a call of a function item, a call of a function value
+/// (`Invoke`), a run of a value by a callee, a `perform`, a `resume` and
+/// the `on abort` function of an `UnwindValue`.
+#[verifier::allow(autoderive_clone_without_spec)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallEff<P> {
+    /// The places that the callee reads (part `reads`).
+    pub reads: Vec<P>,
+    /// The places that a local clause gives back to a callee that changes
+    /// a place of a caller (stage R0h).
+    pub back: Vec<P>,
+    /// The places that the callee changes (part `muts`).
+    pub changed: Vec<P>,
+    /// The places that the values of the runs of the callee give back,
+    /// where the callee changes the result (issue #156).
+    pub ret_changed: Vec<P>,
+    /// The places that the callee reads in such a result.
+    pub ret_read: Vec<P>,
+    /// The places of such a result that the callee lends to a function
+    /// value: the node reads them and lends them.
+    pub ret_lent: Vec<P>,
+    /// The places that the callee lends to a function value that can
+    /// change them (part `lends`).
+    pub lends: Vec<P>,
+}
+
+/// `reads_at` of the `Main` node of a call.
+pub open spec fn spec_call_reads<P>(reads: Seq<P>, ret_read: Seq<P>, ret_lent: Seq<P>) -> Seq<P> {
+    reads + ret_read + ret_lent
+}
+
+/// `mutates_at` of the `Main` node of a call.
+pub open spec fn spec_call_mutates<P>(back: Seq<P>, changed: Seq<P>, ret_changed: Seq<P>) -> Seq<P> {
+    back + changed + ret_changed
+}
+
+/// `lends_mut` of the `Main` node of a call.
+pub open spec fn spec_call_lends<P>(ret_lent: Seq<P>, lends: Seq<P>) -> Seq<P> {
+    ret_lent + lends
+}
+
+/// The `Main` node of a call (`docs/ir.md` 6.4: "the summary parts").
+///
+/// It reads what the callee reads, it changes what the callee changes, and it
+/// lends what the callee lends to a function value. A place of a result
+/// that the callee lends is read and lent. The operands of the call are
+/// `read` and `mention` fragments of their own.
+pub fn call_main<V: Copy, P: Copy>(e: &CallEff<P>) -> (f: Frag<V, P>)
+    ensures
+        f.reads@ == spec_call_reads(e.reads@, e.ret_read@, e.ret_lent@),
+        f.mutates@ == spec_call_mutates(e.back@, e.changed@, e.ret_changed@),
+        f.lends@ == spec_call_lends(e.ret_lent@, e.lends@),
+        f.uses@.len() == 0,
+        f.points_into@.len() == 0,
+        f.writes_via@.len() == 0,
+        f.rebound@.len() == 0,
+        f.scope_end@.len() == 0,
+        f.unwound@.len() == 0,
+{
+    let mut f = empty();
+    let mut reads = copy_all(e.reads.as_slice());
+    push_all(&mut reads, e.ret_read.as_slice());
+    push_all(&mut reads, e.ret_lent.as_slice());
+    let mut mutates = copy_all(e.back.as_slice());
+    push_all(&mut mutates, e.changed.as_slice());
+    push_all(&mut mutates, e.ret_changed.as_slice());
+    let mut lends = copy_all(e.ret_lent.as_slice());
+    push_all(&mut lends, e.lends.as_slice());
+    f.reads = reads;
+    f.mutates = mutates;
+    f.lends = lends;
+    f
+}
+
+/// Some place of `ms` invalidates a reference to `p`, by the rule-3 test
+/// `inv` (`strict_prefix` and `crosses_unstable` of `spec/weft.dl`).
+pub open spec fn spec_any_inv<P>(ms: Seq<P>, p: P, inv: spec_fn(P, P) -> bool) -> bool {
+    exists|j: int| 0 <= j < ms.len() && #[trigger] inv(ms[j], p)
+}
+
+/// `invalidated_at` of a reference to `p` at a node with these
+/// `mutates_at` and `lends_mut` facts and no `writes_via` and no wildcard
+/// place: the first and the fourth `invalidated_at` rule of
+/// `spec/weft.dl`, with `inv` the rule-3 test.
+pub open spec fn spec_kills<P>(mutates: Seq<P>, lends: Seq<P>, p: P, inv: spec_fn(P, P) -> bool) -> bool {
+    spec_any_inv(mutates, p, inv) || spec_any_inv(lends, p, inv)
+}
+
+/// `spec_any_inv` of a concatenation.
+pub proof fn lemma_any_inv_concat<P>(a: Seq<P>, b: Seq<P>, p: P, inv: spec_fn(P, P) -> bool)
+    ensures
+        spec_any_inv(a + b, p, inv) == (spec_any_inv(a, p, inv) || spec_any_inv(b, p, inv)),
+{
+    let ab = a + b;
+    if spec_any_inv(ab, p, inv) {
+        let j = choose|j: int| 0 <= j < ab.len() && #[trigger] inv(ab[j], p);
+        if j < a.len() {
+            assert(inv(a[j], p));
+        } else {
+            assert(ab[j] == b[j - a.len()]);
+            assert(inv(b[j - a.len()], p));
+        }
+    }
+    if spec_any_inv(a, p, inv) {
+        let j = choose|j: int| 0 <= j < a.len() && #[trigger] inv(a[j], p);
+        assert(ab[j] == a[j]);
+        assert(inv(ab[j], p));
+    }
+    if spec_any_inv(b, p, inv) {
+        let j = choose|j: int| 0 <= j < b.len() && #[trigger] inv(b[j], p);
+        assert(ab[j + a.len()] == b[j]);
+        assert(inv(ab[j + a.len()], p));
+    }
+}
+
+/// **The kills of a call.** The `Main` node of a call invalidates a
+/// reference to `p` if and only if a place that the callee changes (each
+/// of `back`, `changed`, `ret_changed`) or lends (`ret_lent`, `lends`)
+/// invalidates it. Thus no part of the summary is lost.
+pub proof fn lemma_call_kills<P>(
+    back: Seq<P>,
+    changed: Seq<P>,
+    ret_changed: Seq<P>,
+    ret_lent: Seq<P>,
+    lends: Seq<P>,
+    p: P,
+    inv: spec_fn(P, P) -> bool,
+)
+    ensures
+        spec_kills(spec_call_mutates(back, changed, ret_changed), spec_call_lends(ret_lent, lends), p, inv) == (
+        spec_any_inv(back, p, inv) || spec_any_inv(changed, p, inv) || spec_any_inv(ret_changed, p, inv)
+            || spec_any_inv(ret_lent, p, inv) || spec_any_inv(lends, p, inv)),
+{
+    lemma_any_inv_concat(back, changed, p, inv);
+    lemma_any_inv_concat(back + changed, ret_changed, p, inv);
+    lemma_any_inv_concat(ret_lent, lends, p, inv);
+}
+
 } // verus!
 
 impl<V, P> Default for Access<V, P> {
@@ -452,6 +793,20 @@ impl<V, P> Default for Access<V, P> {
     }
 }
 
+impl<P> Default for CallEff<P> {
+    fn default() -> Self {
+        Self {
+            reads: Vec::new(),
+            back: Vec::new(),
+            changed: Vec::new(),
+            ret_changed: Vec::new(),
+            ret_read: Vec::new(),
+            ret_lent: Vec::new(),
+            lends: Vec::new(),
+        }
+    }
+}
+
 impl<V, P> Default for Frag<V, P> {
     fn default() -> Self {
         Self {
@@ -460,6 +815,10 @@ impl<V, P> Default for Frag<V, P> {
             mutates: Vec::new(),
             points_into: Vec::new(),
             writes_via: Vec::new(),
+            lends: Vec::new(),
+            rebound: Vec::new(),
+            scope_end: Vec::new(),
+            unwound: Vec::new(),
         }
     }
 }
@@ -519,6 +878,41 @@ mod tests {
         assert!(f.writes_via.is_empty());
         let f = write_through(&access(), None, &below);
         assert!(f.writes_via.is_empty());
+    }
+
+    #[test]
+    fn bind_rebinds_and_points_into_each_ref() {
+        let f: Frag<u32, u32> = bind(3, &[5, 6]);
+        assert_eq!(f.rebound, vec![3]);
+        assert_eq!(f.points_into, vec![(3, 5), (3, 6)]);
+    }
+
+    #[test]
+    fn end_gives_scope_end_or_unwound() {
+        let f: Frag<u32, u32> = end(&[1, 2], false);
+        assert_eq!(f.scope_end, vec![1, 2]);
+        assert!(f.unwound.is_empty());
+        let f: Frag<u32, u32> = end(&[1, 2], true);
+        assert_eq!(f.unwound, vec![1, 2]);
+        assert!(f.scope_end.is_empty());
+    }
+
+    #[test]
+    fn call_main_reads_changes_and_lends() {
+        let e = CallEff {
+            reads: vec![1],
+            back: vec![2],
+            changed: vec![3],
+            ret_changed: vec![4],
+            ret_read: vec![5],
+            ret_lent: vec![6],
+            lends: vec![7],
+        };
+        let f: Frag<u32, u32> = call_main(&e);
+        assert_eq!(f.reads, vec![1, 5, 6]);
+        assert_eq!(f.mutates, vec![2, 3, 4]);
+        assert_eq!(f.lends, vec![6, 7]);
+        assert!(f.uses.is_empty() && f.rebound.is_empty());
     }
 
     #[test]
