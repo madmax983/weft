@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 447 verified, 0 errors
+verification results:: 448 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -74,6 +74,7 @@ the value of its spec function.
 | `invalidates` | `r == spec_invalidates(m@, p@)` (rule 3) |
 | `within` | `r == spec_within(p@, d@)` |
 | `overlaps` | `r == spec_overlaps(p@, q@)` |
+| `inside_stated` | `r == spec_inside_stated(a@, d@, wild, opt_steps(base))`: the stated place of a result (`Ctx::inside_stated`) |
 | `concat` | `r@ == a@ + b@` (not yet used; sema substitutes signature places with its own code) |
 
 | Lemma | Statement |

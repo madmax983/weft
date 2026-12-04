@@ -11631,6 +11631,28 @@ value at a run: 240 of 240 caught), and the test `closure_values_are_in_the_frag
 (`MkClosure`, `Invoke`, `CallClo`, `CopyClo`, a mutable capture, and a W0301 program that
 `accepts` rejects).
 
+Gap 5 as built (a model meaning for `within` and `overlaps`):
+`proofs/link/src/footprint_link.rs` (L1b) defines the B3 footprint of a place (`lfoot`:
+the inline part plus the owned kids, `lemma_lfoot_parts`), the footprint of an exec
+place for free split points (`foot`), and the footprint of a place of the W0301 facts
+(`wfoot`: a wildcard place is anywhere in its outermost base; the places in one
+one-place wildcard place share one unknown place `at(W)`). Proved:
+`thm_overlaps_sound` (a common location gives `spec_overlaps`),
+`thm_w0301_overlaps_sound` (a common location of two places of the facts gives
+`s_overlaps`, the spec of `W0301::overlaps` with all four rules, so `Ctx::overlaps` is
+never falsely false), `thm_within_footprint` (`spec_within` and the same stability give
+inclusion; typed places have the same stability), `thm_inside_stated_sound`, and the
+exec wrappers through the postconditions. W0405: `lemma_w0301_ov_sound` discharges the
+hypothesis `ov_sound` of `tasks_link.rs` for the overlap of the checker, if the model
+groups extend the places (`groups_ok`); `w0405_check_w0301` and
+`thm_w0405_no_race_w0301` use it. `Ctx::inside_stated` now calls the verified
+`places::inside_stated` (no behavior change). Link 723 to 754 verified, `weft-verified`
+400 to 401 (926 and 442 with L4 on main); link mutation rows `o1` to `o4`. Open: only the soundness directions; no
+model theorem uses the signature cover (W0703, W0312) or the stated places (W0203,
+W0204, W0605), because B1 assumes that a callee changes only places inside its summary;
+`groups_ok`, `ov_covers` (the closure of `rules.rs::tasks` is `Ctx::overlaps`) and the
+meaning of the `wildcard` and `one_place` facts are hypotheses.
+
 ---
 
 Gaps 3 and 4 as built (summary soundness, 2026-12-04). Gap 4 (model):

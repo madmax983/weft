@@ -79,6 +79,8 @@ pub mod effects;
 
 /// L1: rule 3 and the B3 kill predicate.
 pub mod places_link;
+/// L1b: footprints, `within` and `overlaps`.
+pub mod footprint_link;
 /// L2: `propagate` and the B1 CFG checker.
 pub mod dataflow_link;
 /// L2-clo: `propagate` and the B1 CFG checker with closure values.

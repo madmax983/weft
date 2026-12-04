@@ -13,7 +13,11 @@
 //! split steps. The model has no split steps (`Seg`). The link reads a split
 //! side as the elements step, and proves that rule 3 then spares only the
 //! other side of the same split. It also proves that the B3 checker with
-//! rule 3 as its kill rule has no UB. `proofs/verify-all.sh` runs the link.
+//! rule 3 as its kill rule has no UB. `proofs/link/src/footprint_link.rs`
+//! gives `within`, `overlaps` and `inside_stated` a meaning with the B3
+//! footprints of places (the soundness directions), and the same for
+//! `W0301::overlaps` (`w0301.rs`) with its wildcard rules.
+//! `proofs/verify-all.sh` runs the link.
 //! Run `proofs/link/verify.sh` after a change to a spec in this file.
 
 use vstd::prelude::*;
@@ -276,6 +280,46 @@ pub fn overlaps(p: &[Step], q: &[Step]) -> (r: bool)
         r == spec_overlaps(p@, q@),
 {
     may_prefix(p, q) || may_prefix(q, p)
+}
+
+/// The steps of an optional base place.
+pub open spec fn opt_steps(base: Option<&[Step]>) -> Option<Seq<Step>> {
+    match base {
+        Some(b) => Some(b@),
+        None => None,
+    }
+}
+
+/// `inside_stated(A, D)` of the checker on the steps: a reference into `a` is
+/// inside the stated place `d`.
+///
+/// If `d` is a wildcard place (`wild`), `base` is its base, and any step can
+/// follow the base. A wildcard place with no base contains nothing. Else only
+/// stable steps follow `d`. The caller compares the roots.
+pub open spec fn spec_inside_stated(a: Seq<Step>, d: Seq<Step>, wild: bool, base: Option<Seq<Step>>) -> bool {
+    if wild {
+        match base {
+            Some(b) => spec_within(a, b),
+            None => false,
+        }
+    } else {
+        spec_within(a, d) && !spec_crosses_unstable(d.len() as int, a)
+    }
+}
+
+/// Returns `inside_stated(A, D)` of the checker on the steps (see `spec_inside_stated`).
+pub fn inside_stated(a: &[Step], d: &[Step], wild: bool, base: Option<&[Step]>) -> (r: bool)
+    ensures
+        r == spec_inside_stated(a@, d@, wild, opt_steps(base)),
+{
+    if wild {
+        match base {
+            Some(b) => within(a, b),
+            None => false,
+        }
+    } else {
+        within(a, d) && !crosses_unstable(d.len(), a)
+    }
 }
 
 /// Returns the steps of `a` followed by the steps of `b`.
