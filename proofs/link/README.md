@@ -261,7 +261,7 @@ unbound there.
 | `lemma_embed_lfp` | The B1 fixpoint of a variable is inside the fixpoint of the checker facts of the mirror. |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
 
-The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror`.
+The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror` (now `mirrors`).
 It builds the mirror of a component from the IR statement of each node that
 binds a reference (`dst = &x`, `dst = &(*s)[i]`, `dst = &(*s).f[i]`,
 `dst = copy s`, and a reference parameter at the entry) and from the facts.
@@ -271,6 +271,16 @@ fragment (253 with references), and each one passes. On each mirror with
 references, the test also adds a false end and drops a use: the check
 finds each change. With part 3 (parameters and the end of a version), 1057
 of 2880 components are in the fragment.
+
+Part 3, second step: `weft_sema::factgen::embed::mirrors` gives one mirror
+for each body of a component. A closure body and a clause body are islands
+of the facts with an entry node of their own, so each is a B1 body. Its
+entry binds its kills at the start, and the captured references of the maker
+that it uses are parameters (B2: the run of the body in the maker is a call
+that uses them). 1525 of 2880 components have each body in the fragment, and
+2984 of 4931 bodies are in it (1422 closure or clause bodies). Each one
+passes. The dropped invalidations of rule 3 at a call are now in the test
+(72 of 72 found).
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 

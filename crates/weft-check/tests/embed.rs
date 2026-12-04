@@ -2,12 +2,14 @@
 //! (`docs/plan/p4-l2ir.md`, part 2).
 //!
 //! For each component of each corpus program in scope, the glue of sema
-//! (`weft_sema::factgen::embed::mirror`) builds the mirror of the reference
-//! fragment from the IR and the facts. `gen` is `invalidated_at` of the
+//! (`weft_sema::factgen::embed::mirrors`) builds the mirror of the reference
+//! fragment of each body (the entry body, each closure body and each clause
+//! body: part 3, second step) from the IR and the facts. `gen` is `invalidated_at` of the
 //! Datalog spec on the facts. The verified check
 //! (`weft_verified::ir_embed::embed_errors`) must find no error on each
 //! mirror. Then `thm_ir_w0301_no_ub` of `proofs/link` applies to the body.
-//! The test prints the coverage: the components in the fragment, of all.
+//! The test prints the coverage: the components with each body in the
+//! fragment, of all, and the bodies in the fragment, of all.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -138,6 +140,8 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         .collect();
     paths.sort();
     let (mut all, mut inside, mut with_refs, mut with_ends) = (0usize, 0usize, 0usize, 0usize);
+    // (bodies, bodies in the fragment), and the closure and clause bodies in it.
+    let (mut bodies, mut islands) = ((0usize, 0usize), 0usize);
     let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut failures = Vec::new();
     // (mutations made, mutations caught).
@@ -164,48 +168,68 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         for comp in &comps {
             all += 1;
             let gen = invalidated_at(&comp.facts);
-            match weft_sema::factgen::embed::mirror(&prog.program, comp, &gen) {
-                Err(why) => *reasons.entry(why).or_default() += 1,
-                Ok(m) => {
-                    inside += 1;
-                    with_refs += usize::from(!m.groups.is_empty());
-                    with_ends += usize::from(
-                        m.nodes
-                            .iter()
-                            .skip(1)
-                            .any(|d| d.kill.iter().any(|&v| bound(&d.instr) != Some(v))),
-                    );
-                    let errs = embed_errors(&m);
-                    if !errs.is_empty() {
-                        failures.push(format!("{name}: `{}`: {errs:?}", comp.facts.name));
+            let ms = match weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) {
+                Err(why) => {
+                    *reasons.entry(why).or_default() += 1;
+                    continue;
+                }
+                Ok(ms) => ms,
+            };
+            let mut whole = true;
+            for (k, one) in ms.iter().enumerate() {
+                bodies.0 += 1;
+                let m = match &one.mirror {
+                    Err(why) => {
+                        whole = false;
+                        *reasons.entry(why).or_default() += 1;
+                        continue;
                     }
-                    // The mutations: the check must see a fact that is gone.
-                    let again = || {
-                        weft_sema::factgen::embed::mirror(&prog.program, comp, &gen)
-                            .expect("the mirror is the same")
-                    };
-                    let mut m = m;
-                    if add_a_false_end(&mut m) {
-                        killed.0 += 1;
-                        killed.1 += usize::from(!embed_errors(&m).is_empty());
-                    }
-                    let mut m = again();
-                    if drop_a_use(&mut m) {
-                        used.0 += 1;
-                        used.1 += usize::from(!embed_errors(&m).is_empty());
-                    }
-                    let mut m = again();
-                    if drop_a_needed_gen(&mut m) {
-                        gens.0 += 1;
-                        gens.1 += usize::from(!embed_errors(&m).is_empty());
-                    }
+                    Ok(m) => m,
+                };
+                bodies.1 += 1;
+                islands += usize::from(k > 0);
+                with_refs += usize::from(!m.groups.is_empty());
+                with_ends += usize::from(
+                    m.nodes
+                        .iter()
+                        .skip(1)
+                        .any(|d| d.kill.iter().any(|&v| bound(&d.instr) != Some(v))),
+                );
+                let errs = embed_errors(m);
+                if !errs.is_empty() {
+                    failures.push(format!("{name}: `{}` body {k}: {errs:?}", comp.facts.name));
+                }
+                // The mutations: the check must see a fact that is gone.
+                let again = || {
+                    weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+                        .expect("the mirrors are the same")
+                        .swap_remove(k)
+                        .mirror
+                        .expect("the mirror is the same")
+                };
+                let mut m = again();
+                if add_a_false_end(&mut m) {
+                    killed.0 += 1;
+                    killed.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_use(&mut m) {
+                    used.0 += 1;
+                    used.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_needed_gen(&mut m) {
+                    gens.0 += 1;
+                    gens.1 += usize::from(!embed_errors(&m).is_empty());
                 }
             }
+            inside += usize::from(whole);
         }
     }
     eprintln!(
-        "{inside} of {all} components in the fragment ({with_refs} with references, \
-         {with_ends} with the end of a version)"
+        "{inside} of {all} components in the fragment; {} of {} bodies ({islands} closure or \
+         clause bodies, {with_refs} with references, {with_ends} with the end of a version)",
+        bodies.1, bodies.0
     );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
@@ -229,7 +253,12 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "the embedding check fails:\n{}",
         failures.join("\n")
     );
-    assert!(inside > 1000, "only {inside} components in the fragment");
+    assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
+    assert!(inside > 1500, "only {inside} components in the fragment");
+    assert!(
+        islands > 1300,
+        "only {islands} closure or clause bodies in the fragment"
+    );
     assert!(
         with_refs > 200,
         "only {with_refs} components with references"
