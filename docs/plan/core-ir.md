@@ -11410,7 +11410,7 @@ of a local), and so has the mirror. The glue maps `&x.f`, `&(*s).f`, `&(*s).f[i]
 `&v[i]` and `&(*env.k)` of a capture. After the merge with P5 part 3 and gap 2: 1760 of
 2905 components and 3445 of 5006 bodies in the fragment (main alone: 1555 and 3030), 1214
 with references; all pass, and 92 of 92 bent paths are found. Borrowing 217 verified,
-link 402, weft-verified 187; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
+link 419, weft-verified 195; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
 Details: `docs/plan/p4-l2ir.md`.
 
 P1 as built (part 1): versions of a whole local, in the fact generator

@@ -369,5 +369,5 @@ The reasons out of the fragment, by body, after the merge:
 | locals that differ at a join | 25 |
 | other | 12 (+ 8 components: two entries that reach one node) |
 
-Borrowing 217 verified (`b1pa`, `b3c`, `b3d`), link 402 (`p1`, `p2`), weft-verified
-187.
+Borrowing 217 verified (`b1pa`, `b3c`, `b3d`), link 419 (`p1`, `p2`), weft-verified
+195.
