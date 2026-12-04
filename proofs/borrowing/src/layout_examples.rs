@@ -662,7 +662,7 @@ pub open spec fn lst0() -> LState {
     LState { heap: wheap(data0(), 1, 1, 100), locals: map![W() => 0nat], vars: Map::empty(), next_stamp: 3 }
 }
 
-proof fn lemma_wheap_wf(data: Seq<int>, pa: Addr, ps: Stamp, pv: int, n: Stamp)
+pub proof fn lemma_wheap_wf(data: Seq<int>, pa: Addr, ps: Stamp, pv: int, n: Stamp)
     requires
         data.len() == 6,
         pa != 0 && pa != 2,
@@ -947,7 +947,7 @@ proof fn lemma_set_state_effect()
     }
 }
 
-proof fn lemma_en_steps()
+pub proof fn lemma_en_steps()
     ensures
         forall|k: int| 0 <= k < 4 ==> lstep(wsc(), #[trigger] en_trace()[k], en_bad()[k], en_trace()[k + 1]),
         lstep(wsc(), en_trace()[4], en_ok()[4], en_trace()[4]),

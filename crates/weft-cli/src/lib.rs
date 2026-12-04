@@ -7,7 +7,7 @@ use std::path::Path;
 use weft_syntax::diag::Code;
 
 use anyhow::{bail, Context, Result};
-use weft_check::{agreement, bridge, check_analysis, codes, Checked};
+use weft_check::{agreement, bridge, check_analysis, codes, proof, Checked};
 use weft_datalog::{evaluate, parse_program_named, EvalOptions};
 use weft_interp::{RunOptions, RuntimeError};
 use weft_sema::Groups;
@@ -20,7 +20,8 @@ pub const USAGE: &str = "\
 usage: weft <command> [options] PATH
 
 commands:
-  check   [PROFILE] [GROUPS] [--json] [--explain] [--reasons] PATH check a file or a package
+  check   [PROFILE] [GROUPS] [--json] [--explain] [--reasons] [PROOF] PATH
+                                                                 check a file or a package
   run     [PROFILE] [GROUPS] [RUN] PATH                           check, then run `fn main`
   test    [PROFILE] [GROUPS] [RUN] PATH                           check, then run the test blocks
   facts   [PROFILE] [GROUPS] PATH [FUNCTION]                      print the facts in Datalog syntax
@@ -45,6 +46,15 @@ group (A to F) is on by default.
 `check --reasons` writes a note for each reason why the ir pipeline does not
 check the program in full: each body that it does not support and each
 construct with no full facts, not only the first one.
+
+PROOF is [--proof-coverage] [--require-proof]. They run the proof certificate
+of W0301 (the verified embedding check of track P) on each body that the
+checker checks, with the gen sets of the checker. --proof-coverage prints the
+status of each function (proved, or unproved and why) and a summary.
+--require-proof makes each function with a body that has no proof an error
+(W0709). A body where the checker accepts W0301 but the proof fails is a
+disagreement: a bug of the checker or of the glue. Without these options the
+certificate does not run, because it builds the IR and the facts again.
 
 RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]
 [--ir-trace].
@@ -88,6 +98,8 @@ struct Flags {
     json: bool,
     explain: bool,
     reasons: bool,
+    proof_coverage: bool,
+    require_proof: bool,
     unchecked: bool,
     oracle: bool,
     fact_oracle: bool,
@@ -107,7 +119,14 @@ const PROFILE: [&str; 4] = ["--lib", "--bin", "--no-runtime", "--runtime"];
 /// Returns the options that a command takes, or `None` for an unknown command.
 fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
     let own: &[&str] = match cmd {
-        "check" => &["--json", "--explain", "--reasons", "--groups"],
+        "check" => &[
+            "--json",
+            "--explain",
+            "--reasons",
+            "--proof-coverage",
+            "--require-proof",
+            "--groups",
+        ],
         "run" | "test" => &[
             "--seed",
             "--workers",
@@ -192,6 +211,8 @@ fn flags(args: &[String]) -> Result<Flags> {
             "--json" => f.json = true,
             "--explain" => f.explain = true,
             "--reasons" => f.reasons = true,
+            "--proof-coverage" => f.proof_coverage = true,
+            "--require-proof" => f.require_proof = true,
             "--unchecked" => f.unchecked = true,
             "--oracle" => f.oracle = true,
             "--fact-oracle" => f.fact_oracle = true,
@@ -457,10 +478,17 @@ fn diag_json_in(file: Option<&weft_syntax::SourceFile>, d: &Diagnostic) -> Strin
 
 fn check(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
-    let (pkg, c, note) = check_flags(f)?;
+    let (pkg, mut c, note) = check_flags(f)?;
     let mut stderr = note;
     if f.reasons {
         stderr.push_str(&reasons_notes(f, &pkg));
+    }
+    // The proof certificate runs only on request: it builds the IR again.
+    let cov = (f.proof_coverage || f.require_proof).then(|| proof::coverage(&c));
+    if let (true, Some(cov)) = (f.require_proof, &cov) {
+        c.diags.extend(proof::refusals(cov));
+        c.diags
+            .sort_by(|a, b| (a.unit, a.span.lo, &a.code).cmp(&(b.unit, b.span.lo, &b.code)));
     }
     let mut text = String::new();
     for d in &c.diags {
@@ -521,6 +549,9 @@ fn check(f: &Flags) -> Result<Output> {
             }
         }
     }
+    if let (true, Some(cov)) = (f.proof_coverage, &cov) {
+        text.push_str(&coverage_text(cov, f.json));
+    }
     if !f.json {
         let errors = c
             .diags
@@ -539,6 +570,90 @@ fn check(f: &Flags) -> Result<Output> {
         stderr,
         code: u8::from(!c.ok()),
     })
+}
+
+/// The most reasons that the summary of `--proof-coverage` shows.
+const TOP_REASONS: usize = 5;
+
+/// The text of `weft check --proof-coverage`: one line for each function,
+/// then the summary. With `json`, one JSON object for each line.
+fn coverage_text(cov: &proof::Coverage, json: bool) -> String {
+    let mut out = String::new();
+    for fp in &cov.functions {
+        let (proved, all) = (
+            fp.bodies.iter().filter(|s| s.is_ok()).count(),
+            fp.bodies.len(),
+        );
+        // A disagreement first, else the first body with no proof.
+        let bad = fp
+            .bodies
+            .iter()
+            .enumerate()
+            .find_map(|(k, s)| match s {
+                Err(u @ proof::Unproved::Disagreement(_)) => Some((k, u)),
+                _ => None,
+            })
+            .or_else(|| fp.first_unproved());
+        if json {
+            let why = bad.map_or_else(
+                || "null".to_string(),
+                |(k, u)| {
+                    format!(
+                        "{{\"body\":{k},\"kind\":\"{}\",\"reason\":{}}}",
+                        u.kind(),
+                        json_escape(u.reason())
+                    )
+                },
+            );
+            let _ = writeln!(
+                out,
+                "{{\"proof\":{{\"function\":{},\"proved\":{},\"bodies\":{all},\"proved_bodies\":{proved},\"unproved\":{why}}}}}",
+                json_escape(&fp.name),
+                fp.proved()
+            );
+        } else if let Some((k, u)) = bad {
+            let what = match u {
+                proof::Unproved::Disagreement(_) => {
+                    "DISAGREEMENT (a bug of the checker or of the glue)"
+                }
+                proof::Unproved::Rejected(_) => "unproved (the checker rejects it with W0301)",
+                proof::Unproved::Outside(_) => "unproved",
+            };
+            let _ = writeln!(
+                out,
+                "proof: `{}`: {what}: {proved} of {all} bodies; body {k}: {}",
+                fp.name,
+                u.reason()
+            );
+        } else {
+            let _ = writeln!(out, "proof: `{}`: proved: {all} of {all} bodies", fp.name);
+        }
+    }
+    let (pb, ab) = cov.bodies();
+    let (pf, af) = cov.functions();
+    let dis = cov.disagreements().len();
+    let reasons = cov.reasons();
+    if json {
+        let top: Vec<String> = reasons
+            .iter()
+            .take(TOP_REASONS)
+            .map(|(r, n)| format!("{{\"reason\":{},\"bodies\":{n}}}", json_escape(r)))
+            .collect();
+        let _ = writeln!(
+            out,
+            "{{\"proof_coverage\":{{\"proved_bodies\":{pb},\"bodies\":{ab},\"proved_functions\":{pf},\"functions\":{af},\"disagreements\":{dis},\"top_reasons\":[{}]}}}}",
+            top.join(",")
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "proof coverage: {pb} of {ab} bodies proved ({pf} of {af} functions), {dis} disagreement(s)"
+        );
+        for (r, n) in reasons.iter().take(TOP_REASONS) {
+            let _ = writeln!(out, "  {n:4} {r}");
+        }
+    }
+    out
 }
 
 fn facts(f: &Flags) -> Result<Output> {

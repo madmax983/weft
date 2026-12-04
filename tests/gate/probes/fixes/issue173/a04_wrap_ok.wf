@@ -1,0 +1,9 @@
+// Issue #173, clean twin of a04.
+fn wrap(g: fn()) -> fn() { || g() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = wrap(g); print(r); g2() }
+    k(h)
+    print(v.len())
+}

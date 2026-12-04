@@ -212,7 +212,7 @@ pub open spec fn ga() -> Group {
     g(D(), seq![ARMOR()])
 }
 
-proof fn lemma_groups()
+pub proof fn lemma_groups()
     ensures
         strict_child(gr(), gd()),
         strict_child(ga(), gd()),
@@ -350,19 +350,22 @@ pub open spec fn t4h() -> DState {
     DState { heap: h_damaged(), ..t2h() }
 }
 
-proof fn lemma_handler_steps()
+proof fn lemma_handler_step_make()
     ensures
         step(t2(), handler_bad()[2], t2h()),
-        step(t2h(), handler_bad()[3], t4h()),
-        step(t4h(), handler_ok()[4], t4h()),
-        ub(t4h(), handler_bad()[4]),
 {
     let p = handler_bad();
     let caps = p[2]->MkClosure_caps;
     assert(t2().vars.contains_key(caps[0].0));
     assert(arg_ptrs(t2(), caps) =~= seq![(ptr_d(), true)]);
     assert(t2().clos.insert(H(), arg_ptrs(t2(), caps)) =~= t2h().clos);
-    assert(step(t2(), p[2], t2h()));
+}
+
+proof fn lemma_handler_step_perform()
+    ensures
+        step(t2h(), handler_bad()[3], t4h()),
+{
+    let p = handler_bad();
     let s = t2h();
     let ps = invoke_ptrs(s, H(), p[3]->Invoke_args);
     assert(ps =~= seq![(ptr_d(), true)]);
@@ -372,7 +375,27 @@ proof fn lemma_handler_steps()
     assert(caps_live(s, H())) by {
         assert(s.clos[H()][0].0 == ptr_d());
     }
-    assert(step(t2h(), p[3], t4h()));
+}
+
+proof fn lemma_handler_steps()
+    ensures
+        step(t2(), handler_bad()[2], t2h()),
+        step(t2h(), handler_bad()[3], t4h()),
+        step(t4h(), handler_ok()[4], t4h()),
+        ub(t4h(), handler_bad()[4]),
+{
+    hide(step);
+    hide(ub);
+    lemma_handler_step_make();
+    lemma_handler_step_perform();
+    lemma_handler_step_read();
+}
+
+proof fn lemma_handler_step_read()
+    ensures
+        step(t4h(), handler_ok()[4], t4h()),
+        ub(t4h(), handler_bad()[4]),
+{
     assert(!t4h().heap.contains_key(1nat));
 }
 

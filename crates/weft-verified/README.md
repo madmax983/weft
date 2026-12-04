@@ -18,22 +18,32 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 182 verified, 0 errors
+verification results:: 400 verified, 0 errors
 ```
 
-The count is from track P gap 3 (2026-12-04), with each module of `src/lib.rs`.
-The per-module counts below are older; the modules after `window` are only in
-the total, except `summary_check` (6).
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`.
+The per-module counts below are from before the modules `tasks`, `window`,
+`factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
 | Module | Verified |
 | --- | --- |
 | `places` | 27 |
 | `dataflow` | 16 |
 | `modes` | 9 |
-| `lifecycle` | 15 |
+| `lifecycle` | 16 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
-| `summary_check` | 6 (the summary check of a body, gap 3: `summary_gaps` is `None` exactly when `spec_summary_covers`; `weft_sema::analysis::callgraph::infer` calls it) |
+| `task_conflict` | 12 (track P, W0405 against the task model) |
+| `w0301` | in the total (see below) |
+| `flows` | 24 |
+| `flows_linear` | 9 |
+| `flows_multi` | 21 |
+| `flows_moves` | 7 |
+| `factgen` | not recorded; part 2 of P2 added 8 (`empty`, `bind`, `end`, `lemma_end_frees`, `call_main`, `lemma_any_inv_concat`, `lemma_call_kills`, and the new fields of `Frag::extend`) |
+
+The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
+from track P stage P7a (gap 7). With them, and with the other modules since
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -142,13 +152,19 @@ the facts (`once_var`, `shared_root`).
 
 The interpreter uses these state machines at run time.
 
+`Continuation` and `Linear` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`: code outside this crate makes a record only with `new` or
+`fork_multi`.
+
 | Exec function | Ensures |
 | --- | --- |
 | `Continuation::new` | The state is `Fresh`. |
 | `Continuation::resume` | The resume succeeds only if the state is `Fresh`, or `Resumed` for a `multi` continuation. A second resume of a `once` continuation fails with `AlreadyResumed`. A resume after a drop fails with `AlreadyDropped`. A failure does not change the state. |
 | `Continuation::drop_now` | The drop aborts only a `Fresh` continuation. Otherwise it does not change the state. The mode does not change. |
+| `Continuation::fork_multi` | The new record is equal to the original (state and mode). The original does not change. |
 | `Linear::new` | The state is `Live`. The record keeps the `on abort` flag of the type. |
 | `Linear::consume` | The consume succeeds only for a `Live` value. A failure (`NotLive`) does not change the record. |
+| `Linear::consume_or_fault` | As `consume`. A failure is `Twice` for a `Consumed` value and `AfterAbort` for an `Aborted` value, and it does not change the record. |
 | `Linear::unwind` | `Ok(true)`: `on abort` runs, only for a `Live` value with `on abort`. `Ok(false)`: the value is finished. `Err(NoOnAbort)`: a `Live` value with no `on abort`. Only `Ok(true)` changes the record. |
 | `Linear::is_finished` | `r == (state != Live)` |
 
@@ -205,3 +221,117 @@ The lemmas do not show that the fact generator builds such a graph
 (`NodeTable::late_slot_nodes`); the tests and the oracles check that. The stage
 that added this module had no Verus in its build container: the module was not
 verified there.
+
+## `task_conflict`: W0405 for one task
+
+Track P (W0405 against the task model). `rules.rs::tasks` calls
+`task_conflicts` for each task. It computes `active` with `dataflow::propagate`
+(`gen`: the `spawned_at` nodes, `kill`: the `joined_at` nodes), and then
+`node_conflict` at each active node. The search order is the order of the
+checker before this module, so the diagnostics do not change. The places are
+of any type; the checker gives `Ctx::overlaps` and `kept` as functions.
+
+| Function | Postcondition |
+| --- | --- |
+| `node_conflict` | The result is `Some` if and only if `spec_node_conflict` holds: a task write overlaps a read or a mutation of the node, a task read overlaps a mutation, a lent place overlaps a task place, or a free that the task does not keep overlaps a task place. |
+| `task_conflicts` | The result at node `i` is `Some` if and only if `i` is in the least fixpoint of `active` and `spec_node_conflict` holds at `i`. |
+
+`proofs/link/src/tasks_link.rs` links the result to the access rule `w0405` of
+the task model (`proofs/borrowing/src/tasks_cfg.rs`).
+## `flows`, `flows_linear`, `flows_multi`, `flows_moves`: the flow analyses
+
+These modules are the checker analyses of W0302, W0304, W0501, W0502, W0503,
+W0601, W0602 and W0604 (track P stage P7a, gap 7). The checker calls them
+(`crates/weft-check/src/flows.rs`). Before this stage, only the agreement
+tests with the Datalog spec checked these analyses.
+
+The input is the facts mirror `FlowFacts` (`flows.rs`): the facts of one
+function, with an index for each id. A binary relation is a list of pairs,
+in the order of the spec arguments (`spec_has(r, a, b)`). A unary relation is
+a list of flags (`spec_flag(s, i)`). Each spec relation of `spec/weft.dl` is
+a Verus spec over the mirror. A recursive relation is the least set that is
+closed under its rules, for one variable, as in `dataflow`. The precondition
+`spec_flow_wf` says that each index is in range.
+
+| Exec function | Ensures (for all `v`, `p`) |
+| --- | --- |
+| `flows_moves::moves_violations` | `spec_has(r.use_after_move@, v, p) == spec_use_after_move(f, v, p)`; the same for `use_before_set` and `moved_immovable` |
+| `flows_linear::linear_violations` | `spec_has(r.unconsumed@, v, p) == spec_unconsumed(f, v, p)`; the same for `overwritten` and `abort_unhandled` |
+| `flows_multi::multi_violations` | `spec_has(r@, v, p) == spec_live_across_multi(f, v, p)` |
+
+The spec relations:
+
+| Spec relation | Spec function |
+| --- | --- |
+| `moved`, `unset` | `spec_moved`, `spec_unset` (both `spec_flow_from`) |
+| `use_after_move`, `use_before_set`, `moved_immovable` | `spec_use_after_move`, `spec_use_before_set`, `spec_moved_immovable` |
+| `ends_linear`, `live_linear` | `spec_ends_linear`, `spec_live_linear` |
+| `unconsumed`, `overwritten`, `abort_unhandled` | `spec_unconsumed`, `spec_overwritten`, `spec_abort_unhandled` (`spec_abort_live` or `spec_abort_task`) |
+| `multi_at`, `once_var` | `spec_multi_at`, `spec_once_var` |
+| `live_in`, `live_out` | `spec_live_in`, `spec_live_out` (the least pair of sets, `spec_live_closed`) |
+| `live_across_multi` | `spec_live_across_multi` (`spec_lam_once`, `spec_lam_ref` or `spec_lam_arg`) |
+
+The proofs relate each spec relation to `spec_in_lfp` of `dataflow` with gen
+and kill flags of one variable (`lemma_live_linear`, `lemma_live_out`,
+`lemma_flow`): the two relations have the same closed sets. `reach_targets`
+(`flows.rs`) gives the fixpoint at the uses of a variable with two
+propagations in the region of the uses (`lemma_region`). The region has only
+nodes with a rank of the least rank of a gen node or more. The ranks come
+from the checker (the strongly connected components); `check_monotone`
+checks that no edge goes to a lower rank before the ranks count. Else all
+ranks are 0. The proof of
+`lemma_region` uses closed sets, not paths.
+
+Two readings of the spec are in the mirror, not in the proofs:
+
+- `prefix(Rt, Path)` is `spec_prefix`: the same root and `spec_may_prefix`
+  of `places`. The checker uses the same reading for each place comparison.
+  No proof says that it is the Datalog relation `prefix` of the place facts.
+- `call_arg(P, A, I)` has no `I` in the mirror. No rule here reads it.
+
+The code that makes the mirror from `FnFacts` (`weft-check/src/flows.rs`) is
+not verified.
+
+## `w0301`: the gen sets of W0301
+
+Track P, gap 6. The checker (`crates/weft-check/src/rules.rs`) takes the gen
+nodes of W0301 from this module. Before, only the agreement with the Datalog
+spec tested this glue.
+
+The input is a mirror of the facts of one function (`WFacts`): the places (a
+root, the parent, the steps and the flags `wildcard` and `one_place`) and the
+input relations that `invalidated_at` reads (`points_into`, `mutates_at`,
+`performs_at`, `footprint`, `lends_mut`, `writes_via`, `owner`, `moved_at`,
+`scope_end`, `unwound_at`, `releases_at`, `moved_part`). The spec functions
+copy the rules of `spec/weft.dl`: `s_alias`, `s_prefix`, `s_strict_prefix`,
+`s_crosses_unstable`, `s_in_one`, `s_same_one`, `s_wild_at`, `s_overlaps`,
+`s_part_moved_at`, `s_frees_at`, `s_mutates_at` (with the footprint rule),
+and one function for each of the nine rules of `invalidated_at` (`s_rule1` to
+`s_rule9`, and `s_invalidated_at`). A recursive relation is a recursive spec
+function on the parent. On well formed facts (`s_wf`: the parent has a lower
+index, the same root and the steps without the last one; one root place for
+each root; the indices are in range) the recursion ends, so the function is
+the least fixpoint of the rules.
+
+| Exec function | Ensures |
+| --- | --- |
+| `check_wf` | `r == s_wf(*w)` |
+| `W0301::new` | `Some` exactly when `s_wf(facts)`; then `inv()`: the outermost wildcard base and the one-place wildcard place of each place, the mutations (sorted, with the footprint rule), the lends, the frees with their causes and the changers of each root are exact for the spec relations |
+| `W0301::prefix`, `strict_prefix`, `same_one`, `overlaps` | `r ==` the spec relation (`s_prefix`, ..., `s_overlaps`) |
+| `W0301::mutation_kills` | `r == s_mut_kills`: the bodies of rules 1, 4 and 6 (and 7, 8, 9) |
+| `W0301::free_kills` | the free rules 2, 3 and 5 for one free entry |
+| `W0301::witness`, `witnesses_at`, `witnesses` | a witness for exactly the nodes that can invalidate a reference into `ps`; its flag `mutation` is exact for rules 1, 4, 6, and its flag `other` is exact for rules 2, 3, 5, 7, 8, 9 (`witness_ok`) |
+| `W0301::candidates` | the union of the changers of the roots of `ps`, sorted |
+| `counts` | the gen decision of one witness with or without `writes_via` |
+
+| Lemma | Statement |
+| --- | --- |
+| `lemma_alias`, `lemma_prefix`, `lemma_strict_prefix`, `lemma_crosses`, `lemma_rule3` | The place relations of the spec are the step relations of `places` with the same root. |
+| `lemma_wild`, `lemma_outer`, `lemma_in_one`, `lemma_same_one` | `wild_at` and `same_one` through the outermost wildcard base and the outermost one-place wildcard place. |
+| `lemma_overlaps` | `overlaps(P, Q)`: inside one one-place wildcard place the steps decide, else the steps of the outermost bases decide. |
+| `lemma_wild_path`, `lemma_wild_change` | The rules with an existential wildcard base `B` need only the outermost base. |
+| `lemma_gen_exact` | `invalidated_at(R, P)` is `s_gen`: a mutation hit without `writes_via(P, R)`, a lend hit or a free hit. |
+| `thm_gen_set` | The gen set is exact: `invalidated_at(R, n)` holds if and only if `witnesses` gives a witness of `n` that `counts` with `via = writes_via(n, R)`. |
+
+`proofs/link/src/w0301_link.rs` proves that on the facts of a B1 CFG
+`s_invalidated_at` is the `invalidated_at` that the L2 theorems assume.
