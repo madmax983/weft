@@ -20,10 +20,11 @@ The results must be:
 
 ```text
 check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 359 verified, 0 errors
+verification results:: 375 verified, 0 errors
 ```
 
-The count is from track P stage P4 part 1 (2026-12-03), with the modules
+The count is from track P stage P2 part 2 (2026-12-04; it adds
+`factgen_link`), with the modules
 `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
 recorded.
 
@@ -43,6 +44,7 @@ recorded.
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | 20 | L2: `propagate` and the B1 CFG checker |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
+| `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call are the `uses` and `invalidated_at` of L2 |
 | `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
 | `examples` | 23 | Vacuity guards and gap witnesses |
 
@@ -272,6 +274,36 @@ references, the test also adds a false end and drops a use: the check
 finds each change. With part 3 (parameters and the end of a version), 1057
 of 2880 components are in the fragment.
 
+## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
+
+Track P stage P2 part 2. The facts of the `Main` node of a call come from
+verified rules of `crates/weft-verified/src/factgen.rs`: the `read` (or
+`mention`) fragment of each operand, and `call_main`. `call_main` takes
+the parts of the summary after σ (`CallEff`) and gives `reads_at`,
+`mutates_at` and `lends_mut` exactly (`spec_call_reads`,
+`spec_call_mutates`, `spec_call_lends`). `weft_sema::analysis::apply::main`
+calls it for each run node: a call of an item or of a function value, a
+run of a value by a callee, a `perform`, a `resume` and an `on abort`
+function.
+
+The B1 instance of the inputs: each argument is a reference variable `v`,
+so the access of its operand has the variables `[v]` (`b1_arg_uses`); a
+B1 callee changes all that it reaches from a mutable argument, so the part
+`muts` after σ is the group place of each mutable argument (`b1_changed`),
+and the other parts are empty. This instance is a hypothesis about σ and
+the summaries: the kernel does not compute them.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_call_kernel_b1` | With the B1 instance, the node uses `v` exactly when L2 `uses(Call { args, ret }, v)`, and the kernel facts invalidate `v` (`spec_kills`: the first and the fourth `invalidated_at` rule of `spec/weft.dl`, with rule 3 on the group places) exactly when L2 `invalidated_at(Call { args, ret }, g, v)`. |
+| `ex_call_kernel_kills` | Vacuity guard: one mutable argument; the kernel facts invalidate the child group, not the argument. |
+| `lemma_end_frees_both` | The kernel `end` of the variables of a local frees (`frees_at`) the same roots on a normal path and on a cleanup path: the roots that a variable of the local owns (`factgen::lemma_end_frees`). |
+
+Not linked: `Invoke` and `MkClosure` (L2 has no closures, `facts_ok`);
+`Free` (the B1+ model of track P stage P5 is not on `main` yet, so
+`lemma_end_frees` is stated only against `spec/weft.dl`); the `Ret` node
+of a call (`bind_dest` is not in the kernel).
+
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
 The interpreter keeps one exec record per continuation (`Continuation`) and
@@ -371,7 +403,7 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 38 mutations make
+`python3` and `verus`. It takes about ten minutes. All 42 mutations make
 `verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -417,6 +449,10 @@ that postcondition.
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
+| f2 | `call_main` drops the places of a result that the callee lends from `lends_mut` (exec only). | no | `weft-verified factgen.rs` |
+| f3 | `end` gives `scope_end` on a cleanup path too (exec only). | no | `weft-verified factgen.rs` |
+| f4 | `bind` gives no `rebound_at` (exec only). | no | `weft-verified factgen.rs` |
+| f5 | `call_main` leaves out the part `muts` (spec and exec). | no | `weft-verified factgen.rs` (`lemma_call_kills`) |
 | c1 | `cell_errors` does not check that the local of a use has a cell (exec only). | no | `weft-verified ir_cells.rs` |
 | c2 | `cell_errors` does not check the state of a root against the state at the end of its predecessor (exec only). | no | `weft-verified ir_cells.rs` |
 | c3 | `cell_errors` walks into a block that is not a root a second time, from another edge (exec only). | no | `weft-verified ir_cells.rs` |
