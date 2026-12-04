@@ -28,6 +28,13 @@ with it. Polonius showed that a general engine is slow for Rust, but the model i
 
 ## Consequences
 
+- A rule change has a fixed list of steps (`CLAUDE.md`, "Rules"). For a new input
+  relation, the fact generation of the `ir` pipeline gets a template in
+  `crates/weft-sema/src/factgen/templates.rs` (or a part of the summaries in
+  `crates/weft-sema/src/analysis/`) and a row of the relation table `RELS` in
+  `factgen/rels.rs` (plan stage R5). Before plan stage R3 the old lowering
+  (`crates/weft-sema/src/body/`) wrote the facts.
+
 - Each diagnostic that a spec rule derives has a derivation: `weft check --explain`
   prints it with the diagnostic that it explains. A diagnostic holds the keys of the
   spec facts that it reports (`Diagnostic::facts`), and the corpus test

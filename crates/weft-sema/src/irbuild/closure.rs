@@ -820,12 +820,6 @@ pub(super) fn walk_exprs<'e>(e: &'e Expr, inner: bool, f: &mut impl FnMut(&'e Ex
     walk_nodes(Node::Expr(e), inner, f);
 }
 
-/// Calls `f` on each expression of block `b`, in pre-order, also on the
-/// expressions inside closure literals.
-pub fn walk_block<'e>(b: &'e ast::Block, f: &mut impl FnMut(&'e Expr)) {
-    walk_nodes(Node::Block(b), false, &mut |x, _| f(x));
-}
-
 /// The walk of [`walk_exprs`] from node `start`.
 fn walk_nodes<'e>(start: Node<'e>, inner: bool, f: &mut impl FnMut(&'e Expr, bool)) {
     let mut stack: Vec<(Node<'e>, bool)> = vec![(start, inner)];

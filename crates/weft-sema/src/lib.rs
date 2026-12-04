@@ -322,9 +322,6 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         .collect();
     // The rows of the functions that state none (`rows`).
     rows::infer_program(&prog, &mut sigs, &user_fns);
-    // W0118 of the old inference. The `ir` pipeline asks the summaries
-    // (`factgen::checks`).
-    diags.extend(program::check_on_abort_rows(&prog, &sigs, opts.no_runtime));
     let (mut thir_tys, thir_decl_error) = match types::ir_ty_table(&prog) {
         Ok(t) => (t, None),
         Err(e) => (weft_ir::TyTable::new(), Some(e)),
@@ -352,9 +349,8 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         kept.extend(t.diags);
         thir.push(thir::record::build(&prog, &mut thir_tys, *t.rec, &[]));
     }
-    // The `ir` pipeline checks the `fip` functions with its own signatures
-    // (`factgen::run`).
-    diags.extend(fip_diags(&prog, &sigs, &user_fns));
+    // The `ir` pipeline checks W0118 (`factgen::checks`) and the `fip`
+    // functions (`factgen::run`) with the signatures of its summaries.
     let work = Work {
         item_steps: prog.item_steps(),
     };
@@ -442,12 +438,10 @@ pub(crate) fn fip_diags(prog: &Program, sigs: &[FnSig], fns: &[FnId]) -> Vec<Dia
 
 /// The codes of the checks of the old signatures.
 ///
-/// `analyze` runs these checks on the signatures of the old inference for
-/// the old pipeline: W0118 (`program::check_on_abort_rows`) and the `fip`
-/// checks (`fip::check`, W1001 to W1004). They are in
-/// [`Analysis::diags`], but the `ir` pipeline does not read them: it gives
-/// its own from its signatures (`factgen::run`), and `irbuild::reported`
-/// does not count them (plan stage R0i fix).
+/// Until plan stage R3, `analyze` ran these checks on the signatures of the
+/// old inference: W0118 and the `fip` checks (`fip::check`, W1001 to W1004).
+/// The `ir` pipeline gives its own from its signatures (`factgen::run`), so
+/// `kept_diags` and `irbuild::reported` do not count these codes.
 pub const OLD_INFERENCE_CODES: [Code; 5] = [
     Code::W0118,
     Code::W1001,

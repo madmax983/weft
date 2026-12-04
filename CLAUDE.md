@@ -20,7 +20,10 @@ Weft Phase 1: a checker for places, modes and effects, specified in Datalog
   5. the diagnostic in `crates/weft-check/src/diagnose.rs`;
   6. the code text in `crates/weft-check/src/codes.rs` (`weft explain`);
   7. a program in `tests/programs` with `//~ CODE` markers, with a bad case and a clean case;
-  8. the generator in `crates/weft-check/tests/agreement_random.rs` for a new input relation.
+  8. the generator in `crates/weft-check/tests/agreement_random.rs` for a new input relation;
+  9. for a new input relation, its facts in the `ir` pipeline: a template in
+     `crates/weft-sema/src/factgen/templates.rs` (or a part of the summaries in
+     `crates/weft-sema/src/analysis/`) and a `RELS` row in `factgen/rels.rs`.
   The agreement tests must pass.
 - Facts: `crates/weft-facts`. Fact generation (the `ir` pipeline): the type pass
   `crates/weft-sema/src/thir/typeck/`, the IR builder `crates/weft-sema/src/irbuild/`,

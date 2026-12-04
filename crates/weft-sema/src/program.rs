@@ -2401,24 +2401,6 @@ fn takes_instance(sig: &FnSig, a: AdtId, n: usize) -> bool {
             .all(|(i, t)| matches!(t, Ty::Param(j) if usize::try_from(*j).is_ok_and(|j| j == i)))
 }
 
-/// W0118: the effects of each `on abort` function, from its final signature.
-///
-/// The unwinder runs the function with the root handlers only (ADR 0007). So its
-/// row can name only the standard effects that the root handlers serve: not
-/// `fail`, and with no runtime none at all. It can change only the places of
-/// the value that it gets: not an `rc` group, and not a place that a reference in
-/// the value points to. The effects proof models `on abort` as atomic
-/// (`proofs/effects`), and this check mirrors that assumption.
-pub fn check_on_abort_rows(prog: &Program, sigs: &[FnSig], no_runtime: bool) -> Vec<Diagnostic> {
-    let mut out = Vec::new();
-    for f in on_abort_fns(prog) {
-        if let Some(sig) = sigs.get(f.index()) {
-            out.extend(on_abort_row(prog, f, sig, &sig.effects, no_runtime));
-        }
-    }
-    out
-}
-
 /// The `on abort` functions of the program, each once, in the order of the
 /// type definitions that name them. A function of the prelude does not
 /// count.
@@ -2443,11 +2425,15 @@ pub fn on_abort_fns(prog: &Program) -> Vec<FnId> {
 }
 
 /// W0118 for the `on abort` function `f` with the signature `sig` and the
-/// row `e` ([`check_on_abort_rows`]).
+/// row `e`: the row of the summary of the function
+/// (`crate::factgen::checks`).
 ///
-/// The old pipeline gives the row of its
-/// inference; the `ir` pipeline gives the row of the summary of the
-/// function (`crate::factgen::checks`).
+/// The unwinder runs the function with the root handlers only (ADR 0007). So its
+/// row can name only the standard effects that the root handlers serve: not
+/// `fail`, and with no runtime none at all. It can change only the places of
+/// the value that it gets: not an `rc` group, and not a place that a reference in
+/// the value points to. The effects proof models `on abort` as atomic
+/// (`proofs/effects`), and this check mirrors that assumption.
 pub fn on_abort_row(
     prog: &Program,
     f: FnId,

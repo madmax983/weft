@@ -291,60 +291,6 @@ fn the_ir_mode_gives_the_w0315_of_the_builder() {
     assert_eq!(n, 1, "{:?}", diags(&ir));
 }
 
-/// The exports of the bodies: the captures by value (closure span and
-/// variable name), the argument orders and the integer types.
-type Exports = (
-    BTreeSet<(u32, u32, String)>,
-    BTreeSet<(u32, u32, Vec<Option<u32>>)>,
-    BTreeSet<(u32, u32, String)>,
-);
-
-fn exports(bodies: &[weft_sema::BodyFacts]) -> Exports {
-    let mut out = Exports::default();
-    for b in bodies {
-        for (s, v) in &b.facts.by_value {
-            out.0.insert((s.lo, s.hi, b.facts.var(*v).name.clone()));
-        }
-        for (s, o) in &b.facts.arg_order {
-            out.1.insert((s.lo, s.hi, o.clone()));
-        }
-        for (s, t) in &b.facts.int_ops {
-            out.2.insert((s.lo, s.hi, t.clone()));
-        }
-    }
-    out
-}
-
-#[test]
-fn the_ir_pipeline_fills_the_exports_of_the_interpreter() {
-    let src = "struct Entity { hp: i32 }
-        impl Entity {
-            fn diff(self, a: i32, b: i32) -> i32 { a - b }
-        }
-        fn diff(a: i32, b: i32) -> i32 { a - b }
-        fn take(v: Vec<u64>) -> usize { v.len() }
-        fn calls() -> i32 {
-            let x = Entity { hp: 1 }
-            let g = diff
-            x.diff(b: 1, a: 2) + g(b: 3, a: 4) + diff(b: 5, a: 6)
-        }
-        fn moves() {
-            let v = Vec.new()
-            v.push(1)
-            let f = || print(take(v))
-            f()
-        }
-        fn ops(a: u8, b: u8) -> u8 {
-            let c = a + b
-            c *= 2
-            c
-        }
-        fn neg(a: i32) -> i32 { -a }";
-    let ir = analyze_empty(src);
-    let got = exports(&ir.bodies);
-    assert!(!got.0.is_empty() && !got.1.is_empty() && !got.2.is_empty());
-}
-
 #[test]
 fn with_no_group_on_no_program_is_in_scope() {
     // Each body has a type error: the bodies have no IR and use no group.

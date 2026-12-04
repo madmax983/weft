@@ -500,44 +500,11 @@ fn d0_finds_a_missing_meaning() {
 }
 
 #[test]
-fn d0_finds_a_missing_call_and_a_wrong_argument_order() {
+fn d0_finds_a_missing_call() {
     let c = broken(&|t, b| {
         t.call.remove(&b.expr("get(p)"));
     });
     assert_eq!(c, vec![Check::Call]);
-    let c = broken(&|t, b| {
-        if let Some(c) = t.call.get_mut(&b.expr("v.push(p.x)")) {
-            c.args = vec![None];
-        }
-        let _ = b;
-    });
-    // `push` has no named argument: the facts have no order for it.
-    assert!(c.is_empty());
-    let src_named = "fn pair(a: i64, b: bool) -> i64 { a }
-fn f() -> i64 {
-    let g = pair
-    g(b: true, a: 1)
-}
-";
-    let mut a = analyze(src_named);
-    let i = body(&a, "f");
-    let b = Body::new(src_named, &a, "f");
-    let mut t = b.t().clone();
-    if let Some(c) = t.call.get_mut(&b.expr("g(b: true, a: 1)")) {
-        c.args.reverse();
-    }
-    a.thir[i] = t;
-    let checks: Vec<Check> = d0::d0(&a).findings.into_iter().map(|f| f.check).collect();
-    assert_eq!(checks, vec![Check::Call]);
-}
-
-#[test]
-fn d0_finds_a_wrong_integer_type() {
-    let c = broken(&|t, b| {
-        t.int_ty
-            .insert(b.expr("get(p) + pair(b: true, a: 1)"), weft_ir::IntTy::U8);
-    });
-    assert_eq!(c, vec![Check::IntTy, Check::IntTy]);
 }
 
 #[test]

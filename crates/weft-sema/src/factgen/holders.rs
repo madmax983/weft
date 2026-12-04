@@ -625,14 +625,6 @@ impl Holders {
             }
         }
         facts.owner = owner;
-        let mut by_value = Vec::with_capacity(facts.by_value.len());
-        for &(sp, v) in &facts.by_value {
-            match part_of(v) {
-                Some(i) => by_value.extend(each(i).into_iter().map(|w| (sp, w))),
-                None => by_value.push((sp, v)),
-            }
-        }
-        facts.by_value = by_value;
         // An old value that the part no longer holds: the version binds
         // again at each node where it is not current, so its invalid state
         // stops there.
