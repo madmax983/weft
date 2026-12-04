@@ -982,6 +982,25 @@ pub proof fn lemma_preserve(s: DState, ss: SState, i: Instr, s2: DState)
             lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), cat_clos(ss.clos, clos), cat_clos(s.clos, clos));
             lemma_preserve_call_ptrs(s, ss, hcall_groups(ss, args, clos), hcall_ptrs(s, args, clos), ret, s2);
         },
+        Instr::BorrowPath { dst, x, path } => {
+            lemma_wf_transfer(s, s2);
+            let r = choose|r: Route|
+                {
+                    let res = #[trigger] resolve(s.heap, s.locals[x], r);
+                    labels(r) == path && res is Some && s2 == DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s }
+                };
+            let c = resolve(s.heap, s.locals[x], r)->0;
+            lemma_resolve_in_heap_s(s, s.locals[x], r, c);
+            let g = Group { root: x, path };
+            assert(resolve(s2.heap, s2.locals[g.root], r) == Some(s2.vars[dst].addr));
+            assert(ref_ok(s2, g, dst));
+            assert forall|v: Var| #[trigger] ss2.vars.contains_key(v) implies ref_ok(s2, ss2.vars[v], v) by {
+                if v != dst {
+                    lemma_ref_ok_transfer(s, s2, ss.vars[v], v, v);
+                }
+            }
+            lemma_clos_transfer(s, ss, s2);
+        },
     }
 }
 

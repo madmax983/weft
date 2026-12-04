@@ -113,6 +113,11 @@ pub open spec fn embed_instr(i: EmbedInstr, n: int) -> Instr {
         EmbedInstr::CopyClo { dst, src } => Instr::CopyClo { cdst: dst as nat, csrc: src as nat },
         EmbedInstr::Invoke { clo, args } => Instr::Invoke { clo: clo as nat, args: embed_args(args@), ret: None, once: false },
         EmbedInstr::CallClo { args, clos } => Instr::CallClo { args: embed_args(args@), clos: embed_cs(clos@), ret: None },
+        EmbedInstr::BorrowPath { dst, x, path } => Instr::BorrowPath {
+            dst: dst as nat,
+            x: x as nat,
+            path: embed_path(path@),
+        },
     }
 }
 
@@ -904,6 +909,13 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
             assert(dst as nat as usize == dst);
             assert(embed_group(b.groups@[dst as int]).path =~= Seq::<nat>::empty());
         },
+        EmbedInstr::BorrowPath { dst, x, path } => {
+            assert(dst as nat as usize == dst);
+            assert(is_ref(b, dst as nat));
+            assert(b.groups@[dst as int].root == x && b.groups@[dst as int].path@ == path@);
+            assert(embed_group(b.groups@[dst as int]).path =~= embed_path(path@));
+            assert(g[dst as nat] == Group { root: x as nat, path: embed_path(path@) });
+        },
         EmbedInstr::Child { dst, src, label } => {
             assert(dst as nat as usize == dst);
             assert(src as nat as usize == src);
@@ -1076,6 +1088,7 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
     }
     assert forall|n: int| 0 <= n < cfg.len() implies match #[trigger] cfg[n].instr {
         Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::BorrowPath { x, .. } => ls[n].contains(x),
         Instr::Free { x } => ls[n].contains(x),
         Instr::Alloc { x } => !ls[n].contains(x),
         _ => true,

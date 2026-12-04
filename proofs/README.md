@@ -4,7 +4,7 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 
 | Crate | Content | Status |
 | --- | --- | --- |
-| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees) and B2+ (closure values as call arguments) proved (204 verified). See `borrowing/README.md`. |
+| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments) and B3 to B1 proved (227 verified). See `borrowing/README.md`. |
 | `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved (155 verified). See `effects/README.md`. |
 | `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle). | Proved (530 verified). See `link/README.md` for the gaps. |
 

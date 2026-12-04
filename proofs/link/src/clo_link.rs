@@ -178,6 +178,7 @@ pub open spec fn instr_groups_ok_c(i: Instr, g: Map<Var, Group>, cg: CGroups) ->
         },
         Instr::Alloc { .. } => true,
         Instr::Free { .. } => true,
+        Instr::BorrowPath { dst, x, path } => g.contains_key(dst) && g[dst] == Group { root: x, path },
         _ => instr_groups_ok(i, g),
     }
 }
@@ -790,6 +791,9 @@ pub proof fn lemma_node_ok_c(
     lemma_used_in_g(i, g, cg);
     match i {
         Instr::Borrow { x, .. } => {
+            assert(locals_ok(cfg, ss0, ls));
+        },
+        Instr::BorrowPath { x, .. } => {
             assert(locals_ok(cfg, ss0, ls));
         },
         Instr::Child { src, .. } => {

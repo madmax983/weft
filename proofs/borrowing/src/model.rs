@@ -215,6 +215,11 @@ pub enum Instr {
     /// the captured pointers of each closure value in the order of `clos`.
     /// The closure values stay in the caller.
     CallClo { args: Seq<(Var, bool)>, clos: Seq<CVar>, ret: Option<Ret> },
+    /// `dst = &x.p`: a borrow of a place below local `x`, through the child
+    /// groups `path`, with runtime-chosen indices (a bounds failure aborts
+    /// safely). The inline steps of the place add no group (`erase.rs`). A
+    /// `Borrow` is the case with no path.
+    BorrowPath { dst: Var, x: Local, path: Seq<Label> },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -273,6 +278,7 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
             ||| (exists|k: int| 0 <= k < args.len() && #[trigger] dangling(s, args[k].0))
             ||| !clos_live(s, clos)
         },
+        Instr::BorrowPath { .. } => false,
     }
 }
 
@@ -485,6 +491,11 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
             &&& clos_live(s, clos)
             &&& call_step(s, hcall_ptrs(s, args, clos), ret, s2)
         },
+        Instr::BorrowPath { dst, x, path } => s.locals.contains_key(x) && exists|r: Route|
+            {
+                let res = #[trigger] resolve(s.heap, s.locals[x], r);
+                labels(r) == path && res is Some && s2 == DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s }
+            },
     }
 }
 
@@ -638,6 +649,7 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
             &&& forall|j: int| 0 <= j < clos.len() ==> ss.clos.contains_key(#[trigger] clos[j])
             &&& ret_ok(hcall_groups(ss, args, clos), ret)
         },
+        Instr::BorrowPath { x, .. } => ss.locals.contains(x),
     }
 }
 
@@ -683,6 +695,7 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
             ..ss
         },
         Instr::CallClo { args, clos, ret } => post_call(ss, hcall_groups(ss, args, clos), ret),
+        Instr::BorrowPath { dst, x, path } => SState { vars: ss.vars.insert(dst, Group { root: x, path }), ..ss },
     }
 }
 

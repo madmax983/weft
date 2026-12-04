@@ -13,3 +13,6 @@ pub mod tasks_examples;
 pub mod free_examples;
 pub mod ret_examples;
 pub mod clo_examples;
+pub mod erase;
+pub mod erase_examples;
+pub mod path_examples;

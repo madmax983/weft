@@ -11422,9 +11422,22 @@ closure value is not stored, captured by another closure value or returned. The
 6). After the merge with P5 part 3, gap 2, P6, P7 part 1 and P2 part 2, the `gen` of a
 reference in L2-clo is masked by its bindings (as `lfp_e` of gap 2), so L2-clo covers a
 `CallRet` too, and `lemma_anchor_survives` runs in its own prover instance
-(`spinoff_prover`). Borrowing 204 verified, link 469, weft-verified 214; mutation rows
+(`spinoff_prover`). After the merge with P4 part 3 (fields, `BorrowPath`), L2-clo has
+`BorrowPath` too. Borrowing 227 verified, link 530, weft-verified 275; mutation rows
 `b2c`, `b2d` (borrowing), `v1` to `v5` (link); the link rows `e1`, `e3`, `e4` and `e5` follow the current
 code again.
+
+P4 as built (part 3, third step: fields): the group of a place has one label for each
+step into a child group (an unstable `Elem` or `Deref`); an inline step (a field, an
+element of an array, a variant payload) adds no label. `proofs/borrowing/src/erase.rs`
+lifts the B1 CFG theorem to B3 places (`layout_cfg_no_uaf`: the B1 view with the inline
+steps erased has no use after free on B3 runs). B1 has `BorrowPath` (`&v[i]`, `&x.f[i]`
+of a local), and so has the mirror. The glue maps `&x.f`, `&(*s).f`, `&(*s).f[i]`,
+`&v[i]` and `&(*env.k)` of a capture. After the merge with P5 part 3 and gap 2: 1760 of
+2905 components and 3445 of 5006 bodies in the fragment (main alone: 1555 and 3030), 1214
+with references; all pass, and 92 of 92 bent paths are found. Borrowing 217 verified,
+link 419, weft-verified 195; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
+Details: `docs/plan/p4-l2ir.md`.
 
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
