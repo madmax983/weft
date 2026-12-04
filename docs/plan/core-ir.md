@@ -11525,6 +11525,41 @@ exactly the nodes with `invalidated_at(R, P)` of the spec. `rules.rs` calls it (
 witnesses between references, the region search, the searches in the parts of the graph, and
 the choice of the evidence.
 
+Gap 1 as built (the proof certificate in `weft check`): `weft_check::proof::coverage`
+runs the W0301 proof on the program that the check checked. It builds the IR and the
+components again (`irbuild::build`, `factgen::components_built`). For each component it
+first prunes the facts of the component (`factgen::prune::prune`, stage C1.4) and makes
+sure that the result is equal to the facts that the checker saw; else the function is
+out ("the checker saw other facts than those of the IR"). The gen sets of the mirror are
+those of the checker (`rules::invalidated_at`: the witnesses of the verified indexes and
+the verified gen decision `w0301::counts`, on all the references), not those of the spec.
+The checker also runs on the facts before the prune step; a different W0301 verdict is a
+disagreement. Then two verified functions run on each mirror: `embed_errors` and the new
+`ir_embed::accepts`, which decides `spec_accepts` with `dataflow::propagate` (no node uses
+a variable in the fixpoint of the `gen` and `kill` facts of the mirror).
+`embed_link::lemma_accepts` proves that `spec_accepts` is `mirror_accepts`, and
+`thm_ir_w0301_no_ub_checked` gives no UB from `spec_embed_ok`, `spec_bound_ok` and
+`spec_accepts`. So the hypothesis `mirror_accepts` is now checked by verified code on the
+real mirror, not taken from the W0301 verdict of the checker (after the merge with P8: link 723 verified,
+weft-verified 400; mutations a1, a2). A body is proved if both
+pass. If a check fails and the checker finds W0301 in the function, the body is
+"rejected" (the checker and the proof agree). If a check fails and the checker finds no
+W0301, it is a disagreement (a bug of the checker or of the glue).
+`weft check --proof-coverage` prints the status of each function and a summary;
+`--require-proof` gives W0709 for each function with a body that is out or disagrees (not
+for a rejected one). Without the options nothing runs, and the output of `weft check` is
+the same on each corpus program. Cost: the corpus test `programs` takes 55 s before and
+after; `weft check` on the 223 corpus files (debug build) takes 38 s, and 85 s with
+`--proof-coverage`. Corpus (`weft-check/tests/proof_coverage.rs`, a ratchet): 3314 of
+5243 bodies proved (1652 of 3153 functions), 0 disagreements, 103 bodies rejected. The
+largest reasons out: a binding that is not in the fragment (528), a reference with more
+than one place (373), a kill that is not a binding or the end of a version (262).
+`weft-check/tests/embed.rs` now uses the gen sets of the checker and checks that they are
+equal to `invalidated_at` of the spec on each component. Open: the IR is built two times,
+and no proof links the prune step (the equality of the W0301 verdict before and after it
+is a run-time check) or the mirror builder (`factgen::embed`) to the IR; a body out of the
+fragment has only the checker.
+
 ---
 
 ## 7. Estimates and risks

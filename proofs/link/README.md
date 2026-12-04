@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 25 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 713 verified, 0 errors
+verification results:: 723 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
@@ -33,7 +33,8 @@ records) adds six, to 486: `fork_multi`, `consume_or_fault`, `fork_linked`,
 `ex_consume_after_abort`. The counts of `lifecycle`, `lifecycle_link` and `examples` are
 from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. Track P gap 6 adds `w0301` and `w0301_link`, to 661. Track P stage P8 adds
 the closure values (`clo_link`, and the closure instructions and kinds of
-`ir_embed`), to 713. The per-module counts of `tasks` and `window` are not recorded.
+`ir_embed`), to 713. Track P gap 1 adds `ir_embed::accepts`, `lemma_accepts` and
+`thm_ir_w0301_no_ub_checked`, to 723. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -312,6 +313,7 @@ unbound there.
 | `lemma_hid_not_in_lfp` | The hidden variable of a call result is not in the checker fixpoint. |
 | `thm_w0301_no_ub_e` (`dataflow_link`) | L2 with the fixpoint `lfp_e`, whose gen is masked by the bindings, so a node can invalidate and bind one variable (a `Call` with a result). |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
+| `lemma_accepts`, `thm_ir_w0301_no_ub_checked` | Track P gap 1: `spec_accepts` of the verified `ir_embed::accepts` (which `weft check --proof-coverage` runs) is `mirror_accepts`. So if `embed_errors` gives no error and `accepts` gives true, no run of `embed(b)` has UB. |
 
 Track P stage P8 adds closure values to the mirror. `EmbedBody::clos` gives
 the kind of each variable: `None` for a reference, and `Some(caps)` for a
@@ -615,8 +617,8 @@ access rule `w0405` holds.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 78 mutations make
-`verify.sh` fail. For 30 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 80 mutations make
+`verify.sh` fail. For 31 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -697,6 +699,8 @@ that postcondition.
 | v2 | `spec_eff_args` drops the captured references of an invoked closure value (spec and exec). | yes | `embed_link.rs` |
 | v3 | L2-clo: an `Invoke` passes no captured groups (`call_sgroups`). | yes | `clo_link.rs`, `embed_link.rs` |
 | v4 | L2-clo: a `Free` does not invalidate a closure value with a captured group of its root. | yes | `clo_link.rs`, `embed_link.rs` |
+| a1 | `accepts` does not check the uses in the fixpoint (exec only). | no | `weft-verified ir_embed.rs` |
+| a2 | `spec_kill_of` and `accepts` kill each variable at each node (spec and exec). | yes | `embed_link.rs` (`lemma_accepts`) |
 | v5 | `spec_kinds_ok` drops the rule that a `MkClosure` gives the captured references of its closure value (spec and exec). | yes | `embed_link.rs` |
 | n1 | W0405 does not check a write of the task against a read of the node (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
 | n2 | W0405 does not check a mutation of the node against a read of the task (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |

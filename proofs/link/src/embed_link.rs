@@ -41,7 +41,8 @@ use crate::ir_embed::{
     EmbedBody, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_node_shape, spec_group_ok,
     spec_facts_ok, spec_below, spec_ends, spec_locals_ok, spec_next_live, spec_instr_live_ok, spec_is_clo,
     spec_caps, spec_cat_caps, spec_eff_args, spec_inv_group, spec_kinds_ok, spec_clos_shape, spec_refs,
-    spec_instr_vars_ok, spec_ret_node_ok, spec_result_ok, spec_below_at, spec_anchor_ok,
+    spec_instr_vars_ok, spec_ret_node_ok, spec_result_ok, spec_below_at, spec_anchor_ok, spec_accepts,
+    spec_succ_view, spec_gen_of, spec_kill_of,
 };
 use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
@@ -350,6 +351,57 @@ pub open spec fn mirror_accepts(b: EmbedBody) -> bool {
             mirror_kill(b, v as nat),
             n,
         )
+}
+
+/// The verified decision `accepts` of `ir_embed.rs` (track P gap 1: `weft
+/// check --proof-coverage` runs it on each mirror): its spec
+/// `spec_accepts` is `mirror_accepts`.
+pub proof fn lemma_accepts(b: EmbedBody)
+    requires
+        spec_accepts(b),
+    ensures
+        mirror_accepts(b),
+{
+    let sv = spec_succ_view(b);
+    let cs = cfg_succ(embed(b));
+    assert forall|n: int| 0 <= n < b.nodes@.len() implies #[trigger] cs[n] =~= sv[n] by {
+        assert forall|j: int| 0 <= j < cs[n].len() implies cs[n][j] == sv[n][j] by {
+            assert(embed(b)[n].succs == embed_succs(b.nodes@[n].succs@));
+        }
+    }
+    assert(cs =~= sv);
+    assert forall|n: int, v: usize|
+        0 <= n < b.nodes@.len() && #[trigger] b.nodes@[n].uses@.contains(v) implies !spec_in_lfp(
+            cfg_succ(embed(b)),
+            mirror_gen(b, v as nat),
+            mirror_kill(b, v as nat),
+            n,
+        ) by {
+        assert(mirror_gen(b, v as nat) =~= spec_gen_of(b, v));
+        assert(mirror_kill(b, v as nat) =~= spec_kill_of(b, v));
+    }
+}
+
+/// **L2-IR, as `weft check` runs it.** If `embed_errors` gives no error and
+/// `accepts` gives true on the mirror, no run of the B1 CFG of the mirror
+/// has UB.
+pub proof fn thm_ir_w0301_no_ub_checked(
+    b: EmbedBody,
+    unb: spec_fn(int, int) -> bool,
+    path: Seq<nat>,
+    trace: Seq<DState>,
+)
+    requires
+        spec_embed_ok(b),
+        spec_bound_ok(b, unb),
+        spec_accepts(b),
+        inv(trace[0], embed_ss0(b)),
+        is_cfg_trace(embed(b), path, trace),
+    ensures
+        forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], embed(b)[path[k] as int].instr),
+{
+    lemma_accepts(b);
+    thm_ir_w0301_no_ub(b, unb, path, trace);
 }
 
 // ---------------------------------------------------------------------------
