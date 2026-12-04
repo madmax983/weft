@@ -11305,6 +11305,27 @@ exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
 The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
 `Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
 
+Gap 2 as built (the call result and the `in` form of ADR 0005): `ret_ok` is no longer a
+hypothesis for a mirror. B1 anchors a returned reference: `Ret` has `up`, and the call
+resolves the result in the new heap from the ancestor `up` steps above the argument
+(`anchored`). `ret_ok` needs the anchor group (`anchor_group`) not to be killed, so a call
+can mutate `w.entities` and return a reference in `w.entities[]` that comes from `x`
+(`lemma_anchor_survives`, `lemma_resolve_same_end`; vacuity guards in
+`ret_examples.rs`). The mirror check has `EmbedInstr::CallRet` (B1 `Call` with a result in
+a hidden variable `hid(n)`) and `EmbedInstr::Ret` (B1 `Copy` from it), with
+`spec_ret_node_ok` in `spec_embed_ok` (error `Ret`). `embed_link` proves `ret_ok`
+(`lemma_anchor_not_killed`) and uses `thm_w0301_no_ub_e` (`dataflow_link`), the L2
+theorem with a fixpoint whose gen is masked by the bindings, as a `CallRet` invalidates and
+binds its hidden variable. `thm_ir_w0301_no_ub` covers the `in` form (`ex_ir_in_form`).
+The glue maps the call `Ret` node (`factgen::embed::call_rets`, `call_ret_instr`; the
+anchor is the root of the longest argument above the result) and widens a change of a
+place with no reference to the nearest argument above it (`widen_mut`). Corpus: 1525 to
+1569 of 2880 components, 2984 to 3039 of 4931 bodies (740 to 795 with references), all
+pass; mutations 377/377 false ends, 736/736 dropped uses, 101/101 dropped
+invalidations. 44 bodies stay out with "a result with no argument above it" (a result
+that does not come from a reference argument). Borrowing 194 verified, link 399,
+weft-verified 187; mutation rows `b1r`, `r1`, `r2`, `r3`.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

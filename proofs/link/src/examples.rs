@@ -705,7 +705,7 @@ pub open spec fn ex_ret() -> Cfg {
     seq![
         Node { instr: Instr::Borrow { dst: 0, x: 0 }, succs: seq![1nat] },
         Node {
-            instr: Instr::Call { args: seq![(0nat, true)], ret: Some(Ret { dst: 1, arg: 0, path: seq![5nat] }) },
+            instr: Instr::Call { args: seq![(0nat, true)], ret: Some(Ret { dst: 1, arg: 0, path: seq![5nat], up: 0 }) },
             succs: seq![2nat],
         },
         Node { instr: Instr::Read { src: 1, field: 0 }, succs: Seq::<nat>::empty() },
@@ -740,7 +740,7 @@ pub proof fn ex_gen_and_kill()
     let g = ex_g();
     let a = ex_ret_ann();
     let args = seq![(0nat, true)];
-    let ret = Some(Ret { dst: 1, arg: 0, path: seq![5nat] });
+    let ret = Some(Ret { dst: 1, arg: 0, path: seq![5nat], up: 0 });
     // Rule 3 at node 1.
     assert(fits(g[0].path));
     assert(fits(g[1].path));
@@ -1161,6 +1161,178 @@ pub fn ex_embed_ok_not_vacuous() {
     assert(!bad.nodes@[0].uses@.contains(0));
     assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
     assert(!spec_embed_ok(bad));
+}
+
+
+/// The `in` form of ADR 0005 as a mirror (the old gap of `ret_ok`):
+/// `a = pick(w, x) / mut(w)` with the parameters `w` (variable 0, group
+/// `w`) and `x` (variable 1, group `w.5*`), then a read of `a` (variable 2,
+/// group `w.5*`). The call kills its argument `x`, and the result is found
+/// from the anchor `w` (`up` 1). The mirror passes the embedding check and
+/// the checker accepts its facts, so `thm_ir_w0301_no_ub` covers each run
+/// of it.
+pub fn ex_ir_in_form() {
+    use crate::ir_embed::*;
+    use crate::embed_link::*;
+    let mut args: Vec<(usize, bool)> = Vec::new();
+    args.push((0, true));
+    args.push((1, false));
+    let mut s0: Vec<usize> = Vec::new();
+    s0.push(1);
+    let mut u0: Vec<usize> = Vec::new();
+    u0.push(0);
+    u0.push(1);
+    let mut g0: Vec<usize> = Vec::new();
+    g0.push(1);
+    g0.push(2);
+    let mut s1: Vec<usize> = Vec::new();
+    s1.push(2);
+    let mut k1: Vec<usize> = Vec::new();
+    k1.push(2);
+    let mut u2: Vec<usize> = Vec::new();
+    u2.push(2);
+    let mut nodes: Vec<EmbedNode> = Vec::new();
+    nodes.push(EmbedNode {
+        instr: EmbedInstr::CallRet { args, arg: 1, up: 1, path: Vec::new() },
+        succs: s0,
+        kill: Vec::new(),
+        uses: u0,
+        gen: g0,
+    });
+    nodes.push(EmbedNode { instr: EmbedInstr::Ret { dst: 2, call: 0 }, succs: s1, kill: k1, uses: Vec::new(), gen: Vec::new() });
+    nodes.push(EmbedNode { instr: EmbedInstr::Read { src: 2 }, succs: Vec::new(), kill: Vec::new(), uses: u2, gen: Vec::new() });
+    let mut p5: Vec<u32> = Vec::new();
+    p5.push(5);
+    let mut q5: Vec<u32> = Vec::new();
+    q5.push(5);
+    let mut groups: Vec<EmbedGroup> = Vec::new();
+    groups.push(EmbedGroup { root: 0, path: Vec::new() });
+    groups.push(EmbedGroup { root: 0, path: p5 });
+    groups.push(EmbedGroup { root: 0, path: q5 });
+    let mut params: Vec<usize> = Vec::new();
+    params.push(0);
+    params.push(1);
+    let mut live: Vec<Vec<bool>> = Vec::new();
+    let mut row0: Vec<bool> = Vec::new();
+    row0.push(true);
+    let mut row1: Vec<bool> = Vec::new();
+    row1.push(true);
+    let mut row2: Vec<bool> = Vec::new();
+    row2.push(true);
+    live.push(row0);
+    live.push(row1);
+    live.push(row2);
+    let b = EmbedBody { nodes, groups, params, nl: 1, live };
+    proof {
+        let ns = b.nodes@;
+        let gs = b.groups@;
+        assert(gs[1].path@ =~= gs[0].path@.push(5u32));
+        assert(gs[2].path@ =~= gs[1].path@ + Seq::<u32>::empty());
+        assert(spec_below(gs[0], gs[1]) && spec_below(gs[0], gs[2])) by {
+            assert(gs[1].path@.subrange(0, 0) =~= gs[0].path@);
+            assert(gs[2].path@.subrange(0, 0) =~= gs[0].path@);
+        }
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_node_shape(ns[n], 3, 3) by {}
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_facts_ok(ns[n], gs) by {
+            if n == 0 {
+                assert forall|v: usize| v < gs.len() && #[trigger] spec_invalidates(ns[0].instr, gs, v) implies ns[0].gen@.contains(v) by {
+                    let k = choose|k: int| 0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 && #[trigger] spec_below(gs[ns[0].instr->CallRet_args@[k].0 as int], gs[v as int]);
+                    assert(k == 0);
+                    assert(v != 0);
+                    assert(ns[0].gen@[(v - 1) as int] == v);
+                }
+                assert forall|v: usize| #[trigger] spec_uses(ns[0].instr, v) implies ns[0].uses@.contains(v) by {
+                    let k = choose|k: int| 0 <= k < 2 && #[trigger] ns[0].instr->CallRet_args@[k].0 == v;
+                    assert(ns[0].uses@[k] == v);
+                }
+            }
+            if n == 2 {
+                assert forall|v: usize| #[trigger] spec_uses(ns[2].instr, v) implies ns[2].uses@.contains(v) by {
+                    assert(ns[2].uses@[0] == v);
+                }
+            }
+        }
+        assert(gs[0].path@.subrange(0, 0) =~= Seq::<u32>::empty());
+        assert(gs[1].path@.subrange(0, 0) =~= Seq::<u32>::empty());
+        assert(spec_anchor_ok(ns[0].instr->CallRet_args@, 1, 1, gs)) by {
+            assert forall|k: int| 0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 implies !#[trigger] spec_below_at(
+                gs[ns[0].instr->CallRet_args@[k].0 as int],
+                0,
+                gs[1].path@.subrange(0, 0),
+            ) by {}
+        }
+        assert forall|m: int, j: int|
+            0 <= m < 3 && 0 <= j < ns[m].succs@.len() && #[trigger] ns[m].succs@[j] == 1usize implies m == 0 by {}
+        assert(ns[0].succs@[0] == 1usize);
+        assert(ns[0].succs@.contains(1usize));
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_ret_node_ok(b, n) by {}
+        assert(spec_locals_ok(b));
+        assert(spec_embed_ok(b));
+        let unb = |v: int, n: int| v == 2 && (n == 0 || n == 1);
+        assert(b.params@.contains(0usize)) by {
+            assert(b.params@[0] == 0usize);
+        }
+        assert(b.params@.contains(1usize)) by {
+            assert(b.params@[1] == 1usize);
+        }
+        assert forall|v: int, n: int|
+            0 <= v < 3 && 0 <= n < 3 && #[trigger] spec_ends(ns[n], v as usize) && !(n == 0 && b.params@.contains(
+                v as usize,
+            )) implies unb(v, n) by {
+            if n == 1 {
+                assert(ns[1].kill@.contains(v as usize));
+                assert(ns[1].kill@[0] == v as usize);
+            }
+        }
+        assert(spec_bound_ok(b, unb));
+        // The checker accepts: no use in the fixpoint of its facts.
+        let cfg = embed(b);
+        let succ = cfg_succ(cfg);
+        assert(succ[0] =~= seq![1usize]);
+        assert(succ[1] =~= seq![2usize]);
+        assert(succ[2] =~= Seq::<usize>::empty());
+        assert forall|n: int, v: usize|
+            0 <= n < b.nodes@.len() && #[trigger] b.nodes@[n].uses@.contains(v) implies !spec_in_lfp(
+            succ,
+            mirror_gen(b, v as nat),
+            mirror_kill(b, v as nat),
+            n,
+        ) by {
+            let gen = mirror_gen(b, v as nat);
+            let kill = mirror_kill(b, v as nat);
+            let st: Set<int> = if v == 1 { set![1int, 2int] } else if v == 2 { set![1int] } else { Set::empty() };
+            assert forall|p: int, q: int| 0 <= p < gen.len() && gen[p] && #[trigger] spec_edge(succ, p, q) implies st.contains(q) by {
+                let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+                assert(p == 0);
+                assert(ns[0].gen@.contains(v));
+                if v == 0 {
+                    let i = choose|i: int| 0 <= i < 2 && ns[0].gen@[i] == v;
+                }
+            }
+            assert forall|p: int, q: int|
+                0 <= p < kill.len() && st.contains(p) && !kill[p] && #[trigger] spec_edge(succ, p, q) implies st.contains(q) by {
+                let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+                if v == 2 {
+                    assert(ns[1].kill@.contains(2usize)) by {
+                        assert(ns[1].kill@[0] == 2usize);
+                    }
+                }
+            }
+            assert(spec_closed(succ, gen, kill, st));
+            if n == 0 {
+                assert(ns[0].uses@.contains(v));
+            }
+            if n == 2 {
+                let i = choose|i: int| 0 <= i < ns[2].uses@.len() && ns[2].uses@[i] == v;
+                assert(v == 2);
+            }
+        }
+        assert(mirror_accepts(b));
+        // The call kills the argument of its result: the `in` form.
+        assert(ns[0].gen@.contains(1usize)) by {
+            assert(ns[0].gen@[0] == 1usize);
+        }
+    }
 }
 
 } // verus!

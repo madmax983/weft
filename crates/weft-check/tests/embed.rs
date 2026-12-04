@@ -51,7 +51,8 @@ const fn bound(i: &EmbedInstr) -> Option<usize> {
     match i {
         EmbedInstr::Borrow { dst, .. }
         | EmbedInstr::Child { dst, .. }
-        | EmbedInstr::Copy { dst, .. } => Some(*dst),
+        | EmbedInstr::Copy { dst, .. }
+        | EmbedInstr::Ret { dst, .. } => Some(*dst),
         _ => None,
     }
 }
@@ -59,7 +60,9 @@ const fn bound(i: &EmbedInstr) -> Option<usize> {
 /// The variables that the instruction uses.
 fn used(i: &EmbedInstr) -> Vec<usize> {
     match i {
-        EmbedInstr::Call { args } => args.iter().map(|a| a.0).collect(),
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+            args.iter().map(|a| a.0).collect()
+        }
         EmbedInstr::Child { src, .. }
         | EmbedInstr::Copy { src, .. }
         | EmbedInstr::Read { src }
@@ -92,7 +95,9 @@ fn add_a_false_end(m: &mut EmbedBody) -> bool {
 fn drop_a_use(m: &mut EmbedBody) -> bool {
     for node in &mut m.nodes {
         let v = match &node.instr {
-            EmbedInstr::Call { args } => args.first().map(|a| a.0),
+            EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+                args.first().map(|a| a.0)
+            }
             EmbedInstr::Child { src, .. } | EmbedInstr::Copy { src, .. } => Some(*src),
             _ => None,
         };
@@ -112,7 +117,7 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
     };
     for node in &mut m.nodes {
-        let EmbedInstr::Call { args } = &node.instr else {
+        let (EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. }) = &node.instr else {
             continue;
         };
         let hit = node.gen.iter().position(|&v| {
@@ -263,4 +268,64 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         with_refs > 200,
         "only {with_refs} components with references"
     );
+}
+
+/// The `in` form of ADR 0005 (`proofs/link/README.md`, the old gap of
+/// `ret_ok`): `pick` changes `w.entities` and returns a reference in
+/// `w.entities[]`. The call invalidates its argument `x`, but the result is
+/// valid. The mirror of `main` is in the fragment, its call has a result
+/// whose argument the call invalidates, and it passes the check. So
+/// `thm_ir_w0301_no_ub` covers the program.
+#[test]
+fn the_in_form_result_is_in_the_fragment() {
+    let src = "struct Entity { hp: u64 }
+struct World { entities: Vec<Entity> }
+
+fn pick(w: &World, e: &Entity in w.entities[]) -> &Entity in w.entities[] / mut(w.entities) {
+    e
+}
+
+fn add(w: &World) / mut(w.entities) {
+    w.entities.push(Entity { hp: 5 })
+}
+
+fn main() {
+    let w = World { entities: Vec.new() }
+    let wr = &w
+    add(wr)
+    let x = &wr.entities[0]
+    let r = pick(wr, x)
+    print(r.hp)
+}
+";
+    let c = check_source("in_form.wf", src, Options::from_markers(src));
+    assert!(c.diags.is_empty(), "{:?}", c.diags);
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "main")
+        .expect("a component of `main`");
+    let gen = invalidated_at(&comp.facts);
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let m = ms[0].mirror.as_ref().expect("`main` is in the fragment");
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    let call = m
+        .nodes
+        .iter()
+        .find_map(|d| match &d.instr {
+            EmbedInstr::CallRet { args, arg, up, .. } => Some((d, args, *arg, *up)),
+            _ => None,
+        })
+        .expect("a call with a result");
+    let (d, args, arg, up) = call;
+    // The call invalidates the argument of the result (`x`), and the
+    // anchor of the result is above it.
+    assert!(d.gen.contains(&args[arg].0), "{m:?}");
+    assert!(up > 0);
+    assert!(m
+        .nodes
+        .iter()
+        .any(|d| matches!(d.instr, EmbedInstr::Ret { .. })));
 }
