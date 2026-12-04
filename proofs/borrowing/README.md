@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 169 verified, 0 errors     (about 22 s)
+verification results:: 191 verified, 0 errors     (about 3 min on a loaded machine)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -24,6 +24,7 @@ No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases
 | B5. Progress | proved | `progress`, `progress_trace`, `cfg_progress` | `progress.rs` |
 | B3. Inline layout | proved, in a separate refined model | `layout_soundness`, `layout_soundness_from_start` | `layout.rs`, `layout_proof.rs` |
 | B4. Task separation | proved | `task_soundness` | `tasks.rs` |
+| Gap 4. Callee bodies (modular soundness) | proved | `modular_soundness` | `modular.rs` |
 
 Each milestone has examples that guard against vacuity: an accepted program, a rejected
 program, a concrete run of the rejected program that has UB (the rule is necessary), and
@@ -195,6 +196,48 @@ it holds between any two accesses. The proof reuses the frame lemma
 `lemma_ptr_survives` and adds `lemma_shared_overlap` (two valid pointers that reach the
 same allocation have overlapping groups).
 
+### Gap 4 (`modular.rs`)
+
+```rust
+pub proof fn modular_soundness(cfg: Cfg, ss0: SState, ann: Seq<SState>, org: Seq<Org>,
+                               ps: Seq<(Ptr, bool)>, path: Seq<nat>, trace: Seq<DState>)
+    requires
+        inv(trace[0], ss0),
+        no_garbage(trace[0]),            // each allocation with no owner is the root of a local
+        params_live(trace[0], ps),       // the argument pointers of the call are live
+        cfg_check(cfg, ss0, ann),        // the checker accepts the body
+        body_ok(cfg, ann, org, ps),      // each mutable target comes from a parameter flagged is_mut
+        org_ok(trace[0], ps, org[0]),    // the origins are true at the entry
+        is_cfg_trace(cfg, path, trace),  // any run of the body in the state of the caller
+    ensures
+        forall|k: int| 0 <= k < trace.len() ==> #[trigger] callee_effect(trace[0], ps, trace[k].heap, trace[k].next_stamp),
+```
+
+Each B-theorem models a call as `callee_effect`. This theorem shows that a
+checked body gives such an effect. The body runs in the state of the
+caller, with the argument pointers `ps`. The origins (`Org`) are a second
+static annotation: for each reference variable and each captured reference
+of a closure value of the body, the index of the parameter that it comes
+from. A `Borrow` gives no origin (a local of the caller is a global of the
+callee). `body_ok` is `org_flow` (the origins follow each edge and name only
+references that `ann` holds) and `mut_ok` at each node (the source of a
+`Write`, each mutable argument of a `Call`, each mutable argument and capture
+of an `Invoke` has an origin that `ps` flags `is_mut`).
+
+* Origins, not groups: two parameters can have one group (`&d.rings[0]` and
+  `&d.rings[1]`). A change below the immutable one is in the group of the
+  mutable one, but not in its footprint.
+* `no_garbage` is necessary: `wf` allows an allocation with no owner that is
+  not a local, and `callee_effect` lets a callee take ownership of it. A
+  second call can then change it.
+* Key lemma `lemma_not_below_now`: an allocation of the start heap that is
+  not below a mutable argument is not strictly below one later in the run.
+  Its owner is outside the footprint, so the owner did not change, and
+  ownership is unique.
+* The frame of each step (`lemma_step_frame`) and the origins of each step
+  (`lemma_step_orgs`) hold, so the frame holds at each point
+  (`lemma_modular_along`).
+
 ## The model
 
 * **Heap (`model.rs`):** allocations with a stamp, a type, inline `data`, and labelled
@@ -248,6 +291,7 @@ route whose labels are exactly the group's path.
 | `progress.rs` (B5) | `example_progress_step` (a step exists) | `example_no_progress_without_check` (no step, no abort, UB) | — | `example_progress_abort` (accepted, aborts safely) |
 | `layout_examples.rs` (B3) | `fs_ok` (`&w.items[i]` survives `shuffle(mut w.players)`), `en_ok`, `stable` (`&w.score`, `&w.state` survive `update(mut w)`) | `fs_bad`, `en_bad` (payload reference after `set_state(mut w.state)`), `oob` | `example_fs_bad_is_ub` (use after free), `example_en_bad_is_ub` (type confusion), `example_oob_is_ub` | `example_layout_soundness_applies`, `lemma_wsc_ok` |
 | `tasks_examples.rs` (B4) | `pa`/`pb` (`d.rings*` and `d.armor*`) | `pa_bad`/`pb_bad` (`d` and `d.rings*`; each task alone passes the checker) | `example_race_is_ub` (a data race, then a use after free) | `example_task_soundness_applies` |
+| `modular_examples.rs` (gap 4) | `body_good` (`d.rings[i].hp = 7` with `d` mutable; `example_body_good_ok`) | `body_bad` (the argument is the ring, the body writes the local `d` of the caller), for all annotations and origins | `example_body_bad_breaks_frame` (the change of `d` is not a `callee_effect`) | `example_modular_applies` |
 
 ## Mutation tests
 
@@ -257,7 +301,7 @@ a copy of the crate in a temporary directory. The test passes only if Verus give
 result line with at least one error, and that line is the one in the table below (the
 `# EXPECT:` line of the script). A failure with no result, such as no `verus` on
 `PATH` or a patch that breaks the build, does not pass. The script shows the functions
-that fail. It does not change the repository, and it takes about four minutes.
+that fail. It does not change the repository, and it takes about four minutes on an idle machine.
 
 ```bash
 mutations/run.sh          # all mutations
@@ -266,23 +310,28 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 165 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 167 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 166 verified, 3 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` and `cfg_progress` fail |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 168 verified, 1 error: `progress` fails (no step, no abort) |
-| `b5b` | B5 | `aborts` has no `Child` case | 166 verified, 3 errors: `progress` fails; `cfg_progress` and `example_progress_abort` fail |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 167 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 167 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 168 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
-| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 168 verified, 1 error: `task_soundness` fails |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 187 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 188 verified, 3 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`); `lemma_modular_along` fails (gap 4 uses the back edges) |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 187 verified, 4 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected`, `cfg_progress` and `lemma_step_orgs` (gap 4) fail |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 190 verified, 1 error: `progress` fails (no step, no abort) |
+| `b5b` | B5 | `aborts` has no `Child` case | 188 verified, 3 errors: `progress` fails; `cfg_progress` and `example_progress_abort` fail |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 189 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 189 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 190 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
+| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 190 verified, 1 error: `task_soundness` fails |
+| `b6a` | Gap 4 | `mut_ok` accepts a `Write` through any reference (no mutable origin) | 189 verified, 2 errors: `lemma_step_frame` fails; `example_body_bad_rejected` fails |
+| `b6b` | Gap 4 | `modular_soundness` without `no_garbage` | 190 verified, 1 error: `lemma_modular_along` fails |
 
 ## Scope and limitations
 
 * **No stored references.** References and closure values are second-class: they live in
   variables and are never stored in the heap. This is the "no back channels" assumption
   that makes the frame of `callee_effect` valid.
-* **Abstract callee bodies.** The model does not check a callee's own body. The most
-  general effect allowed by its signature models it.
+* **Abstract callee bodies.** Each theorem models a call by the most general effect
+  allowed by its signature (`callee_effect`). `modular_soundness` (gap 4) shows that a
+  checked body with `body_ok` gives such an effect. It does not model the own locals of
+  the callee (B1 has a fixed set of locals; B1+ is not in `modular.rs`), and it needs
+  `no_garbage` in the start state.
 * **One group per reference.** At a CFG join, a reference with different groups on two
   incoming edges is dropped. Weft's `points_into` can give a reference several places.
   The proof covers the one-place case. The natural extension (the pointer reaches one of

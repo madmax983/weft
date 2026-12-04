@@ -31,6 +31,7 @@ pub mod reentry;
 pub mod sig;
 pub mod summarize;
 pub mod summary;
+pub mod summary_check;
 pub mod tasks;
 pub mod transfer;
 pub mod unknown;

@@ -31,6 +31,8 @@ pub mod ir_cells;
 pub mod ir_temps;
 #[path = "../../../crates/weft-verified/src/ir_embed.rs"]
 pub mod ir_embed;
+#[path = "../../../crates/weft-verified/src/summary_check.rs"]
+pub mod summary_check;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG) and B3
 // (layout, its soundness proof and its examples). Source:
@@ -49,6 +51,8 @@ pub mod layout;
 pub mod layout_proof;
 #[path = "../../borrowing/src/layout_examples.rs"]
 pub mod layout_examples;
+#[path = "../../borrowing/src/modular.rs"]
+pub mod modular;
 
 // The effects model: the abstract machine. Source: proofs/effects/src/model.rs.
 #[path = "../../effects/src/model.rs"]
@@ -62,5 +66,7 @@ pub mod dataflow_link;
 pub mod embed_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
+/// L-sum: the summary check and the callee effect (gaps 3 and 4).
+pub mod summary_link;
 /// Vacuity guards and gap witnesses.
 pub mod examples;

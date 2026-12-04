@@ -30,12 +30,14 @@ EXPECTED=(
     ../../../crates/weft-verified/src/ir_cells.rs
     ../../../crates/weft-verified/src/ir_temps.rs
     ../../../crates/weft-verified/src/ir_embed.rs
+    ../../../crates/weft-verified/src/summary_check.rs
     ../../borrowing/src/model.rs
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs
     ../../borrowing/src/layout.rs
     ../../borrowing/src/layout_proof.rs
     ../../borrowing/src/layout_examples.rs
+    ../../borrowing/src/modular.rs
     ../../effects/src/model.rs
 )
 

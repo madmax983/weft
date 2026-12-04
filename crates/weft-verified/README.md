@@ -18,11 +18,12 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 67 verified, 0 errors
+verification results:: 182 verified, 0 errors
 ```
 
-The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
-`window` (Z9c-B). With them the count is higher; it is not recorded yet.
+The count is from track P gap 3 (2026-12-04), with each module of `src/lib.rs`.
+The per-module counts below are older; the modules after `window` are only in
+the total, except `summary_check` (6).
 
 | Module | Verified |
 | --- | --- |
@@ -32,6 +33,7 @@ The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
 | `lifecycle` | 15 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
+| `summary_check` | 6 (the summary check of a body, gap 3: `summary_gaps` is `None` exactly when `spec_summary_covers`; `weft_sema::analysis::callgraph::infer` calls it) |
 
 To verify one module, add `--verify-module <name>`.
 

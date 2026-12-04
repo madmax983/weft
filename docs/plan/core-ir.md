@@ -11281,6 +11281,38 @@ the end of a version (a checker kill that is not a binding, with `unb` from that
 on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
 
+Gaps 3 and 4 as built (summary soundness, 2026-12-04). Gap 4 (model):
+`proofs/borrowing/src/modular.rs` proves `modular_soundness`: a body that
+`cfg_check` accepts, whose origins (`Org`, the parameter that each reference
+comes from) follow the CFG and whose mutable targets come from parameters
+flagged `is_mut` (`body_ok`), gives from each `inv` state with `no_garbage`
+a heap change that satisfies `callee_effect` with those arguments, at each
+point of each run. `modular_examples.rs` has the vacuity guards: `body_bad`
+(a write into a local of the caller) fails `body_ok` for each annotation,
+and a concrete run of it is not a `callee_effect`. Gap 3 (code):
+`crates/weft-verified/src/summary_check.rs` has `summary_gaps` (result `None`
+exactly when `spec_summary_covers`). `weft_sema::analysis::summary_check`
+builds the mirror (the `mutates_at`, `lends_mut` and `performs_at`
+footprint places of the nodes of the body with a root of the interface,
+from the fact places; the `muts`, `lends`, run and `frame_held` places of
+the published summary) and `callgraph::infer` runs it after the fixpoint.
+A by-value parameter with no reference is not a root of a row: the body
+owns that value, and the caller does not see its changes (`t.join()` in
+`e13_loop_direct_join_c.wf`).
+A gap notes a pending construct (`SUMMARY_GAP`): the check of the facts
+decides, so a program with an error stays rejected and a clean one is
+refused (W0708). On the corpus the check fails only on declared functions
+whose bodies have W0703 (10 functions in 8 programs); the corpus results
+do not change. Out of the corpus, two probes fail it too, and both stay
+rejected (`rv_p08_d3_loop.wf` with W0703, `m2_lib_multi_ok.wf` with W0708
+for another construct). `proofs/link/src/summary_link.rs` proves
+`thm_summary_callee_effect`: the check, with the hypotheses
+`targets_in_rows` and `sum_flags` (statements about the fact generator and
+the call template), gives `body_ok`, so `modular_soundness` applies.
+Borrowing 191, link 385, weft-verified 182; mutations b6a, b6b, s1, s2.
+Open: the summaries of closure bodies, the own locals of a callee in the
+model (B1+), and the two link hypotheses.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
