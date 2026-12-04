@@ -1,0 +1,47 @@
+// Track P stage L4: a `once` continuation that is dead when a `multi`
+// operation copies its clause frame. The clause of `ask` never resumes, and
+// it performs `choose` of an outer `multi` handler. Each resume of `choose`
+// runs a copy of the clause; the copies share the continuation of `ask`, and
+// none of them resumes it. W0503 counts a `once` continuation only while it
+// is live, and the effects model accepts the same program
+// (`proofs/effects/src/dead_copy.rs`, `example_dead_copy_checks`).
+effect Choice { multi fn choose() -> bool }
+effect Ask { fn ask() -> u64 }
+
+fn body() -> u64 / Ask { ask() + 10 }
+
+// The probe: each copy returns its own value, and the body aborts.
+fn dead_copy() -> Vec<u64> {
+    let out = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let v = handle Ask { fn ask() { if choose() { 1 } else { 2 } } } in body()
+        out.push(v)
+    }
+    out
+}
+
+// The twin: each copy resumes the continuation of `ask`. In the effects
+// model the copies share it, so the second resume is `err_resume_used`.
+fn live_copy() -> Vec<u64> {
+    let out = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let v = handle Ask { fn ask() { if choose() { resume(1) } else { resume(2) } } } in body()   //~ W0503
+        out.push(v)
+    }
+    out
+}
+
+// One path resumes: the continuation is live across `choose`.
+fn half_copy() -> Vec<u64> {
+    let out = Vec.new()
+    handle Choice { fn choose() { resume(true); resume(false) } } in {
+        let v = handle Ask { fn ask() { if choose() { resume(1) } else { 2 } } } in body()   //~ W0503
+        out.push(v)
+    }
+    out
+}
+
+fn main() {
+    let r = dead_copy()
+    print(r.len())
+}

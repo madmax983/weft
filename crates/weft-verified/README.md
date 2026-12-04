@@ -18,7 +18,7 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 401 verified, 0 errors
+verification results:: 442 verified, 0 errors
 ```
 
 The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 5 adds `places::inside_stated`.
@@ -34,6 +34,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
+| `eff_embed` | 41 (track P stage L4) |
 | `w0301` | in the total (see below) |
 | `flows` | 24 |
 | `flows_linear` | 9 |
@@ -43,7 +44,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`.
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -336,3 +337,32 @@ the least fixpoint of the rules.
 
 `proofs/link/src/w0301_link.rs` proves that on the facts of a B1 CFG
 `s_invalidated_at` is the `invalidated_at` that the L2 theorems assume.
+
+## `eff_embed`: the mirror of the effects fragment
+
+Track P stage L4. The input is a mirror of the effects fragment of a program
+(`EffProg`): the modes of the operations of each effect, and the blocks. A
+block has a signature (`caps`, `rets`, `kmode`, `lins`), a number of slots and
+nodes. A node has one instruction (`Acquire`, `Consume`, `Call`, `Handle`,
+`Perform`, `Resume`, `Return`), its successors and an annotation: `env`, `lin`
+(for each slot, `None` or the `on abort` flag) and `k`. The view (`VProg`) has
+`Seq` and `nat` in place of `Vec` and `usize`.
+
+The spec functions copy the rules of the effects checker
+(`proofs/effects/src/checker.rs`): `v_instr_ok` (the rules of each
+instruction, with the abort rule and the multi rule at each suspension point),
+`v_post`, `v_flows`, `v_entry`, `v_node_ok`, `v_block_ok` and `spec_eff_ok`.
+
+| Exec function | Ensures |
+| --- | --- |
+| `eff_check` | `r is Ok ==> spec_eff_ok(p@)` |
+| `has_mode`, `any_mode`, `all_abortable`, `no_lin`, `all_many`, `susp_ok`, `flows` | `r ==` the spec function |
+| `post` | `Some(x) ==> x@ == v_post(...)` (`None` when an index is out of range) |
+| `instr_ok`, `node_ok`, `block_ok` | `r ==>` the spec function |
+
+`proofs/link/src/eff_link.rs` proves that `spec_eff_ok(p)` gives `check` of the
+embedding of `p` in the effects model, and thus E1 to E5 and `no_stuck` for it.
+No caller yet: the glue that makes the mirror from the facts is open
+(`docs/plan/core-ir.md`, L4 as built). The unit tests run `eff_check` on the
+probe of `proofs/effects/src/dead_copy.rs`, on its twin and on a block with a
+linear value.

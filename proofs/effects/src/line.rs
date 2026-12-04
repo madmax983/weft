@@ -6,8 +6,8 @@
 //! block (`block_ok_line`) into `check`, and a broken rule into a rejection.
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
+use super::model::*;
+use super::checker::*;
 
 verus! {
 

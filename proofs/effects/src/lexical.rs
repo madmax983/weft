@@ -1,10 +1,10 @@
 //! # E1 (effect safety) and E4 (lexical resolution)
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope::*;
-use crate::scope_steps::*;
+use super::model::*;
+use super::checker::*;
+use super::scope::*;
+use super::scope_steps::*;
 
 verus! {
 
