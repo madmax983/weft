@@ -1,0 +1,10 @@
+// #175: one site runs the closure, one gives it to `mid`. The site of
+// `mid` gives `x` a write of `w`.
+fn mid(g: fn(fn(), fn()), f: fn()) { g(f, || print(0)) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) }
+    c(|| print(1), || k.push(1))
+    mid(c, || w.push(2))
+}

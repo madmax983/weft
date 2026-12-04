@@ -1,0 +1,8 @@
+// R-SELF-NOHANDLER, rule P: h02_plain_value_writes_ok, and `r` points into `c` across the call. The use side keeps the note of main; the `ir` facts give W0301 (the pending rule).
+fn y(n: u64, f: fn(fn())) { if n > 0 { f(|| y(n - 1, f)) } }
+fn main() / async {
+    let c = [0]
+    let r = &c[0]
+    handle Async { fn suspend() { resume(()) } } in y(2, |g| { c.push(1); g() })
+    print(r + 0)
+}

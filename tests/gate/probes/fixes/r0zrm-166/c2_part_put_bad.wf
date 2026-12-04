@@ -1,0 +1,27 @@
+// Phase R removal (issue #166): the shape of `r0z6c/w2_alias_put_ok`. The part
+// view (a dispatch of the field value `b.f`) copies `put3`. `m = &b.n`, and
+// `put3` (`mut(b)`) writes `b.n`: W0312 at the call.
+effect Run { fn run(g: fn()) }
+struct Bx { f: fn() / Run, n: i64 }
+fn mk_box() -> Bx { Bx { f: || print(1), n: 1 } }
+fn noop() {}
+fn put3(b: &Bx, m: &i64, f: fn() / Run) / mut(b) { b.f = f
+    b.n = 7
+    print(m) }
+fn outer() {
+    let v = Vec.new()
+    v.push(1)
+    handle Run { fn run(g) { g()
+        resume(()) } } in {
+        let b = mk_box()
+        put3(&b, &b.n, || run(noop)) //~ W0312
+        let r = &v[0]
+        handle Run { fn run(g) { print(9)
+            resume(()) } } in {
+            let c = b.f
+            c()
+        }
+        print(r)
+    }
+}
+fn main() { outer() }

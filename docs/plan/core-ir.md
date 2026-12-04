@@ -365,7 +365,7 @@ about 4 core-hours once for each interpreter version.
 | R1 | Standalone `typeck`, part 1 | C3 and one review round | yes (D0) |
 | R2 | Standalone `typeck`, part 2; switch the THIR source | R1 | yes |
 | R3 | Remove the old fact generator | R2, R0z | yes |
-| R4 | Remove the AST compiler of the interpreter | R3 | yes |
+| R4 | Remove the AST compiler of the interpreter (done) | R3 | yes |
 | R5 | Documents and checklists | R4 | |
 
 T2 can run in parallel with phase G after S00. T1 and T3 change code of the old pipeline
@@ -9941,7 +9941,8 @@ the probes: `tests/gate/probes/fixes/r0zrcode/`):
   from a branch on a flag, and the body branches on the same flag. They are clean only by
   the run-time value of the flag, as their inline forms, which main rejects too.
 - Gaps that stay: a closure with captures that runs through `Run::via` (`fo12`, `l8`,
-  `n2`: A3 still fails there, as on main), a
+  `n2`: A3 still fails there, as on main; closed for a plain closure by #78 item 2,
+  `docs/ir.md` 6.4), a
   closure with two run sites (`k6`), a closure that a callee made (`made_bad`, R1m), and the
   code in a struct or a `Vec` (`s3`, `s4`), and a captured reference that gets a new value in a
   loop (`review-p1/red/a01_loop_reassign`, also `k4_one_writer_param`). These keep the A3 failure of main and are not
@@ -10865,6 +10866,16 @@ As built (`docs/ir.md` 6.5, "As built (HENV-SHADOW fix)"):
 - Gate: the common gates; tier 2 oracle recomputation with no verdict change.
 - Exit: `compile.rs` is gone; no verdict changes.
 
+**R4 as built (2026-12-02).** Done before R3 (it does not depend on the code that R3
+removes). Removed: `compile.rs`, `Engine`, `RunOptions::engine`,
+`RunOutcome::fallback`, `weft_interp::{by_value_captures, arg_orders, int_ops,
+exports}`, `Runtime::new`, the option `--engine` of `weft run` and `weft test` (an
+unknown option now), `weft-gate engines`, `engines.rs`, the 29 ledger entries of class
+`engine`, `tests/gate/oracle-ast.tsv` and the engine column of the oracle cache. A body
+with no IR is now the run error `ErrorKind::NoIr`, not a fallback (`docs/ir.md` 8.1 "As
+built (R4)"); the oracle gives such a program `not-runnable`. Not removed here:
+`FnFacts::by_value`, `arg_order`, `int_ops` (they are in `body/`, so R3 removes them).
+
 #### R5 Documents and checklists
 
 - Depends on: R4.
@@ -11137,6 +11148,16 @@ HELD-NESTED, RC-RACE, P101 W0301, #78 item 2): the list and the tools are in the
 project brief `briefs/phase-r-removal/`. The probes of part 1 are in
 `tests/gate/probes/fixes/r0zrm-core/`. Tier 1: 0 blockers (5 new ledger entries).
 
+Part 2, the refusal W0708 (ADR 0016, accepted: the user chose the recommended option):
+a program whose facts are not full (`Scope::fallback`) gets the error W0708 with the
+reason of the fallback (`weft_check::driver::refuse`). The checker does not run on such
+facts, and the old pipeline does not decide. A pending program whose `ir` facts or
+views find an error keeps that result (the guards are gone: "R0zrm guards as built").
+Tier 1 after the merge of the guards stage: 318 clean probes become `new-fp` (one
+`stricter` entry, signed by an independent review) and 175 bad programs `changed`
+(W0708 in place of the old codes); the corpus has `240_refused_construct` and
+`225_generic_fn_values` (refused, with `old:` markers; issue #180 later made the `ir` pipeline check 225, with the errors of its `old:` markers). Tier 2 has no fallback.
+
 #### R0zrm guards as built
 
 Status 2026-12-02. The driver (`weft_check::driver::check_pending`) no longer asks the
@@ -11194,6 +11215,58 @@ rules. They follow `ir §9` and §11.
 | P6 | The effects model order and moves | `max_slot` compares slots; `Call { block, caps, moves }`; `inv_b` (`own.rs`, `own_steps.rs`), L3 (`unwind_linked` in `proofs/link/src/lifecycle_link.rs`), the examples and the mutation tables follow. | `proofs/verify-all.sh` |
 | P7 | The effects CFG lift and L4 | The join of `SS` (`env` equal, `lin` equal, `k` the conjunction); L4: acceptance of W0601, W0602, W0501, W0503 on the facts implies `check(embed_eff(program))` for the fragment with no tasks. | `proofs/verify-all.sh` |
 | P8 | B1 closure values and L2-clo | A B1 extension for closure values as call arguments; L2 with `MkClosure` and `Invoke`. | `proofs/verify-all.sh` |
+
+P2 as built (PR #181): `crates/weft-verified/src/factgen.rs` has the rules `read`,
+`mention`, `borrow`, `copy_ref`, `read_through` and `write_through`, with exact
+postconditions. `factgen/kernel.rs` in sema is an adapter.
+
+P3 as built (parts 1 and 2): `ir_wf.rs` has the edge rules V1, V2, V3 and V7
+(`edge_errors`, result empty exactly when `spec_edges_wf`). `ir_cells.rs` has the cell
+rules V4, V5 and V6 on bit sets (`cell_errors`, result empty only when a valid must
+annotation exists that keeps the rules; `lemma_use_has_cell` gives V4 on each path from
+the entry). The must analysis in `weft_ir::verify` stays unverified: it gives the states of
+the roots, and `cell_errors` checks them and computes the states of the other blocks, so
+a wrong state is `Rule::CellState`, not a wrong pass. V5 and V6 use the must state, as
+before. `ir_temps.rs` has V12 (`temp_errors`, result empty exactly when `spec_temps_ok`).
+
+P4 as built (part 1; the design: `docs/plan/p4-l2ir.md`): `ir_embed.rs` has the
+embedding check `embed_errors` on a mirror of the reference fragment of a body (one
+instruction for each fact node, the two-node call, the group of each variable, the
+checker facts `rebound_at`, `uses` and `invalidated_at` of each node). Its result is
+empty only when `spec_embed_ok` holds and an `unb` exists. `proofs/link/src/embed_link.rs`
+maps the mirror to a B1 CFG and proves `facts_ok`, `bound_before_use` and `no_gen_kill`
+as lemmas, then `thm_ir_w0301_no_ub` (link 358 verified; mutations e1 to e3). The
+checker facts can have more uses and invalidations and fewer kills than the
+instructions: the checker is then only stricter. Part 1 has no glue: part 2 builds the
+mirror in sema from the IR statements of the fact nodes (`NodeKey`) and the facts, and
+runs the check on the corpus with the coverage of the fragment.
+
+P4 as built (part 2): `factgen/embed.rs` builds the mirror; `weft-check/tests/embed.rs`
+runs the check on the corpus. 1023 of 2852 components are in the fragment (253 with
+references) and each one passes; a false binding or a dropped use on each mirror is
+found. The table of the reasons out of the fragment is in `docs/plan/p4-l2ir.md`. The
+largest is closures, clauses and handled bodies (1213, part 3). The end of a version
+and a call with a `&mut` argument above a reference stay for part 3.
+
+P4 as built (part 3, first step): reference parameters bound in the B1 start state, and
+the end of a version (a checker kill that is not a binding, with `unb` from that node
+on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
+corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
+
+P1 as built (part 1): versions of a whole local, in the fact generator
+(`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
+when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
+no closure captures it (an `Upvar` or a capture source of a closure) and it has no cell.
+Each strong definition (a new value of the whole local) is a version of its own. A use
+uses the versions whose definitions reach the node on the CFG with no other strong
+definition between; if no version reaches the node, all versions count. More than 8
+versions of one local fold into one version (`WHOLE_VERSIONS`), so the overlaps stay
+linear. W0301 gives one error for the versions of one local at one use
+(`diagnose::same_local`). Closed: OL-NR-flow, OL-R2b-holds (V069 and R3RT10 were already
+accepted by the part holders). J4 stays rejected. Open: the J3 variant
+`resume; u.clear(); &u[0]`, which needs the order of the effects of a clause at the
+`handle post` node, not versions (issue #198); and the versions of a part of a local and of a
+captured local.
 
 ---
 

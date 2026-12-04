@@ -145,9 +145,12 @@ fn note_main() {
 /// `cb`. Each condition is a test of the IR or of a value set; no one of
 /// them reads how a task runs:
 ///
-/// - R-SELF-NOHANDLER: the program has no `handle` (`sim.run` and
-///   `with_timeout` make none). So no clause of a user handler runs in the
-///   recursion, and no copy of a callee or of a continuation applies.
+/// - R-SELF-NOHANDLER: no handler of the program can resume more than
+///   once, and the bodies of `Y` have no `handle` (`sim.run` and
+///   `with_timeout` make none). So no copy of a callee or of a continuation
+///   applies. A program with a `handle` needs plain values at each call
+///   (rule P of [`reentry_args`], issue #165): then no task runs in the
+///   recursion, and a clause of a handler runs on the task of the call.
 /// - R-SELF-ONCE: the program has no `once` closure. The facts do not
 ///   bound the runs of a `once` value in each form (the form of two levels
 ///   of issue #78 loses its W0502 in scope), so a program with a self form
@@ -195,8 +198,11 @@ pub(super) fn self_code(
     };
     let (i, c) = (*i, *c);
     let p = cx.p;
-    // R-SELF-NOHANDLER.
-    if !p.handlers.is_empty() {
+    // R-SELF-NOHANDLER (issue #165: only the bodies of `Y`): no `handle` in
+    // the bodies of `Y`, and no handler of the program can resume more than
+    // once. The use side then needs plain values (rule P of
+    // [`reentry_args`]) if the program has a `handle`.
+    if p.handlers.iter().any(|h| h.multi) {
         return None;
     }
     // R-SELF-ONCE.
@@ -213,6 +219,13 @@ pub(super) fn self_code(
     let decl = p.fns.get(item.index())?;
     if decl.body != Some(r.body) || decl.generics != 0 || decl.intrinsic.is_some() {
         return None;
+    }
+    if !p.handlers.is_empty() {
+        let mut mine = crate::factgen::instantiate::inner_bodies(p, r.body);
+        mine.push(r.body);
+        if p.handlers.iter().any(|h| mine.contains(&h.site)) {
+            return None;
+        }
     }
     // R-SELF-PLAIN.
     let pt = *decl.params.get(i as usize)?;
@@ -311,8 +324,9 @@ pub(super) fn self_code(
 /// only operations of `Async`, waits at none, resumes at most once, runs no
 /// code that it does not know, and gives a task no effect but `Async`
 /// (R-SELF-QUIET). The worst way of the code of a caller gives a task
-/// `Async` (part `task_effects`): the program has no `handle`
-/// (R-SELF-NOHANDLER), so the runtime handles it.
+/// `Async` (part `task_effects`): in a program with no `handle` the runtime
+/// handles it, and in a program with a `handle` each call has plain values
+/// (rule P of [`reentry_args`]), so no such task runs.
 fn quiet(s: &Summary) -> bool {
     s.tasks.is_empty()
         && s.performs.iter().all(|pf| pf.effect == "Async")
@@ -526,7 +540,10 @@ pub(super) fn note_skip(code: &SelfCode) {
 /// - (A) the call is the self call of the closure of a self form of `f`
 ///   that a run node of this fixpoint found ([`is_self_call`]);
 /// - (B) argument `i` reaches at least one function value, and each one is
-///   inert ([`inert_value`]).
+///   inert ([`inert_value`]);
+/// - (P) in a program with a `handle`, in place of (B): argument `i`
+///   reaches at least one function value, and each one runs as plain code
+///   at the node ([`plain_value`], issue #165).
 ///
 /// An error of the value sets is a note too.
 pub(super) fn reentry_args(
@@ -542,9 +559,22 @@ pub(super) fn reentry_args(
             count(|c| c.self_calls += 1);
             continue;
         }
+        // Rule P (issue #165): a program with a `handle` needs values that
+        // run as plain code at the node ([`plain_value`]). Then no task runs
+        // in the recursion, and a clause of a handler runs on the task of
+        // the call. Else inert values (rule B).
+        let handles = !cx.p.handlers.is_empty();
         let inert = args.get(i as usize).is_some_and(|a| {
-            super::transfer::reach_fns(cx, body, st, a)
-                .is_ok_and(|vs| !vs.is_empty() && vs.iter().all(|v| inert_value(cx, v)))
+            super::transfer::reach_fns(cx, body, st, a).is_ok_and(|vs| {
+                !vs.is_empty()
+                    && vs.iter().all(|v| {
+                        if handles {
+                            plain_value(cx, summary, i, v)
+                        } else {
+                            inert_value(cx, v)
+                        }
+                    })
+            })
         });
         if inert {
             count(|c| c.inert += 1);
@@ -581,6 +611,69 @@ fn is_self_call(p: &Program, body: BodyId, f: FnId, i: u32, args: &[Operand]) ->
                 })
         })
     })
+}
+
+/// True if the function value `v` of the re-entrant parameter `i` of a
+/// callee with the summary `summary` runs as plain code at the node (rule P
+/// of [`reentry_args`], issue #165; fail-closed):
+///
+/// - the run of parameter `i` in `summary` is no task, or each task of it
+///   comes from code of the value itself (`Run::self_via`), with no code of
+///   a caller that resumes more than once before it (`Run::after`); so the
+///   node runs `v` as plain code where `v` runs its arguments so
+///   (`transfer::self_plain`);
+/// - `v` is a closure that is not `once` and captures only the capability
+///   of a handler (`Cap`), or a function item with a body in the IR and no
+///   re-entrant parameter;
+/// - its summary is inert ([`inert_summary`]: the facts of the caller do
+///   not see the accesses of the value in the recursion), and it runs its
+///   arguments as plain code (`transfer::plain_code`).
+pub(super) fn plain_value(cx: &Cx<'_>, summary: &Summary, i: u32, v: &FnVal) -> bool {
+    let p = cx.p;
+    let run_ok = summary
+        .runs
+        .iter()
+        .filter(|r| !r.capture && !r.result && r.param == i)
+        .all(|r| !r.task || (r.self_via && r.after.is_empty()));
+    if !run_ok {
+        return false;
+    }
+    let sum = match v {
+        FnVal::Closure(c) => {
+            let Some(d) = p.closures.get(c.index()) else {
+                return false;
+            };
+            // Only the capability of a handler: the facts of the caller do
+            // not see the accesses of the value in the recursion (the
+            // summary oracle finds a read of a capture there).
+            if d.once || d.captures.iter().any(|cap| cap.mode != CaptureMode::Cap) {
+                return false;
+            }
+            match cx.sums.closure(*c) {
+                Ok(s) => s,
+                Err(_) => return false,
+            }
+        }
+        FnVal::Item(f, _) => {
+            let Some(d) = p.fns.get(f.index()) else {
+                return false;
+            };
+            if d.intrinsic.is_some() || d.body.and_then(|b| p.body(b)).is_none() {
+                return false;
+            }
+            match cx.sums.get(*f) {
+                Ok(s) if s.reentry.is_empty() => s,
+                _ => return false,
+            }
+        }
+        FnVal::Made(_)
+        | FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_)
+        | FnVal::Unknown => return false,
+    };
+    inert_summary(sum) && super::transfer::plain_code(cx, v)
 }
 
 /// True if the function value `v` is inert (fail-closed: each case that is
@@ -645,9 +738,9 @@ pub(super) fn inert_value(cx: &Cx<'_>, v: &FnVal) -> bool {
 ///
 /// The parts `gives_frame` and `row_refs` (a place of the frame that a
 /// clause of a local handler can get, an `rc` object across a `multi`
-/// operation) are for a program with a `handle`. A function with a
-/// re-entrant parameter is only in a program with no `handle`
-/// (R-SELF-NOHANDLER of [`self_code`]), so the test reads only the groups of
+/// operation) are for a program with a `handle`. Rule B applies only in a
+/// program with no `handle` (a program with one uses rule P,
+/// [`plain_value`]), so the test reads only the groups of
 /// `row_refs` (none), and not `gives_frame` (a spawn gives the frame to the
 /// runtime).
 fn inert_summary(s: &Summary) -> bool {

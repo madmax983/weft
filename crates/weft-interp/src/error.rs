@@ -21,6 +21,10 @@ pub enum ErrorKind {
     Deadlock,
     /// The program has no `main` function.
     NoMain,
+    /// A body of the program has no IR (a type error, an error in a
+    /// declaration, W0303), so the program does not run. The checker
+    /// rejects these programs.
+    NoIr,
 }
 
 impl fmt::Display for ErrorKind {
@@ -32,6 +36,7 @@ impl fmt::Display for ErrorKind {
             Self::StepLimit => "step limit",
             Self::Deadlock => "deadlock",
             Self::NoMain => "no main",
+            Self::NoIr => "not run",
         };
         f.write_str(s)
     }
@@ -77,6 +82,7 @@ mod tests {
             ErrorKind::StepLimit,
             ErrorKind::Deadlock,
             ErrorKind::NoMain,
+            ErrorKind::NoIr,
         ] {
             assert!(!k.to_string().is_empty());
         }

@@ -1,26 +1,16 @@
 //! Tests of the final types of the IR: `types::to_ir_ty`, `types::ir_ty_table`
 //! and `props::ir_props` (plan stage T2).
 
-use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::sync::Arc;
 
-use weft_facts::VarKind;
-use weft_ir::ty::{IntTy as IrInt, Lang, Props, Ty as IrTy, TyTable};
+use weft_ir::ty::{IntTy as IrInt, Lang, Ty as IrTy, TyTable};
 use weft_sema::props::{ir_prop, ir_props, PROPS};
 use weft_sema::types::{ir_ty_table, to_ir_ty, FnTy, Infer, IntTy, IrTyError, Ty};
 use weft_sema::{analyze_source, AdtId, Program};
 
-/// Returns the program of `src`, with the prelude, analyzed with the old
-/// pipeline: the tests compare the final types with the flags of the
-/// variables of the old facts (`Analysis::bodies`). The default is the `ir`
-/// pipeline from plan stage C3.
+/// Returns the analysis of `src`, with the prelude.
 fn program(src: &str) -> weft_sema::Analysis {
-    let opts = weft_sema::Options {
-        facts: weft_sema::FactGen::Old,
-        ..weft_sema::Options::default()
-    };
-    match analyze_source(src, opts) {
+    match analyze_source(src, weft_sema::Options::default()) {
         Ok(a) => a,
         Err(d) => panic!("the source does not parse: {}", d.message),
     }
@@ -178,154 +168,6 @@ fn the_declarations_copy_the_program() {
     assert_eq!(note.identity, "main.Note");
     assert_eq!(note.ops.len(), 1);
     assert_eq!(t.show(note.ops[0].ret), "bool");
-}
-
-/// The corpus programs of the table test.
-const CORPUS: [&str; 3] = [
-    "35_wild_places.wf",
-    "83_kept_values.wf",
-    "153_partial_linear.wf",
-];
-
-/// Types of the prelude that each program can name.
-const PRELUDE_TYPES: [&str; 16] = [
-    "u8",
-    "bool",
-    "()",
-    "String",
-    "Duration",
-    "Box<u64>",
-    "Rc<Vec<u64>>",
-    "Rc<fn(u64) -> u64>",
-    "Weak<u64>",
-    "Task<u64>",
-    "Option<Task<u64>>",
-    "&[u64]",
-    "[u64; 3]",
-    "*u64",
-    "fn(u64) -> u64",
-    "(u64, Box<u64>, &String)",
-];
-
-/// Returns true if a type text of the old facts can be the type of a
-/// parameter: it names no inference variable, no type parameter, no error, no
-/// continuation and no `!`.
-fn writable(ty: &str) -> bool {
-    let words = ty.split(|c: char| !(c.is_alphanumeric() || c == '_'));
-    let param =
-        |w: &str| w.len() > 1 && w.starts_with('T') && w[1..].bytes().all(|b| b.is_ascii_digit());
-    !ty.contains(['{', '!'])
-        && !ty.contains("resume(")
-        && !words.clone().any(|w| w == "_" || param(w))
-}
-
-/// The flags of the old pipeline for a parameter, and the flags of `ir_props`
-/// for its type, in one record.
-#[derive(Debug, PartialEq, Eq)]
-struct Flags {
-    copy: bool,
-    linear: bool,
-    on_abort: bool,
-    once: bool,
-    immovable: bool,
-    nonportable: bool,
-    uniq: bool,
-    callable: bool,
-    generic: bool,
-    holds_refs: bool,
-}
-
-impl From<Props> for Flags {
-    fn from(p: Props) -> Self {
-        Self {
-            copy: p.copy,
-            linear: p.linear,
-            on_abort: p.on_abort,
-            once: p.once,
-            immovable: p.immovable,
-            nonportable: p.nonportable,
-            uniq: p.uniq,
-            callable: p.callable,
-            generic: p.generic,
-            holds_refs: p.holds_refs,
-        }
-    }
-}
-
-#[test]
-fn ir_props_of_the_corpus_types_equal_the_old_flags() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/programs/");
-    let mut checked = 0;
-    for name in CORPUS {
-        let src = match std::fs::read_to_string(format!("{dir}{name}")) {
-            Ok(s) => s,
-            Err(e) => panic!("{name}: {e}"),
-        };
-        // The types of the variables of the old facts.
-        let a = program(&src);
-        let mut tys: BTreeSet<String> = PRELUDE_TYPES.iter().map(|s| (*s).to_string()).collect();
-        for b in &a.bodies {
-            for v in &b.facts.vars {
-                if writable(&v.ty) {
-                    tys.insert(v.ty.clone());
-                }
-            }
-        }
-        let tys: Vec<String> = tys.into_iter().collect();
-        // One probe function for each type. The old pipeline gives its
-        // parameter the flags of the type; a move of the parameter is a
-        // `moved_at` fact only if the type is not plain data.
-        let mut probe = src.clone();
-        for (k, ty) in tys.iter().enumerate() {
-            let _ = write!(probe, "\nfn ir_probe_{k}(x: {ty}) {{\n    let y = x\n}}\n");
-        }
-        let a = program(&probe);
-        let prog = &a.program;
-        let mut table = table(prog);
-        let inf = Infer::default();
-        for (k, ty) in tys.iter().enumerate() {
-            let fname = format!("ir_probe_{k}");
-            let Some(f) = prog.fns.iter().position(|f| f.name == fname) else {
-                panic!("{name}: no function {fname}");
-            };
-            let Some(body) = a
-                .bodies
-                .iter()
-                .find(|b| b.func.map(weft_sema::FnId::index) == Some(f))
-            else {
-                panic!("{name}: no facts for {fname} ({ty})");
-            };
-            let facts = &body.facts;
-            let Some(x) = facts
-                .vars
-                .iter()
-                .position(|v| v.name == "x" && v.kind == VarKind::Param)
-            else {
-                panic!("{name}: no parameter in {fname} ({ty})");
-            };
-            let info = &facts.vars[x];
-            let sema_ty = &prog.fns[f].sig.params[0].ty;
-            let old = Flags {
-                copy: !facts.moved_at.iter().any(|(v, _)| v.index() == x),
-                linear: info.linear,
-                on_abort: info.has_on_abort,
-                once: info.once,
-                immovable: info.immovable,
-                nonportable: info.nonportable,
-                uniq: info.uniq,
-                callable: info.callable,
-                generic: false,
-                holds_refs: prog.ty_holds_refs(sema_ty),
-            };
-            let Ok(id) = to_ir_ty(prog, &inf, &mut table, sema_ty) else {
-                panic!("{name}: {ty} has no final type");
-            };
-            let new = Flags::from(ir_props(&table, id));
-            assert_eq!(old, new, "{name}: {ty} ({})", table.show(id));
-            checked += 1;
-        }
-    }
-    assert!(checked > 40, "only {checked} types");
 }
 
 #[test]

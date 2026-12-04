@@ -434,9 +434,9 @@ fn explain_and_help() {
     let help = cmd(&["help"]);
     assert_eq!(help.code, 0);
     for word in [
-        "run     [PROFILE] [FACTS] [RUN] PATH",
-        "test    [PROFILE] [FACTS] [RUN] PATH",
-        "FACTS is --facts=old|ir|both",
+        "run     [PROFILE] [GROUPS] [RUN] PATH",
+        "test    [PROFILE] [GROUPS] [RUN] PATH",
+        "GROUPS is --groups=LETTERS",
         "RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]",
         "--ir-trace",
         "--unchecked",
@@ -677,61 +677,46 @@ fn run_takes_seed_and_workers() {
 }
 
 #[test]
-fn run_and_test_take_an_engine() {
-    // `root_handlers.wf` uses only the construct groups A and B: the IR
-    // engine runs it.
+fn run_and_test_use_the_ir_engine() {
     let path = format!("{INTERP}/root_handlers.wf");
-    for engine in ["--engine=ir", "--engine=ast"] {
-        let out = cmd(&["run", engine, &path]);
-        assert_eq!(out.code, 1, "{engine}");
-        assert_eq!(out.text, "rollback 3\n", "{engine}");
-        assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
-    }
-    let out = cmd(&["run", "--engine", "ir", &path]);
+    let out = cmd(&["run", &path]);
+    assert_eq!(out.code, 1);
     assert_eq!(out.text, "rollback 3\n");
     // A program with a handler runs on the IR engine (plan stage I3).
-    let out = cmd(&["run", "--engine=ir", &format!("{INTERP}/effects_log.wf")]);
+    let out = cmd(&["run", &format!("{INTERP}/effects_log.wf")]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(out.text, "stepped 1 hp=9\nstepped 2 hp=19\n");
-    assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
     // A program with a scope runs on the IR engine (plan stage I4).
-    let out = cmd(&["run", "--engine=ir", &format!("{INTERP}/scope_join.wf")]);
+    let out = cmd(&["run", &format!("{INTERP}/scope_join.wf")]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(out.text, "a\nc\nb\n6\n");
-    assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
-    // A program with a body that has no IR (W0303) falls back to the AST
-    // compiler, and says so.
-    let out = cmd(&[
-        "run",
-        "--engine=ir",
-        "--unchecked",
-        "tests/programs/12_aliasing.wf",
-    ]);
-    assert!(
-        out.stderr
-            .contains("\nnote: --engine=ir: the AST compiler runs the program: `steal` has no IR"),
-        "{}",
-        out.stderr
-    );
-    let out = cmd(&["test", "--engine=ir", &format!("{INTERP}/int_width.wf")]);
+    // A program with a body that has no IR (W0303) does not run (plan stage
+    // R4 removed the AST engine), and the error tells why.
+    for command in ["run", "test"] {
+        let out = cmd(&[command, "--unchecked", "tests/programs/12_aliasing.wf"]);
+        assert_eq!(out.code, 1, "{command}");
+        assert!(
+            out.stderr
+                .contains("error: not run: the program has no IR: `steal` has no IR"),
+            "{command}: {}",
+            out.stderr
+        );
+    }
+    let out = cmd(&["test", &format!("{INTERP}/int_width.wf")]);
     assert_eq!(out.code, 1);
     assert!(
         out.text.contains("test values that fit: ok"),
         "{}",
         out.text
     );
-    assert!(!out.stderr.contains("note: --engine"), "{}", out.stderr);
+    // Plan stage R4 removed `--engine`.
     assert_eq!(
-        usage_error(&["run", "--engine=jit", &path]),
-        "--engine needs `ast` or `ir`, found `jit`"
+        usage_error(&["run", "--engine=ast", &path]),
+        "unknown option `--engine=ast`"
     );
     assert_eq!(
-        usage_error(&["run", "--engine"]),
-        "--engine needs `ast` or `ir`"
-    );
-    assert_eq!(
-        usage_error(&["check", "--engine=ir", &path]),
-        "`check` does not take --engine; see `weft help`"
+        usage_error(&["run", "--engine", "ir", &path]),
+        "unknown option `--engine`"
     );
 }
 
@@ -1042,16 +1027,16 @@ fn oracle_turns_on_the_strict_run_time_checks() {
 }
 
 #[test]
-fn facts_switch_falls_back_to_the_old_pipeline_with_a_note() {
+fn a_refused_program_gets_w0708_with_a_note() {
     // Each group is on by default (stage F20, plan §2.6): a program with a
     // construct that the fact generator does not support yet (a clause that
     // gives the callee a function value that can race, a fallback of stage
     // F16 that stage R0h keeps; from stage R0k-a2 only in a recursive callee,
     // which gets no copy; a
-    // handler in a closure body is in scope from stage R0d) goes to the old
-    // pipeline, and the command says why on standard error. A clean program
+    // handler in a closure body is in scope from stage R0d) is refused
+    // (W0708, ADR 0016), and the command says why on standard error. A clean program
     // with a task that runs a callback more than once (`nested_run.wf`)
-    // falls back too (stage R0j: the `ir` pipeline checks such a program
+    // is refused too (stage R0j: the `ir` pipeline checks such a program
     // only if it rejects it; until stage R0k-c2 this program had a `multi`
     // operation of a handler of a caller in a clause, which is in scope now;
     // from stage R0z Z9a a spawn has a second node of the run, so the task is
@@ -1071,57 +1056,45 @@ fn facts_switch_falls_back_to_the_old_pipeline_with_a_note() {
     );
     let path = format!("{dir}/nested_bad.wf");
     let path = path.as_str();
-    let old = cmd(&["check", "--facts=old", path]);
-    assert_eq!(old.code, 1, "{}", old.text);
-    assert!(old.stderr.is_empty(), "{}", old.stderr);
-    // The `ir` pipeline is the default from plan stage C3: the command with
-    // no switch gives the note of `--facts=ir`.
-    assert_eq!(cmd(&["check", path]), cmd(&["check", "--facts=ir", path]));
-    for f in ["--facts=ir", "--facts=both"] {
-        let out = cmd(&["check", f, path]);
-        assert_eq!(out.text, old.text, "{f}");
-        assert_eq!(out.code, old.code, "{f}");
-        let note = format!(
-            "note: {f}: the old pipeline checks the program: the fact generator does not support group D"
-        );
-        assert!(out.stderr.starts_with(&note), "{f}: {}", out.stderr);
-        assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
-    }
-    let out = cmd(&["check", "--facts", "ir", "--json", path]);
+    let out = cmd(&["check", path]);
+    assert!(out.text.starts_with("error[W0708]"), "{}", out.text);
+    assert_eq!(out.code, 1, "{}", out.text);
+    let note = "note: the checker refuses the program (W0708): the fact generator does not support group D";
+    assert!(out.stderr.starts_with(note), "{}", out.stderr);
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    let out = cmd(&["check", "--json", path]);
     assert!(out.text.starts_with("{\"code\""), "{}", out.text);
     assert!(
-        out.stderr.starts_with("note: --facts=ir: "),
+        out.stderr.starts_with("note: the checker refuses"),
         "{}",
         out.stderr
     );
-    // Each command that checks takes the switch.
-    // `nested_run.wf` falls back too.
+    // Each command that checks writes the note. `nested_run.wf` is refused
+    // too.
     let run = format!("{dir}/nested_run.wf");
     let rules = "examples/lints/ref_across_abort.dl";
     for args in [
-        vec!["facts", "--facts=ir", path, "bad"],
-        vec!["agree", "--facts=ir", path],
-        vec!["lint", "--facts=ir", "--rules", rules, path],
-        vec!["run", "--facts=ir", run.as_str()],
-        vec!["test", "--facts=ir", run.as_str()],
+        vec!["facts", path, "bad"],
+        vec!["agree", path],
+        vec!["lint", "--rules", rules, path],
+        vec!["run", run.as_str()],
+        vec!["test", run.as_str()],
     ] {
         let out = cmd(&args);
         assert!(
             out.stderr
-                .contains("note: --facts=ir: the old pipeline checks the program"),
+                .contains("note: the checker refuses the program (W0708)"),
             "{args:?}: {}",
             out.stderr
         );
     }
-    let out = cmd(&["facts", "--facts=both", path, "bad"]);
-    assert_eq!(out.text, cmd(&["facts", path, "bad"]).text);
+    // A refused program has no facts.
+    let out = cmd(&["facts", path]);
+    assert!(out.text.is_empty(), "{}", out.text);
+    // The switch `--facts` is gone (plan stage R3).
     assert_eq!(
-        usage_error(&["check", "--facts=new", path]),
-        "--facts needs `old`, `ir` or `both`, found `new`"
-    );
-    assert_eq!(
-        usage_error(&["ir", "--facts=ir", path]),
-        "`ir` does not take --facts; see `weft help`"
+        usage_error(&["check", "--facts=ir", path]),
+        "unknown option `--facts=ir`"
     );
 }
 
@@ -1136,25 +1109,20 @@ fn groups_put_a_program_in_scope_of_the_ir_pipeline() {
         )],
     );
     let path = format!("{dir}/no_calls.wf");
-    let out = cmd(&["agree", "--facts=ir", "--groups=A", &path]);
+    let out = cmd(&["agree", "--groups=A", &path]);
     assert_eq!(out.code, 0, "{}{}", out.text, out.stderr);
     assert!(out.stderr.is_empty(), "{}", out.stderr);
     assert!(out.text.starts_with("agree: "), "{}", out.text);
-    let out = cmd(&["agree", "--facts=both", "--groups", "A", &path]);
-    assert!(out.text.contains("of the ir pipeline"), "{}", out.text);
-    let out = cmd(&["check", "--facts=both", "--groups=A", &path]);
+    let out = cmd(&["check", "--groups", "A", &path]);
     assert!(out.stderr.is_empty(), "{}", out.stderr);
-    let facts = cmd(&["facts", "--facts=ir", "--groups=A", &path, "f"]);
+    let facts = cmd(&["facts", "--groups=A", &path, "f"]);
     assert!(facts.text.contains("rebound_at("), "{}", facts.text);
     // Group A is on by default (stage F8): the ir pipeline checks the
     // program with no `--groups`. With `--groups=B` group A is off.
-    let out = cmd(&["agree", "--facts=ir", &path]);
+    let out = cmd(&["agree", &path]);
     assert!(out.stderr.is_empty(), "{}", out.stderr);
-    assert_eq!(
-        out.text,
-        cmd(&["agree", "--facts=ir", "--groups=A", &path]).text
-    );
-    let out = cmd(&["agree", "--facts=ir", "--groups=B", &path]);
+    assert_eq!(out.text, cmd(&["agree", "--groups=A", &path]).text);
+    let out = cmd(&["agree", "--groups=B", &path]);
     assert!(
         out.stderr.contains("the program uses group A"),
         "{}",
@@ -1162,12 +1130,7 @@ fn groups_put_a_program_in_scope_of_the_ir_pipeline() {
     );
     // A call of a function with no stated row is in scope (stage F6), and
     // so is a cleanup chain with an `on abort` function (stage F7).
-    let out = cmd(&[
-        "agree",
-        "--facts=ir",
-        "--groups=A",
-        "tests/programs/02_bad.wf",
-    ]);
+    let out = cmd(&["agree", "--groups=A", "tests/programs/02_bad.wf"]);
     assert!(out.stderr.is_empty(), "{}", out.stderr);
     let dir = scratch(
         "groups_on_abort",
@@ -1176,12 +1139,7 @@ fn groups_put_a_program_in_scope_of_the_ir_pipeline() {
             "linear struct Tx { id: u64 }\n    on abort = undo\nfn undo(t: Tx) { let Tx(i) = t }\nfn g() { print(1) }\nfn f() {\n    let t = Tx { id: 1 }\n    g()\n    let Tx(i) = t\n}\n",
         )],
     );
-    let out = cmd(&[
-        "agree",
-        "--facts=ir",
-        "--groups=A",
-        &format!("{dir}/on_abort.wf"),
-    ]);
+    let out = cmd(&["agree", "--groups=A", &format!("{dir}/on_abort.wf")]);
     assert!(out.stderr.is_empty(), "{}", out.stderr);
     assert!(out.text.starts_with("agree: "), "{}", out.text);
     assert_eq!(
@@ -1191,7 +1149,7 @@ fn groups_put_a_program_in_scope_of_the_ir_pipeline() {
 }
 
 #[test]
-fn a_borrow_of_plain_data_gives_the_old_diagnostics_in_the_ir_pipeline() {
+fn a_borrow_of_plain_data_gives_no_error_in_the_ir_pipeline() {
     // `docs/ir.md` 5.10: `temp_copy` of `tests/programs/32_temporaries.wf`
     // and other borrows of plain data, in a program with no call (group A).
     let src = "struct P { x: u64, y: u64 }\n\
@@ -1204,15 +1162,14 @@ fn a_borrow_of_plain_data_gives_the_old_diagnostics_in_the_ir_pipeline() {
         \x20   print(t.0)\n    print(p.x)\n    print(f)\n    print(r)\n}\n";
     let dir = scratch("promoted", &[("plain.wf", src)]);
     let path = format!("{dir}/plain.wf");
-    let old = cmd(&["check", "--facts=old", &path]);
-    let ir = cmd(&["check", "--facts=ir", "--groups=A", &path]);
+    let ir = cmd(&["check", "--groups=A", &path]);
     assert!(
         ir.stderr.is_empty(),
         "the program is not in scope: {}",
         ir.stderr
     );
-    assert_eq!(old.code, 0, "{}", old.text);
-    assert_eq!((ir.code, ir.text), (old.code, old.text));
+    assert_eq!(ir.code, 0, "{}", ir.text);
+    assert!(!ir.text.contains("error["), "{}", ir.text);
 }
 
 /// `--fact-oracle` runs the fact oracle on the IR engine and writes what it
@@ -1260,7 +1217,8 @@ fn the_fact_oracle_and_the_ir_trace_write_notes() {
     // once, a fallback of stage R0j; a `multi` operation of a handler of a
     // caller in a clause is in scope from stage R0k-c2; from stage R0z Z9a
     // the task is a branch of a `fork`, which has no second node of the run):
-    // the oracle checks nothing.
+    // the checker refuses it (W0708), and with `--unchecked` the oracle
+    // checks nothing.
     let dir = scratch(
         "fact_oracle_out",
         &[(
@@ -1270,6 +1228,8 @@ fn the_fact_oracle_and_the_ir_trace_write_notes() {
     );
     let nested = format!("{dir}/again.wf");
     let out = cmd(&["run", "--fact-oracle", &nested]);
+    assert!(out.stderr.contains("error[W0708]"), "{}", out.stderr);
+    let out = cmd(&["run", "--fact-oracle", "--unchecked", &nested]);
     assert!(
         out.stderr.contains("the oracle checks nothing"),
         "{}",
@@ -1277,36 +1237,24 @@ fn the_fact_oracle_and_the_ir_trace_write_notes() {
     );
 }
 
-/// Plan stage C3: the `ir` pipeline is the default of `check`, and
-/// `--facts=old` still checks with the facts of the old lowering. The
-/// temporary of a branch ends before the join (`docs/ir.md` 5.12), so the
-/// `ir` pipeline rejects the program and the old pipeline accepts it.
+/// The temporary of a branch ends before the join (`docs/ir.md` 5.12), so
+/// `check` rejects the program.
 #[test]
-fn the_ir_pipeline_is_the_default_and_facts_old_still_works() {
+fn a_branch_temporary_ends_before_the_join() {
     let path = "tests/programs/164_branch_temporaries.wf";
-    let default = cmd(&["check", path]);
-    assert_eq!(cmd(&["check", "--facts=ir", path]), default);
-    assert_eq!(default.code, 1, "{}", default.text);
-    assert!(default.text.contains("error[W0301]"), "{}", default.text);
-    let old = cmd(&["check", "--facts=old", path]);
-    assert_eq!(old.code, 0, "{}", old.text);
-    assert!(!old.text.contains("error["), "{}", old.text);
+    let out = cmd(&["check", path]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains("error[W0301]"), "{}", out.text);
 }
 
-/// Plan stage C3: the IR engine is the default of `run`, and `--engine=ast`
-/// still runs the AST compiler. The IR reads a place operand where it is
-/// written (choice A, `docs/ir.md` 5.1.1): `x + { x = 5; 1 }` gives 2 on
-/// the IR engine and 6 on the AST engine.
+/// The IR reads a place operand where it is written (choice A, `docs/ir.md`
+/// 5.1.1): `x + { x = 5; 1 }` gives 2.
 #[test]
-fn the_ir_engine_is_the_default_and_engine_ast_still_works() {
+fn the_ir_reads_a_place_operand_where_it_is_written() {
     let path = "tests/gate/probes/ir/probes/p1_late_operand.wf";
-    let default = cmd(&["run", path]);
-    assert_eq!(default.code, 0, "{}", default.stderr);
-    assert_eq!(default.text, "2\n");
-    assert_eq!(cmd(&["run", "--engine=ir", path]), default);
-    let ast = cmd(&["run", "--engine=ast", path]);
-    assert_eq!(ast.code, 0, "{}", ast.stderr);
-    assert_eq!(ast.text, "6\n");
+    let out = cmd(&["run", path]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.text, "2\n");
 }
 
 /// `check --reasons` for a program that the view of the copies of the

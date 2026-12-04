@@ -1,0 +1,14 @@
+// Issue #187 (bad): `drop_it` makes the closure and drops it. The effect stays in
+// the row of `drop_it`: `main` has no handler of `Run` (W0805, as the old
+// pipeline).
+effect Run { fn run(g: fn()) }
+struct Bx { n: i64 }
+fn mk(r: &Bx) -> fn(&i64) / Run { |m: &i64| { r.n = 7
+    run(|| print(0))
+    print(m) } }
+fn drop_it(r: &Bx) { let c = mk(r) }
+fn outer() {
+    let a = Bx { n: 2 }
+    drop_it(&a)
+}
+fn main() { outer() } //~ W0805

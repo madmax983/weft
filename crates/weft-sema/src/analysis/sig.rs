@@ -270,7 +270,13 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         during: super::summary::Wait::default(),
                         via_only: false,
                         via: Vec::new(),
+                        self_via: false,
                         handled: std::collections::BTreeSet::new(),
+                        kept: Vec::new(),
+                        ret_changed: false,
+                        ret_read: false,
+                        held_by_arg: None,
+                        by_arg: None,
                     },
                 );
             }
@@ -375,6 +381,7 @@ fn body_worst_case(
             .effect_ids()
             .map(|e| crate::effects::identity(prog, e))
             .collect();
+        inf.all_performed = true;
     }
     inf.raises = true;
     inf.assert = true;
@@ -475,7 +482,13 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 during: super::summary::Wait::default(),
                 via_only: false,
                 via: Vec::new(),
+                self_via: true,
                 handled: std::collections::BTreeSet::new(),
+                kept: Vec::new(),
+                ret_changed: false,
+                ret_read: false,
+                held_by_arg: None,
+                by_arg: None,
             });
         }
     }
@@ -523,6 +536,15 @@ pub struct Inferred {
     pub muts: Vec<(IPlace, u32)>,
     /// The effects that the body performs through a capability of a caller.
     pub named: BTreeSet<String>,
+    /// The effects of `named` that the body or a callee performs (issue
+    /// #187). An effect of `named` that is not here is only in the row: a
+    /// closure that the body gives back or stores performs it when it runs
+    /// (`summarize::made_effects`). [`Inferred::all_performed`] says that
+    /// each effect of `named` counts.
+    pub performed: BTreeSet<String>,
+    /// Each effect of `named` is performed: a stated row, or a function with
+    /// no body.
+    pub all_performed: bool,
     /// The body can raise a failure that the runtime makes.
     pub raises: bool,
     /// The body can end with a failed `assert`, also in a callee (part
@@ -570,6 +592,9 @@ pub struct Inferred {
     /// The body can give a place of its own frame to an operation of a
     /// caller (`Summary::gives_frame`, plan stage F15).
     pub gives_frame: bool,
+    /// What the references in the frame of the body point into
+    /// (`Summary::frame_held`, issue #171).
+    pub frame_held: BTreeSet<IPlace>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller
     /// (`Summary::row_refs`, plan stage R0z Z2, fix 1).
@@ -745,6 +770,13 @@ impl Inferred {
         for n in &o.named {
             grew |= self.named.insert(n.clone());
         }
+        for n in &o.performed {
+            grew |= self.performed.insert(n.clone());
+        }
+        if o.all_performed && !self.all_performed {
+            self.all_performed = true;
+            grew = true;
+        }
         for d in &o.drops {
             grew |= self.drops.insert(*d);
         }
@@ -769,6 +801,9 @@ impl Inferred {
         if o.gives_frame && !self.gives_frame {
             self.gives_frame = true;
             grew = true;
+        }
+        for h in &o.frame_held {
+            grew |= self.frame_held.insert(h.clone());
         }
         grew |= self.row_refs.join(&o.row_refs);
         if o.caller_muts && !self.caller_muts {
@@ -874,6 +909,7 @@ impl Inferred {
             out.muts.push((sig_place(m), idx));
         }
         out.named.clone_from(&e.named);
+        out.all_performed = sig.declared;
         out.raises = e.raises;
         out.multi = e.multi;
         out.drops = e.drops.iter().map(|&j| u32_of(j)).collect();
@@ -904,8 +940,14 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.how.clone(),
         x.after.len(),
         x.during.clone(),
-        (x.via_only, x.via.clone()),
+        (x.via_only, x.via.clone(), x.self_via),
         x.handled.clone(),
+        (
+            x.kept.len(),
+            x.by_arg.clone(),
+            (x.ret_changed, x.ret_read),
+            x.held_by_arg.clone(),
+        ),
     );
     // A must part (plan stage R0z O97B, part 1): an effect that a handler
     // serves around each run of both.
@@ -961,6 +1003,29 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         }
     }
     x.args.sort();
+    for a in &r.kept {
+        if !x.kept.contains(a) {
+            x.kept.push(a.clone());
+        }
+    }
+    x.kept.sort();
+    x.ret_changed |= r.ret_changed;
+    x.ret_read |= r.ret_read;
+    x.held_by_arg = join_positions(x.held_by_arg.take(), r.held_by_arg.as_ref());
+    x.by_arg = match (x.by_arg.take(), &r.by_arg) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                for q in more {
+                    if !have.contains(q) {
+                        have.push(q.clone());
+                    }
+                }
+                have.sort();
+            }
+            Some(a)
+        }
+        _ => None,
+    };
     before
         != (
             (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
@@ -972,9 +1037,37 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.how.clone(),
             x.after.len(),
             x.during.clone(),
-            (x.via_only, x.via.clone()),
+            (x.via_only, x.via.clone(), x.self_via),
             x.handled.clone(),
+            (
+                x.kept.len(),
+                x.by_arg.clone(),
+                (x.ret_changed, x.ret_read),
+                x.held_by_arg.clone(),
+            ),
         )
+}
+
+/// Joins two lists of places by position (`Run::held_by_arg`): `None` if
+/// one is `None` or their lengths differ.
+fn join_positions(
+    x: Option<Vec<Vec<IPlace>>>,
+    r: Option<&Vec<Vec<IPlace>>>,
+) -> Option<Vec<Vec<IPlace>>> {
+    match (x, r) {
+        (Some(mut a), Some(b)) if a.len() == b.len() => {
+            for (have, more) in a.iter_mut().zip(b) {
+                for q in more {
+                    if !have.contains(q) {
+                        have.push(q.clone());
+                    }
+                }
+                have.sort();
+            }
+            Some(a)
+        }
+        _ => None,
+    }
 }
 
 /// Joins the parts `via_only` and `via` of run `r` into run `x` (stage R0e
@@ -982,6 +1075,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
 /// join a run of its own, and one argument that two runs give is `again`.
 fn join_via(x: &mut Run, r: &Run) {
     x.via_only &= r.via_only;
+    x.self_via &= r.self_via;
     for v in &r.via {
         match x
             .via
@@ -1036,6 +1130,8 @@ pub fn from_signature(
     let def = prog.fns.get(f.index());
     let foreign = def.is_some_and(|d| d.decl.body.is_none() && !d.is_std);
     let mut inf = Inferred::of_signature(sig, decl, tys);
+    // A summary from a signature performs each effect of its row.
+    inf.all_performed = true;
     if !body {
         foreign_fn_parts(decl, tys, &mut inf);
         // A foreign function can run a function value on another thread
@@ -1113,13 +1209,21 @@ pub fn build(
     s.muts.clone_from(&inf.muts);
     s.row_bounds.clone_from(&inf.row_bounds);
     s.held_results.clone_from(&inf.held_results);
+    // An effect that is only in the row (a closure that the body gives back
+    // performs it, issue #187) is a perform of the row: no abort, no
+    // `multi`, and no lend at the call. The run of the closure does these.
+    let performed = |n: &String| inf.all_performed || inf.performed.contains(n);
     for name in &inf.named {
         let perform = Perform {
             effect: name.clone(),
             cap: CapIface::Row,
         };
-        s.aborts.insert(Abort::Perform(perform.clone()));
-        s.performs.insert(perform);
+        s.performs.insert(perform.clone());
+        if !performed(name) {
+            s.row_only.insert(name.clone());
+            continue;
+        }
+        s.aborts.insert(Abort::Perform(perform));
         if effect_multi(prog, name) {
             s.multi = true;
         }
@@ -1134,12 +1238,16 @@ pub fn build(
         s.multi = true;
         s.unknown_multi = true;
     }
-    if inf.named.iter().any(|n| effect_lends(prog, n)) {
+    if inf
+        .named
+        .iter()
+        .any(|n| performed(n) && effect_lends(prog, n))
+    {
         s.lends = (0..sig.params.len())
             .map(|i| IPlace::root(IRoot::Param(u(i))))
             .collect();
     }
-    if !inf.named.is_empty() {
+    if inf.named.iter().any(performed) {
         s.lends.push(IPlace::wild(IRoot::Caller));
     }
     s.ret = ret_of(sig, decl, tys);
@@ -1182,6 +1290,7 @@ pub fn build(
     }
     put_parts(&mut s, inf);
     s.gives_frame = inf.gives_frame;
+    s.frame_held = inf.frame_held.iter().cloned().collect();
     s.row_refs.clone_from(&inf.row_refs);
     s.caller_muts = inf.caller_muts;
     s.unknown_runs = inf.unknown_runs;

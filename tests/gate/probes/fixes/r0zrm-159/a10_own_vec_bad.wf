@@ -1,0 +1,8 @@
+// 159 probe: the closure writes a Vec of `y` through a held reference. Two tasks of `h` write it.
+fn y(f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+    let v = [1]
+    let slot = [&v]
+    let r = &slot
+    h(|| f(r))
+}
+fn main() { y(|q| q[0].push(9), |k| scope { s => s.spawn(k); s.spawn(k); () }) }

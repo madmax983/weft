@@ -6,7 +6,7 @@
 //!   each parameter at the entry.
 //! - [`signature`]: `has_signature`, `declared_mut`, `declared_effect` and
 //!   `shared_root` from the stated signature, as the old lowering
-//!   (`body/stmt.rs`) gives them.
+//!   gave them (plan stage R3 removed it).
 //! - [`ret_places`]: the stated returned places (`ref_in` of `Return`).
 //! - [`tasks`]: `task` and `fork_task`, one task for each spawn site and each
 //!   branch of a `fork`.

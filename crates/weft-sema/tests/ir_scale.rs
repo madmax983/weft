@@ -117,10 +117,7 @@ const FACTS_BOUND: Duration = Duration::from_secs(30);
 /// Analyzes `src` with the facts of the `ir` pipeline (group A) and returns
 /// the time. The program must be in scope.
 fn ir_facts_time(src: &str) -> Duration {
-    let opts = Options {
-        facts: weft_sema::FactGen::Ir,
-        ..Options::from_markers(src)
-    };
+    let opts = Options::from_markers(src);
     let start = Instant::now();
     let a = analyze_source(src, opts)
         .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
@@ -219,7 +216,6 @@ fn emit_time(src: &str) -> Duration {
         },
     ];
     let opts = Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap_or(weft_sema::Groups::NONE),
         ..Options::from_markers(src)
     };

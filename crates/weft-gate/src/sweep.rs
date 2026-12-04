@@ -10,9 +10,8 @@
 //! The sweep works in chunks. For each chunk it:
 //!
 //! 1. runs the generator into a temporary directory;
-//! 2. checks each new program with both pipelines in one analysis
-//!    ([`snapshot::check_both`]): the `ir` record is the result of
-//!    `weft check --facts=ir`, and the `old` record is for the report;
+//! 2. checks each new program ([`snapshot::check_both`]): the `ir` record is
+//!    the result of `weft check`;
 //! 3. runs the oracle with the `ir` engine on each program that the `ir`
 //!    pipeline accepts (with [`Settings::oracle_all`], on each program), in
 //!    the first `runs` configurations of [`oracle::CONFIGS`] ([`oracle::Settings::runs`]);
@@ -40,7 +39,7 @@ use weft_sema::Groups;
 use crate::classify;
 use crate::digest;
 use crate::manifest::{self, Entry, Mode};
-use crate::oracle::{self, Engine, Verdict};
+use crate::oracle::{self, Verdict};
 use crate::snapshot::{self, Both, Kind, Pipeline};
 use crate::Error;
 
@@ -106,7 +105,7 @@ pub struct Settings {
     pub groups: Groups,
     /// The time limit of the check of one program.
     pub check_limit: Duration,
-    /// The settings of the oracle (the engine is always [`Engine::Ir`]).
+    /// The settings of the oracle.
     pub oracle: oracle::Settings,
     /// Runs the oracle on each program, not only on the programs that the
     /// checker accepts. The counts then show how many faults the checker
@@ -123,15 +122,13 @@ pub struct Counts {
     pub duplicates: usize,
     /// The programs in scope of the `ir` pipeline.
     pub in_scope: usize,
-    /// The programs that `--facts=ir` accepts.
+    /// The programs that the checker accepts.
     pub ir_accepted: usize,
-    /// The programs that `--facts=old` accepts.
-    pub old_accepted: usize,
     /// The programs that ran in the oracle.
     pub oracle_runs: usize,
     /// The programs that ran in the oracle and faulted.
     pub faulted: usize,
-    /// The programs that `--facts=ir` accepts and that fault.
+    /// The programs that the checker accepts and that fault.
     pub accepted_faults: usize,
     /// The accepted faults with a text of [`SIGNAL`].
     pub signal_faults: usize,
@@ -145,7 +142,6 @@ impl Counts {
         self.duplicates += o.duplicates;
         self.in_scope += o.in_scope;
         self.ir_accepted += o.ir_accepted;
-        self.old_accepted += o.old_accepted;
         self.oracle_runs += o.oracle_runs;
         self.faulted += o.faulted;
         self.accepted_faults += o.accepted_faults;
@@ -157,7 +153,7 @@ impl Counts {
 /// The kind of a finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FindingKind {
-    /// `--facts=ir` accepts the program, and the oracle faults.
+    /// the checker accepts the program, and the oracle faults.
     AcceptedFault,
     /// The `ir` pipeline panics or does not end.
     Crash,
@@ -186,8 +182,6 @@ pub struct Finding {
     pub file: String,
     /// True if the program is in scope of the `ir` pipeline.
     pub in_scope: bool,
-    /// True if `--facts=old` accepts the program.
-    pub old_accepts: bool,
     /// True if the fault has a text of [`SIGNAL`].
     pub signal: bool,
     /// The verdict detail of the oracle, or the message of the crash.
@@ -358,7 +352,6 @@ pub fn run(
     let mut rows = std::fs::File::create(&rows_file).map_err(|e| Error::io(&rows_file, e))?;
     writeln!(rows, "{ROWS_HEADER}").map_err(|e| Error::io(&rows_file, e))?;
     let oracle_settings = oracle::Settings {
-        engine: Engine::Ir,
         workers: settings.workers,
         ..settings.oracle.clone()
     };
@@ -543,7 +536,6 @@ fn record(
     let ir_ok = accepts(&b.ir.record);
     counts.in_scope += usize::from(b.in_scope);
     counts.ir_accepted += usize::from(ir_ok);
-    counts.old_accepted += usize::from(accepts(&b.old.record));
     counts.crashes += usize::from(crashed(b));
     let (verdict, detail) = match &p.outcome {
         Some(o) => {
@@ -599,7 +591,6 @@ fn finding(name: &str, p: &Program, dir: &Path, kept: &Path) -> Result<Option<Fi
         seed: p.seed,
         file: format!("kept/{}", p.file),
         in_scope: b.in_scope,
-        old_accepts: accepts(&b.old.record),
         signal,
         detail,
     }))
@@ -633,11 +624,11 @@ pub fn report(sweep: &Sweep, settings: &Settings) -> String {
     let _ = writeln!(s, "## Counts\n");
     let _ = writeln!(
         s,
-        "| generator | seeds | generated | duplicates | in scope | ir accepts | old accepts | oracle runs | faulted | accepted faults | signal | crashes |"
+        "| generator | seeds | generated | duplicates | in scope | ir accepts | oracle runs | faulted | accepted faults | signal | crashes |"
     );
     let _ = writeln!(
         s,
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     );
     let seeds: BTreeMap<&str, (u64, u64)> = sweep
         .seeds
@@ -647,12 +638,11 @@ pub fn report(sweep: &Sweep, settings: &Settings) -> String {
     let row = |s: &mut String, name: &str, range: String, c: &Counts| {
         let _ = writeln!(
             s,
-            "| {name} | {range} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {name} | {range} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             c.generated,
             c.duplicates,
             c.in_scope,
             c.ir_accepted,
-            c.old_accepted,
             c.oracle_runs,
             c.faulted,
             c.accepted_faults,
@@ -678,19 +668,18 @@ pub fn report(sweep: &Sweep, settings: &Settings) -> String {
     );
     let _ = writeln!(
         s,
-        "| kind | generator | seed | file | scope | old | signal | detail |"
+        "| kind | generator | seed | file | scope | signal | detail |"
     );
-    let _ = writeln!(s, "| --- | --- | ---: | --- | --- | --- | --- | --- |");
+    let _ = writeln!(s, "| --- | --- | ---: | --- | --- | --- | --- |");
     for f in &sweep.findings {
         let _ = writeln!(
             s,
-            "| {} | {} | {} | `{}` | {} | {} | {} | {} |",
+            "| {} | {} | {} | `{}` | {} | {} | {} |",
             f.kind.name(),
             f.generator,
             f.seed,
             f.file,
             if f.in_scope { "in" } else { "out" },
-            if f.old_accepts { "accepts" } else { "rejects" },
             if f.signal { "yes" } else { "other" },
             cell(&f.detail).replace('|', "\\|")
         );

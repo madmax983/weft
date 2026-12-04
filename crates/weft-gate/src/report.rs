@@ -7,13 +7,20 @@
 //! [`Report::to_markdown`] gives the text of `target/gate/report.md`.
 //!
 //! From stage F1 on, one analysis of each program gives both records
-//! (`--facts=both`, `crate::snapshot::check_both`). A program out of scope
-//! (§2.6) gets its `old` record as its `ir` record. The report gives the
-//! coverage: the share of the programs of each set in scope.
+//! (`crate::snapshot::check_both`). From plan stage R3 the old pipeline is
+//! gone: the `old` record is a copy of the `ir` record, or the record of a
+//! committed baseline. The report gives the coverage: the share of the
+//! programs of each set in scope (not refused, W0708).
 //!
 //! From stage G6 on, the report also compares the old records with the
 //! baseline of the tier ([`Report::compare_baseline`], `crate::baseline`), and
 //! an `open` program needs a ledger entry ([`Policy`]).
+//!
+//! From the Phase R removal on, the `old` records of tier 1 come from the
+//! committed baseline ([`run_with_old`]): the old pipeline does not run. The
+//! `ir` pipeline checks each program alone. A program with no
+//! record in the baseline, or whose text changed, gets its `ir` record as its
+//! `old` record: the oracle still checks it (`open`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -24,17 +31,13 @@ use crate::baseline::{self, Comparison};
 use crate::classify::{self, Class};
 use crate::ledger::{self, Ledger, ReasonClass};
 use crate::manifest::{self, Entry, Manifest, Options};
-use crate::oracle::{self, Cache, Engine, Verdict};
+use crate::oracle::{self, Cache, Verdict};
 use crate::snapshot::{self, Kind, Pipeline, Record, Settings};
 use crate::Error;
 
 /// The sets of tier 1 in which a `new-fp` program blocks, also with a ledger
 /// entry: the corpus, the interpreter programs, the examples and the packages.
 pub const STRICT_SETS: [&str; 4] = ["corpus", "interp", "examples", "packages"];
-
-/// The engine whose oracle verdicts classify the programs: the engine of the
-/// `ir` pipeline. From stage I5 on it is the IR engine (`tests/gate/oracle-ir.tsv`).
-pub const ORACLE_ENGINE: Engine = Engine::Ir;
 
 /// The construct groups of §2.6.
 pub const GROUPS: [char; 6] = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -239,8 +242,7 @@ impl Report {
         report.new_fp_share(ledger);
         for (k, e) in ledger.entries.iter().enumerate() {
             let Some(program_class) = e.class.program_class() else {
-                // An `engine` or a `sig` entry: the engine differential or
-                // the signature diff checks it.
+                // A `sig` entry: the signature diff checks it.
                 continue;
             };
             let label = format!("ledger entry {} ({})", k + 1, e.label());
@@ -670,18 +672,13 @@ fn rule(
 /// # Errors
 ///
 /// Returns [`Error::Stale`] if the cache has no row with the key of an entry
-/// (its hash, `engine` and `interp`): the interpreter sources or the programs
+/// (its hash and `interp`): the interpreter sources or the programs
 /// changed after the last run of the oracle.
-pub fn verdicts(
-    entries: &[Entry],
-    cache: &Cache,
-    engine: Engine,
-    interp: &str,
-) -> Result<Vec<Verdict>, Error> {
+pub fn verdicts(entries: &[Entry], cache: &Cache, interp: &str) -> Result<Vec<Verdict>, Error> {
     let mut out = Vec::with_capacity(entries.len());
     let mut missing = Vec::new();
     for e in entries {
-        match cache.get(&e.hash, engine, interp) {
+        match cache.get(&e.hash, interp) {
             Some(row) => out.push(row.verdict),
             None => missing.push(e.path.as_str()),
         }
@@ -693,13 +690,12 @@ pub fn verdicts(
     Err(Error::Stale {
         programs: missing.len(),
         message: format!(
-            "the oracle cache `{}` has no verdict for {} programs with the interpreter hash {interp} (the first: {}). The interpreter sources (`{}`) or the programs changed. Run `cargo run -p weft-gate --release -- oracle --engine {} --tier 1` and commit `tests/gate/{}`",
-            oracle::cache_name(engine),
+            "the oracle cache `{}` has no verdict for {} programs with the interpreter hash {interp} (the first: {}). The interpreter sources (`{}`) or the programs changed. Run `cargo run -p weft-gate --release -- oracle --tier 1` and commit `tests/gate/{}`",
+            oracle::CACHE_NAME,
             missing.len(),
             first.join(", "),
             oracle::INTERP_SRC,
-            engine.name(),
-            oracle::cache_name(engine),
+            oracle::CACHE_NAME,
         ),
     })
 }
@@ -713,8 +709,8 @@ pub struct RunSettings {
     pub limit: Duration,
     /// The rules of this stage.
     pub policy: Policy,
-    /// True if [`run_tier1`] compares the old records with the committed
-    /// baseline. False when the run writes a new baseline.
+    /// True if the caller compares the old records with a baseline. False
+    /// when the run writes a new baseline.
     pub baseline: bool,
     /// The construct groups that are on in the `ir` pipeline (§2.6). The
     /// default is the default of `weft_sema::Options`; `run --groups` forces
@@ -738,7 +734,7 @@ impl Default for RunSettings {
 
 /// Runs the gate on the programs of `manifest` below `base`.
 ///
-/// Reads the verdicts of the engine [`ORACLE_ENGINE`] for the interpreter
+/// Reads the oracle verdicts for the interpreter
 /// `interp` from `cache` first, so a stale cache stops the run before the
 /// snapshot. Then checks each program with both pipelines and the groups
 /// `settings.groups` (`snapshot::run_both`). A program out of scope gets its
@@ -759,7 +755,34 @@ pub fn run(
     settings: &RunSettings,
     alias: Option<&str>,
 ) -> Result<Report, Error> {
-    let verdicts = verdicts(&manifest.entries, cache, ORACLE_ENGINE, interp)?;
+    run_with_old(base, manifest, cache, interp, ledger, settings, alias, None)
+}
+
+/// Runs the gate as [`run`] does, with an optional frozen `old` side.
+///
+/// With `old` (the records of a committed
+/// baseline, by path), the old pipeline does not run: the `ir` pipeline
+/// checks each program alone, and the `old` record of a program is its
+/// record in `old` if the hash of its text is the same. Else (a new program,
+/// or a changed text, or a timeout of the `ir` side) the `old` record is a
+/// copy of the `ir` record, so the
+/// classes compare nothing and the oracle checks the `ir` verdict.
+///
+/// # Errors
+///
+/// As [`run`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_old(
+    base: &Path,
+    manifest: Manifest,
+    cache: &Cache,
+    interp: &str,
+    ledger: &Ledger,
+    settings: &RunSettings,
+    alias: Option<&str>,
+    old: Option<&BTreeMap<String, Record>>,
+) -> Result<Report, Error> {
+    let verdicts = verdicts(&manifest.entries, cache, interp)?;
     let paths: Vec<Vec<String>> = manifest
         .entries
         .iter()
@@ -783,16 +806,42 @@ pub fn run(
     };
     snapshot::install_panic_hook();
     let mut records: Vec<Option<snapshot::Both>> = vec![None; total];
-    snapshot::run_both(base, manifest.entries, &snap, |i, mut b| {
-        // The report reads the records only: the text of the fact digest of
-        // each program (its hash is in the record) would hold gigabytes on
-        // tier 2.
-        b.old.digest = String::new();
-        b.ir.digest = String::new();
-        if let Some(slot) = records.get_mut(i) {
-            *slot = Some(b);
-        }
-    })?;
+    if let Some(old) = old {
+        snapshot::snapshot(base, manifest.entries, &snap, |i, mut ir| {
+            ir.digest = String::new();
+            let mut o = ir.clone();
+            // A timeout of the `ir` side compares nothing: the baseline
+            // comes from a release build, and a debug build can be slower.
+            match old.get(&ir.record.path) {
+                Some(r) if r.hash == ir.record.hash && ir.record.kind != Kind::Timeout => {
+                    o.record = r.clone();
+                    o.record.ms = ir.record.ms;
+                }
+                _ => o.record.pipeline = Pipeline::Old.name().to_string(),
+            }
+            let in_scope = !ir.record.diagnostics.iter().any(|d| d.0 == REFUSED);
+            let b = snapshot::Both {
+                old: o,
+                ir,
+                in_scope,
+                used: weft_sema::Groups::NONE,
+            };
+            if let Some(slot) = records.get_mut(i) {
+                *slot = Some(b);
+            }
+        })?;
+    } else {
+        snapshot::run_both(base, manifest.entries, &snap, |i, mut b| {
+            // The report reads the records only: the text of the fact digest
+            // of each program (its hash is in the record) would hold
+            // gigabytes on tier 2.
+            b.old.digest = String::new();
+            b.ir.digest = String::new();
+            if let Some(slot) = records.get_mut(i) {
+                *slot = Some(b);
+            }
+        })?;
+    }
     let mut inputs = Vec::with_capacity(total);
     let mut used = Vec::with_capacity(total);
     let mut not_ok = BTreeMap::<Kind, usize>::new();
@@ -815,10 +864,9 @@ pub fn run(
     let mut report = Report::build(&inputs, ledger, &settings.policy);
     report.groups_on = settings.groups.to_string();
     report.used = used;
-    report.notes.push(format!(
-        "oracle: the `{}` engine, interpreter hash {interp}",
-        ORACLE_ENGINE.name()
-    ));
+    report
+        .notes
+        .push(format!("oracle: the IR engine, interpreter hash {interp}"));
     let in_scope = inputs.iter().filter(|i| i.in_scope).count();
     report.notes.push(format!(
         "the `ir` pipeline: {in_scope} of {} programs in scope; a program out of scope gets its `old` record as its `ir` record",
@@ -847,13 +895,17 @@ pub fn run(
     Ok(report)
 }
 
+/// The code of the refusal of the `ir` pipeline (W0708, ADR 0016): a program
+/// with it is not in scope.
+const REFUSED: &str = "W0708";
+
 /// Runs the gate on tier 1 of the repository `repo`: the manifest of the
-/// tier-1 roots, the committed oracle cache of [`ORACLE_ENGINE`]
-/// (`tests/gate/oracle-ir.tsv`), and
+/// tier-1 roots, the committed oracle cache (`tests/gate/oracle-ir.tsv`), and
 /// the ledger [`ledger::LEDGER`].
 ///
-/// If `settings.baseline` is true, the function also compares the old records
-/// with the committed baseline [`baseline::TIER1`].
+/// The `old` records come from the committed baseline [`baseline::TIER1`]
+/// ([`run_with_old`]): plan stage R3 removed the old pipeline. A missing
+/// baseline is an error.
 ///
 /// # Errors
 ///
@@ -867,18 +919,38 @@ pub fn run_tier1(repo: &Path, settings: &RunSettings) -> Result<Report, Error> {
             exclude_copies: false,
         },
     )?;
-    let file = repo
-        .join("tests/gate")
-        .join(oracle::cache_name(ORACLE_ENGINE));
+    let file = repo.join("tests/gate").join(oracle::CACHE_NAME);
     let text = std::fs::read_to_string(&file).map_err(|e| Error::io(&file, e))?;
     let cache = Cache::from_tsv(&text)?;
     let interp = oracle::interp_hash(repo)?;
     let ledger = Ledger::read(&repo.join(ledger::LEDGER))?;
-    let mut report = run(repo, m, &cache, &interp, &ledger, settings, None)?;
-    report.notes.insert(0, "tier 1".to_string());
-    if settings.baseline {
-        let base = baseline::read(&repo.join(baseline::TIER1))?;
-        report.compare_baseline(base, baseline::TIER1);
-    }
+    let file = repo.join(baseline::TIER1);
+    let Some(base) = baseline::read(&file)? else {
+        return Err(Error::io(
+            &file,
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "the committed baseline gives the `old` records of tier 1",
+            ),
+        ));
+    };
+    let old: BTreeMap<String, Record> = base.into_iter().map(|r| (r.path.clone(), r)).collect();
+    let mut report = run_with_old(
+        repo,
+        m,
+        &cache,
+        &interp,
+        &ledger,
+        settings,
+        None,
+        Some(&old),
+    )?;
+    report.notes.insert(
+        0,
+        format!(
+            "tier 1; the `old` records come from `{}` (the old pipeline does not run)",
+            baseline::TIER1
+        ),
+    );
     Ok(report)
 }

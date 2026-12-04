@@ -1,0 +1,10 @@
+// Issue #184 (bad): the second call gives `y` a push of `w`, which runs while `r` points
+// into `w[]`: W0301. The values of the two calls are not joined.
+fn mid2(g: fn(fn(), fn()), a: fn(), b: fn()) { g(a, b) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { x(); let r = &w[0]; y(); print(r) } //~ W0301
+    mid2(c, || w.push(1), || k.push(1))
+    mid2(c, || k.push(2), || w.push(2))
+}

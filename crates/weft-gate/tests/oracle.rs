@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use weft_gate::manifest::{Entry, Manifest, Mode};
-use weft_gate::oracle::{self, Cache, Engine, Outcome, Row, Settings, Verdict};
+use weft_gate::oracle::{self, Cache, Outcome, Row, Settings, Verdict};
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
@@ -46,7 +46,6 @@ fn isolated(limit: Duration, max_steps: Option<u64>, max_memory_mb: u64) -> Sett
         max_steps,
         max_memory_mb,
         exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_weft-gate"))),
-        engine: Engine::Ast,
         fact_oracle: false,
         groups: None,
         runs: oracle::CONFIGS.len(),
@@ -257,18 +256,38 @@ fn the_benign_texts_are_those_of_the_harness() {
 }
 
 #[test]
-fn the_engine_names() {
-    assert_eq!(Engine::parse("ast"), Some(Engine::Ast));
-    assert_eq!(Engine::Ast.name(), "ast");
-    assert_eq!(Engine::parse("ir"), Some(Engine::Ir));
-    assert_eq!(Engine::parse("mir"), None);
-    assert_eq!(oracle::cache_name(Engine::Ast), "oracle-ast.tsv");
+fn the_cache_name_is_the_ir_cache() {
+    assert_eq!(oracle::CACHE_NAME, "oracle-ir.tsv");
+}
+
+/// Plan stage R4: the interpreter has only the IR engine. A program with a
+/// body that has no IR (here a type error) does not run, on the worker
+/// thread and in a child process. Before R4 the AST engine ran it.
+#[test]
+fn a_program_with_no_ir_is_not_runnable() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(
+        dir.path().join("no_ir.wf"),
+        "fn main() {\n let x: u64 = true\n print(x)\n}\n",
+    )
+    .expect("write");
+    for s in [
+        settings(oracle::LIMIT, Some(1_000_000)),
+        isolated(oracle::LIMIT, Some(1_000_000), oracle::MAX_MEMORY_MB),
+    ] {
+        let out = run_all(dir.path(), vec![entry("no_ir.wf")], &s);
+        assert_eq!(out[0].verdict, Verdict::NotRunnable, "{:?}", out[0]);
+        assert!(
+            out[0].detail.contains("the program has no IR"),
+            "{:?}",
+            out[0]
+        );
+    }
 }
 
 fn row(hash: &str, interp: &str, verdict: Verdict, path: &str) -> Row {
     Row {
         hash: hash.to_string(),
-        engine: Engine::Ast,
         interp: interp.to_string(),
         verdict,
         detail: "seed 1, workers 1: a\ttab and a\nline feed".to_string(),
@@ -287,13 +306,13 @@ fn the_cache_reads_back_its_text() {
     // detail becomes a space.
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 3);
-    assert!(lines[1].starts_with("h1\tast\ti1\tfault\t"));
+    assert!(lines[1].starts_with("h1\ti1\tfault\t"));
     assert!(lines[1].ends_with("\ta.wf"));
-    assert_eq!(lines[1].split('\t').count(), 6);
+    assert_eq!(lines[1].split('\t').count(), 5);
     let back = Cache::from_tsv(&text).expect("read the cache");
     assert_eq!(back.to_tsv(), text);
     assert_eq!(back.len(), 2);
-    let r = back.get("h2", Engine::Ast, "i1").expect("a row");
+    let r = back.get("h2", "i1").expect("a row");
     assert_eq!(r.path, "b c:d.wf");
     assert_eq!(r.detail, "seed 1, workers 1: a tab and a line feed");
 }
@@ -302,16 +321,19 @@ fn the_cache_reads_back_its_text() {
 fn a_row_of_another_interpreter_is_a_miss() {
     let mut cache = Cache::default();
     cache.insert(row("h1", "old-interp", Verdict::Fault, "a.wf"));
-    assert!(cache.get("h1", Engine::Ast, "old-interp").is_some());
-    assert!(cache.get("h1", Engine::Ast, "new-interp").is_none());
-    assert!(cache.get("h2", Engine::Ast, "old-interp").is_none());
+    assert!(cache.get("h1", "old-interp").is_some());
+    assert!(cache.get("h1", "new-interp").is_none());
+    assert!(cache.get("h2", "old-interp").is_none());
 }
 
 #[test]
 fn a_bad_cache_line_is_an_error() {
-    let text = format!("{}\nh1\tast\ti1\tmaybe\tx\ta.wf\n", oracle::HEADER);
+    let text = format!("{}\nh1\ti1\tmaybe\tx\ta.wf\n", oracle::HEADER);
     assert!(Cache::from_tsv(&text).is_err());
-    let text = format!("{}\nh1\tast\ti1\n", oracle::HEADER);
+    let text = format!("{}\nh1\ti1\n", oracle::HEADER);
+    assert!(Cache::from_tsv(&text).is_err());
+    // A line of the cache format before plan stage R4 (with an engine column).
+    let text = format!("{}\nh1\tast\ti1\tfault\tx\ta.wf\n", oracle::HEADER);
     assert!(Cache::from_tsv(&text).is_err());
 }
 
@@ -324,7 +346,7 @@ fn a_cache_hit_skips_the_run() {
     let entries = vec![entry("gone.wf"), entry("clean.wf")];
     let s = settings(oracle::LIMIT, Some(1_000_000));
     let mut rows = Vec::new();
-    let summary = oracle::oracle(&data(), entries, &cache, Engine::Ast, "i1", &s, |r, hit| {
+    let summary = oracle::oracle(&data(), entries, &cache, "i1", &s, |r, hit| {
         rows.push((r, hit));
     })
     .expect("run the oracle");
@@ -357,42 +379,43 @@ fn the_interpreter_hash_follows_its_sources() {
     assert_ne!(oracle::interp_hash(dir.path()).expect("hash"), h2);
 }
 
-/// The committed cache of each engine has a row for each program of tier 1,
-/// with the hash of the interpreter sources of today.
+/// The committed cache has a row for each program of tier 1, with the hash
+/// of the interpreter sources of today.
 #[test]
-fn the_committed_caches_cover_tier_1() {
+fn the_committed_cache_covers_tier_1() {
     let repo = repo();
     let manifest = std::fs::read_to_string(repo.join("tests/gate/manifest-tier1.tsv"))
         .expect("read the tier-1 manifest");
     let manifest = Manifest::from_tsv(&manifest).expect("parse the tier-1 manifest");
     let interp = oracle::interp_hash(&repo).expect("hash the interpreter sources");
-    for engine in Engine::ALL {
-        let name = oracle::cache_name(engine);
-        let file = repo.join("tests/gate").join(&name);
-        let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("read {name}: {e}"));
-        let cache = Cache::from_tsv(&text).unwrap_or_else(|e| panic!("parse {name}: {e}"));
-        let missing: Vec<&str> = manifest
-            .entries
-            .iter()
-            .filter(|e| cache.get(&e.hash, engine, &interp).is_none())
-            .map(|e| e.path.as_str())
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "tests/gate/{name} has no row for {} programs of tier 1 with the \
-             interpreter hash {interp} (first: {:?}). The interpreter sources or the \
-             manifest changed. Run `cargo run -p weft-gate --release -- oracle --engine {} \
-             --tier 1` and commit the file.",
-            missing.len(),
-            missing.first(),
-            engine.name()
-        );
-        assert_eq!(
-            cache.len(),
-            manifest.entries.len(),
-            "only tier-1 rows in {name}"
-        );
-    }
+    let name = oracle::CACHE_NAME;
+    let file = repo.join("tests/gate").join(name);
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("read {name}: {e}"));
+    let cache = Cache::from_tsv(&text).unwrap_or_else(|e| panic!("parse {name}: {e}"));
+    let missing: Vec<&str> = manifest
+        .entries
+        .iter()
+        .filter(|e| cache.get(&e.hash, &interp).is_none())
+        .map(|e| e.path.as_str())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "tests/gate/{name} has no row for {} programs of tier 1 with the \
+         interpreter hash {interp} (first: {:?}). The interpreter sources or the \
+         manifest changed. Run `cargo run -p weft-gate --release -- oracle --tier 1` \
+         and commit the file.",
+        missing.len(),
+        missing.first(),
+    );
+    assert_eq!(
+        cache.len(),
+        manifest.entries.len(),
+        "only tier-1 rows in {name}"
+    );
+    assert!(
+        !repo.join("tests/gate/oracle-ast.tsv").exists(),
+        "plan stage R4 removed the cache of the AST engine"
+    );
 }
 
 /// The fact oracle (stage F9, `docs/ir.md` 8.5): a program in scope that the

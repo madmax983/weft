@@ -1,0 +1,16 @@
+// Issue #198 (bad): the clause changes `u` after `resume`, then gives back
+// `x`, the value of the handled body, which points into `u[]`: W0301 at the
+// use of `x` in the clause.
+effect Tick { fn tick() }
+
+fn main() {
+    let u = Vec.new()
+    u.push(7)
+    let v = Vec.new()
+    v.push(1)
+    let r = handle Tick { fn tick() { let x = resume(()); u.clear(); u.push(2); x } } in { //~ W0301
+        tick()
+        &u[0]
+    }
+    print(r + 1)
+}

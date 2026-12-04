@@ -1013,4 +1013,150 @@ pub fn ex_unwind_no_on_abort() {
     assert(l.state == LinState::Live);
 }
 
+
+// ---------------------------------------------------------------------------
+// IR well-formed edges (track P stage P3) and the fact kernel (P2)
+// ---------------------------------------------------------------------------
+
+/// A body of three blocks (entry, return, unwind exit) has well-formed
+/// edges, and the same body with a normal edge into the cleanup side does
+/// not: `spec_edges_wf` is neither always true nor always false.
+pub fn ex_edges_wf_not_vacuous() {
+    use crate::ir_wf::{WfBlock, WfBody, TermClass, spec_edges_wf, spec_block_ok, edge_errors};
+    let mut n0: Vec<usize> = Vec::new();
+    n0.push(1);
+    let mut blocks: Vec<WfBlock> = Vec::new();
+    blocks.push(WfBlock { cleanup: false, normal: n0, unwind: Some(2), term: TermClass::Other });
+    blocks.push(WfBlock { cleanup: false, normal: Vec::new(), unwind: None, term: TermClass::Other });
+    blocks.push(WfBlock { cleanup: true, normal: Vec::new(), unwind: None, term: TermClass::UnwindExit });
+    let good = WfBody { entry: 0, unwind_exit: 2, blocks };
+    assert(spec_block_ok(&good, 0));
+    assert(spec_block_ok(&good, 1));
+    assert(spec_block_ok(&good, 2));
+    assert(spec_edges_wf(&good));
+    let r = edge_errors(&good);
+    assert(r@.len() == 0);
+
+    let mut m0: Vec<usize> = Vec::new();
+    m0.push(2);
+    let mut bad_blocks: Vec<WfBlock> = Vec::new();
+    bad_blocks.push(WfBlock { cleanup: false, normal: m0, unwind: None, term: TermClass::Other });
+    bad_blocks.push(WfBlock { cleanup: false, normal: Vec::new(), unwind: None, term: TermClass::Other });
+    bad_blocks.push(WfBlock { cleanup: true, normal: Vec::new(), unwind: None, term: TermClass::UnwindExit });
+    let bad = WfBody { entry: 0, unwind_exit: 2, blocks: bad_blocks };
+    assert(!spec_block_ok(&bad, 0)) by {
+        assert(!crate::ir_wf::spec_normal_ok(&bad, 0, bad.blocks@[0].normal@[0]));
+    }
+    assert(!spec_edges_wf(&bad));
+    let r2 = edge_errors(&bad);
+    assert(r2@.len() > 0);
+}
+
+
+/// A body of one block with no locals keeps the cell rules, and a body of
+/// one block that uses a local with no cell breaks them for each
+/// annotation: `spec_cells_ok` is neither always true nor always false.
+pub fn ex_cells_ok_not_vacuous() {
+    use crate::ir_cells::*;
+    let mut blocks: Vec<CellBlock> = Vec::new();
+    blocks.push(CellBlock { ops: Vec::new(), succs: Vec::new(), exit: ExitClass::Return });
+    let good = CellBody {
+        entry: 0,
+        locals: 0,
+        entry_cells: Vec::new(),
+        renew: Vec::new(),
+        kept_return: Vec::new(),
+        kept_unwind: Vec::new(),
+        blocks,
+    };
+    let ghost ann: Seq<Option<Seq<bool>>> = seq![Some(Seq::<bool>::empty())];
+    assert(spec_view(good.entry_cells@, 0) =~= Seq::<bool>::empty());
+    assert(spec_run(Seq::<bool>::empty(), good.blocks@[0].ops@) == Seq::<bool>::empty());
+    assert(spec_cell_block_ok(&good, ann, 0));
+    assert(spec_cells_ok(&good, ann));
+
+    let mut ops: Vec<CellOp> = Vec::new();
+    ops.push(CellOp::Use(0));
+    let mut bad_blocks: Vec<CellBlock> = Vec::new();
+    bad_blocks.push(CellBlock { ops, succs: Vec::new(), exit: ExitClass::Other });
+    let mut words: Vec<u64> = Vec::new();
+    words.push(0);
+    let mut flags: Vec<bool> = Vec::new();
+    flags.push(false);
+    let bad = CellBody {
+        entry: 0,
+        locals: 1,
+        entry_cells: words,
+        renew: flags.clone(),
+        kept_return: flags.clone(),
+        kept_unwind: flags,
+        blocks: bad_blocks,
+    };
+    assert((0u64 >> 0u64) & 1u64 != 1u64) by (bit_vector);
+    assert(!spec_view(bad.entry_cells@, 1)[0]);
+    assert forall|a: Seq<Option<Seq<bool>>>| !spec_cells_ok(&bad, a) by {
+        if spec_cells_ok(&bad, a) {
+            assert(spec_cell_block_ok(&bad, a, 0));
+            let st = spec_state(a, 0);
+            assert(bad.blocks@[0].ops@.take(0) =~= Seq::<CellOp>::empty());
+            assert(spec_op_at(&bad, st, bad.blocks@[0].ops@, 0));
+            assert(spec_sub(st, spec_entry(&bad)));
+        }
+    }
+}
+
+
+/// A body with no temporaries keeps V12, and a body with a temporary that
+/// has no `Live` does not: `spec_temps_ok` is neither always true nor
+/// always false.
+pub fn ex_temps_ok_not_vacuous() {
+    use crate::ir_temps::*;
+    let mut lives: Vec<Vec<usize>> = Vec::new();
+    lives.push(Vec::new());
+    let mut ends: Vec<Option<Vec<EndOp>>> = Vec::new();
+    ends.push(None);
+    let good = TempBody { temp: Vec::new(), lives, ends };
+    assert(spec_block_end_ok(&good, 0));
+    assert(spec_temps_ok(&good));
+
+    let mut temp: Vec<bool> = Vec::new();
+    temp.push(true);
+    let mut lives2: Vec<Vec<usize>> = Vec::new();
+    lives2.push(Vec::new());
+    let bad = TempBody { temp, lives: lives2, ends: Vec::new() };
+    assert(bad.lives@.drop_last().len() == 0);
+    assert(spec_lives(bad.lives@.drop_last(), 0) == 0);
+    assert(bad.lives@.last()@.len() == 0);
+    assert(spec_count(bad.lives@.last()@, 0) == 0);
+    assert(spec_lives(bad.lives@, 0) == 0);
+    assert(bad.temp@[0]);
+    assert(!spec_temps_ok(&bad));
+}
+
+/// A mirror with one node that touches no reference passes the embedding
+/// check, and a mirror whose checker facts miss the use of a `Read` does
+/// not: `spec_embed_ok` is neither always true nor always false.
+pub fn ex_embed_ok_not_vacuous() {
+    use crate::ir_embed::*;
+    let mut nodes: Vec<EmbedNode> = Vec::new();
+    nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
+    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new() };
+    assert(spec_node_shape(good.nodes@[0], 1, 0));
+    assert(spec_facts_ok(good.nodes@[0], good.groups@));
+    assert(spec_embed_ok(good));
+    assert(spec_bound_ok(good, |v: int, n: int| false));
+
+    let mut nodes2: Vec<EmbedNode> = Vec::new();
+    nodes2.push(
+        EmbedNode { instr: EmbedInstr::Read { src: 0 }, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() },
+    );
+    let mut groups: Vec<EmbedGroup> = Vec::new();
+    groups.push(EmbedGroup { root: 0, path: Vec::new() });
+    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new() };
+    assert(spec_uses(bad.nodes@[0].instr, 0));
+    assert(!bad.nodes@[0].uses@.contains(0));
+    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
+    assert(!spec_embed_ok(bad));
+}
+
 } // verus!

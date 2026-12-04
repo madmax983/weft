@@ -1,0 +1,4 @@
+// Phase R removal, stage ALIASRUN (bad: a callee keeps a reference across the run of a value that makes it invalid through an aliased place; W0312 at the caller).
+// the caller's value is inside a Vec that the caller gives; the callee runs it
+fn y(v: &Vec<u64>, u: &Vec<u64>, ks: &Vec<fn(&Vec<u64>)>) { let a = v.get(0); let f = ks[0]; f(u); print(a) }
+fn main() { let w = [1, 2]; let ks = [|r: &Vec<u64>| r.clear()]; y(&w, &w, &ks) }

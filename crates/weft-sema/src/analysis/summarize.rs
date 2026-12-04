@@ -181,6 +181,21 @@ pub fn summarize(
         })
     };
     let mut runs = runs_of(ir, fv.runs, false, &run_place, ir.body(entry));
+    // A run that gets a place of the frame reaches what the references
+    // there point into (issue #171): the part `frame_held`.
+    for (r, _) in fv.runs {
+        if r.capture
+            || !r
+                .places
+                .iter()
+                .any(|&q| place(q).is_none() && run_place(q).is_some())
+        {
+            continue;
+        }
+        changed
+            .frame_held
+            .extend(r.deep.iter().filter_map(|&q| place(q)));
+    }
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }
@@ -286,6 +301,16 @@ pub fn summarize(
         .iter()
         .filter(|(n, _)| n.index() < nodes)
         .map(|(_, e)| e.clone())
+        .collect();
+    out.performed = out
+        .named
+        .iter()
+        .filter(|e| {
+            facts.escapes_at.iter().any(|(n, f)| {
+                f == *e && n.index() < nodes && !fv.row_only_at.contains(&(*n, f.clone()))
+            })
+        })
+        .cloned()
         .collect();
     out.named.extend(made_named);
     out.raises |= applied.contains(&Abort::Raises);
@@ -408,6 +433,9 @@ fn apply_hows(
             continue;
         };
         r.task = true;
+        // A task of the body that is no run of the value by its own code
+        // (issue #165).
+        r.self_via &= h.self_via;
         r.how.thread |= h.thread;
         r.how.twice |= h.twice;
         r.how.with.extend(h.with.iter().copied());
@@ -444,6 +472,21 @@ fn apply_during(
                 have.extend(more.iter().filter_map(iface));
                 have.sort();
                 have.dedup();
+            }
+            // A value that the body also runs as a task (#78 item 2): a
+            // caller applies such a run at the task nodes of the call only,
+            // and does not check its part `during` there. The places of the
+            // tasks that run with the plain run are places of the task run
+            // too: the value runs while they change or read them.
+            if r.task {
+                for (have, more) in [
+                    (&mut r.how.writes, &r.during.writes),
+                    (&mut r.how.reads, &r.during.reads),
+                ] {
+                    have.extend(more.iter().cloned());
+                    have.sort();
+                    have.dedup();
+                }
             }
         }
     }
@@ -535,6 +578,9 @@ fn gives_frame(
 /// `Return` nodes.
 #[derive(Clone, Copy, Debug)]
 pub struct FnParts<'a> {
+    /// In a closure body: each change and each place that a live reference
+    /// points into across it (`Summary::self_kept`, stage ALIASRUN).
+    pub self_kept: &'a [(PlaceId, PlaceId)],
     /// A call of the body passes on the part `caller_muts` of its callee
     /// (stage R0h fix).
     pub caller_muts: bool,
@@ -579,6 +625,9 @@ pub struct FnParts<'a> {
     /// The nodes of `cap_performs` where an operation can pass on to a
     /// caller (stage R0d, `clause::Handlers::cap_callers`).
     pub cap_callers: &'a [weft_facts::NodeId],
+    /// The nodes that perform an effect only for the row (issue #187,
+    /// `Handlers::row_only_at`): the body does not perform it there.
+    pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
     /// The task handles of the interface that the body joins on each path
     /// (part `joins`, plan stage F18).
     pub joins: &'a [u32],
@@ -634,6 +683,36 @@ fn runs_of(
         let mut args: Vec<IPlace> = r.places.iter().filter_map(|&q| place(q)).collect();
         args.sort();
         args.dedup();
+        // A reference into a local of the body (`IRoot::Frame`) is the
+        // check of the body only: the caller has no place that aliases it.
+        let mut kept: Vec<IPlace> = r
+            .kept
+            .iter()
+            .filter_map(|&q| place(q))
+            .filter(|x| !matches!(x.root, IRoot::Frame))
+            .collect();
+        kept.sort();
+        kept.dedup();
+        let by_arg: Option<Vec<Vec<IPlace>>> = r.by_arg.as_ref().map(|ps| {
+            ps.iter()
+                .map(|q| {
+                    let mut v: Vec<IPlace> = q.iter().filter_map(|&x| place(x)).collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                })
+                .collect()
+        });
+        let held_by_arg: Option<Vec<Vec<IPlace>>> = r.held_by_arg.as_ref().map(|ps| {
+            ps.iter()
+                .map(|q| {
+                    let mut v: Vec<IPlace> = q.iter().filter_map(|&x| place(x)).collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                })
+                .collect()
+        });
         // A value that the body gives to code of a caller (stage R0e fix 3):
         // one argument that two blocks give is a second run of the value.
         let via: Vec<super::summary::Via> = r
@@ -674,9 +753,30 @@ fn runs_of(
             maybe: body.is_none_or(|b| returns_without(b, &blocks)),
             then: false,
             after: r.after.clone(),
-            during: super::summary::Wait::default(),
+            // The tasks of a callee that run while code of a caller runs the
+            // value that the body gives to it (issue #180): the places of a
+            // parameter and of an `rc` group, as `apply_during`.
+            during: {
+                let up = |qs: &[PlaceId]| {
+                    let mut v: Vec<IPlace> = qs
+                        .iter()
+                        .filter_map(|&q| place(q))
+                        .filter(|ip| {
+                            matches!(ip.root, IRoot::Param(_) | IRoot::Held(_) | IRoot::Group(_))
+                        })
+                        .collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                };
+                super::summary::Wait {
+                    writes: up(&r.during.0),
+                    reads: up(&r.during.1),
+                }
+            },
             via_only: r.via_only,
             via,
+            self_via: r.self_via || !r.task,
             // A run in a task runs with the handlers of another stack (plan
             // stage R0z O97B, part 1).
             handled: if r.task || r.in_task {
@@ -684,6 +784,11 @@ fn runs_of(
             } else {
                 r.handled.clone()
             },
+            kept,
+            by_arg,
+            ret_changed: r.ret_changed && !r.result,
+            ret_read: r.ret_read && !r.result,
+            held_by_arg,
         };
         // A second run node of the value runs it again.
         if let Some(x) = out
@@ -1761,6 +1866,28 @@ pub fn closure(
         &|q| closure_place(ir, facts, roots, body, q, true).map(|x| x.0),
         Some(b),
     );
+    // A change through a parameter and a live reference into a capture, or
+    // the reverse (stage ALIASRUN): the body sees them as separate places.
+    let capture = |r: &IRoot| {
+        matches!(
+            r,
+            IRoot::Capture(_) | IRoot::CaptureHeld(_) | IRoot::CaptureDeep(_)
+        )
+    };
+    let param = |r: &IRoot| matches!(r, IRoot::Param(_) | IRoot::Held(_));
+    for &(m, k) in fv.self_kept {
+        let (Some((im, _)), Some((ik, _))) = (
+            closure_place(ir, facts, roots, body, m, true),
+            closure_place(ir, facts, roots, body, k, true),
+        ) else {
+            continue;
+        };
+        if (capture(&im.root) && param(&ik.root)) || (param(&im.root) && capture(&ik.root)) {
+            out.self_kept.push((im, ik));
+        }
+    }
+    out.self_kept.sort();
+    out.self_kept.dedup();
     for r in &mut out.runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }

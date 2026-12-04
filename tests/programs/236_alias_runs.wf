@@ -1,0 +1,74 @@
+// Stage ALIASRUN (Phase R removal): a callee keeps a reference across the
+// run of a function value that the caller gives. The callee sees its
+// parameters as separate places. At the caller two of them can be one
+// place, and the value can change it. Then the reference of the callee is
+// invalid: W0312 at the call. The check uses the references that are live
+// across the run (`Run::kept`) and the places of each position of the run
+// (`Run::by_arg`), so a value that only reads, or a reference that is not
+// live, is clean.
+
+fn y(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) {
+    let a = v.get(0)
+    k(u)
+    print(a)
+}
+
+fn nolive(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) { k(u); print(v.len()) }
+
+fn two(v: &Vec<u64>, u: &Vec<u64>, x: &Vec<u64>, k: fn(&Vec<u64>, &Vec<u64>)) {
+    let a = v.get(0)
+    k(u, x)
+    print(a)
+}
+
+fn in_task(v: &Vec<u64>, u: &Vec<u64>, k: fn(&Vec<u64>)) / async {
+    let a = v.get(0)
+    scope { s => s.spawn(|| k(u)); () }
+    print(a)
+}
+
+// `v` and `u` are one place, and the value clears it.
+fn alias_bad() {
+    let w = [1, 2]
+    y(&w, &w, |r| r.clear())   //~ W0312 old: W0312
+}
+
+// The value only reads.
+fn reader_ok() {
+    let w = [1, 2]
+    y(&w, &w, |r| print(r.len()))
+}
+
+// No reference of `nolive` is live across the run.
+fn nolive_ok() {
+    let w = [1, 2]
+    nolive(&w, &w, |r| r.clear())   //~ old: W0312
+}
+
+// The value clears the place of position 0 (`z`); `v` aliases position 1.
+fn position_ok() {
+    let w = [1, 2]
+    let z = [3]
+    two(&w, &z, &w, |p, q| { print(q.len()); p.clear() })
+}
+
+// The same in a task of the callee.
+fn task_bad() / async {
+    let w = [1, 2]
+    in_task(&w, &w, |r| r.clear())   //~ W0312 old: W0312
+}
+
+// A closure keeps a reference into its capture across a change of its
+// parameter, and the call gives it the captured place.
+fn capture_bad() {
+    let w = Vec.new()
+    w.push(1)
+    let c = |v: &Vec<u64>| { let r = &w[0]; v.push(3); print(r) }
+    c(&w)   //~ W0312 old:
+}
+
+fn main() {
+    reader_ok()
+    nolive_ok()
+    position_ok()
+}

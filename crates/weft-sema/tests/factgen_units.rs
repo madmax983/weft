@@ -389,7 +389,7 @@ fn all_terms() -> Vec<TermKind> {
 /// phase at the end of an abort to a handler.
 #[test]
 fn the_phases_of_each_terminator_follow_ir_6_2() {
-    use Phase::{AbortValue, Exit, FrameEnd, Landing, Main, Post, Ret};
+    use Phase::{AbortValue, Exit, FrameEnd, Landing, Main, Post, PostValue, Ret};
     let mut seen = Vec::new();
     for t in all_terms() {
         let name = nodes::term_name(&t);
@@ -418,7 +418,7 @@ fn the_phases_of_each_terminator_follow_ir_6_2() {
                 assert_eq!(normal, v, "{name}: normal path");
                 (&[Main, Ret], &[Main], &[Main, AbortValue], &[])
             }
-            "handle" => (&[Main, Exit, Post], &[Main], &[Main], &[Landing]),
+            "handle" => (&[Main, Exit, Post, PostValue], &[Main], &[Main], &[Landing]),
             "scope" => (&[Main, Exit, FrameEnd], &[Main], &[Main], &[]),
             "scope wait" => (&[Main], &[Main], &[Main, AbortValue], &[]),
             "assert" => (&[Main], &[Main], &[Main], &[]),
@@ -1237,7 +1237,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // (stage F8d, `docs/ir.md` 6.3).
         // The `Copy` node of a `handle` whose clauses can run more than once
         // (plan stages F15, F16): `Post` runs again after it.
-        "live" | "handle copy" => (&["cfg_edge", "rebound_at"], &[]),
+        // `PostValue` of a `handle` (issue #198): its value binds again after
+        // the code of the clauses after `resume`.
+        "live" | "handle copy" | "handle post value" => (&["cfg_edge", "rebound_at"], &[]),
         // A `once` closure that one call gets two times (`once_twice`): the
         // first node moves it, and the second one uses it (issue #136).
         "moved twice" => (&["cfg_edge", "moved_at", "uses"], &[]),
@@ -2477,7 +2479,6 @@ fn a_reference_into_a_local_behind_a_reference_parameter_is_w0204() {
     let a = analyze_source(
         src,
         Options {
-            facts: weft_sema::FactGen::Ir,
             ir_groups: weft_sema::Groups::of(weft_sema::Group::A),
             ..Options::default()
         },
@@ -3153,7 +3154,6 @@ fn main() {}
 /// The options of the `ir` pipeline with the groups A to D on.
 fn abcd() -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABCD").unwrap_or(weft_sema::Groups::NONE),
         ..Options::default()
     }
@@ -3257,16 +3257,10 @@ fn the_components_of_the_fact_oracle_have_the_facts_of_the_checker() {
     let mut bad = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).expect("read");
-        let ir_opts = Options {
-            facts: weft_sema::FactGen::Ir,
-            ..Options::default()
-        };
+        let ir_opts = Options::default();
         // The old pipeline, named: the default is the `ir` pipeline from
         // plan stage C3.
-        let old_opts = Options {
-            facts: weft_sema::FactGen::Old,
-            ..Options::default()
-        };
+        let old_opts = Options::default();
         let (Ok(old), Ok(ir)) = (
             analyze_source(&src, old_opts),
             analyze_source(&src, ir_opts),
@@ -3324,7 +3318,6 @@ fn the_components_of_the_fact_oracle_have_the_facts_of_the_checker() {
 /// default groups from stage F13).
 fn abc() -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABC").unwrap_or(weft_sema::Groups::NONE),
         ..Options::default()
     }
@@ -3550,7 +3543,6 @@ fn a_multi_resume_runs_the_code_after_the_perform_again_from_copied_frames() {
 /// F18: group E is a preview).
 fn abcde() -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("ABCDE").unwrap_or(weft_sema::Groups::NONE),
         ..Options::default()
     }

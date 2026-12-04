@@ -21,6 +21,16 @@ pub mod lifecycle;
 pub mod tasks;
 #[path = "../../../crates/weft-verified/src/window.rs"]
 pub mod window;
+#[path = "../../../crates/weft-verified/src/factgen.rs"]
+pub mod factgen;
+#[path = "../../../crates/weft-verified/src/ir_wf.rs"]
+pub mod ir_wf;
+#[path = "../../../crates/weft-verified/src/ir_cells.rs"]
+pub mod ir_cells;
+#[path = "../../../crates/weft-verified/src/ir_temps.rs"]
+pub mod ir_temps;
+#[path = "../../../crates/weft-verified/src/ir_embed.rs"]
+pub mod ir_embed;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG) and B3
 // (layout, its soundness proof and its examples). Source:
@@ -48,6 +58,8 @@ pub mod effects_model;
 pub mod places_link;
 /// L2: `propagate` and the B1 CFG checker.
 pub mod dataflow_link;
+/// L2-IR: the embedding of the reference facts of an IR body.
+pub mod embed_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
 /// Vacuity guards and gap witnesses.

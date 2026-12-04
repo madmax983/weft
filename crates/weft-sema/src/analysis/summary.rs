@@ -266,12 +266,51 @@ pub struct Run {
     /// (with `via_only`): a caller that knows these values counts how many
     /// times their summaries run the argument (W0502 for a `once` value).
     pub via: Vec<Via>,
+    /// True if each run of the value as a task comes from a run that gives
+    /// the value to code of the same value as an argument (issue #165): the
+    /// worst way of that code (`via_only` with each `via` entry the value
+    /// itself), or a task of a callee whose run of the value has
+    /// `self_via` too. A recursive callee has it: `fn y(f: fn(fn())) { f(||
+    /// y(f)) }`. A caller that knows each value of the value, where no one
+    /// of them runs an argument as a task or keeps it, runs the value as
+    /// plain code. A must part: the join keeps it only if both runs have it.
+    /// A run with no task has it.
+    pub self_via: bool,
     /// The identities of the effects that a local handler of the body
     /// serves around each run of the value (plan stage R0z O97B, part 1). A
     /// function item, or code of a caller that is an item, performs such an
     /// effect to that handler, not to a handler of a caller. A must part:
     /// the join keeps the effects that both runs have.
     pub handled: std::collections::BTreeSet<String>,
+    /// The interface places that a reference of the body keeps across a run
+    /// node of the value: the reference is live before the node and the
+    /// body uses it after the node (stage ALIASRUN, Phase R removal). A
+    /// caller that gives a value that changes such a place (through a place
+    /// that the body gives to the run, which can alias one of these places
+    /// at the caller) makes the reference of the body invalid (W0312 at the
+    /// run node of the caller).
+    pub kept: Vec<IPlace>,
+    /// The interface places of each position of the run, if the body gives
+    /// the same number of arguments at each run node (stage ALIASRUN).
+    /// `args` is the union of them. A caller uses them to find which
+    /// position a change of the value goes through. `None` means the
+    /// positions are not known: each change can go through each position.
+    pub by_arg: Option<Vec<Vec<IPlace>>>,
+    /// The body changes a place that a result of the run points into (a
+    /// result that holds a reference, issue #156). The body does not know
+    /// that place: it is a place of the value. A caller changes the places
+    /// that each value that it gives for the run gives back.
+    pub ret_changed: bool,
+    /// The body reads a place that a result of the run points into (issue
+    /// #156). A caller reads the places that its values give back.
+    pub ret_read: bool,
+    /// The interface places behind each position of the run (issue #157):
+    /// what the references in the argument point into, at each level. It is
+    /// `Held(i)` of the value for position `i`. A body can give a local that
+    /// holds references into a parameter (`f(&[u])`): the local is no
+    /// interface place, but these places are. `None` if the body gives other
+    /// numbers of arguments at its run nodes.
+    pub held_by_arg: Option<Vec<Vec<IPlace>>>,
 }
 
 /// A run of a value of the interface that gets another value of the
@@ -543,6 +582,12 @@ pub struct Summary {
     pub lends: Vec<IPlace>,
     /// The operations that the body performs.
     pub performs: BTreeSet<Perform>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// are only in the row (issue #187): a closure that the body gives back
+    /// or stores performs them when it runs, and the body does not. A call
+    /// of the function gives them to the row of the caller, but runs no
+    /// clause of them and cannot abort through them.
+    pub row_only: BTreeSet<String>,
     /// The ways the body can abort.
     pub aborts: BTreeSet<Abort>,
     /// The body can resume a `multi` continuation more than once.
@@ -642,6 +687,12 @@ pub struct Summary {
     /// (plan stage F15): a local clause that a call runs can get a
     /// reference into the callee frame (`clause::given`).
     pub gives_frame: bool,
+    /// The interface places that the references in the frame of the body
+    /// can point into, where a run of a value of the interface gets a
+    /// place of the frame (issue #171: `let s = [u]; f(&s)`). A run node
+    /// gives them to its frame root: a value that gets the frame reaches
+    /// them through it (`transfer::held_at`).
+    pub frame_held: Vec<IPlace>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller ([`RowRefs`]).
     pub row_refs: RowRefs,
@@ -678,6 +729,14 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
+    /// A closure body only (stage ALIASRUN): each pair of a place that the
+    /// body changes and a place that a reference of the body points into
+    /// while it is live across that change, with roots that the body sees
+    /// as separate (a capture and a parameter). A caller can give the
+    /// closure a parameter that aliases its capture: then the change can
+    /// make the reference invalid. A node that runs the closure checks each
+    /// pair with its σ (W0312).
+    pub self_kept: Vec<(IPlace, IPlace)>,
     /// The results of runs of values of the interface that the body holds
     /// across code of a caller, where the result type names a type
     /// parameter (plan stage R0z GENERIC, gret). The body gives no error for

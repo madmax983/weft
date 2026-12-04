@@ -106,8 +106,9 @@ source ──parse──► AST (an ExprId on each expression)
        ──compile_ir──► stack code ──► machine (frames, effects, unwinder, scheduler)
 ```
 
-During the migration the old pipeline runs next to the new one
-(`--facts=old|ir|both`, `--engine=ast|ir`). Section 8 and `plan.md` give the details.
+During the migration the old pipeline ran next to the new one (`--facts=old|ir|both`,
+`--engine=ast|ir`). Plan stage R3 removed `--facts`, and plan stage R4 removed the AST
+engine and `--engine`. Section 8 and `plan.md` give the details.
 
 ### 1.4 Where the code goes
 
@@ -121,7 +122,7 @@ During the migration the old pipeline runs next to the new one
 | `crates/weft-sema/src/factgen/` (new) | nodes and phases, roots and α, variables, templates, frames (splices, cleanup copies, re-entry), `RELS`, the Rust checks (W0313, W0314, W0204 stores), the reference-fragment kernel |
 | `crates/weft-interp/src/compile_ir.rs` (new) | IR to the stack code of today; landing pads |
 | `crates/weft-gate` (new, not published) | the diff gate, the oracle cache, the ledger, the claims test, the sweeps |
-| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed at the end (stages R3, R4 of the plan) |
+| `crates/weft-sema/src/body/`, `infer.rs` re-lowering, `crates/weft-interp/src/compile.rs` | removed at the end (stages R3, R4 of the plan; R4 removed `compile.rs`) |
 
 ### 1.5 Principles
 
@@ -252,8 +253,7 @@ budget), W0504 (a clause of `Fail.fail` resumes), the into-plain-data form of W0
 `fip` checks (W1001 to W1004) and the struct-declaration form of W0605. They read types
 and the syntax tree, not places or flow. ADR 0002 lists them already.
 
-Until stage R2 of the plan, the old lowering is the `typeck`. In `--facts=ir` mode the
-pipeline keeps only these diagnostics of the old lowering. It drops each other
+The old lowering is the `typeck`. The pipeline keeps only these diagnostics of the old lowering. It drops each other
 diagnostic of the old lowering (W0204, W0313, W0314, W0315, W0701, W0704, W0707)
 and its facts, and the IR pipeline gives its own (5.36, 6.8, 6.9). W0303 stays a
 diagnostic of the old lowering: a body with W0303 gets no IR (5.36).
@@ -333,6 +333,8 @@ pub struct Program {
     pub dispatches: Vec<Dispatch>,  // the dispatches of the fact generator (6.1, plan stage R0z Z6)
     pub resume_runs: Vec<ResumeRun>, // the runtime resume nodes of the fact generator (6.1, plan stage R0z Z4b)
     pub resume_handles: Vec<ResumeHandle>, // the handled bodies with a resume point of a clause (6.1, plan stage R0z Z4 Part B)
+    pub unrun: Vec<ClosureId>,      // the closures that no code runs (6.1, plan stage R0z C16)
+    pub copied_calls: Vec<CopiedCall>, // the calls that got a copy of the callee (6.1, issues #166 and #170)
 }
 /// A test block: its name (the interpreter runs tests by name) and its body.
 pub struct TestDecl { pub name: String, pub body: BodyId }
@@ -3200,6 +3202,39 @@ As built (plan stage R0z C16, the copies of the closure runs; `factgen/instantia
   closure that never runs ran"); else it does nothing. The mutation
   `RunOptions::closures_never_run` marks each closure that runs, and the trap fails.
 
+#### The alias check of a copied call (issues #166 and #170)
+
+A copy of a function item at a call (`What::Fn`) replaces the `Call` terminator with a
+`Goto` to the entry of the copy. The callee is a unit of its own: it sees its parameters
+as separate places, so the call must keep its check of the arguments against the callee
+(W0312, `call_arg` and `call_mut`). Before the fix the copy lost this check, in each view
+with copies (the view of main and the part view of Z6 Part C).
+
+- `copy_code` adds a record `weft_ir::CopiedCall` (`Program::copied_calls`) with the body,
+  the block and the old `Call` terminator. It adds no record for a call in the code of
+  another copy (a block of `Inst::sites` or a body of `Inst::body_sites`): that call is a
+  call of the copied callee, and the facts of that callee check it with its own places.
+- The fact generator gives the `Goto` of the record the alias check of the call
+  (`templates::copied_call`, `apply::copied_alias`): σ of the callee at the state before
+  the `Goto`, then the `call_arg` and `call_mut` facts that `apply::main` gives with
+  `RunKind::Item`, and no other fact. The node keeps the name of the callee
+  (`nodes::callee_names`), so W0312 names it.
+- Issue #170: a copy of a closure body at a run of a closure value (`What::Closure`) gets
+  a record too, with `CopiedCall::closure`. σ is that of a run of the closure
+  (`apply::closure_sigma`), with the summary of the closure: W0312 compares the arguments
+  of the run and the places that the closure changes, also through a capture.
+- The gaps after #185: a closure copy whose value can be more than one closure
+  (`RunPlan::also`, a heap slot) gets a record too, with the other closures in
+  `CopiedCall::also`: the check compares the arguments with each closure. A copy that
+  moves a `once` value first gets a record with `CopiedCall::value`, the local that holds
+  the value at the `Goto`: σ reads the captures there. Each arm of a dispatch is a closure
+  copy, so it gets a record of its own.
+- Limits: a closure that captures a continuation (the copies of `instantiate_kont`) gets
+  no record: its σ needs the facts of the clause, and the view would stop. The probes of
+  this form keep W0312 from the facts of the clause body. A callee with no summary in the
+  view (`Summaries::get` fails), or a σ that the view cannot make, gets no check, as
+  before.
+
 ### 6.2 Nodes and phases
 
 Each statement is one node. Each terminator is one node (phase `Main`), and some
@@ -3220,7 +3255,7 @@ pub struct NodeKey {
 | `Call`, `Resume` | `Main` → `Ret` → `FrameEnd` → next | `Main` → [`AbortValue(d)` if `d` is a local handler whose clause gives a value] → `FrameEnd(d)` → the cleanup copy for `d` |
 | `Perform` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)`] → the cleanup copy for `d` |
 | `Join`, `Fork` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
-| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next |
+| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → `PostValue` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next |
 | `Scope` | `Main` → (the spliced scope body) → `Exit` → `FrameEnd` → next | through the chain of the scope body to the cleanup copy of the `Scope` |
 | `ScopeWait` | `Main` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler] → the cleanup copy for `d` |
 | `Assert` | `Main` → next | `Main` → the cleanup copy past the function (a failed `assert` ends the task, `abort_task`) |
@@ -3622,6 +3657,12 @@ aggregate emits `uses` and `reads_at` of the variable and no reference.
   `empty_at` only if all of them are empty (V073).
 - `Handle` `Post`: `apply` of the post part of each clause of `h` (6.7), with σ of the
   performs that ran it; then `scope_end(K(h), n)`.
+- `Handle` `PostValue` (issue #198; probes `tests/gate/probes/fixes/issue198/`): the
+  `rebound_at` of `Exit` again, for each variable that is not linear. A clause that
+  resumes gives the value of the `handle` at its end, after its code after `resume`. So a
+  change at `Post` does not reach `dest`. The facts of the clause check that value at the
+  end of the clause (the variable `clause value`, and the variable of `resume`). Without
+  a clause run, `Post` changes nothing.
 - `Handle` `Landing`: `scope_end(K(h), n)`.
 - `Scope` `Main`: `rebound_at` and `points_into` of the scope capability (RR4, V134);
   `performs_at` or `escapes_at` of `Async`; `may_abort`.
@@ -3938,6 +3979,15 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   a value of the code runs the argument so (`transfer::via_code_twice`). So
   `mid(|x| x(), f)` with `fn mid(g: fn(fn()), f: fn()) { g(f) }` is clean, and a `g` that
   spawns `x` two times is W0405.
+- A recursive callee can give a value to the code of the same value: `fn y(f: fn(fn()))
+  { f(|| y(f)) }`. The body runs `f` itself too, so the run is not `via_only`, but each
+  task of it comes from the code of `f` (`Run::self_via`, issue #165; a task of a callee
+  slot keeps it only for the value of the slot itself). A run node that knows each value
+  of `f`, where no value runs a parameter as a task, runs it while a task of its own
+  runs, gives back or keeps a function value, or starts a task, runs `f` as plain code
+  (`transfer::self_plain`). Its count is the count of its own run nodes and of that code
+  (`Run::direct_seq`, `transfer::via_total`). So `y(2, |g| g())` in a handled body of a
+  local `Async` handler is no task and has no W0314 (rule C).
 - A run as a task at depth > 0 of a value that the run node does not know (`Unknown`, a
   parameter of a value of a callee) is no fallback (E7 of R0e fix 2 stays for a known
   value): the callee gives that value to code of a caller, so its own run of the value is
@@ -4116,8 +4166,9 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
 - As built (plan stage R0z C10): the self form (`analysis::reentry`). Only one form of
   part 4 has no note: a function item `Y` gives the code of its parameter `i` a closure
   `g`, and `g` calls `Y` again with the same value (`transfer::apply_value`, branch
-  `Param(i)`; `reentry::self_code`). The conditions: the program has no `handle`
-  (R-SELF-NOHANDLER) and no `once` closure (R-SELF-ONCE: the facts do not bound the
+  `Param(i)`; `reentry::self_code`). The conditions: no handler of the program can resume
+  more than once, and the bodies of `Y` have no `handle` (R-SELF-NOHANDLER; before issue
+  #165 the program had to have no `handle`) and the program has no `once` closure (R-SELF-ONCE: the facts do not bound the
   runs of a `once` value in each form, so the form of two levels of issue #78 elsewhere
   in the program keeps the pending note and the W0502 of main; stage ONCE, which counts
   the runs of each value, can remove the condition); the node is in the root body of `Y`, not in a cycle (R-SELF-ROOT);
@@ -4138,7 +4189,14 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   - The use side (`reentry::reentry_args`, in `transfer::call_out`): a call of `Y` is the
     self call of a closure of a self form that a node of the same fixpoint found (rule A),
     or argument `i` reaches only inert values (rule B); else it notes `NESTED_TASK_RUN`
-    (R-SELF-VALUE). An inert value (`reentry::inert_value`, fail-closed) is a closure with
+    (R-SELF-VALUE). In a program with a `handle`, rule B is rule P (issue #165,
+    `reentry::plain_value`): each value runs as plain code at the node. The run of `i` in
+    the summary of `Y` is no task, or `Run::self_via` with no `Run::after`; the value is a
+    closure that is not `once` and holds no continuation, or a function item with a body and
+    no `reentry`; its summary runs its arguments as plain code (`transfer::plain_code`),
+    resumes at most once and runs only code that it knows. So no task runs in the
+    recursion, and a clause of a handler runs on the task of the call, which the facts of
+    the caller check as for each plain run (`fixes/r0zrm-nohandler`). An inert value (`reentry::inert_value`, fail-closed) is a closure with
     no capture (in each mode) that is not `once`, or a function item with a body and no
     `reentry`, whose summary changes, lends, puts, stores, rebinds and moves nothing, starts
     no task in a scope of a maker, performs only `Async`, waits at none, resumes at most
@@ -4333,6 +4391,75 @@ As built (stage RCODE-P1, issue #101): the instantiated facts of a closure body 
   the values of its `Run::via` entries. The run node of the parameter then applies those
   values. A closure body that records a seed for a closure that was already emitted makes
   the program pending (R-SEED-ORDER). The summaries come from the emit with no seed.
+
+As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i2/`,
+  corpus `tests/programs/235_issue78_item2.wf`):
+
+- S-via with captures. A closure with captures that is one argument of one call gets an
+  S-via seed too, if it is plain (as for S-direct) and no capture comes from a local that
+  gets more than one value (`seeds::sites`). Its facts start from the join of the states
+  of the maker, as with no seed, so the seed adds only the run of the value at the run
+  node of the parameter. `mid(|x| { let r = &w[0]; x(); print(r) }, || w.push(3))`
+  (`fo12`) is W0301 in scope. For S-via, a capture from a local of plain data (no
+  reference and no function value in its type, and a component that is not generic)
+  that gets a new value does not count: such a local keeps its places
+  (`seeds::plain_data`). The one use of the closure can also go through a copy into an
+  operand temporary (`let c = |x| ..; mid(c, || ..)`). The plain-data test comes
+  before the upvar test, so a maker that is a scope body (the capture is an upvar local
+  there) gets the seed too.
+- S-multi (`seeds::Sites::multi`). A closure with more than one use, each one the callee
+  of a call or one argument of a call, also through an upvar local of a body inside the
+  maker (`scope { s => c(f) }`; `seeds::all_uses`), gets seeds from each run site (the
+  S-direct arm of `apply_value`) and each `via` entry (the S-via rule for captures). Its
+  facts start from the join of the states of the maker, as S-via, so the run node of the
+  parameter applies the join of the values of each site
+  (`tests/gate/probes/fixes/r0zrm-78i2b/`). Only a closure with at most one parameter
+  that can hold a function value is S-multi: with two, the join pairs values that no one
+  site gives together (a false W0405 of the review), unless the closure has one use
+  left after the site copies (below). A site in a clause body or in a nested closure
+  body gives no value to the seed; the parameter keeps its interface value, so that run
+  stays code of a caller, as on main (a gap).
+- Site copies (issue #175; probes `tests/gate/probes/fixes/r0zrm-175/`). A closure with
+  two or more parameters that can hold function values and more than one use, with at
+  least one use that is the callee of a call in the maker (`seeds::site_closures`), gets
+  a copy of its body at each run (`instantiate::instantiate_sites`): a static copy (as
+  R0k-a2) at a run in the maker, and a copy region (as R0k-b1', with its extent and
+  agreement rules) at a run in a scope body or a handled body inside the maker. No
+  served operation is needed. The copy binds the parameters to the operands of that
+  run, so the facts see the values of each run apart. The fact generator takes the
+  program with the copies only if its facts are full (`factgen::site_view`), and `run`,
+  `components_built` and `reasons` make the same choice, so the fact oracle runs that
+  program. A use that gets no copy (one argument of a call) stays. If it is the one use
+  left, it gets an S-via or an S-multi seed: with one use, the join is the values of that
+  use. The callee temporary of a copied call keeps its copy and a `Mention` and has no
+  use, so `seeds::uses_in` lets it pass. A diagnostic in the copied code points into the
+  closure body, not at the call.
+- Argument splits (issue #184; probes `tests/gate/probes/fixes/issue184/`). Two or more
+  uses that are arguments of calls (`mid(c, f); mid(c, g)`) get no copy, and the S-multi
+  seed would pair values that no one call gives. `seeds::split_arg_uses` gives each
+  argument use but one (each one if a use is a run, which gets a site copy) a new
+  closure: a copy of the declaration and of the body, made again at the use from the
+  operands of the literal (`&x` again, or a copy). Then each closure has one use and
+  gets an S-via seed with the values of its one call. The use still copies the old
+  value into a callee temporary that nothing uses, so a stale capture is still a use
+  there. Only a plain closure with no body inside it, and only `ByRef` and `Cap`
+  captures. `factgen::site_view` takes the split program (with its site copies) only if
+  its facts are full.
+- Copies into a user local (issue #205; probes `tests/gate/probes/fixes/issue205/`). A
+  user local whose one write is a copy of the closure local (`let d = c`, also a chain
+  `let e = d`) is an alias: `seeds::uses_from` counts its uses as uses of the closure.
+  The site copies, the seeds and the argument splits (`split_plan` reads the alias at
+  the use) then see each use. An alias with an upvar local, a copy region, or a second
+  write gives no seed, as before.
+- The upvar test of the seeds (`seeds::upvar_names`) looks only at the bodies whose parent
+  is the maker. An upvar local is the cell of a local of the parent body, so a body
+  deeper in the maker names the local through a body with the maker as parent. Before,
+  an upvar local of another function with the same local id took the seed away.
+- A value that a callee runs as a task and also as plain code (`Run::task` with a
+  `Run::during`). A caller applies such a run at the task nodes of the call only, so
+  `during_check` did not see the part `during`. `summarize::apply_during` now also adds
+  the places of `during` to `Run::how` of such a run: the value runs while the tasks
+  change or read them (`t = s.spawn(|| f()); t.join(); s.spawn(|| v.clear()); f()`).
 
 As built (plan stage R0g: continuations and capabilities in closures):
 
@@ -6518,6 +6645,17 @@ the interpreter read them; W0701 comes from them, with the text of the old lower
 `weft-gate sigdiff` compares them with the old ones on each program in scope; each
 difference needs a ledger entry of class `sig`.
 
+Issue #187: an effect that a body has in its row only because a closure that it gives
+back or stores performs it (`summarize::made_effects`) is a row-only effect
+(`Inferred::performed`, `Summary::row_only`). The row and `to_effect_sig` keep it. But a
+call of the function does not perform it: the summary has no abort and no `multi` for
+it, and lends no place for it. At the call node `apply::main` gives `escapes_at` for the
+row, and notes the node in `Handlers::row_only_at`. A local handler of the effect
+handles it there for the row (`handlers::row_only_handled` removes the `escapes_at`), but
+no clause runs at the node: the run node of the closure runs the clause. The summary of
+the caller does not count such a node as a perform, so the effect stays row-only through
+a function that gives the closure on.
+
 As built (plan stage R0i, part a): the `ir` pipeline reads no part of the old inference
 and no fact of the old lowering, but the exports of a body with no IR
 (`factgen::exports::copy_old`, plan stage R4). The parts:
@@ -7205,7 +7343,8 @@ versions, one group for each variable), `bound_before_use` (A6), `no_gen_kill` (
 The interpreter keeps `machine/` (frames, handlers, continuations, the unwinder, the
 scheduler, the oracle). A new module `crates/weft-interp/src/compile_ir.rs` translates
 each body to one `Code` unit of the stack code of today. It replaces `compile.rs` (1 544
-lines) at the end of the migration.
+lines) at the end of the migration. Plan stage R4 removed `compile.rs`: see "As built
+(R4)" at the end of this section.
 
 | IR | Stack code |
 | --- | --- |
@@ -7413,11 +7552,24 @@ As built (plan stage I4, tasks, `sim.run` and `with_timeout`):
   checker rejects each of them, so their verdict does not depend on the
   engine; with the fallback, `weft run --unchecked --engine=ir` and the
   engine differential (plan stage I5) still run them, and they show as
-  "fallback", not as a difference.
+  "fallback", not as a difference. Plan stage R4 changed this decision: see
+  "As built (R4)".
 - The preemption points of the scheduler are the same (`BackEdge`), but the
   IR engine runs more ops between them, so a quantum ends at another point.
   The output of a program whose output does not depend on the schedule is the
   same; the trace (`Run`, `Preempt`, `Steal`) can be different.
+
+**As built (R4).** Plan stage R4 removed `crates/weft-interp/src/compile.rs`,
+`Engine` (`Engine::Ast`), `RunOptions::engine`, `RunOutcome::fallback` and the
+`--engine` option of `weft run` and `weft test`. The interpreter compiles only the IR.
+The IR compiler gives `compile_ir::NoIr` for a program with a body that has no IR (a
+type error, an error in a declaration, W0303); then the program does not run, and the
+run gives the error kind `ErrorKind::NoIr` ("not run: the program has no IR: ...").
+`run_tests` and `run_analysis_tests` give this error before a test runs. The checker
+rejects each of these programs, so no program that `weft check` accepts changes. The
+oracle of the gate gives such a program the verdict `not-runnable`. The span-keyed
+exports `FnFacts::by_value`, `arg_order` and `int_ops` have no user in the interpreter
+now; plan stage R3 removes them with `body/`.
 
 ### 8.2 Landing pads
 
@@ -7525,7 +7677,7 @@ Each one has a unit test in `crates/weft-interp/tests/semantics.rs`.
 | --- | --- | --- |
 | D0 types | T3, R2 | the THIR tables against the types of the old lowering (T3: no inference variable, each callee resolved; R2: standalone `typeck` against the recorded tables) |
 | D1 exports | I5 | the capture modes of the IR against `FnFacts::by_value` (expected differences: rule CAPTURE), the argument order against `arg_order`, the integer types against `int_ops` |
-| engine differential | I5 to R4 | `--engine=ast` and `--engine=ir` on each program with `main` or tests, with `--oracle`, the six configurations of the harness (seeds and workers (1,1), (2,4), (3,2), (7,4), (11,1), (42,3)): the output, the exit status, the kind and line of each fault. Each difference must be in the ledger (choice A, loop temporaries, unwind order, captures) |
+| engine differential (removed at R4) | I5 to R4 | `--engine=ast` and `--engine=ir` on each program with `main` or tests, with `--oracle`, the six configurations of the harness (seeds and workers (1,1), (2,4), (3,2), (7,4), (11,1), (42,3)): the output, the exit status, the kind and line of each fault. Each difference must be in the ledger (choice A, loop temporaries, unwind order, captures) |
 | trace conformance (A1) | F9 on | with `--ir-trace`, the machine records the IR location of each step. A checker tests that each two steps of one frame follow a `cfg_edge` of the facts of the component, also a splice, an abort path (the copy for the destination that the run took) and a re-entry |
 | fact oracle (B6 hypotheses on runs) | F9 on | the machine maps each cell to a fact root (a slot to the root of its local; a slot of a frame that the component does not hold to `F(n)`, `K(h)`, `R(n)` or the caller root; a heap cell to the place on its ownership path; an `Rc` object to its group root). At each step: each free of a cell has `frees_at` at the node for a covering place (C4); each pointer that a used variable holds is inside a place of `points_into` of the variable (C1); each read and write of a cell has `reads_at` or `mutates_at`, `lends_mut` or a footprint at the node (C5, F4); each move has `moved_at` or `moved_part` (D1); each suspension with a live linear value in a frame that the abort can unwind has `may_abort` (D4) |
 | summary oracle (A3) | F13 on | at each call of a body, the machine records the cells that the body changes, frees and reads, and the pointers in its result; a checker maps them through σ of the run node and tests that each one is inside the applied summary |
@@ -7565,6 +7717,12 @@ Stage F8e adds `variant-place`: the AST engine faults at each payload place of a
 variant (`e.A`, `o.Some`), and the IR engine reads the payload (8.1).
 From stage I5 the gate classifies the programs with the oracle of the `ir` engine
 (`tests/gate/oracle-ir.tsv`).
+
+**As built (R4).** Plan stage R4 removed the AST engine, so the engine differential
+(`weft-gate engines`, `engines.rs`), its ledger class `engine` (29 entries) and the
+cache `tests/gate/oracle-ast.tsv` are gone. The oracle cache has no engine column now
+(`hash`, `interp`, `verdict`, `detail`, `path`). A program with a body that has no IR
+is `not-runnable` in the cache.
 
 **As built (F8e): references into an enum payload.** The payload of an enum value is in
 place, as the fields of a struct are, but its layout depends on the variant. So the oracle
@@ -8224,6 +8382,12 @@ this order.
   change (OL-NR-flow, OL-R2b-holds, V069, R3RT10). They must keep the `Copy` rule of 6.5:
   a re-entry rebinds a version only if all its places are in the copied frames (J4; the
   MIR `Recopy` broke it).
+  As built (track P stage P1, part 1): only a whole `&T` `User` local that is not
+  linear, `once` or `uniq`, that no closure captures and that has no cell gets versions.
+  A use uses the versions that reach it on the CFG; if none reaches it, all versions
+  count. More than 8 versions of one local fold into one. The J3 variant
+  `resume; u.clear(); &u[0]` stays a false positive: the `handle post` node has the
+  effects of the clause with no order.
 - **The verified kernel** (MIR 7.5): the templates of the reference fragment (`Borrow`,
   `Child`, `Copy`, `Read`, `Write`, `Call`, `MkClosure`, `Invoke`, `Alloc`, `Free`) move
   into `crates/weft-verified/src/factgen.rs`. The fact generator calls them; the link

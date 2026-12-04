@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use weft_cli::package::{Package, Profile, SyntaxError};
-use weft_sema::{FactGen, Groups};
+use weft_sema::Groups;
 
 use crate::digest;
 use crate::manifest::Entry;
@@ -39,13 +39,18 @@ pub const LIMIT: Duration = Duration::from_secs(60);
 /// The work of a pool: the outcome of one entry.
 pub type Work = pool::Work<Outcome>;
 
-/// The pipeline that makes the facts (`--facts`).
+/// The pipeline of a record.
+///
+/// Plan stage R3 removed the old pipeline. An `old` record comes from a
+/// committed baseline (`crate::baseline`), or it is a copy of the `ir`
+/// record. A check always runs the `ir` pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pipeline {
-    /// The fact generator of `crates/weft-sema/src/body/`.
+    /// The old pipeline (the facts of the old lowering, which plan stage R3
+    /// removed), as the baseline holds it.
     Old,
-    /// The fact generator of the IR (`crates/weft-sema/src/factgen/`) for a
-    /// program in scope (plan §2.6), else the old one.
+    /// The fact generator of the IR (`crates/weft-sema/src/factgen/`). It
+    /// refuses a program out of scope (W0708).
     Ir,
 }
 
@@ -59,19 +64,11 @@ impl Pipeline {
         }
     }
 
-    /// The name, as `--facts` takes it.
+    /// The name, as a record holds it.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Old => "old",
             Self::Ir => "ir",
-        }
-    }
-
-    /// The fact pipeline of the analysis.
-    const fn fact_gen(self) -> FactGen {
-        match self {
-            Self::Old => FactGen::Old,
-            Self::Ir => FactGen::Ir,
         }
     }
 }
@@ -241,8 +238,9 @@ fn without_base(base: &Path, text: &str) -> String {
     text.replace(&dir, "")
 }
 
-/// Checks the program `entry` below `base` with `pipeline`, on this thread,
-/// with the construct groups of the default options.
+/// Checks the program `entry` below `base` with the `ir` pipeline, on this
+/// thread, with the construct groups of the default options. The record has
+/// the name of `pipeline`.
 ///
 /// A panic of the pipeline continues in the caller: [`run_pool`] catches it.
 pub fn check(base: &Path, entry: &Entry, pipeline: Pipeline) -> Outcome {
@@ -254,14 +252,15 @@ pub fn check(base: &Path, entry: &Entry, pipeline: Pipeline) -> Outcome {
     )
 }
 
-/// Checks the program `entry` below `base` with `pipeline` and the construct
-/// groups `groups` of the `ir` pipeline, on this thread.
+/// Checks the program `entry` below `base` with the `ir` pipeline and the
+/// construct groups `groups`, on this thread. The record has the name of
+/// `pipeline`.
 ///
 /// A panic of the pipeline continues in the caller: [`run_pool`] catches it.
 pub fn check_with(base: &Path, entry: &Entry, pipeline: Pipeline, groups: Groups) -> Outcome {
     let start = Instant::now();
     let path = base.join(&entry.path);
-    let checked = weft_cli::check_path_with(&path, Profile::default(), pipeline.fact_gen(), groups);
+    let checked = weft_cli::check_path_with(&path, Profile::default(), groups);
     let mut o = outcome(base, entry, pipeline, checked.as_ref().map(|(p, c)| (p, c)));
     o.record.ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     o
@@ -270,54 +269,44 @@ pub fn check_with(base: &Path, entry: &Entry, pipeline: Pipeline, groups: Groups
 /// The records of one program with both pipelines ([`check_both`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Both {
-    /// The outcome of the `old` pipeline.
+    /// The `old` record: a copy of the `ir` record with the name `old`, or
+    /// (in `crate::report`) the record of a committed baseline.
     pub old: Outcome,
-    /// The outcome of the `ir` pipeline: the `old` result for a program out of
-    /// scope.
+    /// The outcome of the `ir` pipeline.
     pub ir: Outcome,
-    /// True if the program is in scope (plan §2.6).
+    /// True if the program is in scope (plan §2.6): the `ir` pipeline does
+    /// not refuse it (W0708).
     pub in_scope: bool,
     /// The construct groups that the program uses (plan §2.6). Empty for a
     /// program that the analysis does not reach.
     pub used: Groups,
 }
 
-/// Checks the program `entry` below `base` with both pipelines in one
-/// analysis (`--facts=both`), with the construct groups `groups`.
+/// Checks the program `entry` below `base` with the `ir` pipeline and the
+/// construct groups `groups`. The `old` record is a copy of the `ir` record
+/// (plan stage R3 removed the old pipeline).
 ///
 /// A panic of the pipeline continues in the caller.
 pub fn check_both(base: &Path, entry: &Entry, groups: Groups) -> Both {
     let start = Instant::now();
     let path = base.join(&entry.path);
-    let checked = weft_cli::check_path_with(&path, Profile::default(), FactGen::Both, groups);
+    let checked = weft_cli::check_path_with(&path, Profile::default(), groups);
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let ir_side = checked
-        .as_ref()
-        .ok()
-        .and_then(|(p, c)| c.ir.as_deref().map(|ir| (p, ir)));
-    let in_scope = ir_side.is_some();
+    let in_scope = checked.as_ref().is_ok_and(|(_, c)| !c.refused());
     let used = checked
         .as_ref()
         .ok()
         .and_then(|(_, c)| c.analysis.ir_scope.as_ref())
         .map_or(Groups::NONE, |s| s.used);
-    let mut ir = match ir_side {
-        Some((p, c)) => outcome(base, entry, Pipeline::Ir, Ok((p, c))),
-        None => outcome(
-            base,
-            entry,
-            Pipeline::Ir,
-            checked.as_ref().map(|(p, c)| (p, c)),
-        ),
-    };
-    let mut old = outcome(
+    let mut ir = outcome(
         base,
         entry,
-        Pipeline::Old,
+        Pipeline::Ir,
         checked.as_ref().map(|(p, c)| (p, c)),
     );
-    old.record.ms = ms;
     ir.record.ms = ms;
+    let mut old = ir.clone();
+    old.record.pipeline = Pipeline::Old.name().to_string();
     Both {
         old,
         ir,

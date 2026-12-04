@@ -9,8 +9,8 @@ use weft_syntax::diag::Code;
 use anyhow::{bail, Context, Result};
 use weft_check::{agreement, bridge, check_analysis, codes, Checked};
 use weft_datalog::{evaluate, parse_program_named, EvalOptions};
-use weft_interp::{Engine, RunOptions, RuntimeError};
-use weft_sema::{FactGen, Groups};
+use weft_interp::{RunOptions, RuntimeError};
+use weft_sema::Groups;
 use weft_syntax::diag::{Diagnostic, Severity};
 
 use crate::package::{load, package_diags, Package, Profile, SyntaxError};
@@ -20,13 +20,13 @@ pub const USAGE: &str = "\
 usage: weft <command> [options] PATH
 
 commands:
-  check   [PROFILE] [FACTS] [--json] [--explain] [--reasons] PATH check a file or a package
-  run     [PROFILE] [FACTS] [RUN] PATH                           check, then run `fn main`
-  test    [PROFILE] [FACTS] [RUN] PATH                           check, then run the test blocks
-  facts   [PROFILE] [FACTS] PATH [FUNCTION]                      print the facts in Datalog syntax
+  check   [PROFILE] [GROUPS] [--json] [--explain] [--reasons] PATH check a file or a package
+  run     [PROFILE] [GROUPS] [RUN] PATH                           check, then run `fn main`
+  test    [PROFILE] [GROUPS] [RUN] PATH                           check, then run the test blocks
+  facts   [PROFILE] [GROUPS] PATH [FUNCTION]                      print the facts in Datalog syntax
   ir      [PROFILE] PATH [FUNCTION]                              print the core IR (docs/ir.md)
-  agree   [PROFILE] [FACTS] PATH                                 compare the checker with spec/weft.dl
-  lint    [PROFILE] [FACTS] --rules RULES.dl PATH                run user lint rules over the facts
+  agree   [PROFILE] [GROUPS] PATH                                 compare the checker with spec/weft.dl
+  lint    [PROFILE] [GROUPS] --rules RULES.dl PATH                run user lint rules over the facts
   explain CODE                                                   explain a diagnostic code
   deps    PATH                                                   check dependency authority
   spec                                                           print spec/weft.dl
@@ -36,22 +36,18 @@ PROFILE is --lib or --bin, and --no-runtime or --runtime. A single file sets
 its profile with marker lines: `// weft: library` and `// weft: no-runtime`.
 A package sets it in weft.toml. A flag wins over both.
 
-FACTS is --facts=old|ir|both: the fact pipeline (docs/plan/core-ir.md 2.6).
---facts=ir (the default) uses the facts of the core IR for a program in
-scope: each construct group that the program uses must be on. Else the old
-pipeline checks the program, and a note tells why. --facts=old uses the facts
-of the old lowering. --facts=both makes both fact sets: the output is that of
-the old pipeline; `check` writes a note for each diagnostic that only one
-pipeline gives, `facts` also prints the facts of the ir pipeline, and `agree`
-compares both. FACTS can also have --groups=LETTERS (for example --groups=A):
-the construct groups that are on (A to F, in order). Each group (A to F) is
-on by default.
+The checker uses the facts of the core IR (docs/plan/core-ir.md 2.6). It
+refuses a program with a construct that the facts do not model (W0708), and
+a note tells why. GROUPS is --groups=LETTERS (for example --groups=A): the
+construct groups that are on (A to F, in order). Each construct group that
+the program uses must be on, else the checker refuses the program. Each
+group (A to F) is on by default.
 `check --reasons` writes a note for each reason why the ir pipeline does not
 check the program in full: each body that it does not support and each
 construct with no full facts, not only the first one.
 
 RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]
-[--ir-trace] [--engine=ast|ir].
+[--ir-trace].
 `run` and `test` do not run a program that has errors, unless --unchecked is given.
 --seed (default 0) and --workers (1 to 1024, default 4) set the deterministic scheduler.
 --oracle turns on strict run-time checks: a dangling reference, a moved `Vec`
@@ -62,12 +58,9 @@ run (docs/ir.md 8.5): each step follows an edge of the facts, and the facts of
 each node cover the references, frees, changes, moves and aborts of the run.
 A failure is a run-time error; a note gives what the oracle checked.
 --ir-trace writes the IR location of each step of each frame to standard error.
---engine=ir (the default) runs the core IR (docs/ir.md 8.1). A program with a
-body that has no IR (a type error, an error in a declaration, W0303, a
-conflict in the THIR tables, a variant payload) is not run on the IR: the AST
-compiler runs it, and a note tells why. --engine=ast runs the AST compiler.
-The AST compiler reads an operand where it uses it, not where the IR reads it
-(docs/ir.md 8.3): a program that the checker accepts can stop on it.
+The interpreter runs the core IR (docs/ir.md 8.1). A program with a body that
+has no IR (a type error, an error in a declaration, W0303) does not run: the
+error tells why. The checker rejects these programs.
 
 Exit codes: 0 on success; 1 when the program has errors or fails; 2 on a usage
 error or a file that cannot be read. With --unchecked, the exit code of `run`
@@ -102,8 +95,6 @@ struct Flags {
     rules: Option<String>,
     seed: Option<u64>,
     workers: Option<usize>,
-    engine: Engine,
-    facts: FactGen,
     groups: Groups,
     positional: Vec<String>,
     /// The options as given, for the check that the command takes them.
@@ -116,7 +107,7 @@ const PROFILE: [&str; 4] = ["--lib", "--bin", "--no-runtime", "--runtime"];
 /// Returns the options that a command takes, or `None` for an unknown command.
 fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
     let own: &[&str] = match cmd {
-        "check" => &["--json", "--explain", "--reasons", "--facts", "--groups"],
+        "check" => &["--json", "--explain", "--reasons", "--groups"],
         "run" | "test" => &[
             "--seed",
             "--workers",
@@ -124,12 +115,10 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
             "--oracle",
             "--fact-oracle",
             "--ir-trace",
-            "--engine",
-            "--facts",
             "--groups",
         ],
-        "lint" => &["--rules", "--facts", "--groups"],
-        "facts" | "agree" => &["--facts", "--groups"],
+        "lint" => &["--rules", "--groups"],
+        "facts" | "agree" => &["--groups"],
         "ir" => &[],
         "explain" | "deps" | "spec" | "help" | "--help" | "-h" => return Some(Vec::new()),
         _ => return None,
@@ -180,31 +169,12 @@ fn number<T: std::str::FromStr>(it: &mut std::slice::Iter<'_, String>, opt: &str
         .with_context(|| format!("{opt} needs a number, found `{v}`"))
 }
 
-/// Reads the value of `--engine`.
-fn engine(v: Option<&str>) -> Result<Engine> {
-    match v {
-        Some("ast") => Ok(Engine::Ast),
-        Some("ir") => Ok(Engine::Ir),
-        Some(v) => bail!("--engine needs `ast` or `ir`, found `{v}`"),
-        None => bail!("--engine needs `ast` or `ir`"),
-    }
-}
-
 /// Reads the value of `--groups`.
 fn groups(v: Option<&str>) -> Result<Groups> {
     let v = v.context("--groups needs construct groups from A to F")?;
     Groups::parse(v).map_err(|e| {
         anyhow::anyhow!("--groups needs construct groups from A to F, found `{v}`: {e}")
     })
-}
-
-/// Reads the value of `--facts`.
-fn fact_gen(v: Option<&str>) -> Result<FactGen> {
-    let need = "--facts needs `old`, `ir` or `both`";
-    match v {
-        Some(v) => FactGen::parse(v).with_context(|| format!("{need}, found `{v}`")),
-        None => bail!("{need}"),
-    }
 }
 
 fn flags(args: &[String]) -> Result<Flags> {
@@ -228,22 +198,10 @@ fn flags(args: &[String]) -> Result<Flags> {
             "--ir-trace" => f.ir_trace = true,
             "--rules" => f.rules = Some(it.next().context("--rules needs a file")?.clone()),
             "--seed" => f.seed = Some(number(&mut it, "--seed")?),
-            "--engine" => f.engine = engine(it.next().map(String::as_str))?,
-            "--facts" => f.facts = fact_gen(it.next().map(String::as_str))?,
             "--groups" => f.groups = groups(it.next().map(String::as_str))?,
             s if s.starts_with("--groups=") => {
                 f.groups = groups(s.strip_prefix("--groups="))?;
                 f.given.push("--groups".into());
-                continue;
-            }
-            s if s.starts_with("--facts=") => {
-                f.facts = fact_gen(s.strip_prefix("--facts="))?;
-                f.given.push("--facts".into());
-                continue;
-            }
-            s if s.starts_with("--engine=") => {
-                f.engine = engine(s.strip_prefix("--engine="))?;
-                f.given.push("--engine".into());
                 continue;
             }
             "--workers" => {
@@ -364,36 +322,28 @@ fn path_arg(f: &Flags) -> Result<&str> {
         .context("missing PATH; see `weft help`")
 }
 
-/// Loads, analyzes and checks a file or a package with the default fact
-/// pipeline ([`FactGen::Ir`]) and the default construct groups. The flags win
-/// over the options of the manifest or of the file markers.
+/// Loads, analyzes and checks a file or a package with the default
+/// construct groups. The flags win over the options of the manifest or of
+/// the file markers.
 pub fn check_path(path: &Path, profile: Profile) -> Result<(Package, Checked)> {
-    check_path_with(path, profile, FactGen::default(), weft_sema::DEFAULT_GROUPS)
+    check_path_with(path, profile, weft_sema::DEFAULT_GROUPS)
 }
 
-/// Loads, analyzes and checks a file or a package with a fact pipeline.
-///
-/// `facts` is the pipeline and `groups` the construct groups of the `ir`
-/// pipeline (plan §2.6). With [`FactGen::Both`], [`Checked::ir`] holds the
-/// check of the `ir` pipeline for a program in scope.
+/// Loads, analyzes and checks a file or a package with the construct groups
+/// `groups` of the `ir` pipeline (plan §2.6).
 pub fn check_path_with(
     path: &Path,
     profile: Profile,
-    facts: FactGen,
     groups: Groups,
 ) -> Result<(Package, Checked)> {
     let pkg = load(path)?;
     let opts = weft_sema::Options {
-        facts,
         ir_groups: groups,
         ..pkg.options(profile)
     };
     let analysis = weft_sema::analyze(&pkg.units, opts);
     let mut checked = check_analysis(analysis, &pkg.files);
     finish_diags(&pkg, &mut checked);
-    if let Some(ir) = checked.ir.as_deref_mut() {
-        finish_diags(&pkg, ir);
-    }
     Ok((pkg, checked))
 }
 
@@ -406,22 +356,19 @@ fn finish_diags(pkg: &Package, checked: &mut Checked) {
         .sort_by(|a, b| (a.unit, a.span.lo, &a.code).cmp(&(b.unit, b.span.lo, &b.code)));
 }
 
-/// Checks the program of the flags with their fact pipeline. Returns the
-/// package, the check, and the note of the fallback to the old pipeline, if
+/// Checks the program of the flags with their construct groups. Returns the
+/// package, the check, and the note of the refusal of the `ir` pipeline, if
 /// any (empty otherwise).
 fn check_flags(f: &Flags) -> Result<(Package, Checked, String)> {
     let path = Path::new(path_arg(f)?);
-    let (pkg, c) = check_path_with(path, f.profile, f.facts, f.groups)?;
+    let (pkg, c) = check_path_with(path, f.profile, f.groups)?;
     let note = c
         .analysis
         .ir_scope
         .as_ref()
         .and_then(|s| s.fallback.as_ref())
         .map_or_else(String::new, |why| {
-            format!(
-                "note: --facts={}: the old pipeline checks the program: {why}\n",
-                f.facts.name()
-            )
+            format!("note: the checker refuses the program (W0708): {why}\n")
         });
     Ok((pkg, c, note))
 }
@@ -432,7 +379,6 @@ fn check_flags(f: &Flags) -> Result<(Package, Checked, String)> {
 /// gets the note "no reason".
 fn reasons_notes(f: &Flags, pkg: &Package) -> String {
     let opts = weft_sema::Options {
-        facts: FactGen::Old,
         ir_groups: f.groups,
         ..pkg.options(f.profile)
     };
@@ -444,43 +390,6 @@ fn reasons_notes(f: &Flags, pkg: &Package) -> String {
     }
     for r in list {
         let _ = writeln!(out, "note: --reasons: {r}");
-    }
-    out
-}
-
-/// The notes of `--facts=both` for a program in scope: each diagnostic that
-/// only one pipeline gives.
-fn both_notes(pkg: &Package, c: &Checked) -> String {
-    let Some(ir) = c.ir.as_deref() else {
-        return String::new();
-    };
-    let key = |d: &Diagnostic| (d.unit, d.span.lo, d.code, d.severity == Severity::Error);
-    let text = |d: &Diagnostic| {
-        let sev = if d.severity == Severity::Error {
-            "error"
-        } else {
-            "warning"
-        };
-        let at = pkg.files.get(d.unit).map_or_else(String::new, |f| {
-            let (line, col) = f.line_col(d.span.lo);
-            format!(" at {}:{line}:{col}", f.name_at(d.span.lo))
-        });
-        format!("{sev}[{}]{at}", d.code)
-    };
-    let mut out = String::new();
-    for (side, mine, other) in [("old", &c.diags, &ir.diags), ("ir", &ir.diags, &c.diags)] {
-        let mut rest: Vec<_> = other.iter().map(key).collect();
-        for d in mine {
-            if let Some(i) = rest.iter().position(|k| *k == key(d)) {
-                rest.swap_remove(i);
-            } else {
-                let _ = writeln!(
-                    out,
-                    "note: --facts=both: only the {side} pipeline gives {}",
-                    text(d)
-                );
-            }
-        }
     }
     out
 }
@@ -549,7 +458,7 @@ fn diag_json_in(file: Option<&weft_syntax::SourceFile>, d: &Diagnostic) -> Strin
 fn check(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
     let (pkg, c, note) = check_flags(f)?;
-    let mut stderr = note + &both_notes(&pkg, &c);
+    let mut stderr = note;
     if f.reasons {
         stderr.push_str(&reasons_notes(f, &pkg));
     }
@@ -637,20 +546,17 @@ fn facts(f: &Flags) -> Result<Output> {
     let only = f.positional.get(1);
     let (_, c, stderr) = check_flags(f)?;
     let mut text = String::new();
-    for b in &c.analysis.bodies {
+    // A refused program (W0708) has no facts.
+    let bodies = if c.refused() {
+        &[][..]
+    } else {
+        &c.analysis.bodies[..]
+    };
+    for b in bodies {
         if only.is_some_and(|o| *o != b.facts.name) {
             continue;
         }
         text.push_str(&bridge::facts_text(&b.facts));
-    }
-    if let Some(ir) = c.ir.as_deref() {
-        for b in &ir.analysis.bodies {
-            if only.is_some_and(|o| *o != b.facts.name) {
-                continue;
-            }
-            text.push_str("// the ir pipeline\n");
-            text.push_str(&bridge::facts_text(&b.facts));
-        }
     }
     if let (Some(name), true) = (only, text.is_empty()) {
         let names: Vec<&str> = c
@@ -772,11 +678,6 @@ fn ir(f: &Flags) -> Result<Output> {
 fn agree(f: &Flags) -> Result<Output> {
     let (_, c, stderr) = check_flags(f)?;
     let mut out = agree_text(&c, "");
-    if let Some(ir) = c.ir.as_deref() {
-        let more = agree_text(ir, " of the ir pipeline");
-        out.text += &more.text;
-        out.code = out.code.max(more.code);
-    }
     out.stderr = stderr;
     Ok(out)
 }
@@ -945,7 +846,6 @@ fn checked_program(f: &Flags, sink: &mut Sink) -> Result<Option<(Package, Checke
     let path = Path::new(path_arg(f)?);
     let (pkg, c, note) = check_flags(f)?;
     sink.stderr(&note);
-    sink.stderr(&both_notes(&pkg, &c));
     for d in &c.diags {
         sink.stderr(&render(&pkg, d));
     }
@@ -973,7 +873,6 @@ fn run_options(f: &Flags, pkg: &Package, capture: bool) -> RunOptions {
         capture_output: capture,
         no_runtime: pkg.options(f.profile).no_runtime,
         oracle: f.oracle,
-        engine: f.engine,
         fact_oracle: f.fact_oracle,
         ir_trace: f.ir_trace,
         ..defaults
@@ -1007,11 +906,6 @@ fn trace_notes(o: &weft_interp::RunOutcome) -> String {
     s
 }
 
-/// The note of `--engine=ir` when the AST compiler runs the program.
-fn fallback_note(why: &str) -> String {
-    format!("note: --engine=ir: the AST compiler runs the program: {why}\n")
-}
-
 /// Shows a run-time error, with its location when the program is one file.
 fn runtime_error(pkg: &Package, e: &RuntimeError) -> String {
     let mut s = format!("error: {e}\n");
@@ -1036,9 +930,6 @@ fn run_main(f: &Flags, live: bool) -> Result<Output> {
         Ok(o) => (o, None),
         Err(e) => (*e.outcome.clone(), Some(e)),
     };
-    if let Some(why) = &outcome.fallback {
-        sink.stderr(&fallback_note(why));
-    }
     sink.stderr(&trace_notes(&outcome));
     if !live {
         sink.stdout(&outcome.stdout);
@@ -1064,12 +955,16 @@ fn run_tests(f: &Flags, live: bool) -> Result<Output> {
     let opts = run_options(f, &pkg, true);
     let (mut passed, mut failed) = (0, 0);
     let path = path_arg(f)?;
-    let results = weft_interp::run_tests(&c, &opts);
+    let results = match weft_interp::run_tests(&c, &opts) {
+        Ok(results) => results,
+        Err(e) => {
+            sink.stderr(&runtime_error(&pkg, &e));
+            sink.out.code = 1;
+            return Ok(sink.out);
+        }
+    };
     if results.is_empty() {
         sink.stderr(&format!("note: {path} has no test blocks\n"));
-    }
-    if let Some(why) = results.first().and_then(|t| t.outcome.fallback.as_ref()) {
-        sink.stderr(&fallback_note(why));
     }
     for t in results {
         sink.stdout(&t.outcome.stdout);

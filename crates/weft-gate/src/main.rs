@@ -7,22 +7,17 @@
 //! weft-gate copy-probes [--repo DIR] [--probes DIR]
 //! weft-gate snapshot --tier 1|2 [--facts old|ir] [--groups ABCDEF] [--out FILE.jsonl] [--full-digest DIR]
 //!                    [--workers N] [--limit SECONDS] [--repo DIR] [--probes DIR]
-//! weft-gate oracle --tier 1|2 [--engine ast|ir] [--out FILE] [--workers N]
+//! weft-gate oracle --tier 1|2 [--out FILE] [--workers N]
 //!                  [--limit SECONDS] [--max-steps N] [--max-memory MB]
 //!                  [--repo DIR] [--probes DIR]
 //! weft-gate oracle-run --base DIR --path PATH [--from K] [--runs K] [--limit-ms MS]
-//!                      [--max-steps N] [--max-memory MB] [--engine ast|ir] [--observe]
+//!                      [--max-steps N] [--max-memory MB] [--fact-oracle]
 //! weft-gate run --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
 //!               [--limit SECONDS] [--repo DIR] [--probes DIR] [--write-baseline]
 //! weft-gate thir --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
 //!                [--repo DIR] [--probes DIR]
 //! weft-gate ir-build --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
 //!                    [--repo DIR] [--probes DIR]
-//! weft-gate engines --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
-//!                   [--max-steps N] [--max-memory MB] [--sample PERCENT] [--seed N]
-//!                   [--repo DIR] [--probes DIR]
-//! weft-gate sigdiff --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
-//!                   [--limit SECONDS] [--repo DIR] [--probes DIR]
 //! weft-gate sweep --n N --seed-base B [--generators gen3,gen4,mutate3,gen,sweep4]
 //!                 [--out DIR] [--report FILE] [--workers N] [--runs K] [--oracle-all]
 //!                 [--limit SECONDS] [--max-steps N] [--max-memory MB] [--python FILE]
@@ -43,14 +38,15 @@
 //! each program (plan §2.3). The default output is
 //! `target/gate/snapshot-tier<N>-<pipeline>.jsonl`. `--full-digest DIR` also writes
 //! the canonical fact digest of each program to `DIR/<hash>.<pipeline>.digest`.
-//! `--facts ir` checks with the `ir` pipeline (plan §2.6): a program out of
-//! scope gets the result of the old pipeline. `--groups` puts more construct
+//! `--facts old|ir` names the pipeline of the records (default `old`). From
+//! plan stage R3 both check with the `ir` pipeline: the old pipeline is gone,
+//! and an `old` record is a copy of the `ir` record. `--groups` puts more construct
 //! groups on. The default number of workers is the number of CPUs, and the default time limit
 //! is 60 s for each program.
 //!
 //! `oracle` gives the oracle verdict of each program of the manifest (plan §2.4,
 //! `weft_gate::oracle`). A row of the cache with the same key skips the run. The
-//! cache of tier 1 is `tests/gate/oracle-<engine>.tsv`. The cache of tier 2 is the
+//! cache of tier 1 is `tests/gate/oracle-ir.tsv`. The cache of tier 2 is the
 //! same name in `WEFT_GATE_CACHE` (default `target/gate/`); tier 2 also takes
 //! the rows of the tier-1 cache. The command adds each new row to the end of the
 //! file when its run ends, so a stopped command continues at the next start. At
@@ -60,25 +56,22 @@
 //! (`oracle-run`): the parent stops a child at the time limit, and a child
 //! stops itself when it uses more than the memory limit (default 2048 MB).
 //!
-//! `oracle` takes `--engine ast` (the default) or `--engine ir`. From stage I5
-//! on, the gate classifies the programs with the verdicts of the `ir` engine
-//! (`tests/gate/oracle-ir.tsv`); the `ast` cache stays for the engine
-//! differential and for a comparison.
+//! The interpreter runs the core IR. Plan stage R4 removed the AST engine,
+//! its cache `tests/gate/oracle-ast.tsv` and the engine differential
+//! (`engines`). A program with a body that has no IR is `not-runnable`.
 //!
-//! `oracle-run` is the child process of `oracle` and `engines`: it runs the
-//! program `PATH` below `DIR` with the engine `--engine` in the configurations
-//! from index `K` (`--from`) to the index before `--runs` (default 6) and writes
-//! one line for each run (`weft_gate::oracle::Step`).
-//! With `--observe` it also writes the observation of each run
-//! (`weft_gate::oracle::Observation`).
+//! `oracle-run` is the child process of `oracle`: it runs the program `PATH`
+//! below `DIR` in the configurations from index `K` (`--from`) to the index
+//! before `--runs` (default 6) and writes one line for each run
+//! (`weft_gate::oracle::Step`). With `--fact-oracle` it runs the fact oracle.
 //!
 //! `run` is the gate (plan §2.5): it checks each program of the tier, reads
 //! the oracle verdicts from the cache, classifies each program with the
 //! ledger `tests/gate/ledger.toml`, and writes the report (default
 //! `target/gate/report.md`). The exit code is 1 if the gate has a blocker. A
 //! cache with no verdict for a program (a stale key) is an error: run
-//! `oracle` first. One analysis of each program gives both records
-//! (`--facts=both`). `--groups` puts more construct groups on, for a preview
+//! `oracle` first. The `ir` pipeline checks each program; the `old` record
+//! comes from the baseline (plan stage R3 removed the old pipeline). `--groups` puts more construct groups on, for a preview
 //! report (plan §2.6); the report gives the coverage of each set.
 //!
 //! `run` also compares the old records with the baseline of the tier
@@ -86,7 +79,9 @@
 //! must exist) or `target/gate/baseline-tier2.jsonl` (if it exists). A
 //! difference is a blocker. `--write-baseline` writes the old records to that
 //! file and does not compare them. Write a baseline with a release build: a
-//! debug build can give timeouts. In tier 2 an `open` program with no ledger
+//! debug build can give timeouts. On tier 1 the `old` records come from the
+//! committed baseline. A program with no baseline record, or a changed one,
+//! gets a copy of its `ir` record. In tier 2 an `open` program with no ledger
 //! entry does not block (`weft_gate::report::Policy::for_tier`).
 //!
 //! `thir` runs test D0 (plan stage T3, `weft_gate::thir`) on each program of
@@ -103,31 +98,10 @@
 //! code is 1 if a program panics, breaks a rule or has an unsupported body. A
 //! timeout does not fail; the summary lists it. Run it with a release build.
 //!
-//! `engines` is the engine differential (plan stage I5, `weft_gate::engines`):
-//! it runs each program of the tier that has `main` or test blocks with the
-//! `ast` and the `ir` engine, with the oracle, in the six configurations, and
-//! compares the output, the status, and the message and line of each error.
-//! Each difference needs a ledger entry of class `engine`. The checker results
-//! come from the baseline of the tier. A program with a time limit on one side
-//! runs again, alone. `--sample PERCENT` keeps that share of the programs that
-//! the checker rejects (a fixed choice for `--seed`, default 1) and each program
-//! that it accepts. It writes the report (default
-//! `target/gate/engines-tier<N>.md`) and the differences as JSON lines next to
-//! it. The exit code is 1 if a difference has no entry. Run it with a release
-//! build.
-//!
-//! `sigdiff` is the signature diff (plan stage F6, `weft_gate::sigdiff`): for
-//! each program of the tier in scope of the `ir` pipeline with the groups of
-//! `--groups`, it compares the `EffectSig` of each function that the `ir`
-//! pipeline infers with the one of the old inference. Each difference needs a
-//! ledger entry of class `sig`. It writes the report (default
-//! `target/gate/sigdiff-tier<N>.md`). The exit code is 1 if a difference has
-//! no entry or a program panics. Run it with a release build.
-//!
 //! `sweep` is the fresh sweep (plan stage C2, `weft_gate::sweep`): the
 //! generators of `tools/gate/gen` make `N` new programs (divided among the
 //! generators of `--generators`, default all five), with the seeds from `B`.
-//! The sweep checks each program with `--facts=ir` and runs the oracle with
+//! The sweep checks each program with the `ir` pipeline and runs the oracle with
 //! the `ir` engine on each program that the checker accepts (with
 //! `--oracle-all`, on each program), in the first `K` configurations of the
 //! oracle (default 3: the seeds 1, 2 and 3). It keeps each accepted program
@@ -138,7 +112,7 @@
 //! `--python` for another Python program (default `python3`, or
 //! `WEFT_GATE_PYTHON`). Run it with a release build.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -149,9 +123,9 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use weft_gate::ledger::{self, Ledger};
 use weft_gate::manifest::{self, Group, Manifest, Options, Root};
-use weft_gate::oracle::{self, Cache, Engine, Step, Verdict};
+use weft_gate::oracle::{self, Cache, Step, Verdict};
 use weft_gate::snapshot::{self, Kind, Pipeline, Settings};
-use weft_gate::{archive, baseline, copy, engines, report, sweep};
+use weft_gate::{archive, baseline, copy, report, sweep};
 
 /// The tier-1 manifest, relative to the repository.
 const TIER1_OUT: &str = "tests/gate/manifest-tier1.tsv";
@@ -167,12 +141,11 @@ const USAGE: &str = "usage:
   weft-gate copy-probes [--repo DIR] [--probes DIR]
   weft-gate snapshot --tier 1|2 [--facts old|ir] [--groups ABCDEF] [--out FILE.jsonl] [--full-digest DIR]
                      [--workers N] [--limit SECONDS] [--repo DIR] [--probes DIR]
-  weft-gate oracle --tier 1|2 [--engine ast|ir] [--out FILE] [--workers N]
+  weft-gate oracle --tier 1|2 [--out FILE] [--workers N]
                    [--limit SECONDS] [--max-steps N] [--max-memory MB]
                    [--repo DIR] [--probes DIR]
   weft-gate oracle-run --base DIR --path PATH [--from K] [--runs K] [--limit-ms MS]
-                       [--max-steps N] [--max-memory MB] [--engine ast|ir] [--observe]
-                       [--fact-oracle]
+                       [--max-steps N] [--max-memory MB] [--fact-oracle]
   weft-gate fact-oracle --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N] [--limit SECONDS]
                         [--max-steps N] [--max-memory MB] [--repo DIR] [--probes DIR]
   weft-gate run --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
@@ -181,11 +154,6 @@ const USAGE: &str = "usage:
                  [--repo DIR] [--probes DIR]
   weft-gate ir-build --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
                      [--repo DIR] [--probes DIR]
-  weft-gate engines --tier 1|2 [--report FILE] [--workers N] [--limit SECONDS]
-                    [--max-steps N] [--max-memory MB] [--sample PERCENT] [--seed N]
-                    [--repo DIR] [--probes DIR]
-  weft-gate sigdiff --tier 1|2 [--groups ABCDEF] [--report FILE] [--workers N]
-                    [--limit SECONDS] [--repo DIR] [--probes DIR]
   weft-gate sweep --n N --seed-base B [--generators gen3,gen4,mutate3,gen,sweep4]
                   [--out DIR] [--report FILE] [--workers N] [--runs K] [--oracle-all]
                   [--limit SECONDS] [--max-steps N] [--max-memory MB] [--python FILE]
@@ -214,7 +182,6 @@ struct Flags {
     full_digest: Option<PathBuf>,
     workers: Option<usize>,
     limit: Option<u64>,
-    engine: Option<String>,
     max_steps: Option<u64>,
     max_memory: Option<u64>,
     base: Option<PathBuf>,
@@ -224,11 +191,7 @@ struct Flags {
     groups: Option<String>,
     report: Option<PathBuf>,
     write_baseline: bool,
-    observe: bool,
     fact_oracle: bool,
-    rejudge: bool,
-    sample: Option<u64>,
-    seed: Option<u64>,
     runs: Option<usize>,
     n: Option<usize>,
     seed_base: Option<u64>,
@@ -260,7 +223,6 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
     let mut full_digest = None;
     let mut workers = None;
     let mut limit = None;
-    let mut engine = None;
     let mut max_steps = None;
     let mut max_memory = None;
     let mut base = None;
@@ -270,11 +232,7 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
     let mut groups = None;
     let mut report = None;
     let mut write_baseline = false;
-    let mut observe = false;
     let mut fact_oracle = false;
-    let mut rejudge = false;
-    let mut sample = None;
-    let mut seed = None;
     let mut runs = None;
     let mut n = None;
     let mut seed_base = None;
@@ -312,7 +270,6 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
                     _ => bail!("--limit needs a number of seconds larger than 0, found `{v}`"),
                 }
             }
-            "--engine" => engine = Some(value()?.clone()),
             "--max-steps" => max_steps = Some(positive(a, value()?)?),
             "--max-memory" => max_memory = Some(positive(a, value()?)?),
             "--limit-ms" => limit_ms = Some(positive(a, value()?)?),
@@ -321,23 +278,7 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
             "--groups" => groups = Some(value()?.clone()),
             "--report" => report = Some(PathBuf::from(value()?)),
             "--write-baseline" => write_baseline = true,
-            "--observe" => observe = true,
             "--fact-oracle" => fact_oracle = true,
-            "--rejudge" => rejudge = true,
-            "--sample" => {
-                let v = value()?;
-                match v.parse::<u64>() {
-                    Ok(n) if (1..=100).contains(&n) => sample = Some(n),
-                    _ => bail!("--sample needs a percent from 1 to 100, found `{v}`"),
-                }
-            }
-            "--seed" => {
-                let v = value()?;
-                seed = Some(
-                    v.parse::<u64>()
-                        .with_context(|| format!("--seed needs a number, found `{v}`"))?,
-                );
-            }
             "--runs" => {
                 let v = value()?;
                 match v.parse::<usize>() {
@@ -389,7 +330,6 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
         full_digest,
         workers,
         limit,
-        engine,
         max_steps,
         max_memory,
         base,
@@ -399,11 +339,7 @@ fn parse_flags(args: &[String]) -> Result<Flags> {
         groups,
         report,
         write_baseline,
-        observe,
         fact_oracle,
-        rejudge,
-        sample,
-        seed,
         runs,
         n,
         seed_base,
@@ -435,12 +371,6 @@ fn run(args: &[String]) -> Result<bool> {
     }
     if cmd == "ir-build" {
         return run_ir_build(&flags);
-    }
-    if cmd == "engines" {
-        return run_engines(&flags);
-    }
-    if cmd == "sigdiff" {
-        return run_sigdiff(&flags);
     }
     if cmd == "fact-oracle" {
         return run_fact_oracle(&flags);
@@ -564,11 +494,11 @@ fn run_gate(flags: &Flags) -> Result<bool> {
     } else {
         let probes = flags.probes()?;
         let m = tier2(&probes)?;
-        let name = oracle::cache_name(report::ORACLE_ENGINE);
+        let name = oracle::CACHE_NAME;
         let dir = std::env::var_os("WEFT_GATE_CACHE")
             .map_or_else(|| flags.repo.join("target/gate"), PathBuf::from);
-        let mut cache = read_cache(&dir.join(&name))?;
-        cache.extend(read_cache(&flags.repo.join("tests/gate").join(&name))?);
+        let mut cache = read_cache(&dir.join(name))?;
+        cache.extend(read_cache(&flags.repo.join("tests/gate").join(name))?);
         let interp = oracle::interp_hash(&flags.repo)?;
         let ledger = Ledger::read(&flags.repo.join(ledger::LEDGER))?;
         println!("the gate on tier 2 with {} workers", settings.workers);
@@ -705,290 +635,6 @@ fn run_ir_build(flags: &Flags) -> Result<bool> {
         out.display()
     );
     Ok(sum.holds())
-}
-
-/// `sigdiff`: the signature diff on the programs of the tier. Returns false
-/// if a difference has no ledger entry or a program panics.
-fn run_sigdiff(flags: &Flags) -> Result<bool> {
-    let tier = flags.tier.context("--tier is necessary")?;
-    let (m, base) = if tier == 1 {
-        (tier1(flags)?, flags.repo.clone())
-    } else {
-        let probes = flags.probes()?;
-        (tier2(&probes)?, probes)
-    };
-    let groups = groups_on(flags)?;
-    let workers = flags.workers.unwrap_or_else(|| {
-        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
-    });
-    let limit = flags.limit.map_or(snapshot::LIMIT, Duration::from_secs);
-    let out = flags.report.clone().unwrap_or_else(|| {
-        flags
-            .repo
-            .join(format!("target/gate/sigdiff-tier{tier}.md"))
-    });
-    let ledger = Ledger::read(&flags.repo.join(ledger::LEDGER))?;
-    snapshot::install_panic_hook();
-    let total = m.entries.len();
-    println!("sigdiff on {total} programs of tier {tier} with {workers} workers, groups {groups}");
-    let start = Instant::now();
-    let sum =
-        weft_gate::sigdiff::run(&base, m.entries, workers, limit, groups, &ledger, |ended| {
-            if ended % 2000 == 0 {
-                println!(
-                    "{ended} of {total} programs in {:.1} s",
-                    start.elapsed().as_secs_f64()
-                );
-            }
-        })?;
-    let text = sum.to_markdown(&format!("tier {tier}, groups {groups}"));
-    write_text(&out, &text)?;
-    println!(
-        "{} programs in {:.1} s: {} in scope, {} functions, {} same, {} differ, {} with no entry; wrote {}",
-        sum.programs,
-        start.elapsed().as_secs_f64(),
-        sum.in_scope,
-        sum.fns,
-        sum.same,
-        sum.fns.saturating_sub(sum.same),
-        sum.unledgered,
-        out.display()
-    );
-    Ok(sum.holds())
-}
-
-/// `engines`: the engine differential on the runnable programs of the tier.
-/// Returns false if a difference has no ledger entry.
-fn run_engines(flags: &Flags) -> Result<bool> {
-    let tier = flags.tier.context("--tier is necessary")?;
-    let (m, base, alias) = if tier == 1 {
-        (tier1(flags)?, flags.repo.clone(), None)
-    } else {
-        let probes = flags.probes()?;
-        (tier2(&probes)?, probes, Some(copy::PROBES_DIR))
-    };
-    let file = baseline::file(tier);
-    let Some(records) = baseline::read(&flags.repo.join(file))? else {
-        bail!(
-            "the baseline `{file}` does not exist: the differential reads the checker results from it. Run `cargo run -p weft-gate --release -- run --tier {tier} --write-baseline` first"
-        );
-    };
-    let rejected = engines::rejected_hashes(&records);
-    if flags.rejudge {
-        return rejudge_engines(flags, tier, &m, alias);
-    }
-    let mut entries: Vec<manifest::Entry> = m
-        .entries
-        .into_iter()
-        .filter(|e| e.has_main || e.has_tests)
-        .collect();
-    let runnable = entries.len();
-    let mut notes = vec![
-        format!("tier {tier}: {runnable} programs with `main` or test blocks"),
-        format!(
-            "the checker results come from `{file}`: {} of the programs that it lists are rejected",
-            rejected.len()
-        ),
-    ];
-    if let Some(percent) = flags.sample {
-        let seed = flags.seed.unwrap_or(1);
-        entries
-            .retain(|e| !rejected.contains(&e.hash) || engines::in_sample(&e.hash, percent, seed));
-        notes.push(format!(
-            "sample: {percent} % of the programs that the checker rejects (seed {seed}), and each program that it accepts: {} programs",
-            entries.len()
-        ));
-    }
-    let settings = oracle::Settings {
-        workers: flags.workers.unwrap_or_else(|| {
-            std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
-        }),
-        limit: flags.limit.map_or(oracle::LIMIT, Duration::from_secs),
-        max_steps: Some(flags.max_steps.unwrap_or(oracle::MAX_STEPS)),
-        max_memory_mb: flags.max_memory.unwrap_or(oracle::MAX_MEMORY_MB),
-        exe: Some(std::env::current_exe().context("find the weft-gate program")?),
-        engine: Engine::Ast,
-        fact_oracle: false,
-        groups: None,
-        runs: oracle::CONFIGS.len(),
-    };
-    notes.push(format!(
-        "{} workers; time limit of a run {} s, step limit {}, memory limit {} MB",
-        settings.workers,
-        settings.limit.as_secs(),
-        settings.max_steps.unwrap_or(0),
-        settings.max_memory_mb
-    ));
-    let ledger = Ledger::read(&flags.repo.join(ledger::LEDGER))?;
-    let rules = engines::Rules::from_ledger(&ledger);
-    snapshot::install_panic_hook();
-    let total = entries.len();
-    println!(
-        "engine differential on {total} programs of tier {tier} with {} workers",
-        settings.workers
-    );
-    let start = Instant::now();
-    let mut runs: Vec<Option<engines::Runs>> = vec![None; total];
-    let mut ended = 0;
-    engines::run_all(&base, entries.clone(), &settings, |i, r| {
-        if let Some(slot) = runs.get_mut(i) {
-            *slot = Some(r);
-        }
-        ended += 1;
-        if ended % 500 == 0 {
-            println!(
-                "{ended} of {total} programs in {:.1} s",
-                start.elapsed().as_secs_f64()
-            );
-        }
-    })?;
-    // A time limit on one side only: run the program again, alone.
-    let again: Vec<usize> = runs
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.as_ref().is_some_and(engines::Runs::one_sided_timeout))
-        .map(|(i, _)| i)
-        .collect();
-    let mut rerun = BTreeSet::new();
-    if !again.is_empty() {
-        println!(
-            "{} programs with a time limit on one side run again, alone",
-            again.len()
-        );
-        let alone = oracle::Settings {
-            workers: 1,
-            ..settings
-        };
-        let list: Vec<manifest::Entry> = again
-            .iter()
-            .filter_map(|&i| entries.get(i).cloned())
-            .collect();
-        engines::run_all(&base, list, &alone, |k, r| {
-            if let Some(&i) = again.get(k) {
-                if let Some(slot) = runs.get_mut(i) {
-                    *slot = Some(r);
-                }
-                rerun.insert(i);
-            }
-        })?;
-        notes.push(format!(
-            "{} programs with a time limit on one side ran again with one worker",
-            again.len()
-        ));
-    }
-    let mut report = engines::Report {
-        notes,
-        problems: rules.problems.clone(),
-        ..engines::Report::default()
-    };
-    for &(k, kind) in &rules.entries {
-        if let Some(e) = ledger.entries.get(k) {
-            report.entries.insert(k, (e.label(), kind));
-        }
-    }
-    for (i, (e, r)) in entries.iter().zip(runs).enumerate() {
-        let Some(r) = r else { continue };
-        let paths = engines::entry_paths(e, alias);
-        let is_rejected = rejected.contains(&e.hash);
-        report.rows.push(engines::Row {
-            path: e.path.clone(),
-            rejected: is_rejected,
-            rerun: rerun.contains(&i),
-            result: engines::judge(&r, &paths, is_rejected, &ledger, &rules),
-        });
-    }
-    let out = flags.report.clone().unwrap_or_else(|| {
-        flags
-            .repo
-            .join(format!("target/gate/engines-tier{tier}.md"))
-    });
-    write_text(&out, &report.to_markdown())?;
-    let jsonl = out.with_extension("jsonl");
-    write_text(&jsonl, &report.differences_jsonl())?;
-    let (same, fallback, differ) = report.counts();
-    println!(
-        "{} programs in {:.1} s: same {same}, fallback {fallback}, differ {differ}",
-        report.rows.len(),
-        start.elapsed().as_secs_f64()
-    );
-    for (c, n) in report.class_counts() {
-        println!("  {c}: {n}");
-    }
-    for p in &report.problems {
-        eprintln!("problem: {p}");
-    }
-    for r in report.unledgered().iter().take(20) {
-        eprintln!("unledgered: {}", r.path);
-    }
-    println!(
-        "wrote {} and {}; {} unledgered differences",
-        out.display(),
-        jsonl.display(),
-        report.unledgered().len()
-    );
-    Ok(report.passes())
-}
-
-/// `engines --rejudge`: classifies the differences of the last run again
-/// (the JSON lines next to the report) with the ledger of today. Only the
-/// differences are in the file, so the report has no `same` program.
-fn rejudge_engines(flags: &Flags, tier: u8, m: &Manifest, alias: Option<&str>) -> Result<bool> {
-    let out = flags.report.clone().unwrap_or_else(|| {
-        flags
-            .repo
-            .join(format!("target/gate/engines-tier{tier}.md"))
-    });
-    let jsonl = out.with_extension("jsonl");
-    let text =
-        std::fs::read_to_string(&jsonl).with_context(|| format!("read {}", jsonl.display()))?;
-    let saved = engines::read_differences(&text)
-        .map_err(|e| anyhow::anyhow!("{}: {e}", jsonl.display()))?;
-    let ledger = Ledger::read(&flags.repo.join(ledger::LEDGER))?;
-    let rules = engines::Rules::from_ledger(&ledger);
-    let by_path: BTreeMap<&str, &manifest::Entry> =
-        m.entries.iter().map(|e| (e.path.as_str(), e)).collect();
-    let mut report = engines::Report {
-        notes: vec![format!(
-            "tier {tier}: the differences of `{}`, classified again with the ledger of today",
-            jsonl.display()
-        )],
-        problems: rules.problems.clone(),
-        ..engines::Report::default()
-    };
-    for &(k, kind) in &rules.entries {
-        if let Some(e) = ledger.entries.get(k) {
-            report.entries.insert(k, (e.label(), kind));
-        }
-    }
-    for s in saved {
-        let paths = by_path
-            .get(s.path.as_str())
-            .map_or_else(|| vec![s.path.clone()], |e| engines::entry_paths(e, alias));
-        report.rows.push(engines::Row {
-            path: s.path.clone(),
-            rejected: s.rejected,
-            rerun: s.rerun,
-            result: engines::judge_difference(s.diff, &paths, s.rejected, &ledger, &rules),
-        });
-    }
-    let new = out.with_file_name(format!("engines-tier{tier}-rejudged.md"));
-    write_text(&new, &report.to_markdown())?;
-    for (c, n) in report.class_counts() {
-        println!("  {c}: {n}");
-    }
-    for p in &report.problems {
-        eprintln!("problem: {p}");
-    }
-    for r in report.unledgered().iter().take(40) {
-        eprintln!("unledgered: {}", r.path);
-    }
-    println!(
-        "wrote {}; {} differences, {} unledgered",
-        new.display(),
-        report.rows.len(),
-        report.unledgered().len()
-    );
-    Ok(report.passes())
 }
 
 /// Writes `records` in the committed form to the baseline file of the tier.
@@ -1135,26 +781,20 @@ fn open_journal(file: &Path) -> Result<std::fs::File> {
 /// tier, from the cache or from a run, and writes the cache.
 fn run_oracle(flags: &Flags) -> Result<()> {
     let tier = flags.tier.context("--tier is necessary")?;
-    let name = flags.engine.as_deref().unwrap_or("ast");
-    let engine = Engine::parse(name)
-        .with_context(|| format!("unknown engine `{name}`: use --engine ast or --engine ir"))?;
     let (m, base) = if tier == 1 {
         (tier1(flags)?, flags.repo.clone())
     } else {
         let probes = flags.probes()?;
         (tier2(&probes)?, probes)
     };
-    let tier1_file = flags
-        .repo
-        .join("tests/gate")
-        .join(oracle::cache_name(engine));
+    let tier1_file = flags.repo.join("tests/gate").join(oracle::CACHE_NAME);
     let out = flags.out.clone().unwrap_or_else(|| {
         if tier == 1 {
             tier1_file.clone()
         } else {
             let dir = std::env::var_os("WEFT_GATE_CACHE")
                 .map_or_else(|| flags.repo.join("target/gate"), PathBuf::from);
-            dir.join(oracle::cache_name(engine))
+            dir.join(oracle::CACHE_NAME)
         }
     });
     let interp = oracle::interp_hash(&flags.repo)?;
@@ -1170,7 +810,6 @@ fn run_oracle(flags: &Flags) -> Result<()> {
         max_steps: Some(flags.max_steps.unwrap_or(oracle::MAX_STEPS)),
         max_memory_mb: flags.max_memory.unwrap_or(oracle::MAX_MEMORY_MB),
         exe: Some(std::env::current_exe().context("find the weft-gate program")?),
-        engine,
         fact_oracle: false,
         groups: None,
         runs: oracle::CONFIGS.len(),
@@ -1179,38 +818,29 @@ fn run_oracle(flags: &Flags) -> Result<()> {
     snapshot::install_panic_hook();
     let total = m.entries.len();
     println!(
-        "oracle of {total} programs with the `{}` engine on {} workers (interpreter {interp})",
-        engine.name(),
+        "oracle of {total} programs on {} workers (interpreter {interp})",
         settings.workers
     );
     let start = Instant::now();
     let mut rows = Cache::default();
     let mut failed: Option<String> = None;
     let mut ended = 0;
-    let summary = oracle::oracle(
-        &base,
-        m.entries,
-        &cache,
-        engine,
-        &interp,
-        &settings,
-        |row, hit| {
-            if !hit && failed.is_none() {
-                let line = row.to_line();
-                if let Err(e) = writeln!(journal, "{line}").and_then(|()| journal.flush()) {
-                    failed = Some(format!("write {}: {e}", out.display()));
-                }
+    let summary = oracle::oracle(&base, m.entries, &cache, &interp, &settings, |row, hit| {
+        if !hit && failed.is_none() {
+            let line = row.to_line();
+            if let Err(e) = writeln!(journal, "{line}").and_then(|()| journal.flush()) {
+                failed = Some(format!("write {}: {e}", out.display()));
             }
-            rows.insert(row);
-            ended += 1;
-            if ended % 1000 == 0 {
-                println!(
-                    "{ended} of {total} programs in {:.1} s",
-                    start.elapsed().as_secs_f64()
-                );
-            }
-        },
-    )?;
+        }
+        rows.insert(row);
+        ended += 1;
+        if ended % 1000 == 0 {
+            println!(
+                "{ended} of {total} programs in {:.1} s",
+                start.elapsed().as_secs_f64()
+            );
+        }
+    })?;
     if let Some(e) = failed {
         bail!("{e}");
     }
@@ -1281,11 +911,6 @@ fn run_oracle_child(flags: &Flags) -> Result<()> {
             std::process::exit(oracle::MEMORY_EXIT + 1);
         }
     });
-    let engine = match flags.engine.as_deref() {
-        None => Engine::Ast,
-        Some(name) => Engine::parse(name).with_context(|| format!("unknown engine `{name}`"))?,
-    };
-    let observe = flags.observe;
     let fact = flags.fact_oracle;
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if fact {
@@ -1308,15 +933,8 @@ fn run_oracle_child(flags: &Flags) -> Result<()> {
             &path,
             from..flags.runs.unwrap_or(oracle::CONFIGS.len()),
             flags.max_steps,
-            engine,
             |k| current.store(k, Ordering::SeqCst),
-            |step, o| {
-                if let Some(line) = o.filter(|_| observe).and_then(|o| o.to_line().ok()) {
-                    let mut out = std::io::stdout().lock();
-                    let _ = writeln!(out, "{line}");
-                }
-                write_step(&step);
-            },
+            |step| write_step(&step),
         );
     }));
     if let Err(payload) = run {
@@ -1365,7 +983,6 @@ fn run_fact_oracle(flags: &Flags) -> Result<bool> {
         max_steps: Some(flags.max_steps.unwrap_or(oracle::MAX_STEPS)),
         max_memory_mb: flags.max_memory.unwrap_or(oracle::MAX_MEMORY_MB),
         exe: Some(std::env::current_exe().context("find the weft-gate program")?),
-        engine: Engine::Ir,
         fact_oracle: true,
         groups: match flags.groups {
             Some(_) => Some(groups_on(flags)?),
@@ -1445,7 +1062,6 @@ fn run_sweep(flags: &Flags) -> Result<bool> {
             max_steps: Some(flags.max_steps.unwrap_or(oracle::MAX_STEPS)),
             max_memory_mb: flags.max_memory.unwrap_or(oracle::MAX_MEMORY_MB),
             exe: Some(std::env::current_exe().context("find the weft-gate program")?),
-            engine: Engine::Ir,
             fact_oracle: false,
             groups: None,
             runs: flags.runs.unwrap_or(sweep::RUNS),

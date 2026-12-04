@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use weft_check::{check_counted, check_source, Cause};
+use weft_check::{check_counted, check_source, Cause, Work as CheckWork};
 use weft_sema::Options;
 use weft_syntax::SourceFile;
 
@@ -149,7 +149,9 @@ fn causes_of(n: [usize; 7]) -> Vec<CauseCase> {
                     "    handle Fail { fn fail(m) { () } } in {\n        let inner = Entity { hp: 2 }\n        r = &inner.hp\n        fail(\"x\")\n    }\n    print(r)\n",
                 )
             ),
-            |c| matches!(c, Cause::ScopeEnd(_)),
+            // The `ir` facts give the cause `Unwound` (the old facts gave
+            // `ScopeEnd`).
+            |c| matches!(c, Cause::Unwound(_)),
             false,
         ),
         (
@@ -170,12 +172,24 @@ fn causes_of(n: [usize; 7]) -> Vec<CauseCase> {
     ]
 }
 
+/// The bound of the searches for each use of an invalid reference. With the
+/// facts of the `ir` pipeline, a move of a part gives 14 searches for each
+/// use (300 uses: 4200; 1000 uses: 14000), so the work stays linear. The
+/// other causes give at most 6.
+fn searches_per_use(cause: &str) -> u64 {
+    if cause == "move part" {
+        15
+    } else {
+        6
+    }
+}
+
 /// The evidence search is the same for each cause: one search for each
 /// reference. One search for each invalidating node would take much longer.
 #[test]
 fn each_cause_checks_quickly() {
     for (name, n, src, cause, next) in causes() {
-        let c = check_source("causes.wf", &src, old_facts());
+        let c = check_source("causes.wf", &src, defaults());
         let Some(body) = c.analysis.bodies.iter().find(|b| b.facts.name == "big") else {
             panic!("{name}: no body");
         };
@@ -198,7 +212,10 @@ fn each_cause_checks_quickly() {
         }
         // A few searches for each use, not one for each invalidating node,
         // each in a small part of the graph.
-        assert!(work.searches <= 6 * n as u64 + 50, "{name}: {work:?}");
+        assert!(
+            work.searches <= searches_per_use(name) * n as u64 + 50,
+            "{name}: {work:?}"
+        );
         assert!(
             work.part_nodes <= 3 * facts.nodes.len() as u64,
             "{name}: {work:?}"
@@ -227,7 +244,7 @@ fn each_cause_checks_in_linear_work() {
         true,
     ));
     for (name, n, src, cause, _) in cases {
-        let c = check_source("causes.wf", &src, old_facts());
+        let c = check_source("causes.wf", &src, defaults());
         let Some(body) = c.analysis.bodies.iter().find(|b| b.facts.name == "big") else {
             panic!("{name}: no body");
         };
@@ -235,7 +252,10 @@ fn each_cause_checks_in_linear_work() {
         assert_eq!(r.violations.error.len(), n, "{name}");
         assert!(r.invalidations.iter().all(|i| cause(&i.cause)), "{name}");
         let nodes = body.facts.nodes.len() as u64;
-        assert!(work.searches <= 6 * n as u64 + 50, "{name}: {work:?}");
+        assert!(
+            work.searches <= searches_per_use(name) * n as u64 + 50,
+            "{name}: {work:?}"
+        );
         assert!(work.part_nodes <= 3 * nodes, "{name}: {work:?}");
     }
 }
@@ -342,7 +362,6 @@ fn long_lived_references_check_in_linear_work() {
 fn long_lived_references_in_a_loop_check_in_linear_work_with_the_ir_facts() {
     let n = 1000;
     let opts = || Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::parse("AB").unwrap(),
         ..Options::default()
     };
@@ -571,12 +590,26 @@ fn walk(calls: usize, loops: usize, push: bool) -> String {
 /// A place below a wildcard place gets no deeper wildcard place, and the
 /// checker compares the outermost wildcard bases only. The first checker took
 /// time 2^depth: 32 calls took 47 s, and 4 loops did not finish.
+///
+/// Each call result
+/// is a one-place wildcard place of its own, in one root, so each node of a
+/// call gives to the function value a place that overlaps the places of each
+/// temporary. The checker looks for the witnesses of a temporary only in its
+/// region, the nodes that can reach its uses ([`weft_check::Work`]
+/// `region_nodes`). Before, it looked at each node of a call for each
+/// temporary: 1000 calls took 1,001,000 overlaps.
 #[test]
 fn nested_wildcard_places_check_quickly() {
+    walks_check_quickly(Options::default());
+}
+
+/// The checks of [`nested_wildcard_places_check_quickly`] with the options
+/// `opts`.
+fn walks_check_quickly(opts: Options) {
     for (calls, loops) in [(32, 0), (0, 4), (64, 8), (1000, 0)] {
         for push in [false, true] {
             let src = walk(calls, loops, push);
-            let c = check_source("walk.wf", &src, old_facts());
+            let c = check_source("walk.wf", &src, opts);
             assert!(c.analysis.diags.is_empty(), "{:?}", c.analysis.diags);
             let body = c.analysis.bodies.iter().find(|b| b.facts.name == "walk");
             let Some(body) = body else { panic!("no body") };
@@ -595,33 +628,44 @@ fn nested_wildcard_places_check_quickly() {
             );
             let (r, work) = check_counted(&body.facts);
             let facts = &body.facts;
+            // The versions of `cur` (track P stage P1) give one error each
+            // at the same use: count the uses.
             let cur = r
                 .violations
                 .error
                 .iter()
                 .filter(|(v, _)| facts.var(*v).name == "cur")
-                .count();
+                .map(|(_, n)| *n)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
             assert_eq!(cur, usize::from(push), "{src}");
             assert!(
                 work.overlaps < 20_000,
+                "{calls} calls, {loops} loops: {work:?}"
+            );
+            // The region searches see each node a few times at most.
+            let nodes = u64::try_from(facts.nodes.len()).unwrap_or(u64::MAX);
+            assert!(
+                work.region_nodes <= 2 * nodes,
                 "{calls} calls, {loops} loops: {work:?}"
             );
         }
     }
 }
 
-/// The work of sema and of the checker for a program: the counts of sema, and
-/// the sum of the counts of the checker over the bodies.
-fn work_of(src: &str) -> (weft_sema::Work, usize, u64, u64) {
-    let c = check_source("work.wf", src, old_facts());
+/// The work of the checker for a program: the sum of the counts of the
+/// checker over the bodies.
+fn work_with(src: &str, opts: Options) -> CheckWork {
+    let c = check_source("work.wf", src, opts);
     assert!(c.analysis.diags.is_empty(), "{:?}", c.analysis.diags);
-    let (mut overlaps, mut searches) = (0, 0);
+    let mut sum = CheckWork::default();
     for b in &c.analysis.bodies {
         let (_, w) = check_counted(&b.facts);
-        overlaps += w.overlaps;
-        searches += w.searches;
+        sum.overlaps += w.overlaps;
+        sum.searches += w.searches;
+        sum.part_nodes += w.part_nodes;
     }
-    (c.analysis.work, c.analysis.lowerings, overlaps, searches)
+    sum
 }
 
 /// `n` loops one after the other (QA7), and `n` updates of an untyped integer
@@ -641,12 +685,20 @@ fn seq_loops(n: usize) -> String {
 /// A name, a program of size `n`, and a size.
 type Shape = (&'static str, fn(usize) -> String, usize);
 
-/// The work of sema and of the checker grows linearly with the shapes of the
+/// The work of the checker grows linearly with the shapes of the
 /// round-2 reports: a walk through a function value in a line and in loops
 /// (QA4), many loops (QA7) and many updates of an untyped integer (QA8). Each
 /// count for `2n` is at most a little more than twice the count for `n`.
+///
+/// Before the region search, the walk in a line took 40,401 overlaps for 200 calls and 160,801
+/// for 400.
 #[test]
 fn sema_and_check_work_grow_linearly() {
+    work_grows_linearly(Options::default());
+}
+
+/// The checks of [`sema_and_check_work_grow_linearly`] with the options `opts`.
+fn work_grows_linearly(opts: Options) {
     let shapes: [Shape; 4] = [
         ("walk in a line", |n| walk(n, 0, true), 200),
         ("walk in loops", |n| walk(0, n, true), 8),
@@ -664,29 +716,12 @@ fn sema_and_check_work_grow_linearly() {
     ];
     let linear = |a: u64, b: u64| b <= 2 * a + a / 4 + 64;
     for (name, make, n) in shapes {
-        let (wa, la, oa, sa) = work_of(&make(n));
-        let (wb, lb, ob, sb) = work_of(&make(2 * n));
-        let as_u64 = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
+        let ca = work_with(&make(n), opts);
+        let cb = work_with(&make(2 * n), opts);
         let pairs = [
-            ("lowerings", as_u64(la), as_u64(lb)),
-            (
-                "loop passes",
-                as_u64(wa.loop_passes),
-                as_u64(wb.loop_passes),
-            ),
-            (
-                "loop copies",
-                as_u64(wa.loop_copies),
-                as_u64(wb.loop_copies),
-            ),
-            ("type steps", as_u64(wa.type_steps), as_u64(wb.type_steps)),
-            (
-                "holder steps",
-                as_u64(wa.holder_steps),
-                as_u64(wb.holder_steps),
-            ),
-            ("overlaps", oa, ob),
-            ("searches", sa, sb),
+            ("overlaps", ca.overlaps, cb.overlaps),
+            ("searches", ca.searches, cb.searches),
+            ("part nodes", ca.part_nodes, cb.part_nodes),
         ];
         for (what, a, b) in pairs {
             assert!(
@@ -744,40 +779,6 @@ fn mutual_types(n: usize) -> String {
     s
 }
 
-/// The search for place fields walks each full type once for a body, so its
-/// work grows with the number of types, not with the `f` to the power `d`
-/// paths through them (Q3-4). Before the table of paths, depth 16 with three
-/// fields and five locals took about a minute. A cycle of types, types that
-/// each hold all the others, and a type that grows at each depth (review of
-/// R3a) also cost linear work.
-#[test]
-fn place_fields_of_a_deep_type_are_found_in_linear_work() {
-    for back in [false, true] {
-        let (wa, ..) = work_of(&type_dag(16, 3, 5, back));
-        let (wb, ..) = work_of(&type_dag(32, 3, 5, back));
-        // With no cycle the search walks each level. With the cycle it stops
-        // at the first level below the root.
-        let least = if back { 1 } else { 16 };
-        assert!(
-            wa.place_types >= least && wa.place_types <= 2 * 16 + 16,
-            "{wa:?}"
-        );
-        assert!(wb.place_types <= 2 * wa.place_types + 16, "{wa:?} {wb:?}");
-    }
-    let (wa, ..) = work_of(&mutual_types(8));
-    let (wb, ..) = work_of(&mutual_types(16));
-    assert!(wa.place_types >= 8 && wa.place_types <= 4 * 8 + 8, "{wa:?}");
-    assert!(wb.place_types <= 2 * wa.place_types + 8, "{wa:?} {wb:?}");
-    // Each depth of `G` makes a new type: `G<(T, T)>`, `G<(T, Frame)>` and so
-    // on. The search stops at the second `G` on the way.
-    let (wg, ..) = work_of(
-        "struct Frame: !Move { buf: [u8; 4], cur: &u8 in self.buf[] }\n\
-         struct G<T> { x: T, a: Option<Box<G<(T, T)>>>, b: Option<Box<G<(T, Frame)>>> }\n\
-         fn f() {\n    let g = G { x: 1, a: None, b: None }\n    print(g.x)\n}\n",
-    );
-    assert!(wg.place_types >= 1 && wg.place_types <= 8, "{wg:?}");
-}
-
 /// A chain of `n` closures in the form of the census rows
 /// `r3/quality/gen3/closure_chain_*` (plan stage R0z Z10): each closure runs
 /// the closure before it, and the first one pushes to `w.v`. With `bad`, a
@@ -810,10 +811,7 @@ fn a_chain_of_closures_deeper_than_64_has_full_ir_facts() {
     for n in [80, 120] {
         for bad in [false, true] {
             let src = closure_chain(n, bad);
-            let opts = Options {
-                facts: weft_sema::FactGen::Ir,
-                ..Options::default()
-            };
+            let opts = Options::default();
             let c = check_source("chain.wf", &src, opts);
             assert!(
                 c.analysis
@@ -854,114 +852,18 @@ fn helper_closures(n: usize, back: usize) -> String {
     s
 }
 
-/// A property query looks at each closure summary one time, so closures that
-/// call each other cost polynomial work, not work that grows by a factor for
-/// each closure (Q3-2). Before the fix, 16 helpers that each call the two
-/// helpers before them took about 4 s in a release build.
-#[test]
-fn closures_that_call_closures_cost_polynomial_work() {
-    for back in [1, 2, 16] {
-        let (wa, ..) = work_of(&helper_closures(8, back));
-        let (wb, ..) = work_of(&helper_closures(16, back));
-        assert!(wa.closure_queries > 0, "{wa:?}");
-        // Two times the closures: at most eight times the work (a cubic
-        // bound: n queries of n closures, and a closure that calls n others).
-        assert!(
-            wb.closure_queries <= 8 * wa.closure_queries + 64,
-            "back {back}: {wa:?} {wb:?}"
-        );
-    }
-}
-
-/// `n` operations of a local handler in a line, each one followed by a new
-/// closure in a local of the site that captures its result
-/// (`verify/s5/S5a/x/p/scale_ops.wf` with `n` = 1500). The clause can stop
-/// with no `resume`: each operation is an abort to the handler, and the
-/// closure runs after the `handle`.
-fn aborts(n: usize) -> String {
-    let mut s = String::from(
-        "effect Pick { fn pick() -> &u64 }\nfn many() {\n    let v = Vec.new()\n    v.push(1)\n    \
-         let f = || print(0)\n    handle Pick { fn pick() { if v.len() > 0 { resume(&v[0]) } } } in {\n",
-    );
-    for i in 0..n {
-        let _ = writeln!(s, "        let r{i} = pick()\n        f = || print(r{i})");
-    }
-    s.push_str("    }\n    f()\n}\nfn main() { many() }\n");
-    s
-}
-
-/// The old pipeline (`--facts=old`). The tests of the work of the checker
-/// on the shapes of the old facts (the causes of W0301, QA4, QA7, QA8)
-/// and the comparisons with the old facts name it, because the default is
-/// the `ir` pipeline from plan stage C3.
-fn old_facts() -> Options {
-    Options {
-        facts: weft_sema::FactGen::Old,
-        ..Options::default()
-    }
+/// The default options. The tests of the work of the checker on the
+/// causes of W0301, QA4, QA7 and QA8 used the old facts. Plan stage R3
+/// removed the old pipeline: they use the facts of the `ir` pipeline.
+fn defaults() -> Options {
+    Options::default()
 }
 
 /// The options of the `ir` pipeline with all groups (plan stage C1, §2.7.4).
 fn ir() -> Options {
     Options {
-        facts: weft_sema::FactGen::Ir,
         ir_groups: weft_sema::Groups::ALL,
         ..Options::default()
-    }
-}
-
-/// The rows of all input relations of the spec in the facts `f`: each fact
-/// that the checker reads (`weft_check::bridge::each_fact`).
-fn rows(f: &weft_facts::FnFacts) -> usize {
-    let mut n = 0;
-    weft_check::bridge::each_fact(f, &mut |_, _| n += 1);
-    n
-}
-
-/// The facts criterion of the plan (`docs/plan/core-ir.md` §2.7.4, stage
-/// C1.4): on the large shapes of this file, the `ir` facts of each function
-/// have at most three times the rows of the old facts. A row is a fact of
-/// an input relation of the spec that the checker reads. At stage C1 each
-/// test of a `match` gave each variant test variable of the scrutinee a new
-/// value (a quadratic number of rows: 14 times the old rows for 200
-/// variants), and the facts had rows that no rule reads. At stage C1.4 an
-/// abort of each operation of [`aborts`] gave each captured local that no
-/// path assigned a new value at its own node (3.5 times the old rows for
-/// 200 operations, 22.6 times for 1500); stage C1.4b puts these rows on one
-/// chain of nodes. The bound is on rows, not on time, so it does not depend
-/// on the load of the machine.
-#[test]
-fn the_ir_facts_have_at_most_three_times_the_rows_of_the_old_facts() {
-    let cases = many_locals([200, 200, 200, 200, 100])
-        .into_iter()
-        .chain([("aborts", aborts(200))]);
-    for (name, src) in cases {
-        let old = check_source("many.wf", &src, old_facts());
-        let new = check_source("many.wf", &src, ir());
-        assert!(new.ok() && old.ok(), "{name}: {:?}", new.diags);
-        assert!(
-            new.analysis
-                .ir_scope
-                .as_ref()
-                .is_some_and(weft_sema::Scope::in_scope),
-            "{name}"
-        );
-        for b in &new.analysis.bodies {
-            let Some(o) = old
-                .analysis
-                .bodies
-                .iter()
-                .find(|x| x.facts.name == b.facts.name)
-            else {
-                continue;
-            };
-            let (r_new, r_old) = (rows(&b.facts), rows(&o.facts));
-            assert!(
-                r_new <= 3 * r_old.max(1),
-                "{name} {}: {r_new} rows, old {r_old}",
-                b.facts.name
-            );
-        }
     }
 }
 
@@ -981,18 +883,19 @@ fn ir_cases() -> Vec<(String, String)> {
     out.push(("walk".to_string(), walk(40, 10, true)));
     out.push(("loops".to_string(), seq_loops(40)));
     out.push(("closures".to_string(), helper_closures(20, 3)));
+    for back in [false, true] {
+        out.push((format!("type dag {back}"), type_dag(16, 3, 5, back)));
+    }
+    out.push(("mutual types".to_string(), mutual_types(8)));
     out
 }
 
 /// Stage C1 (plan §2.7.4): each program of this file checks with the facts
-/// of the IR too. The program is in scope, the `ir` pipeline gives the
-/// verdict of the old pipeline, and the work of the checker on each body is
-/// linear in its nodes. (The number of facts is bounded in
-/// [`the_ir_facts_have_at_most_three_times_the_rows_of_the_old_facts`].)
+/// of the IR with all groups on. The program is in scope, and the work of
+/// the checker on each body is linear in its nodes.
 #[test]
 fn the_programs_of_this_file_check_with_the_ir_facts() {
     for (name, src) in ir_cases() {
-        let old = check_source("scale.wf", &src, old_facts());
         let new = check_source("scale.wf", &src, ir());
         assert!(
             new.analysis
@@ -1005,7 +908,6 @@ fn the_programs_of_this_file_check_with_the_ir_facts() {
                 .as_ref()
                 .and_then(|s| s.fallback.clone())
         );
-        assert_eq!(new.ok(), old.ok(), "{name}: {:?}", new.diags);
         for b in &new.analysis.bodies {
             let (_, work) = check_counted(&b.facts);
             let nodes = b.facts.nodes.len() as u64;
