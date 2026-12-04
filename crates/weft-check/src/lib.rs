@@ -11,10 +11,14 @@ pub mod codes;
 pub mod diagnose;
 pub mod driver;
 pub mod evidence;
+mod flows;
 pub mod rules;
 
 pub use driver::{agreement, check_analysis, check_source, Checked};
-pub use rules::{check, check_counted, Cause, Conflict, Invalidation, Report, Work};
+pub use rules::{
+    check, check_counted, try_check, try_check_counted, Cause, Conflict, IllFormedFacts,
+    Invalidation, Report, Work,
+};
 
 #[cfg(test)]
 mod tests;

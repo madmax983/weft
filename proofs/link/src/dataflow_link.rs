@@ -137,6 +137,7 @@ pub open spec fn cfg_succ(cfg: Cfg) -> Seq<Seq<usize>> {
 pub open spec fn binds(i: Instr, v: Var) -> bool {
     match i {
         Instr::Borrow { dst, .. } => dst == v,
+        Instr::BorrowPath { dst, .. } => dst == v,
         Instr::Child { dst, .. } => dst == v,
         Instr::Copy { dst, .. } => dst == v,
         Instr::Call { ret, .. } => ret is Some && ret->0.dst == v,
@@ -241,6 +242,7 @@ pub open spec fn instr_groups_ok_l(i: Instr, g: Map<Var, Group>) -> bool {
     match i {
         Instr::Alloc { .. } => true,
         Instr::Free { .. } => true,
+        Instr::BorrowPath { dst, x, path } => g.contains_key(dst) && g[dst] == Group { root: x, path },
         _ => instr_groups_ok(i, g),
     }
 }
@@ -265,6 +267,7 @@ pub open spec fn locals_ok(cfg: Cfg, ss0: SState, ls: Seq<Set<Local>>) -> bool {
         0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() && #[trigger] cfg[n].succs[j] < cfg.len() ==> ls[cfg[n].succs[j] as int] == next_locals(ls[n], cfg[n].instr)
     &&& forall|n: int| 0 <= n < cfg.len() ==> match #[trigger] cfg[n].instr {
         Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::BorrowPath { x, .. } => ls[n].contains(x),
         Instr::Free { x } => ls[n].contains(x),
         Instr::Alloc { x } => !ls[n].contains(x),
         _ => true,
@@ -823,6 +826,7 @@ pub proof fn lemma_facts_ok_l(cfg: Cfg, ss0: SState, g: Map<Var, Group>)
     }
     assert forall|n: int| 0 <= n < cfg.len() implies match #[trigger] cfg[n].instr {
         Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::BorrowPath { x, .. } => ls[n].contains(x),
         Instr::Free { x } => ls[n].contains(x),
         Instr::Alloc { x } => !ls[n].contains(x),
         _ => true,

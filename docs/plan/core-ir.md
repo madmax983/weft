@@ -11248,6 +11248,34 @@ P2 as built (PR #181): `crates/weft-verified/src/factgen.rs` has the rules `read
 `mention`, `borrow`, `copy_ref`, `read_through` and `write_through`, with exact
 postconditions. `factgen/kernel.rs` in sema is an adapter.
 
+P2 part 2 as built: `factgen.rs` adds `bind` (a new value of a variable that points
+into the places of a borrow: `rebound_at` and `points_into`; `Live` and the variant test
+use it), `end` (`scope_end` on a normal path, `unwound_at` on a cleanup path; `Dead`, the
+drop pair, the `ByMove` captures, the values that a callee drops and the callee frame
+use it) and `call_main` (`reads_at`, `mutates_at` and `lends_mut` of the `Main` node of
+a call from the summary parts after σ; `analysis::apply::main` calls it for each run
+node: an item, a function value (`Invoke`), a run by a callee, `perform`, `resume`,
+`on abort`). Each has an exact postcondition against a spec function
+(`spec_end_scope`, `spec_end_unwound`, `spec_call_reads`, `spec_call_mutates`,
+`spec_call_lends`, `spec_pairs`). The lemmas `lemma_end_frees` (an end frees exactly the
+roots that its variables own) and `lemma_call_kills` (the call invalidates a reference
+exactly when some changed or lent place does) state the `frees_at` and
+`invalidated_at` rules of `spec/weft.dl` on the kernel output. `Frag` has the new lists
+`lends`, `rebound`, `scope_end` and `unwound`, and `kernel::put` puts each fragment into
+the facts. The link (`proofs/link/src/factgen_link.rs`, `thm_call_kernel_b1`) proves
+that the kernel facts of a B1 call (the `read` uses of the operands, `call_main` with the
+group place of each mutable argument as the part `muts`) are the `uses` and
+`invalidated_at` of L2, and `thm_free_kernel_b1` that the free rule on the facts of
+`end` at a B1+ `Free { x }` is the L2-free `invalidated_at`. Verified: weft-verified
+195, link 419 (after P5 part 2, P6 and gap 2); mutations k1 to k4. The
+facts of each `.wf` file of `tests/`, `examples/` and `crates/weft-interp/tests` are the
+same as before, in the same order. Open: σ and the summaries (the inputs of
+`call_main`) stay unverified; the `Ret` node of a call (`bind_dest`), the holders of a
+new value of a local (`Alloc`: `whole`, `part`), the moves (`moved_at`, `moved_part`)
+and the operand template around `read` stay in sema; `MkClosure` is the `read` of each
+capture and a `copy_ref` into the closure local, with no rule of its own; L2-clo needs
+P8.
+
 P3 as built (parts 1 and 2): `ir_wf.rs` has the edge rules V1, V2, V3 and V7
 (`edge_errors`, result empty exactly when `spec_edges_wf`). `ir_cells.rs` has the cell
 rules V4, V5 and V6 on bit sets (`cell_errors`, result empty only when a valid must
@@ -11337,6 +11365,54 @@ that does not come from a reference argument). Borrowing 194 verified, link 399,
 weft-verified 187; mutation rows `b1r`, `r1`, `r2`, `r3`. With P5 part 3 on main (2026-12-04): 1555 of 2905 components, 3030 of 5006 bodies, all
 pass; 312/312 dropped invalidations, 1980/1980 kept freed locals.
 
+P6 as built: the effects model has the static unwind order and moves into calls
+(`docs/ir.md` 9.5, changes 1 and 2). `max_slot` takes the highest slot. `Sig::lins` and
+`Call { block, caps, moves }` move linear values into the callee; the checker rule is in
+`instr_ok` and `post` (`checker.rs`). `inv_b` holds with the move (`lemma_b_split`,
+`lemma_b_call` in `own_steps.rs`). L3 verifies with no change to `unwind_linked`;
+`move_linked` adds the move. New guards: `example_move_checks`, `example_move_rejected`,
+`example_move_is_error`, `example_move_trace`, `example_unwind_order`. New mutation rows:
+effects `mv1` to `mv5` and `order`, link `l10`. Effects 144 verified, link 362.
+
+P7 as built (part 1, the CFG lift): `Instr::Goto { targets }` in
+`proofs/effects/src/model.rs`; the checker states are an annotation (`ann_ok`,
+`flows`, `the_anns` in `checker.rs`): `env` and `lin` equal on each edge, `k` the
+conjunction, and a new field `kmay`, the disjunction, for the multi rule (the
+conjunction alone lets a `multi` operation copy a fresh `once` continuation after a
+join; mutation `j4`). `inv_a` and `inv_b` hold over `Goto` (`lemma_a_goto`,
+`lemma_b_goto`); `k_sync` is now "`k` implies fresh, fresh implies `kmay`".
+`src/line.rs` gives the one annotation of a straight-line block (`ss_line`), so the old
+guards keep their proofs. New guards: `example_join_checks`,
+`example_join_resume_rejected`. Mutations `j1` to `j4`. Effects 155 verified.
+
+P7 open (L4): no link to the facts yet. L4 needs, in the pattern of P4: (1) a mirror of
+the effects fragment of a body in `crates/weft-verified` (one instruction for each fact
+node that acquires, consumes or moves a linear value, calls with capability arguments,
+handles, performs, resumes or returns, and `Goto` for the CFG edges; slots in the order
+of the unwind chain, `ir §9.5`; the signatures `caps`, `rets`, `kmode`, `lins`); (2) an
+exec check of the mirror against the facts with a spec, and a theorem in
+`proofs/link` that acceptance of W0601, W0602, W0501 and W0503 on those facts gives
+`ann_ok` for an annotation built from them (`lin` from `live_linear`, `k` and `kmay`
+from `moved` of the continuation), so `check(embed_eff(program))`; (3) the glue in
+`factgen` and a corpus test with the coverage of the fragment (no tasks, no closure
+values). One difference must close first: W0503 counts a `once` continuation only while
+it is live, but the model counts a fresh one also when it is dead. The probe
+`handle Ask { fn ask() { if choose() { 1 } else { 2 } } }` in a `multi` handler of
+`choose` passes `weft check`, and the model rejects its embedding (`err_dup`; the run
+aborts the body once, so no double abort shows). Either the model treats a dead fresh
+`once` continuation as clean, or W0503 also counts it.
+P4 as built (part 3, third step: fields): the group of a place has one label for each
+step into a child group (an unstable `Elem` or `Deref`); an inline step (a field, an
+element of an array, a variant payload) adds no label. `proofs/borrowing/src/erase.rs`
+lifts the B1 CFG theorem to B3 places (`layout_cfg_no_uaf`: the B1 view with the inline
+steps erased has no use after free on B3 runs). B1 has `BorrowPath` (`&v[i]`, `&x.f[i]`
+of a local), and so has the mirror. The glue maps `&x.f`, `&(*s).f`, `&(*s).f[i]`,
+`&v[i]` and `&(*env.k)` of a capture. After the merge with P5 part 3 and gap 2: 1760 of
+2905 components and 3445 of 5006 bodies in the fragment (main alone: 1555 and 3030), 1214
+with references; all pass, and 92 of 92 bent paths are found. Borrowing 217 verified,
+link 419, weft-verified 195; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
+Details: `docs/plan/p4-l2ir.md`.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
@@ -11352,6 +11428,24 @@ accepted by the part holders). J4 stays rejected. Open: the J3 variant
 `handle post` node, not versions (issue #198); and the versions of a part of a local and of a
 captured local.
 
+P7a as built (gap 7, the verified flow analyses): the analyses of W0302, W0304, W0501,
+W0502, W0503, W0601, W0602 and W0604 are verified exec code in
+`crates/weft-verified/src/flows.rs` (the facts mirror `FlowFacts` and the shared parts),
+`flows_moves.rs`, `flows_linear.rs` and `flows_multi.rs`. Each spec relation of
+`spec/weft.dl` (`moved`, `unset`, `use_after_move`, `use_before_set`, `moved_immovable`,
+`ends_linear`, `live_linear`, `unconsumed`, `overwritten`, `abort_unhandled`, `multi_at`,
+`once_var`, `live_in`, `live_out`, `live_across_multi`) is a Verus spec over the mirror; a
+recursive relation is the least closed set for one variable. The postconditions are exact:
+a pair is in the result if and only if the spec relation holds. `rules.rs` calls the three
+functions through `weft-check/src/flows.rs`, which makes the mirror; the old `moves`,
+`unset`, `linear` and `multi` are gone. W0302 and W0304 search in the region of the uses
+(`reach_targets`, `lemma_region`), above the least rank of the moves: the verified
+`check_monotone` checks the ranks of `rules::ranks` on each edge before they count. `proofs/link` includes the four
+files; mutations g1 to g8. The mirror reads `prefix` as `spec_may_prefix` with the same
+root (the checker reading); no proof links it to the Datalog `prefix`. The code that makes
+the mirror is not verified. P7 (L4) can state its theorem over the spec functions of
+`flows_linear` and `flows_multi`.
+
 Gap 6 as built (the W0301 gen sets): `crates/weft-verified/src/w0301.rs` has the gen/kill
 glue of W0301 as exec Verus code over a mirror of the facts (`WFacts`: the places as a root,
 a parent and steps with the flags `wildcard` and `one_place`, and the input relations of
@@ -11365,7 +11459,7 @@ exactly the nodes with `invalidated_at(R, P)` of the spec. `rules.rs` calls it (
 `overlaps` and `prefix` in the other rules); the corpus and the agreement tests do not change.
 `proofs/link/src/w0301_link.rs` proves that on the facts of a B1 CFG the spec
 `invalidated_at` is the `invalidated_at` of L2 (`thm_b1_invalidated_at`, `thm_b1_gen_seq`,
-`thm_b1_witnesses`), with a vacuity guard. Mutations g1 to g8. Still unverified in
+`thm_b1_witnesses`), with a vacuity guard. Mutations h1 to h8. If the place facts are not well formed, `rules::try_check` gives `IllFormedFacts` and the driver reports W0708 for that body (no panic); `check` and `check_counted` keep an `expect` for the facts of `weft-sema`. Still unverified in
 `rules.rs`: the grouping of `points_into` by root, the `writes_via` lookup, the sharing of
 witnesses between references, the region search, the searches in the parts of the graph, and
 the choice of the evidence.

@@ -1,4 +1,4 @@
-# DESC: `free_kills` does not check the overlap of a moved part (exec only).
+# DESC: Spec only: the first rule of `abort_unhandled` drops `!spared_at`.
 import sys; sys.path.insert(0, sys.argv[0].rsplit('/',1)[0]); from _lib import sub
-d=sys.argv[1]; f="crates/weft-verified/src/w0301.rs"
-sub(d,f,"        if let WCause::MovePart(_) = e.cause {\n","        if false {\n")
+d=sys.argv[1]; f="crates/weft-verified/src/flows_linear.rs"
+sub(d,f,"    &&& !crate::flows::spec_spared_at(f, v, p)\n","")

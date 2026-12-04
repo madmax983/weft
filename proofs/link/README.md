@@ -19,13 +19,15 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 18 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 508 verified, 0 errors
+check-copies: 22 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 589 verified, 0 errors
 ```
 
-The count is from track P stage P5 part 2 (2026-12-04), with the modules
-`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
-recorded.
+The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
+modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
+`ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
+`move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
+(the new rules of `factgen` and `factgen_link`), to 419. Track P stage P7a (gap 7) adds the four `flows` modules (61), to 480. Track P gap 6 adds `w0301` and `w0301_link`, to 589. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -38,6 +40,7 @@ recorded.
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet) |
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
+| `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
@@ -45,7 +48,8 @@ recorded.
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
 | `w0301_link` | in the total | L2-gen: the spec `invalidated_at` of the verified gen sets is the `invalidated_at` of L2 on B1 facts |
-| `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
+| `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
+| `lifecycle_link` | 9 | L3: the lifecycle state machines and the effects machine |
 | `examples` | 23 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -237,7 +241,7 @@ static groups marks `v` invalid.
 
 Track P stage P4 part 1 (`docs/plan/p4-l2ir.md`, `docs/ir.md` 9.1).
 `ir_embed::embed_errors` checks a mirror of the reference fragment of a
-body: one instruction for each fact node (`Borrow`, `Child`, `Copy`,
+body: one instruction for each fact node (`Borrow`, `BorrowPath`, `Child`, `Copy`,
 `Read`, `Write`, the `Main` node of a `Call`, `Nop`), the successors, the
 group of each variable, and the facts of the checker at each node
 (`rebound_at`, `uses`, `invalidated_at`). If its result is empty, the facts
@@ -303,6 +307,53 @@ second fixpoint `lfp_e` whose gen is masked by the bindings, and
 (`factgen::embed::call_rets`, `call_ret_instr`). 1569 of 2880 components and
 3039 of 4931 bodies (795 with references) are in the fragment; each one
 passes (377 false ends, 736 dropped uses and 101 dropped invalidations found).
+Fields (track P stage P4, B1 with the layout of B3): the group of a place
+has one label for each step into a child group (an unstable `Elem` or a `Box`
+`Deref`). The label names the segment from the start of the parent group to
+that step. An inline step (a field, an element of an array, a variant
+payload) adds no label: `proofs/borrowing/src/erase.rs` proves that the B1
+view with the inline steps erased has no use after free on B3 runs
+(`layout_cfg_no_uaf`). The mirror has `BorrowPath { dst, x, path }` for a
+borrow of a place below a local through child groups (`&v[i]`, `&w.f[i]`),
+and `embed` maps it to the B1 `BorrowPath`. The glue maps `&x.f` to a
+`Borrow`, `&(*s).f` to a `Copy`, `&(*s).f[i]` to a `Child`, and a borrow in
+a closure body through a captured reference (`&(*env.k)`) to the captured
+variable of the maker. A change through a field above a reference into
+another field is out of the fragment (B1 changes the whole allocation).
+After the merge with gap 2 and P5 part 3, 3445 of 5006 bodies are in the
+fragment (1760 of 2905 components, 1214 bodies with references). Each one
+passes; 92 of 92 bent paths found.
+
+## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
+
+Track P stage P2 part 2. The facts of the `Main` node of a call come from
+verified rules of `crates/weft-verified/src/factgen.rs`: the `read` (or
+`mention`) fragment of each operand, and `call_main`. `call_main` takes
+the parts of the summary after σ (`CallEff`) and gives `reads_at`,
+`mutates_at` and `lends_mut` exactly (`spec_call_reads`,
+`spec_call_mutates`, `spec_call_lends`). `weft_sema::analysis::apply::main`
+calls it for each run node: a call of an item or of a function value, a
+run of a value by a callee, a `perform`, a `resume` and an `on abort`
+function.
+
+The B1 instance of the inputs: each argument is a reference variable `v`,
+so the access of its operand has the variables `[v]` (`b1_arg_uses`); a
+B1 callee changes all that it reaches from a mutable argument, so the part
+`muts` after σ is the group place of each mutable argument (`b1_changed`),
+and the other parts are empty. This instance is a hypothesis about σ and
+the summaries: the kernel does not compute them.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_call_kernel_b1` | With the B1 instance, the node uses `v` exactly when L2 `uses(Call { args, ret }, v)`, and the kernel facts invalidate `v` (`spec_kills`: the first and the fourth `invalidated_at` rule of `spec/weft.dl`, with rule 3 on the group places) exactly when L2 `invalidated_at(Call { args, ret }, g, v)`. |
+| `ex_call_kernel_kills` | Vacuity guard: one mutable argument; the kernel facts invalidate the child group, not the argument. |
+| `thm_free_kernel_b1` | B1+ (`Free { x }`): with the variables of the local holding `sx` and the one `owner` row (the root place of `x`, owned by `sx`), the free rule of `invalidated_at` (`frees_at`, `prefix`) on the facts of the kernel `end` holds for the place of the group of `v` exactly when L2-free `invalidated_at(Free { x }, g, v)`, on a normal and on a cleanup path. |
+| `lemma_end_frees_both` | The kernel `end` of the variables of a local frees (`frees_at`) the same roots on a normal path and on a cleanup path: the roots that a variable of the local owns (`factgen::lemma_end_frees`). |
+
+Not linked: `Invoke` and `MkClosure` (L2 has no closures, `facts_ok`);
+`Alloc` (the first value of a local is in `whole` and the holders, not in
+the kernel); the `Ret` node of a call (`bind_dest` is not in the kernel; the
+gap-2 `CallRet`/`Ret` embedding checks it on the mirror).
 
 ## L2-gen. The verified gen sets (`src/w0301_link.rs`)
 
@@ -367,7 +418,8 @@ of that operation. Each model step is the model function itself.
 | `unwind_drop_linked` | `drop_now` in the unwinder | If the model drops (`holds_fresh`), the exec aborts and the step is `step_unwind_drop`. Else the records stay related. |
 | `acquire_linked` | `Linear::new` | `do_acquire` adds a model resource. The new exec record and that resource satisfy `lin_rel`. The interpreter gives the `on abort` flag of the type. |
 | `consume_linked` | `consume` | A success is the model step `step_consume`. If the model state is `err_consumed_twice`, the exec consume fails and does not change the record. |
-| `unwind_linked` | `unwind` | The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
+| `move_linked` | none (the record moves with the value) | A call that moves linear values (`Call { moves }`) does not change the resource table. The value in slot `j` of the callee is the value of the moved slot `moves[j]`, and `lin_rel` holds for it again. |
+| `unwind_linked` | `unwind` | The unwinder takes the highest slot of the top pending frame (`max_slot`, a static order since track P stage P6). The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
 
 Each function requires the relation and gives it again after a model step.
 Thus the relations hold along each sequence of these operations, while each
@@ -434,8 +486,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 51 mutations make
-`verify.sh` fail. For 22 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 64 mutations make
+`verify.sh` fail. For 23 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -477,9 +529,14 @@ that postcondition.
 | l6 | `unwind` also runs `on abort` for a consumed value (spec and exec). | yes | `lifecycle_link.rs` |
 | l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
+| l10 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
+| k1 | `call_main` drops the places of a result that the callee lends from `lends_mut` (exec only). | no | `weft-verified factgen.rs` |
+| k2 | `end` gives `scope_end` on a cleanup path too (exec only). | no | `weft-verified factgen.rs` |
+| k3 | `bind` gives no `rebound_at` (exec only). | no | `weft-verified factgen.rs` |
+| k4 | `call_main` leaves out the part `muts` (spec and exec). | no | `weft-verified factgen.rs` (`lemma_call_kills`) |
 | c1 | `cell_errors` does not check that the local of a use has a cell (exec only). | no | `weft-verified ir_cells.rs` |
 | c2 | `cell_errors` does not check the state of a root against the state at the end of its predecessor (exec only). | no | `weft-verified ir_cells.rs` |
 | c3 | `cell_errors` walks into a block that is not a root a second time, from another edge (exec only). | no | `weft-verified ir_cells.rs` |
@@ -489,19 +546,29 @@ that postcondition.
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
 | e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
-| g1 | `mutation_kills` does not check a wildcard change (exec only). | no | `weft-verified w0301.rs` |
-| g2 | `free_kills` does not check the overlap of a moved part (exec only). | no | `weft-verified w0301.rs` |
-| g3 | The frees of a move do not check `part_moved_at` (exec only). | no | `weft-verified w0301.rs` |
-| g4 | `overlaps` compares the places, not their outermost wildcard bases (exec only). | no | `weft-verified w0301.rs` |
-| g5 | `candidates` takes the changers of the first root only (exec only). | no | `weft-verified w0301.rs` |
-| g6 | `witness` does not look at the frees of the node (exec only). | no | `weft-verified w0301.rs` |
-| g7 | The changers of a root do not have the nodes that lend a place of it (exec only). | no | `weft-verified w0301.rs` |
-| g8 | Spec only: `s_invalidated_at` drops rule 3 (a moved part invalidates each overlapping reference). | no | `weft-verified w0301.rs` |
+| h1 | `mutation_kills` does not check a wildcard change (exec only). | no | `weft-verified w0301.rs` |
+| h2 | `free_kills` does not check the overlap of a moved part (exec only). | no | `weft-verified w0301.rs` |
+| h3 | The frees of a move do not check `part_moved_at` (exec only). | no | `weft-verified w0301.rs` |
+| h4 | `overlaps` compares the places, not their outermost wildcard bases (exec only). | no | `weft-verified w0301.rs` |
+| h5 | `candidates` takes the changers of the first root only (exec only). | no | `weft-verified w0301.rs` |
+| h6 | `witness` does not look at the frees of the node (exec only). | no | `weft-verified w0301.rs` |
+| h7 | The changers of a root do not have the nodes that lend a place of it (exec only). | no | `weft-verified w0301.rs` |
+| h8 | Spec only: `s_invalidated_at` drops rule 3 (a moved part invalidates each overlapping reference). | no | `weft-verified w0301.rs` |
 | f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
 | l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
+| p1 | `group_ok` does not compare the path of a `BorrowPath` (exec only). | no | `weft-verified ir_embed.rs` |
+| p2 | The B1 group of a `BorrowPath` is the root group (`instr_groups_ok_l`). | yes | `embed_link.rs` |
 | r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
 | r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
 | r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |
+| g1 | `linear_violations` ignores `empty_at`: a new value with no linear part is live (exec only). | no | `weft-verified flows_linear.rs` |
+| g2 | Spec only: the first rule of `abort_unhandled` drops `!spared_at`. | no | `weft-verified flows_linear.rs` |
+| g3 | `multi_violations` drops `once_var(V) :- immovable(V)` (exec only). | no | `weft-verified flows_multi.rs` |
+| g4 | Spec only: `live_in` follows `live_out` also at a node that rebinds the variable. | no | `weft-verified flows_multi.rs` |
+| g5 | `reach_targets` stops the backward search also at a target that is a kill node (exec only). | no | `weft-verified flows.rs` |
+| g6 | Spec only: `moved` and `unset` go on after a node that rebinds the variable. | no | `weft-verified flows_moves.rs` |
+| g7 | `moves_violations` reports each move as `moved_immovable` (exec only). | no | `weft-verified flows_moves.rs` |
+| g8 | `check_monotone` accepts ranks that go down along an edge (exec only). | no | `weft-verified flows.rs` |
 
 ## What stays only tested
 

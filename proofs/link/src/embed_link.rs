@@ -96,6 +96,11 @@ pub open spec fn embed_instr(i: EmbedInstr, n: int) -> Instr {
         EmbedInstr::Ret { dst, call } => Instr::Copy { dst: dst as nat, src: hid(call as int) },
         EmbedInstr::Alloc { x } => Instr::Alloc { x: x as nat },
         EmbedInstr::Free { x } => Instr::Free { x: x as nat },
+        EmbedInstr::BorrowPath { dst, x, path } => Instr::BorrowPath {
+            dst: dst as nat,
+            x: x as nat,
+            path: embed_path(path@),
+        },
     }
 }
 
@@ -612,6 +617,9 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
             EmbedInstr::Borrow { dst, x } => {
                 assert(embed_group(b.groups@[dst as int]).path =~= Seq::<nat>::empty());
             },
+            EmbedInstr::BorrowPath { dst, x, path } => {
+                assert(embed_group(b.groups@[dst as int]).path =~= embed_path(path@));
+            },
             EmbedInstr::Child { dst, src, label } => {
                 let gs = embed_group(b.groups@[src as int]);
                 assert(embed_group(b.groups@[dst as int]).path =~= gs.path.push(label as nat));
@@ -703,6 +711,7 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
     }
     assert forall|n: int| 0 <= n < cfg.len() implies match #[trigger] cfg[n].instr {
         Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::BorrowPath { x, .. } => ls[n].contains(x),
         Instr::Free { x } => ls[n].contains(x),
         Instr::Alloc { x } => !ls[n].contains(x),
         _ => true,
