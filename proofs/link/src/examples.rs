@@ -1152,8 +1152,10 @@ pub fn ex_embed_ok_not_vacuous() {
     nodes2.push(
         EmbedNode { instr: EmbedInstr::Read { src: 0 }, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() },
     );
-    let mut groups: Vec<EmbedGroup> = Vec::new();
-    groups.push(EmbedGroup { root: 0, path: Vec::new() });
+    let mut g0: Vec<EmbedGroup> = Vec::new();
+    g0.push(EmbedGroup { root: 0, path: Vec::new() });
+    let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
+    groups.push(g0);
     let mut live2: Vec<Vec<bool>> = Vec::new();
     live2.push(Vec::new());
     let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2 };
@@ -1161,6 +1163,114 @@ pub fn ex_embed_ok_not_vacuous() {
     assert(!bad.nodes@[0].uses@.contains(0));
     assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
     assert(!spec_embed_ok(bad));
+}
+
+/// `if .. { r = &a } else { r = &b }; read r` as a B1 CFG: after the join,
+/// `r` points into `a` or into `b`.
+pub open spec fn xm_join() -> Cfg {
+    seq![
+        Node { instr: Instr::Call { args: Seq::empty(), ret: None }, succs: seq![1nat, 2nat] },
+        Node { instr: Instr::Borrow { dst: 0, x: 0 }, succs: seq![3nat] },
+        Node { instr: Instr::Borrow { dst: 0, x: 1 }, succs: seq![3nat] },
+        Node { instr: Instr::Read { src: 0, field: 0 }, succs: seq![] },
+    ]
+}
+
+/// The two places of `r`, as a set of groups.
+pub open spec fn xm_groups() -> Map<Var, Set<Group>> {
+    map![0nat => set![Group { root: 0, path: Seq::empty() }, Group { root: 1, path: Seq::empty() }]]
+}
+
+/// The start: the locals `a` and `b`, no reference.
+pub open spec fn xm_ss0() -> SState {
+    SState { locals: set![0nat, 1nat], vars: Map::empty(), clos: Map::empty() }
+}
+
+/// The start of the B1m checker.
+pub open spec fn xm_ms0() -> crate::multi::MState {
+    crate::multi::MState { locals: set![0nat, 1nat], vars: Map::empty(), clos: Map::empty() }
+}
+
+/// L2 with one group for each reference cannot state the join: no static
+/// group map fits both borrows of `r`.
+pub proof fn ex_join_single_facts_fail(g: Map<Var, Group>)
+    ensures
+        !facts_ok(xm_join(), xm_ss0(), g),
+{
+    let c = xm_join();
+    if facts_ok(c, xm_ss0(), g) {
+        assert(instr_groups_ok(c[1].instr, g));
+        assert(instr_groups_ok(c[2].instr, g));
+        assert(g[0] == Group { root: 0, path: Seq::empty() });
+        assert(g[0] == Group { root: 1, path: Seq::empty() });
+    }
+}
+
+/// Vacuity guard for L2-multi: the join meets each hypothesis of
+/// `thm_w0301_no_ub_m` (with the two groups of `r`), so the theorem applies
+/// to its runs.
+pub proof fn ex_join_multi_hypotheses()
+    ensures
+        crate::multi_link::facts_ok_m(xm_join(), xm_groups()),
+        locals_ok(xm_join(), xm_ss0(), const_locals(xm_join(), xm_ss0())),
+        crate::multi_link::w0301_ok_m(xm_join(), xm_groups()),
+        crate::multi_link::bound_before_use_m(
+            xm_join(),
+            xm_ms0(),
+            xm_groups(),
+            |v: Var, n: int| v == 0 && 0 <= n <= 2,
+        ),
+        crate::multi::sel(xm_ss0(), xm_ms0()),
+{
+    use crate::multi_link::*;
+    let c = xm_join();
+    let g = xm_groups();
+    let ga = Group { root: 0, path: Seq::empty() };
+    let gb = Group { root: 1, path: Seq::empty() };
+    assert(g[0].contains(ga));
+    assert(g[0].contains(gb));
+    assert forall|n: int, j: int| 0 <= n < c.len() && 0 <= j < c[n].succs.len() implies #[trigger] c[n].succs[j] < c.len() by {
+        if n == 0 {
+            assert(j == 0 || j == 1);
+        }
+    }
+    assert(cfg_wf(c));
+    assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_groups_ok_m(c[n].instr, g) by {
+        if n == 0 {
+            assert(crate::multi::ret_ok_m(sarg_sets(g, Seq::empty()), None));
+        }
+    }
+    assert forall|v: Var, q: Group| #[trigger] g.contains_key(v) && #[trigger] g[v].contains(q) implies fits(q.path) by {
+        assert(v == 0);
+        assert(q == ga || q == gb);
+    }
+    assert(facts_ok_m(c, g));
+    let ls = const_locals(c, xm_ss0());
+    assert forall|n: int, j: int|
+        0 <= n < c.len() && 0 <= j < c[n].succs.len() && #[trigger] c[n].succs[j] < c.len() implies ls[c[n].succs[j] as int] == next_locals(ls[n], c[n].instr) by {}
+    assert(locals_ok(c, xm_ss0(), ls));
+    // No node invalidates `r`, so its fixpoint is empty.
+    assert forall|n: int, v: Var| 0 <= n < c.len() && #[trigger] uses(c[n].instr, v) implies !lfp_m(c, g, v, n) by {
+        let gen = gen_seq_m(c, g, v);
+        let kill = kill_seq(c, v);
+        assert forall|p: int| 0 <= p < gen.len() implies !gen[p] by {
+            if p == 0 {
+                assert(!call_invalidates_m(Seq::empty(), g, v));
+            }
+        }
+        assert(spec_closed(cfg_succ(c), gen, kill, Set::<int>::empty()));
+    }
+    let unb = |v: Var, n: int| v == 0 && 0 <= n <= 2;
+    assert forall|v: Var, n: int, j: int|
+        #![trigger unb(v, n), c[n].succs[j]]
+        0 <= n < c.len() && 0 <= j < c[n].succs.len() && unb(v, n) && !binds(c[n].instr, v) implies unb(
+        v,
+        c[n].succs[j] as int,
+    ) by {
+        assert(n == 0);
+        assert(j == 0 || j == 1);
+    }
+    assert(crate::multi::sel(xm_ss0(), xm_ms0()));
 }
 
 } // verus!

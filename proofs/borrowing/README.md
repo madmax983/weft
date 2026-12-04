@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 183 verified, 0 errors     (about 25 s)
+verification results:: 205 verified, 0 errors     (about 30 s)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -22,6 +22,7 @@ No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases
 | B1. Branches and loops (CFG) | proved | `cfg_soundness`, `cfg_soundness_from_start` | `cfg.rs` |
 | B2. Captured references (closures, handlers, continuations) | proved | covered by all theorems; `lemma_perform_is_call` | `model.rs`, `closures.rs` |
 | B5. Progress | proved | `progress`, `progress_trace`, `cfg_progress` | `progress.rs` |
+| B1m. A set of possible groups for each reference | proved | `cfg_soundness_m`; `lemma_sel_post` | `multi.rs`, `multi_examples.rs` |
 | B1+. Locals that start and end (`Alloc`, `Free`) | proved | covered by all theorems except B4; `lemma_preserve_free`, `lemma_preserve_alloc` | `model.rs`, `soundness.rs`, `free_examples.rs` |
 | B3. Inline layout | proved, in a separate refined model | `layout_soundness`, `layout_soundness_from_start` | `layout.rs`, `layout_proof.rs` |
 | B4. Task separation | proved | `task_soundness` | `tasks.rs` |
@@ -106,6 +107,39 @@ pub proof fn cfg_soundness(cfg: Cfg, ss0: SState, ann: Seq<SState>, path: Seq<na
   state that is `sub_state` of both inputs. So the fixpoint of the intersection join meets
   `cfg_check`, and so does any smaller annotation.
 * `lemma_linear_cfg_check`: `check(ss0, prog)` gives `cfg_check` on the straight-line CFG.
+
+### B1m (a set of possible groups; `multi.rs`)
+
+```rust
+pub proof fn cfg_soundness_m(cfg: Cfg, ss0: SState, ms0: MState, ann: Seq<MState>, path: Seq<nat>, trace: Seq<DState>)
+    requires
+        inv(trace[0], ss0),
+        sel(ss0, ms0),                    // ss0 gives each reference of ms0 one of its groups
+        cfg_check_m(cfg, ms0, ann),
+        is_cfg_trace(cfg, path, trace),
+    ensures
+        forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], cfg[path[k] as int].instr),
+```
+
+The checker state `MState` gives each valid reference (and each captured reference of
+a closure value) a set of possible groups. A run gives it one of them: the group of the
+binding that the run did. A call kills a reference if a mutable argument, with one of
+its possible groups, kills one of the possible groups of the reference (`killed_m`); a
+free of `x` kills it if one of its possible groups has the root `x`. `cfg_check_m` has
+the edge rule `sub_m(ann[m], post_m(ann[n], instr))`: the successor keeps some of the
+references, each with the same groups or more. So at a join a reference can keep the
+union of the groups of the two sides (the Weft rule for `points_into` with more than
+one place).
+
+The proof reduces to B1. A B1 state `ss` selects an `MState` `ms` (`sel`) if it gives
+each reference of `ms` one group of its set. `lemma_sel_post` (static): if `ss` selects
+`ms` and `instr_ok_m(ms, i)`, then `instr_ok(ss, i)` and `post(ss, i)` selects
+`post_m(ms, i)`. `lemma_cfg_inv_along_m` builds the selected B1 state along a run, and
+`lemma_preserve` and `lemma_no_ub` give the result. `lift` maps a B1 state to B1m
+(each group as a set of one group). `multi_examples.rs`: B1m accepts `join_cfg`
+(`r = &a` or `r = &b`, then a read of `r`), which B1 rejects with each annotation;
+B1m rejects `join_free_cfg` (a free of `b` before the read); a run of it has UB; a run
+of `join_cfg` meets each hypothesis of `cfg_soundness_m`.
 
 ### B1+ (`Alloc` and `Free`; track P stage P5)
 
@@ -271,6 +305,7 @@ route whose labels are exactly the group's path.
 | `examples.rs` (base) | `damage_prefix`, `attack` (mutable aliasing, Rust rejects it), `power_up` (sibling child group) | `damage_bad` | `example_damage_bad_is_ub` | `example_soundness_applies` |
 | `cfg_examples.rs` (B1) | `loop_ok` (rebinds `ring` in the loop) | `loop_bad` (binds `ring` before the loop), for every annotation | `example_loop_bad_is_ub` (second iteration) | `example_cfg_soundness_applies` (takes the back edge) |
 | `closures.rs` (B2) | `handler_ok`, `closure_ok` (a closure that changes `d.rings*` keeps `d.armor*`) | `handler_bad` (perform kills `ring`), `closure_bad` (closure killed with its capture), `resume_twice` | `example_handler_bad_is_ub`, `example_closure_bad_is_ub` | `example_handler_soundness_applies` |
+| `multi_examples.rs` (B1m) | `join_cfg` (a join of `&a` and `&b`; B1 rejects it with each annotation) | `join_free_cfg` (a free of `b` after the join), for every annotation | `example_join_free_has_ub` | `example_join_sound` |
 | `progress.rs` (B5) | `example_progress_step` (a step exists) | `example_no_progress_without_check` (no step, no abort, UB) | — | `example_progress_abort` (accepted, aborts safely) |
 | `layout_examples.rs` (B3) | `fs_ok` (`&w.items[i]` survives `shuffle(mut w.players)`), `en_ok`, `stable` (`&w.score`, `&w.state` survive `update(mut w)`) | `fs_bad`, `en_bad` (payload reference after `set_state(mut w.state)`), `oob` | `example_fs_bad_is_ub` (use after free), `example_en_bad_is_ub` (type confusion), `example_oob_is_ub` | `example_layout_soundness_applies`, `lemma_wsc_ok` |
 | `tasks_examples.rs` (B4) | `pa`/`pb` (`d.rings*` and `d.armor*`) | `pa_bad`/`pb_bad` (`d` and `d.rings*`; each task alone passes the checker) | `example_race_is_ub` (a data race, then a use after free) | `example_task_soundness_applies` |
@@ -292,17 +327,20 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 179 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 181 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 181 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 182 verified, 1 error: `progress` fails (no step, no abort) |
-| `b5b` | B5 | `aborts` has no `Child` case | 181 verified, 2 errors: `progress` fails; `example_progress_abort` fails |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 181 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 181 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 182 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
-| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 182 verified, 1 error: `task_soundness` fails |
-| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 181 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
-| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 182 verified, 1 error: `progress` fails (no step, no abort) |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 201 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 203 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 203 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 204 verified, 1 error: `progress` fails (no step, no abort) |
+| `b5b` | B5 | `aborts` has no `Child` case | 203 verified, 2 errors: `progress` fails; `example_progress_abort` fails |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 203 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 203 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 204 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
+| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 204 verified, 1 error: `task_soundness` fails |
+| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 203 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
+| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 204 verified, 1 error: `progress` fails (no step, no abort) |
+| `b1ma` | B1m | a `Free` keeps a reference if one of its possible groups has another root (`post_free_m`) | 203 verified, 2 errors: `lemma_sel_post` fails; `example_join_free_rejected_m` fails |
+| `b1mb` | B1m | `sub_m` lets a successor give a reference fewer possible groups | 202 verified, 3 errors: `lemma_sel_sub` fails; `example_join_ok_m` and `example_join_free_rejected_m` fail |
+| `b1mc` | B1m | a call kills a reference only if a mutable argument kills each of its possible groups (`killed_m`) | 204 verified, 1 error: `lemma_killed_sel` fails |
 
 ## Scope and limitations
 
@@ -311,10 +349,10 @@ mutations/run.sh b1 b4a   # some mutations
   that makes the frame of `callee_effect` valid.
 * **Abstract callee bodies.** The model does not check a callee's own body. The most
   general effect allowed by its signature models it.
-* **One group per reference.** At a CFG join, a reference with different groups on two
-  incoming edges is dropped. Weft's `points_into` can give a reference several places.
-  The proof covers the one-place case. The natural extension (the pointer reaches one of
-  its groups; a kill of any group kills the reference) is not done.
+* **One group per reference in B1.** At a CFG join, B1 drops a reference with different
+  groups on two incoming edges. B1m (`multi.rs`) is the extension for Weft's
+  `points_into` with several places: the pointer reaches one of its groups, and a kill
+  of any group kills the reference. The other milestones (B3, B4) keep one group.
 * **Groups that grow in a loop.** `ring = &ring.kids[i]` in a loop gives a new group on
   each iteration, so the join drops `ring`. No summary of recursive places.
 * **Closure values** cannot be copied, stored, or passed to a call. An `Invoke` names one

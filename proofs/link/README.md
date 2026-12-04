@@ -19,11 +19,12 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 374 verified, 0 errors
+check-copies: 18 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 410 verified, 0 errors
 ```
 
-The count is from track P stage P5 part 2 (2026-12-04), with the modules
+The count is from track P stage P4 part 3, third step (a reference with more than
+one place, 2026-12-04), with the modules
 `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
 recorded.
 
@@ -38,13 +39,15 @@ recorded.
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet) |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
+| `multi` | 9 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
-| `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
+| `multi_link` | in the total | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
+| `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
 | `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
-| `examples` | 23 | Vacuity guards and gap witnesses |
+| `examples` | 25 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
@@ -282,6 +285,36 @@ that uses them). 1525 of 2880 components have each body in the fragment, and
 passes. The dropped invalidations of rule 3 at a call are now in the test
 (72 of 72 found).
 
+Part 3, third step: a reference with more than one place. Each variable of
+the mirror has a set of possible groups (`EmbedBody::groups:
+Vec<Vec<EmbedGroup>>`), one for each of its places. `embed_groups` maps them
+to B1 group sets, and the lemmas above give the hypotheses of L2-multi
+(`facts_ok_m`, `bound_before_use_m`, `no_gen_kill_m`, `w0301_ok_m`).
+`thm_ir_w0301_no_ub` now uses `thm_w0301_no_ub_m` and takes a start state
+`ss0` with `sel(ss0, embed_ms0(b))`: each reference parameter points into one
+of its groups. 3034 of 4931 bodies are in the fragment (50 with a variable
+with more than one group), and each one passes. The test also drops a group
+that a binding gives from a set with more than one group (15 of 15 found).
+
+## L2-multi. A set of groups for each reference (`src/multi_link.rs`)
+
+The facts of the checker give a reference a set of places (`points_into`).
+L2-multi takes a static map of group sets `g: Map<Var, Set<Group>>` and the
+B1m model (`proofs/borrowing/src/multi.rs`). `invalidated_at_m` is rule 3 on
+some pair of groups (a group of a mutable argument above a group of the
+variable), or a free of the root of some group of the variable.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_lfp_annotation_checks_m` | If `facts_ok_m`, `locals_ok`, `w0301_ok_m` and `bound_before_use_m` hold, the annotation that keeps each valid reference with its whole static set passes `cfg_check_m`. |
+| `thm_w0301_no_ub_m` | Then no run of the CFG has UB, from each start state with a B1 state that selects the start state of the checker (`sel`). |
+
+`ex_join_single_facts_fail` shows that no single-group map fits a join of
+`&a` and `&b` (so L2 cannot state it), and `ex_join_multi_hypotheses` shows
+that the join meets each hypothesis of `thm_w0301_no_ub_m`. The minimality
+and exactness theorems of L2 (`thm_model_invalid_contains_lfp`,
+`thm_dataflow_exact`) are not repeated for sets.
+
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
 The interpreter keeps one exec record per continuation (`Continuation`) and
@@ -368,6 +401,8 @@ The link states these differences in the theorems. It does not hide them.
 | `ex_loop_accepted` | Vacuity guard with a back edge. A call in a loop invalidates `e`. A rebind of `e` at the loop head stops the propagation. The CFG meets the static hypotheses. |
 | `ex_rejected` | W0301 rejects a read of the child reference after the call. No model annotation with the static groups passes `cfg_check`. |
 | `ex_gen_and_kill` | Gap witness for `no_gen_kill` (see "Which direction"). |
+| `ex_join_single_facts_fail` | Gap witness for L2: no static map with one group for each reference fits a join of `&a` and `&b`. |
+| `ex_join_multi_hypotheses` | Vacuity guard for L2-multi: the join of `&a` and `&b` with a read after it meets each hypothesis of `thm_w0301_no_ub_m`. |
 | `ex_embed_ok_not_vacuous` | Vacuity guard for L2-IR: a mirror with one `Nop` passes `spec_embed_ok` and `spec_bound_ok`; a mirror whose checker facts miss the use of a `Read` does not. |
 | `ex_double_resume` | A second exec resume of a `once` continuation fails where the model state is `err_resume_used`. |
 | `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi`. |
@@ -381,8 +416,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 38 mutations make
-`verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about ten minutes. All 42 mutations make
+`verify.sh` fail. For 19 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -436,6 +471,10 @@ that postcondition.
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
 | e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
+| e6 | `has_group` compares only the roots of the groups of a binding, not the paths (exec only). | no | `weft-verified ir_embed.rs` |
+| e7 | `sets_below` looks only at the first possible group of a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
+| e8 | `invalidated_at_m`: a free of `x` invalidates a variable only if each of its groups has the root `x`. | yes | `multi_link.rs` |
+| e9 | Model: `sub_m` lets a successor state give a reference fewer possible groups. | yes | `borrowing multi.rs`, `multi_link.rs` |
 | f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
 | l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
 

@@ -6,8 +6,9 @@
 //! for each fact node, and the facts of the checker at the node. This file
 //! maps the mirror to a B1 CFG (`embed`) and proves:
 //!
-//! * `lemma_embed_facts_ok`: if the check passes, `facts_ok` holds on the
-//!   B1 CFG of the mirror, with the groups of the mirror.
+//! * `lemma_embed_facts_ok`: if the check passes, `facts_ok_m` holds on the
+//!   B1 CFG of the mirror, with the group sets of the mirror (each variable
+//!   has a set of possible groups: one for each of its places).
 //! * `lemma_embed_bound`: the `unb` of the check gives `bound_before_use`.
 //! * `lemma_embed_no_gen_kill`: no node both invalidates and rebinds a
 //!   variable. The two-node call gives it: a `Call` binds nothing.
@@ -19,14 +20,18 @@
 //!   facts of the mirror (no use in its fixpoint), no run of the B1 CFG of
 //!   the mirror has UB.
 //!
-//! Thus the hypotheses `facts_ok`, `bound_before_use` and `no_gen_kill` of
-//! L2 are lemmas for each body whose mirror passes the check. `ret_ok` holds
+//! The proof uses L2-multi (`multi_link.rs`) on the B1m model: a variable
+//! with more than one place is valid until a change invalidates one of its
+//! places, and a run gives it one of them. Thus the hypotheses
+//! `facts_ok_m`, `bound_before_use_m` and `no_gen_kill_m` of L2-multi are
+//! lemmas for each body whose mirror passes the check. `ret_ok` holds
 //! because each `Call` of the mirror has no result (the two-node call).
 
 use vstd::prelude::*;
 use crate::ir_embed::{
     EmbedBody, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_node_shape, spec_group_ok,
-    spec_facts_ok, spec_below, spec_ends, spec_locals_ok, spec_next_live, spec_instr_live_ok,
+    spec_facts_ok, spec_below, spec_ends, spec_locals_ok, spec_next_live, spec_instr_live_ok, spec_sets_below,
+    spec_root_in, spec_has,
 };
 use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
@@ -35,10 +40,14 @@ use crate::dataflow::{spec_in_lfp, spec_closed};
 use crate::model::{Instr, SState, Group, Var, Local, DState, ub, strict_child};
 use crate::cfg::{Cfg, Node, is_cfg_trace};
 use crate::soundness::inv;
+use crate::multi::{MState, sel, child_set};
 use crate::dataflow_link::{
-    facts_ok, bound_before_use, w0301_ok, no_gen_kill, binds, uses, invalidated_at, call_invalidates,
-    grp_invalidates, lfp, cfg_succ, gen_seq, kill_seq, cfg_wf, instr_groups_ok, fits, arg_uses,
-    lemma_grp_invalidates, thm_w0301_no_ub, facts_ok_l, instr_groups_ok_l, locals_ok, next_locals, thm_w0301_no_ub_l,
+    binds, uses, grp_invalidates, cfg_succ, kill_seq, cfg_wf, fits, arg_uses, lemma_grp_invalidates, locals_ok,
+    next_locals,
+};
+use crate::multi_link::{
+    facts_ok_m, bound_before_use_m, w0301_ok_m, no_gen_kill_m, invalidated_at_m, lfp_m, gen_seq_m,
+    instr_groups_ok_m, thm_w0301_no_ub_m,
 };
 
 verus! {
@@ -106,9 +115,33 @@ pub proof fn lemma_var_dom(b: EmbedBody)
     }
 }
 
-/// The static groups of the mirror.
-pub open spec fn embed_groups(b: EmbedBody) -> Map<Var, Group> {
-    Map::new(var_dom(b), |v: Var| embed_group(b.groups@[v as int]))
+/// A set of groups of the mirror as a set of B1 groups.
+pub open spec fn embed_gset(s: Seq<EmbedGroup>) -> Set<Group> {
+    Seq::new(s.len(), |k: int| embed_group(s[k])).to_set()
+}
+
+/// A B1 group is in the set exactly when it is the group of one item of `s`.
+pub proof fn lemma_gset(s: Seq<EmbedGroup>)
+    ensures
+        forall|q: Group| #[trigger] embed_gset(s).contains(q) <==> exists|k: int| 0 <= k < s.len() && #[trigger] embed_group(s[k]) == q,
+{
+    let t = Seq::new(s.len(), |k: int| embed_group(s[k]));
+    t.to_set_ensures();
+    assert forall|q: Group| #[trigger] embed_gset(s).contains(q) <==> exists|k: int| 0 <= k < s.len() && #[trigger] embed_group(s[k]) == q by {
+        if embed_gset(s).contains(q) {
+            let k = choose|k: int| 0 <= k < t.len() && t[k] == q;
+            assert(embed_group(s[k]) == q);
+        }
+        if exists|k: int| 0 <= k < s.len() && #[trigger] embed_group(s[k]) == q {
+            let k = choose|k: int| 0 <= k < s.len() && #[trigger] embed_group(s[k]) == q;
+            assert(t[k] == q);
+        }
+    }
+}
+
+/// The static group sets of the mirror.
+pub open spec fn embed_groups(b: EmbedBody) -> Map<Var, Set<Group>> {
+    Map::new(var_dom(b), |v: Var| embed_gset(b.groups@[v as int]@))
 }
 
 /// B1+: the locals at node `n` of the mirror.
@@ -141,11 +174,11 @@ pub open spec fn embed_params(b: EmbedBody) -> Set<Var> {
 }
 
 /// The start state of the checker: the locals of the entry, and each reference
-/// parameter with its group (a place of the caller).
-pub open spec fn embed_ss0(b: EmbedBody) -> SState {
-    SState {
+/// parameter with its group set (the places of the caller).
+pub open spec fn embed_ms0(b: EmbedBody) -> MState {
+    MState {
         locals: live_set(b, 0),
-        vars: Map::new(embed_params(b), |v: Var| embed_group(b.groups@[v as int])),
+        vars: Map::new(embed_params(b), |v: Var| embed_gset(b.groups@[v as int]@)),
         clos: Map::empty(),
     }
 }
@@ -156,8 +189,8 @@ pub proof fn lemma_params(b: EmbedBody, v: Var)
     requires
         v <= usize::MAX,
     ensures
-        embed_ss0(b).vars.contains_key(v) <==> b.params@.contains(v as usize),
-        embed_ss0(b).vars.contains_key(v) ==> embed_ss0(b).vars[v] == embed_group(b.groups@[v as int]),
+        embed_ms0(b).vars.contains_key(v) <==> b.params@.contains(v as usize),
+        embed_ms0(b).vars.contains_key(v) ==> embed_ms0(b).vars[v] == embed_gset(b.groups@[v as int]@),
 {
     let ps = Seq::new(b.params@.len(), |k: int| b.params@[k] as nat);
     ps.to_set_ensures();
@@ -282,30 +315,41 @@ pub proof fn lemma_gen(b: EmbedBody, n: int, v: Var)
         spec_embed_ok(b),
         0 <= n < b.nodes@.len(),
         v < b.groups@.len(),
-        invalidated_at(embed(b)[n].instr, embed_groups(b), v),
+        invalidated_at_m(embed(b)[n].instr, embed_groups(b), v),
     ensures
         b.nodes@[n].gen@.contains(v as usize),
 {
     lemma_var_dom(b);
     let i = b.nodes@[n].instr;
     let g = embed_groups(b);
+    let gv = b.groups@[v as int]@;
+    lemma_gset(gv);
     assert(spec_node_shape(b.nodes@[n], b.nodes@.len() as nat, b.groups@.len() as nat));
     assert(spec_facts_ok(b.nodes@[n], b.groups@));
+    assert(v as usize as int == v as int);
     if let EmbedInstr::Call { args } = i {
         let ea = embed_args(args@);
-        let k = choose|k: int| 0 <= k < ea.len() && ea[k].1 && #[trigger] grp_invalidates(g[ea[k].0], g[v]);
+        let (k, m, p) = choose|k: int, m: Group, p: Group|
+            #![trigger ea[k], grp_invalidates(m, p)]
+            0 <= k < ea.len() && ea[k].1 && g[ea[k].0].contains(m) && g[v].contains(p) && grp_invalidates(m, p);
         assert(args@[k].0 < b.groups@.len());
-        lemma_below(b.groups@[args@[k].0 as int], b.groups@[v as int]);
-        assert(spec_below(b.groups@[args@[k].0 as int], b.groups@[v as int]));
-        assert(v as usize as int == v as int);
+        let ga = b.groups@[args@[k].0 as int]@;
+        lemma_gset(ga);
+        assert(g[ea[k].0] == embed_gset(ga));
+        let x = choose|x: int| 0 <= x < ga.len() && #[trigger] embed_group(ga[x]) == m;
+        let y = choose|y: int| 0 <= y < gv.len() && #[trigger] embed_group(gv[y]) == p;
+        lemma_below(ga[x], gv[y]);
+        assert(spec_below(ga[x], gv[y]));
+        assert(spec_sets_below(ga, gv));
         assert(args@[k].1 == ea[k].1);
-        assert(spec_below(b.groups@[args@[k].0 as int], b.groups@[(v as usize) as int]));
+        assert(spec_sets_below(b.groups@[args@[k].0 as int]@, b.groups@[(v as usize) as int]@));
         assert(e_invalidates(i, b.groups@, v as usize));
     }
     if let EmbedInstr::Free { x } = i {
-        assert(g[v].root == x as nat);
-        assert(b.groups@[v as int].root == x);
-        assert(v as usize as int == v as int);
+        let p = choose|p: Group| #[trigger] g[v].contains(p) && p.root == x as nat;
+        let y = choose|y: int| 0 <= y < gv.len() && #[trigger] embed_group(gv[y]) == p;
+        assert(gv[y].root == x);
+        assert(spec_root_in(gv, x));
         assert(e_invalidates(i, b.groups@, v as usize));
     }
 }
@@ -319,7 +363,7 @@ pub proof fn lemma_embed_lfp(b: EmbedBody, unb: spec_fn(int, int) -> bool, v: Va
         spec_embed_ok(b),
         spec_bound_ok(b, unb),
         v < b.groups@.len(),
-        lfp(embed(b), embed_groups(b), v, n),
+        lfp_m(embed(b), embed_groups(b), v, n),
     ensures
         spec_in_lfp(cfg_succ(embed(b)), mirror_gen(b, v), mirror_kill(b, v), n) || unb(v as int, n),
 {
@@ -340,7 +384,7 @@ pub proof fn lemma_embed_lfp(b: EmbedBody, unb: spec_fn(int, int) -> bool, v: Va
                 assert(all[q] == q);
             }
             assert forall|p: int, q: int|
-                0 <= p < gen_seq(cfg, g, v).len() && gen_seq(cfg, g, v)[p] && #[trigger] crate::dataflow::spec_edge(
+                0 <= p < gen_seq_m(cfg, g, v).len() && gen_seq_m(cfg, g, v)[p] && #[trigger] crate::dataflow::spec_edge(
                     succ,
                     p,
                     q,
@@ -378,7 +422,7 @@ pub proof fn lemma_embed_lfp(b: EmbedBody, unb: spec_fn(int, int) -> bool, v: Va
                     assert(unb(v as int, b.nodes@[p].succs@[j] as int));
                 }
             }
-            assert(spec_closed(succ, gen_seq(cfg, g, v), kill_seq(cfg, v), s2));
+            assert(spec_closed(succ, gen_seq_m(cfg, g, v), kill_seq(cfg, v), s2));
             assert(s2.contains(n));
             assert(s.contains(n));
         }
@@ -406,14 +450,100 @@ proof fn lemma_args_ok(b: EmbedBody, args: Seq<(usize, bool)>)
     }
 }
 
-/// **`facts_ok` is a lemma.** If the check passes, the B1 CFG of the mirror
-/// has the static groups of the mirror.
-pub proof fn lemma_embed_facts_ok(b: EmbedBody)
+/// The B1 group of a group with one more label.
+proof fn lemma_embed_group_push(d: EmbedGroup, s: EmbedGroup, label: u32)
+    requires
+        d.root == s.root,
+        d.path@ == s.path@.push(label),
+    ensures
+        embed_group(d) == (Group { root: embed_group(s).root, path: embed_group(s).path.push(label as nat) }),
+{
+    assert(embed_group(d).path =~= embed_group(s).path.push(label as nat)) by {
+        assert forall|k: int| 0 <= k < embed_group(d).path.len() implies embed_group(d).path[k] == embed_group(s).path.push(label as nat)[k] by {
+            assert(d.path@[k] == s.path@.push(label)[k]);
+        }
+    }
+}
+
+/// The B1 group of a group with the same root and path.
+proof fn lemma_embed_group_same(d: EmbedGroup, s: EmbedGroup)
+    requires
+        d.root == s.root,
+        d.path@ == s.path@,
+    ensures
+        embed_group(d) == embed_group(s),
+{
+    assert(embed_group(d).path =~= embed_group(s).path);
+}
+
+/// The static group sets of the mirror fit the binding of node `n`.
+proof fn lemma_embed_instr_groups(b: EmbedBody, n: int)
     requires
         spec_embed_ok(b),
+        0 <= n < b.nodes@.len(),
     ensures
-        facts_ok_l(embed(b), embed_groups(b)),
-        locals_ok(embed(b), embed_ss0(b), embed_ls(b)),
+        instr_groups_ok_m(embed(b)[n].instr, embed_groups(b)),
+{
+    lemma_var_dom(b);
+    let g = embed_groups(b);
+    let nn = b.nodes@.len();
+    let nv = b.groups@.len();
+    let i = b.nodes@[n].instr;
+    assert(spec_node_shape(b.nodes@[n], nn as nat, nv as nat));
+    assert(spec_group_ok(i, b.groups@));
+    match i {
+        EmbedInstr::Borrow { dst, x } => {
+            let gd = b.groups@[dst as int]@;
+            lemma_gset(gd);
+            let j = choose|j: int| 0 <= j < gd.len() && #[trigger] gd[j].root == x && gd[j].path@ == Seq::<u32>::empty();
+            assert(embed_group(gd[j]).path =~= Seq::<nat>::empty());
+            assert(embed_group(gd[j]) == Group { root: x as nat, path: Seq::empty() });
+            assert(g[dst as nat].contains(Group { root: x as nat, path: Seq::empty() }));
+        },
+        EmbedInstr::Child { dst, src, label } => {
+            let gd = b.groups@[dst as int]@;
+            let gs = b.groups@[src as int]@;
+            lemma_gset(gd);
+            lemma_gset(gs);
+            let f = |h: Group| Group { root: h.root, path: h.path.push(label as nat) };
+            assert forall|q: Group| #[trigger] child_set(g[src as nat], label as nat).contains(q) implies g[dst as nat].contains(q) by {
+                g[src as nat].lemma_map_contains(f, q);
+                let h = choose|h: Group| g[src as nat].contains(h) && q == f(h);
+                let k = choose|k: int| 0 <= k < gs.len() && #[trigger] embed_group(gs[k]) == h;
+                assert(spec_has(gd, gs[k].root, gs[k].path@.push(label)));
+                let j = choose|j: int| 0 <= j < gd.len() && #[trigger] gd[j].root == gs[k].root && gd[j].path@ == gs[k].path@.push(label);
+                lemma_embed_group_push(gd[j], gs[k], label);
+                assert(embed_group(gd[j]) == q);
+            }
+        },
+        EmbedInstr::Copy { dst, src } => {
+            let gd = b.groups@[dst as int]@;
+            let gs = b.groups@[src as int]@;
+            lemma_gset(gd);
+            lemma_gset(gs);
+            assert forall|q: Group| #[trigger] g[src as nat].contains(q) implies g[dst as nat].contains(q) by {
+                let k = choose|k: int| 0 <= k < gs.len() && #[trigger] embed_group(gs[k]) == q;
+                assert(spec_has(gd, gs[k].root, gs[k].path@));
+                let j = choose|j: int| 0 <= j < gd.len() && #[trigger] gd[j].root == gs[k].root && gd[j].path@ == gs[k].path@;
+                lemma_embed_group_same(gd[j], gs[k]);
+            }
+        },
+        EmbedInstr::Call { args } => {
+            lemma_args_ok(b, args@);
+        },
+        _ => {},
+    }
+}
+
+/// **`facts_ok` is a lemma.** If the check passes, the B1 CFG of the mirror
+/// has the static group sets of the mirror, and the locals of each node.
+pub proof fn lemma_embed_facts_ok(b: EmbedBody, ss0: SState)
+    requires
+        spec_embed_ok(b),
+        ss0.locals == live_set(b, 0),
+    ensures
+        facts_ok_m(embed(b), embed_groups(b)),
+        locals_ok(embed(b), ss0, embed_ls(b)),
 {
     lemma_var_dom(b);
     let cfg = embed(b);
@@ -426,36 +556,20 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
         assert(b.nodes@[n].succs@[j] < nn);
     }
     assert(cfg_wf(cfg));
-    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_groups_ok_l(cfg[n].instr, g) by {
-        let i = b.nodes@[n].instr;
-        assert(spec_node_shape(b.nodes@[n], nn as nat, nv as nat));
-        assert(spec_group_ok(i, b.groups@));
-        match i {
-            EmbedInstr::Borrow { dst, x } => {
-                assert(embed_group(b.groups@[dst as int]).path =~= Seq::<nat>::empty());
-            },
-            EmbedInstr::Child { dst, src, label } => {
-                let gs = embed_group(b.groups@[src as int]);
-                assert(embed_group(b.groups@[dst as int]).path =~= gs.path.push(label as nat));
-            },
-            EmbedInstr::Copy { dst, src } => {
-                assert(embed_group(b.groups@[dst as int]).path =~= embed_group(b.groups@[src as int]).path);
-            },
-            EmbedInstr::Call { args } => {
-                lemma_args_ok(b, args@);
-            },
-            _ => {},
-        }
+    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_groups_ok_m(cfg[n].instr, g) by {
+        lemma_embed_instr_groups(b, n);
     }
-    assert forall|v: Var| #[trigger] g.contains_key(v) implies fits(g[v].path) by {
-        let p = b.groups@[v as int].path@;
-        assert forall|k: int| 0 <= k < g[v].path.len() implies #[trigger] g[v].path[k] <= u32::MAX by {
-            assert(g[v].path[k] == p[k] as nat);
+    assert forall|v: Var, p: Group| #[trigger] g.contains_key(v) && #[trigger] g[v].contains(p) implies fits(p.path) by {
+        let s = b.groups@[v as int]@;
+        lemma_gset(s);
+        let k = choose|k: int| 0 <= k < s.len() && #[trigger] embed_group(s[k]) == p;
+        assert forall|i: int| 0 <= i < p.path.len() implies #[trigger] p.path[i] <= u32::MAX by {
+            assert(p.path[i] == s[k].path@[i] as nat);
         }
     }
     let ls = embed_ls(b);
     assert(spec_locals_ok(b));
-    assert(ls[0] == embed_ss0(b).locals);
+    assert(ls[0] == ss0.locals);
     assert forall|n: int, j: int|
         0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() && #[trigger] cfg[n].succs[j] < cfg.len() implies ls[cfg[n].succs[j] as int]
             == next_locals(ls[n], cfg[n].instr) by {
@@ -504,7 +618,7 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
         spec_embed_ok(b),
         spec_bound_ok(b, unb),
     ensures
-        bound_before_use(embed(b), embed_ss0(b), embed_groups(b), embed_unb(b, unb)),
+        bound_before_use_m(embed(b), embed_ms0(b), embed_groups(b), embed_unb(b, unb)),
 {
     lemma_var_dom(b);
     let cfg = embed(b);
@@ -512,7 +626,7 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     let u = embed_unb(b, unb);
     let nn = b.nodes@.len();
     let nv = b.groups@.len();
-    assert forall|v: Var| g.contains_key(v) && !(embed_ss0(b).vars.contains_key(v) && embed_ss0(b).vars[v] == g[v])
+    assert forall|v: Var| g.contains_key(v) && !(embed_ms0(b).vars.contains_key(v) && embed_ms0(b).vars[v].subset_of(g[v]))
         implies #[trigger] u(v, 0) by {
         assert(v < nv);
         lemma_params(b, v);
@@ -540,33 +654,33 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     }
 }
 
-/// **`no_gen_kill` is a lemma.** Only a `Call` invalidates, and a `Call` of
-/// the mirror binds nothing.
+/// **`no_gen_kill` is a lemma.** Only a `Call` and a `Free` invalidate,
+/// and they bind nothing.
 pub proof fn lemma_embed_no_gen_kill(b: EmbedBody, v: Var)
     ensures
-        no_gen_kill(embed(b), embed_groups(b), v),
+        no_gen_kill_m(embed(b), embed_groups(b), v),
 {
 }
 
-/// **W0301 of the checker gives W0301 of B1.** If the checker accepts the
-/// facts of the mirror, no node of the B1 CFG uses a reference in the B1
-/// fixpoint.
+/// **W0301 of the checker gives W0301 of B1m.** If the checker accepts the
+/// facts of the mirror, no node of the B1 CFG uses a reference in the
+/// fixpoint of the static group sets.
 pub proof fn lemma_embed_w0301(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     requires
         spec_embed_ok(b),
         spec_bound_ok(b, unb),
         mirror_accepts(b),
     ensures
-        w0301_ok(embed(b), embed_groups(b)),
+        w0301_ok_m(embed(b), embed_groups(b)),
 {
     lemma_var_dom(b);
     let cfg = embed(b);
     let g = embed_groups(b);
-    assert forall|n: int, v: Var| 0 <= n < cfg.len() && #[trigger] uses(cfg[n].instr, v) implies !lfp(cfg, g, v, n) by {
+    assert forall|n: int, v: Var| 0 <= n < cfg.len() && #[trigger] uses(cfg[n].instr, v) implies !lfp_m(cfg, g, v, n) by {
         lemma_uses_in_range(b, n, v);
         assert(spec_facts_ok(b.nodes@[n], b.groups@));
         assert(b.nodes@[n].uses@.contains(v as usize));
-        if lfp(cfg, g, v, n) {
+        if lfp_m(cfg, g, v, n) {
             lemma_embed_lfp(b, unb, v, n);
             assert(v as usize as nat == v);
             assert((v as usize) as int == v as int);
@@ -578,10 +692,14 @@ pub proof fn lemma_embed_w0301(b: EmbedBody, unb: spec_fn(int, int) -> bool)
 }
 
 /// **L2-IR.** If the embedding check passes and the checker accepts the
-/// facts of the mirror, no run of the B1 CFG of the mirror has UB.
+/// facts of the mirror, no run of the B1 CFG of the mirror has UB. The run
+/// starts in a state with a B1 state `ss0` that selects the start state of
+/// the mirror: the locals of the entry, and each reference parameter in one
+/// of its groups (a place of the caller).
 pub proof fn thm_ir_w0301_no_ub(
     b: EmbedBody,
     unb: spec_fn(int, int) -> bool,
+    ss0: SState,
     path: Seq<nat>,
     trace: Seq<DState>,
 )
@@ -589,15 +707,16 @@ pub proof fn thm_ir_w0301_no_ub(
         spec_embed_ok(b),
         spec_bound_ok(b, unb),
         mirror_accepts(b),
-        inv(trace[0], embed_ss0(b)),
+        inv(trace[0], ss0),
+        sel(ss0, embed_ms0(b)),
         is_cfg_trace(embed(b), path, trace),
     ensures
         forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], embed(b)[path[k] as int].instr),
 {
-    lemma_embed_facts_ok(b);
+    lemma_embed_facts_ok(b, ss0);
     lemma_embed_bound(b, unb);
     lemma_embed_w0301(b, unb);
-    thm_w0301_no_ub_l(embed(b), embed_ss0(b), embed_ls(b), embed_groups(b), embed_unb(b, unb), path, trace);
+    thm_w0301_no_ub_m(embed(b), ss0, embed_ms0(b), embed_ls(b), embed_groups(b), embed_unb(b, unb), path, trace);
 }
 
 } // verus!

@@ -11305,6 +11305,16 @@ exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
 The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
 `Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
 
+P4 as built (part 3, third step): a reference with more than one place. B1m
+(`proofs/borrowing/src/multi.rs`) gives each reference a set of possible groups; a kill
+of one group kills it, and a run gives it one group. `cfg_soundness_m` reduces to B1
+through a selection of one group for each reference (`lemma_sel_post`, static).
+L2-multi (`proofs/link/src/multi_link.rs`, `thm_w0301_no_ub_m`) and `ir_embed` with
+group sets (`EmbedBody::groups: Vec<Vec<EmbedGroup>>`). 3034 of 4931 bodies in the
+fragment (50 with a reference with more than one place), all pass. Borrowing 205, link
+410, weft-verified 189; mutation rows `b1ma` to `b1mc`, `e6` to `e9`. The details are in
+`docs/plan/p4-l2ir.md`.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

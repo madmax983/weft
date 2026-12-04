@@ -115,15 +115,63 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         let EmbedInstr::Call { args } = &node.instr else {
             continue;
         };
+        // One group of a mutable argument above one group of `v`.
         let hit = node.gen.iter().position(|&v| {
-            groups.get(v).is_some_and(|g| {
-                args.iter()
-                    .any(|&(a, is_mut)| is_mut && groups.get(a).is_some_and(|ga| above(ga, g)))
+            groups.get(v).is_some_and(|gv| {
+                args.iter().any(|&(a, is_mut)| {
+                    is_mut
+                        && groups
+                            .get(a)
+                            .is_some_and(|ga| ga.iter().any(|x| gv.iter().any(|y| above(x, y))))
+                })
             })
         });
         if let Some(i) = hit {
             node.gen.remove(i);
             return true;
+        }
+    }
+    false
+}
+
+/// Removes from a variable with more than one group a group that a
+/// binding gives it (a variable with more than one place, B1m): the group
+/// of the local of a `Borrow`, or a group of the source of a `Child` (with
+/// the label) or a `Copy`.
+fn drop_a_bound_group(m: &mut EmbedBody) -> bool {
+    for node in &m.nodes {
+        let (dst, needed): (usize, Vec<(usize, Vec<u32>)>) = match &node.instr {
+            EmbedInstr::Borrow { dst, x } => (*dst, vec![(*x, Vec::new())]),
+            EmbedInstr::Child { dst, src, label } => (
+                *dst,
+                m.groups.get(*src).map_or_else(Vec::new, |gs| {
+                    gs.iter()
+                        .map(|g| {
+                            let mut p = g.path.clone();
+                            p.push(*label);
+                            (g.root, p)
+                        })
+                        .collect()
+                }),
+            ),
+            EmbedInstr::Copy { dst, src } => (
+                *dst,
+                m.groups.get(*src).map_or_else(Vec::new, |gs| {
+                    gs.iter().map(|g| (g.root, g.path.clone())).collect()
+                }),
+            ),
+            _ => continue,
+        };
+        if let Some(gs) = m.groups.get_mut(dst) {
+            if gs.len() > 1 {
+                let hit = gs
+                    .iter()
+                    .position(|g| needed.iter().any(|(r, p)| g.root == *r && g.path == *p));
+                if let Some(i) = hit {
+                    gs.remove(i);
+                    return true;
+                }
+            }
         }
     }
     false
@@ -142,10 +190,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let (mut all, mut inside, mut with_refs, mut with_ends) = (0usize, 0usize, 0usize, 0usize);
     // (bodies, bodies in the fragment), and the closure and clause bodies in it.
     let (mut bodies, mut islands) = ((0usize, 0usize), 0usize);
+    // The bodies in the fragment with a variable with more than one group.
+    let mut multi = 0usize;
     let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut failures = Vec::new();
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    let mut dropped = (0usize, 0usize);
     for path in paths {
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
@@ -189,6 +240,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 bodies.1 += 1;
                 islands += usize::from(k > 0);
                 with_refs += usize::from(!m.groups.is_empty());
+                multi += usize::from(m.groups.iter().any(|g| g.len() > 1));
                 with_ends += usize::from(
                     m.nodes
                         .iter()
@@ -222,21 +274,32 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     gens.0 += 1;
                     gens.1 += usize::from(!embed_errors(&m).is_empty());
                 }
+                let mut m = again();
+                if drop_a_bound_group(&mut m) {
+                    dropped.0 += 1;
+                    dropped.1 += usize::from(!embed_errors(&m).is_empty());
+                }
             }
             inside += usize::from(whole);
         }
     }
     eprintln!(
         "{inside} of {all} components in the fragment; {} of {} bodies ({islands} closure or \
-         clause bodies, {with_refs} with references, {with_ends} with the end of a version)",
+         clause bodies, {with_refs} with references, {with_ends} with the end of a version, \
+         {multi} with a reference with more than one place)",
         bodies.1, bodies.0
     );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
     }
     eprintln!(
-        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped invalidations",
-        killed.1, killed.0, used.1, used.0, gens.1, gens.0
+        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped invalidations, \
+         {} of {} dropped groups of a binding",
+        killed.1, killed.0, used.1, used.0, gens.1, gens.0, dropped.1, dropped.0
+    );
+    assert_eq!(
+        dropped.0, dropped.1,
+        "a dropped group of a binding that the check does not see"
     );
     assert_eq!(
         killed.0, killed.1,
