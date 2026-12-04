@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 373 verified, 0 errors
+verification results:: 400 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -43,7 +43,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`.
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`.
 
 To verify one module, add `--verify-module <name>`.
 

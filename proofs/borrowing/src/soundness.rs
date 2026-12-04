@@ -284,6 +284,47 @@ pub proof fn lemma_args_ok_concat(
     }
 }
 
+/// B2+: the captured pointers of checked closure values match their
+/// captured groups, one closure value after the other.
+pub proof fn lemma_args_ok_clos(s: DState, ss: SState, cs: Seq<CVar>)
+    requires
+        inv(s, ss),
+        forall|j: int| 0 <= j < cs.len() ==> ss.clos.contains_key(#[trigger] cs[j]),
+    ensures
+        args_ok(s, cat_clos(ss.clos, cs), cat_clos(s.clos, cs)),
+    decreases cs.len(),
+{
+    if cs.len() > 0 {
+        let init = cs.drop_last();
+        assert forall|j: int| 0 <= j < init.len() implies ss.clos.contains_key(#[trigger] init[j]) by {
+            assert(init[j] == cs[j]);
+        }
+        lemma_args_ok_clos(s, ss, init);
+        assert(ss.clos.contains_key(cs[cs.len() - 1]));
+        lemma_args_ok_concat(s, cat_clos(ss.clos, init), cat_clos(s.clos, init), ss.clos[cs.last()], s.clos[cs.last()]);
+    } else {
+        assert(args_ok(s, cat_clos(ss.clos, cs), cat_clos(s.clos, cs)));
+    }
+}
+
+/// B2+: the closure values of a checked call with closure arguments
+/// exist and have live captured pointers.
+pub proof fn lemma_clos_live(s: DState, ss: SState, cs: Seq<CVar>)
+    requires
+        inv(s, ss),
+        forall|j: int| 0 <= j < cs.len() ==> ss.clos.contains_key(#[trigger] cs[j]),
+    ensures
+        clos_live(s, cs),
+{
+    assert forall|j: int| 0 <= j < cs.len() implies s.clos.contains_key(#[trigger] cs[j]) && caps_live(s, cs[j]) by {
+        assert(ss.clos.contains_key(cs[j]));
+        assert(args_ok(s, ss.clos[cs[j]], s.clos[cs[j]]));
+        assert forall|i: int| 0 <= i < s.clos[cs[j]].len() implies live(s, #[trigger] s.clos[cs[j]][i].0) by {
+            assert(ptr_ok(s, ss.clos[cs[j]][i].0, s.clos[cs[j]][i].0));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Calls
 // ---------------------------------------------------------------------------
@@ -453,7 +494,9 @@ pub proof fn lemma_resolve_same_end(h: Heap, a: Addr, b: Addr, r1: Route, r2: Ro
 /// group (`ret_ok`). So the route from the root to the anchor survives the
 /// effect of the callee, also when the callee frees the argument below the
 /// anchor. The result is the route `r1` from the root of the argument group
-/// to the anchor, with the labels of the anchor group.
+/// to the anchor, with the labels of the anchor group. (A separate prover
+/// instance: the heap facts of `wf` make the query large.)
+#[verifier::spinoff_prover]
 pub proof fn lemma_anchor_survives(
     s: DState,
     gs: Seq<(Group, bool)>,
@@ -920,6 +963,25 @@ pub proof fn lemma_preserve(s: DState, ss: SState, i: Instr, s2: DState)
         },
         Instr::Alloc { x } => lemma_preserve_alloc(s, ss, x, s2),
         Instr::Free { x } => lemma_preserve_free(s, ss, x, s2),
+        Instr::CopyClo { cdst, csrc } => {
+            lemma_wf_transfer(s, s2);
+            assert forall|v: Var| #[trigger] ss2.vars.contains_key(v) implies ref_ok(s2, ss2.vars[v], v) by {
+                lemma_ref_ok_transfer(s, s2, ss.vars[v], v, v);
+            }
+            assert forall|c: CVar| #[trigger] ss2.clos.contains_key(c) implies s2.clos.contains_key(c) && args_ok(s2, ss2.clos[c], s2.clos[c]) by {
+                if c == cdst {
+                    lemma_args_ok_transfer(s, s2, ss.clos[csrc], s.clos[csrc]);
+                } else {
+                    lemma_args_ok_transfer(s, s2, ss.clos[c], s.clos[c]);
+                }
+            }
+        },
+        Instr::CallClo { args, clos, ret } => {
+            lemma_args_ok_vars(s, ss, args);
+            lemma_args_ok_clos(s, ss, clos);
+            lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), cat_clos(ss.clos, clos), cat_clos(s.clos, clos));
+            lemma_preserve_call_ptrs(s, ss, hcall_groups(ss, args, clos), hcall_ptrs(s, args, clos), ret, s2);
+        },
         Instr::BorrowPath { dst, x, path } => {
             lemma_wf_transfer(s, s2);
             let r = choose|r: Route|
@@ -964,6 +1026,12 @@ pub proof fn lemma_no_ub(s: DState, ss: SState, i: Instr)
             assert forall|j: int| 0 <= j < s.clos[clo].len() implies live(s, #[trigger] s.clos[clo][j].0) by {
                 assert(ptr_ok(s, ss.clos[clo][j].0, s.clos[clo][j].0));
             }
+        },
+        Instr::CallClo { args, clos, .. } => {
+            assert forall|k: int| 0 <= k < args.len() implies !#[trigger] dangling(s, args[k].0) by {
+                assert(ss.vars.contains_key(args[k].0));
+            }
+            lemma_clos_live(s, ss, clos);
         },
         _ => {},
     }

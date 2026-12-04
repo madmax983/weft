@@ -1258,9 +1258,9 @@ pub fn ex_embed_ok_not_vacuous() {
     nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
     let mut live: Vec<Vec<bool>> = Vec::new();
     live.push(Vec::new());
-    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live };
+    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live, clos: Vec::new() };
     assert(spec_node_shape(good.nodes@[0], 1, 0));
-    assert(spec_facts_ok(good.nodes@[0], good.groups@));
+    assert(spec_facts_ok(good.nodes@[0], good.groups@, good.clos@));
     assert(spec_embed_ok(good));
     assert(spec_bound_ok(good, |v: int, n: int| false));
 
@@ -1272,10 +1272,12 @@ pub fn ex_embed_ok_not_vacuous() {
     groups.push(EmbedGroup { root: 0, path: Vec::new() });
     let mut live2: Vec<Vec<bool>> = Vec::new();
     live2.push(Vec::new());
-    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2 };
+    let mut clos2: Vec<Option<Vec<(usize, bool)>>> = Vec::new();
+    clos2.push(None);
+    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2, clos: clos2 };
     assert(spec_uses(bad.nodes@[0].instr, 0));
     assert(!bad.nodes@[0].uses@.contains(0));
-    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
+    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@, bad.clos@));
     assert(!spec_embed_ok(bad));
 }
 
@@ -1338,7 +1340,11 @@ pub fn ex_ir_in_form() {
     live.push(row0);
     live.push(row1);
     live.push(row2);
-    let b = EmbedBody { nodes, groups, params, nl: 1, live };
+    let mut clos: Vec<Option<Vec<(usize, bool)>>> = Vec::new();
+    clos.push(None);
+    clos.push(None);
+    clos.push(None);
+    let b = EmbedBody { nodes, groups, params, nl: 1, live, clos };
     proof {
         let ns = b.nodes@;
         let gs = b.groups@;
@@ -1349,9 +1355,12 @@ pub fn ex_ir_in_form() {
             assert(gs[2].path@.subrange(0, 0) =~= gs[0].path@);
         }
         assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_node_shape(ns[n], 3, 3) by {}
-        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_facts_ok(ns[n], gs) by {
+        let cl = b.clos@;
+        assert forall|x: usize| !#[trigger] spec_is_clo(cl, x) by {}
+        assert(spec_eff_args(ns[0].instr, cl) == ns[0].instr->CallRet_args@);
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_facts_ok(ns[n], gs, cl) by {
             if n == 0 {
-                assert forall|v: usize| v < gs.len() && #[trigger] spec_invalidates(ns[0].instr, gs, v) implies ns[0].gen@.contains(v) by {
+                assert forall|v: usize| v < gs.len() && #[trigger] spec_invalidates(ns[0].instr, gs, cl, v) implies ns[0].gen@.contains(v) by {
                     let k = choose|k: int| 0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 && #[trigger] spec_below(gs[ns[0].instr->CallRet_args@[k].0 as int], gs[v as int]);
                     assert(k == 0);
                     assert(v != 0);
@@ -1382,6 +1391,8 @@ pub fn ex_ir_in_form() {
         assert(ns[0].succs@[0] == 1usize);
         assert(ns[0].succs@.contains(1usize));
         assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_ret_node_ok(b, n) by {}
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_kinds_ok(ns[n].instr, cl) by {}
+        assert(spec_clos_shape(b));
         assert(spec_locals_ok(b));
         assert(spec_embed_ok(b));
         let unb = |v: int, n: int| v == 2 && (n == 0 || n == 1);

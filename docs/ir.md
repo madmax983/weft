@@ -8342,6 +8342,22 @@ hypothesis). But B1 forbids copying, storing or passing closure values
 (`proofs/borrowing/README.md`), and in the IR a closure aggregate is an ordinary value. So
 L2-clo needs a B1 extension first: closure values as call arguments (a shared gap, ADR 0012).
 
+As built (track P stage P8): B2+ adds `CopyClo` (a copy of a closure value) and
+`CallClo { args, clos, ret }` (a call that gets closure values: the argument list is
+`args`, then the captured pointers of each closure value) to `model.rs`, with
+preservation, no UB and progress (`lemma_args_ok_clos`, `lemma_clos_live`) and B4.
+`proofs/link/src/clo_link.rs` is L2-clo (`thm_w0301_no_ub_c`): the checker runs W0301
+for each closure value too (gen: a captured group is invalidated; kill: `MkClosure`,
+`CopyClo`; uses: `Invoke`, `CallClo`, `CopyClo`), and an `Invoke` and a `CallClo` are
+calls with the captured groups. The mirror check has `MkClosure`, `CopyClo`, `Invoke`
+and `CallClo` and the kind of each variable (`EmbedBody::clos`), and
+`thm_ir_w0301_no_ub` uses L2-clo. An `Invoke` of the fragment is not one-shot, and an
+`Invoke` and a `CallClo` have no result (the two-node call). After the merge with gap 2,
+the `gen` of a reference in L2-clo is masked by its bindings (as `lfp_e`), so
+`thm_ir_w0301_no_ub` with L2-clo also covers a `CallRet` and its `Ret` node. A closure value stays
+second-class: it is not stored in the heap, not captured by another closure value and
+not returned.
+
 ### 9.3 B3 (`layout.rs`)
 
 The projections are the steps of B3: `Field` is `Field(f)`; `Variant` after a `Switch` is
@@ -8467,6 +8483,8 @@ this order.
 1. B1 binds `ret` at the call; the IR binds at `Ret`. The two-node embedding of 9.1
    closes it.
 2. B1 forbids copying, storing or passing closure values, so L2-clo needs a B1 extension.
+   Closed for copies and call arguments (track P stage P8, B2+); a stored, captured or
+   returned closure value stays out.
 3. Re-entry (`Copy`) nodes have no B1 instruction; the link leaves them out, or B1 needs a
    frame copy step. E5 covers the linear part only.
 4. A `Deref` of a local that two versions reach still gives two places at a join: B1 needs
