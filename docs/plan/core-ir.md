@@ -11429,6 +11429,22 @@ Borrowing 240, link 468 (20 included files), weft-verified 199; mutations b4c, b
 the wildcard rules of `Ctx::overlaps`, the link of `spawn_kill` to W0301, `Free` in the
 window of a task and `lends_mut` in the model, one instance of a task, and the cut of an IR body (`ir §9.4`).
 
+Gap 10 as built (affine lifecycle records): `Continuation` and `Linear` in
+`crates/weft-verified/src/lifecycle.rs` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`; the interpreter records `Task`, `ContRec` and `LinRec` are not `Clone`.
+`copy_frames` gets the record of each copied clause frame from the verified
+`Continuation::fork_multi` (equal to the original). `proofs/link/src/lifecycle_link.rs:
+fork_linked` proves that a fork relates to the model record that the `multi` copy step
+(`do_resume`) shares and does not change, and that a fork of a fresh `once` record that
+the step copies is `err_dup` after the step. `consume_lin` is one call of
+`Linear::consume_or_fault` (`consume_fault_linked`: a fault is exactly
+`err_consumed_twice`); `unwind_lin` is one call of `unwind` (`unwind_linked`). Examples
+`ex_multi_fork_resume`, `ex_fork_once_dup`, `ex_consume_after_abort`; mutations l11 to
+l13; link 408, weft-verified 188. No `Linear` fork: a copy shares the linear record, as
+the model shares the resource. No change of interpreter behavior. Open: the fields stay
+`pub` (Verus does not let a public spec read a private field); the link does not prove
+that each `Clause` frame has its own record; after `err_dup` the link gives no relation.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
