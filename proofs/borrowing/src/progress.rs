@@ -24,8 +24,10 @@ verus! {
 pub open spec fn no_result(h: Heap, ps: Seq<(Ptr, bool)>, ret: Option<Ret>) -> bool {
     match ret {
         None => false,
-        Some(r) => forall|route: Route|
-            labels(route) == r.path ==> !(#[trigger] resolve(h, ps[r.arg as int].0.addr, route) is Some),
+        Some(r) => forall|anc: Addr, down: Route, route: Route|
+            #![trigger anchored(h, anc, down, ps[r.arg as int].0.addr, r.up), resolve(h, anc, route)]
+            anchored(h, anc, down, ps[r.arg as int].0.addr, r.up) && labels(route) == labels(down) + r.path
+                ==> !(resolve(h, anc, route) is Some),
     }
 }
 
@@ -78,6 +80,23 @@ pub proof fn lemma_resolve_in_heap(s: DState, a: Addr, r: Route, c: Addr)
     }
 }
 
+/// The start of a route to an allocation of a well-formed heap is an
+/// allocation.
+pub proof fn lemma_resolve_in_heap_up(s: DState, a: Addr, r: Route, c: Addr)
+    requires
+        wf(s),
+        s.heap.contains_key(c),
+        resolve(s.heap, a, r) == Some(c),
+    ensures
+        s.heap.contains_key(a),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let b = lemma_resolve_owner(s.heap, a, r, c);
+        lemma_resolve_in_heap_up(s, a, r.drop_last(), b);
+    }
+}
+
 /// The callee that does nothing is a valid callee.
 pub proof fn lemma_identity_effect(s: DState, ps: Seq<(Ptr, bool)>)
     requires
@@ -122,10 +141,14 @@ proof fn lemma_call_progress(s: DState, s1: DState, ps: Seq<(Ptr, bool)>, ret: O
         Some(r) => {
             if !no_result(s.heap, ps, ret) {
                 let a = ps[r.arg as int].0.addr;
-                let route = choose|route: Route| labels(route) == r.path && (#[trigger] resolve(h, a, route) is Some);
-                let c = resolve(h, a, route)->0;
+                let (anc, down, route) = choose|anc: Addr, down: Route, route: Route|
+                    #![trigger anchored(h, anc, down, a, r.up), resolve(h, anc, route)]
+                    anchored(h, anc, down, a, r.up) && labels(route) == labels(down) + r.path
+                        && (resolve(h, anc, route) is Some);
+                let c = resolve(h, anc, route)->0;
                 assert(live(s1, ps[r.arg as int].0));
-                lemma_resolve_in_heap(s1, a, route, c);
+                lemma_resolve_in_heap_up(s1, anc, down, a);
+                lemma_resolve_in_heap(s1, anc, route, c);
                 let s2 = DState { heap: h, vars: s1.vars.insert(r.dst, ptr_to(h, c)), next_stamp: n, ..s1 };
                 assert(call_result(s1, ps, ret, h, n, s2));
                 assert(call_step(s1, ps, ret, s2));

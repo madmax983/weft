@@ -832,6 +832,268 @@ pub proof fn lemma_facts_ok_l(cfg: Cfg, ss0: SState, g: Map<Var, Group>)
 }
 
 // ---------------------------------------------------------------------------
+// A call that binds its result: the fixpoint of `gen` minus `kill`
+// ---------------------------------------------------------------------------
+
+/// The fixpoint of `gen` minus `kill`: a node that binds `v` does not
+/// invalidate it. This is the B1 rule of a call that binds its result
+/// (`post_call` kills, then binds the result). The checker fixpoint `lfp`
+/// contains it (`lemma_lfp_contains_eff`).
+pub open spec fn lfp_e(cfg: Cfg, g: Map<Var, Group>, v: Var, n: int) -> bool {
+    spec_in_lfp(cfg_succ(cfg), gen_eff_seq(cfg, g, v), kill_seq(cfg, v), n)
+}
+
+/// W0301 on the fixpoint of `gen` minus `kill`: no node uses a reference
+/// there. `w0301_ok` gives it (`lemma_w0301_e`).
+pub open spec fn w0301_e_ok(cfg: Cfg, g: Map<Var, Group>) -> bool {
+    forall|n: int, v: Var| 0 <= n < cfg.len() && #[trigger] uses(cfg[n].instr, v) ==> !lfp_e(cfg, g, v, n)
+}
+
+/// `w0301_ok` gives `w0301_e_ok`.
+pub proof fn lemma_w0301_e(cfg: Cfg, g: Map<Var, Group>)
+    requires
+        w0301_ok(cfg, g),
+    ensures
+        w0301_e_ok(cfg, g),
+{
+    assert forall|n: int, v: Var| 0 <= n < cfg.len() && #[trigger] uses(cfg[n].instr, v) implies !lfp_e(cfg, g, v, n) by {
+        if lfp_e(cfg, g, v, n) {
+            lemma_lfp_contains_eff(cfg, g, v, n);
+        }
+    }
+}
+
+/// The checker treats `v` as valid at `n` (with `lfp_e`).
+pub open spec fn valid_at_e(cfg: Cfg, g: Map<Var, Group>, unb: spec_fn(Var, int) -> bool, v: Var, n: int) -> bool {
+    g.contains_key(v) && !lfp_e(cfg, g, v, n) && !unb(v, n)
+}
+
+/// The valid references at `n` (with `lfp_e`).
+pub open spec fn ann_vars_e(cfg: Cfg, g: Map<Var, Group>, unb: spec_fn(Var, int) -> bool, n: int) -> Map<Var, Group> {
+    Map::new(g.dom().filter(|v: Var| valid_at_e(cfg, g, unb, v, n)), |v: Var| g[v])
+}
+
+/// The annotation of `lfp_e` with the locals `ls` of each node.
+pub open spec fn lfp_ann_e(cfg: Cfg, ls: Seq<Set<Local>>, g: Map<Var, Group>, unb: spec_fn(Var, int) -> bool) -> Seq<SState> {
+    Seq::new(
+        cfg.len(),
+        |n: int| SState { locals: ls[n], vars: ann_vars_e(cfg, g, unb, n), clos: Map::empty() },
+    )
+}
+
+/// `lemma_lfp_step` for `lfp_e`.
+pub proof fn lemma_lfp_step_e(cfg: Cfg, g: Map<Var, Group>, v: Var, n: int, j: int)
+    requires
+        cfg_wf(cfg),
+        0 <= n < cfg.len(),
+        0 <= j < cfg[n].succs.len(),
+        (invalidated_at(cfg[n].instr, g, v) || lfp_e(cfg, g, v, n)) && !binds(cfg[n].instr, v),
+    ensures
+        lfp_e(cfg, g, v, cfg[n].succs[j] as int),
+{
+    let gen = gen_eff_seq(cfg, g, v);
+    let kill = kill_seq(cfg, v);
+    lemma_cfg_succ(cfg, gen, kill);
+    lemma_step_sound(cfg_succ(cfg), gen, kill, n, j);
+    assert(cfg_succ(cfg)[n][j] as int == cfg[n].succs[j] as int);
+}
+
+/// `lemma_valid_pred` for `lfp_e`.
+pub proof fn lemma_valid_pred_e(cfg: Cfg, ss0: SState, g: Map<Var, Group>, unb: spec_fn(Var, int) -> bool, v: Var, n: int, j: int)
+    requires
+        cfg_wf(cfg),
+        bound_before_use(cfg, ss0, g, unb),
+        0 <= n < cfg.len(),
+        0 <= j < cfg[n].succs.len(),
+        valid_at_e(cfg, g, unb, v, cfg[n].succs[j] as int),
+        !binds(cfg[n].instr, v),
+    ensures
+        valid_at_e(cfg, g, unb, v, n),
+        !invalidated_at(cfg[n].instr, g, v),
+{
+    if invalidated_at(cfg[n].instr, g, v) || lfp_e(cfg, g, v, n) {
+        lemma_lfp_step_e(cfg, g, v, n, j);
+    }
+    if unb(v, n) {
+        assert(unb(v, cfg[n].succs[j] as int));
+    }
+}
+
+/// `lemma_edge_l` for `lfp_e`.
+pub proof fn lemma_edge_e(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+    n: int,
+    j: int,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_e_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+        0 <= n < cfg.len(),
+        0 <= j < cfg[n].succs.len(),
+    ensures
+        sub_state(lfp_ann_e(cfg, ls, g, unb)[cfg[n].succs[j] as int], post(lfp_ann_e(cfg, ls, g, unb)[n], cfg[n].instr)),
+{
+    let a = lfp_ann_e(cfg, ls, g, unb);
+    let m = cfg[n].succs[j] as int;
+    let i = cfg[n].instr;
+    let an = a[n];
+    let p = post(an, i);
+    assert(m < cfg.len());
+    assert(instr_groups_ok_l(i, g));
+    lemma_post_locals(an, i);
+    assert(a[m].locals == p.locals);
+    assert forall|v: Var| #[trigger] a[m].vars.dom().contains(v) implies p.vars.dom().contains(v) && a[m].vars[v]
+        == p.vars[v] by {
+        assert(a[m].vars.contains_key(v));
+        assert(valid_at_e(cfg, g, unb, v, m));
+        if !binds(i, v) {
+            lemma_valid_pred_e(cfg, ss0, g, unb, v, n, j);
+            assert(an.vars.contains_key(v));
+        }
+        match i {
+            Instr::Borrow { dst, x } => {},
+            Instr::Child { dst, src, label } => {
+                if binds(i, v) {
+                    assert(uses(i, src));
+                    assert(valid_at_e(cfg, g, unb, src, n));
+                }
+            },
+            Instr::Copy { dst, src } => {
+                assert(uses(i, src));
+                assert(valid_at_e(cfg, g, unb, src, n));
+            },
+            Instr::Call { args, ret } => {
+                assert forall|k: int| 0 <= k < args.len() implies an.vars.contains_key(#[trigger] args[k].0)
+                    && an.vars[args[k].0] == g[args[k].0] by {
+                    assert(uses(i, args[k].0));
+                    assert(valid_at_e(cfg, g, unb, args[k].0, n));
+                }
+                lemma_arg_groups(an, g, args);
+                let gs = arg_groups(an, args);
+                if !binds(i, v) {
+                    lemma_invalidated_is_killed(g, args, v, ret);
+                    assert(!killed(gs, an.vars[v]));
+                }
+            },
+            Instr::Free { x } => {
+                assert(an.vars[v] == g[v]);
+                assert(g[v].root != x);
+            },
+            _ => {},
+        }
+    }
+    assert(a[m].vars.submap_of(p.vars));
+    assert(a[m].clos.submap_of(p.clos));
+}
+
+/// `lemma_node_ok_l` for `lfp_e`.
+pub proof fn lemma_node_ok_e(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+    n: int,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_e_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+        0 <= n < cfg.len(),
+    ensures
+        instr_ok(lfp_ann_e(cfg, ls, g, unb)[n], cfg[n].instr),
+{
+    let a = lfp_ann_e(cfg, ls, g, unb);
+    let i = cfg[n].instr;
+    assert(instr_groups_ok_l(i, g));
+    match i {
+        Instr::Child { src, .. } => {
+            assert(uses(i, src));
+        },
+        Instr::Read { src, .. } => {
+            assert(uses(i, src));
+        },
+        Instr::Write { src, .. } => {
+            assert(uses(i, src));
+        },
+        Instr::Call { args, ret } => {
+            assert forall|k: int| 0 <= k < args.len() implies a[n].vars.contains_key(#[trigger] args[k].0)
+                && a[n].vars[args[k].0] == g[args[k].0] by {
+                assert(uses(i, args[k].0));
+            }
+            lemma_arg_groups(a[n], g, args);
+        },
+        _ => {},
+    }
+}
+
+/// **Soundness of the fixpoint of `gen` minus `kill`.** As
+/// `thm_lfp_annotation_checks_l`, with `lfp_e`: a node that binds `v` does
+/// not invalidate it. This covers a B1 `Call` that binds its result.
+pub proof fn thm_lfp_annotation_checks_e(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_e_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+    ensures
+        cfg_check(cfg, ss0, lfp_ann_e(cfg, ls, g, unb)),
+{
+    let a = lfp_ann_e(cfg, ls, g, unb);
+    assert forall|v: Var| #[trigger] a[0].vars.dom().contains(v) implies ss0.vars.dom().contains(v) && a[0].vars[v]
+        == ss0.vars[v] by {
+        assert(a[0].vars.contains_key(v));
+        assert(!unb(v, 0));
+    }
+    assert(sub_state(a[0], ss0));
+    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_ok(a[n], cfg[n].instr) by {
+        lemma_node_ok_e(cfg, ss0, ls, g, unb, n);
+    }
+    assert forall|n: int, j: int| 0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() implies #[trigger] cfg[n].succs[j]
+        < cfg.len() && sub_state(a[cfg[n].succs[j] as int], post(a[n], cfg[n].instr)) by {
+        lemma_edge_e(cfg, ss0, ls, g, unb, n, j);
+    }
+}
+
+/// **W0301 is sound on B1+ CFGs with binding calls.** As `thm_w0301_no_ub_l`,
+/// with `w0301_e_ok`: no run that follows the CFG edges has UB.
+pub proof fn thm_w0301_no_ub_e(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+    path: Seq<nat>,
+    trace: Seq<DState>,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_e_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+        inv(trace[0], ss0),
+        is_cfg_trace(cfg, path, trace),
+    ensures
+        forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], cfg[path[k] as int].instr),
+{
+    thm_lfp_annotation_checks_e(cfg, ss0, ls, g, unb);
+    cfg_soundness(cfg, ss0, lfp_ann_e(cfg, ls, g, unb), path, trace);
+}
+
+// ---------------------------------------------------------------------------
 // Minimality: each model annotation marks at least the fixpoint invalid
 // ---------------------------------------------------------------------------
 
