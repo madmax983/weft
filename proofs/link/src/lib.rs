@@ -18,7 +18,9 @@ pub mod dataflow;
 #[path = "../../../crates/weft-verified/src/lifecycle.rs"]
 pub mod lifecycle;
 #[path = "../../../crates/weft-verified/src/tasks.rs"]
-pub mod tasks;
+pub mod slot_tasks;
+#[path = "../../../crates/weft-verified/src/task_conflict.rs"]
+pub mod task_conflict;
 #[path = "../../../crates/weft-verified/src/window.rs"]
 pub mod window;
 #[path = "../../../crates/weft-verified/src/factgen.rs"]
@@ -40,11 +42,12 @@ pub mod flows_multi;
 #[path = "../../../crates/weft-verified/src/flows_moves.rs"]
 pub mod flows_moves;
 
-// The group-borrowing model: the base model, its soundness, B1 (CFG) and B3
-// (layout, its soundness proof and its examples). Source:
+// The group-borrowing model: the base model, its soundness, B1 (CFG), B3
+// (layout, its soundness proof and its examples) and B4 (tasks). Source:
 // proofs/borrowing/src/. The names stay the same, because the files refer to
-// `crate::model`, `crate::soundness`, `crate::layout` and
-// `crate::layout_proof`.
+// `crate::model`, `crate::soundness`, `crate::cfg`, `crate::layout`,
+// `crate::layout_proof` and `crate::tasks`. The exec module `tasks.rs` of the
+// core has the name `slot_tasks` here, because no other file refers to it.
 #[path = "../../borrowing/src/model.rs"]
 pub mod model;
 #[path = "../../borrowing/src/soundness.rs"]
@@ -57,6 +60,10 @@ pub mod layout;
 pub mod layout_proof;
 #[path = "../../borrowing/src/layout_examples.rs"]
 pub mod layout_examples;
+#[path = "../../borrowing/src/tasks.rs"]
+pub mod tasks;
+#[path = "../../borrowing/src/tasks_cfg.rs"]
+pub mod tasks_cfg;
 
 // The effects model: the abstract machine. Source: proofs/effects/src/model.rs.
 #[path = "../../effects/src/model.rs"]
@@ -74,5 +81,7 @@ pub mod embed_link;
 pub mod factgen_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
+/// L4-tasks: W0405 of the checker and the access rule of the task model.
+pub mod tasks_link;
 /// Vacuity guards and gap witnesses.
 pub mod examples;

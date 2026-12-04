@@ -8,7 +8,7 @@
 //! * The rule is necessary: in a concrete interleaving of the rejected pair,
 //!   task 0 frees the ring that task 1 reaches (a data race), and then task 1
 //!   reads it (UB).
-//! * The hypotheses of `task_soundness` are satisfiable: an interleaving of
+//! * The hypotheses of `task_soundness_held` are satisfiable: an interleaving of
 //!   the accepted pair meets all of them.
 
 #![allow(non_snake_case)]
@@ -71,7 +71,7 @@ pub open spec fn pb_bad() -> Seq<Instr> {
     seq![Instr::Read { src: RING(), field: 0 }]
 }
 
-proof fn lemma_groups()
+pub proof fn lemma_groups()
     ensures
         !overlap(gr(), ga()),
         !overlap(ga(), gr()),
@@ -304,7 +304,7 @@ pub open spec fn tok_trace() -> Seq<TState> {
     seq![tok0(), tok1(), tok2()]
 }
 
-proof fn lemma_h3_wf()
+pub proof fn lemma_h3_wf()
     ensures
         wf(tview(tok0(), 0)),
 {
@@ -314,7 +314,7 @@ proof fn lemma_h3_wf()
         && c == 2)) by {}
 }
 
-proof fn lemma_tok_inv()
+pub proof fn lemma_tok_inv()
     ensures
         inv(tview(tok0(), 0), sv(map![RING() => gr()])),
         inv(tview(tok0(), 1), sv(map![ARM() => ga()])),
@@ -337,7 +337,7 @@ proof fn lemma_tok_inv()
     assert(sv(map![RING() => gr()]).locals =~= d0.locals.dom());
 }
 
-proof fn lemma_tok_steps()
+pub proof fn lemma_tok_steps()
     ensures
         is_itrace(pa(), pb(), seq![0nat, 1nat], tok_trace()),
 {
@@ -373,7 +373,7 @@ proof fn lemma_tok_steps()
 }
 
 /// An interleaving of the accepted pair meets every hypothesis of
-/// `task_soundness`, so the theorem applies to it.
+/// `task_soundness_held`, so the theorem applies to it.
 pub proof fn example_task_soundness_applies()
     ensures
         forall|k: int, t: nat|
@@ -388,7 +388,7 @@ pub proof fn example_task_soundness_applies()
     example_separated();
     assert(tok_trace()[0] == tok0());
     assert(no_frees(pa()) && no_frees(pb()));
-    task_soundness(pa(), pb(), sv(map![RING() => gr()]), sv(map![ARM() => ga()]), seq![0nat, 1nat], tok_trace());
+    task_soundness_held(pa(), pb(), sv(map![RING() => gr()]), sv(map![ARM() => ga()]), seq![0nat, 1nat], tok_trace());
 }
 
 } // verus!

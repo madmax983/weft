@@ -16,3 +16,5 @@ pub mod clo_examples;
 pub mod erase;
 pub mod erase_examples;
 pub mod path_examples;
+pub mod tasks_cfg;
+pub mod tasks_cfg_examples;

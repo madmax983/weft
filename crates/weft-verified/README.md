@@ -18,11 +18,13 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 276 verified, 0 errors
+verification results:: 288 verified, 0 errors
 ```
 
 The count is from track P stage P8 (2026-12-04, after the merge with P2 part 2, P7a
-(the `flows` modules), the field places and gap 10), with all modules.
+(the `flows` modules), the field places, gap 10 and track P "W0405 against the task
+model"), with all modules. Track P "W0405 against the task model" adds the module
+`task_conflict`.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -34,6 +36,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `lifecycle` | 16 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
+| `task_conflict` | 12 (track P, W0405 against the task model) |
 | `flows` | 24 |
 | `flows_linear` | 9 |
 | `flows_multi` | 21 |
@@ -43,8 +46,8 @@ The per-module counts below are from before the modules `tasks`, `window`,
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
 the count above (P2 part 2 included), the crate gave `256 verified, 0 errors` before
-P8 (2026-12-04). Gap 10 adds one (`lifecycle`), and P8 adds the closure values of
-`ir_embed`, to 276.
+P8 (2026-12-04). Gap 10 adds one (`lifecycle`), P8 adds the closure values of
+`ir_embed`, and `task_conflict` adds 12, to 288.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -223,6 +226,22 @@ The lemmas do not show that the fact generator builds such a graph
 that added this module had no Verus in its build container: the module was not
 verified there.
 
+## `task_conflict`: W0405 for one task
+
+Track P (W0405 against the task model). `rules.rs::tasks` calls
+`task_conflicts` for each task. It computes `active` with `dataflow::propagate`
+(`gen`: the `spawned_at` nodes, `kill`: the `joined_at` nodes), and then
+`node_conflict` at each active node. The search order is the order of the
+checker before this module, so the diagnostics do not change. The places are
+of any type; the checker gives `Ctx::overlaps` and `kept` as functions.
+
+| Function | Postcondition |
+| --- | --- |
+| `node_conflict` | The result is `Some` if and only if `spec_node_conflict` holds: a task write overlaps a read or a mutation of the node, a task read overlaps a mutation, a lent place overlaps a task place, or a free that the task does not keep overlaps a task place. |
+| `task_conflicts` | The result at node `i` is `Some` if and only if `i` is in the least fixpoint of `active` and `spec_node_conflict` holds at `i`. |
+
+`proofs/link/src/tasks_link.rs` links the result to the access rule `w0405` of
+the task model (`proofs/borrowing/src/tasks_cfg.rs`).
 ## `flows`, `flows_linear`, `flows_multi`, `flows_moves`: the flow analyses
 
 These modules are the checker analyses of W0302, W0304, W0501, W0502, W0503,
