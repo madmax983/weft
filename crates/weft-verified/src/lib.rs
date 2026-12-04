@@ -8,6 +8,7 @@
 
 pub mod dataflow;
 pub mod eff_embed;
+pub mod eff_rows;
 pub mod factgen;
 pub mod flows;
 pub mod flows_linear;
