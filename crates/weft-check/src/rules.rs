@@ -869,11 +869,11 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
 ///
 /// For each reference, the gen nodes are the witnesses of the verified
 /// indexes (`W0301::witnesses`) that count by the verified gen decision
-/// (`w0301::counts`, [`pick`]). This is the decision of [`invalidation`].
-/// [`invalidation`] gets the witnesses of a reference in its region only
+/// (`w0301::counts`, `pick`). This is the decision of `invalidation`.
+/// `invalidation` gets the witnesses of a reference in its region only
 /// when the reference has many candidates, and it skips a reference with
 /// no use. Here each reference gets all its witnesses, so the result is the
-/// full relation. Each witness that [`invalidation`] uses is in it.
+/// full relation. Each witness that `invalidation` uses is in it.
 ///
 /// The proof certificate ([`crate::proof`]) gives this relation to the
 /// mirror builder, so the mirror has the gen sets of the checker, not those
