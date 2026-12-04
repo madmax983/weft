@@ -13,6 +13,7 @@ use weft_verified::dataflow::propagate;
 use weft_verified::modes;
 use weft_verified::places;
 use weft_verified::task_conflict::task_conflicts;
+use weft_verified::w0301::{self, WCause, WFacts, WPlace, Witness, W0301};
 
 /// What a node does that invalidates a reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,25 +110,12 @@ struct Ctx<'a> {
     f: &'a FnFacts,
     succ: Vec<Vec<usize>>,
     pred: Vec<Vec<usize>>,
-    /// `mutates_at`, with the footprint rule applied.
-    muts: Vec<Vec<PlaceId>>,
     reads: Vec<Vec<PlaceId>>,
-    /// `lends_mut`.
-    lends: Vec<Vec<PlaceId>>,
-    /// `frees_at`, with the cause of each free.
-    frees: Vec<Vec<(PlaceId, Cause)>>,
-    /// The outermost `B` of `wild_at(P, B)` by place. Each other `B` of `P` is
-    /// below it, and the place relations are closed under prefixes, so the
-    /// wildcard rules need only this one.
-    outer: Vec<Option<PlaceId>>,
-    /// The outermost one-place wildcard place `W` of `in_one(P, W)` by place.
-    /// Two places have a `W` in common if and only if their outermost ones are
-    /// equal, as both are on the path from the root to the common one.
-    one: Vec<Option<PlaceId>>,
-    /// The nodes that mutate, give to a function value or free a place of
-    /// each root, in the order of the nodes. Only these nodes can invalidate a
-    /// reference into the root.
-    changers: BTreeMap<RootId, Vec<usize>>,
+    /// The verified indexes of W0301 (`weft_verified::w0301`): the mutations
+    /// with the footprint rule, the lends, the frees with their causes, the
+    /// outermost wildcard base and the one-place wildcard place of each place,
+    /// and the nodes that change each root.
+    w: W0301,
     /// The rank of the strongly connected component of each node ([`ranks`]).
     rank: Vec<usize>,
     /// The calls of [`Ctx::overlaps`].
@@ -220,20 +208,13 @@ struct Whole {
     first: Vec<Option<usize>>,
 }
 
-/// The witnesses that a node gives for the references into one list of places
-/// ([`witnesses`]).
-#[derive(Clone, Copy)]
-struct NodeWitness {
-    /// The node.
-    node: usize,
-    /// The first mutation of the node that invalidates, with its place.
-    mutation: Option<(PlaceId, Cause)>,
-    /// The least other cause of the node, with its place: a lend or a free.
-    other: Option<(PlaceId, Cause)>,
-}
+/// The witness of a node ([`witnesses`]).
+type NodeWitness = Witness;
 
 impl<'a> Ctx<'a> {
-    fn new(f: &'a FnFacts) -> Self {
+    /// The indexes of `f`, or `None` if its place facts are not well formed
+    /// (`w0301::s_wf`).
+    fn new(f: &'a FnFacts) -> Option<Self> {
         let n = f.nodes.len();
         let mut succ = vec![Vec::new(); n];
         let mut pred = vec![Vec::new(); n];
@@ -241,53 +222,17 @@ impl<'a> Ctx<'a> {
             succ[p.index()].push(q.index());
             pred[q.index()].push(p.index());
         }
-        let mut muts = vec![Vec::new(); n];
-        for &(p, m) in &f.mutates_at {
-            muts[p.index()].push(m);
-        }
-        let mut fp: BTreeMap<u32, Vec<PlaceId>> = BTreeMap::new();
-        for &(c, m) in &f.footprint {
-            fp.entry(c.0).or_default().push(m);
-        }
-        for &(p, c) in &f.performs_at {
-            if let Some(ms) = fp.get(&c.0) {
-                muts[p.index()].extend(ms.iter().copied());
-            }
-        }
-        for m in &mut muts {
-            m.sort();
-            m.dedup();
-        }
         let mut reads = vec![Vec::new(); n];
         for &(p, a) in &f.reads_at {
             reads[p.index()].push(a);
         }
-        let mut lends = vec![Vec::new(); n];
-        for &(p, m) in &f.lends_mut {
-            lends[p.index()].push(m);
-        }
-        // A parent comes before its children.
-        let mut outer: Vec<Option<PlaceId>> = Vec::with_capacity(f.places.len());
-        let mut one: Vec<Option<PlaceId>> = Vec::with_capacity(f.places.len());
-        for (i, p) in f.places.iter().enumerate() {
-            let above = p.parent.and_then(|q| outer[q.index()]);
-            outer.push(above.or_else(|| p.parent.filter(|_| p.is_wildcard())));
-            let id = PlaceId(u32::try_from(i).unwrap_or(u32::MAX));
-            let one_above = p.parent.and_then(|q| one[q.index()]);
-            let own = (p.is_one_place() && p.is_wildcard()).then_some(id);
-            one.push(one_above.or(own));
-        }
+        let w = W0301::new(mirror(f))?;
         let mut cx = Self {
             f,
             succ,
             pred,
-            muts,
             reads,
-            lends,
-            frees: vec![Vec::new(); n],
-            outer,
-            one,
-            changers: BTreeMap::new(),
+            w,
             rank: Vec::new(),
             overlaps_calls: std::cell::Cell::new(0),
             searches: std::cell::Cell::new(0),
@@ -296,55 +241,26 @@ impl<'a> Ctx<'a> {
             region_nodes: std::cell::Cell::new(0),
             scratch: std::cell::RefCell::new(Scratch::new(n)),
         };
-        cx.frees = cx.frees_at();
         cx.rank = ranks(&cx.succ, &cx.pred);
-        for (i, ((ms, ls), fs)) in cx.muts.iter().zip(&cx.lends).zip(&cx.frees).enumerate() {
-            let changes = ms.iter().chain(ls).copied();
-            let freed = fs.iter().map(|&(m, _)| m);
-            let roots: BTreeSet<RootId> = changes.chain(freed).map(|m| f.place(m).root).collect();
-            for rt in roots {
-                cx.changers.entry(rt).or_default().push(i);
-            }
-        }
-        cx
+        Some(cx)
     }
 
-    /// `frees_at(P, M)`: a move of a part frees the part; a move of the whole
-    /// value or the end of the owner frees each root that it owns.
-    fn frees_at(&self) -> Vec<Vec<(PlaceId, Cause)>> {
-        let f = self.f;
-        let mut out = vec![Vec::new(); self.n()];
-        let mut owned: BTreeMap<VarId, Vec<PlaceId>> = BTreeMap::new();
-        for &(rt, v) in &f.owner {
-            owned.entry(v).or_default().push(rt);
-        }
-        let none: Vec<PlaceId> = Vec::new();
-        for &(m, p) in &f.moved_part {
-            out[p.index()].push((m, Cause::MovePart(m)));
-        }
-        for &(p, m) in &f.releases_at {
-            out[p.index()].push((m, Cause::Release(m)));
-        }
-        for &(v, p) in &f.moved_at {
-            let roots = owned.get(&v).unwrap_or(&none);
-            // part_moved_at(V, P)
-            let part = f
-                .moved_part
-                .iter()
-                .any(|&(m, q)| q == p && roots.iter().any(|&rt| self.prefix(rt, m)));
-            if !part {
-                out[p.index()].extend(roots.iter().map(|&rt| (rt, Cause::Move(v))));
-            }
-        }
-        for &(v, p) in &f.scope_end {
-            let roots = owned.get(&v).unwrap_or(&none);
-            out[p.index()].extend(roots.iter().map(|&rt| (rt, Cause::ScopeEnd(v))));
-        }
-        for &(v, p) in &f.unwound_at {
-            let roots = owned.get(&v).unwrap_or(&none);
-            out[p.index()].extend(roots.iter().map(|&rt| (rt, Cause::Unwound(v))));
-        }
-        out
+    /// `mutates_at(P, _)` of node `i`, with the footprint rule, in increasing order.
+    fn muts(&self, i: usize) -> impl Iterator<Item = PlaceId> + '_ {
+        self.w.muts(i).iter().map(|&m| place_id(m))
+    }
+
+    /// `lends_mut(P, _)` of node `i`.
+    fn lends(&self, i: usize) -> impl Iterator<Item = PlaceId> + '_ {
+        self.w.lends(i).iter().map(|&m| place_id(m))
+    }
+
+    /// `frees_at(P, _)` of node `i`, with the cause of each free.
+    fn frees(&self, i: usize) -> impl Iterator<Item = (PlaceId, Cause)> + '_ {
+        self.w
+            .frees(i)
+            .iter()
+            .map(|e| (place_id(e.place), cause(e.cause)))
     }
 
     fn n(&self) -> usize {
@@ -355,63 +271,10 @@ impl<'a> Ctx<'a> {
         self.f.place(a).root == self.f.place(b).root
     }
 
-    fn prefix(&self, m: PlaceId, p: PlaceId) -> bool {
-        self.same_root(m, p) && places::may_prefix(&self.f.place(m).steps, &self.f.place(p).steps)
-    }
-
-    fn invalidates(&self, m: PlaceId, p: PlaceId) -> bool {
-        self.same_root(m, p) && places::invalidates(&self.f.place(m).steps, &self.f.place(p).steps)
-    }
-
-    /// The outermost wildcard base of `p`, or `p` if it has none.
-    fn outermost(&self, p: PlaceId) -> PlaceId {
-        self.outer[p.index()].unwrap_or(p)
-    }
-
-    /// `overlaps(P, Q)`. A wildcard place overlaps what its base overlaps.
-    ///
-    /// The spec gives `overlaps(P, Q)` if some `A` in `P` and its bases and
-    /// some `C` in `Q` and its bases overlap with no wildcard rule. Each such
-    /// `A` has the outermost base of `P` as a prefix, and the relation is
-    /// closed under prefixes. So the outermost bases decide it. Two places
-    /// inside one one-place wildcard place use no wildcard rule (`same_one`):
-    /// their steps decide.
+    /// `overlaps(P, Q)` (`W0301::overlaps`, verified).
     fn overlaps(&self, a: PlaceId, b: PlaceId) -> bool {
         self.overlaps_calls.set(self.overlaps_calls.get() + 1);
-        // Inside one one-place wildcard place the steps decide, with no wildcard rule.
-        if self.same_one(a, b) {
-            return self.same_root(a, b)
-                && places::overlaps(&self.f.place(a).steps, &self.f.place(b).steps);
-        }
-        let (a, b) = (self.outermost(a), self.outermost(b));
-        self.same_root(a, b) && places::overlaps(&self.f.place(a).steps, &self.f.place(b).steps)
-    }
-
-    /// `strict_prefix(M, P)`: `m` can be a prefix of `p`, and `p` is longer.
-    fn strict_prefix(&self, m: PlaceId, p: PlaceId) -> bool {
-        self.f.place(m).steps.len() < self.f.place(p).steps.len() && self.prefix(m, p)
-    }
-
-    /// `same_one(M, P)`: `m` and `p` are inside one one-place wildcard place.
-    fn same_one(&self, m: PlaceId, p: PlaceId) -> bool {
-        self.one[m.index()].is_some() && self.one[m.index()] == self.one[p.index()]
-    }
-
-    /// `invalidated_at` by a mutation of `m`, for a reference into `p`.
-    fn mutation_kills(&self, m: PlaceId, p: PlaceId) -> bool {
-        self.invalidates(m, p)
-            || (!self.same_one(m, p)
-                && ((self.outer[p.index()].is_some() && self.overlaps(m, p))
-                    || self.outer[m.index()].is_some_and(|b| self.strict_prefix(b, p))))
-    }
-
-    /// `invalidated_at` by a free of `m`, for a reference into `p`. A move of
-    /// the part `m` leaves no value in it, so it also invalidates a reference to
-    /// a place above it: each reference that overlaps it.
-    fn free_kills(&self, m: PlaceId, p: PlaceId, cause: Cause) -> bool {
-        self.prefix(m, p)
-            || (!self.same_one(m, p) && self.outer[p.index()].is_some() && self.overlaps(m, p))
-            || (matches!(cause, Cause::MovePart(_)) && self.overlaps(m, p))
+        self.w.overlaps(a.index(), b.index())
     }
 
     fn within(&self, p: PlaceId, d: PlaceId) -> bool {
@@ -579,8 +442,8 @@ impl<'a> Ctx<'a> {
     /// of a root of `ps`: `q` is in `changers` of such a root.
     fn changes_root_of(&self, q: usize, ps: &Paths) -> bool {
         let f = self.f;
-        let changes = self.muts[q].iter().chain(&self.lends[q]).copied();
-        let freed = self.frees[q].iter().map(|&(m, _)| m);
+        let changes = self.muts(q).chain(self.lends(q));
+        let freed = self.frees(q).map(|(m, _)| m);
         changes
             .chain(freed)
             .any(|m| ps.contains_key(&f.place(m).root))
@@ -834,6 +697,79 @@ pub(crate) fn first_reaching(
     first
 }
 
+/// The place of an index of the verified indexes.
+fn place_id(i: usize) -> PlaceId {
+    PlaceId(u32::try_from(i).unwrap_or(u32::MAX))
+}
+
+/// The variable of an index of the verified indexes.
+fn var_id(i: usize) -> VarId {
+    VarId(u32::try_from(i).unwrap_or(u32::MAX))
+}
+
+/// The cause of the checker for a cause of the verified indexes.
+fn cause(c: WCause) -> Cause {
+    match c {
+        WCause::Move(v) => Cause::Move(var_id(v)),
+        WCause::ScopeEnd(v) => Cause::ScopeEnd(var_id(v)),
+        WCause::Unwound(v) => Cause::Unwound(var_id(v)),
+        WCause::MovePart(m) => Cause::MovePart(place_id(m)),
+        WCause::Lend(m) => Cause::Lend(place_id(m)),
+        WCause::Release(m) => Cause::Release(place_id(m)),
+    }
+}
+
+/// The mirror of the facts that `invalidated_at` reads (`weft_verified::w0301`).
+fn mirror(f: &FnFacts) -> WFacts {
+    fn pairs<A: Copy, B: Copy>(
+        r: &[(A, B)],
+        a: impl Fn(A) -> usize,
+        b: impl Fn(B) -> usize,
+    ) -> Vec<(usize, usize)> {
+        r.iter().map(|&(x, y)| (a(x), b(y))).collect()
+    }
+    let places = f
+        .places
+        .iter()
+        .map(|p| WPlace {
+            root: p.root.index(),
+            parent: p.parent.map(PlaceId::index),
+            steps: p.steps.clone(),
+            wildcard: p.is_wildcard(),
+            one_place: p.is_one_place(),
+        })
+        .collect();
+    let caps = f
+        .performs_at
+        .iter()
+        .map(|&(_, c)| c.index() + 1)
+        .chain(f.footprint.iter().map(|&(c, _)| c.index() + 1))
+        .max()
+        .unwrap_or(0);
+    let node = |n: NodeId| n.index();
+    let place = |p: PlaceId| p.index();
+    let var = |v: VarId| v.index();
+    WFacts {
+        places,
+        nodes: f.nodes.len(),
+        vars: f.vars.len(),
+        roots: f.roots.len(),
+        caps,
+        points_into: pairs(&f.points_into, var, place),
+        mutates_at: pairs(&f.mutates_at, node, place),
+        performs_at: pairs(&f.performs_at, node, |c: weft_facts::CapId| c.index()),
+        footprint: pairs(&f.footprint, |c: weft_facts::CapId| c.index(), place),
+        lends_mut: pairs(&f.lends_mut, node, place),
+        writes_via: pairs(&f.writes_via, node, var),
+        owner: pairs(&f.owner, place, var),
+        moved_at: pairs(&f.moved_at, var, node),
+        scope_end: pairs(&f.scope_end, var, node),
+        unwound_at: pairs(&f.unwound_at, var, node),
+        releases_at: pairs(&f.releases_at, node, place),
+        moved_part: pairs(&f.moved_part, place, node),
+    }
+}
+
 /// Groups a `(var, node)` relation by variable.
 fn by_var(rel: &[(VarId, NodeId)]) -> BTreeMap<VarId, Vec<NodeId>> {
     let mut m: BTreeMap<VarId, Vec<NodeId>> = BTreeMap::new();
@@ -843,14 +779,67 @@ fn by_var(rel: &[(VarId, NodeId)]) -> BTreeMap<VarId, Vec<NodeId>> {
     m
 }
 
+/// The place facts of a function are not well formed, so the checker cannot
+/// run on them ([`try_check`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IllFormedFacts {
+    /// The function name.
+    pub function: String,
+}
+
+impl std::fmt::Display for IllFormedFacts {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "the place facts of `{}` are not well formed",
+            self.function
+        )
+    }
+}
+
+impl std::error::Error for IllFormedFacts {}
+
+/// The message of the `expect` in [`check`] and [`check_counted`].
+const WELL_FORMED: &str = "the facts of weft-sema are well formed; use try_check for other facts";
+
 /// Runs every rule of the spec on one function.
+///
+/// # Panics
+///
+/// If the place facts of `f` are not well formed (see [`try_check`]). The
+/// fact generator of `weft-sema` makes each parent place before its children,
+/// with the same root and the steps of the parent plus one step. The driver
+/// (`weft check`) calls [`try_check`] and reports the error.
 pub fn check(f: &FnFacts) -> Report {
     check_counted(f).0
 }
 
 /// Runs every rule of the spec on one function, and counts the work.
+///
+/// # Panics
+///
+/// As [`check`].
 pub fn check_counted(f: &FnFacts) -> (Report, Work) {
-    let cx = Ctx::new(f);
+    try_check_counted(f).expect(WELL_FORMED)
+}
+
+/// Runs every rule of the spec on one function.
+///
+/// Returns an error if the
+/// place facts of `f` are not well formed (`w0301::s_wf`: each parent place
+/// comes before its children, with the same root and the steps of the parent
+/// plus one step; one root place for each root; each index is in range).
+pub fn try_check(f: &FnFacts) -> Result<Report, IllFormedFacts> {
+    try_check_counted(f).map(|(r, _)| r)
+}
+
+/// As [`try_check`], and counts the work.
+pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> {
+    let Some(cx) = Ctx::new(f) else {
+        return Err(IllFormedFacts {
+            function: f.name.clone(),
+        });
+    };
     let mut r = Report::default();
     let rebound = by_var(&f.rebound_at);
     let uses = by_var(&f.uses);
@@ -873,7 +862,7 @@ pub fn check_counted(f: &FnFacts) -> (Report, Work) {
         shared: cx.shared.get(),
         region_nodes: cx.region_nodes.get(),
     };
-    (r, work)
+    Ok((r, work))
 }
 
 /// The places of a reference, grouped by root, in the order of `points_into`.
@@ -891,57 +880,29 @@ type Paths = BTreeMap<RootId, Vec<PlaceId>>;
 /// causes, so it is the witness of the node, except at a node with
 /// `writes_via(P, R)` ([`pick`]).
 fn witnesses(cx: &Ctx<'_>, ps: &Paths) -> Vec<NodeWitness> {
-    let mut nodes: Vec<usize> = ps
-        .keys()
-        .filter_map(|rt| cx.changers.get(rt))
-        .flatten()
-        .copied()
-        .collect();
-    nodes.sort_unstable();
-    nodes.dedup();
-    witnesses_at(cx, ps, nodes)
+    let mut calls = 0;
+    let out = cx.w.witnesses(&flat(ps), &mut calls);
+    cx.overlaps_calls.set(cx.overlaps_calls.get() + calls);
+    out
+}
+
+/// The places of `ps` in one list, root by root.
+fn flat(ps: &Paths) -> Vec<usize> {
+    ps.values().flatten().map(|p| p.index()).collect()
 }
 
 /// The count of the candidate witnesses of a reference that points into the
-/// places `ps`: the sum of the counts of `changers` of each root of `ps`.
+/// places `ps`: the sum of the counts of the changers of each root of `ps`.
 fn candidates(cx: &Ctx<'_>, ps: &Paths) -> usize {
-    ps.keys()
-        .filter_map(|rt| cx.changers.get(rt))
-        .map(Vec::len)
-        .sum()
+    ps.keys().map(|rt| cx.w.changers(rt.index()).len()).sum()
 }
 
 /// The witnesses of [`witnesses`] at the nodes `nodes` only, in the order of
 /// the nodes. `nodes` is in the order of the nodes, with no node two times.
-fn witnesses_at(cx: &Ctx<'_>, ps: &Paths, nodes: Vec<usize>) -> Vec<NodeWitness> {
-    let of_root = |m: PlaceId| ps.get(&cx.f.place(m).root).map_or(&[][..], Vec::as_slice);
-    let hit = |changes: &[PlaceId]| {
-        changes.iter().find_map(|&m| {
-            of_root(m)
-                .iter()
-                .find(|&&p| cx.mutation_kills(m, p))
-                .map(|&p| (p, m))
-        })
-    };
-    let mut out = Vec::new();
-    for node in nodes {
-        let mutation = hit(&cx.muts[node]).map(|(p, m)| (p, Cause::Mutation(m)));
-        let mut other = hit(&cx.lends[node]).map(|(p, m)| (p, Cause::Lend(m)));
-        for &(m, cause) in &cx.frees[node] {
-            for &p in of_root(m) {
-                if cx.free_kills(m, p, cause) && other.is_none_or(|(_, b)| cause < b) {
-                    other = Some((p, cause));
-                }
-            }
-        }
-        if mutation.is_some() || other.is_some() {
-            out.push(NodeWitness {
-                node,
-                mutation,
-                other,
-            });
-        }
-    }
+fn witnesses_at(cx: &Ctx<'_>, ps: &Paths, nodes: &[usize]) -> Vec<NodeWitness> {
+    let mut calls = 0;
+    let out = cx.w.witnesses_at(&flat(ps), nodes, &mut calls);
+    cx.overlaps_calls.set(cx.overlaps_calls.get() + calls);
     out
 }
 
@@ -949,8 +910,16 @@ fn witnesses_at(cx: &Ctx<'_>, ps: &Paths, nodes: Vec<usize>) -> Vec<NodeWitness>
 /// a node in `via`, where a mutation does not count (`writes_via(P, R)`).
 fn pick(w: &NodeWitness, via: Option<&BTreeSet<NodeId>>) -> Option<(PlaceId, Cause)> {
     let id = NodeId(u32::try_from(w.node).unwrap_or(u32::MAX));
-    let counts = !via.is_some_and(|ns| ns.contains(&id));
-    w.mutation.filter(|_| counts).or(w.other)
+    let via = via.is_some_and(|ns| ns.contains(&id));
+    // The gen decision is the verified one (`w0301::thm_gen_set`).
+    if !w0301::counts(w, via) {
+        return None;
+    }
+    match (w.mutation, w.other) {
+        (Some((p, m)), _) if !via => Some((place_id(p), Cause::Mutation(place_id(m)))),
+        (_, Some((p, c))) => Some((place_id(p), cause(c))),
+        _ => None,
+    }
 }
 
 /// The gen nodes that some references share: the witness nodes of the
@@ -1051,7 +1020,7 @@ fn invalidation(
                 .into_iter()
                 .filter(|&q| cx.changes_root_of(q, ps))
                 .collect();
-            region_all = witnesses_at(cx, ps, nodes);
+            region_all = witnesses_at(cx, ps, &nodes);
             let set = gen_set(cx, &mut sets, &mut set_of, &region_all);
             (&region_all, set)
         } else {
@@ -1133,9 +1102,9 @@ fn invalidation(
 fn effects(cx: &Ctx<'_>, out: &mut Violations) {
     let f = cx.f;
     let declared: BTreeSet<&str> = f.declared_effect.iter().map(String::as_str).collect();
-    for (i, ms) in cx.muts.iter().enumerate() {
+    for i in 0..cx.n() {
         let node = NodeId(u32::try_from(i).unwrap_or(u32::MAX));
-        for &m in ms {
+        for m in cx.muts(i) {
             if f.has_signature
                 && f.param_rooted(m)
                 && !f.declared_mut.iter().any(|&d| cx.within(m, d))
@@ -1283,6 +1252,24 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) {
     let kept: BTreeSet<(TaskId, PlaceId)> = f.kept.iter().copied().collect();
     let empty: Vec<PlaceId> = Vec::new();
     let overlaps = |m: PlaceId, a: PlaceId| cx.overlaps(m, a);
+    // The per-node facts of the verified W0301 core, in the form that the
+    // verified W0405 core takes.
+    let (muts, lends, frees) = if spawned.is_empty() {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        let n = cx.n();
+        (
+            (0..n)
+                .map(|i| cx.muts(i).collect())
+                .collect::<Vec<Vec<PlaceId>>>(),
+            (0..n)
+                .map(|i| cx.lends(i).collect())
+                .collect::<Vec<Vec<PlaceId>>>(),
+            (0..n)
+                .map(|i| cx.frees(i).collect())
+                .collect::<Vec<Vec<(PlaceId, Cause)>>>(),
+        )
+    };
     for (&t, sp) in &spawned {
         let gen = cx.mask(sp.iter().copied());
         let kill = cx.mask(joined.get(&t).cloned().unwrap_or_default());
@@ -1294,8 +1281,7 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) {
         let is_kept = |m: PlaceId| kept.contains(&(t, m));
         cx.searches.set(cx.searches.get() + 1);
         let hits = task_conflicts(
-            &cx.succ, &gen, &kill, &cx.reads, &cx.muts, &cx.lends, &cx.frees, tw, tr, &overlaps,
-            &is_kept,
+            &cx.succ, &gen, &kill, &cx.reads, &muts, &lends, &frees, tw, tr, &overlaps, &is_kept,
         );
         for (i, hit) in hits.into_iter().enumerate() {
             let Some(hit) = hit else {

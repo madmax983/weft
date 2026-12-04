@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 24 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 604 verified, 0 errors
+check-copies: 25 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 713 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
@@ -31,9 +31,9 @@ modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 records) adds six, to 486: `fork_multi`, `consume_or_fault`, `fork_linked`,
 `consume_fault_linked` and the examples `ex_multi_fork_resume`, `ex_fork_once_dup` and
 `ex_consume_after_abort`. The counts of `lifecycle`, `lifecycle_link` and `examples` are
-from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. Track P stage P8 adds
+from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. Track P gap 6 adds `w0301` and `w0301_link`, to 661. Track P stage P8 adds
 the closure values (`clo_link`, and the closure instructions and kinds of
-`ir_embed`), to 604. The per-module counts of `tasks` and `window` are not recorded.
+`ir_embed`), to 713. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -47,6 +47,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
+| `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
 | `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
@@ -55,6 +56,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
 | `clo_link` | 17 | L2-clo: `propagate` and the B1 CFG checker with closure values (`MkClosure`, `Invoke`, `CopyClo`, `CallClo`), with `Alloc` and `Free` (track P stage P8) |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-clo as lemmas |
+| `w0301_link` | in the total | L2-gen: the spec `invalidated_at` of the verified gen sets is the `invalidated_at` of L2 on B1 facts |
 | `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
 | `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
 | `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
@@ -177,7 +179,9 @@ in `ann[n].vars`.
 (`lends_mut`). The link definition has only the call rule. So the theorems
 apply to `v` only when these other rules do not fire for `v`. The other rules
 only add nodes to `gen`, so the checker set gets larger and the checker
-rejects more. The link does not prove this step.
+rejects more. The link does not prove this step. L2-gen (below) proves that
+on B1 facts (no wildcard, lend or free) the spec relation with all its rules
+is the link definition, and that the checker computes the spec relation.
 
 ### Hypotheses
 
@@ -413,6 +417,36 @@ Not linked: `Invoke` and `MkClosure` (L2 has no closures, `facts_ok`);
 the kernel); the `Ret` node of a call (`bind_dest` is not in the kernel; the
 gap-2 `CallRet`/`Ret` embedding checks it on the mirror).
 
+## L2-gen. The verified gen sets (`src/w0301_link.rs`)
+
+Track P, gap 6. The checker takes the gen nodes of W0301 from
+`crates/weft-verified/src/w0301.rs` (see its README). That module has a spec
+copy of the rules of `spec/weft.dl` for `invalidated_at` (all nine rules,
+`frees_at`, `wild_at`, `same_one`, `overlaps`, the footprint rule of
+`mutates_at`) and proves `thm_gen_set`: a node `n` has
+`s_invalidated_at(R, n)` if and only if `W0301::witnesses` gives a witness of
+`n` that `counts` with `via = writes_via(n, R)`.
+
+`b1_mirror(w, cfg, g, pl)` says that the facts `w` are the facts of a B1 CFG:
+the place `pl(v)` of each variable has the steps `gsteps` of its group, the
+roots of two places are equal when the roots of the groups are equal, no place
+is a wildcard place, `points_into(v, x)` holds only for `x = pl(v)`, the
+mutations of a node are the places of the mutable arguments of its `Call`, and
+there are no lends, frees or `writes_via`.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_b1_invalidated_at` | With `facts_ok` and `b1_mirror`: `s_invalidated_at(w, v, n) == invalidated_at(cfg[n].instr, g, v)` of L2. |
+| `thm_b1_gen_seq` | The gen vector of the spec is `gen_seq`, so its fixpoint is `lfp` of L2. |
+| `thm_b1_witnesses` | The chain: `gen_seq(cfg, g, v)[n]` holds if and only if the witnesses of the checker for the place of `v` have a witness of `n`. |
+| `ex_w0301_gen_not_vacuous` | Vacuity guard: the facts of `let r = &w.f[]` and `mut(w.f)` are well formed, rule 1 fires, and `witnesses` gives node 0. |
+
+Thus: the gen set of `rules.rs` is the spec `invalidated_at` (verified,
+`thm_gen_set`), and on B1 facts the spec `invalidated_at` is the
+`invalidated_at` that `thm_lfp_annotation_checks` and `thm_w0301_no_ub`
+assume. The L2 note above ("The link definition has only the call rule")
+stays true for the model: the B1 model has no wildcard, lend or free.
+
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
 The interpreter keeps one exec record per continuation (`Continuation`) and
@@ -581,7 +615,7 @@ access rule `w0405` holds.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 70 mutations make
+`python3` and `verus`. It takes about fifteen minutes. All 78 mutations make
 `verify.sh` fail. For 30 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -644,6 +678,14 @@ that postcondition.
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
 | e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
+| h1 | `mutation_kills` does not check a wildcard change (exec only). | no | `weft-verified w0301.rs` |
+| h2 | `free_kills` does not check the overlap of a moved part (exec only). | no | `weft-verified w0301.rs` |
+| h3 | The frees of a move do not check `part_moved_at` (exec only). | no | `weft-verified w0301.rs` |
+| h4 | `overlaps` compares the places, not their outermost wildcard bases (exec only). | no | `weft-verified w0301.rs` |
+| h5 | `candidates` takes the changers of the first root only (exec only). | no | `weft-verified w0301.rs` |
+| h6 | `witness` does not look at the frees of the node (exec only). | no | `weft-verified w0301.rs` |
+| h7 | The changers of a root do not have the nodes that lend a place of it (exec only). | no | `weft-verified w0301.rs` |
+| h8 | Spec only: `s_invalidated_at` drops rule 3 (a moved part invalidates each overlapping reference). | no | `weft-verified w0301.rs` |
 | f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
 | l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
 | p1 | `group_ok` does not compare the path of a `BorrowPath` (exec only). | no | `weft-verified ir_embed.rs` |
@@ -700,9 +742,18 @@ that postcondition.
   takes the root of the longest argument above the result as the anchor. The
   check proves that this anchor is not killed, not that the callee resolves
   the result from it (the summaries give the places of the result).
-* The glue in `crates/weft-check/src/rules.rs` that builds `succ`, `gen` and
-  `kill` from the facts, and the evidence search. `invalid_at` and
-  `invalidates_in_model` state what the glue must compute.
+* Parts of the glue in `crates/weft-check/src/rules.rs`. The gen decision is
+  verified (`w0301::thm_gen_set`, L2-gen): the per-node indexes, the
+  witnesses of all candidate nodes and `counts`. These parts stay unverified:
+  the grouping of `points_into` into the list of places of a reference (a
+  `BTreeMap` by root), the lookup of `writes_via` for a node, the sharing of
+  the witnesses between references with the same places, the region search
+  (a reference with many candidates gets the witnesses of the nodes of its
+  region only: `Ctx::region` must hold each gen node that reaches a use), the
+  searches in the parts of the graph (`Ctx::reach`, `part_of`,
+  `first_reaching`; the propagation inside is the verified `propagate`),
+  `succ` and `kill`, and the evidence (which witness the diagnostic names).
+  `invalid_at` states what the search must compute.
 * The places of sema in the B3 link. `thm_rule3_layout_sound` reads model
   places through a decoding of steps. The link does not prove that sema
   builds those exec places.
