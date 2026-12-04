@@ -18,12 +18,12 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 199 verified, 0 errors
+verification results:: 268 verified, 0 errors
 ```
 
-The count is from track P "W0405 against the task model" (2026-12-04), with the
-module `task_conflict`. The per-module counts of `tasks` (plan stage R0z Z9c-A) and
-`window` (Z9c-B) are not recorded.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`.
+The per-module counts below are from before the modules `tasks`, `window`,
+`factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
 | Module | Verified |
 | --- | --- |
@@ -34,6 +34,15 @@ module `task_conflict`. The per-module counts of `tasks` (plan stage R0z Z9c-A) 
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
+| `flows` | 24 |
+| `flows_linear` | 9 |
+| `flows_multi` | 21 |
+| `flows_moves` | 7 |
+| `factgen` | not recorded; part 2 of P2 added 8 (`empty`, `bind`, `end`, `lemma_end_frees`, `call_main`, `lemma_any_inv_concat`, `lemma_call_kills`, and the new fields of `Frag::extend`) |
+
+The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
+from track P stage P7a (gap 7). With them, and with the other modules since
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04).
 
 To verify one module, add `--verify-module <name>`.
 
@@ -222,3 +231,56 @@ of any type; the checker gives `Ctx::overlaps` and `kept` as functions.
 
 `proofs/link/src/tasks_link.rs` links the result to the access rule `w0405` of
 the task model (`proofs/borrowing/src/tasks_cfg.rs`).
+## `flows`, `flows_linear`, `flows_multi`, `flows_moves`: the flow analyses
+
+These modules are the checker analyses of W0302, W0304, W0501, W0502, W0503,
+W0601, W0602 and W0604 (track P stage P7a, gap 7). The checker calls them
+(`crates/weft-check/src/flows.rs`). Before this stage, only the agreement
+tests with the Datalog spec checked these analyses.
+
+The input is the facts mirror `FlowFacts` (`flows.rs`): the facts of one
+function, with an index for each id. A binary relation is a list of pairs,
+in the order of the spec arguments (`spec_has(r, a, b)`). A unary relation is
+a list of flags (`spec_flag(s, i)`). Each spec relation of `spec/weft.dl` is
+a Verus spec over the mirror. A recursive relation is the least set that is
+closed under its rules, for one variable, as in `dataflow`. The precondition
+`spec_flow_wf` says that each index is in range.
+
+| Exec function | Ensures (for all `v`, `p`) |
+| --- | --- |
+| `flows_moves::moves_violations` | `spec_has(r.use_after_move@, v, p) == spec_use_after_move(f, v, p)`; the same for `use_before_set` and `moved_immovable` |
+| `flows_linear::linear_violations` | `spec_has(r.unconsumed@, v, p) == spec_unconsumed(f, v, p)`; the same for `overwritten` and `abort_unhandled` |
+| `flows_multi::multi_violations` | `spec_has(r@, v, p) == spec_live_across_multi(f, v, p)` |
+
+The spec relations:
+
+| Spec relation | Spec function |
+| --- | --- |
+| `moved`, `unset` | `spec_moved`, `spec_unset` (both `spec_flow_from`) |
+| `use_after_move`, `use_before_set`, `moved_immovable` | `spec_use_after_move`, `spec_use_before_set`, `spec_moved_immovable` |
+| `ends_linear`, `live_linear` | `spec_ends_linear`, `spec_live_linear` |
+| `unconsumed`, `overwritten`, `abort_unhandled` | `spec_unconsumed`, `spec_overwritten`, `spec_abort_unhandled` (`spec_abort_live` or `spec_abort_task`) |
+| `multi_at`, `once_var` | `spec_multi_at`, `spec_once_var` |
+| `live_in`, `live_out` | `spec_live_in`, `spec_live_out` (the least pair of sets, `spec_live_closed`) |
+| `live_across_multi` | `spec_live_across_multi` (`spec_lam_once`, `spec_lam_ref` or `spec_lam_arg`) |
+
+The proofs relate each spec relation to `spec_in_lfp` of `dataflow` with gen
+and kill flags of one variable (`lemma_live_linear`, `lemma_live_out`,
+`lemma_flow`): the two relations have the same closed sets. `reach_targets`
+(`flows.rs`) gives the fixpoint at the uses of a variable with two
+propagations in the region of the uses (`lemma_region`). The region has only
+nodes with a rank of the least rank of a gen node or more. The ranks come
+from the checker (the strongly connected components); `check_monotone`
+checks that no edge goes to a lower rank before the ranks count. Else all
+ranks are 0. The proof of
+`lemma_region` uses closed sets, not paths.
+
+Two readings of the spec are in the mirror, not in the proofs:
+
+- `prefix(Rt, Path)` is `spec_prefix`: the same root and `spec_may_prefix`
+  of `places`. The checker uses the same reading for each place comparison.
+  No proof says that it is the Datalog relation `prefix` of the place facts.
+- `call_arg(P, A, I)` has no `I` in the mirror. No rule here reads it.
+
+The code that makes the mirror from `FnFacts` (`weft-check/src/flows.rs`) is
+not verified.

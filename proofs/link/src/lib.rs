@@ -33,6 +33,14 @@ pub mod ir_cells;
 pub mod ir_temps;
 #[path = "../../../crates/weft-verified/src/ir_embed.rs"]
 pub mod ir_embed;
+#[path = "../../../crates/weft-verified/src/flows.rs"]
+pub mod flows;
+#[path = "../../../crates/weft-verified/src/flows_linear.rs"]
+pub mod flows_linear;
+#[path = "../../../crates/weft-verified/src/flows_multi.rs"]
+pub mod flows_multi;
+#[path = "../../../crates/weft-verified/src/flows_moves.rs"]
+pub mod flows_moves;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG), B3
 // (layout, its soundness proof and its examples) and B4 (tasks). Source:
@@ -67,6 +75,8 @@ pub mod places_link;
 pub mod dataflow_link;
 /// L2-IR: the embedding of the reference facts of an IR body.
 pub mod embed_link;
+/// L2-K: the verified fact kernel at a B1 call.
+pub mod factgen_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.

@@ -11,6 +11,7 @@ pub mod codes;
 pub mod diagnose;
 pub mod driver;
 pub mod evidence;
+mod flows;
 pub mod rules;
 
 pub use driver::{agreement, check_analysis, check_source, Checked};

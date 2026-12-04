@@ -432,18 +432,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Forward propagation from `gen` nodes, stopped after `kill` nodes.
-    fn forward(&self, gen: &[bool], kill: &[bool]) -> Vec<bool> {
-        self.searches.set(self.searches.get() + 1);
-        propagate(&self.succ, gen, kill)
-    }
-
-    /// Backward propagation on the reversed graph.
-    fn backward(&self, gen: &[bool], kill: &[bool]) -> Vec<bool> {
-        self.searches.set(self.searches.get() + 1);
-        propagate(&self.pred, gen, kill)
-    }
-
     /// Finds the targets that a gen node reaches, where `kill` has the kill
     /// nodes. `gens` has the gen nodes in the order of the nodes. The result
     /// has, for each target in the order of `targets`, true if a gen node
@@ -866,13 +854,14 @@ pub fn check_counted(f: &FnFacts) -> (Report, Work) {
     let mut r = Report::default();
     let rebound = by_var(&f.rebound_at);
     let uses = by_var(&f.uses);
-    let moved = by_var(&f.moved_at);
 
     invalidation(&cx, &rebound, &uses, &mut r);
-    moves(&cx, &rebound, &uses, &moved, &mut r.violations);
-    unset(&cx, &rebound, &uses, &mut r.violations);
-    linear(&cx, &rebound, &moved, &mut r.violations);
-    multi(&cx, &rebound, &uses, &mut r.violations);
+    // W0302, W0304, W0501, W0502, W0503, W0601, W0602, W0604: verified code.
+    let flow = crate::flows::check(f, &cx.rank, &mut r.violations);
+    cx.searches
+        .set(cx.searches.get().saturating_add(flow.searches));
+    cx.part_nodes
+        .set(cx.part_nodes.get().saturating_add(flow.region));
     effects(&cx, &mut r.violations);
     args(&cx, &mut r.violations);
     root_bodies(&cx, &mut r.violations);
@@ -1135,235 +1124,6 @@ fn invalidation(
                     cause,
                     used_at: u,
                 });
-            }
-        }
-    }
-}
-
-/// W0302, W0501, W0502, W0604.
-fn moves(
-    cx: &Ctx<'_>,
-    rebound: &BTreeMap<VarId, Vec<NodeId>>,
-    uses: &BTreeMap<VarId, Vec<NodeId>>,
-    moved: &BTreeMap<VarId, Vec<NodeId>>,
-    out: &mut Violations,
-) {
-    for (&v, ms) in moved {
-        if cx.f.var(v).immovable {
-            for &m in ms {
-                out.moved_immovable.insert((v, m));
-            }
-        }
-        let Some(used) = uses.get(&v) else { continue };
-        let kill = rebound.get(&v).map_or(&[][..], Vec::as_slice);
-        for u in reached_uses(cx, ms, kill, used) {
-            out.use_after_move.insert((v, u));
-        }
-    }
-}
-
-/// The uses that a gen node reaches, where `kill` has the kill nodes
-/// ([`Ctx::reach`]).
-fn reached_uses(cx: &Ctx<'_>, gens: &[NodeId], kill: &[NodeId], used: &[NodeId]) -> Vec<NodeId> {
-    let mut gens: Vec<usize> = gens.iter().map(|g| g.index()).collect();
-    gens.sort_unstable();
-    gens.dedup();
-    let reached = cx.reach(&gens, kill, used, false);
-    used.iter()
-        .zip(reached)
-        .filter(|&(_, (on, _))| on)
-        .map(|(&u, _)| u)
-        .collect()
-}
-
-/// W0304: `use_before_set(V, P)`.
-fn unset(
-    cx: &Ctx<'_>,
-    rebound: &BTreeMap<VarId, Vec<NodeId>>,
-    uses: &BTreeMap<VarId, Vec<NodeId>>,
-    out: &mut Violations,
-) {
-    for (v, ds) in by_var(&cx.f.unset_at) {
-        let Some(used) = uses.get(&v) else { continue };
-        let kill = rebound.get(&v).map_or(&[][..], Vec::as_slice);
-        for u in reached_uses(cx, &ds, kill, used) {
-            out.use_before_set.insert((v, u));
-        }
-    }
-}
-
-/// W0601, W0602.
-fn linear(
-    cx: &Ctx<'_>,
-    rebound: &BTreeMap<VarId, Vec<NodeId>>,
-    moved: &BTreeMap<VarId, Vec<NodeId>>,
-    out: &mut Violations,
-) {
-    let f = cx.f;
-    let ends = by_var(&f.scope_end);
-    let overwrites = by_var(&f.overwrites);
-    let empty: BTreeSet<(VarId, NodeId)> = f.empty_at.iter().copied().collect();
-    let unwound = by_var(&f.unwound_at);
-    let aborts = cx.mask(f.may_abort.iter().copied());
-    let spared: BTreeSet<(VarId, NodeId)> = f.spared_at.iter().copied().collect();
-    // A move of a part that leaves a linear part does not end the value.
-    let rest: BTreeSet<(VarId, NodeId)> = f.rest_linear.iter().copied().collect();
-    let vars: BTreeSet<VarId> = rebound.keys().chain(overwrites.keys()).copied().collect();
-    for v in vars {
-        let binds = rebound.get(&v).map_or(&[][..], Vec::as_slice);
-        let info = f.var(v);
-        if !info.linear {
-            continue;
-        }
-        // A new value with no linear part has nothing to consume. A new value of
-        // a part can give the variable a linear value.
-        let parts = overwrites.get(&v).map_or(&[][..], Vec::as_slice);
-        let gen = cx.mask(
-            binds
-                .iter()
-                .copied()
-                .filter(|&b| !empty.contains(&(v, b)))
-                .chain(parts.iter().copied()),
-        );
-        let ends_value: Vec<NodeId> = moved
-            .get(&v)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|&n| !rest.contains(&(v, n)))
-            .collect();
-        let moves = cx.mask(ends_value.iter().copied());
-        // On an abort path the unwinder finishes the value.
-        let kill = cx.mask(
-            ends_value
-                .iter()
-                .chain(unwound.get(&v).into_iter().flatten())
-                .copied(),
-        );
-        let live = cx.forward(&gen, &kill);
-        for &e in ends.get(&v).map_or(&[][..], Vec::as_slice) {
-            if live[e.index()] {
-                out.unconsumed.insert((v, e));
-            }
-        }
-        for &b in binds.iter().chain(parts) {
-            if live[b.index()] {
-                out.overwritten.insert((v, b));
-            }
-        }
-        if !info.has_on_abort {
-            for (i, &l) in live.iter().enumerate() {
-                let node = NodeId(u32::try_from(i).unwrap_or(u32::MAX));
-                if l && aborts[i] && !moves[i] && !spared.contains(&(v, node)) {
-                    out.abort_unhandled.insert((v, node));
-                }
-            }
-        }
-    }
-    // A scope can cancel a task, and a `fork` its branches, before the task
-    // runs. Then the closure goes away with the values that it moved. So a
-    // linear value that moves into a task where it starts needs `on abort`.
-    // The closure of the task captures a linear variable with no `on abort`:
-    // a node that runs a block whose code starts a task moves the block, not
-    // the closure of the task.
-    let lin_tasks: BTreeSet<TaskId> = f
-        .captures
-        .iter()
-        .filter(|&&(_, x)| f.var(x).linear && !f.var(x).has_on_abort)
-        .map(|&(t, _)| t)
-        .collect();
-    let starts: BTreeSet<NodeId> = f
-        .spawned_at
-        .iter()
-        .filter(|(t, _)| lin_tasks.contains(t))
-        .map(|&(_, p)| p)
-        .collect();
-    for &(v, p) in &f.moved_at {
-        let info = f.var(v);
-        if starts.contains(&p) && info.linear && !info.has_on_abort {
-            out.abort_unhandled.insert((v, p));
-        }
-    }
-}
-
-/// W0503: `live_across_multi(V, P)`.
-fn multi(
-    cx: &Ctx<'_>,
-    rebound: &BTreeMap<VarId, Vec<NodeId>>,
-    uses: &BTreeMap<VarId, Vec<NodeId>>,
-    out: &mut Violations,
-) {
-    let f = cx.f;
-    // A node that runs a clause, and a resume, can resume more than once if the
-    // clause or the handled computation can.
-    let mut multi: BTreeSet<NodeId> = f.multi_at.iter().copied().collect();
-    for &(p, c) in &f.performs_at {
-        if f.clause_multi.contains(&c) {
-            multi.insert(p);
-        }
-    }
-    for &(p, c) in &f.resumes_at {
-        if f.clause_multi.contains(&c) || f.body_multi.contains(&c) {
-            multi.insert(p);
-        }
-    }
-    if multi.is_empty() {
-        return;
-    }
-    let spared: BTreeSet<(VarId, NodeId)> = f.spared_at.iter().copied().collect();
-    // The `!Move` variables, with their roots.
-    let immovable: Vec<(PlaceId, VarId)> = f
-        .owner
-        .iter()
-        .copied()
-        .filter(|&(_, v)| f.var(v).immovable)
-        .collect();
-    // The `!Move` variables that place `a` can be inside.
-    let inside = |a: PlaceId| -> Vec<VarId> {
-        immovable
-            .iter()
-            .filter(|&&(rt, _)| cx.prefix(rt, a))
-            .map(|&(_, v)| v)
-            .collect()
-    };
-    for (&v, us) in uses {
-        // once_var(V) :- immovable(V): a copy would give the value a new address.
-        let once = f.var(v).once || f.var(v).immovable;
-        // A reference into a `!Move` value uses the value.
-        let into: BTreeSet<VarId> = if immovable.is_empty() {
-            BTreeSet::new()
-        } else {
-            f.points_into
-                .iter()
-                .filter(|&&(r, _)| r == v)
-                .flat_map(|&(_, a)| inside(a))
-                .collect()
-        };
-        if !once && into.is_empty() {
-            continue;
-        }
-        let gen = cx.mask(us.iter().copied());
-        let kill = cx.mask(rebound.get(&v).cloned().unwrap_or_default());
-        let live_out = cx.backward(&gen, &kill);
-        for &p in &multi {
-            if !live_out[p.index()] {
-                continue;
-            }
-            for w in once.then_some(v).into_iter().chain(into.iter().copied()) {
-                if !spared.contains(&(w, p)) {
-                    out.live_across_multi.insert((w, p));
-                }
-            }
-        }
-    }
-    // A reference argument into a `!Move` value uses it at the node.
-    for &(p, a, _) in &f.call_arg {
-        if !multi.contains(&p) {
-            continue;
-        }
-        for w in inside(a) {
-            if !spared.contains(&(w, p)) {
-                out.live_across_multi.insert((w, p));
             }
         }
     }
