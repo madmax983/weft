@@ -1142,9 +1142,9 @@ pub fn ex_embed_ok_not_vacuous() {
     nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
     let mut live: Vec<Vec<bool>> = Vec::new();
     live.push(Vec::new());
-    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live };
+    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live, clos: Vec::new() };
     assert(spec_node_shape(good.nodes@[0], 1, 0));
-    assert(spec_facts_ok(good.nodes@[0], good.groups@));
+    assert(spec_facts_ok(good.nodes@[0], good.groups@, good.clos@));
     assert(spec_embed_ok(good));
     assert(spec_bound_ok(good, |v: int, n: int| false));
 
@@ -1156,10 +1156,12 @@ pub fn ex_embed_ok_not_vacuous() {
     groups.push(EmbedGroup { root: 0, path: Vec::new() });
     let mut live2: Vec<Vec<bool>> = Vec::new();
     live2.push(Vec::new());
-    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2 };
+    let mut clos2: Vec<Option<Vec<(usize, bool)>>> = Vec::new();
+    clos2.push(None);
+    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2, clos: clos2 };
     assert(spec_uses(bad.nodes@[0].instr, 0));
     assert(!bad.nodes@[0].uses@.contains(0));
-    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
+    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@, bad.clos@));
     assert(!spec_embed_ok(bad));
 }
 

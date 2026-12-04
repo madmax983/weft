@@ -11305,6 +11305,28 @@ exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
 The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
 `Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
 
+P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
+`CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
+whose argument list is `args`, then the captured pointers of each closure value in
+order (`cat_clos`), each with its mode; the checker uses the same groups
+(`hcall_groups`), and the closure values stay in the caller. `lemma_args_ok_clos` and
+`lemma_clos_live` give preservation, no UB and progress; B4 treats `CallClo` as a call.
+`clo_examples.rs` has the vacuity guards. `proofs/link/src/clo_link.rs` is L2-clo:
+W0301 for each closure value (gen: a captured group is invalidated, by rule 3 at a
+call or by a free of its root; kill: `MkClosure`, `CopyClo`; uses: `Invoke`,
+`CallClo`, `CopyClo`), and an `Invoke` and a `CallClo` are calls with the captured
+groups; `thm_w0301_no_ub_c` (with `Alloc` and `Free`). The mirror check has
+`EmbedInstr::MkClosure`, `CopyClo`, `Invoke`, `CallClo` and `EmbedBody::clos` (the kind
+of each variable and the captured references of each closure value), with the exec
+checks `kinds_ok`, `clos_shape_ok` and the closure values in `gen_missing`;
+`thm_ir_w0301_no_ub` now uses `thm_w0301_no_ub_c`. Limits: an `Invoke` of the fragment
+is not one-shot, an `Invoke` and a `CallClo` have no result (the two-node call), and a
+closure value is not stored, captured by another closure value or returned. The
+`is_mut` flags of the captures are the claim of the glue (the summary hypothesis, gap
+6). Borrowing 193 verified, link 430, weft-verified 201; mutation rows `b2c`, `b2d`
+(borrowing), `k1` to `k5` (link); the link rows `e1`, `e4` and `e5` follow the current
+code again.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

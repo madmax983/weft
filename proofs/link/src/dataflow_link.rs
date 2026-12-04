@@ -141,6 +141,7 @@ pub open spec fn binds(i: Instr, v: Var) -> bool {
         Instr::Copy { dst, .. } => dst == v,
         Instr::Call { ret, .. } => ret is Some && ret->0.dst == v,
         Instr::Invoke { ret, .. } => ret is Some && ret->0.dst == v,
+        Instr::CallClo { ret, .. } => ret is Some && ret->0.dst == v,
         _ => false,
     }
 }

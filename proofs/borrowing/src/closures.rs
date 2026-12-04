@@ -212,7 +212,7 @@ pub open spec fn ga() -> Group {
     g(D(), seq![ARMOR()])
 }
 
-proof fn lemma_groups()
+pub proof fn lemma_groups()
     ensures
         strict_child(gr(), gd()),
         strict_child(ga(), gd()),

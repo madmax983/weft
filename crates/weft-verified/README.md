@@ -18,11 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 67 verified, 0 errors
+verification results:: 201 verified, 0 errors
 ```
 
-The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
-`window` (Z9c-B). With them the count is higher; it is not recorded yet.
+The count is from track P stage P8 (2026-12-04), with all modules.
 
 | Module | Verified |
 | --- | --- |

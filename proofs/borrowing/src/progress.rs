@@ -53,6 +53,11 @@ pub open spec fn aborts(s: DState, i: Instr) -> bool {
             &&& caps_live(s, clo)
             &&& no_result(s.heap, invoke_ptrs(s, clo, args), ret)
         },
+        Instr::CallClo { args, clos, ret } => {
+            &&& forall|k: int| 0 <= k < args.len() ==> !#[trigger] dangling(s, args[k].0)
+            &&& clos_live(s, clos)
+            &&& no_result(s.heap, hcall_ptrs(s, args, clos), ret)
+        },
         // `Alloc`: no address is free (out of memory).
         Instr::Alloc { .. } => forall|a: Addr| #[trigger] s.heap.contains_key(a),
         _ => false,
@@ -263,6 +268,45 @@ pub proof fn progress(s: DState, ss: SState, i: Instr)
             assert(call_result(s, ps, None, s.heap, s.next_stamp, s));
             assert(call_step(s, ps, None, s));
             assert(step(s, i, drop_local(s, x)));
+        },
+        Instr::CopyClo { cdst, csrc } => {
+            let s2 = DState {
+                clos: if s.clos.contains_key(csrc) {
+                    s.clos.insert(cdst, s.clos[csrc])
+                } else {
+                    s.clos.remove(cdst)
+                },
+                ..s
+            };
+            assert(step(s, i, s2));
+        },
+        Instr::CallClo { args, clos, ret } => {
+            let ps = hcall_ptrs(s, args, clos);
+            let pa = arg_ptrs(s, args);
+            let gc = cat_clos(ss.clos, clos);
+            let pc = cat_clos(s.clos, clos);
+            assert forall|k: int| 0 <= k < args.len() implies !#[trigger] dangling(s, args[k].0) by {
+                assert(ss.vars.contains_key(args[k].0));
+            }
+            lemma_clos_live(s, ss, clos);
+            lemma_args_ok_clos(s, ss, clos);
+            assert forall|k: int| 0 <= k < ps.len() implies live(s, #[trigger] ps[k].0) by {
+                if k < pa.len() {
+                    assert(ps[k] == pa[k]);
+                    assert(!dangling(s, args[k].0));
+                } else {
+                    assert(ps[k] == pc[k - pa.len()]);
+                    assert(ptr_ok(s, gc[k - pa.len()].0, pc[k - pa.len()].0));
+                }
+            }
+            assert(ret is Some ==> ret->0.arg < ps.len()) by {
+                lemma_args_ok_vars(s, ss, args);
+            }
+            lemma_call_progress(s, s, ps, ret);
+            if exists|s2: DState| call_step(s, ps, ret, s2) {
+                let s2 = choose|s2: DState| call_step(s, ps, ret, s2);
+                assert(step(s, i, s2));
+            }
         },
     }
 }

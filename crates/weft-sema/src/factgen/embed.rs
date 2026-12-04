@@ -571,11 +571,14 @@ fn one_body(
         .max()
         .unwrap_or(0);
     let live = vec![vec![true; nl]; out.len()];
+    // Each variable is a reference: no closure values yet.
+    let clos = vec![None; groups.len()];
     Ok(EmbedBody {
         nodes: out,
         groups,
         params,
         nl,
         live,
+        clos,
     })
 }

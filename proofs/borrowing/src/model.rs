@@ -18,6 +18,9 @@
 //! the captured pointers. A closure value points into all groups of its
 //! captured references, so the checker kills it when it kills one of them.
 //!
+//! B2+ lets a program copy a closure value (`CopyClo`) and give closure
+//! values to a call (`CallClo`): the call passes their captured pointers too.
+//!
 //! `soundness.rs` proves that checked programs never dereference a dangling
 //! pointer.
 
@@ -192,6 +195,15 @@ pub enum Instr {
     /// B1+: local `x` ends (a `Dead`, a move of the owner). Its root
     /// allocation goes away, and so can anything below it.
     Free { x: Local },
+    /// B2+: `dst = src` for closure values. `dst` gets a copy of the
+    /// captured pointers of `src`.
+    CopyClo { cdst: CVar, csrc: CVar },
+    /// B2+: a call that also gets the closure values `clos` as arguments.
+    /// The callee can invoke them, so the call passes their captured
+    /// pointers too, with their modes: the argument list is `args`, then
+    /// the captured pointers of each closure value in the order of `clos`.
+    /// The closure values stay in the caller.
+    CallClo { args: Seq<(Var, bool)>, clos: Seq<CVar>, ret: Option<Ret> },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -245,7 +257,36 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
         },
         Instr::Alloc { .. } => false,
         Instr::Free { .. } => false,
+        Instr::CopyClo { .. } => false,
+        Instr::CallClo { args, clos, .. } => {
+            ||| (exists|k: int| 0 <= k < args.len() && #[trigger] dangling(s, args[k].0))
+            ||| !clos_live(s, clos)
+        },
     }
+}
+
+/// B2+: each closure value of `cs` exists, and its captured pointers are live.
+pub open spec fn clos_live(s: DState, cs: Seq<CVar>) -> bool {
+    forall|j: int| 0 <= j < cs.len() ==> s.clos.contains_key(#[trigger] cs[j]) && caps_live(s, cs[j])
+}
+
+/// B2+: the captured items of the closure values `cs`, one list after the
+/// other, from the map `m` (the pointers of a run state or the groups of a
+/// checker state).
+pub open spec fn cat_clos<A>(m: Map<CVar, Seq<A>>, cs: Seq<CVar>) -> Seq<A>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        Seq::empty()
+    } else {
+        cat_clos(m, cs.drop_last()) + m[cs.last()]
+    }
+}
+
+/// B2+: the pointers that a call with closure arguments passes: the
+/// explicit arguments, then the captured pointers of each closure value.
+pub open spec fn hcall_ptrs(s: DState, args: Seq<(Var, bool)>, cs: Seq<CVar>) -> Seq<(Ptr, bool)> {
+    arg_ptrs(s, args) + cat_clos(s.clos, cs)
 }
 
 /// The pointers that a call passes: the pointer of each argument variable, with its mode.
@@ -411,6 +452,19 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
         // root goes away. The real free is one of these runs.
         Instr::Free { x } => s.locals.contains_key(x) && exists|sm: DState|
             #[trigger] call_step(s, free_ptrs(s, x), None, sm) && s2 == drop_local(sm, x),
+        Instr::CopyClo { cdst, csrc } => s2 == DState {
+            clos: if s.clos.contains_key(csrc) {
+                s.clos.insert(cdst, s.clos[csrc])
+            } else {
+                s.clos.remove(cdst)
+            },
+            ..s
+        },
+        Instr::CallClo { args, clos, ret } => {
+            &&& forall|k: int| 0 <= k < args.len() ==> !#[trigger] dangling(s, args[k].0)
+            &&& clos_live(s, clos)
+            &&& call_step(s, hcall_ptrs(s, args, clos), ret, s2)
+        },
     }
 }
 
@@ -470,6 +524,12 @@ pub open spec fn caps_killed(gs: Seq<(Group, bool)>, cg: Seq<(Group, bool)>) -> 
 /// one of them.
 pub open spec fn clos_survivors(ss: SState, gs: Seq<(Group, bool)>) -> Map<CVar, Seq<(Group, bool)>> {
     Map::new(ss.clos.dom().filter(|c: CVar| !caps_killed(gs, ss.clos[c])), |c: CVar| ss.clos[c])
+}
+
+/// B2+: the groups and modes of the arguments of a call with closure
+/// arguments: explicit, then the captured groups of each closure value.
+pub open spec fn hcall_groups(ss: SState, args: Seq<(Var, bool)>, cs: Seq<CVar>) -> Seq<(Group, bool)> {
+    arg_groups(ss, args) + cat_clos(ss.clos, cs)
 }
 
 /// A returned reference must come from an argument that survives the call.
@@ -540,6 +600,12 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
         },
         Instr::Alloc { x } => !ss.locals.contains(x),
         Instr::Free { x } => ss.locals.contains(x),
+        Instr::CopyClo { .. } => true,
+        Instr::CallClo { args, clos, ret } => {
+            &&& forall|k: int| 0 <= k < args.len() ==> ss.vars.contains_key(#[trigger] args[k].0)
+            &&& forall|j: int| 0 <= j < clos.len() ==> ss.clos.contains_key(#[trigger] clos[j])
+            &&& ret_ok(hcall_groups(ss, args, clos), ret)
+        },
     }
 }
 
@@ -576,6 +642,15 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
         ),
         Instr::Alloc { x } => SState { locals: ss.locals.insert(x), ..ss },
         Instr::Free { x } => post_free(ss, x),
+        Instr::CopyClo { cdst, csrc } => SState {
+            clos: if ss.clos.contains_key(csrc) {
+                ss.clos.insert(cdst, ss.clos[csrc])
+            } else {
+                ss.clos.remove(cdst)
+            },
+            ..ss
+        },
+        Instr::CallClo { args, clos, ret } => post_call(ss, hcall_groups(ss, args, clos), ret),
     }
 }
 

@@ -58,6 +58,8 @@ pub mod effects_model;
 pub mod places_link;
 /// L2: `propagate` and the B1 CFG checker.
 pub mod dataflow_link;
+/// L2-clo: `propagate` and the B1 CFG checker with closure values.
+pub mod clo_link;
 /// L2-IR: the embedding of the reference facts of an IR body.
 pub mod embed_link;
 /// L3: the lifecycle state machines and the effects machine.
