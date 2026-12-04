@@ -2,7 +2,7 @@
 //! check (`weft_verified::ir_embed`; track P stage P4, part 2; the design:
 //! `docs/plan/p4-l2ir.md`).
 //!
-//! [`mirror`] builds the mirror from the IR statements of the fact nodes and
+//! [`mirrors`] builds the mirror of each body from the IR statements of the fact nodes and
 //! from the facts. The instruction of a node that binds a reference comes
 //! from its IR statement: a `Ref` of a whole local is a `Borrow`, a `Ref` of
 //! `(*s)[i]` is a `Child` with label 0, a `Ref` of
