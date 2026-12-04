@@ -8,7 +8,7 @@
 //! overlaps a group that the other task holds. Two groups overlap if they have
 //! the same root and the path of one is a prefix of the path of the other.
 //!
-//! Main theorem (`task_soundness`): in each interleaving, no step has UB, and
+//! Main theorem (`task_soundness_held`): in each interleaving, no step has UB, and
 //! no step of one task writes or frees memory that the valid references of the
 //! other task reach (no data race). The proof reuses the frame lemma
 //! `lemma_ptr_survives`.
@@ -233,7 +233,7 @@ pub proof fn lemma_shared_overlap(s: DState, g1: Group, p1: Ptr, g2: Group, p2: 
 }
 
 /// The mutable part of an accepted instruction passes pointers that match its groups.
-proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
+pub proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
     requires
         inv(s, ss),
         instr_ok(ss, i),
@@ -500,7 +500,7 @@ pub proof fn lemma_other_task(s: DState, ss: SState, i: Instr, s2: DState, so: D
     }
 }
 
-proof fn lemma_args_ok_transfer_pub(s: DState, s2: DState, gs: Seq<(Group, bool)>, ps: Seq<(Ptr, bool)>)
+pub proof fn lemma_args_ok_transfer_pub(s: DState, s2: DState, gs: Seq<(Group, bool)>, ps: Seq<(Ptr, bool)>)
     requires
         args_ok(s, gs, ps),
         s2.heap == s.heap,
@@ -658,11 +658,11 @@ proof fn lemma_tinv_along(
     }
 }
 
-/// **Task separation.** If the checker accepts each task, and the tasks
-/// follow the separation rule, then in each interleaving no pending
+/// **Task separation (held groups, straight-line).** If the checker accepts
+/// each task, and the tasks follow the separation rule, then in each interleaving no pending
 /// instruction has UB, and none writes or frees memory that the valid
 /// references of the other task reach (no data race).
-pub proof fn task_soundness(
+pub proof fn task_soundness_held(
     p0: Seq<Instr>,
     p1: Seq<Instr>,
     ss0: SState,

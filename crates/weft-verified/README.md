@@ -32,6 +32,7 @@ The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
 | `lifecycle` | 15 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
+| `task_conflict` | 12 (track P, W0405 against the task model) |
 
 To verify one module, add `--verify-module <name>`.
 
@@ -203,3 +204,20 @@ The lemmas do not show that the fact generator builds such a graph
 (`NodeTable::late_slot_nodes`); the tests and the oracles check that. The stage
 that added this module had no Verus in its build container: the module was not
 verified there.
+
+## `task_conflict`: W0405 for one task
+
+Track P (W0405 against the task model). `rules.rs::tasks` calls
+`task_conflicts` for each task. It computes `active` with `dataflow::propagate`
+(`gen`: the `spawned_at` nodes, `kill`: the `joined_at` nodes), and then
+`node_conflict` at each active node. The search order is the order of the
+checker before this module, so the diagnostics do not change. The places are
+of any type; the checker gives `Ctx::overlaps` and `kept` as functions.
+
+| Function | Postcondition |
+| --- | --- |
+| `node_conflict` | The result is `Some` if and only if `spec_node_conflict` holds: a task write overlaps a read or a mutation of the node, a task read overlaps a mutation, a lent place overlaps a task place, or a free that the task does not keep overlaps a task place. |
+| `task_conflicts` | The result at node `i` is `Some` if and only if `i` is in the least fixpoint of `active` and `spec_node_conflict` holds at `i`. |
+
+`proofs/link/src/tasks_link.rs` links the result to the access rule `w0405` of
+the task model (`proofs/borrowing/src/tasks_cfg.rs`).

@@ -11281,6 +11281,21 @@ the end of a version (a checker kill that is not a binding, with `unb` from that
 on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
 
+W0405 against the task model as built (gap 9 of the proof review): B4+ in
+`proofs/borrowing/src/tasks_cfg.rs` proves `task_soundness` with the access rule
+`separated_acc` (the writes of one task against the reads and writes of the other) under
+`cfg_check` of each task, and `task_soundness_spawn` for a parent CFG with spawn and join
+nodes and any set `act` closed under the rules of `active` (the spawn is a mutation of the
+child writes: `spawn_kill`). The old straight-line theorem is now `task_soundness_held`.
+`crates/weft-verified/src/task_conflict.rs` has the W0405 loop of `rules.rs::tasks`
+(`task_conflicts`: `propagate` for `active`, then the first conflict at each active node,
+in the old order); `rules.rs` calls it, with no change of behavior.
+`proofs/link/src/tasks_link.rs` proves `thm_w0405_no_race`: no conflict, `tfacts_ok` and
+`ov_sound` give `w0405` on the least fixpoint, and then no UB and no race. Borrowing 215,
+link 425 (20 included files); mutations b4c, b4d, b4e and k1 to k4. Open: `tfacts_ok`,
+the wildcard rules of `Ctx::overlaps`, the link of `spawn_kill` to W0301, `Free` and
+`lends_mut` in the model, one instance of a task, and the cut of an IR body (`ir §9.4`).
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

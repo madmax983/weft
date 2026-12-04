@@ -15,6 +15,7 @@ pub mod ir_wf;
 pub mod lifecycle;
 pub mod modes;
 pub mod places;
+pub mod task_conflict;
 pub mod tasks;
 pub mod widen;
 pub mod window;

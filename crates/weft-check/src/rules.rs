@@ -12,6 +12,7 @@ use weft_facts::{
 use weft_verified::dataflow::propagate;
 use weft_verified::modes;
 use weft_verified::places;
+use weft_verified::task_conflict::task_conflicts;
 
 /// What a node does that invalidates a reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1521,77 +1522,36 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) {
     }
     let kept: BTreeSet<(TaskId, PlaceId)> = f.kept.iter().copied().collect();
     let empty: Vec<PlaceId> = Vec::new();
+    let overlaps = |m: PlaceId, a: PlaceId| cx.overlaps(m, a);
     for (&t, sp) in &spawned {
         let gen = cx.mask(sp.iter().copied());
         let kill = cx.mask(joined.get(&t).cloned().unwrap_or_default());
-        let active = cx.forward(&gen, &kill);
         let tw = writes.get(&t).unwrap_or(&empty);
         let tr = reads.get(&t).unwrap_or(&empty);
-        for (i, &on) in active.iter().enumerate() {
-            if !on {
+        // The verified W0405 of one task: the active nodes (the least
+        // fixpoint of `active`) and the first conflict at each of them.
+        // A free of a cell that the task keeps is not a conflict (`kept`).
+        let is_kept = |m: PlaceId| kept.contains(&(t, m));
+        cx.searches.set(cx.searches.get() + 1);
+        let hits = task_conflicts(
+            &cx.succ, &gen, &kill, &cx.reads, &cx.muts, &cx.lends, &cx.frees, tw, tr, &overlaps,
+            &is_kept,
+        );
+        for (i, hit) in hits.into_iter().enumerate() {
+            let Some(hit) = hit else {
                 continue;
-            }
+            };
             let node = NodeId(u32::try_from(i).unwrap_or(u32::MAX));
-            let accesses = cx.reads[i].iter().chain(cx.muts[i].iter());
-            let mut found = None;
-            for &a in accesses {
-                if let Some(&m) = tw.iter().find(|&&m| cx.overlaps(m, a)) {
-                    found = Some((m, a, true, None, false));
-                    break;
-                }
-            }
-            if found.is_none() {
-                for &m in &cx.muts[i] {
-                    if let Some(&a) = tr.iter().find(|&&a| cx.overlaps(m, a)) {
-                        found = Some((a, m, false, None, false));
-                        break;
-                    }
-                }
-            }
-            // A place that the node gives to a function value, which can mutate it.
-            if found.is_none() {
-                for &m in &cx.lends[i] {
-                    let hit = tr
-                        .iter()
-                        .map(|&a| (a, false))
-                        .chain(tw.iter().map(|&a| (a, true)))
-                        .find(|&(a, _)| cx.overlaps(m, a));
-                    if let Some((a, writes)) = hit {
-                        found = Some((a, m, writes, None, true));
-                        break;
-                    }
-                }
-            }
-            // A free of what the task reads or writes. A task keeps the cell of
-            // a copy variable that it captures (`kept`).
-            if found.is_none() {
-                for &(m, cause) in &cx.frees[i] {
-                    if kept.contains(&(t, m)) {
-                        continue;
-                    }
-                    let hit = tr
-                        .iter()
-                        .map(|&a| (a, false))
-                        .chain(tw.iter().map(|&a| (a, true)))
-                        .find(|&(a, _)| cx.overlaps(m, a));
-                    if let Some((a, writes)) = hit {
-                        found = Some((a, m, writes, Some(cause), false));
-                        break;
-                    }
-                }
-            }
-            if let Some((task_place, node_place, task_writes, free, lends)) = found {
-                r.violations.task_conflict.insert((t, node));
-                r.conflicts.push(Conflict {
-                    task: t,
-                    at: node,
-                    task_place,
-                    node_place,
-                    task_writes,
-                    free,
-                    lends,
-                });
-            }
+            r.violations.task_conflict.insert((t, node));
+            r.conflicts.push(Conflict {
+                task: t,
+                at: node,
+                task_place: hit.task_place,
+                node_place: hit.node_place,
+                task_writes: hit.task_writes,
+                free: hit.free,
+                lends: hit.lends,
+            });
         }
     }
 

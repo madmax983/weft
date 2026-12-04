@@ -19,18 +19,21 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 359 verified, 0 errors
+check-copies: 20 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 425 verified, 0 errors
 ```
 
-The count is from track P stage P4 part 1 (2026-12-03), with the modules
-`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
+The count is from track P "W0405 against the task model" (2026-12-04), with the
+modules `slot_tasks`, `task_conflict`, `window`, `factgen`, `ir_wf`, `ir_cells`,
+`ir_temps` and `ir_embed`, and the task model files `tasks` and `tasks_cfg`. The per-module counts of `tasks` and `window` are not
 recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
 | `places`, `dataflow`, `lifecycle` | 27, 16, 15 | Included from `crates/weft-verified/src/` |
-| `tasks` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-A, P1) |
+| `slot_tasks` | not recorded | Included from `crates/weft-verified/src/tasks.rs` (plan stage R0z Z9c-A, P1). The module has the name `slot_tasks` here, because `tasks` is the task model. |
+| `task_conflict` | 12 | Included from `crates/weft-verified/src/` (W0405 for one task: `active` and the conflicts; `rules.rs::tasks` calls it) |
+| `tasks`, `tasks_cfg` | in the total | Included from `proofs/borrowing/src/` (B4 and B4+) |
 | `window` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-B, P2) |
 | `factgen` | in the total | Included from `crates/weft-verified/src/` (track P stage P2: the reference-fragment rules of the fact templates) |
 | `ir_wf` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 1: the IR edge rules V1, V2, V3, V7; `weft_ir::verify` calls them) |
@@ -44,6 +47,7 @@ recorded.
 | `dataflow_link` | 20 | L2: `propagate` and the B1 CFG checker |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
 | `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
+| `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
 | `examples` | 23 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -344,6 +348,44 @@ The link states these differences in the theorems. It does not hide them.
   resumes inside its clause (W0313, W0314), so a checked program does not
   resume an ended record. The exec fault catches the rest.
 
+## L4-tasks. W0405 (`src/tasks_link.rs`)
+
+`rules.rs::tasks` computes W0405 for each task with
+`task_conflict::task_conflicts` (`crates/weft-verified`): `active` is the
+`propagate` fixpoint with `gen` = the `spawned_at` nodes and `kill` = the
+`joined_at` nodes, and each active node gets its first conflict. The task model
+(`proofs/borrowing/src/tasks_cfg.rs`, B4+) proves `task_soundness_spawn` for
+each set `act` that is closed under the rules of `active` and on which the
+access rule `w0405` holds.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_act_closed` | The least fixpoint of `active` on a B1 CFG is closed (`act_closed`). |
+| `lemma_overlap_gsteps`, `lemma_core_ov_sound` | Two model groups that overlap give `gsteps` places with the same root and `spec_overlaps`. So the core comparison meets `ov_sound`. |
+| `thm_w0405_model` | If no node of the least fixpoint has a conflict (`no_conflict`), `tfacts_ok` and `ov_sound` hold, then `w0405` holds on the least fixpoint. |
+| `w0405_check` | The exec call of `task_conflicts`: if its result has no conflict, then `act_closed` and `w0405` hold on the least fixpoint. The proof uses only the postcondition of `task_conflicts`. |
+| `thm_w0405_no_race` | With `task_soundness_spawn`: if the checker finds no conflict, and the model accepts the parent (with `spawn_kill`) and the task, then no run has UB, and the pending steps of the parent and the task do not race. |
+
+### Hypotheses
+
+* `tfacts_ok`: the places of `reads_at` and `mutates_at` of each parent node
+  cover the groups that the model instruction accesses and writes, and
+  `task_writes` and `task_reads` cover the writes and the accesses of the
+  child CFG (with the model group of each place, `pl`). No proof shows that
+  sema gives these facts; the corpus and the race oracle test them.
+* `ov_sound`: the overlap function is true on each pair of places whose
+  groups overlap. `lemma_core_ov_sound` proves this for the core comparison.
+  `Ctx::overlaps` adds the wildcard rules (`outermost`, `same_one`), which
+  the link does not prove.
+* `cfg_check` of the parent and of the child, `spawn_start`, and
+  `spawn_kill` (the spawn is a mutation of the task writes for W0301). L2
+  links W0301 on the CFG, but no theorem links the spawn mutation.
+* The model has one instance of the task (a spawn node waits while the task
+  runs), no `Free` instruction and no `lends_mut`. The conflicts of frees and
+  lent places are extra conflicts of the checker: they only reject more.
+* The link has no vacuity guard with concrete facts. The vacuity guard of the
+  model is `example_spawn_applies` in `proofs/borrowing`.
+
 ## Examples (`src/examples.rs`)
 
 | Example | What it shows |
@@ -371,8 +413,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 38 mutations make
-`verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about ten minutes. All 42 mutations make
+`verify.sh` fail. For 18 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -426,6 +468,10 @@ that postcondition.
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
 | e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
+| k1 | W0405 does not check a write of the task against a read of the node (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
+| k2 | W0405 does not check a mutation of the node against a read of the task (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
+| k3 | `task_conflicts` checks only the nodes where the task is not active (exec only). | no | `weft-verified task_conflict.rs` |
+| k4 | `tfacts_ok` does not ask that `mutates_at` covers the parent writes. | yes | `tasks_link.rs` |
 
 ## What stays only tested
 
