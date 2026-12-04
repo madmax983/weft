@@ -11488,7 +11488,47 @@ twin fails (W0503); the entry bodies are out (the clause with no `resume`). So
 `thm_eff_sound` holds for each accepted body in the fragment, on its mirror. Gaps: the
 glue (the instructions from the facts) is not proved; tasks, local handlers that stop
 an abort, and partial moves are out; `weft check --proof-coverage` and
-`--require-proof` do not run the effects certificate yet (only W0301).
+`--require-proof` do not run the effects certificate yet (only W0301; closed by the
+next note).
+
+Effects certificate in weft check as built (2026-12-04). `weft_check::proof::coverage`
+now gives each body two certificates (`proof::BodyProof`): the borrowing certificate of
+gap 1 (W0301) and the effects certificate. The effects certificate runs
+`factgen::eff_embed::eff_mirrors` on the component and `eff_embed::eff_check` on the
+mirror of each body. It uses the same component and the same prune check as the
+borrowing certificate: if the pruned facts are not the facts that the checker saw, both
+certificates are out. The status of each certificate is proved, outside (with the
+reason of the glue), rejected or disagreement. If `eff_check` fails on a body, the body
+is "rejected" only when the checker finds an effects error (W0601 `unconsumed` or
+`overwritten`, W0602, W0302/W0501/W0502 `use_after_move`, W0503) at a node of the body,
+on the facts of the component and also on the pruned facts. Else it is a disagreement.
+A body that the checker rejects and that `eff_check` accepts is proved for the
+certificate (as for borrowing). The rule: a body is proved only when both certificates
+hold, and a function is proved only when each of its bodies is proved. A function that
+the glue does not reach (no component) has one body, out for both certificates; a
+function whose component the glue cannot use has one status for each of its bodies.
+`--require-proof` gives one W0709 for each function with a body that a certificate does
+not prove: a disagreement first (borrowing, then effects), then a body outside. The
+message names the rules (`no proof of W0301` or `no proof of the effects rules (W0302,
+W0501, W0502, W0503, W0601, W0602)`) and the proof (`the proof` or `the effects proof`).
+A body that the checker rejects for the rules of the certificate gets no W0709.
+`--proof-coverage` prints, for each function, the bodies proved by both certificates,
+by each certificate, and the first body and certificate with no proof; the summary adds
+the count for each certificate (JSON: `borrowing_bodies`, `effects_bodies`, and
+`certificate` in `unproved`). The reasons have the certificate as a prefix. The default
+output of `weft check` does not change. Corpus (`weft-check/tests/proof_coverage.rs`, a
+ratchet for each count), 5289 bodies: borrowing 3541 proved, 121 rejected, 1627 out;
+effects 4218 proved, 95 rejected, 976 out (a task 583, the IR has no components 169, no
+IR component 79, an abort path that comes back to the normal path 57, a partial move
+28, other facts than those of the IR 28, other reasons 32); both 3000 bodies, 1357 of
+3158 functions; 0 disagreements for each certificate. The effects certificate makes the
+count of proved functions fall from 1787 to 1357, mostly for tasks. Cost (release build,
+224 corpus files, CPU time): `weft check` 4.3 s, `--proof-coverage` with the borrowing
+certificate only 9.8 s, with both certificates 9.9 s. The effects certificate costs
+about 1% more; the second build of the IR is most of the cost of the option. Open: the
+glue of the effects mirror is not proved; tasks, local handlers that stop an abort,
+partial moves of linear values and shared linear values are out; the 54 bodies that only
+the checker rejects get "proved" for effects, because the check does not see the reason.
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in
