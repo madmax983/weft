@@ -31,6 +31,8 @@ pub mod ir_cells;
 pub mod ir_temps;
 #[path = "../../../crates/weft-verified/src/ir_embed.rs"]
 pub mod ir_embed;
+#[path = "../../../crates/weft-verified/src/w0301.rs"]
+pub mod w0301;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG) and B3
 // (layout, its soundness proof and its examples). Source:
@@ -60,6 +62,8 @@ pub mod places_link;
 pub mod dataflow_link;
 /// L2-IR: the embedding of the reference facts of an IR body.
 pub mod embed_link;
+/// L2-gen: the verified W0301 gen sets and the B1 facts.
+pub mod w0301_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
 /// Vacuity guards and gap witnesses.

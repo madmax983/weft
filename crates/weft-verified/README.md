@@ -18,7 +18,7 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 67 verified, 0 errors
+verification results:: 280 verified, 0 errors
 ```
 
 The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
@@ -32,6 +32,7 @@ The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
 | `lifecycle` | 15 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
+| `w0301` | in the total (see below) |
 
 To verify one module, add `--verify-module <name>`.
 
@@ -203,3 +204,47 @@ The lemmas do not show that the fact generator builds such a graph
 (`NodeTable::late_slot_nodes`); the tests and the oracles check that. The stage
 that added this module had no Verus in its build container: the module was not
 verified there.
+
+## `w0301`: the gen sets of W0301
+
+Track P, gap 6. The checker (`crates/weft-check/src/rules.rs`) takes the gen
+nodes of W0301 from this module. Before, only the agreement with the Datalog
+spec tested this glue.
+
+The input is a mirror of the facts of one function (`WFacts`): the places (a
+root, the parent, the steps and the flags `wildcard` and `one_place`) and the
+input relations that `invalidated_at` reads (`points_into`, `mutates_at`,
+`performs_at`, `footprint`, `lends_mut`, `writes_via`, `owner`, `moved_at`,
+`scope_end`, `unwound_at`, `releases_at`, `moved_part`). The spec functions
+copy the rules of `spec/weft.dl`: `s_alias`, `s_prefix`, `s_strict_prefix`,
+`s_crosses_unstable`, `s_in_one`, `s_same_one`, `s_wild_at`, `s_overlaps`,
+`s_part_moved_at`, `s_frees_at`, `s_mutates_at` (with the footprint rule),
+and one function for each of the nine rules of `invalidated_at` (`s_rule1` to
+`s_rule9`, and `s_invalidated_at`). A recursive relation is a recursive spec
+function on the parent. On well formed facts (`s_wf`: the parent has a lower
+index, the same root and the steps without the last one; one root place for
+each root; the indices are in range) the recursion ends, so the function is
+the least fixpoint of the rules.
+
+| Exec function | Ensures |
+| --- | --- |
+| `check_wf` | `r == s_wf(*w)` |
+| `W0301::new` | `Some` exactly when `s_wf(facts)`; then `inv()`: the outermost wildcard base and the one-place wildcard place of each place, the mutations (sorted, with the footprint rule), the lends, the frees with their causes and the changers of each root are exact for the spec relations |
+| `W0301::prefix`, `strict_prefix`, `same_one`, `overlaps` | `r ==` the spec relation (`s_prefix`, ..., `s_overlaps`) |
+| `W0301::mutation_kills` | `r == s_mut_kills`: the bodies of rules 1, 4 and 6 (and 7, 8, 9) |
+| `W0301::free_kills` | the free rules 2, 3 and 5 for one free entry |
+| `W0301::witness`, `witnesses_at`, `witnesses` | a witness for exactly the nodes that can invalidate a reference into `ps`; its flag `mutation` is exact for rules 1, 4, 6, and its flag `other` is exact for rules 2, 3, 5, 7, 8, 9 (`witness_ok`) |
+| `W0301::candidates` | the union of the changers of the roots of `ps`, sorted |
+| `counts` | the gen decision of one witness with or without `writes_via` |
+
+| Lemma | Statement |
+| --- | --- |
+| `lemma_alias`, `lemma_prefix`, `lemma_strict_prefix`, `lemma_crosses`, `lemma_rule3` | The place relations of the spec are the step relations of `places` with the same root. |
+| `lemma_wild`, `lemma_outer`, `lemma_in_one`, `lemma_same_one` | `wild_at` and `same_one` through the outermost wildcard base and the outermost one-place wildcard place. |
+| `lemma_overlaps` | `overlaps(P, Q)`: inside one one-place wildcard place the steps decide, else the steps of the outermost bases decide. |
+| `lemma_wild_path`, `lemma_wild_change` | The rules with an existential wildcard base `B` need only the outermost base. |
+| `lemma_gen_exact` | `invalidated_at(R, P)` is `s_gen`: a mutation hit without `writes_via(P, R)`, a lend hit or a free hit. |
+| `thm_gen_set` | The gen set is exact: `invalidated_at(R, n)` holds if and only if `witnesses` gives a witness of `n` that `counts` with `via = writes_via(n, R)`. |
+
+`proofs/link/src/w0301_link.rs` proves that on the facts of a B1 CFG
+`s_invalidated_at` is the `invalidated_at` that the L2 theorems assume.
