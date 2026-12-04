@@ -19,15 +19,15 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 419 verified, 0 errors
+check-copies: 21 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 480 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
-(the new rules of `factgen` and `factgen_link`), to 419. The per-module counts of `tasks` and `window` are not recorded.
+(the new rules of `factgen` and `factgen_link`), to 419. Track P stage P7a (gap 7) adds the four `flows` modules (61), to 480. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -39,6 +39,7 @@ modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet) |
+| `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
@@ -435,7 +436,7 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 48 mutations make
+`python3` and `verus`. It takes about fifteen minutes. All 56 mutations make
 `verify.sh` fail. For 23 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -500,6 +501,14 @@ that postcondition.
 | r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
 | r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
 | r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |
+| g1 | `linear_violations` ignores `empty_at`: a new value with no linear part is live (exec only). | no | `weft-verified flows_linear.rs` |
+| g2 | Spec only: the first rule of `abort_unhandled` drops `!spared_at`. | no | `weft-verified flows_linear.rs` |
+| g3 | `multi_violations` drops `once_var(V) :- immovable(V)` (exec only). | no | `weft-verified flows_multi.rs` |
+| g4 | Spec only: `live_in` follows `live_out` also at a node that rebinds the variable. | no | `weft-verified flows_multi.rs` |
+| g5 | `reach_targets` stops the backward search also at a target that is a kill node (exec only). | no | `weft-verified flows.rs` |
+| g6 | Spec only: `moved` and `unset` go on after a node that rebinds the variable. | no | `weft-verified flows_moves.rs` |
+| g7 | `moves_violations` reports each move as `moved_immovable` (exec only). | no | `weft-verified flows_moves.rs` |
+| g8 | `check_monotone` accepts ranks that go down along an edge (exec only). | no | `weft-verified flows.rs` |
 
 ## What stays only tested
 
