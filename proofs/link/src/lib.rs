@@ -41,6 +41,8 @@ pub mod flows_linear;
 pub mod flows_multi;
 #[path = "../../../crates/weft-verified/src/flows_moves.rs"]
 pub mod flows_moves;
+#[path = "../../../crates/weft-verified/src/w0301.rs"]
+pub mod w0301;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG), B3
 // (layout, its soundness proof and its examples) and B4 (tasks). Source:
@@ -77,6 +79,8 @@ pub mod dataflow_link;
 pub mod embed_link;
 /// L2-K: the verified fact kernel at a B1 call.
 pub mod factgen_link;
+/// L2-gen: the verified W0301 gen sets and the B1 facts.
+pub mod w0301_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.

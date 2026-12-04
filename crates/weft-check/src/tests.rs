@@ -145,6 +145,21 @@ fn w0301_doc_bad_example_is_rejected() {
 }
 
 #[test]
+fn ill_formed_place_facts_give_an_error_not_a_panic() {
+    let (mut b, _, _) = bad_facts();
+    // A mutation of a place that does not exist.
+    b.f.mutates_at.push((NodeId(0), weft_facts::PlaceId(999)));
+    assert_eq!(
+        crate::rules::try_check(&b.f).map(|_| ()),
+        Err(crate::rules::IllFormedFacts {
+            function: b.f.name.clone()
+        })
+    );
+    let (b, _, _) = bad_facts();
+    assert!(crate::rules::try_check(&b.f).is_ok());
+}
+
+#[test]
 fn w0301_element_mutation_keeps_element_refs() {
     let mut b = B::new();
     let world = b.param("world");

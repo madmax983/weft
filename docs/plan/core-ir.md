@@ -11478,6 +11478,24 @@ root (the checker reading); no proof links it to the Datalog `prefix`. The code 
 the mirror is not verified. P7 (L4) can state its theorem over the spec functions of
 `flows_linear` and `flows_multi`.
 
+Gap 6 as built (the W0301 gen sets): `crates/weft-verified/src/w0301.rs` has the gen/kill
+glue of W0301 as exec Verus code over a mirror of the facts (`WFacts`: the places as a root,
+a parent and steps with the flags `wildcard` and `one_place`, and the input relations of
+`invalidated_at`). Its spec functions copy the rules of `spec/weft.dl` (`alias`, `prefix`,
+`strict_prefix`, `crosses_unstable`, `in_one`, `same_one`, `wild_at`, `overlaps`,
+`part_moved_at`, `frees_at`, the footprint rule of `mutates_at`, and the nine rules of
+`invalidated_at`). `W0301::new` checks the facts (`s_wf`) and builds the indexes (the
+outermost wildcard base, the one-place wildcard place, the mutations, lends and frees of each
+node, the changers of each root); `thm_gen_set` proves that the witnesses and `counts` give
+exactly the nodes with `invalidated_at(R, P)` of the spec. `rules.rs` calls it (also for
+`overlaps` and `prefix` in the other rules); the corpus and the agreement tests do not change.
+`proofs/link/src/w0301_link.rs` proves that on the facts of a B1 CFG the spec
+`invalidated_at` is the `invalidated_at` of L2 (`thm_b1_invalidated_at`, `thm_b1_gen_seq`,
+`thm_b1_witnesses`), with a vacuity guard. Mutations h1 to h8. If the place facts are not well formed, `rules::try_check` gives `IllFormedFacts` and the driver reports W0708 for that body (no panic); `check` and `check_counted` keep an `expect` for the facts of `weft-sema`. Still unverified in
+`rules.rs`: the grouping of `points_into` by root, the `writes_via` lookup, the sharing of
+witnesses between references, the region search, the searches in the parts of the graph, and
+the choice of the evidence.
+
 ---
 
 ## 7. Estimates and risks

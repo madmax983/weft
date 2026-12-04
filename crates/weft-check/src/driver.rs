@@ -9,7 +9,7 @@ use weft_facts::{FnFacts, Violations};
 use crate::bridge::{self, SpecError};
 use crate::diagnose::{diagnose_marked, resolve_lines};
 use crate::evidence;
-use crate::rules::{check, Report};
+use crate::rules::{try_check, Report};
 
 /// The result of checking a program.
 #[derive(Clone, Debug)]
@@ -218,7 +218,23 @@ fn check_bodies(analysis: Analysis, files: &[SourceFile]) -> Checked {
     let mut diags = analysis.diags.clone();
     let mut reports = Vec::new();
     for (i, b) in analysis.bodies.iter().enumerate() {
-        let r = check(&b.facts);
+        let r = match try_check(&b.facts) {
+            Ok(r) => r,
+            Err(e) => {
+                // The checker cannot run on these facts, so it cannot accept
+                // the program: W0708 with the reason. The empty report keeps
+                // the index of each body.
+                let mut d = Diagnostic::error(
+                    Code::W0708,
+                    format!("the checker does not support a construct of this program: {e}"),
+                    weft_syntax::ast::Span { lo: 0, hi: 0 },
+                );
+                d.unit = b.unit;
+                diags.push(d);
+                reports.push(Report::default());
+                continue;
+            }
+        };
         let mut ds = diagnose_marked(&b.facts, &r);
         for d in &mut ds {
             d.unit = b.unit;
