@@ -97,11 +97,8 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
         nodes: _,
         tasks: _,
         handlers: _,
-        by_value: _,
-        arg_order: _,
         effect_names: _,
         hidden_effects: _,
-        int_ops: _,
         arg_sites: _,
         ref_sites: _,
         flow_sites: _,
@@ -169,11 +166,8 @@ fn field_rels(f: &FnFacts) -> Vec<(&'static str, Vec<Rel>)> {
     vec![
         // Tables that are not relations: names, exports, diagnostics.
         ("name", vec![]),
-        ("by_value", vec![]),
-        ("arg_order", vec![]),
         ("effect_names", vec![]),
         ("hidden_effects", vec![]),
-        ("int_ops", vec![]),
         ("arg_sites", vec![]),
         ("ref_sites", vec![]),
         ("flow_sites", vec![]),

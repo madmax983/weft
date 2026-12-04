@@ -53,7 +53,6 @@ use weft_ir::{
 use weft_syntax::ast::{self, Span};
 use weft_syntax::diag::Diagnostic;
 
-pub(crate) use closure::walk_block;
 pub(crate) use unset::subst;
 
 use crate::thir::{BindingId, Tables};
