@@ -32,8 +32,11 @@
 //!   accesses of the child CFG.
 //! * `ov_sound`: the overlap function of the checker is true on each pair of
 //!   places whose model groups overlap. `lemma_overlap_gsteps` proves this
-//!   for the core comparison of `gsteps` places. The checker adds the rules
-//!   of wildcard places (`Ctx::overlaps`), which this file does not prove.
+//!   for the core comparison of `gsteps` places. `footprint_link.rs` proves
+//!   it for the overlap of the checker, with the rules of wildcard places
+//!   (`lemma_w0301_ov_sound`, `thm_w0405_no_race_w0301`): then the
+//!   hypothesis is `groups_ok`, the model groups are inside the places of the
+//!   facts.
 //! * The model premises `cfg_check` of the parent and of the child,
 //!   `spawn_start` and `spawn_kill` (the spawn is a mutation of the task
 //!   writes for W0301), and no `Alloc` or `Free` in the child or at a spawn

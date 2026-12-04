@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 460 verified, 0 errors
+verification results:: 461 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable).
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 5 adds `places::inside_stated`. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable).
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -44,7 +44,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `460 verified, 0 errors`.
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With `places::inside_stated` (track P gap 5) it gives `442 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `461 verified, 0 errors`.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -73,6 +73,7 @@ the value of its spec function.
 | `invalidates` | `r == spec_invalidates(m@, p@)` (rule 3) |
 | `within` | `r == spec_within(p@, d@)` |
 | `overlaps` | `r == spec_overlaps(p@, q@)` |
+| `inside_stated` | `r == spec_inside_stated(a@, d@, wild, opt_steps(base))`: the stated place of a result (`Ctx::inside_stated`) |
 | `concat` | `r@ == a@ + b@` (not yet used; sema substitutes signature places with its own code) |
 
 | Lemma | Statement |
@@ -361,7 +362,8 @@ instruction, with the abort rule and the multi rule at each suspension point),
 
 `proofs/link/src/eff_link.rs` proves that `spec_eff_ok(p)` gives `check` of the
 embedding of `p` in the effects model, and thus E1 to E5 and `no_stuck` for it.
-No caller yet: the glue that makes the mirror from the facts is open
-(`docs/plan/core-ir.md`, L4 as built). The unit tests run `eff_check` on the
+The caller is the corpus test `crates/weft-check/tests/eff_embed.rs`: the glue
+`weft_sema::factgen::eff_embed` makes the mirror from the facts
+(`docs/plan/core-ir.md`, L4 part 3 as built). The unit tests run `eff_check` on the
 probe of `proofs/effects/src/dead_copy.rs`, on its twin and on a block with a
 linear value.
