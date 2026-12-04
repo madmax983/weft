@@ -31,6 +31,7 @@
 //!
 //! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
 
+use crate::dataflow::propagate;
 use vstd::prelude::*;
 
 verus! {
@@ -605,6 +606,190 @@ pub open spec fn spec_bound_ok(b: EmbedBody, unb: spec_fn(int, int) -> bool) -> 
         ) ==> unb(v, b.nodes@[n].succs@[j] as int)
     &&& forall|v: int, n: int|
         0 <= v < nv && 0 <= n < nn && #[trigger] unb(v, n) ==> !spec_uses(b.nodes@[n].instr, v as usize)
+}
+
+/// The successors of each node of the mirror.
+pub open spec fn spec_succ_view(b: EmbedBody) -> Seq<Seq<usize>> {
+    Seq::new(b.nodes@.len(), |n: int| b.nodes@[n].succs@)
+}
+
+/// The `gen` flags of the checker facts of the mirror for variable `v`.
+pub open spec fn spec_gen_of(b: EmbedBody, v: usize) -> Seq<bool> {
+    Seq::new(b.nodes@.len(), |n: int| v < b.groups@.len() && b.nodes@[n].gen@.contains(v))
+}
+
+/// The `kill` flags of the checker facts of the mirror for variable `v`.
+pub open spec fn spec_kill_of(b: EmbedBody, v: usize) -> Seq<bool> {
+    Seq::new(b.nodes@.len(), |n: int| v < b.groups@.len() && b.nodes@[n].kill@.contains(v))
+}
+
+/// The checker accepts the facts of the mirror: no node uses a variable in
+/// the fixpoint of the `gen` and `kill` facts of the mirror. This is
+/// `mirror_accepts` of `proofs/link` (`embed_link.rs`, `lemma_accepts`).
+pub open spec fn spec_accepts(b: EmbedBody) -> bool {
+    forall|n: int, v: usize|
+        0 <= n < b.nodes@.len() && #[trigger] b.nodes@[n].uses@.contains(v) ==> !crate::dataflow::spec_in_lfp(
+            spec_succ_view(b),
+            spec_gen_of(b, v),
+            spec_kill_of(b, v),
+            n,
+        )
+}
+
+/// A copy of `s`.
+fn copy_of(s: &[usize]) -> (r: Vec<usize>)
+    ensures
+        r@ == s@,
+{
+    let mut r: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            r@ == s@.subrange(0, i as int),
+        decreases s.len() - i,
+    {
+        r.push(s[i]);
+        i += 1;
+    }
+    assert(r@ =~= s@);
+    r
+}
+
+/// Decides `spec_accepts`: the checker accepts the facts of the mirror.
+///
+/// For each variable with a group, the fixpoint of its `gen` and `kill`
+/// flags ([`crate::dataflow::propagate`]) must not hold at a node that uses
+/// it. Returns false also when a successor is out of range or a node uses a
+/// variable with no group. With [`embed_errors`], this gives each
+/// hypothesis of `thm_ir_w0301_no_ub` on the mirror.
+pub fn accepts(b: &EmbedBody) -> (r: bool)
+    ensures
+        r ==> spec_accepts(*b),
+{
+    let nn = b.nodes.len();
+    let nv = b.groups.len();
+    let mut succ: Vec<Vec<usize>> = Vec::new();
+    let mut i: usize = 0;
+    while i < nn
+        invariant
+            nn == b.nodes@.len(),
+            i <= nn,
+            succ@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] succ@[k]@ == b.nodes@[k].succs@,
+            forall|k: int, j: int|
+                0 <= k < i && 0 <= j < succ@[k]@.len() ==> #[trigger] succ@[k]@[j] < nn,
+            forall|k: int, j: int|
+                0 <= k < i && 0 <= j < b.nodes@[k].uses@.len() ==> #[trigger] b.nodes@[k].uses@[j] < nv,
+        decreases nn - i,
+    {
+        if !all_below(b.nodes[i].succs.as_slice(), nn) {
+            return false;
+        }
+        if !all_below(b.nodes[i].uses.as_slice(), nv) {
+            return false;
+        }
+        let c = copy_of(b.nodes[i].succs.as_slice());
+        succ.push(c);
+        assert(succ@[i as int]@ == b.nodes@[i as int].succs@);
+        i += 1;
+    }
+    accepts_in(b, succ.as_slice())
+}
+
+/// [`accepts`] with the successors `succ` of the nodes of `b`.
+fn accepts_in(b: &EmbedBody, succ: &[Vec<usize>]) -> (r: bool)
+    requires
+        succ@.len() == b.nodes@.len(),
+        forall|k: int| 0 <= k < succ@.len() ==> #[trigger] succ@[k]@ == b.nodes@[k].succs@,
+        forall|k: int, j: int|
+            0 <= k < succ@.len() && 0 <= j < succ@[k]@.len() ==> #[trigger] succ@[k]@[j] < succ@.len(),
+        forall|k: int, j: int|
+            0 <= k < b.nodes@.len() && 0 <= j < b.nodes@[k].uses@.len() ==> #[trigger] b.nodes@[k].uses@[j] < b.groups@.len(),
+    ensures
+        r ==> spec_accepts(*b),
+{
+    let nn = b.nodes.len();
+    let nv = b.groups.len();
+    let ghost sv = spec_succ_view(*b);
+    assert(crate::dataflow::spec_view(succ) =~= sv);
+    let mut v: usize = 0;
+    while v < nv
+        invariant
+            nn == b.nodes@.len(),
+            nv == b.groups@.len(),
+            v <= nv,
+            succ@.len() == nn,
+            crate::dataflow::spec_view(succ) == sv,
+            sv == spec_succ_view(*b),
+            forall|k: int, j: int|
+                0 <= k < nn && 0 <= j < succ@[k]@.len() ==> #[trigger] succ@[k]@[j] < nn,
+            forall|n: int, w: usize|
+                0 <= n < nn && w < v && #[trigger] b.nodes@[n].uses@.contains(w) ==> !crate::dataflow::spec_in_lfp(
+                    sv,
+                    spec_gen_of(*b, w),
+                    spec_kill_of(*b, w),
+                    n,
+                ),
+        decreases nv - v,
+    {
+        let mut gen: Vec<bool> = Vec::new();
+        let mut kill: Vec<bool> = Vec::new();
+        let mut k: usize = 0;
+        while k < nn
+            invariant
+                nn == b.nodes@.len(),
+                nv == b.groups@.len(),
+                v < nv,
+                k <= nn,
+                gen@.len() == k,
+                kill@.len() == k,
+                forall|m: int| 0 <= m < k ==> #[trigger] gen@[m] == spec_gen_of(*b, v)[m],
+                forall|m: int| 0 <= m < k ==> #[trigger] kill@[m] == spec_kill_of(*b, v)[m],
+            decreases nn - k,
+        {
+            gen.push(holds(b.nodes[k].gen.as_slice(), v));
+            kill.push(holds(b.nodes[k].kill.as_slice(), v));
+            k += 1;
+        }
+        assert(gen@ =~= spec_gen_of(*b, v));
+        assert(kill@ =~= spec_kill_of(*b, v));
+        let out = propagate(succ, gen.as_slice(), kill.as_slice());
+        let mut n: usize = 0;
+        while n < nn
+            invariant
+                nn == b.nodes@.len(),
+                n <= nn,
+                out@.len() == nn,
+                forall|m: int| 0 <= m < nn ==> #[trigger] out@[m] == crate::dataflow::spec_in_lfp(
+                    sv,
+                    spec_gen_of(*b, v),
+                    spec_kill_of(*b, v),
+                    m,
+                ),
+                forall|m: int| 0 <= m < n && #[trigger] b.nodes@[m].uses@.contains(v) ==> !out@[m],
+            decreases nn - n,
+        {
+            if out[n] && holds(b.nodes[n].uses.as_slice(), v) {
+                return false;
+            }
+            n += 1;
+        }
+        v += 1;
+    }
+    proof {
+        assert forall|n: int, w: usize|
+            0 <= n < nn && #[trigger] b.nodes@[n].uses@.contains(w) implies !crate::dataflow::spec_in_lfp(
+                sv,
+                spec_gen_of(*b, w),
+                spec_kill_of(*b, w),
+                n,
+            ) by {
+            let j = choose|j: int| 0 <= j < b.nodes@[n].uses@.len() && b.nodes@[n].uses@[j] == w;
+            assert(b.nodes@[n].uses@[j] < nv);
+        }
+    }
+    true
 }
 
 /// `v` is an item of `s`.
@@ -2291,6 +2476,25 @@ mod tests {
     #[test]
     fn a_good_mirror_has_no_error() {
         assert!(embed_errors(&good()).is_empty());
+    }
+
+    /// `accepts` (track P gap 1): the good mirror has no use after the
+    /// invalidation of `c`. A read of `c` after the call is a use in the
+    /// fixpoint, and a successor out of range is a refusal.
+    #[test]
+    fn accepts_sees_a_use_after_an_invalidation() {
+        let b = good();
+        assert!(accepts(&b));
+        let mut b = good();
+        b.nodes[3].succs.push(4);
+        b.nodes
+            .push(node(EmbedInstr::Read { src: 1 }, &[], &[], &[1], &[]));
+        b.live.push(vec![true; 8]);
+        assert!(embed_errors(&b).is_empty());
+        assert!(!accepts(&b));
+        let mut b = good();
+        b.nodes[3].succs.push(9);
+        assert!(!accepts(&b));
     }
 
     #[test]

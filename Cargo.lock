@@ -929,6 +929,7 @@ dependencies = [
  "thiserror",
  "weft-datalog",
  "weft-facts",
+ "weft-ir",
  "weft-sema",
  "weft-syntax",
  "weft-verified",

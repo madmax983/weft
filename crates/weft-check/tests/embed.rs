@@ -5,7 +5,8 @@
 //! (`weft_sema::factgen::embed::mirrors`) builds the mirror of the reference
 //! fragment of each body (the entry body, each closure body and each clause
 //! body: part 3, second step) from the IR and the facts. `gen` is `invalidated_at` of the
-//! Datalog spec on the facts. The verified check
+//! checker on the facts (`weft_check::invalidated_at`, track P gap 1). It
+//! must be equal to `invalidated_at` of the Datalog spec. The verified check
 //! (`weft_verified::ir_embed::embed_errors`) must find no error on each
 //! mirror. Then `thm_ir_w0301_no_ub` of `proofs/link` applies to the body.
 //! The test prints the coverage: the components with each body in the
@@ -24,7 +25,7 @@ use weft_sema::Options;
 use weft_verified::ir_embed::{embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
 
 /// `invalidated_at` of the spec on facts `f`.
-fn invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
+fn spec_invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
     let out = evaluate(
         bridge::spec(),
         bridge::database(f),
@@ -190,6 +191,8 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let (mut bodies, mut islands) = ((0usize, 0usize), 0usize);
     let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut failures = Vec::new();
+    // The components where the gen sets of the checker and of the spec differ.
+    let mut gen_differs = Vec::new();
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
     let mut bent = (0usize, 0usize);
@@ -220,7 +223,10 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         };
         for comp in &comps {
             all += 1;
-            let gen = invalidated_at(&comp.facts);
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            if gen != spec_invalidated_at(&comp.facts) {
+                gen_differs.push(format!("{name}: `{}`", comp.facts.name));
+            }
             let ms = match weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) {
                 Err(why) => {
                     *reasons.entry(why).or_default() += 1;
@@ -337,6 +343,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     );
     assert!(killed.0 > 20 && used.0 > 20, "too few mutations");
     assert!(
+        gen_differs.is_empty(),
+        "the gen sets of the checker and of the spec differ:\n{}",
+        gen_differs.join("\n")
+    );
+    assert!(
         failures.is_empty(),
         "the embedding check fails:\n{}",
         failures.join("\n")
@@ -390,7 +401,8 @@ fn main() {
         .iter()
         .find(|k| k.facts.name == "main")
         .expect("a component of `main`");
-    let gen = invalidated_at(&comp.facts);
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    assert_eq!(gen, spec_invalidated_at(&comp.facts));
     let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
     let m = ms[0].mirror.as_ref().expect("`main` is in the fragment");
     assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
