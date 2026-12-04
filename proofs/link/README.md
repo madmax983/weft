@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 34 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 926 verified, 0 errors
+check-copies: 36 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 970 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gap 5 adds `footprint_link`, to 926. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -56,6 +56,8 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
+| `summary_check` | 6 | Included from `crates/weft-verified/src/` (track P gap 3: the summary check; `weft_sema::analysis::callgraph::infer` calls it) |
+| `modular` | 34 | Included from `proofs/borrowing/src/` (gap 4: `modular_soundness`) |
 | `eff_embed` | 41 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `footprint_link` | 30 | L1b: footprints, `within`, `overlaps` and `W0301::overlaps` (track P gap 5) |
@@ -68,6 +70,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
 | `eff_link` | 13 | L4: the mirror of the effects fragment and the effects checker |
 | `eff_examples` | 3 | L4: vacuity guards |
+| `summary_link` | 4 | L-sum: the summary check and the callee effect (gaps 3 and 4) |
 | `examples` | 32 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -542,6 +545,36 @@ Thus: the gen set of `rules.rs` is the spec `invalidated_at` (verified,
 assume. The L2 note above ("The link definition has only the call rule")
 stays true for the model: the B1 model has no wildcard, lend or free.
 
+## L-sum. The summary check and the callee effect (`src/summary_link.rs`)
+
+Each B-theorem models a call as `callee_effect`: the callee changes only what
+its mutable arguments own. `modular_soundness` (`proofs/borrowing/src/modular.rs`)
+proves this for a checked body whose mutable targets come from parameters
+that the caller flags mutable or from own locals of the body (`body_ok`). The
+summary check (`crates/weft-verified/src/summary_check.rs`) checks the code
+that runs: each `mutates_at`, `lends_mut` and `performs_at` footprint place of
+a body whose root is a root of the interface is `within` a `muts` place of
+the published summary with the same root; a `lends_mut` place can also be
+within a place that the body gives to code that a caller applies (`lends`,
+`Run::args`, `Run::held_by_arg`, `frame_held`); and a perform row can also
+name an effect of the row (`summary_gaps`, result `None` exactly when
+`spec_summary_covers`).
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_row_mut` | A mutable target with a parameter origin and a row of that root (no effect, not a lend) that the summary covers has a `muts` place with its root, so `sum_flags` flags its parameter mutable. An own local needs no row. |
+| `thm_summary_callee_effect` | If the checker accepts the body (`cfg_check`), the origins follow the CFG (`org_flow`), each mutable target is an own local or has a row with the root of its parameter, and each `Free` frees an own local (`targets_in_rows`), the check passes (`spec_summary_covers`), and the caller flags each parameter with a `muts` place mutable (`sum_flags`), then each state of each run of the body is a `callee_effect` of the arguments. |
+| `ex_summary_covers_not_vacuous` | Vacuity guard: a row `p.f` is covered by `muts` place `p` and not by a place of another root; the covered row gives a mutable parameter. |
+
+The hypotheses `targets_in_rows` (the fact generator gives a `mutates_at`
+row for each write and each mutable argument through a parameter, with the
+root of that parameter; a `Dead` ends only a local of the body) and
+`sum_flags` (the call template gives `call_mut` for each `muts` place) are
+statements about code that is not Verus code. They stay tested. The check
+does not cover the summaries of closure bodies (`summarize::closure`), and
+the rows of a perform through a local handler use the `footprint` facts of
+the body only.
+
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
 The interpreter keeps one exec record per continuation (`Continuation`) and
@@ -751,8 +784,8 @@ moves are out of the fragment.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 91 mutations make
-`verify.sh` fail. For 36 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 94 mutations make
+`verify.sh` fail. For 38 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -859,6 +892,9 @@ that postcondition.
 | o2 | `within` takes the elements step as within a split side (spec and exec), and the lemmas of `places.rs` that then fail are dropped. | yes | `footprint_link.rs` |
 | o3 | `inside_stated` does not check that only stable steps follow a plain stated place (spec and exec). | yes | `footprint_link.rs` |
 | o4 | `inside_stated` holds for a wildcard place with no base (spec and exec). | yes | `footprint_link.rs` |
+| s1 | `spec_place_within` and `row_covered` drop the root check (spec and exec). | yes | `summary_link.rs` |
+| s2 | `row_covered` reports a row with no effect as covered when no place holds it (exec only). | no | `weft-verified summary_check.rs` |
+| s3 | `target_ok` accepts a mutable target of a parameter with no row. | yes | `summary_link.rs` |
 
 ## What stays only tested
 

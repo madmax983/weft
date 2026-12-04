@@ -1,5 +1,5 @@
 # DESC: B4+: `acc_group` has no source of `Read` (a read is not an access).
-# EXPECT: 272 verified, 3 errors
+# EXPECT: 312 verified, 3 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/tasks_cfg.rs",

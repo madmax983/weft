@@ -11702,6 +11702,52 @@ meaning of the `wildcard` and `one_place` facts are hypotheses.
 
 ---
 
+Gaps 3 and 4 as built (summary soundness, 2026-12-04). Gap 4 (model):
+`proofs/borrowing/src/modular.rs` proves `modular_soundness` on the current
+B1 model (all 13 instructions: B1+ `Alloc`, `Free`, `BorrowPath`; B2+
+`CopyClo`, `CallClo`; the `in` form of a returned reference). A body that
+`cfg_check` accepts, whose origins (`Org`: the parameter or the own local
+that each reference comes from, and the own locals at each node) follow the
+CFG, and whose mutable targets come from parameters flagged `is_mut` or from
+own locals (`body_ok`; a `Free` frees only an own local), gives from each
+`inv` state with `no_garbage` a heap change that satisfies `callee_effect`
+with those arguments, at each point of each run. The root of an own local
+is a new allocation (`own_ok`), so a change below it is not a change of the
+caller. A returned reference of the `in` form (`up` > 0) gets no origin.
+`modular_examples.rs` has the vacuity guards: `body_bad` (a write into a
+local of the caller) fails `body_ok` for each annotation, a concrete run of
+it is not a `callee_effect`, `body_good` meets every hypothesis, and
+`body_own` (a write through a borrow of an own local, then its `Free`)
+meets `body_ok` with no parameters. Gap 3 (code):
+`crates/weft-verified/src/summary_check.rs` has `summary_gaps` (result
+`None` exactly when `spec_summary_covers`).
+`weft_sema::analysis::summary_check` builds the mirror (the `mutates_at`,
+`lends_mut` and `performs_at` footprint places of the nodes of the body with
+a root of the interface, from the fact places; the `muts`, `lends`, run and
+`frame_held` places of the published summary) and `callgraph::infer` runs it
+after the fixpoint, on the facts of the last round. A by-value parameter
+with no reference is not a root of a row: the body owns that value, and the
+caller does not see its changes. A gap notes a pending construct
+(`SUMMARY_GAP`, with the function and the first place): the check of the
+facts decides, so a program with an error stays rejected and a program with
+no error is refused (W0708). It never passes in silence. On the corpus (223
+programs) the check fails in 8 programs, and each of them expects W0703 (a
+stated summary that does not cover a change of its body); the corpus
+results do not change. `crates/weft-sema/tests/summary_check.rs` holds this
+as a test, with 87 `grow_undeclared` (fails the check) and summaries that
+cover their bodies (pass).
+`proofs/link/src/summary_link.rs` proves `thm_summary_callee_effect`: the
+check, with the hypotheses `targets_in_rows` (each mutable target through a
+parameter has a row with the root of the parameter; a `Dead` ends a local of
+the body) and `sum_flags` (a caller flags each parameter with a `muts`
+place mutable), gives `body_ok`, so `modular_soundness` applies. Borrowing
+315, link 939, weft-verified 447; mutations b6a to b6d (borrowing), s1 to
+s3 (link). Open: the two link hypotheses (statements about the fact
+generator and the call template, tested only), the summaries of closure
+bodies (`summarize::closure`), a reference of the `in` form as a mutable
+target, and the mirror builder of the rows (`analysis::summary_check`, not
+Verus code).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

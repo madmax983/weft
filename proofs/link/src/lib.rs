@@ -45,6 +45,8 @@ pub mod flows_moves;
 pub mod w0301;
 #[path = "../../../crates/weft-verified/src/eff_embed.rs"]
 pub mod eff_embed;
+#[path = "../../../crates/weft-verified/src/summary_check.rs"]
+pub mod summary_check;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG), B3
 // (layout, its soundness proof and its examples) and B4 (tasks). Source:
@@ -68,6 +70,8 @@ pub mod layout_examples;
 pub mod tasks;
 #[path = "../../borrowing/src/tasks_cfg.rs"]
 pub mod tasks_cfg;
+#[path = "../../borrowing/src/modular.rs"]
+pub mod modular;
 
 // The effects development: the model, the checker and the theorems E1 to E5.
 // Source: proofs/effects/src/. The includes are in src/effects/mod.rs.
@@ -95,5 +99,7 @@ pub mod eff_link;
 pub mod eff_examples;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.
 pub mod tasks_link;
+/// L-sum: the summary check and the callee effect (gaps 3 and 4).
+pub mod summary_link;
 /// Vacuity guards and gap witnesses.
 pub mod examples;

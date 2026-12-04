@@ -176,6 +176,17 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
     let rows = frames::ClauseDynRows::enter();
     let dests = frames::ValueDests::enter();
     let mut inf = infer_rows(input.analysis, input.built, &rows, &dests);
+    // The summary check (gap 3 of `docs/ir.md` 9.8): a published summary
+    // that does not cover a change of its body. The facts of a caller can
+    // miss that change, so the program is not in scope on these facts: the
+    // check of the facts decides (`Scope::pending`). A program with an
+    // error stays rejected, else the checker refuses it (W0708).
+    for (_, why) in &inf.summary_gaps {
+        crate::analysis::clause::note_pending(Unsupported {
+            group: Group::A,
+            reason: why.clone(),
+        });
+    }
     // The run nodes of rule D, form 3 (plan stage R0z Q01) of the bodies
     // that the fact generator supports, from their last emit.
     let mut kept: Vec<crate::analysis::clause::KeptNode> = Vec::new();

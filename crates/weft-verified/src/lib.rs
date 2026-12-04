@@ -20,6 +20,7 @@ pub mod ir_wf;
 pub mod lifecycle;
 pub mod modes;
 pub mod places;
+pub mod summary_check;
 pub mod task_conflict;
 pub mod tasks;
 pub mod w0301;
