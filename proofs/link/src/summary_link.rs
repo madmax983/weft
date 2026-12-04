@@ -27,29 +27,39 @@ use crate::summary_check::*;
 
 verus! {
 
-/// A row of `rows` with no effect names the parameter of origin `x`.
-pub open spec fn has_row(rows: Seq<BodyRow>, ps: Seq<(Ptr, bool)>, x: Option<nat>) -> bool {
-    &&& x is Some
-    &&& x->0 < ps.len()
-    &&& exists|k: int| 0 <= k < rows.len() && rows[k].effect is None && !rows[k].lend && #[trigger] rows[k].place.root as nat == x->0
+/// A row of `rows` with no effect, not a lend, has the root `j`.
+pub open spec fn has_row(rows: Seq<BodyRow>, j: nat) -> bool {
+    exists|k: int| 0 <= k < rows.len() && rows[k].effect is None && !rows[k].lend && #[trigger] rows[k].place.root as nat == j
 }
 
-/// Each mutable target of instruction `i` has a row in `rows` with the root
-/// of its parameter.
+/// A mutable target with origin `x`: an own local of the body, or a
+/// parameter with a row that has its root.
+pub open spec fn target_ok(rows: Seq<BodyRow>, ps: Seq<(Ptr, bool)>, own: Set<Local>, x: Option<Src>) -> bool {
+    match x {
+        Some(Src::Own(l)) => own.contains(l),
+        Some(Src::Param(j)) => j < ps.len() && has_row(rows, j),
+        None => false,
+    }
+}
+
+/// Each mutable entry of the modes `ms` has a target with a row.
+pub open spec fn targets_from(rows: Seq<BodyRow>, ps: Seq<(Ptr, bool)>, own: Set<Local>, ms: Seq<(Group, bool)>, xs: Seq<Option<Src>>) -> bool {
+    &&& xs.len() == ms.len()
+    &&& forall|k: int| 0 <= k < ms.len() && #[trigger] ms[k].1 ==> target_ok(rows, ps, own, xs[k])
+}
+
+/// Each mutable target of instruction `i` is an own local or has a row in
+/// `rows` with the root of its parameter, and a free frees an own local.
 pub open spec fn targets_in_rows(rows: Seq<BodyRow>, ps: Seq<(Ptr, bool)>, ss: SState, o: Org, i: Instr) -> bool {
     match i {
-        Instr::Write { src, .. } => has_row(rows, ps, org_of(o, src)),
-        Instr::Call { args, .. } => {
-            let gs = arg_groups(ss, args);
-            let xs = arg_orgs(o, args);
-            forall|k: int| 0 <= k < gs.len() && #[trigger] gs[k].1 ==> has_row(rows, ps, xs[k])
+        Instr::Write { src, .. } => target_ok(rows, ps, o.own, org_of(o, src)),
+        Instr::Call { args, .. } => targets_from(rows, ps, o.own, arg_groups(ss, args), arg_orgs(o, args)),
+        Instr::Invoke { clo, args, .. } => targets_from(rows, ps, o.own, invoke_groups(ss, clo, args), invoke_orgs(o, clo, args)),
+        Instr::CallClo { args, clos, .. } => {
+            &&& forall|j: int| 0 <= j < clos.len() ==> o.clos.contains_key(#[trigger] clos[j])
+            &&& targets_from(rows, ps, o.own, hcall_groups(ss, args, clos), hcall_orgs(o, args, clos))
         },
-        Instr::Invoke { clo, args, .. } => {
-            let gs = invoke_groups(ss, clo, args);
-            let xs = invoke_orgs(o, clo, args);
-            &&& xs.len() == gs.len()
-            &&& forall|k: int| 0 <= k < gs.len() && #[trigger] gs[k].1 ==> has_row(rows, ps, xs[k])
-        },
+        Instr::Free { x } => o.own.contains(x),
         _ => true,
     }
 }
@@ -62,19 +72,37 @@ pub open spec fn sum_flags(ps: Seq<(Ptr, bool)>, s: SumMirror) -> bool {
 }
 
 /// A covered row of a mutable target gives a mutable parameter.
-proof fn lemma_row_mut(rows: Seq<BodyRow>, ps: Seq<(Ptr, bool)>, s: SumMirror, x: Option<nat>)
+proof fn lemma_row_mut(rows: Seq<BodyRow>, ps: Seq<(Ptr, bool)>, own: Set<Local>, s: SumMirror, x: Option<Src>)
     requires
-        has_row(rows, ps, x),
+        target_ok(rows, ps, own, x),
         spec_summary_covers(rows, s),
         sum_flags(ps, s),
     ensures
-        mut_org(ps, x),
+        mut_src(ps, own, x),
 {
-    let k = choose|k: int| 0 <= k < rows.len() && rows[k].effect is None && !rows[k].lend && #[trigger] rows[k].place.root as nat == x->0;
-    assert(spec_row_covered(rows[k], s));
-    let i = choose|i: int| 0 <= i < s.muts@.len() && #[trigger] spec_place_within(rows[k].place, s.muts@[i]);
-    let j = x->0 as int;
-    assert(s.muts@[i].root as nat == j as nat);
+    match x {
+        Some(Src::Param(j)) => {
+            let k = choose|k: int| 0 <= k < rows.len() && rows[k].effect is None && !rows[k].lend && #[trigger] rows[k].place.root as nat == j;
+            assert(spec_row_covered(rows[k], s));
+            let i = choose|i: int| 0 <= i < s.muts@.len() && #[trigger] spec_place_within(rows[k].place, s.muts@[i]);
+            assert(s.muts@[i].root as nat == j as nat);
+        },
+        _ => {},
+    }
+}
+
+/// The mutable targets of a call give mutable origins.
+proof fn lemma_rows_mut(rows: Seq<BodyRow>, ps: Seq<(Ptr, bool)>, own: Set<Local>, s: SumMirror, ms: Seq<(Group, bool)>, xs: Seq<Option<Src>>)
+    requires
+        targets_from(rows, ps, own, ms, xs),
+        spec_summary_covers(rows, s),
+        sum_flags(ps, s),
+    ensures
+        muts_from(ps, own, ms, xs),
+{
+    assert forall|k: int| 0 <= k < ms.len() && #[trigger] ms[k].1 implies mut_src(ps, own, xs[k]) by {
+        lemma_row_mut(rows, ps, own, s, xs[k]);
+    }
 }
 
 /// **L-sum.** A body that `cfg_check` accepts, whose origins follow the
@@ -98,6 +126,7 @@ pub proof fn thm_summary_callee_effect(
         params_live(trace[0], ps),
         cfg_check(cfg, ss0, ann),
         org_flow(cfg, ann, org),
+        org[0].own == Set::<Local>::empty(),
         org_ok(trace[0], ps, org[0]),
         is_cfg_trace(cfg, path, trace),
         forall|n: int| 0 <= n < cfg.len() ==> #[trigger] targets_in_rows(rows, ps, ann[n], org[n], cfg[n].instr),
@@ -108,24 +137,20 @@ pub proof fn thm_summary_callee_effect(
             0 <= k < trace.len() ==> #[trigger] callee_effect(trace[0], ps, trace[k].heap, trace[k].next_stamp),
 {
     assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] mut_ok(ps, ann[n], org[n], cfg[n].instr) by {
-        assert(targets_in_rows(rows, ps, ann[n], org[n], cfg[n].instr));
+        let o = org[n];
+        assert(targets_in_rows(rows, ps, ann[n], o, cfg[n].instr));
         match cfg[n].instr {
             Instr::Write { src, .. } => {
-                lemma_row_mut(rows, ps, s, org_of(org[n], src));
+                lemma_row_mut(rows, ps, o.own, s, org_of(o, src));
             },
             Instr::Call { args, .. } => {
-                let gs = arg_groups(ann[n], args);
-                let xs = arg_orgs(org[n], args);
-                assert forall|k: int| 0 <= k < gs.len() && #[trigger] gs[k].1 implies mut_org(ps, xs[k]) by {
-                    lemma_row_mut(rows, ps, s, xs[k]);
-                }
+                lemma_rows_mut(rows, ps, o.own, s, arg_groups(ann[n], args), arg_orgs(o, args));
             },
             Instr::Invoke { clo, args, .. } => {
-                let gs = invoke_groups(ann[n], clo, args);
-                let xs = invoke_orgs(org[n], clo, args);
-                assert forall|k: int| 0 <= k < gs.len() && #[trigger] gs[k].1 implies mut_org(ps, xs[k]) by {
-                    lemma_row_mut(rows, ps, s, xs[k]);
-                }
+                lemma_rows_mut(rows, ps, o.own, s, invoke_groups(ann[n], clo, args), invoke_orgs(o, clo, args));
+            },
+            Instr::CallClo { args, clos, .. } => {
+                lemma_rows_mut(rows, ps, o.own, s, hcall_groups(ann[n], args, clos), hcall_orgs(o, args, clos));
             },
             _ => {},
         }
@@ -158,8 +183,8 @@ pub fn ex_summary_covers_not_vacuous() {
         let ps: Seq<(Ptr, bool)> = seq![(Ptr { addr: 0, stamp: 0, ty: 0 }, true)];
         assert(sum_flags(ps, good));
         assert(rows@[0].place.root as nat == 0);
-        assert(has_row(rows@, ps, Some(0nat)));
-        lemma_row_mut(rows@, ps, good, Some(0nat));
+        assert(has_row(rows@, 0));
+        lemma_row_mut(rows@, ps, Set::empty(), good, Some(Src::Param(0)));
     }
 }
 

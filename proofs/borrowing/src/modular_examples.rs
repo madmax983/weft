@@ -9,6 +9,9 @@
 //!   it changes the heap outside the footprint of the argument, so the change
 //!   is not a `callee_effect` (`example_body_bad_breaks_frame`). The premise
 //!   is necessary.
+//! * `body_own` (`let x = ..; x.hp = 7;` then `x` ends) writes through a
+//!   borrow of its own local. It meets `body_ok` with no parameters
+//!   (`example_body_own_ok`), so the rule for own locals is not vacuous.
 
 #![allow(non_snake_case)]
 
@@ -47,6 +50,8 @@ pub proof fn example_body_bad_rejected()
             let c = body_bad();
             assert(c[0].succs[0] == 1);
             assert(org_sub(org[1], post_org(org[0], c[0].instr)));
+            assert(org[0].own == Set::<Local>::empty());
+            assert(!org[0].own.contains(D()));
             assert(!post_org(org[0], c[0].instr).vars.contains_key(RD()));
             assert(!org[1].vars.contains_key(RD()));
             assert(mut_ok(bad_ps(), ann[1], org[1], c[1].instr));
@@ -145,9 +150,9 @@ pub open spec fn good_ann() -> Seq<SState> {
 /// The origins of `body_good`: each reference comes from argument 0.
 pub open spec fn good_org() -> Seq<Org> {
     seq![
-        Org { vars: map![RD() => 0nat], clos: Map::empty() },
-        Org { vars: map![RD() => 0nat, RING() => 0nat], clos: Map::empty() },
-        Org { vars: map![RD() => 0nat, RING() => 0nat], clos: Map::empty() },
+        Org { vars: map![RD() => Src::Param(0)], clos: Map::empty(), own: Set::empty() },
+        Org { vars: map![RD() => Src::Param(0), RING() => Src::Param(0)], clos: Map::empty(), own: Set::empty() },
+        Org { vars: map![RD() => Src::Param(0), RING() => Src::Param(0)], clos: Map::empty(), own: Set::empty() },
     ]
 }
 
@@ -178,7 +183,7 @@ pub proof fn example_body_good_ok()
     }
     assert forall|n: int| 0 <= n < c.len() implies #[trigger] mut_ok(good_ps(), a[n], o[n], c[n].instr) by {
         if n == 1 {
-            assert(org_of(o[1], RING()) == Some(0nat));
+            assert(org_of(o[1], RING()) == Some(Src::Param(0)));
         }
     }
     assert forall|n: int| 0 <= n < c.len() implies #[trigger] org_in(o[n], a[n]) by {}
@@ -236,6 +241,78 @@ pub proof fn example_modular_applies()
     assert(is_cfg_trace(c, path, trace));
     modular_soundness(c, ss0, good_ann(), good_org(), good_ps(), path, trace);
     assert(callee_effect(trace[0], good_ps(), trace[2].heap, trace[2].next_stamp));
+}
+
+/// The own local `x` of `body_own`.
+pub open spec fn X() -> Local { 1 }
+
+/// `x = new; a = &x; a.hp = 7; free x`.
+pub open spec fn body_own() -> Cfg {
+    seq![
+        cnode(Instr::Alloc { x: X() }, seq![1nat]),
+        cnode(Instr::Borrow { dst: A(), x: X() }, seq![2nat]),
+        cnode(Instr::Write { src: A(), field: 0, val: 7 }, seq![3nat]),
+        cnode(Instr::Free { x: X() }, seq![]),
+    ]
+}
+
+/// A checker state with the locals `d` and `x`.
+pub open spec fn sx(vars: Map<Var, Group>) -> SState {
+    SState { locals: ss0().locals.insert(X()), vars, clos: Map::empty() }
+}
+
+/// The checker states of `body_own`.
+pub open spec fn own_ann() -> Seq<SState> {
+    seq![ss0(), sx(map![]), sx(map![A() => g(X(), seq![])]), sx(map![A() => g(X(), seq![])])]
+}
+
+/// The origins of `body_own`: `a` comes from the own local `x`.
+pub open spec fn own_org() -> Seq<Org> {
+    let own = Set::<Local>::empty().insert(X());
+    seq![
+        Org { vars: Map::empty(), clos: Map::empty(), own: Set::empty() },
+        Org { vars: Map::empty(), clos: Map::empty(), own },
+        Org { vars: map![A() => Src::Own(X())], clos: Map::empty(), own },
+        Org { vars: map![A() => Src::Own(X())], clos: Map::empty(), own },
+    ]
+}
+
+/// The checker accepts `body_own`, and it meets `body_ok` with no
+/// parameters: the write target comes from the own local `x`.
+pub proof fn example_body_own_ok()
+    ensures
+        cfg_check(body_own(), ss0(), own_ann()),
+        body_ok(body_own(), own_ann(), own_org(), Seq::<(Ptr, bool)>::empty()),
+{
+    let c = body_own();
+    let a = own_ann();
+    let o = own_org();
+    let ps = Seq::<(Ptr, bool)>::empty();
+    assert(post(a[0], c[0].instr).locals =~= a[1].locals);
+    assert(post(a[1], c[1].instr).vars =~= a[2].vars);
+    assert(post_org(o[0], c[0].instr).own =~= o[1].own);
+    assert(post_org(o[1], c[1].instr).vars =~= o[2].vars);
+    assert(sub_state(a[0], ss0()));
+    assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_ok(a[n], c[n].instr) by {
+        if n == 0 {
+            assert(!a[0].locals.contains(X()));
+        }
+    }
+    assert forall|n: int, j: int| 0 <= n < c.len() && 0 <= j < c[n].succs.len() implies #[trigger] c[n].succs[j]
+        < c.len() && sub_state(a[c[n].succs[j] as int], post(a[n], c[n].instr)) by {
+        assert(c[n].succs[j] == n + 1);
+    }
+    assert forall|n: int, j: int| 0 <= n < c.len() && 0 <= j < c[n].succs.len() implies #[trigger] org_sub(
+        o[c[n].succs[j] as int], post_org(o[n], c[n].instr)) by {
+        assert(c[n].succs[j] == n + 1);
+    }
+    assert forall|n: int| 0 <= n < c.len() implies #[trigger] mut_ok(ps, a[n], o[n], c[n].instr) by {
+        if n == 2 {
+            assert(org_of(o[2], A()) == Some(Src::Own(X())));
+        }
+    }
+    assert forall|n: int| 0 <= n < c.len() implies #[trigger] org_in(o[n], a[n]) by {}
+    assert(o[0].own =~= Set::<Local>::empty());
 }
 
 } // verus!
