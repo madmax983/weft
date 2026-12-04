@@ -1329,15 +1329,18 @@ impl super::Machine<'_, '_> {
         if self.opts.no_capture_copies {
             owned.retain(|c| !self.heap.is_capture(*c));
         }
-        // Each nested continuation gets a record of its own, in the same state.
+        // Each nested continuation gets a record of its own, in the same state
+        // (`Continuation::fork_multi`, the copy step of the effects model:
+        // `fork_linked` in `proofs/link`). A fresh `once` continuation in two
+        // copies is the model error `err_dup` (E5): the checker rejects it.
         let mut kmap: BTreeMap<ContId, ContId> = BTreeMap::new();
         for (k, _) in &nested {
-            let Some(state) = self.conts.get(*k).map(|c| c.k) else {
+            let Some(fork) = self.conts.get(*k).map(|c| c.k.fork_multi()) else {
                 continue;
             };
             kmap.insert(*k, self.conts.len());
             self.conts.push(ContRec {
-                k: state,
+                k: fork,
                 frames: Vec::new(),
             });
         }
