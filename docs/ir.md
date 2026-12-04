@@ -8357,8 +8357,8 @@ groups, not accesses). This stays a documented gap (ADR 0006).
 | the capabilities in the abstract value of `_0` that are parameters | `Sig::rets` |
 | the continuation of a clause and its mode | `Sig::kmode` |
 | a new value of a linear local (`Assign`, `Ret`) | `Acquire { slot, on_abort }` |
-| `Consume`, a move of a linear value into a call | `Consume { slot }`; a move into a call needs change 2 |
-| `Call` with `CapArgs::Lexical(env)` | `Call { block, caps }`; `caps[j]` is the index of the capability that `env` gives for the `j`-th effect of the callee row |
+| `Consume`, a move of a linear value into a call | `Consume { slot }`; a move into a call is a `moves` entry of the `Call` (change 2) |
+| `Call` with `CapArgs::Lexical(env)` | `Call { block, caps, moves }`; `caps[j]` is the index of the capability that `env` gives for the `j`-th effect of the callee row; `moves[j]` is the slot of the `j`-th linear argument |
 | `Handle` | `Handle { eff, clauses, body }` |
 | `Perform` with `Local` or `Row` | `Perform { cap: index, op }` |
 | `Resume` | `Resume` |
@@ -8377,13 +8377,28 @@ Changes of the model:
    The change touches `inv_b` (`own.rs`,
    `own_steps.rs`), L3 (`unwind_linked` in `proofs/link/src/lifecycle_link.rs`), the
    examples, and the mutation tables of `proofs/effects` and `proofs/link`.
+   As built (track P stage P6): `max_slot(m, sl)` holds when `sl` is the highest key of
+   `m`. No proof of `inv_b` used the old order; `progress` finds the highest slot.
 2. **Moves of linear values into calls.** `Call` passes no slots. The extension
    `Call { block, caps, moves: Seq<Slot> }` moves each slot into the callee frame. `inv_b`
    holds with the move (one owner).
+   As built (track P stage P6): `Sig::lins` gives the `on abort` flag of each linear
+   parameter; slot `moves[j]` of the caller becomes slot `j` of the callee. The checker
+   needs distinct moved slots, each live with the flag of its parameter, and removes
+   them from `lin`. A handle body and a clause have no linear parameters. A move of an
+   empty slot is `err_use_moved`. `lemma_b_split` proves that each resource keeps one
+   owner.
 3. **The CFG lift.** Blocks are straight-line. The checker state `SS` needs a join: `env`
    equal on each edge (it is static), `lin` equal on each edge (W0601 rejects a
    difference), `k` the conjunction (a `once` continuation that one path resumed is not
    usable after the join). The lift is the B1 argument (`lemma_inv_sub`).
+   As built (track P stage P7, part 1): `Instr::Goto { targets }` gives a block a CFG.
+   The checker states are an annotation (`ann_ok`): `entry` at pc 0, `post` (equal)
+   after an instruction other than `Goto`, and `flows` on each edge of a `Goto`. The
+   conjunction alone is not sound for the multi rule: after a join, a `once`
+   continuation that one path did not resume is fresh on that path, and a `multi`
+   operation then copies it. So `SS` has a fourth field `kmay` (the disjunction), and
+   the multi rule uses it.
 
 What does not change: the order of a clause frame and its fresh continuation. The IR
 takes the order of the model (`UnwindKont` first, `step_unwind_drop` before
