@@ -11281,6 +11281,11 @@ the end of a version (a checker kill that is not a binding, with `unb` from that
 on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
 
+P4 as built (part 3, second step): each closure body and each clause body is a mirror of
+its own (an island of the facts with its own entry; the captured references are
+parameters, B2). 1525 of 2880 components in the fragment, 2984 of 4931 bodies; all pass,
+and rule 3 at a call is now exercised (72 dropped invalidations found).
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
