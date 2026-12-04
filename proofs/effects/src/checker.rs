@@ -1,9 +1,19 @@
 //! # The static checker
 //!
-//! The checker walks each block once. Its state (`SS`) at each pc holds
+//! The checker gives each pc of a block a state (`SS`, an annotation). It holds
 //! * `env`: the effect of each capability in scope (rule a),
 //! * `lin`: the live linear slots, each with its `on abort` flag (rule c),
-//! * `k`: the continuation is still usable (rule b: `resume` consumes a `once` `k`).
+//! * `k`: the continuation is usable on each path (rule b: `resume` consumes a
+//!   `once` `k`),
+//! * `kmay`: the continuation can be unused on some path (the multi rule counts
+//!   it as a `once` value).
+//!
+//! The annotation of a block starts at `entry`. An instruction other than
+//! `goto` goes on to the next pc, whose state is `post` of the instruction
+//! (equal). A `goto` flows into each target (`flows`): `env` and `lin` are
+//! equal on each edge, `k` at the target is at most the conjunction of the
+//! edges, and `kmay` at least their disjunction (track P stage P7, the join of
+//! `SS`). A block with no `goto` has exactly one annotation (`ss_line`).
 //!
 //! Rules at suspension points (a call, a handle, a resume, a perform). A
 //! suspension point "passes up" some capabilities: the frames above can
@@ -24,11 +34,12 @@ pub struct SS {
     pub env: Seq<EffId>,
     pub lin: Map<Slot, bool>,
     pub k: bool,
+    pub kmay: bool,
 }
 
-/// The checker state at the start of a block.
+/// The checker state at the start of a block. Linear parameter `j` is live in slot `j`.
 pub open spec fn entry(sig: Sig) -> SS {
-    SS { env: sig.caps, lin: Map::empty(), k: sig.kmode is Some }
+    SS { env: sig.caps, lin: seq_map(sig.lins), k: sig.kmode is Some, kmay: sig.kmode is Some }
 }
 
 /// Effect `e` is declared and has an operation of mode `m`.
@@ -47,10 +58,11 @@ pub open spec fn all_abortable(ss: SS) -> bool {
     forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) ==> ss.lin[sl]
 }
 
-/// Multi rule: no live linear value, and no usable `once` continuation.
+/// Multi rule: no live linear value, and no `once` continuation that can
+/// be unused.
 pub open spec fn all_many(sig: Sig, ss: SS) -> bool {
     &&& forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl)
-    &&& !(ss.k && sig.kmode == Some(Mode::Once))
+    &&& !(ss.kmay && sig.kmode == Some(Mode::Once))
 }
 
 /// The rules for a suspension point that passes up capabilities of effects
@@ -77,7 +89,11 @@ pub open spec fn post(prog: Prog, sig: Sig, ss: SS, i: Instr) -> SS {
     match i {
         Instr::Acquire { slot, on_abort } => SS { lin: ss.lin.insert(slot, on_abort), ..ss },
         Instr::Consume { slot } => SS { lin: ss.lin.remove(slot), ..ss },
-        Instr::Call { block, caps } => SS { env: ss.env + call_ret_effs(prog, ss.env, block, caps), ..ss },
+        Instr::Call { block, caps, moves } => SS {
+            env: ss.env + call_ret_effs(prog, ss.env, block, caps),
+            lin: remove_all(ss.lin, moves),
+            ..ss
+        },
         Instr::Handle { eff, body, .. } => SS {
             env: ss.env + handle_ret_effs(prog, ss.env, eff, body),
             ..ss
@@ -89,14 +105,30 @@ pub open spec fn post(prog: Prog, sig: Sig, ss: SS, i: Instr) -> SS {
             } else {
                 ss.k
             },
+            kmay: if sig.kmode == Some(Mode::Once) {
+                false
+            } else {
+                ss.kmay
+            },
             ..ss
         },
         Instr::Return => ss,
+        Instr::Goto { .. } => ss,
     }
 }
 
-/// The checker state before instruction `pc` of block `b`.
-pub open spec fn ss_at(prog: Prog, b: BlockId, pc: nat) -> SS
+/// The state `a` flows into `b` on an edge of a `goto`: `env` and `lin` are
+/// equal, `b` has `k` only if `a` has it, and `b` has `kmay` if `a` has it.
+pub open spec fn flows(a: SS, b: SS) -> bool {
+    &&& b.env == a.env
+    &&& b.lin == a.lin
+    &&& b.k ==> a.k
+    &&& a.kmay ==> b.kmay
+}
+
+/// The checker state before instruction `pc` of a block with no `goto`
+/// (straight-line code). It is the one annotation of such a block (`line.rs`).
+pub open spec fn ss_line(prog: Prog, b: BlockId, pc: nat) -> SS
     decreases pc,
 {
     if pc == 0 {
@@ -105,7 +137,7 @@ pub open spec fn ss_at(prog: Prog, b: BlockId, pc: nat) -> SS
         post(
             prog,
             prog.blocks[b].sig,
-            ss_at(prog, b, (pc - 1) as nat),
+            ss_line(prog, b, (pc - 1) as nat),
             prog.blocks[b].code[pc - 1],
         )
     }
@@ -120,6 +152,7 @@ pub open spec fn clause_sig_ok(prog: Prog, env: Seq<EffId>, eff: EffId, clauses:
             caps: env,
             rets: Seq::empty(),
             kmode: Some(prog.effs[eff][o]),
+            lins: Seq::empty(),
         })
 }
 
@@ -130,14 +163,20 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
         Instr::Acquire { slot, .. } => !ss.lin.contains_key(slot),
         // (c) consume only a live linear value
         Instr::Consume { slot } => ss.lin.contains_key(slot),
-        // (a) the callee's row is in scope; (c) and multi rule at the call
-        Instr::Call { block, caps } => {
+        // (a) the callee's row is in scope; (c) each moved value is live, with
+        // the type of the parameter; (c) and multi rule at the call
+        Instr::Call { block, caps, moves } => {
             &&& prog.blocks.contains_key(block)
             &&& prog.blocks[block].sig.kmode is None
             &&& caps.len() == prog.blocks[block].sig.caps.len()
             &&& forall|j: int|
                 0 <= j < caps.len() ==> #[trigger] caps[j] < ss.env.len() && ss.env[caps[j] as int]
                     == prog.blocks[block].sig.caps[j]
+            &&& moves.len() == prog.blocks[block].sig.lins.len()
+            &&& moves.no_duplicates()
+            &&& forall|j: int|
+                0 <= j < moves.len() ==> ss.lin.contains_key(#[trigger] moves[j]) && ss.lin[moves[j]]
+                    == prog.blocks[block].sig.lins[j]
             &&& susp_ok(prog, sig, post(prog, sig, ss, i), prog.blocks[block].sig.caps)
         },
         // (a) the handle adds a capability for `eff`; (d) the body cannot return it
@@ -148,6 +187,7 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& prog.blocks.contains_key(body)
             &&& prog.blocks[body].sig.caps == ss.env.push(eff)
             &&& prog.blocks[body].sig.kmode is None
+            &&& prog.blocks[body].sig.lins.len() == 0
             &&& forall|j: int|
                 0 <= j < prog.blocks[body].sig.rets.len() ==> #[trigger] prog.blocks[body].sig.rets[j]
                     < ss.env.len()
@@ -169,23 +209,69 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
         },
         // (c) every linear value is consumed on the normal path
         Instr::Return => forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl),
+        // a jump has a target
+        Instr::Goto { targets } => targets.len() > 0,
     }
 }
 
-/// The rules for one block.
+/// The annotation `a` of block `b`: it starts at `entry`, each instruction
+/// keeps the rules, an instruction other than `goto` gives the state of the
+/// next pc (`post`), and a `goto` flows into each target, which is in the block.
+pub open spec fn ann_ok(prog: Prog, b: BlockId, a: Seq<SS>) -> bool {
+    let blk = prog.blocks[b];
+    &&& a.len() == blk.code.len()
+    &&& a.len() > 0 ==> a[0] == entry(blk.sig)
+    &&& forall|pc: int| 0 <= pc < a.len() ==> #[trigger] instr_ok(prog, blk.sig, a[pc], blk.code[pc])
+    &&& forall|pc: int|
+        0 <= pc < a.len() - 1 && !(blk.code[pc] is Goto) ==> #[trigger] a[pc + 1] == post(
+            prog,
+            blk.sig,
+            a[pc],
+            blk.code[pc],
+        )
+    &&& forall|pc: int, i: int|
+        0 <= pc < a.len() && blk.code[pc] is Goto && 0 <= i < blk.code[pc]->Goto_targets.len()
+            ==> #[trigger] blk.code[pc]->Goto_targets[i] < a.len() && flows(
+            a[pc],
+            a[blk.code[pc]->Goto_targets[i] as int],
+        )
+}
+
+/// An annotation of each block of the program.
+pub open spec fn anns_ok(prog: Prog, anns: Map<BlockId, Seq<SS>>) -> bool {
+    forall|b: BlockId| #[trigger] prog.blocks.contains_key(b) ==> anns.contains_key(b) && ann_ok(prog, b, anns[b])
+}
+
+/// The annotation that the checker uses: one that keeps the rules, if one exists.
+pub open spec fn the_anns(prog: Prog) -> Map<BlockId, Seq<SS>> {
+    choose|anns: Map<BlockId, Seq<SS>>| anns_ok(prog, anns)
+}
+
+/// The checker state before instruction `pc` of block `b`.
+pub open spec fn ss_at(prog: Prog, b: BlockId, pc: nat) -> SS {
+    the_anns(prog)[b][pc as int]
+}
+
+/// The rules for one block, with the annotation `the_anns`.
 pub open spec fn block_ok(prog: Prog, b: BlockId) -> bool {
     let blk = prog.blocks[b];
     &&& blk.code.len() > 0
     &&& blk.code.last() is Return
     &&& forall|j: int| 0 <= j < blk.sig.rets.len() ==> #[trigger] blk.sig.rets[j] < blk.sig.caps.len()
-    &&& forall|pc: nat|
-        pc < blk.code.len() ==> #[trigger] instr_ok(prog, blk.sig, ss_at(prog, b, pc), blk.code[pc as int])
+    &&& the_anns(prog).contains_key(b)
+    &&& ann_ok(prog, b, the_anns(prog)[b])
 }
 
-/// The checker accepts the program.
+/// The checker accepts the program: each block keeps the rules with the
+/// annotation `the_anns` (so an annotation exists).
 pub open spec fn check(prog: Prog) -> bool {
     &&& prog.blocks.contains_key(prog.main)
-    &&& prog.blocks[prog.main].sig == (Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: None })
+    &&& prog.blocks[prog.main].sig == (Sig {
+        caps: Seq::empty(),
+        rets: Seq::empty(),
+        kmode: None,
+        lins: Seq::empty(),
+    })
     &&& forall|b: BlockId| prog.blocks.contains_key(b) ==> #[trigger] block_ok(prog, b)
 }
 

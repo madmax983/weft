@@ -1033,6 +1033,7 @@ pub fn emit_parts(
             .copied()
             .collect(),
     );
+    hx.seed_given.clone_from(&seed_sites.given);
     let site_states: std::collections::BTreeMap<
         (weft_ir::BodyId, weft_ir::BlockId),
         Option<crate::analysis::State>,
@@ -2026,6 +2027,7 @@ fn fresh_handlers(hx: &mut crate::analysis::clause::Handlers) -> crate::analysis
     out.real_rows = std::mem::take(&mut hx.real_rows);
     out.escapes = std::mem::take(&mut hx.escapes);
     out.seed_ok = std::mem::take(&mut hx.seed_ok);
+    out.seed_given = std::mem::take(&mut hx.seed_given);
     out
 }
 
@@ -2963,6 +2965,7 @@ fn emit_closure(
     let mut hx = crate::analysis::clause::Handlers::default();
     hx.escapes = cx.escapes.to_vec();
     hx.seed_ok = fhx.seed_ok.clone();
+    hx.seed_given = fhx.seed_given.clone();
     let mut cycles = cx.cycles.clone();
     if nested {
         cycles.add_handlers(p, unit, &frames);

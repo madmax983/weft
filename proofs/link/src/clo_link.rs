@@ -118,9 +118,11 @@ pub open spec fn cuses(i: Instr, c: CVar) -> bool {
     }
 }
 
-/// The `gen` vector of the checker for the reference `v`.
+/// The `gen` vector of the checker for the reference `v`: the nodes that
+/// invalidate `v` and do not rebind it (as `gen_eff_seq` of L2). A call
+/// that returns a reference can invalidate the variable that it binds.
 pub open spec fn gen_seq_c(cfg: Cfg, g: Map<Var, Group>, cg: CGroups, v: Var) -> Seq<bool> {
-    Seq::new(cfg.len(), |n: int| invalidated_at_c(cfg[n].instr, g, cg, v))
+    Seq::new(cfg.len(), |n: int| invalidated_at_c(cfg[n].instr, g, cg, v) && !binds(cfg[n].instr, v))
 }
 
 /// The `kill` vector of the checker for the reference `v`.
@@ -309,7 +311,7 @@ pub proof fn lemma_valid_pred_c(
     let gen = gen_seq_c(cfg, g, cg, v);
     let kill = kill_seq_c(cfg, v);
     if invalidated_at_c(cfg[n].instr, g, cg, v) || lfp_c(cfg, g, cg, v, n) {
-        assert(gen[n] == invalidated_at_c(cfg[n].instr, g, cg, v));
+        assert(gen[n] == (invalidated_at_c(cfg[n].instr, g, cg, v) && !binds(cfg[n].instr, v)));
         assert(kill[n] == binds(cfg[n].instr, v));
         lemma_in_lfp_step(cfg, gen, kill, n, j);
     }

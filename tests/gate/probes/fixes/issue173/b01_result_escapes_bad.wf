@@ -1,0 +1,13 @@
+// Issue #173: the result of `pass` leaves `k` (it is the result of `k`), so
+// the made closure does not stay in the run of `k`. A later run of it pushes
+// to `v` while `r` points into `v`.
+fn pass(g: fn()) -> fn() { g }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let g = || f(); pass(g) }
+    let z = k(h)
+    let r = &v[0]
+    z()
+    print(r)
+}

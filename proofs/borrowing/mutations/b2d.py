@@ -1,5 +1,5 @@
 # DESC: B2+: `CopyClo` gives `dst` the groups of `src` also when `src` is not valid.
-# EXPECT: 192 verified, 1 errors
+# EXPECT: 203 verified, 1 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/model.rs",

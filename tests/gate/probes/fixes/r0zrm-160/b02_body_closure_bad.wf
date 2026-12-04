@@ -1,0 +1,8 @@
+// Issue #160 part 2: the closure body itself makes a closure from its
+// parameter and runs it.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); g(); print(r) }
+    k(h)
+}

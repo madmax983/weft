@@ -51,7 +51,8 @@ const fn bound(i: &EmbedInstr) -> Option<usize> {
     match i {
         EmbedInstr::Borrow { dst, .. }
         | EmbedInstr::Child { dst, .. }
-        | EmbedInstr::Copy { dst, .. } => Some(*dst),
+        | EmbedInstr::Copy { dst, .. }
+        | EmbedInstr::Ret { dst, .. } => Some(*dst),
         _ => None,
     }
 }
@@ -59,7 +60,9 @@ const fn bound(i: &EmbedInstr) -> Option<usize> {
 /// The variables that the instruction uses.
 fn used(i: &EmbedInstr) -> Vec<usize> {
     match i {
-        EmbedInstr::Call { args } => args.iter().map(|a| a.0).collect(),
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+            args.iter().map(|a| a.0).collect()
+        }
         EmbedInstr::Child { src, .. }
         | EmbedInstr::Copy { src, .. }
         | EmbedInstr::Read { src }
@@ -92,7 +95,9 @@ fn add_a_false_end(m: &mut EmbedBody) -> bool {
 fn drop_a_use(m: &mut EmbedBody) -> bool {
     for node in &mut m.nodes {
         let v = match &node.instr {
-            EmbedInstr::Call { args } => args.first().map(|a| a.0),
+            EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+                args.first().map(|a| a.0)
+            }
             EmbedInstr::Child { src, .. } | EmbedInstr::Copy { src, .. } => Some(*src),
             _ => None,
         };
@@ -112,7 +117,19 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
     };
     for node in &mut m.nodes {
-        let EmbedInstr::Call { args } = &node.instr else {
+        // B1+: a `Free` invalidates each reference into its root.
+        if let EmbedInstr::Free { x } = node.instr {
+            let hit = node
+                .gen
+                .iter()
+                .position(|&v| groups.get(v).is_some_and(|g| g.root == x));
+            if let Some(i) = hit {
+                node.gen.remove(i);
+                return true;
+            }
+            continue;
+        }
+        let (EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. }) = &node.instr else {
             continue;
         };
         let hit = node.gen.iter().position(|&v| {
@@ -124,6 +141,22 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         if let Some(i) = hit {
             node.gen.remove(i);
             return true;
+        }
+    }
+    false
+}
+
+/// B1+: a local that still exists after its `Free` (the locals of a
+/// successor are wrong).
+fn keep_a_freed_local(m: &mut EmbedBody) -> bool {
+    for n in 0..m.nodes.len() {
+        if let EmbedInstr::Free { x } = m.nodes[n].instr {
+            if let Some(&s) = m.nodes[n].succs.first() {
+                if let Some(cell) = m.live.get_mut(s).and_then(|row| row.get_mut(x)) {
+                    *cell = true;
+                    return true;
+                }
+            }
         }
     }
     false
@@ -146,7 +179,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let mut failures = Vec::new();
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    // (bodies with a `Free`, with a `Free` of a borrowed root), and the
+    // freed locals that the mutation keeps (made, caught).
+    let (mut frees, mut kept) = ((0usize, 0usize), (0usize, 0usize));
     for path in paths {
+        if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
+            continue;
+        }
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
             .file_name()
@@ -181,6 +220,9 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 let m = match &one.mirror {
                     Err(why) => {
                         whole = false;
+                        if std::env::var("EMBED_WHY").is_ok_and(|w| w == *why) {
+                            eprintln!("why: {name} `{}` body {k}", comp.facts.name);
+                        }
                         *reasons.entry(why).or_default() += 1;
                         continue;
                     }
@@ -195,6 +237,16 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                         .skip(1)
                         .any(|d| d.kill.iter().any(|&v| bound(&d.instr) != Some(v))),
                 );
+                let freed: Vec<usize> = m
+                    .nodes
+                    .iter()
+                    .filter_map(|d| match d.instr {
+                        EmbedInstr::Free { x } => Some(x),
+                        _ => None,
+                    })
+                    .collect();
+                frees.0 += usize::from(!freed.is_empty());
+                frees.1 += usize::from(m.groups.iter().any(|g| freed.contains(&g.root)));
                 let errs = embed_errors(m);
                 if !errs.is_empty() {
                     failures.push(format!("{name}: `{}` body {k}: {errs:?}", comp.facts.name));
@@ -218,6 +270,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     used.1 += usize::from(!embed_errors(&m).is_empty());
                 }
                 let mut m = again();
+                if keep_a_freed_local(&mut m) {
+                    kept.0 += 1;
+                    kept.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
                 if drop_a_needed_gen(&mut m) {
                     gens.0 += 1;
                     gens.1 += usize::from(!embed_errors(&m).is_empty());
@@ -231,13 +288,23 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
          clause bodies, {with_refs} with references, {with_ends} with the end of a version)",
         bodies.1, bodies.0
     );
+    eprintln!(
+        "B1+: {} bodies with a free, {} with a free of a borrowed root",
+        frees.0, frees.1
+    );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
     }
     eprintln!(
-        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped invalidations",
-        killed.1, killed.0, used.1, used.0, gens.1, gens.0
+        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped \
+         invalidations, {} of {} kept freed locals",
+        killed.1, killed.0, used.1, used.0, gens.1, gens.0, kept.1, kept.0
     );
+    assert_eq!(
+        kept.0, kept.1,
+        "a kept freed local that the check does not see"
+    );
+    assert!(kept.0 > 100, "too few frees");
     assert_eq!(
         killed.0, killed.1,
         "a false end that the check does not see"
@@ -263,4 +330,64 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         with_refs > 200,
         "only {with_refs} components with references"
     );
+}
+
+/// The `in` form of ADR 0005 (`proofs/link/README.md`, the old gap of
+/// `ret_ok`): `pick` changes `w.entities` and returns a reference in
+/// `w.entities[]`. The call invalidates its argument `x`, but the result is
+/// valid. The mirror of `main` is in the fragment, its call has a result
+/// whose argument the call invalidates, and it passes the check. So
+/// `thm_ir_w0301_no_ub` covers the program.
+#[test]
+fn the_in_form_result_is_in_the_fragment() {
+    let src = "struct Entity { hp: u64 }
+struct World { entities: Vec<Entity> }
+
+fn pick(w: &World, e: &Entity in w.entities[]) -> &Entity in w.entities[] / mut(w.entities) {
+    e
+}
+
+fn add(w: &World) / mut(w.entities) {
+    w.entities.push(Entity { hp: 5 })
+}
+
+fn main() {
+    let w = World { entities: Vec.new() }
+    let wr = &w
+    add(wr)
+    let x = &wr.entities[0]
+    let r = pick(wr, x)
+    print(r.hp)
+}
+";
+    let c = check_source("in_form.wf", src, Options::from_markers(src));
+    assert!(c.diags.is_empty(), "{:?}", c.diags);
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "main")
+        .expect("a component of `main`");
+    let gen = invalidated_at(&comp.facts);
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let m = ms[0].mirror.as_ref().expect("`main` is in the fragment");
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    let call = m
+        .nodes
+        .iter()
+        .find_map(|d| match &d.instr {
+            EmbedInstr::CallRet { args, arg, up, .. } => Some((d, args, *arg, *up)),
+            _ => None,
+        })
+        .expect("a call with a result");
+    let (d, args, arg, up) = call;
+    // The call invalidates the argument of the result (`x`), and the
+    // anchor of the result is above it.
+    assert!(d.gen.contains(&args[arg].0), "{m:?}");
+    assert!(up > 0);
+    assert!(m
+        .nodes
+        .iter()
+        .any(|d| matches!(d.instr, EmbedInstr::Ret { .. })));
 }

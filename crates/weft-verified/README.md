@@ -18,10 +18,12 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 201 verified, 0 errors
+verification results:: 214 verified, 0 errors
 ```
 
-The count is from track P stage P8 (2026-12-04), with all modules.
+The count is from track P stage P8 (2026-12-04, after the merge with P2 part 2), with all modules.
+The per-module counts below are from before the modules `tasks`, `window`,
+`factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
 | Module | Verified |
 | --- | --- |
@@ -31,6 +33,7 @@ The count is from track P stage P8 (2026-12-04), with all modules.
 | `lifecycle` | 15 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
+| `factgen` | not recorded; part 2 of P2 added 8 (`empty`, `bind`, `end`, `lemma_end_frees`, `call_main`, `lemma_any_inv_concat`, `lemma_call_kills`, and the new fields of `Frag::extend`) |
 
 To verify one module, add `--verify-module <name>`.
 

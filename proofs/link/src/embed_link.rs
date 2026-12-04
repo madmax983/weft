@@ -13,7 +13,8 @@
 //! * `lemma_embed_bound`: the `unb` of the check gives `bound_before_use_c`
 //!   for the references and `cbound_before_use` for the closure values.
 //! * `lemma_embed_no_gen_kill`: no node both invalidates and rebinds a
-//!   reference. The two-node call gives it: a `Call` binds nothing.
+//!   variable of the mirror. The two-node call gives it: a `Call` binds
+//!   nothing, and a `CallRet` binds only a hidden variable.
 //! * `lemma_embed_lfp` and `lemma_embed_clfp`: the B1 fixpoint of a
 //!   reference or of a closure value is inside the fixpoint of the checker
 //!   facts of the mirror, or the variable is unbound there. The checker
@@ -24,21 +25,29 @@
 //!   the mirror has UB.
 //!
 //! Thus the hypotheses of L2-clo (`thm_w0301_no_ub_c`) are lemmas for each
-//! body whose mirror passes the check. `ret_ok` holds because each call of
-//! the mirror has no result (the two-node call).
+//! body whose mirror passes the check.
+//!
+//! A call that returns a reference is a `CallRet` (the `Main` node) and a
+//! `Ret` node. The B1 call puts its result into a hidden variable `hid(n)`,
+//! and the `Ret` node copies it into the destination. `ret_ok` is a lemma
+//! (`lemma_anchor_not_killed`): the check needs the anchor group of the
+//! result to survive the call. With the `in` form (ADR 0005) the call can
+//! kill the argument itself. The call both invalidates and binds its hidden
+//! variable, so L2-clo uses the fixpoint of `gen` minus `kill` for the
+//! references (`gen_seq_c`). An `Invoke` and a `CallClo` have no result.
 
 use vstd::prelude::*;
 use crate::ir_embed::{
     EmbedBody, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_node_shape, spec_group_ok,
     spec_facts_ok, spec_below, spec_ends, spec_locals_ok, spec_next_live, spec_instr_live_ok, spec_is_clo,
     spec_caps, spec_cat_caps, spec_eff_args, spec_inv_group, spec_kinds_ok, spec_clos_shape, spec_refs,
-    spec_instr_vars_ok,
+    spec_instr_vars_ok, spec_ret_node_ok, spec_result_ok, spec_below_at, spec_anchor_ok,
 };
 use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
 use crate::ir_embed::spec_invalidates as e_invalidates;
 use crate::dataflow::{spec_in_lfp, spec_closed};
-use crate::model::{Instr, SState, Group, Var, CVar, Local, DState, ub, strict_child, cat_clos};
+use crate::model::{Instr, SState, Group, Var, CVar, Local, Label, DState, Ret, ub, strict_child, cat_clos, killed, anchor_group};
 use crate::cfg::{Cfg, Node, is_cfg_trace};
 use crate::soundness::inv;
 use crate::dataflow_link::{
@@ -67,11 +76,24 @@ pub open spec fn embed_cs(cs: Seq<usize>) -> Seq<CVar> {
     Seq::new(cs.len(), |k: int| cs[k] as nat)
 }
 
-/// The B1 instruction of a mirror instruction (`ir §9.1`). A `Call`, an
-/// `Invoke` and a `CallClo` have no result: the `Ret` node of the IR call is
-/// a `Copy` or a `Child` of its own (the two-node call). A `Nop` is a call
-/// with no arguments. An `Invoke` is not one-shot.
-pub open spec fn embed_instr(i: EmbedInstr) -> Instr {
+/// The labels of a mirror path as B1 labels.
+pub open spec fn embed_path(p: Seq<u32>) -> Seq<Label> {
+    Seq::new(p.len(), |k: int| p[k] as nat)
+}
+
+/// The hidden B1 variable of the call at node `n`: it holds the result that
+/// the callee gives back, from the `Main` node of the call to its `Ret`
+/// node. It is above each variable of a mirror.
+pub open spec fn hid(n: int) -> Var {
+    (usize::MAX + 1 + n) as nat
+}
+
+/// The B1 instruction of the mirror instruction at node `n` (`ir §9.1`). A
+/// `Call`, an `Invoke` and a `CallClo` have no result. A `CallRet` is a
+/// call whose result goes to the hidden variable `hid(n)`, and its `Ret`
+/// node copies that variable into the destination (the two-node call). A
+/// `Nop` is a call with no arguments. An `Invoke` is not one-shot.
+pub open spec fn embed_instr(i: EmbedInstr, n: int) -> Instr {
     match i {
         EmbedInstr::Borrow { dst, x } => Instr::Borrow { dst: dst as nat, x: x as nat },
         EmbedInstr::Child { dst, src, label } => Instr::Child { dst: dst as nat, src: src as nat, label: label as nat },
@@ -80,6 +102,11 @@ pub open spec fn embed_instr(i: EmbedInstr) -> Instr {
         EmbedInstr::Write { src } => Instr::Write { src: src as nat, field: 0, val: 0 },
         EmbedInstr::Call { args } => Instr::Call { args: embed_args(args@), ret: None },
         EmbedInstr::Nop => Instr::Call { args: Seq::empty(), ret: None },
+        EmbedInstr::CallRet { args, arg, up, path } => Instr::Call {
+            args: embed_args(args@),
+            ret: Some(Ret { dst: hid(n), arg: arg as nat, path: embed_path(path@), up: up as nat }),
+        },
+        EmbedInstr::Ret { dst, call } => Instr::Copy { dst: dst as nat, src: hid(call as int) },
         EmbedInstr::Alloc { x } => Instr::Alloc { x: x as nat },
         EmbedInstr::Free { x } => Instr::Free { x: x as nat },
         EmbedInstr::MkClosure { clo, caps } => Instr::MkClosure { clo: clo as nat, caps: embed_args(caps@) },
@@ -98,7 +125,7 @@ pub open spec fn embed_succs(s: Seq<usize>) -> Seq<nat> {
 pub open spec fn embed(b: EmbedBody) -> Cfg {
     Seq::new(
         b.nodes@.len(),
-        |n: int| Node { instr: embed_instr(b.nodes@[n].instr), succs: embed_succs(b.nodes@[n].succs@) },
+        |n: int| Node { instr: embed_instr(b.nodes@[n].instr, n), succs: embed_succs(b.nodes@[n].succs@) },
     )
 }
 
@@ -136,9 +163,35 @@ pub open spec fn is_cv(b: EmbedBody, c: nat) -> bool {
     c < b.groups@.len() && spec_is_clo(b.clos@, c as usize)
 }
 
-/// The static groups of the references of the mirror.
+/// Node `n` is the `Main` node of a call with a result.
+pub open spec fn is_call_ret(b: EmbedBody, n: int) -> bool {
+    0 <= n < b.nodes@.len() && b.nodes@[n].instr is CallRet
+}
+
+/// The group of the result of the call at node `n`: the group of the
+/// argument, then the path.
+pub open spec fn ret_group(b: EmbedBody, n: int) -> Group {
+    match b.nodes@[n].instr {
+        EmbedInstr::CallRet { args, arg, path, .. } => {
+            let ga = embed_group(b.groups@[args@[arg as int].0 as int]);
+            Group { root: ga.root, path: ga.path + embed_path(path@) }
+        },
+        _ => Group { root: 0, path: Seq::empty() },
+    }
+}
+
+/// The hidden variables of the calls with a result.
+pub open spec fn hid_dom(b: EmbedBody) -> Set<Var> {
+    Seq::new(b.nodes@.len(), |n: int| hid(n)).to_set().filter(|v: Var| v > usize::MAX && is_call_ret(b, v - usize::MAX - 1))
+}
+
+/// The static groups of the references of the mirror, and of the hidden
+/// variable of each call with a result.
 pub open spec fn embed_groups(b: EmbedBody) -> Map<Var, Group> {
-    Map::new(var_dom(b).filter(|v: Var| is_ref(b, v)), |v: Var| embed_group(b.groups@[v as int]))
+    Map::new(
+        var_dom(b).filter(|v: Var| is_ref(b, v)).union(hid_dom(b)),
+        |v: Var| if v < b.groups@.len() { embed_group(b.groups@[v as int]) } else { ret_group(b, v - usize::MAX - 1) },
+    )
 }
 
 /// The static captured groups of the closure values of the mirror: the
@@ -153,8 +206,16 @@ pub open spec fn embed_cgroups(b: EmbedBody) -> CGroups {
 /// The domains of the two maps.
 pub proof fn lemma_doms(b: EmbedBody)
     ensures
-        forall|v: Var| #[trigger] embed_groups(b).contains_key(v) <==> is_ref(b, v),
-        forall|v: Var| #[trigger] embed_groups(b).contains_key(v) ==> embed_groups(b)[v] == embed_group(b.groups@[v as int]),
+        forall|v: Var| #[trigger] embed_groups(b).contains_key(v) <==> is_ref(b, v) || (v > usize::MAX && is_call_ret(
+            b,
+            v - usize::MAX - 1,
+        )),
+        forall|v: Var| #[trigger] is_ref(b, v) ==> embed_groups(b).contains_key(v) && embed_groups(b)[v] == embed_group(
+            b.groups@[v as int],
+        ),
+        b.groups@.len() <= usize::MAX ==> forall|n: int| #[trigger] is_call_ret(b, n) ==> embed_groups(b).contains_key(
+            hid(n),
+        ) && embed_groups(b)[hid(n)] == ret_group(b, n),
         forall|c: CVar| #[trigger] embed_cgroups(b).contains_key(c) <==> is_cv(b, c),
         forall|c: CVar| #[trigger] embed_cgroups(b).contains_key(c) ==> embed_cgroups(b)[c] == sarg_groups(
             embed_groups(b),
@@ -162,6 +223,20 @@ pub proof fn lemma_doms(b: EmbedBody)
         ),
 {
     lemma_var_dom(b);
+    let hs = Seq::new(b.nodes@.len(), |n: int| hid(n));
+    hs.to_set_ensures();
+    assert forall|v: Var| #[trigger] hid_dom(b).contains(v) <==> (v > usize::MAX && is_call_ret(b, v - usize::MAX - 1)) by {
+        if v > usize::MAX && is_call_ret(b, v - usize::MAX - 1) {
+            assert(hs[v - usize::MAX - 1] == v);
+        }
+    }
+    if b.groups@.len() <= usize::MAX {
+        assert forall|n: int| #[trigger] is_call_ret(b, n) implies embed_groups(b).contains_key(hid(n))
+            && embed_groups(b)[hid(n)] == ret_group(b, n) by {
+            assert(hid(n) - usize::MAX - 1 == n);
+            assert(hid_dom(b).contains(hid(n)));
+        }
+    }
 }
 
 /// B1+: the locals at node `n` of the mirror.
@@ -227,9 +302,22 @@ pub proof fn lemma_params(b: EmbedBody, v: Var)
     }
 }
 
-/// `unb` of the check for the references of the mirror.
+/// Node `m` is a `Ret` node of the call at node `c`.
+pub open spec fn ret_of(b: EmbedBody, m: int, c: int) -> bool {
+    0 <= m < b.nodes@.len() && b.nodes@[m].instr is Ret && b.nodes@[m].instr->Ret_call as int == c
+}
+
+/// `unb` of the check for the references of the mirror. A hidden variable
+/// `hid(c)` can be unbound at each node, but not at a `Ret` node of the
+/// call at node `c`: the only edge into it comes from the call, and the
+/// call binds `hid(c)`.
 pub open spec fn embed_unb(b: EmbedBody, unb: spec_fn(int, int) -> bool) -> spec_fn(Var, int) -> bool {
-    |v: Var, n: int| is_ref(b, v) && unb(v as int, n)
+    |v: Var, n: int|
+        if v <= usize::MAX {
+            is_ref(b, v) && unb(v as int, n)
+        } else {
+            !ret_of(b, n, v - usize::MAX - 1)
+        }
 }
 
 /// `unb` of the check for the closure values of the mirror.
@@ -275,7 +363,9 @@ pub proof fn lemma_node(b: EmbedBody, n: int)
         spec_facts_ok(b.nodes@[n], b.groups@, b.clos@),
         spec_kinds_ok(b.nodes@[n].instr, b.clos@),
         spec_clos_shape(b),
-        embed(b)[n].instr == embed_instr(b.nodes@[n].instr),
+        spec_ret_node_ok(b, n),
+        b.groups@.len() <= usize::MAX,
+        embed(b)[n].instr == embed_instr(b.nodes@[n].instr, n),
 {
 }
 
@@ -319,14 +409,20 @@ pub proof fn lemma_uses_c(b: EmbedBody, n: int, v: Var)
         0 <= n < b.nodes@.len(),
         uses_c(embed(b)[n].instr, v),
     ensures
-        is_ref(b, v),
-        e_uses(b.nodes@[n].instr, v as usize),
+        v <= usize::MAX ==> is_ref(b, v) && e_uses(b.nodes@[n].instr, v as usize),
+        v > usize::MAX ==> ret_of(b, n, v - usize::MAX - 1),
 {
     lemma_node(b, n);
     let i = b.nodes@[n].instr;
     match i {
         EmbedInstr::Call { args } => {
             lemma_args_refs(b, args@, v);
+        },
+        EmbedInstr::CallRet { args, .. } => {
+            lemma_args_refs(b, args@, v);
+        },
+        EmbedInstr::Ret { dst, call } => {
+            assert(v == hid(call as int));
         },
         EmbedInstr::Invoke { clo, args } => {
             lemma_args_refs(b, args@, v);
@@ -460,6 +556,7 @@ pub proof fn lemma_sgroups(b: EmbedBody, n: int)
     let i = b.nodes@[n].instr;
     match i {
         EmbedInstr::Call { args } => {},
+        EmbedInstr::CallRet { args, .. } => {},
         EmbedInstr::Nop => {
             assert(sarg_groups(g, Seq::<(Var, bool)>::empty()) =~= sarg_groups(g, embed_args(Seq::empty())));
         },
@@ -523,6 +620,12 @@ pub proof fn lemma_eff_refs(b: EmbedBody, n: int)
     let e = spec_eff_args(i, b.clos@);
     match i {
         EmbedInstr::Call { args } => {
+            assert forall|k: int| 0 <= k < e.len() implies #[trigger] is_ref(b, e[k].0 as nat) by {
+                assert(args@[k].0 < b.groups@.len());
+                assert(!spec_is_clo(b.clos@, args@[k].0));
+            }
+        },
+        EmbedInstr::CallRet { args, .. } => {
             assert forall|k: int| 0 <= k < e.len() implies #[trigger] is_ref(b, e[k].0 as nat) by {
                 assert(args@[k].0 < b.groups@.len());
                 assert(!spec_is_clo(b.clos@, args@[k].0));
@@ -821,6 +924,28 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
         EmbedInstr::Call { args } => {
             lemma_args_in(b, args@);
         },
+        EmbedInstr::CallRet { args, arg, up, path } => {
+            lemma_args_in(b, args@);
+            assert(is_call_ret(b, n));
+            lemma_anchor_not_killed(b, args@, arg, up);
+            let ea = embed_args(args@);
+            assert(ea[arg as int].0 == args@[arg as int].0 as nat);
+            assert(args@[arg as int].0 < b.groups@.len());
+            assert(!spec_is_clo(b.clos@, args@[arg as int].0));
+            assert(is_ref(b, args@[arg as int].0 as nat));
+            assert(sarg_groups(g, ea)[arg as int].0 == embed_group(b.groups@[args@[arg as int].0 as int]));
+        },
+        EmbedInstr::Ret { dst, call } => {
+            assert(dst as nat as usize == dst);
+            assert(is_ref(b, dst as nat));
+            assert(is_call_ret(b, call as int));
+            if let EmbedInstr::CallRet { args, arg, path, .. } = b.nodes@[call as int].instr {
+                assert(spec_node_shape(b.nodes@[call as int], b.nodes@.len() as nat, b.groups@.len() as nat));
+                let ga = b.groups@[args@[arg as int].0 as int];
+                assert(spec_result_ok(args@, arg, path@, b.groups@, b.groups@[dst as int]));
+                assert(embed_group(b.groups@[dst as int]).path =~= embed_group(ga).path + embed_path(path@));
+            }
+        },
         EmbedInstr::MkClosure { clo, caps } => {
             assert(clo as nat as usize == clo);
             assert(spec_caps(b.clos@, clo) == caps@);
@@ -874,9 +999,26 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
         lemma_node_groups(b, n);
     }
     assert forall|v: Var| #[trigger] g.contains_key(v) implies fits(g[v].path) by {
-        let p = b.groups@[v as int].path@;
-        assert forall|k: int| 0 <= k < g[v].path.len() implies #[trigger] g[v].path[k] <= u32::MAX by {
-            assert(g[v].path[k] == p[k] as nat);
+        if v < nv {
+            let p = b.groups@[v as int].path@;
+            assert forall|k: int| 0 <= k < g[v].path.len() implies #[trigger] g[v].path[k] <= u32::MAX by {
+                assert(g[v].path[k] == p[k] as nat);
+            }
+        } else {
+            let c = v - usize::MAX - 1;
+            assert(hid(c) == v);
+            assert(is_call_ret(b, c));
+            if let EmbedInstr::CallRet { args, arg, path, .. } = b.nodes@[c].instr {
+                assert(spec_node_shape(b.nodes@[c], nn as nat, nv as nat));
+                let ga = b.groups@[args@[arg as int].0 as int];
+                assert forall|k: int| 0 <= k < g[v].path.len() implies #[trigger] g[v].path[k] <= u32::MAX by {
+                    if k < ga.path@.len() {
+                        assert(g[v].path[k] == ga.path@[k] as nat);
+                    } else {
+                        assert(g[v].path[k] == path@[k - ga.path@.len()] as nat);
+                    }
+                }
+            }
         }
     }
     assert forall|c: CVar| #[trigger] cg.contains_key(c) implies all_fit(cg[c]) by {
@@ -884,6 +1026,9 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
         assert forall|k: int| 0 <= k < cg[c].len() implies fits(#[trigger] cg[c][k].0.path) by {
             let x = caps[k].0;
             let p = b.groups@[x as int].path@;
+            assert(b.clos@[c as int]->0@[k].0 < b.clos@.len() && !spec_is_clo(b.clos@, b.clos@[c as int]->0@[k].0));
+            assert(x as nat as usize == x);
+            assert(is_ref(b, x as nat));
             assert(cg[c][k].0 == g[x as nat]);
             assert forall|q: int| 0 <= q < g[x as nat].path.len() implies #[trigger] g[x as nat].path[q] <= u32::MAX by {
                 if g.contains_key(x as nat) {
@@ -959,10 +1104,14 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     let nv = b.groups@.len();
     assert forall|v: Var| g.contains_key(v) && !(embed_ss0(b).vars.contains_key(v) && embed_ss0(b).vars[v] == g[v])
         implies #[trigger] u(v, 0) by {
-        lemma_params(b, v);
-        assert(v as usize as int == v as int);
-        assert(!b.params@.contains(v as usize));
-        assert(unb(v as int, 0));
+        if v <= usize::MAX {
+            lemma_params(b, v);
+            assert(v as usize as int == v as int);
+            assert(!b.params@.contains(v as usize));
+            assert(unb(v as int, 0));
+        } else {
+            lemma_ret_not_entry(b, 0, v - usize::MAX - 1);
+        }
     }
     assert forall|c: CVar| cg.contains_key(c) && !(embed_ss0(b).clos.contains_key(c) && embed_ss0(b).clos[c] == cg[c])
         implies #[trigger] cu(c, 0) by {
@@ -977,10 +1126,24 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
         v,
         cfg[n].succs[j] as int,
     ) by {
-        assert((v as usize) as int == v as int);
-        lemma_binds(b, n, v);
-        assert(unb(v as int, n));
-        assert(unb(v as int, b.nodes@[n].succs@[j] as int));
+        let m = b.nodes@[n].succs@[j] as int;
+        lemma_node(b, n);
+        if v <= usize::MAX {
+            assert((v as usize) as int == v as int);
+            lemma_binds(b, n, v);
+            assert(unb(v as int, n));
+            assert(unb(v as int, m));
+        } else {
+            let c = v - usize::MAX - 1;
+            if ret_of(b, m, c) {
+                // The only edge into a `Ret` node comes from its call, and
+                // the call binds the hidden variable.
+                assert(spec_ret_node_ok(b, m));
+                assert(n == c);
+                assert(hid(c) == v);
+                assert(binds(cfg[n].instr, v));
+            }
+        }
     }
     assert forall|c: CVar, n: int, j: int|
         #![trigger cu(c, n), cfg[n].succs[j]]
@@ -995,8 +1158,8 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     }
     assert forall|n: int, v: Var| 0 <= n < cfg.len() && #[trigger] uses_c(cfg[n].instr, v) implies !u(v, n) by {
         lemma_uses_c(b, n, v);
-        assert((v as usize) as int == v as int);
-        if unb(v as int, n) {
+        if v <= usize::MAX && unb(v as int, n) {
+            assert((v as usize) as int == v as int);
             assert(!e_uses(b.nodes@[n].instr, v as usize));
         }
     }
@@ -1009,12 +1172,126 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     }
 }
 
-/// **`no_gen_kill` is a lemma.** Only a call invalidates, and a `Call` of
-/// the mirror binds nothing.
+/// A `Ret` node is not the entry: its call has an edge into it.
+proof fn lemma_ret_not_entry(b: EmbedBody, n: int, c: int)
+    requires
+        spec_embed_ok(b),
+        n == 0,
+    ensures
+        !ret_of(b, n, c),
+{
+    if ret_of(b, n, c) {
+        assert(spec_ret_node_ok(b, n));
+        let call = b.nodes@[n].instr->Ret_call as int;
+        assert(spec_node_shape(b.nodes@[call], b.nodes@.len() as nat, b.groups@.len() as nat));
+        let j = choose|j: int| 0 <= j < b.nodes@[call].succs@.len() && b.nodes@[call].succs@[j] == n as usize;
+    }
+}
+
+/// **`ret_ok` is a lemma.** The check of a `CallRet` (`spec_anchor_ok`)
+/// gives `ret_ok` of B1 on the static groups: no mutable argument kills the
+/// anchor group.
+pub proof fn lemma_anchor_not_killed(b: EmbedBody, args: Seq<(usize, bool)>, arg: usize, up: usize)
+    requires
+        b.groups@.len() <= usize::MAX,
+        arg < args.len(),
+        forall|k: int| 0 <= k < args.len() ==> #[trigger] args[k].0 < b.groups@.len(),
+        spec_refs(b.clos@, args),
+        spec_anchor_ok(args, arg, up, b.groups@),
+    ensures
+        crate::model::ret_ok(
+            sarg_groups(embed_groups(b), embed_args(args)),
+            Some(Ret { dst: 0, arg: arg as nat, path: Seq::empty(), up: up as nat }),
+        ),
+{
+    lemma_doms(b);
+    let g = embed_groups(b);
+    let ea = embed_args(args);
+    let gs = sarg_groups(g, ea);
+    assert forall|k: int| 0 <= k < args.len() implies #[trigger] gs[k].0 == embed_group(b.groups@[args[k].0 as int]) by {
+        assert(!spec_is_clo(b.clos@, args[k].0));
+        assert(args[k].0 as nat as usize == args[k].0);
+        assert(is_ref(b, args[k].0 as nat));
+    }
+    let ga = b.groups@[args[arg as int].0 as int];
+    assert(gs[arg as int].0 == embed_group(ga));
+    let an = anchor_group(gs[arg as int].0, up as nat);
+    let len = ga.path@.len() - up;
+    if killed(gs, an) {
+        let k = choose|k: int| 0 <= k < gs.len() && gs[k].1 && #[trigger] strict_child(an, gs[k].0);
+        let m = b.groups@[args[k].0 as int];
+        assert(gs[k].0 == embed_group(m));
+        assert(args[k].1);
+        let q = ga.path@.subrange(0, len);
+        assert(q.subrange(0, m.path@.len() as int) =~= m.path@) by {
+            assert forall|i: int| 0 <= i < m.path@.len() implies q.subrange(0, m.path@.len() as int)[i] == m.path@[i] by {
+                assert(an.path.subrange(0, embed_group(m).path.len() as int)[i] == embed_group(m).path[i]);
+            }
+        }
+        assert(spec_below_at(m, ga.root, q));
+    }
+}
+
+/// **`no_gen_kill` is a lemma** for each variable of the mirror. Only a
+/// `Call` and a `CallRet` invalidate, and they bind no variable of the
+/// mirror. (A `CallRet` binds its hidden variable and can invalidate it:
+/// the fixpoint of `gen` minus `kill` covers that.)
 pub proof fn lemma_embed_no_gen_kill(b: EmbedBody, v: Var)
+    requires
+        v <= usize::MAX,
     ensures
         no_gen_kill(embed(b), embed_groups(b), v),
 {
+    assert forall|n: int| 0 <= n < embed(b).len() implies !(#[trigger] invalidated_at(embed(b)[n].instr, embed_groups(b), v)
+        && binds(embed(b)[n].instr, v)) by {
+        assert(hid(n) != v);
+    }
+}
+
+/// The hidden variable of a call is valid at each `Ret` node of the call:
+/// no node of the fixpoint of `gen` minus `kill` goes into it.
+proof fn lemma_hid_not_in_lfp(b: EmbedBody, c: int, r: int)
+    requires
+        spec_embed_ok(b),
+        ret_of(b, r, c),
+    ensures
+        !lfp_c(embed(b), embed_groups(b), embed_cgroups(b), hid(c), r),
+{
+    let cfg = embed(b);
+    let g = embed_groups(b);
+    let cg = embed_cgroups(b);
+    let v = hid(c);
+    let succ = cfg_succ(cfg);
+    let nn = b.nodes@.len();
+    let nv = b.groups@.len();
+    let gen = gen_seq_c(cfg, g, cg, v);
+    let kill = kill_seq_c(cfg, v);
+    let s = vstd::set_lib::set_int_range(0, nn as int).filter(|q: int| !ret_of(b, q, c));
+    vstd::set_lib::lemma_int_range(0, nn as int);
+    assert(spec_ret_node_ok(b, r));
+    assert(is_call_ret(b, c));
+    assert(binds(cfg[c].instr, v));
+    assert forall|p: int, q: int| 0 <= p < gen.len() && gen[p] && #[trigger] crate::dataflow::spec_edge(succ, p, q) implies s.contains(q) by {
+        let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+        assert(spec_node_shape(b.nodes@[p], nn as nat, nv as nat));
+        assert(b.nodes@[p].succs@[j] as int == q);
+        if ret_of(b, q, c) {
+            assert(spec_ret_node_ok(b, q));
+            assert(p == c);
+        }
+    }
+    assert forall|p: int, q: int|
+        0 <= p < kill.len() && s.contains(p) && !kill[p] && #[trigger] crate::dataflow::spec_edge(succ, p, q) implies s.contains(q) by {
+        let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+        assert(spec_node_shape(b.nodes@[p], nn as nat, nv as nat));
+        assert(b.nodes@[p].succs@[j] as int == q);
+        if ret_of(b, q, c) {
+            assert(spec_ret_node_ok(b, q));
+            assert(p == c);
+        }
+    }
+    assert(spec_closed(succ, gen, kill, s));
+    assert(!s.contains(r));
 }
 
 /// **W0301 of the checker gives W0301 of B1.** If the checker accepts the
@@ -1034,14 +1311,20 @@ pub proof fn lemma_embed_w0301(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     assert forall|n: int, v: Var| 0 <= n < cfg.len() && #[trigger] uses_c(cfg[n].instr, v) implies !lfp_c(cfg, g, cg, v, n) by {
         lemma_uses_c(b, n, v);
         lemma_node(b, n);
-        assert(b.nodes@[n].uses@.contains(v as usize));
-        if lfp_c(cfg, g, cg, v, n) {
-            lemma_embed_lfp(b, unb, v, n);
-            assert(v as usize as nat == v);
-            assert((v as usize) as int == v as int);
-            if unb(v as int, n) {
-                assert(!e_uses(b.nodes@[n].instr, v as usize));
+        if v <= usize::MAX {
+            assert(b.nodes@[n].uses@.contains(v as usize));
+            if lfp_c(cfg, g, cg, v, n) {
+                lemma_embed_lfp(b, unb, v, n);
+                assert(v as usize as nat == v);
+                assert((v as usize) as int == v as int);
+                if unb(v as int, n) {
+                    assert(!e_uses(b.nodes@[n].instr, v as usize));
+                }
             }
+        } else {
+            let c = v - usize::MAX - 1;
+            assert(hid(c) == v);
+            lemma_hid_not_in_lfp(b, c, n);
         }
     }
     assert forall|n: int, c: CVar| 0 <= n < cfg.len() && #[trigger] cuses(cfg[n].instr, c) implies !clfp(cfg, g, cg, c, n) by {
@@ -1061,7 +1344,9 @@ pub proof fn lemma_embed_w0301(b: EmbedBody, unb: spec_fn(int, int) -> bool)
 
 /// **L2-IR with closure values.** If the embedding check passes and the
 /// checker accepts the facts of the mirror, no run of the B1 CFG of the
-/// mirror has UB.
+/// mirror has UB. The mirror can have calls that return a reference, also
+/// in the `in` form (the call invalidates the argument, and the anchor of
+/// the result survives): `ret_ok` is a lemma (`lemma_anchor_not_killed`).
 pub proof fn thm_ir_w0301_no_ub(
     b: EmbedBody,
     unb: spec_fn(int, int) -> bool,

@@ -441,6 +441,107 @@ pub proof fn lemma_ptr_survives(
     assert(live(sm, p));
 }
 
+/// A route that resolves splits at each point: the first part resolves too.
+pub proof fn lemma_resolve_split(h: Heap, a: Addr, r1: Route, r2: Route, c: Addr) -> (b: Addr)
+    requires
+        resolve(h, a, r1 + r2) == Some(c),
+    ensures
+        resolve(h, a, r1) == Some(b),
+        resolve(h, b, r2) == Some(c),
+    decreases r2.len(),
+{
+    if r2.len() == 0 {
+        assert(r1 + r2 =~= r1);
+        c
+    } else {
+        let r2p = r2.drop_last();
+        let st = r2.last();
+        assert(r1 + r2 =~= (r1 + r2p).push(st));
+        assert(r2 =~= r2p.push(st));
+        lemma_resolve_push(h, a, r1 + r2p, st);
+        let m = resolve(h, a, r1 + r2p)->0;
+        let b = lemma_resolve_split(h, a, r1, r2p, m);
+        lemma_resolve_push(h, b, r2p, st);
+        b
+    }
+}
+
+/// Two routes of the same length that end at one allocation are the same
+/// route from the same start (each allocation has at most one owner).
+pub proof fn lemma_resolve_same_end(h: Heap, a: Addr, b: Addr, r1: Route, r2: Route, c: Addr)
+    requires
+        unique_owners(h),
+        r1.len() == r2.len(),
+        resolve(h, a, r1) == Some(c),
+        resolve(h, b, r2) == Some(c),
+    ensures
+        a == b,
+        r1 == r2,
+    decreases r1.len(),
+{
+    if r1.len() > 0 {
+        let b1 = lemma_resolve_owner(h, a, r1, c);
+        let b2 = lemma_resolve_owner(h, b, r2, c);
+        assert(b1 == b2 && r1.last().1 == r2.last().1);
+        lemma_resolve_same_end(h, a, b, r1.drop_last(), r2.drop_last(), b1);
+        assert(r1 =~= r1.drop_last().push(r1.last()));
+        assert(r2 =~= r2.drop_last().push(r2.last()));
+    }
+}
+
+/// **The `in` form.** The anchor of a returned reference (`up` steps above
+/// the argument) is in the anchor group, and the call does not kill that
+/// group (`ret_ok`). So the route from the root to the anchor survives the
+/// effect of the callee, also when the callee frees the argument below the
+/// anchor. The result is the route `r1` from the root of the argument group
+/// to the anchor, with the labels of the anchor group. (A separate prover
+/// instance: the heap facts of `wf` make the query large.)
+#[verifier::spinoff_prover]
+pub proof fn lemma_anchor_survives(
+    s: DState,
+    gs: Seq<(Group, bool)>,
+    ps: Seq<(Ptr, bool)>,
+    rt: Ret,
+    h2: Heap,
+    n2: Stamp,
+    anc: Addr,
+    down: Route,
+) -> (r1: Route)
+    requires
+        wf(s),
+        args_ok(s, gs, ps),
+        ret_ok(gs, Some(rt)),
+        callee_effect(s, ps, h2, n2),
+        anchored(s.heap, anc, down, ps[rt.arg as int].0.addr, rt.up),
+    ensures
+        resolve(h2, s.locals[gs[rt.arg as int].0.root], r1) == Some(anc),
+        labels(r1) + labels(down) == gs[rt.arg as int].0.path,
+{
+    let pw = ps[rt.arg as int].0;
+    let aw = pw.addr;
+    let gw = gs[rt.arg as int].0;
+    let ga = anchor_group(gw, rt.up);
+    assert(ptr_ok(s, gw, pw));
+    let root = s.locals[gw.root];
+    let rw = choose|r: Route| labels(r) == gw.path && #[trigger] resolve(s.heap, root, r) == Some(aw);
+    assert(rw.len() == labels(rw).len());
+    let cut = rw.len() - rt.up;
+    let r1 = rw.subrange(0, cut);
+    let r2 = rw.subrange(cut, rw.len() as int);
+    assert(rw =~= r1 + r2);
+    let b = lemma_resolve_split(s.heap, root, r1, r2, aw);
+    lemma_resolve_same_end(s.heap, b, anc, r2, down, aw);
+    lemma_labels_concat(r1, r2);
+    assert(labels(r1) =~= ga.path);
+    lemma_resolve_in_heap_s(s, root, r1, anc);
+    let pa = ptr_to(s.heap, anc);
+    assert(resolve(s.heap, s.locals[ga.root], r1) == Some(pa.addr));
+    assert(ptr_ok(s, ga, pa));
+    lemma_ptr_not_below(s, gs, ps, ga, pa);
+    lemma_route_preserved(s, ps, h2, n2, root, r1, anc);
+    r1
+}
+
 /// Preservation for a call with any argument pointers `ps` that match the
 /// groups `gs`. Plain calls and invokes are both instances.
 pub proof fn lemma_preserve_call_ptrs(
@@ -483,27 +584,27 @@ pub proof fn lemma_preserve_call_ptrs(
             assert(ss2.vars == sv);
         },
         Some(rt) => {
-            let route = choose|route: Route|
+            let (anc, down, route) = choose|anc: Addr, down: Route, route: Route|
+                #![trigger anchored(s.heap, anc, down, ps[rt.arg as int].0.addr, rt.up), resolve(h2, anc, route)]
                 {
-                    let res = #[trigger] resolve(h2, ps[rt.arg as int].0.addr, route);
-                    &&& labels(route) == rt.path
+                    let res = resolve(h2, anc, route);
+                    &&& anchored(s.heap, anc, down, ps[rt.arg as int].0.addr, rt.up)
+                    &&& labels(route) == labels(down) + rt.path
                     &&& res is Some
                     &&& h2.contains_key(res->0)
                     &&& s2 == DState { heap: h2, vars: s.vars.insert(rt.dst, ptr_to(h2, res->0)), next_stamp: n2, ..s }
                 };
-            let pw = ps[rt.arg as int].0;
-            let aw = pw.addr;
-            let c = resolve(h2, aw, route)->0;
+            let c = resolve(h2, anc, route)->0;
             let gw = gs[rt.arg as int].0;
-            // the argument the result is derived from survives the call
-            lemma_ptr_survives(s, gs, ps, h2, n2, gw, pw);
-            let rw = choose|r: Route|
-                labels(r) == gw.path && #[trigger] resolve(h2, s.locals[gw.root], r) == Some(aw);
-            lemma_resolve_concat(h2, s.locals[gw.root], rw, route, aw);
-            lemma_labels_concat(rw, route);
+            // the anchor of the result survives the call
+            let r1 = lemma_anchor_survives(s, gs, ps, rt, h2, n2, anc, down);
+            let root = s.locals[gw.root];
+            lemma_resolve_concat(h2, root, r1, route, anc);
+            lemma_labels_concat(r1, route);
             let gd = Group { root: gw.root, path: gw.path + rt.path };
+            assert(labels(r1 + route) =~= gd.path);
             assert(ss2.vars == sv.insert(rt.dst, gd));
-            assert(resolve(s2.heap, s2.locals[gd.root], rw + route) == Some(s2.vars[rt.dst].addr));
+            assert(resolve(s2.heap, s2.locals[gd.root], r1 + route) == Some(s2.vars[rt.dst].addr));
             assert(ref_ok(s2, gd, rt.dst));
             assert forall|v: Var| #[trigger] ss2.vars.contains_key(v) implies ref_ok(s2, ss2.vars[v], v) by {
                 if v != rt.dst {
