@@ -894,12 +894,15 @@ fn one_body(
         }
     }
     let (nl, live) = live_locals(&out, &groups)?;
+    // Each variable is a reference: no closure values yet.
+    let clos = vec![None; groups.len()];
     Ok(EmbedBody {
         nodes: out,
         groups,
         params,
         nl,
         live,
+        clos,
     })
 }
 

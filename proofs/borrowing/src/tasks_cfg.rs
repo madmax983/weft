@@ -6,11 +6,12 @@
 //! access-based rule.
 //!
 //! * `separated_acc`: no group that one task writes (a `mut` argument of a
-//!   call or an invoke, the target of a `Write`) overlaps a group that the
-//!   other task accesses (a source of `Child`, `Read` or `Write`, an argument
-//!   of a call, a capture of a closure value, an argument or a capture of an
-//!   invoke). A task can hold a reference into a group that the other task
-//!   writes. It must not use the reference.
+//!   call, of an invoke or of a `CallClo`, the target of a `Write`) overlaps
+//!   a group that the other task accesses (a source of `Child`, `Read` or
+//!   `Write`, an argument of a call, a capture of a closure value, an
+//!   argument or a capture of an invoke, an argument or a closure capture of
+//!   a `CallClo`). A `CopyClo` accesses nothing. A task can hold a reference
+//!   into a group that the other task writes. It must not use the reference.
 //! * `task_soundness`: two tasks run interleaved, each one on its own CFG with
 //!   an annotation that `cfg_check` accepts. If `separated_acc` holds in the
 //!   two directions, then no pending instruction has UB, and the pending
@@ -79,6 +80,8 @@ pub open spec fn acc_group(ss: SState, i: Instr, h: Group) -> bool {
             0 <= k < caps.len() && h == #[trigger] arg_groups(ss, caps)[k].0,
         Instr::Invoke { clo, args, .. } => exists|k: int|
             0 <= k < invoke_groups(ss, clo, args).len() && h == #[trigger] invoke_groups(ss, clo, args)[k].0,
+        Instr::CallClo { args, clos, .. } => exists|k: int|
+            0 <= k < hcall_groups(ss, args, clos).len() && h == #[trigger] hcall_groups(ss, args, clos)[k].0,
         _ => false,
     }
 }
@@ -173,6 +176,12 @@ pub open spec fn touches(s: DState, i: Instr, a: Addr) -> bool {
                 invoke_ptrs(s, clo, args)[k].0.addr,
                 a,
             ),
+        Instr::CallClo { args, clos, .. } => exists|k: int|
+            0 <= k < hcall_ptrs(s, args, clos).len() && #[trigger] reaches_from(
+                s.heap,
+                hcall_ptrs(s, args, clos)[k].0.addr,
+                a,
+            ),
         _ => false,
     }
 }
@@ -202,6 +211,9 @@ pub proof fn lemma_mut_is_acc(ss: SState, i: Instr, g: Group)
         },
         Instr::Invoke { clo, args, .. } => {
             assert(g == invoke_groups(ss, clo, args)[k].0);
+        },
+        Instr::CallClo { args, clos, .. } => {
+            assert(g == hcall_groups(ss, args, clos)[k].0);
         },
         Instr::Write { src, .. } => {
             assert(eff_groups(ss, i)[0].0 == ss.vars[src]);
@@ -343,6 +355,46 @@ proof fn lemma_filt_args(ss: SState, w: spec_fn(Group) -> bool, args: Seq<(Var, 
     assert(arg_groups(filt(ss, w), args) =~= arg_groups(ss, args));
 }
 
+/// An item of closure value `cs[j]` is an item of the list of all the
+/// captures of `cs`.
+proof fn lemma_cat_clos_idx<A>(m: Map<CVar, Seq<A>>, cs: Seq<CVar>, j: int, x: int) -> (r: int)
+    requires
+        0 <= j < cs.len(),
+        0 <= x < m[cs[j]].len(),
+    ensures
+        0 <= r < cat_clos(m, cs).len(),
+        cat_clos(m, cs)[r] == m[cs[j]][x],
+    decreases cs.len(),
+{
+    let init = cs.drop_last();
+    let pre = cat_clos(m, init);
+    assert(cat_clos(m, cs) == pre + m[cs.last()]);
+    if j == cs.len() - 1 {
+        pre.len() + x
+    } else {
+        assert(init[j] == cs[j]);
+        lemma_cat_clos_idx(m, init, j, x)
+    }
+}
+
+/// Two maps that agree on the closure values `cs` give the same list of captures.
+proof fn lemma_cat_clos_same<A>(m1: Map<CVar, Seq<A>>, m2: Map<CVar, Seq<A>>, cs: Seq<CVar>)
+    requires
+        forall|j: int| 0 <= j < cs.len() ==> m1[#[trigger] cs[j]] == m2[cs[j]],
+    ensures
+        cat_clos(m1, cs) == cat_clos(m2, cs),
+    decreases cs.len(),
+{
+    if cs.len() > 0 {
+        let init = cs.drop_last();
+        assert forall|j: int| 0 <= j < init.len() implies m1[#[trigger] init[j]] == m2[init[j]] by {
+            assert(init[j] == cs[j]);
+        }
+        lemma_cat_clos_same(m1, m2, init);
+        assert(m1[cs[cs.len() - 1]] == m2[cs[cs.len() - 1]]);
+    }
+}
+
 /// The groups of an accepted instruction are the same in the filter, if
 /// the filter keeps each group that the instruction accesses.
 pub proof fn lemma_filt_instr(b: SState, i: Instr, w: spec_fn(Group) -> bool)
@@ -400,6 +452,30 @@ pub proof fn lemma_filt_instr(b: SState, i: Instr, w: spec_fn(Group) -> bool)
             }
             lemma_filt_clo(b, w, clo);
             assert(invoke_groups(f, clo, args) == ig);
+        },
+        Instr::CallClo { args, clos, ret } => {
+            let hg = hcall_groups(b, args, clos);
+            let ag = arg_groups(b, args);
+            assert forall|k: int| 0 <= k < args.len() implies !hit(w, #[trigger] arg_groups(b, args)[k].0) by {
+                assert(hg[k] == ag[k]);
+                assert(acc_group(b, i, hg[k].0));
+            }
+            lemma_filt_args(b, w, args);
+            assert forall|j: int| 0 <= j < clos.len() implies f.clos.contains_key(#[trigger] clos[j]) && f.clos[clos[j]]
+                == b.clos[clos[j]] by {
+                assert(b.clos.contains_key(clos[j]));
+                assert(!caps_hit(w, b.clos[clos[j]])) by {
+                    if caps_hit(w, b.clos[clos[j]]) {
+                        let x = choose|x: int| 0 <= x < b.clos[clos[j]].len() && hit(w, #[trigger] b.clos[clos[j]][x].0);
+                        let m = lemma_cat_clos_idx(b.clos, clos, j, x);
+                        assert(hg[ag.len() + m] == cat_clos(b.clos, clos)[m]);
+                        assert(acc_group(b, i, hg[ag.len() + m].0));
+                    }
+                }
+                lemma_filt_clo(b, w, clos[j]);
+            }
+            lemma_cat_clos_same(f.clos, b.clos, clos);
+            assert(hcall_groups(f, args, clos) == hg);
         },
         _ => {},
     }
@@ -500,6 +576,22 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
                     assert(survivors(cf, gs).dom().contains(v));
                 }
             },
+            Instr::CallClo { args, clos, ret } => {
+                let gs = hcall_groups(b, args, clos);
+                let is_ret = match ret {
+                    Some(r) => v == r.dst,
+                    None => false,
+                };
+                if !is_ret {
+                    assert(survivors(b, gs).dom().contains(v));
+                    assert(b.vars.contains_key(v) && !killed(gs, b.vars[v]));
+                    lemma_filt_var(b, w, v);
+                    assert(survivors(fb, gs).dom().contains(v));
+                }
+            },
+            Instr::CopyClo { .. } => {
+                lemma_filt_var(b, w, v);
+            },
             Instr::Alloc { .. } => {},
             Instr::Free { .. } => {},
         }
@@ -531,6 +623,32 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
                 lemma_filt_clo(b, w, c);
                 assert(cf.clos.contains_key(c) && cf.clos[c] == cb.clos[c]);
                 assert(clos_survivors(cf, gs).dom().contains(c));
+            },
+            Instr::CallClo { args, clos, ret } => {
+                let gs = hcall_groups(b, args, clos);
+                assert(clos_survivors(b, gs).dom().contains(c));
+                assert(b.clos.contains_key(c) && !caps_killed(gs, b.clos[c]));
+                lemma_filt_clo(b, w, c);
+                assert(clos_survivors(fb, gs).dom().contains(c));
+            },
+            Instr::CopyClo { cdst, csrc } => {
+                if c != cdst {
+                    if b.clos.contains_key(csrc) {
+                        assert(pb.clos == b.clos.insert(cdst, b.clos[csrc]));
+                    } else {
+                        assert(pb.clos == b.clos.remove(cdst));
+                    }
+                    lemma_filt_clo(b, w, c);
+                    if fb.clos.contains_key(csrc) {
+                        assert(pf.clos == fb.clos.insert(cdst, fb.clos[csrc]));
+                    } else {
+                        assert(pf.clos == fb.clos.remove(cdst));
+                    }
+                } else {
+                    assert(b.clos.contains_key(csrc));
+                    assert(pb.clos[cdst] == b.clos[csrc]);
+                    lemma_filt_clo(b, w, csrc);
+                }
             },
             _ => {
                 lemma_filt_clo(b, w, c);
@@ -635,6 +753,26 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
                         },
                     }
                 },
+                Instr::CallClo { args, clos, ret } => {
+                    let gs = hcall_groups(b, args, clos);
+                    match ret {
+                        Some(r) => {
+                            if v == r.dst {
+                                let p = gs[r.arg as int].0;
+                                lemma_ext_overlap(p, r.path, g);
+                                assert(acc_group(b, i, p));
+                            } else {
+                                assert(survivors(b, gs).dom().contains(v));
+                            }
+                        },
+                        None => {
+                            assert(survivors(b, gs).dom().contains(v));
+                        },
+                    }
+                },
+                Instr::CopyClo { .. } => {
+                    assert(b.vars.contains_key(v));
+                },
                 Instr::Alloc { .. } => {},
                 Instr::Free { .. } => {},
             }
@@ -661,6 +799,21 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
                 assert(clos_survivors(cb, invoke_groups(b, clo, args)).dom().contains(c));
                 assert(cb.clos.contains_key(c));
                 assert(b.clos.contains_key(c));
+            },
+            Instr::CallClo { args, clos, ret } => {
+                assert(clos_survivors(b, hcall_groups(b, args, clos)).dom().contains(c));
+            },
+            Instr::CopyClo { cdst, csrc } => {
+                if c == cdst {
+                    assert(b.clos.contains_key(csrc));
+                    assert(pb.clos[c] == b.clos[csrc]);
+                } else if b.clos.contains_key(csrc) {
+                    assert(pb.clos == b.clos.insert(cdst, b.clos[csrc]));
+                    assert(b.clos.contains_key(c));
+                } else {
+                    assert(pb.clos == b.clos.remove(cdst));
+                    assert(b.clos.contains_key(c));
+                }
             },
             _ => {
                 assert(b.clos.contains_key(c));
@@ -692,7 +845,7 @@ proof fn lemma_keep_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: DS
         inv(s, ss),
         instr_ok(ss, i),
         step(s, i, s2),
-        i is Call || i is Invoke,
+        i is Call || i is Invoke || i is CallClo,
         s.heap == so.heap,
         s.locals == so.locals,
         !killed(eff_groups(ss, i), g),
@@ -721,6 +874,14 @@ proof fn lemma_keep_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: DS
                 #[trigger] callee_effect(s1, ps, h2, n2) && call_result(s1, ps, ret, h2, n2, s2);
             lemma_ptr_survives(s1, gs, ps, h2, n2, g, p);
             lemma_ptr_ok_transfer(DState { heap: h2, next_stamp: n2, ..s1 }, so2, g, p);
+        },
+        Instr::CallClo { args, clos, ret } => {
+            let gs = hcall_groups(ss, args, clos);
+            let ps = hcall_ptrs(s, args, clos);
+            let (h2, n2) = choose|h2: Heap, n2: Stamp|
+                #[trigger] callee_effect(s, ps, h2, n2) && call_result(s, ps, ret, h2, n2, s2);
+            lemma_ptr_survives(s, gs, ps, h2, n2, g, p);
+            lemma_ptr_ok_transfer(DState { heap: h2, next_stamp: n2, ..s }, so2, g, p);
         },
         _ => {},
     }
@@ -758,6 +919,9 @@ proof fn lemma_keep_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState,
             lemma_keep_ptr_call(s, ss, i, s2, so, g, p);
         },
         Instr::Invoke { .. } => {
+            lemma_keep_ptr_call(s, ss, i, s2, so, g, p);
+        },
+        Instr::CallClo { .. } => {
             lemma_keep_ptr_call(s, ss, i, s2, so, g, p);
         },
         _ => {
@@ -856,6 +1020,7 @@ proof fn lemma_write_ptr(s: DState, ss: SState, i: Instr, a: Addr) -> (r: (Group
     let ps = match i {
         Instr::Call { args, .. } => arg_ptrs(s, args),
         Instr::Invoke { clo, args, .. } => invoke_ptrs(s, clo, args),
+        Instr::CallClo { args, clos, .. } => hcall_ptrs(s, args, clos),
         Instr::Write { src, .. } => seq![(s.vars[src], true)],
         _ => seq![],
     };
@@ -919,6 +1084,16 @@ proof fn lemma_touch_ptr(s: DState, ss: SState, j: Instr, a: Addr) -> (r: (Group
             lemma_args_ok_vars(s, ss, args);
             lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), ss.clos[clo], s.clos[clo]);
             let gs = invoke_groups(ss, clo, args);
+            assert(ptr_ok(s, gs[k].0, ps[k].0));
+            (gs[k].0, ps[k].0)
+        },
+        Instr::CallClo { args, clos, .. } => {
+            let ps = hcall_ptrs(s, args, clos);
+            let k = choose|k: int| 0 <= k < ps.len() && #[trigger] reaches_from(s.heap, ps[k].0.addr, a);
+            lemma_args_ok_vars(s, ss, args);
+            lemma_args_ok_clos(s, ss, clos);
+            lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), cat_clos(ss.clos, clos), cat_clos(s.clos, clos));
+            let gs = hcall_groups(ss, args, clos);
             assert(ptr_ok(s, gs[k].0, ps[k].0));
             (gs[k].0, ps[k].0)
         },

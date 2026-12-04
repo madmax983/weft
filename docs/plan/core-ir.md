@@ -11401,6 +11401,35 @@ it is live, but the model counts a fresh one also when it is dead. The probe
 `choose` passes `weft check`, and the model rejects its embedding (`err_dup`; the run
 aborts the body once, so no double abort shows). Either the model treats a dead fresh
 `once` continuation as clean, or W0503 also counts it.
+P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
+`CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
+whose argument list is `args`, then the captured pointers of each closure value in
+order (`cat_clos`), each with its mode; the checker uses the same groups
+(`hcall_groups`), and the closure values stay in the caller. `lemma_args_ok_clos` and
+`lemma_clos_live` give preservation, no UB and progress; B4 treats `CallClo` as a call.
+`clo_examples.rs` has the vacuity guards. `proofs/link/src/clo_link.rs` is L2-clo:
+W0301 for each closure value (gen: a captured group is invalidated, by rule 3 at a
+call or by a free of its root; kill: `MkClosure`, `CopyClo`; uses: `Invoke`,
+`CallClo`, `CopyClo`), and an `Invoke` and a `CallClo` are calls with the captured
+groups; `thm_w0301_no_ub_c` (with `Alloc` and `Free`). The mirror check has
+`EmbedInstr::MkClosure`, `CopyClo`, `Invoke`, `CallClo` and `EmbedBody::clos` (the kind
+of each variable and the captured references of each closure value), with the exec
+checks `kinds_ok`, `clos_shape_ok` and the closure values in `gen_missing`;
+`thm_ir_w0301_no_ub` now uses `thm_w0301_no_ub_c`. Limits: an `Invoke` of the fragment
+is not one-shot, an `Invoke` and a `CallClo` have no result (the two-node call), and a
+closure value is not stored, captured by another closure value or returned. The
+`is_mut` flags of the captures are the claim of the glue (the summary hypothesis, gap
+6). After the merge with P5 part 3, gap 2, P6, P7 part 1 and P2 part 2, the `gen` of a
+reference in L2-clo is masked by its bindings (as `lfp_e` of gap 2), so L2-clo covers a
+`CallRet` too, and `lemma_anchor_survives` runs in its own prover instance
+(`spinoff_prover`). After the merge with P4 part 3 (fields, `BorrowPath`), L2-clo has
+`BorrowPath` too. After the merge with "W0405 against the task model", the access
+groups of `tasks_cfg.rs` have `CallClo` (its arguments and the captures of its closure
+values, as `hcall_groups`) and `CopyClo` (no access). Borrowing 275 verified, link 604,
+weft-verified 288 (with gap 10 and `task_conflict`); mutation rows
+`b2c`, `b2d` (borrowing), `v1` to `v5` (link); the link rows `e1`, `e3`, `e4` and `e5` follow the current
+code again.
+
 P4 as built (part 3, third step: fields): the group of a place has one label for each
 step into a child group (an unstable `Elem` or `Deref`); an inline step (a field, an
 element of an array, a variant payload) adds no label. `proofs/borrowing/src/erase.rs`

@@ -104,6 +104,7 @@ pub open spec fn eff_groups(ss: SState, i: Instr) -> Seq<(Group, bool)> {
     match i {
         Instr::Call { args, .. } => arg_groups(ss, args),
         Instr::Invoke { clo, args, .. } => invoke_groups(ss, clo, args),
+        Instr::CallClo { args, clos, .. } => hcall_groups(ss, args, clos),
         Instr::Write { src, .. } => seq![(ss.vars[src], true)],
         _ => seq![],
     }
@@ -156,6 +157,7 @@ pub open spec fn writes(s: DState, i: Instr, a: Addr) -> bool {
         Instr::Write { src, .. } => a == s.vars[src].addr,
         Instr::Call { args, .. } => footprint(s.heap, arg_ptrs(s, args), a),
         Instr::Invoke { clo, args, .. } => footprint(s.heap, invoke_ptrs(s, clo, args), a),
+        Instr::CallClo { args, clos, .. } => footprint(s.heap, hcall_ptrs(s, args, clos), a),
         _ => false,
     }
 }
@@ -194,6 +196,10 @@ pub proof fn lemma_step_locals(s: DState, i: Instr, s2: DState)
             let s1 = consume(s, clo, once);
             let ps = invoke_ptrs(s, clo, args);
             let (h2, n2) = choose|h2: Heap, n2: Stamp| #[trigger] callee_effect(s1, ps, h2, n2) && call_result(s1, ps, ret, h2, n2, s2);
+        },
+        Instr::CallClo { args, clos, ret } => {
+            let ps = hcall_ptrs(s, args, clos);
+            let (h2, n2) = choose|h2: Heap, n2: Stamp| #[trigger] callee_effect(s, ps, h2, n2) && call_result(s, ps, ret, h2, n2, s2);
         },
         _ => {},
     }
@@ -245,7 +251,7 @@ pub proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
     requires
         inv(s, ss),
         instr_ok(ss, i),
-        i is Call || i is Invoke || i is Write,
+        i is Call || i is Invoke || i is CallClo || i is Write,
     ensures
         args_ok(
             s,
@@ -253,6 +259,7 @@ pub proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
             match i {
                 Instr::Call { args, .. } => arg_ptrs(s, args),
                 Instr::Invoke { clo, args, .. } => invoke_ptrs(s, clo, args),
+                Instr::CallClo { args, clos, .. } => hcall_ptrs(s, args, clos),
                 Instr::Write { src, .. } => seq![(s.vars[src], true)],
                 _ => seq![],
             },
@@ -265,6 +272,11 @@ pub proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
         Instr::Invoke { clo, args, .. } => {
             lemma_args_ok_vars(s, ss, args);
             lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), ss.clos[clo], s.clos[clo]);
+        },
+        Instr::CallClo { args, clos, .. } => {
+            lemma_args_ok_vars(s, ss, args);
+            lemma_args_ok_clos(s, ss, clos);
+            lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), cat_clos(ss.clos, clos), cat_clos(s.clos, clos));
         },
         Instr::Write { src, .. } => {
             assert(ref_ok(s, ss.vars[src], src));
@@ -328,6 +340,7 @@ pub proof fn lemma_race_free(s: DState, ss: SState, i: Instr, so: DState, sso: S
             let ps = match i {
                 Instr::Call { args, .. } => arg_ptrs(s, args),
                 Instr::Invoke { clo, args, .. } => invoke_ptrs(s, clo, args),
+                Instr::CallClo { args, clos, .. } => hcall_ptrs(s, args, clos),
                 Instr::Write { src, .. } => seq![(s.vars[src], true)],
                 _ => seq![],
             };
@@ -398,7 +411,7 @@ proof fn lemma_other_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: D
         inv(s, ss),
         instr_ok(ss, i),
         step(s, i, s2),
-        i is Call || i is Invoke,
+        i is Call || i is Invoke || i is CallClo,
         s.heap == so.heap,
         s.locals == so.locals,
         sep_at(ss, i, sso),
@@ -430,6 +443,15 @@ proof fn lemma_other_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: D
             lemma_not_killed(ss, i, gs, sso, g);
             lemma_ptr_survives(s1, gs, ps, h2, n2, g, p);
             lemma_ptr_ok_transfer(DState { heap: h2, next_stamp: n2, ..s1 }, so2, g, p);
+        },
+        Instr::CallClo { args, clos, ret } => {
+            let gs = hcall_groups(ss, args, clos);
+            let ps = hcall_ptrs(s, args, clos);
+            let (h2, n2) = choose|h2: Heap, n2: Stamp|
+                #[trigger] callee_effect(s, ps, h2, n2) && call_result(s, ps, ret, h2, n2, s2);
+            lemma_not_killed(ss, i, gs, sso, g);
+            lemma_ptr_survives(s, gs, ps, h2, n2, g, p);
+            lemma_ptr_ok_transfer(DState { heap: h2, next_stamp: n2, ..s }, so2, g, p);
         },
         _ => {},
     }
@@ -469,6 +491,9 @@ proof fn lemma_other_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState
             lemma_other_ptr_call(s, ss, i, s2, so, sso, g, p);
         },
         Instr::Invoke { .. } => {
+            lemma_other_ptr_call(s, ss, i, s2, so, sso, g, p);
+        },
+        Instr::CallClo { .. } => {
             lemma_other_ptr_call(s, ss, i, s2, so, sso, g, p);
         },
         _ => {

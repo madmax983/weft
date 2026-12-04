@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 25 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 661 verified, 0 errors
+verification results:: 713 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
@@ -31,7 +31,9 @@ modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 records) adds six, to 486: `fork_multi`, `consume_or_fault`, `fork_linked`,
 `consume_fault_linked` and the examples `ex_multi_fork_resume`, `ex_fork_once_dup` and
 `ex_consume_after_abort`. The counts of `lifecycle`, `lifecycle_link` and `examples` are
-from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. The per-module counts of `tasks` and `window` are not recorded. Track P gap 6 adds `w0301` and `w0301_link`, to 661.
+from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. Track P gap 6 adds `w0301` and `w0301_link`, to 661. Track P stage P8 adds
+the closure values (`clo_link`, and the closure instructions and kinds of
+`ir_embed`), to 713. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -44,7 +46,7 @@ from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P
 | `ir_wf` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 1: the IR edge rules V1, V2, V3, V7; `weft_ir::verify` calls them) |
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
-| `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet) |
+| `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
 | `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
@@ -52,7 +54,8 @@ from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
-| `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
+| `clo_link` | 17 | L2-clo: `propagate` and the B1 CFG checker with closure values (`MkClosure`, `Invoke`, `CopyClo`, `CallClo`), with `Alloc` and `Free` (track P stage P8) |
+| `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-clo as lemmas |
 | `w0301_link` | in the total | L2-gen: the spec `invalidated_at` of the verified gen sets is the `invalidated_at` of L2 on B1 facts |
 | `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
 | `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
@@ -244,6 +247,37 @@ static groups marks `v` invalid.
   node and `rebound_at` at the next node). Thus sema CFGs do not have this
   shape.
 
+## L2-clo. Dataflow with closure values (`src/clo_link.rs`)
+
+Track P stage P8 (`docs/ir.md` 9.2). The B1 model has B2+ (`CopyClo` and
+`CallClo`, `proofs/borrowing/README.md`). The checker treats a closure value
+as a holder of references: it points into each captured group. So it runs
+W0301 for each closure value `c` too, with the same `propagate`:
+
+| Checker fact | Link definition |
+| --- | --- |
+| `invalidated_at(c, n)` | `cinvalidated_at`: the node invalidates one of the captured groups of `c` (rule 3 at a call, an invoke or a call with closure arguments, or a free of its root) |
+| `rebound_at(c, n)` | `cbinds`: a `MkClosure` or a `CopyClo` into `c` |
+| `uses(c, n)` | `cuses`: an `Invoke` of `c`, a `CallClo` that passes `c`, a `CopyClo` from `c` |
+
+For a reference, `invalidated_at_c` adds the captured groups of the invoked
+closure value or of the closure arguments to the argument list of the call
+(`call_sgroups`: an invoke is a call, B2), and `uses_c` adds the captured
+references of a `MkClosure` and the explicit arguments of an `Invoke` and a
+`CallClo`. The static captured groups are a map `cg`; `instr_groups_ok_c`
+needs `cg[clo]` to be the groups of the captured references of each
+`MkClosure` into `clo`, the same groups for a `CopyClo`, no result for an
+`Invoke` and a `CallClo` (the two-node call), and an `Invoke` that is not
+one-shot. A `Call` can have a result (gap 2). The `gen` of a reference is
+masked by its bindings (`gen_seq_c`, as `lfp_e` of L2), so a call can
+invalidate and bind the same variable. `cunb` is the `unb` of the closure
+values (`cbound_before_use`).
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_lfp_annotation_checks_c` | The annotation that holds each reference and each closure value exactly outside its fixpoint and its `unb`, with the locals `ls`, passes `cfg_check`. |
+| `thm_w0301_no_ub_c` | With `cfg_soundness`: if W0301 accepts each reference and each closure value, no run that follows the CFG edges has UB (an invoke of a closure value whose capture is dead, a closure argument with a dead capture). |
+
 ## L2-IR. The embedding of the reference facts (`src/embed_link.rs`)
 
 Track P stage P4 part 1 (`docs/plan/p4-l2ir.md`, `docs/ir.md` 9.1).
@@ -278,6 +312,27 @@ unbound there.
 | `lemma_hid_not_in_lfp` | The hidden variable of a call result is not in the checker fixpoint. |
 | `thm_w0301_no_ub_e` (`dataflow_link`) | L2 with the fixpoint `lfp_e`, whose gen is masked by the bindings, so a node can invalidate and bind one variable (a `Call` with a result). |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
+
+Track P stage P8 adds closure values to the mirror. `EmbedBody::clos` gives
+the kind of each variable: `None` for a reference, and `Some(caps)` for a
+closure value whose captured references are the reference variables `caps`
+with their `is_mut` flags. The mirror has `MkClosure`, `CopyClo`, `Invoke`
+and `CallClo`; `embed` maps them to the B1 instructions (an `Invoke` with no
+result, not one-shot). The check needs: each reference operand is a
+reference and each closure operand a closure value (`spec_kinds_ok`), a
+`MkClosure` and a `CopyClo` give the captured references of the closure value
+that they bind, each captured reference is a reference of the body
+(`spec_clos_shape`), and the checker invalidates each closure value with a
+captured group that the node invalidates (`spec_invalidates`). The arguments
+of a call of the mirror are `spec_eff_args`: the explicit arguments, then the
+captured references of the invoked closure value or of the closure
+arguments. `lemma_sgroups` proves that these are the groups of the B1 call,
+and `lemma_embed_clfp` that the B1 fixpoint of a closure value is inside the
+checker fixpoint of the mirror (or `unb`). `thm_ir_w0301_no_ub` now uses
+`thm_w0301_no_ub_c` (in place of `thm_w0301_no_ub_e`): its reference
+fixpoint is masked by the bindings too, so it covers a `CallRet` and its
+hidden variable. A closure value that is a parameter is bound in
+`embed_ss0` with its captured groups.
 
 The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror` (now `mirrors`).
 It builds the mirror of a component from the IR statement of each node that
@@ -560,8 +615,8 @@ access rule `w0405` holds.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 73 mutations make
-`verify.sh` fail. For 27 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 78 mutations make
+`verify.sh` fail. For 30 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -592,7 +647,7 @@ that postcondition.
 | m7 | Model: only `Kid` steps are unstable. | yes | `borrowing layout_examples.rs`, `borrowing layout_proof.rs`, `examples.rs`, `places_link.rs` |
 | d1 | Spec only: the fixpoint does not enter a kill node (`spec_closed`). | no | `weft-verified dataflow.rs` |
 | d2 | Spec only: `spec_closed` has no propagation rule. | no | `weft-verified dataflow.rs` |
-| d3 | `propagate` and `spec_edge` follow only the first successor (spec and exec). | yes | `dataflow_link.rs` |
+| d3 | `propagate` and `spec_edge` follow only the first successor (spec and exec). | no | `weft-verified window.rs`, `dataflow_link.rs` |
 | d4 | Model: the B1 `killed` also kills through shared arguments. | yes | `dataflow_link.rs` |
 | d5 | Model: `strict_child` also holds for the group itself. | yes | `dataflow_link.rs`, `examples.rs` |
 | l1 | A dropped `multi` continuation can resume (spec and exec). | yes | `lifecycle_link.rs` |
@@ -638,6 +693,11 @@ that postcondition.
 | r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
 | r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
 | r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |
+| v1 | `gen_missing` does not check the closure values whose captured groups a node invalidates (exec only). | no | `weft-verified ir_embed.rs` |
+| v2 | `spec_eff_args` drops the captured references of an invoked closure value (spec and exec). | yes | `embed_link.rs` |
+| v3 | L2-clo: an `Invoke` passes no captured groups (`call_sgroups`). | yes | `clo_link.rs`, `embed_link.rs` |
+| v4 | L2-clo: a `Free` does not invalidate a closure value with a captured group of its root. | yes | `clo_link.rs`, `embed_link.rs` |
+| v5 | `spec_kinds_ok` drops the rule that a `MkClosure` gives the captured references of its closure value (spec and exec). | yes | `embed_link.rs` |
 | n1 | W0405 does not check a write of the task against a read of the node (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
 | n2 | W0405 does not check a mutation of the node against a read of the task (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
 | n3 | `task_conflicts` checks only the nodes where the task is not active (exec only). | no | `weft-verified task_conflict.rs` |
@@ -700,9 +760,14 @@ that postcondition.
 * A reference with more than one place. The checker allows a list of places
   per reference. The B1 model has one group per reference.
 * Stability that does not come from the type.
-* Closures, handlers and continuations in the dataflow link. Soundness
-  (`thm_lfp_annotation_checks`) excludes `MkClosure` and `Invoke`. The
-  `gen` of the link has no effect footprints (`performs_at`, `footprint`).
+* Closures, handlers and continuations in the dataflow link. L2
+  (`thm_lfp_annotation_checks`) excludes `MkClosure` and `Invoke`; L2-clo
+  (`thm_lfp_annotation_checks_c`, track P stage P8) covers them, and copies
+  and call arguments of closure values, but not a one-shot `Invoke` (a
+  `resume`), an `Invoke` or a `CallClo` with a result, or a closure value that
+  is stored, captured or returned. The `gen` of the link has no effect
+  footprints (`performs_at`, `footprint`): the glue gives the effects of a
+  run as the mutable arguments of its node.
 * `spec_overlaps` and `spec_within` (W0405 and signature cover). The link has
   no model predicate for them.
 * The other analyses that use `propagate`: moves, linear liveness, `multi`.
