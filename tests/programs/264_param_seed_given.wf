@@ -1,0 +1,51 @@
+// Issue #169. A closure that runs its parameter at one call keeps its
+// parameter seeds:
+// - when a `handle Async` of a caller is in effect at the run (a clause of
+//   a caller cannot give a new value to a local of the maker);
+// - when its body gives a closure that it makes to an item that runs it and
+//   keeps it nowhere.
+
+fn work_bad() / async {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }   //~ W0301 old:
+    k(h)   //~ old: W0405 W0403
+}
+
+fn work_ok() / async {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(h)
+}
+
+fn caller_handler_bad() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in { work_bad() }
+}
+
+fn caller_handler_ok() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in { work_ok() }
+}
+
+fn run1(g: fn()) { g() }
+
+fn item_arg_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); run1(g); print(r) }   //~ W0301 old:
+    k(h)
+}
+
+fn item_arg_ok() {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); run1(g); print(r) }
+    k(h)
+}
+
+fn main() / async {
+    caller_handler_ok()
+    item_arg_ok()
+}

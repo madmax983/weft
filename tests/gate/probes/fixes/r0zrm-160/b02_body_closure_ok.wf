@@ -1,0 +1,7 @@
+// Clean twin of b02: the run of `f` reads `v` only.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); g(); print(r) }
+    k(h)
+}

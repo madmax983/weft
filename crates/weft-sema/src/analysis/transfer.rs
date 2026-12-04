@@ -5105,14 +5105,119 @@ fn seed_fn(cx: &Cx<'_>, f: &FnVal) -> bool {
     }
 }
 
-/// True if a `handle` of program `p` serves `Async` (stage HELD-NESTED):
-/// then a clause of a user can run where a body performs `Async`.
-fn async_handled(p: &weft_ir::Program, tys: &TyTable) -> bool {
-    p.handlers.iter().any(|h| {
+/// True if a `handle` of program `p` that serves `Async` can be in effect
+/// while body `at` runs (stage HELD-NESTED, issue #160): then a clause of a
+/// user can run where a body performs `Async`.
+///
+/// A handler is in effect only in the run of its handled body. So the test
+/// finds the bodies that can run inside a handled body of `Async`: the
+/// bodies inside it, the function bodies that it calls, and (to be safe)
+/// each function and closure body where it runs a function value or starts a
+/// task, and each clause where it performs. It follows these bodies in the
+/// same way. A handler in another function that never runs `at` does not
+/// count. An `on abort` function runs with the root handlers only.
+///
+/// Only a handler whose `handle` is in the function of `at` counts (issue
+/// #169). The risk is a clause that gives a new value to a local of that
+/// function (a capture of the closure) while the closure runs. A clause names
+/// only the locals of the function of its `handle`, so a clause of a caller
+/// cannot do this. The facts of the maker do not have the changes of such a
+/// clause with or without the seed.
+fn async_handled_at(p: &weft_ir::Program, tys: &TyTable, at: BodyId) -> bool {
+    let serves = |h: &weft_ir::HandlerDecl| {
         tys.effects()
             .get(h.effect.index())
             .is_none_or(|e| e.identity == "Async" || e.name == "Async")
-    })
+    };
+    let home = fn_root(p, at);
+    let mut work: Vec<BodyId> = p
+        .handlers
+        .iter()
+        .filter(|h| serves(h) && fn_root(p, h.site) == home)
+        .map(|h| h.handled)
+        .collect();
+    if work.is_empty() {
+        return false;
+    }
+    let id = |i: usize| BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+    // The bodies that a function value or a task can run.
+    let values: Vec<BodyId> = p
+        .bodies
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| {
+            matches!(
+                b.kind,
+                weft_ir::BodyKind::Fn(_) | weft_ir::BodyKind::Closure(_)
+            )
+        })
+        .map(|(i, _)| id(i))
+        .collect();
+    let clauses: Vec<BodyId> = p
+        .handlers
+        .iter()
+        .flat_map(|h| h.clauses.iter().map(|&(_, b)| b))
+        .collect();
+    let mut under: BTreeSet<BodyId> = BTreeSet::new();
+    while let Some(b) = work.pop() {
+        if !under.insert(b) {
+            continue;
+        }
+        if b == at {
+            return true;
+        }
+        work.extend(crate::factgen::instantiate::inner_bodies(p, b));
+        let Some(body) = p.body(b) else {
+            continue;
+        };
+        for blk in &body.blocks {
+            match &blk.term.kind {
+                TermKind::Call {
+                    callee: weft_ir::Callee::Fn(f, _),
+                    ..
+                } => {
+                    if let Some(fb) = p.fns.get(f.index()).and_then(|d| d.body) {
+                        work.push(fb);
+                    }
+                }
+                TermKind::Call { .. } | TermKind::Spawn { .. } | TermKind::Fork { .. } => {
+                    work.extend(values.iter().copied());
+                }
+                TermKind::Perform { .. } => work.extend(clauses.iter().copied()),
+                _ => {}
+            }
+        }
+    }
+    under.contains(&at)
+}
+
+/// True if a function with summary `s` keeps no function value that a caller
+/// gives it (issue #169): it gives back no function value, puts none behind
+/// a reference or into a capture, stores no argument behind a reference,
+/// starts no task in a scope of a caller, gives no value to code of a caller
+/// (`Run::via`), and runs no code that it does not know. Then a closure
+/// that it gets runs only while the call runs.
+fn keeps_nowhere(s: &super::summary::Summary) -> bool {
+    s.ret.fns.is_empty()
+        && s.put_fns.is_empty()
+        && s.stores.is_empty()
+        && s.tasks.is_empty()
+        && !s.unknown_runs
+        && s.runs.iter().all(|r| r.via.is_empty())
+}
+
+/// The top body of the lexical chain of body `b`: the body of its function
+/// (or test). A closure body, a scope body, a handled body and a clause have
+/// the body that makes them as their parent.
+fn fn_root(p: &weft_ir::Program, b: BodyId) -> BodyId {
+    let mut at = b;
+    for _ in 0..p.bodies.len() {
+        match p.body(at).and_then(|x| x.parent) {
+            Some(q) => at = q,
+            None => break,
+        }
+    }
+    at
 }
 
 /// S-via (stage RCODE-P1): for each run of `runs` that gives its value to
@@ -8229,7 +8334,14 @@ fn apply_value_at(
             let quiet = summary.performs.is_empty()
                 || (summary.tasks.is_empty()
                     && summary.performs.iter().all(|pf| pf.effect == "Async")
-                    && !async_handled(cx.p, cx.tys));
+                    && !async_handled_at(cx.p, cx.tys, body));
+            // Issue #169: each function item that gets a closure that the
+            // body makes keeps the value nowhere, so the closure runs only
+            // in the run of this closure.
+            let kept = cx.hx.seed_given.get(c).is_some_and(|g| {
+                g.iter()
+                    .any(|&(f, _)| cx.sums.get(f).map_or(true, |s| !keeps_nowhere(s)))
+            });
             // The parameters whose seed has each function value of the
             // argument of this node (stage ALIASRUN). The facts of the body
             // run these values at the run nodes of the parameter, as they run
@@ -8240,7 +8352,7 @@ fn apply_value_at(
             // the caller sees an alias of two parameters.
             let mut seeded: BTreeSet<u32> = BTreeSet::new();
             if let (false, Given::Args(args), true) =
-                (made, given, quiet && cx.hx.seed_ok.0.contains(c))
+                (made, given, quiet && !kept && cx.hx.seed_ok.0.contains(c))
             {
                 for (k, a) in args.iter().enumerate() {
                     let k = u32::try_from(k).unwrap_or(u32::MAX);
