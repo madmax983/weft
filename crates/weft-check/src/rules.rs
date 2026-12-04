@@ -283,16 +283,19 @@ impl<'a> Ctx<'a> {
 
     /// `inside_stated(A, D)`: a reference into `a` is inside the stated place
     /// `d`. Below a plain place only stable steps follow. Below a wildcard
-    /// place any step can follow.
+    /// place any step can follow. The verified `places::inside_stated`
+    /// decides it on the steps (`proofs/link/src/footprint_link.rs`).
     fn inside_stated(&self, a: PlaceId, d: PlaceId) -> bool {
         let (pa, pd) = (self.f.place(a), self.f.place(d));
-        match (pd.is_wildcard(), pd.parent) {
-            (true, Some(base)) => self.within(a, base),
-            (true, None) => false,
-            (false, _) => {
-                self.within(a, d) && pa.steps.iter().skip(pd.steps.len()).all(|s| !s.unstable)
-            }
-        }
+        let wild = pd.is_wildcard();
+        let base = pd.parent.filter(|_| wild);
+        self.same_root(a, base.unwrap_or(d))
+            && places::inside_stated(
+                &pa.steps,
+                &pd.steps,
+                wild,
+                base.map(|b| self.f.place(b).steps.as_slice()),
+            )
     }
 
     /// Finds the targets that a gen node reaches, where `kill` has the kill
