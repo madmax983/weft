@@ -112,6 +112,18 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
     };
     for node in &mut m.nodes {
+        // B1+: a `Free` invalidates each reference into its root.
+        if let EmbedInstr::Free { x } = node.instr {
+            let hit = node
+                .gen
+                .iter()
+                .position(|&v| groups.get(v).is_some_and(|g| g.root == x));
+            if let Some(i) = hit {
+                node.gen.remove(i);
+                return true;
+            }
+            continue;
+        }
         let EmbedInstr::Call { args } = &node.instr else {
             continue;
         };
@@ -124,6 +136,22 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         if let Some(i) = hit {
             node.gen.remove(i);
             return true;
+        }
+    }
+    false
+}
+
+/// B1+: a local that still exists after its `Free` (the locals of a
+/// successor are wrong).
+fn keep_a_freed_local(m: &mut EmbedBody) -> bool {
+    for n in 0..m.nodes.len() {
+        if let EmbedInstr::Free { x } = m.nodes[n].instr {
+            if let Some(&s) = m.nodes[n].succs.first() {
+                if let Some(cell) = m.live.get_mut(s).and_then(|row| row.get_mut(x)) {
+                    *cell = true;
+                    return true;
+                }
+            }
         }
     }
     false
@@ -146,7 +174,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let mut failures = Vec::new();
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    // (bodies with a `Free`, with a `Free` of a borrowed root), and the
+    // freed locals that the mutation keeps (made, caught).
+    let (mut frees, mut kept) = ((0usize, 0usize), (0usize, 0usize));
     for path in paths {
+        if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
+            continue;
+        }
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
             .file_name()
@@ -181,6 +215,9 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 let m = match &one.mirror {
                     Err(why) => {
                         whole = false;
+                        if std::env::var("EMBED_WHY").is_ok_and(|w| w == *why) {
+                            eprintln!("why: {name} `{}` body {k}", comp.facts.name);
+                        }
                         *reasons.entry(why).or_default() += 1;
                         continue;
                     }
@@ -195,6 +232,16 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                         .skip(1)
                         .any(|d| d.kill.iter().any(|&v| bound(&d.instr) != Some(v))),
                 );
+                let freed: Vec<usize> = m
+                    .nodes
+                    .iter()
+                    .filter_map(|d| match d.instr {
+                        EmbedInstr::Free { x } => Some(x),
+                        _ => None,
+                    })
+                    .collect();
+                frees.0 += usize::from(!freed.is_empty());
+                frees.1 += usize::from(m.groups.iter().any(|g| freed.contains(&g.root)));
                 let errs = embed_errors(m);
                 if !errs.is_empty() {
                     failures.push(format!("{name}: `{}` body {k}: {errs:?}", comp.facts.name));
@@ -218,6 +265,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     used.1 += usize::from(!embed_errors(&m).is_empty());
                 }
                 let mut m = again();
+                if keep_a_freed_local(&mut m) {
+                    kept.0 += 1;
+                    kept.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
                 if drop_a_needed_gen(&mut m) {
                     gens.0 += 1;
                     gens.1 += usize::from(!embed_errors(&m).is_empty());
@@ -231,13 +283,23 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
          clause bodies, {with_refs} with references, {with_ends} with the end of a version)",
         bodies.1, bodies.0
     );
+    eprintln!(
+        "B1+: {} bodies with a free, {} with a free of a borrowed root",
+        frees.0, frees.1
+    );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
     }
     eprintln!(
-        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped invalidations",
-        killed.1, killed.0, used.1, used.0, gens.1, gens.0
+        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped \
+         invalidations, {} of {} kept freed locals",
+        killed.1, killed.0, used.1, used.0, gens.1, gens.0, kept.1, kept.0
     );
+    assert_eq!(
+        kept.0, kept.1,
+        "a kept freed local that the check does not see"
+    );
+    assert!(kept.0 > 100, "too few frees");
     assert_eq!(
         killed.0, killed.1,
         "a false end that the check does not see"
