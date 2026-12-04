@@ -1,0 +1,15 @@
+// Issue #173: the item gives the closure back and also stores it in a
+// vector of the caller, so the closure does not stay in the run of `k`.
+// A later run of the stored closure pushes to `v` while `r` points into `v`.
+fn keep(g: fn(), s: &Vec<fn()>) -> fn() / mut(s) { s.push(g); g }
+fn main() {
+    let v = [1, 2, 3]
+    let fs: Vec<fn()> = []
+    let h = || v.push(2)
+    let k = |f: fn()| { let g = || f(); let g2 = keep(g, &fs); g2() }
+    k(h)
+    let r = &v[0]
+    let s0 = fs[0]
+    s0()
+    print(r)
+}

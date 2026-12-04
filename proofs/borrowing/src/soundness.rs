@@ -400,6 +400,105 @@ pub proof fn lemma_ptr_survives(
     assert(live(sm, p));
 }
 
+/// A route that resolves splits at each point: the first part resolves too.
+pub proof fn lemma_resolve_split(h: Heap, a: Addr, r1: Route, r2: Route, c: Addr) -> (b: Addr)
+    requires
+        resolve(h, a, r1 + r2) == Some(c),
+    ensures
+        resolve(h, a, r1) == Some(b),
+        resolve(h, b, r2) == Some(c),
+    decreases r2.len(),
+{
+    if r2.len() == 0 {
+        assert(r1 + r2 =~= r1);
+        c
+    } else {
+        let r2p = r2.drop_last();
+        let st = r2.last();
+        assert(r1 + r2 =~= (r1 + r2p).push(st));
+        assert(r2 =~= r2p.push(st));
+        lemma_resolve_push(h, a, r1 + r2p, st);
+        let m = resolve(h, a, r1 + r2p)->0;
+        let b = lemma_resolve_split(h, a, r1, r2p, m);
+        lemma_resolve_push(h, b, r2p, st);
+        b
+    }
+}
+
+/// Two routes of the same length that end at one allocation are the same
+/// route from the same start (each allocation has at most one owner).
+pub proof fn lemma_resolve_same_end(h: Heap, a: Addr, b: Addr, r1: Route, r2: Route, c: Addr)
+    requires
+        unique_owners(h),
+        r1.len() == r2.len(),
+        resolve(h, a, r1) == Some(c),
+        resolve(h, b, r2) == Some(c),
+    ensures
+        a == b,
+        r1 == r2,
+    decreases r1.len(),
+{
+    if r1.len() > 0 {
+        let b1 = lemma_resolve_owner(h, a, r1, c);
+        let b2 = lemma_resolve_owner(h, b, r2, c);
+        assert(b1 == b2 && r1.last().1 == r2.last().1);
+        lemma_resolve_same_end(h, a, b, r1.drop_last(), r2.drop_last(), b1);
+        assert(r1 =~= r1.drop_last().push(r1.last()));
+        assert(r2 =~= r2.drop_last().push(r2.last()));
+    }
+}
+
+/// **The `in` form.** The anchor of a returned reference (`up` steps above
+/// the argument) is in the anchor group, and the call does not kill that
+/// group (`ret_ok`). So the route from the root to the anchor survives the
+/// effect of the callee, also when the callee frees the argument below the
+/// anchor. The result is the route `r1` from the root of the argument group
+/// to the anchor, with the labels of the anchor group.
+pub proof fn lemma_anchor_survives(
+    s: DState,
+    gs: Seq<(Group, bool)>,
+    ps: Seq<(Ptr, bool)>,
+    rt: Ret,
+    h2: Heap,
+    n2: Stamp,
+    anc: Addr,
+    down: Route,
+) -> (r1: Route)
+    requires
+        wf(s),
+        args_ok(s, gs, ps),
+        ret_ok(gs, Some(rt)),
+        callee_effect(s, ps, h2, n2),
+        anchored(s.heap, anc, down, ps[rt.arg as int].0.addr, rt.up),
+    ensures
+        resolve(h2, s.locals[gs[rt.arg as int].0.root], r1) == Some(anc),
+        labels(r1) + labels(down) == gs[rt.arg as int].0.path,
+{
+    let pw = ps[rt.arg as int].0;
+    let aw = pw.addr;
+    let gw = gs[rt.arg as int].0;
+    let ga = anchor_group(gw, rt.up);
+    assert(ptr_ok(s, gw, pw));
+    let root = s.locals[gw.root];
+    let rw = choose|r: Route| labels(r) == gw.path && #[trigger] resolve(s.heap, root, r) == Some(aw);
+    assert(rw.len() == labels(rw).len());
+    let cut = rw.len() - rt.up;
+    let r1 = rw.subrange(0, cut);
+    let r2 = rw.subrange(cut, rw.len() as int);
+    assert(rw =~= r1 + r2);
+    let b = lemma_resolve_split(s.heap, root, r1, r2, aw);
+    lemma_resolve_same_end(s.heap, b, anc, r2, down, aw);
+    lemma_labels_concat(r1, r2);
+    assert(labels(r1) =~= ga.path);
+    lemma_resolve_in_heap_s(s, root, r1, anc);
+    let pa = ptr_to(s.heap, anc);
+    assert(resolve(s.heap, s.locals[ga.root], r1) == Some(pa.addr));
+    assert(ptr_ok(s, ga, pa));
+    lemma_ptr_not_below(s, gs, ps, ga, pa);
+    lemma_route_preserved(s, ps, h2, n2, root, r1, anc);
+    r1
+}
+
 /// Preservation for a call with any argument pointers `ps` that match the
 /// groups `gs`. Plain calls and invokes are both instances.
 pub proof fn lemma_preserve_call_ptrs(
@@ -442,27 +541,27 @@ pub proof fn lemma_preserve_call_ptrs(
             assert(ss2.vars == sv);
         },
         Some(rt) => {
-            let route = choose|route: Route|
+            let (anc, down, route) = choose|anc: Addr, down: Route, route: Route|
+                #![trigger anchored(s.heap, anc, down, ps[rt.arg as int].0.addr, rt.up), resolve(h2, anc, route)]
                 {
-                    let res = #[trigger] resolve(h2, ps[rt.arg as int].0.addr, route);
-                    &&& labels(route) == rt.path
+                    let res = resolve(h2, anc, route);
+                    &&& anchored(s.heap, anc, down, ps[rt.arg as int].0.addr, rt.up)
+                    &&& labels(route) == labels(down) + rt.path
                     &&& res is Some
                     &&& h2.contains_key(res->0)
                     &&& s2 == DState { heap: h2, vars: s.vars.insert(rt.dst, ptr_to(h2, res->0)), next_stamp: n2, ..s }
                 };
-            let pw = ps[rt.arg as int].0;
-            let aw = pw.addr;
-            let c = resolve(h2, aw, route)->0;
+            let c = resolve(h2, anc, route)->0;
             let gw = gs[rt.arg as int].0;
-            // the argument the result is derived from survives the call
-            lemma_ptr_survives(s, gs, ps, h2, n2, gw, pw);
-            let rw = choose|r: Route|
-                labels(r) == gw.path && #[trigger] resolve(h2, s.locals[gw.root], r) == Some(aw);
-            lemma_resolve_concat(h2, s.locals[gw.root], rw, route, aw);
-            lemma_labels_concat(rw, route);
+            // the anchor of the result survives the call
+            let r1 = lemma_anchor_survives(s, gs, ps, rt, h2, n2, anc, down);
+            let root = s.locals[gw.root];
+            lemma_resolve_concat(h2, root, r1, route, anc);
+            lemma_labels_concat(r1, route);
             let gd = Group { root: gw.root, path: gw.path + rt.path };
+            assert(labels(r1 + route) =~= gd.path);
             assert(ss2.vars == sv.insert(rt.dst, gd));
-            assert(resolve(s2.heap, s2.locals[gd.root], rw + route) == Some(s2.vars[rt.dst].addr));
+            assert(resolve(s2.heap, s2.locals[gd.root], r1 + route) == Some(s2.vars[rt.dst].addr));
             assert(ref_ok(s2, gd, rt.dst));
             assert forall|v: Var| #[trigger] ss2.vars.contains_key(v) implies ref_ok(s2, ss2.vars[v], v) by {
                 if v != rt.dst {
@@ -474,6 +573,208 @@ pub proof fn lemma_preserve_call_ptrs(
             }
             lemma_wf_transfer(sm, s2);
         },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// B1+: Alloc and Free
+// ---------------------------------------------------------------------------
+
+/// Removing an allocation that no allocation owns keeps each route from
+/// another start.
+pub proof fn lemma_resolve_remove(h: Heap, a: Addr, start: Addr, r: Route)
+    requires
+        unowned(h, a),
+        start != a,
+    ensures
+        resolve(h.remove(a), start, r) == resolve(h, start, r),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let rp = r.drop_last();
+        lemma_resolve_remove(h, a, start, rp);
+        if let Some(b) = resolve(h, start, rp) {
+            if b == a && rp.len() > 0 {
+                let o = lemma_resolve_owner(h, start, rp, b);
+                assert(owns(h, o, rp.last().1 as int, a));
+            }
+        }
+    }
+}
+
+/// Adding an allocation at a free address keeps each route from an
+/// allocation of a well-formed heap.
+pub proof fn lemma_resolve_insert(s: DState, a: Addr, o: Obj, start: Addr, r: Route)
+    requires
+        wf(s),
+        !s.heap.contains_key(a),
+        s.heap.contains_key(start),
+    ensures
+        resolve(s.heap.insert(a, o), start, r) == resolve(s.heap, start, r),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let rp = r.drop_last();
+        lemma_resolve_insert(s, a, o, start, rp);
+        if let Some(b) = resolve(s.heap, start, rp) {
+            lemma_resolve_in_heap_s(s, start, rp, b);
+        }
+    }
+}
+
+/// A route from an allocation in a well-formed heap ends at an allocation.
+pub proof fn lemma_resolve_in_heap_s(s: DState, a: Addr, r: Route, c: Addr)
+    requires
+        wf(s),
+        s.heap.contains_key(a),
+        resolve(s.heap, a, r) == Some(c),
+    ensures
+        s.heap.contains_key(c),
+{
+    if r.len() > 0 {
+        let b = lemma_resolve_owner(s.heap, a, r, c);
+        assert(s.heap.contains_key(s.heap[b].kids[r.last().1 as int].1));
+    }
+}
+
+/// A pointer of a group whose root is not `x` stays valid when `x` and its
+/// root allocation go away.
+pub proof fn lemma_ptr_ok_drop(s: DState, x: Local, g: Group, p: Ptr)
+    requires
+        wf(s),
+        s.locals.contains_key(x),
+        ptr_ok(s, g, p),
+        g.root != x,
+    ensures
+        ptr_ok(drop_local(s, x), g, p),
+{
+    let a = s.locals[x];
+    let s2 = drop_local(s, x);
+    let start = s.locals[g.root];
+    let r = choose|r: Route| labels(r) == g.path && #[trigger] resolve(s.heap, start, r) == Some(p.addr);
+    assert(start != a);
+    lemma_resolve_remove(s.heap, a, start, r);
+    assert(s2.locals[g.root] == start);
+    assert(resolve(s2.heap, s2.locals[g.root], r) == Some(p.addr));
+    if p.addr == a {
+        if r.len() == 0 {
+            assert(start == a);
+        } else {
+            let o = lemma_resolve_owner(s.heap, start, r, p.addr);
+            assert(owns(s.heap, o, r.last().1 as int, a));
+        }
+    }
+}
+
+/// Preservation for `Free { x }`.
+pub proof fn lemma_preserve_free(s: DState, ss: SState, x: Local, s2: DState)
+    requires
+        inv(s, ss),
+        ss.locals.contains(x),
+        step(s, Instr::Free { x }, s2),
+    ensures
+        inv(s2, post(ss, Instr::Free { x })),
+{
+    let a = s.locals[x];
+    let ps = free_ptrs(s, x);
+    let g = root_group(x);
+    let gs = seq![(g, true)];
+    assert(resolve(s.heap, s.locals[g.root], Seq::<Step>::empty()) == Some(a));
+    assert(labels(Seq::<Step>::empty()) =~= g.path);
+    assert(ptr_ok(s, g, ps[0].0));
+    assert(args_ok(s, gs, ps));
+    assert(ret_ok(gs, None));
+    let sm = choose|sm: DState| #[trigger] call_step(s, ps, None, sm) && s2 == drop_local(sm, x);
+    lemma_preserve_call_ptrs(s, ss, gs, ps, None, sm);
+    let ss1 = post_call(ss, gs, None);
+    assert(inv(sm, ss1));
+    assert(sm.locals == s.locals);
+    let ssf = post_free(ss, x);
+    assert(post(ss, Instr::Free { x }) == ssf);
+    // wf after the root goes away
+    let h = sm.heap;
+    let h2 = s2.heap;
+    assert(unowned(h, a));
+    assert forall|b: Addr, i: int, c: Addr| #[trigger] owns(h2, b, i, c) implies owns(h, b, i, c) by {}
+    assert forall|b: Addr, i: int| h2.contains_key(b) && 0 <= i < h2[b].kids.len() implies h2.contains_key(
+        #[trigger] h2[b].kids[i].1) by {
+        assert(owns(h, b, i, h[b].kids[i].1));
+    }
+    assert(wf(s2));
+    assert(ssf.locals == s2.locals.dom());
+    assert forall|v: Var| #[trigger] ssf.vars.contains_key(v) implies ref_ok(s2, ssf.vars[v], v) by {
+        assert(ss.vars.contains_key(v));
+        assert(ss.vars[v].root != x);
+        assert(!killed(gs, ss.vars[v]));
+        assert(ss1.vars.contains_key(v));
+        lemma_ptr_ok_drop(sm, x, ss.vars[v], sm.vars[v]);
+    }
+    assert forall|c: CVar| #[trigger] ssf.clos.contains_key(c) implies s2.clos.contains_key(c) && args_ok(
+        s2, ssf.clos[c], s2.clos[c]) by {
+        let cg = ss.clos[c];
+        assert(ss.clos.contains_key(c));
+        assert forall|j: int| 0 <= j < cg.len() implies !killed(gs, #[trigger] cg[j].0) by {
+            assert(cg[j].0.root != x);
+        }
+        assert(!caps_killed(gs, cg));
+        assert(ss1.clos.contains_key(c));
+        assert forall|j: int| 0 <= j < cg.len() implies cg[j].1 == s2.clos[c][j].1 && ptr_ok(s2, #[trigger] cg[j].0, s2.clos[c][j].0) by {
+            assert(ptr_ok(sm, cg[j].0, sm.clos[c][j].0));
+            assert(cg[j].0.root != x);
+            lemma_ptr_ok_drop(sm, x, cg[j].0, sm.clos[c][j].0);
+        }
+    }
+}
+
+/// Preservation for `Alloc { x }`.
+pub proof fn lemma_preserve_alloc(s: DState, ss: SState, x: Local, s2: DState)
+    requires
+        inv(s, ss),
+        !ss.locals.contains(x),
+        step(s, Instr::Alloc { x }, s2),
+    ensures
+        inv(s2, post(ss, Instr::Alloc { x })),
+{
+    let (a, o) = choose|a: Addr, o: Obj| #[trigger] fresh_obj(s, a, o) && s2 == DState {
+        heap: s.heap.insert(a, o),
+        locals: s.locals.insert(x, a),
+        next_stamp: s.next_stamp + 1,
+        ..s
+    };
+    let h = s.heap;
+    let h2 = s2.heap;
+    let ss2 = post(ss, Instr::Alloc { x });
+    assert forall|b: Addr, i: int, c: Addr| #[trigger] owns(h2, b, i, c) implies b != a && owns(h, b, i, c) by {}
+    assert forall|b: Addr, i: int| h2.contains_key(b) && 0 <= i < h2[b].kids.len() implies h2.contains_key(
+        #[trigger] h2[b].kids[i].1) by {
+        assert(b != a);
+        assert(h.contains_key(h[b].kids[i].1));
+    }
+    assert forall|b: Addr, i: int| !#[trigger] owns(h2, b, i, a) by {
+        if owns(h2, b, i, a) {
+            assert(owns(h, b, i, a));
+            assert(h.contains_key(h[b].kids[i].1));
+        }
+    }
+    assert(wf(s2));
+    assert(ss2.locals == s2.locals.dom());
+    assert forall|g: Group, p: Ptr| ptr_ok(s, g, p) implies #[trigger] ptr_ok(s2, g, p) by {
+        let start = s.locals[g.root];
+        let r = choose|r: Route| labels(r) == g.path && #[trigger] resolve(s.heap, start, r) == Some(p.addr);
+        assert(g.root != x);
+        lemma_resolve_insert(s, a, o, start, r);
+        assert(resolve(s2.heap, s2.locals[g.root], r) == Some(p.addr));
+        lemma_resolve_in_heap_s(s, start, r, p.addr);
+    }
+    assert forall|v: Var| #[trigger] ss2.vars.contains_key(v) implies ref_ok(s2, ss2.vars[v], v) by {
+        assert(ref_ok(s, ss.vars[v], v));
+    }
+    assert forall|c: CVar| #[trigger] ss2.clos.contains_key(c) implies s2.clos.contains_key(c) && args_ok(
+        s2, ss2.clos[c], s2.clos[c]) by {
+        let cg = ss.clos[c];
+        assert forall|j: int| 0 <= j < cg.len() implies cg[j].1 == s2.clos[c][j].1 && ptr_ok(s2, #[trigger] cg[j].0, s2.clos[c][j].0) by {
+            assert(ptr_ok(s, cg[j].0, s.clos[c][j].0));
+        }
     }
 }
 
@@ -617,6 +918,8 @@ pub proof fn lemma_preserve(s: DState, ss: SState, i: Instr, s2: DState)
             lemma_args_ok_transfer(s, s1, gs, ps);
             lemma_preserve_call_ptrs(s1, consume_s(ss, clo, once), gs, ps, ret, s2);
         },
+        Instr::Alloc { x } => lemma_preserve_alloc(s, ss, x, s2),
+        Instr::Free { x } => lemma_preserve_free(s, ss, x, s2),
     }
 }
 

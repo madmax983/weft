@@ -11265,14 +11265,16 @@ exactly when some changed or lent place does) state the `frees_at` and
 the facts. The link (`proofs/link/src/factgen_link.rs`, `thm_call_kernel_b1`) proves
 that the kernel facts of a B1 call (the `read` uses of the operands, `call_main` with the
 group place of each mutable argument as the part `muts`) are the `uses` and
-`invalidated_at` of L2. Verified: weft-verified 184, link 375; mutations f2 to f5. The
+`invalidated_at` of L2, and `thm_free_kernel_b1` that the free rule on the facts of
+`end` at a B1+ `Free { x }` is the L2-free `invalidated_at`. Verified: weft-verified
+195, link 416 (after P5 part 2); mutations k1 to k4. The
 facts of each `.wf` file of `tests/`, `examples/` and `crates/weft-interp/tests` are the
 same as before, in the same order. Open: σ and the summaries (the inputs of
 `call_main`) stay unverified; the `Ret` node of a call (`bind_dest`), the holders of a
 new value of a local (`Alloc`: `whole`, `part`), the moves (`moved_at`, `moved_part`)
 and the operand template around `read` stay in sema; `MkClosure` is the `read` of each
-capture and a `copy_ref` into the closure local, with no rule of its own; L2-free needs
-B1+ (P5) on `main`, and L2-clo needs P8.
+capture and a `copy_ref` into the closure local, with no rule of its own; L2-clo needs
+P8.
 
 P3 as built (parts 1 and 2): `ir_wf.rs` has the edge rules V1, V2, V3 and V7
 (`edge_errors`, result empty exactly when `spec_edges_wf`). `ir_cells.rs` has the cell
@@ -11306,6 +11308,62 @@ P4 as built (part 3, first step): reference parameters bound in the B1 start sta
 the end of a version (a checker kill that is not a binding, with `unb` from that node
 on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
+
+P4 as built (part 3, second step): each closure body and each clause body is a mirror of
+its own (an island of the facts with its own entry; the captured references are
+parameters, B2). 1525 of 2880 components in the fragment, 2984 of 4931 bodies; all pass,
+and rule 3 at a call is now exercised (72 dropped invalidations found).
+
+P5 as built (part 1, the model): B1 has `Alloc { x }` and `Free { x }`
+(`proofs/borrowing/src/model.rs`). A `Free` is the effect of a callee with the root of `x`
+as a mutable argument, then the root goes away; the checker removes `x` and kills each
+reference and closure value with root `x`. `lemma_preserve_free` and
+`lemma_preserve_alloc` keep all theorems; B4 needs task programs with no `Alloc` or
+`Free`. Borrowing 183 verified, link 365; mutation rows `b1fa`, `b1fb`. L2 still excludes
+the two instructions (`instr_groups_ok`): that is part 2 (L2-free, with the join lemma of
+the sets of locals), and the glue is part 3.
+
+P5 as built (part 2, L2-free): `dataflow_link` has `invalidated_at` for `Free` (each
+variable with root `x`), a locals annotation `ls` with `locals_ok` (each edge gives
+`next_locals` of the instruction, so the two sides of a join agree) and
+`thm_w0301_no_ub_l`, the L2 theorem with `Alloc` and `Free`. The verified mirror check
+(`weft_verified::ir_embed`) has `EmbedInstr::Alloc`/`Free`, `EmbedBody::nl`/`live`, the
+exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
+`embed_link` gives the annotation and `thm_ir_w0301_no_ub` now uses the `_l` theorem.
+The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
+`Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
+
+P5 as built (part 3, the glue): `factgen::embed` maps `Live(l)` to `Alloc` and `Dead(l)`
+(normal and cleanup paths) to `Free` of the fact root of `l`; `live_locals` computes the
+locals at each node by forward propagation from the entry (a local that no node starts
+exists at the entry). A local of a spliced body (scope or handled body) with no `Live`
+and no reference into it ends as a `Nop`. A body whose locals differ at a join is out (25
+bodies: the re-entry edge of a `multi` resume, which B1 has no instruction for). Corpus:
+1502 of 2880 components, 2959 of 4931 bodies; 1920 bodies have a `Free`, 198 free a
+borrowed root, and all pass. Mutations: 270 of 270 dropped invalidations (calls and
+frees) and 1920 of 1920 kept freed locals caught.
+
+Gap 2 as built (the call result and the `in` form of ADR 0005): `ret_ok` is no longer a
+hypothesis for a mirror. B1 anchors a returned reference: `Ret` has `up`, and the call
+resolves the result in the new heap from the ancestor `up` steps above the argument
+(`anchored`). `ret_ok` needs the anchor group (`anchor_group`) not to be killed, so a call
+can mutate `w.entities` and return a reference in `w.entities[]` that comes from `x`
+(`lemma_anchor_survives`, `lemma_resolve_same_end`; vacuity guards in
+`ret_examples.rs`). The mirror check has `EmbedInstr::CallRet` (B1 `Call` with a result in
+a hidden variable `hid(n)`) and `EmbedInstr::Ret` (B1 `Copy` from it), with
+`spec_ret_node_ok` in `spec_embed_ok` (error `Ret`). `embed_link` proves `ret_ok`
+(`lemma_anchor_not_killed`) and uses `thm_w0301_no_ub_e` (`dataflow_link`), the L2
+theorem with a fixpoint whose gen is masked by the bindings, as a `CallRet` invalidates and
+binds its hidden variable. `thm_ir_w0301_no_ub` covers the `in` form (`ex_ir_in_form`).
+The glue maps the call `Ret` node (`factgen::embed::call_rets`, `call_ret_instr`; the
+anchor is the root of the longest argument above the result) and widens a change of a
+place with no reference to the nearest argument above it (`widen_mut`). Corpus: 1525 to
+1569 of 2880 components, 2984 to 3039 of 4931 bodies (740 to 795 with references), all
+pass; mutations 377/377 false ends, 736/736 dropped uses, 101/101 dropped
+invalidations. 44 bodies stay out with "a result with no argument above it" (a result
+that does not come from a reference argument). Borrowing 194 verified, link 399,
+weft-verified 187; mutation rows `b1r`, `r1`, `r2`, `r3`. With P5 part 3 on main (2026-12-04): 1555 of 2905 components, 3030 of 5006 bodies, all
+pass; 312/312 dropped invalidations, 1980/1980 kept freed locals.
 
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions

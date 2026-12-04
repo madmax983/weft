@@ -18,7 +18,7 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 184 verified, 0 errors
+verification results:: 195 verified, 0 errors
 ```
 
 The count is from track P stage P2 part 2 (2026-12-04), with all modules.

@@ -20,6 +20,10 @@
 //!   `invalidated_at` rule of `spec/weft.dl` (`spec_kills` of the kernel)
 //!   exactly where the link definition `invalidated_at` holds.
 //!
+//! For B1+ (`Free { x }`, track P stage P5), `thm_free_kernel_b1` proves the
+//! same for the kernel `end` of the variables of a local: the free rule of
+//! `invalidated_at` on its facts is the L2-free `invalidated_at`.
+//!
 //! The proof uses only the spec functions that state the postconditions of
 //! `read` and `call_main`. The instance of the inputs is a hypothesis about
 //! the analysis (σ and the summaries), not a lemma: the kernel does not
@@ -256,9 +260,8 @@ pub proof fn ex_call_kernel_kills()
 /// **The end of an owner frees its root on both paths.** For the facts of
 /// the kernel `end` of the variables of a local, `frees_at(n, rt)` holds
 /// on a normal path and on a cleanup path exactly when a variable of the
-/// local owns `rt`. (L2-free, track P stage P5, reads `Free { x }` as this
-/// fact. Its B1+ model is not on this branch; see the README.)
-pub proof fn lemma_end_frees_both(owner: Seq<(Local, Var)>, vars: Seq<Var>, rt: Local)
+/// local owns `rt`.
+pub proof fn lemma_end_frees_both(owner: Seq<((Local, Seq<Step>), Var)>, vars: Seq<Var>, rt: (Local, Seq<Step>))
     ensures
         spec_frees(owner, spec_end_scope(vars, false), spec_end_unwound(vars, false), rt) == spec_frees(
             owner,
@@ -269,6 +272,65 @@ pub proof fn lemma_end_frees_both(owner: Seq<(Local, Var)>, vars: Seq<Var>, rt: 
 {
     lemma_end_frees(owner, vars, false, rt);
     lemma_end_frees(owner, vars, true, rt);
+}
+
+/// `m` is a prefix of `p` (`prefix(M, Path)` of `spec/weft.dl`): the same
+/// root, and the steps of `m` start the steps of `p`.
+pub open spec fn pprefix(m: (Local, Seq<Step>), p: (Local, Seq<Step>)) -> bool {
+    m.0 == p.0 && m.1.len() <= p.1.len() && p.1.subrange(0, m.1.len() as int) == m.1
+}
+
+/// The free rule of `invalidated_at` in `spec/weft.dl`
+/// (`frees_at(P, M), prefix(M, Path)`) on the kernel facts of an end: some
+/// root that the end frees is a prefix of `p`.
+pub open spec fn end_kills(owner: Seq<((Local, Seq<Step>), Var)>, vars: Seq<Var>, cleanup: bool, p: (Local, Seq<Step>)) -> bool {
+    exists|i: int|
+        0 <= i < owner.len() && #[trigger] spec_frees(
+            owner,
+            spec_end_scope(vars, cleanup),
+            spec_end_unwound(vars, cleanup),
+            owner[i].0,
+        ) && pprefix(owner[i].0, p)
+}
+
+/// **The kernel facts of a B1+ `Free` are the facts of L2-free.** Let the
+/// inputs of the kernel `end` at the node of `Free { x }` be the B1+
+/// instance: the variables `vars` of the local hold its variable `sx`,
+/// and the relation `owner` has one row, the root place of `x` owned by
+/// `sx`. Then, on a normal path and on a cleanup path, the kernel facts
+/// invalidate a reference (the free rule of `spec/weft.dl`, with the place
+/// of the group of `v`) exactly when L2 `invalidated_at(Free { x }, g, v)`.
+pub proof fn thm_free_kernel_b1(g: Map<Var, Group>, x: Local, sx: Var, vars: Seq<Var>, cleanup: bool, v: Var)
+    requires
+        vars.contains(sx),
+    ensures
+        end_kills(seq![((x, Seq::<Step>::empty()), sx)], vars, cleanup, gplace(g[v])) == invalidated_at(
+            Instr::Free { x },
+            g,
+            v,
+        ),
+{
+    let owner = seq![((x, Seq::<Step>::empty()), sx)];
+    let rt = (x, Seq::<Step>::empty());
+    lemma_end_frees(owner, vars, cleanup, rt);
+    assert(owner[0].0 == rt && vars.contains(owner[0].1));
+    assert(spec_frees(owner, spec_end_scope(vars, cleanup), spec_end_unwound(vars, cleanup), owner[0].0));
+    let p = gplace(g[v]);
+    assert(p.1.subrange(0, 0) =~= Seq::<Step>::empty());
+    if end_kills(owner, vars, cleanup, p) {
+        let i = choose|i: int|
+            0 <= i < owner.len() && #[trigger] spec_frees(
+                owner,
+                spec_end_scope(vars, cleanup),
+                spec_end_unwound(vars, cleanup),
+                owner[i].0,
+            ) && pprefix(owner[i].0, p);
+        assert(i == 0);
+        assert(g[v].root == x);
+    }
+    if g[v].root == x {
+        assert(pprefix(owner[0].0, p));
+    }
 }
 
 } // verus!
