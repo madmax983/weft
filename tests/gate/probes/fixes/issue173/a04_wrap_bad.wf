@@ -1,0 +1,9 @@
+// Issue #173: the item gives back a new closure that runs the closure that
+// it gets.
+fn wrap(g: fn()) -> fn() { || g() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = wrap(g); g2(); print(r) }
+    k(h)
+}

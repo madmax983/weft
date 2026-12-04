@@ -125,6 +125,12 @@ pub open spec fn overlap(a: Group, b: Group) -> bool {
     a.root == b.root && (a.path.is_prefix_of(b.path) || b.path.is_prefix_of(a.path))
 }
 
+/// The task program has no `Alloc` and no `Free` (B1+). The tasks share the
+/// locals, so B4 keeps the locals fixed.
+pub open spec fn no_frees(p: Seq<Instr>) -> bool {
+    forall|k: int| 0 <= k < p.len() ==> !(#[trigger] p[k] is Alloc) && !(p[k] is Free)
+}
+
 /// **The task separation rule.** No mutable footprint group of task `a`, at
 /// any of its instructions, overlaps a group that task `b` holds at any point.
 pub open spec fn separated(ssa: SState, pa: Seq<Instr>, ssb: SState, pb: Seq<Instr>) -> bool {
@@ -174,6 +180,8 @@ pub open spec fn race_free(s: DState, i: Instr, so: DState, sso: SState) -> bool
 pub proof fn lemma_step_locals(s: DState, i: Instr, s2: DState)
     requires
         step(s, i, s2),
+        !(i is Alloc),
+        !(i is Free),
     ensures
         s2.locals == s.locals,
 {
@@ -430,6 +438,8 @@ proof fn lemma_other_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: D
 /// One pointer of the other task stays valid across any step that follows the separation rule.
 proof fn lemma_other_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState, sso: SState, g: Group, p: Ptr)
     requires
+        !(i is Alloc),
+        !(i is Free),
         inv(s, ss),
         instr_ok(ss, i),
         step(s, i, s2),
@@ -470,6 +480,8 @@ proof fn lemma_other_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState
 /// The other task keeps its invariant when the stepping task follows the separation rule.
 pub proof fn lemma_other_task(s: DState, ss: SState, i: Instr, s2: DState, so: DState, sso: SState)
     requires
+        !(i is Alloc),
+        !(i is Free),
         inv(s, ss),
         inv(so, sso),
         instr_ok(ss, i),
@@ -591,6 +603,8 @@ proof fn lemma_tinv_step(
     ts2: TState,
 )
     requires
+        no_frees(p0),
+        no_frees(p1),
         tinv(ss0, ss1, p0, p1, ts),
         check(ss0, p0),
         check(ss1, p1),
@@ -615,6 +629,7 @@ proof fn lemma_tinv_step(
         assert(instr_ok(ss_at(ss1, p1, pc), p1[pc as int]));
     }
     assert(instr_ok(ss, i));
+    assert(!(i is Alloc) && !(i is Free));
     lemma_step_locals(d, i, d2);
     lemma_preserve(d, ss, i, d2);
     lemma_sep_at(ss0, ss1, p0, p1, ts, t);
@@ -635,6 +650,8 @@ proof fn lemma_tinv_along(
     k: nat,
 )
     requires
+        no_frees(p0),
+        no_frees(p1),
         inv(tview(trace[0], 0), ss0),
         inv(tview(trace[0], 1), ss1),
         check(ss0, p0),
@@ -671,6 +688,8 @@ pub proof fn task_soundness(
     trace: Seq<TState>,
 )
     requires
+        no_frees(p0),
+        no_frees(p1),
         inv(tview(trace[0], 0), ss0),
         inv(tview(trace[0], 1), ss1),
         check(ss0, p0),

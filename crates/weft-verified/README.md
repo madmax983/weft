@@ -18,7 +18,7 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 67 verified, 0 errors
+verification results:: 187 verified, 0 errors
 ```
 
 The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
@@ -39,7 +39,7 @@ The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above, the crate gives `237 verified, 0 errors` (2026-12-04).
+the count above, the crate gives `248 verified, 0 errors` (2026-12-04).
 
 To verify one module, add `--verify-module <name>`.
 

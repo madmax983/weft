@@ -8287,16 +8287,19 @@ the migration: the proof work is plan track P, after the removal stages.
 | `r = copy s` (a reference) | `Copy { dst: r, src: s }` |
 | a read or write of a scalar through `r` | `Read { src: r, field }`, `Write { src: r, field, val }` |
 | `Call` `Main` | `Call { args: [(var, is_mut)], ret: None }`; `is_mut` from the `muts` part |
-| `Call` `Ret` | `Child` (or a chain of `Child`, or `Copy`) from the argument variable that `ret_ok` names into the destination |
+| `Call` `Main` with a result | `Call { args, ret: Some(Ret { dst: hid(n), arg, up, path }) }` (mirror `CallRet`): the result goes to a hidden variable of the node |
+| `Call` `Ret` | `Copy { dst, src: hid(call) }` (mirror `Ret`); the group of `dst` is the group of `arg` plus `path` |
 | a closure aggregate | `MkClosure { clo, caps }` with its `ByRef` fields |
 | `Call` of a closure value, `Perform`, `Resume` | `Invoke { clo, args, ret, once }` (`perform` and `resume` of `model.rs`) |
 | `Live` with a value, `Dead`, a move of an owner, `moved_part` | not in B1: the extension B1+ below |
 | `Copy` (re-entry) | not in B1: left out of the link (a shared gap) |
 
 The two-node call: B1 binds `ret` at the `Call` node, but the facts bind at `Ret`. So the
-call node is `Call { .., ret: None }` and the return node is the `Child` or `Copy` that
-`ret_ok` names (proofs judge, gap 1). Then `no_gen_kill` holds and `ret_ok` stays the only
-open condition (it stays false for the `in` form, ADR 0005).
+call node binds a hidden variable `hid(n)` and the return node copies it into the
+destination (gap 2 as built). B1 resolves the result from an anchor `up` steps above the
+argument, and `ret_ok` needs only the anchor group to survive, so the `in` form (ADR 0005)
+is covered. A call node invalidates and binds its hidden variable, so the link uses the
+fixpoint `lfp_e` (gen masked by the bindings) and `thm_w0301_no_ub_e`.
 
 **B1+.** B1 has a fixed set of locals and no frees. The IR needs `Alloc { x }` (a `Live`
 followed by a value; a local of a loop body starts again), `Free { x }` (a `Dead`, a move
@@ -8305,6 +8308,18 @@ and the checker kills each reference whose group has root `x`. The proof shape i
 of `lemma_preserve` for a mutable call argument. B1+ also needs a lemma that the sets of
 locals agree at a join (`sub_state` checks `a.locals == b.locals`); V4 to V6 give it, and
 the link states it as a lemma of the verifier rules.
+
+As built (track P stage P5, part 1): `Alloc { x }` and `Free { x }` are in
+`model.rs`. `FreeSub` is not: a `moved_part` stays out of the fragment. `Free` is the
+effect of a callee that gets the root of `x` as a mutable argument, then the root goes
+away, so the proof reuses the frame lemma of a call.
+
+As built (P5 part 2): the join lemma is a check, not a lemma of V4 to V6. The mirror
+gives the locals at each node (`EmbedBody::live`), and `ir_embed::live_ok` checks that
+each edge gives the locals after the instruction. `dataflow_link::thm_w0301_no_ub_l` is
+L2 with `Alloc` and `Free` under this annotation. Part 3: the glue maps `Live` and
+`Dead` to `Alloc` and `Free`; the re-entry edge of a `multi` resume makes the locals of a
+join differ, so those bodies stay out.
 
 **Kept cells.** A `Kept` capture is outside the reference fragment: V13 says that no
 reference points into it, so its lifetime past the variable cannot make a dangling
