@@ -11305,6 +11305,17 @@ exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
 The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
 `Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
 
+P4 as built (part 3, third step: fields): the group of a place has one label for each
+step into a child group (an unstable `Elem` or `Deref`); an inline step (a field, an
+element of an array, a variant payload) adds no label. `proofs/borrowing/src/erase.rs`
+lifts the B1 CFG theorem to B3 places (`layout_cfg_no_uaf`: the B1 view with the inline
+steps erased has no use after free on B3 runs). B1 has `BorrowPath` (`&v[i]`, `&x.f[i]`
+of a local), and so has the mirror. The glue maps `&x.f`, `&(*s).f`, `&(*s).f[i]`,
+`&v[i]` and `&(*env.k)` of a capture. 1712 of 2880 components and 3364 of 4931 bodies in
+the fragment (were 1525 and 2984), 1120 with references; all pass. Borrowing 203
+verified, link 374, weft-verified 178; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
+Details: `docs/plan/p4-l2ir.md`.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

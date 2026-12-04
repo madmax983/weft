@@ -8283,7 +8283,9 @@ the migration: the proof work is plan track P, after the removal stages.
 | IR | B1 instruction |
 | --- | --- |
 | `r = &x` | `Borrow { dst: r, x }` |
+| `r = &x.p`, `p` with steps into child groups (`&v[i]`, `&x.f[i]`) | `BorrowPath { dst: r, x, path }` (track P, fields) |
 | `r = &(*s).f[i]` (an unstable step below `*s`) | `Child { dst: r, src: s, label }` |
+| `r = &(*s).f`, `r = &*s` (inline steps only) | `Copy { dst: r, src: s }` |
 | `r = copy s` (a reference) | `Copy { dst: r, src: s }` |
 | a read or write of a scalar through `r` | `Read { src: r, field }`, `Write { src: r, field, val }` |
 | `Call` `Main` | `Call { args: [(var, is_mut)], ret: None }`; `is_mut` from the `muts` part |
@@ -8315,6 +8317,12 @@ As built (P5 part 2): the join lemma is a check, not a lemma of V4 to V6. The mi
 gives the locals at each node (`EmbedBody::live`), and `ir_embed::live_ok` checks that
 each edge gives the locals after the instruction. `dataflow_link::thm_w0301_no_ub_l` is
 L2 with `Alloc` and `Free` under this annotation.
+
+As built (track P, fields): a group is the root and one label for each step into a
+child group (an unstable `Elem` or `Deref`); a field, an element of an array and a
+variant payload are inline and add no label. `proofs/borrowing/src/erase.rs` proves the
+B1 CFG theorem for B3 places with the inline steps erased (`layout_cfg_no_uaf`, use
+after free only; type confusion stays with B3).
 
 **Kept cells.** A `Kept` capture is outside the reference fragment: V13 says that no
 reference points into it, so its lifetime past the variable cannot make a dangling

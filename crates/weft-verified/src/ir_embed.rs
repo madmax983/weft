@@ -91,6 +91,17 @@ pub enum EmbedInstr {
         /// The local.
         x: usize,
     },
+    /// `dst = &x.p`, with `x` a local that holds no reference and `p` a
+    /// place below it through the child groups `path` (`&v[i]`, `&x.f[i]`).
+    /// The inline steps of `p` add no label (B1 with the layout of B3).
+    BorrowPath {
+        /// The new reference.
+        dst: usize,
+        /// The local.
+        x: usize,
+        /// The labels of the child groups.
+        path: Vec<u32>,
+    },
 }
 
 /// The group of a reference variable: a root local and a path of labels.
@@ -184,6 +195,7 @@ pub enum EmbedError {
 pub open spec fn spec_binds(i: EmbedInstr, v: usize) -> bool {
     match i {
         EmbedInstr::Borrow { dst, .. } => dst == v,
+        EmbedInstr::BorrowPath { dst, .. } => dst == v,
         EmbedInstr::Child { dst, .. } => dst == v,
         EmbedInstr::Copy { dst, .. } => dst == v,
         _ => false,
@@ -235,6 +247,7 @@ pub open spec fn spec_next_live(i: EmbedInstr, row: Seq<bool>, x: int) -> bool {
 pub open spec fn spec_instr_live_ok(i: EmbedInstr, row: Seq<bool>, nl: nat) -> bool {
     match i {
         EmbedInstr::Borrow { x, .. } => x < nl && row[x as int],
+        EmbedInstr::BorrowPath { x, .. } => x < nl && row[x as int],
         EmbedInstr::Free { x } => x < nl && row[x as int],
         EmbedInstr::Alloc { x } => x < nl && !row[x as int],
         _ => true,
@@ -258,6 +271,7 @@ pub open spec fn spec_locals_ok(b: EmbedBody) -> bool {
 pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
     match i {
         EmbedInstr::Borrow { dst, .. } => dst < nv,
+        EmbedInstr::BorrowPath { dst, .. } => dst < nv,
         EmbedInstr::Child { dst, src, .. } => dst < nv && src < nv,
         EmbedInstr::Copy { dst, src } => dst < nv && src < nv,
         EmbedInstr::Read { src } => src < nv,
@@ -271,6 +285,7 @@ pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
 pub open spec fn spec_group_ok(i: EmbedInstr, gs: Seq<EmbedGroup>) -> bool {
     match i {
         EmbedInstr::Borrow { dst, x } => gs[dst as int].root == x && gs[dst as int].path@.len() == 0,
+        EmbedInstr::BorrowPath { dst, x, path } => gs[dst as int].root == x && gs[dst as int].path@ == path@,
         EmbedInstr::Child { dst, src, label } => gs[dst as int].root == gs[src as int].root
             && gs[dst as int].path@ == gs[src as int].path@.push(label),
         EmbedInstr::Copy { dst, src } => gs[dst as int].root == gs[src as int].root && gs[dst as int].path@
@@ -384,7 +399,10 @@ const fn binds_var(i: &EmbedInstr, v: usize) -> (r: bool)
         r == spec_binds(*i, v),
 {
     match i {
-        EmbedInstr::Borrow { dst, .. } | EmbedInstr::Child { dst, .. } | EmbedInstr::Copy { dst, .. } => *dst == v,
+        EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::BorrowPath { dst, .. }
+        | EmbedInstr::Child { dst, .. }
+        | EmbedInstr::Copy { dst, .. } => *dst == v,
         _ => false,
     }
 }
@@ -452,7 +470,7 @@ fn instr_vars_ok(i: &EmbedInstr, nv: usize) -> (r: bool)
         r == spec_instr_vars_ok(*i, nv as nat),
 {
     match i {
-        EmbedInstr::Borrow { dst, .. } => *dst < nv,
+        EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => *dst < nv,
         EmbedInstr::Child { dst, src, .. } | EmbedInstr::Copy { dst, src } => *dst < nv && *src < nv,
         EmbedInstr::Read { src } | EmbedInstr::Write { src } => *src < nv,
         EmbedInstr::Call { args } => {
@@ -545,6 +563,10 @@ fn group_ok(i: &EmbedInstr, gs: &[EmbedGroup]) -> (r: bool)
 {
     match i {
         EmbedInstr::Borrow { dst, x } => gs[*dst].root == *x && gs[*dst].path.is_empty(),
+        EmbedInstr::BorrowPath { dst, x, path } => gs[*dst].root == *x && same_path(
+            gs[*dst].path.as_slice(),
+            path.as_slice(),
+        ),
         EmbedInstr::Child { dst, src, label } => {
             let d = &gs[*dst];
             let s = &gs[*src];
@@ -744,7 +766,8 @@ fn live_ok(b: &EmbedBody) -> (r: bool)
         let d = &b.nodes[n];
         let row = &b.live[n];
         let ok = match &d.instr {
-            EmbedInstr::Borrow { x, .. } | EmbedInstr::Free { x } => *x < nl && row[*x],
+            EmbedInstr::Borrow { x, .. } | EmbedInstr::BorrowPath { x, .. } | EmbedInstr::Free { x } => *x < nl
+                && row[*x],
             EmbedInstr::Alloc { x } => *x < nl && !row[*x],
             _ => true,
         };
@@ -1469,6 +1492,62 @@ mod tests {
                 EmbedError::Unbound { node: 3, var: 0 },
             ]
         );
+    }
+
+    /// `e = &w.items[i]; read e; call(mut w)`: a borrow of a path of a
+    /// local. The call changes `w`, so it invalidates `e`.
+    fn path() -> EmbedBody {
+        EmbedBody {
+            nodes: vec![
+                node(
+                    EmbedInstr::BorrowPath {
+                        dst: 0,
+                        x: 2,
+                        path: vec![4],
+                    },
+                    &[1],
+                    &[0],
+                    &[],
+                    &[],
+                ),
+                node(EmbedInstr::Read { src: 0 }, &[2], &[], &[0], &[]),
+                node(EmbedInstr::Borrow { dst: 1, x: 2 }, &[3], &[1], &[], &[]),
+                node(
+                    EmbedInstr::Call {
+                        args: vec![(1, true)],
+                    },
+                    &[],
+                    &[],
+                    &[1],
+                    &[0],
+                ),
+            ],
+            groups: vec![group(2, &[4]), group(2, &[])],
+            params: Vec::new(),
+            nl: 3,
+            live: vec![vec![true; 3]; 4],
+        }
+    }
+
+    #[test]
+    fn a_borrow_of_a_path_with_its_facts_is_no_error() {
+        assert!(embed_errors(&path()).is_empty());
+    }
+
+    #[test]
+    fn a_borrow_of_a_path_with_a_wrong_group_or_local_is_an_error() {
+        let mut b = path();
+        b.groups[0] = group(2, &[5]);
+        assert_eq!(embed_errors(&b), vec![EmbedError::Group { node: 0 }]);
+        let mut b = path();
+        b.groups[0] = group(2, &[]);
+        assert_eq!(embed_errors(&b), vec![EmbedError::Group { node: 0 }]);
+        let mut b = path();
+        b.live[0][2] = false;
+        assert_eq!(embed_errors(&b), vec![EmbedError::Locals { node: 0 }]);
+        let mut b = path();
+        b.nodes[3].gen.clear();
+        assert_eq!(embed_errors(&b), vec![EmbedError::Gen { node: 3, var: 0 }]);
     }
 
     #[test]

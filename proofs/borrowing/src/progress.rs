@@ -35,6 +35,7 @@ pub open spec fn no_result(h: Heap, ps: Seq<(Ptr, bool)>, ret: Option<Ret>) -> b
 /// * `Read`, `Write`: the field index is out of range of the inline data.
 ///   This model has no static types, so the checker cannot exclude it here.
 ///   `layout.rs` (B3) adds types; there it is UB, and the checker excludes it;
+/// * `BorrowPath`: no element is at the path now (an index out of range);
 /// * `Call`, `Invoke`: the callee must return a reference at a path that
 ///   does not exist in the current heap, so the callee aborts.
 pub open spec fn aborts(s: DState, i: Instr) -> bool {
@@ -53,6 +54,9 @@ pub open spec fn aborts(s: DState, i: Instr) -> bool {
             &&& caps_live(s, clo)
             &&& no_result(s.heap, invoke_ptrs(s, clo, args), ret)
         },
+        // `BorrowPath`: no element is at the path now (an index out of range).
+        Instr::BorrowPath { x, path, .. } => s.locals.contains_key(x) && forall|r: Route|
+            labels(r) == path ==> !(#[trigger] resolve(s.heap, s.locals[x], r) is Some),
         // `Alloc`: no address is free (out of memory).
         Instr::Alloc { .. } => forall|a: Addr| #[trigger] s.heap.contains_key(a),
         _ => false,
@@ -263,6 +267,15 @@ pub proof fn progress(s: DState, ss: SState, i: Instr)
             assert(call_result(s, ps, None, s.heap, s.next_stamp, s));
             assert(call_step(s, ps, None, s));
             assert(step(s, i, drop_local(s, x)));
+        },
+        Instr::BorrowPath { dst, x, path } => {
+            assert(s.locals.dom().contains(x));
+            if !aborts(s, i) {
+                let r = choose|r: Route| labels(r) == path && (#[trigger] resolve(s.heap, s.locals[x], r) is Some);
+                let res = resolve(s.heap, s.locals[x], r);
+                let s2 = DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s };
+                assert(step(s, i, s2));
+            }
         },
     }
 }

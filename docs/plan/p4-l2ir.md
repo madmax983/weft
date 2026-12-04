@@ -246,3 +246,85 @@ but no maker node runs it.
   B1; a body with them is out of the fragment until P5.
 - `ret_ok` (a returned reference comes from an argument that the call does not kill)
   stays a hypothesis: it is false for the `in` form (ADR 0005).
+
+## Part 3 as built (third step): fields and borrows of a path
+
+The largest reason out of the fragment was "a place that is not a group path"
+(488 bodies): a place with a field step that no element step follows (`world.entities`,
+`p.a`), a variant payload, or a field before a pair of steps. The second was "a borrow
+that is not in the fragment" (410 bodies): `&v[i]` of a local, `&*s`, `&(*env.k)` in a
+closure body, `&x.f[i]`.
+
+**Groups (B1 with the layout of B3).** The group of a place is its root and one label
+for each step into a child group: an unstable `Elem` (the elements of a collection) or
+an unstable `Deref` (a `Box`). The label names the segment of the place from the start
+of the parent group to that step (the inline steps and the step), with one label for
+each kind of segment in the component. An inline step (a field, an element of an array,
+a variant payload) adds no label. A wildcard step and a side of a split stay out of the
+fragment.
+
+The proof of this view is `proofs/borrowing/src/erase.rs`. B3 (`layout.rs`) has
+interior pointers (an allocation and an inline path) and places with inline steps. The
+B1 view of a B3 program erases the inline path of each pointer: `Field` and `Variant`
+are a `Copy`, `Read` and `Write` are a `Call` with an immutable or a mutable argument.
+`lemma_erase_step`: each B3 step is a B1 step of the erased instruction (the B3 footprint
+of a callee is inside the B1 footprint). `layout_cfg_no_uaf`: if the B1 checker accepts
+the erased CFG, no run of the B3 CFG goes through a pointer whose allocation is gone.
+So the B1 CFG theorem holds for B3 places, for the use after free. Type confusion (a
+read through a variant that is not active) is outside the B1 view:
+`erase_examples.rs` has such a run, which the B1 checker of the erased CFG accepts. The
+B3 rule (`Variant` is unstable) rejects it, and the Weft facts follow the B3 rule
+(`unstable(P)` for a variant step), so the checker kills more than B1 there, which the
+check allows.
+
+**Borrows of a path.** B1 has `Instr::BorrowPath { dst, x, path }` (`model.rs`,
+`soundness.rs`, `progress.rs`, `path_examples.rs`): `dst = &x.p` through the child
+groups `path` with runtime-chosen indices, a safe abort when no element is there. The
+mirror has `EmbedInstr::BorrowPath` (spec, exec and the tests of `ir_embed`; `embed`
+maps it to the B1 instruction, and `instr_groups_ok_l` and `locals_ok` have it). The
+glue gives each borrow its instruction from the steps of the borrowed place, after
+`through_captures` maps `(*env.k)` in a closure body to the captured variable of the
+maker (a `ByMove` capture of a reference, or a `ByRef` capture):
+
+| IR statement | Steps into child groups | Mirror |
+| --- | --- | --- |
+| `dst = &x.p`, `x` a local | none (`&x`, `&x.f`) | `Borrow` |
+| `dst = &x.p`, `x` a local | one or more (`&v[i]`, `&x.f[i]`) | `BorrowPath` |
+| `dst = &(*s).p` | none (`&*s`, `&(*s).f`, `&(*s).V`) | `Copy` |
+| `dst = &(*s).p` | one (`&(*s)[i]`, `&(*s).f.g[i]`) | `Child` |
+
+The place of the bound variable must be the place of the source plus the steps of the
+projections, and the groups must fit, or the binding is not in the fragment. A call
+with a mutable argument at an inline part (a field) whose group is above the group of
+a reference into another part is out of the fragment ("a change of a part above a
+reference into another part"): B1 changes the whole allocation, and the checker
+compares the places. No body of the corpus has it.
+
+Result (`crates/weft-check/tests/embed.rs`):
+
+| | Before | After |
+| --- | --- | --- |
+| components with each body in the fragment | 1525 of 2880 | 1712 of 2880 |
+| bodies in the fragment | 2984 of 4931 | 3364 of 4931 |
+| closure or clause bodies in it | 1422 | 1632 |
+| bodies with references | 740 | 1120 |
+| false ends found | 326 of 326 | 513 of 513 |
+| dropped uses found | 681 of 681 | 1057 of 1057 |
+| dropped invalidations found | 72 of 72 | 196 of 196 |
+| bent paths of a `BorrowPath` found | — | 78 of 78 |
+
+Each body in the fragment passes `embed_errors`. The reasons out of the fragment, by
+body, after this step:
+
+| Reason | Bodies |
+| --- | --- |
+| a binding that is not in the fragment (the `Ret` node of a call) | 489 |
+| a kill that is not a binding or the end of a version | 387 |
+| a reference with more than one place (a join) | 373 |
+| a change of a place with no reference to it | 127 |
+| a place that is not a group path (a wildcard, a side of a split) | 104 |
+| a borrow that is not in the fragment (`&r` of a reference local, `&v[]`, a field of a struct that holds a reference) | 75 |
+| other | 13 (+ 8 components: two entries that reach one node) |
+
+The first three were behind the place reasons before, so they grew. Borrowing 203
+verified (`b1pa`, `b3c`, `b3d`), link 374 (`p1`, `p2`), weft-verified 178.

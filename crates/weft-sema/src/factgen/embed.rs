@@ -29,8 +29,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use weft_facts::{FnFacts, NodeId, PlaceId, StepKind, VarId};
-use weft_ir::{BodyId, LocalId, Proj, Rvalue, StmtKind};
+use weft_facts::{is_wild_step, FnFacts, NodeId, PlaceId, Step, StepKind, VarId};
+use weft_ir::{BodyId, CaptureMode, DerefKind, LocalId, Place, Proj, Rvalue, StmtKind};
 use weft_verified::ir_embed::{EmbedBody, EmbedGroup, EmbedInstr, EmbedNode};
 
 use super::nodes::{NodeKey, Phase, TERM};
@@ -40,10 +40,60 @@ use super::Component;
 /// Why a component is not in the fragment.
 pub type Out = &'static str;
 
+/// The labels of the child groups of a component. A child group is the
+/// memory behind an unstable step into the heap: the elements of a
+/// collection (`Elem`) or the target of a `Box` (`Deref`). Its label names
+/// the segment of the place from the start of the parent group to that step:
+/// the inline steps (fields, stable elements, variant payloads) and the step
+/// itself. Each kind of segment gets one label in the component.
+#[derive(Default)]
+struct Labels(BTreeMap<Vec<Step>, u32>);
+
+impl Labels {
+    /// The label of segment `seg`.
+    fn of(&mut self, seg: &[Step]) -> Result<u32, Out> {
+        if let Some(&l) = self.0.get(seg) {
+            return Ok(l);
+        }
+        let l = u32::try_from(self.0.len()).map_err(|_| "too many labels")?;
+        self.0.insert(seg.to_vec(), l);
+        Ok(l)
+    }
+}
+
+/// The step goes into a child group: an unstable step into the heap.
+const fn into_kid(s: &Step) -> bool {
+    s.unstable && matches!(s.kind, StepKind::Elem | StepKind::Deref)
+}
+
+/// The group path of the steps of a place (B1, with the layout of B3): one
+/// label for each step into a child group. An inline step (a field, an
+/// element of an array, a variant payload) stays in the allocation of its
+/// parent, so it adds no label. A wildcard step or a side of a split is not
+/// in the fragment.
+fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<Vec<u32>, Out> {
+    let mut path = Vec::new();
+    let mut seg = Vec::new();
+    for s in steps {
+        let inline = match s.kind {
+            StepKind::Field { .. } | StepKind::Elem | StepKind::Deref => !s.unstable,
+            StepKind::Variant { .. } => true,
+            StepKind::Seg { .. } => false,
+        };
+        seg.push(*s);
+        if into_kid(s) {
+            path.push(labels.of(&seg)?);
+            seg.clear();
+        } else if !inline || is_wild_step(s) {
+            return Err("a place that is not a group path");
+        }
+    }
+    Ok(path)
+}
+
 /// The group of each reference variable: its one place as a root and a
-/// path of labels. A label `l` is the pair of steps `.l[]`. A variable with
-/// no group gives the reason; a body that touches it is out of the
-/// fragment.
+/// path of labels ([`group_path`]). A variable with no group gives the
+/// reason; a body that touches it is out of the fragment.
 fn groups(f: &FnFacts) -> BTreeMap<VarId, Result<(PlaceId, EmbedGroup), Out>> {
     let mut places: BTreeMap<VarId, Vec<PlaceId>> = BTreeMap::new();
     for &(v, p) in &f.points_into {
@@ -52,38 +102,73 @@ fn groups(f: &FnFacts) -> BTreeMap<VarId, Result<(PlaceId, EmbedGroup), Out>> {
             e.push(p);
         }
     }
+    let mut labels = Labels::default();
     places
         .into_iter()
-        .map(|(v, ps)| (v, group(f, &ps)))
+        .map(|(v, ps)| (v, group(f, &mut labels, &ps)))
         .collect()
 }
 
 /// The group of a variable with the places `ps`.
-fn group(f: &FnFacts, ps: &[PlaceId]) -> Result<(PlaceId, EmbedGroup), Out> {
+fn group(f: &FnFacts, labels: &mut Labels, ps: &[PlaceId]) -> Result<(PlaceId, EmbedGroup), Out> {
     let [p] = ps else {
         return Err("a reference with more than one place");
     };
     let info = f.place(*p);
-    let mut path = Vec::new();
-    // The elements of a collection root: label 0.
-    let rest = match info.steps.split_first() {
-        Some((s, rest)) if s.kind == StepKind::Elem => {
-            path.push(0);
-            rest
-        }
-        _ => info.steps.as_slice(),
-    };
-    for pair in rest.chunks(2) {
-        match pair {
-            [a, b] => match (a.kind, b.kind) {
-                (StepKind::Field { id }, StepKind::Elem) => path.push(id),
-                _ => return Err("a place that is not a group path"),
-            },
-            _ => return Err("a place that is not a group path"),
-        }
-    }
+    let path = group_path(labels, &info.steps)?;
     let root = usize::try_from(info.root.0).map_err(|_| "a root id out of range")?;
     Ok((*p, EmbedGroup { root, path }))
+}
+
+/// The step kinds of the projections of a borrow below its base. `None` if
+/// a projection is not a step of a place of the fragment (a dereference of a
+/// reference, all elements, a side of a split).
+fn proj_kinds(proj: &[Proj]) -> Option<Vec<StepKind>> {
+    proj.iter()
+        .map(|x| match x {
+            Proj::Field(fi) => Some(StepKind::Field { id: fi.0 }),
+            Proj::Variant(vi) => Some(StepKind::Variant { id: vi.0 }),
+            Proj::Index(_) => Some(StepKind::Elem),
+            Proj::Deref(DerefKind::Box) => Some(StepKind::Deref),
+            Proj::Deref(_) | Proj::Elems | Proj::Split(..) => None,
+        })
+        .collect()
+}
+
+/// The place that a borrow in a closure body names in the maker, through
+/// the captures. A reference that the environment holds (`ByMove`) is
+/// `(*env.k)`: it is the captured reference of the maker. A `ByRef` capture
+/// is `(*env.k)` too: it is the captured variable of the maker. Other
+/// places stay.
+fn through_captures(p: &weft_ir::Program, body: BodyId, q: &Place) -> (BodyId, Place) {
+    let (mut b, mut q) = (body, q.clone());
+    // A maker has a lower id than its closures, so the walk ends.
+    for _ in 0..p.bodies.len() {
+        let Some((c, k, mode)) = super::alpha::env_capture(p, b, &q) else {
+            break;
+        };
+        if q.proj.get(1) != Some(&Proj::Deref(DerefKind::Ref)) {
+            break;
+        }
+        let Some((maker, src)) = p.closures.get(c.index()).and_then(|d| {
+            d.captures
+                .get(k as usize)
+                .map(|x| (d.maker, x.source.clone()))
+        }) else {
+            break;
+        };
+        let mut next = src;
+        match mode {
+            // `(*env.k).rest` is `(*src).rest`.
+            CaptureMode::ByMove => next.proj.extend(q.proj.iter().skip(1).cloned()),
+            // `(*env.k).rest` is `src.rest`.
+            CaptureMode::ByRef => next.proj.extend(q.proj.iter().skip(2).cloned()),
+            _ => break,
+        }
+        b = maker;
+        q = next;
+    }
+    (b, q)
 }
 
 /// The local that owns local `l` of body `b`: the site local of an upvar.
@@ -124,19 +209,48 @@ fn locals_of(c: &Component) -> BTreeMap<VarId, (BodyId, LocalId)> {
     out
 }
 
+/// The variables of a mirror and what the glue knows of each one.
+struct VarView<'a> {
+    /// The used versions of the local of the owner (body, local) at the
+    /// node.
+    used: &'a dyn Fn((BodyId, LocalId)) -> Vec<usize>,
+    /// The place and the group of a variable.
+    group: &'a dyn Fn(usize) -> Option<(PlaceId, usize, Vec<u32>)>,
+    /// The local of the owner of a variable.
+    local: &'a dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+}
+
+/// True if the place `d` is the place `s` (or the root place `s`) plus
+/// steps of the kinds `kinds`.
+fn extends(f: &FnFacts, s: PlaceId, d: PlaceId, kinds: &[StepKind]) -> bool {
+    let (ss, ds) = (&f.place(s).steps, &f.place(d).steps);
+    f.place(s).root == f.place(d).root
+        && ds.len() == ss.len() + kinds.len()
+        && ds.iter().zip(ss).all(|(a, b)| a == b)
+        && ds
+            .iter()
+            .skip(ss.len())
+            .map(|x| x.kind)
+            .eq(kinds.iter().copied())
+}
+
 /// The binding of statement `st`: the variable that it binds (one of
 /// `cands`, the killed variables with a local) and its instruction. For a
 /// local with versions, the bound version is the one whose group is the
 /// group of the instruction. `None` if the statement binds no reference.
 /// `body` is the body of the statement.
+///
+/// A borrow `&x.p` of a local `x` and a borrow `&(*s).p` through a
+/// reference `s` get their instruction from the inline steps and the
+/// steps into child groups of `p` (B1 with the layout of B3). For a local,
+/// no child group gives a `Borrow`, and more give a `BorrowPath`. Through a
+/// reference, no child group gives a `Copy`, and one gives a `Child`.
 fn statement_binding(
     p: &weft_ir::Program,
     c: &Component,
     (body, st): (BodyId, &StmtKind),
     cands: &[usize],
-    used_of: &dyn Fn(LocalId) -> Vec<usize>,
-    group_of: &dyn Fn(usize) -> Option<(usize, Vec<u32>)>,
-    local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+    view: &VarView<'_>,
 ) -> Result<Option<(usize, EmbedInstr)>, Out> {
     let f = &c.facts;
     let StmtKind::Assign(lhs, rv) = st else {
@@ -148,65 +262,85 @@ fn statement_binding(
     let dsts: Vec<usize> = cands
         .iter()
         .copied()
-        .filter(|&d| local_of(d) == Some(own(p, body, lhs.local)))
+        .filter(|&d| (view.local)(d) == Some(own(p, body, lhs.local)))
         .collect();
     if dsts.is_empty() {
         return Ok(None);
     }
-    let fits = |d: usize, root: usize, path: &[u32]| {
-        group_of(d).is_some_and(|(r, p)| r == root && p == path)
-    };
-    // A child or a copy of a used version of local `l`: the pair whose
-    // groups fit.
-    let from = |l: LocalId, label: Option<u32>| -> Option<(usize, usize)> {
-        for &d in &dsts {
-            for s in used_of(l) {
-                let Some((root, mut path)) = group_of(s) else {
+    // A child, a copy or a part of a used version of the owner local `l`:
+    // the pair whose places fit `kinds` and whose groups fit one
+    // instruction.
+    let from = |l: (BodyId, LocalId), kinds: &[StepKind]| -> Option<(usize, EmbedInstr)> {
+        for &dst in &dsts {
+            let Some((pd, rd, gd)) = (view.group)(dst) else {
+                continue;
+            };
+            for src in (view.used)(l) {
+                let Some((ps, rs, gs)) = (view.group)(src) else {
                     continue;
                 };
-                path.extend(label);
-                if fits(d, root, &path) {
-                    return Some((d, s));
+                if rd != rs || !gd.starts_with(&gs) || !extends(f, ps, pd, kinds) {
+                    continue;
+                }
+                match &gd[gs.len()..] {
+                    [] => return Some((dst, EmbedInstr::Copy { dst, src })),
+                    [label] => {
+                        return Some((
+                            dst,
+                            EmbedInstr::Child {
+                                dst,
+                                src,
+                                label: *label,
+                            },
+                        ))
+                    }
+                    _ => {}
                 }
             }
         }
         None
     };
     let out = match rv {
-        Rvalue::Ref(q) => match q.proj.as_slice() {
-            [] => {
+        Rvalue::Ref(q) => {
+            let (qb, q) = through_captures(p, body, q);
+            let owner = own(p, qb, q.local);
+            if let Some((Proj::Deref(DerefKind::Ref), rest)) = q.proj.split_first() {
+                let kinds = proj_kinds(rest).ok_or("a borrow that is not in the fragment")?;
+                from(owner, &kinds)
+            } else {
+                let kinds = proj_kinds(&q.proj).ok_or("a borrow that is not in the fragment")?;
                 let root = c
                     .emitted
                     .roots
                     .local_roots()
-                    .find(|(key, _)| *key == own(p, body, q.local))
+                    .find(|(key, _)| *key == owner)
                     .map(|(_, r)| r)
                     .ok_or("a borrow of a local with no root")?;
                 let x =
                     usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
-                dsts.iter()
-                    .copied()
-                    .find(|&d| fits(d, x, &[]))
-                    .map(|dst| (dst, EmbedInstr::Borrow { dst, x }))
-            }
-            [Proj::Deref(weft_ir::DerefKind::Ref), Proj::Index(_)] => from(q.local, Some(0))
-                .map(|(dst, src)| (dst, EmbedInstr::Child { dst, src, label: 0 })),
-            [Proj::Deref(weft_ir::DerefKind::Ref), Proj::Field(fi), Proj::Index(_)] => {
-                from(q.local, Some(fi.0)).map(|(dst, src)| {
-                    (
+                let mut found = None;
+                for &dst in &dsts {
+                    let Some((pd, rd, gd)) = (view.group)(dst) else {
+                        continue;
+                    };
+                    if rd != x || !extends(f, root, pd, &kinds) {
+                        continue;
+                    }
+                    found = Some((
                         dst,
-                        EmbedInstr::Child {
-                            dst,
-                            src,
-                            label: fi.0,
+                        if gd.is_empty() {
+                            EmbedInstr::Borrow { dst, x }
+                        } else {
+                            EmbedInstr::BorrowPath { dst, x, path: gd }
                         },
-                    )
-                })
+                    ));
+                    break;
+                }
+                found
             }
-            _ => return Err("a borrow that is not in the fragment"),
-        },
+        }
         Rvalue::Use(weft_ir::Operand::Copy(s) | weft_ir::Operand::Move(s)) if s.proj.is_empty() => {
-            from(s.local, None).map(|(dst, src)| (dst, EmbedInstr::Copy { dst, src }))
+            from(own(p, body, s.local), &[])
         }
         _ => return Err("a binding that is not in the fragment"),
     };
@@ -408,7 +542,6 @@ fn one_body(
         }
     }
     let vars: Vec<VarId> = gs.keys().copied().collect();
-    let group_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| &g.1);
     let local_of = |i: usize| vars.get(i).and_then(|v| locals.get(v)).copied();
     let mut per_local: BTreeMap<(BodyId, LocalId), usize> = BTreeMap::new();
     for i in 0..vars.len() {
@@ -469,22 +602,29 @@ fn one_body(
                         .copied()
                         .filter(|&d| local_of(d).is_some())
                         .collect();
-                    let used_of = |l: LocalId| -> Vec<usize> {
+                    let used_of = |l: (BodyId, LocalId)| -> Vec<usize> {
                         uses.get(n)
                             .map_or(&[][..], Vec::as_slice)
                             .iter()
                             .copied()
-                            .filter(|&i| local_of(i) == Some(own(p, sb, l)))
+                            .filter(|&i| local_of(i) == Some(l))
                             .collect()
+                    };
+                    let group_of = |i: usize| {
+                        vars.get(i)
+                            .and_then(|v| gs.get(v))
+                            .map(|(pl, g)| (*pl, g.root, g.path.clone()))
                     };
                     statement_binding(
                         p,
                         c,
                         (sb, &st.kind),
                         &cands,
-                        &used_of,
-                        &|i| group_of(i).map(|g| (g.root, g.path.clone())),
-                        &local_of,
+                        &VarView {
+                            used: &used_of,
+                            group: &group_of,
+                            local: &local_of,
+                        },
                     )?
                 }
                 _ => None,
@@ -506,6 +646,25 @@ fn one_body(
                 let v = vars.get(i).ok_or("a variable out of range")?;
                 let place = gs.get(v).map(|g| g.0).ok_or("no group")?;
                 args.push((i, ms.contains(&place)));
+            }
+            // A change through a reference at an inline part (a field)
+            // whose group is above the group of a reference into another
+            // part: B1 changes the whole allocation, so it kills more than
+            // the checker, which compares the places.
+            for &(a, is_mut) in &args {
+                let Some((pa, ga)) = vars.get(a).and_then(|v| gs.get(v)) else {
+                    continue;
+                };
+                if is_mut
+                    && gs.values().any(|(pw, gw)| {
+                        gw.root == ga.root
+                            && gw.path.len() > ga.path.len()
+                            && gw.path.starts_with(&ga.path)
+                            && !strictly_above(f, *pa, *pw)
+                    })
+                {
+                    return Err("a change of a part above a reference into another part");
+                }
             }
             // A change of a place that no used reference names, above the
             // place of a reference: B1 cannot state it.
@@ -564,7 +723,7 @@ fn one_body(
     let nl = 1 + out
         .iter()
         .filter_map(|n| match n.instr {
-            EmbedInstr::Borrow { x, .. } => Some(x),
+            EmbedInstr::Borrow { x, .. } | EmbedInstr::BorrowPath { x, .. } => Some(x),
             _ => None,
         })
         .chain(groups.iter().map(|g| g.root))

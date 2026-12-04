@@ -11,3 +11,6 @@ pub mod layout_examples;
 pub mod tasks;
 pub mod tasks_examples;
 pub mod free_examples;
+pub mod erase;
+pub mod erase_examples;
+pub mod path_examples;

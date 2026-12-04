@@ -32,7 +32,7 @@ use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
 use crate::ir_embed::spec_invalidates as e_invalidates;
 use crate::dataflow::{spec_in_lfp, spec_closed};
-use crate::model::{Instr, SState, Group, Var, Local, DState, ub, strict_child};
+use crate::model::{Instr, SState, Group, Var, Local, Label, DState, ub, strict_child};
 use crate::cfg::{Cfg, Node, is_cfg_trace};
 use crate::soundness::inv;
 use crate::dataflow_link::{
@@ -66,7 +66,17 @@ pub open spec fn embed_instr(i: EmbedInstr) -> Instr {
         EmbedInstr::Nop => Instr::Call { args: Seq::empty(), ret: None },
         EmbedInstr::Alloc { x } => Instr::Alloc { x: x as nat },
         EmbedInstr::Free { x } => Instr::Free { x: x as nat },
+        EmbedInstr::BorrowPath { dst, x, path } => Instr::BorrowPath {
+            dst: dst as nat,
+            x: x as nat,
+            path: embed_labels(path@),
+        },
     }
+}
+
+/// The labels of a path as B1 labels.
+pub open spec fn embed_labels(p: Seq<u32>) -> Seq<Label> {
+    Seq::new(p.len(), |k: int| p[k] as nat)
 }
 
 /// The successors as B1 node numbers.
@@ -434,6 +444,9 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
             EmbedInstr::Borrow { dst, x } => {
                 assert(embed_group(b.groups@[dst as int]).path =~= Seq::<nat>::empty());
             },
+            EmbedInstr::BorrowPath { dst, x, path } => {
+                assert(embed_group(b.groups@[dst as int]).path =~= embed_labels(path@));
+            },
             EmbedInstr::Child { dst, src, label } => {
                 let gs = embed_group(b.groups@[src as int]);
                 assert(embed_group(b.groups@[dst as int]).path =~= gs.path.push(label as nat));
@@ -489,6 +502,7 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
     }
     assert forall|n: int| 0 <= n < cfg.len() implies match #[trigger] cfg[n].instr {
         Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::BorrowPath { x, .. } => ls[n].contains(x),
         Instr::Free { x } => ls[n].contains(x),
         Instr::Alloc { x } => !ls[n].contains(x),
         _ => true,

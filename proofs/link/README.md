@@ -233,7 +233,7 @@ static groups marks `v` invalid.
 
 Track P stage P4 part 1 (`docs/plan/p4-l2ir.md`, `docs/ir.md` 9.1).
 `ir_embed::embed_errors` checks a mirror of the reference fragment of a
-body: one instruction for each fact node (`Borrow`, `Child`, `Copy`,
+body: one instruction for each fact node (`Borrow`, `BorrowPath`, `Child`, `Copy`,
 `Read`, `Write`, the `Main` node of a `Call`, `Nop`), the successors, the
 group of each variable, and the facts of the checker at each node
 (`rebound_at`, `uses`, `invalidated_at`). If its result is empty, the facts
@@ -281,6 +281,22 @@ that uses them). 1525 of 2880 components have each body in the fragment, and
 2984 of 4931 bodies are in it (1422 closure or clause bodies). Each one
 passes. The dropped invalidations of rule 3 at a call are now in the test
 (72 of 72 found).
+
+Fields (track P stage P4, B1 with the layout of B3): the group of a place
+has one label for each step into a child group (an unstable `Elem` or a `Box`
+`Deref`). The label names the segment from the start of the parent group to
+that step. An inline step (a field, an element of an array, a variant
+payload) adds no label: `proofs/borrowing/src/erase.rs` proves that the B1
+view with the inline steps erased has no use after free on B3 runs
+(`layout_cfg_no_uaf`). The mirror has `BorrowPath { dst, x, path }` for a
+borrow of a place below a local through child groups (`&v[i]`, `&w.f[i]`),
+and `embed` maps it to the B1 `BorrowPath`. The glue maps `&x.f` to a
+`Borrow`, `&(*s).f` to a `Copy`, `&(*s).f[i]` to a `Child`, and a borrow in
+a closure body through a captured reference (`&(*env.k)`) to the captured
+variable of the maker. A change through a field above a reference into
+another field is out of the fragment (B1 changes the whole allocation).
+3364 of 4931 bodies are in the fragment (1712 of 2880 components, 1120
+bodies with references). Each one passes; 78 of 78 bent paths found.
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
@@ -438,6 +454,8 @@ that postcondition.
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
 | f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
 | l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
+| p1 | `group_ok` does not compare the path of a `BorrowPath` (exec only). | no | `weft-verified ir_embed.rs` |
+| p2 | The B1 group of a `BorrowPath` is the root group (`instr_groups_ok_l`). | yes | `embed_link.rs` |
 
 ## What stays only tested
 

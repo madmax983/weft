@@ -50,6 +50,7 @@ fn invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
 const fn bound(i: &EmbedInstr) -> Option<usize> {
     match i {
         EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::BorrowPath { dst, .. }
         | EmbedInstr::Child { dst, .. }
         | EmbedInstr::Copy { dst, .. } => Some(*dst),
         _ => None,
@@ -129,6 +130,18 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
     false
 }
 
+/// Changes the path of the first borrow of a path of a local: one more
+/// label. The group of the bound reference no longer fits.
+fn bend_a_path(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        if let EmbedInstr::BorrowPath { path, .. } = &mut node.instr {
+            path.push(0);
+            return true;
+        }
+    }
+    false
+}
+
 #[test]
 fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -146,6 +159,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let mut failures = Vec::new();
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    let mut bent = (0usize, 0usize);
     for path in paths {
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
@@ -218,6 +232,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     used.1 += usize::from(!embed_errors(&m).is_empty());
                 }
                 let mut m = again();
+                if bend_a_path(&mut m) {
+                    bent.0 += 1;
+                    bent.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
                 if drop_a_needed_gen(&mut m) {
                     gens.0 += 1;
                     gens.1 += usize::from(!embed_errors(&m).is_empty());
@@ -235,9 +254,12 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         eprintln!("  out: {n:4} {why}");
     }
     eprintln!(
-        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped invalidations",
-        killed.1, killed.0, used.1, used.0, gens.1, gens.0
+        "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped \
+         invalidations, {} of {} bent paths",
+        killed.1, killed.0, used.1, used.0, gens.1, gens.0, bent.1, bent.0
     );
+    assert_eq!(bent.0, bent.1, "a bent path that the check does not see");
+    assert!(bent.0 > 20, "too few borrows of a path of a local");
     assert_eq!(
         killed.0, killed.1,
         "a false end that the check does not see"
