@@ -11295,6 +11295,16 @@ reference and closure value with root `x`. `lemma_preserve_free` and
 the two instructions (`instr_groups_ok`): that is part 2 (L2-free, with the join lemma of
 the sets of locals), and the glue is part 3.
 
+P5 as built (part 2, L2-free): `dataflow_link` has `invalidated_at` for `Free` (each
+variable with root `x`), a locals annotation `ls` with `locals_ok` (each edge gives
+`next_locals` of the instruction, so the two sides of a join agree) and
+`thm_w0301_no_ub_l`, the L2 theorem with `Alloc` and `Free`. The verified mirror check
+(`weft_verified::ir_embed`) has `EmbedInstr::Alloc`/`Free`, `EmbedBody::nl`/`live`, the
+exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
+`embed_link` gives the annotation and `thm_ir_w0301_no_ub` now uses the `_l` theorem.
+The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
+`Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

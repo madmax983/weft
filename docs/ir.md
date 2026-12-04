@@ -8311,6 +8311,11 @@ As built (track P stage P5, part 1): `Alloc { x }` and `Free { x }` are in
 effect of a callee that gets the root of `x` as a mutable argument, then the root goes
 away, so the proof reuses the frame lemma of a call.
 
+As built (P5 part 2): the join lemma is a check, not a lemma of V4 to V6. The mirror
+gives the locals at each node (`EmbedBody::live`), and `ir_embed::live_ok` checks that
+each edge gives the locals after the instruction. `dataflow_link::thm_w0301_no_ub_l` is
+L2 with `Alloc` and `Free` under this annotation.
+
 **Kept cells.** A `Kept` capture is outside the reference fragment: V13 says that no
 reference points into it, so its lifetime past the variable cannot make a dangling
 reference. B1 does not need to model it.
