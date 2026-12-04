@@ -11315,6 +11315,28 @@ bodies: the re-entry edge of a `multi` resume, which B1 has no instruction for).
 borrowed root, and all pass. Mutations: 270 of 270 dropped invalidations (calls and
 frees) and 1920 of 1920 kept freed locals caught.
 
+Gap 2 as built (the call result and the `in` form of ADR 0005): `ret_ok` is no longer a
+hypothesis for a mirror. B1 anchors a returned reference: `Ret` has `up`, and the call
+resolves the result in the new heap from the ancestor `up` steps above the argument
+(`anchored`). `ret_ok` needs the anchor group (`anchor_group`) not to be killed, so a call
+can mutate `w.entities` and return a reference in `w.entities[]` that comes from `x`
+(`lemma_anchor_survives`, `lemma_resolve_same_end`; vacuity guards in
+`ret_examples.rs`). The mirror check has `EmbedInstr::CallRet` (B1 `Call` with a result in
+a hidden variable `hid(n)`) and `EmbedInstr::Ret` (B1 `Copy` from it), with
+`spec_ret_node_ok` in `spec_embed_ok` (error `Ret`). `embed_link` proves `ret_ok`
+(`lemma_anchor_not_killed`) and uses `thm_w0301_no_ub_e` (`dataflow_link`), the L2
+theorem with a fixpoint whose gen is masked by the bindings, as a `CallRet` invalidates and
+binds its hidden variable. `thm_ir_w0301_no_ub` covers the `in` form (`ex_ir_in_form`).
+The glue maps the call `Ret` node (`factgen::embed::call_rets`, `call_ret_instr`; the
+anchor is the root of the longest argument above the result) and widens a change of a
+place with no reference to the nearest argument above it (`widen_mut`). Corpus: 1525 to
+1569 of 2880 components, 2984 to 3039 of 4931 bodies (740 to 795 with references), all
+pass; mutations 377/377 false ends, 736/736 dropped uses, 101/101 dropped
+invalidations. 44 bodies stay out with "a result with no argument above it" (a result
+that does not come from a reference argument). Borrowing 194 verified, link 399,
+weft-verified 187; mutation rows `b1r`, `r1`, `r2`, `r3`. With P5 part 3 on main (2026-12-04): 1555 of 2905 components, 3030 of 5006 bodies, all
+pass; 312/312 dropped invalidations, 1980/1980 kept freed locals.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
