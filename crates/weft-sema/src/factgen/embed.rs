@@ -559,9 +559,23 @@ fn one_body(
             }
         }
     }
+    let groups: Vec<EmbedGroup> = gs.into_values().map(|(_, g)| g).collect();
+    // No `Alloc` or `Free` yet: each local exists at each node.
+    let nl = 1 + out
+        .iter()
+        .filter_map(|n| match n.instr {
+            EmbedInstr::Borrow { x, .. } => Some(x),
+            _ => None,
+        })
+        .chain(groups.iter().map(|g| g.root))
+        .max()
+        .unwrap_or(0);
+    let live = vec![vec![true; nl]; out.len()];
     Ok(EmbedBody {
         nodes: out,
-        groups: gs.into_values().map(|(_, g)| g).collect(),
+        groups,
         params,
+        nl,
+        live,
     })
 }

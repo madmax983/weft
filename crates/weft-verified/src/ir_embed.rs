@@ -81,6 +81,16 @@ pub enum EmbedInstr {
     /// A node that touches no reference of the fragment (a call with no
     /// arguments in B1).
     Nop,
+    /// B1+: local `x` starts (a `Live`). `x` is a root of the groups.
+    Alloc {
+        /// The local.
+        x: usize,
+    },
+    /// B1+: local `x` ends (a `Dead`): each reference with root `x` dies.
+    Free {
+        /// The local.
+        x: usize,
+    },
 }
 
 /// The group of a reference variable: a root local and a path of labels.
@@ -118,6 +128,11 @@ pub struct EmbedBody {
     /// to their groups (the places of the caller). The checker kills them at
     /// the entry node.
     pub params: Vec<usize>,
+    /// The number of locals (B1+): the roots `0..nl`.
+    pub nl: usize,
+    /// The locals that exist at each node (B1+): `live[n][x]` for each local
+    /// `x` below `nl`. Each edge gives the locals after the instruction.
+    pub live: Vec<Vec<bool>>,
 }
 
 /// One broken rule.
@@ -149,6 +164,12 @@ pub enum EmbedError {
         node: usize,
         /// The variable.
         var: usize,
+    },
+    /// The locals of the node do not fit its instruction or its successors
+    /// (B1+).
+    Locals {
+        /// The node.
+        node: usize,
     },
     /// The node uses the variable where it can be unbound.
     Unbound {
@@ -194,8 +215,43 @@ pub open spec fn spec_invalidates(i: EmbedInstr, gs: Seq<EmbedGroup>, v: usize) 
     match i {
         EmbedInstr::Call { args } => exists|k: int|
             0 <= k < args@.len() && args@[k].1 && #[trigger] spec_below(gs[args@[k].0 as int], gs[v as int]),
+        EmbedInstr::Free { x } => gs[v as int].root == x,
         _ => false,
     }
+}
+
+/// B1+: local `x` exists after instruction `i`, where `row` gives the
+/// locals before it.
+pub open spec fn spec_next_live(i: EmbedInstr, row: Seq<bool>, x: int) -> bool {
+    match i {
+        EmbedInstr::Alloc { x: y } => if x == y as int { true } else { row[x] },
+        EmbedInstr::Free { x: y } => if x == y as int { false } else { row[x] },
+        _ => row[x],
+    }
+}
+
+/// B1+: a `Borrow` and a `Free` name a local that exists, an `Alloc` one
+/// that does not.
+pub open spec fn spec_instr_live_ok(i: EmbedInstr, row: Seq<bool>, nl: nat) -> bool {
+    match i {
+        EmbedInstr::Borrow { x, .. } => x < nl && row[x as int],
+        EmbedInstr::Free { x } => x < nl && row[x as int],
+        EmbedInstr::Alloc { x } => x < nl && !row[x as int],
+        _ => true,
+    }
+}
+
+/// B1+: the locals of each node fit its instruction, and each edge gives
+/// the locals after the instruction (the two sides of a join agree).
+pub open spec fn spec_locals_ok(b: EmbedBody) -> bool {
+    let nn = b.nodes@.len();
+    &&& b.live@.len() == nn
+    &&& forall|n: int| 0 <= n < nn ==> (#[trigger] b.live@[n])@.len() == b.nl
+    &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_instr_live_ok(b.nodes@[n].instr, b.live@[n]@, b.nl as nat)
+    &&& forall|n: int, j: int, x: int|
+        0 <= n < nn && 0 <= j < b.nodes@[n].succs@.len() && 0 <= x < b.nl ==> #[trigger] b.live@[b.nodes@[n].succs@[
+            j
+        ] as int]@[x] == spec_next_live(b.nodes@[n].instr, b.live@[n]@, x)
 }
 
 /// Each variable of the instruction is a variable of the body.
@@ -207,7 +263,7 @@ pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
         EmbedInstr::Read { src } => src < nv,
         EmbedInstr::Write { src } => src < nv,
         EmbedInstr::Call { args } => forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv,
-        EmbedInstr::Nop => true,
+        _ => true,
     }
 }
 
@@ -258,6 +314,7 @@ pub open spec fn spec_embed_ok(b: EmbedBody) -> bool {
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_node_shape(b.nodes@[n], nn, nv)
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_group_ok(b.nodes@[n].instr, b.groups@)
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_facts_ok(b.nodes@[n], b.groups@)
+    &&& spec_locals_ok(b)
 }
 
 /// `unb(v, n)`: variable `v` can be unbound at node `n`. It holds at the
@@ -417,7 +474,7 @@ fn instr_vars_ok(i: &EmbedInstr, nv: usize) -> (r: bool)
             }
             true
         },
-        EmbedInstr::Nop => true,
+        _ => true,
     }
 }
 
@@ -598,8 +655,139 @@ fn gen_missing(i: &EmbedInstr, gs: &[EmbedGroup], gen: &[usize]) -> (r: Option<u
             }
             None
         },
+        EmbedInstr::Free { x } => {
+            let mut v: usize = 0;
+            while v < gs.len()
+                invariant
+                    v <= gs@.len(),
+                    forall|w: usize| w < v && gs@[w as int].root == *x ==> gen@.contains(w),
+                decreases gs.len() - v,
+            {
+                if gs[v].root == *x && !holds(gen, v) {
+                    proof {
+                        assert(spec_invalidates(*i, gs@, v));
+                    }
+                    return Some(v);
+                }
+                v += 1;
+            }
+            proof {
+                assert forall|w: usize| w < gs@.len() && #[trigger] spec_invalidates(*i, gs@, w) implies gen@.contains(w) by {
+                    assert(gs@[w as int].root == *x);
+                }
+            }
+            None
+        },
         _ => None,
     }
+}
+
+/// B1+: `spec_next_live` of one local.
+fn next_live(i: &EmbedInstr, row: &[bool], x: usize) -> (r: bool)
+    requires
+        x < row@.len(),
+    ensures
+        r == spec_next_live(*i, row@, x as int),
+{
+    match i {
+        EmbedInstr::Alloc { x: y } => if x == *y { true } else { row[x] },
+        EmbedInstr::Free { x: y } => if x == *y { false } else { row[x] },
+        _ => row[x],
+    }
+}
+
+/// B1+: the locals of the body fit `spec_locals_ok`.
+#[verifier::loop_isolation(false)]
+fn live_ok(b: &EmbedBody) -> (r: bool)
+    requires
+        forall|n: int| 0 <= n < b.nodes@.len() ==> #[trigger] spec_node_shape(
+            b.nodes@[n],
+            b.nodes@.len() as nat,
+            b.groups@.len() as nat,
+        ),
+    ensures
+        r ==> spec_locals_ok(*b),
+{
+    let nn = b.nodes.len();
+    let nl = b.nl;
+    if b.live.len() != nn {
+        return false;
+    }
+    let mut n: usize = 0;
+    while n < nn
+        invariant
+            nn == b.nodes@.len(),
+            nn == b.live@.len(),
+            n <= nn,
+            forall|k: int| 0 <= k < n ==> (#[trigger] b.live@[k])@.len() == nl,
+        decreases nn - n,
+    {
+        if b.live[n].len() != nl {
+            return false;
+        }
+        n += 1;
+    }
+    let mut n: usize = 0;
+    while n < nn
+        invariant
+            nn == b.nodes@.len(),
+            nn == b.live@.len(),
+            n <= nn,
+            forall|k: int| 0 <= k < nn ==> (#[trigger] b.live@[k])@.len() == nl,
+            forall|k: int| 0 <= k < n ==> #[trigger] spec_instr_live_ok(b.nodes@[k].instr, b.live@[k]@, nl as nat),
+            forall|k: int, j: int, x: int|
+                0 <= k < n && 0 <= j < b.nodes@[k].succs@.len() && 0 <= x < nl ==> #[trigger] b.live@[b.nodes@[k].succs@[
+                    j
+                ] as int]@[x] == spec_next_live(b.nodes@[k].instr, b.live@[k]@, x),
+        decreases nn - n,
+    {
+        let d = &b.nodes[n];
+        let row = &b.live[n];
+        let ok = match &d.instr {
+            EmbedInstr::Borrow { x, .. } | EmbedInstr::Free { x } => *x < nl && row[*x],
+            EmbedInstr::Alloc { x } => *x < nl && !row[*x],
+            _ => true,
+        };
+        if !ok {
+            return false;
+        }
+        proof {
+            assert(spec_node_shape(b.nodes@[n as int], nn as nat, b.groups@.len() as nat));
+        }
+        let mut j: usize = 0;
+        while j < d.succs.len()
+            invariant
+                j <= d.succs@.len(),
+                forall|jj: int| 0 <= jj < d.succs@.len() ==> #[trigger] d.succs@[jj] < nn,
+                forall|jj: int, x: int|
+                    0 <= jj < j && 0 <= x < nl ==> #[trigger] b.live@[d.succs@[jj] as int]@[x] == spec_next_live(
+                        d.instr,
+                        row@,
+                        x,
+                    ),
+            decreases d.succs.len() - j,
+        {
+            let m = d.succs[j];
+            let next = &b.live[m];
+            let mut x: usize = 0;
+            while x < nl
+                invariant
+                    x <= nl,
+                    next@.len() == nl,
+                    row@.len() == nl,
+                    forall|y: int| 0 <= y < x ==> #[trigger] next@[y] == spec_next_live(d.instr, row@, y),
+                decreases nl - x,
+            {
+                if next[x] != next_live(&d.instr, row.as_slice(), x) {
+                    return false;
+                }
+                x += 1;
+            }
+            j += 1;
+        }
+        n += 1;
+    }
+    true
 }
 
 /// The nodes where variable `v` can be unbound: the entry, each node that
@@ -922,6 +1110,10 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
     if !out.is_empty() {
         return out;
     }
+    if !live_ok(b) {
+        out.push(EmbedError::Locals { node: 0 });
+        return out;
+    }
     let ghost mut vis: Seq<Seq<bool>> = Seq::empty();
     let mut v: usize = 0;
     while v < nv
@@ -1124,6 +1316,8 @@ mod tests {
             ],
             groups: vec![group(7, &[]), group(7, &[0])],
             params: Vec::new(),
+            nl: 8,
+            live: vec![vec![true; 8]; 4],
         }
     }
 
@@ -1172,6 +1366,8 @@ mod tests {
             ],
             groups: vec![group(5, &[0]), group(7, &[]), group(5, &[])],
             params: vec![2],
+            nl: 8,
+            live: vec![vec![true; 8]; 5],
         }
     }
 
@@ -1198,6 +1394,52 @@ mod tests {
             embed_errors(&b),
             vec![EmbedError::Unbound { node: 1, var: 2 }]
         );
+    }
+
+    /// `r = &w; read r; free w`: node 2 frees the root of `r`.
+    fn freed() -> EmbedBody {
+        EmbedBody {
+            nodes: vec![
+                node(EmbedInstr::Borrow { dst: 0, x: 1 }, &[1], &[0], &[], &[]),
+                node(EmbedInstr::Read { src: 0 }, &[2], &[], &[0], &[]),
+                node(EmbedInstr::Free { x: 1 }, &[3], &[], &[], &[0]),
+                node(EmbedInstr::Nop, &[], &[], &[], &[]),
+            ],
+            groups: vec![group(1, &[])],
+            params: Vec::new(),
+            nl: 2,
+            live: vec![
+                vec![true, true],
+                vec![true, true],
+                vec![true, true],
+                vec![true, false],
+            ],
+        }
+    }
+
+    #[test]
+    fn a_free_with_its_facts_is_no_error() {
+        assert!(embed_errors(&freed()).is_empty());
+    }
+
+    #[test]
+    fn a_free_with_no_invalidation_is_an_error() {
+        let mut b = freed();
+        b.nodes[2].gen.clear();
+        assert_eq!(embed_errors(&b), vec![EmbedError::Gen { node: 2, var: 0 }]);
+    }
+
+    #[test]
+    fn locals_that_do_not_follow_the_edges_are_an_error() {
+        let mut b = freed();
+        b.live[3][1] = true;
+        assert_eq!(embed_errors(&b), vec![EmbedError::Locals { node: 0 }]);
+        let mut b = freed();
+        b.live[1][1] = false;
+        assert_eq!(embed_errors(&b), vec![EmbedError::Locals { node: 0 }]);
+        let mut b = freed();
+        b.nl = 1;
+        assert_eq!(embed_errors(&b), vec![EmbedError::Locals { node: 0 }]);
     }
 
     #[test]
