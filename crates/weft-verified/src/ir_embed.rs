@@ -107,13 +107,17 @@ pub struct EmbedNode {
     pub gen: Vec<usize>,
 }
 
-/// The mirror of one body. Node 0 is the entry.
+/// The mirror of one body. Node 0 is the entry, and no edge goes into it.
 #[derive(Debug)]
 pub struct EmbedBody {
     /// The nodes.
     pub nodes: Vec<EmbedNode>,
     /// The group of each reference variable.
     pub groups: Vec<EmbedGroup>,
+    /// The reference parameters: the variables that are bound at the start,
+    /// to their groups (the places of the caller). The checker kills them at
+    /// the entry node.
+    pub params: Vec<usize>,
 }
 
 /// One broken rule.
@@ -130,13 +134,6 @@ pub enum EmbedError {
     Group {
         /// The node.
         node: usize,
-    },
-    /// The checker kills the variable at a node that does not bind it.
-    Kill {
-        /// The node.
-        node: usize,
-        /// The variable.
-        var: usize,
     },
     /// The instruction uses the variable, but the checker has no use.
     Use {
@@ -228,16 +225,24 @@ pub open spec fn spec_group_ok(i: EmbedInstr, gs: Seq<EmbedGroup>) -> bool {
 
 /// The node is well formed in a body with `nn` nodes and `nv` variables.
 pub open spec fn spec_node_shape(d: EmbedNode, nn: nat, nv: nat) -> bool {
-    &&& forall|j: int| 0 <= j < d.succs@.len() ==> #[trigger] d.succs@[j] < nn
+    &&& forall|j: int| 0 <= j < d.succs@.len() ==> #[trigger] d.succs@[j] < nn && d.succs@[j] != 0
     &&& forall|j: int| 0 <= j < d.kill@.len() ==> #[trigger] d.kill@[j] < nv
     &&& forall|j: int| 0 <= j < d.uses@.len() ==> #[trigger] d.uses@[j] < nv
     &&& forall|j: int| 0 <= j < d.gen@.len() ==> #[trigger] d.gen@[j] < nv
     &&& spec_instr_vars_ok(d.instr, nv)
 }
 
-/// The facts of the checker at the node agree with the instruction.
+/// The checker kills `v` at the node, but the instruction does not bind
+/// it: the node ends `v` (an old version of a local). Then `v` must be
+/// unbound from the node on (`spec_bound_ok`), so the kill hides no use.
+pub open spec fn spec_ends(d: EmbedNode, v: usize) -> bool {
+    d.kill@.contains(v) && !spec_binds(d.instr, v)
+}
+
+/// The facts of the checker at the node agree with the instruction. A kill
+/// of a variable that the instruction does not bind is an end
+/// (`spec_ends`), and `spec_bound_ok` covers it.
 pub open spec fn spec_facts_ok(d: EmbedNode, gs: Seq<EmbedGroup>) -> bool {
-    &&& forall|v: usize| #[trigger] d.kill@.contains(v) ==> spec_binds(d.instr, v)
     &&& forall|v: usize| #[trigger] spec_uses(d.instr, v) ==> d.uses@.contains(v)
     &&& forall|v: usize| v < gs.len() && #[trigger] spec_invalidates(d.instr, gs, v) ==> d.gen@.contains(v)
 }
@@ -249,18 +254,23 @@ pub open spec fn spec_embed_ok(b: EmbedBody) -> bool {
     let nv = b.groups@.len();
     &&& 0 < nn <= usize::MAX
     &&& nv <= usize::MAX
+    &&& forall|k: int| 0 <= k < b.params@.len() ==> #[trigger] b.params@[k] < nv
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_node_shape(b.nodes@[n], nn, nv)
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_group_ok(b.nodes@[n].instr, b.groups@)
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_facts_ok(b.nodes@[n], b.groups@)
 }
 
 /// `unb(v, n)`: variable `v` can be unbound at node `n`. It holds at the
-/// entry and along each edge of a node that does not bind `v`, and no node
-/// uses `v` where it holds.
+/// entry (if `v` is not a parameter), at each node that ends `v` (but not at
+/// the kill of a parameter at the entry), and along each edge of a node that
+/// does not bind `v`. No node uses `v` where it holds.
 pub open spec fn spec_bound_ok(b: EmbedBody, unb: spec_fn(int, int) -> bool) -> bool {
     let nn = b.nodes@.len();
     let nv = b.groups@.len();
-    &&& forall|v: int| 0 <= v < nv ==> #[trigger] unb(v, 0)
+    &&& forall|v: int| 0 <= v < nv && !b.params@.contains(v as usize) ==> #[trigger] unb(v, 0)
+    &&& forall|v: int, n: int|
+        0 <= v < nv && 0 <= n < nn && #[trigger] spec_ends(b.nodes@[n], v as usize) && !(n == 0
+            && b.params@.contains(v as usize)) ==> unb(v, n)
     &&& forall|v: int, n: int, j: int|
         #![trigger unb(v, n), b.nodes@[n].succs@[j]]
         0 <= v < nv && 0 <= n < nn && 0 <= j < b.nodes@[n].succs@.len() && unb(v, n) && !spec_binds(
@@ -592,10 +602,10 @@ fn gen_missing(i: &EmbedInstr, gs: &[EmbedGroup], gen: &[usize]) -> (r: Option<u
     }
 }
 
-/// The nodes where variable `v` can be unbound: the entry, and each node on
-/// a path from it whose nodes before do not bind `v`. Returns the flags of
-/// the nodes.
-fn unbound_nodes(b: &EmbedBody, v: usize) -> (r: Vec<bool>)
+/// The nodes where variable `v` can be unbound: the entry, each node that
+/// ends `v`, and each node on a path from them whose nodes before do not
+/// bind `v`. Returns the flags of the nodes.
+fn unbound_nodes(b: &EmbedBody, v: usize, param: bool) -> (r: Vec<bool>)
     requires
         0 < b.nodes@.len(),
         forall|n: int| 0 <= n < b.nodes@.len() ==> #[trigger] spec_node_shape(
@@ -605,7 +615,8 @@ fn unbound_nodes(b: &EmbedBody, v: usize) -> (r: Vec<bool>)
         ),
     ensures
         r@.len() == b.nodes@.len(),
-        r@[0],
+        !param ==> r@[0],
+        forall|n: int| 0 <= n < b.nodes@.len() && #[trigger] spec_ends(b.nodes@[n], v) && !(n == 0 && param) ==> r@[n],
         forall|n: int, j: int|
             #![trigger r@[n], b.nodes@[n].succs@[j]]
             0 <= n < b.nodes@.len() && 0 <= j < b.nodes@[n].succs@.len() && r@[n] && !spec_binds(
@@ -615,20 +626,48 @@ fn unbound_nodes(b: &EmbedBody, v: usize) -> (r: Vec<bool>)
 {
     let nn = b.nodes.len();
     let mut seen: Vec<bool> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
     let mut i: usize = 0;
     while i < nn
         invariant
             nn == b.nodes@.len(),
             i <= nn,
             seen@.len() == i,
-            forall|k: int| 0 <= k < i ==> !#[trigger] seen@[k],
+            forall|k: int| 0 <= k < i ==> #[trigger] seen@[k] == (if k == 0 {
+                !param
+            } else {
+                spec_ends(b.nodes@[k], v)
+            }),
+            forall|k: int| 0 <= k < stack@.len() ==> #[trigger] stack@[k] < i && seen@[stack@[k] as int],
+            forall|k: int| 0 <= k < i && #[trigger] seen@[k] ==> stack@.contains(k as usize),
         decreases nn - i,
     {
-        seen.push(false);
+        let start = if i == 0 {
+            !param
+        } else {
+            holds(b.nodes[i].kill.as_slice(), v) && !binds_var(&b.nodes[i].instr, v)
+        };
+        seen.push(start);
+        if start {
+            let ghost st0 = stack@;
+            stack.push(i);
+            proof {
+                assert(stack@[stack@.len() - 1] == i);
+                assert forall|k: int| 0 <= k < i && #[trigger] seen@[k] implies stack@.contains(k as usize) by {
+                    let m = choose|m: int| 0 <= m < st0.len() && st0[m] == k as usize;
+                    assert(stack@[m] == k as usize);
+                }
+            };
+        }
+        proof {
+            assert(seen@[i as int] == (if i == 0 {
+                !param
+            } else {
+                spec_ends(b.nodes@[i as int], v)
+            }));
+        }
         i += 1;
     }
-    seen.set(0, true);
-    let mut stack: Vec<usize> = vec![0];
     // Each node goes on the stack at most once, so `nn + 1` pops are
     // enough. If the fuel ends first, each node counts as unbound.
     let mut fuel: usize = nn;
@@ -639,7 +678,8 @@ fn unbound_nodes(b: &EmbedBody, v: usize) -> (r: Vec<bool>)
             0 < nn,
             seen@.len() == nn,
             done.len() == nn,
-            seen@[0],
+            !param ==> seen@[0],
+            forall|n: int| 0 <= n < nn && #[trigger] spec_ends(b.nodes@[n], v) && !(n == 0 && param) ==> seen@[n],
             forall|n: int| 0 <= n < nn ==> #[trigger] spec_node_shape(
                 b.nodes@[n],
                 nn as nat,
@@ -670,6 +710,7 @@ fn unbound_nodes(b: &EmbedBody, v: usize) -> (r: Vec<bool>)
                 k += 1;
             }
             proof {
+                assert forall|n: int| 0 <= n < b.nodes@.len() && #[trigger] spec_ends(b.nodes@[n], v) && !(n == 0 && param) implies all@[n] by {}
                 assert forall|n: int, j: int|
                     #![trigger all@[n], b.nodes@[n].succs@[j]]
                     0 <= n < b.nodes@.len() && 0 <= j < b.nodes@[n].succs@.len() && all@[n] && !spec_binds(
@@ -797,6 +838,10 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
         out.push(EmbedError::Shape { node: 0 });
         return out;
     }
+    if !all_below(b.params.as_slice(), nv) {
+        out.push(EmbedError::Shape { node: 0 });
+        return out;
+    }
     let mut n: usize = 0;
     while n < nn
         invariant
@@ -810,9 +855,17 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
         if !(all_below(d.succs.as_slice(), nn) && all_below(d.kill.as_slice(), nv) && all_below(
             d.uses.as_slice(),
             nv,
-        ) && all_below(d.gen.as_slice(), nv) && instr_vars_ok(&d.instr, nv)) {
+        ) && all_below(d.gen.as_slice(), nv) && instr_vars_ok(&d.instr, nv) && !holds(d.succs.as_slice(), 0)) {
             out.push(EmbedError::Shape { node: n });
             return out;
+        }
+        proof {
+            assert forall|j: int| 0 <= j < d.succs@.len() implies #[trigger] d.succs@[j] != 0 by {
+                assert(!d.succs@.contains(0));
+                if d.succs@[j] == 0 {
+                    assert(d.succs@.contains(d.succs@[j]));
+                }
+            }
         }
         n += 1;
     }
@@ -834,20 +887,6 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
         let gok = group_ok(&d.instr, b.groups.as_slice());
         if !gok {
             out.push(EmbedError::Group { node: n });
-        }
-        let ghost before = out@.len();
-        let mut j: usize = 0;
-        while j < d.kill.len()
-            invariant
-                j <= d.kill@.len(),
-                out@.len() >= before,
-                out@.len() == 0 ==> forall|k: int| 0 <= k < j ==> spec_binds(d.instr, #[trigger] d.kill@[k]),
-            decreases d.kill.len() - j,
-        {
-            if !binds_var(&d.instr, d.kill[j]) {
-                out.push(EmbedError::Kill { node: n, var: d.kill[j] });
-            }
-            j += 1;
         }
         let us = used(&d.instr);
         let ghost mid = out@.len();
@@ -871,10 +910,6 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
             if out@.len() == 0 {
                 assert(gok);
                 assert(spec_group_ok(b.nodes@[n as int].instr, b.groups@));
-                assert forall|v: usize| #[trigger] d.kill@.contains(v) implies spec_binds(d.instr, v) by {
-                    let k = choose|k: int| 0 <= k < d.kill@.len() && d.kill@[k] == v;
-                    assert(spec_binds(d.instr, d.kill@[k]));
-                }
                 assert forall|v: usize| #[trigger] spec_uses(d.instr, v) implies d.uses@.contains(v) by {
                     let k = choose|k: int| 0 <= k < us@.len() && us@[k] == v;
                     assert(d.uses@.contains(us@[k]));
@@ -898,7 +933,11 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
             vis.len() == v,
             forall|k: int| 0 <= k < nn ==> #[trigger] spec_node_shape(b.nodes@[k], nn as nat, nv as nat),
             spec_embed_ok(*b),
-            forall|w: int| 0 <= w < v ==> (#[trigger] vis[w]).len() == nn && vis[w][0],
+            forall|w: int| 0 <= w < v ==> (#[trigger] vis[w]).len() == nn,
+            forall|w: int| 0 <= w < v && !b.params@.contains(w as usize) ==> #[trigger] vis[w][0],
+            forall|w: int, n: int|
+                0 <= w < v && 0 <= n < nn && #[trigger] spec_ends(b.nodes@[n], w as usize) && !(n == 0
+                    && b.params@.contains(w as usize)) ==> vis[w][n],
             forall|w: int, n: int, j: int|
                 #![trigger vis[w][n], b.nodes@[n].succs@[j]]
                 0 <= w < v && 0 <= n < nn && 0 <= j < b.nodes@[n].succs@.len() && vis[w][n] && !spec_binds(
@@ -909,7 +948,8 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
                 0 <= w < v && 0 <= n < nn && #[trigger] vis[w][n] ==> !spec_uses(b.nodes@[n].instr, w as usize),
         decreases nv - v,
     {
-        let u = unbound_nodes(b, v);
+        let param = holds(b.params.as_slice(), v);
+        let u = unbound_nodes(b, v, param);
         let ghost o0 = out@.len();
         let mut n: usize = 0;
         while n < nn
@@ -938,9 +978,25 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
             let ghost vis0 = vis;
             vis = vis.push(u@);
             assert(vis[v as int] == u@);
-            assert forall|w: int| 0 <= w < v + 1 implies (#[trigger] vis[w]).len() == nn && vis[w][0] by {
+            assert forall|w: int| 0 <= w < v + 1 implies (#[trigger] vis[w]).len() == nn by {
                 if w < v {
                     assert(vis[w] == vis0[w]);
+                }
+            }
+            assert forall|w: int| 0 <= w < v + 1 && !b.params@.contains(w as usize) implies #[trigger] vis[w][0] by {
+                if w < v {
+                    assert(vis[w] == vis0[w]);
+                } else {
+                    assert(w as usize == v);
+                }
+            }
+            assert forall|w: int, n: int|
+                0 <= w < v + 1 && 0 <= n < nn && #[trigger] spec_ends(b.nodes@[n], w as usize) && !(n == 0
+                    && b.params@.contains(w as usize)) implies vis[w][n] by {
+                if w < v {
+                    assert(vis[w] == vis0[w]);
+                } else {
+                    assert(w as usize == v);
                 }
             }
             assert forall|w: int, n: int, j: int|
@@ -979,8 +1035,13 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
     proof {
         if out@.len() == 0 {
             let unb = |w: int, n: int| 0 <= w < nv && 0 <= n < nn && vis[w][n];
-            assert forall|w: int| 0 <= w < nv implies #[trigger] unb(w, 0) by {
+            assert forall|w: int| 0 <= w < nv && !b.params@.contains(w as usize) implies #[trigger] unb(w, 0) by {
                 assert(vis[w][0]);
+            }
+            assert forall|w: int, n: int|
+                0 <= w < nv && 0 <= n < nn && #[trigger] spec_ends(b.nodes@[n], w as usize) && !(n == 0
+                    && b.params@.contains(w as usize)) implies unb(w, n) by {
+                assert(vis[w][n]);
             }
             assert forall|w: int, n: int, j: int|
                 #![trigger unb(w, n), b.nodes@[n].succs@[j]]
@@ -1062,6 +1123,7 @@ mod tests {
                 ),
             ],
             groups: vec![group(7, &[]), group(7, &[0])],
+            params: Vec::new(),
         }
     }
 
@@ -1079,8 +1141,70 @@ mod tests {
         b.nodes[2].uses.clear();
         assert_eq!(embed_errors(&b), vec![EmbedError::Use { node: 2, var: 1 }]);
         let mut b = good();
+        // Node 2 ends `r`, and node 3 uses it.
         b.nodes[2].kill.push(0);
-        assert_eq!(embed_errors(&b), vec![EmbedError::Kill { node: 2, var: 0 }]);
+        assert_eq!(
+            embed_errors(&b),
+            vec![EmbedError::Unbound { node: 3, var: 0 }]
+        );
+    }
+
+    /// `pick(a: &T)`: `r = &(*a)[i]; read r; r = &w; read r`. Node 3 binds
+    /// the new version (1) of `r` and ends the old one (0).
+    fn versions() -> EmbedBody {
+        EmbedBody {
+            nodes: vec![
+                node(EmbedInstr::Nop, &[1], &[2], &[], &[]),
+                node(
+                    EmbedInstr::Child {
+                        dst: 0,
+                        src: 2,
+                        label: 0,
+                    },
+                    &[2],
+                    &[0],
+                    &[2],
+                    &[],
+                ),
+                node(EmbedInstr::Read { src: 0 }, &[3], &[], &[0], &[]),
+                node(EmbedInstr::Borrow { dst: 1, x: 7 }, &[4], &[0, 1], &[], &[]),
+                node(EmbedInstr::Read { src: 1 }, &[], &[], &[1], &[]),
+            ],
+            groups: vec![group(5, &[0]), group(7, &[]), group(5, &[])],
+            params: vec![2],
+        }
+    }
+
+    #[test]
+    fn a_parameter_and_the_end_of_a_version_are_no_error() {
+        assert!(embed_errors(&versions()).is_empty());
+    }
+
+    #[test]
+    fn a_use_after_the_end_of_a_version_is_an_error() {
+        let mut b = versions();
+        b.nodes[4] = node(EmbedInstr::Read { src: 0 }, &[], &[], &[0], &[]);
+        assert_eq!(
+            embed_errors(&b),
+            vec![EmbedError::Unbound { node: 4, var: 0 }]
+        );
+    }
+
+    #[test]
+    fn a_parameter_that_is_not_bound_at_the_start_is_an_error() {
+        let mut b = versions();
+        b.params.clear();
+        assert_eq!(
+            embed_errors(&b),
+            vec![EmbedError::Unbound { node: 1, var: 2 }]
+        );
+    }
+
+    #[test]
+    fn an_edge_into_the_entry_is_a_shape_error() {
+        let mut b = versions();
+        b.nodes[4].succs.push(0);
+        assert_eq!(embed_errors(&b), vec![EmbedError::Shape { node: 4 }]);
     }
 
     #[test]

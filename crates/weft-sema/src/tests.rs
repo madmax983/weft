@@ -1100,9 +1100,7 @@ fn the_splits_of_two_calls_are_apart() {
 /// inference (W0118, `fip`: `crate::OLD_INFERENCE_CODES`), properties of
 /// the old value flow (`thir::Binding::value`) and W0303 and W0502 of the
 /// old lowering (plan stage R0i-b) are wrong gives
-/// the same facts, signatures and diagnostics. Only the exports of the old
-/// facts of a body with no IR stay (`factgen::exports::copy_old`, plan stage
-/// R4).
+/// the same facts, signatures and diagnostics.
 #[test]
 fn the_ir_pipeline_reads_no_old_signature_and_no_old_fact() {
     use weft_syntax::diag::Code;

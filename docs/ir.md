@@ -3261,7 +3261,7 @@ pub struct NodeKey {
 | `Call`, `Resume` | `Main` → `Ret` → `FrameEnd` → next | `Main` → [`AbortValue(d)` if `d` is a local handler whose clause gives a value] → `FrameEnd(d)` → the cleanup copy for `d` |
 | `Perform` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)`] → the cleanup copy for `d` |
 | `Join`, `Fork` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
-| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next |
+| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → `PostValue` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next |
 | `Scope` | `Main` → (the spliced scope body) → `Exit` → `FrameEnd` → next | through the chain of the scope body to the cleanup copy of the `Scope` |
 | `ScopeWait` | `Main` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler] → the cleanup copy for `d` |
 | `Assert` | `Main` → next | `Main` → the cleanup copy past the function (a failed `assert` ends the task, `abort_task`) |
@@ -3663,6 +3663,12 @@ aggregate emits `uses` and `reads_at` of the variable and no reference.
   `empty_at` only if all of them are empty (V073).
 - `Handle` `Post`: `apply` of the post part of each clause of `h` (6.7), with σ of the
   performs that ran it; then `scope_end(K(h), n)`.
+- `Handle` `PostValue` (issue #198; probes `tests/gate/probes/fixes/issue198/`): the
+  `rebound_at` of `Exit` again, for each variable that is not linear. A clause that
+  resumes gives the value of the `handle` at its end, after its code after `resume`. So a
+  change at `Post` does not reach `dest`. The facts of the clause check that value at the
+  end of the clause (the variable `clause value`, and the variable of `resume`). Without
+  a clause run, `Post` changes nothing.
 - `Handle` `Landing`: `scope_end(K(h), n)`.
 - `Scope` `Main`: `rebound_at` and `points_into` of the scope capability (RR4, V134);
   `performs_at` or `escapes_at` of `Async`; `may_abort`.
@@ -4433,8 +4439,24 @@ As built (#78 item 2, Phase R removal; probes `tests/gate/probes/fixes/r0zrm-78i
   left, it gets an S-via or an S-multi seed: with one use, the join is the values of that
   use. The callee temporary of a copied call keeps its copy and a `Mention` and has no
   use, so `seeds::uses_in` lets it pass. A diagnostic in the copied code points into the
-  closure body, not at the call. Gaps: a copy into a user local (`let d = c`), and two or
-  more uses left that are arguments of calls (`mid(c, f); mid(c, g)`, issue #184).
+  closure body, not at the call.
+- Argument splits (issue #184; probes `tests/gate/probes/fixes/issue184/`). Two or more
+  uses that are arguments of calls (`mid(c, f); mid(c, g)`) get no copy, and the S-multi
+  seed would pair values that no one call gives. `seeds::split_arg_uses` gives each
+  argument use but one (each one if a use is a run, which gets a site copy) a new
+  closure: a copy of the declaration and of the body, made again at the use from the
+  operands of the literal (`&x` again, or a copy). Then each closure has one use and
+  gets an S-via seed with the values of its one call. The use still copies the old
+  value into a callee temporary that nothing uses, so a stale capture is still a use
+  there. Only a plain closure with no body inside it, and only `ByRef` and `Cap`
+  captures. `factgen::site_view` takes the split program (with its site copies) only if
+  its facts are full.
+- Copies into a user local (issue #205; probes `tests/gate/probes/fixes/issue205/`). A
+  user local whose one write is a copy of the closure local (`let d = c`, also a chain
+  `let e = d`) is an alias: `seeds::uses_from` counts its uses as uses of the closure.
+  The site copies, the seeds and the argument splits (`split_plan` reads the alias at
+  the use) then see each use. An alias with an upvar local, a copy region, or a second
+  write gives no seed, as before.
 - The upvar test of the seeds (`seeds::upvar_names`) looks only at the bodies whose parent
   is the maker. An upvar local is the cell of a local of the parent body, so a body
   deeper in the maker names the local through a body with the maker as parent. Before,

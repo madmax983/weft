@@ -12,8 +12,9 @@
 //! * `lemma_embed_no_gen_kill`: no node both invalidates and rebinds a
 //!   variable. The two-node call gives it: a `Call` binds nothing.
 //! * `lemma_embed_lfp`: the B1 fixpoint of a variable is inside the fixpoint
-//!   of the checker facts of the mirror, which can have more invalidations
-//!   and fewer kills than the instructions.
+//!   of the checker facts of the mirror, or the variable is unbound there.
+//!   The checker facts can have more invalidations and fewer kills than the
+//!   instructions, and a kill of an old version (an end) where `unb` holds.
 //! * `thm_ir_w0301_no_ub`: if the check passes and the checker accepts the
 //!   facts of the mirror (no use in its fixpoint), no run of the B1 CFG of
 //!   the mirror has UB.
@@ -25,7 +26,7 @@
 use vstd::prelude::*;
 use crate::ir_embed::{
     EmbedBody, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_node_shape, spec_group_ok,
-    spec_facts_ok, spec_below,
+    spec_facts_ok, spec_below, spec_ends,
 };
 use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
@@ -121,9 +122,40 @@ pub open spec fn embed_locals(b: EmbedBody) -> Set<Local> {
     Seq::new(b.nodes@.len(), |n: int| borrowed(embed(b)[n].instr)).to_set()
 }
 
-/// The start state of the checker: the borrowed locals, no reference.
+/// The reference parameters of the mirror.
+pub open spec fn embed_params(b: EmbedBody) -> Set<Var> {
+    Seq::new(b.params@.len(), |k: int| b.params@[k] as nat).to_set()
+}
+
+/// The start state of the checker: the borrowed locals, and each reference
+/// parameter with its group (a place of the caller).
 pub open spec fn embed_ss0(b: EmbedBody) -> SState {
-    SState { locals: embed_locals(b), vars: Map::empty(), clos: Map::empty() }
+    SState {
+        locals: embed_locals(b),
+        vars: Map::new(embed_params(b), |v: Var| embed_group(b.groups@[v as int])),
+        clos: Map::empty(),
+    }
+}
+
+/// A variable is a parameter of the mirror exactly when the start state
+/// holds it.
+pub proof fn lemma_params(b: EmbedBody, v: Var)
+    requires
+        v <= usize::MAX,
+    ensures
+        embed_ss0(b).vars.contains_key(v) <==> b.params@.contains(v as usize),
+        embed_ss0(b).vars.contains_key(v) ==> embed_ss0(b).vars[v] == embed_group(b.groups@[v as int]),
+{
+    let ps = Seq::new(b.params@.len(), |k: int| b.params@[k] as nat);
+    ps.to_set_ensures();
+    if b.params@.contains(v as usize) {
+        let k = choose|k: int| 0 <= k < b.params@.len() && b.params@[k] == v as usize;
+        assert(ps[k] == v);
+    }
+    if ps.contains(v) {
+        let k = choose|k: int| 0 <= k < ps.len() && ps[k] == v;
+        assert(b.params@[k] == v as usize);
+    }
 }
 
 /// `unb` of the check as a B1 predicate: false for a variable that the
@@ -260,43 +292,77 @@ pub proof fn lemma_gen(b: EmbedBody, n: int, v: Var)
 }
 
 /// The B1 fixpoint of `v` is inside the fixpoint of the checker facts of
-/// the mirror.
-pub proof fn lemma_embed_lfp(b: EmbedBody, v: Var, n: int)
+/// the mirror, or `v` is unbound there. A checker kill of `v` at a node that
+/// does not bind it (an end) stops the checker fixpoint, but `unb` holds
+/// from that node on.
+pub proof fn lemma_embed_lfp(b: EmbedBody, unb: spec_fn(int, int) -> bool, v: Var, n: int)
     requires
         spec_embed_ok(b),
+        spec_bound_ok(b, unb),
         v < b.groups@.len(),
         lfp(embed(b), embed_groups(b), v, n),
     ensures
-        spec_in_lfp(cfg_succ(embed(b)), mirror_gen(b, v), mirror_kill(b, v), n),
+        spec_in_lfp(cfg_succ(embed(b)), mirror_gen(b, v), mirror_kill(b, v), n) || unb(v as int, n),
 {
     lemma_var_dom(b);
     let cfg = embed(b);
     let g = embed_groups(b);
     let succ = cfg_succ(cfg);
-    assert forall|s: Set<int>| #[trigger] spec_closed(succ, mirror_gen(b, v), mirror_kill(b, v), s) implies s.contains(
-        n,
-    ) by {
-        assert forall|p: int, q: int|
-            0 <= p < gen_seq(cfg, g, v).len() && gen_seq(cfg, g, v)[p] && #[trigger] crate::dataflow::spec_edge(
-                succ,
-                p,
-                q,
-            ) implies s.contains(q) by {
-            lemma_gen(b, p, v);
-            assert(mirror_gen(b, v)[p]);
-        }
-        assert forall|p: int, q: int|
-            0 <= p < kill_seq(cfg, v).len() && s.contains(p) && !kill_seq(cfg, v)[p]
-                && #[trigger] crate::dataflow::spec_edge(succ, p, q) implies s.contains(q) by {
-            assert(spec_facts_ok(b.nodes@[p], b.groups@));
-            assert(v as usize as nat == v);
-            lemma_binds(b.nodes@[p].instr, v as usize);
-            if mirror_kill(b, v)[p] {
-                assert(b.nodes@[p].kill@.contains(v as usize));
-                assert(e_binds(b.nodes@[p].instr, v as usize));
+    let nn = b.nodes@.len();
+    let nv = b.groups@.len();
+    if !unb(v as int, n) {
+        assert forall|s: Set<int>| #[trigger] spec_closed(succ, mirror_gen(b, v), mirror_kill(b, v), s) implies s.contains(
+            n,
+        ) by {
+            let all = Seq::new(nn as nat, |q: int| q);
+            all.to_set_ensures();
+            let s2 = s.remove(0).union(all.to_set().filter(|q: int| unb(v as int, q)));
+            assert forall|q: int| 0 <= q < nn && unb(v as int, q) implies #[trigger] s2.contains(q) by {
+                assert(all[q] == q);
             }
+            assert forall|p: int, q: int|
+                0 <= p < gen_seq(cfg, g, v).len() && gen_seq(cfg, g, v)[p] && #[trigger] crate::dataflow::spec_edge(
+                    succ,
+                    p,
+                    q,
+                ) implies s2.contains(q) by {
+                lemma_gen(b, p, v);
+                assert(mirror_gen(b, v)[p]);
+                assert(s.contains(q));
+                let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+                assert(spec_node_shape(b.nodes@[p], nn as nat, nv as nat));
+                assert(b.nodes@[p].succs@[j] as int == q);
+                assert(q != 0);
+            }
+            assert forall|p: int, q: int|
+                0 <= p < kill_seq(cfg, v).len() && s2.contains(p) && !kill_seq(cfg, v)[p]
+                    && #[trigger] crate::dataflow::spec_edge(succ, p, q) implies s2.contains(q) by {
+                assert(spec_facts_ok(b.nodes@[p], b.groups@));
+                assert(v as usize as nat == v);
+                assert((v as usize) as int == v as int);
+                lemma_binds(b.nodes@[p].instr, v as usize);
+                let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+                assert(spec_node_shape(b.nodes@[p], nn as nat, nv as nat));
+                assert(b.nodes@[p].succs@[j] as int == q);
+                assert(q < nn);
+                assert(q != 0);
+                if s.contains(p) && p != 0 && !mirror_kill(b, v)[p] {
+                    assert(s.contains(q));
+                } else {
+                    if s.contains(p) && p != 0 {
+                        assert(b.nodes@[p].kill@.contains(v as usize));
+                        assert(spec_ends(b.nodes@[p], v as usize));
+                        assert(unb(v as int, p));
+                    } else {
+                        assert(unb(v as int, p));
+                    }
+                    assert(unb(v as int, b.nodes@[p].succs@[j] as int));
+                }
+            }
+            assert(spec_closed(succ, gen_seq(cfg, g, v), kill_seq(cfg, v), s2));
+            assert(s2.contains(n));
+            assert(s.contains(n));
         }
-        assert(spec_closed(succ, gen_seq(cfg, g, v), kill_seq(cfg, v), s));
     }
 }
 
@@ -392,6 +458,10 @@ pub proof fn lemma_embed_bound(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     let nv = b.groups@.len();
     assert forall|v: Var| g.contains_key(v) && !(embed_ss0(b).vars.contains_key(v) && embed_ss0(b).vars[v] == g[v])
         implies #[trigger] u(v, 0) by {
+        assert(v < nv);
+        lemma_params(b, v);
+        assert(v as usize as int == v as int);
+        assert(!b.params@.contains(v as usize));
         assert(unb(v as int, 0));
     }
     assert forall|v: Var, n: int, j: int|
@@ -425,9 +495,10 @@ pub proof fn lemma_embed_no_gen_kill(b: EmbedBody, v: Var)
 /// **W0301 of the checker gives W0301 of B1.** If the checker accepts the
 /// facts of the mirror, no node of the B1 CFG uses a reference in the B1
 /// fixpoint.
-pub proof fn lemma_embed_w0301(b: EmbedBody)
+pub proof fn lemma_embed_w0301(b: EmbedBody, unb: spec_fn(int, int) -> bool)
     requires
         spec_embed_ok(b),
+        spec_bound_ok(b, unb),
         mirror_accepts(b),
     ensures
         w0301_ok(embed(b), embed_groups(b)),
@@ -440,8 +511,12 @@ pub proof fn lemma_embed_w0301(b: EmbedBody)
         assert(spec_facts_ok(b.nodes@[n], b.groups@));
         assert(b.nodes@[n].uses@.contains(v as usize));
         if lfp(cfg, g, v, n) {
-            lemma_embed_lfp(b, v, n);
+            lemma_embed_lfp(b, unb, v, n);
             assert(v as usize as nat == v);
+            assert((v as usize) as int == v as int);
+            if unb(v as int, n) {
+                assert(!e_uses(b.nodes@[n].instr, v as usize));
+            }
         }
     }
 }
@@ -465,7 +540,7 @@ pub proof fn thm_ir_w0301_no_ub(
 {
     lemma_embed_facts_ok(b);
     lemma_embed_bound(b, unb);
-    lemma_embed_w0301(b);
+    lemma_embed_w0301(b, unb);
     thm_w0301_no_ub(embed(b), embed_ss0(b), embed_groups(b), embed_unb(b, unb), path, trace);
 }
 

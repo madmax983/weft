@@ -485,6 +485,20 @@ pub fn handle_post(
     }
 }
 
+/// `Handle` `PostValue` (issue #198).
+///
+/// Each variable of `bound` (the variables that `Exit` binds) binds again at
+/// node `n`, after the code of the clauses after `resume` (`Post`). A linear
+/// variable does not: a second binding of it would be a write over a live
+/// value.
+pub fn handle_post_value(em: &mut Em<'_>, n: NodeId, bound: &[VarId]) {
+    for &v in bound {
+        if !em.facts.var(v).linear {
+            em.facts.rebound_at.push((v, n));
+        }
+    }
+}
+
 /// A `Perform` through the capability of a local handler (`docs/ir.md` 6.4,
 /// 6.7): its nodes `Main` and `Ret`.
 ///

@@ -1,0 +1,11 @@
+// Issue #205 (ok): as a03_local_and_copy_bad, but no call changes `w`.
+// Clean.
+fn mid(g: fn(fn(), fn()), f: fn()) { g(f, || print(0)) }
+fn main() {
+    let w = [1]
+    let k = [1]
+    let c = |x: fn(), y: fn()| { let r = &w[0]; x(); y(); print(r) }
+    let d = c
+    mid(c, || k.push(2))
+    mid(d, || k.push(3))
+}
