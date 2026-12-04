@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 183 verified, 0 errors     (about 25 s)
+verification results:: 194 verified, 0 errors     (about 25 s)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -231,6 +231,17 @@ same allocation have overlapping groups).
   may alias. Its effect is *any* new heap that keeps the ownership forest well-formed and
   changes nothing outside what the mutable arguments own (`callee_effect`). A call can
   return a reference into a child group of one of its arguments.
+* **The `in` form (ADR 0005).** A returned reference (`Ret { arg, up, path, .. }`) is
+  anchored: the call resolves it in the new heap from an ancestor `anc` of the argument,
+  `up` steps above it (`anchored`). The checker needs the anchor group
+  (`anchor_group(g, up)`, the group of the argument less its last `up` labels) to stay
+  alive (`ret_ok`), not the group of the argument. So a call can mutate a group above
+  the argument and still return a reference below the anchor. With `up == 0` this is the
+  old rule. `lemma_anchor_survives` gives the route from the root to `anc` in the new
+  heap, and `lemma_resolve_same_end` shows that the result stays in its static group.
+  `ret_examples.rs` has the vacuity guards: `pick` with `mut(w.entities)` and a result
+  in `w.entities[]` is accepted with `up == 1` and rejected with `up == 0`, and a run of
+  the accepted program meets each hypothesis of `soundness_from_start`.
 * **Closure values** hold copies of the captured pointers. `Invoke` passes the explicit
   argument pointers plus the captured pointers to the same `callee_effect`.
 * **CFG (`cfg.rs`):** nodes with one instruction and successor edges. The model does not
@@ -292,17 +303,18 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 179 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 181 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 181 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 182 verified, 1 error: `progress` fails (no step, no abort) |
-| `b5b` | B5 | `aborts` has no `Child` case | 181 verified, 2 errors: `progress` fails; `example_progress_abort` fails |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 181 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 181 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 182 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
-| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 182 verified, 1 error: `task_soundness` fails |
-| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 181 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
-| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 182 verified, 1 error: `progress` fails (no step, no abort) |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 188 verified, 6 errors: `lemma_ptr_not_below` fails; the base, B1, B2 and `in` form examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`, `example_in_ok`, `example_in_rejected`) |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 192 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 192 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 193 verified, 1 error: `progress` fails (no step, no abort) |
+| `b5b` | B5 | `aborts` has no `Child` case | 191 verified, 3 errors: `progress` and `cfg_progress` fail; `example_progress_abort` fails |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 192 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 192 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 193 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
+| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 193 verified, 1 error: `task_soundness` fails |
+| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 192 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
+| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 192 verified, 2 errors: `progress` and `cfg_progress` fail (no step, no abort) |
+| `b1r` | B1 (`in` form) | `ret_ok` does not need the anchor group to survive the call | 192 verified, 2 errors: `lemma_anchor_survives` fails; `example_in_rejected` fails |
 
 ## Scope and limitations
 
