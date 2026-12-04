@@ -36,7 +36,9 @@
 //!   of wildcard places (`Ctx::overlaps`), which this file does not prove.
 //! * The model premises `cfg_check` of the parent and of the child,
 //!   `spawn_start` and `spawn_kill` (the spawn is a mutation of the task
-//!   writes for W0301). The link of W0301 is L2.
+//!   writes for W0301), and no `Alloc` or `Free` in the child or at a spawn
+//!   or active node of the parent (`cfg_no_frees`, `pno_frees`). The link of
+//!   W0301 is L2.
 
 use vstd::prelude::*;
 use crate::dataflow::{spec_in_lfp, spec_view, lemma_step_sound};
@@ -424,6 +426,8 @@ pub proof fn thm_w0405_no_race<P, C>(
         cfg_check(cc, annc[0], annc),
         spawn_start(cp, annp, sp, annc),
         spawn_kill(cp, annp, sp, wr(cc, annc)),
+        cfg_no_frees(cc),
+        pno_frees(cp, sp, act_lfp(cp, sp, jn)),
         is_strace(cp, cc, sp, jn, sched, trace),
     ensures
         forall|k: int| 0 <= k < trace.len() && #[trigger] trace[k].t0.pc < cp.len() ==> !ub(

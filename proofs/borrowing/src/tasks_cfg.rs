@@ -30,8 +30,12 @@
 //! is an access, and its group overlaps `g`. The frame lemma keeps all other
 //! references valid, also a reference into `g` or into a group above `g`.
 //!
-//! Frees: the model of `main` has no `Free` instruction. A callee frees only
-//! below its mutable arguments, so the write groups cover each free.
+//! `Alloc` and `Free` (B1+) change the locals. The tasks share the locals,
+//! and the invariant `inv` compares the locals of the checker with the run
+//! time locals. So the code that runs at the same time as another task has no
+//! `Alloc` and no `Free` (`cfg_no_frees`, `pno_frees`). The parent can
+//! allocate and free outside the window of the child. A callee frees only
+//! below its mutable arguments, so the write groups cover each such free.
 
 use vstd::prelude::*;
 use crate::model::*;
@@ -76,6 +80,16 @@ pub open spec fn acc_group(ss: SState, i: Instr, h: Group) -> bool {
             0 <= k < invoke_groups(ss, clo, args).len() && h == #[trigger] invoke_groups(ss, clo, args)[k].0,
         _ => false,
     }
+}
+
+/// `i` is not an `Alloc` and not a `Free`.
+pub open spec fn no_free(i: Instr) -> bool {
+    !(i is Alloc) && !(i is Free)
+}
+
+/// No node of the CFG is an `Alloc` or a `Free`.
+pub open spec fn cfg_no_frees(c: Cfg) -> bool {
+    forall|n: int| 0 <= n < c.len() ==> no_free(#[trigger] c[n].instr)
 }
 
 /// Some node of the CFG writes group `g`.
@@ -334,6 +348,7 @@ pub proof fn lemma_filt_instr(b: SState, i: Instr, w: spec_fn(Group) -> bool)
     requires
         instr_ok(b, i),
         acc_free(b, i, w),
+        no_free(i),
     ensures
         instr_ok(filt(b, w), i),
         eff_groups(filt(b, w), i) == eff_groups(b, i),
@@ -397,6 +412,7 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
         sub_state(a, post(b, i)),
         instr_ok(b, i),
         acc_free(b, i, w),
+        no_free(i),
     ensures
         sub_state(filt(a, w), post(filt(b, w), i)),
 {
@@ -478,6 +494,8 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
                     assert(survivors(cf, gs).dom().contains(v));
                 }
             },
+            Instr::Alloc { .. } => {},
+            Instr::Free { .. } => {},
         }
     }
     assert forall|c: CVar| #[trigger] fa.clos.dom().contains(c) implies pf.clos.dom().contains(c) && fa.clos[c]
@@ -522,6 +540,7 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
         sub_state(a, post(b, i)),
         instr_ok(b, i),
         clean(b, w),
+        no_free(i),
         forall|g: Group, h: Group| #[trigger] w(g) && #[trigger] acc_group(b, i, h) ==> !overlap(g, h),
     ensures
         clean(a, w),
@@ -602,6 +621,8 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
                         },
                     }
                 },
+                Instr::Alloc { .. } => {},
+                Instr::Free { .. } => {},
             }
         }
     }
@@ -697,6 +718,7 @@ proof fn lemma_keep_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState,
         inv(s, ss),
         instr_ok(ss, i),
         step(s, i, s2),
+        no_free(i),
         s.heap == so.heap,
         s.locals == so.locals,
         !killed(eff_groups(ss, i), g),
@@ -737,6 +759,7 @@ pub proof fn lemma_other_keeps(s: DState, ss: SState, i: Instr, s2: DState, so: 
         inv(so, sso),
         instr_ok(ss, i),
         step(s, i, s2),
+        no_free(i),
         s.heap == so.heap,
         s.locals == so.locals,
         s.next_stamp == so.next_stamp,
@@ -948,9 +971,9 @@ pub open spec fn next_pc(c: Cfg, n: nat, m: nat) -> bool {
 pub open spec fn cmerge(ts: TState, t: nat, d2: DState, pc2: nat) -> TState {
     let tk = Task { vars: d2.vars, clos: d2.clos, pc: pc2 };
     if t == 0 {
-        TState { heap: d2.heap, next_stamp: d2.next_stamp, t0: tk, ..ts }
+        TState { heap: d2.heap, locals: d2.locals, next_stamp: d2.next_stamp, t0: tk, ..ts }
     } else {
-        TState { heap: d2.heap, next_stamp: d2.next_stamp, t1: tk, ..ts }
+        TState { heap: d2.heap, locals: d2.locals, next_stamp: d2.next_stamp, t1: tk, ..ts }
     }
 }
 
@@ -999,6 +1022,8 @@ pub open spec fn tasks_ok(c0: Cfg, c1: Cfg, ss0: SState, ss1: SState, a0: Seq<SS
     &&& cfg_check(c1, ss1, a1)
     &&& separated_acc(c0, a0, c1, a1)
     &&& separated_acc(c1, a1, c0, a0)
+    &&& cfg_no_frees(c0)
+    &&& cfg_no_frees(c1)
 }
 
 /// The facts of task `t` at node `n`: accepted, with the same groups in the
@@ -1023,6 +1048,7 @@ proof fn lemma_node_facts(
             let ann = ann_of(a0, a1, t);
             let w = wr(cfg_of(c0, c1, other(t)), ann_of(a0, a1, other(t)));
             &&& instr_ok(ann[n], c[n].instr)
+            &&& no_free(c[n].instr)
             &&& acc_free(ann[n], c[n].instr, w)
             &&& instr_ok(filt(ann[n], w), c[n].instr)
             &&& eff_groups(filt(ann[n], w), c[n].instr) == eff_groups(ann[n], c[n].instr)
@@ -1037,6 +1063,7 @@ proof fn lemma_node_facts(
     let w = wr(co, anno);
     let i = c[n].instr;
     assert(instr_ok(ann[n], i));
+    assert(no_free(c[n].instr));
     assert forall|h: Group| #[trigger] acc_group(ann[n], i, h) implies !hit(w, h) by {
         if hit(w, h) {
             let g = choose|g: Group| #[trigger] w(g) && strict_child(h, g);
@@ -1177,6 +1204,8 @@ pub proof fn task_soundness(
         cfg_check(c1, ss1, a1),
         separated_acc(c0, a0, c1, a1),
         separated_acc(c1, a1, c0, a0),
+        cfg_no_frees(c0),
+        cfg_no_frees(c1),
         is_ctrace(c0, c1, sched, trace),
     ensures
         forall|k: int, t: nat|
@@ -1340,6 +1369,11 @@ pub open spec fn spawn_kill(cp: Cfg, annp: Seq<SState>, sp: Seq<bool>, wc: spec_
         )
 }
 
+/// No spawn node and no node of `act` is an `Alloc` or a `Free`.
+pub open spec fn pno_frees(cp: Cfg, sp: Seq<bool>, act: spec_fn(int) -> bool) -> bool {
+    forall|n: int| 0 <= n < cp.len() && (sp[n] || act(n)) ==> no_free(#[trigger] cp[n].instr)
+}
+
 /// The static premises of the spawn theorem.
 pub open spec fn spawn_ok(
     cp: Cfg,
@@ -1359,6 +1393,8 @@ pub open spec fn spawn_ok(
     &&& spawn_kill(cp, annp, sp, wr(cc, annc))
     &&& act_closed(cp, sp, jn, act)
     &&& w0405(cp, annp, act, cc, annc)
+    &&& cfg_no_frees(cc)
+    &&& pno_frees(cp, sp, act)
 }
 
 /// The checker state of the child in the invariant.
@@ -1398,6 +1434,7 @@ proof fn lemma_kid_facts(
             let w = wp(cp, annp, act);
             let j = cc[m].instr;
             &&& instr_ok(annc[m], j)
+            &&& no_free(j)
             &&& acc_free(annc[m], j, w)
             &&& instr_ok(filt(annc[m], w), j)
             &&& eff_groups(filt(annc[m], w), j) == eff_groups(annc[m], j)
@@ -1408,6 +1445,7 @@ proof fn lemma_kid_facts(
     let w = wp(cp, annp, act);
     let j = cc[m].instr;
     assert(instr_ok(annc[m], j));
+    assert(no_free(cc[m].instr));
     assert forall|h: Group| #[trigger] acc_group(annc[m], j, h) implies !hit(w, h) by {
         if hit(w, h) {
             let g = choose|g: Group| #[trigger] w(g) && strict_child(h, g);
@@ -1450,7 +1488,6 @@ proof fn lemma_sinv_pstep(
         #![trigger step(tview(ts, 0), cp[n as int].instr, d2), next_pc(cp, n, pc2)]
         step(tview(ts, 0), cp[n as int].instr, d2) && next_pc(cp, n, pc2) && ts2 == pmerge(sp[n as int], ts, d2, pc2);
     assert(instr_ok(b, i));
-    lemma_step_locals(d, i, d2);
     lemma_preserve(d, b, i, d2);
     assert(tview(ts2, 0) == d2);
     let mut jj: int = 0;
@@ -1481,6 +1518,8 @@ proof fn lemma_sinv_pstep(
         // the child runs on
         assert(act(ni) && clean(b, wc));
         assert(!jn[ni]);
+        assert(no_free(cp[ni].instr));
+        lemma_step_locals(d, i, d2);
         let so = tview(ts, 1);
         let sso = kfs(cp, annp, act, annc, ts);
         assert forall|g: Group| #[trigger] mut_group(b, i, g) implies w(g) by {
@@ -1625,6 +1664,8 @@ pub proof fn task_soundness_spawn(
         spawn_kill(cp, annp, sp, wr(cc, annc)),
         act_closed(cp, sp, jn, act),
         w0405(cp, annp, act, cc, annc),
+        cfg_no_frees(cc),
+        pno_frees(cp, sp, act),
         is_strace(cp, cc, sp, jn, sched, trace),
     ensures
         forall|k: int| 0 <= k < trace.len() && #[trigger] trace[k].t0.pc < cp.len() ==> !ub(

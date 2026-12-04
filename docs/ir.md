@@ -8287,16 +8287,19 @@ the migration: the proof work is plan track P, after the removal stages.
 | `r = copy s` (a reference) | `Copy { dst: r, src: s }` |
 | a read or write of a scalar through `r` | `Read { src: r, field }`, `Write { src: r, field, val }` |
 | `Call` `Main` | `Call { args: [(var, is_mut)], ret: None }`; `is_mut` from the `muts` part |
-| `Call` `Ret` | `Child` (or a chain of `Child`, or `Copy`) from the argument variable that `ret_ok` names into the destination |
+| `Call` `Main` with a result | `Call { args, ret: Some(Ret { dst: hid(n), arg, up, path }) }` (mirror `CallRet`): the result goes to a hidden variable of the node |
+| `Call` `Ret` | `Copy { dst, src: hid(call) }` (mirror `Ret`); the group of `dst` is the group of `arg` plus `path` |
 | a closure aggregate | `MkClosure { clo, caps }` with its `ByRef` fields |
 | `Call` of a closure value, `Perform`, `Resume` | `Invoke { clo, args, ret, once }` (`perform` and `resume` of `model.rs`) |
 | `Live` with a value, `Dead`, a move of an owner, `moved_part` | not in B1: the extension B1+ below |
 | `Copy` (re-entry) | not in B1: left out of the link (a shared gap) |
 
 The two-node call: B1 binds `ret` at the `Call` node, but the facts bind at `Ret`. So the
-call node is `Call { .., ret: None }` and the return node is the `Child` or `Copy` that
-`ret_ok` names (proofs judge, gap 1). Then `no_gen_kill` holds and `ret_ok` stays the only
-open condition (it stays false for the `in` form, ADR 0005).
+call node binds a hidden variable `hid(n)` and the return node copies it into the
+destination (gap 2 as built). B1 resolves the result from an anchor `up` steps above the
+argument, and `ret_ok` needs only the anchor group to survive, so the `in` form (ADR 0005)
+is covered. A call node invalidates and binds its hidden variable, so the link uses the
+fixpoint `lfp_e` (gen masked by the bindings) and `thm_w0301_no_ub_e`.
 
 **B1+.** B1 has a fixed set of locals and no frees. The IR needs `Alloc { x }` (a `Live`
 followed by a value; a local of a loop body starts again), `Free { x }` (a `Dead`, a move
@@ -8305,6 +8308,18 @@ and the checker kills each reference whose group has root `x`. The proof shape i
 of `lemma_preserve` for a mutable call argument. B1+ also needs a lemma that the sets of
 locals agree at a join (`sub_state` checks `a.locals == b.locals`); V4 to V6 give it, and
 the link states it as a lemma of the verifier rules.
+
+As built (track P stage P5, part 1): `Alloc { x }` and `Free { x }` are in
+`model.rs`. `FreeSub` is not: a `moved_part` stays out of the fragment. `Free` is the
+effect of a callee that gets the root of `x` as a mutable argument, then the root goes
+away, so the proof reuses the frame lemma of a call.
+
+As built (P5 part 2): the join lemma is a check, not a lemma of V4 to V6. The mirror
+gives the locals at each node (`EmbedBody::live`), and `ir_embed::live_ok` checks that
+each edge gives the locals after the instruction. `dataflow_link::thm_w0301_no_ub_l` is
+L2 with `Alloc` and `Free` under this annotation. Part 3: the glue maps `Live` and
+`Dead` to `Alloc` and `Free`; the re-entry edge of a `multi` resume makes the locals of a
+join differ, so those bodies stay out.
 
 **Kept cells.** A `Kept` capture is outside the reference fragment: V13 says that no
 reference points into it, so its lifetime past the variable cannot make a dangling
@@ -8353,8 +8368,8 @@ of an IR body into the parent CFG and the child CFG is not built.
 | the capabilities in the abstract value of `_0` that are parameters | `Sig::rets` |
 | the continuation of a clause and its mode | `Sig::kmode` |
 | a new value of a linear local (`Assign`, `Ret`) | `Acquire { slot, on_abort }` |
-| `Consume`, a move of a linear value into a call | `Consume { slot }`; a move into a call needs change 2 |
-| `Call` with `CapArgs::Lexical(env)` | `Call { block, caps }`; `caps[j]` is the index of the capability that `env` gives for the `j`-th effect of the callee row |
+| `Consume`, a move of a linear value into a call | `Consume { slot }`; a move into a call is a `moves` entry of the `Call` (change 2) |
+| `Call` with `CapArgs::Lexical(env)` | `Call { block, caps, moves }`; `caps[j]` is the index of the capability that `env` gives for the `j`-th effect of the callee row; `moves[j]` is the slot of the `j`-th linear argument |
 | `Handle` | `Handle { eff, clauses, body }` |
 | `Perform` with `Local` or `Row` | `Perform { cap: index, op }` |
 | `Resume` | `Resume` |
@@ -8373,13 +8388,28 @@ Changes of the model:
    The change touches `inv_b` (`own.rs`,
    `own_steps.rs`), L3 (`unwind_linked` in `proofs/link/src/lifecycle_link.rs`), the
    examples, and the mutation tables of `proofs/effects` and `proofs/link`.
+   As built (track P stage P6): `max_slot(m, sl)` holds when `sl` is the highest key of
+   `m`. No proof of `inv_b` used the old order; `progress` finds the highest slot.
 2. **Moves of linear values into calls.** `Call` passes no slots. The extension
    `Call { block, caps, moves: Seq<Slot> }` moves each slot into the callee frame. `inv_b`
    holds with the move (one owner).
+   As built (track P stage P6): `Sig::lins` gives the `on abort` flag of each linear
+   parameter; slot `moves[j]` of the caller becomes slot `j` of the callee. The checker
+   needs distinct moved slots, each live with the flag of its parameter, and removes
+   them from `lin`. A handle body and a clause have no linear parameters. A move of an
+   empty slot is `err_use_moved`. `lemma_b_split` proves that each resource keeps one
+   owner.
 3. **The CFG lift.** Blocks are straight-line. The checker state `SS` needs a join: `env`
    equal on each edge (it is static), `lin` equal on each edge (W0601 rejects a
    difference), `k` the conjunction (a `once` continuation that one path resumed is not
    usable after the join). The lift is the B1 argument (`lemma_inv_sub`).
+   As built (track P stage P7, part 1): `Instr::Goto { targets }` gives a block a CFG.
+   The checker states are an annotation (`ann_ok`): `entry` at pc 0, `post` (equal)
+   after an instruction other than `Goto`, and `flows` on each edge of a `Goto`. The
+   conjunction alone is not sound for the multi rule: after a join, a `once`
+   continuation that one path did not resume is fresh on that path, and a `multi`
+   operation then copies it. So `SS` has a fourth field `kmay` (the disjunction), and
+   the multi rule uses it.
 
 What does not change: the order of a clause frame and its fresh continuation. The IR
 takes the order of the model (`UnwindKont` first, `step_unwind_drop` before

@@ -228,6 +228,9 @@ pub proof fn example_race_is_ub()
     }
     assert(step(d, pa_bad()[0], d2));
     assert(merge(ts, 0, d2) == tbad1());
+    assert(task(ts, 0).pc == 0);
+    assert(prog_of(pa_bad(), pb_bad(), 0)[0] == pa_bad()[0]);
+    assert(step(tview(ts, 0), prog_of(pa_bad(), pb_bad(), 0)[task(ts, 0).pc as int], d2));
     assert(tstep(pa_bad(), pb_bad(), ts, 0, tbad1()));
     // the invariants of the two tasks
     let e = Seq::<Step>::empty();
@@ -384,6 +387,7 @@ pub proof fn example_task_soundness_applies()
     example_tasks_checked();
     example_separated();
     assert(tok_trace()[0] == tok0());
+    assert(no_frees(pa()) && no_frees(pb()));
     task_soundness_held(pa(), pb(), sv(map![RING() => gr()]), sv(map![ARM() => ga()]), seq![0nat, 1nat], tok_trace());
 }
 

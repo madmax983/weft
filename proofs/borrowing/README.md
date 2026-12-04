@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 215 verified, 0 errors     (about 40 s)
+verification results:: 240 verified, 0 errors     (about 50 s)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -22,6 +22,7 @@ No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases
 | B1. Branches and loops (CFG) | proved | `cfg_soundness`, `cfg_soundness_from_start` | `cfg.rs` |
 | B2. Captured references (closures, handlers, continuations) | proved | covered by all theorems; `lemma_perform_is_call` | `model.rs`, `closures.rs` |
 | B5. Progress | proved | `progress`, `progress_trace`, `cfg_progress` | `progress.rs` |
+| B1+. Locals that start and end (`Alloc`, `Free`) | proved | covered by all theorems except B4; `lemma_preserve_free`, `lemma_preserve_alloc` | `model.rs`, `soundness.rs`, `free_examples.rs` |
 | B3. Inline layout | proved, in a separate refined model | `layout_soundness`, `layout_soundness_from_start` | `layout.rs`, `layout_proof.rs` |
 | B4. Task separation, held groups, straight-line | proved | `task_soundness_held` | `tasks.rs` |
 | B4+. Task separation by accesses, on CFGs, with spawn and join | proved | `task_soundness`, `task_soundness_spawn` | `tasks_cfg.rs` |
@@ -114,6 +115,31 @@ pub proof fn cfg_soundness(cfg: Cfg, ss0: SState, ann: Seq<SState>, path: Seq<na
   state that is `sub_state` of both inputs. So the fixpoint of the intersection join meets
   `cfg_check`, and so does any smaller annotation.
 * `lemma_linear_cfg_check`: `check(ss0, prog)` gives `cfg_check` on the straight-line CFG.
+
+### B1+ (`Alloc` and `Free`; track P stage P5)
+
+`Instr` has two more instructions:
+
+* `Alloc { x }`: local `x` gets a new allocation at a free address, with the next stamp
+  and no kids (a `Live` of a local, a local of a loop body that starts again). The
+  checker needs `x` not in `ss.locals`, and adds it. With no free address, `Alloc`
+  aborts safely (out of memory, `aborts`).
+* `Free { x }`: local `x` ends (a `Dead`, a move of the owner). The step is the effect
+  of a callee that gets the root of `x` as a mutable argument (it can free anything
+  below the root), then the root allocation and `x` go away (`drop_local`). The real
+  free is one of these runs. The checker needs `x` in `ss.locals`; `post_free`
+  removes `x` and kills each reference and each closure value with a group of root
+  `x`, the root group too.
+
+`lemma_preserve_free` reuses the frame lemma of a call (`lemma_preserve_call_ptrs`),
+then `lemma_ptr_ok_drop`: a route from another root never passes the root of `x`, as no
+allocation owns it. `lemma_preserve_alloc`: routes from the old allocations do not
+reach the new address. All theorems keep their statements. B4 (`task_soundness`) needs
+`no_frees(p0)` and `no_frees(p1)`: the two tasks share the locals.
+`free_examples.rs` has the vacuity guards: an accepted program that frees a local and
+borrows it again after an `Alloc`, a rejected use after a free, a run of the rejected
+program with UB, and a run of the accepted one that meets each hypothesis of
+`soundness`.
 
 ### B2 (`closures.rs`)
 
@@ -216,6 +242,8 @@ pub proof fn task_soundness(c0: Cfg, c1: Cfg, ss0: SState, ss1: SState, a0: Seq<
         cfg_check(c1, ss1, a1),
         separated_acc(c0, a0, c1, a1),     // writes of task 0 against accesses of task 1
         separated_acc(c1, a1, c0, a0),
+        cfg_no_frees(c0),                  // no `Alloc` and no `Free`: the tasks share the locals
+        cfg_no_frees(c1),
         is_ctrace(c0, c1, sched, trace),   // any interleaving; each task follows its CFG edges
     ensures
         forall|k: int, t: nat|
@@ -245,6 +273,8 @@ pub proof fn task_soundness_spawn(cp: Cfg, ssp: SState, annp: Seq<SState>, sp: S
         spawn_kill(cp, annp, sp, wr(cc, annc)),    // the spawn is a mutation of the child writes
         act_closed(cp, sp, jn, act),               // `act` is closed under the rules of `active`
         w0405(cp, annp, act, cc, annc),            // the access rule at the nodes of `act`
+        cfg_no_frees(cc),                          // no `Alloc` or `Free` in the child,
+        pno_frees(cp, sp, act),                    // nor at a spawn node or a node of `act`
         is_strace(cp, cc, sp, jn, sched, trace),   // a spawn node starts the child; a join node waits
     ensures
         // no UB of the pending parent step, no UB of the pending child step, and the two do not race
@@ -267,6 +297,17 @@ lemma for a step that kills no group that the other task holds) and `lemma_acc_r
   may alias. Its effect is *any* new heap that keeps the ownership forest well-formed and
   changes nothing outside what the mutable arguments own (`callee_effect`). A call can
   return a reference into a child group of one of its arguments.
+* **The `in` form (ADR 0005).** A returned reference (`Ret { arg, up, path, .. }`) is
+  anchored: the call resolves it in the new heap from an ancestor `anc` of the argument,
+  `up` steps above it (`anchored`). The checker needs the anchor group
+  (`anchor_group(g, up)`, the group of the argument less its last `up` labels) to stay
+  alive (`ret_ok`), not the group of the argument. So a call can mutate a group above
+  the argument and still return a reference below the anchor. With `up == 0` this is the
+  old rule. `lemma_anchor_survives` gives the route from the root to `anc` in the new
+  heap, and `lemma_resolve_same_end` shows that the result stays in its static group.
+  `ret_examples.rs` has the vacuity guards: `pick` with `mut(w.entities)` and a result
+  in `w.entities[]` is accepted with `up == 1` and rejected with `up == 0`, and a run of
+  the accepted program meets each hypothesis of `soundness_from_start`.
 * **Closure values** hold copies of the captured pointers. `Invoke` passes the explicit
   argument pointers plus the captured pointers to the same `callee_effect`.
 * **CFG (`cfg.rs`):** nodes with one instruction and successor edges. The model does not
@@ -332,15 +373,18 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 211 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 210 verified, 5 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`); the B4+ steps `lemma_ctinv_step`, `lemma_sinv_pstep` and `lemma_sinv_kstep` fail |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 211 verified, 4 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected`, `cfg_progress` and `lemma_filt_step` (B4+) fail |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 214 verified, 1 error: `progress` fails (no step, no abort) |
-| `b5b` | B5 | `aborts` has no `Child` case | 212 verified, 3 errors: `progress` fails; `cfg_progress` and `example_progress_abort` fail |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 213 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 213 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 212 verified, 3 errors: `lemma_shared_overlap` fails (race freedom); `lemma_ext_overlap` (B4+) and `example_held_rejects_acc_accepts` fail |
-| `b4b` | B4 | `task_soundness_held` without `separated(ss1, p1, ss0, p0)` | 214 verified, 1 error: `task_soundness_held` fails |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 188 verified, 6 errors: `lemma_ptr_not_below` fails; the base, B1, B2 and `in` form examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`, `example_in_ok`, `example_in_rejected`) |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 192 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 192 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 193 verified, 1 error: `progress` fails (no step, no abort) |
+| `b5b` | B5 | `aborts` has no `Child` case | 191 verified, 3 errors: `progress` and `cfg_progress` fail; `example_progress_abort` fails |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 192 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 192 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 193 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
+| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 193 verified, 1 error: `task_soundness` fails |
+| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 192 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
+| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 192 verified, 2 errors: `progress` and `cfg_progress` fail (no step, no abort) |
+| `b1r` | B1 (`in` form) | `ret_ok` does not need the anchor group to survive the call | 192 verified, 2 errors: `lemma_anchor_survives` fails; `example_in_rejected` fails |
 | `b4c` | B4+ | `acc_group` has no source of `Read` (a read is not an access) | 212 verified, 3 errors: `lemma_filt_instr` and `lemma_touch_ptr` fail; the example `lemma_read1` fails |
 | `b4d` | B4+ | `spawn_kill` without the filter (the spawn is not a mutation of the child writes) | 214 verified, 1 error: `lemma_sinv_pstep` fails |
 | `b4e` | B4+ | `pstep` without the join wait | 214 verified, 1 error: `lemma_sinv_pstep` fails |
@@ -373,8 +417,13 @@ mutations/run.sh b1 b4a   # some mutations
   all stable steps are exact fields.
 * **B4+** has one parent and one child task. A spawn node waits while the child runs: two
   instances of one task at the same time are outside the model (Weft checks them with other
-  rules, such as `twice`). The model of `main` has no `Free` instruction and no `lends_mut`:
-  W0405 also checks frees and lent places; these rules only reject more programs. The facts
+  rules, such as `twice`). The code that runs at the same time as another task has no
+  `Alloc` and no `Free` (B1+): they change the locals, which the tasks share, and `inv`
+  compares the checker locals with the run-time locals. So a free in the window of a task
+  is not covered as a write of the root. The model has no `lends_mut`. W0405 also checks
+  frees and lent places; these rules only reject more programs. `touches` counts the
+  pointers that a step passes; the walk of a callee from the anchor of an `in` result is
+  not in it. The facts
   `task_reads` and `task_writes` of Weft are summaries; the model uses the exact accesses of
   the child CFG (`cwrites`, `caccs`). `proofs/link/src/tasks_link.rs` links the summaries.
 * **B4** has two tasks, each with a straight-line program, and the initial references of

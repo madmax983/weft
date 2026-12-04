@@ -176,6 +176,7 @@ proof fn lemma_tok_ctrace()
         let d2 = choose|d2: DState| #[trigger] step(tview(ts, t), p[task(ts, t).pc as int], d2) && trace[k + 1] == merge(ts, t, d2);
         assert(task(ts, t).pc == 0);
         assert(c[0].instr == p[0]);
+        lemma_step_locals(tview(ts, t), p[0], d2);
         assert(next_pc(c, 0, 1));
         assert(cmerge(ts, t, d2, 1) == merge(ts, t, d2));
         assert(step(tview(ts, t), c[0].instr, d2) && next_pc(c, 0, 1) && trace[k + 1] == cmerge(ts, t, d2, 1));
@@ -200,6 +201,7 @@ pub proof fn example_acc_applies()
     example_acc_separated();
     lemma_tok_inv();
     lemma_tok_ctrace();
+    assert(cfg_no_frees(c0) && cfg_no_frees(c1));
     assert(tok_trace()[0] == tok0());
     task_soundness(c0, c1, s_ring(), s_arm(), seq![s_ring()], seq![s_arm()], seq![0nat, 1nat], tok_trace());
     assert(task(tok_trace()[0], 0).pc < cfg_of(c0, c1, 0).len());
@@ -275,6 +277,7 @@ pub proof fn example_acc_rejected()
     let ts = tbad0();
     let d2 = choose|d2: DState| #[trigger] step(tview(ts, 0), pa_bad()[0], d2) && tbad1() == merge(ts, 0, d2);
     assert(next_pc(c0, 0, 1));
+    lemma_step_locals(tview(ts, 0), pa_bad()[0], d2);
     assert(cmerge(ts, 0, d2, 1) == merge(ts, 0, d2));
     assert(step(tview(ts, 0), c0[0].instr, d2) && next_pc(c0, 0, 1) && tbad1() == cmerge(ts, 0, d2, 1));
     assert(ctstep(c0, c1, trace[0], 0, trace[1]));
@@ -389,6 +392,8 @@ pub proof fn example_spawn_ok()
         spawn_kill(cpar(), apar(), spn(), wr(ckid(), akid())),
         act_closed(cpar(), spn(), jnn(), actn()),
         w0405(cpar(), apar(), actn(), ckid(), akid()),
+        cfg_no_frees(ckid()),
+        pno_frees(cpar(), spn(), actn()),
 {
     lemma_groups();
     let cp = cpar();

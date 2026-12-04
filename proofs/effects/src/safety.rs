@@ -390,6 +390,36 @@ pub proof fn lemma_final_stable(prog: Prog, tr: Seq<State>, a: int, b: int, r: R
     }
 }
 
+/// Unwinding starts only at a return that drops a fresh `once` continuation,
+/// or at a cancellation.
+pub proof fn lemma_unwind_start(prog: Prog, s: State, s2: State)
+    requires
+        step(prog, s, s2),
+        !unwinding(s),
+        unwinding(s2),
+    ensures
+        (step_return(prog, s, s2) && holds_fresh(s, tf(s))) || step_cancel(prog, s, s2),
+{
+    if step_perform(prog, s, s2) {
+        match instr_at(prog, tf(s)) {
+            Instr::Perform { cap, op } => {
+                let j = choose|j: int|
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                        prog,
+                        s,
+                        tf(s).env[cap as int],
+                        op,
+                        j,
+                    );
+            },
+            _ => {},
+        }
+    } else if step_goto(prog, s, s2) {
+        let targets = instr_at(prog, tf(s))->Goto_targets;
+        let i = choose|i: int| 0 <= i < targets.len() && s2 == do_goto(s, #[trigger] targets[i]);
+    }
+}
+
 /// **E3. Abort safety.**
 /// (1) No linear error: no leak at a normal return, no overwrite, no use after
 ///     move or after finalization, and the unwinder never meets a value
@@ -467,24 +497,8 @@ pub proof fn e3_abort_safety(prog: Prog, tr: Seq<State>)
         tr[i],
         tr[i + 1],
     ) && holds_fresh(tr[i], tf(tr[i]))) || step_cancel(prog, tr[i], tr[i + 1]) by {
-        let s = tr[i];
-        let s2 = tr[i + 1];
-        assert(step(prog, s, s2));
-        if step_perform(prog, s, s2) {
-            match instr_at(prog, tf(s)) {
-                Instr::Perform { cap, op } => {
-                    let j = choose|j: int|
-                        #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
-                            prog,
-                            s,
-                            tf(s).env[cap as int],
-                            op,
-                            j,
-                        );
-                },
-                _ => {},
-            }
-        }
+        assert(step(prog, tr[i], tr[i + 1]));
+        lemma_unwind_start(prog, tr[i], tr[i + 1]);
     }
     assert forall|i: int, r: ResId| 0 <= i < tr.len() && final_state(tr[i]) && #[trigger] tr[i].res.contains_key(r) implies tr[i].res[r].st
         != RState::Live by {

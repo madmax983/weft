@@ -24,8 +24,10 @@ verus! {
 pub open spec fn no_result(h: Heap, ps: Seq<(Ptr, bool)>, ret: Option<Ret>) -> bool {
     match ret {
         None => false,
-        Some(r) => forall|route: Route|
-            labels(route) == r.path ==> !(#[trigger] resolve(h, ps[r.arg as int].0.addr, route) is Some),
+        Some(r) => forall|anc: Addr, down: Route, route: Route|
+            #![trigger anchored(h, anc, down, ps[r.arg as int].0.addr, r.up), resolve(h, anc, route)]
+            anchored(h, anc, down, ps[r.arg as int].0.addr, r.up) && labels(route) == labels(down) + r.path
+                ==> !(resolve(h, anc, route) is Some),
     }
 }
 
@@ -53,6 +55,8 @@ pub open spec fn aborts(s: DState, i: Instr) -> bool {
             &&& caps_live(s, clo)
             &&& no_result(s.heap, invoke_ptrs(s, clo, args), ret)
         },
+        // `Alloc`: no address is free (out of memory).
+        Instr::Alloc { .. } => forall|a: Addr| #[trigger] s.heap.contains_key(a),
         _ => false,
     }
 }
@@ -73,6 +77,23 @@ pub proof fn lemma_resolve_in_heap(s: DState, a: Addr, r: Route, c: Addr)
     if r.len() > 0 {
         let b = lemma_resolve_owner(s.heap, a, r, c);
         assert(s.heap.contains_key(s.heap[b].kids[r.last().1 as int].1));
+    }
+}
+
+/// The start of a route to an allocation of a well-formed heap is an
+/// allocation.
+pub proof fn lemma_resolve_in_heap_up(s: DState, a: Addr, r: Route, c: Addr)
+    requires
+        wf(s),
+        s.heap.contains_key(c),
+        resolve(s.heap, a, r) == Some(c),
+    ensures
+        s.heap.contains_key(a),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let b = lemma_resolve_owner(s.heap, a, r, c);
+        lemma_resolve_in_heap_up(s, a, r.drop_last(), b);
     }
 }
 
@@ -120,10 +141,14 @@ proof fn lemma_call_progress(s: DState, s1: DState, ps: Seq<(Ptr, bool)>, ret: O
         Some(r) => {
             if !no_result(s.heap, ps, ret) {
                 let a = ps[r.arg as int].0.addr;
-                let route = choose|route: Route| labels(route) == r.path && (#[trigger] resolve(h, a, route) is Some);
-                let c = resolve(h, a, route)->0;
+                let (anc, down, route) = choose|anc: Addr, down: Route, route: Route|
+                    #![trigger anchored(h, anc, down, a, r.up), resolve(h, anc, route)]
+                    anchored(h, anc, down, a, r.up) && labels(route) == labels(down) + r.path
+                        && (resolve(h, anc, route) is Some);
+                let c = resolve(h, anc, route)->0;
                 assert(live(s1, ps[r.arg as int].0));
-                lemma_resolve_in_heap(s1, a, route, c);
+                lemma_resolve_in_heap_up(s1, anc, down, a);
+                lemma_resolve_in_heap(s1, anc, route, c);
                 let s2 = DState { heap: h, vars: s1.vars.insert(r.dst, ptr_to(h, c)), next_stamp: n, ..s1 };
                 assert(call_result(s1, ps, ret, h, n, s2));
                 assert(call_step(s1, ps, ret, s2));
@@ -239,6 +264,29 @@ pub proof fn progress(s: DState, ss: SState, i: Instr)
                 assert(step(s, i, s2));
             }
         },
+        Instr::Alloc { x } => {
+            if !aborts(s, i) {
+                let a = choose|a: Addr| !#[trigger] s.heap.contains_key(a);
+                let o = Obj { stamp: s.next_stamp, ty: 0, data: Seq::empty(), kids: Seq::empty() };
+                assert(fresh_obj(s, a, o));
+                let s2 = DState {
+                    heap: s.heap.insert(a, o),
+                    locals: s.locals.insert(x, a),
+                    next_stamp: s.next_stamp + 1,
+                    ..s
+                };
+                assert(step(s, i, s2));
+            }
+        },
+        Instr::Free { x } => {
+            let ps = free_ptrs(s, x);
+            assert(s.locals.dom().contains(x));
+            lemma_identity_effect(s, ps);
+            assert(DState { heap: s.heap, next_stamp: s.next_stamp, ..s } == s);
+            assert(call_result(s, ps, None, s.heap, s.next_stamp, s));
+            assert(call_step(s, ps, None, s));
+            assert(step(s, i, drop_local(s, x)));
+        },
     }
 }
 
@@ -274,6 +322,7 @@ pub proof fn cfg_progress(cfg: Cfg, ss0: SState, ann: Seq<SState>, path: Seq<nat
             #[trigger] step(trace.last(), cfg[path.last() as int].instr, s2) && forall|m: nat|
                 cfg[path.last() as int].succs.contains(m) ==> #[trigger] is_cfg_trace(cfg, path.push(m), trace.push(s2)),
 {
+    hide(step);
     let k = (trace.len() - 1) as int;
     let n = path[k] as int;
     lemma_cfg_inv_along(cfg, ss0, ann, path, trace, k as nat);
