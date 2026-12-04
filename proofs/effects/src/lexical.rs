@@ -1,10 +1,10 @@
 //! # E1 (effect safety) and E4 (lexical resolution)
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope::*;
-use crate::scope_steps::*;
+use super::model::*;
+use super::checker::*;
+use super::scope::*;
+use super::scope_steps::*;
 
 verus! {
 
@@ -32,7 +32,7 @@ pub proof fn lemma_no_struct_error(prog: Prog, s: State)
         lemma_instr_ok(prog, f);
         let ss = ss_of(prog, f);
         match instr_at(prog, f) {
-            Instr::Call { block, caps } => {
+            Instr::Call { block, caps, .. } => {
                 assert(block_ok(prog, block));
                 assert forall|j: int| 0 <= j < prog.blocks[block].sig.rets.len() implies #[trigger] prog.blocks[block].sig.rets[j]
                     < caps.len() by {}

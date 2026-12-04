@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 205 verified, 0 errors     (about 30 s)
+verification results:: 298 verified, 0 errors     (about 60 s)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -24,8 +24,12 @@ No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases
 | B5. Progress | proved | `progress`, `progress_trace`, `cfg_progress` | `progress.rs` |
 | B1m. A set of possible groups for each reference | proved | `cfg_soundness_m`; `lemma_sel_post` | `multi.rs`, `multi_examples.rs` |
 | B1+. Locals that start and end (`Alloc`, `Free`) | proved | covered by all theorems except B4; `lemma_preserve_free`, `lemma_preserve_alloc` | `model.rs`, `soundness.rs`, `free_examples.rs` |
+| B2+. Closure values that are copied and given to calls (`CopyClo`, `CallClo`) | proved | covered by all theorems; `lemma_args_ok_clos`, `lemma_clos_live` | `model.rs`, `soundness.rs`, `clo_examples.rs` |
 | B3. Inline layout | proved, in a separate refined model | `layout_soundness`, `layout_soundness_from_start` | `layout.rs`, `layout_proof.rs` |
-| B4. Task separation | proved | `task_soundness` | `tasks.rs` |
+| B3 to B1. Inline steps add no group (the B1 CFG theorem for B3 places) | proved (use after free) | `layout_cfg_no_uaf`, `lemma_erase_step` | `erase.rs`, `erase_examples.rs` |
+| B1+. Borrow of a path (`&d.rings[i]`) | proved | covered by all theorems; `BorrowPath` in `lemma_preserve`, `progress` | `model.rs`, `path_examples.rs` |
+| B4. Task separation, held groups, straight-line | proved | `task_soundness_held` | `tasks.rs` |
+| B4+. Task separation by accesses, on CFGs, with spawn and join | proved | `task_soundness`, `task_soundness_spawn` | `tasks_cfg.rs` |
 
 Each milestone has examples that guard against vacuity: an accepted program, a rejected
 program, a concrete run of the rejected program that has UB (the rule is necessary), and
@@ -58,6 +62,14 @@ a run that meets every hypothesis of the theorem (the hypotheses are satisfiable
   `Write` targets of its calls, invokes and writes) overlaps a group that the other task
   holds (a reference or a captured reference, at any point). Two groups overlap if they
   have the same root and one path is a prefix of the other.
+
+* **Tasks by accesses (B4+).** No group that one task writes (a `mut` argument of a call
+  or an invoke, a `Write` target) overlaps a group that the other task accesses (a source of
+  `Child`, `Read` or `Write`, an argument of a call, a capture of `MkClosure`, an argument or
+  a capture of `Invoke`): `separated_acc`. A task can hold a reference into a group that the
+  other task writes, but it must not use it. With spawn and join: the parent checks this
+  rule at the nodes where the child is active (`w0405`), and the spawn is a mutation of the
+  child writes for the parent checker (`spawn_kill`).
 
 ## The theorems
 
@@ -141,6 +153,14 @@ each reference of `ms` one group of its set. `lemma_sel_post` (static): if `ss` 
 B1m rejects `join_free_cfg` (a free of `b` before the read); a run of it has UB; a run
 of `join_cfg` meets each hypothesis of `cfg_soundness_m`.
 
+B1m has all the instructions of B1, B1+ and B2+. `BorrowPath { dst, x, path }` gives
+`dst` the one group `x` plus `path`. `CopyClo` copies the captured sets of a closure
+value, and `CallClo` kills with the captured sets of its closure arguments too
+(`hcall_sets`, `lemma_sel_cat_clos`). A call with a result (the `in` form of ADR 0005)
+anchors the result in each group of the argument set: `anchor_set` cuts each group to
+the length `up`, and `ret_ok_m` needs each group of the set to be at least `up` long and
+the call not to kill the anchor set.
+
 ### B1+ (`Alloc` and `Free`; track P stage P5)
 
 `Instr` has two more instructions:
@@ -165,6 +185,76 @@ reach the new address. All theorems keep their statements. B4 (`task_soundness`)
 borrows it again after an `Alloc`, a rejected use after a free, a run of the rejected
 program with UB, and a run of the accepted one that meets each hypothesis of
 `soundness`.
+
+### B2+ (closure values as call arguments; track P stage P8)
+
+`Instr` has two more instructions:
+
+* `CopyClo { cdst, csrc }`: `cdst` gets a copy of the captured pointers of
+  `csrc`. The checker copies the captured groups, or removes `cdst` if
+  `csrc` is not valid (as `Copy` does for a reference).
+* `CallClo { args, clos, ret }`: a call that also gets the closure values
+  `clos`. The callee can invoke them, so the call passes the explicit
+  argument pointers, then the captured pointers of each closure value in
+  order (`hcall_ptrs`, with `cat_clos`), each with its mode, to the same
+  `callee_effect`. The checker uses the same list of groups
+  (`hcall_groups`): a mutable capture of a closure argument kills the
+  references and closure values below it, as a mutable argument does. The
+  closure values stay in the caller. A closure value with a dead capture
+  is UB (`clos_live`).
+
+`lemma_args_ok_clos` (by induction on `clos`) gives the captured pointers in
+the groups of the checker, so preservation is `lemma_preserve_call_ptrs`
+again. `lemma_clos_live` gives no UB and the steps of progress. B4
+(`tasks.rs`) treats `CallClo` as a call with this argument list. The vacuity
+guards are in `clo_examples.rs`: a program copies a closure value that
+changes `d` and gives the copy to a call. The checker accepts a read of `rd`
+after the call and rejects a read of `ring`; a run of the rejected program
+has UB (the callee invokes the copy, and the copy frees the ring), and a run
+of the accepted one meets each hypothesis of `soundness_from_start`.
+
+### B1+ (`BorrowPath`; track P stage P4, fields)
+
+`Instr::BorrowPath { dst, x, path }` is `dst = &x.p` for a place `p` below local `x`
+through the child groups `path`, with runtime-chosen indices (`&v[i]`, `&w.items[i]`).
+The step follows a route from the root of `x` whose labels are `path`; with no such
+route it aborts safely (`aborts`, an index out of range). The checker needs `x` in
+`ss.locals` and gives `dst` the group `x.path`. `Borrow` is the case with no path.
+`lemma_preserve` has the case (the route is the witness of `reaches`). The other
+theorems keep their statements. `path_examples.rs` has the vacuity guards: an
+accepted program (`ring = &d.rings[i]; ring.hp; d.damage(10); d.hp`), a rejected one
+(the read of `ring` after `d.damage(10)`), and a run of the accepted one that meets
+each hypothesis of `soundness`.
+
+### B3 to B1 (`erase.rs`)
+
+```rust
+pub proof fn layout_cfg_no_uaf(sc: Schema, c: LCfg, ss0: SState, ann: Seq<SState>,
+                               path: Seq<nat>, trace: Seq<LState>)
+    requires
+        lwf(sc, trace[0]),                      // a forest with the layout of the types
+        inv(erase_state(trace[0]), ss0),
+        cfg_check(erase_cfg(c), ss0, ann),      // the B1 checker accepts the erased CFG
+        inline_srcs_ok(c, ann),                 // the source of each Field and Variant is valid
+        is_lcfg_trace(sc, c, path, trace),      // any run of the B3 CFG
+    ensures
+        forall|k: int| 0 <= k < trace.len() ==> !#[trigger] luaf(trace[k], c[path[k] as int].instr),
+```
+
+The B1 view of a B3 program erases the inline path of each pointer: an interior
+pointer is a pointer to its allocation (`erase_ptr`), and the group of a place is its
+root and its hop labels. `erase_instr` maps `Field` and `Variant` to `Copy`, `Read` to a
+`Call` with an immutable argument, `Write` to a `Call` with a mutable argument (B1 data
+has no types), and keeps the other instructions. `lemma_erase_step`: each B3 step is a
+B1 step of the erased instruction (the B3 footprint of a callee is inside the B1
+footprint, `lemma_erase_fp`). So the B1 CFG theorem gives: no B3 run goes through a
+pointer whose allocation is gone (`luaf`). This is the reason why the embedding check
+(`proofs/link`) can give a reference the group of the steps into child groups of its
+place, and treat each field step as a copy. The B1 view does not cover type confusion:
+`erase_examples.rs` has a run of `en_bad` that the B1 checker of the erased CFG accepts,
+with no use after free, and with a read through a variant that is not active (`lub`).
+The B3 rule (`Variant` is unstable) rejects that program (`example_en_rejected`), and
+the Weft facts follow the B3 rule.
 
 ### B2 (`closures.rs`)
 
@@ -255,6 +345,65 @@ it holds between any two accesses. The proof reuses the frame lemma
 `lemma_ptr_survives` and adds `lemma_shared_overlap` (two valid pointers that reach the
 same allocation have overlapping groups).
 
+### B4+ (`tasks_cfg.rs`)
+
+```rust
+pub proof fn task_soundness(c0: Cfg, c1: Cfg, ss0: SState, ss1: SState, a0: Seq<SState>, a1: Seq<SState>,
+                            sched: Seq<nat>, trace: Seq<TState>)
+    requires
+        inv(tview(trace[0], 0), ss0),
+        inv(tview(trace[0], 1), ss1),
+        cfg_check(c0, ss0, a0),            // B1 accepts each task on its own CFG
+        cfg_check(c1, ss1, a1),
+        separated_acc(c0, a0, c1, a1),     // writes of task 0 against accesses of task 1
+        separated_acc(c1, a1, c0, a0),
+        cfg_no_frees(c0),                  // no `Alloc` and no `Free`: the tasks share the locals
+        cfg_no_frees(c1),
+        is_ctrace(c0, c1, sched, trace),   // any interleaving; each task follows its CFG edges
+    ensures
+        forall|k: int, t: nat|
+            0 <= k < trace.len() && t < 2 && #[trigger] task(trace[k], t).pc < cfg_of(c0, c1, t).len() ==> {
+                let i = cfg_of(c0, c1, t)[task(trace[k], t).pc as int].instr;
+                let o = other(t);
+                &&& !ub(tview(trace[k], t), i)
+                &&& task(trace[k], o).pc < cfg_of(c0, c1, o).len() ==> acc_race_free(
+                    tview(trace[k], t), i, tview(trace[k], o), cfg_of(c0, c1, o)[task(trace[k], o).pc as int].instr)
+            },
+```
+
+`acc_race_free(s, i, so, j)`: no allocation that the step of `i` can change or free is
+reachable from a pointer that the pending step `j` of the other task reads, writes or passes
+(`touches`). A task at `pc == cfg.len()` is finished: an exit node goes there.
+The accesses of a `CallClo` (B2+) are its arguments and the captures of its closure
+values (`hcall_groups`), as for an invoke. A `CopyClo` accesses nothing.
+
+```rust
+pub proof fn task_soundness_spawn(cp: Cfg, ssp: SState, annp: Seq<SState>, sp: Seq<bool>, jn: Seq<bool>,
+                                  act: spec_fn(int) -> bool, cc: Cfg, annc: Seq<SState>,
+                                  sched: Seq<nat>, trace: Seq<TState>)
+    requires
+        inv(tview(trace[0], 0), ssp),
+        cfg_check(cp, ssp, annp),                  // the parent
+        cfg_check(cc, annc[0], annc),              // the child
+        sp.len() == cp.len(), jn.len() == cp.len(),
+        spawn_start(cp, annp, sp, annc),           // the child starts with a part of the parent state
+        spawn_kill(cp, annp, sp, wr(cc, annc)),    // the spawn is a mutation of the child writes
+        act_closed(cp, sp, jn, act),               // `act` is closed under the rules of `active`
+        w0405(cp, annp, act, cc, annc),            // the access rule at the nodes of `act`
+        cfg_no_frees(cc),                          // no `Alloc` or `Free` in the child,
+        pno_frees(cp, sp, act),                    // nor at a spawn node or a node of `act`
+        is_strace(cp, cc, sp, jn, sched, trace),   // a spawn node starts the child; a join node waits
+    ensures
+        // no UB of the pending parent step, no UB of the pending child step, and the two do not race
+```
+
+The child starts after the instruction of a spawn node, with copies of the references and the
+closure values of the parent. The parent can run an instruction of a join node only when the
+child is finished. The key lemmas: `lemma_filt_step` (the invariant of a task without the
+references in strict child groups of the other task's writes is preserved), `lemma_clean_step`
+(the parent annotation in the window of the child stays clean), `lemma_other_keeps` (the frame
+lemma for a step that kills no group that the other task holds) and `lemma_acc_race_free`.
+
 ## The model
 
 * **Heap (`model.rs`):** allocations with a stamp, a type, inline `data`, and labelled
@@ -265,6 +414,17 @@ same allocation have overlapping groups).
   may alias. Its effect is *any* new heap that keeps the ownership forest well-formed and
   changes nothing outside what the mutable arguments own (`callee_effect`). A call can
   return a reference into a child group of one of its arguments.
+* **The `in` form (ADR 0005).** A returned reference (`Ret { arg, up, path, .. }`) is
+  anchored: the call resolves it in the new heap from an ancestor `anc` of the argument,
+  `up` steps above it (`anchored`). The checker needs the anchor group
+  (`anchor_group(g, up)`, the group of the argument less its last `up` labels) to stay
+  alive (`ret_ok`), not the group of the argument. So a call can mutate a group above
+  the argument and still return a reference below the anchor. With `up == 0` this is the
+  old rule. `lemma_anchor_survives` gives the route from the root to `anc` in the new
+  heap, and `lemma_resolve_same_end` shows that the result stays in its static group.
+  `ret_examples.rs` has the vacuity guards: `pick` with `mut(w.entities)` and a result
+  in `w.entities[]` is accepted with `up == 1` and rejected with `up == 0`, and a run of
+  the accepted program meets each hypothesis of `soundness_from_start`.
 * **Closure values** hold copies of the captured pointers. `Invoke` passes the explicit
   argument pointers plus the captured pointers to the same `callee_effect`.
 * **CFG (`cfg.rs`):** nodes with one instruction and successor edges. The model does not
@@ -275,6 +435,9 @@ same allocation have overlapping groups).
   labels are owned by inline paths of the type. The checker tracks places in structured
   form (hops through child groups, then an inline tail) and applies the Weft rule to the
   flat path. The checker tracks static types, so it rejects out-of-bounds accesses.
+* **Tasks on CFGs (`tasks_cfg.rs`):** each task runs on its own CFG (B1). A parent and a
+  child share the heap and the locals. The child starts at a spawn node of the parent and the
+  parent waits for it at a join node.
 * **Tasks (`tasks.rs`):** two tasks share the heap and the locals. Each task has its own
   variables, closure values and program counter.
 
@@ -304,10 +467,14 @@ route whose labels are exactly the group's path.
 | --- | --- | --- | --- | --- |
 | `examples.rs` (base) | `damage_prefix`, `attack` (mutable aliasing, Rust rejects it), `power_up` (sibling child group) | `damage_bad` | `example_damage_bad_is_ub` | `example_soundness_applies` |
 | `cfg_examples.rs` (B1) | `loop_ok` (rebinds `ring` in the loop) | `loop_bad` (binds `ring` before the loop), for every annotation | `example_loop_bad_is_ub` (second iteration) | `example_cfg_soundness_applies` (takes the back edge) |
+| `clo_examples.rs` (B2+) | `hcall_ok` (a copy of a closure value is given to a call; `rd` stays valid) | `hcall_bad` (the call kills `ring` through the mutable capture of the copy) | `example_hcall_bad_is_ub` | `example_hcall_soundness_applies` |
 | `closures.rs` (B2) | `handler_ok`, `closure_ok` (a closure that changes `d.rings*` keeps `d.armor*`) | `handler_bad` (perform kills `ring`), `closure_bad` (closure killed with its capture), `resume_twice` | `example_handler_bad_is_ub`, `example_closure_bad_is_ub` | `example_handler_soundness_applies` |
 | `multi_examples.rs` (B1m) | `join_cfg` (a join of `&a` and `&b`; B1 rejects it with each annotation) | `join_free_cfg` (a free of `b` after the join), for every annotation | `example_join_free_has_ub` | `example_join_sound` |
 | `progress.rs` (B5) | `example_progress_step` (a step exists) | `example_no_progress_without_check` (no step, no abort, UB) | — | `example_progress_abort` (accepted, aborts safely) |
 | `layout_examples.rs` (B3) | `fs_ok` (`&w.items[i]` survives `shuffle(mut w.players)`), `en_ok`, `stable` (`&w.score`, `&w.state` survive `update(mut w)`) | `fs_bad`, `en_bad` (payload reference after `set_state(mut w.state)`), `oob` | `example_fs_bad_is_ub` (use after free), `example_en_bad_is_ub` (type confusion), `example_oob_is_ub` | `example_layout_soundness_applies`, `lemma_wsc_ok` |
+| `path_examples.rs` (B1+ `BorrowPath`) | `path_ok` | `path_bad` (read of `ring` after `d.damage(10)`) | — (the same kill as `damage_bad`) | `example_path_ok_sound` |
+| `erase_examples.rs` (B3 to B1) | the erased `en_bad` | — | — (`lub` of the run: the gap of the B1 view) | `example_erase_applies` |
+| `tasks_cfg_examples.rs` (B4+) | the B4 pair on one-node CFGs (`example_acc_separated`); a pair that the held rule rejects and `separated_acc` accepts (`example_held_rejects_acc_accepts`); a parent that spawns `power_up(mut ring)`, writes `armor.hp` and reads it at the join (`example_spawn_ok`) | `pa_bad`/`pb_bad` (`example_acc_rejected`); the parent runs `d.damage(10)` while the child runs (`example_spawn_rejected`) | `example_acc_rejected` (the write races with the pending read, then the read is UB) | `example_acc_applies`, `example_spawn_applies` (a run with spawn, a child step, a parent step and the join) |
 | `tasks_examples.rs` (B4) | `pa`/`pb` (`d.rings*` and `d.armor*`) | `pa_bad`/`pb_bad` (`d` and `d.rings*`; each task alone passes the checker) | `example_race_is_ub` (a data race, then a use after free) | `example_task_soundness_applies` |
 
 ## Mutation tests
@@ -318,7 +485,7 @@ a copy of the crate in a temporary directory. The test passes only if Verus give
 result line with at least one error, and that line is the one in the table below (the
 `# EXPECT:` line of the script). A failure with no result, such as no `verus` on
 `PATH` or a patch that breaks the build, does not pass. The script shows the functions
-that fail. It does not change the repository, and it takes about four minutes.
+that fail. It does not change the repository, and it takes about forty minutes.
 
 ```bash
 mutations/run.sh          # all mutations
@@ -327,20 +494,29 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 201 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 203 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 203 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 204 verified, 1 error: `progress` fails (no step, no abort) |
-| `b5b` | B5 | `aborts` has no `Child` case | 203 verified, 2 errors: `progress` fails; `example_progress_abort` fails |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 203 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 203 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 204 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
-| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 204 verified, 1 error: `task_soundness` fails |
-| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 203 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
-| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 204 verified, 1 error: `progress` fails (no step, no abort) |
-| `b1ma` | B1m | a `Free` keeps a reference if one of its possible groups has another root (`post_free_m`) | 203 verified, 2 errors: `lemma_sel_post` fails; `example_join_free_rejected_m` fails |
-| `b1mb` | B1m | `sub_m` lets a successor give a reference fewer possible groups | 202 verified, 3 errors: `lemma_sel_sub` fails; `example_join_ok_m` and `example_join_free_rejected_m` fail |
-| `b1mc` | B1m | a call kills a reference only if a mutable argument kills each of its possible groups (`killed_m`) | 204 verified, 1 error: `lemma_killed_sel` fails |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 291 verified, 7 errors: `lemma_kill_ring` (cfg_examples.rs), `lemma_groups` (closures.rs), `lemma_damage_states` (examples.rs), `lemma_damage_kills_ring` (path_examples.rs), `example_in_ok` (ret_examples.rs), `example_in_rejected` (ret_examples.rs) and `lemma_ptr_not_below` (soundness.rs) fail |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 293 verified, 5 errors: `lemma_loop_bad_rejected` (cfg_examples.rs), `lemma_cfg_inv_along` (cfg.rs), `lemma_ctinv_step` (tasks_cfg.rs), `lemma_sinv_pstep` (tasks_cfg.rs) and `lemma_sinv_kstep` (tasks_cfg.rs) fail |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 295 verified, 3 errors: `example_closure_rejected` (closures.rs), `lemma_preserve_call_ptrs` (soundness.rs) and `lemma_filt_step` (tasks_cfg.rs) fail |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 297 verified, 1 error: `progress` (progress.rs) fails |
+| `b5b` | B5 | `aborts` has no `Child` case | 296 verified, 2 errors: `progress` (progress.rs) and `example_progress_abort` (progress.rs) fail |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 296 verified, 2 errors: `lemma_kills_facts` (layout_examples.rs) and `lemma_kills_variant` (layout_proof.rs) fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 296 verified, 2 errors: `example_oob_rejected` (layout_examples.rs) and `lemma_lno_ub` (layout_proof.rs) fail |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 295 verified, 3 errors: `lemma_shared_overlap` (tasks.rs), `lemma_ext_overlap` (tasks_cfg.rs) and `example_held_rejects_acc_accepts` (tasks_cfg_examples.rs) fail |
+| `b4b` | B4 | `task_soundness_held` without `separated(ss1, p1, ss0, p0)` | 297 verified, 1 error: `task_soundness_held` (tasks.rs) fails |
+| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 296 verified, 2 errors: `lemma_post_free_rd` (free_examples.rs) and `lemma_preserve_free` (soundness.rs) fail |
+| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 296 verified, 2 errors: `progress` (progress.rs) and `example_cfg_soundness_applies` (cfg_examples.rs) fail |
+| `b1r` | B1 (`in` form) | `ret_ok` does not need the anchor group to survive the call | 296 verified, 2 errors: `example_in_rejected` (ret_examples.rs) and `lemma_anchor_survives` (soundness.rs) fail |
+| `b4c` | B4+ | `acc_group` has no source of `Read` (a read is not an access) | 295 verified, 3 errors: `lemma_filt_instr` (tasks_cfg.rs), `lemma_touch_ptr` (tasks_cfg.rs) and `lemma_read1` (tasks_cfg_examples.rs) fail |
+| `b4d` | B4+ | `spawn_kill` without the filter (the spawn is not a mutation of the child writes) | 297 verified, 1 error: `lemma_sinv_pstep` (tasks_cfg.rs) fails |
+| `b4e` | B4+ | `pstep` without the join wait | 297 verified, 1 error: `lemma_sinv_pstep` (tasks_cfg.rs) fails |
+| `b1pa` | B1+ | a `BorrowPath` gives the root group (`post` drops the path) | 294 verified, 4 errors: `lemma_sel_post` (multi.rs), `example_path_ok` (path_examples.rs), `example_path_rejected` (path_examples.rs) and `lemma_preserve` (soundness.rs) fail |
+| `b3c` | B3 to B1 | the erased `Child` is a `Copy` | 296 verified, 2 errors: `lemma_erase_step` (erase.rs) and `layout_cfg_no_uaf` (erase.rs) fail |
+| `b3d` | B3 to B1 | `layout_cfg_no_uaf` without `inline_srcs_ok` | 297 verified, 1 error: `layout_cfg_no_uaf` (erase.rs) fails |
+| `b2c` | B2+ | `hcall_groups` has no captured groups (only `arg_groups`) | 292 verified, 6 errors: `lemma_hcall_states` (clo_examples.rs), `lemma_sel_post` (multi.rs), `lemma_eff_ok` (tasks.rs), `lemma_filt_instr` (tasks_cfg.rs), `lemma_touch_ptr` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
+| `b2d` | B2+ | `CopyClo` gives `cdst` the groups of `csrc` also when `csrc` is not valid | 295 verified, 3 errors: `lemma_filt_step` (tasks_cfg.rs), `lemma_clean_step` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
+| `b1ma` | B1m | a `Free` keeps a reference if one of its possible groups has another root (`post_free_m`) | 296 verified, 2 errors: `lemma_sel_post` (multi.rs) and `example_join_free_rejected_m` (multi_examples.rs) fail |
+| `b1mb` | B1m | `sub_m` lets a successor give a reference fewer possible groups | 295 verified, 3 errors: `lemma_sel_sub` (multi.rs), `example_join_ok_m` (multi_examples.rs) and `example_join_free_rejected_m` (multi_examples.rs) fail |
+| `b1mc` | B1m | a call kills a reference only if a mutable argument kills each of its possible groups (`killed_m`) | 297 verified, 1 error: `lemma_killed_sel` (multi.rs) fails |
 
 ## Scope and limitations
 
@@ -355,11 +531,15 @@ mutations/run.sh b1 b4a   # some mutations
   of any group kills the reference. The other milestones (B3, B4) keep one group.
 * **Groups that grow in a loop.** `ring = &ring.kids[i]` in a loop gives a new group on
   each iteration, so the join drops `ring`. No summary of recursive places.
-* **Closure values** cannot be copied, stored, or passed to a call. An `Invoke` names one
-  closure value. A call that passes several closures, or a higher-order call, is not in
-  the instruction set. The call lemma `lemma_preserve_call_ptrs` accepts any list of
-  argument pointers that match their groups, so the extension (one argument list with
-  all the captures) is direct, but it is not done.
+* **Closure values** can be copied (`CopyClo`) and given to a call (`CallClo`, B2+),
+  but not stored in the heap, captured by another closure value, or returned by a
+  call. The callee of a `CallClo` can invoke a closure argument any number of times,
+  but cannot keep it: the closure values stay in the caller. A one-shot closure value
+  given to a call stays valid in the caller (B1 does not model the linear use of a
+  `once` value; the effects model does).
+* **B3 to B1 covers use after free only.** `layout_cfg_no_uaf` lifts the B1 CFG
+  theorem to B3 programs with the inline steps erased. Type confusion and accesses
+  outside the layout stay with B3, which has no CFG.
 * **B3 is a separate model.** It covers `Borrow`, `Field`, `Variant`, `Child`, `Copy`,
   `Read`, `Write` and `Call`. It has no closures, no CFG, no tasks, and no returned
   references (calls return nothing; the base model covers returned references). A
@@ -368,6 +548,17 @@ mutations/run.sh b1 b4a   # some mutations
   enclosing place (an enum assignment is such a mutation). `Read` and `Write` use field
   paths only. A fixed array with a runtime index (Weft's `step_alias`) is not modelled;
   all stable steps are exact fields.
+* **B4+** has one parent and one child task. A spawn node waits while the child runs: two
+  instances of one task at the same time are outside the model (Weft checks them with other
+  rules, such as `twice`). The code that runs at the same time as another task has no
+  `Alloc` and no `Free` (B1+): they change the locals, which the tasks share, and `inv`
+  compares the checker locals with the run-time locals. So a free in the window of a task
+  is not covered as a write of the root. The model has no `lends_mut`. W0405 also checks
+  frees and lent places; these rules only reject more programs. `touches` counts the
+  pointers that a step passes; the walk of a callee from the anchor of an `in` result is
+  not in it. The facts
+  `task_reads` and `task_writes` of Weft are summaries; the model uses the exact accesses of
+  the child CFG (`cwrites`, `caccs`). `proofs/link/src/tasks_link.rs` links the summaries.
 * **B4** has two tasks, each with a straight-line program, and the initial references of
   each task are given (the spawn arguments). It does not model the parent, spawn, join,
   or fork branches on other threads. The rule compares mutable footprints with *held*
@@ -388,8 +579,11 @@ These model rules must hold in `spec/weft.dl` and `crates/weft-check`:
 3. Enum payload steps must be `unstable`. An assignment to an enum place must be
    `mutates_at(P, place)`. A write to a primitive field invalidates nothing.
 4. The join keeps a reference only if it has the same place on each incoming edge, or the
-   checker must use the multi-place extension above (not proved).
-5. The task rule of the proof (B4) is reference-based: the mutable footprint (including
+   checker must use the multi-place extension above (B1m, `cfg_soundness_m`; the link
+   `multi_link.rs` proves W0301 of the checker on it).
+5. B4+ proves the access-based rule with spawn and join (`task_soundness_spawn`). It needs
+   "spawn is a mutation" of the task writes for W0301 (`spawn_kill`).
+6. The task rule of the proof (B4) is reference-based: the mutable footprint (including
    `Write` targets) of one task must not overlap any place that the other task holds a
    reference into. W0405 is access-based (`task_conflict` with `accesses`) plus "spawn is a
    mutation". That rule is more permissive. This proof does not cover it.

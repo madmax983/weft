@@ -11,8 +11,8 @@
 //! Continuations satisfy the same rules, relative to their clause frame.
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
+use super::model::*;
+use super::checker::*;
 
 verus! {
 
@@ -203,6 +203,7 @@ pub open spec fn clause_ok(prog: Prog, s: State, hi: HInfo, o: int) -> bool {
     &&& env_typed(s, hi.env, prog.blocks[b].sig.caps)
     &&& prog.blocks[b].sig.rets.len() == 0
     &&& prog.blocks[b].sig.kmode == Some(prog.effs[hi.eff][o])
+    &&& prog.blocks[b].sig.lins.len() == 0
 }
 
 /// A well-formed handler instance.
@@ -563,7 +564,7 @@ pub proof fn lemma_push_ext(prog: Prog, s: State, st: Seq<Frame>, f2: CFrame, ex
         st.last() is Code,
         cf_ok(prog, s, f2),
         same_set(f2.env, st.last()->Code_0.env),
-        forall|h: HId| #[trigger] up_has(prog, f2, h) ==> st.last()->Code_0.env.contains(h),
+        ext.len() > 0 ==> forall|h: HId| #[trigger] up_has(prog, f2, h) ==> st.last()->Code_0.env.contains(h),
         ext_ok(prog, s, f2, ext),
     ensures
         stack_seq_ok(prog, s, st.update(st.len() - 1, Frame::Code(f2)) + ext),

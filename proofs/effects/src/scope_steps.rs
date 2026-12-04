@@ -1,9 +1,9 @@
 //! # Preservation of `inv_a` by each step
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope::*;
+use super::model::*;
+use super::checker::*;
+use super::scope::*;
 
 verus! {
 
@@ -20,13 +20,34 @@ pub proof fn lemma_instr_ok(prog: Prog, f: CFrame)
         instr_ok(prog, sig_of(prog, f), ss_of(prog, f), instr_at(prog, f)),
         block_ok(prog, f.block),
         !(instr_at(prog, f) is Return) ==> f.pc + 1 < prog.blocks[f.block].code.len(),
-        ss_of(prog, adv(f)) == post(prog, sig_of(prog, f), ss_of(prog, f), instr_at(prog, f)),
+        !(instr_at(prog, f) is Goto) && !(instr_at(prog, f) is Return) ==> ss_of(prog, adv(f)) == post(
+            prog,
+            sig_of(prog, f),
+            ss_of(prog, f),
+            instr_at(prog, f),
+        ),
+        instr_at(prog, f) is Goto ==> forall|i: int|
+            0 <= i < instr_at(prog, f)->Goto_targets.len() ==> #[trigger] instr_at(prog, f)->Goto_targets[i]
+                < prog.blocks[f.block].code.len() && flows(
+                ss_of(prog, f),
+                ss_at(prog, f.block, instr_at(prog, f)->Goto_targets[i]),
+            ),
 {
     assert(block_ok(prog, f.block));
     let blk = prog.blocks[f.block];
-    assert(instr_ok(prog, blk.sig, ss_at(prog, f.block, f.pc), blk.code[f.pc as int]));
+    let a = the_anns(prog)[f.block];
+    assert(ann_ok(prog, f.block, a));
+    let pc = f.pc as int;
+    assert(instr_ok(prog, blk.sig, a[pc], blk.code[pc]));
     if f.pc + 1 == blk.code.len() {
         assert(blk.code[f.pc as int] == blk.code.last());
+    }
+    if !(blk.code[pc] is Goto) && !(blk.code[pc] is Return) {
+        assert(a[pc + 1] == post(prog, blk.sig, a[pc], blk.code[pc]));
+    }
+    if blk.code[pc] is Goto {
+        assert forall|i: int| 0 <= i < blk.code[pc]->Goto_targets.len() implies #[trigger] blk.code[pc]->Goto_targets[i]
+            < blk.code.len() && flows(a[pc], a[blk.code[pc]->Goto_targets[i] as int]) by {}
     }
 }
 
@@ -46,8 +67,11 @@ pub proof fn lemma_susp_ss(prog: Prog, f: CFrame)
 {
     assert(block_ok(prog, f.block));
     let blk = prog.blocks[f.block];
-    let pc0 = (f.pc - 1) as nat;
-    assert(instr_ok(prog, blk.sig, ss_at(prog, f.block, pc0), blk.code[pc0 as int]));
+    let a = the_anns(prog)[f.block];
+    assert(ann_ok(prog, f.block, a));
+    let pc0 = (f.pc - 1) as int;
+    assert(instr_ok(prog, blk.sig, a[pc0], blk.code[pc0]));
+    assert(a[pc0 + 1] == post(prog, blk.sig, a[pc0], blk.code[pc0]));
 }
 
 /// A handler frame of `h` on `st` has a topmost one.
@@ -224,6 +248,7 @@ pub proof fn lemma_cf_next(prog: Prog, s: State, f: CFrame, f2: CFrame)
         check(prog),
         cf_ok(prog, s, f),
         !(instr_at(prog, f) is Return),
+        !(instr_at(prog, f) is Goto),
         f2.block == f.block,
         f2.pc == f.pc + 1,
         f2.env == f.env,
@@ -273,6 +298,36 @@ pub proof fn lemma_a_local(prog: Prog, s: State, s2: State)
         if s.res.contains_key(r) {
         }
     }
+}
+
+/// `inv_a` survives `goto`: only the pc of the top frame changes, and the
+/// target has the same capability effects (`flows`).
+pub proof fn lemma_a_goto(prog: Prog, s: State, s2: State)
+    requires
+        check(prog),
+        inv_a(prog, s),
+        step_goto(prog, s, s2),
+    ensures
+        inv_a(prog, s2),
+{
+    let f = tf(s);
+    lemma_top_ok(prog, s);
+    lemma_instr_ok(prog, f);
+    let targets = instr_at(prog, f)->Goto_targets;
+    let i = choose|i: int| 0 <= i < targets.len() && s2 == do_goto(s, #[trigger] targets[i]);
+    let f2 = CFrame { pc: targets[i], ..f };
+    assert(targets[i] < prog.blocks[f.block].code.len());
+    assert(flows(ss_of(prog, f), ss_of(prog, f2)));
+    assert(cf_ok(prog, s, f2));
+    let ext = Seq::<Frame>::empty();
+    assert(same_set(f2.env, f.env));
+    assert(ext_ok(prog, s, f2, ext));
+    assert(s2.stack == s.stack.update(s.stack.len() - 1, Frame::Code(f2)) + ext);
+    lemma_push_ext(prog, s, s.stack, f2, ext);
+    let s1 = State { stack: s2.stack, ..s };
+    lemma_stack_seq_agree(prog, s, s1, s2.stack);
+    lemma_rest_agree(prog, s, s1);
+    assert(s1 == s2);
 }
 
 // ---------------------------------------------------------------------------
@@ -328,15 +383,19 @@ pub proof fn lemma_a_call(prog: Prog, s: State, s2: State)
     lemma_top_ok(prog, s);
     lemma_instr_ok(prog, f);
     match instr_at(prog, f) {
-        Instr::Call { block, caps } => {
+        Instr::Call { block, caps, moves } => {
             let ss = ss_of(prog, f);
             let cs = prog.blocks[block].sig;
-            let f2 = CFrame { env: f.env + call_rets(prog, f.env, block, caps), ..adv(f) };
+            let f2 = CFrame {
+                env: f.env + call_rets(prog, f.env, block, caps),
+                slots: remove_all(f.slots, moves),
+                ..adv(f)
+            };
             let callee = CFrame {
                 block,
                 pc: 0,
                 env: call_env(f.env, caps),
-                slots: Map::empty(),
+                slots: seq_map(moved_vals(f.slots, moves)),
                 k: None,
             };
             let ext = seq![Frame::Code(callee)];
@@ -551,9 +610,7 @@ pub proof fn lemma_a_resume(prog: Prog, s: State, s2: State)
     }
     assert(ext_ok(prog, s, f2, ext));
     lemma_push_ext(prog, s, s.stack, f2, ext);
-    if !kt.multi {
-        lemma_agree_used(s, kid);
-    }
+    lemma_agree_used(s, kid);
     assert(agree(s, s2));
     lemma_stack_seq_agree(prog, s, s2, s2.stack);
     lemma_a_finish(prog, s, s2);
@@ -792,6 +849,8 @@ pub proof fn lemma_a_step(prog: Prog, s: State, s2: State)
         lemma_a_resume(prog, s, s2);
     } else if step_return(prog, s, s2) {
         lemma_a_return(prog, s, s2);
+    } else if step_goto(prog, s, s2) {
+        lemma_a_goto(prog, s, s2);
     } else {
         lemma_a_unwind(prog, s, s2);
     }

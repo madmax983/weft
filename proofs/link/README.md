@@ -19,35 +19,57 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 18 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 410 verified, 0 errors
+check-copies: 35 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 950 verified, 0 errors
 ```
 
-The count is from track P stage P4 part 3, third step (a reference with more than
-one place, 2026-12-04), with the modules
-`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
-recorded.
+The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
+modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
+`ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
+`move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
+(the new rules of `factgen` and `factgen_link`), to 419. Track P stage P7a (gap 7) adds the four `flows` modules (61), to 480. Gap 10 (affine lifecycle
+records) adds six, to 486: `fork_multi`, `consume_or_fault`, `fork_linked`,
+`consume_fault_linked` and the examples `ex_multi_fork_resume`, `ex_fork_once_dup` (now `ex_fork_once_shared`) and
+`ex_consume_after_abort`. The counts of `lifecycle`, `lifecycle_link` and `examples` are
+from `verus src/lib.rs --crate-type=lib --verify-module NAME` at gap 10. Track P "W0405 against the task model" adds the modules `task_conflict` and `tasks_link` and the task model files `tasks` and `tasks_cfg`, to 552. The core module `tasks.rs` has the name `slot_tasks` here. Track P gap 6 adds `w0301` and `w0301_link`, to 661. Track P stage P8 adds
+the closure values (`clo_link`, and the closure instructions and kinds of
+`ir_embed`), to 713. Track P gap 1 adds `ir_embed::accepts`, `lemma_accepts` and
+`thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
+(41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
+`inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 950. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
-| `places`, `dataflow`, `lifecycle` | 27, 16, 15 | Included from `crates/weft-verified/src/` |
-| `tasks` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-A, P1) |
+| `places`, `dataflow`, `lifecycle` | 27, 16, 16 | Included from `crates/weft-verified/src/` |
+| `slot_tasks` | not recorded | Included from `crates/weft-verified/src/tasks.rs` (plan stage R0z Z9c-A, P1). The module has the name `slot_tasks` here, because `tasks` is the task model. |
+| `task_conflict` | 12 | Included from `crates/weft-verified/src/` (W0405 for one task: `active` and the conflicts; `rules.rs::tasks` calls it) |
+| `tasks`, `tasks_cfg` | in the total | Included from `proofs/borrowing/src/` (B4 and B4+) |
 | `window` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-B, P2) |
 | `factgen` | in the total | Included from `crates/weft-verified/src/` (track P stage P2: the reference-fragment rules of the fact templates) |
 | `ir_wf` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 1: the IR edge rules V1, V2, V3, V7; `weft_ir::verify` calls them) |
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
-| `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet) |
+| `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
+| `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
+| `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
-| `multi` | 9 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
+| `multi` | 10 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
-| `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
+| `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
+| `eff_embed` | 41 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
-| `multi_link` | in the total | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
+| `clo_link` | 17 | L2-clo: `propagate` and the B1 CFG checker with closure values (`MkClosure`, `Invoke`, `CopyClo`, `CallClo`), with `Alloc` and `Free` (track P stage P8) |
+| `w0301_link` | in the total | L2-gen: the spec `invalidated_at` of the verified gen sets is the `invalidated_at` of L2 on B1 facts |
+| `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
+| `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
+| `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
+| `eff_link` | 13 | L4: the mirror of the effects fragment and the effects checker |
+| `eff_examples` | 3 | L4: vacuity guards |
+| `examples` | 34 | Vacuity guards and gap witnesses |
+| `multi_link` | 17 | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
-| `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
-| `examples` | 25 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
@@ -68,8 +90,8 @@ included file breaks a link theorem, `verify.sh` fails.
 
 `check-copies.sh` makes sure of these things:
 
-1. `src/lib.rs` includes exactly the files in the list `EXPECTED` of the
-   script. Each include has the form `#[path = "..."]` on a line of its own.
+1. `src/lib.rs` and `src/effects/mod.rs` include exactly the files in the
+   list `EXPECTED` of the script. Each include has the form `#[path = "..."]` on a line of its own.
    Each included file exists, and its home crate declares it as a module,
    with no `cfg` attribute. Thus the link uses the files that the home crate
    verifies.
@@ -166,7 +188,9 @@ in `ann[n].vars`.
 (`lends_mut`). The link definition has only the call rule. So the theorems
 apply to `v` only when these other rules do not fire for `v`. The other rules
 only add nodes to `gen`, so the checker set gets larger and the checker
-rejects more. The link does not prove this step.
+rejects more. The link does not prove this step. L2-gen (below) proves that
+on B1 facts (no wildcard, lend or free) the spec relation with all its rules
+is the link definition, and that the checker computes the spec relation.
 
 ### Hypotheses
 
@@ -180,15 +204,15 @@ the sema unit tests, the corpus diagnostics and the B6 lints that
   the labels fit into a step id, and each borrowed local exists. The CFG has
   no closure instructions.
 * `facts_ok` also has `ret_ok`. This is not a sema fact. It is a B1
-  acceptance condition: a returned reference comes from an argument that the
-  call does not kill. No rule in `spec/weft.dl` states it. W0312 does not give
-  it: the `in` form of ADR 0005 lets a mutated argument and the argument of the
-  result overlap. For example, `pick(w: &World, e: &Entity in w.entities[]) ->
+  acceptance condition: the anchor group of a returned reference (the group of
+  its argument less the last `up` labels) is not killed by the call. The `in`
+  form of ADR 0005 needs it: `pick(w: &World, e: &Entity in w.entities[]) ->
   &Entity in w.entities[] / mut(w.entities)` called as `pick(&w, x)` with
-  `x = &w.entities[0]` is accepted. The call mutates `w.entities` and returns
-  a reference that comes from `x`, so in B1 terms it kills the group of `x`,
-  and `ret_ok` is false. Rule 3 in the body of `pick` makes this program safe,
-  but `thm_w0301_no_ub` does not apply to it.
+  `x = &w.entities[0]` kills the group of `x`, but the anchor `w` stays (the
+  model resolves the result again from `w` in the new heap). For a mirror
+  that passes the embedding check, `ret_ok` is a lemma
+  (`lemma_anchor_not_killed`), so `thm_ir_w0301_no_ub` covers the `in` form
+  (`ex_ir_in_form`).
 * `w0301_ok`: the checker accepts. No node uses a reference in the fixpoint.
 * `bound_before_use`: `unb` covers each node where a reference can be unbound,
   and no node uses a reference there. No proof shows that sema gives this. The
@@ -232,11 +256,42 @@ static groups marks `v` invalid.
   node and `rebound_at` at the next node). Thus sema CFGs do not have this
   shape.
 
+## L2-clo. Dataflow with closure values (`src/clo_link.rs`)
+
+Track P stage P8 (`docs/ir.md` 9.2). The B1 model has B2+ (`CopyClo` and
+`CallClo`, `proofs/borrowing/README.md`). The checker treats a closure value
+as a holder of references: it points into each captured group. So it runs
+W0301 for each closure value `c` too, with the same `propagate`:
+
+| Checker fact | Link definition |
+| --- | --- |
+| `invalidated_at(c, n)` | `cinvalidated_at`: the node invalidates one of the captured groups of `c` (rule 3 at a call, an invoke or a call with closure arguments, or a free of its root) |
+| `rebound_at(c, n)` | `cbinds`: a `MkClosure` or a `CopyClo` into `c` |
+| `uses(c, n)` | `cuses`: an `Invoke` of `c`, a `CallClo` that passes `c`, a `CopyClo` from `c` |
+
+For a reference, `invalidated_at_c` adds the captured groups of the invoked
+closure value or of the closure arguments to the argument list of the call
+(`call_sgroups`: an invoke is a call, B2), and `uses_c` adds the captured
+references of a `MkClosure` and the explicit arguments of an `Invoke` and a
+`CallClo`. The static captured groups are a map `cg`; `instr_groups_ok_c`
+needs `cg[clo]` to be the groups of the captured references of each
+`MkClosure` into `clo`, the same groups for a `CopyClo`, no result for an
+`Invoke` and a `CallClo` (the two-node call), and an `Invoke` that is not
+one-shot. A `Call` can have a result (gap 2). The `gen` of a reference is
+masked by its bindings (`gen_seq_c`, as `lfp_e` of L2), so a call can
+invalidate and bind the same variable. `cunb` is the `unb` of the closure
+values (`cbound_before_use`).
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_lfp_annotation_checks_c` | The annotation that holds each reference and each closure value exactly outside its fixpoint and its `unb`, with the locals `ls`, passes `cfg_check`. |
+| `thm_w0301_no_ub_c` | With `cfg_soundness`: if W0301 accepts each reference and each closure value, no run that follows the CFG edges has UB (an invoke of a closure value whose capture is dead, a closure argument with a dead capture). |
+
 ## L2-IR. The embedding of the reference facts (`src/embed_link.rs`)
 
 Track P stage P4 part 1 (`docs/plan/p4-l2ir.md`, `docs/ir.md` 9.1).
 `ir_embed::embed_errors` checks a mirror of the reference fragment of a
-body: one instruction for each fact node (`Borrow`, `Child`, `Copy`,
+body: one instruction for each fact node (`Borrow`, `BorrowPath`, `Child`, `Copy`,
 `Read`, `Write`, the `Main` node of a `Call`, `Nop`), the successors, the
 group of each variable, and the facts of the checker at each node
 (`rebound_at`, `uses`, `invalidated_at`). If its result is empty, the facts
@@ -244,8 +299,8 @@ are the facts of the instructions (the checker can only have more uses and
 invalidations, and fewer kills), and `unb` exists.
 
 `embed` maps the mirror to a B1 CFG with the two-node call of `ir §9.1`: a
-`Call` has no result, and the `Ret` node of the IR call is a `Copy` or a
-`Child` of its own. `Nop` is a call with no arguments.
+`Call` has no result, and a `CallRet` and its `Ret` node give the result
+through a hidden variable (gap 2, below). `Nop` is a call with no arguments.
 
 Part 3 adds two things. The reference parameters of the mirror (`params`)
 are bound in the B1 start state (`embed_ss0`) to their groups, so no edge
@@ -262,7 +317,32 @@ unbound there.
 | `lemma_embed_bound` | The `unb` of the check gives `bound_before_use`. |
 | `lemma_embed_no_gen_kill` | `no_gen_kill` holds for each variable: a `Call` binds nothing. |
 | `lemma_embed_lfp` | The B1 fixpoint of a variable is inside the fixpoint of the checker facts of the mirror. |
+| `lemma_anchor_not_killed` | For a `CallRet` node of a mirror that passes the check, `ret_ok` holds: the anchor group is not killed. |
+| `lemma_hid_not_in_lfp` | The hidden variable of a call result is not in the checker fixpoint. |
+| `thm_w0301_no_ub_e` (`dataflow_link`) | L2 with the fixpoint `lfp_e`, whose gen is masked by the bindings, so a node can invalidate and bind one variable (a `Call` with a result). |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
+| `lemma_accepts`, `thm_ir_w0301_no_ub_checked` | Track P gap 1: `spec_accepts` of the verified `ir_embed::accepts` (which `weft check --proof-coverage` runs) is `mirror_accepts`. So if `embed_errors` gives no error and `accepts` gives true, no run of `embed(b)` has UB. |
+
+Track P stage P8 adds closure values to the mirror. `EmbedBody::clos` gives
+the kind of each variable: `None` for a reference, and `Some(caps)` for a
+closure value whose captured references are the reference variables `caps`
+with their `is_mut` flags. The mirror has `MkClosure`, `CopyClo`, `Invoke`
+and `CallClo`; `embed` maps them to the B1 instructions (an `Invoke` with no
+result, not one-shot). The check needs: each reference operand is a
+reference and each closure operand a closure value (`spec_kinds_ok`), a
+`MkClosure` and a `CopyClo` give the captured references of the closure value
+that they bind, each captured reference is a reference of the body
+(`spec_clos_shape`), and the checker invalidates each closure value with a
+captured group that the node invalidates (`spec_invalidates`). The arguments
+of a call of the mirror are `spec_eff_args`: the explicit arguments, then the
+captured references of the invoked closure value or of the closure
+arguments. `lemma_sgroups` proves that these are the groups of the B1 call,
+and `lemma_embed_clfp` that the B1 fixpoint of a closure value is inside the
+checker fixpoint of the mirror (or `unb`). `thm_ir_w0301_no_ub` now uses
+`thm_w0301_no_ub_c` (in place of `thm_w0301_no_ub_e`): its reference
+fixpoint is masked by the bindings too, so it covers a `CallRet` and its
+hidden variable. A closure value that is a parameter is bound in
+`embed_ss0` with its captured groups.
 
 The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror` (now `mirrors`).
 It builds the mirror of a component from the IR statement of each node that
@@ -285,16 +365,114 @@ that uses them). 1525 of 2880 components have each body in the fragment, and
 passes. The dropped invalidations of rule 3 at a call are now in the test
 (72 of 72 found).
 
+Gap 2 (the call result, the `in` form): a call with a result is two mirror
+nodes. The `Main` node is `CallRet { args, arg, up, path }`: B1 `Call` with
+`ret: Some(Ret { dst: hid(n), arg, up, path })`, where `hid(n)` is a hidden
+B1 variable (`usize::MAX + 1 + n`) of that node. The `Ret` node is
+`Ret { dst, call }`: B1 `Copy { dst, src: hid(call) }`. The check needs the
+`Ret` node to follow only its call, the group of `dst` to be the group of the
+argument plus `path`, and the anchor group (`spec_anchor_ok`) not to be
+invalidated by the call. A `CallRet` node both invalidates and binds its
+hidden variable, so `no_gen_kill` is false there. `dataflow_link` has a
+second fixpoint `lfp_e` whose gen is masked by the bindings, and
+`thm_w0301_no_ub_e`. The glue maps the call `Ret` node
+(`factgen::embed::call_rets`, `call_ret_instr`). 1569 of 2880 components and
+3039 of 4931 bodies (795 with references) are in the fragment; each one
+passes (377 false ends, 736 dropped uses and 101 dropped invalidations found).
+Fields (track P stage P4, B1 with the layout of B3): the group of a place
+has one label for each step into a child group (an unstable `Elem` or a `Box`
+`Deref`). The label names the segment from the start of the parent group to
+that step. An inline step (a field, an element of an array, a variant
+payload) adds no label: `proofs/borrowing/src/erase.rs` proves that the B1
+view with the inline steps erased has no use after free on B3 runs
+(`layout_cfg_no_uaf`). The mirror has `BorrowPath { dst, x, path }` for a
+borrow of a place below a local through child groups (`&v[i]`, `&w.f[i]`),
+and `embed` maps it to the B1 `BorrowPath`. The glue maps `&x.f` to a
+`Borrow`, `&(*s).f` to a `Copy`, `&(*s).f[i]` to a `Child`, and a borrow in
+a closure body through a captured reference (`&(*env.k)`) to the captured
+variable of the maker. A change through a field above a reference into
+another field is out of the fragment (B1 changes the whole allocation).
+After the merge with gap 2 and P5 part 3, 3445 of 5006 bodies are in the
+fragment (1760 of 2905 components, 1214 bodies with references). Each one
+passes; 92 of 92 bent paths found.
+
 Part 3, third step: a reference with more than one place. Each variable of
 the mirror has a set of possible groups (`EmbedBody::groups:
 Vec<Vec<EmbedGroup>>`), one for each of its places. `embed_groups` maps them
-to B1 group sets, and the lemmas above give the hypotheses of L2-multi
-(`facts_ok_m`, `bound_before_use_m`, `no_gen_kill_m`, `w0301_ok_m`).
-`thm_ir_w0301_no_ub` now uses `thm_w0301_no_ub_m` and takes a start state
-`ss0` with `sel(ss0, embed_ms0(b))`: each reference parameter points into one
-of its groups. 3034 of 4931 bodies are in the fragment (50 with a variable
-with more than one group), and each one passes. The test also drops a group
-that a binding gives from a set with more than one group (15 of 15 found).
+to B1 group sets, and `embed_cgroups` maps the captures of a closure value to
+sets. The lemmas above give the hypotheses of L2-multi (`facts_ok_m`,
+`bound_before_use_m`, `w0301_ok_m`) for all the instructions of the mirror:
+`BorrowPath`, closure values, `CallRet` and `Ret`, `Alloc` and `Free`.
+`thm_ir_w0301_no_ub` and `thm_ir_w0301_no_ub_checked` now use
+`thm_w0301_no_ub_m` and take a start state `ss0` with
+`sel(ss0, embed_ms0(b))`: each reference parameter points into one of its
+groups. The glue (`factgen::embed`) gives one group for each place of a
+reference, and it merges the versions of a local that a join uses together
+into one variable. 1936 of 2910 components and 3790 of 5008 bodies are in the
+fragment (100 with a variable with more than one group), and each one passes.
+The test also drops a group that a binding gives from a set with more than one
+group (30 of 30 found).
+
+## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
+
+Track P stage P2 part 2. The facts of the `Main` node of a call come from
+verified rules of `crates/weft-verified/src/factgen.rs`: the `read` (or
+`mention`) fragment of each operand, and `call_main`. `call_main` takes
+the parts of the summary after σ (`CallEff`) and gives `reads_at`,
+`mutates_at` and `lends_mut` exactly (`spec_call_reads`,
+`spec_call_mutates`, `spec_call_lends`). `weft_sema::analysis::apply::main`
+calls it for each run node: a call of an item or of a function value, a
+run of a value by a callee, a `perform`, a `resume` and an `on abort`
+function.
+
+The B1 instance of the inputs: each argument is a reference variable `v`,
+so the access of its operand has the variables `[v]` (`b1_arg_uses`); a
+B1 callee changes all that it reaches from a mutable argument, so the part
+`muts` after σ is the group place of each mutable argument (`b1_changed`),
+and the other parts are empty. This instance is a hypothesis about σ and
+the summaries: the kernel does not compute them.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_call_kernel_b1` | With the B1 instance, the node uses `v` exactly when L2 `uses(Call { args, ret }, v)`, and the kernel facts invalidate `v` (`spec_kills`: the first and the fourth `invalidated_at` rule of `spec/weft.dl`, with rule 3 on the group places) exactly when L2 `invalidated_at(Call { args, ret }, g, v)`. |
+| `ex_call_kernel_kills` | Vacuity guard: one mutable argument; the kernel facts invalidate the child group, not the argument. |
+| `thm_free_kernel_b1` | B1+ (`Free { x }`): with the variables of the local holding `sx` and the one `owner` row (the root place of `x`, owned by `sx`), the free rule of `invalidated_at` (`frees_at`, `prefix`) on the facts of the kernel `end` holds for the place of the group of `v` exactly when L2-free `invalidated_at(Free { x }, g, v)`, on a normal and on a cleanup path. |
+| `lemma_end_frees_both` | The kernel `end` of the variables of a local frees (`frees_at`) the same roots on a normal path and on a cleanup path: the roots that a variable of the local owns (`factgen::lemma_end_frees`). |
+
+Not linked: `Invoke` and `MkClosure` (L2 has no closures, `facts_ok`);
+`Alloc` (the first value of a local is in `whole` and the holders, not in
+the kernel); the `Ret` node of a call (`bind_dest` is not in the kernel; the
+gap-2 `CallRet`/`Ret` embedding checks it on the mirror).
+
+## L2-gen. The verified gen sets (`src/w0301_link.rs`)
+
+Track P, gap 6. The checker takes the gen nodes of W0301 from
+`crates/weft-verified/src/w0301.rs` (see its README). That module has a spec
+copy of the rules of `spec/weft.dl` for `invalidated_at` (all nine rules,
+`frees_at`, `wild_at`, `same_one`, `overlaps`, the footprint rule of
+`mutates_at`) and proves `thm_gen_set`: a node `n` has
+`s_invalidated_at(R, n)` if and only if `W0301::witnesses` gives a witness of
+`n` that `counts` with `via = writes_via(n, R)`.
+
+`b1_mirror(w, cfg, g, pl)` says that the facts `w` are the facts of a B1 CFG:
+the place `pl(v)` of each variable has the steps `gsteps` of its group, the
+roots of two places are equal when the roots of the groups are equal, no place
+is a wildcard place, `points_into(v, x)` holds only for `x = pl(v)`, the
+mutations of a node are the places of the mutable arguments of its `Call`, and
+there are no lends, frees or `writes_via`.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_b1_invalidated_at` | With `facts_ok` and `b1_mirror`: `s_invalidated_at(w, v, n) == invalidated_at(cfg[n].instr, g, v)` of L2. |
+| `thm_b1_gen_seq` | The gen vector of the spec is `gen_seq`, so its fixpoint is `lfp` of L2. |
+| `thm_b1_witnesses` | The chain: `gen_seq(cfg, g, v)[n]` holds if and only if the witnesses of the checker for the place of `v` have a witness of `n`. |
+| `ex_w0301_gen_not_vacuous` | Vacuity guard: the facts of `let r = &w.f[]` and `mut(w.f)` are well formed, rule 1 fires, and `witnesses` gives node 0. |
+
+Thus: the gen set of `rules.rs` is the spec `invalidated_at` (verified,
+`thm_gen_set`), and on B1 facts the spec `invalidated_at` is the
+`invalidated_at` that `thm_lfp_annotation_checks` and `thm_w0301_no_ub`
+assume. The L2 note above ("The link definition has only the call rule")
+stays true for the model: the B1 model has no wildcard, lend or free.
 
 ## L2-multi. A set of groups for each reference (`src/multi_link.rs`)
 
@@ -321,15 +499,24 @@ The interpreter keeps one exec record per continuation (`Continuation`) and
 per linear value (`Linear`). The effects model keeps a `Kont` record per
 continuation and a `Res` record per linear resource.
 
+`Continuation` and `Linear` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`. So the interpreter makes a record only with `new` (a
+perform, an acquire, a spawn) or with `Continuation::fork_multi` (a copy of a
+clause frame in a `multi` resume, `fork_linked`). Each operation on a record
+takes `&mut self` (`&self` for `fork_multi`). The fields stay `pub`, because
+Verus does not let the specs of a public function read a private field.
+Thus the interpreter could still write a field. It does not, but no check
+finds a write.
+
 ### The relations
 
 `kont_rel` requires the same mode (`multi`) in each state:
 
 | Exec state | Model record (`kont_rel`) |
 | --- | --- |
-| `Fresh` | `used == false` |
-| `Resumed` | `used == !multi` (the model never marks a `multi` record used) |
-| `Dropped` | `multi || used` |
+| `Fresh` | `used == false`, or `multi` (another copy used the shared record) |
+| `Resumed` | `used` (since L4 the model marks a `multi` record used at its first resume) |
+| `Dropped` | `used` (since L4 the model drops a fresh `multi` record too) |
 
 `lin_rel` maps `Live`, `Consumed` and `Aborted` to the same model states, and
 requires the same `on abort` flag.
@@ -343,12 +530,15 @@ of that operation. Each model step is the model function itself.
 | --- | --- | --- |
 | `perform_linked` | `Continuation::new` | `do_perform` adds a model record. The new exec record and that record satisfy `kont_rel`. |
 | `resume_linked` | `resume` | A success is the model step `step_resume`, and the records stay related. If the model state is `err_resume_used`, the exec resume fails and does not change the record. Before a drop, the exec succeeds exactly when the model allows the resume. After a drop, the exec resume fails. |
-| `return_linked` | `drop_now` at a clause return | The step is `step_return`, and the records stay related. For a `once` continuation, the exec aborts exactly when the model sends the captured frames to the unwinder. |
+| `return_linked` | `drop_now` at a clause return | The step is `step_return`, and the records stay related. The exec aborts when the model sends the captured frames to the unwinder; for a `once` continuation, exactly then. |
 | `end_linked` | `end` after a drop | The model record does not change. The exec record is `Dropped`, and the records stay related. |
 | `unwind_drop_linked` | `drop_now` in the unwinder | If the model drops (`holds_fresh`), the exec aborts and the step is `step_unwind_drop`. Else the records stay related. |
 | `acquire_linked` | `Linear::new` | `do_acquire` adds a model resource. The new exec record and that resource satisfy `lin_rel`. The interpreter gives the `on abort` flag of the type. |
 | `consume_linked` | `consume` | A success is the model step `step_consume`. If the model state is `err_consumed_twice`, the exec consume fails and does not change the record. |
-| `unwind_linked` | `unwind` | The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
+| `move_linked` | none (the record moves with the value) | A call that moves linear values (`Call { moves }`) does not change the resource table. The value in slot `j` of the callee is the value of the moved slot `moves[j]`, and `lin_rel` holds for it again. |
+| `fork_linked` | `fork_multi` | The model step resumes a `multi` continuation (`multi_resume`). Then `do_resume` does not change the model records of the other continuations. A fork is equal to the original record, and it relates to the same model record after the step. A fresh `once` original record is a `fresh_once` model record. If the step copies a frame that holds that record (`copied_holds`), two frames hold the shared fresh record after the step (no error since L4; E5 proves that no copy can resume it in a checked program). |
+| `consume_fault_linked` | `consume_or_fault` | As `consume_linked`, and a fault is exactly `err_consumed_twice`. The fault `Twice` is a `Consumed` resource, and `AfterAbort` is an `Aborted` resource. |
+| `unwind_linked` | `unwind` | The unwinder takes the highest slot of the top pending frame (`max_slot`, a static order since track P stage P6). The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
 
 Each function requires the relation and gives it again after a model step.
 Thus the relations hold along each sequence of these operations, while each
@@ -364,21 +554,35 @@ errors `err_resume_used`, `err_consumed_twice`, `err_no_on_abort` and
 
 The link states these differences in the theorems. It does not hide them.
 
-* `drop_now` on a fresh `multi` continuation reports an abort. The model does
-  not unwind a `multi` continuation (`holds_fresh` is false), and its record
-  does not change (`ex_multi_drop`). E5 says that such a continuation holds
-  no linear value and no fresh `once` continuation. Thus the unwind of the
-  interpreter has nothing to finalize. The link does not prove this
-  consequence.
-* After that abort, the exec record is `Dropped`, and an exec resume fails.
-  The model record does not change, and the model allows the resume
-  (`ex_multi_dropped_resume`). The interpreter does not get to this state
-  for a copy of a frame. A copy of a `multi` continuation gives each
-  `Clause` frame in it a copy of its continuation record, with copies of its
-  frames (`crates/weft-interp/src/machine/effects.rs`, `copy_frames`). So one
-  copy can return without a resume, and another copy can then resume its own
-  record (`crates/weft-interp/tests/programs/multi_nested_drop.wf`). The
-  exec resume still fails for the one record that the abort dropped.
+* Since track P stage L4, `drop_now` on a fresh `multi` continuation is a
+  model step: the model drops a fresh `multi` continuation too, and sends
+  its frames to the unwinder (`ex_multi_drop`). P7 had this as a difference.
+* After a drop, the exec record is `Dropped`, and an exec resume fails. The
+  model record is used, and the model allows a resume of a used `multi`
+  record (`ex_multi_dropped_resume`). For copies of a frame, `fork_linked`
+  closes this difference. A resume of a `multi` continuation copies its frames
+  (`crates/weft-interp/src/machine/effects.rs`, `copy_frames`), and gives
+  each copy of a `Clause` frame a new record from `fork_multi`. In the
+  model, all copies share one record. Each fork relates to that record, and
+  a step on one fork does not change another fork. So one copy can return
+  without a resume, and another copy can then resume its own fork where the
+  model allows it (`ex_multi_fork_resume`,
+  `crates/weft-interp/tests/programs/multi_nested_drop.wf`). The exec resume
+  still fails for the one record that the drop ended. Its clause frame is
+  gone after the drop, so only a closure that left the clause can resume it
+  (W0313, W0314). The link does not prove that the interpreter gives each
+  `Clause` frame its own record.
+* A fork of a fresh `once` record: the model shares the record between the
+  copies (`ex_fork_once_shared`). Before L4 the model state after the copy
+  step was `err_dup`. E5 proves that in a checked program no copy can resume
+  the shared record (the multi rule with `k`). A drop of the record by one
+  copy aborts its frames once in the model. A drop by another copy does
+  nothing in the model, but in exec each fork is its own record, and the
+  interpreter aborts each copy of the frames. E5 gives that those frames hold
+  no linear value. The link does not prove this consequence. The interpreter
+  also forks the records of clause frames in the frames of nested
+  continuations. The model does not copy those frames. For them,
+  `fork_linked` gives the relation only.
 * When the clause of a continuation ends (a return, an unwind, or a drop of
   frames that do not run), the interpreter ends the exec record with `end`
   (`end_linked`). The record is then `Dropped`, and an exec resume fails. The
@@ -386,6 +590,82 @@ The link states these differences in the theorems. It does not hide them.
   `multi` record the model allows a resume. The checker keeps a closure that
   resumes inside its clause (W0313, W0314), so a checked program does not
   resume an ended record. The exec fault catches the rest.
+
+## L4-tasks. W0405 (`src/tasks_link.rs`)
+
+`rules.rs::tasks` computes W0405 for each task with
+`task_conflict::task_conflicts` (`crates/weft-verified`): `active` is the
+`propagate` fixpoint with `gen` = the `spawned_at` nodes and `kill` = the
+`joined_at` nodes, and each active node gets its first conflict. The task model
+(`proofs/borrowing/src/tasks_cfg.rs`, B4+) proves `task_soundness_spawn` for
+each set `act` that is closed under the rules of `active` and on which the
+access rule `w0405` holds.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_act_closed` | The least fixpoint of `active` on a B1 CFG is closed (`act_closed`). |
+| `lemma_overlap_gsteps`, `lemma_core_ov_sound` | Two model groups that overlap give `gsteps` places with the same root and `spec_overlaps`. So the core comparison meets `ov_sound`. |
+| `thm_w0405_model` | If no node of the least fixpoint has a conflict (`no_conflict`), `tfacts_ok` and `ov_sound` hold, then `w0405` holds on the least fixpoint. |
+| `w0405_check` | The exec call of `task_conflicts`: if its result has no conflict, then `act_closed` and `w0405` hold on the least fixpoint. The proof uses only the postcondition of `task_conflicts`. |
+| `thm_w0405_no_race` | With `task_soundness_spawn`: if the checker finds no conflict, and the model accepts the parent (with `spawn_kill`) and the task, then no run has UB, and the pending steps of the parent and the task do not race. |
+
+### Hypotheses
+
+* `tfacts_ok`: the places of `reads_at` and `mutates_at` of each parent node
+  cover the groups that the model instruction accesses and writes, and
+  `task_writes` and `task_reads` cover the writes and the accesses of the
+  child CFG (with the model group of each place, `pl`). No proof shows that
+  sema gives these facts; the corpus and the race oracle test them.
+* `ov_sound`: the overlap function is true on each pair of places whose
+  groups overlap. `lemma_core_ov_sound` proves this for the core comparison.
+  `Ctx::overlaps` adds the wildcard rules (`outermost`, `same_one`), which
+  the link does not prove.
+* `cfg_check` of the parent and of the child, `spawn_start`, and
+  `spawn_kill` (the spawn is a mutation of the task writes for W0301). L2
+  links W0301 on the CFG, but no theorem links the spawn mutation.
+* The model has one instance of the task (a spawn node waits while the task
+  runs), no `Free` instruction and no `lends_mut`. The conflicts of frees and
+  lent places are extra conflicts of the checker: they only reject more.
+* The link has no vacuity guard with concrete facts. The vacuity guard of the
+  model is `example_spawn_applies` in `proofs/borrowing`.
+
+## L4. The effects fragment (`src/eff_link.rs`)
+
+`crates/weft-verified/src/eff_embed.rs` has a mirror of the effects fragment
+of a program (`EffProg`, with the view `VProg`) and the exec check
+`eff_check`. A block of the mirror has a signature and nodes. A node has one
+instruction (`Acquire`, `Consume`, `Call`, `Handle`, `Perform`, `Resume`,
+`Return`), its successors and an annotation: `env`, `lin` (for each slot,
+`None` or the `on abort` flag) and `k`. The postcondition of `eff_check`: if
+the result is `Ok`, `spec_eff_ok` holds. `spec_eff_ok` is the rules of the
+effects checker (`proofs/effects/src/checker.rs`) on the mirror: the rules of
+each instruction, `post`, and the flow of each CFG edge.
+
+`embed_eff` makes a model program. Node `i` of a block is at pc `2i + 1`, and
+the `goto` to its successors is at pc `2i + 2`. Pc 0 is `goto 1` (an edge from
+the entry can drop `k`), and the last pc is `return` (dead code). `e_ann` makes
+the model annotation from the annotation of the mirror.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_instr`, `lemma_post`, `lemma_flows`, `lemma_entry` | Each rule of the mirror gives the rule of the model on the embedding. |
+| `lemma_ann_ok` | `e_ann` keeps `ann_ok` for each block. |
+| `lemma_eff_check` | `spec_eff_ok(p)` gives `check(embed_eff(p))`. |
+| `thm_eff_sound` | Thus no execution of `embed_eff(p)` reaches an error state, and each state is final or has a next state (`soundness`, `no_stuck`). E2, E3 and E5 need only `check` and hold too. |
+
+Vacuity guards (`src/eff_examples.rs`): `ex_probe_ok` (the mirror of the
+probe of `proofs/effects/src/dead_copy.rs`: a clause of a `once` operation
+performs a `multi` operation with a dead continuation; it keeps the rules, and
+its embedding is a checked program) and `ex_twin_rejected` (the twin resumes
+after the `multi` operation; no annotation keeps the rules). The unit tests of
+`eff_embed` run `eff_check` on the same probe and twin.
+
+Limits: the mirror is not made from the facts yet. The glue (`lin` from
+`live_linear`, `k` from `moved` of the continuation, the CFG from `cfg_edge`)
+and a corpus test with the coverage of the fragment are open
+(`docs/plan/core-ir.md`, L4 as built). So the link proves that the rules of
+the model hold on a mirror that passes `eff_check`, not that W0601, W0602,
+W0501 and W0503 give a mirror that passes it.
 
 ## Examples (`src/examples.rs`)
 
@@ -401,12 +681,16 @@ The link states these differences in the theorems. It does not hide them.
 | `ex_loop_accepted` | Vacuity guard with a back edge. A call in a loop invalidates `e`. A rebind of `e` at the loop head stops the propagation. The CFG meets the static hypotheses. |
 | `ex_rejected` | W0301 rejects a read of the child reference after the call. No model annotation with the static groups passes `cfg_check`. |
 | `ex_gen_and_kill` | Gap witness for `no_gen_kill` (see "Which direction"). |
+| `ex_ir_in_form` | Vacuity guard for the `in` form: a mirror with a `CallRet` that mutates the group above its result argument, its `Ret` node and a read of the result passes `spec_embed_ok`, `spec_bound_ok` and the checker, and the call kills the argument. |
 | `ex_join_single_facts_fail` | Gap witness for L2: no static map with one group for each reference fits a join of `&a` and `&b`. |
 | `ex_join_multi_hypotheses` | Vacuity guard for L2-multi: the join of `&a` and `&b` with a read after it meets each hypothesis of `thm_w0301_no_ub_m`. |
 | `ex_embed_ok_not_vacuous` | Vacuity guard for L2-IR: a mirror with one `Nop` passes `spec_embed_ok` and `spec_bound_ok`; a mirror whose checker facts miss the use of a `Read` does not. |
 | `ex_double_resume` | A second exec resume of a `once` continuation fails where the model state is `err_resume_used`. |
-| `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi`. |
-| `ex_multi_dropped_resume` | Gap witness: an exec resume after the `multi` abort fails, and the model allows it. |
+| `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi` (a model step for both since L4). |
+| `ex_multi_dropped_resume` | Gap witness: an exec resume after the `multi` abort fails, and the model allows a resume of the used record. |
+| `ex_multi_fork_resume` | Two forks of one `multi` record: one aborts at a return, the other then resumes. The model allows the resume, and the exec resume succeeds. |
+| `ex_fork_once_shared` | Vacuity guard for the copy clause of `fork_linked`: a fork of a fresh `once` record, and after the copy step two frames hold the shared record. |
+| `ex_consume_after_abort` | Vacuity guard for `consume_fault_linked`: a consume after `on abort` gives `AfterAbort`, and the model state is `err_consumed_twice`. |
 | `ex_consume_twice` | Vacuity guard for `Linear`: acquire and consume are the model steps. A consume from a duplicated frame fails where the model state is `err_consumed_twice`. |
 | `ex_unwind_once` | The unwinder runs `on abort` once (`step_unwind_abort`). A duplicated pending frame then finds a dead value (`err_unwind_dead`), and the exec unwind does not run `on abort` again. |
 | `ex_unwind_no_on_abort` | Vacuity guard for E3: the unwinder finds a live value with no `on abort` (`err_no_on_abort`). The exec unwind fails and does not change the record. |
@@ -416,8 +700,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 42 mutations make
-`verify.sh` fail. For 19 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 87 mutations make
+`verify.sh` fail. For 33 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -448,20 +732,28 @@ that postcondition.
 | m7 | Model: only `Kid` steps are unstable. | yes | `borrowing layout_examples.rs`, `borrowing layout_proof.rs`, `examples.rs`, `places_link.rs` |
 | d1 | Spec only: the fixpoint does not enter a kill node (`spec_closed`). | no | `weft-verified dataflow.rs` |
 | d2 | Spec only: `spec_closed` has no propagation rule. | no | `weft-verified dataflow.rs` |
-| d3 | `propagate` and `spec_edge` follow only the first successor (spec and exec). | yes | `dataflow_link.rs` |
+| d3 | `propagate` and `spec_edge` follow only the first successor (spec and exec). | no | `weft-verified window.rs`, `dataflow_link.rs` |
 | d4 | Model: the B1 `killed` also kills through shared arguments. | yes | `dataflow_link.rs` |
 | d5 | Model: `strict_child` also holds for the group itself. | yes | `dataflow_link.rs`, `examples.rs` |
 | l1 | A dropped `multi` continuation can resume (spec and exec). | yes | `lifecycle_link.rs` |
-| l2 | `consume` accepts an `Aborted` value (spec and exec). | yes | `lifecycle_link.rs` |
+| l2 | `consume` accepts an `Aborted` value (spec and exec). | no | `weft-verified lifecycle.rs` (`consume_or_fault`), `lifecycle_link.rs` |
 | l3 | `drop_now` does not abort a fresh `multi` continuation (spec and exec). | yes | `lifecycle_link.rs` |
 | l4 | Model: a used `once` continuation can resume. | yes | `lifecycle_link.rs` |
 | l5 | Model: `do_return` does not mark the dropped `once` record used. | yes | `lifecycle_link.rs` |
 | l6 | `unwind` also runs `on abort` for a consumed value (spec and exec). | yes | `lifecycle_link.rs` |
 | l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
+| l10 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
+| l11 | `consume_or_fault` reports `Twice` for an aborted value (spec and exec). | yes | `lifecycle_link.rs` |
+| l12 | `fork_multi` makes the copy `multi` (spec and exec). | yes | `lifecycle_link.rs` |
+| l13 | `fork_multi` gives a fresh record, not the state of the original (spec and exec). | yes | `lifecycle_link.rs` |
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
+| k1 | `call_main` drops the places of a result that the callee lends from `lends_mut` (exec only). | no | `weft-verified factgen.rs` |
+| k2 | `end` gives `scope_end` on a cleanup path too (exec only). | no | `weft-verified factgen.rs` |
+| k3 | `bind` gives no `rebound_at` (exec only). | no | `weft-verified factgen.rs` |
+| k4 | `call_main` leaves out the part `muts` (spec and exec). | no | `weft-verified factgen.rs` (`lemma_call_kills`) |
 | c1 | `cell_errors` does not check that the local of a use has a cell (exec only). | no | `weft-verified ir_cells.rs` |
 | c2 | `cell_errors` does not check the state of a root against the state at the end of its predecessor (exec only). | no | `weft-verified ir_cells.rs` |
 | c3 | `cell_errors` walks into a block that is not a root a second time, from another edge (exec only). | no | `weft-verified ir_cells.rs` |
@@ -472,11 +764,50 @@ that postcondition.
 | e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
 | e6 | `has_group` compares only the roots of the groups of a binding, not the paths (exec only). | no | `weft-verified ir_embed.rs` |
-| e7 | `sets_below` looks only at the first possible group of a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
-| e8 | `invalidated_at_m`: a free of `x` invalidates a variable only if each of its groups has the root `x`. | yes | `multi_link.rs` |
+| e7 | `set_below` looks only at the first possible group of a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
+| e8 | `set_invalidated_at`: an instruction invalidates a reference only if it invalidates each of its possible groups. | yes | `multi_link.rs` |
 | e9 | Model: `sub_m` lets a successor state give a reference fewer possible groups. | yes | `borrowing multi.rs`, `multi_link.rs` |
+| h1 | `mutation_kills` does not check a wildcard change (exec only). | no | `weft-verified w0301.rs` |
+| h2 | `free_kills` does not check the overlap of a moved part (exec only). | no | `weft-verified w0301.rs` |
+| h3 | The frees of a move do not check `part_moved_at` (exec only). | no | `weft-verified w0301.rs` |
+| h4 | `overlaps` compares the places, not their outermost wildcard bases (exec only). | no | `weft-verified w0301.rs` |
+| h5 | `candidates` takes the changers of the first root only (exec only). | no | `weft-verified w0301.rs` |
+| h6 | `witness` does not look at the frees of the node (exec only). | no | `weft-verified w0301.rs` |
+| h7 | The changers of a root do not have the nodes that lend a place of it (exec only). | no | `weft-verified w0301.rs` |
+| h8 | Spec only: `s_invalidated_at` drops rule 3 (a moved part invalidates each overlapping reference). | no | `weft-verified w0301.rs` |
 | f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
 | l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
+| p1 | `group_ok` does not compare the path of a `BorrowPath` (exec only). | no | `weft-verified ir_embed.rs` |
+| p2 | The B1 group of a `BorrowPath` is the root group (`instr_groups_ok_l`). | yes | `embed_link.rs` |
+| r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
+| r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
+| r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |
+| v1 | `gen_missing` does not check the closure values whose captured groups a node invalidates (exec only). | no | `weft-verified ir_embed.rs` |
+| v2 | `spec_eff_args` drops the captured references of an invoked closure value (spec and exec). | yes | `embed_link.rs` |
+| v3 | L2-clo: an `Invoke` passes no captured groups (`call_sgroups`). | yes | `clo_link.rs`, `embed_link.rs` |
+| v4 | L2-clo: a `Free` does not invalidate a closure value with a captured group of its root. | yes | `clo_link.rs`, `embed_link.rs` |
+| a1 | `accepts` does not check the uses in the fixpoint (exec only). | no | `weft-verified ir_embed.rs` |
+| a2 | `spec_kill_of` and `accepts` kill each variable at each node (spec and exec). | yes | `embed_link.rs` (`lemma_accepts`) |
+| v5 | `spec_kinds_ok` drops the rule that a `MkClosure` gives the captured references of its closure value (spec and exec). | yes | `embed_link.rs` |
+| n1 | W0405 does not check a write of the task against a read of the node (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
+| n2 | W0405 does not check a mutation of the node against a read of the task (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
+| n3 | `task_conflicts` checks only the nodes where the task is not active (exec only). | no | `weft-verified task_conflict.rs` |
+| n4 | `tfacts_ok` does not ask that `mutates_at` covers the parent writes. | yes | `tasks_link.rs` |
+| g1 | `linear_violations` ignores `empty_at`: a new value with no linear part is live (exec only). | no | `weft-verified flows_linear.rs` |
+| g2 | Spec only: the first rule of `abort_unhandled` drops `!spared_at`. | no | `weft-verified flows_linear.rs` |
+| g3 | `multi_violations` drops `once_var(V) :- immovable(V)` (exec only). | no | `weft-verified flows_multi.rs` |
+| g4 | Spec only: `live_in` follows `live_out` also at a node that rebinds the variable. | no | `weft-verified flows_multi.rs` |
+| g5 | `reach_targets` stops the backward search also at a target that is a kill node (exec only). | no | `weft-verified flows.rs` |
+| g6 | Spec only: `moved` and `unset` go on after a node that rebinds the variable. | no | `weft-verified flows_moves.rs` |
+| g7 | `moves_violations` reports each move as `moved_immovable` (exec only). | no | `weft-verified flows_moves.rs` |
+| g8 | `check_monotone` accepts ranks that go down along an edge (exec only). | no | `weft-verified flows.rs` |
+| q1 | L4 spec: `resume` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_twin_rejected`) |
+| q2 | L4 spec: the multi rule forgets `k` (`v_all_many`). | no | `weft-verified eff_embed.rs`, `eff_link.rs`, `eff_examples.rs` |
+| q3 | L4 spec: an edge can add `k` (`v_flows` without `b.k ==> a.k`). | no | `weft-verified eff_embed.rs`, `eff_link.rs`, `eff_examples.rs` |
+| q4 | L4 exec: `instr_ok` checks the abort rule at a `multi` perform (exec only). | no | `weft-verified eff_embed.rs` |
+| q5 | L4 spec: a call keeps the moved slots live in the caller (`v_remove_moves`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
+| q6 | L4 spec: the entry state of each block has `k` (`v_entry`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_entry`) |
+| q7 | L4 spec: a perform does not need its capability in scope. | yes | `eff_link.rs` (`lemma_instr`) |
 
 ## What stays only tested
 
@@ -505,30 +836,54 @@ that postcondition.
   proves that the facts agree with a B1 call, not that they are the effects
   of the callee. The fragment rule of the glue is not verified either: a
   body out of the fragment has no proof.
-* The B1 condition `ret_ok` in `facts_ok`. It is false for some accepted
-  programs (see "Hypotheses").
-* The glue in `crates/weft-check/src/rules.rs` that builds `succ`, `gen` and
-  `kill` from the facts, and the evidence search. `invalid_at` and
-  `invalidates_in_model` state what the glue must compute.
+* The anchor of a call result. The glue (`factgen::embed::call_ret_instr`)
+  takes the root of the longest argument above the result as the anchor. The
+  check proves that this anchor is not killed, not that the callee resolves
+  the result from it (the summaries give the places of the result).
+* Parts of the glue in `crates/weft-check/src/rules.rs`. The gen decision is
+  verified (`w0301::thm_gen_set`, L2-gen): the per-node indexes, the
+  witnesses of all candidate nodes and `counts`. These parts stay unverified:
+  the grouping of `points_into` into the list of places of a reference (a
+  `BTreeMap` by root), the lookup of `writes_via` for a node, the sharing of
+  the witnesses between references with the same places, the region search
+  (a reference with many candidates gets the witnesses of the nodes of its
+  region only: `Ctx::region` must hold each gen node that reaches a use), the
+  searches in the parts of the graph (`Ctx::reach`, `part_of`,
+  `first_reaching`; the propagation inside is the verified `propagate`),
+  `succ` and `kill`, and the evidence (which witness the diagnostic names).
+  `invalid_at` states what the search must compute.
 * The places of sema in the B3 link. `thm_rule3_layout_sound` reads model
   places through a decoding of steps. The link does not prove that sema
   builds those exec places.
 * A reference with more than one place. The checker allows a list of places
   per reference. The B1 model has one group per reference.
 * Stability that does not come from the type.
-* Closures, handlers and continuations in the dataflow link. Soundness
-  (`thm_lfp_annotation_checks`) excludes `MkClosure` and `Invoke`. The
-  `gen` of the link has no effect footprints (`performs_at`, `footprint`).
+* Closures, handlers and continuations in the dataflow link. L2
+  (`thm_lfp_annotation_checks`) excludes `MkClosure` and `Invoke`; L2-clo
+  (`thm_lfp_annotation_checks_c`, track P stage P8) covers them, and copies
+  and call arguments of closure values, but not a one-shot `Invoke` (a
+  `resume`), an `Invoke` or a `CallClo` with a result, or a closure value that
+  is stored, captured or returned. The `gen` of the link has no effect
+  footprints (`performs_at`, `footprint`): the glue gives the effects of a
+  run as the mutable arguments of its node.
 * `spec_overlaps` and `spec_within` (W0405 and signature cover). The link has
   no model predicate for them.
 * The other analyses that use `propagate`: moves, linear liveness, `multi`.
-  The effects model has its own checker. The link does not connect the two.
-* The interpreter glue around the exec records. When the exec API refuses
-  an operation, the interpreter stops with a fault: `consume_lin`
-  (`crates/weft-interp/src/machine/exec.rs`) for a consume of a finished
-  value, and `unwind_lin` (`machine/effects.rs`) for a live value with no
-  `on abort`. Tests in `crates/weft-interp/tests/guards.rs` check this. The
-  link does not prove it.
-* `Continuation` and `Linear` derive `Copy`. The link assumes one exec record
-  per model record. The interpreter must not copy a record.
+  The effects model has its own checker. L4 links a mirror of the effects
+  fragment to it (see "L4" below), but no code makes the mirror from the
+  facts of these analyses yet.
+* The interpreter glue around the exec records. `consume_lin`
+  (`crates/weft-interp/src/machine/exec.rs`) is one call of
+  `consume_or_fault` (`consume_fault_linked`), and a fault is its result.
+  `unwind_lin` (`machine/effects.rs`) is one call of `unwind`
+  (`unwind_linked`), and a fault is its `Err`. The glue that is not proved:
+  the search for the record of a value (a linear struct by its id, a task
+  handle by the task), a value with no record (no fault, no `on abort`), and
+  the fault text. Tests in `crates/weft-interp/tests/guards.rs` check the
+  faults.
+* The map from exec records to model records. Rust's affine types make
+  each record once, with `new` or `fork_multi`. The link does not prove that
+  the interpreter gives each `Clause` frame its own record, that a value
+  with a linear record keeps its id in a copy (the model shares the
+  resource), or that no code writes a field of a record.
 * `modes.rs`.

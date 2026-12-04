@@ -1,0 +1,12 @@
+// Clean twin of a01: the run of `f` reads `v` only.
+fn other() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in { suspend() }
+}
+fn main() / async {
+    other()
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(h)
+}

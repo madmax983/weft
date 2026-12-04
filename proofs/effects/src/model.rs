@@ -3,7 +3,8 @@
 //! This file defines the dynamic semantics. `checker.rs` defines the static rules.
 //!
 //! * A program is a map from block ids to blocks. A block has a signature and
-//!   a straight-line instruction sequence.
+//!   an instruction sequence. Each instruction goes on to the next one, except
+//!   `Goto`, which jumps to one of its targets (a CFG).
 //! * The state has a stack of frames. A frame is a code frame or a handler frame.
 //! * `Handle` mints a fresh handler id `c`. The id is the capability. The body
 //!   receives `c` in its capability environment `env`. A call passes
@@ -11,16 +12,19 @@
 //!   by index into `env`, so it reaches the handler that minted it (lexical).
 //! * `Perform` captures the frames from the handler frame up to the top as a
 //!   continuation. The clause runs in place of the handler frame.
-//! * `Resume` puts the captured frames back. A `once` continuation becomes
-//!   used. A `multi` continuation stays usable: each resume copies its frames.
-//! * A clause that returns without resuming a `once` continuation aborts it.
+//! * `Resume` puts the captured frames back. The continuation becomes used. A
+//!   `multi` continuation stays usable: each resume copies its frames. A copy
+//!   shares each continuation that its frames hold.
+//! * A clause that returns without resuming its continuation aborts it (a
+//!   `multi` one only if it never resumed).
 //!   The captured frames go to the unwinder (`pending`). The unwinder runs
-//!   `on abort` for each live linear value, top frame first, newest value first.
+//!   `on abort` for each live linear value, top frame first, highest slot first.
+//! * A call can move linear values into the callee (`moves`).
 //! * `Cancel` models task cancellation at a suspension point: the perform
 //!   aborts at once, with the same unwinding.
 //!
 //! Every stuck state that is an error has a named error predicate. A duplicate
-//! (`err_dup`) is an error too. `error` is their disjunction.
+//! linear value (`err_dup`) is an error too. `error` is their disjunction.
 
 use vstd::prelude::*;
 
@@ -60,10 +64,13 @@ pub enum Mode {
 /// * `rets`: the parameters that the block returns, as closures that capture
 ///   them. Each entry is an index into `caps`.
 /// * `kmode`: `Some(m)` for a clause block. It receives a continuation of mode `m`.
+/// * `lins`: the linear parameters. A call moves parameter `j` into slot `j`
+///   of the callee. Entry `j` is the `on abort` flag of its type.
 pub struct Sig {
     pub caps: Seq<EffId>,
     pub rets: Seq<nat>,
     pub kmode: Option<Mode>,
+    pub lins: Seq<bool>,
 }
 
 pub enum Instr {
@@ -72,7 +79,8 @@ pub enum Instr {
     /// Consume the linear value in `slot`.
     Consume { slot: Slot },
     /// Call `block`. Capability parameter `j` of the callee is `env[caps[j]]`.
-    Call { block: BlockId, caps: Seq<nat> },
+    /// The call moves the linear value in slot `moves[j]` into slot `j` of the callee.
+    Call { block: BlockId, caps: Seq<nat>, moves: Seq<Slot> },
     /// `handle eff { clauses } in body`. Clause `o` handles operation `o`.
     Handle { eff: EffId, clauses: Seq<BlockId>, body: BlockId },
     /// Perform operation `op` through capability `env[cap]`.
@@ -81,6 +89,10 @@ pub enum Instr {
     Resume,
     /// Return. A clause that returns before it resumes drops its continuation.
     Return,
+    /// Jump to one of the instructions `targets` of the block. The model keeps
+    /// no data, so the choice is free. This gives a block a CFG: a branch, a
+    /// join and a loop (track P stage P7).
+    Goto { targets: Seq<nat> },
 }
 
 pub struct Block {
@@ -256,19 +268,60 @@ pub open spec fn topmost(st: Seq<Frame>, h: HId, j: int) -> bool {
     &&& forall|j2: int| j < j2 < st.len() ==> !#[trigger] is_handler(st[j2], h)
 }
 
+/// `kid` is a continuation that nobody resumed or dropped yet (`once` or
+/// `multi`).
+pub open spec fn fresh_k(s: State, kid: KId) -> bool {
+    s.konts.contains_key(kid) && !s.konts[kid].used
+}
+
 /// `kid` is a `once` continuation that nobody resumed or dropped yet.
 pub open spec fn fresh_once(s: State, kid: KId) -> bool {
-    s.konts.contains_key(kid) && !s.konts[kid].multi && !s.konts[kid].used
+    fresh_k(s, kid) && !s.konts[kid].multi
 }
 
-/// Frame `f` holds a fresh `once` continuation.
+/// Frame `f` holds a fresh continuation (`once` or `multi`). A return or the
+/// unwinder drops it: its frames go to the unwinder (abort).
 pub open spec fn holds_fresh(s: State, f: CFrame) -> bool {
-    f.k is Some && fresh_once(s, f.k->0)
+    f.k is Some && fresh_k(s, f.k->0)
 }
 
-/// `sl` holds the newest resource of `m` (the unwinder takes it first).
+/// `sl` is the highest slot of `m` that holds a value (the unwinder takes it
+/// first). The order is static: the embedding of the IR numbers the slots of a
+/// frame in the order of its unwind chain (`docs/ir.md` 9.5).
 pub open spec fn max_slot(m: Map<Slot, ResId>, sl: Slot) -> bool {
-    m.contains_key(sl) && forall|sl2: Slot| #[trigger] m.contains_key(sl2) ==> m[sl2] <= m[sl]
+    m.contains_key(sl) && forall|sl2: Slot| #[trigger] m.contains_key(sl2) ==> sl2 <= sl
+}
+
+/// The map with key `j` to `vals[j]` for each index `j` of `vals`.
+pub open spec fn seq_map<V>(vals: Seq<V>) -> Map<Slot, V>
+    decreases vals.len(),
+{
+    if vals.len() == 0 {
+        Map::empty()
+    } else {
+        seq_map(vals.drop_last()).insert((vals.len() - 1) as nat, vals.last())
+    }
+}
+
+/// `m` without the keys in `ks`.
+pub open spec fn remove_all<V>(m: Map<Slot, V>, ks: Seq<Slot>) -> Map<Slot, V>
+    decreases ks.len(),
+{
+    if ks.len() == 0 {
+        m
+    } else {
+        remove_all(m, ks.drop_last()).remove(ks.last())
+    }
+}
+
+/// The values in the slots `moves` of `slots`, in the order of `moves`.
+pub open spec fn moved_vals(slots: Map<Slot, ResId>, moves: Seq<Slot>) -> Seq<ResId> {
+    Seq::new(moves.len(), |j: int| slots[moves[j]])
+}
+
+/// Each slot in `moves` holds a value.
+pub open spec fn moves_held(f: CFrame, moves: Seq<Slot>) -> bool {
+    forall|j: int| 0 <= j < moves.len() ==> f.slots.contains_key(#[trigger] moves[j])
 }
 
 /// The top pending frame, when it is a code frame.
@@ -355,29 +408,32 @@ pub open spec fn call_env(env: Seq<HId>, caps: Seq<nat>) -> Seq<HId> {
 
 /// A call. The model adds the returned capabilities to the caller at once.
 /// The caller is suspended until the callee returns, so this is the same as
-/// adding them at the return.
-pub open spec fn do_call(prog: Prog, s: State, block: BlockId, caps: Seq<nat>) -> State {
+/// adding them at the return. The values in the slots `moves` move into the
+/// callee: slot `moves[j]` of the caller becomes slot `j` of the callee.
+pub open spec fn do_call(prog: Prog, s: State, block: BlockId, caps: Seq<nat>, moves: Seq<Slot>) -> State {
     let f = tf(s);
     let callee = CFrame {
         block,
         pc: 0,
         env: call_env(f.env, caps),
-        slots: Map::empty(),
+        slots: seq_map(moved_vals(f.slots, moves)),
         k: None,
     };
-    let f2 = CFrame { env: f.env + call_rets(prog, f.env, block, caps), ..adv(f) };
+    let f2 = CFrame {
+        env: f.env + call_rets(prog, f.env, block, caps),
+        slots: remove_all(f.slots, moves),
+        ..adv(f)
+    };
     State { stack: upd_top(s, f2).push(Frame::Code(callee)), ..s }
 }
 
-/// Step: a call with existing capabilities.
+/// Step: a call with existing capabilities. Each moved slot holds a value.
 pub open spec fn step_call(prog: Prog, s: State, s2: State) -> bool {
     at_instr(prog, s) && match instr_at(prog, tf(s)) {
-        Instr::Call { block, caps } => call_ok_dyn(prog, tf(s), block, caps) && s2 == do_call(
-            prog,
-            s,
-            block,
-            caps,
-        ),
+        Instr::Call { block, caps, moves } => call_ok_dyn(prog, tf(s), block, caps) && moves_held(
+            tf(s),
+            moves,
+        ) && s2 == do_call(prog, s, block, caps, moves),
         _ => false,
     }
 }
@@ -524,18 +580,17 @@ pub open spec fn resume_ok_dyn(s: State, f: CFrame) -> bool {
     f.k is Some && s.konts.contains_key(f.k->0) && (s.konts[f.k->0].multi || !s.konts[f.k->0].used)
 }
 
-/// `resume`: push the captured frames. A `multi` continuation pushes a copy.
+/// `resume`: push the captured frames. The continuation becomes used. A
+/// `multi` continuation stays usable: each resume pushes a copy of its
+/// frames. For a `multi` continuation, `used` means "resumed at least once",
+/// so a later drop does not abort it (the copies own its frames).
 pub open spec fn do_resume(s: State) -> State {
     let f = tf(s);
     let kid = f.k->0;
     let kt = s.konts[kid];
     State {
         stack: upd_top(s, adv(f)) + kt.frames,
-        konts: if kt.multi {
-            s.konts
-        } else {
-            s.konts.insert(kid, Kont { used: true, ..kt })
-        },
+        konts: s.konts.insert(kid, Kont { used: true, ..kt }),
         ..s
     }
 }
@@ -546,8 +601,10 @@ pub open spec fn step_resume(prog: Prog, s: State, s2: State) -> bool {
         == do_resume(s)
 }
 
-/// `return`. A clause frame with a fresh `once` continuation drops it: the
-/// captured frames go to the unwinder (abort).
+/// `return`. A clause frame with a fresh continuation drops it: the captured
+/// frames go to the unwinder (abort). For a `multi` continuation that never
+/// resumed, this is the abort of its computation, as `drop_now` of the
+/// interpreter does. A continuation that is used is not dropped again.
 pub open spec fn do_return(s: State) -> State {
     let f = tf(s);
     if holds_fresh(s, f) {
@@ -588,8 +645,9 @@ pub open spec fn do_drop(s: State) -> State {
     }
 }
 
-/// Unwinder: a frame holds a fresh `once` continuation. Drop it: its frames
-/// go on top of the pending frames, so the unwinder finalizes them first.
+/// Unwinder: a frame holds a fresh continuation (`once` or `multi`). Drop it:
+/// its frames go on top of the pending frames, so the unwinder finalizes them
+/// first.
 pub open spec fn step_unwind_drop(s: State, s2: State) -> bool {
     unwinding(s) && s.pending.last() is Code && holds_fresh(s, pf(s)) && s2 == do_drop(s)
 }
@@ -608,7 +666,7 @@ pub open spec fn do_abort(s: State, sl: Slot) -> State {
     }
 }
 
-/// Unwinder: run `on abort` for the newest live linear value of the top pending frame.
+/// Unwinder: run `on abort` for the value in the highest slot of the top pending frame.
 pub open spec fn step_unwind_abort(s: State, s2: State) -> bool {
     &&& unwinding(s)
     &&& s.pending.last() is Code
@@ -616,6 +674,20 @@ pub open spec fn step_unwind_abort(s: State, s2: State) -> bool {
     &&& exists|sl: Slot|
         #[trigger] max_slot(pf(s).slots, sl) && slot_live(s, pf(s), sl)
             && s.res[pf(s).slots[sl]].on_abort && s2 == do_abort(s, sl)
+}
+
+/// The state after a jump of the top frame to instruction `pc`.
+pub open spec fn do_goto(s: State, pc: nat) -> State {
+    State { stack: upd_top(s, CFrame { pc, ..tf(s) }), ..s }
+}
+
+/// Step: `goto` one of the targets.
+pub open spec fn step_goto(prog: Prog, s: State, s2: State) -> bool {
+    at_instr(prog, s) && match instr_at(prog, tf(s)) {
+        Instr::Goto { targets } => exists|i: int|
+            0 <= i < targets.len() && s2 == do_goto(s, #[trigger] targets[i]),
+        _ => false,
+    }
 }
 
 /// One machine step.
@@ -632,6 +704,7 @@ pub open spec fn step(prog: Prog, s: State, s2: State) -> bool {
     ||| step_unwind_pop(s, s2)
     ||| step_unwind_drop(s, s2)
     ||| step_unwind_abort(s, s2)
+    ||| step_goto(prog, s, s2)
 }
 
 /// An execution: each state steps to the next.
@@ -645,14 +718,16 @@ pub open spec fn is_trace(prog: Prog, tr: Seq<State>) -> bool {
 // ---------------------------------------------------------------------------
 
 /// The code is malformed: no block, no instruction, an unknown callee, body
-/// or clause, or an index past the end of a capability list.
+/// or clause, an index past the end of a capability list, or a `goto` with
+/// no target.
 pub open spec fn err_malformed(prog: Prog, s: State) -> bool {
     top_code(s) && (!code_ok(prog, tf(s)) || match instr_at(prog, tf(s)) {
-        Instr::Call { block, caps } => !call_ok_dyn(prog, tf(s), block, caps),
+        Instr::Call { block, caps, .. } => !call_ok_dyn(prog, tf(s), block, caps),
         Instr::Handle { body, .. } => !handle_ok_dyn(prog, tf(s), body),
         Instr::Perform { cap, op } => handled(prog, s, tf(s), cap, op) && !prog.blocks.contains_key(
             s.hinfo[tf(s).env[cap as int]].clauses[op as int],
         ),
+        Instr::Goto { targets } => targets.len() == 0,
         _ => false,
     })
 }
@@ -700,10 +775,11 @@ pub open spec fn err_overwrite(prog: Prog, s: State) -> bool {
     }
 }
 
-/// A consume of an empty slot (use after move).
+/// A consume or a move into a call of an empty slot (use after move).
 pub open spec fn err_use_moved(prog: Prog, s: State) -> bool {
     at_instr(prog, s) && match instr_at(prog, tf(s)) {
         Instr::Consume { slot } => !tf(s).slots.contains_key(slot),
+        Instr::Call { moves, .. } => !moves_held(tf(s), moves),
         _ => false,
     }
 }
@@ -783,14 +859,15 @@ pub open spec fn k_at(s: State, p: Pos, kid: KId) -> bool {
     runnable(s, p) && frame_at(s, p) is Code && frame_at(s, p)->Code_0.k == Some(kid)
 }
 
-/// E5. A duplicate: a live linear resource is in two slots, or a fresh `once`
-/// continuation is in two frames.
+/// E5. A duplicate: a live linear resource is in two slots of frames that can
+/// still run. A fresh `once` continuation in two frames is not an error by
+/// itself (track P stage L4): the copies share its record, so the first use
+/// marks it used for all of them. A second use is an error: a resume is
+/// `err_resume_used`, and a drop of a used continuation does nothing.
 pub open spec fn err_dup(s: State) -> bool {
-    ||| exists|p1: Pos, sl1: Slot, p2: Pos, sl2: Slot, r: ResId|
+    exists|p1: Pos, sl1: Slot, p2: Pos, sl2: Slot, r: ResId|
         (p1 != p2 || sl1 != sl2) && #[trigger] slot_at(s, p1, sl1, r) && #[trigger] slot_at(s, p2, sl2, r)
             && s.res.contains_key(r) && s.res[r].st == RState::Live
-    ||| exists|p1: Pos, p2: Pos, kid: KId|
-        p1 != p2 && #[trigger] k_at(s, p1, kid) && #[trigger] k_at(s, p2, kid) && fresh_once(s, kid)
 }
 
 /// The state is an error.

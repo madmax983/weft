@@ -35,9 +35,9 @@ use crate::layout::linstr_ok;
 use crate::model::{Instr, SState, Group, Var, Ret, DState, post, instr_ok, killed, strict_child, arg_groups, owns, wf, step, kid_at, ptr_to, ub};
 use crate::soundness::inv;
 use crate::cfg::{Cfg, Node, cfg_check, sub_state, is_cfg_trace};
-use crate::lifecycle::{Continuation, ContState, Linear, LinState, LinError};
+use crate::lifecycle::{Continuation, ContState, Linear, LinState, LinError, ConsumeFault};
 use crate::lifecycle_link::*;
-use crate::effects_model as em;
+use crate::effects::model as em;
 
 verus! {
 
@@ -705,7 +705,7 @@ pub open spec fn ex_ret() -> Cfg {
     seq![
         Node { instr: Instr::Borrow { dst: 0, x: 0 }, succs: seq![1nat] },
         Node {
-            instr: Instr::Call { args: seq![(0nat, true)], ret: Some(Ret { dst: 1, arg: 0, path: seq![5nat] }) },
+            instr: Instr::Call { args: seq![(0nat, true)], ret: Some(Ret { dst: 1, arg: 0, path: seq![5nat], up: 0 }) },
             succs: seq![2nat],
         },
         Node { instr: Instr::Read { src: 1, field: 0 }, succs: Seq::<nat>::empty() },
@@ -740,7 +740,7 @@ pub proof fn ex_gen_and_kill()
     let g = ex_g();
     let a = ex_ret_ann();
     let args = seq![(0nat, true)];
-    let ret = Some(Ret { dst: 1, arg: 0, path: seq![5nat] });
+    let ret = Some(Ret { dst: 1, arg: 0, path: seq![5nat], up: 0 });
     // Rule 3 at node 1.
     assert(fits(g[0].path));
     assert(fits(g[1].path));
@@ -787,7 +787,7 @@ pub open spec fn ex_prog(code: Seq<em::Instr>, mode: em::Mode) -> em::Prog {
         effs: Map::empty(),
         blocks: Map::empty().insert(
             0nat,
-            em::Block { sig: em::Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: Some(mode) }, code },
+            em::Block { sig: em::Sig { caps: Seq::empty(), rets: Seq::empty(), kmode: Some(mode), lins: Seq::empty() }, code },
         ),
         main: 0,
     }
@@ -837,9 +837,9 @@ pub fn ex_double_resume() {
     assert(r2 is Err);
 }
 
-/// **The `multi` drop difference.** A clause returns without a resume of a
-/// fresh `multi` continuation. The exec reports an abort. The model does not
-/// unwind (`holds_fresh` is false), and its record does not change.
+/// **A `multi` drop is a model step.** A clause returns without a resume of
+/// a fresh `multi` continuation. The exec reports an abort, and the model
+/// sends the captured frames to the unwinder (since track P stage L4).
 pub fn ex_multi_drop() {
     let ghost prog = ex_prog(seq![em::Instr::Return], em::Mode::Multi);
     let ghost s = ex_state(0, true);
@@ -850,14 +850,14 @@ pub fn ex_multi_drop() {
     }
     let aborts = return_linked(&mut k, Ghost(prog), Ghost(s));
     assert(aborts);
-    assert(!em::holds_fresh(s, em::tf(s)));
+    assert(em::holds_fresh(s, em::tf(s)));
 }
 
 /// **Gap witness: a resume after the `multi` abort.** A clause returns
 /// without a resume of a fresh `multi` continuation: the exec record is
-/// `Dropped`. Another copy of the clause frame then resumes. The model
-/// record did not change, and the model allows the resume. The exec resume
-/// fails.
+/// `Dropped`, and the model record is used. A frame that holds the same
+/// record then resumes. The model allows the resume of a `multi`
+/// continuation that is used. The exec resume fails.
 pub fn ex_multi_dropped_resume() {
     let ghost prog = ex_prog(seq![em::Instr::Return, em::Instr::Resume], em::Mode::Multi);
     let ghost s = ex_state(0, true);
@@ -869,9 +869,10 @@ pub fn ex_multi_dropped_resume() {
     let aborts = return_linked(&mut k, Ghost(prog), Ghost(s));
     assert(aborts);
     assert(k.state == ContState::Dropped);
-    let ghost s2 = ex_state(1, true);
+    let ghost s2 = em::State { konts: em::do_return(s).konts, ..ex_state(1, true) };
     proof {
-        assert(em::do_return(s).konts[0nat] == s.konts[0nat]);
+        assert(em::holds_fresh(s, em::tf(s)));
+        assert(s2.konts[0nat].used);
         assert(em::at_instr(prog, s2));
         assert(em::resume_ok_dyn(s2, em::tf(s2)));
         assert(kont_rel(k, s2.konts[0nat]));
@@ -1013,6 +1014,123 @@ pub fn ex_unwind_no_on_abort() {
     assert(l.state == LinState::Live);
 }
 
+/// A state whose top frame is the clause frame of continuation `k` at `pc`.
+/// Continuation 0 is `multi`. Its record holds one code frame, the clause
+/// frame of continuation 1. Continuation 1 is `multi` if `inner_multi`.
+pub open spec fn ex_fork_state(pc: nat, k: nat, inner_multi: bool) -> em::State {
+    em::State {
+        stack: seq![
+            em::Frame::Code(
+                em::CFrame { block: 0, pc, env: Seq::empty(), slots: Map::empty(), k: Some(k) },
+            ),
+        ],
+        pending: Seq::empty(),
+        res: Map::empty(),
+        konts: Map::empty().insert(
+            0nat,
+            em::Kont {
+                frames: seq![
+                    em::Frame::Code(
+                        em::CFrame { block: 0, pc: 1, env: Seq::empty(), slots: Map::empty(), k: Some(1nat) },
+                    ),
+                ],
+                multi: true,
+                used: false,
+            },
+        ).insert(1nat, em::Kont { frames: Seq::empty(), multi: inner_multi, used: false }),
+        hinfo: Map::empty(),
+        next_res: 0,
+        next_k: 2,
+        next_h: 0,
+    }
+}
+
+/// **The fork difference for copies.** A clause of a `multi` continuation 1
+/// is in the frames of the `multi` continuation 0. Continuation 0 resumes
+/// twice: each copy of the clause frame gets a fork of the record of
+/// continuation 1 (`fork_linked`). The first copy returns without a resume:
+/// its fork aborts and is `Dropped`, and the shared model record is used.
+/// The second copy then resumes its own fork. The model allows that resume
+/// (a `multi` record), and the exec resume succeeds. Compare
+/// `ex_multi_dropped_resume`: there one record both aborts and resumes.
+pub fn ex_multi_fork_resume() {
+    let ghost prog = ex_prog(seq![em::Instr::Resume, em::Instr::Return, em::Instr::Resume], em::Mode::Multi);
+    let ghost s = ex_fork_state(0, 0, true);
+    let t = Continuation::new(true);
+    proof {
+        assert(em::at_instr(prog, s));
+        assert(em::resume_ok_dyn(s, em::tf(s)));
+        assert(multi_resume(prog, s));
+    }
+    let f1 = fork_linked(&t, Ghost(prog), Ghost(s), Ghost(1nat), Ghost(0int));
+    let f2 = fork_linked(&t, Ghost(prog), Ghost(s), Ghost(1nat), Ghost(0int));
+    let mut k1 = f1;
+    let mut k2 = f2;
+    // The first copy returns without a resume.
+    let ghost sr = ex_fork_state(1, 1, true);
+    proof {
+        assert(em::at_instr(prog, sr));
+        assert(!em::nonempty(em::tf(sr).slots));
+        assert(sr.konts == s.konts);
+    }
+    let aborts = return_linked(&mut k1, Ghost(prog), Ghost(sr));
+    assert(aborts);
+    assert(k1.state == ContState::Dropped);
+    // The model record is used. The second copy resumes its own fork.
+    let ghost sq = em::State { konts: em::do_return(sr).konts, ..ex_fork_state(2, 1, true) };
+    proof {
+        assert(em::holds_fresh(sr, em::tf(sr)));
+        assert(sq.konts[1nat].used);
+        assert(sq.konts[1nat].multi);
+        assert(em::at_instr(prog, sq));
+        assert(em::resume_ok_dyn(sq, em::tf(sq)));
+    }
+    let r = resume_linked(&mut k2, Ghost(prog), Ghost(sq));
+    assert(r is Ok);
+    assert(k1.state == ContState::Dropped);
+    assert(t.state == ContState::Fresh);
+}
+
+/// **Vacuity guard for the copy clause of `fork_linked`.** The frames of the
+/// `multi` continuation 0 hold a fresh `once` continuation 1. After the
+/// resume, the copy and the frame in continuation 0 hold it (shared).
+pub fn ex_fork_once_shared() {
+    let ghost prog = ex_prog(seq![em::Instr::Resume], em::Mode::Multi);
+    let ghost s = ex_fork_state(0, 0, false);
+    let t = Continuation::new(false);
+    proof {
+        assert(em::at_instr(prog, s));
+        assert(em::resume_ok_dyn(s, em::tf(s)));
+        assert(multi_resume(prog, s));
+        assert(copied_holds(s, 0, 1));
+    }
+    let f = fork_linked(&t, Ghost(prog), Ghost(s), Ghost(1nat), Ghost(0int));
+    assert(f.state == ContState::Fresh && !f.multi);
+    assert(em::fresh_once(em::do_resume(s), 1));
+}
+
+/// **Vacuity guard for `consume_fault_linked`.** The unwinder finished a
+/// value with `on abort`. A consume then gives the fault `AfterAbort`, and
+/// the model state is `err_consumed_twice`.
+pub fn ex_consume_after_abort() {
+    let ghost prog = ex_prog(seq![em::Instr::Consume { slot: 0 }], em::Mode::Once);
+    let ghost s = ex_lin_state(
+        ex_frame(0, Map::empty().insert(0nat, 0nat)),
+        Map::empty().insert(0nat, em::Res { st: em::RState::Aborted, on_abort: true }),
+        1,
+    );
+    let mut l = Linear::new(true);
+    let u = l.unwind();
+    assert(u == Ok::<bool, LinError>(true));
+    proof {
+        assert(em::at_instr(prog, s));
+    }
+    let r = consume_fault_linked(&mut l, Ghost(prog), Ghost(s), Ghost(0nat));
+    assert(r == Err::<(), ConsumeFault>(ConsumeFault::AfterAbort));
+    assert(em::err_consumed_twice(prog, s));
+    assert(l.state == LinState::Aborted);
+}
+
 
 // ---------------------------------------------------------------------------
 // IR well-formed edges (track P stage P3) and the fact kernel (P2)
@@ -1142,9 +1260,9 @@ pub fn ex_embed_ok_not_vacuous() {
     nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
     let mut live: Vec<Vec<bool>> = Vec::new();
     live.push(Vec::new());
-    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live };
+    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live, clos: Vec::new() };
     assert(spec_node_shape(good.nodes@[0], 1, 0));
-    assert(spec_facts_ok(good.nodes@[0], good.groups@));
+    assert(spec_facts_ok(good.nodes@[0], good.groups@, good.clos@));
     assert(spec_embed_ok(good));
     assert(spec_bound_ok(good, |v: int, n: int| false));
 
@@ -1158,10 +1276,12 @@ pub fn ex_embed_ok_not_vacuous() {
     groups.push(g0);
     let mut live2: Vec<Vec<bool>> = Vec::new();
     live2.push(Vec::new());
-    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2 };
+    let mut clos2: Vec<Option<Vec<(usize, bool)>>> = Vec::new();
+    clos2.push(None);
+    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2, clos: clos2 };
     assert(spec_uses(bad.nodes@[0].instr, 0));
     assert(!bad.nodes@[0].uses@.contains(0));
-    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@));
+    assert(!spec_facts_ok(bad.nodes@[0], bad.groups@, bad.clos@));
     assert(!spec_embed_ok(bad));
 }
 
@@ -1211,20 +1331,22 @@ pub proof fn ex_join_single_facts_fail(g: Map<Var, Group>)
 /// to its runs.
 pub proof fn ex_join_multi_hypotheses()
     ensures
-        crate::multi_link::facts_ok_m(xm_join(), xm_groups()),
+        crate::multi_link::facts_ok_m(xm_join(), xm_groups(), Map::empty()),
         locals_ok(xm_join(), xm_ss0(), const_locals(xm_join(), xm_ss0())),
-        crate::multi_link::w0301_ok_m(xm_join(), xm_groups()),
+        crate::multi_link::w0301_ok_m(xm_join(), xm_groups(), Map::empty()),
         crate::multi_link::bound_before_use_m(
             xm_join(),
             xm_ms0(),
             xm_groups(),
             |v: Var, n: int| v == 0 && 0 <= n <= 2,
         ),
+        crate::multi_link::cbound_before_use_m(xm_join(), xm_ms0(), Map::empty(), |c: crate::model::CVar, n: int| false),
         crate::multi::sel(xm_ss0(), xm_ms0()),
 {
     use crate::multi_link::*;
     let c = xm_join();
     let g = xm_groups();
+    let cg: CSets = Map::empty();
     let ga = Group { root: 0, path: Seq::empty() };
     let gb = Group { root: 1, path: Seq::empty() };
     assert(g[0].contains(ga));
@@ -1235,31 +1357,37 @@ pub proof fn ex_join_multi_hypotheses()
         }
     }
     assert(cfg_wf(c));
-    assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_groups_ok_m(c[n].instr, g) by {
+    assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_groups_ok_m(c[n].instr, g, cg) by {
         if n == 0 {
             assert(crate::multi::ret_ok_m(sarg_sets(g, Seq::empty()), None));
         }
     }
-    assert forall|v: Var, q: Group| #[trigger] g.contains_key(v) && #[trigger] g[v].contains(q) implies fits(q.path) by {
+    assert forall|v: Var| #[trigger] g.contains_key(v) implies set_fits(g[v]) by {
         assert(v == 0);
-        assert(q == ga || q == gb);
+        assert forall|q: Group| #[trigger] g[v].contains(q) implies fits(q.path) by {
+            assert(q == ga || q == gb);
+        }
     }
-    assert(facts_ok_m(c, g));
+    assert(facts_ok_m(c, g, cg));
     let ls = const_locals(c, xm_ss0());
     assert forall|n: int, j: int|
         0 <= n < c.len() && 0 <= j < c[n].succs.len() && #[trigger] c[n].succs[j] < c.len() implies ls[c[n].succs[j] as int] == next_locals(ls[n], c[n].instr) by {}
     assert(locals_ok(c, xm_ss0(), ls));
     // No node invalidates `r`, so its fixpoint is empty.
-    assert forall|n: int, v: Var| 0 <= n < c.len() && #[trigger] uses(c[n].instr, v) implies !lfp_m(c, g, v, n) by {
-        let gen = gen_seq_m(c, g, v);
-        let kill = kill_seq(c, v);
+    assert forall|n: int, v: Var| 0 <= n < c.len() && #[trigger] crate::clo_link::uses_c(c[n].instr, v) implies !lfp_m(c, g, cg, v, n) by {
+        let gen = gen_seq_m(c, g, cg, v);
+        let kill = crate::clo_link::kill_seq_c(c, v);
         assert forall|p: int| 0 <= p < gen.len() implies !gen[p] by {
             if p == 0 {
-                assert(!call_invalidates_m(Seq::empty(), g, v));
+                assert forall|q: Group| #[trigger] g[v].contains(q) implies !grp_invalidated_at_m(c[0].instr, g, cg, q) by {
+                    assert(call_ssets(c[0].instr, g, cg) =~= Seq::<(Set<Group>, bool)>::empty());
+                }
+                assert(!invalidated_at_m(c[0].instr, g, cg, v));
             }
         }
         assert(spec_closed(cfg_succ(c), gen, kill, Set::<int>::empty()));
     }
+    assert forall|n: int, cv: crate::model::CVar| 0 <= n < c.len() && #[trigger] crate::clo_link::cuses(c[n].instr, cv) implies !clfp_m(c, g, cg, cv, n) by {}
     let unb = |v: Var, n: int| v == 0 && 0 <= n <= 2;
     assert forall|v: Var, n: int, j: int|
         #![trigger unb(v, n), c[n].succs[j]]
@@ -1271,6 +1399,217 @@ pub proof fn ex_join_multi_hypotheses()
         assert(j == 0 || j == 1);
     }
     assert(crate::multi::sel(xm_ss0(), xm_ms0()));
+}
+
+/// The `in` form of ADR 0005 as a mirror (the old gap of `ret_ok`):
+/// `a = pick(w, x) / mut(w)` with the parameters `w` (variable 0, group
+/// `w`) and `x` (variable 1, group `w.5*`), then a read of `a` (variable 2,
+/// group `w.5*`). The call kills its argument `x`, and the result is found
+/// from the anchor `w` (`up` 1). The mirror passes the embedding check and
+/// the checker accepts its facts, so `thm_ir_w0301_no_ub` covers each run
+/// of it.
+pub fn ex_ir_in_form() {
+    use crate::ir_embed::*;
+    use crate::embed_link::*;
+    let mut args: Vec<(usize, bool)> = Vec::new();
+    args.push((0, true));
+    args.push((1, false));
+    let mut s0: Vec<usize> = Vec::new();
+    s0.push(1);
+    let mut u0: Vec<usize> = Vec::new();
+    u0.push(0);
+    u0.push(1);
+    let mut g0: Vec<usize> = Vec::new();
+    g0.push(1);
+    g0.push(2);
+    let mut s1: Vec<usize> = Vec::new();
+    s1.push(2);
+    let mut k1: Vec<usize> = Vec::new();
+    k1.push(2);
+    let mut u2: Vec<usize> = Vec::new();
+    u2.push(2);
+    let mut nodes: Vec<EmbedNode> = Vec::new();
+    nodes.push(EmbedNode {
+        instr: EmbedInstr::CallRet { args, arg: 1, up: 1, path: Vec::new() },
+        succs: s0,
+        kill: Vec::new(),
+        uses: u0,
+        gen: g0,
+    });
+    nodes.push(EmbedNode { instr: EmbedInstr::Ret { dst: 2, call: 0 }, succs: s1, kill: k1, uses: Vec::new(), gen: Vec::new() });
+    nodes.push(EmbedNode { instr: EmbedInstr::Read { src: 2 }, succs: Vec::new(), kill: Vec::new(), uses: u2, gen: Vec::new() });
+    let mut p5: Vec<u32> = Vec::new();
+    p5.push(5);
+    let mut q5: Vec<u32> = Vec::new();
+    q5.push(5);
+    let mut w: Vec<EmbedGroup> = Vec::new();
+    w.push(EmbedGroup { root: 0, path: Vec::new() });
+    let mut x: Vec<EmbedGroup> = Vec::new();
+    x.push(EmbedGroup { root: 0, path: p5 });
+    let mut a: Vec<EmbedGroup> = Vec::new();
+    a.push(EmbedGroup { root: 0, path: q5 });
+    let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
+    groups.push(w);
+    groups.push(x);
+    groups.push(a);
+    let mut params: Vec<usize> = Vec::new();
+    params.push(0);
+    params.push(1);
+    let mut live: Vec<Vec<bool>> = Vec::new();
+    let mut row0: Vec<bool> = Vec::new();
+    row0.push(true);
+    let mut row1: Vec<bool> = Vec::new();
+    row1.push(true);
+    let mut row2: Vec<bool> = Vec::new();
+    row2.push(true);
+    live.push(row0);
+    live.push(row1);
+    live.push(row2);
+    let mut clos: Vec<Option<Vec<(usize, bool)>>> = Vec::new();
+    clos.push(None);
+    clos.push(None);
+    clos.push(None);
+    let b = EmbedBody { nodes, groups, params, nl: 1, live, clos };
+    proof {
+        let ns = b.nodes@;
+        let gs = b.groups@;
+        assert(gs[0]@.len() == 1 && gs[1]@.len() == 1 && gs[2]@.len() == 1);
+        let e0 = gs[0]@[0];
+        let e1 = gs[1]@[0];
+        let e2 = gs[2]@[0];
+        assert(e1.path@ =~= e0.path@.push(5u32));
+        assert(e2.path@ =~= e1.path@ + Seq::<u32>::empty());
+        assert(spec_below(e0, e1) && spec_below(e0, e2)) by {
+            assert(e1.path@.subrange(0, 0) =~= e0.path@);
+            assert(e2.path@.subrange(0, 0) =~= e0.path@);
+        }
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_node_shape(ns[n], 3, 3) by {}
+        let cl = b.clos@;
+        assert forall|x: usize| !#[trigger] spec_is_clo(cl, x) by {}
+        assert(spec_eff_args(ns[0].instr, cl) == ns[0].instr->CallRet_args@);
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_facts_ok(ns[n], gs, cl) by {
+            if n == 0 {
+                assert forall|v: usize| v < gs.len() && #[trigger] spec_invalidates(ns[0].instr, gs, cl, v) implies ns[0].gen@.contains(v) by {
+                    let sv = gs[v as int]@;
+                    let q = choose|q: int| 0 <= q < sv.len() && #[trigger] spec_inv_group(ns[0].instr, gs, cl, sv[q]);
+                    let k = choose|k: int|
+                        0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 && #[trigger] spec_set_below(
+                            gs[ns[0].instr->CallRet_args@[k].0 as int]@,
+                            sv[q],
+                        );
+                    assert(k == 0);
+                    let a = choose|a: int| 0 <= a < gs[0]@.len() && #[trigger] spec_below(gs[0]@[a], sv[q]);
+                    assert(v != 0);
+                    assert(ns[0].gen@[(v - 1) as int] == v);
+                }
+                assert forall|v: usize| #[trigger] spec_uses(ns[0].instr, v) implies ns[0].uses@.contains(v) by {
+                    let k = choose|k: int| 0 <= k < 2 && #[trigger] ns[0].instr->CallRet_args@[k].0 == v;
+                    assert(ns[0].uses@[k] == v);
+                }
+            }
+            if n == 2 {
+                assert forall|v: usize| #[trigger] spec_uses(ns[2].instr, v) implies ns[2].uses@.contains(v) by {
+                    assert(ns[2].uses@[0] == v);
+                }
+            }
+        }
+        assert(e0.path@.subrange(0, 0) =~= Seq::<u32>::empty());
+        assert(e1.path@.subrange(0, 0) =~= Seq::<u32>::empty());
+        assert(spec_anchor_ok(ns[0].instr->CallRet_args@, 1, 1, gs)) by {
+            assert forall|q: int| 0 <= q < gs[1]@.len() implies #[trigger] spec_anchor_one(
+                ns[0].instr->CallRet_args@,
+                1,
+                gs,
+                gs[1]@[q],
+            ) by {
+                assert(q == 0);
+                assert forall|k: int| 0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 implies !#[trigger] spec_set_below_at(
+                    gs[ns[0].instr->CallRet_args@[k].0 as int]@,
+                    0,
+                    e1.path@.subrange(0, 0),
+                ) by {
+                    assert(k == 0);
+                    assert(!spec_below_at(e0, 0, e1.path@.subrange(0, 0)));
+                }
+            }
+        }
+        assert(spec_result_ok(ns[0].instr->CallRet_args@, 1, Seq::empty(), gs, gs[2]@)) by {
+            assert(spec_has(gs[2]@, e1.root, e1.path@ + Seq::<u32>::empty()));
+        }
+        assert forall|m: int, j: int|
+            0 <= m < 3 && 0 <= j < ns[m].succs@.len() && #[trigger] ns[m].succs@[j] == 1usize implies m == 0 by {}
+        assert(ns[0].succs@[0] == 1usize);
+        assert(ns[0].succs@.contains(1usize));
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_ret_node_ok(b, n) by {}
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_kinds_ok(ns[n].instr, cl) by {}
+        assert(spec_clos_shape(b));
+        assert(spec_locals_ok(b));
+        assert(spec_embed_ok(b));
+        let unb = |v: int, n: int| v == 2 && (n == 0 || n == 1);
+        assert(b.params@.contains(0usize)) by {
+            assert(b.params@[0] == 0usize);
+        }
+        assert(b.params@.contains(1usize)) by {
+            assert(b.params@[1] == 1usize);
+        }
+        assert forall|v: int, n: int|
+            0 <= v < 3 && 0 <= n < 3 && #[trigger] spec_ends(ns[n], v as usize) && !(n == 0 && b.params@.contains(
+                v as usize,
+            )) implies unb(v, n) by {
+            if n == 1 {
+                assert(ns[1].kill@.contains(v as usize));
+                assert(ns[1].kill@[0] == v as usize);
+            }
+        }
+        assert(spec_bound_ok(b, unb));
+        // The checker accepts: no use in the fixpoint of its facts.
+        let cfg = embed(b);
+        let succ = cfg_succ(cfg);
+        assert(succ[0] =~= seq![1usize]);
+        assert(succ[1] =~= seq![2usize]);
+        assert(succ[2] =~= Seq::<usize>::empty());
+        assert forall|n: int, v: usize|
+            0 <= n < b.nodes@.len() && #[trigger] b.nodes@[n].uses@.contains(v) implies !spec_in_lfp(
+            succ,
+            mirror_gen(b, v as nat),
+            mirror_kill(b, v as nat),
+            n,
+        ) by {
+            let gen = mirror_gen(b, v as nat);
+            let kill = mirror_kill(b, v as nat);
+            let st: Set<int> = if v == 1 { set![1int, 2int] } else if v == 2 { set![1int] } else { Set::empty() };
+            assert forall|p: int, q: int| 0 <= p < gen.len() && gen[p] && #[trigger] spec_edge(succ, p, q) implies st.contains(q) by {
+                let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+                assert(p == 0);
+                assert(ns[0].gen@.contains(v));
+                if v == 0 {
+                    let i = choose|i: int| 0 <= i < 2 && ns[0].gen@[i] == v;
+                }
+            }
+            assert forall|p: int, q: int|
+                0 <= p < kill.len() && st.contains(p) && !kill[p] && #[trigger] spec_edge(succ, p, q) implies st.contains(q) by {
+                let j = choose|j: int| 0 <= j < succ[p].len() && succ[p][j] as int == q;
+                if v == 2 {
+                    assert(ns[1].kill@.contains(2usize)) by {
+                        assert(ns[1].kill@[0] == 2usize);
+                    }
+                }
+            }
+            assert(spec_closed(succ, gen, kill, st));
+            if n == 0 {
+                assert(ns[0].uses@.contains(v));
+            }
+            if n == 2 {
+                let i = choose|i: int| 0 <= i < ns[2].uses@.len() && ns[2].uses@[i] == v;
+                assert(v == 2);
+            }
+        }
+        assert(mirror_accepts(b));
+        // The call kills the argument of its result: the `in` form.
+        assert(ns[0].gen@.contains(1usize)) by {
+            assert(ns[0].gen@[0] == 1usize);
+        }
+    }
 }
 
 } // verus!

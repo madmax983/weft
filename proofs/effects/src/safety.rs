@@ -1,13 +1,13 @@
 //! # E2 (one-shot), E3 (abort safety), E5 (multi-shot), and soundness
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope::*;
-use crate::scope_steps::*;
-use crate::lexical::*;
-use crate::own::*;
-use crate::own_steps::*;
+use super::model::*;
+use super::checker::*;
+use super::scope::*;
+use super::scope_steps::*;
+use super::lexical::*;
+use super::own::*;
+use super::own_steps::*;
 
 verus! {
 
@@ -121,7 +121,7 @@ pub proof fn lemma_multi_frame_clean(prog: Prog, s: State, p: Pos)
     assert(s.konts[k].frames[p->Knt_1 as int] is Code);
 }
 
-/// With `inv_b`, there is no duplicate.
+/// With `inv_b`, there is no duplicate linear value.
 pub proof fn lemma_no_dup(prog: Prog, s: State)
     requires
         inv_b(prog, s),
@@ -147,19 +147,6 @@ pub proof fn lemma_no_dup(prog: Prog, s: State)
             assert(pos_ok(prog, s, p1));
             assert(injective(cf_at(s, p1).slots));
             assert(cf_at(s, p1).slots.contains_key(sl1) && cf_at(s, p1).slots.contains_key(sl2));
-        }
-    }
-    assert forall|p1: Pos, p2: Pos, kid: KId|
-        p1 != p2 && #[trigger] k_at(s, p1, kid) && #[trigger] k_at(s, p2, kid) implies !fresh_once(s, kid) by {
-        if fresh_once(s, kid) {
-            assert forall|p: Pos| #[trigger] k_at(s, p, kid) implies holdsk(s, p, kid) by {
-                if p is Knt && s.konts[p->Knt_0].multi {
-                    lemma_multi_frame_clean(prog, s, p);
-                }
-                lemma_runnable_owning(s, p);
-            }
-            assert(holdsk(s, p1, kid));
-            assert(holdsk(s, p2, kid));
         }
     }
 }
@@ -277,14 +264,14 @@ pub proof fn lemma_res_step(prog: Prog, s: State, s2: State)
     }
 }
 
-/// A fresh `once` continuation is rooted: some stack or pending frame owns
-/// it, directly or through older continuations. So a final state has none.
+/// A fresh continuation is rooted: some stack or pending frame owns it,
+/// directly or through older continuations. So a final state has none.
 pub proof fn lemma_no_fresh_at_final(prog: Prog, s: State, kid: KId)
     requires
         inv_a(prog, s),
         inv_b(prog, s),
         final_state(s),
-        fresh_once(s, kid),
+        fresh_k(s, kid),
     ensures
         false,
     decreases s.next_k - kid,
@@ -293,7 +280,7 @@ pub proof fn lemma_no_fresh_at_final(prog: Prog, s: State, kid: KId)
     match p {
         Pos::Knt(k2, i) => {
             assert(kid < k2);
-            assert(fresh_once(s, k2));
+            assert(fresh_k(s, k2));
             assert(k2 < s.next_k);
             lemma_no_fresh_at_final(prog, s, k2);
         },
@@ -390,6 +377,36 @@ pub proof fn lemma_final_stable(prog: Prog, tr: Seq<State>, a: int, b: int, r: R
     }
 }
 
+/// Unwinding starts only at a return that drops a fresh `once` continuation,
+/// or at a cancellation.
+pub proof fn lemma_unwind_start(prog: Prog, s: State, s2: State)
+    requires
+        step(prog, s, s2),
+        !unwinding(s),
+        unwinding(s2),
+    ensures
+        (step_return(prog, s, s2) && holds_fresh(s, tf(s))) || step_cancel(prog, s, s2),
+{
+    if step_perform(prog, s, s2) {
+        match instr_at(prog, tf(s)) {
+            Instr::Perform { cap, op } => {
+                let j = choose|j: int|
+                    #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
+                        prog,
+                        s,
+                        tf(s).env[cap as int],
+                        op,
+                        j,
+                    );
+            },
+            _ => {},
+        }
+    } else if step_goto(prog, s, s2) {
+        let targets = instr_at(prog, tf(s))->Goto_targets;
+        let i = choose|i: int| 0 <= i < targets.len() && s2 == do_goto(s, #[trigger] targets[i]);
+    }
+}
+
 /// **E3. Abort safety.**
 /// (1) No linear error: no leak at a normal return, no overwrite, no use after
 ///     move or after finalization, and the unwinder never meets a value
@@ -467,24 +484,8 @@ pub proof fn e3_abort_safety(prog: Prog, tr: Seq<State>)
         tr[i],
         tr[i + 1],
     ) && holds_fresh(tr[i], tf(tr[i]))) || step_cancel(prog, tr[i], tr[i + 1]) by {
-        let s = tr[i];
-        let s2 = tr[i + 1];
-        assert(step(prog, s, s2));
-        if step_perform(prog, s, s2) {
-            match instr_at(prog, tf(s)) {
-                Instr::Perform { cap, op } => {
-                    let j = choose|j: int|
-                        #[trigger] perform_ok_dyn(prog, s, cap, op, j) && s2 == do_perform(
-                            prog,
-                            s,
-                            tf(s).env[cap as int],
-                            op,
-                            j,
-                        );
-                },
-                _ => {},
-            }
-        }
+        assert(step(prog, tr[i], tr[i + 1]));
+        lemma_unwind_start(prog, tr[i], tr[i + 1]);
     }
     assert forall|i: int, r: ResId| 0 <= i < tr.len() && final_state(tr[i]) && #[trigger] tr[i].res.contains_key(r) implies tr[i].res[r].st
         != RState::Live by {
@@ -508,11 +509,14 @@ pub proof fn e3_abort_safety(prog: Prog, tr: Seq<State>)
 // ---------------------------------------------------------------------------
 
 /// **E5. Multi-shot restriction.** (1) Every `multi` continuation holds only
-/// clean frames: no linear value, and no fresh `once` continuation. So (2) a
-/// resume of a `multi` continuation, however often it happens, pushes frames
-/// that hold no resource and no fresh `once` continuation. (3) At every state,
-/// no resource and no fresh `once` continuation has two owners, and no
-/// duplicate exists anywhere a frame can still run (`err_dup`).
+/// clean frames: no linear value, and no `once` continuation that the frame
+/// can still resume. So (2) a resume of a `multi` continuation, however often
+/// it happens, pushes frames that hold no resource and that never resume a
+/// `once` continuation that they hold (the copies share it, track P stage
+/// L4). (3) At every state, no resource has two owners, a fresh `once`
+/// continuation that a frame can still resume has one holder and is in no
+/// `multi` frame, and no live linear value is duplicated anywhere a frame can
+/// still run (`err_dup`). With E2, no `once` continuation resumes twice.
 pub proof fn e5_multi_shot_restriction(prog: Prog, tr: Seq<State>)
     requires
         check(prog),
@@ -530,9 +534,12 @@ pub proof fn e5_multi_shot_restriction(prog: Prog, tr: Seq<State>)
                 <= m < tr[i].konts[tf(tr[i]).k->0].frames.len() && #[trigger] tr[i].konts[tf(tr[i]).k->0].frames[m] is Code
                 ==> {
                 let g = tr[i].konts[tf(tr[i]).k->0].frames[m]->Code_0;
-                !nonempty(g.slots) && !holds_fresh(tr[i], g)
+                !nonempty(g.slots) && (g.k is Some && !tr[i].konts[g.k->0].multi ==> !ss_of(prog, g).k)
             },
-        forall|i: int| 0 <= i < tr.len() ==> #[trigger] b_unique_res(tr[i]) && b_unique_k(tr[i]),
+        forall|i: int| 0 <= i < tr.len() ==> #[trigger] b_unique_res(tr[i]) && b_unique_k(prog, tr[i]) && b_mexcl(
+            prog,
+            tr[i],
+        ),
         forall|i: int| 0 <= i < tr.len() ==> !#[trigger] err_dup(tr[i]),
 {
     assert forall|i: int, k: KId|
@@ -547,7 +554,7 @@ pub proof fn e5_multi_shot_restriction(prog: Prog, tr: Seq<State>)
         0 <= i < tr.len() - 1 && step_resume(prog, tr[i], tr[i + 1]) && tr[i].konts[tf(tr[i]).k->0].multi && 0 <= m
             < tr[i].konts[tf(tr[i]).k->0].frames.len() && #[trigger] tr[i].konts[tf(tr[i]).k->0].frames[m] is Code implies {
         let g = tr[i].konts[tf(tr[i]).k->0].frames[m]->Code_0;
-        !nonempty(g.slots) && !holds_fresh(tr[i], g)
+        !nonempty(g.slots) && (g.k is Some && !tr[i].konts[g.k->0].multi ==> !ss_of(prog, g).k)
     } by {
         let s = tr[i];
         let kid = tf(s).k->0;
@@ -561,7 +568,8 @@ pub proof fn e5_multi_shot_restriction(prog: Prog, tr: Seq<State>)
             assert(k_link(prog, s, g));
         }
     }
-    assert forall|i: int| 0 <= i < tr.len() implies #[trigger] b_unique_res(tr[i]) && b_unique_k(tr[i]) by {
+    assert forall|i: int| 0 <= i < tr.len() implies #[trigger] b_unique_res(tr[i]) && b_unique_k(prog, tr[i])
+        && b_mexcl(prog, tr[i]) by {
         lemma_inv_trace(prog, tr, i);
     }
     assert forall|i: int| 0 <= i < tr.len() implies !#[trigger] err_dup(tr[i]) by {

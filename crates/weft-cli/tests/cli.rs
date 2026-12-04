@@ -1288,3 +1288,159 @@ fn check_reasons_has_no_refusal_r_werr() {
         out.stderr
     );
 }
+
+/// A program whose bodies each have a proof of W0301 (track P gap 1).
+const PROVED: &str = "struct Entity { hp: u64 }
+fn heal(e: &Entity) / mut(e.hp) { e.hp = e.hp + 1 }
+fn main() {
+    let e = Entity { hp: 1 }
+    heal(&e)
+    print(e.hp)
+}
+";
+
+/// A program with a body outside the fragment of the proof: a use of a
+/// reference that can point into two places (a join).
+const OUTSIDE: &str = "struct P { a: u64, b: u64 }
+fn pick(c: bool) {
+    let p = P { a: 1, b: 2 }
+    let r = if c { &p.a } else { &p.b }
+    let f = || print(r)
+    f()
+}
+fn main() { pick(true) }
+";
+
+/// A reference with two places after a join. The proof covers it (B1m).
+const JOINED: &str = "struct P { a: u64, b: u64 }
+fn pick(c: bool) {
+    let p = P { a: 1, b: 2 }
+    let r = if c { &p.a } else { &p.b }
+    print(r)
+}
+fn main() { pick(true) }
+";
+
+#[test]
+fn proof_coverage_proves_a_reference_with_two_places() {
+    let dir = scratch("proof_joined", &[("joined.wf", JOINED)]);
+    let path = format!("{dir}/joined.wf");
+    let out = cmd(&["check", "--require-proof", &path]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let out = cmd(&["check", "--proof-coverage", &path]);
+    assert!(
+        out.text.contains("proof: `pick`: proved: 1 of 1 bodies"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn proof_coverage_shows_a_proved_program() {
+    let dir = scratch("proof_proved", &[("proved.wf", PROVED)]);
+    let path = format!("{dir}/proved.wf");
+    let plain = cmd(&["check", &path]);
+    let out = cmd(&["check", "--proof-coverage", &path]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains("proof: `heal`: proved: 1 of 1 bodies"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text.contains("proof: `main`: proved: 1 of 1 bodies"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains("proof coverage: 2 of 2 bodies proved (2 of 2 functions), 0 disagreement(s)"),
+        "{}",
+        out.text
+    );
+    // The default output does not change: the proof lines come before the
+    // summary line of the check.
+    let rest: Vec<&str> = out
+        .text
+        .lines()
+        .filter(|l| !l.starts_with("proof"))
+        .collect();
+    let plain_lines: Vec<&str> = plain.text.lines().collect();
+    assert_eq!(rest, plain_lines);
+    // --require-proof accepts the program.
+    let out = cmd(&["check", "--require-proof", &path]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert_eq!(out.text, plain.text);
+}
+
+#[test]
+fn proof_coverage_shows_a_body_outside_the_fragment() {
+    let dir = scratch("proof_outside", &[("outside.wf", OUTSIDE)]);
+    let path = format!("{dir}/outside.wf");
+    let out = cmd(&["check", "--proof-coverage", &path]);
+    // The proof coverage alone refuses nothing.
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
+        out.text.contains(
+            "proof: `pick`: unproved: 1 of 2 bodies; body 0: a closure value that captures a reference with more places"
+        ),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains("proof coverage: 2 of 3 bodies proved (1 of 2 functions), 0 disagreement(s)"),
+        "{}",
+        out.text
+    );
+    let out = cmd(&["check", "--json", "--proof-coverage", &path]);
+    assert!(
+        out.text.contains(
+            "{\"proof\":{\"function\":\"pick\",\"proved\":false,\"bodies\":2,\"proved_bodies\":1,\"unproved\":{\"body\":0,\"kind\":\"outside\""
+        ),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains("{\"proof_coverage\":{\"proved_bodies\":2,\"bodies\":3,"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn require_proof_refuses_a_body_with_no_proof_with_w0709() {
+    let dir = scratch("proof_require", &[("outside.wf", OUTSIDE)]);
+    let path = format!("{dir}/outside.wf");
+    let out = cmd(&["check", "--require-proof", &path]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(
+        out.text.starts_with(
+            "error[W0709]: `pick` has no proof of W0301: its body is outside the proof (a closure value that captures a reference with more places)"
+        ),
+        "{}",
+        out.text
+    );
+    assert_eq!(out.text.matches("W0709").count(), 1, "{}", out.text);
+    assert!(
+        out.text.contains("1 error(s), 2 function(s) checked"),
+        "{}",
+        out.text
+    );
+    // A function that the checker rejects with W0301 gets no W0709: the
+    // checker and the proof agree, and W0301 already rejects it.
+    let out = cmd(&["check", "--require-proof", "tests/programs/02_bad.wf"]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains("error[W0301]"), "{}", out.text);
+    assert!(!out.text.contains("W0709"), "{}", out.text);
+    let out = cmd(&["explain", "W0709"]);
+    assert!(
+        out.text.starts_with("W0709: no proof certificate"),
+        "{}",
+        out.text
+    );
+    // `run` does not take the options of the proof.
+    let e = usage_error(&["run", "--require-proof", &path]);
+    assert!(e.contains("does not take --require-proof"), "{e}");
+}

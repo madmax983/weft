@@ -8283,20 +8283,25 @@ the migration: the proof work is plan track P, after the removal stages.
 | IR | B1 instruction |
 | --- | --- |
 | `r = &x` | `Borrow { dst: r, x }` |
+| `r = &x.p`, `p` with steps into child groups (`&v[i]`, `&x.f[i]`) | `BorrowPath { dst: r, x, path }` (track P, fields) |
 | `r = &(*s).f[i]` (an unstable step below `*s`) | `Child { dst: r, src: s, label }` |
+| `r = &(*s).f`, `r = &*s` (inline steps only) | `Copy { dst: r, src: s }` |
 | `r = copy s` (a reference) | `Copy { dst: r, src: s }` |
 | a read or write of a scalar through `r` | `Read { src: r, field }`, `Write { src: r, field, val }` |
 | `Call` `Main` | `Call { args: [(var, is_mut)], ret: None }`; `is_mut` from the `muts` part |
-| `Call` `Ret` | `Child` (or a chain of `Child`, or `Copy`) from the argument variable that `ret_ok` names into the destination |
+| `Call` `Main` with a result | `Call { args, ret: Some(Ret { dst: hid(n), arg, up, path }) }` (mirror `CallRet`): the result goes to a hidden variable of the node |
+| `Call` `Ret` | `Copy { dst, src: hid(call) }` (mirror `Ret`); the group of `dst` is the group of `arg` plus `path` |
 | a closure aggregate | `MkClosure { clo, caps }` with its `ByRef` fields |
 | `Call` of a closure value, `Perform`, `Resume` | `Invoke { clo, args, ret, once }` (`perform` and `resume` of `model.rs`) |
 | `Live` with a value, `Dead`, a move of an owner, `moved_part` | not in B1: the extension B1+ below |
 | `Copy` (re-entry) | not in B1: left out of the link (a shared gap) |
 
 The two-node call: B1 binds `ret` at the `Call` node, but the facts bind at `Ret`. So the
-call node is `Call { .., ret: None }` and the return node is the `Child` or `Copy` that
-`ret_ok` names (proofs judge, gap 1). Then `no_gen_kill` holds and `ret_ok` stays the only
-open condition (it stays false for the `in` form, ADR 0005).
+call node binds a hidden variable `hid(n)` and the return node copies it into the
+destination (gap 2 as built). B1 resolves the result from an anchor `up` steps above the
+argument, and `ret_ok` needs only the anchor group to survive, so the `in` form (ADR 0005)
+is covered. A call node invalidates and binds its hidden variable, so the link uses the
+fixpoint `lfp_e` (gen masked by the bindings) and `thm_w0301_no_ub_e`.
 
 **B1+.** B1 has a fixed set of locals and no frees. The IR needs `Alloc { x }` (a `Live`
 followed by a value; a local of a loop body starts again), `Free { x }` (a `Dead`, a move
@@ -8314,7 +8319,15 @@ away, so the proof reuses the frame lemma of a call.
 As built (P5 part 2): the join lemma is a check, not a lemma of V4 to V6. The mirror
 gives the locals at each node (`EmbedBody::live`), and `ir_embed::live_ok` checks that
 each edge gives the locals after the instruction. `dataflow_link::thm_w0301_no_ub_l` is
-L2 with `Alloc` and `Free` under this annotation.
+L2 with `Alloc` and `Free` under this annotation. Part 3: the glue maps `Live` and
+`Dead` to `Alloc` and `Free`; the re-entry edge of a `multi` resume makes the locals of a
+join differ, so those bodies stay out.
+
+As built (track P, fields): a group is the root and one label for each step into a
+child group (an unstable `Elem` or `Deref`); a field, an element of an array and a
+variant payload are inline and add no label. `proofs/borrowing/src/erase.rs` proves the
+B1 CFG theorem for B3 places with the inline steps erased (`layout_cfg_no_uaf`, use
+after free only; type confusion stays with B3).
 
 **Kept cells.** A `Kept` capture is outside the reference fragment: V13 says that no
 reference points into it, so its lifetime past the variable cannot make a dangling
@@ -8329,6 +8342,27 @@ hypothesis). But B1 forbids copying, storing or passing closure values
 (`proofs/borrowing/README.md`), and in the IR a closure aggregate is an ordinary value. So
 L2-clo needs a B1 extension first: closure values as call arguments (a shared gap, ADR 0012).
 
+As built (track P stage P8): B2+ adds `CopyClo` (a copy of a closure value) and
+`CallClo { args, clos, ret }` (a call that gets closure values: the argument list is
+`args`, then the captured pointers of each closure value) to `model.rs`, with
+preservation, no UB and progress (`lemma_args_ok_clos`, `lemma_clos_live`) and B4.
+`proofs/link/src/clo_link.rs` is L2-clo (`thm_w0301_no_ub_c`): the checker runs W0301
+for each closure value too (gen: a captured group is invalidated; kill: `MkClosure`,
+`CopyClo`; uses: `Invoke`, `CallClo`, `CopyClo`), and an `Invoke` and a `CallClo` are
+calls with the captured groups. The mirror check has `MkClosure`, `CopyClo`, `Invoke`
+and `CallClo` and the kind of each variable (`EmbedBody::clos`), and
+`thm_ir_w0301_no_ub` uses L2-clo. An `Invoke` of the fragment is not one-shot, and an
+`Invoke` and a `CallClo` have no result (the two-node call). After the merge with gap 2,
+the `gen` of a reference in L2-clo is masked by its bindings (as `lfp_e`), so
+`thm_ir_w0301_no_ub` with L2-clo also covers a `CallRet` and its `Ret` node. A closure value stays
+second-class: it is not stored in the heap, not captured by another closure value and
+not returned.
+
+With multi-place references (P4 part 3, third step), each variable of the mirror has a
+set of possible groups, and `thm_ir_w0301_no_ub` uses L2-multi (`multi_link.rs`), which
+is L2-clo with group sets on B1m. The start state must give each reference parameter
+one of its groups (`sel(ss0, embed_ms0(b))`).
+
 ### 9.3 B3 (`layout.rs`)
 
 The projections are the steps of B3: `Field` is `Field(f)`; `Variant` after a `Switch` is
@@ -8336,12 +8370,23 @@ the B3 `Variant` instruction; `Index`, `Elems` and `Deref(Box)` are `Kid(label)`
 `Deref(Rc)` is a `Kid` of a group root; `Split` places make L1 (`thm_split_sound`) apply to
 α with no change. B3 programs are straight-line; B3 needs the CFG lift of B1.
 
-### 9.4 B4 (`tasks.rs`)
+### 9.4 B4 (`tasks.rs`) and B4+ (`tasks_cfg.rs`)
 
-B4 runs two straight-line programs at the same time. The link would cut the part of the
-parent between `Spawn` and `Join`, `ScopeWait` or the `Ret` of `Fork` out as the second
-program, and needs a CFG form of B4. B4 also checks a stronger rule than W0405 (held
-groups, not accesses). This stays a documented gap (ADR 0006).
+B4 runs two straight-line programs at the same time and checks a stronger rule than W0405
+(held groups, not accesses). B4+ (`proofs/borrowing/src/tasks_cfg.rs`) closes most of this
+gap. `task_soundness` proves the access rule `separated_acc` for two tasks on CFGs that
+`cfg_check` accepts. `task_soundness_spawn` lifts it to a parent CFG that starts a child task
+at its spawn nodes and waits for it at its join nodes, with `active` any set closed under the
+rules of `spec/weft.dl`, and the spawn as a mutation of the child writes (`spawn_kill`).
+`rules.rs::tasks` calls the verified `task_conflict::task_conflicts` (`active` as a
+`propagate` fixpoint, then the conflicts), and `proofs/link/src/tasks_link.rs` proves that a
+result with no conflict gives the model rule `w0405` (`thm_w0405_no_race`).
+
+Open: the facts are hypotheses (`tfacts_ok`: `reads_at`, `mutates_at`, `task_reads` and
+`task_writes` cover the model accesses); the wildcard rules of `Ctx::overlaps`
+(`ov_sound` is proved only for the core comparison); `spawn_kill` is not linked to the
+W0301 facts; the model has one instance of a task, and no `Free` and no `lends_mut`; the cut
+of an IR body into the parent CFG and the child CFG is not built.
 
 ### 9.5 The effects model (`proofs/effects/src/model.rs`)
 
@@ -8352,8 +8397,8 @@ groups, not accesses). This stays a documented gap (ADR 0006).
 | the capabilities in the abstract value of `_0` that are parameters | `Sig::rets` |
 | the continuation of a clause and its mode | `Sig::kmode` |
 | a new value of a linear local (`Assign`, `Ret`) | `Acquire { slot, on_abort }` |
-| `Consume`, a move of a linear value into a call | `Consume { slot }`; a move into a call needs change 2 |
-| `Call` with `CapArgs::Lexical(env)` | `Call { block, caps }`; `caps[j]` is the index of the capability that `env` gives for the `j`-th effect of the callee row |
+| `Consume`, a move of a linear value into a call | `Consume { slot }`; a move into a call is a `moves` entry of the `Call` (change 2) |
+| `Call` with `CapArgs::Lexical(env)` | `Call { block, caps, moves }`; `caps[j]` is the index of the capability that `env` gives for the `j`-th effect of the callee row; `moves[j]` is the slot of the `j`-th linear argument |
 | `Handle` | `Handle { eff, clauses, body }` |
 | `Perform` with `Local` or `Row` | `Perform { cap: index, op }` |
 | `Resume` | `Resume` |
@@ -8372,13 +8417,28 @@ Changes of the model:
    The change touches `inv_b` (`own.rs`,
    `own_steps.rs`), L3 (`unwind_linked` in `proofs/link/src/lifecycle_link.rs`), the
    examples, and the mutation tables of `proofs/effects` and `proofs/link`.
+   As built (track P stage P6): `max_slot(m, sl)` holds when `sl` is the highest key of
+   `m`. No proof of `inv_b` used the old order; `progress` finds the highest slot.
 2. **Moves of linear values into calls.** `Call` passes no slots. The extension
    `Call { block, caps, moves: Seq<Slot> }` moves each slot into the callee frame. `inv_b`
    holds with the move (one owner).
+   As built (track P stage P6): `Sig::lins` gives the `on abort` flag of each linear
+   parameter; slot `moves[j]` of the caller becomes slot `j` of the callee. The checker
+   needs distinct moved slots, each live with the flag of its parameter, and removes
+   them from `lin`. A handle body and a clause have no linear parameters. A move of an
+   empty slot is `err_use_moved`. `lemma_b_split` proves that each resource keeps one
+   owner.
 3. **The CFG lift.** Blocks are straight-line. The checker state `SS` needs a join: `env`
    equal on each edge (it is static), `lin` equal on each edge (W0601 rejects a
    difference), `k` the conjunction (a `once` continuation that one path resumed is not
    usable after the join). The lift is the B1 argument (`lemma_inv_sub`).
+   As built (track P stage P7, part 1): `Instr::Goto { targets }` gives a block a CFG.
+   The checker states are an annotation (`ann_ok`): `entry` at pc 0, `post` (equal)
+   after an instruction other than `Goto`, and `flows` on each edge of a `Goto`. The
+   conjunction alone is not sound for the multi rule: after a join, a `once`
+   continuation that one path did not resume is fresh on that path, and a `multi`
+   operation then copies it. So `SS` has a fourth field `kmay` (the disjunction), and
+   the multi rule uses it.
 
 What does not change: the order of a clause frame and its fresh continuation. The IR
 takes the order of the model (`UnwindKont` first, `step_unwind_drop` before
@@ -8428,6 +8488,8 @@ this order.
 1. B1 binds `ret` at the call; the IR binds at `Ret`. The two-node embedding of 9.1
    closes it.
 2. B1 forbids copying, storing or passing closure values, so L2-clo needs a B1 extension.
+   Closed for copies and call arguments (track P stage P8, B2+); a stored, captured or
+   returned closure value stays out.
 3. Re-entry (`Copy`) nodes have no B1 instruction; the link leaves them out, or B1 needs a
    frame copy step. E5 covers the linear part only.
 4. A `Deref` of a local that two versions reach still gives two places at a join: B1 needs

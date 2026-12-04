@@ -18,6 +18,9 @@
 //! the captured pointers. A closure value points into all groups of its
 //! captured references, so the checker kills it when it kills one of them.
 //!
+//! B2+ lets a program copy a closure value (`CopyClo`) and give closure
+//! values to a call (`CallClo`): the call passes their captured pointers too.
+//!
 //! `soundness.rs` proves that checked programs never dereference a dangling
 //! pointer.
 
@@ -150,7 +153,16 @@ pub open spec fn wf(s: DState) -> bool {
 // Programs
 // ---------------------------------------------------------------------------
 
-/// A returned reference: it goes to `dst`, and lives below argument `arg`.
+/// A returned reference: it goes to `dst`, and lives in the group of
+/// argument `arg`, then `path`.
+///
+/// `up` is the `in` form of ADR 0005. The callee finds the result from the
+/// allocation `up` steps above the argument (the anchor), along the labels
+/// from the anchor to the argument, then `path`. It walks in the heap after
+/// its effect. So the result can be valid when the call frees the argument
+/// itself: for example `pick(w: &World, e: &Entity in w.entities[]) ->
+/// &Entity in w.entities[] / mut(w.entities)` with `up` 1. With `up` 0 the
+/// anchor is the argument.
 pub struct Ret {
     pub dst: Var,
     /// Index into the call's argument list. For an invoke, the list is the
@@ -158,6 +170,8 @@ pub struct Ret {
     pub arg: nat,
     /// The returned reference lives in child group `args[arg].group ++ path`.
     pub path: Seq<Label>,
+    /// The number of steps from the anchor down to the argument.
+    pub up: nat,
 }
 
 /// The instructions.
@@ -192,6 +206,20 @@ pub enum Instr {
     /// B1+: local `x` ends (a `Dead`, a move of the owner). Its root
     /// allocation goes away, and so can anything below it.
     Free { x: Local },
+    /// B2+: `dst = src` for closure values. `dst` gets a copy of the
+    /// captured pointers of `src`.
+    CopyClo { cdst: CVar, csrc: CVar },
+    /// B2+: a call that also gets the closure values `clos` as arguments.
+    /// The callee can invoke them, so the call passes their captured
+    /// pointers too, with their modes: the argument list is `args`, then
+    /// the captured pointers of each closure value in the order of `clos`.
+    /// The closure values stay in the caller.
+    CallClo { args: Seq<(Var, bool)>, clos: Seq<CVar>, ret: Option<Ret> },
+    /// `dst = &x.p`: a borrow of a place below local `x`, through the child
+    /// groups `path`, with runtime-chosen indices (a bounds failure aborts
+    /// safely). The inline steps of the place add no group (`erase.rs`). A
+    /// `Borrow` is the case with no path.
+    BorrowPath { dst: Var, x: Local, path: Seq<Label> },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -245,7 +273,37 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
         },
         Instr::Alloc { .. } => false,
         Instr::Free { .. } => false,
+        Instr::CopyClo { .. } => false,
+        Instr::CallClo { args, clos, .. } => {
+            ||| (exists|k: int| 0 <= k < args.len() && #[trigger] dangling(s, args[k].0))
+            ||| !clos_live(s, clos)
+        },
+        Instr::BorrowPath { .. } => false,
     }
+}
+
+/// B2+: each closure value of `cs` exists, and its captured pointers are live.
+pub open spec fn clos_live(s: DState, cs: Seq<CVar>) -> bool {
+    forall|j: int| 0 <= j < cs.len() ==> s.clos.contains_key(#[trigger] cs[j]) && caps_live(s, cs[j])
+}
+
+/// B2+: the captured items of the closure values `cs`, one list after the
+/// other, from the map `m` (the pointers of a run state or the groups of a
+/// checker state).
+pub open spec fn cat_clos<A>(m: Map<CVar, Seq<A>>, cs: Seq<CVar>) -> Seq<A>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        Seq::empty()
+    } else {
+        cat_clos(m, cs.drop_last()) + m[cs.last()]
+    }
+}
+
+/// B2+: the pointers that a call with closure arguments passes: the
+/// explicit arguments, then the captured pointers of each closure value.
+pub open spec fn hcall_ptrs(s: DState, args: Seq<(Var, bool)>, cs: Seq<CVar>) -> Seq<(Ptr, bool)> {
+    arg_ptrs(s, args) + cat_clos(s.clos, cs)
 }
 
 /// The pointers that a call passes: the pointer of each argument variable, with its mode.
@@ -312,15 +370,24 @@ pub open spec fn call_result(
 ) -> bool {
     match ret {
         None => s2 == DState { heap: h2, next_stamp: n2, ..s },
-        Some(r) => r.arg < ps.len() && exists|route: Route|
+        Some(r) => r.arg < ps.len() && exists|anc: Addr, down: Route, route: Route|
+            #![trigger anchored(s.heap, anc, down, ps[r.arg as int].0.addr, r.up), resolve(h2, anc, route)]
             {
-                let res = #[trigger] resolve(h2, ps[r.arg as int].0.addr, route);
-                &&& labels(route) == r.path
+                let res = resolve(h2, anc, route);
+                &&& anchored(s.heap, anc, down, ps[r.arg as int].0.addr, r.up)
+                &&& labels(route) == labels(down) + r.path
                 &&& res is Some
                 &&& h2.contains_key(res->0)
                 &&& s2 == DState { heap: h2, vars: s.vars.insert(r.dst, ptr_to(h2, res->0)), next_stamp: n2, ..s }
             },
     }
+}
+
+/// `anc` is the allocation `up` steps above `a` in heap `h`, and `down` is
+/// the route from `anc` to `a` (the `in` form of a returned reference).
+pub open spec fn anchored(h: Heap, anc: Addr, down: Route, a: Addr, up: nat) -> bool {
+    &&& down.len() == up
+    &&& resolve(h, anc, down) == Some(a)
 }
 
 /// A call that passes the pointers `ps`: some callee effect, then the result.
@@ -411,6 +478,24 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
         // root goes away. The real free is one of these runs.
         Instr::Free { x } => s.locals.contains_key(x) && exists|sm: DState|
             #[trigger] call_step(s, free_ptrs(s, x), None, sm) && s2 == drop_local(sm, x),
+        Instr::CopyClo { cdst, csrc } => s2 == DState {
+            clos: if s.clos.contains_key(csrc) {
+                s.clos.insert(cdst, s.clos[csrc])
+            } else {
+                s.clos.remove(cdst)
+            },
+            ..s
+        },
+        Instr::CallClo { args, clos, ret } => {
+            &&& forall|k: int| 0 <= k < args.len() ==> !#[trigger] dangling(s, args[k].0)
+            &&& clos_live(s, clos)
+            &&& call_step(s, hcall_ptrs(s, args, clos), ret, s2)
+        },
+        Instr::BorrowPath { dst, x, path } => s.locals.contains_key(x) && exists|r: Route|
+            {
+                let res = #[trigger] resolve(s.heap, s.locals[x], r);
+                labels(r) == path && res is Some && s2 == DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s }
+            },
     }
 }
 
@@ -472,11 +557,29 @@ pub open spec fn clos_survivors(ss: SState, gs: Seq<(Group, bool)>) -> Map<CVar,
     Map::new(ss.clos.dom().filter(|c: CVar| !caps_killed(gs, ss.clos[c])), |c: CVar| ss.clos[c])
 }
 
-/// A returned reference must come from an argument that survives the call.
+/// B2+: the groups and modes of the arguments of a call with closure
+/// arguments: explicit, then the captured groups of each closure value.
+pub open spec fn hcall_groups(ss: SState, args: Seq<(Var, bool)>, cs: Seq<CVar>) -> Seq<(Group, bool)> {
+    arg_groups(ss, args) + cat_clos(ss.clos, cs)
+}
+
+/// The group `up` labels above group `g`.
+pub open spec fn anchor_group(g: Group, up: nat) -> Group {
+    Group { root: g.root, path: g.path.subrange(0, g.path.len() - up as int) }
+}
+
+/// A returned reference must come from an anchor that survives the call: the
+/// group `up` labels above the group of the argument. With `up` 0, the
+/// argument itself must survive. The argument can die when `up` is not 0
+/// (the `in` form).
 pub open spec fn ret_ok(gs: Seq<(Group, bool)>, ret: Option<Ret>) -> bool {
     match ret {
         None => true,
-        Some(r) => r.arg < gs.len() && !killed(gs, gs[r.arg as int].0),
+        Some(r) => {
+            &&& r.arg < gs.len()
+            &&& r.up <= gs[r.arg as int].0.path.len()
+            &&& !killed(gs, anchor_group(gs[r.arg as int].0, r.up))
+        },
     }
 }
 
@@ -540,6 +643,13 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
         },
         Instr::Alloc { x } => !ss.locals.contains(x),
         Instr::Free { x } => ss.locals.contains(x),
+        Instr::CopyClo { .. } => true,
+        Instr::CallClo { args, clos, ret } => {
+            &&& forall|k: int| 0 <= k < args.len() ==> ss.vars.contains_key(#[trigger] args[k].0)
+            &&& forall|j: int| 0 <= j < clos.len() ==> ss.clos.contains_key(#[trigger] clos[j])
+            &&& ret_ok(hcall_groups(ss, args, clos), ret)
+        },
+        Instr::BorrowPath { x, .. } => ss.locals.contains(x),
     }
 }
 
@@ -576,6 +686,16 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
         ),
         Instr::Alloc { x } => SState { locals: ss.locals.insert(x), ..ss },
         Instr::Free { x } => post_free(ss, x),
+        Instr::CopyClo { cdst, csrc } => SState {
+            clos: if ss.clos.contains_key(csrc) {
+                ss.clos.insert(cdst, ss.clos[csrc])
+            } else {
+                ss.clos.remove(cdst)
+            },
+            ..ss
+        },
+        Instr::CallClo { args, clos, ret } => post_call(ss, hcall_groups(ss, args, clos), ret),
+        Instr::BorrowPath { dst, x, path } => SState { vars: ss.vars.insert(dst, Group { root: x, path }), ..ss },
     }
 }
 

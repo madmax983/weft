@@ -1,5 +1,5 @@
 # DESC: B5: `aborts` has no `Child` case.
-# EXPECT: 203 verified, 2 errors
+# EXPECT: 296 verified, 2 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/progress.rs",

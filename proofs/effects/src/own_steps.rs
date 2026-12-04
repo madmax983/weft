@@ -1,11 +1,11 @@
 //! # Preservation of `inv_b` by each step
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope::*;
-use crate::scope_steps::*;
-use crate::own::*;
+use super::model::*;
+use super::checker::*;
+use super::scope::*;
+use super::scope_steps::*;
+use super::own::*;
 
 verus! {
 
@@ -24,13 +24,14 @@ pub open spec fn same_hold(prog: Prog, f: CFrame, f2: CFrame) -> bool {
 }
 
 /// `s2` keeps the resources of `f` live with the same flags, and keeps the
-/// continuation of `f` with the same mode and use.
-pub open spec fn keeps(s: State, s2: State, f: CFrame) -> bool {
+/// continuation of `f` with the same mode. A `once` continuation that `f` can
+/// still resume keeps its use.
+pub open spec fn keeps(prog: Prog, s: State, s2: State, f: CFrame) -> bool {
     &&& forall|sl: Slot|
         #[trigger] f.slots.contains_key(sl) ==> live(s2, f.slots[sl]) && s2.res[f.slots[sl]].on_abort
             == s.res[f.slots[sl]].on_abort
     &&& f.k is Some ==> s2.konts.contains_key(f.k->0) && s2.konts[f.k->0].multi == s.konts[f.k->0].multi
-        && s2.konts[f.k->0].used == s.konts[f.k->0].used
+        && (ss_of(prog, f).k && !s.konts[f.k->0].multi ==> s2.konts[f.k->0].used == s.konts[f.k->0].used)
 }
 
 /// A good frame moves to `s2` (possibly with a new pc and a weaker kind).
@@ -48,7 +49,7 @@ pub proof fn lemma_good_move(
     requires
         frame_good(prog, s, f, full, abort),
         same_hold(prog, f, f2),
-        keeps(s, s2, f),
+        keeps(prog, s, s2, f),
         full2 ==> full,
         abort2 ==> abort,
     ensures
@@ -123,21 +124,63 @@ pub proof fn lemma_multi_mono(prog: Prog, s: State, s2: State)
     }
 }
 
-/// `b_order` survives when continuation frames do not change, a continuation
-/// is only added with a fresh id, and continuations are marked used.
+/// `b_order` survives when continuation frames do not change, no continuation
+/// is added, and continuations are marked used.
 pub proof fn lemma_order_mono(s: State, s2: State)
     requires
         b_order(s),
-        forall|k: KId| #[trigger] fresh_once(s2, k) && s.konts.contains_key(k) ==> fresh_once(s, k)
+        forall|k: KId| #[trigger] fresh_k(s2, k) && s.konts.contains_key(k) ==> fresh_k(s, k)
             && s2.konts[k].frames == s.konts[k].frames,
-        forall|k: KId| #[trigger] fresh_once(s2, k) && !s.konts.contains_key(k) ==> false,
+        forall|k: KId| #[trigger] fresh_k(s2, k) && !s.konts.contains_key(k) ==> false,
     ensures
         b_order(s2),
 {
-    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_once(s2, kid) implies kid
+    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_k(s2, kid) implies kid
         < k2 by {
-        assert(fresh_once(s2, k2));
+        assert(fresh_k(s2, k2));
         assert(holdsk(s, Pos::Knt(k2, i), kid));
+    }
+}
+
+/// A frame under the multi rule cannot resume a `once` continuation that it holds.
+pub proof fn lemma_many_dead(prog: Prog, s: State, g: CFrame)
+    requires
+        cf_ok(prog, s, g),
+        all_many(sig_of(prog, g), ss_of(prog, g)),
+        g.k is Some,
+        !s.konts[g.k->0].multi,
+    ensures
+        !ss_of(prog, g).k,
+{
+    assert(k_link(prog, s, g));
+    assert(sig_of(prog, g).kmode is Some);
+    assert(sig_of(prog, g).kmode != Some(Mode::Multi));
+    match sig_of(prog, g).kmode {
+        Some(Mode::Once) => {},
+        Some(Mode::Multi) => {},
+        None => {},
+    }
+    assert(sig_of(prog, g).kmode == Some(Mode::Once));
+}
+
+/// When the frames of the `multi` continuations do not change and no
+/// continuation is added, each holder of an old `once` continuation in a
+/// `multi` frame of `s2` is one of `s`.
+pub proof fn lemma_mk_same(prog: Prog, s: State, s2: State)
+    requires
+        forall|k: KId| #[trigger] s2.konts.contains_key(k) ==> s.konts.contains_key(k)
+            && s2.konts[k].multi == s.konts[k].multi && s2.konts[k].frames == s.konts[k].frames,
+    ensures
+        forall|k2: KId, i: int, kid: KId|
+            #[trigger] mk_at(s2, k2, i, kid) && fresh_once(s2, kid) ==> s.konts.contains_key(kid) && (mheld(
+                s,
+                kid,
+            ) || held_dead(prog, s, kid)),
+{
+    assert forall|k2: KId, i: int, kid: KId| #[trigger] mk_at(s2, k2, i, kid) && fresh_once(s2, kid) implies s.konts.contains_key(
+        kid,
+    ) && (mheld(s, kid) || held_dead(prog, s, kid)) by {
+        assert(mk_at(s, k2, i, kid));
     }
 }
 
@@ -164,7 +207,7 @@ pub proof fn lemma_up_rule(prog: Prog, s: State, f: CFrame, h: HId, mode: Mode)
     let ss = ss_of(prog, f);
     let sig = sig_of(prog, f);
     match susp_instr(prog, f) {
-        Instr::Call { block, caps } => {
+        Instr::Call { block, caps, .. } => {
             let jj = choose|jj: int| 0 <= jj < caps.len() && f.env[#[trigger] caps[jj] as int] == h;
             assert(caps[jj] < pre.env.len());
             assert(ss.env[caps[jj] as int] == pre.env[caps[jj] as int]);
@@ -278,7 +321,7 @@ pub proof fn lemma_b_subset(prog: Prog, s: State, s2: State)
             assert(nonempty(cf_at(s, q).slots));
         }
     }
-    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) && fresh_once(s2, kid) && s.konts.contains_key(kid) implies holdsk(
+    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) && fresh_k(s2, kid) && s.konts.contains_key(kid) implies holdsk(
         s2,
         id(q),
         kid,
@@ -289,10 +332,17 @@ pub proof fn lemma_b_subset(prog: Prog, s: State, s2: State)
         s,
         id(p),
         kid,
-    ) by {}
-    assert(relabel_ok(s, s2, id, id));
-    lemma_relabel(s, s2, id, id);
-    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_once(s2, kid) implies kid
+    ) || mheld(s, kid) by {}
+    assert forall|p: Pos, kid: KId|
+        #[trigger] holdsk(s2, p, kid) && fresh_once(s2, kid) && s.konts.contains_key(kid) && ssk(prog, s2, p) implies holdsk(
+        s,
+        id(p),
+        kid,
+    ) && ssk(prog, s, id(p)) by {}
+    lemma_mk_same(prog, s, s2);
+    assert(relabel_ok(prog, s, s2, id, id));
+    lemma_relabel(prog, s, s2, id, id);
+    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_k(s2, kid) implies kid
         < k2 by {
         assert(holdsk(s, Pos::Knt(k2, i), kid));
     }
@@ -367,6 +417,7 @@ pub proof fn lemma_b_local(prog: Prog, s: State, s2: State, p0: Pos)
         ocode(s, p0),
         ocode(s2, p0),
         cf_at(s2, p0).k == cf_at(s, p0).k,
+        ssk(prog, s2, p0) ==> ssk(prog, s, p0),
         frame_good(prog, s2, cf_at(s2, p0), !(p0 is Pnd), !(p0 is Stk)),
         local_res_ok(s, s2, cf_at(s, p0), cf_at(s2, p0)),
         forall|p: Pos|
@@ -430,19 +481,30 @@ pub proof fn lemma_b_local(prog: Prog, s: State, s2: State, p0: Pos)
         s,
         id(p),
         kid,
-    ) by {
+    ) || mheld(s, kid) by {
         if p != p0 && !(ocode(s, p) && cf_at(s2, p) == cf_at(s, p)) {
             assert(empty_new(prog, s2, p));
         }
     }
-    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) && fresh_once(s2, kid) && s.konts.contains_key(kid) implies holdsk(
+    assert forall|p: Pos, kid: KId|
+        #[trigger] holdsk(s2, p, kid) && fresh_once(s2, kid) && s.konts.contains_key(kid) && ssk(prog, s2, p) implies holdsk(
+        s,
+        id(p),
+        kid,
+    ) && ssk(prog, s, id(p)) by {
+        if p != p0 && !(ocode(s, p) && cf_at(s2, p) == cf_at(s, p)) {
+            assert(empty_new(prog, s2, p));
+        }
+    }
+    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) && fresh_k(s2, kid) && s.konts.contains_key(kid) implies holdsk(
         s2,
         id(q),
         kid,
     ) by {}
-    assert(relabel_ok(s, s2, id, id));
-    lemma_relabel(s, s2, id, id);
-    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_once(s2, kid) implies kid
+    lemma_mk_same(prog, s, s2);
+    assert(relabel_ok(prog, s, s2, id, id));
+    lemma_relabel(prog, s, s2, id, id);
+    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_k(s2, kid) implies kid
         < k2 by {
         let p = Pos::Knt(k2, i);
         if !(ocode(s, p) && cf_at(s2, p) == cf_at(s, p)) {
@@ -667,7 +729,151 @@ pub proof fn lemma_b_push(prog: Prog, s: State, s2: State, f2: CFrame, n: nat)
     lemma_b_local(prog, s, s2, p0);
 }
 
-/// `inv_b` survives a call.
+/// The top frame `f` of `s` and the callee `g` of a call that moves the
+/// values in the slots `moves` into `g`.
+pub open spec fn call_split(prog: Prog, s: State, s2: State, f2: CFrame, g: CFrame, moves: Seq<Slot>) -> bool {
+    let f = tf(s);
+    &&& running(s)
+    &&& s.stack.last() is Code
+    &&& s2.pending == s.pending
+    &&& s2.konts == s.konts
+    &&& s2.res == s.res
+    &&& s2.stack.len() == s.stack.len() + 1
+    &&& forall|i: int| 0 <= i < s.stack.len() - 1 ==> s2.stack[i] == s.stack[i]
+    &&& s2.stack[s.stack.len() - 1] == Frame::Code(f2)
+    &&& s2.stack[s.stack.len() as int] == Frame::Code(g)
+    &&& f2.k == f.k
+    &&& ss_of(prog, f2).k == ss_of(prog, f).k
+    &&& g.k is None
+    &&& moves.no_duplicates()
+    &&& moves_held(f, moves)
+    &&& forall|sl: Slot| #[trigger] f2.slots.contains_key(sl) <==> f.slots.contains_key(sl) && !moves.contains(sl)
+    &&& forall|sl: Slot| #[trigger] f2.slots.contains_key(sl) ==> f2.slots[sl] == f.slots[sl]
+    &&& forall|j: Slot| #[trigger] g.slots.contains_key(j) <==> j < moves.len()
+    &&& forall|j: Slot| j < moves.len() ==> #[trigger] g.slots[j] == f.slots[moves[j as int]]
+    &&& frame_good(prog, s2, f2, true, false)
+    &&& frame_good(prog, s2, g, true, false)
+}
+
+/// `inv_b` survives a step that splits the top frame into itself and a new
+/// callee frame above it (`call_split`). Each resource keeps one owner.
+pub proof fn lemma_b_split(prog: Prog, s: State, s2: State, f2: CFrame, g: CFrame, moves: Seq<Slot>)
+    requires
+        inv_b(prog, s),
+        call_split(prog, s, s2, f2, g, moves),
+    ensures
+        inv_b(prog, s2),
+{
+    let f = tf(s);
+    let t = (s.stack.len() - 1) as nat;
+    let p0 = Pos::Stk(t);
+    let p1 = Pos::Stk(t + 1);
+    lemma_top_positions(s, s2, 1);
+    assert(cf_at(s2, p0) == f2);
+    assert(cf_at(s2, p1) == g);
+    assert(ocode(s, p0));
+    // The positions of `s2` other than `p0` and `p1` are the ones of `s`.
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && p != p0 && p != p1 implies ocode(s, p) && cf_at(s2, p) == cf_at(s, p) by {}
+    // b_pos
+    assert forall|p: Pos| #[trigger] ocode(s2, p) implies pos_ok(prog, s2, p) by {
+        if p != p0 && p != p1 {
+            let h = cf_at(s, p);
+            assert(pos_ok(prog, s, p));
+            assert(frame_good(prog, s2, h, !(p is Pnd), !(p is Stk)));
+        }
+    }
+    // Each holder in `s2` maps to a holder in `s`.
+    let bk = |p: Pos| if p == p1 { p0 } else { p };
+    assert forall|p: Pos, r: ResId| #[trigger] holds(s2, p, r) implies holds(s, bk(p), r) by {
+        if p == p1 {
+            let j = choose|j: Slot| #[trigger] g.slots.contains_key(j) && g.slots[j] == r;
+            assert(f.slots.contains_key(moves[j as int]));
+        } else if p == p0 {
+            let sl = choose|sl: Slot| #[trigger] f2.slots.contains_key(sl) && f2.slots[sl] == r;
+            assert(f.slots.contains_key(sl));
+        }
+    }
+    // b_unique_res
+    assert forall|p1x: Pos, p2x: Pos, r: ResId| #[trigger] holds(s2, p1x, r) && #[trigger] holds(s2, p2x, r) implies p1x
+        == p2x by {
+        assert(holds(s, bk(p1x), r));
+        assert(holds(s, bk(p2x), r));
+        if p1x != p2x {
+            // bk(p1x) == bk(p2x), so they are p0 and p1
+            assert((p1x == p0 && p2x == p1) || (p1x == p1 && p2x == p0));
+            let sl = choose|sl: Slot| #[trigger] f2.slots.contains_key(sl) && f2.slots[sl] == r;
+            let j = choose|j: Slot| #[trigger] g.slots.contains_key(j) && g.slots[j] == r;
+            assert(pos_ok(prog, s, p0));
+            assert(f.slots.contains_key(moves[j as int]));
+            assert(f.slots.contains_key(sl));
+            assert(f.slots[moves[j as int]] == f.slots[sl]);
+            assert(moves[j as int] == sl);
+            assert(moves.contains(sl));
+        }
+    }
+    // b_owned
+    assert forall|r: ResId| #[trigger] live(s2, r) implies exists|p: Pos| #[trigger] holds(s2, p, r) by {
+        assert(live(s, r));
+        let q = choose|q: Pos| #[trigger] holds(s, q, r);
+        if q == p0 {
+            let sl = choose|sl: Slot| #[trigger] f.slots.contains_key(sl) && f.slots[sl] == r;
+            if moves.contains(sl) {
+                let j = choose|j: int| 0 <= j < moves.len() && moves[j] == sl;
+                assert(g.slots.contains_key(j as nat));
+                assert(holds(s2, p1, r));
+            } else {
+                assert(f2.slots.contains_key(sl));
+                assert(holds(s2, p0, r));
+            }
+        } else {
+            assert(holds(s2, q, r));
+        }
+    }
+    // continuations
+    assert forall|p: Pos, kid: KId| #[trigger] holdsk(s2, p, kid) implies holdsk(s, p, kid) && p != p1 && (ssk(
+        prog,
+        s2,
+        p,
+    ) ==> ssk(prog, s, p)) by {}
+    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) implies holdsk(s2, q, kid) by {}
+    assert forall|p1x: Pos, p2x: Pos, kid: KId|
+        fresh_once(s2, kid) && #[trigger] holdsk(s2, p1x, kid) && #[trigger] holdsk(s2, p2x, kid) && ssk(
+            prog,
+            s2,
+            p1x,
+        ) implies p1x == p2x by {
+        assert(holdsk(s, p1x, kid));
+        assert(holdsk(s, p2x, kid));
+    }
+    assert forall|p: Pos, kid: KId| fresh_once(s2, kid) && #[trigger] holdsk(s2, p, kid) && ssk(prog, s2, p) implies !mheld(
+        s2,
+        kid,
+    ) by {
+        assert(holdsk(s, p, kid));
+        if mheld(s2, kid) {
+            let (k2, i) = choose|k2: KId, i: int| #[trigger] mk_at(s2, k2, i, kid);
+            assert(mk_at(s, k2, i, kid));
+        }
+    }
+    assert forall|kid: KId| #[trigger] fresh_k(s2, kid) implies exists|p: Pos| #[trigger] holdsk(s2, p, kid) by {
+        assert(fresh_k(s, kid));
+        let q = choose|q: Pos| #[trigger] holdsk(s, q, kid);
+        assert(holdsk(s2, q, kid));
+    }
+    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_k(s2, kid) implies kid
+        < k2 by {
+        assert(holdsk(s, Pos::Knt(k2, i), kid));
+    }
+    assert forall|k: KId| #[trigger] s2.konts.contains_key(k) && s2.konts[k].multi implies all_clean(
+        prog,
+        s2,
+        s2.konts[k].frames,
+    ) by {
+        assert(all_clean(prog, s, s.konts[k].frames));
+    }
+}
+
+/// `inv_b` survives a call. The moved values change owner from the caller to the callee.
 pub proof fn lemma_b_call(prog: Prog, s: State, s2: State)
     requires
         check(prog),
@@ -678,20 +884,120 @@ pub proof fn lemma_b_call(prog: Prog, s: State, s2: State)
         inv_b(prog, s2),
 {
     let f = tf(s);
+    let t = (s.stack.len() - 1) as nat;
+    let p0 = Pos::Stk(t);
     lemma_top_ok(prog, s);
     lemma_instr_ok(prog, f);
     match instr_at(prog, f) {
-        Instr::Call { block, caps } => {
-            let f2 = CFrame { env: f.env + call_rets(prog, f.env, block, caps), ..adv(f) };
-            let callee = CFrame { block, pc: 0, env: call_env(f.env, caps), slots: Map::empty(), k: None };
+        Instr::Call { block, caps, moves } => {
+            let f2 = CFrame {
+                env: f.env + call_rets(prog, f.env, block, caps),
+                slots: remove_all(f.slots, moves),
+                ..adv(f)
+            };
+            let g = CFrame {
+                block,
+                pc: 0,
+                env: call_env(f.env, caps),
+                slots: seq_map(moved_vals(f.slots, moves)),
+                k: None,
+            };
+            let ss = ss_of(prog, f);
+            let lins = prog.blocks[block].sig.lins;
             assert(block_ok(prog, block));
-            assert(ss_of(prog, callee) == entry(prog.blocks[block].sig));
+            assert(ss_of(prog, g) == entry(prog.blocks[block].sig));
             assert(ss_of(prog, f2) == ss_of(prog, adv(f)));
-            assert(s2.stack[s.stack.len() as int] == Frame::Code(callee));
-            lemma_b_push(prog, s, s2, f2, 1);
+            assert(ss_of(prog, f2).lin == remove_all(ss.lin, moves));
+            assert(s2.stack[s.stack.len() as int] == Frame::Code(g));
+            assert(ocode(s, p0));
+            assert(pos_ok(prog, s, p0));
+            lemma_remove_all(f.slots, moves);
+            lemma_remove_all(ss.lin, moves);
+            lemma_seq_map(moved_vals(f.slots, moves));
+            lemma_seq_map(lins);
+            assert(s2.res == s.res);
+            // the caller
+            assert forall|sl: Slot| #[trigger] f2.slots.contains_key(sl) implies ss_of(prog, f2).lin.contains_key(sl)
+                && live(s2, f2.slots[sl]) && s2.res[f2.slots[sl]].on_abort == ss_of(prog, f2).lin[sl] by {
+                assert(f.slots.contains_key(sl));
+                assert(remove_all(f.slots, moves).contains_key(sl));
+                assert(f2.slots[sl] == f.slots[sl]);
+                assert(ss.lin.contains_key(sl));
+                assert(remove_all(ss.lin, moves).contains_key(sl));
+                assert(ss_of(prog, f2).lin[sl] == ss.lin[sl]);
+            }
+            assert forall|sl: Slot| #[trigger] ss_of(prog, f2).lin.contains_key(sl) implies f2.slots.contains_key(sl) by {
+                assert(ss.lin.contains_key(sl));
+            }
+            assert forall|a: Slot, b: Slot|
+                #[trigger] f2.slots.contains_key(a) && #[trigger] f2.slots.contains_key(b) && f2.slots[a] == f2.slots[b] implies a
+                == b by {
+                assert(f.slots.contains_key(a));
+                assert(f.slots.contains_key(b));
+            }
+            assert(frame_good(prog, s2, f2, true, false));
+            // the callee
+            assert forall|j: Slot| #[trigger] g.slots.contains_key(j) implies ss_of(prog, g).lin.contains_key(j)
+                && live(s2, g.slots[j]) && s2.res[g.slots[j]].on_abort == ss_of(prog, g).lin[j] by {
+                let m = moves[j as int];
+                assert(ss.lin.contains_key(m));
+                assert(f.slots.contains_key(m));
+                assert(g.slots[j] == f.slots[m]);
+            }
+            assert forall|a: Slot, b: Slot|
+                #[trigger] g.slots.contains_key(a) && #[trigger] g.slots.contains_key(b) && g.slots[a] == g.slots[b] implies a
+                == b by {
+                let ma = moves[a as int];
+                let mb = moves[b as int];
+                assert(ss.lin.contains_key(ma));
+                assert(ss.lin.contains_key(mb));
+                assert(f.slots.contains_key(ma));
+                assert(f.slots.contains_key(mb));
+                assert(ma == mb);
+            }
+            assert(frame_good(prog, s2, g, true, false));
+            assert forall|j: int| 0 <= j < moves.len() implies f.slots.contains_key(#[trigger] moves[j]) by {
+                assert(ss.lin.contains_key(moves[j]));
+            }
+            assert(call_split(prog, s, s2, f2, g, moves));
+            lemma_b_split(prog, s, s2, f2, g, moves);
         },
         _ => {},
     }
+}
+
+/// `inv_b` survives `goto`: only the pc of the top frame changes. `lin` is
+/// the same at the target, `k` can only be lost, and `kmay` only gained.
+pub proof fn lemma_b_goto(prog: Prog, s: State, s2: State)
+    requires
+        check(prog),
+        inv_a(prog, s),
+        inv_b(prog, s),
+        step_goto(prog, s, s2),
+    ensures
+        inv_b(prog, s2),
+{
+    let f = tf(s);
+    let t = (s.stack.len() - 1) as nat;
+    let p0 = Pos::Stk(t);
+    lemma_top_ok(prog, s);
+    lemma_instr_ok(prog, f);
+    let targets = instr_at(prog, f)->Goto_targets;
+    let i = choose|i: int| 0 <= i < targets.len() && s2 == do_goto(s, #[trigger] targets[i]);
+    let f2 = CFrame { pc: targets[i], ..f };
+    assert(targets[i] < prog.blocks[f.block].code.len());
+    assert(flows(ss_of(prog, f), ss_of(prog, f2)));
+    assert(s2.stack[t as int] == Frame::Code(f2));
+    assert(ocode(s, p0));
+    assert(pos_ok(prog, s, p0));
+    lemma_top_positions(s, s2, 0);
+    assert(frame_good(prog, s2, f2, true, false));
+    assert(local_res_ok(s, s2, f, f2));
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && p != p0 implies (ocode(s, p) && cf_at(s2, p) == cf_at(
+        s,
+        p,
+    )) || empty_new(prog, s2, p) by {}
+    lemma_b_local(prog, s, s2, p0);
 }
 
 /// `inv_b` survives `handle`.
@@ -781,7 +1087,7 @@ pub proof fn lemma_b_unwind_abort(prog: Prog, s: State, s2: State)
 // Steps that move frames
 // ---------------------------------------------------------------------------
 
-/// Position `p` of `s` holds no resource and no fresh `once` continuation.
+/// Position `p` of `s` holds no resource and no fresh continuation.
 pub open spec fn hollow(s: State, p: Pos) -> bool {
     !nonempty(cf_at(s, p).slots) && !holds_fresh(s, cf_at(s, p))
 }
@@ -789,8 +1095,11 @@ pub open spec fn hollow(s: State, p: Pos) -> bool {
 /// The resource and continuation parts of `inv_b` survive a step that moves
 /// frames. `bk` maps positions of `s2` back, `fw` maps positions of `s`
 /// forward. `pn` (if `has_pn`) is a new position that holds only the new
-/// continuation `kn`.
+/// continuation `kn`. The positions `ex` are copies of frames of a `multi`
+/// continuation: they hold no resource, and each fresh `once` continuation
+/// that they hold is in a `multi` frame of `s`, and they cannot resume it.
 pub proof fn lemma_b_corr(
+    prog: Prog,
     s: State,
     s2: State,
     bk: spec_fn(Pos) -> Pos,
@@ -798,37 +1107,53 @@ pub proof fn lemma_b_corr(
     has_pn: bool,
     pn: Pos,
     kn: KId,
+    ex: spec_fn(Pos) -> bool,
 )
     requires
         b_unique_res(s),
         b_owned(s),
-        b_unique_k(s),
+        b_unique_k(prog, s),
+        b_mexcl(prog, s),
         b_held_k(s),
         forall|p: Pos, r: ResId| #[trigger] holds(s, p, r) ==> live(s, r),
         forall|p: Pos| #[trigger] ocode(s, p) ==> k_known(s, cf_at(s, p)),
         s2.res == s.res,
         forall|p: Pos|
-            #[trigger] ocode(s2, p) && !hollow(s2, p) && !(has_pn && p == pn) ==> ocode(s, bk(p)) && cf_at(
+            #[trigger] ocode(s2, p) && !hollow(s2, p) && !(has_pn && p == pn) && !ex(p) ==> ocode(s, bk(p))
+                && cf_at(s2, p).slots == cf_at(s, bk(p)).slots && (cf_at(s2, p).k == cf_at(s, bk(p)).k || cf_at(
                 s2,
                 p,
-            ).slots == cf_at(s, bk(p)).slots && (cf_at(s2, p).k == cf_at(s, bk(p)).k || cf_at(s2, p).k is None),
+            ).k is None) && (ssk(prog, s2, p) ==> ssk(prog, s, bk(p))),
+        forall|p: Pos|
+            #[trigger] ocode(s2, p) && ex(p) ==> !nonempty(cf_at(s2, p).slots) && !(has_pn && p == pn) && (cf_at(
+                s2,
+                p,
+            ).k is Some && fresh_once(s2, cf_at(s2, p).k->0) ==> s.konts.contains_key(cf_at(s2, p).k->0)
+                && mheld(s, cf_at(s2, p).k->0) && !ssk(prog, s2, p)),
         forall|p: Pos, q: Pos| #[trigger] ocode(s2, p) && #[trigger] ocode(s2, q) && p != q ==> bk(p) != bk(q),
         forall|q: Pos|
             #[trigger] ocode(s, q) && nonempty(cf_at(s, q).slots) ==> ocode(s2, fw(q)) && !(has_pn && fw(q)
                 == pn) && cf_at(s2, fw(q)).slots == cf_at(s, q).slots,
         forall|q: Pos|
-            #[trigger] ocode(s, q) && holds_fresh(s, cf_at(s, q)) && fresh_once(s2, cf_at(s, q).k->0) ==> ocode(
+            #[trigger] ocode(s, q) && holds_fresh(s, cf_at(s, q)) && fresh_k(s2, cf_at(s, q).k->0) ==> ocode(
                 s2,
                 fw(q),
             ) && !(has_pn && fw(q) == pn) && cf_at(s2, fw(q)).k == cf_at(s, q).k,
         has_pn ==> ocode(s2, pn) && !nonempty(cf_at(s2, pn).slots) && cf_at(s2, pn).k == Some(kn)
             && !s.konts.contains_key(kn),
+        forall|k: KId| #[trigger] fresh_k(s2, k) && s.konts.contains_key(k) ==> fresh_k(s, k),
         forall|k: KId| #[trigger] fresh_once(s2, k) && s.konts.contains_key(k) ==> fresh_once(s, k),
-        forall|k: KId| #[trigger] fresh_once(s2, k) && !s.konts.contains_key(k) ==> has_pn && k == kn,
+        forall|k: KId| #[trigger] fresh_k(s2, k) && !s.konts.contains_key(k) ==> has_pn && k == kn,
+        forall|k2: KId, i: int, kid: KId|
+            #[trigger] mk_at(s2, k2, i, kid) && fresh_once(s2, kid) ==> s.konts.contains_key(kid) && (mheld(
+                s,
+                kid,
+            ) || held_dead(prog, s, kid)),
     ensures
         b_unique_res(s2),
         b_owned(s2),
-        b_unique_k(s2),
+        b_unique_k(prog, s2),
+        b_mexcl(prog, s2),
         b_held_k(s2),
 {
     assert forall|p: Pos, r: ResId| #[trigger] holds(s2, p, r) && live(s, r) implies holds(s, bk(p), r) by {
@@ -853,7 +1178,18 @@ pub proof fn lemma_b_corr(
         s,
         bk(p),
         kid,
-    ) by {
+    ) || mheld(s, kid) by {
+        assert(holds_fresh(s2, cf_at(s2, p)));
+        if !ex(p) {
+            assert(holdsk(s, bk(p), kid));
+        }
+    }
+    assert forall|p: Pos, kid: KId|
+        #[trigger] holdsk(s2, p, kid) && fresh_once(s2, kid) && s.konts.contains_key(kid) && ssk(prog, s2, p) implies holdsk(
+        s,
+        bk(p),
+        kid,
+    ) && ssk(prog, s, bk(p)) by {
         assert(holds_fresh(s2, cf_at(s2, p)));
     }
     assert forall|p1: Pos, p2: Pos, kid: KId|
@@ -862,27 +1198,29 @@ pub proof fn lemma_b_corr(
         assert forall|p: Pos| holdsk(s2, p, kid) implies p == pn by {
             if !(has_pn && p == pn) {
                 assert(holds_fresh(s2, cf_at(s2, p)));
-                assert(ocode(s, bk(p)));
-                assert(k_known(s, cf_at(s, bk(p))));
+                if !ex(p) {
+                    assert(ocode(s, bk(p)));
+                    assert(k_known(s, cf_at(s, bk(p))));
+                }
             }
         }
     }
-    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) && fresh_once(s2, kid) && s.konts.contains_key(kid) implies holdsk(
+    assert forall|q: Pos, kid: KId| #[trigger] holdsk(s, q, kid) && fresh_k(s2, kid) && s.konts.contains_key(kid) implies holdsk(
         s2,
         fw(q),
         kid,
     ) by {
         assert(holds_fresh(s, cf_at(s, q)));
     }
-    assert forall|kid: KId| #[trigger] fresh_once(s2, kid) && !s.konts.contains_key(kid) implies exists|p: Pos| #[trigger] holdsk(
+    assert forall|kid: KId| #[trigger] fresh_k(s2, kid) && !s.konts.contains_key(kid) implies exists|p: Pos| #[trigger] holdsk(
         s2,
         p,
         kid,
     ) by {
         assert(holdsk(s2, pn, kid));
     }
-    assert(relabel_ok(s, s2, bk, fw));
-    lemma_relabel(s, s2, bk, fw);
+    assert(relabel_ok(prog, s, s2, bk, fw));
+    lemma_relabel(prog, s, s2, bk, fw);
 }
 
 /// Facts from `b_pos` that `lemma_b_corr` needs.
@@ -902,22 +1240,39 @@ pub proof fn lemma_b_pos_facts(prog: Prog, s: State)
     }
 }
 
-/// The frames of a fresh `once` continuation do not hold that continuation.
+/// The frames of a fresh continuation do not hold that continuation.
 pub proof fn lemma_no_self_hold(s: State, kid: KId, m: nat)
     requires
         b_order(s),
-        fresh_once(s, kid),
+        fresh_k(s, kid),
     ensures
         !holdsk(s, Pos::Knt(kid, m), kid),
 {
 }
 
-/// Only one position holds a fresh `once` continuation.
-pub proof fn lemma_sole_holder(s: State, kid: KId, p: Pos, q: Pos)
+/// A second holder of a fresh `once` continuation cannot resume it.
+pub proof fn lemma_other_holder(prog: Prog, s: State, kid: KId, p: Pos, q: Pos)
     requires
-        b_unique_k(s),
+        b_unique_k(prog, s),
         fresh_once(s, kid),
         holdsk(s, p, kid),
+        ocode(s, q),
+        cf_at(s, q).k == Some(kid),
+        q != p,
+    ensures
+        !ssk(prog, s, q),
+{
+    assert(holdsk(s, q, kid));
+}
+
+/// Only one position holds a fresh `once` continuation that a frame can
+/// still resume.
+pub proof fn lemma_sole_holder(prog: Prog, s: State, kid: KId, p: Pos, q: Pos)
+    requires
+        b_unique_k(prog, s),
+        fresh_once(s, kid),
+        holdsk(s, p, kid),
+        ssk(prog, s, p),
         ocode(s, q),
         q != p,
     ensures
@@ -928,20 +1283,39 @@ pub proof fn lemma_sole_holder(s: State, kid: KId, p: Pos, q: Pos)
     }
 }
 
-/// `kid` marked used: the other continuations keep their state.
-pub proof fn lemma_keeps_used(s: State, s2: State, kid: KId, f: CFrame)
+/// `kid` marked used: the other continuations keep their state, and a frame
+/// that holds `kid` cannot resume it (or `kid` is `multi`).
+pub proof fn lemma_keeps_used(prog: Prog, s: State, s2: State, kid: KId, f: CFrame)
     requires
         s2.res == s.res,
         s2.konts == s.konts.insert(kid, Kont { used: true, ..s.konts[kid] }),
-        f.k != Some(kid),
+        f.k == Some(kid) ==> !ss_of(prog, f).k || s.konts[kid].multi,
+        s.konts.contains_key(kid),
         k_known(s, f),
         forall|sl: Slot| #[trigger] f.slots.contains_key(sl) ==> live(s, f.slots[sl]),
     ensures
-        keeps(s, s2, f),
+        keeps(prog, s, s2, f),
 {
 }
 
-/// `inv_b` survives a return that drops a fresh `once` continuation.
+/// A frame at `q`, other than the holder `p` of `kid`, does not hold `kid`,
+/// or cannot resume it, or `kid` is `multi` (the rule of `lemma_keeps_used`).
+pub proof fn lemma_keeps_other(prog: Prog, s: State, kid: KId, p: Pos, q: Pos)
+    requires
+        b_unique_k(prog, s),
+        fresh_k(s, kid),
+        holdsk(s, p, kid),
+        ocode(s, q),
+        q != p,
+    ensures
+        cf_at(s, q).k == Some(kid) ==> !ss_of(prog, cf_at(s, q)).k || s.konts[kid].multi,
+{
+    if cf_at(s, q).k == Some(kid) && !s.konts[kid].multi {
+        lemma_other_holder(prog, s, kid, p, q);
+    }
+}
+
+/// `inv_b` survives a return that drops a fresh continuation.
 pub proof fn lemma_b_return_drop(prog: Prog, s: State, s2: State)
     requires
         inv_a(prog, s),
@@ -974,6 +1348,7 @@ pub proof fn lemma_b_return_drop(prog: Prog, s: State, s2: State)
             },
             _ => q,
         };
+    assert forall|k: KId| #[trigger] fresh_k(s2, k) && s.konts.contains_key(k) implies fresh_k(s, k) by {}
     assert forall|k: KId| #[trigger] fresh_once(s2, k) && s.konts.contains_key(k) implies fresh_once(s, k) by {}
     // positions of s2 come from s
     assert forall|p: Pos| #[trigger] ocode(s2, p) implies ocode(s, bk(p)) && cf_at(s2, p) == cf_at(s, bk(p))
@@ -983,7 +1358,7 @@ pub proof fn lemma_b_return_drop(prog: Prog, s: State, s2: State)
         match q {
             Pos::Knt(k, m) => {
                 if k != kid {
-                    assert(fresh_once(s2, k));
+                    assert(fresh_k(s2, k));
                 }
             },
             _ => {},
@@ -993,13 +1368,14 @@ pub proof fn lemma_b_return_drop(prog: Prog, s: State, s2: State)
         && fw(q) == ptop) && cf_at(s2, fw(q)).slots == cf_at(s, q).slots by {
         assert(q != ptop);
     }
-    assert forall|q: Pos| #[trigger] ocode(s, q) && holds_fresh(s, cf_at(s, q)) && fresh_once(s2, cf_at(s, q).k->0) implies ocode(
+    assert forall|q: Pos| #[trigger] ocode(s, q) && holds_fresh(s, cf_at(s, q)) && fresh_k(s2, cf_at(s, q).k->0) implies ocode(
         s2,
         fw(q),
     ) && !(false && fw(q) == ptop) && cf_at(s2, fw(q)).k == cf_at(s, q).k by {
         assert(q != ptop);
     }
-    lemma_b_corr(s, s2, bk, fw, false, ptop, 0);
+    lemma_mk_same(prog, s, s2);
+    lemma_b_corr(prog, s, s2, bk, fw, false, ptop, 0, |p: Pos| false);
     // b_pos
     assert forall|p: Pos| #[trigger] ocode(s2, p) implies pos_ok(prog, s2, p) by {
         let q = bk(p);
@@ -1008,9 +1384,9 @@ pub proof fn lemma_b_return_drop(prog: Prog, s: State, s2: State)
         if q is Knt && q->Knt_0 == kid {
             lemma_no_self_hold(s, kid, q->Knt_1);
         } else {
-            lemma_sole_holder(s, kid, ptop, q);
+            lemma_keeps_other(prog, s, kid, ptop, q);
         }
-        lemma_keeps_used(s, s2, kid, g);
+        lemma_keeps_used(prog, s, s2, kid, g);
         lemma_good_move(prog, s, s2, g, g, !(q is Pnd), !(q is Stk), !(p is Pnd), !(p is Stk));
     }
     // order and multi
@@ -1090,6 +1466,7 @@ pub proof fn lemma_b_unwind_drop(prog: Prog, s: State, s2: State)
             },
             _ => q,
         };
+    assert forall|k: KId| #[trigger] fresh_k(s2, k) && s.konts.contains_key(k) implies fresh_k(s, k) by {}
     assert forall|k: KId| #[trigger] fresh_once(s2, k) && s.konts.contains_key(k) implies fresh_once(s, k) by {}
     assert forall|p: Pos| #[trigger] ocode(s2, p) && p != ptop implies ocode(s, bk(p)) && cf_at(s2, p) == cf_at(
         s,
@@ -1112,7 +1489,7 @@ pub proof fn lemma_b_unwind_drop(prog: Prog, s: State, s2: State)
         match q {
             Pos::Knt(k, m) => {
                 if k != kid {
-                    assert(fresh_once(s2, k));
+                    assert(fresh_k(s2, k));
                 } else {
                     assert(s2.pending[(l + 1 + m) as int] == kf[m as int]);
                 }
@@ -1136,7 +1513,8 @@ pub proof fn lemma_b_unwind_drop(prog: Prog, s: State, s2: State)
             }
         }
     }
-    lemma_b_corr(s, s2, bk, fw, false, ptop, 0);
+    lemma_mk_same(prog, s, s2);
+    lemma_b_corr(prog, s, s2, bk, fw, false, ptop, 0, |p: Pos| false);
     assert forall|p: Pos| #[trigger] ocode(s2, p) implies pos_ok(prog, s2, p) by {
         if p == ptop {
             assert(pos_ok(prog, s, ptop));
@@ -1148,9 +1526,9 @@ pub proof fn lemma_b_unwind_drop(prog: Prog, s: State, s2: State)
             if q is Knt && q->Knt_0 == kid {
                 lemma_no_self_hold(s, kid, q->Knt_1);
             } else {
-                lemma_sole_holder(s, kid, ptop, q);
+                lemma_keeps_other(prog, s, kid, ptop, q);
             }
-            lemma_keeps_used(s, s2, kid, g);
+            lemma_keeps_used(prog, s, s2, kid, g);
             lemma_good_move(prog, s, s2, g, g, !(q is Pnd), !(q is Stk), !(p is Pnd), !(p is Stk));
         }
     }
@@ -1241,7 +1619,8 @@ pub proof fn lemma_b_cancel(prog: Prog, s: State, s2: State)
             }
             assert forall|p: Pos, q: Pos| #[trigger] ocode(s2, p) && #[trigger] ocode(s2, q) && p != q implies bk(p)
                 != bk(q) by {}
-            lemma_b_corr(s, s2, bk, fw, false, Pos::Stk(0), 0);
+            lemma_mk_same(prog, s, s2);
+            lemma_b_corr(prog, s, s2, bk, fw, false, Pos::Stk(0), 0, |p: Pos| false);
             assert forall|p: Pos| #[trigger] ocode(s2, p) implies pos_ok(prog, s2, p) by {
                 let q = bk(p);
                 assert(pos_ok(prog, s, q));
@@ -1295,7 +1674,7 @@ pub proof fn lemma_many_clean(prog: Prog, s: State, s2: State, g: CFrame)
     ensures
         clean(prog, s2, g),
         !nonempty(g.slots),
-        !holds_fresh(s, g),
+        all_abortable(ss_of(prog, g)),
 {
     assert forall|sl: Slot| !#[trigger] g.slots.contains_key(sl) by {
         if g.slots.contains_key(sl) {
@@ -1307,18 +1686,15 @@ pub proof fn lemma_many_clean(prog: Prog, s: State, s2: State, g: CFrame)
         assert(k_link(prog, s, g));
         assert(s.konts.contains_key(kid));
         assert(s2.konts[kid] == s.konts[kid]);
-        assert(sig_of(prog, g).kmode is Some);
         if !s.konts[kid].multi {
-            assert(sig_of(prog, g).kmode != Some(Mode::Multi));
-            assert(sig_of(prog, g).kmode == Some(Mode::Once));
-            assert(!ss_of(prog, g).k);
-            assert(k_sync(prog, s, g));
-            assert(s.konts[kid].used);
+            lemma_many_dead(prog, s, g);
         }
     }
 }
 
-/// `inv_b` survives a perform that captures from handler frame `j`.
+/// `inv_b` survives a perform that captures from handler frame `j`. The
+/// captured frames become the frames of the new continuation `kn`, which is
+/// fresh, so they stay owning positions (`once` and `multi`).
 pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
     requires
         check(prog),
@@ -1374,6 +1750,7 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         assert(pos_ok(prog, s, Pos::Stk(i as nat)));
         lemma_owning_cf_ok(prog, s, Pos::Stk(i as nat));
     }
+    assert(ss_of(prog, adv(f)) == ss_of(prog, f));
     let bk = |p: Pos|
         match p {
             Pos::Knt(k, m) => if k == kn {
@@ -1385,15 +1762,16 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         };
     let fw = |q: Pos|
         match q {
-            Pos::Stk(i) => if i >= j && !multi {
+            Pos::Stk(i) => if i >= j {
                 Pos::Knt(kn, (i - j) as nat)
             } else {
                 q
             },
             _ => q,
         };
+    assert forall|k: KId| #[trigger] fresh_k(s2, k) && s.konts.contains_key(k) implies fresh_k(s, k) by {}
     assert forall|k: KId| #[trigger] fresh_once(s2, k) && s.konts.contains_key(k) implies fresh_once(s, k) by {}
-    assert forall|k: KId| #[trigger] fresh_once(s2, k) && !s.konts.contains_key(k) implies !multi && k == kn by {}
+    assert forall|k: KId| #[trigger] fresh_k(s2, k) && !s.konts.contains_key(k) implies true && k == kn by {}
     // positions of s2
     assert forall|p: Pos| #[trigger] ocode(s2, p) && p != pn implies ocode(s, bk(p)) && same_hold(
         prog,
@@ -1427,10 +1805,6 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
                 assert(frame_ok(prog, s, st[i as int]));
                 if i >= j {
                     assert(i > j);
-                    let g = st[i as int]->Code_0;
-                    if multi {
-                        lemma_many_clean(prog, s, s2, g);
-                    }
                     if i < t {
                         assert(kf[i - j] == st[i as int]);
                     } else {
@@ -1459,8 +1833,44 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
             }
         }
     }
-    assert(hollow(s2, pn) || !multi);
-    lemma_b_corr(s, s2, bk, fw, !multi, pn, kn);
+    // the frames of the new continuation: each fresh `once` continuation in a
+    // `multi` frame is held by a frame of `s` that cannot resume it
+    assert forall|k2: KId, i: int, kid: KId| #[trigger] mk_at(s2, k2, i, kid) && fresh_once(s2, kid) implies s.konts.contains_key(
+        kid,
+    ) && (mheld(s, kid) || held_dead(prog, s, kid)) by {
+        if k2 == kn {
+            assert(kf[0] == st[j]);
+            assert(i > 0);
+            let q = Pos::Stk((j + i) as nat);
+            assert(ocode(s, q));
+            let g = cf_at(s, q);
+            assert(st[j + i] is Code);
+            if i < t - j {
+                assert(kf[i] == st[j + i]);
+                assert(kf[i]->Code_0 == g);
+            } else {
+                assert(kf[i] == Frame::Code(adv(f)));
+                assert(g == f);
+            }
+            assert(g.k == Some(kid));
+            assert(k_known(s, g));
+            assert(s.konts.contains_key(kid));
+            assert(kid != kn);
+            assert(s2.konts[kid] == s.konts[kid]);
+            assert(cf_ok(prog, s, g));
+            assert(multi);
+            assert(all_many(sig_of(prog, g), ss_of(prog, g)));
+            lemma_many_dead(prog, s, g);
+            assert(holdsk(s, q, kid) && !ssk(prog, s, q));
+            assert(held_dead(prog, s, kid));
+        } else {
+            assert(mk_at(s, k2, i, kid));
+            assert(kont_ok(prog, s, s.konts[k2]));
+            assert(frame_ok(prog, s, s.konts[k2].frames[i]));
+            assert(k_link(prog, s, s.konts[k2].frames[i]->Code_0));
+        }
+    }
+    lemma_b_corr(prog, s, s2, bk, fw, true, pn, kn, |p: Pos| false);
     // b_pos
     assert forall|p: Pos| #[trigger] ocode(s2, p) implies pos_ok(prog, s2, p) by {
         if p == pn {
@@ -1471,6 +1881,10 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
             if p is Knt && p->Knt_0 == kn {
                 let i = q->Stk_0 as int;
                 assert(st[i] is Code);
+                if multi {
+                    lemma_many_clean(prog, s, s2, g);
+                }
+                assert(all_abortable(ss_of(prog, g)));
                 assert(frame_good(prog, s, g, true, true));
                 lemma_good_move(prog, s, s2, g, cf_at(s2, p), true, true, true, true);
             } else {
@@ -1479,7 +1893,7 @@ pub proof fn lemma_b_perform_at(prog: Prog, s: State, cap: nat, op: nat, j: int)
         }
     }
     // b_order
-    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_once(s2, kid) implies kid
+    assert forall|k2: KId, i: nat, kid: KId| #[trigger] holdsk(s2, Pos::Knt(k2, i), kid) && fresh_k(s2, kid) implies kid
         < k2 by {
         let p = Pos::Knt(k2, i);
         assert(ocode(s2, p));
@@ -1532,7 +1946,11 @@ pub proof fn lemma_b_perform(prog: Prog, s: State, s2: State)
     }
 }
 
-/// `inv_b` survives `resume` (once and multi).
+/// `inv_b` survives `resume` (once and multi). A fresh continuation (`once`,
+/// or a `multi` one at its first resume) moves its frames to the stack. A
+/// `multi` continuation that is used pushes copies of its clean frames
+/// (`ex`): they hold no resource, and they cannot resume a `once`
+/// continuation that they hold.
 pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
     requires
         check(prog),
@@ -1549,6 +1967,7 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
     let kt = s.konts[kid];
     let kf = kt.frames;
     let once = !kt.multi;
+    let moved = !kt.used;
     let ptop = Pos::Stk(t);
     let f2 = adv(f);
     lemma_top_ok(prog, s);
@@ -1561,9 +1980,12 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
     assert(forall|i: int| 0 <= i < t ==> #[trigger] s2.stack[i] == st[i]);
     assert(s2.stack[t as int] == Frame::Code(f2));
     assert(forall|m: int| 0 <= m < kf.len() ==> s2.stack[t + 1 + m] == kf[m]);
+    assert(holdsk(s, ptop, kid));
     if once {
-        assert(holdsk(s, ptop, kid));
+        assert(moved);
+        assert(sig_of(prog, f).kmode == Some(Mode::Once));
     }
+    assert(ssk(prog, s2, ptop) ==> ssk(prog, s, ptop));
     // the frames of a multi continuation are clean
     assert forall|m: int| 0 <= m < kf.len() && #[trigger] kf[m] is Code && !once implies {
         let g = kf[m]->Code_0;
@@ -1576,7 +1998,7 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
     }
     let bk = |p: Pos|
         match p {
-            Pos::Stk(i) => if i > t && once {
+            Pos::Stk(i) => if i > t && moved {
                 Pos::Knt(kid, (i - t - 1) as nat)
             } else {
                 p
@@ -1585,31 +2007,29 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
         };
     let fw = |q: Pos|
         match q {
-            Pos::Knt(k, m) => if k == kid && once {
+            Pos::Knt(k, m) => if k == kid && moved {
                 Pos::Stk(t + 1 + m)
             } else {
                 q
             },
             _ => q,
         };
+    let ex = |p: Pos| !moved && p is Stk && p->Stk_0 > t;
+    assert forall|k: KId| #[trigger] fresh_k(s2, k) && s.konts.contains_key(k) implies fresh_k(s, k) by {}
     assert forall|k: KId| #[trigger] fresh_once(s2, k) && s.konts.contains_key(k) implies fresh_once(s, k) by {}
-    assert forall|p: Pos| #[trigger] ocode(s2, p) && !hollow(s2, p) && p != ptop implies ocode(s, bk(p)) && cf_at(
-        s2,
-        p,
-    ) == cf_at(s, bk(p)) && fw(bk(p)) == p by {
-        match p {
-            Pos::Stk(i) => {
-                if i > t && !once {
-                    let g = kf[i - t - 1]->Code_0;
-                    assert(clean(prog, s, g));
-                    assert(!nonempty(g.slots));
-                    if g.k is Some {
-                        assert(k_link(prog, s, g));
-                    }
-                    assert(hollow(s2, p));
-                }
-            },
-            _ => {},
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && !hollow(s2, p) && p != ptop && !ex(p) implies ocode(s, bk(p))
+        && cf_at(s2, p) == cf_at(s, bk(p)) && fw(bk(p)) == p by {}
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && ex(p) implies !nonempty(cf_at(s2, p).slots) && !(false && p
+        == ptop) && (cf_at(s2, p).k is Some && fresh_once(s2, cf_at(s2, p).k->0) ==> s.konts.contains_key(
+        cf_at(s2, p).k->0,
+    ) && mheld(s, cf_at(s2, p).k->0) && !ssk(prog, s2, p)) by {
+        let m = p->Stk_0 - t - 1;
+        let g = kf[m as int]->Code_0;
+        assert(cf_at(s2, p) == g);
+        assert(clean(prog, s, g));
+        if g.k is Some {
+            assert(k_link(prog, s, g));
+            assert(mk_at(s, kid, m as int, g.k->0));
         }
     }
     assert(cf_at(s2, ptop) == f2);
@@ -1619,8 +2039,8 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
     ) && fw(q) != ptop by {
         match q {
             Pos::Knt(k, m) => {
-                if k != kid || !once {
-                    assert(fresh_once(s2, k));
+                if k != kid {
+                    assert(fresh_k(s2, k));
                 }
             },
             _ => {},
@@ -1632,7 +2052,8 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
             _ => {},
         }
     }
-    lemma_b_corr(s, s2, bk, fw, false, ptop, 0);
+    lemma_mk_same(prog, s, s2);
+    lemma_b_corr(prog, s, s2, bk, fw, false, ptop, 0, ex);
     // b_pos
     assert forall|p: Pos| #[trigger] ocode(s2, p) implies pos_ok(prog, s2, p) by {
         if p == ptop {
@@ -1641,11 +2062,8 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
                 && live(s2, f2.slots[sl]) && s2.res[f2.slots[sl]].on_abort == ss_of(prog, f2).lin[sl] by {
                 assert(f.slots.contains_key(sl));
             }
-            if once {
-                assert(sig_of(prog, f).kmode == Some(Mode::Once));
-            }
             assert(frame_good(prog, s2, f2, true, false));
-        } else if p is Stk && p->Stk_0 > t && !once {
+        } else if ex(p) {
             let g = cf_at(s2, p);
             let m = p->Stk_0 - t - 1;
             assert(g == kf[m as int]->Code_0);
@@ -1660,14 +2078,12 @@ pub proof fn lemma_b_resume(prog: Prog, s: State, s2: State)
             assert(ocode(s, q));
             assert(pos_ok(prog, s, q));
             let g = cf_at(s, q);
-            if once {
-                if q is Knt && q->Knt_0 == kid {
-                    lemma_no_self_hold(s, kid, q->Knt_1);
-                } else {
-                    lemma_sole_holder(s, kid, ptop, q);
-                }
-                lemma_keeps_used(s, s2, kid, g);
+            if q is Knt && q->Knt_0 == kid {
+                lemma_no_self_hold(s, kid, q->Knt_1);
+            } else if once {
+                lemma_sole_holder(prog, s, kid, ptop, q);
             }
+            lemma_keeps_used(prog, s, s2, kid, g);
             lemma_good_move(prog, s, s2, g, g, !(q is Pnd), !(q is Stk), !(p is Pnd), !(p is Stk));
         }
     }
@@ -1707,6 +2123,8 @@ pub proof fn lemma_b_step(prog: Prog, s: State, s2: State)
         lemma_b_unwind_pop(prog, s, s2);
     } else if step_unwind_drop(s, s2) {
         lemma_b_unwind_drop(prog, s, s2);
+    } else if step_goto(prog, s, s2) {
+        lemma_b_goto(prog, s, s2);
     } else {
         lemma_b_unwind_abort(prog, s, s2);
     }

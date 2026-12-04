@@ -1,0 +1,60 @@
+// Issue #160. A closure that runs its parameter at one call gets the values
+// of that call (the parameter seeds of RCODE-P1):
+// - also when a `handle Async` is in a function that never runs the closure
+//   (only a handler that can be in effect at the run turns the seeds off);
+// - also when the closure (or a scope body of it) makes a closure from the
+//   parameter, if that closure runs only in the run of the closure.
+
+fn other() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in { suspend() }
+}
+
+fn other_handler_bad() / async {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }   //~ W0301 old:
+    k(h)   //~ old: W0405 W0403
+}
+
+fn other_handler_ok() / async {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(h)
+}
+
+fn scope_made_closure_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => let g = || f(); s.spawn(g); () }; print(r) }   //~ W0301 old:
+    k(h)
+}
+
+fn scope_made_closure_ok() {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; scope { s => let g = || f(); s.spawn(g); () }; print(r) }
+    k(h)
+}
+
+fn body_made_closure_bad() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); g(); print(r) }   //~ W0301 old:
+    k(h)
+}
+
+fn body_made_closure_ok() {
+    let v = [1, 2, 3]
+    let h = || print(v.len())
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); g(); print(r) }
+    k(h)
+}
+
+fn main() / async {
+    other()
+    other_handler_ok()
+    scope_made_closure_ok()
+    body_made_closure_ok()
+}

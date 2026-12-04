@@ -17,40 +17,47 @@
 //!   not change the record.
 //!
 //! The steps are the model functions themselves: `do_perform`, `do_resume`,
-//! `do_return`, `do_drop`, `do_acquire`, `do_consume` and `do_abort`.
+//! `do_return`, `do_drop`, `do_acquire`, `do_consume`, `do_abort` and `do_call`.
+//!
+//! The exec records are not `Copy` and not `Clone`. A new record comes only
+//! from `new` or from `fork_multi` (`fork_linked`), so each function below
+//! changes one record.
 //!
 //! Each function requires `kont_rel` or `lin_rel` and gives it again after a
 //! step that the model takes. Thus the relations hold along each sequence of
 //! these operations, as long as each exec operation is a model step.
 //!
-//! Three differences are proved, not hidden. All are about `multi`
-//! continuations:
+//! Two differences are proved, not hidden. Both are about copies and
+//! `multi` continuations. Since track P stage L4, the model drops a fresh
+//! `multi` continuation at a return and in the unwinder (as `drop_now`
+//! does), and marks a `multi` continuation used at its first resume (as
+//! `resume` does). So a return, an unwind and a resume of one record are the
+//! model steps exactly, for `once` and for `multi` records.
 //!
-//! * `drop_now` on a fresh `multi` continuation reports an abort. The model
-//!   does not unwind a `multi` continuation (`holds_fresh` is false). E5 says
-//!   that such a continuation holds no linear value and no fresh `once`
-//!   continuation, so the unwind has nothing to finalize. This file does not
-//!   prove that consequence.
-//! * After that abort, the exec record is `Dropped`, and an exec resume
-//!   fails. The model record of a `multi` continuation does not change, and
-//!   the model allows a resume (`ex_multi_dropped_resume`). The interpreter
-//!   gives each copy of a clause frame in a `multi` continuation a copy of its
-//!   record. So a copy that resumes after another copy returns resumes its own
-//!   record. Only a resume of the one record that the abort dropped fails.
-//! * When the clause of a continuation ends, the interpreter ends the exec
-//!   record (`end_linked`): it is `Dropped`, and an exec resume fails. The
-//!   model record of a `multi` continuation does not change, and the model
-//!   allows a resume. A closure that resumes cannot leave its clause (W0313,
-//!   W0314), so a checked program does not resume there.
+//! * After a drop or an `end`, the exec record is `Dropped`, and an exec
+//!   resume fails. The model allows a resume of a `multi` continuation that
+//!   is used (`ex_multi_dropped_resume`). A closure that resumes cannot leave
+//!   its clause (W0313, W0314), so a checked program does not resume there.
+//! * The interpreter gives each copy of a clause frame in a `multi`
+//!   continuation a fork of its record (`fork_multi`), with a copy of its
+//!   frames. The model shares the record and the frames between the copies.
+//!   `fork_linked` proves that each fork relates to the shared record at the
+//!   copy. After one copy uses the shared record, the fork of another copy
+//!   is still `Fresh`. For a `multi` record, `kont_rel` allows that, and the
+//!   fork can resume (`ex_multi_fork_resume`). For a `once` record, the
+//!   link gives no relation after that use. E5 proves that no copy resumes a
+//!   shared `once` continuation in a checked program; a copy can still drop
+//!   its fork, and the interpreter then aborts the copy of the frames (W0503
+//!   gives that these frames hold no linear value).
 
 use vstd::prelude::*;
 use crate::lifecycle::{Continuation, ContState, ContError, Linear, LinState, LinError};
-use crate::effects_model::{
+use crate::effects::model::{
     State, Kont, Prog, Res, RState, Mode, Instr, HId, Slot, at_instr, instr_at, tf, pf, op_mode,
     do_perform, resume_ok_dyn, do_resume, step_resume, err_resume_used, do_return, step_return,
     holds_fresh, nonempty, unwinding, do_drop, step_unwind_drop, do_acquire, step_acquire,
     do_consume, step_consume, slot_live, err_consumed_twice, do_abort, step_unwind_abort, max_slot,
-    err_unwind_dead, err_no_on_abort,
+    err_unwind_dead, err_no_on_abort, BlockId, do_call, step_call, moved_vals, seq_map,
 };
 
 verus! {
@@ -61,17 +68,16 @@ verus! {
 
 /// The model record `kt` is the record of the exec continuation `c`.
 ///
-/// * `Fresh`: the same mode, not used.
-/// * `Resumed`: the same mode. A `once` record is used. A `multi` record
-///   stays usable (the model never marks it used).
-/// * `Dropped`: the same mode. The record cannot resume again in the model,
-///   or it is a `multi` record that the model does not drop.
+/// * `Fresh`: the same mode, not used, or a `multi` record that another
+///   copy used (the model shares it, see the module comment).
+/// * `Resumed`: the same mode, used.
+/// * `Dropped`: the same mode, used.
 pub open spec fn kont_rel(c: Continuation, kt: Kont) -> bool {
     &&& kt.multi == c.multi
     &&& match c.state {
-        ContState::Fresh => !kt.used,
-        ContState::Resumed => kt.used == !c.multi,
-        ContState::Dropped => kt.multi || kt.used,
+        ContState::Fresh => !kt.used || kt.multi,
+        ContState::Resumed => kt.used,
+        ContState::Dropped => kt.used,
     }
 }
 
@@ -118,9 +124,9 @@ pub fn resume_linked(k: &mut Continuation, Ghost(prog): Ghost<Prog>, Ghost(s): G
     k.resume()
 }
 
-/// **Return of a clause.** The exec drop is the drop in `do_return`. For a
-/// `once` continuation, the exec reports an abort exactly when the model
-/// sends the captured frames to the unwinder.
+/// **Return of a clause.** The exec drop is the drop in `do_return`. The
+/// exec reports an abort when the model sends the captured frames to the
+/// unwinder, and for a `once` continuation only then.
 pub fn return_linked(k: &mut Continuation, Ghost(prog): Ghost<Prog>, Ghost(s): Ghost<State>) -> (aborts: bool)
     requires
         at_instr(prog, s),
@@ -135,8 +141,6 @@ pub fn return_linked(k: &mut Continuation, Ghost(prog): Ghost<Prog>, Ghost(s): G
         kont_rel(*final(k), do_return(s).konts[tf(s).k->0]),
         holds_fresh(s, tf(s)) ==> aborts && do_return(s).pending == s.pending + s.konts[tf(s).k->0].frames,
         !old(k).multi ==> (aborts == holds_fresh(s, tf(s))),
-        old(k).multi ==> !holds_fresh(s, tf(s)),
-        old(k).multi && old(k).state == ContState::Fresh ==> aborts,
         aborts ==> final(k).state == ContState::Dropped,
         !aborts ==> *final(k) == *old(k),
 {
@@ -176,12 +180,94 @@ pub fn unwind_drop_linked(k: &mut Continuation, Ghost(s): Ghost<State>) -> (abor
         ) && kont_rel(*final(k), do_drop(s).konts[pf(s).k->0]),
         !holds_fresh(s, pf(s)) ==> kont_rel(*final(k), s.konts[pf(s).k->0]),
         !old(k).multi ==> (aborts == holds_fresh(s, pf(s))),
-        old(k).multi ==> !holds_fresh(s, pf(s)),
-        old(k).multi && old(k).state == ContState::Fresh ==> aborts,
         aborts ==> final(k).state == ContState::Dropped,
         !aborts ==> *final(k) == *old(k),
 {
     k.drop_now()
+}
+
+/// The model step `s` resumes a `multi` continuation. `do_resume` pushes
+/// the frames of its record, and only that record changes (it is used).
+/// Thus each copy of a clause frame in the pushed frames shares the model
+/// record of the original frame.
+pub open spec fn multi_resume(prog: Prog, s: State) -> bool {
+    &&& at_instr(prog, s)
+    &&& instr_at(prog, tf(s)) is Resume
+    &&& resume_ok_dyn(s, tf(s))
+    &&& s.konts[tf(s).k->0].multi
+}
+
+/// Frame `i` of the record of the continuation that `s` resumes is a code
+/// frame that holds the continuation `kid`.
+pub open spec fn copied_holds(s: State, i: int, kid: crate::effects::model::KId) -> bool {
+    let kt = s.konts[tf(s).k->0];
+    &&& 0 <= i < kt.frames.len()
+    &&& kt.frames[i] is Code
+    &&& kt.frames[i]->Code_0.k == Some(kid)
+}
+
+/// **Copy of a clause frame in a `multi` resume.** The interpreter copies
+/// the frames of a `multi` continuation at each resume, and gives each copy
+/// of a clause frame a new record from `fork_multi`
+/// (`crates/weft-interp/src/machine/effects.rs`, `copy_frames`). The model
+/// step `do_resume` pushes the same frames. The record `kid` of a copied
+/// clause frame does not change.
+///
+/// * A fork is the exec record of the copy. It relates to the model record
+///   of the original frame after the step, and it has the state of the
+///   original record.
+/// * The original record is a fresh `once` record exactly when the model
+///   record is `fresh_once`. If the step copies a frame that holds that
+///   record (`copied_holds`), two frames that can run hold it after the step
+///   (the copy and the frame in the `multi` continuation). Before track P
+///   stage L4 that was the error `err_dup`. Now the copies share the record:
+///   E5 proves that in a checked program none of them can resume it, and E2
+///   that a second resume is `err_resume_used`.
+pub fn fork_linked(
+    t: &Continuation,
+    Ghost(prog): Ghost<Prog>,
+    Ghost(s): Ghost<State>,
+    Ghost(kid): Ghost<crate::effects::model::KId>,
+    Ghost(i): Ghost<int>,
+) -> (r: Continuation)
+    requires
+        multi_resume(prog, s),
+        s.konts.contains_key(kid),
+        kid != tf(s).k->0,
+        kont_rel(*t, s.konts[kid]),
+    ensures
+        step_resume(prog, s, do_resume(s)),
+        do_resume(s).konts[kid] == s.konts[kid],
+        r == *t,
+        kont_rel(r, do_resume(s).konts[kid]),
+        (t.state == ContState::Fresh && !t.multi) ==> crate::effects::model::fresh_once(s, kid),
+        crate::effects::model::fresh_once(s, kid) && copied_holds(s, i, kid) ==> {
+            let s2 = do_resume(s);
+            let base = crate::effects::model::upd_top(s, crate::effects::model::adv(tf(s)));
+            &&& crate::effects::model::fresh_once(s2, kid)
+            &&& crate::effects::model::k_at(s2, crate::effects::model::Pos::Stk((base.len() + i) as nat), kid)
+            &&& crate::effects::model::k_at(s2, crate::effects::model::Pos::Knt(tf(s).k->0, i as nat), kid)
+        },
+{
+    let r = t.fork_multi();
+    proof {
+        let s2 = do_resume(s);
+        assert(s2.konts[kid] == s.konts[kid]);
+        if crate::effects::model::fresh_once(s, kid) && copied_holds(s, i, kid) {
+            let kt = s.konts[tf(s).k->0];
+            let base = crate::effects::model::upd_top(s, crate::effects::model::adv(tf(s)));
+            assert(s2.stack == base + kt.frames);
+            let p1 = crate::effects::model::Pos::Stk((base.len() + i) as nat);
+            let p2 = crate::effects::model::Pos::Knt(tf(s).k->0, i as nat);
+            assert(s2.stack[base.len() + i] == kt.frames[i]);
+            assert(s2.konts[tf(s).k->0].frames == kt.frames);
+            assert(crate::effects::model::frame_at(s2, p1) == kt.frames[i]);
+            assert(crate::effects::model::frame_at(s2, p2) == kt.frames[i]);
+            assert(crate::effects::model::k_at(s2, p1, kid));
+            assert(crate::effects::model::k_at(s2, p2, kid));
+        }
+    }
+    r
 }
 
 // ---------------------------------------------------------------------------
@@ -214,6 +300,41 @@ pub fn acquire_linked(Ghost(prog): Ghost<Prog>, Ghost(s): Ghost<State>, Ghost(sl
     Linear::new(on_abort)
 }
 
+/// **Consume with a fault.** The interpreter consumes a linear value with
+/// `consume_or_fault` and stops with its fault (`consume_lin` in
+/// `crates/weft-interp/src/machine/exec.rs`). A success is the model step
+/// `step_consume`. A fault is exactly the model error `err_consumed_twice`,
+/// and it does not change the record. The fault tells the model state of
+/// the resource: `Twice` for `Consumed`, `AfterAbort` for `Aborted`.
+pub fn consume_fault_linked(
+    l: &mut Linear,
+    Ghost(prog): Ghost<Prog>,
+    Ghost(s): Ghost<State>,
+    Ghost(slot): Ghost<Slot>,
+) -> (r: Result<(), crate::lifecycle::ConsumeFault>)
+    requires
+        at_instr(prog, s),
+        instr_at(prog, tf(s)) == (Instr::Consume { slot }),
+        tf(s).slots.contains_key(slot),
+        s.res.contains_key(tf(s).slots[slot]),
+        lin_rel(*old(l), s.res[tf(s).slots[slot]]),
+    ensures
+        r is Ok <==> slot_live(s, tf(s), slot),
+        r is Ok ==> step_consume(prog, s, do_consume(s, slot)) && do_consume(s, slot).res.contains_key(
+            tf(s).slots[slot],
+        ) && lin_rel(*final(l), do_consume(s, slot).res[tf(s).slots[slot]]),
+        r is Err <==> err_consumed_twice(prog, s),
+        r is Err ==> *final(l) == *old(l),
+        r == Err::<(), crate::lifecycle::ConsumeFault>(crate::lifecycle::ConsumeFault::Twice) <==> s.res[tf(
+            s,
+        ).slots[slot]].st == RState::Consumed,
+        r == Err::<(), crate::lifecycle::ConsumeFault>(crate::lifecycle::ConsumeFault::AfterAbort) <==> s.res[tf(
+            s,
+        ).slots[slot]].st == RState::Aborted,
+{
+    l.consume_or_fault()
+}
+
 /// **Consume.** A successful exec consume is the model step `step_consume`.
 /// A consume that the model calls an error (`err_consumed_twice`) fails in
 /// exec and does not change the record.
@@ -234,8 +355,41 @@ pub fn consume_linked(l: &mut Linear, Ghost(prog): Ghost<Prog>, Ghost(s): Ghost<
     l.consume()
 }
 
-/// **Unwind of a linear value.** The unwinder takes the newest value `sl`
-/// of the top pending frame. The exec record runs `on abort` exactly when
+/// **Move into a call.** A call can move linear values into the callee
+/// (`Call { moves }`). The exec record moves with the value, and the call
+/// does not change the resource table. So `lin_rel` holds again for the
+/// value in slot `j` of the callee.
+pub proof fn move_linked(
+    l: Linear,
+    prog: Prog,
+    s: State,
+    block: BlockId,
+    caps: Seq<nat>,
+    moves: Seq<Slot>,
+    j: int,
+)
+    requires
+        at_instr(prog, s),
+        instr_at(prog, tf(s)) == (Instr::Call { block, caps, moves }),
+        step_call(prog, s, do_call(prog, s, block, caps, moves)),
+        0 <= j < moves.len(),
+        s.res.contains_key(tf(s).slots[moves[j]]),
+        lin_rel(l, s.res[tf(s).slots[moves[j]]]),
+    ensures
+        do_call(prog, s, block, caps, moves).res == s.res,
+        do_call(prog, s, block, caps, moves).stack.last() is Code,
+        do_call(prog, s, block, caps, moves).stack.last()->Code_0.slots == seq_map(
+            moved_vals(tf(s).slots, moves),
+        ),
+        moved_vals(tf(s).slots, moves)[j] == tf(s).slots[moves[j]],
+        lin_rel(l, do_call(prog, s, block, caps, moves).res[moved_vals(tf(s).slots, moves)[j]]),
+{
+    let s2 = do_call(prog, s, block, caps, moves);
+    assert(s2.stack.last() == s2.stack[s2.stack.len() - 1]);
+}
+
+/// **Unwind of a linear value.** The unwinder takes the value in the highest
+/// slot `sl` of the top pending frame (a static order, `docs/ir.md` 9.5). The exec record runs `on abort` exactly when
 /// the model resource is live and its type has `on abort`. Then the exec
 /// step is the model step `step_unwind_abort`. For a live value with no
 /// `on abort`, the exec unwind fails, and the model state is the error

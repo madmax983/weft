@@ -5,7 +5,7 @@ A formal model of Weft's algebraic effects (lexical handlers, capability passing
 [Verus](https://github.com/verus-lang/verus) proof that the effect checker is sound.
 
 ```
-verification results:: 122 verified, 0 errors     (~14 s)
+verification results:: 168 verified, 0 errors     (~20 s)
 ```
 
 No `assume`, `admit`, `external_body` or extra axioms. Every theorem quantifies over
@@ -24,20 +24,24 @@ all executions of all checked programs.
 | No stuck state | `progress`, `no_stuck` | `src/progress.rs` | verified |
 | Made-site rule of a closure (issue #120) | `lemma_made_site_sound`, `lemma_inner_not_dest` | `src/made_site.rs` | verified |
 | Clause runs of a call per operation (stage R0z P-OP) | `lemma_filter_keeps_reached`, `lemma_recursion_adds_nothing`, `lemma_recursive_call_sound`, `lemma_param_run_sound`, `lemma_local_multi_no_caller_row` | `src/per_op.rs` | verified |
-| Vacuity guards | `example_*` | `src/examples.rs` | verified |
+| Vacuity guards | `example_*` | `src/examples.rs`, `src/dead_copy.rs` | verified |
 
 ## The model (`src/model.rs`)
 
 A small first-order abstract machine.
 
 * **Program.** A map from block ids to blocks. A block has a signature and a
-  straight-line instruction sequence. An effect is a sequence of operations, each
+  sequence of instructions. Each instruction goes on to the next one, except `Goto`,
+  which jumps to one of its targets in the block (a CFG: a branch, a join, a loop;
+  track P stage P7). An effect is a sequence of operations, each
   `Once` or `Multi`.
 * **Signature.** `caps`: the effect of each capability parameter (the effect row).
   `rets`: the capability parameters that the block returns, as closures that capture
   them. `kmode`: `Some(m)` for a clause block, which receives a continuation of mode `m`.
-* **Instructions.** `Acquire{slot, on_abort}`, `Consume{slot}`, `Call{block, caps}`,
-  `Handle{eff, clauses, body}`, `Perform{cap, op}`, `Resume`, `Return`.
+  `lins`: the linear parameters, each with the `on abort` flag of its type. A call
+  moves parameter `j` into slot `j` of the callee.
+* **Instructions.** `Acquire{slot, on_abort}`, `Consume{slot}`, `Call{block, caps, moves}`,
+  `Handle{eff, clauses, body}`, `Perform{cap, op}`, `Resume`, `Return`, `Goto{targets}`.
 * **State.** A stack of frames. A code frame has a block, a pc, a capability
   environment `env` (handler ids), linear `slots` (slot to resource id), and, for a
   clause, a continuation id `k`. A handler frame holds a handler id. The state also has
@@ -53,16 +57,25 @@ A small first-order abstract machine.
 * **Perform.** The machine finds the topmost handler frame of `c`. It captures the
   frames from that handler frame up to the top as a continuation, and runs the clause
   of `c` (from `hinfo`, in the handle-site environment) in place of the handler frame.
-* **Resume.** Pushes the captured frames on top of the clause frame. A `once`
-  continuation becomes used. A `multi` continuation stays usable, and each resume
-  pushes a copy of its frames.
-* **Return.** A clause that returns with a fresh `once` continuation drops it: its
-  frames go to the pending list (abort). A body that returns pops its handler frame.
+* **Resume.** Pushes the captured frames on top of the clause frame. The
+  continuation becomes used. A used `multi` continuation stays usable, and each
+  resume pushes a copy of its frames. A copy shares each continuation that its
+  frames hold (one record).
+* **Return.** A clause that returns with a fresh continuation (not used, `once` or
+  `multi`) drops it: its frames go to the pending list (abort). A drop of a used
+  continuation does nothing. A body that returns pops its handler frame.
 * **Unwinder.** While the pending list is not empty, only the unwinder runs. It takes
-  the top pending frame. If the frame holds a fresh `once` continuation, the unwinder
+  the top pending frame. If the frame holds a fresh continuation, the unwinder
   drops that continuation first (its frames go on top). Then it runs `on abort` for the
-  newest live linear value (largest resource id) of the frame, one per step. Then it
-  removes the frame. So the order is reverse: top frame first, newest value first.
+  live linear value in the highest slot of the frame, one per step. Then it removes
+  the frame. So the order is: top frame first, highest slot first. The slot order is
+  static: the embedding of the IR numbers the slots of a frame in the order of its
+  unwind chain (`docs/ir.md` 9.5, track P stage P6). Before P6 the order was the
+  newest value first (the largest resource id), a dynamic order that a chain cannot
+  state.
+* **Moves into a call.** `Call{block, caps, moves}` moves the value in slot
+  `moves[j]` of the caller into slot `j` of the callee (track P stage P6). The caller
+  slot becomes empty. The resource keeps one owner.
 * **Cancel.** At any perform, the machine can cancel: the captured frames go straight
   to the unwinder and the handle site continues. For a task, the root handler is the
   scheduler, so this unwinds the whole task at its next suspension point.
@@ -80,27 +93,46 @@ disjunction.
 | `err_resume_used` | resume of a `once` continuation that is used or dropped (E2) |
 | `err_no_k` | resume in a frame with no continuation |
 | `err_overwrite` | acquire into a slot that holds a linear value |
-| `err_use_moved` | consume of an empty slot |
+| `err_use_moved` | consume of an empty slot, or a call that moves an empty slot |
 | `err_consumed_twice` | consume of a resource that is not live (E3, E5) |
 | `err_leak` | normal return with a live linear value (E3) |
 | `err_unwind_dead` | the unwinder finds a resource that is not live (E3, E5) |
 | `err_no_on_abort` | the unwinder must abort a value whose type has no `on abort` (E3) |
-| `err_dup` | a live linear resource is in two slots, or a fresh `once` continuation is in two frames, of frames that can still run (stack, pending, fresh `once` and all `multi` continuations) (E5) |
-| `err_malformed` | missing block, callee, body or clause; capability index out of range |
+| `err_dup` | a live linear resource is in two slots of frames that can still run (stack, pending, fresh `once` and all `multi` continuations) (E5). A fresh `once` continuation in two frames is not an error by itself: the copies share its record, and a second use is `err_resume_used` (track P stage L4) |
+| `err_malformed` | missing block, callee, body or clause; capability index out of range; a `Goto` with no target |
 
 `progress` proves that a state that is not final and not an error always has a next
 state. So no error hides as a missing step.
 
 ## The checker (`src/checker.rs`)
 
-The checker walks each block once. Its state at each pc (`SS`) holds the effect of
+The checker gives each pc of a block a state (`SS`). The state holds the effect of
 each capability in scope (`env`), the live linear slots with their `on abort` flags
-(`lin`), and whether the continuation is usable (`k`).
+(`lin`), and whether the frame can still resume its continuation (`k`).
+
+The states of a block are an annotation (`ann_ok`, track P stage P7). The state at pc 0
+is `entry`. An instruction other than `Goto` gives the state of the next pc with
+`post` (equal). A `Goto` flows into each target (`flows`): `env` and `lin` are equal
+on each edge (W0601 rejects a difference), `k` at the target is at most the
+conjunction of the edges. `check` uses the
+annotation `the_anns` (one that keeps the rules, if one exists). A block with no
+`Goto` has one annotation, `ss_line`, the states before P7 (`src/line.rs`).
+
+The multi rule uses `k` (track P stage L4). An edge can drop `k`: the continuation
+is then dead on that path. A `multi` operation can copy a frame that holds a fresh
+`once` continuation, if `k` is false: the copies share the record of the
+continuation, and no copy can resume it. A drop of it by one copy aborts its frames
+once, and a drop by another copy does nothing. P7 had a second flag `kmay` (the
+continuation can be fresh on some path) for the multi rule. With the shared record,
+`kmay` is not necessary, and L4 removed it. `k_sync` in `inv_b` says: for a `once`
+continuation, `k` implies fresh. `b_mexcl` says: a fresh `once` continuation that a
+frame can still resume is in no frame of a `multi` continuation.
 
 | Weft rule | Checker clause in `instr_ok` |
 | --- | --- |
 | (a) a perform of E is in a `handle E`, or E is in the row | `Perform`: `cap < env.len()`, and the effect declares `op` |
 | (a) a call needs the callee's row | `Call`: each passed capability has the effect of the callee's parameter |
+| (c) a move into a call ends the value in the caller | `Call`: `moves` has no duplicates, each moved slot is live with the `on abort` flag of the parameter (`lins`), and `post` removes the moved slots; a handle body and a clause have no linear parameters |
 | (b) `resume` consumes `k` | `Resume` needs `k`; `post` sets `k = false` for `once` |
 | (c) a linear value is consumed on every normal path | `Return` needs `lin` empty; `Acquire` needs an empty slot; `Consume` needs a live slot |
 | (c) a value live across an abort needs `on abort` | abort rule (`all_abortable`) at a `once` perform, and at each suspension point that passes up a capability of an effect with a `once` operation |
@@ -181,11 +213,14 @@ pub proof fn e5_multi_shot_restriction(prog: Prog, tr: Seq<State>)
             0 <= i < tr.len() && tr[i].konts.contains_key(k) && tr[i].konts[k].multi
                 ==> all_clean(prog, tr[i], tr[i].konts[k].frames),
         // so each resume of a `multi` continuation pushes code frames `g` that
-        // hold no resource and no fresh `once` continuation
+        // hold no resource and cannot resume a `once` continuation
         forall|i: int, m: int| /* step i resumes a multi continuation; g is its frame m */
-            ==> !nonempty(g.slots) && !holds_fresh(tr[i], g),
-        // no resource and no fresh `once` continuation has two owners
-        forall|i: int| 0 <= i < tr.len() ==> b_unique_res(tr[i]) && b_unique_k(tr[i]),
+            ==> !nonempty(g.slots)
+                && (g.k is Some && !tr[i].konts[g.k->0].multi ==> !ss_of(prog, g).k),
+        // no resource has two owners; a fresh `once` continuation that a frame
+        // can still resume has one owner, and no `multi` continuation holds it
+        forall|i: int| 0 <= i < tr.len()
+            ==> b_unique_res(tr[i]) && b_unique_k(prog, tr[i]) && b_mexcl(prog, tr[i]),
         forall|i: int| 0 <= i < tr.len() ==> !err_dup(tr[i]),
 
 // All errors, and progress (src/safety.rs, src/progress.rs)
@@ -224,10 +259,12 @@ Two invariants hold at every reachable state. Each step keeps them (`lemma_a_ste
 
 **`inv_b`, ownership** (`src/own.rs`, `src/own_steps.rs`):
 
-* A position is a stack frame, a pending frame, or a frame of a fresh `once`
-  continuation. Each live resource is in exactly one slot of one position. Each fresh
-  `once` continuation is held by exactly one position. A continuation inside a
-  continuation has a smaller id.
+* A position is a stack frame, a pending frame, or a frame of a fresh continuation.
+  Each live resource is in exactly one slot of one position. A fresh `once`
+  continuation that a frame can still resume (`k` in the checker state) is held by
+  exactly one position, and by no frame of a `multi` continuation (`b_mexcl`). Other
+  holders of a fresh `once` continuation are copies that cannot resume it. A
+  continuation inside a continuation has a smaller id.
 * The slots of each frame match the checker state. Pending frames and frames of fresh
   `once` continuations hold only values with `on abort` (from the abort rule at
   capture). The frames of a `multi` continuation are clean (from the multi rule at
@@ -247,6 +284,9 @@ Each guard is a verified lemma.
 | E3 | `example_ok_checks`, `example_lex_checks` (abort path) | `example_no_abort_rejected`, `example_no_abort_is_error`: a value with no `on abort` is live across a perform whose clause drops the continuation; 5 states to `err_no_on_abort`. `example_leak_rejected`, `example_leak_is_error`: `err_leak` | `example_hypotheses_satisfiable`, `example_lexical` |
 | E4 | `example_lex_checks` | `example_escape_rejected`, `example_escape_is_error`: the body returns its own capability; 4 states to `err_dead_cap` | `example_lexical` |
 | E5 | `example_multi_ok_checks` | `example_multi_rejected`, `example_multi_is_error`: a linear value is live across a `multi` perform; after the first resume it is duplicated (`err_dup`), and the second resume consumes it again; 9 states to `err_consumed_twice` | `example_multi_ok` |
+| E5, dead copy (L4) | `example_dead_copy_checks` (`src/dead_copy.rs`) | `example_dead_copy_resume_rejected`: the twin resumes after the `multi` perform; no annotation has `k` there | `example_dead_copy_trace`: 7 states; after the first resume of `choose`, two frames hold the fresh `once` continuation of `ask` (no error) |
+| E2, join (P7) | `example_join_checks` | `example_join_resume_rejected`: a clause resumes on one path, joins, and resumes again; no annotation has `k` at the second resume | none (the E2 trace above) |
+| E3, moves (P6) | `example_move_checks` | `example_move_rejected`, `example_move_is_error`: `main` moves `x` into `f`, `f` consumes it, then `main` consumes `x` again; 5 states to `err_use_moved` | `example_move_trace` |
 
 * `example_hypotheses_satisfiable`: a full 10-state execution of the accepted program
   (`handle`, `acquire`, `perform`, `resume`, `consume`, and the returns). It meets
@@ -257,18 +297,26 @@ Each guard is a verified lemma.
   The outer clause then aborts, and the unwinder removes the four captured frames.
 * `example_multi_ok`: an accepted program resumes a `multi` continuation twice
   (11 states).
+* `example_move_trace`: a full 6-state execution of an accepted program that moves a
+  linear value into a call. The callee consumes it, and the run ends.
+* `example_unwind_order`: slot 0 holds the newer value and slot 1 the older one. The
+  unwinder takes slot 1 first (`max_slot`).
+* `example_join_checks`: a clause branches, resumes on one path only, and joins. The
+  checker accepts it with `k` false at the join (P7).
+  `example_join_resume_rejected`: a resume after that join is rejected for each
+  annotation.
 
 ## Mutation tests
 
-Each mutation weakens one checker rule in `src/checker.rs`. Each one makes a soundness
-lemma fail. The `*_rejected` guard of that rule also fails, as expected, because the
+Each mutation weakens one checker rule in `src/checker.rs`, or (`order`, `md`, `mu`)
+changes a step of the model. Each one makes a soundness lemma or a guard fail. The `*_rejected` guard of that rule also fails, as expected, because the
 weak checker accepts the bad program. `mutations/run.sh` runs them: each mutation is a
 script `mutations/NAME.py` that changes a copy of the crate in a temporary directory.
 The test passes only if Verus gives a result line with at least one error, and that
 line is the one in the table below (the `# EXPECT:` line of the script). A failure
 with no result, such as no `verus` on `PATH` or a patch that breaks the build, does
 not pass. The script shows the functions that fail. It does not change the repository,
-and it takes about two minutes.
+and it takes about ten minutes.
 
 ```bash
 mutations/run.sh          # all mutations
@@ -277,16 +325,29 @@ mutations/run.sh call     # one mutation
 
 | Name | Mutation | Result | Soundness lemma that fails |
 | --- | --- | --- | --- |
-| `a` | (a) drop `cap < env.len()` at `Perform` | 120 verified, 2 errors | `lemma_no_struct_error` (E1) |
-| `b` | (b) `Resume` keeps a `once` `k` usable | 119 verified, 3 errors | `lemma_b_resume` (E2: `k_sync`) |
-| `c1` | (c) drop the abort rule at a `once` perform | 120 verified, 2 errors | `lemma_capture_rules` (E3) |
-| `c2` | (c) `Return` without the empty-`lin` check | 120 verified, 2 errors | `lemma_no_own_error` (E3: `err_leak`) |
-| `d` | (d) allow `rets[j] <= env.len()` at `Handle` | 119 verified, 3 errors | `lemma_a_handle` (`based`: E1, E4), `lemma_up_rule` |
-| `multi` | drop the multi rule at a `multi` perform | 120 verified, 2 errors | `lemma_capture_rules` (E5) |
-| `call` | drop the suspension rule at `Call` | 121 verified, 1 error | `lemma_up_rule` (E3, E5) |
-| `resume` | drop the suspension rule at `Resume` | 121 verified, 1 error | `lemma_up_rule` (E3, E5) |
+| `a` | (a) drop `cap < env.len()` at `Perform` | 166 verified, 2 errors | `lemma_no_struct_error` (E1) |
+| `b` | (b) `Resume` keeps a `once` `k` usable | 163 verified, 5 errors | `lemma_b_resume` (E2: `k_sync`) |
+| `c1` | (c) drop the abort rule at a `once` perform | 166 verified, 2 errors | `lemma_capture_rules` (E3) |
+| `c2` | (c) `Return` without the empty-`lin` check | 166 verified, 2 errors | `lemma_no_own_error` (E3: `err_leak`) |
+| `d` | (d) allow `rets[j] <= env.len()` at `Handle` | 165 verified, 3 errors | `lemma_a_handle` (`based`: E1, E4), `lemma_up_rule` |
+| `multi` | drop the multi rule at a `multi` perform | 165 verified, 3 errors | `lemma_capture_rules` (E5), `example_dead_copy_resume_rejected` |
+| `call` | drop the suspension rule at `Call` | 167 verified, 1 error | `lemma_up_rule` (E3, E5) |
+| `resume` | drop the suspension rule at `Resume` | 167 verified, 1 error | `lemma_up_rule` (E3, E5) |
+| `mv1` | (c) `Call` moves a slot that is not live | 167 verified, 1 error | `lemma_no_own_error` (E3: `err_use_moved`) |
+| `mv2` | (c) `Call` can move one slot twice | 167 verified, 1 error | `lemma_b_call` (E5: one owner) |
+| `mv3` | (c) `Call` moves a value whose `on abort` flag is not the one of the parameter | 167 verified, 1 error | `lemma_b_call` (E3) |
+| `mv4` | (c) after `Call`, the moved slots stay live in the caller | 166 verified, 2 errors | `lemma_b_call` (E3), `lemma_mv_states` |
+| `mv5` | (c) a handle body can take linear parameters | 167 verified, 1 error | `lemma_b_handle` (E3) |
+| `order` | model: the unwinder takes the newest value, not the highest slot | 166 verified, 2 errors | `lemma_max_slot_exists`, `example_unwind_order` |
+| `j1` | (b) the join keeps `k` that one edge does not have (no conjunction) | 166 verified, 2 errors | `lemma_b_goto` (E2: `k_sync`), `example_join_resume_rejected` |
+| `j3` | (c) the join lets `lin` differ on an edge | 167 verified, 1 error | `lemma_b_goto` (E3) |
+| `mk` | multi rule without the `k` condition (a copy can resume its `once` continuation) | 166 verified, 2 errors | `lemma_many_dead` (E5), `example_dead_copy_resume_rejected` |
+| `md` | model: a return drops only a fresh `once` continuation, not a fresh `multi` one | 167 verified, 1 error | `lemma_b_return_drop` (E3: the frames of the `multi` continuation can hold a fresh `once` continuation) |
+| `mu` | model: the unwinder drops only a fresh `once` continuation, not a fresh `multi` one | 167 verified, 1 error | `progress` |
 
-The source in this directory has no mutation. It verifies with 122 verified, 0 errors.
+L4 removed the rows `j2` and `j4` with `kmay`.
+
+The source in this directory has no mutation. It verifies with 168 verified, 0 errors.
 
 ## Rules that the Weft checker must mirror
 
@@ -330,28 +391,41 @@ The proof needs these rules. Some are not obvious from the language description.
    value that it gets. It cannot call a function value that it does not know (W0118,
    ADR 0007). A root handler serves the operation on the task itself: it does not capture
    frames into a handler of the program.
+9. **A dead `once` continuation can be copied** (track P stage L4). After a join, a
+   `once` continuation that one path did not resume is not usable for a `resume`
+   (`k` is the conjunction). The multi rule counts the continuation only while the
+   frame can still resume it (`k`). This is the reading of the Weft checker: W0503
+   counts it only while it is live (`live_across_multi` with `once_var`). The probe
+   `handle Ask { fn ask() { if choose() { 1 } else { 2 } } }` inside a `multi`
+   handler of `choose` is accepted (`tests/programs/266_dead_once_copy.wf`,
+   `src/dead_copy.rs`). The copies share the record of the continuation, so the
+   first drop aborts the body once and a later drop does nothing. P7 counted the
+   continuation also when it was dead (`kmay`), and the model gave `err_dup` for
+   two holders. L4 closed that difference.
 
 ## Scope and limitations
 
 * **First order.** There are no closure values. A returned closure is modelled by the
   capabilities that it captures (`rets`). Handlers and functions get capabilities
   explicitly.
-* **Linear values do not move between frames.** Each linear value belongs to the frame
-  that acquired it. Arguments, results, operation payloads and resume values carry no
-  data.
-* **Straight-line blocks.** A block has no branches or loops. Branches need a join of
-  checker states (as in the borrowing proof).
+* **Linear values move only into a call.** A call can move linear values into the
+  callee (`moves`). A result, an operation payload and a resume value carry no data.
+* **CFG blocks with no data.** `Goto` chooses its target freely. The model has no
+  conditions, so each path of the CFG can run.
 * **One task.** Cancellation is a nondeterministic abort at any perform, up to the
   handler of that perform. Whole-task cancellation is the case where that handler is
   the root (scheduler) handler. `fail` is an operation whose clause does not resume
   (rule 7 mirrors it).
 * **`on abort` is atomic.** It cannot perform or fail (rule 8 mirrors it).
 * **Deep handlers only.** A resume puts the handler frame back.
-* **Spec checker.** `check` is a Verus spec. `crates/weft-verified` has no effects
-  checker. The Weft checker applies the abort rule and the multi rule through the
+* **Spec checker.** `check` is a Verus spec. `crates/weft-verified/src/eff_embed.rs`
+  has an exec check of the same rules on a mirror of the effects fragment, and
+  `proofs/link/src/eff_link.rs` proves that it gives `check` of the embedding of the
+  mirror (L4). The Weft checker applies the abort rule and the multi rule through the
   suspension facts of sema (`may_abort`, `multi_at`, `clause_multi`, `body_multi`,
   `resumes_at` and `spared_at`) and the spec rules of W0602 and W0503
-  (`spec/weft.dl`). That part is not linked to this model.
+  (`spec/weft.dl`). No code makes the mirror from those facts yet, so that part is
+  not linked to this model.
 * **No interaction with group borrowing.** References are not in this model.
 
 ## Files
@@ -360,12 +434,14 @@ The proof needs these rules. Some are not obvious from the language description.
 | --- | --- |
 | `src/model.rs` | machine: programs, states, steps, error predicates |
 | `src/checker.rs` | static checker |
+| `src/line.rs` | straight-line blocks: `ss_line` is their one annotation |
 | `src/scope.rs`, `src/scope_steps.rs` | `inv_a` and its preservation |
 | `src/lexical.rs` | E1, E4 |
 | `src/own.rs`, `src/own_steps.rs` | `inv_b` and its preservation |
 | `src/safety.rs` | E2, E3, E5, `soundness` |
 | `src/progress.rs` | `progress`, `no_stuck` |
 | `src/examples.rs` | vacuity guards |
+| `src/dead_copy.rs` | vacuity guards of a dead `once` continuation in a copy (L4) |
 
 ## Running
 

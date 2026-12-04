@@ -123,12 +123,28 @@ pub open spec fn clos_survivors_m(ms: MState, gs: Seq<(Set<Group>, bool)>) -> Ma
     Map::new(ms.clos.dom().filter(|c: CVar| !caps_killed_m(gs, ms.clos[c])), |c: CVar| ms.clos[c])
 }
 
-/// A returned reference must come from an argument that the call does not
-/// kill, with each of its possible groups.
+/// The anchor groups (`up` labels above) of the groups of `s`.
+pub open spec fn anchor_set(s: Set<Group>, up: nat) -> Set<Group> {
+    s.map(|h: Group| anchor_group(h, up))
+}
+
+/// The possible groups and the modes of the arguments of a call with
+/// closure arguments: explicit, then the captured sets of each closure value.
+pub open spec fn hcall_sets(ms: MState, args: Seq<(Var, bool)>, cs: Seq<CVar>) -> Seq<(Set<Group>, bool)> {
+    arg_sets(ms, args) + cat_clos(ms.clos, cs)
+}
+
+/// A returned reference must come from an anchor that the call does not
+/// kill, for each possible group of the argument. Each possible group of
+/// the argument has `up` labels or more.
 pub open spec fn ret_ok_m(gs: Seq<(Set<Group>, bool)>, ret: Option<Ret>) -> bool {
     match ret {
         None => true,
-        Some(r) => r.arg < gs.len() && !killed_m(gs, gs[r.arg as int].0),
+        Some(r) => {
+            &&& r.arg < gs.len()
+            &&& forall|g: Group| #[trigger] gs[r.arg as int].0.contains(g) ==> r.up <= g.path.len()
+            &&& !killed_m(gs, anchor_set(gs[r.arg as int].0, r.up))
+        },
     }
 }
 
@@ -191,6 +207,13 @@ pub open spec fn instr_ok_m(ms: MState, i: Instr) -> bool {
         },
         Instr::Alloc { x } => !ms.locals.contains(x),
         Instr::Free { x } => ms.locals.contains(x),
+        Instr::CopyClo { .. } => true,
+        Instr::CallClo { args, clos, ret } => {
+            &&& forall|k: int| 0 <= k < args.len() ==> ms.vars.contains_key(#[trigger] args[k].0)
+            &&& forall|j: int| 0 <= j < clos.len() ==> ms.clos.contains_key(#[trigger] clos[j])
+            &&& ret_ok_m(hcall_sets(ms, args, clos), ret)
+        },
+        Instr::BorrowPath { x, .. } => ms.locals.contains(x),
     }
 }
 
@@ -221,6 +244,19 @@ pub open spec fn post_m(ms: MState, i: Instr) -> MState {
         ),
         Instr::Alloc { x } => MState { locals: ms.locals.insert(x), ..ms },
         Instr::Free { x } => post_free_m(ms, x),
+        Instr::CopyClo { cdst, csrc } => MState {
+            clos: if ms.clos.contains_key(csrc) {
+                ms.clos.insert(cdst, ms.clos[csrc])
+            } else {
+                ms.clos.remove(cdst)
+            },
+            ..ms
+        },
+        Instr::CallClo { args, clos, ret } => post_call_m(ms, hcall_sets(ms, args, clos), ret),
+        Instr::BorrowPath { dst, x, path } => MState {
+            vars: ms.vars.insert(dst, set![Group { root: x, path }]),
+            ..ms
+        },
     }
 }
 
@@ -327,6 +363,34 @@ pub proof fn lemma_sel_seq_concat(
     }
 }
 
+/// The captured groups of closure values select their captured sets, one
+/// closure value after the other.
+pub proof fn lemma_sel_cat_clos(ss: SState, ms: MState, cs: Seq<CVar>)
+    requires
+        sel(ss, ms),
+        forall|j: int| 0 <= j < cs.len() ==> ms.clos.contains_key(#[trigger] cs[j]),
+    ensures
+        forall|j: int| 0 <= j < cs.len() ==> ss.clos.contains_key(#[trigger] cs[j]),
+        sel_seq(cat_clos(ss.clos, cs), cat_clos(ms.clos, cs)),
+    decreases cs.len(),
+{
+    assert forall|j: int| 0 <= j < cs.len() implies ss.clos.contains_key(#[trigger] cs[j]) by {
+        assert(ms.clos.contains_key(cs[j]));
+    }
+    if cs.len() > 0 {
+        let init = cs.drop_last();
+        assert forall|j: int| 0 <= j < init.len() implies ms.clos.contains_key(#[trigger] init[j]) by {
+            assert(init[j] == cs[j]);
+        }
+        lemma_sel_cat_clos(ss, ms, init);
+        assert(ms.clos.contains_key(cs[cs.len() - 1]));
+        assert(sel_seq(ss.clos[cs.last()], ms.clos[cs.last()]));
+        lemma_sel_seq_concat(cat_clos(ss.clos, init), cat_clos(ms.clos, init), ss.clos[cs.last()], ms.clos[cs.last()]);
+    } else {
+        assert(sel_seq(cat_clos(ss.clos, cs), cat_clos(ms.clos, cs)));
+    }
+}
+
 /// A call: B1 accepts the result and the B1 state after it selects the B1m
 /// state after it.
 pub proof fn lemma_sel_post_call(
@@ -349,8 +413,11 @@ pub proof fn lemma_sel_post_call(
     if let Some(r) = ret {
         let g = gs[r.arg as int].0;
         assert(gsm[r.arg as int].0.contains(g));
-        if killed(gs, g) {
-            lemma_killed_sel(gs, gsm, gsm[r.arg as int].0, g);
+        let a = anchor_group(g, r.up);
+        gsm[r.arg as int].0.lemma_map_contains(|h: Group| anchor_group(h, r.up), g);
+        assert(anchor_set(gsm[r.arg as int].0, r.up).contains(a));
+        if killed(gs, a) {
+            lemma_killed_sel(gs, gsm, anchor_set(gsm[r.arg as int].0, r.up), a);
         }
     }
     assert forall|v: Var| #[trigger] pm.vars.contains_key(v) implies p.vars.contains_key(v) && pm.vars[v].contains(
@@ -476,6 +543,33 @@ pub proof fn lemma_sel_post(ss: SState, ms: MState, i: Instr)
             lemma_sel_post_call(cs, cm, invoke_groups(ss, clo, args), invoke_sets(ms, clo, args), ret);
         },
         Instr::Alloc { x } => {},
+        Instr::CopyClo { cdst, csrc } => {
+            assert forall|c: CVar| #[trigger] pm.clos.contains_key(c) implies p.clos.contains_key(c) && sel_seq(
+                p.clos[c],
+                pm.clos[c],
+            ) by {
+                if c != cdst {
+                    assert(ms.clos.contains_key(c));
+                } else {
+                    assert(ms.clos.contains_key(csrc));
+                }
+            }
+        },
+        Instr::CallClo { args, clos, ret } => {
+            lemma_sel_args(ss, ms, args);
+            lemma_sel_cat_clos(ss, ms, clos);
+            lemma_sel_seq_concat(arg_groups(ss, args), arg_sets(ms, args), cat_clos(ss.clos, clos), cat_clos(ms.clos, clos));
+            lemma_sel_post_call(ss, ms, hcall_groups(ss, args, clos), hcall_sets(ms, args, clos), ret);
+        },
+        Instr::BorrowPath { dst, x, path } => {
+            assert forall|v: Var| #[trigger] pm.vars.contains_key(v) implies p.vars.contains_key(v) && pm.vars[v].contains(
+                p.vars[v],
+            ) by {
+                if v != dst {
+                    assert(ms.vars.contains_key(v));
+                }
+            }
+        },
         Instr::Free { x } => {
             assert forall|v: Var| #[trigger] pm.vars.contains_key(v) implies p.vars.contains_key(v) && pm.vars[v].contains(
                 p.vars[v],

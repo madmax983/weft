@@ -1,0 +1,8 @@
+// Issue #173: the item that gives the closure back is generic.
+fn pass<T>(x: T) -> T { x }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g2 = pass(g); g2(); print(r) }
+    k(h)
+}

@@ -24,8 +24,10 @@ verus! {
 pub open spec fn no_result(h: Heap, ps: Seq<(Ptr, bool)>, ret: Option<Ret>) -> bool {
     match ret {
         None => false,
-        Some(r) => forall|route: Route|
-            labels(route) == r.path ==> !(#[trigger] resolve(h, ps[r.arg as int].0.addr, route) is Some),
+        Some(r) => forall|anc: Addr, down: Route, route: Route|
+            #![trigger anchored(h, anc, down, ps[r.arg as int].0.addr, r.up), resolve(h, anc, route)]
+            anchored(h, anc, down, ps[r.arg as int].0.addr, r.up) && labels(route) == labels(down) + r.path
+                ==> !(resolve(h, anc, route) is Some),
     }
 }
 
@@ -35,6 +37,7 @@ pub open spec fn no_result(h: Heap, ps: Seq<(Ptr, bool)>, ret: Option<Ret>) -> b
 /// * `Read`, `Write`: the field index is out of range of the inline data.
 ///   This model has no static types, so the checker cannot exclude it here.
 ///   `layout.rs` (B3) adds types; there it is UB, and the checker excludes it;
+/// * `BorrowPath`: no element is at the path now (an index out of range);
 /// * `Call`, `Invoke`: the callee must return a reference at a path that
 ///   does not exist in the current heap, so the callee aborts.
 pub open spec fn aborts(s: DState, i: Instr) -> bool {
@@ -53,6 +56,14 @@ pub open spec fn aborts(s: DState, i: Instr) -> bool {
             &&& caps_live(s, clo)
             &&& no_result(s.heap, invoke_ptrs(s, clo, args), ret)
         },
+        Instr::CallClo { args, clos, ret } => {
+            &&& forall|k: int| 0 <= k < args.len() ==> !#[trigger] dangling(s, args[k].0)
+            &&& clos_live(s, clos)
+            &&& no_result(s.heap, hcall_ptrs(s, args, clos), ret)
+        },
+        // `BorrowPath`: no element is at the path now (an index out of range).
+        Instr::BorrowPath { x, path, .. } => s.locals.contains_key(x) && forall|r: Route|
+            labels(r) == path ==> !(#[trigger] resolve(s.heap, s.locals[x], r) is Some),
         // `Alloc`: no address is free (out of memory).
         Instr::Alloc { .. } => forall|a: Addr| #[trigger] s.heap.contains_key(a),
         _ => false,
@@ -75,6 +86,23 @@ pub proof fn lemma_resolve_in_heap(s: DState, a: Addr, r: Route, c: Addr)
     if r.len() > 0 {
         let b = lemma_resolve_owner(s.heap, a, r, c);
         assert(s.heap.contains_key(s.heap[b].kids[r.last().1 as int].1));
+    }
+}
+
+/// The start of a route to an allocation of a well-formed heap is an
+/// allocation.
+pub proof fn lemma_resolve_in_heap_up(s: DState, a: Addr, r: Route, c: Addr)
+    requires
+        wf(s),
+        s.heap.contains_key(c),
+        resolve(s.heap, a, r) == Some(c),
+    ensures
+        s.heap.contains_key(a),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let b = lemma_resolve_owner(s.heap, a, r, c);
+        lemma_resolve_in_heap_up(s, a, r.drop_last(), b);
     }
 }
 
@@ -122,10 +150,14 @@ proof fn lemma_call_progress(s: DState, s1: DState, ps: Seq<(Ptr, bool)>, ret: O
         Some(r) => {
             if !no_result(s.heap, ps, ret) {
                 let a = ps[r.arg as int].0.addr;
-                let route = choose|route: Route| labels(route) == r.path && (#[trigger] resolve(h, a, route) is Some);
-                let c = resolve(h, a, route)->0;
+                let (anc, down, route) = choose|anc: Addr, down: Route, route: Route|
+                    #![trigger anchored(h, anc, down, a, r.up), resolve(h, anc, route)]
+                    anchored(h, anc, down, a, r.up) && labels(route) == labels(down) + r.path
+                        && (resolve(h, anc, route) is Some);
+                let c = resolve(h, anc, route)->0;
                 assert(live(s1, ps[r.arg as int].0));
-                lemma_resolve_in_heap(s1, a, route, c);
+                lemma_resolve_in_heap_up(s1, anc, down, a);
+                lemma_resolve_in_heap(s1, anc, route, c);
                 let s2 = DState { heap: h, vars: s1.vars.insert(r.dst, ptr_to(h, c)), next_stamp: n, ..s1 };
                 assert(call_result(s1, ps, ret, h, n, s2));
                 assert(call_step(s1, ps, ret, s2));
@@ -263,6 +295,54 @@ pub proof fn progress(s: DState, ss: SState, i: Instr)
             assert(call_result(s, ps, None, s.heap, s.next_stamp, s));
             assert(call_step(s, ps, None, s));
             assert(step(s, i, drop_local(s, x)));
+        },
+        Instr::CopyClo { cdst, csrc } => {
+            let s2 = DState {
+                clos: if s.clos.contains_key(csrc) {
+                    s.clos.insert(cdst, s.clos[csrc])
+                } else {
+                    s.clos.remove(cdst)
+                },
+                ..s
+            };
+            assert(step(s, i, s2));
+        },
+        Instr::CallClo { args, clos, ret } => {
+            let ps = hcall_ptrs(s, args, clos);
+            let pa = arg_ptrs(s, args);
+            let gc = cat_clos(ss.clos, clos);
+            let pc = cat_clos(s.clos, clos);
+            assert forall|k: int| 0 <= k < args.len() implies !#[trigger] dangling(s, args[k].0) by {
+                assert(ss.vars.contains_key(args[k].0));
+            }
+            lemma_clos_live(s, ss, clos);
+            lemma_args_ok_clos(s, ss, clos);
+            assert forall|k: int| 0 <= k < ps.len() implies live(s, #[trigger] ps[k].0) by {
+                if k < pa.len() {
+                    assert(ps[k] == pa[k]);
+                    assert(!dangling(s, args[k].0));
+                } else {
+                    assert(ps[k] == pc[k - pa.len()]);
+                    assert(ptr_ok(s, gc[k - pa.len()].0, pc[k - pa.len()].0));
+                }
+            }
+            assert(ret is Some ==> ret->0.arg < ps.len()) by {
+                lemma_args_ok_vars(s, ss, args);
+            }
+            lemma_call_progress(s, s, ps, ret);
+            if exists|s2: DState| call_step(s, ps, ret, s2) {
+                let s2 = choose|s2: DState| call_step(s, ps, ret, s2);
+                assert(step(s, i, s2));
+            }
+        },
+        Instr::BorrowPath { dst, x, path } => {
+            assert(s.locals.dom().contains(x));
+            if !aborts(s, i) {
+                let r = choose|r: Route| labels(r) == path && (#[trigger] resolve(s.heap, s.locals[x], r) is Some);
+                let res = resolve(s.heap, s.locals[x], r);
+                let s2 = DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s };
+                assert(step(s, i, s2));
+            }
         },
     }
 }

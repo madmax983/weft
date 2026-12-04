@@ -4,22 +4,23 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 
 | Crate | Content | Status |
 | --- | --- | --- |
-| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees) and B1m (a set of groups for each reference) proved (205 verified). See `borrowing/README.md`. |
-| `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved (122 verified). See `effects/README.md`. |
-| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle). | Proved (410 verified). See `link/README.md` for the gaps. |
+| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses) and B1m (a set of groups for each reference) proved (298 verified). See `borrowing/README.md`. |
+| `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved (168 verified). See `effects/README.md`. |
+| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, a set of groups for each reference). | Proved (950 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
 with the Datalog spec: the checker and the spec run on the same facts. So agreement
 cannot test the facts that sema emits. These facts are hypotheses of the link
 (`facts_ok`, `bound_before_use`). Only tests check them: the sema unit tests, the
 corpus diagnostics and the B6 lints that `crates/weft-check/tests/hypotheses.rs` runs.
-`ret_ok` (part of `facts_ok`) is false for an accepted program that uses the `in` form
-of ADR 0005. `bound_before_use` and `no_gen_kill` hold on each corpus function with no
+`ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
+returned reference at an ancestor of its argument, and for a mirror that passes the
+embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). `bound_before_use` and `no_gen_kill` hold on each corpus function with no
 expected error (the lints of `hypotheses.rs`), but no proof shows them. See
 `link/README.md`.
 
 The exec core that the checker runs is in `crates/weft-verified`. It is verified too
-(67 verified). See `crates/weft-verified/README.md` for the parts that the checker and
+(441 verified). See `crates/weft-verified/README.md` for the parts that the checker and
 the interpreter use.
 
 Run all proofs:
@@ -31,7 +32,7 @@ Run all proofs:
 ## The link crate
 
 `link/` includes the source files of `crates/weft-verified`, `borrowing/` and
-`effects/` with `#[path]`. It does not copy them. It proves three links:
+`effects/` with `#[path]`. It does not copy them. It proves these links:
 
 1. Places: for all places, if the B3 model kills a reference, rule 3 (the
    exec `invalidates`) invalidates it. For typed places without split steps,
@@ -46,6 +47,10 @@ Run all proofs:
 3. Lifecycle: each operation of `Continuation` and `Linear` is a step of the
    effects machine, with two differences for `multi` continuations. Each
    operation fails where the model step is an error.
+4. The effects fragment (L4): if the exec check `eff_check` accepts a mirror
+   of the effects fragment, the embedding of the mirror passes the effects
+   checker. Thus E1 to E5 and `no_stuck` hold for it. No code makes the
+   mirror from the facts yet.
 
 Run it with `link/verify.sh`. It runs `link/check-copies.sh` first.
 

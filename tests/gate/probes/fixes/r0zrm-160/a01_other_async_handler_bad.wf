@@ -1,0 +1,14 @@
+// Issue #160 part 1: a `handle Async` in an unrelated function must not
+// turn off the parameter seed of `k`. `h` pushes to `v` while `r` points
+// into `v`.
+fn other() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in { suspend() }
+}
+fn main() / async {
+    other()
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(h)
+}

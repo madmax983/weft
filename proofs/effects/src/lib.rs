@@ -3,6 +3,7 @@
 
 pub mod model;
 pub mod checker;
+pub mod line;
 pub mod scope;
 pub mod scope_steps;
 pub mod lexical;
@@ -11,5 +12,6 @@ pub mod own_steps;
 pub mod safety;
 pub mod progress;
 pub mod examples;
+pub mod dead_copy;
 pub mod made_site;
 pub mod per_op;

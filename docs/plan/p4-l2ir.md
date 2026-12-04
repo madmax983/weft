@@ -225,6 +225,26 @@ The reasons out of the fragment, by body:
 | two entries that reach one node | 8 (components) |
 | other | 6 |
 
+Gap 2 (the call result) as built: the `Ret` node of a call is now in the fragment
+(`EmbedInstr::CallRet` and `EmbedInstr::Ret`, `docs/ir.md` 9.1). Most of the 364 bodies of
+the row "a binding that is not in the fragment" have another statement (an `Rvalue` that
+is not a borrow or a copy), so they stay out. Result: 1569 of 2880 components and 3039 of
+4931 bodies (1429 closure or clause bodies, 795 with references); each one passes. The
+mutations: 377 false ends, 736 dropped uses and 101 dropped invalidations, each one found.
+The reasons now:
+
+| Reason | Bodies |
+| --- | --- |
+| a place that is not a group path | 488 |
+| a borrow that is not in the fragment | 414 |
+| a binding that is not in the fragment (not a borrow, a copy or a call result) | 379 |
+| a reference with more than one place (a join) | 370 |
+| a kill that is not a binding or the end of a version | 158 |
+| a result with no argument above it | 44 |
+| a change of a place with no reference to it | 34 |
+| two entries that reach one node | 8 (components) |
+| other | 6 |
+
 The proof of an island is modular, as for the parameters of a function: it
 holds for each run of the body that starts with live captured references in
 their groups. The maker gives that: its run node uses the captured
@@ -271,42 +291,58 @@ state that selects the start state of the checker. The single-group L2 stays as 
 `ex_join_multi_hypotheses` (the join meets each hypothesis of `thm_w0301_no_ub_m`).
 
 **The check (`ir_embed`).** `EmbedBody::groups` is `Vec<Vec<EmbedGroup>>`: the possible
-groups of each variable. `spec_group_ok`: the set of a `Borrow` has the group of the
-local; the set of a `Child` (or a `Copy`) has each group of the source with the label
-(or as it is). `spec_invalidates`: some group of a mutable argument is above some group
-of the variable (`spec_sets_below`), or some group has the root of a free
-(`spec_root_in`). The exec code: `has_group`, `all_in`, `sets_below`, `root_in`.
-`embed_link` maps the sets to B1 group sets (`embed_gset`) and proves the hypotheses
-of L2-multi; `thm_ir_w0301_no_ub` now takes a start state `ss0` with
-`sel(ss0, embed_ms0(b))` (each reference parameter in one of its groups).
+groups of each variable. `spec_group_ok`: the set of a `Borrow` or a `BorrowPath` has
+the group that it gives (`spec_has`); the set of a `Child` (or a `Copy`) has each group
+of the source with the label (or as it is). `spec_invalidates`: some group of a mutable
+argument is above some group of the variable (`spec_inv_set`, `spec_set_below`), or some
+group has the root of a free. A `CallRet` needs each group of the argument set to be at
+least `up` long (`spec_anchor_ok`), and the set of the `Ret` node has the group of each
+anchor plus the path (`spec_result_ok`). Each reference parameter has at least one group.
+The exec code: `has_group`, `all_in`, `set_below`, `inv_group`, `inv_set`, `anchor_ok`,
+`result_ok`, `params_ok`. `embed_link` maps the sets to B1 group sets (`embed_gset`,
+`embed_cgroups` for the captures of a closure value) and proves the hypotheses of
+L2-multi for all the instructions of the mirror. `thm_ir_w0301_no_ub` and
+`thm_ir_w0301_no_ub_checked` now take a start state `ss0` with `sel(ss0, embed_ms0(b))`
+(each reference parameter in one of its groups).
+
+**The model after the merge with main.** B1m and L2-multi have the instructions that main
+added to B1 and L2-clo: `BorrowPath`, `CopyClo`, `CallClo` (`hcall_sets`: the sets of the
+arguments and the captured sets of the closure arguments), and a call with a result. The
+result of a call anchors in each group of the argument set (`anchor_set`); `ret_ok_m`
+needs the call not to kill the anchor set. L2-multi is now L2-clo with sets: a map
+`g: Map<Var, Set<Group>>` and the captures `CSets`.
 
 **The glue.** `groups` gives each variable the group of each of its places. A
 binding statement binds the version whose set has each group of the instruction. A
-call argument is mutable if `mutates_at` names one of its places.
+call argument is mutable if `mutates_at` names one of its places; if only some of its
+places change, each variable below one of its groups must be invalidated there. The
+anchor of a call result is the common prefix of the argument groups. A join: the
+versions of a local that one node uses together are merged into one variable
+(`joined_versions`, a union of versions); the merge is out of the fragment if the checker
+facts of the merged variable do not pass (`accepts`, `embed_errors`).
 
-Result: 3034 of 4931 bodies in the fragment (was 2984), 1530 of 2880 components (was
-1525); 50 bodies with a reference with more than one place, and each body passes. The
-mutations: 348 false ends, 730 dropped uses, 82 dropped invalidations and 15 dropped
-groups of a binding (new: a group that a `Borrow`, `Child` or `Copy` gives, removed
-from a set with more than one group), each one found. The other 320 of the 370 bodies
-now stop at the next reason: a place that is not a group path (+179), a borrow that is
-not in the fragment (+73), a kill that is not a binding or the end of a version (+41),
-a binding that is not in the fragment (+25), and 2 others. A use of two versions of a
-local (a join) stops 2 bodies; this step does not add it (B1 has one variable for each
-use, so a use of two versions needs a copy into one variable on each edge into the join).
+Result: 3790 of 5008 bodies in the fragment, 1936 of 2910 components; 100 bodies with a
+reference with more than one place, and each body passes. 30 of 30 dropped groups of a
+binding found (a group that a `Borrow`, `BorrowPath`, `Child` or `Copy` gives, removed
+from a set with more than one group); the other mutations of the test are all found.
+`weft check --proof-coverage` on the corpus: 3628 of 5248 bodies and 1801 of 3158
+functions proved (main had 3539 and 1787), 0 disagreements; the ratchet in
+`crates/weft-check/tests/proof_coverage.rs` has the new numbers.
 
-| Reason | Bodies |
+| Reason (bodies out of the fragment) | Bodies |
 | --- | --- |
-| a place that is not a group path | 667 |
-| a borrow that is not in the fragment | 483 |
-| a binding that is not in the fragment | 389 |
-| a kill that is not a binding or the end of a version | 288 |
-| a change of a place with no reference to it | 64 |
-| two entries that reach one node | 8 (components) |
-| other | 6 |
+| a kill that is not a binding or the end of a version | 338 |
+| a place that is not a group path | 215 |
+| a binding that is not in the fragment | 212 |
+| a change of a place with no reference to it | 157 |
+| a borrow that is not in the fragment | 106 |
+| a result with no argument above it | 70 |
+| locals that differ at a join | 25 |
+| a closure value that captures a reference with more places | 9 |
+| a join of versions that the checker facts of the joined variable do not accept | 7 |
 
-Link 410 verified, borrowing 205, weft-verified 189. Mutation rows: borrowing `b1ma`,
-`b1mb`, `b1mc`; link `e6` to `e9` (and `e1` follows the new exec code).
+Link 950 verified, borrowing 298, weft-verified 460. Mutation rows: borrowing `b1ma`,
+`b1mb`, `b1mc`; link `e6` to `e9` (and `e1`, `e7` follow the new exec code).
 
 ## Limits
 
@@ -318,5 +354,110 @@ Link 410 verified, borrowing 205, weft-verified 189. Mutation rows: borrowing `b
   E5).
 - The other rules of `invalidated_at` (frees, wildcard places, lent places) are not in
   B1; a body with them is out of the fragment until P5.
-- `ret_ok` (a returned reference comes from an argument that the call does not kill)
-  stays a hypothesis: it is false for the `in` form (ADR 0005).
+- `ret_ok` (the anchor group of a returned reference is not killed by the call) is a
+  lemma for a mirror that passes the check (gap 2, `lemma_anchor_not_killed`); B1 anchors
+  the result at an ancestor of the argument, so the `in` form (ADR 0005) is covered. The
+  glue takes the root of the argument as the anchor; the check does not prove that the
+  callee resolves the result from there.
+
+## Part 3 as built (third step): fields and borrows of a path
+
+The largest reason out of the fragment was "a place that is not a group path"
+(488 bodies): a place with a field step that no element step follows (`world.entities`,
+`p.a`), a variant payload, or a field before a pair of steps. The second was "a borrow
+that is not in the fragment" (410 bodies): `&v[i]` of a local, `&*s`, `&(*env.k)` in a
+closure body, `&x.f[i]`.
+
+**Groups (B1 with the layout of B3).** The group of a place is its root and one label
+for each step into a child group: an unstable `Elem` (the elements of a collection) or
+an unstable `Deref` (a `Box`). The label names the segment of the place from the start
+of the parent group to that step (the inline steps and the step), with one label for
+each kind of segment in the component. An inline step (a field, an element of an array,
+a variant payload) adds no label. A wildcard step and a side of a split stay out of the
+fragment.
+
+The proof of this view is `proofs/borrowing/src/erase.rs`. B3 (`layout.rs`) has
+interior pointers (an allocation and an inline path) and places with inline steps. The
+B1 view of a B3 program erases the inline path of each pointer: `Field` and `Variant`
+are a `Copy`, `Read` and `Write` are a `Call` with an immutable or a mutable argument.
+`lemma_erase_step`: each B3 step is a B1 step of the erased instruction (the B3 footprint
+of a callee is inside the B1 footprint). `layout_cfg_no_uaf`: if the B1 checker accepts
+the erased CFG, no run of the B3 CFG goes through a pointer whose allocation is gone.
+So the B1 CFG theorem holds for B3 places, for the use after free. Type confusion (a
+read through a variant that is not active) is outside the B1 view:
+`erase_examples.rs` has such a run, which the B1 checker of the erased CFG accepts. The
+B3 rule (`Variant` is unstable) rejects it, and the Weft facts follow the B3 rule
+(`unstable(P)` for a variant step), so the checker kills more than B1 there, which the
+check allows.
+
+**Borrows of a path.** B1 has `Instr::BorrowPath { dst, x, path }` (`model.rs`,
+`soundness.rs`, `progress.rs`, `path_examples.rs`): `dst = &x.p` through the child
+groups `path` with runtime-chosen indices, a safe abort when no element is there. The
+mirror has `EmbedInstr::BorrowPath` (spec, exec and the tests of `ir_embed`; `embed`
+maps it to the B1 instruction, and `instr_groups_ok_l` and `locals_ok` have it). The
+glue gives each borrow its instruction from the steps of the borrowed place, after
+`through_captures` maps `(*env.k)` in a closure body to the captured variable of the
+maker (a `ByMove` capture of a reference, or a `ByRef` capture):
+
+| IR statement | Steps into child groups | Mirror |
+| --- | --- | --- |
+| `dst = &x.p`, `x` a local | none (`&x`, `&x.f`) | `Borrow` |
+| `dst = &x.p`, `x` a local | one or more (`&v[i]`, `&x.f[i]`) | `BorrowPath` |
+| `dst = &(*s).p` | none (`&*s`, `&(*s).f`, `&(*s).V`) | `Copy` |
+| `dst = &(*s).p` | one (`&(*s)[i]`, `&(*s).f.g[i]`) | `Child` |
+
+The place of the bound variable must be the place of the source plus the steps of the
+projections, and the groups must fit, or the binding is not in the fragment. A call
+with a mutable argument at an inline part (a field) whose group is above the group of
+a reference into another part is out of the fragment ("a change of a part above a
+reference into another part"): B1 changes the whole allocation, and the checker
+compares the places. No body of the corpus has it.
+
+Result (`crates/weft-check/tests/embed.rs`):
+
+| | Before | After |
+| --- | --- | --- |
+| components with each body in the fragment | 1525 of 2880 | 1712 of 2880 |
+| bodies in the fragment | 2984 of 4931 | 3364 of 4931 |
+| closure or clause bodies in it | 1422 | 1632 |
+| bodies with references | 740 | 1120 |
+| false ends found | 326 of 326 | 513 of 513 |
+| dropped uses found | 681 of 681 | 1057 of 1057 |
+| dropped invalidations found | 72 of 72 | 196 of 196 |
+| bent paths of a `BorrowPath` found | — | 78 of 78 |
+
+Each body in the fragment passes `embed_errors`. The first three reasons below were
+behind the place reasons before, so they grew.
+
+After the merge with main (P5 part 3 and gap 2; the corpus has 2905 components and 5006
+bodies), main alone gives 1555 of 2905 components and 3030 of 5006 bodies. With this
+step:
+
+| | Count |
+| --- | --- |
+| components with each body in the fragment | 1760 of 2905 |
+| bodies in the fragment | 3445 of 5006 |
+| closure or clause bodies in it | 1663 |
+| bodies with references | 1214 |
+| false ends found | 581 of 581 |
+| dropped uses found | 1148 of 1148 |
+| dropped invalidations found | 512 of 512 |
+| bent paths of a `BorrowPath` found | 92 of 92 |
+| kept freed locals found | 2382 of 2382 |
+
+The reasons out of the fragment, by body, after the merge:
+
+| Reason | Bodies |
+| --- | --- |
+| a binding that is not in the fragment | 528 |
+| a reference with more than one place (a join) | 373 |
+| a kill that is not a binding or the end of a version | 262 |
+| a change of a place with no reference to it | 118 |
+| a place that is not a group path (a wildcard, a side of a split) | 104 |
+| a borrow that is not in the fragment (`&r` of a reference local, `&v[]`, a field of a struct that holds a reference) | 75 |
+| a result with no argument above it | 64 |
+| locals that differ at a join | 25 |
+| other | 12 (+ 8 components: two entries that reach one node) |
+
+Borrowing 217 verified (`b1pa`, `b3c`, `b3d`), link 419 (`p1`, `p2`), weft-verified
+195.

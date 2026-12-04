@@ -5,14 +5,14 @@
 //! before it ends.
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope_steps::*;
-use crate::safety::*;
+use super::model::*;
+use super::checker::*;
+use super::scope_steps::*;
+use super::safety::*;
 
 verus! {
 
-/// A map with an entry has a slot that holds its newest resource.
+/// A map with an entry has a highest slot.
 pub proof fn lemma_max_slot_exists(m: Map<Slot, ResId>) -> (sl: Slot)
     requires
         nonempty(m),
@@ -26,16 +26,16 @@ pub proof fn lemma_max_slot_exists(m: Map<Slot, ResId>) -> (sl: Slot)
     vstd::set::lemma_set_remove_len(m.dom(), sl0);
     if nonempty(m2) {
         let sl1 = lemma_max_slot_exists(m2);
-        assert(m2[sl1] == m[sl1]);
-        if m[sl0] <= m[sl1] {
-            assert forall|sl2: Slot| #[trigger] m.contains_key(sl2) implies m[sl2] <= m[sl1] by {
+        assert(m.contains_key(sl1));
+        if sl0 <= sl1 {
+            assert forall|sl2: Slot| #[trigger] m.contains_key(sl2) implies sl2 <= sl1 by {
                 if sl2 != sl0 {
                     assert(m2.contains_key(sl2));
                 }
             }
             sl1
         } else {
-            assert forall|sl2: Slot| #[trigger] m.contains_key(sl2) implies m[sl2] <= m[sl0] by {
+            assert forall|sl2: Slot| #[trigger] m.contains_key(sl2) implies sl2 <= sl0 by {
                 if sl2 != sl0 {
                     assert(m2.contains_key(sl2));
                 }
@@ -43,7 +43,7 @@ pub proof fn lemma_max_slot_exists(m: Map<Slot, ResId>) -> (sl: Slot)
             sl0
         }
     } else {
-        assert forall|sl2: Slot| #[trigger] m.contains_key(sl2) implies m[sl2] <= m[sl0] by {
+        assert forall|sl2: Slot| #[trigger] m.contains_key(sl2) implies sl2 <= sl0 by {
             if sl2 != sl0 {
                 assert(m2.contains_key(sl2));
             }
@@ -95,9 +95,9 @@ pub proof fn progress(prog: Prog, s: State)
                 assert(step_consume(prog, s, do_consume(s, slot)));
                 assert(step(prog, s, do_consume(s, slot)));
             },
-            Instr::Call { block, caps } => {
-                assert(step_call(prog, s, do_call(prog, s, block, caps)));
-                assert(step(prog, s, do_call(prog, s, block, caps)));
+            Instr::Call { block, caps, moves } => {
+                assert(step_call(prog, s, do_call(prog, s, block, caps, moves)));
+                assert(step(prog, s, do_call(prog, s, block, caps, moves)));
             },
             Instr::Handle { eff, clauses, body } => {
                 assert(step_handle(prog, s, do_handle(prog, s, eff, clauses, body)));
@@ -128,6 +128,12 @@ pub proof fn progress(prog: Prog, s: State)
             Instr::Return => {
                 assert(step_return(prog, s, do_return(s)));
                 assert(step(prog, s, do_return(s)));
+            },
+            Instr::Goto { targets } => {
+                assert(targets.len() > 0);
+                let s2 = do_goto(s, targets[0]);
+                assert(step_goto(prog, s, s2));
+                assert(step(prog, s, s2));
             },
         }
     }

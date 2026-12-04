@@ -1,0 +1,536 @@
+//! # L4: the mirror of the effects fragment and the effects checker
+//!
+//! `crates/weft-verified/src/eff_embed.rs` has a mirror of the effects
+//! fragment of a program (`VProg`, the view of `EffProg`) and the exec check
+//! `eff_check`. If it returns `Ok`, `spec_eff_ok` holds. This file embeds the
+//! view in the effects model (`embed_eff`) and proves:
+//!
+//! * `lemma_eff_check`: `spec_eff_ok(p)` gives `check(embed_eff(p))`. The
+//!   annotation of each block is `e_ann`, built from the annotation of the
+//!   mirror.
+//! * `thm_eff_sound`: thus no execution of the embedding reaches an error
+//!   state, and each state of it is final or has a next state (the
+//!   theorems `soundness` and `no_stuck` of `proofs/effects`). The other
+//!   theorems E2, E3 and E5 need only `check`, so they hold too.
+//!
+//! The embedding of a block with nodes `0 .. n` (one instruction each):
+//!
+//! ```text
+//!   pc 0        goto 1                  (an edge can drop `k`)
+//!   pc 2i + 1   the instruction of node i
+//!   pc 2i + 2   goto (2j + 1 for each successor j of node i)
+//!               (goto 2i + 1 for a `return` node: dead code)
+//!   pc 2n + 1   return                  (dead code: the model needs it last)
+//! ```
+//!
+//! The annotation: `entry` at pc 0, the state of node `i` at pc `2i + 1`,
+//! `post` of it at pc `2i + 2`, and a state with no linear value at
+//! pc `2n + 1`. A slot of the mirror holds `None` or the `on abort` flag;
+//! `e_lin` is its map.
+//!
+//! Limits: the theorem is about the mirror. The glue that makes the mirror
+//! from the facts of a Weft program (`lin` from `live_linear`, `k` from
+//! `moved` of the continuation) is not here and is not verified.
+
+use vstd::prelude::*;
+use crate::eff_embed::*;
+use crate::effects::model::*;
+use crate::effects::checker::*;
+use crate::effects::own::{lemma_remove_all, lemma_seq_map};
+use crate::effects::safety::soundness;
+use crate::effects::progress::no_stuck;
+
+verus! {
+
+// ---------------------------------------------------------------------------
+// The embedding
+// ---------------------------------------------------------------------------
+
+/// The mode of an operation of the mirror.
+pub open spec fn mode_of(multi: bool) -> Mode {
+    if multi {
+        Mode::Multi
+    } else {
+        Mode::Once
+    }
+}
+
+/// The mode of the continuation of a block of the mirror.
+pub open spec fn e_kmode(k: Option<bool>) -> Option<Mode> {
+    match k {
+        Some(m) => Some(mode_of(m)),
+        None => None,
+    }
+}
+
+/// The signature of a block of the mirror.
+pub open spec fn e_sig(s: VSig) -> Sig {
+    Sig { caps: s.caps, rets: s.rets, kmode: e_kmode(s.kmode), lins: s.lins }
+}
+
+/// The model instruction of a node.
+pub open spec fn e_instr(i: VInstr) -> Instr {
+    match i {
+        VInstr::Acquire { slot, on_abort } => Instr::Acquire { slot, on_abort },
+        VInstr::Consume { slot } => Instr::Consume { slot },
+        VInstr::Call { block, caps, moves } => Instr::Call { block, caps, moves },
+        VInstr::Handle { eff, clauses, body } => Instr::Handle { eff, clauses, body },
+        VInstr::Perform { cap, op } => Instr::Perform { cap, op },
+        VInstr::Resume => Instr::Resume,
+        VInstr::Return => Instr::Return,
+    }
+}
+
+/// The targets of the `goto` after node `n`.
+pub open spec fn e_targets(nd: VNode, n: int) -> Seq<nat> {
+    if nd.instr is Return {
+        seq![(2 * n + 1) as nat]
+    } else {
+        nd.succ.map_values(|m: nat| (2 * m + 1) as nat)
+    }
+}
+
+/// The model code of a block.
+pub open spec fn e_code(b: VBlock) -> Seq<Instr> {
+    let nn = b.nodes.len() as int;
+    Seq::new(
+        (2 * nn + 2) as nat,
+        |pc: int|
+            if pc == 0 {
+                Instr::Goto { targets: seq![1nat] }
+            } else if pc == 2 * nn + 1 {
+                Instr::Return
+            } else if pc % 2 == 1 {
+                e_instr(b.nodes[(pc - 1) / 2].instr)
+            } else {
+                Instr::Goto { targets: e_targets(b.nodes[(pc - 2) / 2], (pc - 2) / 2) }
+            },
+    )
+}
+
+/// The model block of a block of the mirror.
+pub open spec fn e_block(b: VBlock) -> Block {
+    Block { sig: e_sig(b.sig), code: e_code(b) }
+}
+
+/// The model program of the mirror.
+pub open spec fn embed_eff(p: VProg) -> Prog {
+    Prog {
+        effs: Map::new(Set::<nat>::range(0, p.effs.len()), |e: nat| p.effs[e as int].map_values(|m: bool| mode_of(m))),
+        blocks: Map::new(Set::<nat>::range(0, p.blocks.len()), |b: nat| e_block(p.blocks[b as int])),
+        main: p.main,
+    }
+}
+
+/// The map of the live slots of the mirror.
+pub open spec fn e_lin(lin: Seq<Option<bool>>) -> Map<Slot, bool> {
+    Map::new(Set::<nat>::range(0, lin.len()).filter(|s: nat| v_live(lin, s)), |s: nat| lin[s as int]->Some_0)
+}
+
+/// The checker state of an annotation of the mirror.
+pub open spec fn e_ss(a: VAnn) -> SS {
+    SS { env: a.env, lin: e_lin(a.lin), k: a.k }
+}
+
+/// The annotation of the model code of block `b`.
+pub open spec fn e_ann(p: VProg, b: VBlock) -> Seq<SS> {
+    let nn = b.nodes.len() as int;
+    Seq::new(
+        (2 * nn + 2) as nat,
+        |pc: int|
+            if pc == 0 {
+                entry(e_sig(b.sig))
+            } else if pc == 2 * nn + 1 {
+                SS { env: b.sig.caps, lin: Map::empty(), k: false }
+            } else if pc % 2 == 1 {
+                e_ss(b.nodes[(pc - 1) / 2].ann)
+            } else {
+                post(
+                    embed_eff(p),
+                    e_sig(b.sig),
+                    e_ss(b.nodes[(pc - 2) / 2].ann),
+                    e_instr(b.nodes[(pc - 2) / 2].instr),
+                )
+            },
+    )
+}
+
+/// The annotation of the model for each block.
+pub open spec fn e_anns(p: VProg) -> Map<BlockId, Seq<SS>> {
+    Map::new(Set::<nat>::range(0, p.blocks.len()), |b: nat| e_ann(p, p.blocks[b as int]))
+}
+
+// ---------------------------------------------------------------------------
+// The rules, one by one
+// ---------------------------------------------------------------------------
+
+/// The modes of the effects are the same.
+pub proof fn lemma_has_mode(p: VProg, e: nat, m: bool)
+    ensures
+        has_mode(embed_eff(p), e, mode_of(m)) == v_has_mode(p, e, m),
+{
+    let pr = embed_eff(p);
+    if v_has_mode(p, e, m) {
+        let o = choose|o: int| 0 <= o < p.effs[e as int].len() && #[trigger] p.effs[e as int][o] == m;
+        assert(pr.effs[e][o] == mode_of(m));
+    }
+    if has_mode(pr, e, mode_of(m)) {
+        let o = choose|o: int| 0 <= o < pr.effs[e].len() && #[trigger] pr.effs[e][o] == mode_of(m);
+        assert(mode_of(p.effs[e as int][o]) == mode_of(m));
+        assert(p.effs[e as int][o] == m);
+    }
+}
+
+/// `any_mode` is the same.
+pub proof fn lemma_any_mode(p: VProg, es: Seq<nat>, m: bool)
+    ensures
+        any_mode(embed_eff(p), es, mode_of(m)) == v_any_mode(p, es, m),
+{
+    let pr = embed_eff(p);
+    if v_any_mode(p, es, m) {
+        let j = choose|j: int| 0 <= j < es.len() && #[trigger] v_has_mode(p, es[j], m);
+        lemma_has_mode(p, es[j], m);
+        assert(has_mode(pr, es[j], mode_of(m)));
+    }
+    if any_mode(pr, es, mode_of(m)) {
+        let j = choose|j: int| 0 <= j < es.len() && #[trigger] has_mode(pr, es[j], mode_of(m));
+        lemma_has_mode(p, es[j], m);
+        assert(v_has_mode(p, es[j], m));
+    }
+}
+
+/// The suspension rules of the mirror give the rules of the model.
+pub proof fn lemma_susp(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>)
+    requires
+        v_susp_ok(p, sig, after, ups),
+    ensures
+        susp_ok(embed_eff(p), e_sig(sig), e_ss(after), ups),
+{
+    lemma_any_mode(p, ups, false);
+    lemma_any_mode(p, ups, true);
+    let ss = e_ss(after);
+    if v_any_mode(p, ups, false) {
+        assert forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) implies ss.lin[sl] by {
+            assert(after.lin[sl as int] != Some(false));
+        }
+    }
+    if v_any_mode(p, ups, true) {
+        assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
+            if sl < after.lin.len() {
+                assert(after.lin[sl as int] is None);
+            }
+        }
+    }
+}
+
+/// The state after an instruction is the same.
+pub proof fn lemma_post(p: VProg, sig: VSig, a: VAnn, i: VInstr)
+    requires
+        v_instr_ok(p, sig, a, i),
+    ensures
+        e_ss(v_post(p, sig, a, i)) == post(embed_eff(p), e_sig(sig), e_ss(a), e_instr(i)),
+{
+    let pr = embed_eff(p);
+    let x = e_ss(v_post(p, sig, a, i));
+    let y = post(pr, e_sig(sig), e_ss(a), e_instr(i));
+    match i {
+        VInstr::Acquire { slot, on_abort } => {
+            assert(x.lin =~= y.lin);
+        },
+        VInstr::Consume { slot } => {
+            assert(x.lin =~= y.lin);
+        },
+        VInstr::Call { block, caps, moves } => {
+            assert(pr.blocks[block].sig.rets == p.blocks[block as int].sig.rets);
+            assert(x.env =~= y.env);
+            lemma_remove_all(e_lin(a.lin), moves);
+            let rl = v_remove_moves(a.lin, moves);
+            assert forall|sl: Slot| #[trigger] x.lin.contains_key(sl) == y.lin.contains_key(sl) by {
+                if sl < a.lin.len() {
+                    assert(rl[sl as int] == if moves.contains(sl) {
+                        None
+                    } else {
+                        a.lin[sl as int]
+                    });
+                }
+            }
+            assert forall|sl: Slot| #[trigger] x.lin.contains_key(sl) implies x.lin[sl] == y.lin[sl] by {
+                assert(rl[sl as int] == a.lin[sl as int]);
+            }
+            assert(x.lin =~= y.lin);
+        },
+        VInstr::Handle { eff, clauses, body } => {
+            assert(pr.blocks[body].sig.rets == p.blocks[body as int].sig.rets);
+            assert(x.env =~= y.env);
+        },
+        _ => {},
+    }
+}
+
+/// The rules of an instruction of the mirror give the rules of the model.
+pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
+    requires
+        v_instr_ok(p, sig, a, i),
+    ensures
+        instr_ok(embed_eff(p), e_sig(sig), e_ss(a), e_instr(i)),
+{
+    let pr = embed_eff(p);
+    let ss = e_ss(a);
+    lemma_post(p, sig, a, i);
+    match i {
+        VInstr::Acquire { slot, .. } => {},
+        VInstr::Consume { slot } => {},
+        VInstr::Call { block, caps, moves } => {
+            let cs = p.blocks[block as int].sig;
+            assert(pr.blocks[block].sig == e_sig(cs));
+            lemma_susp(p, sig, v_post(p, sig, a, i), cs.caps);
+            assert forall|j: int| 0 <= j < moves.len() implies ss.lin.contains_key(#[trigger] moves[j])
+                && ss.lin[moves[j]] == pr.blocks[block].sig.lins[j] by {
+                assert(v_live(a.lin, moves[j]));
+            }
+        },
+        VInstr::Handle { eff, clauses, body } => {
+            let bs = p.blocks[body as int].sig;
+            assert(pr.blocks[body].sig == e_sig(bs));
+            lemma_susp(p, sig, v_post(p, sig, a, i), a.env);
+            assert forall|o: int| 0 <= o < clauses.len() implies pr.blocks.contains_key(#[trigger] clauses[o])
+                && pr.blocks[clauses[o]].sig == (Sig {
+                caps: ss.env,
+                rets: Seq::empty(),
+                kmode: Some(pr.effs[eff][o]),
+                lins: Seq::empty(),
+            }) by {
+                assert(v_clause_ok(p, a.env, eff, clauses[o], o));
+                let cs = p.blocks[clauses[o] as int].sig;
+                assert(cs.rets =~= Seq::<nat>::empty());
+                assert(cs.lins =~= Seq::<bool>::empty());
+                assert(pr.effs[eff][o] == mode_of(p.effs[eff as int][o]));
+            }
+        },
+        VInstr::Perform { cap, op } => {
+            let e = a.env[cap as int];
+            assert(pr.effs[e][op as int] == mode_of(p.effs[e as int][op as int]));
+            if p.effs[e as int][op as int] {
+                assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
+                    if sl < a.lin.len() {
+                        assert(a.lin[sl as int] is None);
+                    }
+                }
+            } else {
+                assert forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) implies ss.lin[sl] by {
+                    assert(a.lin[sl as int] != Some(false));
+                }
+            }
+        },
+        VInstr::Resume => {
+            lemma_susp(p, sig, v_post(p, sig, a, i), a.env);
+        },
+        VInstr::Return => {
+            assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
+                if sl < a.lin.len() {
+                    assert(a.lin[sl as int] is None);
+                }
+            }
+        },
+    }
+}
+
+/// An edge of the mirror is an edge of the model.
+pub proof fn lemma_flows(a: VAnn, b: VAnn)
+    requires
+        v_flows(a, b),
+    ensures
+        flows(e_ss(a), e_ss(b)),
+{
+}
+
+/// The entry state is the same.
+pub proof fn lemma_entry(b: VBlock)
+    requires
+        b.sig.lins.len() <= b.nslots,
+    ensures
+        e_ss(v_entry(b)) == entry(e_sig(b.sig)),
+{
+    lemma_seq_map(b.sig.lins);
+    let l = e_lin(v_entry(b).lin);
+    assert forall|s: Slot| #[trigger] l.contains_key(s) == seq_map(b.sig.lins).contains_key(s) by {}
+    assert(l =~= seq_map(b.sig.lins));
+}
+
+/// The pc of the model code: the entry, a node, the `goto` after a node, or the last `return`.
+pub proof fn lemma_pc(nn: int, pc: int)
+    requires
+        0 < pc < 2 * nn + 1,
+    ensures
+        pc % 2 == 1 ==> pc == 2 * ((pc - 1) / 2) + 1 && 0 <= (pc - 1) / 2 < nn,
+        pc % 2 != 1 ==> pc == 2 * ((pc - 2) / 2) + 2 && 0 <= (pc - 2) / 2 < nn,
+{
+}
+
+/// The code at the pcs of node `n`.
+pub proof fn lemma_code_at(b: VBlock, n: int)
+    requires
+        0 <= n < b.nodes.len(),
+    ensures
+        e_code(b)[2 * n + 1] == e_instr(b.nodes[n].instr),
+        e_code(b)[2 * n + 2] == (Instr::Goto { targets: e_targets(b.nodes[n], n) }),
+        e_code(b).len() == 2 * b.nodes.len() + 2,
+{
+    assert((2 * n + 1) % 2 == 1);
+    assert((2 * n + 1 - 1) / 2 == n);
+    assert((2 * n + 2) % 2 == 0);
+    assert((2 * n + 2 - 2) / 2 == n);
+}
+
+/// The annotation at the pcs of node `n`.
+pub proof fn lemma_ann_at(p: VProg, b: VBlock, n: int)
+    requires
+        0 <= n < b.nodes.len(),
+    ensures
+        e_ann(p, b)[2 * n + 1] == e_ss(b.nodes[n].ann),
+        e_ann(p, b)[2 * n + 2] == post(embed_eff(p), e_sig(b.sig), e_ss(b.nodes[n].ann), e_instr(b.nodes[n].instr)),
+        e_ann(p, b).len() == 2 * b.nodes.len() + 2,
+{
+    assert((2 * n + 1) % 2 == 1);
+    assert((2 * n + 1 - 1) / 2 == n);
+    assert((2 * n + 2) % 2 == 0);
+    assert((2 * n + 2 - 2) / 2 == n);
+}
+
+/// The annotation `e_ann` keeps the rules of the model for block `bi`.
+pub proof fn lemma_ann_ok(p: VProg, bi: nat)
+    requires
+        spec_eff_ok(p),
+        bi < p.blocks.len(),
+    ensures
+        ann_ok(embed_eff(p), bi, e_ann(p, p.blocks[bi as int])),
+{
+    let pr = embed_eff(p);
+    let b = p.blocks[bi as int];
+    let blk = pr.blocks[bi];
+    let a = e_ann(p, b);
+    let nn = b.nodes.len() as int;
+    assert(v_block_ok(p, b));
+    assert(blk == e_block(b));
+    assert(a.len() == blk.code.len());
+    assert forall|pc: int| 0 <= pc < a.len() implies #[trigger] instr_ok(pr, blk.sig, a[pc], blk.code[pc]) by {
+        if pc == 0 {
+        } else if pc == 2 * nn + 1 {
+        } else {
+            lemma_pc(nn, pc);
+            if pc % 2 == 1 {
+                let n = (pc - 1) / 2;
+                lemma_code_at(b, n);
+                lemma_ann_at(p, b, n);
+                assert(v_node_ok(p, b, n));
+                lemma_instr(p, b.sig, b.nodes[n].ann, b.nodes[n].instr);
+            } else {
+                let n = (pc - 2) / 2;
+                lemma_code_at(b, n);
+                lemma_ann_at(p, b, n);
+                assert(v_node_ok(p, b, n));
+            }
+        }
+    }
+    assert forall|pc: int|
+        0 <= pc < a.len() - 1 && !(blk.code[pc] is Goto) implies #[trigger] a[pc + 1] == post(
+        pr,
+        blk.sig,
+        a[pc],
+        blk.code[pc],
+    ) by {
+        lemma_pc(nn, pc);
+        if pc % 2 == 1 {
+            let n = (pc - 1) / 2;
+            lemma_code_at(b, n);
+            lemma_ann_at(p, b, n);
+        } else {
+            let n = (pc - 2) / 2;
+            lemma_code_at(b, n);
+        }
+    }
+    assert forall|pc: int, i: int|
+        0 <= pc < a.len() && blk.code[pc] is Goto && 0 <= i < blk.code[pc]->Goto_targets.len() implies #[trigger] blk.code[pc]->Goto_targets[i]
+        < a.len() && flows(a[pc], a[blk.code[pc]->Goto_targets[i] as int]) by {
+        if pc == 0 {
+            lemma_ann_at(p, b, 0);
+            lemma_entry(b);
+            lemma_flows(v_entry(b), b.nodes[0].ann);
+        } else if pc == 2 * nn + 1 {
+        } else {
+            lemma_pc(nn, pc);
+            if pc % 2 == 1 {
+                let n = (pc - 1) / 2;
+                lemma_code_at(b, n);
+            } else {
+                let n = (pc - 2) / 2;
+                let nd = b.nodes[n];
+                lemma_code_at(b, n);
+                lemma_ann_at(p, b, n);
+                assert(v_node_ok(p, b, n));
+                if nd.instr is Return {
+                    assert(post(pr, blk.sig, e_ss(nd.ann), e_instr(nd.instr)) == e_ss(nd.ann));
+                } else {
+                    let m = nd.succ[i] as int;
+                    assert(blk.code[pc]->Goto_targets[i] == 2 * m + 1);
+                    lemma_ann_at(p, b, m);
+                    lemma_post(p, b.sig, nd.ann, nd.instr);
+                    lemma_flows(v_post(p, b.sig, nd.ann, nd.instr), b.nodes[m].ann);
+                }
+            }
+        }
+    }
+}
+
+/// **L4.** A mirror that keeps the rules embeds as a program that the
+/// effects checker accepts.
+pub proof fn lemma_eff_check(p: VProg)
+    requires
+        spec_eff_ok(p),
+    ensures
+        check(embed_eff(p)),
+{
+    let pr = embed_eff(p);
+    let anns = e_anns(p);
+    assert forall|b: BlockId| #[trigger] pr.blocks.contains_key(b) implies anns.contains_key(b) && ann_ok(
+        pr,
+        b,
+        anns[b],
+    ) by {
+        lemma_ann_ok(p, b);
+    }
+    assert(anns_ok(pr, anns));
+    let the = the_anns(pr);
+    assert(anns_ok(pr, the));
+    let ms = p.blocks[p.main as int].sig;
+    assert(ms.caps =~= Seq::<nat>::empty());
+    assert(ms.rets =~= Seq::<nat>::empty());
+    assert(ms.lins =~= Seq::<bool>::empty());
+    assert forall|b: BlockId| pr.blocks.contains_key(b) implies #[trigger] block_ok(pr, b) by {
+        let vb = p.blocks[b as int];
+        assert(v_block_ok(p, vb));
+        let nn = vb.nodes.len() as int;
+        assert(pr.blocks[b].code[2 * nn + 1] is Return);
+    }
+}
+
+/// **L4 soundness.** No execution of the embedding of a mirror that keeps
+/// the rules reaches an error state, and each state of it is final or has a
+/// next state.
+pub proof fn thm_eff_sound(p: VProg, tr: Seq<State>)
+    requires
+        spec_eff_ok(p),
+        is_trace(embed_eff(p), tr),
+        tr[0] == init(embed_eff(p)),
+    ensures
+        forall|i: int| 0 <= i < tr.len() ==> !#[trigger] error(embed_eff(p), tr[i]),
+        forall|i: int|
+            #![trigger tr[i]]
+            0 <= i < tr.len() ==> final_state(tr[i]) || exists|s2: State| #[trigger] step(embed_eff(p), tr[i], s2),
+{
+    lemma_eff_check(p);
+    soundness(embed_eff(p), tr);
+    no_stuck(embed_eff(p), tr);
+}
+
+} // verus!
