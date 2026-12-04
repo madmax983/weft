@@ -239,7 +239,7 @@ pub open spec fn facts_ok(cfg: Cfg, ss0: SState, g: Map<Var, Group>) -> bool {
     &&& cfg_wf(cfg)
     &&& forall|n: int| 0 <= n < cfg.len() ==> #[trigger] instr_groups_ok(cfg[n].instr, g)
     &&& forall|v: Var| #[trigger] g.contains_key(v) ==> fits(g[v].path)
-    &&& forall|n: int| 0 <= n < cfg.len() && #[trigger] cfg[n].instr is Borrow ==> ss0.locals.contains(cfg[n].instr->x)
+    &&& forall|n: int| 0 <= n < cfg.len() && #[trigger] cfg[n].instr is Borrow ==> ss0.locals.contains(cfg[n].instr->Borrow_x)
 }
 
 /// W0301 accepts the CFG: no node uses a reference in the fixpoint.

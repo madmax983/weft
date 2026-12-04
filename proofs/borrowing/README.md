@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 169 verified, 0 errors     (about 22 s)
+verification results:: 183 verified, 0 errors     (about 25 s)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -22,6 +22,7 @@ No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases
 | B1. Branches and loops (CFG) | proved | `cfg_soundness`, `cfg_soundness_from_start` | `cfg.rs` |
 | B2. Captured references (closures, handlers, continuations) | proved | covered by all theorems; `lemma_perform_is_call` | `model.rs`, `closures.rs` |
 | B5. Progress | proved | `progress`, `progress_trace`, `cfg_progress` | `progress.rs` |
+| B1+. Locals that start and end (`Alloc`, `Free`) | proved | covered by all theorems except B4; `lemma_preserve_free`, `lemma_preserve_alloc` | `model.rs`, `soundness.rs`, `free_examples.rs` |
 | B3. Inline layout | proved, in a separate refined model | `layout_soundness`, `layout_soundness_from_start` | `layout.rs`, `layout_proof.rs` |
 | B4. Task separation | proved | `task_soundness` | `tasks.rs` |
 
@@ -105,6 +106,31 @@ pub proof fn cfg_soundness(cfg: Cfg, ss0: SState, ann: Seq<SState>, path: Seq<na
   state that is `sub_state` of both inputs. So the fixpoint of the intersection join meets
   `cfg_check`, and so does any smaller annotation.
 * `lemma_linear_cfg_check`: `check(ss0, prog)` gives `cfg_check` on the straight-line CFG.
+
+### B1+ (`Alloc` and `Free`; track P stage P5)
+
+`Instr` has two more instructions:
+
+* `Alloc { x }`: local `x` gets a new allocation at a free address, with the next stamp
+  and no kids (a `Live` of a local, a local of a loop body that starts again). The
+  checker needs `x` not in `ss.locals`, and adds it. With no free address, `Alloc`
+  aborts safely (out of memory, `aborts`).
+* `Free { x }`: local `x` ends (a `Dead`, a move of the owner). The step is the effect
+  of a callee that gets the root of `x` as a mutable argument (it can free anything
+  below the root), then the root allocation and `x` go away (`drop_local`). The real
+  free is one of these runs. The checker needs `x` in `ss.locals`; `post_free`
+  removes `x` and kills each reference and each closure value with a group of root
+  `x`, the root group too.
+
+`lemma_preserve_free` reuses the frame lemma of a call (`lemma_preserve_call_ptrs`),
+then `lemma_ptr_ok_drop`: a route from another root never passes the root of `x`, as no
+allocation owns it. `lemma_preserve_alloc`: routes from the old allocations do not
+reach the new address. All theorems keep their statements. B4 (`task_soundness`) needs
+`no_frees(p0)` and `no_frees(p1)`: the two tasks share the locals.
+`free_examples.rs` has the vacuity guards: an accepted program that frees a local and
+borrows it again after an `Alloc`, a rejected use after a free, a run of the rejected
+program with UB, and a run of the accepted one that meets each hypothesis of
+`soundness`.
 
 ### B2 (`closures.rs`)
 
@@ -266,15 +292,17 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 165 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 167 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 166 verified, 3 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` and `cfg_progress` fail |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 168 verified, 1 error: `progress` fails (no step, no abort) |
-| `b5b` | B5 | `aborts` has no `Child` case | 166 verified, 3 errors: `progress` fails; `cfg_progress` and `example_progress_abort` fail |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 167 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 167 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 168 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
-| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 168 verified, 1 error: `task_soundness` fails |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 179 verified, 4 errors: `lemma_ptr_not_below` fails; the base, B1 and B2 examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`) |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 181 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 181 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 182 verified, 1 error: `progress` fails (no step, no abort) |
+| `b5b` | B5 | `aborts` has no `Child` case | 181 verified, 2 errors: `progress` fails; `example_progress_abort` fails |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 181 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 181 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 182 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
+| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 182 verified, 1 error: `task_soundness` fails |
+| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 181 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
+| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 182 verified, 1 error: `progress` fails (no step, no abort) |
 
 ## Scope and limitations
 
