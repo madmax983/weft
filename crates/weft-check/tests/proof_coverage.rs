@@ -20,10 +20,10 @@ use weft_check::proof::coverage;
 use weft_sema::Options;
 
 /// The proved bodies of the corpus, at the last count.
-const PROVED_BODIES: usize = 3314;
+const PROVED_BODIES: usize = 3539;
 
 /// The functions of the corpus with a proof of each body, at the last count.
-const PROVED_FUNCTIONS: usize = 1652;
+const PROVED_FUNCTIONS: usize = 1787;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

@@ -11560,6 +11560,36 @@ and no proof links the prune step (the equality of the W0301 verdict before and 
 is a run-time check) or the mirror builder (`factgen::embed`) to the IR; a body out of the
 fragment has only the checker.
 
+P8 part 2 as built (the glue of the closure values, the gap 4 of P8):
+`weft_sema::factgen::embed` now gives the closure values of a body to the mirror. A
+variable that a node of the island binds to a new closure (`Aggregate` of a closure), or
+to a copy of such a closure value, is a closure value (`closure_values`); `EmbedBody::clos`
+gives its captured references. The maker is a `MkClosure` whose captured references are
+the references that the checker uses at the node (the captures). A copy is a `CopyClo`.
+A node that calls the local of a closure value is an `Invoke`, and a node that gives
+closure values to a call is a `CallClo`; the references that the checker uses there are
+the explicit arguments, with the `is_mut` flags of a call (`mutates_at`, `widen_mut`). So
+a new value of a captured variable after the make (a weft closure reads the cell of the
+variable when it runs) is an explicit argument of the run. A copy joins two closure
+values into one family; the makers of a family must capture the same references
+(`closure_kinds`). The `is_mut` flag of a captured reference is not only the claim of the
+glue (gap 6): it is true when a node that runs a closure value of the family changes the
+place of the reference (`mutates_at`) or passes it as a mutable explicit argument. A
+function value with no maker in the island (a parameter, a captured closure value in a
+closure body) stays a reference, as before. Out of the fragment: a closure value that
+captures a closure value, an invoke with a closure value as an argument, a call with a
+closure value and a result, and makers of one family with other captures. No verified
+code changes. Corpus (`proof_coverage.rs`, the ratchet): before 3314 of 5243 bodies
+proved (1652 of 3153 functions), after 3539 of 5243 (1787 of 3153), 0 disagreements;
+121 bodies rejected (103 before: more bodies of W0301 programs now have a mirror). The
+reason "a binding that is not in the fragment" drops from 528 to 203.
+`weft-check/tests/embed.rs`: 1908 of 2905 components and 3688 of 5006 bodies in the
+fragment (1760 and 3445 before), 243 bodies with a closure value; two new mutations
+(a dropped invalidation of a closure value: 15 of 15 caught; a dropped use of a closure
+value at a run: 240 of 240 caught), and the test `closure_values_are_in_the_fragment`
+(`MkClosure`, `Invoke`, `CallClo`, `CopyClo`, a mutable capture, and a W0301 program that
+`accepts` rejects).
+
 ---
 
 ## 7. Estimates and risks

@@ -24,14 +24,29 @@
 //! statement binds the version whose group fits its instruction; each other
 //! kill of a version is its end (part 3).
 //!
+//! B2+ (track P stage P8, part 2): a variable that a node of the body
+//! binds to a new closure, or to a copy of such a closure value, is a
+//! closure value (`closure_values`). The maker is a `MkClosure` whose
+//! captured references are the references that the checker uses at the
+//! node, and a copy is a `CopyClo`. A node that runs a closure value (a call
+//! of its local) is an `Invoke`, and a node that gives closure values to a
+//! call is a `CallClo`. The references that the checker uses there are the
+//! explicit arguments, with the `is_mut` flags of a call. A captured
+//! reference is mutable when a node that runs its closure value changes it
+//! (`closure_kinds`). A function value with no maker in the body (a
+//! parameter) stays a reference, as before.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::{is_wild_step, FnFacts, NodeId, PlaceId, Step, StepKind, VarId};
-use weft_ir::{BodyId, CaptureMode, DerefKind, LocalId, Place, Proj, Rvalue, StmtKind};
-use weft_verified::ir_embed::{EmbedBody, EmbedGroup, EmbedInstr, EmbedNode};
+use weft_ir::{
+    AggKind, BodyId, Callee, CaptureMode, DerefKind, LocalId, Operand, Place, Proj, Rvalue,
+    StmtKind, TermKind,
+};
+use weft_verified::ir_embed::{EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind};
 
 use super::nodes::{NodeKey, Phase, TERM};
 use super::vars::VarKey;
@@ -229,6 +244,10 @@ struct VarView<'a> {
     group: &'a dyn Fn(usize) -> Option<(PlaceId, usize, Vec<u32>)>,
     /// The local of the owner of a variable.
     local: &'a dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+    /// B2+: the variable is a closure value.
+    clo: &'a dyn Fn(usize) -> bool,
+    /// The variables that the checker uses at the node.
+    all_used: &'a [usize],
 }
 
 /// True if the place `d` is the place `s` (or the root place `s`) plus
@@ -278,6 +297,27 @@ fn statement_binding(
     if dsts.is_empty() {
         return Ok(None);
     }
+    // B2+: a closure value. The maker captures the references that the
+    // checker uses at the node, and a copy copies a closure value.
+    if let Some(&dst) = dsts.iter().find(|&&d| (view.clo)(d)) {
+        return match rv {
+            Rvalue::Aggregate(AggKind::Closure(_), _) => {
+                if view.all_used.iter().any(|&i| (view.clo)(i)) {
+                    return Err("a closure value that captures a closure value");
+                }
+                let caps = view.all_used.iter().map(|&i| (i, false)).collect();
+                Ok(Some((dst, EmbedInstr::MkClosure { clo: dst, caps })))
+            }
+            Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
+                let src = (view.used)(own(p, body, s.local))
+                    .into_iter()
+                    .find(|&i| (view.clo)(i))
+                    .ok_or("a copy of a closure value with no use")?;
+                Ok(Some((dst, EmbedInstr::CopyClo { dst, src })))
+            }
+            _ => Err("a closure value that is not in the fragment"),
+        };
+    }
     // A child, a copy or a part of a used version of the owner local `l`:
     // the pair whose places fit `kinds` and whose groups fit one
     // instruction.
@@ -287,6 +327,9 @@ fn statement_binding(
                 continue;
             };
             for src in (view.used)(l) {
+                if (view.clo)(src) {
+                    continue;
+                }
                 let Some((ps, rs, gs)) = (view.group)(src) else {
                     continue;
                 };
@@ -350,7 +393,7 @@ fn statement_binding(
                 found
             }
         }
-        Rvalue::Use(weft_ir::Operand::Copy(s) | weft_ir::Operand::Move(s)) if s.proj.is_empty() => {
+        Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
             from(own(p, body, s.local), &[])
         }
         _ => return Err("a binding that is not in the fragment"),
@@ -558,6 +601,97 @@ fn live_locals(out: &[EmbedNode], groups: &[EmbedGroup]) -> Result<(usize, Vec<V
     Ok((nl, live))
 }
 
+/// The statement of the `Main` node with key `key`, with its body.
+fn stmt_at(p: &weft_ir::Program, key: NodeKey) -> Option<(BodyId, &StmtKind)> {
+    if key.phase != Phase::Main || key.at == TERM {
+        return None;
+    }
+    let st = p
+        .bodies
+        .get(key.body.index())?
+        .blocks
+        .get(key.block.index())?
+        .stmts
+        .get(key.at as usize)?;
+    Some((key.body, &st.kind))
+}
+
+/// B2+: the local that the call of the `Main` node with key `key` runs,
+/// when the callee is a function value in a local (an invoke).
+fn callee_local(p: &weft_ir::Program, key: NodeKey) -> Option<(BodyId, LocalId)> {
+    if key.phase != Phase::Main || key.at != TERM {
+        return None;
+    }
+    let blk = p
+        .bodies
+        .get(key.body.index())?
+        .blocks
+        .get(key.block.index())?;
+    match &blk.term.kind {
+        TermKind::Call {
+            callee: Callee::Value(Operand::Copy(q) | Operand::Move(q)),
+            ..
+        } if q.proj.is_empty() => Some(own(p, key.body, q.local)),
+        _ => None,
+    }
+}
+
+/// B2+: the closure values of an island. A variable is a closure value if a
+/// node of the island binds it to a new closure (`Aggregate` of a closure),
+/// or to a copy of a closure value. Each other variable is a reference (a
+/// function value with no maker in the island too).
+fn closure_values(
+    p: &weft_ir::Program,
+    f: &FnFacts,
+    keys: &BTreeMap<usize, NodeKey>,
+    locals: &BTreeMap<VarId, (BodyId, LocalId)>,
+    nodes: &[usize],
+) -> BTreeSet<VarId> {
+    let mut kills: BTreeMap<usize, Vec<VarId>> = BTreeMap::new();
+    for &(v, n) in &f.rebound_at {
+        kills.entry(n.index()).or_default().push(v);
+    }
+    let mut used: BTreeMap<usize, Vec<VarId>> = BTreeMap::new();
+    for &(v, n) in &f.uses {
+        used.entry(n.index()).or_default().push(v);
+    }
+    let mut out = BTreeSet::new();
+    loop {
+        let before = out.len();
+        for &g in nodes {
+            let Some((sb, StmtKind::Assign(lhs, rv))) = keys.get(&g).and_then(|&k| stmt_at(p, k))
+            else {
+                continue;
+            };
+            if !lhs.proj.is_empty() {
+                continue;
+            }
+            let made = match rv {
+                Rvalue::Aggregate(AggKind::Closure(_), _) => true,
+                Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) if q.proj.is_empty() => {
+                    let src = own(p, sb, q.local);
+                    used.get(&g).is_some_and(|vs| {
+                        vs.iter()
+                            .any(|v| out.contains(v) && locals.get(v) == Some(&src))
+                    })
+                }
+                _ => false,
+            };
+            if made {
+                let target = own(p, sb, lhs.local);
+                for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
+                    if locals.get(&v) == Some(&target) {
+                        out.insert(v);
+                    }
+                }
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
 /// The mirror of one island: `nodes` (global indices, the entry first) of
 /// body `body`. `top` is true for the entry body of the component: its
 /// entry binds only parameters.
@@ -588,8 +722,28 @@ fn one_body(
             touched.insert(v);
         }
     }
+    let clo_vars = closure_values(p, f, &keys, locals, nodes);
     let mut gs: BTreeMap<VarId, (PlaceId, EmbedGroup)> = BTreeMap::new();
     for v in touched {
+        if clo_vars.contains(&v) {
+            // B2+: the group of a closure value is not used. Its captured
+            // references have the groups.
+            if let Some(&(_, pl)) = f.points_into.iter().find(|&&(w, _)| w == v) {
+                let root =
+                    usize::try_from(f.place(pl).root.0).map_err(|_| "a root id out of range")?;
+                gs.insert(
+                    v,
+                    (
+                        pl,
+                        EmbedGroup {
+                            root,
+                            path: Vec::new(),
+                        },
+                    ),
+                );
+            }
+            continue;
+        }
         match all_groups.get(&v) {
             Some(Ok((pl, g))) => {
                 gs.insert(
@@ -637,6 +791,7 @@ fn one_body(
     let vars: Vec<VarId> = gs.keys().copied().collect();
     let group_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| &g.1);
     let local_of = |i: usize| vars.get(i).and_then(|v| locals.get(v)).copied();
+    let is_clo = |i: usize| vars.get(i).is_some_and(|v| clo_vars.contains(v));
     let mut per_local: BTreeMap<(BodyId, LocalId), usize> = BTreeMap::new();
     for i in 0..vars.len() {
         if let Some(l) = local_of(i) {
@@ -751,6 +906,8 @@ fn one_body(
                             used: &used_of,
                             group: &placed_group,
                             local: &local_of,
+                            clo: &is_clo,
+                            all_used: uses.get(n).map_or(&[][..], Vec::as_slice),
                         },
                     )?
                 }
@@ -772,8 +929,15 @@ fn one_body(
             }
             i
         } else {
-            // A call in B1: the used references, and the changed ones.
-            let used: Vec<usize> = uses.get(n).cloned().unwrap_or_default();
+            // A call in B1: the used references, and the changed ones. B2+:
+            // the used closure values are the closure of an invoke or the
+            // closure arguments of a call.
+            let (clos_used, used): (Vec<usize>, Vec<usize>) = uses
+                .get(n)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .partition(|&i| is_clo(i));
             let ms = muts.get(n).map_or(&[][..], Vec::as_slice);
             let mut args = Vec::new();
             for &i in &used {
@@ -827,7 +991,25 @@ fn one_body(
                 .values()
                 .find(|&&(main, _)| main == n)
                 .map(|&(_, dst)| dst);
-            if let Some(dst) = result {
+            if !clos_used.is_empty() {
+                if result.is_some() {
+                    return Err("a call with a closure value and a result");
+                }
+                let callee = key.and_then(|k| callee_local(p, k));
+                let invoked: Vec<usize> = clos_used
+                    .iter()
+                    .copied()
+                    .filter(|&i| callee.is_some() && local_of(i) == callee)
+                    .collect();
+                match invoked.as_slice() {
+                    [] => EmbedInstr::CallClo {
+                        args,
+                        clos: clos_used,
+                    },
+                    [clo] if clos_used.len() == 1 => EmbedInstr::Invoke { clo: *clo, args },
+                    _ => return Err("an invoke with a closure value as an argument"),
+                }
+            } else if let Some(dst) = result {
                 call_ret_instr(args, dst, &|i| group_of(i))?
             } else if args.is_empty() {
                 EmbedInstr::Nop
@@ -869,6 +1051,11 @@ fn one_body(
             }
         }
     }
+    let clos = closure_kinds(&mut out, vars.len(), &|i| is_clo(i), &|i, n| {
+        vars.get(i)
+            .and_then(|v| gs.get(v))
+            .is_some_and(|g| muts.get(n).is_some_and(|ms| ms.contains(&g.0)))
+    })?;
     let groups: Vec<EmbedGroup> = gs.into_values().map(|(_, g)| g).collect();
     // A local of a spliced body (a scope body, a handled body) with no
     // `Live`: the body gets it at its start, as a parameter, and the mirror
@@ -894,8 +1081,6 @@ fn one_body(
         }
     }
     let (nl, live) = live_locals(&out, &groups)?;
-    // Each variable is a reference: no closure values yet.
-    let clos = vec![None; groups.len()];
     Ok(EmbedBody {
         nodes: out,
         groups,
@@ -1059,4 +1244,111 @@ fn widen_mut<'g>(
         x.1 = true;
     }
     Ok(())
+}
+
+/// The family of variable `c`: the root of its tree in `up`.
+fn find(up: &[usize], mut c: usize) -> usize {
+    for _ in 0..up.len() {
+        match up.get(c) {
+            Some(&u) if u != c => c = u,
+            _ => break,
+        }
+    }
+    c
+}
+
+/// B2+: the kind of each variable of a mirror (`EmbedBody::clos`): the
+/// captured references of each closure value, `None` for a reference.
+///
+/// A copy joins its two closure values into one family. All the makers of a
+/// family must capture the same references, so that each closure value of
+/// the family has one list of captured references. The `is_mut` flag of a
+/// captured reference is true when a node that runs a closure value of the
+/// family (an `Invoke` of it, or a `CallClo` with it) changes the place of
+/// the reference (`mutated(i, n)`: `mutates_at`), or passes the reference
+/// as a mutable explicit argument.
+///
+/// # Errors
+///
+/// A family with no maker in the mirror, or with makers that capture other
+/// references.
+fn closure_kinds(
+    out: &mut [EmbedNode],
+    nv: usize,
+    is_clo: &dyn Fn(usize) -> bool,
+    mutated: &dyn Fn(usize, usize) -> bool,
+) -> Result<Vec<VarKind>, Out> {
+    // The family of each variable (union-find over the copies).
+    let mut up: Vec<usize> = (0..nv).collect();
+    for d in out.iter() {
+        if let EmbedInstr::CopyClo { dst, src } = d.instr {
+            let (a, b) = (find(&up, dst), find(&up, src));
+            if let Some(x) = up.get_mut(a) {
+                *x = b;
+            }
+        }
+    }
+    // The captured references of each family, and the nodes that run it.
+    let mut caps_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut runs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (n, d) in out.iter().enumerate() {
+        match &d.instr {
+            EmbedInstr::MkClosure { clo, caps } => {
+                let vs: Vec<usize> = caps.iter().map(|c| c.0).collect();
+                let fam = find(&up, *clo);
+                if caps_of.insert(fam, vs.clone()).is_some_and(|old| old != vs) {
+                    return Err("closure values of one family with other captures");
+                }
+            }
+            EmbedInstr::Invoke { clo, .. } => {
+                let fam = find(&up, *clo);
+                runs.entry(fam).or_default().push(n);
+            }
+            EmbedInstr::CallClo { clos, .. } => {
+                for &c in clos {
+                    let fam = find(&up, c);
+                    runs.entry(fam).or_default().push(n);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut full: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
+    for (fam, vs) in &caps_of {
+        let rs = runs.get(fam).map_or(&[][..], Vec::as_slice);
+        // The reference is a mutable explicit argument of a run, or the run
+        // changes its place.
+        let changed = |i: usize, n: usize| {
+            mutated(i, n)
+                || out.get(n).is_some_and(|d| match &d.instr {
+                    EmbedInstr::Invoke { args, .. } | EmbedInstr::CallClo { args, .. } => {
+                        args.contains(&(i, true))
+                    }
+                    _ => false,
+                })
+        };
+        full.insert(
+            *fam,
+            vs.iter()
+                .map(|&i| (i, rs.iter().any(|&n| changed(i, n))))
+                .collect(),
+        );
+    }
+    for d in out.iter_mut() {
+        if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {
+            if let Some(c) = full.get(&find(&up, *clo)) {
+                caps.clone_from(c);
+            }
+        }
+    }
+    let mut kinds = vec![None; nv];
+    for (i, k) in kinds.iter_mut().enumerate() {
+        if is_clo(i) {
+            let caps = full
+                .get(&find(&up, i))
+                .ok_or("a closure value with no maker in the body")?;
+            *k = Some(caps.clone());
+        }
+    }
+    Ok(kinds)
 }
