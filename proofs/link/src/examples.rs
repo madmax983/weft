@@ -35,7 +35,7 @@ use crate::layout::linstr_ok;
 use crate::model::{Instr, SState, Group, Var, Ret, DState, post, instr_ok, killed, strict_child, arg_groups, owns, wf, step, kid_at, ptr_to, ub};
 use crate::soundness::inv;
 use crate::cfg::{Cfg, Node, cfg_check, sub_state, is_cfg_trace};
-use crate::lifecycle::{Continuation, ContState, Linear, LinState, LinError};
+use crate::lifecycle::{Continuation, ContState, Linear, LinState, LinError, ConsumeFault};
 use crate::lifecycle_link::*;
 use crate::effects_model as em;
 
@@ -1011,6 +1011,122 @@ pub fn ex_unwind_no_on_abort() {
     assert(r is Err);
     assert(em::err_no_on_abort(s));
     assert(l.state == LinState::Live);
+}
+
+/// A state whose top frame is the clause frame of continuation `k` at `pc`.
+/// Continuation 0 is `multi`. Its record holds one code frame, the clause
+/// frame of continuation 1. Continuation 1 is `multi` if `inner_multi`.
+pub open spec fn ex_fork_state(pc: nat, k: nat, inner_multi: bool) -> em::State {
+    em::State {
+        stack: seq![
+            em::Frame::Code(
+                em::CFrame { block: 0, pc, env: Seq::empty(), slots: Map::empty(), k: Some(k) },
+            ),
+        ],
+        pending: Seq::empty(),
+        res: Map::empty(),
+        konts: Map::empty().insert(
+            0nat,
+            em::Kont {
+                frames: seq![
+                    em::Frame::Code(
+                        em::CFrame { block: 0, pc: 1, env: Seq::empty(), slots: Map::empty(), k: Some(1nat) },
+                    ),
+                ],
+                multi: true,
+                used: false,
+            },
+        ).insert(1nat, em::Kont { frames: Seq::empty(), multi: inner_multi, used: false }),
+        hinfo: Map::empty(),
+        next_res: 0,
+        next_k: 2,
+        next_h: 0,
+    }
+}
+
+/// **The fork closes the `multi` abort difference for copies.** A clause of
+/// a `multi` continuation 1 is in the frames of the `multi` continuation 0.
+/// Continuation 0 resumes twice: each copy of the clause frame gets a fork
+/// of the record of continuation 1 (`fork_linked`). The first copy returns
+/// without a resume, and its fork aborts and is `Dropped`. The second copy
+/// then resumes its own fork. The model allows that resume, and the exec
+/// resume succeeds. Compare `ex_multi_dropped_resume`: there one record
+/// both aborts and resumes.
+pub fn ex_multi_fork_resume() {
+    let ghost prog = ex_prog(seq![em::Instr::Resume, em::Instr::Return, em::Instr::Resume], em::Mode::Multi);
+    let ghost s = ex_fork_state(0, 0, true);
+    let t = Continuation::new(true);
+    proof {
+        assert(em::at_instr(prog, s));
+        assert(em::resume_ok_dyn(s, em::tf(s)));
+        assert(multi_resume(prog, s));
+    }
+    let f1 = fork_linked(&t, Ghost(prog), Ghost(s), Ghost(1nat), Ghost(0int));
+    let f2 = fork_linked(&t, Ghost(prog), Ghost(s), Ghost(1nat), Ghost(0int));
+    let mut k1 = f1;
+    let mut k2 = f2;
+    // The first copy returns without a resume.
+    let ghost sr = ex_fork_state(1, 1, true);
+    proof {
+        assert(em::at_instr(prog, sr));
+        assert(!em::nonempty(em::tf(sr).slots));
+        assert(sr.konts == s.konts);
+    }
+    let aborts = return_linked(&mut k1, Ghost(prog), Ghost(sr));
+    assert(aborts);
+    assert(k1.state == ContState::Dropped);
+    // The model record does not change. The second copy resumes.
+    let ghost sq = ex_fork_state(2, 1, true);
+    proof {
+        assert(em::do_return(sr).konts == sr.konts);
+        assert(sq.konts == sr.konts);
+        assert(em::at_instr(prog, sq));
+        assert(em::resume_ok_dyn(sq, em::tf(sq)));
+    }
+    let r = resume_linked(&mut k2, Ghost(prog), Ghost(sq));
+    assert(r is Ok);
+    assert(k1.state == ContState::Dropped);
+    assert(t.state == ContState::Fresh);
+}
+
+/// **Vacuity guard for the E5 clause of `fork_linked`.** The frames of the
+/// `multi` continuation 0 hold a fresh `once` continuation 1. The model
+/// state after the resume is `err_dup`.
+pub fn ex_fork_once_dup() {
+    let ghost prog = ex_prog(seq![em::Instr::Resume], em::Mode::Multi);
+    let ghost s = ex_fork_state(0, 0, false);
+    let t = Continuation::new(false);
+    proof {
+        assert(em::at_instr(prog, s));
+        assert(em::resume_ok_dyn(s, em::tf(s)));
+        assert(multi_resume(prog, s));
+        assert(copied_holds(s, 0, 1));
+    }
+    let f = fork_linked(&t, Ghost(prog), Ghost(s), Ghost(1nat), Ghost(0int));
+    assert(f.state == ContState::Fresh && !f.multi);
+    assert(em::err_dup(em::do_resume(s)));
+}
+
+/// **Vacuity guard for `consume_fault_linked`.** The unwinder finished a
+/// value with `on abort`. A consume then gives the fault `AfterAbort`, and
+/// the model state is `err_consumed_twice`.
+pub fn ex_consume_after_abort() {
+    let ghost prog = ex_prog(seq![em::Instr::Consume { slot: 0 }], em::Mode::Once);
+    let ghost s = ex_lin_state(
+        ex_frame(0, Map::empty().insert(0nat, 0nat)),
+        Map::empty().insert(0nat, em::Res { st: em::RState::Aborted, on_abort: true }),
+        1,
+    );
+    let mut l = Linear::new(true);
+    let u = l.unwind();
+    assert(u == Ok::<bool, LinError>(true));
+    proof {
+        assert(em::at_instr(prog, s));
+    }
+    let r = consume_fault_linked(&mut l, Ghost(prog), Ghost(s), Ghost(0nat));
+    assert(r == Err::<(), ConsumeFault>(ConsumeFault::AfterAbort));
+    assert(em::err_consumed_twice(prog, s));
+    assert(l.state == LinState::Aborted);
 }
 
 

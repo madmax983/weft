@@ -11423,7 +11423,7 @@ closure value is not stored, captured by another closure value or returned. The
 reference in L2-clo is masked by its bindings (as `lfp_e` of gap 2), so L2-clo covers a
 `CallRet` too, and `lemma_anchor_survives` runs in its own prover instance
 (`spinoff_prover`). After the merge with P4 part 3 (fields, `BorrowPath`), L2-clo has
-`BorrowPath` too. Borrowing 227 verified, link 530, weft-verified 275; mutation rows
+`BorrowPath` too. Borrowing 227 verified, link 536, weft-verified 276 (with gap 10); mutation rows
 `b2c`, `b2d` (borrowing), `v1` to `v5` (link); the link rows `e1`, `e3`, `e4` and `e5` follow the current
 code again.
 
@@ -11438,6 +11438,22 @@ of a local), and so has the mirror. The glue maps `&x.f`, `&(*s).f`, `&(*s).f[i]
 with references; all pass, and 92 of 92 bent paths are found. Borrowing 217 verified,
 link 419, weft-verified 195; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
 Details: `docs/plan/p4-l2ir.md`.
+
+Gap 10 as built (affine lifecycle records): `Continuation` and `Linear` in
+`crates/weft-verified/src/lifecycle.rs` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`; the interpreter records `Task`, `ContRec` and `LinRec` are not `Clone`.
+`copy_frames` gets the record of each copied clause frame from the verified
+`Continuation::fork_multi` (equal to the original). `proofs/link/src/lifecycle_link.rs:
+fork_linked` proves that a fork relates to the model record that the `multi` copy step
+(`do_resume`) shares and does not change, and that a fork of a fresh `once` record that
+the step copies is `err_dup` after the step. `consume_lin` is one call of
+`Linear::consume_or_fault` (`consume_fault_linked`: a fault is exactly
+`err_consumed_twice`); `unwind_lin` is one call of `unwind` (`unwind_linked`). Examples
+`ex_multi_fork_resume`, `ex_fork_once_dup`, `ex_consume_after_abort`; mutations l11 to
+l13; link 408, weft-verified 188. No `Linear` fork: a copy shares the linear record, as
+the model shares the resource. No change of interpreter behavior. Open: the fields stay
+`pub` (Verus does not let a public spec read a private field); the link does not prove
+that each `Clause` frame has its own record; after `err_dup` the link gives no relation.
 
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions

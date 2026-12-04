@@ -18,11 +18,11 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 275 verified, 0 errors
+verification results:: 276 verified, 0 errors
 ```
 
-The count is from track P stage P8 (2026-12-04, after the merge with P2 part 2 and
-P7a, the `flows` modules), with all modules.
+The count is from track P stage P8 (2026-12-04, after the merge with P2 part 2, P7a
+(the `flows` modules), the field places and gap 10), with all modules.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -31,7 +31,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `places` | 27 |
 | `dataflow` | 16 |
 | `modes` | 9 |
-| `lifecycle` | 15 |
+| `lifecycle` | 16 |
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
 | `flows` | 24 |
@@ -43,7 +43,8 @@ The per-module counts below are from before the modules `tasks`, `window`,
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
 the count above (P2 part 2 included), the crate gave `256 verified, 0 errors` before
-P8 (2026-12-04). P8 adds the closure values of `ir_embed`, to 275.
+P8 (2026-12-04). Gap 10 adds one (`lifecycle`), and P8 adds the closure values of
+`ir_embed`, to 276.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -152,13 +153,19 @@ the facts (`once_var`, `shared_root`).
 
 The interpreter uses these state machines at run time.
 
+`Continuation` and `Linear` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`: code outside this crate makes a record only with `new` or
+`fork_multi`.
+
 | Exec function | Ensures |
 | --- | --- |
 | `Continuation::new` | The state is `Fresh`. |
 | `Continuation::resume` | The resume succeeds only if the state is `Fresh`, or `Resumed` for a `multi` continuation. A second resume of a `once` continuation fails with `AlreadyResumed`. A resume after a drop fails with `AlreadyDropped`. A failure does not change the state. |
 | `Continuation::drop_now` | The drop aborts only a `Fresh` continuation. Otherwise it does not change the state. The mode does not change. |
+| `Continuation::fork_multi` | The new record is equal to the original (state and mode). The original does not change. |
 | `Linear::new` | The state is `Live`. The record keeps the `on abort` flag of the type. |
 | `Linear::consume` | The consume succeeds only for a `Live` value. A failure (`NotLive`) does not change the record. |
+| `Linear::consume_or_fault` | As `consume`. A failure is `Twice` for a `Consumed` value and `AfterAbort` for an `Aborted` value, and it does not change the record. |
 | `Linear::unwind` | `Ok(true)`: `on abort` runs, only for a `Live` value with `on abort`. `Ok(false)`: the value is finished. `Err(NoOnAbort)`: a `Live` value with no `on abort`. Only `Ok(true)` changes the record. |
 | `Linear::is_finished` | `r == (state != Live)` |
 

@@ -239,7 +239,7 @@ pub enum Wait {
 }
 
 /// A task.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Task {
     /// The frames.
     pub frames: Vec<Frame>,
@@ -290,7 +290,7 @@ pub struct ScopeRec {
 }
 
 /// A captured continuation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ContRec {
     /// The verified state machine.
     pub k: Continuation,
@@ -299,7 +299,7 @@ pub struct ContRec {
 }
 
 /// A linear value record.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct LinRec {
     /// The verified state machine.
     pub l: Linear,
