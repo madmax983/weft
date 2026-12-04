@@ -373,21 +373,21 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 188 verified, 6 errors: `lemma_ptr_not_below` fails; the base, B1, B2 and `in` form examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`, `example_in_ok`, `example_in_rejected`) |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 192 verified, 2 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`) |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 192 verified, 2 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 193 verified, 1 error: `progress` fails (no step, no abort) |
-| `b5b` | B5 | `aborts` has no `Child` case | 191 verified, 3 errors: `progress` and `cfg_progress` fail; `example_progress_abort` fails |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 192 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 192 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 193 verified, 1 error: `lemma_shared_overlap` fails (race freedom) |
-| `b4b` | B4 | `task_soundness` without `separated(ss1, p1, ss0, p0)` | 193 verified, 1 error: `task_soundness` fails |
-| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 192 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
-| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 192 verified, 2 errors: `progress` and `cfg_progress` fail (no step, no abort) |
-| `b1r` | B1 (`in` form) | `ret_ok` does not need the anchor group to survive the call | 192 verified, 2 errors: `lemma_anchor_survives` fails; `example_in_rejected` fails |
-| `b4c` | B4+ | `acc_group` has no source of `Read` (a read is not an access) | 212 verified, 3 errors: `lemma_filt_instr` and `lemma_touch_ptr` fail; the example `lemma_read1` fails |
-| `b4d` | B4+ | `spawn_kill` without the filter (the spawn is not a mutation of the child writes) | 214 verified, 1 error: `lemma_sinv_pstep` fails |
-| `b4e` | B4+ | `pstep` without the join wait | 214 verified, 1 error: `lemma_sinv_pstep` fails |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 234 verified, 6 errors: `lemma_ptr_not_below` fails; the base, B1, B2 and `in` form examples fail (`lemma_damage_states`, `lemma_kill_ring`, `lemma_groups`, `example_in_ok`, `example_in_rejected`) |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 235 verified, 5 errors: `lemma_cfg_inv_along` fails; `example_loop_bad_rejected` fails (in `lemma_loop_bad_rejected`); with the task model also `lemma_ctinv_step`, `lemma_sinv_pstep` and `lemma_sinv_kstep` fail |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 237 verified, 3 errors: `lemma_preserve_call_ptrs` fails (closure part); `example_closure_rejected` fails; `lemma_filt_step` fails (task model) |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 239 verified, 1 error: `progress` fails (no step, no abort) |
+| `b5b` | B5 | `aborts` has no `Child` case | 237 verified, 3 errors: `progress` and `cfg_progress` fail; `example_progress_abort` fails |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 238 verified, 2 errors: `lemma_kills_variant` fails; the kill facts of the examples fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 238 verified, 2 errors: `lemma_lno_ub` fails; `example_oob_rejected` fails |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 237 verified, 3 errors: `lemma_shared_overlap` fails (race freedom); `lemma_ext_overlap` and `example_held_rejects_acc_accepts` fail (task model) |
+| `b4b` | B4 | `task_soundness_held` without `separated(ss1, p1, ss0, p0)` | 239 verified, 1 error: `task_soundness_held` fails |
+| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 238 verified, 2 errors: `lemma_preserve_free` fails; `example_free_rejected` fails (in `lemma_post_free_rd`) |
+| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 238 verified, 2 errors: `progress` and `cfg_progress` fail (no step, no abort) |
+| `b1r` | B1 (`in` form) | `ret_ok` does not need the anchor group to survive the call | 238 verified, 2 errors: `lemma_anchor_survives` fails; `example_in_rejected` fails |
+| `b4c` | B4+ | `acc_group` has no source of `Read` (a read is not an access) | 237 verified, 3 errors: `lemma_filt_instr` and `lemma_touch_ptr` fail; the example `lemma_read1` fails |
+| `b4d` | B4+ | `spawn_kill` without the filter (the spawn is not a mutation of the child writes) | 239 verified, 1 error: `lemma_sinv_pstep` fails |
+| `b4e` | B4+ | `pstep` without the join wait | 239 verified, 1 error: `lemma_sinv_pstep` fails |
 
 ## Scope and limitations
 

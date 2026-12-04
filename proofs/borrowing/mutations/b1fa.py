@@ -1,5 +1,5 @@
 # DESC: B1+: a `Free` kills no reference (`post_free` keeps `ss.vars`).
-# EXPECT: 192 verified, 2 errors
+# EXPECT: 238 verified, 2 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/model.rs",
