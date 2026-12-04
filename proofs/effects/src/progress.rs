@@ -5,10 +5,10 @@
 //! before it ends.
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope_steps::*;
-use crate::safety::*;
+use super::model::*;
+use super::checker::*;
+use super::scope_steps::*;
+use super::safety::*;
 
 verus! {
 

@@ -10,12 +10,12 @@
 #![allow(non_snake_case)]
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::line::*;
-use crate::scope::*;
-use crate::lexical::*;
-use crate::safety::*;
+use super::model::*;
+use super::checker::*;
+use super::line::*;
+use super::scope::*;
+use super::lexical::*;
+use super::safety::*;
 
 verus! {
 
@@ -111,7 +111,7 @@ pub proof fn lemma_main_body_ok(clause_code: Seq<Instr>)
     // main
     let ss_m0 = ss_line(prog, MAIN(), 0);
     let ss_m1 = ss_line(prog, MAIN(), 1);
-    assert(ss_m0 == SS { env: seq![], lin: Map::empty(), k: false, kmay: false });
+    assert(ss_m0 == SS { env: seq![], lin: Map::empty(), k: false });
     assert(ss_m1 == post(prog, prog.blocks[MAIN()].sig, ss_m0, handle_E()));
     assert(handle_ret_effs(prog, seq![], E(), BODY()) =~= Seq::<EffId>::empty());
     assert(ss_m1.env =~= Seq::<EffId>::empty());
@@ -126,8 +126,8 @@ pub proof fn lemma_main_body_ok(clause_code: Seq<Instr>)
     let b1 = ss_line(prog, BODY(), 1);
     let b2 = ss_line(prog, BODY(), 2);
     let b3 = ss_line(prog, BODY(), 3);
-    assert(b0 == SS { env: seq![E()], lin: Map::empty(), k: false, kmay: false });
-    assert(b1 == SS { env: seq![E()], lin: Map::<Slot, bool>::empty().insert(0, true), k: false, kmay: false });
+    assert(b0 == SS { env: seq![E()], lin: Map::empty(), k: false });
+    assert(b1 == SS { env: seq![E()], lin: Map::<Slot, bool>::empty().insert(0, true), k: false });
     assert(b2 == b1);
     assert(b3.lin =~= Map::<Slot, bool>::empty());
     assert(instr_ok_line(prog, bsig, b1, Instr::Perform { cap: 0, op: 0 }));
@@ -159,8 +159,8 @@ pub proof fn example_ok_checks()
     let csig = prog.blocks[CLAUSE()].sig;
     let c0 = ss_line(prog, CLAUSE(), 0);
     let c1 = ss_line(prog, CLAUSE(), 1);
-    assert(c0 == SS { env: seq![], lin: Map::empty(), k: true, kmay: true });
-    assert(c1 == SS { env: seq![], lin: Map::empty(), k: false, kmay: false });
+    assert(c0 == SS { env: seq![], lin: Map::empty(), k: true });
+    assert(c1 == SS { env: seq![], lin: Map::empty(), k: false });
     assert(!any_mode(prog, c0.env, Mode::Once));
     assert(!any_mode(prog, c0.env, Mode::Multi));
     assert(instr_ok_line(prog, csig, c0, Instr::Resume));
@@ -742,7 +742,7 @@ pub open spec fn u_stack(pc: nat, bpc: nat, slots: Map<Slot, ResId>) -> Seq<Fram
 
 /// After the first resume.
 pub open spec fn u4() -> State {
-    State { stack: u_stack(1, 2, x_slots()), ..s3(true, true) }
+    State { stack: u_stack(1, 2, x_slots()), konts: Map::empty().insert(0, kont0(true, true)), ..s3(true, true) }
 }
 
 /// After the first copy of the body consumes `x`.
@@ -783,6 +783,7 @@ pub proof fn example_multi_is_error()
     lemma_steps_0_3(prog, Mode::Multi, main_ok(), seq![], body_ok(), clause_twice(), true);
     let d4 = do_resume(s3(true, true));
     assert(d4.stack =~= u4().stack);
+    assert(d4.konts =~= u4().konts);
     assert(step_resume(prog, s3(true, true), u4()));
     let d5 = do_consume(u4(), 0);
     assert(x_slots().remove(0) =~= no_slots());
@@ -794,6 +795,7 @@ pub proof fn example_multi_is_error()
     assert(step_pop(u6(), u7()));
     let d8 = do_resume(u7());
     assert(d8.stack =~= u8().stack);
+    assert(d8.konts =~= u8().konts);
     assert(step_resume(prog, u7(), u8()));
     let tr = seq![s0(), s1(), s2(true), s3(true, true), u4(), u5(), u6(), u7(), u8()];
     assert forall|i: int| 0 <= i < tr.len() - 1 implies step(prog, #[trigger] tr[i], tr[i + 1]) by {
@@ -878,7 +880,7 @@ pub proof fn example_lex_checks()
     assert(!has_mode(prog, E(), Mode::Multi));
     // main
     let m0 = ss_line(prog, MAIN(), 0);
-    assert(m0 == SS { env: seq![], lin: Map::empty(), k: false, kmay: false });
+    assert(m0 == SS { env: seq![], lin: Map::empty(), k: false });
     assert(handle_ret_effs(prog, seq![], E(), LBA()) =~= Seq::<EffId>::empty());
     assert(ss_line(prog, MAIN(), 1).env =~= Seq::<EffId>::empty());
     assert(clause_sig_ok(prog, m0.env, E(), seq![LCA()]));
@@ -888,7 +890,7 @@ pub proof fn example_lex_checks()
     assert(block_ok_line(prog, MAIN()));
     // ba
     let a0 = ss_line(prog, LBA(), 0);
-    assert(a0 == SS { env: seq![E()], lin: Map::empty(), k: false, kmay: false });
+    assert(a0 == SS { env: seq![E()], lin: Map::empty(), k: false });
     assert(handle_ret_effs(prog, seq![E()], E(), LBB()) =~= Seq::<EffId>::empty());
     assert(ss_line(prog, LBA(), 1).env =~= seq![E()]);
     assert(clause_sig_ok(prog, a0.env, E(), seq![LCB()]));
@@ -900,7 +902,7 @@ pub proof fn example_lex_checks()
     assert(block_ok_line(prog, LBA()));
     // bb
     let b0 = ss_line(prog, LBB(), 0);
-    assert(b0 == SS { env: seq![E(), E()], lin: Map::empty(), k: false, kmay: false });
+    assert(b0 == SS { env: seq![E(), E()], lin: Map::empty(), k: false });
     assert(instr_ok_line(prog, prog.blocks[LBB()].sig, b0, prog.blocks[LBB()].code[0]));
     assert(block_ok_line(prog, LBB()));
     // ca
@@ -908,7 +910,7 @@ pub proof fn example_lex_checks()
     assert(block_ok_line(prog, LCA()));
     // cb
     let c0 = ss_line(prog, LCB(), 0);
-    assert(c0 == SS { env: seq![E()], lin: Map::empty(), k: true, kmay: true });
+    assert(c0 == SS { env: seq![E()], lin: Map::empty(), k: true });
     assert(!any_mode(prog, c0.env, Mode::Multi));
     assert(instr_ok_line(prog, prog.blocks[LCB()].sig, c0, Instr::Resume));
     assert(block_ok_line(prog, LCB()));
@@ -1119,7 +1121,7 @@ pub proof fn example_multi_ok_checks()
     let prog = p_multi_ok();
     assert(prog.blocks.dom() =~= set![MAIN(), BODY(), CLAUSE()]);
     let ss_m0 = ss_line(prog, MAIN(), 0);
-    assert(ss_m0 == SS { env: seq![], lin: Map::empty(), k: false, kmay: false });
+    assert(ss_m0 == SS { env: seq![], lin: Map::empty(), k: false });
     assert(handle_ret_effs(prog, seq![], E(), BODY()) =~= Seq::<EffId>::empty());
     assert(ss_line(prog, MAIN(), 1).env =~= Seq::<EffId>::empty());
     assert(clause_sig_ok(prog, ss_m0.env, E(), seq![CLAUSE()]));
@@ -1128,12 +1130,12 @@ pub proof fn example_multi_ok_checks()
     assert(instr_ok_line(prog, prog.blocks[MAIN()].sig, ss_m0, handle_E()));
     assert(block_ok_line(prog, MAIN()));
     let b0 = ss_line(prog, BODY(), 0);
-    assert(b0 == SS { env: seq![E()], lin: Map::empty(), k: false, kmay: false });
+    assert(b0 == SS { env: seq![E()], lin: Map::empty(), k: false });
     assert(instr_ok_line(prog, prog.blocks[BODY()].sig, b0, body_m()[0]));
     assert(block_ok_line(prog, BODY()));
     let csig = prog.blocks[CLAUSE()].sig;
     let c0 = ss_line(prog, CLAUSE(), 0);
-    assert(c0 == SS { env: seq![], lin: Map::empty(), k: true, kmay: true });
+    assert(c0 == SS { env: seq![], lin: Map::empty(), k: true });
     assert(ss_line(prog, CLAUSE(), 1) == c0);
     assert(ss_line(prog, CLAUSE(), 2) == c0);
     assert(!any_mode(prog, c0.env, Mode::Once));
@@ -1150,13 +1152,14 @@ pub open spec fn mk_frames() -> Seq<Frame> {
 
 /// The clause at `pc` with `n` more frames of the body copy on top
 /// (`n` = 2: the handler frame and the body frame; 1: the handler frame; 0: none).
+/// The continuation is used after the first resume.
 pub open spec fn v(pc: nat, n: nat) -> State {
     State {
         stack: seq![cf(MAIN(), 1, seq![], no_slots(), None), cf(CLAUSE(), pc, seq![], no_slots(), Some(0))] + mk_frames().subrange(
             0,
             n as int,
         ),
-        konts: Map::empty().insert(0, Kont { frames: mk_frames(), multi: true, used: false }),
+        konts: Map::empty().insert(0, Kont { frames: mk_frames(), multi: true, used: pc > 0 }),
         next_k: 1,
         ..s1()
     }
@@ -1213,6 +1216,7 @@ pub proof fn example_multi_ok()
         && step(prog, v(pc + 1, 1), v(pc + 1, 0)) by {
         let d = do_resume(v(pc, 0));
         assert(d.stack =~= v(pc + 1, 2).stack);
+        assert(d.konts =~= v(pc + 1, 2).konts);
         assert(d == v(pc + 1, 2));
         assert(step_resume(prog, v(pc, 0), v(pc + 1, 2)));
         assert(v(pc + 1, 2).stack.drop_last() =~= v(pc + 1, 1).stack);
@@ -1307,7 +1311,6 @@ pub proof fn lemma_mv_states(main_code: Seq<Instr>)
             env: seq![],
             lin: Map::<Slot, bool>::empty().insert(0, true),
             k: false,
-            kmay: false,
         }),
         ss_line(prog_mv(main_code), MAIN(), 2).lin == Map::<Slot, bool>::empty(),
         ss_line(prog_mv(main_code), MAIN(), 2).env =~= Seq::<EffId>::empty(),
@@ -1515,8 +1518,7 @@ pub proof fn example_unwind_order()
 //   clause:  0: goto 1 or 3 ; 1: resume ; 2: goto 3 ; 3: return
 //
 // One path resumes, the other does not. At the join (pc 3) the checker has
-// `k` false (the conjunction) and `kmay` true (the disjunction). The rejected
-// variant resumes again at the join.
+// `k` false (the conjunction). The rejected variant resumes again at the join.
 
 /// The clause with a branch and a join.
 pub open spec fn clause_join() -> Seq<Instr> {
@@ -1544,12 +1546,12 @@ pub open spec fn p_join_bad() -> Prog {
     prog_of(Mode::Once, main_ok(), seq![], body_ok(), clause_join_bad())
 }
 
-/// The annotation of the clause: `k` and `kmay` before the resume, neither
-/// after it, and at the join `k` false and `kmay` true.
+/// The annotation of the clause: `k` before the resume, not after it, and
+/// `k` false at the join.
 pub open spec fn join_ann() -> Seq<SS> {
-    let fresh = SS { env: seq![], lin: Map::empty(), k: true, kmay: true };
-    let used = SS { env: seq![], lin: Map::empty(), k: false, kmay: false };
-    let join = SS { env: seq![], lin: Map::empty(), k: false, kmay: true };
+    let fresh = SS { env: seq![], lin: Map::empty(), k: true };
+    let used = SS { env: seq![], lin: Map::empty(), k: false };
+    let join = SS { env: seq![], lin: Map::empty(), k: false };
     seq![fresh, fresh, used, join]
 }
 

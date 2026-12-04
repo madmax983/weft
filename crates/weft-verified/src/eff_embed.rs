@@ -1,0 +1,1497 @@
+//! L4 (track P stage P7): a mirror of the effects fragment of a program, and
+//! a check of its annotation.
+//!
+//! The mirror ([`EffProg`]) has the effects (each operation `once` or
+//! `multi`) and the blocks. A block has a signature ([`EffSig`]: the effect
+//! of each capability, the returned capabilities, the mode of its
+//! continuation and the linear parameters) and nodes ([`EffNode`]). A node
+//! has one instruction of the fragment ([`EffInstr`]), its successors (the
+//! CFG edges) and an annotation ([`EffAnn`]): the effects of the capabilities
+//! in scope (`env`), the live linear slots with their `on abort` flags
+//! (`lin`) and the flag `k` (the node can still resume the continuation of
+//! the block). The glue fills `lin` from `live_linear` and `k` from `moved`
+//! of the continuation. The annotation is the state before the node.
+//!
+//! [`eff_check`] checks the rules of the effects checker of
+//! `proofs/effects/src/checker.rs` on the mirror. Its postcondition: if the
+//! result is `Ok`, `spec_eff_ok` holds. `spec_eff_ok` is the rules on the
+//! view of the mirror ([`VProg`]):
+//!
+//! - the main block exists and has the empty signature;
+//! - each block has nodes, its returned capabilities are in its row, and its
+//!   entry state flows into the first node;
+//! - each node keeps the rules of its instruction (`v_instr_ok`), and the
+//!   state after it (`v_post`) flows into each successor (`v_flows`: `env`
+//!   and `lin` equal, `k` only if the state after the node has `k`). A
+//!   `return` node has no successors that count.
+//!
+//! `proofs/link` (`eff_link.rs`) embeds the view in the effects model
+//! (`embed_eff`) and proves that `spec_eff_ok` gives `check` of the
+//! embedding. Then the theorems E1 to E5 of the model hold for it.
+//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+
+use vstd::prelude::*;
+
+verus! {
+
+// ---------------------------------------------------------------------------
+// The mirror
+// ---------------------------------------------------------------------------
+
+/// A block signature.
+#[derive(Debug)]
+pub struct EffSig {
+    /// The effect of each capability parameter (the effect row).
+    pub caps: Vec<usize>,
+    /// The parameters that the block returns. Each entry is an index into `caps`.
+    pub rets: Vec<usize>,
+    /// `Some(multi)` for a clause block: the mode of its continuation.
+    pub kmode: Option<bool>,
+    /// The `on abort` flag of each linear parameter. A call moves linear
+    /// parameter `j` into slot `j`.
+    pub lins: Vec<bool>,
+}
+
+/// One instruction of the effects fragment.
+#[derive(Debug)]
+pub enum EffInstr {
+    /// Create a linear value in `slot`.
+    Acquire {
+        /// The slot.
+        slot: usize,
+        /// The type of the value declares `on abort`.
+        on_abort: bool,
+    },
+    /// Consume the linear value in `slot`.
+    Consume {
+        /// The slot.
+        slot: usize,
+    },
+    /// Call `block`. Capability parameter `j` is `env[caps[j]]`. The call
+    /// moves the value in slot `moves[j]` into slot `j` of the callee.
+    Call {
+        /// The callee.
+        block: usize,
+        /// The capability arguments, as indices into `env`.
+        caps: Vec<usize>,
+        /// The moved slots.
+        moves: Vec<usize>,
+    },
+    /// `handle eff { clauses } in body`. Clause `o` handles operation `o`.
+    Handle {
+        /// The handled effect.
+        eff: usize,
+        /// The clause block of each operation.
+        clauses: Vec<usize>,
+        /// The body block.
+        body: usize,
+    },
+    /// Perform operation `op` through the capability `env[cap]`.
+    Perform {
+        /// The capability, as an index into `env`.
+        cap: usize,
+        /// The operation.
+        op: usize,
+    },
+    /// Resume the continuation of the clause.
+    Resume,
+    /// Return.
+    Return,
+}
+
+/// The checker state before a node.
+#[derive(Debug)]
+pub struct EffAnn {
+    /// The effect of each capability in scope.
+    pub env: Vec<usize>,
+    /// For each slot: `None` if no linear value is live in it, else its `on abort` flag.
+    pub lin: Vec<Option<bool>>,
+    /// The node can still resume the continuation of the block.
+    pub k: bool,
+}
+
+/// A node of a block.
+#[derive(Debug)]
+pub struct EffNode {
+    /// The instruction.
+    pub instr: EffInstr,
+    /// The successors (indices of nodes of the block).
+    pub succ: Vec<usize>,
+    /// The checker state before the node.
+    pub ann: EffAnn,
+}
+
+/// A block: a signature and its nodes. Node 0 is the entry.
+#[derive(Debug)]
+pub struct EffBlock {
+    /// The signature.
+    pub sig: EffSig,
+    /// The number of slots. Each `lin` of the annotation has this length.
+    pub nslots: usize,
+    /// The nodes.
+    pub nodes: Vec<EffNode>,
+}
+
+/// The effects fragment of a program.
+#[derive(Debug)]
+pub struct EffProg {
+    /// For each effect, the mode of each operation (`true`: `multi`).
+    pub effs: Vec<Vec<bool>>,
+    /// The blocks.
+    pub blocks: Vec<EffBlock>,
+    /// The main block.
+    pub main: usize,
+}
+
+/// Why [`eff_check`] rejects a mirror.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EffError {
+    /// The main block does not exist, or its signature is not empty.
+    Main,
+    /// A rule of the block fails: no nodes, a returned capability out of
+    /// the row, or the entry state does not flow into node 0.
+    Block {
+        /// The block.
+        block: usize,
+    },
+    /// A rule of the node fails.
+    Node {
+        /// The block.
+        block: usize,
+        /// The node.
+        node: usize,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// The view
+// ---------------------------------------------------------------------------
+
+/// The view of an [`EffSig`].
+pub struct VSig {
+    /// The effect of each capability parameter.
+    pub caps: Seq<nat>,
+    /// The returned capabilities.
+    pub rets: Seq<nat>,
+    /// The mode of the continuation of a clause (`Some(true)`: `multi`).
+    pub kmode: Option<bool>,
+    /// The `on abort` flag of each linear parameter.
+    pub lins: Seq<bool>,
+}
+
+/// The view of an [`EffInstr`].
+pub enum VInstr {
+    /// See [`EffInstr::Acquire`].
+    Acquire {
+        /// The slot.
+        slot: nat,
+        /// The `on abort` flag.
+        on_abort: bool,
+    },
+    /// See [`EffInstr::Consume`].
+    Consume {
+        /// The slot.
+        slot: nat,
+    },
+    /// See [`EffInstr::Call`].
+    Call {
+        /// The callee.
+        block: nat,
+        /// The capability arguments.
+        caps: Seq<nat>,
+        /// The moved slots.
+        moves: Seq<nat>,
+    },
+    /// See [`EffInstr::Handle`].
+    Handle {
+        /// The handled effect.
+        eff: nat,
+        /// The clauses.
+        clauses: Seq<nat>,
+        /// The body.
+        body: nat,
+    },
+    /// See [`EffInstr::Perform`].
+    Perform {
+        /// The capability.
+        cap: nat,
+        /// The operation.
+        op: nat,
+    },
+    /// See [`EffInstr::Resume`].
+    Resume,
+    /// See [`EffInstr::Return`].
+    Return,
+}
+
+/// The view of an [`EffAnn`].
+pub struct VAnn {
+    /// The effect of each capability in scope.
+    pub env: Seq<nat>,
+    /// The live slots with their `on abort` flags.
+    pub lin: Seq<Option<bool>>,
+    /// The flag `k`.
+    pub k: bool,
+}
+
+/// The view of an [`EffNode`].
+pub struct VNode {
+    /// The instruction.
+    pub instr: VInstr,
+    /// The successors.
+    pub succ: Seq<nat>,
+    /// The annotation.
+    pub ann: VAnn,
+}
+
+/// The view of an [`EffBlock`].
+pub struct VBlock {
+    /// The signature.
+    pub sig: VSig,
+    /// The number of slots.
+    pub nslots: nat,
+    /// The nodes.
+    pub nodes: Seq<VNode>,
+}
+
+/// The view of an [`EffProg`].
+pub struct VProg {
+    /// The modes of the operations of each effect.
+    pub effs: Seq<Seq<bool>>,
+    /// The blocks.
+    pub blocks: Seq<VBlock>,
+    /// The main block.
+    pub main: nat,
+}
+
+/// The items of `s` as `nat`.
+pub open spec fn nats(s: Seq<usize>) -> Seq<nat> {
+    s.map_values(|x: usize| x as nat)
+}
+
+impl View for EffSig {
+    type V = VSig;
+
+    open spec fn view(&self) -> VSig {
+        VSig { caps: nats(self.caps@), rets: nats(self.rets@), kmode: self.kmode, lins: self.lins@ }
+    }
+}
+
+impl View for EffInstr {
+    type V = VInstr;
+
+    open spec fn view(&self) -> VInstr {
+        match self {
+            EffInstr::Acquire { slot, on_abort } => VInstr::Acquire { slot: *slot as nat, on_abort: *on_abort },
+            EffInstr::Consume { slot } => VInstr::Consume { slot: *slot as nat },
+            EffInstr::Call { block, caps, moves } => VInstr::Call {
+                block: *block as nat,
+                caps: nats(caps@),
+                moves: nats(moves@),
+            },
+            EffInstr::Handle { eff, clauses, body } => VInstr::Handle {
+                eff: *eff as nat,
+                clauses: nats(clauses@),
+                body: *body as nat,
+            },
+            EffInstr::Perform { cap, op } => VInstr::Perform { cap: *cap as nat, op: *op as nat },
+            EffInstr::Resume => VInstr::Resume,
+            EffInstr::Return => VInstr::Return,
+        }
+    }
+}
+
+impl View for EffAnn {
+    type V = VAnn;
+
+    open spec fn view(&self) -> VAnn {
+        VAnn { env: nats(self.env@), lin: self.lin@, k: self.k }
+    }
+}
+
+impl View for EffNode {
+    type V = VNode;
+
+    open spec fn view(&self) -> VNode {
+        VNode { instr: self.instr@, succ: nats(self.succ@), ann: self.ann@ }
+    }
+}
+
+impl View for EffBlock {
+    type V = VBlock;
+
+    open spec fn view(&self) -> VBlock {
+        VBlock {
+            sig: self.sig@,
+            nslots: self.nslots as nat,
+            nodes: self.nodes@.map_values(|n: EffNode| n@),
+        }
+    }
+}
+
+impl View for EffProg {
+    type V = VProg;
+
+    open spec fn view(&self) -> VProg {
+        VProg {
+            effs: self.effs@.map_values(|e: Vec<bool>| e@),
+            blocks: self.blocks@.map_values(|b: EffBlock| b@),
+            main: self.main as nat,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The rules (the spec)
+// ---------------------------------------------------------------------------
+
+/// Effect `e` exists and has an operation of mode `multi`.
+pub open spec fn v_has_mode(p: VProg, e: nat, multi: bool) -> bool {
+    e < p.effs.len() && exists|o: int| 0 <= o < p.effs[e as int].len() && #[trigger] p.effs[e as int][o] == multi
+}
+
+/// One of the effects `es` has an operation of mode `multi`.
+pub open spec fn v_any_mode(p: VProg, es: Seq<nat>, multi: bool) -> bool {
+    exists|j: int| 0 <= j < es.len() && #[trigger] v_has_mode(p, es[j], multi)
+}
+
+/// A linear value is live in slot `s`.
+pub open spec fn v_live(lin: Seq<Option<bool>>, s: nat) -> bool {
+    s < lin.len() && lin[s as int] is Some
+}
+
+/// Abort rule: each live linear value declares `on abort`.
+pub open spec fn v_all_abortable(lin: Seq<Option<bool>>) -> bool {
+    forall|s: int| 0 <= s < lin.len() ==> #[trigger] lin[s] != Some(false)
+}
+
+/// No linear value is live.
+pub open spec fn v_no_lin(lin: Seq<Option<bool>>) -> bool {
+    forall|s: int| 0 <= s < lin.len() ==> #[trigger] lin[s] is None
+}
+
+/// Multi rule: no live linear value, and no `once` continuation that the
+/// node can still resume.
+pub open spec fn v_all_many(sig: VSig, a: VAnn) -> bool {
+    &&& v_no_lin(a.lin)
+    &&& !(a.k && sig.kmode == Some(false))
+}
+
+/// The rules at a suspension point that passes up the effects `ups`.
+pub open spec fn v_susp_ok(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>) -> bool {
+    &&& v_any_mode(p, ups, false) ==> v_all_abortable(after.lin)
+    &&& v_any_mode(p, ups, true) ==> v_all_many(sig, after)
+}
+
+/// The effects of the capabilities that a callee returns.
+pub open spec fn v_call_rets(p: VProg, env: Seq<nat>, block: nat, caps: Seq<nat>) -> Seq<nat> {
+    let rets = p.blocks[block as int].sig.rets;
+    Seq::new(rets.len(), |j: int| env[caps[rets[j] as int] as int])
+}
+
+/// The effects of the capabilities that a handle body returns.
+pub open spec fn v_handle_rets(p: VProg, env: Seq<nat>, eff: nat, body: nat) -> Seq<nat> {
+    let rets = p.blocks[body as int].sig.rets;
+    Seq::new(rets.len(), |j: int| env.push(eff)[rets[j] as int])
+}
+
+/// `lin` without the slots `moves`.
+pub open spec fn v_remove_moves(lin: Seq<Option<bool>>, moves: Seq<nat>) -> Seq<Option<bool>> {
+    Seq::new(lin.len(), |s: int| if moves.contains(s as nat) { None } else { lin[s] })
+}
+
+/// The checker state after instruction `i`.
+pub open spec fn v_post(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> VAnn {
+    match i {
+        VInstr::Acquire { slot, on_abort } => VAnn { lin: a.lin.update(slot as int, Some(on_abort)), ..a },
+        VInstr::Consume { slot } => VAnn { lin: a.lin.update(slot as int, None), ..a },
+        VInstr::Call { block, caps, moves } => VAnn {
+            env: a.env + v_call_rets(p, a.env, block, caps),
+            lin: v_remove_moves(a.lin, moves),
+            ..a
+        },
+        VInstr::Handle { eff, body, .. } => VAnn { env: a.env + v_handle_rets(p, a.env, eff, body), ..a },
+        VInstr::Perform { .. } => a,
+        VInstr::Resume => VAnn { k: if sig.kmode == Some(false) { false } else { a.k }, ..a },
+        VInstr::Return => a,
+    }
+}
+
+/// The state `a` flows into `b` on a CFG edge.
+pub open spec fn v_flows(a: VAnn, b: VAnn) -> bool {
+    &&& b.env == a.env
+    &&& b.lin == a.lin
+    &&& b.k ==> a.k
+}
+
+/// The signature of clause `o` of a handle of `eff` at a node with the effects `env`.
+pub open spec fn v_clause_ok(p: VProg, env: Seq<nat>, eff: nat, c: nat, o: int) -> bool {
+    &&& c < p.blocks.len()
+    &&& p.blocks[c as int].sig.caps == env
+    &&& p.blocks[c as int].sig.rets.len() == 0
+    &&& p.blocks[c as int].sig.kmode == Some(p.effs[eff as int][o])
+    &&& p.blocks[c as int].sig.lins.len() == 0
+}
+
+/// The rules of a call.
+pub open spec fn v_call_ok(p: VProg, sig: VSig, a: VAnn, block: nat, caps: Seq<nat>, moves: Seq<nat>) -> bool {
+    let cs = p.blocks[block as int].sig;
+    &&& block < p.blocks.len()
+    &&& cs.kmode is None
+    &&& caps.len() == cs.caps.len()
+    &&& forall|j: int| 0 <= j < caps.len() ==> #[trigger] caps[j] < a.env.len() && a.env[caps[j] as int] == cs.caps[j]
+    &&& moves.len() == cs.lins.len()
+    &&& moves.no_duplicates()
+    &&& forall|j: int| 0 <= j < moves.len() ==> v_live(a.lin, #[trigger] moves[j]) && a.lin[moves[j] as int] == Some(cs.lins[j])
+    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Call { block, caps, moves }), cs.caps)
+}
+
+/// The rules of a handle.
+pub open spec fn v_handle_ok(p: VProg, sig: VSig, a: VAnn, eff: nat, clauses: Seq<nat>, body: nat) -> bool {
+    let bs = p.blocks[body as int].sig;
+    &&& eff < p.effs.len()
+    &&& clauses.len() == p.effs[eff as int].len()
+    &&& forall|o: int| 0 <= o < clauses.len() ==> #[trigger] v_clause_ok(p, a.env, eff, clauses[o], o)
+    &&& body < p.blocks.len()
+    &&& bs.caps == a.env.push(eff)
+    &&& bs.kmode is None
+    &&& bs.lins.len() == 0
+    &&& forall|j: int| 0 <= j < bs.rets.len() ==> #[trigger] bs.rets[j] < a.env.len()
+    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Handle { eff, clauses, body }), a.env)
+}
+
+/// The rules of a perform.
+pub open spec fn v_perform_ok(p: VProg, sig: VSig, a: VAnn, cap: nat, op: nat) -> bool {
+    let e = a.env[cap as int];
+    &&& cap < a.env.len()
+    &&& e < p.effs.len()
+    &&& op < p.effs[e as int].len()
+    &&& !p.effs[e as int][op as int] ==> v_all_abortable(a.lin)
+    &&& p.effs[e as int][op as int] ==> v_all_many(sig, a)
+}
+
+/// The rules of one instruction in a block with signature `sig`.
+pub open spec fn v_instr_ok(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> bool {
+    match i {
+        VInstr::Acquire { slot, .. } => slot < a.lin.len() && a.lin[slot as int] is None,
+        VInstr::Consume { slot } => v_live(a.lin, slot),
+        VInstr::Call { block, caps, moves } => v_call_ok(p, sig, a, block, caps, moves),
+        VInstr::Handle { eff, clauses, body } => v_handle_ok(p, sig, a, eff, clauses, body),
+        VInstr::Perform { cap, op } => v_perform_ok(p, sig, a, cap, op),
+        VInstr::Resume => {
+            &&& a.k
+            &&& sig.kmode is Some
+            &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Resume), a.env)
+        },
+        VInstr::Return => v_no_lin(a.lin),
+    }
+}
+
+/// The checker state at the entry of block `b`.
+pub open spec fn v_entry(b: VBlock) -> VAnn {
+    VAnn {
+        env: b.sig.caps,
+        lin: Seq::new(b.nslots, |s: int| if s < b.sig.lins.len() { Some(b.sig.lins[s]) } else { None }),
+        k: b.sig.kmode is Some,
+    }
+}
+
+/// The rules of node `n` of block `b`.
+pub open spec fn v_node_ok(p: VProg, b: VBlock, n: int) -> bool {
+    let nd = b.nodes[n];
+    &&& nd.ann.lin.len() == b.nslots
+    &&& v_instr_ok(p, b.sig, nd.ann, nd.instr)
+    &&& !(nd.instr is Return) ==> {
+        &&& nd.succ.len() > 0
+        &&& forall|i: int|
+            0 <= i < nd.succ.len() ==> #[trigger] nd.succ[i] < b.nodes.len() && v_flows(
+                v_post(p, b.sig, nd.ann, nd.instr),
+                b.nodes[nd.succ[i] as int].ann,
+            )
+    }
+}
+
+/// The rules of block `b`.
+pub open spec fn v_block_ok(p: VProg, b: VBlock) -> bool {
+    &&& b.nodes.len() > 0
+    &&& b.sig.lins.len() <= b.nslots
+    &&& forall|j: int| 0 <= j < b.sig.rets.len() ==> #[trigger] b.sig.rets[j] < b.sig.caps.len()
+    &&& v_flows(v_entry(b), b.nodes[0].ann)
+    &&& forall|n: int| 0 <= n < b.nodes.len() ==> #[trigger] v_node_ok(p, b, n)
+}
+
+/// The mirror keeps the rules.
+pub open spec fn spec_eff_ok(p: VProg) -> bool {
+    &&& p.main < p.blocks.len()
+    &&& p.blocks[p.main as int].sig.caps.len() == 0
+    &&& p.blocks[p.main as int].sig.rets.len() == 0
+    &&& p.blocks[p.main as int].sig.kmode is None
+    &&& p.blocks[p.main as int].sig.lins.len() == 0
+    &&& forall|b: int| 0 <= b < p.blocks.len() ==> #[trigger] v_block_ok(p, p.blocks[b])
+}
+
+// ---------------------------------------------------------------------------
+// The check (exec)
+// ---------------------------------------------------------------------------
+
+/// A copy of `v`.
+fn copy_vec<T: Copy>(v: &[T]) -> (r: Vec<T>)
+    ensures
+        r@ == v@,
+{
+    let mut r: Vec<T> = Vec::with_capacity(v.len());
+    let mut i: usize = 0;
+    while i < v.len()
+        invariant
+            i <= v.len(),
+            r@ == v@.subrange(0, i as int),
+        decreases v.len() - i,
+    {
+        r.push(v[i]);
+        i += 1;
+    }
+    assert(r@ =~= v@);
+    r
+}
+
+/// `a` and `b` are equal.
+fn eq_usizes(a: &[usize], b: &[usize]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(),
+            a.len() == b.len(),
+            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// `x` and `y` are equal.
+const fn eq_opt(x: Option<bool>, y: Option<bool>) -> (r: bool)
+    ensures
+        r == (x == y),
+{
+    match (x, y) {
+        (Some(u), Some(v)) => u == v,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// `a` and `b` are equal.
+fn eq_lins(a: &[Option<bool>], b: &[Option<bool>]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(),
+            a.len() == b.len(),
+            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
+        decreases a.len() - i,
+    {
+        if !eq_opt(a[i], b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// Two `nats` views are equal exactly when the sequences are equal.
+proof fn lemma_nats_eq(a: Seq<usize>, b: Seq<usize>)
+    ensures
+        (nats(a) == nats(b)) == (a == b),
+{
+    if nats(a) == nats(b) {
+        assert(a.len() == nats(a).len());
+        assert forall|j: int| 0 <= j < a.len() implies a[j] == b[j] by {
+            assert(nats(a)[j] == nats(b)[j]);
+        }
+        assert(a =~= b);
+    }
+}
+
+/// `v_has_mode`.
+fn has_mode(p: &EffProg, e: usize, multi: bool) -> (r: bool)
+    ensures
+        r == v_has_mode(p@, e as nat, multi),
+{
+    if e >= p.effs.len() {
+        return false;
+    }
+    let ops = &p.effs[e];
+    assert(ops@ == p@.effs[e as int]);
+    let mut o: usize = 0;
+    while o < ops.len()
+        invariant
+            o <= ops.len(),
+            e < p.effs.len(),
+            ops@ == p@.effs[e as int],
+            forall|o2: int| 0 <= o2 < o ==> ops@[o2] != multi,
+        decreases ops.len() - o,
+    {
+        if ops[o] == multi {
+            assert(p@.effs[e as int][o as int] == multi);
+            return true;
+        }
+        o += 1;
+    }
+    false
+}
+
+/// `v_any_mode`.
+fn any_mode(p: &EffProg, es: &[usize], multi: bool) -> (r: bool)
+    ensures
+        r == v_any_mode(p@, nats(es@), multi),
+{
+    let mut j: usize = 0;
+    while j < es.len()
+        invariant
+            j <= es.len(),
+            forall|j2: int| 0 <= j2 < j ==> !#[trigger] v_has_mode(p@, nats(es@)[j2], multi),
+        decreases es.len() - j,
+    {
+        if has_mode(p, es[j], multi) {
+            assert(v_has_mode(p@, nats(es@)[j as int], multi));
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// `v_all_abortable`.
+fn all_abortable(lin: &[Option<bool>]) -> (r: bool)
+    ensures
+        r == v_all_abortable(lin@),
+{
+    let mut s: usize = 0;
+    while s < lin.len()
+        invariant
+            s <= lin.len(),
+            forall|s2: int| 0 <= s2 < s ==> #[trigger] lin@[s2] != Some(false),
+        decreases lin.len() - s,
+    {
+        if eq_opt(lin[s], Some(false)) {
+            assert(lin@[s as int] == Some(false));
+            return false;
+        }
+        s += 1;
+    }
+    true
+}
+
+/// `v_no_lin`.
+fn no_lin(lin: &[Option<bool>]) -> (r: bool)
+    ensures
+        r == v_no_lin(lin@),
+{
+    let mut s: usize = 0;
+    while s < lin.len()
+        invariant
+            s <= lin.len(),
+            forall|s2: int| 0 <= s2 < s ==> #[trigger] lin@[s2] is None,
+        decreases lin.len() - s,
+    {
+        if lin[s].is_some() {
+            assert(!(lin@[s as int] is None));
+            return false;
+        }
+        s += 1;
+    }
+    true
+}
+
+/// `v_all_many`.
+fn all_many(sig: &EffSig, a: &EffAnn) -> (r: bool)
+    ensures
+        r == v_all_many(sig@, a@),
+{
+    no_lin(a.lin.as_slice()) && !(a.k && eq_opt(sig.kmode, Some(false)))
+}
+
+/// `v_susp_ok`.
+fn susp_ok(p: &EffProg, sig: &EffSig, after: &EffAnn, ups: &[usize]) -> (r: bool)
+    ensures
+        r == v_susp_ok(p@, sig@, after@, nats(ups@)),
+{
+    let once_ok = !any_mode(p, ups, false) || all_abortable(after.lin.as_slice());
+    let many_ok = !any_mode(p, ups, true) || all_many(sig, after);
+    once_ok && many_ok
+}
+
+/// `v_post`, when its indices are in range.
+fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAnn>)
+    ensures
+        r matches Some(x) ==> x@ == v_post(p@, sig@, a@, i@),
+{
+    let mut env = copy_vec(a.env.as_slice());
+    let mut lin = copy_vec(a.lin.as_slice());
+    assert(nats(env@) == a@.env);
+    match i {
+        EffInstr::Acquire { slot, on_abort } => {
+            if *slot >= lin.len() {
+                return None;
+            }
+            lin.set(*slot, Some(*on_abort));
+        },
+        EffInstr::Consume { slot } => {
+            if *slot >= lin.len() {
+                return None;
+            }
+            lin.set(*slot, None);
+        },
+        EffInstr::Call { block, caps, moves } => {
+            if *block >= p.blocks.len() {
+                return None;
+            }
+            let rets = &p.blocks[*block].sig.rets;
+            assert(nats(rets@) == p@.blocks[*block as int].sig.rets);
+            let ghost env0 = nats(a.env@);
+            let ghost want = v_call_rets(p@, env0, *block as nat, nats(caps@));
+            let mut j: usize = 0;
+            while j < rets.len()
+                invariant
+                    j <= rets.len(),
+                    nats(rets@) == p@.blocks[*block as int].sig.rets,
+                    env0 == nats(a.env@),
+                    want == v_call_rets(p@, env0, *block as nat, nats(caps@)),
+                    want.len() == rets.len(),
+                    nats(env@) == env0 + want.subrange(0, j as int),
+                decreases rets.len() - j,
+            {
+                let r = rets[j];
+                if r >= caps.len() {
+                    return None;
+                }
+                let c = caps[r];
+                if c >= a.env.len() {
+                    return None;
+                }
+                let x = a.env[c];
+                assert(want[j as int] == x as nat);
+                let ghost old_env = env@;
+                env.push(x);
+                assert(nats(env@) =~= nats(old_env).push(x as nat));
+                assert(want.subrange(0, j as int + 1) =~= want.subrange(0, j as int).push(want[j as int]));
+                assert(nats(env@) =~= env0 + want.subrange(0, j as int + 1));
+                j += 1;
+            }
+            assert(want.subrange(0, j as int) =~= want);
+            let mut m: usize = 0;
+            while m < moves.len()
+                invariant
+                    m <= moves.len(),
+                    lin@.len() == a.lin@.len(),
+                    forall|s: int|
+                        0 <= s < lin@.len() ==> #[trigger] lin@[s] == if nats(moves@).subrange(0, m as int).contains(
+                            s as nat,
+                        ) {
+                            None
+                        } else {
+                            a.lin@[s]
+                        },
+                decreases moves.len() - m,
+            {
+                let ghost before = lin@;
+                let mv = moves[m];
+                if mv < lin.len() {
+                    lin.set(mv, None);
+                }
+                assert forall|s: int| 0 <= s < lin@.len() implies #[trigger] lin@[s] == if nats(moves@).subrange(
+                    0,
+                    m as int + 1,
+                ).contains(s as nat) {
+                    None
+                } else {
+                    a.lin@[s]
+                } by {
+                    let sub0 = nats(moves@).subrange(0, m as int);
+                    let sub1 = nats(moves@).subrange(0, m as int + 1);
+                    assert(sub1 =~= sub0.push(mv as nat));
+                    assert(sub1[m as int] == mv as nat);
+                    assert(before[s] == if sub0.contains(s as nat) {
+                        None
+                    } else {
+                        a.lin@[s]
+                    });
+                    if s == mv as int {
+                        assert(sub1.contains(s as nat));
+                    } else {
+                        assert(lin@[s] == before[s]);
+                        if sub0.contains(s as nat) {
+                            let w = choose|w: int| 0 <= w < sub0.len() && sub0[w] == s as nat;
+                            assert(sub1[w] == s as nat);
+                        }
+                        if sub1.contains(s as nat) {
+                            let w = choose|w: int| 0 <= w < sub1.len() && sub1[w] == s as nat;
+                            assert(w != m as int);
+                            assert(sub0[w] == s as nat);
+                        }
+                    }
+                }
+                m += 1;
+            }
+            assert(nats(moves@).subrange(0, m as int) =~= nats(moves@));
+            assert(lin@ =~= v_remove_moves(a.lin@, nats(moves@)));
+        },
+        EffInstr::Handle { eff, body, .. } => {
+            if *body >= p.blocks.len() {
+                return None;
+            }
+            let rets = &p.blocks[*body].sig.rets;
+            assert(nats(rets@) == p@.blocks[*body as int].sig.rets);
+            let ghost env0 = nats(a.env@);
+            let ghost want = v_handle_rets(p@, env0, *eff as nat, *body as nat);
+            let mut j: usize = 0;
+            while j < rets.len()
+                invariant
+                    j <= rets.len(),
+                    nats(rets@) == p@.blocks[*body as int].sig.rets,
+                    env0 == nats(a.env@),
+                    want == v_handle_rets(p@, env0, *eff as nat, *body as nat),
+                    want.len() == rets.len(),
+                    nats(env@) == env0 + want.subrange(0, j as int),
+                decreases rets.len() - j,
+            {
+                let r = rets[j];
+                if r > a.env.len() {
+                    return None;
+                }
+                let x = if r < a.env.len() {
+                    a.env[r]
+                } else {
+                    *eff
+                };
+                assert(want[j as int] == x as nat);
+                let ghost old_env = env@;
+                env.push(x);
+                assert(nats(env@) =~= nats(old_env).push(x as nat));
+                assert(want.subrange(0, j as int + 1) =~= want.subrange(0, j as int).push(want[j as int]));
+                assert(nats(env@) =~= env0 + want.subrange(0, j as int + 1));
+                j += 1;
+            }
+            assert(want.subrange(0, j as int) =~= want);
+        },
+        EffInstr::Resume => {
+            let k = if eq_opt(sig.kmode, Some(false)) {
+                false
+            } else {
+                a.k
+            };
+            return Some(EffAnn { env, lin, k });
+        },
+        EffInstr::Perform { .. } | EffInstr::Return => {},
+    }
+    let r = EffAnn { env, lin, k: a.k };
+    proof {
+        match i {
+            EffInstr::Acquire { .. } => {
+                assert(r@.lin =~= v_post(p@, sig@, a@, i@).lin);
+            },
+            EffInstr::Consume { .. } => {
+                assert(r@.lin =~= v_post(p@, sig@, a@, i@).lin);
+            },
+            _ => {},
+        }
+    }
+    Some(r)
+}
+
+/// `v_flows`.
+fn flows(a: &EffAnn, b: &EffAnn) -> (r: bool)
+    ensures
+        r == v_flows(a@, b@),
+{
+    let e = eq_usizes(b.env.as_slice(), a.env.as_slice());
+    proof {
+        lemma_nats_eq(b.env@, a.env@);
+    }
+    e && eq_lins(b.lin.as_slice(), a.lin.as_slice()) && (!b.k || a.k)
+}
+
+/// The moved slots are live with the flags of the parameters, with no duplicate.
+fn moves_ok(a: &EffAnn, moves: &[usize], lins: &[bool]) -> (r: bool)
+    ensures
+        r ==> moves.len() == lins.len(),
+        r ==> nats(moves@).no_duplicates(),
+        r ==> forall|j: int|
+            0 <= j < moves.len() ==> v_live(a@.lin, #[trigger] nats(moves@)[j]) && a@.lin[nats(moves@)[j] as int]
+                == Some(lins@[j]),
+{
+    if moves.len() != lins.len() {
+        return false;
+    }
+    let mut j: usize = 0;
+    while j < moves.len()
+        invariant
+            j <= moves.len(),
+            moves.len() == lins.len(),
+            forall|j2: int|
+                0 <= j2 < j ==> v_live(a@.lin, #[trigger] nats(moves@)[j2]) && a@.lin[nats(moves@)[j2] as int]
+                    == Some(lins@[j2]),
+            forall|j2: int, j3: int| 0 <= j2 < j3 < j ==> moves@[j2] != moves@[j3],
+        decreases moves.len() - j,
+    {
+        let m = moves[j];
+        if m >= a.lin.len() {
+            return false;
+        }
+        match a.lin[m] {
+            Some(f) => {
+                if f != lins[j] {
+                    return false;
+                }
+            },
+            None => {
+                return false;
+            },
+        }
+        let mut i: usize = 0;
+        while i < j
+            invariant
+                i <= j,
+                j < moves.len(),
+                m == moves@[j as int],
+                forall|i2: int| 0 <= i2 < i ==> moves@[i2] != m,
+            decreases j - i,
+        {
+            if moves[i] == m {
+                return false;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    proof {
+        assert forall|j2: int, j3: int| 0 <= j2 < moves.len() && 0 <= j3 < moves.len() && j2 != j3 implies nats(
+            moves@,
+        )[j2] != nats(moves@)[j3] by {
+            if j2 < j3 {
+                assert(moves@[j2] != moves@[j3]);
+            } else {
+                assert(moves@[j3] != moves@[j2]);
+            }
+        }
+    }
+    true
+}
+
+/// The capability arguments of a call are in scope and have the effects of the row of the callee.
+fn caps_ok(a: &EffAnn, caps: &[usize], row: &[usize]) -> (r: bool)
+    ensures
+        r ==> caps.len() == row.len(),
+        r ==> forall|j: int|
+            0 <= j < caps.len() ==> #[trigger] nats(caps@)[j] < a@.env.len() && a@.env[nats(caps@)[j] as int]
+                == nats(row@)[j],
+{
+    if caps.len() != row.len() {
+        return false;
+    }
+    let mut j: usize = 0;
+    while j < caps.len()
+        invariant
+            j <= caps.len(),
+            caps.len() == row.len(),
+            forall|j2: int|
+                0 <= j2 < j ==> #[trigger] nats(caps@)[j2] < a@.env.len() && a@.env[nats(caps@)[j2] as int]
+                    == nats(row@)[j2],
+        decreases caps.len() - j,
+    {
+        let c = caps[j];
+        if c >= a.env.len() || a.env[c] != row[j] {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// The clauses of a handle of `eff` have the signatures of the rule.
+fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: bool)
+    requires
+        eff < p.effs.len(),
+    ensures
+        r ==> clauses.len() == p@.effs[eff as int].len(),
+        r ==> forall|o: int|
+            0 <= o < clauses.len() ==> #[trigger] v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o], o),
+{
+    let ops = &p.effs[eff];
+    assert(ops@ == p@.effs[eff as int]);
+    if clauses.len() != ops.len() {
+        return false;
+    }
+    let mut o: usize = 0;
+    while o < clauses.len()
+        invariant
+            o <= clauses.len(),
+            eff < p.effs.len(),
+            ops@ == p@.effs[eff as int],
+            clauses.len() == ops.len(),
+            forall|o2: int|
+                0 <= o2 < o ==> #[trigger] v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o2], o2),
+        decreases clauses.len() - o,
+    {
+        let c = clauses[o];
+        if c >= p.blocks.len() {
+            return false;
+        }
+        let cs = &p.blocks[c].sig;
+        assert(cs@ == p@.blocks[c as int].sig);
+        let same = eq_usizes(cs.caps.as_slice(), env);
+        proof {
+            lemma_nats_eq(cs.caps@, env@);
+        }
+        if !same || !cs.rets.is_empty() || !eq_opt(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() {
+            return false;
+        }
+        assert(v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o as int], o as int));
+        o += 1;
+    }
+    true
+}
+
+/// `v_instr_ok`.
+fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
+    ensures
+        r ==> v_instr_ok(p@, sig@, a@, i@),
+{
+    match i {
+        EffInstr::Acquire { slot, .. } => *slot < a.lin.len() && a.lin[*slot].is_none(),
+        EffInstr::Consume { slot } => *slot < a.lin.len() && a.lin[*slot].is_some(),
+        EffInstr::Call { block, caps, moves } => {
+            if *block >= p.blocks.len() {
+                return false;
+            }
+            let cs = &p.blocks[*block].sig;
+            assert(cs@ == p@.blocks[*block as int].sig);
+            if cs.kmode.is_some() || !caps_ok(a, caps.as_slice(), cs.caps.as_slice()) || !moves_ok(a, moves.as_slice(), cs.lins.as_slice()) {
+                return false;
+            }
+            match post(p, sig, a, i) {
+                Some(after) => susp_ok(p, sig, &after, cs.caps.as_slice()),
+                None => false,
+            }
+        },
+        EffInstr::Handle { eff, clauses, body } => {
+            if *eff >= p.effs.len() || *body >= p.blocks.len() {
+                return false;
+            }
+            if !clauses_ok(p, a.env.as_slice(), *eff, clauses.as_slice()) {
+                return false;
+            }
+            let bs = &p.blocks[*body].sig;
+            assert(bs@ == p@.blocks[*body as int].sig);
+            let mut want = copy_vec(a.env.as_slice());
+            want.push(*eff);
+            let same = eq_usizes(bs.caps.as_slice(), want.as_slice());
+            proof {
+                lemma_nats_eq(bs.caps@, want@);
+                assert(nats(want@) =~= nats(a.env@).push(*eff as nat));
+            }
+            if !same || bs.kmode.is_some() || !bs.lins.is_empty() {
+                return false;
+            }
+            let mut j: usize = 0;
+            while j < bs.rets.len()
+                invariant
+                    j <= bs.rets.len(),
+                    forall|j2: int| 0 <= j2 < j ==> #[trigger] nats(bs.rets@)[j2] < a@.env.len(),
+                decreases bs.rets.len() - j,
+            {
+                if bs.rets[j] >= a.env.len() {
+                    return false;
+                }
+                j += 1;
+            }
+            match post(p, sig, a, i) {
+                Some(after) => susp_ok(p, sig, &after, a.env.as_slice()),
+                None => false,
+            }
+        },
+        EffInstr::Perform { cap, op } => {
+            if *cap >= a.env.len() {
+                return false;
+            }
+            let e = a.env[*cap];
+            if e >= p.effs.len() || *op >= p.effs[e].len() {
+                return false;
+            }
+            assert(p.effs@[e as int]@ == p@.effs[e as int]);
+            if p.effs[e][*op] {
+                all_many(sig, a)
+            } else {
+                all_abortable(a.lin.as_slice())
+            }
+        },
+        EffInstr::Resume => {
+            if !a.k || sig.kmode.is_none() {
+                return false;
+            }
+            match post(p, sig, a, i) {
+                Some(after) => susp_ok(p, sig, &after, a.env.as_slice()),
+                None => false,
+            }
+        },
+        EffInstr::Return => no_lin(a.lin.as_slice()),
+    }
+}
+
+/// The state at the entry of block `b`.
+fn entry_ann(b: &EffBlock) -> (r: Option<EffAnn>)
+    ensures
+        r matches Some(x) ==> x@ == v_entry(b@),
+        r is Some ==> b.sig.lins.len() <= b.nslots,
+{
+    if b.sig.lins.len() > b.nslots {
+        return None;
+    }
+    let mut lin: Vec<Option<bool>> = Vec::new();
+    let mut s: usize = 0;
+    while s < b.nslots
+        invariant
+            s <= b.nslots,
+            b.sig.lins.len() <= b.nslots,
+            lin@.len() == s,
+            forall|s2: int|
+                0 <= s2 < s ==> #[trigger] lin@[s2] == if s2 < b.sig.lins.len() {
+                    Some(b.sig.lins@[s2])
+                } else {
+                    None
+                },
+        decreases b.nslots - s,
+    {
+        if s < b.sig.lins.len() {
+            lin.push(Some(b.sig.lins[s]));
+        } else {
+            lin.push(None);
+        }
+        s += 1;
+    }
+    let r = EffAnn { env: copy_vec(b.sig.caps.as_slice()), lin, k: b.sig.kmode.is_some() };
+    assert(r@.lin =~= v_entry(b@).lin);
+    Some(r)
+}
+
+/// The rules of node `n` of block `bi`.
+fn node_ok(p: &EffProg, bi: usize, n: usize) -> (r: bool)
+    requires
+        bi < p.blocks.len(),
+        n < p.blocks[bi as int].nodes.len(),
+    ensures
+        r ==> v_node_ok(p@, p@.blocks[bi as int], n as int),
+{
+    let b = &p.blocks[bi];
+    let nd = &b.nodes[n];
+    assert(b@ == p@.blocks[bi as int]);
+    assert(nd@ == b@.nodes[n as int]);
+    if nd.ann.lin.len() != b.nslots || !instr_ok(p, &b.sig, &nd.ann, &nd.instr) {
+        return false;
+    }
+    if matches!(nd.instr, EffInstr::Return) {
+        return true;
+    }
+    if nd.succ.is_empty() {
+        return false;
+    }
+    let Some(after) = post(p, &b.sig, &nd.ann, &nd.instr) else {
+        return false;
+    };
+    let mut i: usize = 0;
+    while i < nd.succ.len()
+        invariant
+            i <= nd.succ.len(),
+            b@ == p@.blocks[bi as int],
+            nd@ == b@.nodes[n as int],
+            after@ == v_post(p@, b@.sig, nd@.ann, nd@.instr),
+            forall|i2: int|
+                0 <= i2 < i ==> #[trigger] nd@.succ[i2] < b@.nodes.len() && v_flows(after@, b@.nodes[nd@.succ[i2] as int].ann),
+        decreases nd.succ.len() - i,
+    {
+        let m = nd.succ[i];
+        if m >= b.nodes.len() {
+            return false;
+        }
+        assert(b.nodes@[m as int]@ == b@.nodes[m as int]);
+        if !flows(&after, &b.nodes[m].ann) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The rules of block `bi`.
+fn block_ok(p: &EffProg, bi: usize) -> (r: Result<(), EffError>)
+    requires
+        bi < p.blocks.len(),
+    ensures
+        r is Ok ==> v_block_ok(p@, p@.blocks[bi as int]),
+{
+    let b = &p.blocks[bi];
+    assert(b@ == p@.blocks[bi as int]);
+    if b.nodes.is_empty() {
+        return Err(EffError::Block { block: bi });
+    }
+    let mut j: usize = 0;
+    while j < b.sig.rets.len()
+        invariant
+            j <= b.sig.rets.len(),
+            forall|j2: int| 0 <= j2 < j ==> #[trigger] nats(b.sig.rets@)[j2] < b.sig.caps.len(),
+        decreases b.sig.rets.len() - j,
+    {
+        if b.sig.rets[j] >= b.sig.caps.len() {
+            return Err(EffError::Block { block: bi });
+        }
+        j += 1;
+    }
+    let Some(ent) = entry_ann(b) else {
+        return Err(EffError::Block { block: bi });
+    };
+    assert(b.nodes@[0]@ == b@.nodes[0]);
+    if !flows(&ent, &b.nodes[0].ann) {
+        return Err(EffError::Block { block: bi });
+    }
+    let mut n: usize = 0;
+    while n < b.nodes.len()
+        invariant
+            n <= b.nodes.len(),
+            bi < p.blocks.len(),
+            b@ == p@.blocks[bi as int],
+            b.nodes.len() == p.blocks@[bi as int].nodes.len(),
+            forall|n2: int| 0 <= n2 < n ==> #[trigger] v_node_ok(p@, p@.blocks[bi as int], n2),
+        decreases b.nodes.len() - n,
+    {
+        if !node_ok(p, bi, n) {
+            return Err(EffError::Node { block: bi, node: n });
+        }
+        n += 1;
+    }
+    Ok(())
+}
+
+/// Checks the rules of the effects checker on the mirror `p`.
+pub fn eff_check(p: &EffProg) -> (r: Result<(), EffError>)
+    ensures
+        r is Ok ==> spec_eff_ok(p@),
+{
+    if p.main >= p.blocks.len() {
+        return Err(EffError::Main);
+    }
+    let ms = &p.blocks[p.main].sig;
+    assert(ms@ == p@.blocks[p.main as int].sig);
+    if !ms.caps.is_empty() || !ms.rets.is_empty() || ms.kmode.is_some() || !ms.lins.is_empty() {
+        return Err(EffError::Main);
+    }
+    let mut b: usize = 0;
+    while b < p.blocks.len()
+        invariant
+            b <= p.blocks.len(),
+            forall|b2: int| 0 <= b2 < b ==> #[trigger] v_block_ok(p@, p@.blocks[b2]),
+        decreases p.blocks.len() - b,
+    {
+        block_ok(p, b)?;
+        b += 1;
+    }
+    Ok(())
+}
+
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sig(caps: Vec<usize>, kmode: Option<bool>) -> EffSig {
+        EffSig {
+            caps,
+            rets: Vec::new(),
+            kmode,
+            lins: Vec::new(),
+        }
+    }
+
+    fn ann(env: Vec<usize>, k: bool) -> EffAnn {
+        EffAnn {
+            env,
+            lin: Vec::new(),
+            k,
+        }
+    }
+
+    fn node(instr: EffInstr, succ: Vec<usize>, a: EffAnn) -> EffNode {
+        EffNode {
+            instr,
+            succ,
+            ann: a,
+        }
+    }
+
+    fn block(s: EffSig, nodes: Vec<EffNode>) -> EffBlock {
+        EffBlock {
+            sig: s,
+            nslots: 0,
+            nodes,
+        }
+    }
+
+    /// The probe of `proofs/effects/src/dead_copy.rs`: the clause of `ask`
+    /// performs `choose` with a dead `once` continuation. With `twin`, it
+    /// resumes after `choose`.
+    fn probe(twin: bool, k_at_perform: bool) -> EffProg {
+        let mut ca = vec![node(
+            EffInstr::Perform { cap: 0, op: 0 },
+            vec![1],
+            ann(vec![0], k_at_perform),
+        )];
+        if twin {
+            ca.push(node(EffInstr::Resume, vec![2], ann(vec![0], k_at_perform)));
+        }
+        ca.push(node(EffInstr::Return, Vec::new(), ann(vec![0], false)));
+        EffProg {
+            effs: vec![vec![true], vec![false]],
+            blocks: vec![
+                block(
+                    sig(Vec::new(), None),
+                    vec![
+                        node(
+                            EffInstr::Handle {
+                                eff: 0,
+                                clauses: vec![4],
+                                body: 1,
+                            },
+                            vec![1],
+                            ann(Vec::new(), false),
+                        ),
+                        node(EffInstr::Return, Vec::new(), ann(Vec::new(), false)),
+                    ],
+                ),
+                block(
+                    sig(vec![0], None),
+                    vec![
+                        node(
+                            EffInstr::Handle {
+                                eff: 1,
+                                clauses: vec![3],
+                                body: 2,
+                            },
+                            vec![1],
+                            ann(vec![0], false),
+                        ),
+                        node(EffInstr::Return, Vec::new(), ann(vec![0], false)),
+                    ],
+                ),
+                block(
+                    sig(vec![0, 1], None),
+                    vec![
+                        node(
+                            EffInstr::Perform { cap: 1, op: 0 },
+                            vec![1],
+                            ann(vec![0, 1], false),
+                        ),
+                        node(EffInstr::Return, Vec::new(), ann(vec![0, 1], false)),
+                    ],
+                ),
+                block(sig(vec![0], Some(false)), ca),
+                block(
+                    sig(Vec::new(), Some(true)),
+                    vec![
+                        node(EffInstr::Resume, vec![1], ann(Vec::new(), true)),
+                        node(EffInstr::Resume, vec![2], ann(Vec::new(), true)),
+                        node(EffInstr::Return, Vec::new(), ann(Vec::new(), true)),
+                    ],
+                ),
+            ],
+            main: 0,
+        }
+    }
+
+    #[test]
+    fn dead_once_copy_passes() {
+        assert_eq!(eff_check(&probe(false, false)), Ok(()));
+    }
+
+    #[test]
+    fn live_once_copy_fails() {
+        // `k` at the perform breaks the multi rule.
+        assert_eq!(
+            eff_check(&probe(true, true)),
+            Err(EffError::Node { block: 3, node: 0 })
+        );
+        // No `k` at the perform: the resume after it has no `k`.
+        assert_eq!(
+            eff_check(&probe(true, false)),
+            Err(EffError::Node { block: 3, node: 1 })
+        );
+    }
+
+    #[test]
+    fn linear_values_follow_the_edges() {
+        // acquire 0 ; consume 0 ; return
+        let lin = |live: bool| if live { vec![Some(true)] } else { vec![None] };
+        let ok = |leak: bool| EffProg {
+            effs: Vec::new(),
+            blocks: vec![EffBlock {
+                sig: sig(Vec::new(), None),
+                nslots: 1,
+                nodes: vec![
+                    node(
+                        EffInstr::Acquire {
+                            slot: 0,
+                            on_abort: true,
+                        },
+                        vec![if leak { 2 } else { 1 }],
+                        EffAnn {
+                            env: Vec::new(),
+                            lin: lin(false),
+                            k: false,
+                        },
+                    ),
+                    node(
+                        EffInstr::Consume { slot: 0 },
+                        vec![2],
+                        EffAnn {
+                            env: Vec::new(),
+                            lin: lin(true),
+                            k: false,
+                        },
+                    ),
+                    node(
+                        EffInstr::Return,
+                        Vec::new(),
+                        EffAnn {
+                            env: Vec::new(),
+                            lin: lin(false),
+                            k: false,
+                        },
+                    ),
+                ],
+            }],
+            main: 0,
+        };
+        assert_eq!(eff_check(&ok(false)), Ok(()));
+        assert_eq!(
+            eff_check(&ok(true)),
+            Err(EffError::Node { block: 0, node: 0 })
+        );
+    }
+}
