@@ -8,6 +8,10 @@
 
 pub mod dataflow;
 pub mod factgen;
+pub mod flows;
+pub mod flows_linear;
+pub mod flows_moves;
+pub mod flows_multi;
 pub mod ir_cells;
 pub mod ir_embed;
 pub mod ir_temps;
@@ -15,6 +19,8 @@ pub mod ir_wf;
 pub mod lifecycle;
 pub mod modes;
 pub mod places;
+pub mod task_conflict;
 pub mod tasks;
+pub mod w0301;
 pub mod widen;
 pub mod window;

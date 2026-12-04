@@ -18,7 +18,9 @@ pub mod dataflow;
 #[path = "../../../crates/weft-verified/src/lifecycle.rs"]
 pub mod lifecycle;
 #[path = "../../../crates/weft-verified/src/tasks.rs"]
-pub mod tasks;
+pub mod slot_tasks;
+#[path = "../../../crates/weft-verified/src/task_conflict.rs"]
+pub mod task_conflict;
 #[path = "../../../crates/weft-verified/src/window.rs"]
 pub mod window;
 #[path = "../../../crates/weft-verified/src/factgen.rs"]
@@ -31,12 +33,23 @@ pub mod ir_cells;
 pub mod ir_temps;
 #[path = "../../../crates/weft-verified/src/ir_embed.rs"]
 pub mod ir_embed;
+#[path = "../../../crates/weft-verified/src/flows.rs"]
+pub mod flows;
+#[path = "../../../crates/weft-verified/src/flows_linear.rs"]
+pub mod flows_linear;
+#[path = "../../../crates/weft-verified/src/flows_multi.rs"]
+pub mod flows_multi;
+#[path = "../../../crates/weft-verified/src/flows_moves.rs"]
+pub mod flows_moves;
+#[path = "../../../crates/weft-verified/src/w0301.rs"]
+pub mod w0301;
 
-// The group-borrowing model: the base model, its soundness, B1 (CFG) and B3
-// (layout, its soundness proof and its examples). Source:
+// The group-borrowing model: the base model, its soundness, B1 (CFG), B3
+// (layout, its soundness proof and its examples) and B4 (tasks). Source:
 // proofs/borrowing/src/. The names stay the same, because the files refer to
-// `crate::model`, `crate::soundness`, `crate::layout` and
-// `crate::layout_proof`.
+// `crate::model`, `crate::soundness`, `crate::cfg`, `crate::layout`,
+// `crate::layout_proof` and `crate::tasks`. The exec module `tasks.rs` of the
+// core has the name `slot_tasks` here, because no other file refers to it.
 #[path = "../../borrowing/src/model.rs"]
 pub mod model;
 #[path = "../../borrowing/src/soundness.rs"]
@@ -49,6 +62,10 @@ pub mod layout;
 pub mod layout_proof;
 #[path = "../../borrowing/src/layout_examples.rs"]
 pub mod layout_examples;
+#[path = "../../borrowing/src/tasks.rs"]
+pub mod tasks;
+#[path = "../../borrowing/src/tasks_cfg.rs"]
+pub mod tasks_cfg;
 
 // The effects model: the abstract machine. Source: proofs/effects/src/model.rs.
 #[path = "../../effects/src/model.rs"]
@@ -60,9 +77,17 @@ pub mod places_link;
 pub mod footprint_link;
 /// L2: `propagate` and the B1 CFG checker.
 pub mod dataflow_link;
+/// L2-clo: `propagate` and the B1 CFG checker with closure values.
+pub mod clo_link;
 /// L2-IR: the embedding of the reference facts of an IR body.
 pub mod embed_link;
+/// L2-K: the verified fact kernel at a B1 call.
+pub mod factgen_link;
+/// L2-gen: the verified W0301 gen sets and the B1 facts.
+pub mod w0301_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
+/// L4-tasks: W0405 of the checker and the access rule of the task model.
+pub mod tasks_link;
 /// Vacuity guards and gap witnesses.
 pub mod examples;

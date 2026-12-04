@@ -1,11 +1,14 @@
 //! # L1b. Footprints: a model meaning for `within` and `overlaps`
 //!
 //! The exec core (`crates/weft-verified/src/places.rs`) has `within`,
-//! `overlaps`, `overlaps_wild` and `inside_stated`. The checker uses them for
-//! the signature cover (W0703, W0312), the overlap of arguments (W0405), the
-//! stated places of a result (W0203, W0204) and the task rules (W0605). This
-//! file gives them a meaning in the B3 layout model
-//! (`proofs/borrowing/src/layout.rs`).
+//! `overlaps` and `inside_stated`, and `W0301::overlaps`
+//! (`crates/weft-verified/src/w0301.rs`) is `overlaps(P, Q)` of
+//! `spec/weft.dl` with the wildcard rules. The checker uses them for the
+//! signature cover (W0703, W0312), the overlap of arguments and of task
+//! places (W0405), the stated places of a result (W0203, W0204) and the task
+//! rules (W0605). `Ctx::overlaps` calls `W0301::overlaps`, and
+//! `Ctx::inside_stated` calls `places::inside_stated`. This file gives them a
+//! meaning in the B3 layout model (`proofs/borrowing/src/layout.rs`).
 //!
 //! The footprint of a place is a set of concrete locations. A concrete
 //! location is a root and a concrete path: model steps, each with an index
@@ -21,25 +24,38 @@
 //! at or above the split point. The split points are free (`cut`): each
 //! theorem holds for all split points.
 //!
+//! A place of the facts can be a wildcard place. Its footprint (`wfoot`) is
+//! the footprint of a place `istep`: inside a one-place wildcard place `W`,
+//! the one unknown place `at(W)` and then the steps below `W`; else the
+//! outermost wildcard base. The places `at` are free inside their bases
+//! (`at_ok`): each theorem holds for all of them.
+//!
 //! The theorems:
 //!
 //! * `thm_overlaps_sound`: if two footprints have a common location, then the
 //!   roots are equal and `spec_overlaps` holds.
+//! * `thm_w0301_overlaps_sound`: if the footprints of two places of the facts
+//!   have a common location, then `s_overlaps` (the spec of
+//!   `W0301::overlaps`, with the wildcard rules) holds.
 //! * `thm_within_footprint`: if `spec_within(m, d)` and the steps of `m` and
 //!   `d` have the same stability (`same_stab`), then the footprint of `m` is
 //!   inside the footprint of `d`. Typed places have the same stability
 //!   (`lemma_typed_same_stab`).
-//! * `thm_overlaps_wild_sound` and `thm_inside_stated_sound`: the same for
-//!   the wildcard rule of the checker.
-//! * `within_in_model`, `overlaps_in_model`, `overlaps_wild_in_model` and
+//! * `thm_inside_stated_sound`: the same for the stated place of a result.
+//! * `lemma_w0301_ov_sound`: the hypothesis `ov_sound` of `tasks_link.rs`
+//!   holds for an overlap function that covers `W0301::overlaps`, if the
+//!   model groups are inside the places (`groups_ok`).
+//!   `w0405_check_w0301` and `thm_w0405_no_race_w0301` are the W0405
+//!   theorems with this discharge.
+//! * `within_in_model`, `overlaps_in_model`, `w0301_overlaps_in_model` and
 //!   `inside_stated_in_model`: the exec functions that the checker calls,
 //!   through their postconditions only.
 
 use vstd::prelude::*;
 use crate::places::{
     Step, StepKind, spec_within, spec_overlaps, spec_may_prefix, spec_step_alias, spec_step_within,
-    spec_invalidates, spec_crosses_unstable, spec_overlaps_wild, spec_inside_stated, opt_steps, within,
-    overlaps, overlaps_wild, inside_stated,
+    spec_invalidates, spec_crosses_unstable, spec_inside_stated, opt_steps, within, overlaps,
+    inside_stated,
 };
 use crate::places_link::{
     emb_step, emb_path, to_lplace, lplace, coarse, coarse_step, opposite_sides, typed_by, lemma_flat_lplace,
@@ -47,7 +63,24 @@ use crate::places_link::{
     thm_lkills_implies_invalidates,
 };
 use crate::layout::{PStep, LPlace, flat, flat_hops, lkills};
-use crate::model::{Label, Local};
+use crate::model::{Label, Local, Group, SState, ub};
+use crate::w0301::{
+    W0301, WFacts, s_wf, s_overlaps, s_one, s_outer, s_base, s_in_one, s_same_one, s_one_place, s_wildcard,
+    s_place_wf, is_place, st, rt, par, lemma_par, lemma_outer, lemma_one_in, lemma_in_one, lemma_same_one,
+    lemma_overlaps, lemma_ovl0, lemma_ovl_prefixes, lemma_step_alias_refl,
+};
+use crate::places::lemma_step_alias_symmetric;
+use crate::dataflow_link::{cfg_wf, cfg_succ, gsteps};
+use crate::cfg::{Cfg, cfg_check};
+use crate::soundness::inv;
+use crate::tasks::{TState, tview, overlap};
+use crate::tasks_cfg::*;
+use crate::tasks_link::{
+    ov_sound, tfacts_ok, no_conflict, act_lfp, views, lemma_overlap_gsteps, thm_w0405_no_race, w0405_check,
+};
+use crate::dataflow::spec_view;
+use crate::factgen::{spec_det, spec_rel};
+use crate::task_conflict::{TaskHit, spec_det1};
 
 verus! {
 
@@ -459,57 +492,8 @@ pub proof fn lemma_prefix_within(p: Seq<Step>, b: Seq<Step>)
 }
 
 // ---------------------------------------------------------------------------
-// The wildcard rule of the checker
+// The stated place of a result
 // ---------------------------------------------------------------------------
-
-/// **Overlap soundness with the wildcard rule.** Let `oa` and `ob` be the
-/// outermost wildcard bases of `a` and `b`. A wildcard place can be anywhere
-/// in its base, so its footprint is the footprint of the base.
-///
-/// * Inside one one-place wildcard place (`one`): a common location of the
-///   footprints of `a` and `b` gives `spec_overlaps_wild`.
-/// * Else: a common location of the footprints of `oa` and `ob` gives it. If
-///   the bases are prefixes of the places, a common location of the
-///   footprints of `a` and `b` also gives it.
-pub proof fn thm_overlaps_wild_sound(
-    cut: spec_fn(u32) -> nat,
-    one: bool,
-    ra: Local,
-    a: Seq<Step>,
-    oa: Seq<Step>,
-    rb: Local,
-    b: Seq<Step>,
-    ob: Seq<Step>,
-    r: Local,
-    c: Seq<(PStep, nat)>,
-)
-    ensures
-        one && foot(cut, ra, a, r, c) && foot(cut, rb, b, r, c) ==> ra == rb && spec_overlaps_wild(
-            one,
-            a,
-            oa,
-            b,
-            ob,
-        ),
-        !one && foot(cut, ra, oa, r, c) && foot(cut, rb, ob, r, c) ==> ra == rb && spec_overlaps_wild(
-            one,
-            a,
-            oa,
-            b,
-            ob,
-        ),
-        oa.is_prefix_of(a) && ob.is_prefix_of(b) && foot(cut, ra, a, r, c) && foot(cut, rb, b, r, c) ==> ra
-            == rb && spec_overlaps_wild(one, a, oa, b, ob),
-{
-    thm_overlaps_sound(cut, ra, a, rb, b, r, c);
-    thm_overlaps_sound(cut, ra, oa, rb, ob, r, c);
-    if oa.is_prefix_of(a) && ob.is_prefix_of(b) {
-        lemma_prefix_within(a, oa);
-        lemma_prefix_within(b, ob);
-        thm_within_footprint(cut, ra, a, oa, r, c);
-        thm_within_footprint(cut, rb, b, ob, r, c);
-    }
-}
 
 /// **The stated place.** If `spec_inside_stated(a, d, wild, base)`:
 ///
@@ -610,49 +594,6 @@ pub fn overlaps_in_model(ra: u32, a: &[Step], rb: u32, b: &[Step]) -> (res: bool
     res
 }
 
-/// The overlap test of the checker (`Ctx::overlaps`): the roots of the
-/// compared pair (`ra`, `rb`: the places inside one one-place wildcard
-/// place, else the outermost bases, which have the roots of the places),
-/// then the verified `overlaps_wild`. The proof uses only the postcondition
-/// of `overlaps_wild`.
-pub fn overlaps_wild_in_model(
-    one: bool,
-    ra: u32,
-    a: &[Step],
-    oa: &[Step],
-    rb: u32,
-    b: &[Step],
-    ob: &[Step],
-) -> (res: bool)
-    ensures
-        res == (ra == rb && spec_overlaps_wild(one, a@, oa@, b@, ob@)),
-        forall|cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
-            one && #[trigger] foot(cut, ra as nat, a@, r, c) && foot(cut, rb as nat, b@, r, c) ==> res,
-        forall|cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
-            !one && #[trigger] foot(cut, ra as nat, oa@, r, c) && foot(cut, rb as nat, ob@, r, c) ==> res,
-        oa@.is_prefix_of(a@) && ob@.is_prefix_of(b@) ==> forall|cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
-            #[trigger] foot(cut, ra as nat, a@, r, c) && foot(cut, rb as nat, b@, r, c) ==> res,
-{
-    let res = ra == rb && overlaps_wild(one, a, oa, b, ob);
-    proof {
-        assert forall|cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
-            one && #[trigger] foot(cut, ra as nat, a@, r, c) && foot(cut, rb as nat, b@, r, c) implies res by {
-            thm_overlaps_wild_sound(cut, one, ra as nat, a@, oa@, rb as nat, b@, ob@, r, c);
-        }
-        assert forall|cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
-            !one && #[trigger] foot(cut, ra as nat, oa@, r, c) && foot(cut, rb as nat, ob@, r, c) implies res by {
-            thm_overlaps_wild_sound(cut, one, ra as nat, a@, oa@, rb as nat, b@, ob@, r, c);
-        }
-        if oa@.is_prefix_of(a@) && ob@.is_prefix_of(b@) {
-            assert forall|cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
-                #[trigger] foot(cut, ra as nat, a@, r, c) && foot(cut, rb as nat, b@, r, c) implies res by {
-                thm_overlaps_wild_sound(cut, one, ra as nat, a@, oa@, rb as nat, b@, ob@, r, c);
-            }
-        }
-    }
-    res
-}
-
 /// The stated-place test of the checker (`Ctx::inside_stated`): the root of
 /// the stated region (the base for a wildcard place, else `d`), then the
 /// verified `inside_stated`. The proof uses only the postcondition of
@@ -694,6 +635,546 @@ pub fn inside_stated_in_model(ra: u32, a: &[Step], rd: u32, d: &[Step], wild: bo
         }
     }
     res
+}
+
+// ---------------------------------------------------------------------------
+// The overlap of the checker: `W0301::overlaps` with the wildcard rules
+// ---------------------------------------------------------------------------
+
+/// The places `x` and `p` of `w`: `x` is an ancestor of `p` (or `p` itself),
+/// with the root of `p`, and the steps of `x` are a prefix of the steps of `p`.
+pub open spec fn anc(w: WFacts, x: int, p: int) -> bool {
+    &&& is_place(w, x)
+    &&& rt(w, x) == rt(w, p)
+    &&& st(w, x).is_prefix_of(st(w, p))
+}
+
+/// The place `p` is in the one-place wildcard place `x`. Then `x` is an
+/// ancestor of `p`, and `p` and `x` have the same outermost wildcard base.
+pub proof fn lemma_in_one_anc(w: WFacts, p: int, x: int)
+    requires
+        s_wf(w),
+        is_place(w, p),
+        s_in_one(w, p, x),
+    ensures
+        anc(w, x, p),
+        s_outer(w, x) is Some,
+        s_outer(w, p) == s_outer(w, x),
+    decreases p,
+{
+    if p == x && s_one_place(w, x) && s_wildcard(w, x) {
+        assert(s_place_wf(w, x));
+        lemma_par(w, x);
+        assert(st(w, x) =~= st(w, p).subrange(0, st(w, x).len() as int));
+    } else {
+        lemma_par(w, p);
+        let q = par(w, p);
+        lemma_in_one_anc(w, q, x);
+        assert(st(w, x) =~= st(w, p).subrange(0, st(w, x).len() as int)) by {
+            assert forall|i: int| 0 <= i < st(w, x).len() implies #[trigger] st(w, x)[i] == st(w, p)[i] by {
+                assert(st(w, x)[i] == st(w, q).subrange(0, st(w, x).len() as int)[i]);
+            }
+        }
+    }
+}
+
+/// The outermost wildcard base of a place is an ancestor of it.
+pub proof fn lemma_base_anc(w: WFacts, p: int)
+    requires
+        s_wf(w),
+        is_place(w, p),
+    ensures
+        anc(w, s_base(w, p), p),
+{
+    lemma_outer(w, p);
+    let b = s_base(w, p);
+    if s_outer(w, p) is Some {
+        assert(st(w, b) =~= st(w, p).subrange(0, st(w, b).len() as int));
+    } else {
+        assert(st(w, p) =~= st(w, p).subrange(0, st(w, p).len() as int));
+    }
+}
+
+/// The steps of `p` below its ancestor `x`.
+pub open spec fn tail_below(w: WFacts, x: int, p: int) -> Seq<Step> {
+    st(w, p).subrange(st(w, x).len() as int, st(w, p).len() as int)
+}
+
+/// **The place that the footprint of a place of the facts comes from.** The
+/// checker reads a wildcard place as any place inside its base, with two
+/// rules (`spec/weft.dl`, `overlaps`):
+///
+/// * A one-place wildcard place `W` names one unknown place: `at(W)`. Each
+///   place `p` inside `W` is that place, then the steps of `p` below `W`.
+/// * Each other place inside a wildcard place can be anywhere inside its
+///   outermost wildcard base. Its footprint is the footprint of that base.
+///
+/// A place with no wildcard place on its path is its own base.
+pub open spec fn istep(w: WFacts, at: spec_fn(int) -> Seq<Step>, p: int) -> Seq<Step> {
+    match s_one(w, p) {
+        Some(x) => at(x as int) + tail_below(w, x as int, p),
+        None => st(w, s_base(w, p)),
+    }
+}
+
+/// The place `at(W)` of each one-place wildcard place `W` is inside the
+/// outermost wildcard base of `W`: the steps of the base are a prefix.
+pub open spec fn at_ok(w: WFacts, at: spec_fn(int) -> Seq<Step>) -> bool {
+    forall|x: int|
+        is_place(w, x) && #[trigger] s_one(w, x) == Some(x as usize) ==> st(w, s_base(w, x)).is_prefix_of(at(x))
+}
+
+/// **The footprint of a place of the facts** for the split points `cut` and
+/// the places `at` of the one-place wildcard places: the footprint of
+/// `istep` at the root of the place.
+pub open spec fn wfoot(
+    w: WFacts,
+    at: spec_fn(int) -> Seq<Step>,
+    cut: spec_fn(u32) -> nat,
+    p: int,
+    r: Local,
+    c: Seq<(PStep, nat)>,
+) -> bool {
+    foot(cut, rt(w, p) as nat, istep(w, at, p), r, c)
+}
+
+/// The one-place wildcard place of `p`: it is an ancestor of `p`, the place
+/// of its own `s_one`, and it has the outermost base of `p`.
+pub proof fn lemma_one_facts(w: WFacts, p: int)
+    requires
+        s_wf(w),
+        is_place(w, p),
+        s_one(w, p) is Some,
+    ensures
+        ({
+            let x = s_one(w, p)->0 as int;
+            &&& anc(w, x, p)
+            &&& s_one(w, x) == Some(x as usize)
+            &&& s_base(w, x) == s_base(w, p)
+        }),
+{
+    let x = s_one(w, p)->0 as int;
+    lemma_one_in(w, p);
+    lemma_in_one_anc(w, p, x);
+    lemma_in_one(w, p, x);
+}
+
+/// The steps of the base of `p` are a prefix of `istep` of `p`.
+pub proof fn lemma_istep_base(w: WFacts, at: spec_fn(int) -> Seq<Step>, p: int)
+    requires
+        s_wf(w),
+        is_place(w, p),
+        at_ok(w, at),
+    ensures
+        st(w, s_base(w, p)).is_prefix_of(istep(w, at, p)),
+        anc(w, s_base(w, p), p),
+{
+    lemma_base_anc(w, p);
+    let b = s_base(w, p);
+    match s_one(w, p) {
+        Some(x) => {
+            let x = x as int;
+            lemma_one_facts(w, p);
+            let a = at(x);
+            assert(st(w, b).is_prefix_of(a));
+            assert(st(w, b) =~= (a + tail_below(w, x, p)).subrange(0, st(w, b).len() as int)) by {
+                assert forall|i: int| 0 <= i < st(w, b).len() implies #[trigger] st(w, b)[i] == (a + tail_below(
+                    w,
+                    x,
+                    p,
+                ))[i] by {
+                    assert(st(w, b)[i] == a.subrange(0, st(w, b).len() as int)[i]);
+                }
+            }
+        },
+        None => {
+            assert(st(w, b) =~= st(w, b).subrange(0, st(w, b).len() as int));
+        },
+    }
+}
+
+/// A common head `u` or `v` before the steps `ta` and `tb` does not change
+/// the overlap.
+pub proof fn lemma_rebase(u: Seq<Step>, v: Seq<Step>, ta: Seq<Step>, tb: Seq<Step>)
+    requires
+        spec_overlaps(u + ta, u + tb),
+    ensures
+        spec_overlaps(v + ta, v + tb),
+{
+    let (x, y) = (u + ta, u + tb);
+    let (p, q) = (v + ta, v + tb);
+    assert forall|i: int|
+        #![trigger p[i]]
+        #![trigger q[i]]
+        0 <= i < p.len() && i < q.len() implies spec_step_alias(p[i], q[i]) && spec_step_alias(q[i], p[i]) by {
+        if i < v.len() {
+            lemma_step_alias_refl(v[i]);
+        } else {
+            let j = i - v.len() + u.len();
+            assert(p[i] == x[j]);
+            assert(q[i] == y[j]);
+            if spec_may_prefix(x, y) {
+                assert(spec_step_alias(x[j], y[j]));
+            } else {
+                assert(spec_step_alias(y[j], x[j]));
+            }
+            lemma_step_alias_symmetric(x[j], y[j]);
+        }
+    }
+    if p.len() <= q.len() {
+        assert(spec_may_prefix(p, q));
+    } else {
+        assert(spec_may_prefix(q, p));
+    }
+}
+
+/// **The overlap rule of the checker on the `istep` places.** If the
+/// `istep` places of `a` and `b` overlap and the places have the same root,
+/// then `overlaps(a, b)` of `spec/weft.dl` holds (`s_overlaps`, all four
+/// rules). Inside one one-place wildcard place the places share `at(W)`.
+/// Else the bases decide.
+pub proof fn lemma_istep_overlaps(w: WFacts, at: spec_fn(int) -> Seq<Step>, a: int, b: int)
+    requires
+        s_wf(w),
+        is_place(w, a),
+        is_place(w, b),
+        at_ok(w, at),
+        rt(w, a) == rt(w, b),
+        spec_overlaps(istep(w, at, a), istep(w, at, b)),
+    ensures
+        s_overlaps(w, a, b),
+{
+    lemma_overlaps(w, a, b);
+    lemma_same_one(w, a, b);
+    if s_same_one(w, a, b) {
+        let x = s_one(w, a)->0 as int;
+        lemma_one_facts(w, a);
+        lemma_one_facts(w, b);
+        let (ta, tb) = (tail_below(w, x, a), tail_below(w, x, b));
+        lemma_rebase(at(x), st(w, x), ta, tb);
+        assert(st(w, x) + ta =~= st(w, a)) by {
+            assert forall|i: int| 0 <= i < st(w, x).len() implies #[trigger] st(w, x)[i] == st(w, a)[i] by {
+                assert(st(w, x)[i] == st(w, a).subrange(0, st(w, x).len() as int)[i]);
+            }
+        }
+        assert(st(w, x) + tb =~= st(w, b)) by {
+            assert forall|i: int| 0 <= i < st(w, x).len() implies #[trigger] st(w, x)[i] == st(w, b)[i] by {
+                assert(st(w, x)[i] == st(w, b).subrange(0, st(w, x).len() as int)[i]);
+            }
+        }
+        lemma_ovl0(w, a, b);
+    } else {
+        let (ba, bb) = (s_base(w, a), s_base(w, b));
+        lemma_istep_base(w, at, a);
+        lemma_istep_base(w, at, b);
+        let (ia, ib) = (istep(w, at, a), istep(w, at, b));
+        lemma_ovl_prefixes(ia, ib, st(w, ba).len() as int, st(w, bb).len() as int);
+        assert(ia.subrange(0, st(w, ba).len() as int) == st(w, ba));
+        assert(ib.subrange(0, st(w, bb).len() as int) == st(w, bb));
+        lemma_ovl0(w, ba, bb);
+    }
+}
+
+/// **Overlap soundness of the checker (`thm_w0301_overlaps_sound`).** For
+/// all split points and all places `at` of the one-place wildcard places
+/// inside their bases: if the footprints of two places of the facts have a
+/// common location, then `overlaps(a, b)` of `spec/weft.dl` holds. Thus
+/// `W0301::overlaps`, which `Ctx::overlaps` calls, is never false for two
+/// places whose footprints meet.
+pub proof fn thm_w0301_overlaps_sound(
+    w: WFacts,
+    at: spec_fn(int) -> Seq<Step>,
+    cut: spec_fn(u32) -> nat,
+    a: int,
+    b: int,
+    r: Local,
+    c: Seq<(PStep, nat)>,
+)
+    requires
+        s_wf(w),
+        is_place(w, a),
+        is_place(w, b),
+        at_ok(w, at),
+        wfoot(w, at, cut, a, r, c),
+        wfoot(w, at, cut, b, r, c),
+    ensures
+        s_overlaps(w, a, b),
+{
+    thm_overlaps_sound(cut, rt(w, a) as nat, istep(w, at, a), rt(w, b) as nat, istep(w, at, b), r, c);
+    lemma_istep_overlaps(w, at, a, b);
+}
+
+/// The footprint of a place of the facts is inside the footprint of its
+/// outermost wildcard base. For a place with no wildcard place on its path,
+/// the two are the same.
+pub proof fn lemma_wfoot_in_base(
+    w: WFacts,
+    at: spec_fn(int) -> Seq<Step>,
+    cut: spec_fn(u32) -> nat,
+    p: int,
+    r: Local,
+    c: Seq<(PStep, nat)>,
+)
+    requires
+        s_wf(w),
+        is_place(w, p),
+        at_ok(w, at),
+        wfoot(w, at, cut, p, r, c),
+    ensures
+        foot(cut, rt(w, s_base(w, p)) as nat, st(w, s_base(w, p)), r, c),
+{
+    lemma_istep_base(w, at, p);
+    lemma_prefix_within(istep(w, at, p), st(w, s_base(w, p)));
+    thm_within_footprint(cut, rt(w, p) as nat, istep(w, at, p), st(w, s_base(w, p)), r, c);
+}
+
+/// Vacuity guard: the base itself is a place `at(W)` for each one-place
+/// wildcard place, so `at_ok` can hold for all facts.
+pub proof fn lemma_at_ok_base(w: WFacts)
+    ensures
+        at_ok(w, |x: int| st(w, s_base(w, x))),
+{
+    let at = |x: int| st(w, s_base(w, x));
+    assert forall|x: int| is_place(w, x) && #[trigger] s_one(w, x) == Some(x as usize) implies st(
+        w,
+        s_base(w, x),
+    ).is_prefix_of(at(x)) by {
+        assert(st(w, s_base(w, x)) =~= at(x).subrange(0, st(w, s_base(w, x)).len() as int));
+    }
+}
+
+/// A place with no wildcard place on its path has the footprint of its own
+/// steps (`wfoot` is `foot`).
+pub proof fn lemma_wfoot_plain(w: WFacts, at: spec_fn(int) -> Seq<Step>, p: int)
+    requires
+        s_wf(w),
+        is_place(w, p),
+        s_outer(w, p) is None,
+    ensures
+        istep(w, at, p) == st(w, p),
+{
+    if s_one(w, p) is Some {
+        lemma_one_in(w, p);
+    }
+}
+
+/// The overlap test of the checker: `Ctx::overlaps` in
+/// `crates/weft-check/src/rules.rs` calls `W0301::overlaps`. If the
+/// footprints of the two places have a common location, for some split
+/// points and some places of the one-place wildcard places, the result is
+/// true. The proof uses only the postcondition of `W0301::overlaps`.
+pub fn w0301_overlaps_in_model(x: &W0301, a: usize, b: usize) -> (res: bool)
+    requires
+        x.inv(),
+        a < x.facts.places@.len(),
+        b < x.facts.places@.len(),
+    ensures
+        res == s_overlaps(x.facts, a as int, b as int),
+        forall|at: spec_fn(int) -> Seq<Step>, cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
+            at_ok(x.facts, at) && #[trigger] wfoot(x.facts, at, cut, a as int, r, c) && #[trigger] wfoot(
+                x.facts,
+                at,
+                cut,
+                b as int,
+                r,
+                c,
+            ) ==> res,
+{
+    let res = x.overlaps(a, b);
+    proof {
+        assert forall|at: spec_fn(int) -> Seq<Step>, cut: spec_fn(u32) -> nat, r: Local, c: Seq<(PStep, nat)>|
+            at_ok(x.facts, at) && #[trigger] wfoot(x.facts, at, cut, a as int, r, c) && #[trigger] wfoot(
+                x.facts,
+                at,
+                cut,
+                b as int,
+                r,
+                c,
+            ) implies res by {
+            thm_w0301_overlaps_sound(x.facts, at, cut, a as int, b as int, r, c);
+        }
+    }
+    res
+}
+
+// ---------------------------------------------------------------------------
+// W0405: the hypothesis `ov_sound` of the task link
+// ---------------------------------------------------------------------------
+
+/// The model group `pl(p)` of each place `p` of the facts is inside the
+/// `istep` place of `p` (its weft steps extend `istep`), and places with
+/// one group root have one root.
+pub open spec fn groups_ok(w: WFacts, at: spec_fn(int) -> Seq<Step>, pl: spec_fn(usize) -> Group) -> bool {
+    &&& forall|p: usize|
+        is_place(w, p as int) ==> istep(w, at, p as int).is_prefix_of(gsteps(#[trigger] pl(p).path))
+    &&& forall|a: usize, b: usize|
+        is_place(w, a as int) && is_place(w, b as int) && #[trigger] pl(a).root == #[trigger] pl(b).root ==> rt(
+            w,
+            a as int,
+        ) == rt(w, b as int)
+}
+
+/// The overlap function `ov` of the checker covers `W0301::overlaps`: it is
+/// true on each pair of places with `s_overlaps`. A place out of the facts
+/// is not a place of the checker; `ov` is true on it.
+pub open spec fn ov_covers(w: WFacts, ov: spec_fn(usize, usize) -> bool) -> bool {
+    forall|a: usize, b: usize|
+        (!is_place(w, a as int) || !is_place(w, b as int) || s_overlaps(w, a as int, b as int)) ==> #[trigger] ov(
+            a,
+            b,
+        )
+}
+
+/// **The hypothesis `ov_sound` of `tasks_link.rs` for the overlap of the
+/// checker.** If the overlap function covers `W0301::overlaps` and the model
+/// groups are inside the places (`groups_ok`), then `ov_sound` holds, with
+/// the wildcard rules of `Ctx::overlaps`.
+pub proof fn lemma_w0301_ov_sound(
+    w: WFacts,
+    at: spec_fn(int) -> Seq<Step>,
+    ov: spec_fn(usize, usize) -> bool,
+    pl: spec_fn(usize) -> Group,
+)
+    requires
+        s_wf(w),
+        at_ok(w, at),
+        groups_ok(w, at, pl),
+        ov_covers(w, ov),
+    ensures
+        ov_sound(ov, pl),
+{
+    assert forall|a: usize, b: usize| #[trigger] overlap(pl(a), pl(b)) implies ov(a, b) by {
+        if is_place(w, a as int) && is_place(w, b as int) {
+            lemma_overlap_gsteps(pl(a), pl(b));
+            let (ga, gb) = (gsteps(pl(a).path), gsteps(pl(b).path));
+            let (ia, ib) = (istep(w, at, a as int), istep(w, at, b as int));
+            assert(ia.is_prefix_of(ga));
+            assert(ib.is_prefix_of(gb));
+            lemma_ovl_prefixes(ga, gb, ia.len() as int, ib.len() as int);
+            assert(ga.subrange(0, ia.len() as int) == ia);
+            assert(gb.subrange(0, ib.len() as int) == ib);
+            lemma_istep_overlaps(w, at, a as int, b as int);
+        }
+    }
+}
+
+/// The W0405 analysis of the checker for one task (`w0405_check`), with
+/// places of the facts and an overlap function that covers
+/// `W0301::overlaps` (the closure of `rules.rs::tasks` calls `Ctx::overlaps`,
+/// which calls it). If the result has no conflict, the model rule `w0405`
+/// holds on the least fixpoint of `active`. `ov_sound` is not a hypothesis.
+#[allow(clippy::too_many_arguments)]
+pub fn w0405_check_w0301<C: Copy, F: Fn(usize, usize) -> bool, K: Fn(usize) -> bool>(
+    succ: &[Vec<usize>],
+    gen: &[bool],
+    kill: &[bool],
+    reads: &[Vec<usize>],
+    muts: &[Vec<usize>],
+    lends: &[Vec<usize>],
+    frees: &[Vec<(usize, C)>],
+    tw: &[usize],
+    tr: &[usize],
+    ov: &F,
+    kept: &K,
+    Ghost(w): Ghost<WFacts>,
+    Ghost(at): Ghost<spec_fn(int) -> Seq<Step>>,
+    Ghost(cp): Ghost<Cfg>,
+    Ghost(annp): Ghost<Seq<SState>>,
+    Ghost(cc): Ghost<Cfg>,
+    Ghost(annc): Ghost<Seq<SState>>,
+    Ghost(pl): Ghost<spec_fn(usize) -> Group>,
+) -> (out: Vec<Option<TaskHit<usize, C>>>)
+    requires
+        s_wf(w),
+        at_ok(w, at),
+        groups_ok(w, at, pl),
+        ov_covers(w, spec_rel(*ov)),
+        cfg_wf(cp),
+        spec_view(succ) == cfg_succ(cp),
+        gen@.len() == cp.len(),
+        kill@.len() == cp.len(),
+        lends@.len() == cp.len(),
+        frees@.len() == cp.len(),
+        spec_det(*ov),
+        spec_det1(*kept),
+        tfacts_ok(cp, annp, cc, annc, views(reads), views(muts), tw@, tr@, pl),
+    ensures
+        out.len() == cp.len(),
+        (forall|i: int| 0 <= i < out.len() ==> #[trigger] out[i] is None) ==> act_closed(
+            cp,
+            gen@,
+            kill@,
+            act_lfp(cp, gen@, kill@),
+        ) && w0405(cp, annp, act_lfp(cp, gen@, kill@), cc, annc),
+{
+    proof {
+        lemma_w0301_ov_sound(w, at, spec_rel(*ov), pl);
+    }
+    w0405_check(succ, gen, kill, reads, muts, lends, frees, tw, tr, ov, kept, Ghost(cp), Ghost(annp), Ghost(cc), Ghost(annc), Ghost(pl))
+}
+
+/// **No UB and no data race from W0405 with the overlap of the checker.**
+/// `thm_w0405_no_race` with `ov_sound` discharged: the overlap function
+/// covers `W0301::overlaps` and the model groups are inside the places.
+pub proof fn thm_w0405_no_race_w0301<C>(
+    w: WFacts,
+    at: spec_fn(int) -> Seq<Step>,
+    cp: Cfg,
+    ssp: SState,
+    annp: Seq<SState>,
+    sp: Seq<bool>,
+    jn: Seq<bool>,
+    cc: Cfg,
+    annc: Seq<SState>,
+    ov: spec_fn(usize, usize) -> bool,
+    kept: spec_fn(usize) -> bool,
+    reads: Seq<Seq<usize>>,
+    muts: Seq<Seq<usize>>,
+    lends: Seq<Seq<usize>>,
+    frees: Seq<Seq<(usize, C)>>,
+    tw: Seq<usize>,
+    tr: Seq<usize>,
+    pl: spec_fn(usize) -> Group,
+    sched: Seq<nat>,
+    trace: Seq<TState>,
+)
+    requires
+        s_wf(w),
+        at_ok(w, at),
+        groups_ok(w, at, pl),
+        ov_covers(w, ov),
+        cfg_wf(cp),
+        sp.len() == cp.len(),
+        jn.len() == cp.len(),
+        tfacts_ok(cp, annp, cc, annc, reads, muts, tw, tr, pl),
+        no_conflict(cp, sp, jn, ov, kept, reads, muts, lends, frees, tw, tr),
+        inv(tview(trace[0], 0), ssp),
+        cfg_check(cp, ssp, annp),
+        cfg_check(cc, annc[0], annc),
+        spawn_start(cp, annp, sp, annc),
+        spawn_kill(cp, annp, sp, wr(cc, annc)),
+        cfg_no_frees(cc),
+        pno_frees(cp, sp, act_lfp(cp, sp, jn)),
+        is_strace(cp, cc, sp, jn, sched, trace),
+    ensures
+        forall|k: int| 0 <= k < trace.len() && #[trigger] trace[k].t0.pc < cp.len() ==> !ub(
+            tview(trace[k], 0),
+            cp[trace[k].t0.pc as int].instr,
+        ),
+        forall|k: int| 0 <= k < trace.len() && #[trigger] running(cc, trace[k]) ==> !ub(
+            tview(trace[k], 1),
+            cc[trace[k].t1.pc as int].instr,
+        ),
+        forall|k: int|
+            0 <= k < trace.len() && #[trigger] running(cc, trace[k]) && trace[k].t0.pc < cp.len() ==> {
+                let i = cp[trace[k].t0.pc as int].instr;
+                let j = cc[trace[k].t1.pc as int].instr;
+                &&& acc_race_free(tview(trace[k], 0), i, tview(trace[k], 1), j)
+                &&& acc_race_free(tview(trace[k], 1), j, tview(trace[k], 0), i)
+            },
+{
+    lemma_w0301_ov_sound(w, at, ov, pl);
+    thm_w0405_no_race(cp, ssp, annp, sp, jn, cc, annc, ov, kept, reads, muts, lends, frees, tw, tr, pl, sched, trace);
 }
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use weft_sema::program::FnId;
 use weft_sema::types::{IntTy, Ty};
 use weft_syntax::ast::Span;
-use weft_verified::lifecycle::LinState;
+use weft_verified::lifecycle::ConsumeFault;
 
 use super::{CodeFrame, Flow, Frame, HandleMark, LinRec, ScopeRec, TaskResult, Wait, R};
 use crate::code::{CapHold, Code, Op, VarRef};
@@ -1149,20 +1149,21 @@ impl super::Machine<'_, '_> {
     }
 
     /// Consumes a linear value on the normal path. A value that is already
-    /// finished is a fault: the verified record refuses the consume.
+    /// finished is a fault: the verified record refuses the consume
+    /// (`Linear::consume_or_fault`, linked to the model error
+    /// `err_consumed_twice` by `consume_fault_linked` in `proofs/link`).
     pub(crate) fn consume_lin(&mut self, id: usize) -> R<()> {
         let Some(rec) = self.lins.get_mut(id) else {
             return Err(self.fault("internal: bad linear record"));
         };
-        if rec.l.consume().is_ok() {
-            return Ok(());
-        }
-        let aborted = rec.l.state == LinState::Aborted;
-        Err(self.fault(if aborted {
-            "a linear value was consumed after `on abort` finished it"
-        } else {
-            "a linear value was consumed twice"
-        }))
+        rec.l.consume_or_fault().map_err(|e| {
+            self.fault(match e {
+                ConsumeFault::AfterAbort => {
+                    "a linear value was consumed after `on abort` finished it"
+                }
+                ConsumeFault::Twice => "a linear value was consumed twice",
+            })
+        })
     }
 
     // -----------------------------------------------------------------------

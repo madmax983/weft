@@ -24,18 +24,26 @@ EXPECTED=(
     ../../../crates/weft-verified/src/dataflow.rs
     ../../../crates/weft-verified/src/lifecycle.rs
     ../../../crates/weft-verified/src/tasks.rs
+    ../../../crates/weft-verified/src/task_conflict.rs
     ../../../crates/weft-verified/src/window.rs
     ../../../crates/weft-verified/src/factgen.rs
     ../../../crates/weft-verified/src/ir_wf.rs
     ../../../crates/weft-verified/src/ir_cells.rs
     ../../../crates/weft-verified/src/ir_temps.rs
     ../../../crates/weft-verified/src/ir_embed.rs
+    ../../../crates/weft-verified/src/flows.rs
+    ../../../crates/weft-verified/src/flows_linear.rs
+    ../../../crates/weft-verified/src/flows_multi.rs
+    ../../../crates/weft-verified/src/flows_moves.rs
+    ../../../crates/weft-verified/src/w0301.rs
     ../../borrowing/src/model.rs
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs
     ../../borrowing/src/layout.rs
     ../../borrowing/src/layout_proof.rs
     ../../borrowing/src/layout_examples.rs
+    ../../borrowing/src/tasks.rs
+    ../../borrowing/src/tasks_cfg.rs
     ../../effects/src/model.rs
 )
 

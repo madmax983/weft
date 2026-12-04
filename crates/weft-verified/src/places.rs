@@ -14,8 +14,9 @@
 //! side as the elements step, and proves that rule 3 then spares only the
 //! other side of the same split. It also proves that the B3 checker with
 //! rule 3 as its kill rule has no UB. `proofs/link/src/footprint_link.rs`
-//! gives `within`, `overlaps`, `overlaps_wild` and `inside_stated` a meaning
-//! with the B3 footprints of places (the soundness directions).
+//! gives `within`, `overlaps` and `inside_stated` a meaning with the B3
+//! footprints of places (the soundness directions), and the same for
+//! `W0301::overlaps` (`w0301.rs`) with its wildcard rules.
 //! `proofs/verify-all.sh` runs the link.
 //! Run `proofs/link/verify.sh` after a change to a spec in this file.
 
@@ -279,32 +280,6 @@ pub fn overlaps(p: &[Step], q: &[Step]) -> (r: bool)
         r == spec_overlaps(p@, q@),
 {
     may_prefix(p, q) || may_prefix(q, p)
-}
-
-/// `overlaps(P, Q)` of the checker, with the wildcard rule, on the steps.
-///
-/// `oa` and `ob` are the outermost wildcard bases of `a` and `b` (or the
-/// places themselves if they have no wildcard base). If `a` and `b` are
-/// inside one one-place wildcard place (`one`), the steps of `a` and `b`
-/// decide. Else the outermost bases decide. The caller compares the roots.
-pub open spec fn spec_overlaps_wild(one: bool, a: Seq<Step>, oa: Seq<Step>, b: Seq<Step>, ob: Seq<Step>) -> bool {
-    if one {
-        spec_overlaps(a, b)
-    } else {
-        spec_overlaps(oa, ob)
-    }
-}
-
-/// Returns `overlaps(P, Q)` of the checker on the steps (see `spec_overlaps_wild`).
-pub fn overlaps_wild(one: bool, a: &[Step], oa: &[Step], b: &[Step], ob: &[Step]) -> (r: bool)
-    ensures
-        r == spec_overlaps_wild(one, a@, oa@, b@, ob@),
-{
-    if one {
-        overlaps(a, b)
-    } else {
-        overlaps(oa, ob)
-    }
 }
 
 /// The steps of an optional base place.

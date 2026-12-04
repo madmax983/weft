@@ -8,7 +8,7 @@
 //! overlaps a group that the other task holds. Two groups overlap if they have
 //! the same root and the path of one is a prefix of the path of the other.
 //!
-//! Main theorem (`task_soundness`): in each interleaving, no step has UB, and
+//! Main theorem (`task_soundness_held`): in each interleaving, no step has UB, and
 //! no step of one task writes or frees memory that the valid references of the
 //! other task reach (no data race). The proof reuses the frame lemma
 //! `lemma_ptr_survives`.
@@ -104,6 +104,7 @@ pub open spec fn eff_groups(ss: SState, i: Instr) -> Seq<(Group, bool)> {
     match i {
         Instr::Call { args, .. } => arg_groups(ss, args),
         Instr::Invoke { clo, args, .. } => invoke_groups(ss, clo, args),
+        Instr::CallClo { args, clos, .. } => hcall_groups(ss, args, clos),
         Instr::Write { src, .. } => seq![(ss.vars[src], true)],
         _ => seq![],
     }
@@ -123,6 +124,12 @@ pub open spec fn held(ss: SState, g: Group) -> bool {
 /// Two groups overlap: the same root, and one path is a prefix of the other.
 pub open spec fn overlap(a: Group, b: Group) -> bool {
     a.root == b.root && (a.path.is_prefix_of(b.path) || b.path.is_prefix_of(a.path))
+}
+
+/// The task program has no `Alloc` and no `Free` (B1+). The tasks share the
+/// locals, so B4 keeps the locals fixed.
+pub open spec fn no_frees(p: Seq<Instr>) -> bool {
+    forall|k: int| 0 <= k < p.len() ==> !(#[trigger] p[k] is Alloc) && !(p[k] is Free)
 }
 
 /// **The task separation rule.** No mutable footprint group of task `a`, at
@@ -150,6 +157,7 @@ pub open spec fn writes(s: DState, i: Instr, a: Addr) -> bool {
         Instr::Write { src, .. } => a == s.vars[src].addr,
         Instr::Call { args, .. } => footprint(s.heap, arg_ptrs(s, args), a),
         Instr::Invoke { clo, args, .. } => footprint(s.heap, invoke_ptrs(s, clo, args), a),
+        Instr::CallClo { args, clos, .. } => footprint(s.heap, hcall_ptrs(s, args, clos), a),
         _ => false,
     }
 }
@@ -174,6 +182,8 @@ pub open spec fn race_free(s: DState, i: Instr, so: DState, sso: SState) -> bool
 pub proof fn lemma_step_locals(s: DState, i: Instr, s2: DState)
     requires
         step(s, i, s2),
+        !(i is Alloc),
+        !(i is Free),
     ensures
         s2.locals == s.locals,
 {
@@ -186,6 +196,10 @@ pub proof fn lemma_step_locals(s: DState, i: Instr, s2: DState)
             let s1 = consume(s, clo, once);
             let ps = invoke_ptrs(s, clo, args);
             let (h2, n2) = choose|h2: Heap, n2: Stamp| #[trigger] callee_effect(s1, ps, h2, n2) && call_result(s1, ps, ret, h2, n2, s2);
+        },
+        Instr::CallClo { args, clos, ret } => {
+            let ps = hcall_ptrs(s, args, clos);
+            let (h2, n2) = choose|h2: Heap, n2: Stamp| #[trigger] callee_effect(s, ps, h2, n2) && call_result(s, ps, ret, h2, n2, s2);
         },
         _ => {},
     }
@@ -233,11 +247,11 @@ pub proof fn lemma_shared_overlap(s: DState, g1: Group, p1: Ptr, g2: Group, p2: 
 }
 
 /// The mutable part of an accepted instruction passes pointers that match its groups.
-proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
+pub proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
     requires
         inv(s, ss),
         instr_ok(ss, i),
-        i is Call || i is Invoke || i is Write,
+        i is Call || i is Invoke || i is CallClo || i is Write,
     ensures
         args_ok(
             s,
@@ -245,6 +259,7 @@ proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
             match i {
                 Instr::Call { args, .. } => arg_ptrs(s, args),
                 Instr::Invoke { clo, args, .. } => invoke_ptrs(s, clo, args),
+                Instr::CallClo { args, clos, .. } => hcall_ptrs(s, args, clos),
                 Instr::Write { src, .. } => seq![(s.vars[src], true)],
                 _ => seq![],
             },
@@ -257,6 +272,11 @@ proof fn lemma_eff_ok(s: DState, ss: SState, i: Instr)
         Instr::Invoke { clo, args, .. } => {
             lemma_args_ok_vars(s, ss, args);
             lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), ss.clos[clo], s.clos[clo]);
+        },
+        Instr::CallClo { args, clos, .. } => {
+            lemma_args_ok_vars(s, ss, args);
+            lemma_args_ok_clos(s, ss, clos);
+            lemma_args_ok_concat(s, arg_groups(ss, args), arg_ptrs(s, args), cat_clos(ss.clos, clos), cat_clos(s.clos, clos));
         },
         Instr::Write { src, .. } => {
             assert(ref_ok(s, ss.vars[src], src));
@@ -320,6 +340,7 @@ pub proof fn lemma_race_free(s: DState, ss: SState, i: Instr, so: DState, sso: S
             let ps = match i {
                 Instr::Call { args, .. } => arg_ptrs(s, args),
                 Instr::Invoke { clo, args, .. } => invoke_ptrs(s, clo, args),
+                Instr::CallClo { args, clos, .. } => hcall_ptrs(s, args, clos),
                 Instr::Write { src, .. } => seq![(s.vars[src], true)],
                 _ => seq![],
             };
@@ -390,7 +411,7 @@ proof fn lemma_other_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: D
         inv(s, ss),
         instr_ok(ss, i),
         step(s, i, s2),
-        i is Call || i is Invoke,
+        i is Call || i is Invoke || i is CallClo,
         s.heap == so.heap,
         s.locals == so.locals,
         sep_at(ss, i, sso),
@@ -423,6 +444,15 @@ proof fn lemma_other_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: D
             lemma_ptr_survives(s1, gs, ps, h2, n2, g, p);
             lemma_ptr_ok_transfer(DState { heap: h2, next_stamp: n2, ..s1 }, so2, g, p);
         },
+        Instr::CallClo { args, clos, ret } => {
+            let gs = hcall_groups(ss, args, clos);
+            let ps = hcall_ptrs(s, args, clos);
+            let (h2, n2) = choose|h2: Heap, n2: Stamp|
+                #[trigger] callee_effect(s, ps, h2, n2) && call_result(s, ps, ret, h2, n2, s2);
+            lemma_not_killed(ss, i, gs, sso, g);
+            lemma_ptr_survives(s, gs, ps, h2, n2, g, p);
+            lemma_ptr_ok_transfer(DState { heap: h2, next_stamp: n2, ..s }, so2, g, p);
+        },
         _ => {},
     }
 }
@@ -430,6 +460,8 @@ proof fn lemma_other_ptr_call(s: DState, ss: SState, i: Instr, s2: DState, so: D
 /// One pointer of the other task stays valid across any step that follows the separation rule.
 proof fn lemma_other_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState, sso: SState, g: Group, p: Ptr)
     requires
+        !(i is Alloc),
+        !(i is Free),
         inv(s, ss),
         instr_ok(ss, i),
         step(s, i, s2),
@@ -461,6 +493,9 @@ proof fn lemma_other_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState
         Instr::Invoke { .. } => {
             lemma_other_ptr_call(s, ss, i, s2, so, sso, g, p);
         },
+        Instr::CallClo { .. } => {
+            lemma_other_ptr_call(s, ss, i, s2, so, sso, g, p);
+        },
         _ => {
             lemma_ptr_ok_transfer(s, so2, g, p);
         },
@@ -470,6 +505,8 @@ proof fn lemma_other_ptr(s: DState, ss: SState, i: Instr, s2: DState, so: DState
 /// The other task keeps its invariant when the stepping task follows the separation rule.
 pub proof fn lemma_other_task(s: DState, ss: SState, i: Instr, s2: DState, so: DState, sso: SState)
     requires
+        !(i is Alloc),
+        !(i is Free),
         inv(s, ss),
         inv(so, sso),
         instr_ok(ss, i),
@@ -500,7 +537,7 @@ pub proof fn lemma_other_task(s: DState, ss: SState, i: Instr, s2: DState, so: D
     }
 }
 
-proof fn lemma_args_ok_transfer_pub(s: DState, s2: DState, gs: Seq<(Group, bool)>, ps: Seq<(Ptr, bool)>)
+pub proof fn lemma_args_ok_transfer_pub(s: DState, s2: DState, gs: Seq<(Group, bool)>, ps: Seq<(Ptr, bool)>)
     requires
         args_ok(s, gs, ps),
         s2.heap == s.heap,
@@ -591,6 +628,8 @@ proof fn lemma_tinv_step(
     ts2: TState,
 )
     requires
+        no_frees(p0),
+        no_frees(p1),
         tinv(ss0, ss1, p0, p1, ts),
         check(ss0, p0),
         check(ss1, p1),
@@ -615,6 +654,7 @@ proof fn lemma_tinv_step(
         assert(instr_ok(ss_at(ss1, p1, pc), p1[pc as int]));
     }
     assert(instr_ok(ss, i));
+    assert(!(i is Alloc) && !(i is Free));
     lemma_step_locals(d, i, d2);
     lemma_preserve(d, ss, i, d2);
     lemma_sep_at(ss0, ss1, p0, p1, ts, t);
@@ -635,6 +675,8 @@ proof fn lemma_tinv_along(
     k: nat,
 )
     requires
+        no_frees(p0),
+        no_frees(p1),
         inv(tview(trace[0], 0), ss0),
         inv(tview(trace[0], 1), ss1),
         check(ss0, p0),
@@ -658,11 +700,11 @@ proof fn lemma_tinv_along(
     }
 }
 
-/// **Task separation.** If the checker accepts each task, and the tasks
-/// follow the separation rule, then in each interleaving no pending
+/// **Task separation (held groups, straight-line).** If the checker accepts
+/// each task, and the tasks follow the separation rule, then in each interleaving no pending
 /// instruction has UB, and none writes or frees memory that the valid
 /// references of the other task reach (no data race).
-pub proof fn task_soundness(
+pub proof fn task_soundness_held(
     p0: Seq<Instr>,
     p1: Seq<Instr>,
     ss0: SState,
@@ -671,6 +713,8 @@ pub proof fn task_soundness(
     trace: Seq<TState>,
 )
     requires
+        no_frees(p0),
+        no_frees(p1),
         inv(tview(trace[0], 0), ss0),
         inv(tview(trace[0], 1), ss1),
         check(ss0, p0),

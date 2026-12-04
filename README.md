@@ -32,6 +32,7 @@ W=./target/release/weft
 $W check tests/programs/02_bad.wf                  # diagnostics
 $W check --explain tests/programs/02_bad.wf        # Datalog derivation trees
 $W check --json tests/programs/08_ingest.wf        # for coding agents
+$W check --proof-coverage tests/programs/01_places.wf  # the W0301 proof of each function
 $W agree tests/programs/05_effects.wf              # checker == spec?
 $W facts tests/programs/02_bad.wf bad              # the facts of one function
 $W lint --rules examples/lints/ref_across_abort.dl tests/programs/18_polymorphism.wf
@@ -58,6 +59,19 @@ checker refuses a program with a construct that the facts of the IR do not model
 one engine: it compiles the core IR (plan stage R4 removed the AST compiler and
 `--engine`). A program with a body that has no IR (a type error, an error in a
 declaration, W0303) does not run, also with `--unchecked`.
+
+`check --proof-coverage` runs the proof certificate of W0301 (track P) on each
+body that the checker checks. Two verified functions run on a mirror of each body,
+with the facts and the gen sets of the checker: `embed_errors` (the facts fit the
+instructions) and `accepts` (no use of an invalid reference in the facts). If both
+pass, the theorem `thm_ir_w0301_no_ub_checked` of `proofs/link` applies: no run of
+the body uses an invalid reference. The command prints one line for each function
+(proved, or unproved and why) and a summary. `check --require-proof` makes each
+function with a body that has no proof an error (W0709). If the checker accepts a
+body and the proof rejects it, the line or the error says "disagreement": this is a
+bug of the checker or of its glue. Without these options the certificate does not
+run (it builds the IR and the facts again, so the check takes about two times as
+long), and the output of `check` does not change.
 
 A single file sets its options with marker lines. `// weft: library` checks it as a
 library (no root handlers). `// weft: no-runtime` selects the embedded profile (`main`
