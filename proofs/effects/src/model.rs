@@ -12,9 +12,11 @@
 //!   by index into `env`, so it reaches the handler that minted it (lexical).
 //! * `Perform` captures the frames from the handler frame up to the top as a
 //!   continuation. The clause runs in place of the handler frame.
-//! * `Resume` puts the captured frames back. A `once` continuation becomes
-//!   used. A `multi` continuation stays usable: each resume copies its frames.
-//! * A clause that returns without resuming a `once` continuation aborts it.
+//! * `Resume` puts the captured frames back. The continuation becomes used. A
+//!   `multi` continuation stays usable: each resume copies its frames. A copy
+//!   shares each continuation that its frames hold.
+//! * A clause that returns without resuming its continuation aborts it (a
+//!   `multi` one only if it never resumed).
 //!   The captured frames go to the unwinder (`pending`). The unwinder runs
 //!   `on abort` for each live linear value, top frame first, highest slot first.
 //! * A call can move linear values into the callee (`moves`).
@@ -22,7 +24,7 @@
 //!   aborts at once, with the same unwinding.
 //!
 //! Every stuck state that is an error has a named error predicate. A duplicate
-//! (`err_dup`) is an error too. `error` is their disjunction.
+//! linear value (`err_dup`) is an error too. `error` is their disjunction.
 
 use vstd::prelude::*;
 
@@ -266,14 +268,21 @@ pub open spec fn topmost(st: Seq<Frame>, h: HId, j: int) -> bool {
     &&& forall|j2: int| j < j2 < st.len() ==> !#[trigger] is_handler(st[j2], h)
 }
 
-/// `kid` is a `once` continuation that nobody resumed or dropped yet.
-pub open spec fn fresh_once(s: State, kid: KId) -> bool {
-    s.konts.contains_key(kid) && !s.konts[kid].multi && !s.konts[kid].used
+/// `kid` is a continuation that nobody resumed or dropped yet (`once` or
+/// `multi`).
+pub open spec fn fresh_k(s: State, kid: KId) -> bool {
+    s.konts.contains_key(kid) && !s.konts[kid].used
 }
 
-/// Frame `f` holds a fresh `once` continuation.
+/// `kid` is a `once` continuation that nobody resumed or dropped yet.
+pub open spec fn fresh_once(s: State, kid: KId) -> bool {
+    fresh_k(s, kid) && !s.konts[kid].multi
+}
+
+/// Frame `f` holds a fresh continuation (`once` or `multi`). A return or the
+/// unwinder drops it: its frames go to the unwinder (abort).
 pub open spec fn holds_fresh(s: State, f: CFrame) -> bool {
-    f.k is Some && fresh_once(s, f.k->0)
+    f.k is Some && fresh_k(s, f.k->0)
 }
 
 /// `sl` is the highest slot of `m` that holds a value (the unwinder takes it
@@ -571,18 +580,17 @@ pub open spec fn resume_ok_dyn(s: State, f: CFrame) -> bool {
     f.k is Some && s.konts.contains_key(f.k->0) && (s.konts[f.k->0].multi || !s.konts[f.k->0].used)
 }
 
-/// `resume`: push the captured frames. A `multi` continuation pushes a copy.
+/// `resume`: push the captured frames. The continuation becomes used. A
+/// `multi` continuation stays usable: each resume pushes a copy of its
+/// frames. For a `multi` continuation, `used` means "resumed at least once",
+/// so a later drop does not abort it (the copies own its frames).
 pub open spec fn do_resume(s: State) -> State {
     let f = tf(s);
     let kid = f.k->0;
     let kt = s.konts[kid];
     State {
         stack: upd_top(s, adv(f)) + kt.frames,
-        konts: if kt.multi {
-            s.konts
-        } else {
-            s.konts.insert(kid, Kont { used: true, ..kt })
-        },
+        konts: s.konts.insert(kid, Kont { used: true, ..kt }),
         ..s
     }
 }
@@ -593,8 +601,10 @@ pub open spec fn step_resume(prog: Prog, s: State, s2: State) -> bool {
         == do_resume(s)
 }
 
-/// `return`. A clause frame with a fresh `once` continuation drops it: the
-/// captured frames go to the unwinder (abort).
+/// `return`. A clause frame with a fresh continuation drops it: the captured
+/// frames go to the unwinder (abort). For a `multi` continuation that never
+/// resumed, this is the abort of its computation, as `drop_now` of the
+/// interpreter does. A continuation that is used is not dropped again.
 pub open spec fn do_return(s: State) -> State {
     let f = tf(s);
     if holds_fresh(s, f) {
@@ -635,8 +645,9 @@ pub open spec fn do_drop(s: State) -> State {
     }
 }
 
-/// Unwinder: a frame holds a fresh `once` continuation. Drop it: its frames
-/// go on top of the pending frames, so the unwinder finalizes them first.
+/// Unwinder: a frame holds a fresh continuation (`once` or `multi`). Drop it:
+/// its frames go on top of the pending frames, so the unwinder finalizes them
+/// first.
 pub open spec fn step_unwind_drop(s: State, s2: State) -> bool {
     unwinding(s) && s.pending.last() is Code && holds_fresh(s, pf(s)) && s2 == do_drop(s)
 }
@@ -848,14 +859,15 @@ pub open spec fn k_at(s: State, p: Pos, kid: KId) -> bool {
     runnable(s, p) && frame_at(s, p) is Code && frame_at(s, p)->Code_0.k == Some(kid)
 }
 
-/// E5. A duplicate: a live linear resource is in two slots, or a fresh `once`
-/// continuation is in two frames.
+/// E5. A duplicate: a live linear resource is in two slots of frames that can
+/// still run. A fresh `once` continuation in two frames is not an error by
+/// itself (track P stage L4): the copies share its record, so the first use
+/// marks it used for all of them. A second use is an error: a resume is
+/// `err_resume_used`, and a drop of a used continuation does nothing.
 pub open spec fn err_dup(s: State) -> bool {
-    ||| exists|p1: Pos, sl1: Slot, p2: Pos, sl2: Slot, r: ResId|
+    exists|p1: Pos, sl1: Slot, p2: Pos, sl2: Slot, r: ResId|
         (p1 != p2 || sl1 != sl2) && #[trigger] slot_at(s, p1, sl1, r) && #[trigger] slot_at(s, p2, sl2, r)
             && s.res.contains_key(r) && s.res[r].st == RState::Live
-    ||| exists|p1: Pos, p2: Pos, kid: KId|
-        p1 != p2 && #[trigger] k_at(s, p1, kid) && #[trigger] k_at(s, p2, kid) && fresh_once(s, kid)
 }
 
 /// The state is an error.

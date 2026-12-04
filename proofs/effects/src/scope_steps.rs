@@ -1,9 +1,9 @@
 //! # Preservation of `inv_a` by each step
 
 use vstd::prelude::*;
-use crate::model::*;
-use crate::checker::*;
-use crate::scope::*;
+use super::model::*;
+use super::checker::*;
+use super::scope::*;
 
 verus! {
 
@@ -610,9 +610,7 @@ pub proof fn lemma_a_resume(prog: Prog, s: State, s2: State)
     }
     assert(ext_ok(prog, s, f2, ext));
     lemma_push_ext(prog, s, s.stack, f2, ext);
-    if !kt.multi {
-        lemma_agree_used(s, kid);
-    }
+    lemma_agree_used(s, kid);
     assert(agree(s, s2));
     lemma_stack_seq_agree(prog, s, s2, s2.stack);
     lemma_a_finish(prog, s, s2);

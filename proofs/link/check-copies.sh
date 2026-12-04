@@ -4,7 +4,8 @@
 # The link crate includes the source files with `#[path = ...]` (see
 # src/lib.rs). It does not copy them. This script fails if:
 #
-# 1. src/lib.rs does not include exactly the files in EXPECTED, an include
+# 1. src/lib.rs and src/effects/mod.rs do not include exactly the files in
+#    EXPECTED, an include
 #    has a form that this script cannot read, an included file does not
 #    exist, or its home crate does not declare it as a module (then the link
 #    would use a file that its home does not verify). A declaration under a
@@ -45,22 +46,45 @@ EXPECTED=(
     ../../borrowing/src/layout_examples.rs
     ../../borrowing/src/tasks.rs
     ../../borrowing/src/tasks_cfg.rs
+    ../../../crates/weft-verified/src/eff_embed.rs
     ../../borrowing/src/modular.rs
     ../../effects/src/model.rs
+    ../../effects/src/checker.rs
+    ../../effects/src/scope.rs
+    ../../effects/src/scope_steps.rs
+    ../../effects/src/lexical.rs
+    ../../effects/src/own.rs
+    ../../effects/src/own_steps.rs
+    ../../effects/src/safety.rs
+    ../../effects/src/progress.rs
 )
+
+# The files that hold the includes, and the directory (relative to src/) to
+# which the paths of each one are relative.
+INCLUDERS=(lib.rs:. effects/mod.rs:effects)
 
 fail=0
 included=()
 
 # 1. The includes.
-raw="$(grep -cE '^[[:space:]]*#!?\[[[:space:]]*path' src/lib.rs || true)"
-mapfile -t rels < <(sed -nE 's/^[[:space:]]*#\[[[:space:]]*path[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*\][[:space:]]*$/\1/p' src/lib.rs)
+raw=0
+rels=()
+for inc in "${INCLUDERS[@]}"; do
+    f="src/${inc%%:*}"
+    base="${inc#*:}"
+    n="$(grep -cE '^[[:space:]]*#!?\[[[:space:]]*path' "$f" || true)"
+    raw=$((raw + n))
+    while IFS= read -r p; do
+        # Make the path relative to src/.
+        rels+=("$(realpath -m --relative-to=src "src/$base/$p")")
+    done < <(sed -nE 's/^[[:space:]]*#\[[[:space:]]*path[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*\][[:space:]]*$/\1/p' "$f")
+done
 if [ "${#rels[@]}" -ne "$raw" ]; then
-    echo "FAIL: src/lib.rs has $raw path attributes, but only ${#rels[@]} have the form #[path = \"...\"] on a line of their own"
+    echo "FAIL: the include files have $raw path attributes, but only ${#rels[@]} have the form #[path = \"...\"] on a line of their own"
     fail=1
 fi
 if [ "$(printf '%s\n' "${rels[@]}" | sort)" != "$(printf '%s\n' "${EXPECTED[@]}" | sort)" ]; then
-    echo "FAIL: the includes of src/lib.rs are not the expected files:"
+    echo "FAIL: the includes of src/lib.rs and src/effects/mod.rs are not the expected files:"
     diff <(printf '%s\n' "${EXPECTED[@]}" | sort) <(printf '%s\n' "${rels[@]}" | sort) | sed 's/^/    /' || true
     fail=1
 fi

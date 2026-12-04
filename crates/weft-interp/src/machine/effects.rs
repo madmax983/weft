@@ -1331,8 +1331,8 @@ impl super::Machine<'_, '_> {
         }
         // Each nested continuation gets a record of its own, in the same state
         // (`Continuation::fork_multi`, the copy step of the effects model:
-        // `fork_linked` in `proofs/link`). A fresh `once` continuation in two
-        // copies is the model error `err_dup` (E5): the checker rejects it.
+        // `fork_linked` in `proofs/link`). The checker lets no copy resume a
+        // fresh `once` continuation (the multi rule, E5): it is dead there.
         let mut kmap: BTreeMap<ContId, ContId> = BTreeMap::new();
         for (k, _) in &nested {
             let Some(fork) = self.conts.get(*k).map(|c| c.k.fork_multi()) else {

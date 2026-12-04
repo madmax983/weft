@@ -7,6 +7,7 @@
 //! Verify with `verus crates/weft-verified/src/lib.rs --crate-type=lib`.
 
 pub mod dataflow;
+pub mod eff_embed;
 pub mod factgen;
 pub mod flows;
 pub mod flows_linear;

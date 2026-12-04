@@ -10,10 +10,12 @@
 //! proves that each operation is a step of the continuation and resource
 //! records of the effects model, and that each operation fails where the
 //! model step is an error, and that `fork_multi` is the copy step of a
-//! `multi` resume. Three differences are about `multi` continuations:
-//! `drop_now` aborts a fresh `multi` continuation, a resume after that abort
-//! fails, and a resume after `end` fails. The model does not abort it, and it
-//! allows the resume.
+//! `multi` resume. Two differences are about `multi` continuations. A resume
+//! after `drop_now` or after `end` fails, but the model allows a resume of a
+//! used `multi` continuation. Each copy of a clause frame gets a record of
+//! its own (`fork_multi`), but the model shares one record between the
+//! copies. Since track P stage L4, the model aborts a fresh `multi`
+//! continuation at a drop, as `drop_now` does.
 //!
 //! `Continuation` and `Linear` are not `Copy` and not `Clone`, and they are
 //! `non_exhaustive`. Thus code outside this crate makes a record only with
@@ -79,9 +81,9 @@ impl Continuation {
     /// gets a new record with the state and the mode of the record of the
     /// original frame. The record does not change.
     ///
-    /// For a fresh `once` record, the copy is a duplicate. The model state
-    /// after the copy step is then the error `err_dup` (E5), which the
-    /// checker rejects (`fork_linked`).
+    /// For a fresh `once` record, the model shares one record between the
+    /// copies. The checker lets no copy resume it (the multi rule, E5): the
+    /// continuation is dead in each copy (`fork_linked`).
     #[must_use]
     pub const fn fork_multi(&self) -> (r: Self)
         ensures

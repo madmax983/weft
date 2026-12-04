@@ -43,6 +43,8 @@ pub mod flows_multi;
 pub mod flows_moves;
 #[path = "../../../crates/weft-verified/src/w0301.rs"]
 pub mod w0301;
+#[path = "../../../crates/weft-verified/src/eff_embed.rs"]
+pub mod eff_embed;
 #[path = "../../../crates/weft-verified/src/summary_check.rs"]
 pub mod summary_check;
 
@@ -71,9 +73,9 @@ pub mod tasks_cfg;
 #[path = "../../borrowing/src/modular.rs"]
 pub mod modular;
 
-// The effects model: the abstract machine. Source: proofs/effects/src/model.rs.
-#[path = "../../effects/src/model.rs"]
-pub mod effects_model;
+// The effects development: the model, the checker and the theorems E1 to E5.
+// Source: proofs/effects/src/. The includes are in src/effects/mod.rs.
+pub mod effects;
 
 /// L1: rule 3 and the B3 kill predicate.
 pub mod places_link;
@@ -89,6 +91,10 @@ pub mod factgen_link;
 pub mod w0301_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
+/// L4: the mirror of the effects fragment and the checker of the effects model.
+pub mod eff_link;
+/// L4: the vacuity guards of the mirror of the effects fragment.
+pub mod eff_examples;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.
 pub mod tasks_link;
 /// L-sum: the summary check and the callee effect (gaps 3 and 4).
