@@ -11281,6 +11281,24 @@ the end of a version (a checker kill that is not a binding, with `unb` from that
 on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
 
+Gap 10 as built (affine lifecycle records): `Continuation` and `Linear` in
+`crates/weft-verified/src/lifecycle.rs` are not `Copy` and not `Clone`, and they are
+`non_exhaustive`; the interpreter records `Task`, `ContRec` and `LinRec` are not `Clone`.
+`copy_frames` gets the record of each copied clause frame from the verified
+`Continuation::fork_multi` (the state of the original; `None` for a fresh `once` record,
+then the interpreter stops with a fault). `proofs/link/src/lifecycle_link.rs:
+fork_linked` proves that a fork relates to the model record that the `multi` copy step
+(`do_resume`) shares and does not change, and that a refused fork is `err_dup` after the
+step when the step copies the frame. `consume_lin` is one call of
+`Linear::consume_or_fault` (`consume_fault_linked`: a fault is exactly
+`err_consumed_twice`); `unwind_lin` is one call of `unwind` (`unwind_linked`). Examples
+`ex_multi_fork_resume`, `ex_fork_once_dup`, `ex_consume_after_abort`; mutations l9 to
+l11; link 365. No `Linear` fork: a copy shares the linear record, as the model shares the
+resource. Open: the fields stay `pub` (Verus does not let a public spec read a private
+field), and the link does not prove that each `Clause` frame has its own record. The one
+change of behavior is the new fault for a fresh `once` continuation in a copy (E5; the
+checker rejects such a program; `tests/guards.rs`).
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

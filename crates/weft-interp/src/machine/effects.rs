@@ -1329,15 +1329,22 @@ impl super::Machine<'_, '_> {
         if self.opts.no_capture_copies {
             owned.retain(|c| !self.heap.is_capture(*c));
         }
-        // Each nested continuation gets a record of its own, in the same state.
+        // Each nested continuation gets a record of its own, in the same state
+        // (`Continuation::fork_multi`, the copy step of the effects model:
+        // `fork_linked` in `proofs/link`). A fresh `once` continuation cannot
+        // be in two copies (E5): the checker rejects it, and the fork refuses it.
         let mut kmap: BTreeMap<ContId, ContId> = BTreeMap::new();
         for (k, _) in &nested {
-            let Some(state) = self.conts.get(*k).map(|c| c.k) else {
+            let Some(rec) = self.conts.get(*k) else {
                 continue;
+            };
+            let Some(fork) = rec.k.fork_multi() else {
+                return Err(self
+                    .fault("a copy of a `multi` continuation holds a fresh `once` continuation"));
             };
             kmap.insert(*k, self.conts.len());
             self.conts.push(ContRec {
-                k: state,
+                k: fork,
                 frames: Vec::new(),
             });
         }
