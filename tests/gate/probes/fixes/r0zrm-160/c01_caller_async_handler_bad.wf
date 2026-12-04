@@ -1,0 +1,13 @@
+// Issue #169 part 1: a `handle Async` of the caller is in effect at
+// the run of `k`. Its clause cannot change a local of `work`, so `k` keeps
+// its seed. The old pipeline rejects too.
+fn work() / async {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => s.spawn(f); () }; print(r) }
+    k(h)
+}
+fn main() / async {
+    let w = [1]
+    handle Async { fn suspend() { w.push(1); resume(()) } } in { work() }
+}

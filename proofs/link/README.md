@@ -20,12 +20,13 @@ The results must be:
 
 ```text
 check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 374 verified, 0 errors
+verification results:: 402 verified, 0 errors
 ```
 
-The count is from track P stage P5 part 2 (2026-12-04), with the modules
-`tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
-recorded.
+The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
+modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
+`ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
+`move_linked`); gap 2 adds the rest. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -43,7 +44,7 @@ recorded.
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
-| `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
+| `lifecycle_link` | 9 | L3: the lifecycle state machines and the effects machine |
 | `examples` | 23 | Vacuity guards and gap witnesses |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -177,15 +178,15 @@ the sema unit tests, the corpus diagnostics and the B6 lints that
   the labels fit into a step id, and each borrowed local exists. The CFG has
   no closure instructions.
 * `facts_ok` also has `ret_ok`. This is not a sema fact. It is a B1
-  acceptance condition: a returned reference comes from an argument that the
-  call does not kill. No rule in `spec/weft.dl` states it. W0312 does not give
-  it: the `in` form of ADR 0005 lets a mutated argument and the argument of the
-  result overlap. For example, `pick(w: &World, e: &Entity in w.entities[]) ->
+  acceptance condition: the anchor group of a returned reference (the group of
+  its argument less the last `up` labels) is not killed by the call. The `in`
+  form of ADR 0005 needs it: `pick(w: &World, e: &Entity in w.entities[]) ->
   &Entity in w.entities[] / mut(w.entities)` called as `pick(&w, x)` with
-  `x = &w.entities[0]` is accepted. The call mutates `w.entities` and returns
-  a reference that comes from `x`, so in B1 terms it kills the group of `x`,
-  and `ret_ok` is false. Rule 3 in the body of `pick` makes this program safe,
-  but `thm_w0301_no_ub` does not apply to it.
+  `x = &w.entities[0]` kills the group of `x`, but the anchor `w` stays (the
+  model resolves the result again from `w` in the new heap). For a mirror
+  that passes the embedding check, `ret_ok` is a lemma
+  (`lemma_anchor_not_killed`), so `thm_ir_w0301_no_ub` covers the `in` form
+  (`ex_ir_in_form`).
 * `w0301_ok`: the checker accepts. No node uses a reference in the fixpoint.
 * `bound_before_use`: `unb` covers each node where a reference can be unbound,
   and no node uses a reference there. No proof shows that sema gives this. The
@@ -241,8 +242,8 @@ are the facts of the instructions (the checker can only have more uses and
 invalidations, and fewer kills), and `unb` exists.
 
 `embed` maps the mirror to a B1 CFG with the two-node call of `ir §9.1`: a
-`Call` has no result, and the `Ret` node of the IR call is a `Copy` or a
-`Child` of its own. `Nop` is a call with no arguments.
+`Call` has no result, and a `CallRet` and its `Ret` node give the result
+through a hidden variable (gap 2, below). `Nop` is a call with no arguments.
 
 Part 3 adds two things. The reference parameters of the mirror (`params`)
 are bound in the B1 start state (`embed_ss0`) to their groups, so no edge
@@ -259,6 +260,9 @@ unbound there.
 | `lemma_embed_bound` | The `unb` of the check gives `bound_before_use`. |
 | `lemma_embed_no_gen_kill` | `no_gen_kill` holds for each variable: a `Call` binds nothing. |
 | `lemma_embed_lfp` | The B1 fixpoint of a variable is inside the fixpoint of the checker facts of the mirror. |
+| `lemma_anchor_not_killed` | For a `CallRet` node of a mirror that passes the check, `ret_ok` holds: the anchor group is not killed. |
+| `lemma_hid_not_in_lfp` | The hidden variable of a call result is not in the checker fixpoint. |
+| `thm_w0301_no_ub_e` (`dataflow_link`) | L2 with the fixpoint `lfp_e`, whose gen is masked by the bindings, so a node can invalidate and bind one variable (a `Call` with a result). |
 | `thm_ir_w0301_no_ub` | If the check passes and the checker accepts the facts of the mirror, no run of `embed(b)` has UB. |
 
 The glue (track P stage P4 part 2) is `weft_sema::factgen::embed::mirror` (now `mirrors`).
@@ -282,6 +286,20 @@ that uses them). 1525 of 2880 components have each body in the fragment, and
 passes. The dropped invalidations of rule 3 at a call are now in the test
 (72 of 72 found).
 
+Gap 2 (the call result, the `in` form): a call with a result is two mirror
+nodes. The `Main` node is `CallRet { args, arg, up, path }`: B1 `Call` with
+`ret: Some(Ret { dst: hid(n), arg, up, path })`, where `hid(n)` is a hidden
+B1 variable (`usize::MAX + 1 + n`) of that node. The `Ret` node is
+`Ret { dst, call }`: B1 `Copy { dst, src: hid(call) }`. The check needs the
+`Ret` node to follow only its call, the group of `dst` to be the group of the
+argument plus `path`, and the anchor group (`spec_anchor_ok`) not to be
+invalidated by the call. A `CallRet` node both invalidates and binds its
+hidden variable, so `no_gen_kill` is false there. `dataflow_link` has a
+second fixpoint `lfp_e` whose gen is masked by the bindings, and
+`thm_w0301_no_ub_e`. The glue maps the call `Ret` node
+(`factgen::embed::call_rets`, `call_ret_instr`). 1569 of 2880 components and
+3039 of 4931 bodies (795 with references) are in the fragment; each one
+passes (377 false ends, 736 dropped uses and 101 dropped invalidations found).
 Fields (track P stage P4, B1 with the layout of B3): the group of a place
 has one label for each step into a child group (an unstable `Elem` or a `Box`
 `Deref`). The label names the segment from the start of the parent group to
@@ -295,8 +313,9 @@ and `embed` maps it to the B1 `BorrowPath`. The glue maps `&x.f` to a
 a closure body through a captured reference (`&(*env.k)`) to the captured
 variable of the maker. A change through a field above a reference into
 another field is out of the fragment (B1 changes the whole allocation).
-3364 of 4931 bodies are in the fragment (1712 of 2880 components, 1120
-bodies with references). Each one passes; 78 of 78 bent paths found.
+After the merge with gap 2 and P5 part 3, 3445 of 5006 bodies are in the
+fragment (1760 of 2905 components, 1214 bodies with references). Each one
+passes; 92 of 92 bent paths found.
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
@@ -331,7 +350,8 @@ of that operation. Each model step is the model function itself.
 | `unwind_drop_linked` | `drop_now` in the unwinder | If the model drops (`holds_fresh`), the exec aborts and the step is `step_unwind_drop`. Else the records stay related. |
 | `acquire_linked` | `Linear::new` | `do_acquire` adds a model resource. The new exec record and that resource satisfy `lin_rel`. The interpreter gives the `on abort` flag of the type. |
 | `consume_linked` | `consume` | A success is the model step `step_consume`. If the model state is `err_consumed_twice`, the exec consume fails and does not change the record. |
-| `unwind_linked` | `unwind` | The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
+| `move_linked` | none (the record moves with the value) | A call that moves linear values (`Call { moves }`) does not change the resource table. The value in slot `j` of the callee is the value of the moved slot `moves[j]`, and `lin_rel` holds for it again. |
+| `unwind_linked` | `unwind` | The unwinder takes the highest slot of the top pending frame (`max_slot`, a static order since track P stage P6). The exec runs `on abort` exactly when the model resource is live and has `on abort`. Then the step is `step_unwind_abort`. For a live value with no `on abort`, the exec unwind fails, and the model state is `err_no_on_abort`. For a value that is not live, the exec does not run `on abort`, and the model state is `err_unwind_dead`. |
 
 Each function requires the relation and gives it again after a model step.
 Thus the relations hold along each sequence of these operations, while each
@@ -384,6 +404,7 @@ The link states these differences in the theorems. It does not hide them.
 | `ex_loop_accepted` | Vacuity guard with a back edge. A call in a loop invalidates `e`. A rebind of `e` at the loop head stops the propagation. The CFG meets the static hypotheses. |
 | `ex_rejected` | W0301 rejects a read of the child reference after the call. No model annotation with the static groups passes `cfg_check`. |
 | `ex_gen_and_kill` | Gap witness for `no_gen_kill` (see "Which direction"). |
+| `ex_ir_in_form` | Vacuity guard for the `in` form: a mirror with a `CallRet` that mutates the group above its result argument, its `Ret` node and a read of the result passes `spec_embed_ok`, `spec_bound_ok` and the checker, and the call kills the argument. |
 | `ex_embed_ok_not_vacuous` | Vacuity guard for L2-IR: a mirror with one `Nop` passes `spec_embed_ok` and `spec_bound_ok`; a mirror whose checker facts miss the use of a `Read` does not. |
 | `ex_double_resume` | A second exec resume of a `once` continuation fails where the model state is `err_resume_used`. |
 | `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi`. |
@@ -397,8 +418,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 38 mutations make
-`verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about ten minutes. All 44 mutations make
+`verify.sh` fail. For 23 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -440,6 +461,7 @@ that postcondition.
 | l6 | `unwind` also runs `on abort` for a consumed value (spec and exec). | yes | `lifecycle_link.rs` |
 | l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
+| l10 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
@@ -456,6 +478,9 @@ that postcondition.
 | l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
 | p1 | `group_ok` does not compare the path of a `BorrowPath` (exec only). | no | `weft-verified ir_embed.rs` |
 | p2 | The B1 group of a `BorrowPath` is the root group (`instr_groups_ok_l`). | yes | `embed_link.rs` |
+| r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
+| r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
+| r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |
 
 ## What stays only tested
 
@@ -484,8 +509,10 @@ that postcondition.
   proves that the facts agree with a B1 call, not that they are the effects
   of the callee. The fragment rule of the glue is not verified either: a
   body out of the fragment has no proof.
-* The B1 condition `ret_ok` in `facts_ok`. It is false for some accepted
-  programs (see "Hypotheses").
+* The anchor of a call result. The glue (`factgen::embed::call_ret_instr`)
+  takes the root of the longest argument above the result as the anchor. The
+  check proves that this anchor is not killed, not that the callee resolves
+  the result from it (the summaries give the places of the result).
 * The glue in `crates/weft-check/src/rules.rs` that builds `succ`, `gen` and
   `kill` from the facts, and the evidence search. `invalid_at` and
   `invalidates_in_model` state what the glue must compute.

@@ -1,0 +1,10 @@
+// Issue #169 part 2: the closure that `k` makes goes to an item that runs
+// it and keeps it nowhere, so `k` keeps its seed. `h` pushes to `v` while
+// `r` points into `v`.
+fn run1(g: fn()) { g() }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); run1(g); print(r) }
+    k(h)
+}

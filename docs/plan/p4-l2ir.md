@@ -225,6 +225,26 @@ The reasons out of the fragment, by body:
 | two entries that reach one node | 8 (components) |
 | other | 6 |
 
+Gap 2 (the call result) as built: the `Ret` node of a call is now in the fragment
+(`EmbedInstr::CallRet` and `EmbedInstr::Ret`, `docs/ir.md` 9.1). Most of the 364 bodies of
+the row "a binding that is not in the fragment" have another statement (an `Rvalue` that
+is not a borrow or a copy), so they stay out. Result: 1569 of 2880 components and 3039 of
+4931 bodies (1429 closure or clause bodies, 795 with references); each one passes. The
+mutations: 377 false ends, 736 dropped uses and 101 dropped invalidations, each one found.
+The reasons now:
+
+| Reason | Bodies |
+| --- | --- |
+| a place that is not a group path | 488 |
+| a borrow that is not in the fragment | 414 |
+| a binding that is not in the fragment (not a borrow, a copy or a call result) | 379 |
+| a reference with more than one place (a join) | 370 |
+| a kill that is not a binding or the end of a version | 158 |
+| a result with no argument above it | 44 |
+| a change of a place with no reference to it | 34 |
+| two entries that reach one node | 8 (components) |
+| other | 6 |
+
 The proof of an island is modular, as for the parameters of a function: it
 holds for each run of the body that starts with live captured references in
 their groups. The maker gives that: its run node uses the captured
@@ -244,8 +264,11 @@ but no maker node runs it.
   E5).
 - The other rules of `invalidated_at` (frees, wildcard places, lent places) are not in
   B1; a body with them is out of the fragment until P5.
-- `ret_ok` (a returned reference comes from an argument that the call does not kill)
-  stays a hypothesis: it is false for the `in` form (ADR 0005).
+- `ret_ok` (the anchor group of a returned reference is not killed by the call) is a
+  lemma for a mirror that passes the check (gap 2, `lemma_anchor_not_killed`); B1 anchors
+  the result at an ancestor of the argument, so the `in` form (ADR 0005) is covered. The
+  glue takes the root of the argument as the anchor; the check does not prove that the
+  callee resolves the result from there.
 
 ## Part 3 as built (third step): fields and borrows of a path
 
@@ -313,18 +336,38 @@ Result (`crates/weft-check/tests/embed.rs`):
 | dropped invalidations found | 72 of 72 | 196 of 196 |
 | bent paths of a `BorrowPath` found | — | 78 of 78 |
 
-Each body in the fragment passes `embed_errors`. The reasons out of the fragment, by
-body, after this step:
+Each body in the fragment passes `embed_errors`. The first three reasons below were
+behind the place reasons before, so they grew.
+
+After the merge with main (P5 part 3 and gap 2; the corpus has 2905 components and 5006
+bodies), main alone gives 1555 of 2905 components and 3030 of 5006 bodies. With this
+step:
+
+| | Count |
+| --- | --- |
+| components with each body in the fragment | 1760 of 2905 |
+| bodies in the fragment | 3445 of 5006 |
+| closure or clause bodies in it | 1663 |
+| bodies with references | 1214 |
+| false ends found | 581 of 581 |
+| dropped uses found | 1148 of 1148 |
+| dropped invalidations found | 512 of 512 |
+| bent paths of a `BorrowPath` found | 92 of 92 |
+| kept freed locals found | 2382 of 2382 |
+
+The reasons out of the fragment, by body, after the merge:
 
 | Reason | Bodies |
 | --- | --- |
-| a binding that is not in the fragment (the `Ret` node of a call) | 489 |
-| a kill that is not a binding or the end of a version | 387 |
+| a binding that is not in the fragment | 528 |
 | a reference with more than one place (a join) | 373 |
-| a change of a place with no reference to it | 127 |
+| a kill that is not a binding or the end of a version | 262 |
+| a change of a place with no reference to it | 118 |
 | a place that is not a group path (a wildcard, a side of a split) | 104 |
 | a borrow that is not in the fragment (`&r` of a reference local, `&v[]`, a field of a struct that holds a reference) | 75 |
-| other | 13 (+ 8 components: two entries that reach one node) |
+| a result with no argument above it | 64 |
+| locals that differ at a join | 25 |
+| other | 12 (+ 8 components: two entries that reach one node) |
 
-The first three were behind the place reasons before, so they grew. Borrowing 203
-verified (`b1pa`, `b3c`, `b3d`), link 374 (`p1`, `p2`), weft-verified 178.
+Borrowing 217 verified (`b1pa`, `b3c`, `b3d`), link 402 (`p1`, `p2`), weft-verified
+187.

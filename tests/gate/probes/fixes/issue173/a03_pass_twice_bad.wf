@@ -1,0 +1,8 @@
+// Issue #173: the closure goes through two items that give it back.
+fn pass(g: fn()) -> fn() { g }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; let g = || f(); let g3 = pass(pass(g)); g3(); print(r) }
+    k(h)
+}

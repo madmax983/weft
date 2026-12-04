@@ -11305,15 +11305,84 @@ exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
 The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
 `Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
 
+P5 as built (part 3, the glue): `factgen::embed` maps `Live(l)` to `Alloc` and `Dead(l)`
+(normal and cleanup paths) to `Free` of the fact root of `l`; `live_locals` computes the
+locals at each node by forward propagation from the entry (a local that no node starts
+exists at the entry). A local of a spliced body (scope or handled body) with no `Live`
+and no reference into it ends as a `Nop`. A body whose locals differ at a join is out (25
+bodies: the re-entry edge of a `multi` resume, which B1 has no instruction for). Corpus:
+1502 of 2880 components, 2959 of 4931 bodies; 1920 bodies have a `Free`, 198 free a
+borrowed root, and all pass. Mutations: 270 of 270 dropped invalidations (calls and
+frees) and 1920 of 1920 kept freed locals caught.
+
+Gap 2 as built (the call result and the `in` form of ADR 0005): `ret_ok` is no longer a
+hypothesis for a mirror. B1 anchors a returned reference: `Ret` has `up`, and the call
+resolves the result in the new heap from the ancestor `up` steps above the argument
+(`anchored`). `ret_ok` needs the anchor group (`anchor_group`) not to be killed, so a call
+can mutate `w.entities` and return a reference in `w.entities[]` that comes from `x`
+(`lemma_anchor_survives`, `lemma_resolve_same_end`; vacuity guards in
+`ret_examples.rs`). The mirror check has `EmbedInstr::CallRet` (B1 `Call` with a result in
+a hidden variable `hid(n)`) and `EmbedInstr::Ret` (B1 `Copy` from it), with
+`spec_ret_node_ok` in `spec_embed_ok` (error `Ret`). `embed_link` proves `ret_ok`
+(`lemma_anchor_not_killed`) and uses `thm_w0301_no_ub_e` (`dataflow_link`), the L2
+theorem with a fixpoint whose gen is masked by the bindings, as a `CallRet` invalidates and
+binds its hidden variable. `thm_ir_w0301_no_ub` covers the `in` form (`ex_ir_in_form`).
+The glue maps the call `Ret` node (`factgen::embed::call_rets`, `call_ret_instr`; the
+anchor is the root of the longest argument above the result) and widens a change of a
+place with no reference to the nearest argument above it (`widen_mut`). Corpus: 1525 to
+1569 of 2880 components, 2984 to 3039 of 4931 bodies (740 to 795 with references), all
+pass; mutations 377/377 false ends, 736/736 dropped uses, 101/101 dropped
+invalidations. 44 bodies stay out with "a result with no argument above it" (a result
+that does not come from a reference argument). Borrowing 194 verified, link 399,
+weft-verified 187; mutation rows `b1r`, `r1`, `r2`, `r3`. With P5 part 3 on main (2026-12-04): 1555 of 2905 components, 3030 of 5006 bodies, all
+pass; 312/312 dropped invalidations, 1980/1980 kept freed locals.
+
+P6 as built: the effects model has the static unwind order and moves into calls
+(`docs/ir.md` 9.5, changes 1 and 2). `max_slot` takes the highest slot. `Sig::lins` and
+`Call { block, caps, moves }` move linear values into the callee; the checker rule is in
+`instr_ok` and `post` (`checker.rs`). `inv_b` holds with the move (`lemma_b_split`,
+`lemma_b_call` in `own_steps.rs`). L3 verifies with no change to `unwind_linked`;
+`move_linked` adds the move. New guards: `example_move_checks`, `example_move_rejected`,
+`example_move_is_error`, `example_move_trace`, `example_unwind_order`. New mutation rows:
+effects `mv1` to `mv5` and `order`, link `l10`. Effects 144 verified, link 362.
+
+P7 as built (part 1, the CFG lift): `Instr::Goto { targets }` in
+`proofs/effects/src/model.rs`; the checker states are an annotation (`ann_ok`,
+`flows`, `the_anns` in `checker.rs`): `env` and `lin` equal on each edge, `k` the
+conjunction, and a new field `kmay`, the disjunction, for the multi rule (the
+conjunction alone lets a `multi` operation copy a fresh `once` continuation after a
+join; mutation `j4`). `inv_a` and `inv_b` hold over `Goto` (`lemma_a_goto`,
+`lemma_b_goto`); `k_sync` is now "`k` implies fresh, fresh implies `kmay`".
+`src/line.rs` gives the one annotation of a straight-line block (`ss_line`), so the old
+guards keep their proofs. New guards: `example_join_checks`,
+`example_join_resume_rejected`. Mutations `j1` to `j4`. Effects 155 verified.
+
+P7 open (L4): no link to the facts yet. L4 needs, in the pattern of P4: (1) a mirror of
+the effects fragment of a body in `crates/weft-verified` (one instruction for each fact
+node that acquires, consumes or moves a linear value, calls with capability arguments,
+handles, performs, resumes or returns, and `Goto` for the CFG edges; slots in the order
+of the unwind chain, `ir §9.5`; the signatures `caps`, `rets`, `kmode`, `lins`); (2) an
+exec check of the mirror against the facts with a spec, and a theorem in
+`proofs/link` that acceptance of W0601, W0602, W0501 and W0503 on those facts gives
+`ann_ok` for an annotation built from them (`lin` from `live_linear`, `k` and `kmay`
+from `moved` of the continuation), so `check(embed_eff(program))`; (3) the glue in
+`factgen` and a corpus test with the coverage of the fragment (no tasks, no closure
+values). One difference must close first: W0503 counts a `once` continuation only while
+it is live, but the model counts a fresh one also when it is dead. The probe
+`handle Ask { fn ask() { if choose() { 1 } else { 2 } } }` in a `multi` handler of
+`choose` passes `weft check`, and the model rejects its embedding (`err_dup`; the run
+aborts the body once, so no double abort shows). Either the model treats a dead fresh
+`once` continuation as clean, or W0503 also counts it.
 P4 as built (part 3, third step: fields): the group of a place has one label for each
 step into a child group (an unstable `Elem` or `Deref`); an inline step (a field, an
 element of an array, a variant payload) adds no label. `proofs/borrowing/src/erase.rs`
 lifts the B1 CFG theorem to B3 places (`layout_cfg_no_uaf`: the B1 view with the inline
 steps erased has no use after free on B3 runs). B1 has `BorrowPath` (`&v[i]`, `&x.f[i]`
 of a local), and so has the mirror. The glue maps `&x.f`, `&(*s).f`, `&(*s).f[i]`,
-`&v[i]` and `&(*env.k)` of a capture. 1712 of 2880 components and 3364 of 4931 bodies in
-the fragment (were 1525 and 2984), 1120 with references; all pass. Borrowing 203
-verified, link 374, weft-verified 178; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
+`&v[i]` and `&(*env.k)` of a capture. After the merge with P5 part 3 and gap 2: 1760 of
+2905 components and 3445 of 5006 bodies in the fragment (main alone: 1555 and 3030), 1214
+with references; all pass, and 92 of 92 bent paths are found. Borrowing 217 verified,
+link 402, weft-verified 187; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
 Details: `docs/plan/p4-l2ir.md`.
 
 P1 as built (part 1): versions of a whole local, in the fact generator

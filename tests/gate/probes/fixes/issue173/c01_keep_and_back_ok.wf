@@ -1,0 +1,15 @@
+// Issue #173, clean twin of c01: the stored closure runs after the last use
+// of `r`.
+fn keep(g: fn(), s: &Vec<fn()>) -> fn() / mut(s) { s.push(g); g }
+fn main() {
+    let v = [1, 2, 3]
+    let fs: Vec<fn()> = []
+    let h = || v.push(2)
+    let k = |f: fn()| { let g = || f(); let g2 = keep(g, &fs); g2() }
+    k(h)
+    let r = &v[0]
+    print(r)
+    let s0 = fs[0]
+    s0()
+    print(v.len())
+}

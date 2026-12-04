@@ -14,3 +14,4 @@ pub mod free_examples;
 pub mod erase;
 pub mod erase_examples;
 pub mod path_examples;
+pub mod ret_examples;

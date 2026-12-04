@@ -81,6 +81,31 @@ pub enum EmbedInstr {
     /// A node that touches no reference of the fragment (a call with no
     /// arguments in B1).
     Nop,
+    /// The `Main` node of a call that returns a reference: each argument
+    /// with its `is_mut` flag, and where the result is. The node binds
+    /// nothing. A [`EmbedInstr::Ret`] node of the call binds the result.
+    CallRet {
+        /// The arguments.
+        args: Vec<(usize, bool)>,
+        /// The argument (an index of `args`) below whose anchor the result is.
+        arg: usize,
+        /// The number of labels from the anchor down to the argument (the
+        /// `in` form of ADR 0005). The anchor group is the group of the
+        /// argument without its last `up` labels. The call must not
+        /// invalidate the anchor group, but it can invalidate the argument.
+        up: usize,
+        /// The labels from the group of the argument down to the group of
+        /// the result.
+        path: Vec<u32>,
+    },
+    /// The `Ret` node of a call: `dst` gets the result of the
+    /// [`EmbedInstr::CallRet`] at node `call`. The node uses no reference.
+    Ret {
+        /// The new reference.
+        dst: usize,
+        /// The node of the call.
+        call: usize,
+    },
     /// B1+: local `x` starts (a `Live`). `x` is a root of the groups.
     Alloc {
         /// The local.
@@ -176,6 +201,14 @@ pub enum EmbedError {
         /// The variable.
         var: usize,
     },
+    /// The `Ret` node does not fit its call: the call is not a
+    /// `CallRet`, another node goes into the `Ret` node, the group of the
+    /// result is not the group of the call, or the call invalidates the
+    /// anchor group.
+    Ret {
+        /// The node.
+        node: usize,
+    },
     /// The locals of the node do not fit its instruction or its successors
     /// (B1+).
     Locals {
@@ -198,6 +231,7 @@ pub open spec fn spec_binds(i: EmbedInstr, v: usize) -> bool {
         EmbedInstr::BorrowPath { dst, .. } => dst == v,
         EmbedInstr::Child { dst, .. } => dst == v,
         EmbedInstr::Copy { dst, .. } => dst == v,
+        EmbedInstr::Ret { dst, .. } => dst == v,
         _ => false,
     }
 }
@@ -210,6 +244,7 @@ pub open spec fn spec_uses(i: EmbedInstr, v: usize) -> bool {
         EmbedInstr::Read { src } => src == v,
         EmbedInstr::Write { src } => src == v,
         EmbedInstr::Call { args } => exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v,
+        EmbedInstr::CallRet { args, .. } => exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v,
         _ => false,
     }
 }
@@ -226,6 +261,8 @@ pub open spec fn spec_below(m: EmbedGroup, p: EmbedGroup) -> bool {
 pub open spec fn spec_invalidates(i: EmbedInstr, gs: Seq<EmbedGroup>, v: usize) -> bool {
     match i {
         EmbedInstr::Call { args } => exists|k: int|
+            0 <= k < args@.len() && args@[k].1 && #[trigger] spec_below(gs[args@[k].0 as int], gs[v as int]),
+        EmbedInstr::CallRet { args, .. } => exists|k: int|
             0 <= k < args@.len() && args@[k].1 && #[trigger] spec_below(gs[args@[k].0 as int], gs[v as int]),
         EmbedInstr::Free { x } => gs[v as int].root == x,
         _ => false,
@@ -277,6 +314,71 @@ pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
         EmbedInstr::Read { src } => src < nv,
         EmbedInstr::Write { src } => src < nv,
         EmbedInstr::Call { args } => forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv,
+        EmbedInstr::CallRet { args, arg, .. } => arg < args@.len() && forall|k: int|
+            0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv,
+        EmbedInstr::Ret { dst, .. } => dst < nv,
+        _ => true,
+    }
+}
+
+/// The group with root `root` and path `p` is a strict child group of
+/// group `m` (`spec_below` with the second group in parts).
+pub open spec fn spec_below_at(m: EmbedGroup, root: usize, p: Seq<u32>) -> bool {
+    &&& m.root == root
+    &&& m.path@.len() < p.len()
+    &&& p.subrange(0, m.path@.len() as int) == m.path@
+}
+
+/// The anchor of the result of a call with the arguments `args` (the
+/// `CallRet` fields `arg` and `up`) survives the call: `up` is at most the
+/// length of the group path of the argument, and no mutable argument
+/// invalidates the anchor group (the group of the argument without its
+/// last `up` labels). This is `ret_ok` of B1.
+pub open spec fn spec_anchor_ok(args: Seq<(usize, bool)>, arg: usize, up: usize, gs: Seq<EmbedGroup>) -> bool {
+    let ga = gs[args[arg as int].0 as int];
+    &&& up <= ga.path@.len()
+    &&& forall|k: int|
+        0 <= k < args.len() && args[k].1 ==> !#[trigger] spec_below_at(
+            gs[args[k].0 as int],
+            ga.root,
+            ga.path@.subrange(0, ga.path@.len() - up),
+        )
+}
+
+/// The result of a call with the arguments `args` (the `CallRet` fields
+/// `arg` and `path`) fits the group `d` of the destination: `d` is the
+/// group of the argument, then `path`.
+pub open spec fn spec_result_ok(args: Seq<(usize, bool)>, arg: usize, path: Seq<u32>, gs: Seq<EmbedGroup>, d: EmbedGroup) -> bool {
+    let ga = gs[args[arg as int].0 as int];
+    &&& d.root == ga.root
+    &&& d.path@ == ga.path@ + path
+}
+
+/// The anchor of each `CallRet` survives the call (`spec_anchor_ok`). A
+/// `Ret` node fits its call: the call is a `CallRet` whose successors have
+/// the node, no other node goes into the node, and the result fits the
+/// group of the destination (`spec_result_ok`).
+pub open spec fn spec_ret_node_ok(b: EmbedBody, n: int) -> bool {
+    match b.nodes@[n].instr {
+        EmbedInstr::CallRet { args, arg, up, .. } => spec_anchor_ok(args@, arg, up, b.groups@),
+        EmbedInstr::Ret { dst, call } => {
+            let nn = b.nodes@.len();
+            &&& call < nn
+            &&& b.nodes@[call as int].succs@.contains(n as usize)
+            &&& forall|m: int, j: int|
+                0 <= m < nn && 0 <= j < b.nodes@[m].succs@.len() && #[trigger] b.nodes@[m].succs@[j] == n as usize
+                    ==> m == call as int
+            &&& match b.nodes@[call as int].instr {
+                EmbedInstr::CallRet { args, arg, path, .. } => spec_result_ok(
+                    args@,
+                    arg,
+                    path@,
+                    b.groups@,
+                    b.groups@[dst as int],
+                ),
+                _ => false,
+            }
+        },
         _ => true,
     }
 }
@@ -329,6 +431,7 @@ pub open spec fn spec_embed_ok(b: EmbedBody) -> bool {
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_node_shape(b.nodes@[n], nn, nv)
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_group_ok(b.nodes@[n].instr, b.groups@)
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_facts_ok(b.nodes@[n], b.groups@)
+    &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_ret_node_ok(b, n)
     &&& spec_locals_ok(b)
 }
 
@@ -402,9 +505,51 @@ const fn binds_var(i: &EmbedInstr, v: usize) -> (r: bool)
         EmbedInstr::Borrow { dst, .. }
         | EmbedInstr::BorrowPath { dst, .. }
         | EmbedInstr::Child { dst, .. }
-        | EmbedInstr::Copy { dst, .. } => *dst == v,
+        | EmbedInstr::Copy { dst, .. }
+        | EmbedInstr::Ret { dst, .. } => *dst == v,
         _ => false,
     }
+}
+
+/// The variables of the arguments, in order.
+fn arg_vars(args: &[(usize, bool)]) -> (r: Vec<usize>)
+    ensures
+        r@.len() == args@.len(),
+        forall|j: int| 0 <= j < args@.len() ==> #[trigger] r@[j] == args@[j].0,
+{
+    let mut r: Vec<usize> = Vec::new();
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant
+            k <= args@.len(),
+            r@.len() == k,
+            forall|j: int| 0 <= j < k ==> #[trigger] r@[j] == args@[j].0,
+        decreases args.len() - k,
+    {
+        r.push(args[k].0);
+        k += 1;
+    }
+    r
+}
+
+/// Each argument variable is less than `nv`.
+fn args_below(args: &[(usize, bool)], nv: usize) -> (r: bool)
+    ensures
+        r == forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < nv,
+{
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant
+            k <= args@.len(),
+            forall|j: int| 0 <= j < k ==> #[trigger] args@[j].0 < nv,
+        decreases args.len() - k,
+    {
+        if args[k].0 >= nv {
+            return false;
+        }
+        k += 1;
+    }
+    true
 }
 
 /// The variables that the instruction uses, as a list.
@@ -426,19 +571,8 @@ fn used(i: &EmbedInstr) -> (r: Vec<usize>)
             }
             r
         },
-        EmbedInstr::Call { args } => {
-            let mut r: Vec<usize> = Vec::new();
-            let mut k: usize = 0;
-            while k < args.len()
-                invariant
-                    k <= args@.len(),
-                    r@.len() == k,
-                    forall|j: int| 0 <= j < k ==> #[trigger] r@[j] == args@[j].0,
-                decreases args.len() - k,
-            {
-                r.push(args[k].0);
-                k += 1;
-            }
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+            let r = arg_vars(args.as_slice());
             proof {
                 assert forall|v: usize| spec_uses(*i, v) <==> r@.contains(v) by {
                     if spec_uses(*i, v) {
@@ -470,27 +604,30 @@ fn instr_vars_ok(i: &EmbedInstr, nv: usize) -> (r: bool)
         r == spec_instr_vars_ok(*i, nv as nat),
 {
     match i {
-        EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => *dst < nv,
+        EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } | EmbedInstr::Ret { dst, .. } => {
+            *dst < nv
+        },
         EmbedInstr::Child { dst, src, .. } | EmbedInstr::Copy { dst, src } => *dst < nv && *src < nv,
         EmbedInstr::Read { src } | EmbedInstr::Write { src } => *src < nv,
         EmbedInstr::Call { args } => {
-            let mut k: usize = 0;
-            while k < args.len()
-                invariant
-                    k <= args@.len(),
-                    forall|j: int| 0 <= j < k ==> #[trigger] args@[j].0 < nv,
-                decreases args.len() - k,
-            {
-                if args[k].0 >= nv {
-                    proof {
-                        assert(!(args@[k as int].0 < nv as nat));
-                        assert(!(forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < nv as nat));
-                    }
-                    return false;
+            let ok = args_below(args.as_slice(), nv);
+            proof {
+                if !ok {
+                    let j = choose|j: int| 0 <= j < args@.len() && !(#[trigger] args@[j].0 < nv);
+                    assert(!(args@[j].0 < nv as nat));
                 }
-                k += 1;
             }
-            true
+            ok
+        },
+        EmbedInstr::CallRet { args, arg, .. } => {
+            let ok = *arg < args.len() && args_below(args.as_slice(), nv);
+            proof {
+                if *arg < args.len() && !ok {
+                    let j = choose|j: int| 0 <= j < args@.len() && !(#[trigger] args@[j].0 < nv);
+                    assert(!(args@[j].0 < nv as nat));
+                }
+            }
+            ok
         },
         _ => true,
     }
@@ -615,6 +752,60 @@ fn group_ok(i: &EmbedInstr, gs: &[EmbedGroup]) -> (r: bool)
 }
 
 /// The checker invalidates each variable whose group is below the group of
+/// a mutable argument of `args`. Returns the first variable that it misses.
+#[verifier::loop_isolation(false)]
+fn gen_missing_args(args: &[(usize, bool)], gs: &[EmbedGroup], gen: &[usize]) -> (r: Option<usize>)
+    requires
+        forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < gs@.len(),
+    ensures
+        r is None <==> forall|v: usize, j: int|
+            0 <= j < args@.len() && v < gs@.len() && args@[j].1 && #[trigger] spec_below(
+                gs@[args@[j].0 as int],
+                gs@[v as int],
+            ) ==> gen@.contains(v),
+        r matches Some(v) ==> v < gs@.len() && !gen@.contains(v) && exists|j: int|
+            0 <= j < args@.len() && args@[j].1 && #[trigger] spec_below(gs@[args@[j].0 as int], gs@[v as int]),
+{
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant
+            k <= args@.len(),
+            forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < gs@.len(),
+            forall|v: usize, j: int|
+                0 <= j < k && v < gs@.len() && args@[j].1 && #[trigger] spec_below(
+                    gs@[args@[j].0 as int],
+                    gs@[v as int],
+                ) ==> gen@.contains(v),
+        decreases args.len() - k,
+    {
+        if args[k].1 {
+            let m = &gs[args[k].0];
+            let mut v: usize = 0;
+            while v < gs.len()
+                invariant
+                    k < args@.len(),
+                    args@[k as int].1,
+                    args@[k as int].0 < gs@.len(),
+                    *m == gs@[args@[k as int].0 as int],
+                    v <= gs@.len(),
+                    forall|w: usize| w < v && #[trigger] spec_below(*m, gs@[w as int]) ==> gen@.contains(w),
+                decreases gs.len() - v,
+            {
+                if below(m, &gs[v]) && !holds(gen, v) {
+                    proof {
+                        assert(spec_below(gs@[args@[k as int].0 as int], gs@[v as int]));
+                    }
+                    return Some(v);
+                }
+                v += 1;
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+/// The checker invalidates each variable whose group is below the group of
 /// a mutable argument. Returns the first variable that it misses.
 #[verifier::loop_isolation(false)]
 fn gen_missing(i: &EmbedInstr, gs: &[EmbedGroup], gen: &[usize]) -> (r: Option<usize>)
@@ -624,58 +815,29 @@ fn gen_missing(i: &EmbedInstr, gs: &[EmbedGroup], gen: &[usize]) -> (r: Option<u
         r is None <==> forall|v: usize| v < gs@.len() && #[trigger] spec_invalidates(*i, gs@, v) ==> gen@.contains(v),
 {
     match i {
-        EmbedInstr::Call { args } => {
-            let mut k: usize = 0;
-            while k < args.len()
-                invariant
-                    k <= args@.len(),
-                    forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < gs@.len(),
-                    forall|v: usize, j: int|
-                        0 <= j < k && v < gs@.len() && args@[j].1 && #[trigger] spec_below(
-                            gs@[args@[j].0 as int],
-                            gs@[v as int],
-                        ) ==> gen@.contains(v),
-                decreases args.len() - k,
-            {
-                if args[k].1 {
-                    let m = &gs[args[k].0];
-                    let mut v: usize = 0;
-                    while v < gs.len()
-                        invariant
-                            k < args@.len(),
-                            args@[k as int].1,
-                            args@[k as int].0 < gs@.len(),
-                            *m == gs@[args@[k as int].0 as int],
-                            v <= gs@.len(),
-                            forall|w: usize|
-                                w < v && #[trigger] spec_below(*m, gs@[w as int]) ==> gen@.contains(w),
-                        decreases gs.len() - v,
-                    {
-                        if below(m, &gs[v]) && !holds(gen, v) {
-                            proof {
-                                assert(args@[k as int].1);
-                                assert(spec_below(gs@[args@[k as int].0 as int], gs@[v as int]));
-                                assert(spec_invalidates(*i, gs@, v));
-                            }
-                            return Some(v);
-                        }
-                        v += 1;
-                    }
-                }
-                k += 1;
-            }
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => {
+            let r = gen_missing_args(args.as_slice(), gs, gen);
             proof {
-                assert forall|v: usize| v < gs@.len() && #[trigger] spec_invalidates(*i, gs@, v) implies gen@.contains(
-                    v,
-                ) by {
+                if let Some(v) = r {
                     let j = choose|j: int|
                         0 <= j < args@.len() && args@[j].1 && #[trigger] spec_below(
                             gs@[args@[j].0 as int],
                             gs@[v as int],
                         );
+                    assert(spec_invalidates(*i, gs@, v));
+                } else {
+                    assert forall|v: usize| v < gs@.len() && #[trigger] spec_invalidates(*i, gs@, v) implies gen@.contains(
+                        v,
+                    ) by {
+                        let j = choose|j: int|
+                            0 <= j < args@.len() && args@[j].1 && #[trigger] spec_below(
+                                gs@[args@[j].0 as int],
+                                gs@[v as int],
+                            );
+                    }
                 }
             }
-            None
+            r
         },
         EmbedInstr::Free { x } => {
             let mut v: usize = 0;
@@ -702,6 +864,207 @@ fn gen_missing(i: &EmbedInstr, gs: &[EmbedGroup], gen: &[usize]) -> (r: Option<u
         },
         _ => None,
     }
+}
+
+/// The group `(root, p)` is a strict child group of group `m`.
+fn below_at(m: &EmbedGroup, root: usize, p: &[u32], len: usize) -> (r: bool)
+    requires
+        len <= p@.len(),
+    ensures
+        r == spec_below_at(*m, root, p@.subrange(0, len as int)),
+{
+    let ghost q = p@.subrange(0, len as int);
+    if m.root != root || m.path.len() >= len {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < m.path.len()
+        invariant
+            m.path@.len() < len,
+            len <= p@.len(),
+            q == p@.subrange(0, len as int),
+            i <= m.path@.len(),
+            forall|j: int| 0 <= j < i ==> m.path@[j] == p@[j],
+        decreases m.path.len() - i,
+    {
+        if m.path[i] != p[i] {
+            proof {
+                assert(q.subrange(0, m.path@.len() as int)[i as int] != m.path@[i as int]);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(q.subrange(0, m.path@.len() as int) =~= m.path@);
+    }
+    true
+}
+
+/// The result of a `CallRet` fits the group `d` (`spec_result_ok`).
+#[verifier::loop_isolation(false)]
+fn result_ok(args: &[(usize, bool)], arg: usize, path: &[u32], gs: &[EmbedGroup], d: &EmbedGroup) -> (r: bool)
+    requires
+        arg < args@.len(),
+        forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < gs@.len(),
+    ensures
+        r == spec_result_ok(args@, arg, path@, gs@, *d),
+{
+    let ga = &gs[args[arg].0];
+    if d.root != ga.root || d.path.len() < ga.path.len() || d.path.len() - ga.path.len() != path.len() {
+        proof {
+            if d.root == ga.root {
+                assert(d.path@.len() != (ga.path@ + path@).len());
+            }
+        }
+        return false;
+    }
+    let mut j: usize = 0;
+    while j < d.path.len()
+        invariant
+            d.path@.len() == ga.path@.len() + path@.len(),
+            j <= d.path@.len(),
+            forall|k: int| 0 <= k < j ==> d.path@[k] == (ga.path@ + path@)[k],
+        decreases d.path.len() - j,
+    {
+        let want = if j < ga.path.len() { ga.path[j] } else { path[j - ga.path.len()] };
+        if d.path[j] != want {
+            proof {
+                if j < ga.path@.len() {
+                    assert((ga.path@ + path@)[j as int] == ga.path@[j as int]);
+                } else {
+                    assert((ga.path@ + path@)[j as int] == path@[j - ga.path@.len()]);
+                }
+                assert(d.path@[j as int] != (ga.path@ + path@)[j as int]);
+                assert(d.path@ != ga.path@ + path@);
+            }
+            return false;
+        }
+        j += 1;
+    }
+    proof {
+        assert(d.path@ =~= ga.path@ + path@);
+    }
+    true
+}
+
+/// The anchor of a `CallRet` survives the call (`spec_anchor_ok`).
+#[verifier::loop_isolation(false)]
+fn anchor_ok(args: &[(usize, bool)], arg: usize, up: usize, gs: &[EmbedGroup]) -> (r: bool)
+    requires
+        arg < args@.len(),
+        forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < gs@.len(),
+    ensures
+        r == spec_anchor_ok(args@, arg, up, gs@),
+{
+    let ga = &gs[args[arg].0];
+    if up > ga.path.len() {
+        return false;
+    }
+    let len = ga.path.len() - up;
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant
+            k <= args@.len(),
+            up <= ga.path@.len(),
+            len == ga.path@.len() - up,
+            forall|i: int|
+                0 <= i < k && args@[i].1 ==> !#[trigger] spec_below_at(
+                    gs@[args@[i].0 as int],
+                    ga.root,
+                    ga.path@.subrange(0, len as int),
+                ),
+        decreases args.len() - k,
+    {
+        if args[k].1 && below_at(&gs[args[k].0], ga.root, ga.path.as_slice(), len) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Each `Ret` node fits its call (`spec_ret_node_ok`). Returns the first
+/// node that does not.
+#[verifier::loop_isolation(false)]
+fn ret_missing(b: &EmbedBody) -> (r: Option<usize>)
+    requires
+        forall|n: int| 0 <= n < b.nodes@.len() ==> #[trigger] spec_node_shape(
+            b.nodes@[n],
+            b.nodes@.len() as nat,
+            b.groups@.len() as nat,
+        ),
+    ensures
+        r is None ==> forall|n: int| 0 <= n < b.nodes@.len() ==> #[trigger] spec_ret_node_ok(*b, n),
+{
+    let nn = b.nodes.len();
+    let mut n: usize = 0;
+    while n < nn
+        invariant
+            nn == b.nodes@.len(),
+            n <= nn,
+            forall|k: int| 0 <= k < n ==> #[trigger] spec_ret_node_ok(*b, k),
+        decreases nn - n,
+    {
+        if let EmbedInstr::CallRet { args, arg, up, .. } = &b.nodes[n].instr {
+            proof {
+                assert(spec_node_shape(b.nodes@[n as int], nn as nat, b.groups@.len() as nat));
+            }
+            if !anchor_ok(args.as_slice(), *arg, *up, b.groups.as_slice()) {
+                return Some(n);
+            }
+        }
+        if let EmbedInstr::Ret { dst, call } = &b.nodes[n].instr {
+            let c = *call;
+            if c >= nn || !holds(b.nodes[c].succs.as_slice(), n) {
+                return Some(n);
+            }
+            // No other node goes into node `n`.
+            let mut m: usize = 0;
+            while m < nn
+                invariant
+                    nn == b.nodes@.len(),
+                    m <= nn,
+                    c < nn,
+                    forall|mm: int, j: int|
+                        0 <= mm < m && 0 <= j < b.nodes@[mm].succs@.len() && #[trigger] b.nodes@[mm].succs@[j]
+                            == n ==> mm == c as int,
+                decreases nn - m,
+            {
+                if m != c && holds(b.nodes[m].succs.as_slice(), n) {
+                    return Some(n);
+                }
+                proof {
+                    if m != c {
+                        assert forall|j: int| 0 <= j < b.nodes@[m as int].succs@.len() implies b.nodes@[m as int].succs@[j] != n by {
+                            if b.nodes@[m as int].succs@[j] == n {
+                                assert(b.nodes@[m as int].succs@.contains(n));
+                            }
+                        }
+                    }
+                }
+                m += 1;
+            }
+            let ok = match &b.nodes[c].instr {
+                EmbedInstr::CallRet { args, arg, path, .. } => {
+                    proof {
+                        assert(spec_node_shape(b.nodes@[c as int], nn as nat, b.groups@.len() as nat));
+                        assert(spec_node_shape(b.nodes@[n as int], nn as nat, b.groups@.len() as nat));
+                    }
+                    result_ok(args.as_slice(), *arg, path.as_slice(), b.groups.as_slice(), &b.groups[*dst])
+                },
+                _ => false,
+            };
+            if !ok {
+                return Some(n);
+            }
+            proof {
+                assert(spec_ret_node_ok(*b, n as int));
+            };
+        }
+        n += 1;
+    }
+    None
 }
 
 /// B1+: `spec_next_live` of one local.
@@ -1133,6 +1496,10 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
     if !out.is_empty() {
         return out;
     }
+    if let Some(n) = ret_missing(b) {
+        out.push(EmbedError::Ret { node: n });
+        return out;
+    }
     if !live_ok(b) {
         out.push(EmbedError::Locals { node: 0 });
         return out;
@@ -1492,6 +1859,84 @@ mod tests {
                 EmbedError::Unbound { node: 3, var: 0 },
             ]
         );
+    }
+
+    /// `pick(w: &World, e: &Entity in w.entities[]) -> &Entity in
+    /// w.entities[] / mut(w)` called as `r = pick(&w, x)` with
+    /// `x = &w.entities[i]` (ADR 0005, the `in` form): the call invalidates
+    /// `x`, and the result is found from the anchor `w` (`up` 1).
+    fn in_form() -> EmbedBody {
+        EmbedBody {
+            nodes: vec![
+                node(EmbedInstr::Borrow { dst: 0, x: 0 }, &[1], &[0], &[], &[]),
+                node(
+                    EmbedInstr::Child {
+                        dst: 1,
+                        src: 0,
+                        label: 5,
+                    },
+                    &[2],
+                    &[1],
+                    &[0],
+                    &[],
+                ),
+                node(
+                    EmbedInstr::CallRet {
+                        args: vec![(0, true), (1, false)],
+                        arg: 1,
+                        up: 1,
+                        path: Vec::new(),
+                    },
+                    &[3],
+                    &[],
+                    &[0, 1],
+                    &[1, 2],
+                ),
+                node(EmbedInstr::Ret { dst: 2, call: 2 }, &[4], &[2], &[], &[]),
+                node(EmbedInstr::Read { src: 2 }, &[], &[], &[2], &[]),
+            ],
+            groups: vec![group(0, &[]), group(0, &[5]), group(0, &[5])],
+            params: Vec::new(),
+            nl: 1,
+            live: vec![vec![true]; 5],
+        }
+    }
+
+    #[test]
+    fn the_in_form_is_no_error() {
+        assert!(embed_errors(&in_form()).is_empty());
+    }
+
+    #[test]
+    fn a_result_from_an_invalidated_anchor_is_an_error() {
+        let mut b = in_form();
+        b.nodes[2].instr = EmbedInstr::CallRet {
+            args: vec![(0, true), (1, false)],
+            arg: 1,
+            up: 0,
+            path: Vec::new(),
+        };
+        assert_eq!(embed_errors(&b), vec![EmbedError::Ret { node: 2 }]);
+    }
+
+    #[test]
+    fn a_ret_node_that_does_not_fit_its_call_is_an_error() {
+        let mut b = in_form();
+        b.groups[2] = group(0, &[]);
+        assert_eq!(embed_errors(&b), vec![EmbedError::Ret { node: 3 }]);
+        let mut b = in_form();
+        b.nodes[1].succs.push(3);
+        assert_eq!(embed_errors(&b), vec![EmbedError::Ret { node: 3 }]);
+        let mut b = in_form();
+        b.nodes[3].instr = EmbedInstr::Ret { dst: 2, call: 1 };
+        assert_eq!(embed_errors(&b), vec![EmbedError::Ret { node: 3 }]);
+    }
+
+    #[test]
+    fn a_call_with_a_result_needs_its_invalidations() {
+        let mut b = in_form();
+        b.nodes[2].gen = vec![2];
+        assert_eq!(embed_errors(&b), vec![EmbedError::Gen { node: 2, var: 1 }]);
     }
 
     /// `e = &w.items[i]; read e; call(mut w)`: a borrow of a path of a

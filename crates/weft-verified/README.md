@@ -18,7 +18,7 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 67 verified, 0 errors
+verification results:: 187 verified, 0 errors
 ```
 
 The count is from before the modules `tasks` (plan stage R0z Z9c-A) and

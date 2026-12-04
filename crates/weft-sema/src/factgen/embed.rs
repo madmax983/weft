@@ -2,7 +2,7 @@
 //! check (`weft_verified::ir_embed`; track P stage P4, part 2; the design:
 //! `docs/plan/p4-l2ir.md`).
 //!
-//! [`mirror`] builds the mirror from the IR statements of the fact nodes and
+//! [`mirrors`] builds the mirror of each body from the IR statements of the fact nodes and
 //! from the facts. The instruction of a node that binds a reference comes
 //! from its IR statement: a `Ref` of a whole local is a `Borrow`, a `Ref` of
 //! `(*s)[i]` is a `Child` with label 0, a `Ref` of
@@ -174,6 +174,17 @@ fn through_captures(p: &weft_ir::Program, body: BodyId, q: &Place) -> (BodyId, P
 /// The local that owns local `l` of body `b`: the site local of an upvar.
 fn own(p: &weft_ir::Program, b: BodyId, l: LocalId) -> (BodyId, LocalId) {
     super::alpha::owner_local(p, b, l).unwrap_or((b, l))
+}
+
+/// The number of steps of place `p`.
+fn place_depth(f: &FnFacts, p: PlaceId) -> usize {
+    let mut n = 0;
+    let mut cur = f.place(p).parent;
+    while let Some(q) = cur {
+        n += 1;
+        cur = f.place(q).parent;
+    }
+    n
 }
 
 /// True if place `a` is a strict prefix of place `b`.
@@ -465,6 +476,88 @@ type VarInfo<'a> = (
     &'a BTreeMap<VarId, (BodyId, LocalId)>,
 );
 
+/// B1+: the number of locals and the locals at each node of a mirror. A
+/// local that some node starts (`Alloc`) does not exist at the entry; each
+/// other local exists there. The locals follow the edges.
+///
+/// # Errors
+///
+/// The two sides of a join do not agree, or a node starts a local that
+/// exists, or ends or borrows one that does not exist.
+fn live_locals(out: &[EmbedNode], groups: &[EmbedGroup]) -> Result<(usize, Vec<Vec<bool>>), Out> {
+    let root = |i: &EmbedInstr| match *i {
+        EmbedInstr::Borrow { x, .. }
+        | EmbedInstr::BorrowPath { x, .. }
+        | EmbedInstr::Alloc { x }
+        | EmbedInstr::Free { x } => Some(x),
+        _ => None,
+    };
+    let nl = 1 + out
+        .iter()
+        .filter_map(|n| root(&n.instr))
+        .chain(groups.iter().map(|g| g.root))
+        .max()
+        .unwrap_or(0);
+    let mut start = vec![true; nl];
+    for n in out {
+        if let EmbedInstr::Alloc { x } = n.instr {
+            if let Some(s) = start.get_mut(x) {
+                *s = false;
+            }
+        }
+    }
+    let mut live: Vec<Option<Vec<bool>>> = vec![None; out.len()];
+    let mut work = Vec::new();
+    if !out.is_empty() {
+        live[0] = Some(start);
+        work.push(0);
+    }
+    while let Some(n) = work.pop() {
+        let row = live
+            .get(n)
+            .cloned()
+            .flatten()
+            .ok_or("a node out of range")?;
+        let node = out.get(n).ok_or("a node out of range")?;
+        let mut next = row.clone();
+        match node.instr {
+            EmbedInstr::Alloc { x } => {
+                if row.get(x) != Some(&false) {
+                    return Err("a start of a local that exists");
+                }
+                next[x] = true;
+            }
+            EmbedInstr::Free { x } => {
+                if row.get(x) != Some(&true) {
+                    return Err("an end of a local that does not exist");
+                }
+                next[x] = false;
+            }
+            EmbedInstr::Borrow { x, .. } | EmbedInstr::BorrowPath { x, .. }
+                if row.get(x) != Some(&true) =>
+            {
+                return Err("a borrow of a local that does not exist");
+            }
+            _ => {}
+        }
+        for &m in &node.succs {
+            match live.get_mut(m).ok_or("a node out of range")? {
+                Some(old) if *old != next => return Err("locals that differ at a join"),
+                Some(_) => {}
+                slot @ None => {
+                    *slot = Some(next.clone());
+                    work.push(m);
+                }
+            }
+        }
+    }
+    let live = live
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| vec![false; nl]))
+        .collect();
+    Ok((nl, live))
+}
+
 /// The mirror of one island: `nodes` (global indices, the entry first) of
 /// body `body`. `top` is true for the entry body of the component: its
 /// entry binds only parameters.
@@ -542,6 +635,7 @@ fn one_body(
         }
     }
     let vars: Vec<VarId> = gs.keys().copied().collect();
+    let group_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| &g.1);
     let local_of = |i: usize| vars.get(i).and_then(|v| locals.get(v)).copied();
     let mut per_local: BTreeMap<(BodyId, LocalId), usize> = BTreeMap::new();
     for i in 0..vars.len() {
@@ -552,8 +646,39 @@ fn one_body(
     // A version of a local with more than one (track P stage P1).
     let is_version =
         |i: usize| local_of(i).is_some_and(|l| per_local.get(&l).is_some_and(|&k| k > 1));
+    // The root of each local of the component (B1+).
+    let root_of = |key: (BodyId, LocalId)| -> Option<usize> {
+        e.roots
+            .local_roots()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, r)| usize::try_from(f.place(r).root.0).ok())
+    };
+    let lifetime = |n: usize, key: Option<NodeKey>| -> Option<EmbedInstr> {
+        let key = key.filter(|key| n != 0 && key.phase == Phase::Main && key.at != TERM)?;
+        let st = p
+            .bodies
+            .get(key.body.index())?
+            .blocks
+            .get(key.block.index())?
+            .stmts
+            .get(key.at as usize)?;
+        match st.kind {
+            StmtKind::Live(l) => root_of(own(p, key.body, l)).map(|x| EmbedInstr::Alloc { x }),
+            StmtKind::Dead(l) => root_of(own(p, key.body, l)).map(|x| EmbedInstr::Free { x }),
+            _ => None,
+        }
+    };
     let mut params = Vec::new();
-    let mut out = Vec::with_capacity(nn);
+    let mut out: Vec<EmbedNode> = Vec::with_capacity(nn);
+    let rets = call_rets(
+        p,
+        &keys,
+        nodes,
+        succs,
+        &kill,
+        &|i| group_of(i).map(|g| (g.root, g.path.clone())),
+        &local_of,
+    )?;
     for (n, &global) in nodes.iter().enumerate() {
         // A use of two versions of one local: a join of the paths that give
         // the local its values. B1 has one variable for each use.
@@ -567,7 +692,9 @@ fn one_body(
         }
         let key = keys.get(&global).copied();
         let k = kill.get(n).cloned().unwrap_or_default();
-        let bound = if n == 0 {
+        let bound = if let Some(&(main, dst)) = rets.get(&n) {
+            Some((dst, EmbedInstr::Ret { dst, call: main }))
+        } else if n == 0 {
             // The entry binds the reference parameters at the start (to the
             // places of the caller). The entry of a closure body or a clause
             // body has no statement: it binds the parameters and the
@@ -610,7 +737,7 @@ fn one_body(
                             .filter(|&i| local_of(i) == Some(l))
                             .collect()
                     };
-                    let group_of = |i: usize| {
+                    let placed_group = |i: usize| {
                         vars.get(i)
                             .and_then(|v| gs.get(v))
                             .map(|(pl, g)| (*pl, g.root, g.path.clone()))
@@ -622,7 +749,7 @@ fn one_body(
                         &cands,
                         &VarView {
                             used: &used_of,
-                            group: &group_of,
+                            group: &placed_group,
                             local: &local_of,
                         },
                     )?
@@ -637,6 +764,13 @@ fn one_body(
         }
         let instr = if let Some((_, instr)) = bound {
             instr
+        } else if let Some(i) = lifetime(n, key) {
+            // B1+: `Live(l)` is an `Alloc` of the root of `l`, and `Dead(l)`
+            // on a normal path is a `Free` (`frees_at`).
+            if !uses.get(n).is_none_or(Vec::is_empty) || !k.is_empty() {
+                return Err("a start or an end of a local with a use");
+            }
+            i
         } else {
             // A call in B1: the used references, and the changed ones.
             let used: Vec<usize> = uses.get(n).cloned().unwrap_or_default();
@@ -667,7 +801,8 @@ fn one_body(
                 }
             }
             // A change of a place that no used reference names, above the
-            // place of a reference: B1 cannot state it.
+            // place of a reference: B1 cannot state it, or it changes the
+            // nearest used reference above the place (`widen_mut`).
             for &m in ms {
                 let named = args.iter().any(|&(i, _)| {
                     vars.get(i)
@@ -675,10 +810,26 @@ fn one_body(
                         .is_some_and(|g| g.0 == m)
                 });
                 if !named && gs.values().any(|g| strictly_above(f, m, g.0)) {
-                    return Err("a change of a place with no reference to it");
+                    let place_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| g.0);
+                    let gen_here = gens.get(n).map_or(&[][..], Vec::as_slice);
+                    widen_mut(
+                        f,
+                        m,
+                        &mut args,
+                        &place_of,
+                        &|i| group_of(i),
+                        gen_here,
+                        vars.len(),
+                    )?;
                 }
             }
-            if args.is_empty() {
+            let result = rets
+                .values()
+                .find(|&&(main, _)| main == n)
+                .map(|&(_, dst)| dst);
+            if let Some(dst) = result {
+                call_ret_instr(args, dst, &|i| group_of(i))?
+            } else if args.is_empty() {
                 EmbedInstr::Nop
             } else {
                 EmbedInstr::Call { args }
@@ -719,17 +870,30 @@ fn one_body(
         }
     }
     let groups: Vec<EmbedGroup> = gs.into_values().map(|(_, g)| g).collect();
-    // No `Alloc` or `Free` yet: each local exists at each node.
-    let nl = 1 + out
+    // A local of a spliced body (a scope body, a handled body) with no
+    // `Live`: the body gets it at its start, as a parameter, and the mirror
+    // has no node for that start. If no reference points into it, its end is
+    // a `Nop`: the local then exists from the entry to the end of the mirror.
+    let allocs: BTreeSet<usize> = out
         .iter()
         .filter_map(|n| match n.instr {
-            EmbedInstr::Borrow { x, .. } | EmbedInstr::BorrowPath { x, .. } => Some(x),
+            EmbedInstr::Alloc { x } => Some(x),
             _ => None,
         })
-        .chain(groups.iter().map(|g| g.root))
-        .max()
-        .unwrap_or(0);
-    let live = vec![vec![true; nl]; out.len()];
+        .collect();
+    let own_roots: BTreeSet<usize> = (0..body.locals.len())
+        .filter_map(|i| u32::try_from(i).ok())
+        .filter_map(|i| root_of(own(p, body_id, LocalId(i))))
+        .collect();
+    for n in &mut out {
+        if let EmbedInstr::Free { x } = n.instr {
+            if !allocs.contains(&x) && !own_roots.contains(&x) && groups.iter().all(|g| g.root != x)
+            {
+                n.instr = EmbedInstr::Nop;
+            }
+        }
+    }
+    let (nl, live) = live_locals(&out, &groups)?;
     Ok(EmbedBody {
         nodes: out,
         groups,
@@ -737,4 +901,159 @@ fn one_body(
         nl,
         live,
     })
+}
+
+/// The `Ret` nodes of the calls of an island (`nodes`, global indices, the
+/// entry first): for each `Ret` node (a local index) whose call binds a
+/// reference, the `Main` node of the call and the bound variable. The
+/// `Main` node must be the only node with an edge into the `Ret` node. The
+/// bound variable is the one kill of the local of the destination that has
+/// a group. Each other kill there must be the end of a version.
+fn call_rets(
+    p: &weft_ir::Program,
+    keys: &BTreeMap<usize, NodeKey>,
+    nodes: &[usize],
+    succs: &[Vec<usize>],
+    kill: &[Vec<usize>],
+    group_of: &dyn Fn(usize) -> Option<(usize, Vec<u32>)>,
+    local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+) -> Result<BTreeMap<usize, (usize, usize)>, Out> {
+    let local: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (i, &g) in nodes.iter().enumerate() {
+        for m in succs.get(g).map_or(&[][..], Vec::as_slice) {
+            if let Some(&j) = local.get(m) {
+                if let Some(ps) = preds.get_mut(j) {
+                    ps.push(i);
+                }
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (n, &g) in nodes.iter().enumerate() {
+        let Some(key) = keys
+            .get(&g)
+            .filter(|k| k.phase == Phase::Ret && k.at == TERM)
+        else {
+            continue;
+        };
+        let k = kill.get(n).map_or(&[][..], Vec::as_slice);
+        if k.is_empty() {
+            continue;
+        }
+        let Some(dest) = p
+            .bodies
+            .get(key.body.index())
+            .and_then(|b| b.blocks.get(key.block.index()))
+            .and_then(|blk| match &blk.term.kind {
+                weft_ir::TermKind::Call { dest, .. } => Some(dest),
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        if !dest.proj.is_empty() {
+            return Err("a result that goes to a part of a local");
+        }
+        let target = own(p, key.body, dest.local);
+        let dsts: Vec<usize> = k
+            .iter()
+            .copied()
+            .filter(|&d| local_of(d) == Some(target) && group_of(d).is_some())
+            .collect();
+        let [dst] = dsts.as_slice() else {
+            if dsts.is_empty() {
+                continue;
+            }
+            return Err("a result with more than one version");
+        };
+        let [main] = preds.get(n).map_or(&[][..], Vec::as_slice) else {
+            return Err("a result node with more than one edge into it");
+        };
+        let main_key = nodes.get(*main).and_then(|m| keys.get(m));
+        if !main_key.is_some_and(|m| {
+            m.phase == Phase::Main && m.at == TERM && m.body == key.body && m.block == key.block
+        }) {
+            return Err("a result node that does not follow its call");
+        }
+        out.insert(n, (*main, *dst));
+    }
+    Ok(out)
+}
+
+/// The `Main` node of a call whose result `dst` is a reference: a
+/// `CallRet`. The result is below the group of an argument (the one with
+/// the longest group path). Its anchor is the root of that group (`up` is
+/// the length of the group path): the callee returns a reference in the
+/// group of `dst` (`points_into`), and a group root never dies at a call.
+/// So the result can stay valid when the call invalidates the argument
+/// (the `in` form of ADR 0005).
+fn call_ret_instr<'g>(
+    args: Vec<(usize, bool)>,
+    dst: usize,
+    group_of: &dyn Fn(usize) -> Option<&'g EmbedGroup>,
+) -> Result<EmbedInstr, Out> {
+    let gd = group_of(dst).ok_or("no group")?;
+    let mut best: Option<(usize, usize)> = None;
+    for (k, &(i, _)) in args.iter().enumerate() {
+        let Some(ga) = group_of(i) else { continue };
+        if ga.root == gd.root
+            && gd.path.starts_with(&ga.path)
+            && best.is_none_or(|(_, len)| ga.path.len() > len)
+        {
+            best = Some((k, ga.path.len()));
+        }
+    }
+    let (arg, up) = best.ok_or("a result with no argument above it")?;
+    let path = gd.path.get(up..).map(<[u32]>::to_vec).unwrap_or_default();
+    Ok(EmbedInstr::CallRet {
+        args,
+        arg,
+        up,
+        path,
+    })
+}
+
+/// A change of place `m` that no used reference names (for example
+/// `mut(w.entities)` with a reference to `w`): the call changes the used
+/// reference with the nearest place above `m`. In B1 the callee can then
+/// change each group below that reference. This is more than the change
+/// of `m`, so each variable below the group of that reference must be in
+/// `gen` (the checker invalidates it). Otherwise B1 cannot state the change.
+fn widen_mut<'g>(
+    f: &FnFacts,
+    m: PlaceId,
+    args: &mut [(usize, bool)],
+    place_of: &dyn Fn(usize) -> Option<PlaceId>,
+    group_of: &dyn Fn(usize) -> Option<&'g EmbedGroup>,
+    gen_here: &[usize],
+    nv: usize,
+) -> Result<(), Out> {
+    const WHY: Out = "a change of a place with no reference to it";
+    let mut best: Option<(usize, usize)> = None;
+    for (k, &(i, _)) in args.iter().enumerate() {
+        let Some(pl) = place_of(i) else { continue };
+        if !strictly_above(f, pl, m) {
+            continue;
+        }
+        let depth = place_depth(f, pl);
+        if best.is_none_or(|(_, d)| depth > d) {
+            best = Some((k, depth));
+        }
+    }
+    let (k, _) = best.ok_or(WHY)?;
+    let a = args.get(k).map(|x| x.0).ok_or(WHY)?;
+    let ga = group_of(a).ok_or(WHY)?;
+    for v in 0..nv {
+        let Some(gv) = group_of(v) else { continue };
+        let below =
+            gv.root == ga.root && gv.path.len() > ga.path.len() && gv.path.starts_with(&ga.path);
+        if below && !gen_here.contains(&v) {
+            return Err(WHY);
+        }
+    }
+    if let Some(x) = args.get_mut(k) {
+        x.1 = true;
+    }
+    Ok(())
 }

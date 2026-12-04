@@ -1,0 +1,12 @@
+// Issue #173, clean twin of b01.
+fn pass(g: fn()) -> fn() { g }
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let g = || f(); pass(g) }
+    let z = k(h)
+    let r = &v[0]
+    print(r)
+    z()
+    print(v.len())
+}

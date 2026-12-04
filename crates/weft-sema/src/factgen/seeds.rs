@@ -30,8 +30,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use weft_ir::{
-    AggKind, BlockId, BodyId, BodyKind, Callee, ClosureId, LocalId, LocalKind, Operand, Program,
-    Rvalue, StmtKind, TermKind,
+    AggKind, BlockId, BodyId, BodyKind, Callee, ClosureId, FnId, LocalId, LocalKind, Operand,
+    Program, Rvalue, StmtKind, TermKind,
 };
 
 /// The closures of a component that get parameter seeds.
@@ -39,6 +39,14 @@ use weft_ir::{
 pub struct Sites {
     /// S-direct: the closure, and the body and the block of its one call.
     pub direct: BTreeMap<ClosureId, (BodyId, BlockId)>,
+    /// For an S-direct closure: the calls of function items that get a
+    /// closure that its body makes, as the function and the index of the
+    /// argument (issue #169), and true if the result of the call stays in
+    /// the run too (issue #173: `let g2 = pass(g); g2()`). The seed holds
+    /// only if each such function keeps the value nowhere, or only in its
+    /// result when that result stays (`analysis::transfer`,
+    /// `keeps_nowhere`).
+    pub given: BTreeMap<ClosureId, Vec<(FnId, u32, bool)>>,
     /// S-via: the closures whose one use is one argument of one call.
     pub via: BTreeSet<ClosureId>,
     /// S-multi: the closures with more than one use, each one the callee of
@@ -97,7 +105,7 @@ pub fn sites(
         let inner = uses.iter().any(|&(bid, _, _)| bid != d.maker);
         let via_ok = |p: &Program| {
             d.captures.is_empty()
-                || (plain(p, cb) && !rebound_capture(p, d, &|t| plain_data(tys, generic, t)))
+                || (plain_strict(p, cb) && !rebound_capture(p, d, &|t| plain_data(tys, generic, t)))
         };
         let (&[(_, block, how)], false) = (uses.as_slice(), inner) else {
             // S-multi: the closure runs at more than one place (#78 item 2,
@@ -120,11 +128,14 @@ pub fn sites(
         };
         match how {
             Use::Callee
-                if maker_ok(p, comp, entry, d.maker)
-                    && plain(p, cb)
-                    && !rebound_capture(p, d, &|_| false) =>
+                if maker_ok(p, comp, entry, d.maker) && !rebound_capture(p, d, &|_| false) =>
             {
-                out.direct.insert(c, (d.maker, block));
+                if let Some(given) = plain(p, cb) {
+                    out.direct.insert(c, (d.maker, block));
+                    if !given.is_empty() {
+                        out.given.insert(c, given);
+                    }
+                }
             }
             // A closure with captures gets an S-via seed too if it is plain
             // and no capture gets a new value (#78 item 2, `fo12`): its
@@ -220,7 +231,7 @@ pub fn split_arg_uses(p: &Program, tys: &weft_ir::TyTable) -> Option<Program> {
         };
         if d.once
             || fn_params(p, tys, d.body) < 2
-            || !plain(p, d.body)
+            || !plain_strict(p, d.body)
             || p.bodies.iter().any(|b| b.parent == Some(d.body))
             || d.captures.iter().any(|x| {
                 !matches!(
@@ -459,14 +470,20 @@ pub fn via_closure(p: &Program, c: ClosureId) -> bool {
     matches!(one_use(p, d.maker, l), Some((_, Use::Arg)))
 }
 
-/// True if closure body `cb` has no body inside it but scope bodies (no
-/// closure, handled body or clause), and it and its scope bodies make no
-/// closure and perform nothing themselves.
+/// True if closure body `cb` has no body inside it but scope bodies and
+/// closure bodies (no handled body or clause), and it and these bodies
+/// perform nothing themselves. Each closure that one of them makes stays in
+/// the run of `cb` ([`stays`]).
 ///
 /// A scope body runs in the run of the closure, and each task of its scope
 /// ends there (stage HELD-NESTED). Its state is the state of the closure body
 /// at the `scope`, so it gets the seeds too: the task of a parameter
 /// (`s.spawn(f)`) then has the accesses of the value that the call gives.
+///
+/// A closure that the body makes from a parameter (`let g = || f()`, issue
+/// #160) runs the value of the parameter too. If it only runs in the run of
+/// `cb` (a call of it, or a task of a scope of `cb`), its facts start from
+/// the seeded state of its maker.
 ///
 /// The facts of an S-direct closure start from the state before its one
 /// call. That state does not have the values that a clause of the maker
@@ -474,31 +491,205 @@ pub fn via_closure(p: &Program, c: ClosureId) -> bool {
 /// a capture has when a closure that the body makes runs after the call
 /// (review of RCODE-P1). So only such a plain body is S-direct. The
 /// analysis also needs a summary with no performs (a perform of a callee).
-fn plain(p: &Program, cb: BodyId) -> bool {
+fn plain(p: &Program, cb: BodyId) -> Option<Vec<(FnId, u32, bool)>> {
     let inner = super::instantiate::inner_bodies(p, cb);
     if !inner.iter().all(|&b| {
         p.body(b)
-            .is_some_and(|x| matches!(x.kind, BodyKind::Scope(_)))
+            .is_some_and(|x| matches!(x.kind, BodyKind::Scope(_) | BodyKind::Closure(_)))
     }) {
-        return false;
+        return None;
     }
-    std::iter::once(cb).chain(inner).all(|b| plain_code(p, b))
+    let mut given = Vec::new();
+    for b in std::iter::once(cb).chain(inner) {
+        if !plain_code(p, b, &mut given) {
+            return None;
+        }
+    }
+    Some(given)
 }
 
-/// True if body `b` makes no closure and performs nothing itself.
-fn plain_code(p: &Program, b: BodyId) -> bool {
-    let Some(b) = p.body(b) else {
+/// [`plain`] with no closure body inside: only scope bodies. The S-via and
+/// S-multi seeds and the dispatch copies use this form (as before issue
+/// #160): their facts do not check where a made closure runs.
+fn plain_strict(p: &Program, cb: BodyId) -> bool {
+    super::instantiate::inner_bodies(p, cb).iter().all(|&b| {
+        p.body(b)
+            .is_some_and(|x| matches!(x.kind, BodyKind::Scope(_)))
+    }) && plain(p, cb).is_some()
+}
+
+/// True if body `b` performs nothing itself, and each closure that it makes
+/// stays in the run of the body ([`stays`]). `given` gets the calls of
+/// function items that get such a closure.
+fn plain_code(p: &Program, b: BodyId, given: &mut Vec<(FnId, u32, bool)>) -> bool {
+    let Some(body) = p.body(b) else {
         return false;
     };
-    b.blocks.iter().all(|blk| {
+    body.blocks.iter().all(|blk| {
         !matches!(blk.term.kind, TermKind::Perform { .. })
-            && blk.stmts.iter().all(|st| {
-                !matches!(
-                    &st.kind,
-                    StmtKind::Assign(_, Rvalue::Aggregate(AggKind::Closure(_), _))
-                )
+            && blk.stmts.iter().all(|st| match &st.kind {
+                StmtKind::Assign(q, Rvalue::Aggregate(AggKind::Closure(_), _)) => {
+                    q.is_local() && stays(p, b, q.local, 0, false, given)
+                }
+                _ => true,
             })
     })
+}
+
+/// True if the closure value in local `l` of body `b` runs only in the run
+/// of `b` (issue #160): each write of the local is a closure literal or a
+/// copy (issue #173: a second value stays where the local stays), no other
+/// body names the local, and each use of it is the callee of a call, or the
+/// task of a spawn on the scope of `b` itself (a scope body: its tasks end
+/// before `b` ends) that keeps no handle, or one argument of a call of a
+/// function item (issue #169: `given` gets the function and the index of
+/// the argument, and the analysis checks that the function keeps the value
+/// nowhere). A copy of the local into a temporary or a user local counts as
+/// its uses (issue #173: `let g2 = g`). If the local of the result of such
+/// an item call stays too (`by_call`: that call is a write of it), the item
+/// may give the value back (issue #173: `let g2 = pass(g); g2()`). Each
+/// other use (a move into a place, an argument of a function value, a
+/// capture, a result) can keep the value past the run, so it does not stay.
+fn stays(
+    p: &Program,
+    b: BodyId,
+    l: LocalId,
+    depth: usize,
+    by_call: bool,
+    given: &mut Vec<(FnId, u32, bool)>,
+) -> bool {
+    let Some(body) = p.body(b) else {
+        return false;
+    };
+    if depth > 4
+        || !body
+            .locals
+            .get(l.index())
+            .is_some_and(|d| matches!(d.kind, LocalKind::User | LocalKind::Temp(_)))
+        || upvar_names(p, b, l)
+        || region_names(p, b, l)
+    {
+        return false;
+    }
+    let mut writes = 0usize;
+    for blk in &body.blocks {
+        for st in &blk.stmts {
+            match &st.kind {
+                StmtKind::Live(_) | StmtKind::Dead(_) => {}
+                StmtKind::Drop(q) if q.local == l && q.is_local() => {}
+                StmtKind::Assign(q, rv) if q.local == l => {
+                    // Issue #173: a local can get more than one value
+                    // (`g2 = || f()` after `let g2 = g`). Each value stays
+                    // where the local stays.
+                    let first = matches!(
+                        rv,
+                        Rvalue::Aggregate(AggKind::Closure(_), _) | Rvalue::Use(_)
+                    );
+                    if !first || !q.is_local() {
+                        return false;
+                    }
+                    writes += 1;
+                }
+                StmtKind::Assign(q, Rvalue::Use(Operand::Copy(o) | Operand::Move(o)))
+                    if o.local == l
+                        && o.is_local()
+                        && q.is_local()
+                        && q.local != l
+                        && body.locals.get(q.local.index()).is_some_and(|d| {
+                            matches!(d.kind, LocalKind::User | LocalKind::Temp(_))
+                        }) =>
+                {
+                    if !stays(p, b, q.local, depth + 1, false, given) {
+                        return false;
+                    }
+                }
+                _ => {
+                    let mut ps = Vec::new();
+                    super::instantiate::stmt_places_of(st, &mut ps);
+                    if ps.iter().any(|q| q.local == l) {
+                        return false;
+                    }
+                }
+            }
+        }
+        let t = &blk.term.kind;
+        let names = |o: &Operand| o.place().is_some_and(|q| q.local == l);
+        if let Some(q) = t.dest().filter(|q| q.local == l) {
+            // Issue #173: the local of the result of the item call that got
+            // the closure (`let g2 = pass(g)`). This call is its one write.
+            let ok = by_call
+                && q.is_local()
+                && matches!(t, TermKind::Call { callee: Callee::Fn(..), args, .. }
+                    if !args.iter().any(names));
+            if !ok {
+                return false;
+            }
+            writes += 1;
+            continue;
+        }
+        if let TermKind::ScopeWait { orphans, .. } = t {
+            if orphans.contains(&l) {
+                return false;
+            }
+        }
+        let mut ps = Vec::new();
+        super::instantiate::term_places_of(t, &mut ps);
+        if !ps.iter().any(|q| q.local == l) {
+            continue;
+        }
+        let whole = |o: &Operand| o.place().is_some_and(|q| q.local == l && q.is_local());
+        let ok = match t {
+            TermKind::Call {
+                callee: Callee::Fn(f, _),
+                args,
+                ..
+            } => {
+                let at: Vec<usize> = (0..args.len())
+                    .filter(|&i| args.get(i).is_some_and(names))
+                    .collect();
+                match at.as_slice() {
+                    [i] if args.get(*i).is_some_and(whole) => {
+                        // Issue #173: the item can give the closure back
+                        // (`fn pass(g: fn()) -> fn() { g }`). If the local of
+                        // the result stays in the run too, the item may keep
+                        // the closure in its result.
+                        let mut inner = Vec::new();
+                        let back = blk.term.kind.dest().is_some_and(|q| {
+                            q.is_local()
+                                && q.local != l
+                                && stays(p, b, q.local, depth + 1, true, &mut inner)
+                        });
+                        if back {
+                            given.append(&mut inner);
+                        }
+                        given.push((*f, u32::try_from(*i).unwrap_or(u32::MAX), back));
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            TermKind::Call { callee, args, .. } => {
+                matches!(callee, Callee::Value(o) if whole(o)) && !args.iter().any(names)
+            }
+            TermKind::Spawn {
+                scope,
+                task,
+                dest: None,
+                ..
+            } => {
+                whole(task)
+                    && matches!(body.kind, BodyKind::Scope(_))
+                    && scope
+                        .place()
+                        .is_some_and(|q| q.is_local() && body.params.first() == Some(&q.local))
+            }
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    writes >= 1
 }
 
 /// True if a capture of closure `d` comes from a local of the maker that

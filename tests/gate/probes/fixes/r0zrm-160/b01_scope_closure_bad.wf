@@ -1,0 +1,7 @@
+// Issue #160 part 2: a scope body makes a closure from a parameter closure.
+fn main() {
+    let v = [1, 2, 3]
+    let h = || v.push(2)
+    let k = |f: fn()| { let r = &v[0]; scope { s => let g = || f(); s.spawn(g); () }; print(r) }
+    k(h)
+}
