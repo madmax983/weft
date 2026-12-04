@@ -11248,6 +11248,34 @@ P2 as built (PR #181): `crates/weft-verified/src/factgen.rs` has the rules `read
 `mention`, `borrow`, `copy_ref`, `read_through` and `write_through`, with exact
 postconditions. `factgen/kernel.rs` in sema is an adapter.
 
+P2 part 2 as built: `factgen.rs` adds `bind` (a new value of a variable that points
+into the places of a borrow: `rebound_at` and `points_into`; `Live` and the variant test
+use it), `end` (`scope_end` on a normal path, `unwound_at` on a cleanup path; `Dead`, the
+drop pair, the `ByMove` captures, the values that a callee drops and the callee frame
+use it) and `call_main` (`reads_at`, `mutates_at` and `lends_mut` of the `Main` node of
+a call from the summary parts after σ; `analysis::apply::main` calls it for each run
+node: an item, a function value (`Invoke`), a run by a callee, `perform`, `resume`,
+`on abort`). Each has an exact postcondition against a spec function
+(`spec_end_scope`, `spec_end_unwound`, `spec_call_reads`, `spec_call_mutates`,
+`spec_call_lends`, `spec_pairs`). The lemmas `lemma_end_frees` (an end frees exactly the
+roots that its variables own) and `lemma_call_kills` (the call invalidates a reference
+exactly when some changed or lent place does) state the `frees_at` and
+`invalidated_at` rules of `spec/weft.dl` on the kernel output. `Frag` has the new lists
+`lends`, `rebound`, `scope_end` and `unwound`, and `kernel::put` puts each fragment into
+the facts. The link (`proofs/link/src/factgen_link.rs`, `thm_call_kernel_b1`) proves
+that the kernel facts of a B1 call (the `read` uses of the operands, `call_main` with the
+group place of each mutable argument as the part `muts`) are the `uses` and
+`invalidated_at` of L2, and `thm_free_kernel_b1` that the free rule on the facts of
+`end` at a B1+ `Free { x }` is the L2-free `invalidated_at`. Verified: weft-verified
+195, link 419 (after P5 part 2, P6 and gap 2); mutations k1 to k4. The
+facts of each `.wf` file of `tests/`, `examples/` and `crates/weft-interp/tests` are the
+same as before, in the same order. Open: σ and the summaries (the inputs of
+`call_main`) stay unverified; the `Ret` node of a call (`bind_dest`), the holders of a
+new value of a local (`Alloc`: `whole`, `part`), the moves (`moved_at`, `moved_part`)
+and the operand template around `read` stay in sema; `MkClosure` is the `read` of each
+capture and a `copy_ref` into the closure local, with no rule of its own; L2-clo needs
+P8.
+
 P3 as built (parts 1 and 2): `ir_wf.rs` has the edge rules V1, V2, V3 and V7
 (`edge_errors`, result empty exactly when `spec_edges_wf`). `ir_cells.rs` has the cell
 rules V4, V5 and V6 on bit sets (`cell_errors`, result empty only when a valid must

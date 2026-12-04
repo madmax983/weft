@@ -60,6 +60,8 @@ pub mod places_link;
 pub mod dataflow_link;
 /// L2-IR: the embedding of the reference facts of an IR body.
 pub mod embed_link;
+/// L2-K: the verified fact kernel at a B1 call.
+pub mod factgen_link;
 /// L3: the lifecycle state machines and the effects machine.
 pub mod lifecycle_link;
 /// Vacuity guards and gap witnesses.
