@@ -53,6 +53,8 @@ pub open spec fn aborts(s: DState, i: Instr) -> bool {
             &&& caps_live(s, clo)
             &&& no_result(s.heap, invoke_ptrs(s, clo, args), ret)
         },
+        // `Alloc`: no address is free (out of memory).
+        Instr::Alloc { .. } => forall|a: Addr| #[trigger] s.heap.contains_key(a),
         _ => false,
     }
 }
@@ -239,6 +241,29 @@ pub proof fn progress(s: DState, ss: SState, i: Instr)
                 assert(step(s, i, s2));
             }
         },
+        Instr::Alloc { x } => {
+            if !aborts(s, i) {
+                let a = choose|a: Addr| !#[trigger] s.heap.contains_key(a);
+                let o = Obj { stamp: s.next_stamp, ty: 0, data: Seq::empty(), kids: Seq::empty() };
+                assert(fresh_obj(s, a, o));
+                let s2 = DState {
+                    heap: s.heap.insert(a, o),
+                    locals: s.locals.insert(x, a),
+                    next_stamp: s.next_stamp + 1,
+                    ..s
+                };
+                assert(step(s, i, s2));
+            }
+        },
+        Instr::Free { x } => {
+            let ps = free_ptrs(s, x);
+            assert(s.locals.dom().contains(x));
+            lemma_identity_effect(s, ps);
+            assert(DState { heap: s.heap, next_stamp: s.next_stamp, ..s } == s);
+            assert(call_result(s, ps, None, s.heap, s.next_stamp, s));
+            assert(call_step(s, ps, None, s));
+            assert(step(s, i, drop_local(s, x)));
+        },
     }
 }
 
@@ -274,6 +299,7 @@ pub proof fn cfg_progress(cfg: Cfg, ss0: SState, ann: Seq<SState>, path: Seq<nat
             #[trigger] step(trace.last(), cfg[path.last() as int].instr, s2) && forall|m: nat|
                 cfg[path.last() as int].succs.contains(m) ==> #[trigger] is_cfg_trace(cfg, path.push(m), trace.push(s2)),
 {
+    hide(step);
     let k = (trace.len() - 1) as int;
     let n = path[k] as int;
     lemma_cfg_inv_along(cfg, ss0, ann, path, trace, k as nat);

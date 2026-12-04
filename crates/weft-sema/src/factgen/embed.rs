@@ -331,6 +331,83 @@ type VarInfo<'a> = (
     &'a BTreeMap<VarId, (BodyId, LocalId)>,
 );
 
+/// B1+: the number of locals and the locals at each node of a mirror. A
+/// local that some node starts (`Alloc`) does not exist at the entry; each
+/// other local exists there. The locals follow the edges.
+///
+/// # Errors
+///
+/// The two sides of a join do not agree, or a node starts a local that
+/// exists, or ends or borrows one that does not exist.
+fn live_locals(out: &[EmbedNode], groups: &[EmbedGroup]) -> Result<(usize, Vec<Vec<bool>>), Out> {
+    let root = |i: &EmbedInstr| match *i {
+        EmbedInstr::Borrow { x, .. } | EmbedInstr::Alloc { x } | EmbedInstr::Free { x } => Some(x),
+        _ => None,
+    };
+    let nl = 1 + out
+        .iter()
+        .filter_map(|n| root(&n.instr))
+        .chain(groups.iter().map(|g| g.root))
+        .max()
+        .unwrap_or(0);
+    let mut start = vec![true; nl];
+    for n in out {
+        if let EmbedInstr::Alloc { x } = n.instr {
+            if let Some(s) = start.get_mut(x) {
+                *s = false;
+            }
+        }
+    }
+    let mut live: Vec<Option<Vec<bool>>> = vec![None; out.len()];
+    let mut work = Vec::new();
+    if !out.is_empty() {
+        live[0] = Some(start);
+        work.push(0);
+    }
+    while let Some(n) = work.pop() {
+        let row = live
+            .get(n)
+            .cloned()
+            .flatten()
+            .ok_or("a node out of range")?;
+        let node = out.get(n).ok_or("a node out of range")?;
+        let mut next = row.clone();
+        match node.instr {
+            EmbedInstr::Alloc { x } => {
+                if row.get(x) != Some(&false) {
+                    return Err("a start of a local that exists");
+                }
+                next[x] = true;
+            }
+            EmbedInstr::Free { x } => {
+                if row.get(x) != Some(&true) {
+                    return Err("an end of a local that does not exist");
+                }
+                next[x] = false;
+            }
+            EmbedInstr::Borrow { x, .. } if row.get(x) != Some(&true) => {
+                return Err("a borrow of a local that does not exist");
+            }
+            _ => {}
+        }
+        for &m in &node.succs {
+            match live.get_mut(m).ok_or("a node out of range")? {
+                Some(old) if *old != next => return Err("locals that differ at a join"),
+                Some(_) => {}
+                slot @ None => {
+                    *slot = Some(next.clone());
+                    work.push(m);
+                }
+            }
+        }
+    }
+    let live = live
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| vec![false; nl]))
+        .collect();
+    Ok((nl, live))
+}
+
 /// The mirror of one island: `nodes` (global indices, the entry first) of
 /// body `body`. `top` is true for the entry body of the component: its
 /// entry binds only parameters.
@@ -419,8 +496,30 @@ fn one_body(
     // A version of a local with more than one (track P stage P1).
     let is_version =
         |i: usize| local_of(i).is_some_and(|l| per_local.get(&l).is_some_and(|&k| k > 1));
+    // The root of each local of the component (B1+).
+    let root_of = |key: (BodyId, LocalId)| -> Option<usize> {
+        e.roots
+            .local_roots()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, r)| usize::try_from(f.place(r).root.0).ok())
+    };
+    let lifetime = |n: usize, key: Option<NodeKey>| -> Option<EmbedInstr> {
+        let key = key.filter(|key| n != 0 && key.phase == Phase::Main && key.at != TERM)?;
+        let st = p
+            .bodies
+            .get(key.body.index())?
+            .blocks
+            .get(key.block.index())?
+            .stmts
+            .get(key.at as usize)?;
+        match st.kind {
+            StmtKind::Live(l) => root_of(own(p, key.body, l)).map(|x| EmbedInstr::Alloc { x }),
+            StmtKind::Dead(l) => root_of(own(p, key.body, l)).map(|x| EmbedInstr::Free { x }),
+            _ => None,
+        }
+    };
     let mut params = Vec::new();
-    let mut out = Vec::with_capacity(nn);
+    let mut out: Vec<EmbedNode> = Vec::with_capacity(nn);
     for (n, &global) in nodes.iter().enumerate() {
         // A use of two versions of one local: a join of the paths that give
         // the local its values. B1 has one variable for each use.
@@ -497,6 +596,13 @@ fn one_body(
         }
         let instr = if let Some((_, instr)) = bound {
             instr
+        } else if let Some(i) = lifetime(n, key) {
+            // B1+: `Live(l)` is an `Alloc` of the root of `l`, and `Dead(l)`
+            // on a normal path is a `Free` (`frees_at`).
+            if !uses.get(n).is_none_or(Vec::is_empty) || !k.is_empty() {
+                return Err("a start or an end of a local with a use");
+            }
+            i
         } else {
             // A call in B1: the used references, and the changed ones.
             let used: Vec<usize> = uses.get(n).cloned().unwrap_or_default();
@@ -559,9 +665,36 @@ fn one_body(
             }
         }
     }
+    let groups: Vec<EmbedGroup> = gs.into_values().map(|(_, g)| g).collect();
+    // A local of a spliced body (a scope body, a handled body) with no
+    // `Live`: the body gets it at its start, as a parameter, and the mirror
+    // has no node for that start. If no reference points into it, its end is
+    // a `Nop`: the local then exists from the entry to the end of the mirror.
+    let allocs: BTreeSet<usize> = out
+        .iter()
+        .filter_map(|n| match n.instr {
+            EmbedInstr::Alloc { x } => Some(x),
+            _ => None,
+        })
+        .collect();
+    let own_roots: BTreeSet<usize> = (0..body.locals.len())
+        .filter_map(|i| u32::try_from(i).ok())
+        .filter_map(|i| root_of(own(p, body_id, LocalId(i))))
+        .collect();
+    for n in &mut out {
+        if let EmbedInstr::Free { x } = n.instr {
+            if !allocs.contains(&x) && !own_roots.contains(&x) && groups.iter().all(|g| g.root != x)
+            {
+                n.instr = EmbedInstr::Nop;
+            }
+        }
+    }
+    let (nl, live) = live_locals(&out, &groups)?;
     Ok(EmbedBody {
         nodes: out,
-        groups: gs.into_values().map(|(_, g)| g).collect(),
+        groups,
         params,
+        nl,
+        live,
     })
 }

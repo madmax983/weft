@@ -186,6 +186,12 @@ pub enum Instr {
     /// `args` plus the captured references of `clo`. If `once` is true, the
     /// invoke consumes `clo` (a one-shot resume).
     Invoke { clo: CVar, args: Seq<(Var, bool)>, ret: Option<Ret>, once: bool },
+    /// B1+: local `x` gets a new allocation (a `Live` of a local, a local of
+    /// a loop body that starts again). `x` must not exist.
+    Alloc { x: Local },
+    /// B1+: local `x` ends (a `Dead`, a move of the owner). Its root
+    /// allocation goes away, and so can anything below it.
+    Free { x: Local },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -237,6 +243,8 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
             ||| (exists|k: int| 0 <= k < args.len() && #[trigger] dangling(s, args[k].0))
             ||| !caps_live(s, clo)
         },
+        Instr::Alloc { .. } => false,
+        Instr::Free { .. } => false,
     }
 }
 
@@ -329,6 +337,24 @@ pub open spec fn consume(s: DState, clo: CVar, once: bool) -> DState {
     }
 }
 
+/// The pointer to the root allocation of local `x`, as a mutable argument:
+/// the most general effect of a free of `x` on the allocations below it.
+pub open spec fn free_ptrs(s: DState, x: Local) -> Seq<(Ptr, bool)> {
+    seq![(ptr_to(s.heap, s.locals[x]), true)]
+}
+
+/// The state without local `x` and its root allocation.
+pub open spec fn drop_local(s: DState, x: Local) -> DState {
+    DState { heap: s.heap.remove(s.locals[x]), locals: s.locals.remove(x), ..s }
+}
+
+/// A new allocation `o` at the free address `a`, with the next stamp and no kids.
+pub open spec fn fresh_obj(s: DState, a: Addr, o: Obj) -> bool {
+    &&& !s.heap.contains_key(a)
+    &&& o.stamp == s.next_stamp
+    &&& o.kids.len() == 0
+}
+
 /// One (non-UB) execution step. Nondeterminism models unknown indices and
 /// unknown callees.
 pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
@@ -373,6 +399,18 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
             &&& caps_live(s, clo)
             &&& call_step(consume(s, clo, once), invoke_ptrs(s, clo, args), ret, s2)
         },
+        Instr::Alloc { x } => !s.locals.contains_key(x) && exists|a: Addr, o: Obj|
+            #[trigger] fresh_obj(s, a, o) && s2 == DState {
+                heap: s.heap.insert(a, o),
+                locals: s.locals.insert(x, a),
+                next_stamp: s.next_stamp + 1,
+                ..s
+            },
+        // A free of `x`: first the effect of a callee that gets `x` as a
+        // mutable argument (it can free anything below the root), then the
+        // root goes away. The real free is one of these runs.
+        Instr::Free { x } => s.locals.contains_key(x) && exists|sm: DState|
+            #[trigger] call_step(s, free_ptrs(s, x), None, sm) && s2 == drop_local(sm, x),
     }
 }
 
@@ -463,6 +501,24 @@ pub open spec fn consume_s(ss: SState, clo: CVar, once: bool) -> SState {
     }
 }
 
+/// The group of the root of local `x`.
+pub open spec fn root_group(x: Local) -> Group {
+    Group { root: x, path: Seq::empty() }
+}
+
+/// The checker state after a free of `x`: `x` is gone, and so is each
+/// reference and each closure value with a group of root `x`.
+pub open spec fn post_free(ss: SState, x: Local) -> SState {
+    SState {
+        locals: ss.locals.remove(x),
+        vars: Map::new(ss.vars.dom().filter(|v: Var| ss.vars[v].root != x), |v: Var| ss.vars[v]),
+        clos: Map::new(
+            ss.clos.dom().filter(|c: CVar| forall|j: int| 0 <= j < ss.clos[c].len() ==> (#[trigger] ss.clos[c][j]).0.root != x),
+            |c: CVar| ss.clos[c],
+        ),
+    }
+}
+
 /// The checker accepts instruction `i` in state `ss`.
 pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
     match i {
@@ -482,6 +538,8 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
             &&& forall|k: int| 0 <= k < args.len() ==> ss.vars.contains_key(#[trigger] args[k].0)
             &&& ret_ok(invoke_groups(ss, clo, args), ret)
         },
+        Instr::Alloc { x } => !ss.locals.contains(x),
+        Instr::Free { x } => ss.locals.contains(x),
     }
 }
 
@@ -516,6 +574,8 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
             invoke_groups(ss, clo, args),
             ret,
         ),
+        Instr::Alloc { x } => SState { locals: ss.locals.insert(x), ..ss },
+        Instr::Free { x } => post_free(ss, x),
     }
 }
 

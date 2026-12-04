@@ -384,6 +384,7 @@ pub proof fn example_task_soundness_applies()
     example_tasks_checked();
     example_separated();
     assert(tok_trace()[0] == tok0());
+    assert(no_frees(pa()) && no_frees(pb()));
     task_soundness(pa(), pb(), sv(map![RING() => gr()]), sv(map![ARM() => ga()]), seq![0nat, 1nat], tok_trace());
 }
 

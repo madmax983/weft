@@ -11286,6 +11286,35 @@ its own (an island of the facts with its own entry; the captured references are
 parameters, B2). 1525 of 2880 components in the fragment, 2984 of 4931 bodies; all pass,
 and rule 3 at a call is now exercised (72 dropped invalidations found).
 
+P5 as built (part 1, the model): B1 has `Alloc { x }` and `Free { x }`
+(`proofs/borrowing/src/model.rs`). A `Free` is the effect of a callee with the root of `x`
+as a mutable argument, then the root goes away; the checker removes `x` and kills each
+reference and closure value with root `x`. `lemma_preserve_free` and
+`lemma_preserve_alloc` keep all theorems; B4 needs task programs with no `Alloc` or
+`Free`. Borrowing 183 verified, link 365; mutation rows `b1fa`, `b1fb`. L2 still excludes
+the two instructions (`instr_groups_ok`): that is part 2 (L2-free, with the join lemma of
+the sets of locals), and the glue is part 3.
+
+P5 as built (part 2, L2-free): `dataflow_link` has `invalidated_at` for `Free` (each
+variable with root `x`), a locals annotation `ls` with `locals_ok` (each edge gives
+`next_locals` of the instruction, so the two sides of a join agree) and
+`thm_w0301_no_ub_l`, the L2 theorem with `Alloc` and `Free`. The verified mirror check
+(`weft_verified::ir_embed`) has `EmbedInstr::Alloc`/`Free`, `EmbedBody::nl`/`live`, the
+exec check `live_ok` (error `Locals`) and `spec_locals_ok` in `spec_embed_ok`;
+`embed_link` gives the annotation and `thm_ir_w0301_no_ub` now uses the `_l` theorem.
+The glue gives each local at each node and no `Alloc` or `Free` yet (part 3 maps the IR
+`Live` and `Dead`). Link 374 verified, weft-verified 178; mutation rows `f2`, `l9`.
+
+P5 as built (part 3, the glue): `factgen::embed` maps `Live(l)` to `Alloc` and `Dead(l)`
+(normal and cleanup paths) to `Free` of the fact root of `l`; `live_locals` computes the
+locals at each node by forward propagation from the entry (a local that no node starts
+exists at the entry). A local of a spliced body (scope or handled body) with no `Live`
+and no reference into it ends as a `Nop`. A body whose locals differ at a join is out (25
+bodies: the re-entry edge of a `multi` resume, which B1 has no instruction for). Corpus:
+1502 of 2880 components, 2959 of 4931 bodies; 1920 bodies have a `Free`, 198 free a
+borrowed root, and all pass. Mutations: 270 of 270 dropped invalidations (calls and
+frees) and 1920 of 1920 kept freed locals caught.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

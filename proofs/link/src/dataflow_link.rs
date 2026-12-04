@@ -44,7 +44,7 @@
 
 use vstd::prelude::*;
 use crate::dataflow::{spec_edge, spec_closed, spec_in_lfp, spec_well_formed, spec_view, propagate, lemma_step_sound};
-use crate::model::{Instr, SState, Group, Var, Label, DState, strict_child, killed, arg_groups, post, instr_ok, ret_ok, ub};
+use crate::model::{Instr, SState, Group, Var, Label, Local, DState, strict_child, killed, arg_groups, post, instr_ok, ret_ok, ub};
 use crate::cfg::{Cfg, cfg_check, sub_state, is_cfg_trace, cfg_soundness};
 use crate::soundness::inv;
 use crate::places::{Step, StepKind, spec_invalidates, spec_step_alias};
@@ -167,6 +167,8 @@ pub open spec fn arg_uses(args: Seq<(Var, bool)>, v: Var) -> bool {
 pub open spec fn invalidated_at(i: Instr, g: Map<Var, Group>, v: Var) -> bool {
     match i {
         Instr::Call { args, .. } => call_invalidates(args, g, v),
+        // B1+ (`frees_at`): a free of `x` invalidates each reference with root `x`.
+        Instr::Free { x } => g[v].root == x,
         _ => false,
     }
 }
@@ -233,13 +235,62 @@ pub open spec fn instr_groups_ok(i: Instr, g: Map<Var, Group>) -> bool {
     }
 }
 
+/// `instr_groups_ok`, with the B1+ instructions `Alloc` and `Free` (they
+/// bind no reference).
+pub open spec fn instr_groups_ok_l(i: Instr, g: Map<Var, Group>) -> bool {
+    match i {
+        Instr::Alloc { .. } => true,
+        Instr::Free { .. } => true,
+        _ => instr_groups_ok(i, g),
+    }
+}
+
+/// The locals after instruction `i`: `Alloc` adds one, `Free` removes one.
+pub open spec fn next_locals(l: Set<Local>, i: Instr) -> Set<Local> {
+    match i {
+        Instr::Alloc { x } => l.insert(x),
+        Instr::Free { x } => l.remove(x),
+        _ => l,
+    }
+}
+
+/// B1+: the locals of each node (`ls`). They start with the locals of
+/// `ss0`, each edge gives the locals after the instruction (the join lemma
+/// of the sets of locals: the two sides of a join agree), and each `Borrow`
+/// and `Free` names a local that exists, each `Alloc` one that does not.
+pub open spec fn locals_ok(cfg: Cfg, ss0: SState, ls: Seq<Set<Local>>) -> bool {
+    &&& ls.len() == cfg.len()
+    &&& (0 < cfg.len() ==> ls[0] == ss0.locals)
+    &&& forall|n: int, j: int|
+        0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() && #[trigger] cfg[n].succs[j] < cfg.len() ==> ls[cfg[n].succs[j] as int] == next_locals(ls[n], cfg[n].instr)
+    &&& forall|n: int| 0 <= n < cfg.len() ==> match #[trigger] cfg[n].instr {
+        Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::Free { x } => ls[n].contains(x),
+        Instr::Alloc { x } => !ls[n].contains(x),
+        _ => true,
+    }
+}
+
+/// The static facts with the B1+ instructions: `facts_ok` without the
+/// condition on the borrowed locals (`locals_ok` has it).
+pub open spec fn facts_ok_l(cfg: Cfg, g: Map<Var, Group>) -> bool {
+    &&& cfg_wf(cfg)
+    &&& forall|n: int| 0 <= n < cfg.len() ==> #[trigger] instr_groups_ok_l(cfg[n].instr, g)
+    &&& forall|v: Var| #[trigger] g.contains_key(v) ==> fits(g[v].path)
+}
+
+/// The same locals at each node.
+pub open spec fn const_locals(cfg: Cfg, ss0: SState) -> Seq<Set<Local>> {
+    Seq::new(cfg.len(), |n: int| ss0.locals)
+}
+
 /// The static facts of the CFG: one group per reference (`points_into`),
 /// consistent with each binding; labels that fit; borrowed locals that exist.
 pub open spec fn facts_ok(cfg: Cfg, ss0: SState, g: Map<Var, Group>) -> bool {
     &&& cfg_wf(cfg)
     &&& forall|n: int| 0 <= n < cfg.len() ==> #[trigger] instr_groups_ok(cfg[n].instr, g)
     &&& forall|v: Var| #[trigger] g.contains_key(v) ==> fits(g[v].path)
-    &&& forall|n: int| 0 <= n < cfg.len() && #[trigger] cfg[n].instr is Borrow ==> ss0.locals.contains(cfg[n].instr->x)
+    &&& forall|n: int| 0 <= n < cfg.len() && #[trigger] cfg[n].instr is Borrow ==> ss0.locals.contains(cfg[n].instr->Borrow_x)
 }
 
 /// W0301 accepts the CFG: no node uses a reference in the fixpoint.
@@ -282,6 +333,14 @@ pub open spec fn lfp_ann(cfg: Cfg, ss0: SState, g: Map<Var, Group>, unb: spec_fn
     Seq::new(
         cfg.len(),
         |n: int| SState { locals: ss0.locals, vars: ann_vars(cfg, g, unb, n), clos: Map::empty() },
+    )
+}
+
+/// The annotation of the checker result with the locals `ls` of each node (B1+).
+pub open spec fn lfp_ann_l(cfg: Cfg, ls: Seq<Set<Local>>, g: Map<Var, Group>, unb: spec_fn(Var, int) -> bool) -> Seq<SState> {
+    Seq::new(
+        cfg.len(),
+        |n: int| SState { locals: ls[n], vars: ann_vars(cfg, g, unb, n), clos: Map::empty() },
     )
 }
 
@@ -558,6 +617,221 @@ pub proof fn thm_w0301_no_ub(
 }
 
 // ---------------------------------------------------------------------------
+// B1+: the same with `Alloc`, `Free` and the locals of each node
+// ---------------------------------------------------------------------------
+
+/// The locals of the state after `i` are `next_locals`.
+pub proof fn lemma_post_locals(ss: SState, i: Instr)
+    ensures
+        post(ss, i).locals == next_locals(ss.locals, i),
+{
+}
+
+/// `lemma_edge` with the B1+ instructions and the locals `ls`.
+pub proof fn lemma_edge_l(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+    n: int,
+    j: int,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+        0 <= n < cfg.len(),
+        0 <= j < cfg[n].succs.len(),
+    ensures
+        sub_state(lfp_ann_l(cfg, ls, g, unb)[cfg[n].succs[j] as int], post(lfp_ann_l(cfg, ls, g, unb)[n], cfg[n].instr)),
+{
+    let a = lfp_ann_l(cfg, ls, g, unb);
+    let m = cfg[n].succs[j] as int;
+    let i = cfg[n].instr;
+    let an = a[n];
+    let p = post(an, i);
+    assert(m < cfg.len());
+    lemma_ann_vars(cfg, g, unb, n);
+    lemma_ann_vars(cfg, g, unb, m);
+    assert(instr_groups_ok_l(i, g));
+    lemma_post_locals(an, i);
+    assert(a[m].locals == p.locals);
+    assert forall|v: Var| #[trigger] a[m].vars.dom().contains(v) implies p.vars.dom().contains(v) && a[m].vars[v]
+        == p.vars[v] by {
+        assert(a[m].vars.contains_key(v));
+        assert(valid_at(cfg, g, unb, v, m));
+        if !binds(i, v) {
+            lemma_valid_pred(cfg, ss0, g, unb, v, n, j);
+            assert(an.vars.contains_key(v));
+        }
+        match i {
+            Instr::Borrow { dst, x } => {},
+            Instr::Child { dst, src, label } => {
+                if binds(i, v) {
+                    assert(uses(i, src));
+                    assert(valid_at(cfg, g, unb, src, n));
+                }
+            },
+            Instr::Copy { dst, src } => {
+                assert(uses(i, src));
+                assert(valid_at(cfg, g, unb, src, n));
+            },
+            Instr::Call { args, ret } => {
+                assert forall|k: int| 0 <= k < args.len() implies an.vars.contains_key(#[trigger] args[k].0)
+                    && an.vars[args[k].0] == g[args[k].0] by {
+                    assert(uses(i, args[k].0));
+                    assert(valid_at(cfg, g, unb, args[k].0, n));
+                }
+                lemma_arg_groups(an, g, args);
+                let gs = arg_groups(an, args);
+                if !binds(i, v) {
+                    lemma_invalidated_is_killed(g, args, v, ret);
+                    assert(!killed(gs, an.vars[v]));
+                }
+            },
+            Instr::Free { x } => {
+                assert(an.vars[v] == g[v]);
+                assert(g[v].root != x);
+            },
+            _ => {},
+        }
+    }
+    assert(a[m].vars.submap_of(p.vars));
+    assert(a[m].clos.submap_of(p.clos));
+}
+
+/// `lemma_node_ok` with the B1+ instructions and the locals `ls`.
+pub proof fn lemma_node_ok_l(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+    n: int,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+        0 <= n < cfg.len(),
+    ensures
+        instr_ok(lfp_ann_l(cfg, ls, g, unb)[n], cfg[n].instr),
+{
+    let a = lfp_ann_l(cfg, ls, g, unb);
+    let i = cfg[n].instr;
+    lemma_ann_vars(cfg, g, unb, n);
+    assert(instr_groups_ok_l(i, g));
+    match i {
+        Instr::Child { src, .. } => {
+            assert(uses(i, src));
+        },
+        Instr::Read { src, .. } => {
+            assert(uses(i, src));
+        },
+        Instr::Write { src, .. } => {
+            assert(uses(i, src));
+        },
+        Instr::Call { args, ret } => {
+            assert forall|k: int| 0 <= k < args.len() implies a[n].vars.contains_key(#[trigger] args[k].0)
+                && a[n].vars[args[k].0] == g[args[k].0] by {
+                assert(uses(i, args[k].0));
+            }
+            lemma_arg_groups(a[n], g, args);
+        },
+        _ => {},
+    }
+}
+
+/// **Soundness of the fixpoint with frees (L2-free).** `thm_lfp_annotation_checks`
+/// for CFGs with `Alloc` and `Free`: the locals of each node come from `ls`.
+pub proof fn thm_lfp_annotation_checks_l(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+    ensures
+        cfg_check(cfg, ss0, lfp_ann_l(cfg, ls, g, unb)),
+{
+    let a = lfp_ann_l(cfg, ls, g, unb);
+    lemma_ann_vars(cfg, g, unb, 0);
+    assert forall|v: Var| #[trigger] a[0].vars.dom().contains(v) implies ss0.vars.dom().contains(v) && a[0].vars[v]
+        == ss0.vars[v] by {
+        assert(a[0].vars.contains_key(v));
+        assert(!unb(v, 0));
+    }
+    assert(sub_state(a[0], ss0));
+    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_ok(a[n], cfg[n].instr) by {
+        lemma_node_ok_l(cfg, ss0, ls, g, unb, n);
+    }
+    assert forall|n: int, j: int| 0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() implies #[trigger] cfg[n].succs[j]
+        < cfg.len() && sub_state(a[cfg[n].succs[j] as int], post(a[n], cfg[n].instr)) by {
+        lemma_edge_l(cfg, ss0, ls, g, unb, n, j);
+    }
+}
+
+/// **W0301 is sound on B1+ CFGs.** With `Alloc` and `Free`, and the locals
+/// `ls` of each node: if the checker accepts, no run that follows the CFG
+/// edges has UB (a use after a free included).
+pub proof fn thm_w0301_no_ub_l(
+    cfg: Cfg,
+    ss0: SState,
+    ls: Seq<Set<Local>>,
+    g: Map<Var, Group>,
+    unb: spec_fn(Var, int) -> bool,
+    path: Seq<nat>,
+    trace: Seq<DState>,
+)
+    requires
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, ls),
+        w0301_ok(cfg, g),
+        bound_before_use(cfg, ss0, g, unb),
+        inv(trace[0], ss0),
+        is_cfg_trace(cfg, path, trace),
+    ensures
+        forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], cfg[path[k] as int].instr),
+{
+    thm_lfp_annotation_checks_l(cfg, ss0, ls, g, unb);
+    cfg_soundness(cfg, ss0, lfp_ann_l(cfg, ls, g, unb), path, trace);
+}
+
+/// The old hypotheses are the B1+ ones with the same locals at each node.
+pub proof fn lemma_facts_ok_l(cfg: Cfg, ss0: SState, g: Map<Var, Group>)
+    requires
+        facts_ok(cfg, ss0, g),
+    ensures
+        facts_ok_l(cfg, g),
+        locals_ok(cfg, ss0, const_locals(cfg, ss0)),
+{
+    let ls = const_locals(cfg, ss0);
+    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_groups_ok_l(cfg[n].instr, g) by {
+        assert(instr_groups_ok(cfg[n].instr, g));
+    }
+    assert forall|n: int, j: int|
+        0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() && #[trigger] cfg[n].succs[j] < cfg.len() implies ls[cfg[n].succs[j] as int] == next_locals(ls[n], cfg[n].instr) by {
+        assert(instr_groups_ok(cfg[n].instr, g));
+    }
+    assert forall|n: int| 0 <= n < cfg.len() implies match #[trigger] cfg[n].instr {
+        Instr::Borrow { x, .. } => ls[n].contains(x),
+        Instr::Free { x } => ls[n].contains(x),
+        Instr::Alloc { x } => !ls[n].contains(x),
+        _ => true,
+    } by {
+        assert(instr_groups_ok(cfg[n].instr, g));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Minimality: each model annotation marks at least the fixpoint invalid
 // ---------------------------------------------------------------------------
 
@@ -610,6 +884,14 @@ pub proof fn lemma_invalid_set_closed(cfg: Cfg, ss0: SState, g: Map<Var, Group>,
                     lemma_arg_groups(a[p], g, args);
                     lemma_invalidated_is_killed(g, args, v, ret);
                     assert(killed(arg_groups(a[p], args), a[p].vars[v]));
+                    assert(!post(a[p], i).vars.contains_key(v));
+                } else {
+                    lemma_post_no_bind(a[p], i, v);
+                }
+            },
+            Instr::Free { x } => {
+                if a[p].vars.contains_key(v) {
+                    assert(a[p].vars[v] == g[v]);
                     assert(!post(a[p], i).vars.contains_key(v));
                 } else {
                     lemma_post_no_bind(a[p], i, v);
