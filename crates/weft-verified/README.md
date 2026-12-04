@@ -18,15 +18,15 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 67 verified, 0 errors
+verification results:: 178 verified, 0 errors
 ```
 
-The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
-`window` (Z9c-B). With them the count is higher; it is not recorded yet.
+The count is from track P (2026-12-04, `overlaps_wild` and `inside_stated`),
+with all modules. The table gives the counts of some modules only.
 
 | Module | Verified |
 | --- | --- |
-| `places` | 27 |
+| `places` | 29 |
 | `dataflow` | 16 |
 | `modes` | 9 |
 | `lifecycle` | 15 |
@@ -60,6 +60,8 @@ the value of its spec function.
 | `invalidates` | `r == spec_invalidates(m@, p@)` (rule 3) |
 | `within` | `r == spec_within(p@, d@)` |
 | `overlaps` | `r == spec_overlaps(p@, q@)` |
+| `overlaps_wild` | `r == spec_overlaps_wild(one, a@, oa@, b@, ob@)`: `overlaps(P, Q)` of the checker with the wildcard rule (the places inside one one-place wildcard place, else the outermost wildcard bases). `Ctx::overlaps` calls it. |
+| `inside_stated` | `r == spec_inside_stated(a@, d@, wild, opt_steps(base))`: `inside_stated(A, D)` of the checker (within the base of a wildcard place, else within `d` with only stable steps after `d`). `Ctx::inside_stated` calls it. |
 | `concat` | `r@ == a@ + b@` (not yet used; sema substitutes signature places with its own code) |
 
 | Lemma | Statement |

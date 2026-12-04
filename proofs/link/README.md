@@ -20,16 +20,16 @@ The results must be:
 
 ```text
 check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 359 verified, 0 errors
+verification results:: 379 verified, 0 errors
 ```
 
-The count is from track P stage P4 part 1 (2026-12-03), with the modules
+The count is from track P (2026-12-04, `footprint_link`), with the modules
 `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`. The per-module counts of `tasks` and `window` are not
 recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
-| `places`, `dataflow`, `lifecycle` | 27, 16, 15 | Included from `crates/weft-verified/src/` |
+| `places`, `dataflow`, `lifecycle` | 29, 16, 15 | Included from `crates/weft-verified/src/` |
 | `tasks` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-A, P1) |
 | `window` | not recorded | Included from `crates/weft-verified/src/` (plan stage R0z Z9c-B, P2) |
 | `factgen` | in the total | Included from `crates/weft-verified/src/` (track P stage P2: the reference-fragment rules of the fact templates) |
@@ -41,6 +41,7 @@ recorded.
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects_model` | 0 (specs only) | Included from `proofs/effects/src/model.rs` |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
+| `footprint_link` | 18 | L1b: footprints, `within` and `overlaps` |
 | `dataflow_link` | 20 | L2: `propagate` and the B1 CFG checker |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2 as lemmas |
 | `lifecycle_link` | 8 | L3: the lifecycle state machines and the effects machine |
@@ -137,6 +138,76 @@ Then `alias_exact` is false, and the plain exactness fails
 step aliasing is not transitive (`[..1]` aliases `[2..]`, and `[2..]`
 aliases `[1..]`, but `[..1]` does not alias `[1..]`). The model compares
 steps by equality, and equality is transitive.
+
+## L1b. Footprints (`src/footprint_link.rs`)
+
+The exec core has `within`, `overlaps`, `overlaps_wild` and `inside_stated`.
+The checker uses them for the signature cover (W0703, W0312), the overlap of
+arguments (W0405), the stated places of a result (W0203, W0204) and the task
+rules (W0605). `Ctx::overlaps` and `Ctx::inside_stated` in
+`crates/weft-check/src/rules.rs` call `overlaps_wild` and `inside_stated`.
+They compare only the roots themselves. L1b gives these functions a meaning
+in the B3 model.
+
+### The footprint
+
+A concrete location is a root and a concrete path: model steps, each with an
+index. The index selects one kid of a `Kid` step.
+
+| Definition | Meaning |
+| --- | --- |
+| `lfoot(lp, r, c)` | The B3 footprint of the model place `lp`: `r` is the root of `lp`, and the flat path of `lp` is a prefix of the steps of `c`. |
+| `side_ok(cut, s, i)` | If `s` is a split side `[..k]` or `[k..]`, the index `i` is below the split point `cut(k)`, or at or above it. Else true. |
+| `foot(cut, root, p, r, c)` | The footprint of the exec place `(root, p)`: `lfoot` of the coarse model place `lplace(root, coarse(p))`, and `side_ok` at each position of `p`. |
+
+`lemma_lfoot_parts` proves that `lfoot` is the B3 footprint of a mutable
+argument: a location is in `lfoot(lp)` exactly when its structured place is
+in the inline part of `lp` (the same hops, a longer tail) or in a kid that
+`lp` owns (more hops, and the first new hop goes through the tail of `lp`
+and more: `owned_under`). These are the parts that `lcallee_effect` lets a
+callee change (`in_mut_region`, `kid_mut`, `full_fp`).
+
+The split points `cut` are free. Each theorem holds for all split points.
+
+### Theorems
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_overlaps_sound` | For all places and all split points: if the footprints of `(ra, a)` and `(rb, b)` have a common location, then `ra == rb` and `spec_overlaps(a, b)`. The split rows: two sides of one split have disjoint footprints, so `overlaps` can say false for them. `Elem` and each side, and sides of different splits, can share a location. |
+| `thm_within_footprint` | For all places and all split points: if `spec_within(m, d)` and `same_stab(m, d)` (the same stability at each position of `d`), then the footprint of `m` is inside the footprint of `d`. A split side is inside `Elem`, and inside the same side of the same split. |
+| `lemma_typed_same_stab`, `thm_within_footprint_typed` | Typed coarse places (`typed_by`) have `same_stab`. Thus inclusion soundness holds for typed places with no extra hypothesis. |
+| `lemma_prefix_within` | A place is within each of its prefixes, with the same stability. Thus the footprint of a place is inside the footprint of its wildcard base. |
+| `thm_overlaps_wild_sound` | `spec_overlaps_wild`: inside one one-place wildcard place, a common location of the footprints of the places gives it. Else a common location of the footprints of the outermost bases gives it. If the bases are prefixes of the places, a common location of the footprints of the places also gives it. |
+| `thm_inside_stated_sound` | If `spec_inside_stated(a, d, wild, base)`: for a wildcard place, the base exists, and the footprint of `a` is inside the footprint of the base. Else the footprint of `a` is inside the footprint of `d`, and a mutation of `d` does not kill a reference into `a` (not by rule 3, not by `lkills` on the embedded places, and not by `lkills` on the coarse places). |
+| `within_in_model`, `overlaps_in_model`, `overlaps_wild_in_model`, `inside_stated_in_model` | The exec tests of the checker (the root test, then the verified function). The proofs use only the postconditions of `within`, `overlaps`, `overlaps_wild` and `inside_stated`. |
+
+| Example | What it shows |
+| --- | --- |
+| `ex_footprint_not_vacuous` | Vacuity guard: with the split point 2, kid 1 is in the footprints of `v.f[..k]` and `v.f[]`. Kid 2 is in the footprint of `v.f[k..]` and not in that of `v.f[..k]`. |
+| `ex_within_needs_same_stab` | Gap witness: `spec_within` does not compare the stability. A stable field is within an unstable field with the same id, but the footprints are disjoint. |
+
+### Limits
+
+* Only the soundness directions. The link does not prove that `overlaps`
+  is false for disjoint footprints, or that `within` is true when one
+  footprint is inside another. `overlaps` is true for steps that the model
+  makes disjoint (for example the same field id with a different stability).
+* `thm_within_footprint` needs `same_stab`. Sema gives it for typed places
+  (`lemma_typed_same_stab`). The link does not prove that sema makes typed
+  places (see "Stability that does not come from the type" below).
+* The wildcard footprint is the footprint of the outermost base. The link
+  does not prove that the facts give the outermost base (`outer` in
+  `rules.rs`, `wild_base` in `weft-facts`), or that a base is a prefix of its
+  place. The third row of `thm_overlaps_wild_sound` states the prefix as a
+  hypothesis.
+* The roots: `Ctx::overlaps` compares the roots of the pair that it gives to
+  `overlaps_wild` (the places, or the outermost bases). The link function
+  takes the roots of that pair. The link does not prove that a base has the
+  root of its place. `Ctx::inside_stated` compares the root of `a` with the
+  root of the base (or of `d`). The link does not prove that the base is the
+  parent of `d` without the last step.
+* The diagnostics that use `within` (`diagnose.rs`) and the oracle
+  (`weft-interp`) call `within` directly. Only `within_in_model` covers them.
 
 ## L2. Dataflow (`src/dataflow_link.rs`)
 
@@ -371,8 +442,8 @@ The link states these differences in the theorems. It does not hide them.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about ten minutes. All 38 mutations make
-`verify.sh` fail. For 17 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about ten minutes. All 42 mutations make
+`verify.sh` fail. For 21 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -399,6 +470,10 @@ that postcondition.
 | m8 | Sides of different splits do not alias (spec and exec). | yes | `examples.rs`, `places_link.rs` |
 | m9 | The same side of one split does not alias itself (spec and exec). | no | `weft-verified places.rs`, `places_link.rs` |
 | m10 | The two sides of one split alias (spec and exec). | no | `weft-verified places.rs`, `examples.rs`, `places_link.rs` |
+| m12 | `overlaps` checks only that `p` can be a prefix of `q` (spec and exec). | yes | `footprint_link.rs` |
+| m13 | `within` takes the elements step as within a split side (spec and exec), and the lemmas of `places.rs` that then fail (`lemma_within_transitive`, `lemma_cover_invalidates_more`) are dropped. | yes | `footprint_link.rs` |
+| m14 | `inside_stated` does not check that only stable steps follow a plain stated place (spec and exec). | yes | `footprint_link.rs` |
+| m15 | `overlaps_wild` compares the places, not the outermost wildcard bases, outside a one-place wildcard place (spec and exec). | yes | `footprint_link.rs` |
 | m6 | Model: `lkills` without the unstable step. | yes | `borrowing layout_examples.rs`, `places_link.rs` |
 | m7 | Model: only `Kid` steps are unstable. | yes | `borrowing layout_examples.rs`, `borrowing layout_proof.rs`, `examples.rs`, `places_link.rs` |
 | d1 | Spec only: the fixpoint does not enter a kill node (`spec_closed`). | no | `weft-verified dataflow.rs` |
@@ -468,8 +543,11 @@ that postcondition.
 * Closures, handlers and continuations in the dataflow link. Soundness
   (`thm_lfp_annotation_checks`) excludes `MkClosure` and `Invoke`. The
   `gen` of the link has no effect footprints (`performs_at`, `footprint`).
-* `spec_overlaps` and `spec_within` (W0405 and signature cover). The link has
-  no model predicate for them.
+* `spec_overlaps` and `spec_within` have a model meaning only in the
+  soundness directions, and `within` only with `same_stab` (see "L1b.
+  Limits"). The rules of `spec/weft.dl` that use them are not linked to a
+  model theorem: the link does not prove that W0405 or the signature cover
+  makes a program safe.
 * The other analyses that use `propagate`: moves, linear liveness, `multi`.
   The effects model has its own checker. The link does not connect the two.
 * The interpreter glue around the exec records. When the exec API refuses

@@ -378,12 +378,18 @@ impl<'a> Ctx<'a> {
     fn overlaps(&self, a: PlaceId, b: PlaceId) -> bool {
         self.overlaps_calls.set(self.overlaps_calls.get() + 1);
         // Inside one one-place wildcard place the steps decide, with no wildcard rule.
-        if self.same_one(a, b) {
-            return self.same_root(a, b)
-                && places::overlaps(&self.f.place(a).steps, &self.f.place(b).steps);
-        }
-        let (a, b) = (self.outermost(a), self.outermost(b));
-        self.same_root(a, b) && places::overlaps(&self.f.place(a).steps, &self.f.place(b).steps)
+        // `places::overlaps_wild` selects the steps (`proofs/link/src/footprint_link.rs`).
+        let one = self.same_one(a, b);
+        let (oa, ob) = (self.outermost(a), self.outermost(b));
+        let (ra, rb) = if one { (a, b) } else { (oa, ob) };
+        self.same_root(ra, rb)
+            && places::overlaps_wild(
+                one,
+                &self.f.place(a).steps,
+                &self.f.place(oa).steps,
+                &self.f.place(b).steps,
+                &self.f.place(ob).steps,
+            )
     }
 
     /// `strict_prefix(M, P)`: `m` can be a prefix of `p`, and `p` is longer.
@@ -420,15 +426,19 @@ impl<'a> Ctx<'a> {
     /// `inside_stated(A, D)`: a reference into `a` is inside the stated place
     /// `d`. Below a plain place only stable steps follow. Below a wildcard
     /// place any step can follow.
+    /// `places::inside_stated` decides it on the steps
+    /// (`proofs/link/src/footprint_link.rs`).
     fn inside_stated(&self, a: PlaceId, d: PlaceId) -> bool {
         let (pa, pd) = (self.f.place(a), self.f.place(d));
-        match (pd.is_wildcard(), pd.parent) {
-            (true, Some(base)) => self.within(a, base),
-            (true, None) => false,
-            (false, _) => {
-                self.within(a, d) && pa.steps.iter().skip(pd.steps.len()).all(|s| !s.unstable)
-            }
-        }
+        let wild = pd.is_wildcard();
+        let base = pd.parent.filter(|_| wild);
+        self.same_root(a, base.unwrap_or(d))
+            && places::inside_stated(
+                &pa.steps,
+                &pd.steps,
+                wild,
+                base.map(|b| self.f.place(b).steps.as_slice()),
+            )
     }
 
     /// Forward propagation from `gen` nodes, stopped after `kill` nodes.

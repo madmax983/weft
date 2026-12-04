@@ -11281,6 +11281,17 @@ the end of a version (a checker kill that is not a binding, with `unb` from that
 on). Link 359; mutations e4, e5. 1057 of 2880 components in the fragment, all pass;
 corpus 253 covers the end of a version. The open items are in `docs/plan/p4-l2ir.md`.
 
+Gap 5 as built (the model meaning of `within` and `overlaps`):
+`proofs/link/src/footprint_link.rs` defines the B3 footprint of a place (`lfoot`: the
+inline part plus the owned kids, `lemma_lfoot_parts`) and the footprint of an exec place
+for free split points (`foot`). It proves `thm_overlaps_sound` (common location ==>
+`spec_overlaps`), `thm_within_footprint` (`spec_within` and the same stability ==>
+inclusion; typed places have the same stability), and the same for the wildcard rule.
+`Ctx::overlaps` and `Ctx::inside_stated` now call the verified `places::overlaps_wild`
+and `places::inside_stated` (no behavior change; the roots stay in `rules.rs`). Link 379,
+`weft-verified` 178; mutations m12 to m15. Only the soundness directions; the outermost
+bases and the roots of the facts are not proved (`proofs/link/README.md`, L1b).
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,
