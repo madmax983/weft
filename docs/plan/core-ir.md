@@ -11441,6 +11441,24 @@ accepted by the part holders). J4 stays rejected. Open: the J3 variant
 `handle post` node, not versions (issue #198); and the versions of a part of a local and of a
 captured local.
 
+P7a as built (gap 7, the verified flow analyses): the analyses of W0302, W0304, W0501,
+W0502, W0503, W0601, W0602 and W0604 are verified exec code in
+`crates/weft-verified/src/flows.rs` (the facts mirror `FlowFacts` and the shared parts),
+`flows_moves.rs`, `flows_linear.rs` and `flows_multi.rs`. Each spec relation of
+`spec/weft.dl` (`moved`, `unset`, `use_after_move`, `use_before_set`, `moved_immovable`,
+`ends_linear`, `live_linear`, `unconsumed`, `overwritten`, `abort_unhandled`, `multi_at`,
+`once_var`, `live_in`, `live_out`, `live_across_multi`) is a Verus spec over the mirror; a
+recursive relation is the least closed set for one variable. The postconditions are exact:
+a pair is in the result if and only if the spec relation holds. `rules.rs` calls the three
+functions through `weft-check/src/flows.rs`, which makes the mirror; the old `moves`,
+`unset`, `linear` and `multi` are gone. W0302 and W0304 search in the region of the uses
+(`reach_targets`, `lemma_region`), above the least rank of the moves: the verified
+`check_monotone` checks the ranks of `rules::ranks` on each edge before they count. `proofs/link` includes the four
+files; mutations g1 to g8. The mirror reads `prefix` as `spec_may_prefix` with the same
+root (the checker reading); no proof links it to the Datalog `prefix`. The code that makes
+the mirror is not verified. P7 (L4) can state its theorem over the spec functions of
+`flows_linear` and `flows_multi`.
+
 ---
 
 ## 7. Estimates and risks

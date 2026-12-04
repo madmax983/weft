@@ -31,6 +31,14 @@ pub mod ir_cells;
 pub mod ir_temps;
 #[path = "../../../crates/weft-verified/src/ir_embed.rs"]
 pub mod ir_embed;
+#[path = "../../../crates/weft-verified/src/flows.rs"]
+pub mod flows;
+#[path = "../../../crates/weft-verified/src/flows_linear.rs"]
+pub mod flows_linear;
+#[path = "../../../crates/weft-verified/src/flows_multi.rs"]
+pub mod flows_multi;
+#[path = "../../../crates/weft-verified/src/flows_moves.rs"]
+pub mod flows_moves;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG) and B3
 // (layout, its soundness proof and its examples). Source:
