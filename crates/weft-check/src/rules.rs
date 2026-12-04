@@ -865,6 +865,50 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
     Ok((r, work))
 }
 
+/// `invalidated_at(R, P)` of the checker on `f`: the gen sets of W0301.
+///
+/// For each reference, the gen nodes are the witnesses of the verified
+/// indexes (`W0301::witnesses`) that count by the verified gen decision
+/// (`w0301::counts`, [`pick`]). This is the decision of [`invalidation`].
+/// [`invalidation`] gets the witnesses of a reference in its region only
+/// when the reference has many candidates, and it skips a reference with
+/// no use. Here each reference gets all its witnesses, so the result is the
+/// full relation. Each witness that [`invalidation`] uses is in it.
+///
+/// The proof certificate ([`crate::proof`]) gives this relation to the
+/// mirror builder, so the mirror has the gen sets of the checker, not those
+/// of the spec.
+///
+/// # Errors
+///
+/// If the place facts of `f` are not well formed, as [`try_check`].
+pub fn invalidated_at(f: &FnFacts) -> Result<BTreeSet<(VarId, NodeId)>, IllFormedFacts> {
+    let Some(cx) = Ctx::new(f) else {
+        return Err(IllFormedFacts {
+            function: f.name.clone(),
+        });
+    };
+    let mut paths: BTreeMap<VarId, Paths> = BTreeMap::new();
+    for &(v, p) in &f.points_into {
+        let root = f.place(p).root;
+        paths.entry(v).or_default().entry(root).or_default().push(p);
+    }
+    let mut via: BTreeMap<VarId, BTreeSet<NodeId>> = BTreeMap::new();
+    for &(p, v) in &f.writes_via {
+        via.entry(v).or_default().insert(p);
+    }
+    let mut out = BTreeSet::new();
+    for (&v, ps) in &paths {
+        let via_v = via.get(&v);
+        for w in witnesses(&cx, ps) {
+            if pick(&w, via_v).is_some() {
+                out.insert((v, NodeId(u32::try_from(w.node).unwrap_or(u32::MAX))));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The places of a reference, grouped by root, in the order of `points_into`.
 type Paths = BTreeMap<RootId, Vec<PlaceId>>;
 

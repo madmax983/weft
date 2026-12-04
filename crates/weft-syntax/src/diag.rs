@@ -156,6 +156,8 @@ codes! {
     W0707,
     /// W0708: construct not supported by the checker.
     W0708,
+    /// W0709: no proof certificate (`weft check --require-proof`).
+    W0709,
     /// W0801: root handler in a library.
     W0801,
     /// W0802: simulation in a library.
