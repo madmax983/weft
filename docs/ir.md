@@ -8283,7 +8283,9 @@ the migration: the proof work is plan track P, after the removal stages.
 | IR | B1 instruction |
 | --- | --- |
 | `r = &x` | `Borrow { dst: r, x }` |
+| `r = &x.p`, `p` with steps into child groups (`&v[i]`, `&x.f[i]`) | `BorrowPath { dst: r, x, path }` (track P, fields) |
 | `r = &(*s).f[i]` (an unstable step below `*s`) | `Child { dst: r, src: s, label }` |
+| `r = &(*s).f`, `r = &*s` (inline steps only) | `Copy { dst: r, src: s }` |
 | `r = copy s` (a reference) | `Copy { dst: r, src: s }` |
 | a read or write of a scalar through `r` | `Read { src: r, field }`, `Write { src: r, field, val }` |
 | `Call` `Main` | `Call { args: [(var, is_mut)], ret: None }`; `is_mut` from the `muts` part |
@@ -8320,6 +8322,12 @@ each edge gives the locals after the instruction. `dataflow_link::thm_w0301_no_u
 L2 with `Alloc` and `Free` under this annotation. Part 3: the glue maps `Live` and
 `Dead` to `Alloc` and `Free`; the re-entry edge of a `multi` resume makes the locals of a
 join differ, so those bodies stay out.
+
+As built (track P, fields): a group is the root and one label for each step into a
+child group (an unstable `Elem` or `Deref`); a field, an element of an array and a
+variant payload are inline and add no label. `proofs/borrowing/src/erase.rs` proves the
+B1 CFG theorem for B3 places with the inline steps erased (`layout_cfg_no_uaf`, use
+after free only; type confusion stays with B3).
 
 **Kept cells.** A `Kept` capture is outside the reference fragment: V13 says that no
 reference points into it, so its lifetime past the variable cannot make a dangling

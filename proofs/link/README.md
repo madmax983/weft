@@ -240,7 +240,7 @@ static groups marks `v` invalid.
 
 Track P stage P4 part 1 (`docs/plan/p4-l2ir.md`, `docs/ir.md` 9.1).
 `ir_embed::embed_errors` checks a mirror of the reference fragment of a
-body: one instruction for each fact node (`Borrow`, `Child`, `Copy`,
+body: one instruction for each fact node (`Borrow`, `BorrowPath`, `Child`, `Copy`,
 `Read`, `Write`, the `Main` node of a `Call`, `Nop`), the successors, the
 group of each variable, and the facts of the checker at each node
 (`rebound_at`, `uses`, `invalidated_at`). If its result is empty, the facts
@@ -306,6 +306,22 @@ second fixpoint `lfp_e` whose gen is masked by the bindings, and
 (`factgen::embed::call_rets`, `call_ret_instr`). 1569 of 2880 components and
 3039 of 4931 bodies (795 with references) are in the fragment; each one
 passes (377 false ends, 736 dropped uses and 101 dropped invalidations found).
+Fields (track P stage P4, B1 with the layout of B3): the group of a place
+has one label for each step into a child group (an unstable `Elem` or a `Box`
+`Deref`). The label names the segment from the start of the parent group to
+that step. An inline step (a field, an element of an array, a variant
+payload) adds no label: `proofs/borrowing/src/erase.rs` proves that the B1
+view with the inline steps erased has no use after free on B3 runs
+(`layout_cfg_no_uaf`). The mirror has `BorrowPath { dst, x, path }` for a
+borrow of a place below a local through child groups (`&v[i]`, `&w.f[i]`),
+and `embed` maps it to the B1 `BorrowPath`. The glue maps `&x.f` to a
+`Borrow`, `&(*s).f` to a `Copy`, `&(*s).f[i]` to a `Child`, and a borrow in
+a closure body through a captured reference (`&(*env.k)`) to the captured
+variable of the maker. A change through a field above a reference into
+another field is out of the fragment (B1 changes the whole allocation).
+After the merge with gap 2 and P5 part 3, 3445 of 5006 bodies are in the
+fragment (1760 of 2905 components, 1214 bodies with references). Each one
+passes; 92 of 92 bent paths found.
 
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 
@@ -539,6 +555,8 @@ that postcondition.
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
 | f2 | `live_ok` does not check the locals after a `Free` (exec only). | no | `weft-verified ir_embed.rs` |
 | l9 | A `Free` invalidates no variable (`invalidated_at`). | yes | `dataflow_link.rs`, `embed_link.rs` |
+| p1 | `group_ok` does not compare the path of a `BorrowPath` (exec only). | no | `weft-verified ir_embed.rs` |
+| p2 | The B1 group of a `BorrowPath` is the root group (`instr_groups_ok_l`). | yes | `embed_link.rs` |
 | r1 | `spec_ret_node_ok` lets another node go into a `Ret` node. | yes | `embed_link.rs` |
 | r2 | `spec_result_ok` does not compare the group of the destination with the group of the result (spec and exec). | no | `weft-verified ir_embed.rs`, `embed_link.rs` |
 | r3 | Model: `ret_ok` does not need the anchor group to survive the call. | yes | `borrowing soundness.rs`, `embed_link.rs` |

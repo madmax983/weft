@@ -203,6 +203,11 @@ pub enum Instr {
     /// B1+: local `x` ends (a `Dead`, a move of the owner). Its root
     /// allocation goes away, and so can anything below it.
     Free { x: Local },
+    /// `dst = &x.p`: a borrow of a place below local `x`, through the child
+    /// groups `path`, with runtime-chosen indices (a bounds failure aborts
+    /// safely). The inline steps of the place add no group (`erase.rs`). A
+    /// `Borrow` is the case with no path.
+    BorrowPath { dst: Var, x: Local, path: Seq<Label> },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -256,6 +261,7 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
         },
         Instr::Alloc { .. } => false,
         Instr::Free { .. } => false,
+        Instr::BorrowPath { .. } => false,
     }
 }
 
@@ -431,6 +437,11 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
         // root goes away. The real free is one of these runs.
         Instr::Free { x } => s.locals.contains_key(x) && exists|sm: DState|
             #[trigger] call_step(s, free_ptrs(s, x), None, sm) && s2 == drop_local(sm, x),
+        Instr::BorrowPath { dst, x, path } => s.locals.contains_key(x) && exists|r: Route|
+            {
+                let res = #[trigger] resolve(s.heap, s.locals[x], r);
+                labels(r) == path && res is Some && s2 == DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s }
+            },
     }
 }
 
@@ -572,6 +583,7 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
         },
         Instr::Alloc { x } => !ss.locals.contains(x),
         Instr::Free { x } => ss.locals.contains(x),
+        Instr::BorrowPath { x, .. } => ss.locals.contains(x),
     }
 }
 
@@ -608,6 +620,7 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
         ),
         Instr::Alloc { x } => SState { locals: ss.locals.insert(x), ..ss },
         Instr::Free { x } => post_free(ss, x),
+        Instr::BorrowPath { dst, x, path } => SState { vars: ss.vars.insert(dst, Group { root: x, path }), ..ss },
     }
 }
 

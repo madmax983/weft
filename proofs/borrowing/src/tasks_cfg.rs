@@ -72,6 +72,7 @@ pub open spec fn acc_group(ss: SState, i: Instr, h: Group) -> bool {
         Instr::Child { src, .. } => h == ss.vars[src],
         Instr::Read { src, .. } => h == ss.vars[src],
         Instr::Write { src, .. } => h == ss.vars[src],
+        Instr::BorrowPath { x, path, .. } => h == (Group { root: x, path }),
         Instr::Call { args, .. } => exists|k: int|
             0 <= k < args.len() && h == #[trigger] arg_groups(ss, args)[k].0,
         Instr::MkClosure { caps, .. } => exists|k: int|
@@ -436,6 +437,11 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
                     lemma_filt_var(b, w, v);
                 }
             },
+            Instr::BorrowPath { dst, .. } => {
+                if v != dst {
+                    lemma_filt_var(b, w, v);
+                }
+            },
             Instr::Copy { dst, src } => {
                 if v != dst {
                     if b.vars.contains_key(src) {
@@ -552,6 +558,14 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
             match i {
                 Instr::Borrow { dst, .. } => {
                     if v != dst {
+                        assert(b.vars.contains_key(v));
+                    }
+                },
+                Instr::BorrowPath { dst, x, path } => {
+                    if v == dst {
+                        assert(acc_group(b, i, Group { root: x, path }));
+                        assert(overlap(g, Group { root: x, path }));
+                    } else {
                         assert(b.vars.contains_key(v));
                     }
                 },

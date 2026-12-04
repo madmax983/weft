@@ -11401,6 +11401,17 @@ it is live, but the model counts a fresh one also when it is dead. The probe
 `choose` passes `weft check`, and the model rejects its embedding (`err_dup`; the run
 aborts the body once, so no double abort shows). Either the model treats a dead fresh
 `once` continuation as clean, or W0503 also counts it.
+P4 as built (part 3, third step: fields): the group of a place has one label for each
+step into a child group (an unstable `Elem` or `Deref`); an inline step (a field, an
+element of an array, a variant payload) adds no label. `proofs/borrowing/src/erase.rs`
+lifts the B1 CFG theorem to B3 places (`layout_cfg_no_uaf`: the B1 view with the inline
+steps erased has no use after free on B3 runs). B1 has `BorrowPath` (`&v[i]`, `&x.f[i]`
+of a local), and so has the mirror. The glue maps `&x.f`, `&(*s).f`, `&(*s).f[i]`,
+`&v[i]` and `&(*env.k)` of a capture. After the merge with P5 part 3 and gap 2: 1760 of
+2905 components and 3445 of 5006 bodies in the fragment (main alone: 1555 and 3030), 1214
+with references; all pass, and 92 of 92 bent paths are found. Borrowing 217 verified,
+link 419, weft-verified 195; mutation rows `b1pa`, `b3c`, `b3d`, `p1`, `p2`.
+Details: `docs/plan/p4-l2ir.md`.
 
 W0405 against the task model as built (gap 9 of the proof review): B4+ in
 `proofs/borrowing/src/tasks_cfg.rs` proves `task_soundness` with the access rule

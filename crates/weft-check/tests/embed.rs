@@ -50,6 +50,7 @@ fn invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
 const fn bound(i: &EmbedInstr) -> Option<usize> {
     match i {
         EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::BorrowPath { dst, .. }
         | EmbedInstr::Child { dst, .. }
         | EmbedInstr::Copy { dst, .. }
         | EmbedInstr::Ret { dst, .. } => Some(*dst),
@@ -146,6 +147,18 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
     false
 }
 
+/// Changes the path of the first borrow of a path of a local: one more
+/// label. The group of the bound reference no longer fits.
+fn bend_a_path(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        if let EmbedInstr::BorrowPath { path, .. } = &mut node.instr {
+            path.push(0);
+            return true;
+        }
+    }
+    false
+}
+
 /// B1+: a local that still exists after its `Free` (the locals of a
 /// successor are wrong).
 fn keep_a_freed_local(m: &mut EmbedBody) -> bool {
@@ -179,6 +192,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let mut failures = Vec::new();
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
+    let mut bent = (0usize, 0usize);
     // (bodies with a `Free`, with a `Free` of a borrowed root), and the
     // freed locals that the mutation keeps (made, caught).
     let (mut frees, mut kept) = ((0usize, 0usize), (0usize, 0usize));
@@ -270,6 +284,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     used.1 += usize::from(!embed_errors(&m).is_empty());
                 }
                 let mut m = again();
+                if bend_a_path(&mut m) {
+                    bent.0 += 1;
+                    bent.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
                 if keep_a_freed_local(&mut m) {
                     kept.0 += 1;
                     kept.1 += usize::from(!embed_errors(&m).is_empty());
@@ -297,9 +316,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     }
     eprintln!(
         "mutations caught: {} of {} false ends, {} of {} dropped uses, {} of {} dropped \
-         invalidations, {} of {} kept freed locals",
-        killed.1, killed.0, used.1, used.0, gens.1, gens.0, kept.1, kept.0
+         invalidations, {} of {} bent paths, {} of {} kept freed locals",
+        killed.1, killed.0, used.1, used.0, gens.1, gens.0, bent.1, bent.0, kept.1, kept.0
     );
+    assert_eq!(bent.0, bent.1, "a bent path that the check does not see");
+    assert!(bent.0 > 20, "too few borrows of a path of a local");
     assert_eq!(
         kept.0, kept.1,
         "a kept freed local that the check does not see"
