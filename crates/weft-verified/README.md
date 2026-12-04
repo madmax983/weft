@@ -18,11 +18,12 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 187 verified, 0 errors
+verification results:: 256 verified, 0 errors
 ```
 
-The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
-`window` (Z9c-B). With them the count is higher; it is not recorded yet.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules.
+The per-module counts below are from before the modules `tasks`, `window`,
+`factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
 | Module | Verified |
 | --- | --- |
@@ -36,10 +37,11 @@ The count is from before the modules `tasks` (plan stage R0z Z9c-A) and
 | `flows_linear` | 9 |
 | `flows_multi` | 21 |
 | `flows_moves` | 7 |
+| `factgen` | not recorded; part 2 of P2 added 8 (`empty`, `bind`, `end`, `lemma_end_frees`, `call_main`, `lemma_any_inv_concat`, `lemma_call_kills`, and the new fields of `Frag::extend`) |
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above, the crate gives `248 verified, 0 errors` (2026-12-04).
+the count above (P2 part 2 included), the crate gives `256 verified, 0 errors` (2026-12-04).
 
 To verify one module, add `--verify-module <name>`.
 

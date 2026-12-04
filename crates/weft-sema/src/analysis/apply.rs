@@ -35,6 +35,7 @@ use super::sig::{byval_refs, holds_refs, is_ref};
 use super::summary::{CapIface, Flow, IPlace, IRoot, IStep, Summary};
 use super::transfer::{self, Cx};
 use crate::factgen::alpha::{AlphaError, Role};
+use crate::factgen::kernel::{self, CallEff};
 use crate::irbuild::subst;
 use crate::props::ir_props;
 
@@ -1650,10 +1651,12 @@ pub fn main(
     // An `on abort` function gets the root handlers; a run that a callee
     // does performs and resumes as the value.
     let acts = kind != RunKind::OnAbort;
+    // The `reads_at`, `mutates_at` and `lends_mut` facts of the node: the
+    // verified rule `kernel::call_main` gives them from the parts of the
+    // summary after σ.
+    let mut eff = CallEff::default();
     for r in &sum.reads {
-        for p in places(cx, s, r, Base::Args)? {
-            cx.facts.reads_at.push((n, p));
-        }
+        eff.reads.extend(places(cx, s, r, Base::Args)?);
     }
     // The checks of the arguments compare the arguments of one call: the
     // unwinder gives an `on abort` function one value.
@@ -1726,7 +1729,7 @@ pub fn main(
     // local clause gives back to it (stage R0h, D3 form R).
     if sum.caller_muts {
         if let Some(back) = cx.hx.back.get(&s.inst) {
-            cx.facts.mutates_at.extend(back.iter().map(|&q| (n, q)));
+            eff.back.extend(back.iter().copied());
         } else if kind == RunKind::Item {
             // The body passes the change on to its own caller (stage R0h
             // fix: `outer() { clear_picked() }`).
@@ -1737,7 +1740,7 @@ pub fn main(
     let mut writes: Vec<(PlaceId, Option<usize>)> = Vec::new();
     for &(p, idx) in &changed {
         writes.push((p, sum.params.iter().position(|x| x.root == idx)));
-        cx.facts.mutates_at.push((n, p));
+        eff.changed.push(p);
         if item || run {
             let root = if in_env(cx.facts, p) {
                 crate::roots::STORED
@@ -1753,15 +1756,12 @@ pub fn main(
     let ret_changed = ret_at(s, &s.ret_changed, &s.ret_changed_pos);
     for &p in &ret_changed {
         writes.push((p, None));
-        cx.facts.mutates_at.push((n, p));
+        eff.ret_changed.push(p);
     }
-    for p in ret_at(s, &s.ret_read, &s.ret_read_pos) {
-        cx.facts.reads_at.push((n, p));
-    }
+    eff.ret_read = ret_at(s, &s.ret_read, &s.ret_read_pos);
     for &p in &s.ret_lent {
         writes.push((p, None));
-        cx.facts.reads_at.push((n, p));
-        cx.facts.lends_mut.push((n, p));
+        eff.ret_lent.push(p);
     }
     for l in &sum.lends {
         // The root handlers do not change a place of a caller.
@@ -1786,7 +1786,7 @@ pub fn main(
         };
         for p in places(cx, s, l, Base::Args)? {
             writes.push((p, pos));
-            cx.facts.lends_mut.push((n, p));
+            eff.lends.push(p);
             // A place of a caller is no argument of the call: no alias
             // check (W0312) compares it.
             if let (Some(root), true) = (root, item || run) {
@@ -1799,6 +1799,7 @@ pub fn main(
             }
         }
     }
+    kernel::put(cx.facts, n, kernel::call_main(&eff));
     // Stage ALIASRUN: a callee keeps a reference into each place of
     // `kept` across the run. A change of the value that makes such a
     // reference invalid (`may_invalidate`, the rules of W0301) is a change
