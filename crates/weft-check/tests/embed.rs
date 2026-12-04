@@ -22,7 +22,7 @@ use weft_check::{bridge, check_source};
 use weft_datalog::{evaluate, EvalOptions};
 use weft_facts::{FnFacts, NodeId, VarId};
 use weft_sema::Options;
-use weft_verified::ir_embed::{embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
+use weft_verified::ir_embed::{accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
 
 /// `invalidated_at` of the spec on facts `f`.
 fn spec_invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
@@ -148,6 +148,71 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
     false
 }
 
+/// B2+: the arguments that a node passes to a callee, with the captured
+/// references of the closure values that it runs.
+fn eff_args(m: &EmbedBody, i: &EmbedInstr) -> Vec<(usize, bool)> {
+    let caps = |c: usize| m.clos.get(c).cloned().flatten().unwrap_or_default();
+    match i {
+        EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => args.clone(),
+        EmbedInstr::Invoke { clo, args } => [args.clone(), caps(*clo)].concat(),
+        EmbedInstr::CallClo { args, clos } => {
+            let mut r = args.clone();
+            for &c in clos {
+                r.extend(caps(c));
+            }
+            r
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// B2+: removes the invalidation of a closure value at the first node
+/// that invalidates a captured group of it by rule 3 (a mutable argument
+/// above the group).
+fn drop_a_closure_gen(m: &mut EmbedBody) -> bool {
+    let above = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
+    };
+    for n in 0..m.nodes.len() {
+        let args = eff_args(m, &m.nodes[n].instr);
+        let hit = m.nodes[n].gen.iter().position(|&v| {
+            m.clos.get(v).cloned().flatten().is_some_and(|caps| {
+                caps.iter().any(|&(c, _)| {
+                    args.iter().any(|&(a, is_mut)| {
+                        is_mut
+                            && m.groups
+                                .get(a)
+                                .zip(m.groups.get(c))
+                                .is_some_and(|(ga, gc)| above(ga, gc))
+                    })
+                })
+            })
+        });
+        if let Some(i) = hit {
+            m.nodes[n].gen.remove(i);
+            return true;
+        }
+    }
+    false
+}
+
+/// B2+: removes the use of the closure value at the first node that runs
+/// one (an `Invoke`, or a `CallClo`).
+fn drop_a_closure_use(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        let c = match &node.instr {
+            EmbedInstr::Invoke { clo, .. } => Some(*clo),
+            EmbedInstr::CallClo { clos, .. } => clos.first().copied(),
+            _ => None,
+        };
+        if let Some(c) = c {
+            node.uses.retain(|&u| u != c);
+            return true;
+        }
+    }
+    false
+}
+
 /// Changes the path of the first borrow of a path of a local: one more
 /// label. The group of the bound reference no longer fits.
 fn bend_a_path(m: &mut EmbedBody) -> bool {
@@ -196,6 +261,9 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
     let mut bent = (0usize, 0usize);
+    // B2+: (bodies with a closure value, dropped closure invalidations made
+    // and caught, dropped closure uses made and caught).
+    let (mut with_clos, mut clo_gens, mut clo_uses) = (0usize, (0usize, 0usize), (0usize, 0usize));
     // (bodies with a `Free`, with a `Free` of a borrowed root), and the
     // freed locals that the mutation keeps (made, caught).
     let (mut frees, mut kept) = ((0usize, 0usize), (0usize, 0usize));
@@ -249,6 +317,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     Ok(m) => m,
                 };
                 bodies.1 += 1;
+                with_clos += usize::from(m.clos.iter().any(Option::is_some));
                 islands += usize::from(k > 0);
                 with_refs += usize::from(!m.groups.is_empty());
                 with_ends += usize::from(
@@ -300,6 +369,16 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     kept.1 += usize::from(!embed_errors(&m).is_empty());
                 }
                 let mut m = again();
+                if drop_a_closure_gen(&mut m) {
+                    clo_gens.0 += 1;
+                    clo_gens.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if drop_a_closure_use(&mut m) {
+                    clo_uses.0 += 1;
+                    clo_uses.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
                 if drop_a_needed_gen(&mut m) {
                     gens.0 += 1;
                     gens.1 += usize::from(!embed_errors(&m).is_empty());
@@ -325,7 +404,25 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
          invalidations, {} of {} bent paths, {} of {} kept freed locals",
         killed.1, killed.0, used.1, used.0, gens.1, gens.0, bent.1, bent.0, kept.1, kept.0
     );
+    eprintln!(
+        "B2+: {with_clos} bodies with a closure value; mutations caught: {} of {} dropped \
+         closure invalidations, {} of {} dropped closure uses",
+        clo_gens.1, clo_gens.0, clo_uses.1, clo_uses.0
+    );
     assert_eq!(bent.0, bent.1, "a bent path that the check does not see");
+    assert_eq!(
+        clo_gens.0, clo_gens.1,
+        "a dropped closure invalidation that the check does not see"
+    );
+    assert_eq!(
+        clo_uses.0, clo_uses.1,
+        "a dropped closure use that the check does not see"
+    );
+    assert!(
+        with_clos > 100,
+        "only {with_clos} bodies with a closure value"
+    );
+    assert!(clo_uses.0 > 100, "too few runs of a closure value");
     assert!(bent.0 > 20, "too few borrows of a path of a local");
     assert_eq!(
         kept.0, kept.1,
@@ -342,6 +439,10 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a dropped invalidation that the check does not see"
     );
     assert!(killed.0 > 20 && used.0 > 20, "too few mutations");
+    assert!(
+        clo_gens.0 > 10,
+        "too few runs that invalidate a closure value"
+    );
     assert!(
         gen_differs.is_empty(),
         "the gen sets of the checker and of the spec differ:\n{}",
@@ -423,4 +524,68 @@ fn main() {
         .nodes
         .iter()
         .any(|d| matches!(d.instr, EmbedInstr::Ret { .. })));
+}
+
+/// B2+ (track P stage P8, part 2): the glue gives the closure values of a
+/// body. `grow` makes a closure value that changes `w.entities` through the
+/// captured reference `es`, runs it, gives it to `run`, copies it and runs
+/// the copy. The mirror has a `MkClosure`, an `Invoke`, a `CallClo` and a
+/// `CopyClo`, the captured reference is mutable, and the mirror passes the
+/// check. In `bad` the run of the closure value invalidates `first`: the
+/// mirror passes the embedding check, and its facts have a use of an
+/// invalid reference, as the checker says (W0301).
+#[test]
+fn closure_values_are_in_the_fragment() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn run(f: fn()) { f() }
+fn grow(w: &World) / mut(w.entities) {
+    let es = &w.entities
+    let f = || es.push(Entity { hp: 1 })
+    f()
+    run(f)
+    let g = f
+    g()
+}
+fn bad(w: &World) / mut(w.entities) {
+    let es = &w.entities
+    let first = &w.entities[0]
+    let f = || es.clear()
+    f()
+    print(first.hp)
+}
+fn main() {}
+";
+    let c = check_source("clos.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let mirror = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|k| k.facts.name == name)
+            .expect("a component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+            .expect("the mirrors")
+            .swap_remove(0)
+            .mirror
+            .expect("the entry body is in the fragment")
+    };
+    let m = mirror("grow");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    let has = |p: fn(&EmbedInstr) -> bool| m.nodes.iter().any(|d| p(&d.instr));
+    assert!(has(
+        |i| matches!(i, EmbedInstr::MkClosure { caps, .. } if caps.iter().all(|c| c.1))
+    ));
+    assert!(has(|i| matches!(i, EmbedInstr::Invoke { .. })));
+    assert!(has(
+        |i| matches!(i, EmbedInstr::CallClo { clos, .. } if clos.len() == 1)
+    ));
+    assert!(has(|i| matches!(i, EmbedInstr::CopyClo { .. })));
+    let m = mirror("bad");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(!accepts(&m), "{m:?}");
+    assert!(c.diags.iter().any(|d| d.code == "W0301"), "{:?}", c.diags);
 }
