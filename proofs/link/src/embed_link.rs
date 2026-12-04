@@ -437,8 +437,8 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody)
     ls.to_set_ensures();
     assert forall|n: int| 0 <= n < cfg.len() && #[trigger] cfg[n].instr is Borrow implies embed_ss0(
         b,
-    ).locals.contains(cfg[n].instr->x) by {
-        assert(ls[n] == cfg[n].instr->x);
+    ).locals.contains(cfg[n].instr->Borrow_x) by {
+        assert(ls[n] == cfg[n].instr->Borrow_x);
     }
 }
 

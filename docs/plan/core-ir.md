@@ -11286,6 +11286,15 @@ its own (an island of the facts with its own entry; the captured references are
 parameters, B2). 1525 of 2880 components in the fragment, 2984 of 4931 bodies; all pass,
 and rule 3 at a call is now exercised (72 dropped invalidations found).
 
+P5 as built (part 1, the model): B1 has `Alloc { x }` and `Free { x }`
+(`proofs/borrowing/src/model.rs`). A `Free` is the effect of a callee with the root of `x`
+as a mutable argument, then the root goes away; the checker removes `x` and kills each
+reference and closure value with root `x`. `lemma_preserve_free` and
+`lemma_preserve_alloc` keep all theorems; B4 needs task programs with no `Alloc` or
+`Free`. Borrowing 183 verified, link 365; mutation rows `b1fa`, `b1fb`. L2 still excludes
+the two instructions (`instr_groups_ok`): that is part 2 (L2-free, with the join lemma of
+the sets of locals), and the glue is part 3.
+
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions
 when its type is `&T`, it is a `User` local, it is not linear, not `once` and not `uniq`,

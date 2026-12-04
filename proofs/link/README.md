@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 17 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 359 verified, 0 errors
+verification results:: 365 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 1 (2026-12-03), with the modules
