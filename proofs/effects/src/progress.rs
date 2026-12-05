@@ -99,9 +99,9 @@ pub proof fn progress(prog: Prog, s: State)
                 assert(step_call(prog, s, do_call(prog, s, block, caps, moves)));
                 assert(step(prog, s, do_call(prog, s, block, caps, moves)));
             },
-            Instr::Handle { eff, clauses, body } => {
-                assert(step_handle(prog, s, do_handle(prog, s, eff, clauses, body)));
-                assert(step(prog, s, do_handle(prog, s, eff, clauses, body)));
+            Instr::Handle { eff, clauses, body, moves } => {
+                assert(step_handle(prog, s, do_handle(prog, s, eff, clauses, body, moves)));
+                assert(step(prog, s, do_handle(prog, s, eff, clauses, body, moves)));
             },
             Instr::Perform { cap, op } => {
                 let c = f.env[cap as int];

@@ -1335,12 +1335,26 @@ fn run() {
 }
 ";
 
-/// A local handler whose clause does not resume: the abort of the handled
-/// body comes back to the normal path, out of the effects fragment.
+/// A local handler whose clause does not resume: the clause stops the abort
+/// of the handled body. The effects fragment has it.
 const STOP: &str = "effect Stop { fn stop() }
 fn work() / Stop { stop() }
 fn run() {
     handle Stop { fn stop() { print(0) } } in work()
+}
+";
+
+/// A clause reads a linear value of the handle site: the value is shared
+/// with another body, out of the effects fragment.
+const SHARE: &str = "linear struct Tx { id: u64 }
+effect Note { fn note(n: u64) }
+fn rollback(tx: Tx) { let Tx(i) = tx }
+fn begin() -> Tx { Tx { id: 1 } }
+fn run() {
+    let tx = begin()
+    handle Note { fn note(n) { print(tx.id)
+ resume(()) } } in note(1)
+    rollback(tx)
 }
 ";
 
@@ -1491,13 +1505,24 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
         "{}",
         out.text
     );
+    // A clause that stops the abort of its handled body is in the effects
+    // fragment too.
     let dir = scratch("proof_stop", &[("stop.wf", STOP)]);
     let path = format!("{dir}/stop.wf");
     let out = cmd(&["check", "--proof-coverage", &path]);
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
+        out.text.contains("proof: `run`: proved: 2 of 2 bodies"),
+        "{}",
+        out.text
+    );
+    let dir = scratch("proof_share", &[("share.wf", SHARE)]);
+    let path = format!("{dir}/share.wf");
+    let out = cmd(&["check", "--proof-coverage", &path]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    assert!(
         out.text.contains(
-            "proof: `run`: unproved: 1 of 2 bodies (borrowing 2, effects 1); body 0: effects: an abort path that comes back to the normal path"
+            "proof: `run`: unproved: 1 of 2 bodies (borrowing 2, effects 1); body 0: effects: a linear value that another body shares"
         ),
         "{}",
         out.text
@@ -1505,7 +1530,7 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
     let out = cmd(&["check", "--json", "--proof-coverage", &path]);
     assert!(
         out.text.contains(
-            "\"unproved\":{\"body\":0,\"certificate\":\"effects\",\"kind\":\"outside\",\"reason\":\"an abort path that comes back to the normal path\"}"
+            "\"unproved\":{\"body\":0,\"certificate\":\"effects\",\"kind\":\"outside\",\"reason\":\"a linear value that another body shares\"}"
         ),
         "{}",
         out.text
@@ -1514,13 +1539,13 @@ fn proof_coverage_shows_a_body_outside_the_effects_proof() {
 
 #[test]
 fn require_proof_refuses_a_body_with_no_effects_proof_with_w0709() {
-    let dir = scratch("proof_require_effects", &[("stop.wf", STOP)]);
-    let path = format!("{dir}/stop.wf");
+    let dir = scratch("proof_require_effects", &[("share.wf", SHARE)]);
+    let path = format!("{dir}/share.wf");
     let out = cmd(&["check", "--require-proof", &path]);
     assert_eq!(out.code, 1, "{}", out.text);
     assert!(
         out.text.starts_with(
-            "error[W0709]: `run` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): its body is outside the effects proof (an abort path that comes back to the normal path)"
+            "error[W0709]: `run` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): its body is outside the effects proof (a linear value that another body shares)"
         ),
         "{}",
         out.text

@@ -43,12 +43,14 @@
 //! A body that the fragment does not cover gives the reason. The verified
 //! check proves nothing about it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::{FnFacts, NodeId, VarId, VarKind};
 use weft_verified::eff_embed::{EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig};
 
-use super::embed::{islands_with, Islands, Out};
+use super::embed::{islands_extra, Islands, Out};
+use super::frames::Dest;
+use super::nodes::{NodeKey, Phase, NORMAL};
 use super::Component;
 
 /// The effect with one `once` operation.
@@ -76,8 +78,11 @@ pub struct EffMirror {
     /// The block of the body.
     pub block: usize,
     /// The first mirror node of each fact node of the body (in the order
-    /// of [`EffMirrored::nodes`]).
+    /// of [`EffMirrored::nodes`]), in the block of its frame.
     pub first: Vec<usize>,
+    /// The block of each handled body whose clause can stop an abort
+    /// (a site): the body of a `handle` of the mirror.
+    pub handled: Vec<usize>,
 }
 
 /// Builds the effects mirror of each body of component `c`.
@@ -88,16 +93,27 @@ pub struct EffMirror {
 pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrored>, Out> {
     let f = &c.facts;
     let (abort, copy) = cut_nodes(c);
+    let sites = sites(p, c);
+    // The code after a `handle` whose clause stops an abort can run only
+    // after the abort: an edge from the `handle` to its `Landing` puts it
+    // in the island of the `handle`.
+    let extra: Vec<(usize, usize)> = sites.iter().map(|s| (s.main, s.landing)).collect();
     let Islands {
         entries,
         members,
         succs,
         has_pred,
-    } = islands_with(c, &|_, b| !flag(&abort, b) && !flag(&copy, b))?;
+    } = islands_extra(c, &|_, b| !flag(&abort, b) && !flag(&copy, b), &extra)?;
     let mut all: Vec<Vec<usize>> = vec![Vec::new(); f.nodes.len()];
     for &(a, b) in &f.cfg_edge {
         if let Some(s) = all.get_mut(a.index()) {
             s.push(b.index());
+        }
+    }
+    let mut keys: Vec<Option<NodeKey>> = vec![None; f.nodes.len()];
+    for (key, node) in c.emitted.table.iter() {
+        if let Some(x) = keys.get_mut(node.index()) {
+            *x = Some(*key);
         }
     }
     let cfg = Cfg {
@@ -106,6 +122,8 @@ pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrore
         stops: stops(p, c),
         abort,
         copy,
+        keys,
+        sites,
     };
     let ix = Index::new(f);
     let mut out = Vec::with_capacity(entries.len());
@@ -115,7 +133,12 @@ pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrore
             Err("an edge into the entry")
         } else {
             let clause = i > 0 && i > c.emitted.closure_entries.len();
-            one_body(f, &ix, (clause, &own_result(p, c, b)), &nodes, &cfg)
+            let body = Body {
+                id: b,
+                clause,
+                own: own_result(p, c, b),
+            };
+            one_body(p, f, &ix, &body, &nodes, &cfg)
         };
         out.push(EffMirrored {
             body: b,
@@ -127,6 +150,122 @@ pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrore
         });
     }
     Ok(out)
+}
+
+/// An island of the component: one body.
+struct Body {
+    /// The IR body.
+    id: weft_ir::BodyId,
+    /// The body is a clause body.
+    clause: bool,
+    /// The variables of the result of the body ([`own_result`]).
+    own: Vec<usize>,
+}
+
+/// A `handle` whose clause can stop an abort: an abort path to its handler
+/// comes back to the normal path at the `Landing` of the `handle`
+/// (`docs/plan/core-ir.md`, "Effects model: handlers that stop an abort as
+/// built"). The mirror gives its handled body a block of its own, which a
+/// `handle` of the mirror runs: the abort then unwinds only the frame of
+/// that block, and the code after the `handle` runs on.
+struct Site {
+    /// The handled body.
+    handled: weft_ir::BodyId,
+    /// The `Main` node of the `handle`.
+    main: usize,
+    /// The `Exit` node of the `handle`, if it exists.
+    exit: Option<usize>,
+    /// The `Landing` node of the `handle`.
+    landing: usize,
+    /// The first node of the handled body.
+    entry: Option<usize>,
+    /// The abort destination of the handler.
+    dest: u32,
+    /// The variables that the value of a clause binds on an abort path to
+    /// the handler (the `AbortValue` nodes).
+    abort_makes: Vec<usize>,
+    /// The variables of the result of the handled body ([`own_result`]).
+    result: Vec<usize>,
+}
+
+/// The `handle` sites of component `c` whose `Landing` node has a
+/// predecessor ([`Site`]).
+fn sites(p: &weft_ir::Program, c: &Component) -> Vec<Site> {
+    let f = &c.facts;
+    let mut has_pred = vec![false; f.nodes.len()];
+    for &(_, b) in &f.cfg_edge {
+        if let Some(x) = has_pred.get_mut(b.index()) {
+            *x = true;
+        }
+    }
+    let table = &c.emitted.table;
+    let mut out = Vec::new();
+    for (key, node) in table.iter() {
+        if key.phase != Phase::Landing || key.dest != NORMAL || !flag(&has_pred, node.index()) {
+            continue;
+        }
+        let term = p
+            .bodies
+            .get(key.body.index())
+            .and_then(|b| b.blocks.get(key.block.index()))
+            .map(|blk| &blk.term.kind);
+        let Some(weft_ir::TermKind::Handle { handler, .. }) = term else {
+            continue;
+        };
+        let Some(handled) = p.handlers.get(handler.index()).map(|d| d.handled) else {
+            continue;
+        };
+        let at = |phase| table.get(NodeKey { phase, ..*key }).map(NodeId::index);
+        let Some(main) = at(Phase::Main) else {
+            continue;
+        };
+        let dest = Dest::Handler {
+            handler: *handler,
+            value: true,
+        }
+        .id();
+        let value_nodes: BTreeSet<usize> = table
+            .iter()
+            .filter(|(k, _)| k.phase == Phase::AbortValue && k.dest == dest)
+            .map(|(_, n)| n.index())
+            .collect();
+        let empty: BTreeSet<(usize, usize)> = f
+            .empty_at
+            .iter()
+            .map(|&(v, n)| (v.index(), n.index()))
+            .collect();
+        let mut abort_makes: Vec<usize> = f
+            .rebound_at
+            .iter()
+            .filter(|&&(v, n)| {
+                value_nodes.contains(&n.index()) && !empty.contains(&(v.index(), n.index()))
+            })
+            .chain(
+                f.overwrites
+                    .iter()
+                    .filter(|&&(_, n)| value_nodes.contains(&n.index())),
+            )
+            .map(|&(v, _)| v.index())
+            .collect();
+        abort_makes.sort_unstable();
+        abort_makes.dedup();
+        let entry = p
+            .bodies
+            .get(handled.index())
+            .and_then(|h| table.first(handled, h.entry, NORMAL))
+            .map(NodeId::index);
+        out.push(Site {
+            handled,
+            main,
+            exit: at(Phase::Exit),
+            landing: node.index(),
+            entry,
+            dest,
+            abort_makes,
+            result: own_result(p, c, handled),
+        });
+    }
+    out
 }
 
 /// The variables of the result of body `b` (`_0`, [`VarKind::Result`]):
@@ -152,7 +291,7 @@ fn own_result(p: &weft_ir::Program, c: &Component, b: weft_ir::BodyId) -> Vec<us
 /// The edges of a component.
 struct Cfg {
     /// The successors of each node on the normal path: no edge into an
-    /// abort path.
+    /// abort path. An edge from each [`Site`] to its `Landing` is in it.
     succs: Vec<Vec<usize>>,
     /// All successors of each node.
     all: Vec<Vec<usize>>,
@@ -162,6 +301,10 @@ struct Cfg {
     abort: Vec<bool>,
     /// The nodes of the copies of a `multi` resume ([`cut_nodes`]).
     copy: Vec<bool>,
+    /// The key of each node.
+    keys: Vec<Option<NodeKey>>,
+    /// The `handle` sites whose clause can stop an abort.
+    sites: Vec<Site>,
 }
 
 /// The nodes of component `c` that the mirror leaves out, with the edges
@@ -170,9 +313,11 @@ struct Cfg {
 /// - the nodes of the abort paths: the nodes of an abort destination (not
 ///   [`super::nodes::NORMAL`]). The `A` capability of the stub call at a
 ///   node that can abort is the abort: the check of a `once` operation
-///   (each live linear value has an `on abort` handler) covers it. A body
-///   where an abort path comes back to the normal path (a local handler
-///   that stops the abort) is out;
+///   (each live linear value has an `on abort` handler) covers it. An
+///   abort path to a local handler whose clause stops the abort comes back
+///   to the normal path at the `Landing` of its `handle` ([`Site`]): the
+///   mirror runs the handled body in a block of its own, under a `handle`.
+///   A body where an abort path comes back to another node is out;
 /// - the nodes of the copies of a `multi` resume ([`super::nodes::Phase::Copy`]):
 ///   the code after a suspension point runs again. The `M` capability of
 ///   the stub call at the suspension point is the copy: the check of a
@@ -345,25 +490,296 @@ fn flag(flags: &[bool], p: usize) -> bool {
 struct Events {
     /// The node resumes the continuation of the clause.
     resume: bool,
-    /// The node passes up `A` (it can abort) and `M` (it can copy the frame).
-    ups: (bool, bool),
     /// The slots of the linear values that the node ends.
     ends: Vec<usize>,
     /// The slots of the linear values that the node makes live.
     makes: Vec<usize>,
 }
 
+/// A capability of a frame of the mirror.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Tok {
+    /// `A`: an abort that no handler of the body stops (the `once`
+    /// operation).
+    Once,
+    /// `M`: a copy of the frame (the `multi` operation).
+    Multi,
+    /// The handler of [`Site`] `s` of the component (an index into
+    /// [`Cfg::sites`]): an abort that its clause stops.
+    Local(usize),
+}
+
+impl Tok {
+    /// The effect of the mirror for the capability.
+    const fn eff(self) -> usize {
+        match self {
+            Self::Multi => EFF_MULTI,
+            Self::Once | Self::Local(_) => EFF_ONCE,
+        }
+    }
+}
+
+/// A frame of the mirror of a body: the body itself (the root), or the
+/// handled body of a [`Site`].
+struct Frame {
+    /// The site of a handled body, `None` for the root.
+    site: Option<usize>,
+    /// The frame of the `handle` of the site (the root: itself).
+    parent: usize,
+    /// The fact nodes of the frame, the entry first.
+    nodes: Vec<usize>,
+    /// The successors of each node in the frame (indices into `nodes`).
+    succ: Vec<Vec<usize>>,
+    /// The node returns to the `handle` (the end of the handled body).
+    returns: Vec<bool>,
+    /// The linear variables that the `handle` moves into the handled body,
+    /// in the order of their slots.
+    params: Vec<usize>,
+    /// The slot of each linear variable of the frame: `params` first.
+    slot_of: BTreeMap<usize, usize>,
+    /// The capabilities of the frame.
+    env: Vec<Tok>,
+}
+
+impl Frame {
+    /// The `on abort` flag of each slot.
+    fn on_abort(&self, f: &FnFacts) -> Vec<bool> {
+        let mut v = vec![false; self.slot_of.len()];
+        for (&var, &s) in &self.slot_of {
+            if let (Some(x), Some(i)) = (v.get_mut(s), f.vars.get(var)) {
+                *x = i.has_on_abort;
+            }
+        }
+        v
+    }
+
+    /// The effects of the capabilities.
+    fn effs(&self) -> Vec<usize> {
+        self.env.iter().map(|t| t.eff()).collect()
+    }
+}
+
+/// The frames of an island and the frame of each node of it.
+struct Frames {
+    /// The frames: the root first, then each frame after its parent.
+    list: Vec<Frame>,
+    /// The frame of each node of the island.
+    of: BTreeMap<usize, usize>,
+}
+
+impl Frames {
+    /// Frame `a` is frame `b` or a frame inside it.
+    fn inside(&self, mut a: usize, b: usize) -> bool {
+        loop {
+            if a == b {
+                return true;
+            }
+            match self.list.get(a) {
+                Some(fr) if a != 0 => a = fr.parent,
+                _ => return false,
+            }
+        }
+    }
+
+    /// The frame of node `n`.
+    fn at(&self, n: usize) -> Option<usize> {
+        self.of.get(&n).copied()
+    }
+}
+
+/// The frames of the island `nodes` of `body` (the entry first), with the
+/// sites `isl` of the island ([`Site`]).
+fn frames(
+    p: &weft_ir::Program,
+    body: &Body,
+    nodes: &[usize],
+    cfg: &Cfg,
+    isl: &[usize],
+) -> Result<Frames, Out> {
+    let site_of_body: BTreeMap<weft_ir::BodyId, usize> = isl
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &s)| cfg.sites.get(s).map(|x| (x.handled, i + 1)))
+        .collect();
+    let frame_of_body = |b0: weft_ir::BodyId| -> Result<usize, Out> {
+        let mut b = b0;
+        for _ in 0..=p.bodies.len() {
+            if b == body.id {
+                return Ok(0);
+            }
+            if let Some(&fi) = site_of_body.get(&b) {
+                return Ok(fi);
+            }
+            b = p
+                .bodies
+                .get(b.index())
+                .and_then(|x| x.parent)
+                .ok_or("a node out of its body")?;
+        }
+        Err("a node out of its body")
+    };
+    let frame_of_node = |n: usize| -> Result<usize, Out> {
+        match cfg.keys.get(n).copied().flatten() {
+            Some(k) => frame_of_body(k.body),
+            None => Ok(0),
+        }
+    };
+    let mut of: BTreeMap<usize, usize> = BTreeMap::new();
+    for &n in nodes {
+        of.insert(n, frame_of_node(n)?);
+    }
+    let mut list = vec![Frame {
+        site: None,
+        parent: 0,
+        nodes: Vec::new(),
+        succ: Vec::new(),
+        returns: Vec::new(),
+        params: Vec::new(),
+        slot_of: BTreeMap::new(),
+        env: Vec::new(),
+    }];
+    for &s in isl {
+        let site = cfg.sites.get(s).ok_or("a site out of range")?;
+        list.push(Frame {
+            site: Some(s),
+            parent: *of.get(&site.main).ok_or("a handle out of the body")?,
+            nodes: Vec::new(),
+            succ: Vec::new(),
+            returns: Vec::new(),
+            params: Vec::new(),
+            slot_of: BTreeMap::new(),
+            env: Vec::new(),
+        });
+    }
+    for &n in nodes {
+        if let Some(fr) = of.get(&n).and_then(|&fi| list.get_mut(fi)) {
+            fr.nodes.push(n);
+        }
+    }
+    // The entry of a handled body first.
+    for fr in list.iter_mut().skip(1) {
+        let entry = fr
+            .site
+            .and_then(|s| cfg.sites.get(s))
+            .and_then(|s| s.entry)
+            .ok_or("a handled body with no entry")?;
+        let at = fr
+            .nodes
+            .iter()
+            .position(|&n| n == entry)
+            .ok_or("a handled body with no entry")?;
+        fr.nodes.swap(0, at);
+    }
+    // The order: each frame after its parent.
+    let depth = |mut fi: usize| {
+        let mut d = 0usize;
+        while fi != 0 && d <= list.len() {
+            fi = list.get(fi).map_or(0, |fr| fr.parent);
+            d += 1;
+        }
+        d
+    };
+    if (1..list.len()).any(|fi| depth(fi) > list.len()) {
+        return Err("handled bodies in a cycle");
+    }
+    let mut order: Vec<usize> = (0..list.len()).collect();
+    order.sort_by_key(|&fi| depth(fi));
+    let new_index: BTreeMap<usize, usize> =
+        order.iter().enumerate().map(|(i, &fi)| (fi, i)).collect();
+    let mut sorted: Vec<Option<Frame>> = list.into_iter().map(Some).collect();
+    let mut list: Vec<Frame> = Vec::with_capacity(sorted.len());
+    for &fi in &order {
+        let mut fr = sorted
+            .get_mut(fi)
+            .and_then(Option::take)
+            .ok_or("a frame out of range")?;
+        fr.parent = new_index.get(&fr.parent).copied().unwrap_or(0);
+        list.push(fr);
+    }
+    for x in of.values_mut() {
+        *x = new_index.get(x).copied().unwrap_or(0);
+    }
+    let mut out = Frames { list, of };
+    // The successors in each frame. The `Main` node of a site goes on to
+    // its `Exit` and its `Landing`; the end of a handled body returns.
+    let child_main: BTreeMap<usize, usize> = (1..out.list.len())
+        .filter_map(|fi| {
+            let s = out.list.get(fi)?.site?;
+            Some((cfg.sites.get(s)?.main, s))
+        })
+        .collect();
+    for fi in 0..out.list.len() {
+        let Some(fr) = out.list.get(fi) else { continue };
+        let pos: BTreeMap<usize, usize> =
+            fr.nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+        let own_exit = fr.site.and_then(|s| cfg.sites.get(s)).and_then(|s| s.exit);
+        let mut succ = Vec::with_capacity(fr.nodes.len());
+        let mut returns = Vec::with_capacity(fr.nodes.len());
+        for &n in &fr.nodes {
+            let mut row = Vec::new();
+            let mut ret = false;
+            let main_of = child_main.get(&n).and_then(|&s| cfg.sites.get(s));
+            for &q in at(&cfg.succs, n) {
+                if !out.of.contains_key(&q) {
+                    return Err("an edge out of the body");
+                }
+                if let Some(&j) = pos.get(&q) {
+                    row.push(j);
+                } else if main_of.is_some_and(|s| s.entry == Some(q)) {
+                    // Into the handled body: the `handle` of the mirror.
+                } else if own_exit == Some(q) {
+                    ret = true;
+                } else {
+                    return Err("an edge between a handled body and its site");
+                }
+            }
+            if let Some(x) = main_of.and_then(|s| s.exit) {
+                if let Some(&j) = pos.get(&x) {
+                    row.push(j);
+                }
+            }
+            if ret && !row.is_empty() {
+                return Err("a node of a handled body that returns and goes on");
+            }
+            row.sort_unstable();
+            row.dedup();
+            succ.push(row);
+            returns.push(ret);
+        }
+        if let Some(fr) = out.list.get_mut(fi) {
+            fr.succ = succ;
+            fr.returns = returns;
+        }
+    }
+    Ok(out)
+}
+
 /// The mirror of one body with nodes `nodes` (the entry first).
+#[allow(clippy::too_many_lines)]
 fn one_body(
+    p: &weft_ir::Program,
     f: &FnFacts,
     ix: &Index,
-    (clause, own): (bool, &[usize]),
+    body: &Body,
     nodes: &[usize],
     cfg: &Cfg,
 ) -> Result<EffMirror, Out> {
-    let succs = cfg.succs.as_slice();
     let in_body: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
-    // The abort paths of the body end out of it.
+    // The sites of the island.
+    let isl: Vec<usize> = (0..cfg.sites.len())
+        .filter(|&s| {
+            cfg.sites
+                .get(s)
+                .is_some_and(|x| in_body.contains_key(&x.main))
+        })
+        .collect();
+    let landing_of = |r: usize| {
+        isl.iter()
+            .copied()
+            .find(|&s| cfg.sites.get(s).is_some_and(|x| x.landing == r))
+    };
+    // The abort paths of the body end out of it, or at the `Landing` of a
+    // site of the body.
     let mut work: Vec<usize> = nodes
         .iter()
         .flat_map(|&p| at(&cfg.all, p).iter().copied())
@@ -378,42 +794,128 @@ fn one_body(
         for &r in at(&cfg.all, q) {
             if flag(&cfg.abort, r) {
                 work.push(r);
-            } else if !flag(&cfg.copy, r) {
+            } else if !flag(&cfg.copy, r) && landing_of(r).is_none() {
                 return Err("an abort path that comes back to the normal path");
             }
         }
     }
-    // The linear variables (not the result of the body: a move into it
-    // gives the value to the caller, [`own_result`]) and their slots.
-    let mut slot_of: BTreeMap<usize, usize> = BTreeMap::new();
-    for &p in nodes {
-        for &v in at(&ix.rebound, p).iter().chain(at(&ix.overwrites, p)) {
+    let mut fs = frames(p, body, nodes, cfg, &isl)?;
+    let nf = fs.list.len();
+    let site = |fi: usize| {
+        fs.list
+            .get(fi)
+            .and_then(|fr| fr.site)
+            .and_then(|s| cfg.sites.get(s))
+    };
+    // The linear variables of each frame (not the result of the frame: a
+    // move into it gives the value to the caller or to the `handle`).
+    let mut home: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut own: Vec<Vec<usize>> = vec![Vec::new(); nf];
+    for fi in 0..nf {
+        let result: &[usize] = match site(fi) {
+            Some(s) => &s.result,
+            None => &body.own,
+        };
+        let mut vars: Vec<usize> = Vec::new();
+        for &n in fs.list.get(fi).map_or(&[][..], |fr| fr.nodes.as_slice()) {
+            vars.extend(at(&ix.rebound, n).iter().chain(at(&ix.overwrites, n)));
+        }
+        for c in 1..nf {
+            if fs.list.get(c).is_some_and(|fr| fr.parent == fi) {
+                vars.extend(site(c).map_or(&[][..], |s| s.abort_makes.as_slice()));
+            }
+        }
+        for v in vars {
             let Some(info) = f.vars.get(v) else {
                 return Err("a variable out of range");
             };
-            if info.linear && !own.contains(&v) {
-                if !info.generic.is_empty() {
-                    return Err("a linear value whose flags depend on a type parameter");
+            if !info.linear || result.contains(&v) {
+                continue;
+            }
+            if !info.generic.is_empty() {
+                return Err("a linear value whose flags depend on a type parameter");
+            }
+            match home.get(&v) {
+                Some(&h) if h != fi => return Err("a linear value of a handled body and its site"),
+                Some(_) => {}
+                None => {
+                    home.insert(v, fi);
+                    if let Some(o) = own.get_mut(fi) {
+                        o.push(v);
+                    }
                 }
-                let next = slot_of.len();
-                slot_of.entry(v).or_insert(next);
             }
         }
     }
-    // A linear value of a slot is local to the body: a clause that sets a
-    // variable of the body around it (a shared variable) is out.
+    // A linear value of a frame is local to it and to the handled bodies
+    // inside it: a clause that sets a variable of the body around it (a
+    // shared variable) is out. The value of a clause that stops an abort
+    // binds on the abort path (`AbortValue`).
+    let value_node = |n: usize| {
+        cfg.keys.get(n).copied().flatten().is_some_and(|k| {
+            k.phase == Phase::AbortValue
+                && isl
+                    .iter()
+                    .any(|&s| cfg.sites.get(s).is_some_and(|x| x.dest == k.dest))
+        })
+    };
     let outside = f
         .rebound_at
         .iter()
         .chain(&f.overwrites)
         .chain(&f.moved_at)
         .chain(&f.uses)
-        .any(|&(v, p)| slot_of.contains_key(&v.index()) && !in_body.contains_key(&p.index()));
+        .any(|&(v, n)| {
+            let (v, n) = (v.index(), n.index());
+            let Some(&h) = home.get(&v) else {
+                return false;
+            };
+            match fs.at(n) {
+                Some(fi) => !fs.inside(fi, h),
+                None => !value_node(n),
+            }
+        });
     if outside {
         return Err("a linear value that another body shares");
     }
+    // The slots: the values that a `handle` moves into the handled body
+    // first (a move of them in the handled body), then the values of the
+    // frame.
+    for fi in 0..nf {
+        let parent = fs.list.get(fi).map_or(0, |fr| fr.parent);
+        let mut params: Vec<usize> = Vec::new();
+        if fi > 0 {
+            let up: Vec<usize> = fs
+                .list
+                .get(parent)
+                .map(|fr| fr.slot_of.keys().copied().collect())
+                .unwrap_or_default();
+            for v in up {
+                let moved = f.moved_at.iter().any(|&(x, n)| {
+                    x.index() == v
+                        && fs.at(n.index()).is_some_and(|g| fs.inside(g, fi))
+                        && !at(&ix.rest, n.index()).contains(&v)
+                });
+                if moved {
+                    params.push(v);
+                }
+            }
+        }
+        let mut slot_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for &v in params
+            .iter()
+            .chain(own.get(fi).map_or(&[][..], Vec::as_slice))
+        {
+            let next = slot_of.len();
+            slot_of.entry(v).or_insert(next);
+        }
+        if let Some(fr) = fs.list.get_mut(fi) {
+            fr.params = params;
+            fr.slot_of = slot_of;
+        }
+    }
     // The continuation of a clause body: the continuation variable that
-    // the entry binds.
+    // the entry binds. It is a value of the root frame.
     let entry = *nodes.first().ok_or("a body with no nodes")?;
     let conts: Vec<usize> = at(&ix.rebound, entry)
         .iter()
@@ -424,73 +926,429 @@ fn one_body(
                 .is_some_and(|i| i.kind == VarKind::Continuation)
         })
         .collect();
-    let kvar = match (clause, conts.as_slice()) {
+    let kvar = match (body.clause, conts.as_slice()) {
         (false, []) => None,
         (true, [k]) => Some(*k),
         (true, []) => return Err("a clause with no continuation"),
         _ => return Err("a continuation outside a clause, or two"),
     };
     let once = kvar.is_some_and(|k| f.vars.get(k).is_some_and(|i| i.once));
-    // Each fact node of the body, and the checks of the fragment.
-    // The nodes where a task can drop a linear value with no `on abort`
-    // ([`task_moves`]).
-    let mut cancels = vec![false; nodes.len()];
-    for (i, &p) in nodes.iter().enumerate() {
-        if task_moves(f, ix, p)? {
-            if let Some(x) = cancels.get_mut(i) {
-                *x = true;
-            }
+    // The capabilities that each node passes up, and the checks of the
+    // fragment.
+    let mut ups: BTreeMap<usize, BTreeSet<Tok>> = BTreeMap::new();
+    let mut cancels: BTreeSet<usize> = BTreeSet::new();
+    for &n in nodes {
+        let fi = fs.at(n).ok_or("a node out of the body")?;
+        let slot_of = &fs.list.get(fi).ok_or("a frame out of range")?.slot_of;
+        let cancel = task_moves(f, ix, n)?;
+        if cancel {
+            cancels.insert(n);
         }
-        for &v in at(&ix.uses, p) {
+        for &v in at(&ix.uses, n) {
             let cont = f
                 .vars
                 .get(v)
                 .is_some_and(|i| i.kind == VarKind::Continuation);
-            if cont && (Some(v) != kvar || !flag(&ix.resumes, p)) {
+            if cont && (Some(v) != kvar || !flag(&ix.resumes, n)) {
                 return Err("a continuation that is not resumed by its clause");
             }
-        }
-        if at(&ix.unwound, p).iter().any(|v| slot_of.contains_key(v)) {
-            return Err("an abort path that ends a linear value");
-        }
-        let suspends = flag(&ix.may_abort, p) || flag(&ix.multi, p) || flag(&ix.resumes, p);
-        if suspends
-            && at(&ix.spared, p)
-                .iter()
-                .any(|v| slot_of.contains_key(v) || Some(*v) == kvar)
-        {
-            return Err("a value that a local handler spares");
-        }
-    }
-    let live = live_linear(ix, nodes, succs, &slot_of);
-    let kstate = kvar.map(|k| cont_state(ix, nodes, succs, k));
-    // The capabilities of the body.
-    let mut env: Vec<usize> = Vec::new();
-    if nodes.iter().any(|&p| flag(&ix.may_abort, p)) || cancels.contains(&true) {
-        env.push(EFF_ONCE);
-    }
-    if nodes.iter().any(|&p| flag(&ix.multi, p)) {
-        env.push(EFF_MULTI);
-    }
-    let cap_of = |e: usize| env.iter().position(|&x| x == e);
-    let nslots = slot_of.len();
-    let on_abort: Vec<bool> = {
-        let mut v = vec![false; nslots];
-        for (&var, &s) in &slot_of {
-            if let (Some(x), Some(i)) = (v.get_mut(s), f.vars.get(var)) {
-                *x = i.has_on_abort;
+            if cont && fi != 0 {
+                return Err("a resume in a handled body");
             }
         }
-        v
-    };
+        if at(&ix.unwound, n).iter().any(|v| slot_of.contains_key(v)) {
+            return Err("an abort path that ends a linear value");
+        }
+        // The destinations of the aborts at the node (`may_abort`): a
+        // local handler of a site around the node, or `A`.
+        let mut toks: BTreeSet<Tok> = BTreeSet::new();
+        let mut aborts = false;
+        for &q in at(&cfg.all, n) {
+            if !flag(&ix.may_abort, n) || !flag(&cfg.abort, q) {
+                continue;
+            }
+            aborts = true;
+            let d = cfg.keys.get(q).copied().flatten().map(|k| k.dest);
+            let mut g = fi;
+            let mut local = None;
+            while g != 0 {
+                let Some(fr) = fs.list.get(g) else { break };
+                if let Some(s) = fr.site {
+                    if cfg.sites.get(s).map(|x| x.dest) == d {
+                        local = Some(s);
+                        break;
+                    }
+                }
+                g = fr.parent;
+            }
+            toks.insert(local.map_or(Tok::Once, Tok::Local));
+        }
+        if (flag(&ix.may_abort, n) && !aborts) || cancel {
+            toks.insert(Tok::Once);
+        }
+        if flag(&ix.multi, n) {
+            toks.insert(Tok::Multi);
+        }
+        // A value that a local handler spares: the checker does not count
+        // it at the node, so the mirror must not either.
+        let outer = toks.contains(&Tok::Once) || toks.contains(&Tok::Multi);
+        let suspends = !toks.is_empty() || flag(&ix.resumes, n);
+        for &v in at(&ix.spared, n) {
+            let here = slot_of.contains_key(&v) || (fi == 0 && Some(v) == kvar);
+            let above = home.get(&v).is_some_and(|&h| h != fi) || (fi != 0 && Some(v) == kvar);
+            if suspends && here || outer && above {
+                return Err("a value that a local handler spares");
+            }
+        }
+        ups.insert(n, toks);
+    }
+    // The capabilities of each frame: the root has `A` and `M` as its
+    // nodes need them; a handled body has the capabilities of its site
+    // that a node inside it passes up, then its own handler.
+    let root_env: Vec<Tok> = [Tok::Once, Tok::Multi]
+        .into_iter()
+        .filter(|t| ups.values().any(|u| u.contains(t)))
+        .collect();
+    if let Some(fr) = fs.list.get_mut(0) {
+        fr.env = root_env;
+    }
+    for fi in 1..nf {
+        let (parent, s) = match fs.list.get(fi) {
+            Some(Frame {
+                parent,
+                site: Some(s),
+                ..
+            }) => (*parent, *s),
+            _ => return Err("a frame out of range"),
+        };
+        let need: BTreeSet<Tok> = ups
+            .iter()
+            .filter(|(&n, _)| fs.at(n).is_some_and(|g| fs.inside(g, fi)))
+            .flat_map(|(_, u)| u.iter().copied())
+            .filter(|t| match t {
+                Tok::Local(x) => fs
+                    .list
+                    .iter()
+                    .enumerate()
+                    .any(|(g, fr)| fr.site == Some(*x) && g != fi && fs.inside(fi, g)),
+                Tok::Once | Tok::Multi => true,
+            })
+            .collect();
+        let penv = fs
+            .list
+            .get(parent)
+            .map(|fr| fr.env.clone())
+            .unwrap_or_default();
+        if need.iter().any(|t| !penv.contains(t)) {
+            return Err("an effect of a handled body out of the row of its site");
+        }
+        let mut env: Vec<Tok> = penv.into_iter().filter(|t| need.contains(t)).collect();
+        env.push(Tok::Local(s));
+        if let Some(fr) = fs.list.get_mut(fi) {
+            fr.env = env;
+        }
+    }
+    let (lives, extras): (Vec<_>, Vec<_>) = (0..nf).map(|fi| frame_flow(ix, &fs, fi, cfg)).unzip();
+    // A value of the site that the handled body takes stays in the frame of
+    // the site until the move: an abort that a clause stops before the move
+    // leaves it live after the `handle`. The mirror moves it at the
+    // `handle`, so it would unwind it: the body is out.
+    kept_by_stop(ix, &fs, &ups, &lives, cfg)?;
+    // The blocks: the body, then a `handle` block and a body block for
+    // each handled body.
     let mut b = Builder::new();
     let body_block = b.reserve();
+    let mut hblocks: Vec<(usize, usize)> = vec![(body_block, body_block); nf];
+    for x in hblocks.iter_mut().skip(1) {
+        *x = (b.reserve(), b.reserve());
+    }
+    let mut first = vec![0usize; nodes.len()];
+    for fi in 0..nf {
+        let fr = fs.list.get(fi).ok_or("a frame out of range")?;
+        let built = build_frame(
+            f,
+            ix,
+            &fs,
+            fi,
+            &ups,
+            &cancels,
+            kvar,
+            once,
+            cfg,
+            (&lives, &extras),
+            &hblocks,
+            &mut b,
+        )?;
+        for (j, &n) in fr.nodes.iter().enumerate() {
+            if let (Some(&i), Some(&m)) = (in_body.get(&n), built.first.get(j)) {
+                if let Some(x) = first.get_mut(i) {
+                    *x = m;
+                }
+            }
+        }
+        let effs = fr.effs();
+        let lins: Vec<bool> = {
+            let oa = fr.on_abort(f);
+            (0..fr.params.len())
+                .map(|s| oa.get(s).copied().unwrap_or(false))
+                .collect()
+        };
+        let (wb, bb) = hblocks.get(fi).copied().ok_or("a frame out of range")?;
+        if fi == 0 {
+            let kmode = kvar.map(|_| !once);
+            b.set(
+                bb,
+                EffBlock {
+                    sig: EffSig {
+                        caps: effs,
+                        rets: Vec::new(),
+                        kmode,
+                        lins: Vec::new(),
+                    },
+                    nslots: fr.slot_of.len(),
+                    nodes: built.nodes,
+                },
+            );
+            continue;
+        }
+        b.set(
+            bb,
+            EffBlock {
+                sig: EffSig {
+                    caps: effs.clone(),
+                    rets: Vec::new(),
+                    kmode: None,
+                    lins: lins.clone(),
+                },
+                nslots: fr.slot_of.len(),
+                nodes: built.nodes,
+            },
+        );
+        // The `handle` block: it takes the moved values and handles the
+        // operation of the handler (its clause resumes, or a cancel stops
+        // it) around the body block.
+        let site_effs: Vec<usize> = effs
+            .get(..effs.len().saturating_sub(1))
+            .unwrap_or(&[])
+            .to_vec();
+        let clause = b.resume_stub(&site_effs);
+        let ann = |live: bool| EffAnn {
+            env: site_effs.clone(),
+            lin: lins.iter().map(|&oa| live.then_some(oa)).collect(),
+            k: false,
+        };
+        b.set(
+            wb,
+            EffBlock {
+                sig: EffSig {
+                    caps: site_effs.clone(),
+                    rets: Vec::new(),
+                    kmode: None,
+                    lins: lins.clone(),
+                },
+                nslots: lins.len(),
+                nodes: vec![
+                    EffNode {
+                        instr: EffInstr::Handle {
+                            eff: EFF_ONCE,
+                            clauses: vec![clause],
+                            body: bb,
+                            moves: (0..lins.len()).collect(),
+                        },
+                        succ: vec![1],
+                        ann: ann(true),
+                    },
+                    EffNode {
+                        instr: EffInstr::Return,
+                        succ: Vec::new(),
+                        ann: ann(false),
+                    },
+                ],
+            },
+        );
+    }
+    let env = fs.list.first().map(Frame::effs).unwrap_or_default();
+    let kmode = kvar.map(|_| !once);
+    let main = b.harness(&env, body_block, kmode);
+    let handled = hblocks.iter().skip(1).map(|&(_, bb)| bb).collect();
+    Ok(EffMirror {
+        prog: b.finish(main),
+        block: body_block,
+        first,
+        handled,
+    })
+}
+
+/// Checks that no value that a `handle` moves into its handled body
+/// (`params`) is live at a node inside the handled body where the clause
+/// of a [`Site`] around it can stop an abort, before the move. For each
+/// such node, the check looks at each frame from the frame of the node up
+/// to the frame of the site: before the node (or before the `handle` that
+/// leads to it), the values that the frame took from its site and that
+/// the node does not end.
+fn kept_by_stop(
+    ix: &Index,
+    fs: &Frames,
+    ups: &BTreeMap<usize, BTreeSet<Tok>>,
+    lives: &[FrameLive],
+    cfg: &Cfg,
+) -> Result<(), Out> {
+    let pos = |fi: usize, n: usize| {
+        fs.list
+            .get(fi)
+            .and_then(|fr| fr.nodes.iter().position(|&m| m == n))
+    };
+    for (&n, toks) in ups {
+        for t in toks {
+            let Tok::Local(s) = *t else { continue };
+            let Some(mut y) = fs.at(n) else { continue };
+            let mut m = n;
+            // The frame that the loop comes from: its `handle` moves its
+            // `params` at `m`.
+            let mut from: Option<usize> = None;
+            while let Some(fr) = fs.list.get(y) {
+                let taken = from
+                    .and_then(|c| fs.list.get(c))
+                    .map_or(&[][..], |ch| ch.params.as_slice());
+                if let Some(i) = pos(y, m) {
+                    let row = lives.get(y).and_then(|l| l.get(i));
+                    for (j, v) in fr.params.iter().enumerate() {
+                        let live = row.and_then(|r| r.get(j)).copied().unwrap_or(false);
+                        let ends =
+                            m == n && at(&ix.moved, n).contains(v) && !at(&ix.rest, n).contains(v);
+                        if live && !ends && !taken.contains(v) {
+                            return Err("a value of the site that a stopped abort keeps");
+                        }
+                    }
+                }
+                if fr.site == Some(s) || y == 0 {
+                    break;
+                }
+                m = fr.site.and_then(|x| cfg.sites.get(x)).map_or(m, |x| x.main);
+                from = Some(y);
+                y = fr.parent;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The live slots before each node of frame `fi` of `fs`
+/// ([`live_frame`]), and the variables that each node binds also on an
+/// abort path that comes back to it (the `Landing` of a [`Site`]).
+fn frame_flow(ix: &Index, fs: &Frames, fi: usize, cfg: &Cfg) -> (FrameLive, FrameExtra) {
+    let Some(fr) = fs.list.get(fi) else {
+        return (Vec::new(), Vec::new());
+    };
+    let children: BTreeMap<usize, usize> = (1..fs.list.len())
+        .filter_map(|c| {
+            let ch = fs.list.get(c)?;
+            if ch.parent != fi {
+                return None;
+            }
+            Some((cfg.sites.get(ch.site?)?.main, c))
+        })
+        .collect();
+    // The values that each node moves into a handled body, and the values
+    // that the clause value of an abort binds at a `Landing`.
+    let mut gone: Vec<Vec<usize>> = vec![Vec::new(); fr.nodes.len()];
+    let mut extra: Vec<Vec<usize>> = vec![Vec::new(); fr.nodes.len()];
+    for (i, &n) in fr.nodes.iter().enumerate() {
+        if let Some(ch) = children.get(&n).and_then(|&c| fs.list.get(c)) {
+            if let Some(g) = gone.get_mut(i) {
+                *g = ch
+                    .params
+                    .iter()
+                    .filter_map(|v| fr.slot_of.get(v).copied())
+                    .collect();
+            }
+        }
+        for c in 1..fs.list.len() {
+            let Some(s) = fs
+                .list
+                .get(c)
+                .and_then(|ch| ch.site)
+                .and_then(|s| cfg.sites.get(s))
+            else {
+                continue;
+            };
+            if s.landing == n && fs.list.get(c).is_some_and(|ch| ch.parent == fi) {
+                if let Some(x) = extra.get_mut(i) {
+                    x.extend(s.abort_makes.iter().copied());
+                }
+            }
+        }
+    }
+    (live_frame(ix, fr, fi != 0, &gone, &extra), extra)
+}
+
+/// The mirror nodes of a frame, and the first mirror node of each of its
+/// fact nodes.
+struct Built {
+    /// The nodes.
+    nodes: Vec<EffNode>,
+    /// The first mirror node of each fact node of the frame.
+    first: Vec<usize>,
+}
+
+/// The mirror nodes of frame `fi` of `fs`. `hblocks` has the `handle`
+/// block and the body block of each frame.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn build_frame(
+    f: &FnFacts,
+    ix: &Index,
+    fs: &Frames,
+    fi: usize,
+    ups: &BTreeMap<usize, BTreeSet<Tok>>,
+    cancels: &BTreeSet<usize>,
+    kvar: Option<usize>,
+    once: bool,
+    cfg: &Cfg,
+    (lives, extras): (&[FrameLive], &[FrameExtra]),
+    hblocks: &[(usize, usize)],
+    b: &mut Builder,
+) -> Result<Built, Out> {
+    let fr = fs.list.get(fi).ok_or("a frame out of range")?;
+    let kvar = if fi == 0 { kvar } else { None };
+    let nslots = fr.slot_of.len();
+    let on_abort = fr.on_abort(f);
+    let effs = fr.effs();
+    let cap_of = |t: Tok| fr.env.iter().position(|&x| x == t);
+    // The handled bodies whose `handle` is at a node of the frame.
+    let children: BTreeMap<usize, usize> = (1..fs.list.len())
+        .filter_map(|c| {
+            let ch = fs.list.get(c)?;
+            if ch.parent != fi {
+                return None;
+            }
+            Some((cfg.sites.get(ch.site?)?.main, c))
+        })
+        .collect();
+    let live = lives.get(fi).ok_or("a frame out of range")?;
+    let extra = extras.get(fi).ok_or("a frame out of range")?;
+    let kstate = kvar.map(|k| cont_state(ix, fr, k));
     let mut mnodes: Vec<EffNode> = Vec::new();
-    let mut first = Vec::with_capacity(nodes.len());
-    // The chains, in the order of the fact nodes. A chain's last node gets
-    // its successors after all chains exist.
+    // A handled body starts with a node that does nothing: its entry
+    // state has the moved values.
+    if fi != 0 {
+        let instr = b.call_stub(&[], &[], &on_abort, &cap_of, false)?;
+        mnodes.push(EffNode {
+            instr,
+            succ: vec![1],
+            ann: EffAnn {
+                env: effs.clone(),
+                lin: (0..nslots)
+                    .map(|s| {
+                        (s < fr.params.len()).then(|| on_abort.get(s).copied().unwrap_or(false))
+                    })
+                    .collect(),
+                k: false,
+            },
+        });
+    }
+    let mut first = Vec::with_capacity(fr.nodes.len());
     let mut lasts: Vec<(usize, usize)> = Vec::new();
-    for (i, &p) in nodes.iter().enumerate() {
+    for (i, &n) in fr.nodes.iter().enumerate() {
         let lin_here: Vec<Option<bool>> = (0..nslots)
             .map(|s| {
                 live.get(i)
@@ -504,20 +1362,26 @@ fn one_body(
         let k_here = kstate
             .as_ref()
             .is_some_and(|ks| ks.get(i).copied().unwrap_or(false));
-        let ev = events(ix, p, kvar, &slot_of, &lin_here);
+        let ev = events(
+            ix,
+            n,
+            kvar,
+            &fr.slot_of,
+            &lin_here,
+            extra.get(i).map_or(&[][..], Vec::as_slice),
+        );
         let mut ann = EffAnn {
-            env: env.clone(),
+            env: effs.clone(),
             lin: lin_here,
             k: k_here,
         };
         first.push(mnodes.len());
         let mut chain: Vec<EffInstr> = Vec::new();
-        let cancel = cancels.get(i).copied().unwrap_or(false);
-        let ups: Vec<usize> = [(ev.ups.0 || cancel, EFF_ONCE), (ev.ups.1, EFF_MULTI)]
-            .iter()
-            .filter(|&&(on, _)| on)
-            .map(|&(_, e)| e)
-            .collect();
+        let cancel = cancels.contains(&n);
+        let toks: Vec<Tok> = ups
+            .get(&n)
+            .map(|u| u.iter().copied().collect())
+            .unwrap_or_default();
         if ev.resume && cancel {
             return Err("a resume that starts a task");
         }
@@ -526,11 +1390,11 @@ fn one_body(
                 chain.push(b.call_stub(&[], &ev.ends, &on_abort, &cap_of, false)?);
             }
             chain.push(EffInstr::Resume);
-            if ev.ups.0 && !env.contains(&EFF_ONCE) || ev.ups.1 && !env.contains(&EFF_MULTI) {
+            if toks.iter().any(|&t| cap_of(t).is_none()) {
                 return Err("a resume that passes up an effect out of the row");
             }
-        } else if !ups.is_empty() || !ev.ends.is_empty() {
-            chain.push(b.call_stub(&ups, &ev.ends, &on_abort, &cap_of, cancel)?);
+        } else if !toks.is_empty() || !ev.ends.is_empty() {
+            chain.push(b.call_stub(&toks, &ev.ends, &on_abort, &cap_of, cancel)?);
         }
         for &s in &ev.makes {
             let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
@@ -539,9 +1403,34 @@ fn one_body(
                 on_abort: oa,
             });
         }
-        let exit = at(succs, p).is_empty();
+        if let Some(&c) = children.get(&n) {
+            let ch = fs.list.get(c).ok_or("a frame out of range")?;
+            let (wb, _) = hblocks.get(c).copied().ok_or("a frame out of range")?;
+            let caps = ch
+                .env
+                .iter()
+                .take(ch.env.len().saturating_sub(1))
+                .map(|&t| cap_of(t).ok_or("an effect out of the row"))
+                .collect::<Result<_, _>>()?;
+            let moves = ch
+                .params
+                .iter()
+                .map(|v| fr.slot_of.get(v).copied().ok_or("a slot out of range"))
+                .collect::<Result<_, _>>()?;
+            chain.push(EffInstr::Call {
+                block: wb,
+                caps,
+                moves,
+            });
+        }
+        let exit = fr.succ.get(i).is_none_or(Vec::is_empty);
+        let returns = fr.returns.get(i).copied().unwrap_or(false);
         // A node with only abort successors (it always aborts) stops too.
-        let stop = exit && (flag(&cfg.stops, p) || !at(&cfg.all, p).is_empty());
+        // In a handled body, only the end of the body returns: a node with
+        // no successor (such as the rest of an operation whose clause never
+        // resumes) stops.
+        let stop =
+            exit && !returns && (fi != 0 || flag(&cfg.stops, n) || !at(&cfg.all, n).is_empty());
         if exit && !stop {
             chain.push(EffInstr::Return);
         }
@@ -563,42 +1452,27 @@ fn one_body(
         if stop {
             // The loop: the last node of the chain goes to itself.
             let last = mnodes.len() - 1;
-            if let Some(n) = mnodes.get_mut(last) {
-                n.succ = vec![last];
+            if let Some(m) = mnodes.get_mut(last) {
+                m.succ = vec![last];
             }
         } else if !exit {
-            lasts.push((mnodes.len() - 1, p));
+            lasts.push((mnodes.len() - 1, i));
         }
     }
-    for (last, p) in lasts {
-        let mut succ = Vec::new();
-        for q in at(succs, p) {
-            let i = in_body.get(q).ok_or("an edge out of the body")?;
-            succ.push(*first.get(*i).ok_or("a node out of range")?);
-        }
-        if let Some(n) = mnodes.get_mut(last) {
-            n.succ = succ;
+    for (last, i) in lasts {
+        let succ: Vec<usize> = fr
+            .succ
+            .get(i)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|&j| first.get(j).copied().ok_or("a node out of range"))
+            .collect::<Result<_, _>>()?;
+        if let Some(m) = mnodes.get_mut(last) {
+            m.succ = succ;
         }
     }
-    let kmode = kvar.map(|_| !once);
-    let sig = EffSig {
-        caps: env.clone(),
-        rets: Vec::new(),
-        kmode,
-        lins: Vec::new(),
-    };
-    b.set(
-        body_block,
-        EffBlock {
-            sig,
-            nslots,
-            nodes: mnodes,
-        },
-    );
-    let main = b.harness(&env, body_block, kmode);
-    Ok(EffMirror {
-        prog: b.finish(main),
-        block: body_block,
+    Ok(Built {
+        nodes: mnodes,
         first,
     })
 }
@@ -639,13 +1513,16 @@ fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
     }
 }
 
-/// What fact node `p` does. `lin` is the state before it.
+/// What fact node `p` does. `lin` is the state before it. `extra`: the
+/// variables that the node binds also on an abort path that comes back to
+/// it (the `Landing` of a [`Site`]).
 fn events(
     ix: &Index,
     p: usize,
     kvar: Option<usize>,
     slot_of: &BTreeMap<usize, usize>,
     lin: &[Option<bool>],
+    extra: &[usize],
 ) -> Events {
     let live = |s: usize| lin.get(s).copied().flatten().is_some();
     // A live value whose scope ends at `p` is dropped there (`unconsumed`
@@ -664,6 +1541,7 @@ fn events(
         .iter()
         .filter(|v| !at(&ix.empty, p).contains(v))
         .chain(at(&ix.overwrites, p))
+        .chain(extra)
         .filter_map(|v| slot_of.get(v).copied())
         .collect();
     makes.sort_unstable();
@@ -671,7 +1549,6 @@ fn events(
     let resume = kvar.is_some_and(|k| at(&ix.uses, p).contains(&k)) && flag(&ix.resumes, p);
     Events {
         resume,
-        ups: (flag(&ix.may_abort, p), flag(&ix.multi, p)),
         ends,
         makes,
     }
@@ -693,7 +1570,7 @@ fn post(a: &EffAnn, i: &EffInstr, once: bool) -> EffAnn {
                 *x = None;
             }
         }
-        EffInstr::Call { moves, .. } => {
+        EffInstr::Call { moves, .. } | EffInstr::Handle { moves, .. } => {
             for &m in moves {
                 if let Some(x) = lin.get_mut(m) {
                     *x = None;
@@ -705,7 +1582,7 @@ fn post(a: &EffAnn, i: &EffInstr, once: bool) -> EffAnn {
                 k = false;
             }
         }
-        EffInstr::Handle { .. } | EffInstr::Perform { .. } | EffInstr::Return => {}
+        EffInstr::Perform { .. } | EffInstr::Return => {}
     }
     EffAnn {
         env: a.env.clone(),
@@ -714,35 +1591,47 @@ fn post(a: &EffAnn, i: &EffInstr, once: bool) -> EffAnn {
     }
 }
 
-/// `live_linear` of the spec for the slots of a body: for each node of the
-/// body (in the order of `nodes`), the slots that are live before it.
-fn live_linear(
+/// `live_linear` of the spec for the slots of frame `fr`: for each node of
+/// the frame (in the order of its nodes), the slots that are live before
+/// it. With `seed`, the moved values (`params`) are live at the entry.
+/// `gone`: the slots that a node moves into a handled body. `extra`: the
+/// variables that a node binds also on an abort path that comes back to it.
+fn live_frame(
     ix: &Index,
-    nodes: &[usize],
-    succs: &[Vec<usize>],
-    slot_of: &BTreeMap<usize, usize>,
+    fr: &Frame,
+    seed: bool,
+    gone: &[Vec<usize>],
+    extra: &[Vec<usize>],
 ) -> Vec<Vec<bool>> {
-    let pos: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
-    let ns = slot_of.len();
-    let mut live = vec![vec![false; ns]; nodes.len()];
-    let mut work: Vec<usize> = (0..nodes.len()).collect();
+    let ns = fr.slot_of.len();
+    let mut live = vec![vec![false; ns]; fr.nodes.len()];
+    if seed {
+        if let Some(row) = live.first_mut() {
+            for (s, x) in row.iter_mut().enumerate() {
+                *x = s < fr.params.len();
+            }
+        }
+    }
+    let mut work: Vec<usize> = (0..fr.nodes.len()).collect();
     while let Some(i) = work.pop() {
-        let Some(&p) = nodes.get(i) else { continue };
+        let Some(&p) = fr.nodes.get(i) else { continue };
         // The slots that are live after `p`.
         let mut out = vec![false; ns];
-        for (&v, &s) in slot_of {
+        let ex = extra.get(i).map_or(&[][..], Vec::as_slice);
+        let gn = gone.get(i).map_or(&[][..], Vec::as_slice);
+        for (&v, &s) in &fr.slot_of {
             let made = (at(&ix.rebound, p).contains(&v) && !at(&ix.empty, p).contains(&v))
-                || at(&ix.overwrites, p).contains(&v);
+                || at(&ix.overwrites, p).contains(&v)
+                || ex.contains(&v);
             let ends = at(&ix.moved, p).contains(&v) && !at(&ix.rest, p).contains(&v);
             let kept = live.get(i).and_then(|r| r.get(s)).copied().unwrap_or(false)
                 && !ends
                 && !at(&ix.unwound, p).contains(&v);
             if let Some(x) = out.get_mut(s) {
-                *x = made || kept;
+                *x = (made || kept) && !gn.contains(&s);
             }
         }
-        for q in at(succs, p) {
-            let Some(&j) = pos.get(q) else { continue };
+        for &j in fr.succ.get(i).map_or(&[][..], Vec::as_slice) {
             let Some(row) = live.get_mut(j) else { continue };
             let mut grew = false;
             for (x, &o) in row.iter_mut().zip(&out) {
@@ -759,10 +1648,11 @@ fn live_linear(
     live
 }
 
-/// The flag `k` before each node of the body: the continuation `k` is
+/// The flag `k` before each node of frame `fr`: the continuation `k` is
 /// live (`live_in`) and not moved (`moved`).
-fn cont_state(ix: &Index, nodes: &[usize], succs: &[Vec<usize>], k: usize) -> Vec<bool> {
-    let pos: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+fn cont_state(ix: &Index, fr: &Frame, k: usize) -> Vec<bool> {
+    let nodes = &fr.nodes;
+    let succ = |i: usize| fr.succ.get(i).map_or(&[][..], Vec::as_slice);
     let n = nodes.len();
     // `moved(k, P)`: forward from each move.
     let mut moved = vec![false; n];
@@ -777,9 +1667,7 @@ fn cont_state(ix: &Index, nodes: &[usize], succs: &[Vec<usize>], k: usize) -> Ve
         if std::mem::replace(&mut seen[i], true) {
             continue;
         }
-        let p = nodes[i];
-        for q in at(succs, p) {
-            let Some(&j) = pos.get(q) else { continue };
+        for &j in succ(i) {
             if !moved[j] {
                 moved[j] = true;
             }
@@ -790,11 +1678,9 @@ fn cont_state(ix: &Index, nodes: &[usize], succs: &[Vec<usize>], k: usize) -> Ve
     }
     // `live_in(k, P)`: backward from each use.
     let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, &p) in nodes.iter().enumerate() {
-        for q in at(succs, p) {
-            if let Some(&j) = pos.get(q) {
-                preds[j].push(i);
-            }
+    for i in 0..n {
+        for &j in succ(i) {
+            preds[j].push(i);
         }
     }
     let mut live = vec![false; n];
@@ -816,24 +1702,32 @@ fn cont_state(ix: &Index, nodes: &[usize], succs: &[Vec<usize>], k: usize) -> Ve
     // A node that binds `k` (the entry) has it when a successor needs it:
     // the binding is the parameter of the clause.
     let binds: Vec<bool> = (0..n)
-        .map(|i| {
-            at(&ix.rebound, nodes[i]).contains(&k)
-                && at(succs, nodes[i])
-                    .iter()
-                    .any(|q| pos.get(q).is_some_and(|&j| live[j]))
-        })
+        .map(|i| at(&ix.rebound, nodes[i]).contains(&k) && succ(i).iter().any(|&j| live[j]))
         .collect();
     (0..n).map(|i| (live[i] || binds[i]) && !moved[i]).collect()
 }
 
+/// The key of a stub: the capabilities, the flags of the linear parameters,
+/// the cancel and the capabilities that it performs.
+type StubKey = (Vec<usize>, Vec<bool>, bool, Vec<usize>);
+
+/// For each node of a frame, the live slots before the node.
+type FrameLive = Vec<Vec<bool>>;
+
+/// For each node of a frame, the variables that the node binds also on an
+/// abort path that comes back to it.
+type FrameExtra = Vec<Vec<usize>>;
+
 /// Builds the blocks of a mirror program.
 struct Builder {
     blocks: Vec<Option<EffBlock>>,
-    /// The stub of each signature: the capabilities and the flags of the
-    /// linear parameters.
-    stubs: BTreeMap<(Vec<usize>, Vec<bool>, bool), usize>,
+    /// The stub of each signature: the capabilities, the flags of the
+    /// linear parameters, the cancel and the capabilities that it performs.
+    stubs: BTreeMap<StubKey, usize>,
     /// The clause stub of each handle site: its capabilities and its mode.
     clause_stubs: BTreeMap<(Vec<usize>, bool), usize>,
+    /// The clause stub of the handler of each [`Site`]: its capabilities.
+    resume_stubs: BTreeMap<Vec<usize>, usize>,
 }
 
 impl Builder {
@@ -842,6 +1736,7 @@ impl Builder {
             blocks: Vec::new(),
             stubs: BTreeMap::new(),
             clause_stubs: BTreeMap::new(),
+            resume_stubs: BTreeMap::new(),
         }
     }
 
@@ -861,38 +1756,83 @@ impl Builder {
         self.blocks.len() - 1
     }
 
-    /// A call of the stub that passes up the effects `ups` and takes the
-    /// linear values in `slots`. With `cancel`, the stub aborts before it
-    /// consumes them ([`stub`]).
+    /// A call of the stub that passes up the capabilities `ups` and takes
+    /// the linear values in `slots`. With `cancel`, the stub aborts before
+    /// it consumes them. The stub performs the operation of each local
+    /// handler of `ups` ([`Tok::Local`]) after it consumes them ([`stub`]).
     fn call_stub(
         &mut self,
-        ups: &[usize],
+        ups: &[Tok],
         slots: &[usize],
         on_abort: &[bool],
-        cap_of: &dyn Fn(usize) -> Option<usize>,
+        cap_of: &dyn Fn(Tok) -> Option<usize>,
         cancel: bool,
     ) -> Result<EffInstr, Out> {
         let lins: Vec<bool> = slots
             .iter()
             .map(|&s| on_abort.get(s).copied().ok_or("a slot out of range"))
             .collect::<Result<_, _>>()?;
-        let key = (ups.to_vec(), lins.clone(), cancel);
+        let effs: Vec<usize> = ups.iter().map(|t| t.eff()).collect();
+        let performs: Vec<usize> = ups
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| matches!(t, Tok::Local(_)))
+            .map(|(j, _)| j)
+            .collect();
+        let key = (effs.clone(), lins.clone(), cancel, performs.clone());
         let block = if let Some(&b) = self.stubs.get(&key) {
             b
         } else {
-            let b = self.add(stub(ups, &lins, cancel));
+            let b = self.add(stub(&effs, &lins, cancel, &performs));
             self.stubs.insert(key, b);
             b
         };
         let caps = ups
             .iter()
-            .map(|&e| cap_of(e).ok_or("an effect out of the row"))
+            .map(|&t| cap_of(t).ok_or("an effect out of the row"))
             .collect::<Result<_, _>>()?;
         Ok(EffInstr::Call {
             block,
             caps,
             moves: slots.to_vec(),
         })
+    }
+
+    /// The clause stub of the handler of a [`Site`], with capabilities
+    /// `caps`: it resumes, then returns. A cancel at the operation is the
+    /// abort that the clause stops.
+    fn resume_stub(&mut self, caps: &[usize]) -> usize {
+        if let Some(&b) = self.resume_stubs.get(caps) {
+            return b;
+        }
+        let ann = |k: bool| EffAnn {
+            env: caps.to_vec(),
+            lin: Vec::new(),
+            k,
+        };
+        let b = self.add(EffBlock {
+            sig: EffSig {
+                caps: caps.to_vec(),
+                rets: Vec::new(),
+                kmode: Some(false),
+                lins: Vec::new(),
+            },
+            nslots: 0,
+            nodes: vec![
+                EffNode {
+                    instr: EffInstr::Resume,
+                    succ: vec![1],
+                    ann: ann(true),
+                },
+                EffNode {
+                    instr: EffInstr::Return,
+                    succ: Vec::new(),
+                    ann: ann(false),
+                },
+            ],
+        });
+        self.resume_stubs.insert(caps.to_vec(), b);
+        b
     }
 
     /// The clause stub of a handle site with capabilities `caps` for an
@@ -950,6 +1890,7 @@ impl Builder {
                         eff,
                         clauses: vec![body],
                         body: run,
+                        moves: Vec::new(),
                     },
                 ))
             }
@@ -965,6 +1906,7 @@ impl Builder {
                     eff,
                     clauses: vec![clause],
                     body: next,
+                    moves: Vec::new(),
                 },
             ));
         }
@@ -977,7 +1919,7 @@ impl Builder {
             blocks: self
                 .blocks
                 .into_iter()
-                .map(|b| b.unwrap_or_else(|| stub(&[], &[], false)))
+                .map(|b| b.unwrap_or_else(|| stub(&[], &[], false, &[])))
                 .collect(),
             main,
         }
@@ -1016,11 +1958,12 @@ fn two(caps: &[usize], instr: EffInstr) -> EffBlock {
 }
 
 /// A callee with the row `caps` and the linear parameters `lins`: it
-/// consumes each parameter, then returns. With `cancel` (a task that the
-/// scope can cancel before it runs, [`task_moves`]), it first performs the
-/// `once` operation of `A` while the parameters are live: an abort that
-/// unwinds them.
-fn stub(caps: &[usize], lins: &[bool], cancel: bool) -> EffBlock {
+/// consumes each parameter, then performs through each capability of
+/// `performs` (the handler of a [`Site`]: an abort that its clause stops),
+/// then returns. With `cancel` (a task that the scope can cancel before it
+/// runs, [`task_moves`]), it first performs the `once` operation of `A`
+/// while the parameters are live: an abort that unwinds them.
+fn stub(caps: &[usize], lins: &[bool], cancel: bool, performs: &[usize]) -> EffBlock {
     let n = lins.len();
     let ann = |j: usize| EffAnn {
         env: caps.to_vec(),
@@ -1032,8 +1975,7 @@ fn stub(caps: &[usize], lins: &[bool], cancel: bool) -> EffBlock {
         k: false,
     };
     let abort = caps.iter().position(|&e| e == EFF_ONCE).filter(|_| cancel);
-    let off = usize::from(abort.is_some());
-    let mut nodes: Vec<EffNode> = Vec::with_capacity(n + 1 + off);
+    let mut nodes: Vec<EffNode> = Vec::with_capacity(n + 2 + performs.len());
     if let Some(cap) = abort {
         nodes.push(EffNode {
             instr: EffInstr::Perform { cap, op: 0 },
@@ -1041,11 +1983,22 @@ fn stub(caps: &[usize], lins: &[bool], cancel: bool) -> EffBlock {
             ann: ann(0),
         });
     }
-    nodes.extend((0..n).map(|j| EffNode {
-        instr: EffInstr::Consume { slot: j },
-        succ: vec![j + 1 + off],
-        ann: ann(j),
-    }));
+    for j in 0..n {
+        let next = nodes.len() + 1;
+        nodes.push(EffNode {
+            instr: EffInstr::Consume { slot: j },
+            succ: vec![next],
+            ann: ann(j),
+        });
+    }
+    for &cap in performs {
+        let next = nodes.len() + 1;
+        nodes.push(EffNode {
+            instr: EffInstr::Perform { cap, op: 0 },
+            succ: vec![next],
+            ann: ann(n),
+        });
+    }
     nodes.push(EffNode {
         instr: EffInstr::Return,
         succ: Vec::new(),

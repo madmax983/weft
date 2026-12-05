@@ -7,7 +7,8 @@
 //!   `Goto`, which jumps to one of its targets (a CFG).
 //! * The state has a stack of frames. A frame is a code frame or a handler frame.
 //! * `Handle` mints a fresh handler id `c`. The id is the capability. The body
-//!   receives `c` in its capability environment `env`. A call passes
+//!   receives `c` in its capability environment `env`. A handle can move
+//!   linear values into the body, as a call does (`moves`). A call passes
 //!   capabilities explicitly (capability passing). A perform names a capability
 //!   by index into `env`, so it reaches the handler that minted it (lexical).
 //! * `Perform` captures the frames from the handler frame up to the top as a
@@ -82,7 +83,11 @@ pub enum Instr {
     /// The call moves the linear value in slot `moves[j]` into slot `j` of the callee.
     Call { block: BlockId, caps: Seq<nat>, moves: Seq<Slot> },
     /// `handle eff { clauses } in body`. Clause `o` handles operation `o`.
-    Handle { eff: EffId, clauses: Seq<BlockId>, body: BlockId },
+    /// The handle moves the linear value in slot `moves[j]` into slot `j` of
+    /// the body, as a call does. A clause that does not resume stops the
+    /// abort of the body: the unwinder finalizes the frames of the body (with
+    /// the moved values), and the handle site continues.
+    Handle { eff: EffId, clauses: Seq<BlockId>, body: BlockId, moves: Seq<Slot> },
     /// Perform operation `op` through capability `env[cap]`.
     Perform { cap: nat, op: nat },
     /// Resume the continuation of this clause frame.
@@ -452,19 +457,26 @@ pub open spec fn handle_rets(prog: Prog, benv: Seq<HId>, body: BlockId) -> Seq<H
     Seq::new(rets.len(), |j: int| benv[rets[j] as int])
 }
 
-/// `handle`: mint the fresh capability `c`, push the handler frame and the body.
+/// `handle`: mint the fresh capability `c`, push the handler frame and the
+/// body. The values in the slots `moves` move into the body: slot `moves[j]`
+/// of the handle site becomes slot `j` of the body.
 pub open spec fn do_handle(
     prog: Prog,
     s: State,
     eff: EffId,
     clauses: Seq<BlockId>,
     body: BlockId,
+    moves: Seq<Slot>,
 ) -> State {
     let f = tf(s);
     let c = s.next_h;
     let benv = f.env.push(c);
-    let f2 = CFrame { env: f.env + handle_rets(prog, benv, body), ..adv(f) };
-    let b = CFrame { block: body, pc: 0, env: benv, slots: Map::empty(), k: None };
+    let f2 = CFrame {
+        env: f.env + handle_rets(prog, benv, body),
+        slots: remove_all(f.slots, moves),
+        ..adv(f)
+    };
+    let b = CFrame { block: body, pc: 0, env: benv, slots: seq_map(moved_vals(f.slots, moves)), k: None };
     State {
         stack: upd_top(s, f2).push(Frame::Handler(c)).push(Frame::Code(b)),
         hinfo: s.hinfo.insert(c, HInfo { eff, clauses, env: f.env }),
@@ -473,16 +485,13 @@ pub open spec fn do_handle(
     }
 }
 
-/// Step: `handle`.
+/// Step: `handle`. Each moved slot holds a value.
 pub open spec fn step_handle(prog: Prog, s: State, s2: State) -> bool {
     at_instr(prog, s) && match instr_at(prog, tf(s)) {
-        Instr::Handle { eff, clauses, body } => handle_ok_dyn(prog, tf(s), body) && s2 == do_handle(
-            prog,
-            s,
-            eff,
-            clauses,
-            body,
-        ),
+        Instr::Handle { eff, clauses, body, moves } => handle_ok_dyn(prog, tf(s), body) && moves_held(
+            tf(s),
+            moves,
+        ) && s2 == do_handle(prog, s, eff, clauses, body, moves),
         _ => false,
     }
 }
@@ -775,11 +784,13 @@ pub open spec fn err_overwrite(prog: Prog, s: State) -> bool {
     }
 }
 
-/// A consume or a move into a call of an empty slot (use after move).
+/// A consume, or a move into a call or a handle, of an empty slot (use after
+/// move).
 pub open spec fn err_use_moved(prog: Prog, s: State) -> bool {
     at_instr(prog, s) && match instr_at(prog, tf(s)) {
         Instr::Consume { slot } => !tf(s).slots.contains_key(slot),
         Instr::Call { moves, .. } => !moves_held(tf(s), moves),
+        Instr::Handle { moves, .. } => !moves_held(tf(s), moves),
         _ => false,
     }
 }

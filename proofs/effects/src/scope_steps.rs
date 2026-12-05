@@ -479,13 +479,17 @@ pub proof fn lemma_a_handle(prog: Prog, s: State, s2: State)
     lemma_top_ok(prog, s);
     lemma_instr_ok(prog, f);
     match instr_at(prog, f) {
-        Instr::Handle { eff, clauses, body } => {
+        Instr::Handle { eff, clauses, body, moves } => {
             let ss = ss_of(prog, f);
             let bs = prog.blocks[body].sig;
             let c = s.next_h;
             let benv = f.env.push(c);
-            let f2 = CFrame { env: f.env + handle_rets(prog, benv, body), ..adv(f) };
-            let b = CFrame { block: body, pc: 0, env: benv, slots: Map::empty(), k: None };
+            let f2 = CFrame {
+                env: f.env + handle_rets(prog, benv, body),
+                slots: remove_all(f.slots, moves),
+                ..adv(f)
+            };
+            let b = CFrame { block: body, pc: 0, env: benv, slots: seq_map(moved_vals(f.slots, moves)), k: None };
             let ext = seq![Frame::Handler(c), Frame::Code(b)];
             assert(s2.stack == s.stack.update(s.stack.len() - 1, Frame::Code(f2)) + ext);
             assert(!s.hinfo.contains_key(c));
