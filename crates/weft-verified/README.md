@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 461 verified, 0 errors
+verification results:: 478 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 5 adds `places::inside_stated`. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable).
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 478.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -35,16 +35,18 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
 | `eff_embed` | 41 (track P stage L4) |
+| `eff_rows` | 11 (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803 with exact postconditions; `weft_check::rules` calls `row_outside` and `started_check`) |
 | `w0301` | in the total (see below) |
 | `flows` | 24 |
 | `flows_linear` | 9 |
 | `flows_multi` | 21 |
 | `flows_moves` | 7 |
+| `summary_check` | 6 (the summary check of a body, gap 3: `summary_gaps` is `None` exactly when `spec_summary_covers`; `weft_sema::analysis::callgraph::infer` calls it) |
 | `factgen` | not recorded; part 2 of P2 added 8 (`empty`, `bind`, `end`, `lemma_end_frees`, `call_main`, `lemma_any_inv_concat`, `lemma_call_kills`, and the new fields of `Frag::extend`) |
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With `places::inside_stated` (track P gap 5) it gives `442 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `461 verified, 0 errors`.
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With `summary_check` (track P gap 3) it gives `447 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `478 verified, 0 errors` with all modules.
 
 To verify one module, add `--verify-module <name>`.
 

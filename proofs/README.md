@@ -4,9 +4,9 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 
 | Crate | Content | Status |
 | --- | --- | --- |
-| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses) and B1m (a set of groups for each reference) proved (298 verified). See `borrowing/README.md`. |
+| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses), B1m (a set of groups for each reference) and gap 4 (modular soundness of a callee body) proved (338 verified). See `borrowing/README.md`. |
 | `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved (168 verified). See `effects/README.md`. |
-| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, a set of groups for each reference). | Proved (981 verified). See `link/README.md` for the gaps. |
+| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows, the summary check, a set of groups for each reference). | Proved (1048 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
 with the Datalog spec: the checker and the spec run on the same facts. So agreement
@@ -20,7 +20,7 @@ expected error (the lints of `hypotheses.rs`), but no proof shows them. See
 `link/README.md`.
 
 The exec core that the checker runs is in `crates/weft-verified`. It is verified too
-(442 verified). See `crates/weft-verified/README.md` for the parts that the checker and
+(459 verified). See `crates/weft-verified/README.md` for the parts that the checker and
 the interpreter use.
 
 Run all proofs:
@@ -49,8 +49,15 @@ Run all proofs:
    operation fails where the model step is an error.
 4. The effects fragment (L4): if the exec check `eff_check` accepts a mirror
    of the effects fragment, the embedding of the mirror passes the effects
-   checker. Thus E1 to E5 and `no_stuck` hold for it. No code makes the
-   mirror from the facts yet.
+   checker. Thus E1 to E5 and `no_stuck` hold for it. The glue
+   `weft_sema::factgen::eff_embed` makes the mirror from the facts; it is
+   tested on the corpus, not proved.
+5. The effect rows (L5): the checker decides W0702, W0705, W0805 and W0803
+   with the verified `eff_rows::row_outside` and `eff_rows::started_check`.
+   A check passes exactly when the mirror of the unit (a harness that handles
+   each effect of the row, and the unit that performs each effect that
+   leaves it) passes the effects checker. Thus E1 (effect safety) and E4
+   (lexical resolution) hold for it.
 
 Run it with `link/verify.sh`. It runs `link/check-copies.sh` first.
 

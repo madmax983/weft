@@ -341,8 +341,8 @@ functions proved (main had 3539 and 1787), 0 disagreements; the ratchet in
 | a closure value that captures a reference with more places | 9 |
 | a join of versions that the checker facts of the joined variable do not accept | 7 |
 
-Link 981 verified, borrowing 298, weft-verified 461. Mutation rows: borrowing `b1ma`,
-`b1mb`, `b1mc`; link `e6` to `e9` (and `e1`, `e7`, `p1`, `r2` and `v1` follow the group sets). All 23 borrowing and 95 link mutations are caught.
+Link 1048 verified, borrowing 338, weft-verified 478. Mutation rows: borrowing `b1ma`,
+`b1mb`, `b1mc`; link `e6` to `e9` (and `e1`, `e7`, `p1`, `r2` and `v1` follow the group sets). All 27 borrowing and 103 link mutations are caught.
 
 ## Limits
 

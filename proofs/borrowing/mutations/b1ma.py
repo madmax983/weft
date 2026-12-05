@@ -1,5 +1,5 @@
 # DESC: B1m: a `Free` keeps a reference if one of its possible groups has another root (`post_free_m`).
-# EXPECT: 296 verified, 2 errors
+# EXPECT: 336 verified, 2 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/multi.rs",

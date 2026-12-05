@@ -37,6 +37,7 @@ EXPECTED=(
     ../../../crates/weft-verified/src/flows_multi.rs
     ../../../crates/weft-verified/src/flows_moves.rs
     ../../../crates/weft-verified/src/w0301.rs
+    ../../../crates/weft-verified/src/summary_check.rs
     ../../borrowing/src/model.rs
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs
@@ -47,6 +48,8 @@ EXPECTED=(
     ../../borrowing/src/tasks.rs
     ../../borrowing/src/tasks_cfg.rs
     ../../../crates/weft-verified/src/eff_embed.rs
+    ../../../crates/weft-verified/src/eff_rows.rs
+    ../../borrowing/src/modular.rs
     ../../effects/src/model.rs
     ../../effects/src/checker.rs
     ../../effects/src/scope.rs

@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 35 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 981 verified, 0 errors
+check-copies: 38 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1048 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gap 5 adds `footprint_link`, to 926. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 981. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1048. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -57,7 +57,10 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `multi` | 10 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
+| `summary_check` | 6 | Included from `crates/weft-verified/src/` (track P gap 3: the summary check; `weft_sema::analysis::callgraph::infer` calls it) |
+| `modular` | 34 | Included from `proofs/borrowing/src/` (gap 4: `modular_soundness`) |
 | `eff_embed` | 41 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
+| `eff_rows` | 11 | Included from `crates/weft-verified/src/` (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803; `rules.rs` calls them) |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `footprint_link` | 30 | L1b: footprints, `within`, `overlaps` and `W0301::overlaps` (track P gap 5) |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
@@ -68,6 +71,8 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
 | `eff_link` | 13 | L4: the mirror of the effects fragment and the effects checker |
 | `eff_examples` | 3 | L4: vacuity guards |
+| `rows_link` | 12 | L5: the row checks and E1, E4, with the vacuity guards `ex_rows_ok`, `ex_rows_rejected`, `ex_started` |
+| `summary_link` | 4 | L-sum: the summary check and the callee effect (gaps 3 and 4) |
 | `examples` | 34 | Vacuity guards and gap witnesses |
 | `multi_link` | 17 | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
@@ -579,6 +584,35 @@ variable), or a free of the root of some group of the variable.
 that the join meets each hypothesis of `thm_w0301_no_ub_m`. The minimality
 and exactness theorems of L2 (`thm_model_invalid_contains_lfp`,
 `thm_dataflow_exact`) are not repeated for sets.
+## L-sum. The summary check and the callee effect (`src/summary_link.rs`)
+
+Each B-theorem models a call as `callee_effect`: the callee changes only what
+its mutable arguments own. `modular_soundness` (`proofs/borrowing/src/modular.rs`)
+proves this for a checked body whose mutable targets come from parameters
+that the caller flags mutable or from own locals of the body (`body_ok`). The
+summary check (`crates/weft-verified/src/summary_check.rs`) checks the code
+that runs: each `mutates_at`, `lends_mut` and `performs_at` footprint place of
+a body whose root is a root of the interface is `within` a `muts` place of
+the published summary with the same root; a `lends_mut` place can also be
+within a place that the body gives to code that a caller applies (`lends`,
+`Run::args`, `Run::held_by_arg`, `frame_held`); and a perform row can also
+name an effect of the row (`summary_gaps`, result `None` exactly when
+`spec_summary_covers`).
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_row_mut` | A mutable target with a parameter origin and a row of that root (no effect, not a lend) that the summary covers has a `muts` place with its root, so `sum_flags` flags its parameter mutable. An own local needs no row. |
+| `thm_summary_callee_effect` | If the checker accepts the body (`cfg_check`), the origins follow the CFG (`org_flow`), each mutable target is an own local or has a row with the root of its parameter, and each `Free` frees an own local (`targets_in_rows`), the check passes (`spec_summary_covers`), and the caller flags each parameter with a `muts` place mutable (`sum_flags`), then each state of each run of the body is a `callee_effect` of the arguments. |
+| `ex_summary_covers_not_vacuous` | Vacuity guard: a row `p.f` is covered by `muts` place `p` and not by a place of another root; the covered row gives a mutable parameter. |
+
+The hypotheses `targets_in_rows` (the fact generator gives a `mutates_at`
+row for each write and each mutable argument through a parameter, with the
+root of that parameter; a `Dead` ends only a local of the body) and
+`sum_flags` (the call template gives `call_mut` for each `muts` place) are
+statements about code that is not Verus code. They stay tested. The check
+does not cover the summaries of closure bodies (`summarize::closure`), and
+the rows of a perform through a local handler use the `footprint` facts of
+the body only.
 
 ## L3. Lifecycle (`src/lifecycle_link.rs`)
 
@@ -758,6 +792,51 @@ W0602, W0501 and W0503 give a mirror that passes `eff_check` is tested on
 the corpus, not proved. Tasks, local handlers that stop an abort and partial
 moves are out of the fragment.
 
+## L5. The effect rows (`src/rows_link.rs`)
+
+`crates/weft-verified/src/eff_rows.rs` has the row checks that the checker
+runs (`crates/weft-check/src/rules.rs`): `row_outside` for W0702 (the row is
+`declared_effect`, the performs are `escapes_at`) and W0705 (one call for each
+key `(P, I)`: the row is `param_effect` or `flow_effect`, the performs are
+`fn_arg_effect` or `fn_flow_effect`), and `started_check` for W0805 and W0803
+(the row of the runtime: the standard effects, or no effect with no runtime).
+The checker gives each effect identity a number. The postconditions are
+exact: the result of `row_outside` is `spec_outside` (the indexes of the
+performs whose effect is not in the row, in their order), and it is empty
+exactly when `spec_row_ok(row, performs)` holds. The results of
+`started_check` are `spec_unhandled` and `spec_embedded`, and both are empty
+exactly when `spec_row_ok(spec_runtime_row(std, no_runtime), performs)` holds.
+
+`rows_mirror(row, performs, ne)` is a mirror of the unit in the form of L4
+(`VProg`). Blocks `0 .. n` are a harness: block `i` handles `row[i]` around
+block `i + 1`, so the unit (block `n`) has one capability for each effect of
+the row. The unit performs each effect of `performs` through the capability
+of that effect, or through the capability `n` (none) if the row does not hold
+it. Each clause resumes and returns. Each effect has one `once` operation.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_rows_mirror` | `spec_eff_ok(rows_mirror(row, performs, ne))` holds exactly when `spec_row_ok(row, performs)` holds (each effect of the row is below `ne`). |
+| `thm_rows_sound` | If `spec_row_ok` holds, no execution of `embed_eff` of the mirror reaches an error state; E1: no state is `err_unhandled` or `err_malformed`; E4: no state is `err_dead_cap`, and each perform goes to the one handler that made its capability. |
+| `thm_w0702_sound` | An empty result of `row_outside` gives `spec_row_ok` and a mirror that keeps the rules (W0702, W0705). |
+| `thm_started_sound` | Empty results of `started_check` (no W0805, no W0803) give `spec_row_ok` for the row of the runtime and a mirror that keeps the rules. |
+
+Vacuity guards: `ex_rows_ok` (a unit with two effects in its row and three
+performs keeps the rules), `ex_rows_rejected` (a perform of an effect out of
+the row: the mirror does not keep the rules), `ex_started` (`main` performs a
+standard effect: rejected with no runtime, accepted with a runtime).
+
+Limits: the mirror has only the performs that leave the unit, not its CFG,
+its local handlers or its linear values (L4 has those). The facts that give
+the performs and the rows come from the fact generator, which is not
+verified: `escapes_at` (with the made-site rule of a closure,
+`frames::made_site_dests`, and the per-operation clause runs,
+`frames::call_row_ops`, whose models are `proofs/effects/src/made_site.rs`
+and `per_op.rs`), `declared_effect` and `param_effect` (closed under
+implication by the type pass). W0313 (rule d, `factgen::checks::cap_escapes`
+and the escape analysis of `analysis::clause`) and W0504 (the type pass) have
+no link yet.
+
 ## Examples (`src/examples.rs`)
 
 | Example | What it shows |
@@ -791,8 +870,8 @@ moves are out of the fragment.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about one and a half hours. All 95 mutations make
-`verify.sh` fail. For 36 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about one and a half hours. All 103 mutations make
+`verify.sh` fail. For 40 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -903,6 +982,14 @@ that postcondition.
 | o2 | `within` takes the elements step as within a split side (spec and exec), and the lemmas of `places.rs` that then fail are dropped. | yes | `footprint_link.rs` |
 | o3 | `inside_stated` does not check that only stable steps follow a plain stated place (spec and exec). | yes | `footprint_link.rs` |
 | o4 | `inside_stated` holds for a wildcard place with no base (spec and exec). | yes | `footprint_link.rs` |
+| s1 | `spec_place_within` and `row_covered` drop the root check (spec and exec). | yes | `summary_link.rs` |
+| s2 | `row_covered` reports a row with no effect as covered when no place holds it (exec only). | no | `weft-verified summary_check.rs` |
+| s3 | `target_ok` accepts a mutable target of a parameter with no row. | yes | `summary_link.rs` |
+| x1 | L5 exec: `filter` keeps the performs whose row test is the wrong one (exec only). | no | `weft-verified eff_rows.rs` |
+| x2 | L5 spec: the row of the runtime is the standard effects also with no runtime (`spec_runtime_row`). | no | `weft-verified eff_rows.rs`, `rows_link.rs` |
+| x3 | L5 mirror: a perform of an effect out of the row gets capability 0 (`r_cap`). | yes | `rows_link.rs` |
+| x4 | L5 mirror: each harness block handles effect 0, not the effect of the row. | yes | `rows_link.rs` |
+| x5 | L5 exec: `started_check` gives no W0803 with no runtime (exec only). | no | `weft-verified eff_rows.rs` |
 
 ## What stays only tested
 

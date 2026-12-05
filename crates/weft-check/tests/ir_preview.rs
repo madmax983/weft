@@ -520,8 +520,12 @@ fn corpus_bodies(
         .join("../../tests/programs")
         .join(file);
     let src = fs::read_to_string(path).unwrap_or_default();
+    // A program that the `ir` pipeline checks only if it rejects it
+    // (`Scope::pending`, for example the summary check of 87
+    // `grow_undeclared`) keeps its bodies in `Analysis::ir_facts`.
     let a = analyze_source(&src, old_options(&src))
-        .unwrap_or_else(|d| panic!("the program does not parse: {}", d.message));
+        .unwrap_or_else(|d| panic!("the program does not parse: {}", d.message))
+        .ir_view();
     let built = irbuild::build(&a);
     let line = |lo: u32| {
         src.get(..lo as usize)

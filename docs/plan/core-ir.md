@@ -11489,6 +11489,38 @@ twin fails (W0503); the entry bodies are out (the clause with no `resume`). So
 glue (the instructions from the facts) is not proved; tasks, local handlers that stop
 an abort, and partial moves are out; `weft check --proof-coverage` and
 `--require-proof` do not run the effects certificate yet (only W0301).
+L5 as built (track P gap 8, part 1, 2026-12-04): the effect-row checks W0702, W0705,
+W0805 and W0803 run verified code and have a link to E1 and E4. The decision of each
+check is a row check: each effect that leaves a unit is in the row that the code around
+the unit serves. `crates/weft-verified/src/eff_rows.rs` has `row_outside` (W0702: the
+row is `declared_effect`, the performs are `escapes_at`; W0705: one call for each key
+`(P, I)` of `fn_arg_effect` and `param_effect`, and of `fn_flow_effect` and
+`flow_effect`) and `started_check` (W0805 and W0803: the row of the runtime is the
+standard effects, or no effect with no runtime). The postconditions are exact (the
+indexes of the performs out of the row, in their order) and say that the results are
+empty exactly when `spec_row_ok` holds. `rules.rs` (`effects`, `args`, `root_bodies`)
+calls them in place of its old loops, so the production path runs the verified code; the
+checker gives each effect identity a number (`EffectIds`). The results do not change.
+`proofs/link/src/rows_link.rs` builds the mirror of a unit in the form of L4
+(`rows_mirror`: a harness of nested `handle` blocks, one for each effect of the row,
+around the unit, which performs each effect that leaves it through the capability of
+that effect, or through no capability if the row does not hold it) and proves
+`lemma_rows_mirror` (`spec_eff_ok` of the mirror exactly when `spec_row_ok`) and
+`thm_rows_sound` (with `lemma_eff_check`, `soundness`, `e1_effect_safety` and
+`e4_lexical_resolution`: no error state, no perform with no handler, each perform goes
+to the handler that made its capability). `thm_w0702_sound` and `thm_started_sound`
+state it for the results of the exec checks. So for W0702 and W0705: if the code around
+the unit serves its row, each effect that leaves the unit has a handler; for W0805 and
+W0803: each effect that leaves `main` or a test reaches a root handler of the runtime.
+Guards `ex_rows_ok`, `ex_rows_rejected`, `ex_started`; mutation rows `x1` to `x5` (99 link
+rows, all caught). Link 993 verified, weft-verified 459.
+Open (gap 8, part 2): the facts are hypotheses. `escapes_at` (with the made-site rule,
+`frames::made_site_dests`, and the per-operation clause runs, `frames::call_row_ops`,
+which `proofs/effects/src/made_site.rs` and `per_op.rs` model) and the closed rows
+(`declared_effect`, `param_effect`) come from unverified code; the mirror has only the
+performs that leave the unit, not its CFG (L4 has the CFG, with stub capabilities in
+place of the real effects). W0313 (rule d: `factgen::checks::cap_escapes` and the escape
+analysis of `analysis::clause`) and W0504 (the type pass) have no link.
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in
@@ -11580,9 +11612,9 @@ the merge is out if the checker facts of the merged variable do not pass. Corpus
 2910 components, 3790 of 5008 bodies (100 with a reference with more than one place),
 all pass; 30 of 30 dropped groups of a binding found. `weft check --proof-coverage`:
 3628 of 5248 bodies and 1801 of 3158 functions proved (before: 3539 and 1787), 0
-disagreements. Borrowing 298 verified, link 981, weft-verified 461; mutation rows
+disagreements. Borrowing 338 verified, link 1048, weft-verified 478; mutation rows
 `b1ma` to `b1mc` and `e6` to `e9` (`e1`, `e7`, `p1`, `r2` and `v1` follow the group sets);
-all 23 borrowing and 95 link mutations are caught. Open: 25 bodies with locals that differ at a join
+all 27 borrowing and 103 link mutations are caught. Open: 25 bodies with locals that differ at a join
 and 7 joins that the checker facts do not accept; 9 bodies with a closure value that
 captures a reference with more than one place. The biggest reasons out of the fragment
 do not come from joins: 338 kills that are not a binding or the end of a version, 215
@@ -11728,6 +11760,52 @@ W0204, W0605), because B1 assumes that a callee changes only places inside its s
 meaning of the `wildcard` and `one_place` facts are hypotheses.
 
 ---
+
+Gaps 3 and 4 as built (summary soundness, 2026-12-04). Gap 4 (model):
+`proofs/borrowing/src/modular.rs` proves `modular_soundness` on the current
+B1 model (all 13 instructions: B1+ `Alloc`, `Free`, `BorrowPath`; B2+
+`CopyClo`, `CallClo`; the `in` form of a returned reference). A body that
+`cfg_check` accepts, whose origins (`Org`: the parameter or the own local
+that each reference comes from, and the own locals at each node) follow the
+CFG, and whose mutable targets come from parameters flagged `is_mut` or from
+own locals (`body_ok`; a `Free` frees only an own local), gives from each
+`inv` state with `no_garbage` a heap change that satisfies `callee_effect`
+with those arguments, at each point of each run. The root of an own local
+is a new allocation (`own_ok`), so a change below it is not a change of the
+caller. A returned reference of the `in` form (`up` > 0) gets no origin.
+`modular_examples.rs` has the vacuity guards: `body_bad` (a write into a
+local of the caller) fails `body_ok` for each annotation, a concrete run of
+it is not a `callee_effect`, `body_good` meets every hypothesis, and
+`body_own` (a write through a borrow of an own local, then its `Free`)
+meets `body_ok` with no parameters. Gap 3 (code):
+`crates/weft-verified/src/summary_check.rs` has `summary_gaps` (result
+`None` exactly when `spec_summary_covers`).
+`weft_sema::analysis::summary_check` builds the mirror (the `mutates_at`,
+`lends_mut` and `performs_at` footprint places of the nodes of the body with
+a root of the interface, from the fact places; the `muts`, `lends`, run and
+`frame_held` places of the published summary) and `callgraph::infer` runs it
+after the fixpoint, on the facts of the last round. A by-value parameter
+with no reference is not a root of a row: the body owns that value, and the
+caller does not see its changes. A gap notes a pending construct
+(`SUMMARY_GAP`, with the function and the first place): the check of the
+facts decides, so a program with an error stays rejected and a program with
+no error is refused (W0708). It never passes in silence. On the corpus (223
+programs) the check fails in 8 programs, and each of them expects W0703 (a
+stated summary that does not cover a change of its body); the corpus
+results do not change. `crates/weft-sema/tests/summary_check.rs` holds this
+as a test, with 87 `grow_undeclared` (fails the check) and summaries that
+cover their bodies (pass).
+`proofs/link/src/summary_link.rs` proves `thm_summary_callee_effect`: the
+check, with the hypotheses `targets_in_rows` (each mutable target through a
+parameter has a row with the root of the parameter; a `Dead` ends a local of
+the body) and `sum_flags` (a caller flags each parameter with a `muts`
+place mutable), gives `body_ok`, so `modular_soundness` applies. Borrowing
+315, link 939, weft-verified 447; mutations b6a to b6d (borrowing), s1 to
+s3 (link). Open: the two link hypotheses (statements about the fact
+generator and the call template, tested only), the summaries of closure
+bodies (`summarize::closure`), a reference of the `in` form as a mutable
+target, and the mirror builder of the rows (`analysis::summary_check`, not
+Verus code).
 
 ## 7. Estimates and risks
 

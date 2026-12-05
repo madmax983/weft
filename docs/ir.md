@@ -8495,7 +8495,12 @@ this order.
 4. A `Deref` of a local that two versions reach still gives two places at a join: B1 needs
    its multi-place extension, or the IR needs a phi with one group for each edge.
 5. B1 plus `Free` needs the join lemma of the sets of locals (V4 to V6 give it).
-6. Summary soundness stays a tested hypothesis.
+6. Summary soundness. Gap 4 is proved in the model (`modular_soundness`,
+   `proofs/borrowing/src/modular.rs`); gap 3 is a verified check of the
+   code that runs (`weft_verified::summary_check`, called after the fixpoint
+   of the summaries), joined to the model by `thm_summary_callee_effect`
+   (`proofs/link/src/summary_link.rs`). The hypotheses `targets_in_rows` and
+   `sum_flags` and the summaries of closure bodies stay tested.
 7. The link includes only Verus code: the verifier rules of L0 move into
    `crates/weft-verified` first (9.7, plan stage P3).
 

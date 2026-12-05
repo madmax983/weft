@@ -78,7 +78,18 @@ pub struct Inference {
     /// `super::clause::kept_nodes`) of a body that the fact generator
     /// supports, from its last round, by the index of the body.
     pub kept: HashMap<usize, Vec<super::clause::KeptNode>>,
+    /// The functions whose published summary does not cover a change of
+    /// their body (the verified summary check, `super::summary_check`),
+    /// each with the reason: [`SUMMARY_GAP`] with the name of the function
+    /// and the first such place. The scope of the program reads them
+    /// (`crate::factgen`): the facts of a caller can miss a change.
+    pub summary_gaps: Vec<(crate::FnId, String)>,
 }
+
+/// The reason of a program whose published summary does not cover a change
+/// of the body of a function (the summary check, gap 3 of `docs/ir.md` 9.8).
+pub const SUMMARY_GAP: &str =
+    "the summary of a function does not cover a change of its body (the verified summary check, gap 3 of the proofs)";
 
 /// One function whose summary comes from its body: a node of the graph.
 struct Node {
@@ -457,6 +468,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
     let mut inf: Vec<Inferred> = vec![Inferred::default(); nodes.len()];
     let mut ok = vec![true; nodes.len()];
     let mut steps: BTreeSet<weft_facts::Step> = BTreeSet::new();
+    let mut rows: HashMap<usize, super::summary_check::Rows> = HashMap::new();
     for comp in sccs(&succ) {
         // The start: the stated row, or an empty row.
         for &i in &comp {
@@ -564,6 +576,18 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 waits: &e.waits,
                             },
                         );
+                        // The rows of the summary check (gap 3): the
+                        // check runs after the fixpoint, on the facts of
+                        // the last round.
+                        rows.insert(
+                            i,
+                            super::summary_check::body_rows(
+                                &facts,
+                                &e.roots,
+                                n.body,
+                                e.entry_nodes,
+                            ),
+                        );
                         let mut body = body;
                         body.drops.clone_from(&e.drops);
                         body.holds.clone_from(&e.holds);
@@ -595,6 +619,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         out.facts.insert(n.index, Ok((facts, diags)));
                     }
                     Err(u) => {
+                        rows.remove(&i);
                         failed_nodes.insert(i);
                         if let Some(x) = ok.get_mut(i) {
                             *x = false;
@@ -633,6 +658,26 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                 }
                 break;
             }
+        }
+    }
+    // The summary check (gap 3): the published summary of each function
+    // covers each change of the facts of its last round.
+    for (i, n) in nodes.iter().enumerate() {
+        let (Some(r), Ok(sum), Some(Ok(_)), Some(true)) = (
+            rows.remove(&i),
+            out.sums.get(n.f),
+            out.facts.get(&n.index),
+            ok.get(i),
+        ) else {
+            continue;
+        };
+        if let Err(text) = super::summary_check::check(r, sum) {
+            let name = prog
+                .fns
+                .get(n.sema.index())
+                .map_or_else(String::new, |d| d.name.clone());
+            out.summary_gaps
+                .push((n.sema, format!("{SUMMARY_GAP} (`{name}`: {text})")));
         }
     }
     for (i, n) in nodes.iter().enumerate() {

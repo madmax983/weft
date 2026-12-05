@@ -7,6 +7,8 @@ use weft_facts::{
     VarId, VarInfo, VarKind,
 };
 
+use std::collections::BTreeSet;
+
 use crate::{bridge, Cause, Report};
 
 /// Runs the production checker and asserts that the Datalog spec agrees.
@@ -448,6 +450,48 @@ fn w0702_effect_must_be_in_the_signature() {
         .contains(&(n0, "Log".into())));
     b.f.declared_effect.push("Log".into());
     assert!(check(&b.f).violations.is_clean());
+}
+
+#[test]
+fn w0705_the_row_of_each_parameter_is_its_own() {
+    // The verified row check runs once for each key `(P, I)` (L5): the row
+    // of parameter 0 does not allow an effect of parameter 1.
+    let mut b = B::new();
+    let n0 = b.node("apply(f, g)");
+    b.f.fn_arg_effect.push((n0, 0, "Log".into()));
+    b.f.fn_arg_effect.push((n0, 1, "Log".into()));
+    b.f.fn_arg_effect.push((n0, 1, "Net".into()));
+    b.f.param_effect.push((n0, 0, "Log".into()));
+    b.f.param_effect.push((n0, 1, "Net".into()));
+    let v = check(&b.f).violations;
+    let want: BTreeSet<(NodeId, u32, String)> = std::iter::once((n0, 1, "Log".into())).collect();
+    assert_eq!(v.arg_effect_outside, want);
+    b.f.fn_flow_effect.push((n0, 7, "Net".into()));
+    let v = check(&b.f).violations;
+    let want: BTreeSet<(NodeId, u32, String)> = std::iter::once((n0, 7, "Net".into())).collect();
+    assert_eq!(v.flow_effect_outside, want);
+    b.f.flow_effect.push((n0, 7, "Net".into()));
+    assert!(check(&b.f).violations.flow_effect_outside.is_empty());
+}
+
+#[test]
+fn w0805_w0803_the_row_of_the_runtime() {
+    // The verified check of a started body (L5).
+    let mut b = B::new();
+    let n0 = b.node("main");
+    b.f.started = true;
+    b.f.std_effects.push("Io".into());
+    b.f.escapes_at.push((n0, "Io".into()));
+    b.f.escapes_at.push((n0, "Log".into()));
+    let v = check(&b.f).violations;
+    assert!(v.unhandled_effect.contains(&(n0, "Log".into())));
+    assert_eq!(v.unhandled_effect.len(), 1);
+    assert!(v.embedded_effect.is_empty());
+    b.f.no_runtime = true;
+    let v = check(&b.f).violations;
+    assert!(v.unhandled_effect.contains(&(n0, "Log".into())));
+    assert!(v.embedded_effect.contains(&(n0, "Io".into())));
+    assert_eq!(v.embedded_effect.len(), 1);
 }
 
 #[test]

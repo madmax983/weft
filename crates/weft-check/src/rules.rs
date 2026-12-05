@@ -10,6 +10,7 @@ use weft_facts::{
     Violations, CROSSES_THREADS,
 };
 use weft_verified::dataflow::propagate;
+use weft_verified::eff_rows;
 use weft_verified::modes;
 use weft_verified::places;
 use weft_verified::task_conflict::task_conflicts;
@@ -1163,10 +1164,14 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) {
             }
         }
     }
+    // W0702: the verified row check (`eff_rows::row_outside`, L5).
     if f.has_signature {
-        for (p, e) in &f.escapes_at {
-            if !declared.contains(e.as_str()) {
-                out.unauthorized_effect.insert((*p, e.clone()));
+        let mut ids = EffectIds::default();
+        let row = ids.row(declared.iter().copied());
+        let performs = ids.row(f.escapes_at.iter().map(|(_, e)| e.as_str()));
+        for j in eff_rows::row_outside(&row, &performs) {
+            if let Some(x) = f.escapes_at.get(j) {
+                out.unauthorized_effect.insert(x.clone());
             }
         }
     }
@@ -1234,28 +1239,13 @@ fn args(cx: &Ctx<'_>, out: &mut Violations) {
             out.not_uniq.insert((p, i));
         }
     }
-    // W0705: `arg_effect_outside(P, I, E)`.
-    let allowed: BTreeSet<(NodeId, u32, &str)> = f
-        .param_effect
-        .iter()
-        .map(|(p, i, e)| (*p, *i, e.as_str()))
-        .collect();
-    for (p, i, e) in &f.fn_arg_effect {
-        if !allowed.contains(&(*p, *i, e.as_str())) {
-            out.arg_effect_outside.insert((*p, *i, e.clone()));
-        }
-    }
-    // W0705: `flow_effect_outside(P, K, E)` (ADR 0014).
-    let allowed: BTreeSet<(NodeId, u32, &str)> = f
-        .flow_effect
-        .iter()
-        .map(|(p, k, e)| (*p, *k, e.as_str()))
-        .collect();
-    for (p, k, e) in &f.fn_flow_effect {
-        if !allowed.contains(&(*p, *k, e.as_str())) {
-            out.flow_effect_outside.insert((*p, *k, e.clone()));
-        }
-    }
+    // W0705: `arg_effect_outside(P, I, E)` and `flow_effect_outside(P, K, E)`
+    // (ADR 0014). The verified row check of each function value (L5): the
+    // row is the row of the parameter type or of the receiving position.
+    out.arg_effect_outside
+        .extend(keyed_outside(&f.param_effect, &f.fn_arg_effect));
+    out.flow_effect_outside
+        .extend(keyed_outside(&f.flow_effect, &f.fn_flow_effect));
 }
 
 /// W0802, W0805, W0803: `sim.run` in a library, and the effects that leave a
@@ -1265,16 +1255,72 @@ fn root_bodies(cx: &Ctx<'_>, out: &mut Violations) {
     if f.library {
         out.sim_in_lib.extend(f.sim_run_at.iter().copied());
     }
+    // W0805, W0803: the verified check of a started body
+    // (`eff_rows::started_check`, L5).
     if f.started {
-        let std: BTreeSet<&str> = f.std_effects.iter().map(String::as_str).collect();
-        for (p, e) in &f.escapes_at {
-            if !std.contains(e.as_str()) {
-                out.unhandled_effect.insert((*p, e.clone()));
-            } else if f.no_runtime {
-                out.embedded_effect.insert((*p, e.clone()));
+        let mut ids = EffectIds::default();
+        let std = ids.row(f.std_effects.iter().map(String::as_str));
+        let performs = ids.row(f.escapes_at.iter().map(|(_, e)| e.as_str()));
+        let (unhandled, embedded) = eff_rows::started_check(&std, f.no_runtime, &performs);
+        for j in unhandled {
+            if let Some(x) = f.escapes_at.get(j) {
+                out.unhandled_effect.insert(x.clone());
+            }
+        }
+        for j in embedded {
+            if let Some(x) = f.escapes_at.get(j) {
+                out.embedded_effect.insert(x.clone());
             }
         }
     }
+}
+
+/// The numbers of the effect identities for the verified row checks
+/// (`weft_verified::eff_rows`). Each identity gets one number.
+#[derive(Default)]
+struct EffectIds<'a> {
+    ids: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> EffectIds<'a> {
+    /// The numbers of `effects`, in their order.
+    fn row(&mut self, effects: impl Iterator<Item = &'a str>) -> Vec<usize> {
+        effects
+            .map(|e| {
+                let n = self.ids.len();
+                *self.ids.entry(e).or_insert(n)
+            })
+            .collect()
+    }
+}
+
+/// A fact `(P, I, E)` of W0705: a key `(P, I)` and an effect.
+type KeyedEffect = (NodeId, u32, String);
+
+/// The facts of `performs` whose effect is not in the row of their key
+/// `(P, I)` in `allowed`: the verified `eff_rows::row_outside` for each key
+/// (W0705).
+fn keyed_outside(allowed: &[KeyedEffect], performs: &[KeyedEffect]) -> Vec<KeyedEffect> {
+    let mut rows: BTreeMap<(NodeId, u32), Vec<&str>> = BTreeMap::new();
+    for (p, i, e) in allowed {
+        rows.entry((*p, *i)).or_default().push(e.as_str());
+    }
+    let mut units: BTreeMap<(NodeId, u32), Vec<&KeyedEffect>> = BTreeMap::new();
+    for x in performs {
+        units.entry((x.0, x.1)).or_default().push(x);
+    }
+    let mut out = Vec::new();
+    for (key, xs) in units {
+        let mut ids = EffectIds::default();
+        let row = ids.row(rows.get(&key).into_iter().flatten().copied());
+        let effs = ids.row(xs.iter().map(|x| x.2.as_str()));
+        for j in eff_rows::row_outside(&row, &effs) {
+            if let Some(x) = xs.get(j) {
+                out.push((*x).clone());
+            }
+        }
+    }
+    out
 }
 
 /// W0405, W0401, W0403 and `stealable(T)`.
