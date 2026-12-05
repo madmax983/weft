@@ -46,7 +46,9 @@ use weft_ir::{
     AggKind, BodyId, Callee, CaptureMode, DerefKind, LocalId, Operand, Place, Proj, Rvalue,
     StmtKind, TermKind,
 };
-use weft_verified::ir_embed::{EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind};
+use weft_verified::ir_embed::{
+    accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
+};
 
 use super::nodes::{NodeKey, Phase, TERM};
 use super::vars::VarKey;
@@ -106,10 +108,17 @@ fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<Vec<u32>, Out> {
     Ok(path)
 }
 
-/// The group of each reference variable: its one place as a root and a
-/// path of labels ([`group_path`]). A variable with no group gives the
+/// The places of a reference variable, and their groups in the same order.
+type Groups = (Vec<PlaceId>, Vec<EmbedGroup>);
+
+/// A place of a reference variable, with the root and the path of its group.
+type PlaceGroup = (PlaceId, usize, Vec<u32>);
+
+/// The groups of each reference variable: one group for each of its places
+/// (a may-point-to set, B1m), each as a root and a path of labels
+/// ([`group_path`]). A variable with a place that is not a group gives the
 /// reason; a body that touches it is out of the fragment.
-fn groups(f: &FnFacts) -> BTreeMap<VarId, Result<(PlaceId, EmbedGroup), Out>> {
+fn groups(f: &FnFacts) -> BTreeMap<VarId, Result<Groups, Out>> {
     let mut places: BTreeMap<VarId, Vec<PlaceId>> = BTreeMap::new();
     for &(v, p) in &f.points_into {
         let e = places.entry(v).or_default();
@@ -124,15 +133,31 @@ fn groups(f: &FnFacts) -> BTreeMap<VarId, Result<(PlaceId, EmbedGroup), Out>> {
         .collect()
 }
 
-/// The group of a variable with the places `ps`.
-fn group(f: &FnFacts, labels: &mut Labels, ps: &[PlaceId]) -> Result<(PlaceId, EmbedGroup), Out> {
-    let [p] = ps else {
-        return Err("a reference with more than one place");
-    };
-    let info = f.place(*p);
-    let path = group_path(labels, &info.steps)?;
-    let root = usize::try_from(info.root.0).map_err(|_| "a root id out of range")?;
-    Ok((*p, EmbedGroup { root, path }))
+/// The groups of a variable with the places `ps`: one group for each place.
+fn group(f: &FnFacts, labels: &mut Labels, ps: &[PlaceId]) -> Result<Groups, Out> {
+    let mut gs = Vec::with_capacity(ps.len());
+    for &p in ps {
+        let info = f.place(p);
+        let path = group_path(labels, &info.steps)?;
+        let root = usize::try_from(info.root.0).map_err(|_| "a root id out of range")?;
+        gs.push(EmbedGroup { root, path });
+    }
+    Ok((ps.to_vec(), gs))
+}
+
+/// A copy of a set of groups.
+fn copy_groups(gs: &[EmbedGroup]) -> Vec<EmbedGroup> {
+    gs.iter()
+        .map(|g| EmbedGroup {
+            root: g.root,
+            path: g.path.clone(),
+        })
+        .collect()
+}
+
+/// Group `p` is a strict child group of group `m`.
+fn group_below(m: &EmbedGroup, p: &EmbedGroup) -> bool {
+    p.root == m.root && p.path.len() > m.path.len() && p.path.starts_with(&m.path)
 }
 
 /// The step kinds of the projections of a borrow below its base. `None` if
@@ -240,8 +265,8 @@ struct VarView<'a> {
     /// The used versions of the local of the owner (body, local) at the
     /// node.
     used: &'a dyn Fn((BodyId, LocalId)) -> Vec<usize>,
-    /// The place and the group of a variable.
-    group: &'a dyn Fn(usize) -> Option<(PlaceId, usize, Vec<u32>)>,
+    /// The places of a variable, each with its group.
+    group: &'a dyn Fn(usize) -> Option<Vec<PlaceGroup>>,
     /// The local of the owner of a variable.
     local: &'a dyn Fn(usize) -> Option<(BodyId, LocalId)>,
     /// B2+: the variable is a closure value.
@@ -321,35 +346,51 @@ fn statement_binding(
     // A child, a copy or a part of a used version of the owner local `l`:
     // the pair whose places fit `kinds` and whose groups fit one
     // instruction.
+    // With more places (B1m), each place of the source must have a place
+    // of the destination that fits, with the same label.
     let from = |l: (BodyId, LocalId), kinds: &[StepKind]| -> Option<(usize, EmbedInstr)> {
         for &dst in &dsts {
-            let Some((pd, rd, gd)) = (view.group)(dst) else {
+            let Some(dg) = (view.group)(dst) else {
                 continue;
             };
             for src in (view.used)(l) {
                 if (view.clo)(src) {
                     continue;
                 }
-                let Some((ps, rs, gs)) = (view.group)(src) else {
+                let Some(sg) = (view.group)(src) else {
                     continue;
                 };
-                if rd != rs || !gd.starts_with(&gs) || !extends(f, ps, pd, kinds) {
+                if sg.is_empty() {
                     continue;
                 }
-                match &gd[gs.len()..] {
-                    [] => return Some((dst, EmbedInstr::Copy { dst, src })),
-                    [label] => {
-                        return Some((
-                            dst,
-                            EmbedInstr::Child {
-                                dst,
-                                src,
-                                label: *label,
-                            },
-                        ))
-                    }
-                    _ => {}
+                // The label of each place of the source: `None` for a copy.
+                let mut label: Option<Option<u32>> = None;
+                let all = sg.iter().all(|(ps, rs, gs)| {
+                    dg.iter().any(|(pd, rd, gd)| {
+                        if rd != rs || !gd.starts_with(gs) || !extends(f, *ps, *pd, kinds) {
+                            return false;
+                        }
+                        let this = match &gd[gs.len()..] {
+                            [] => None,
+                            [x] => Some(*x),
+                            _ => return false,
+                        };
+                        match label {
+                            None => {
+                                label = Some(this);
+                                true
+                            }
+                            Some(l) => l == this,
+                        }
+                    })
+                });
+                if !all {
+                    continue;
                 }
+                return match label {
+                    Some(Some(label)) => Some((dst, EmbedInstr::Child { dst, src, label })),
+                    _ => Some((dst, EmbedInstr::Copy { dst, src })),
+                };
             }
         }
         None
@@ -373,22 +414,25 @@ fn statement_binding(
                 let x =
                     usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
                 let mut found = None;
-                for &dst in &dsts {
-                    let Some((pd, rd, gd)) = (view.group)(dst) else {
+                'dsts: for &dst in &dsts {
+                    let Some(dg) = (view.group)(dst) else {
                         continue;
                     };
-                    if rd != x || !extends(f, root, pd, &kinds) {
-                        continue;
+                    // One place of the destination is the borrowed place.
+                    for (pd, rd, gd) in dg {
+                        if rd != x || !extends(f, root, pd, &kinds) {
+                            continue;
+                        }
+                        found = Some((
+                            dst,
+                            if gd.is_empty() {
+                                EmbedInstr::Borrow { dst, x }
+                            } else {
+                                EmbedInstr::BorrowPath { dst, x, path: gd }
+                            },
+                        ));
+                        break 'dsts;
                     }
-                    found = Some((
-                        dst,
-                        if gd.is_empty() {
-                            EmbedInstr::Borrow { dst, x }
-                        } else {
-                            EmbedInstr::BorrowPath { dst, x, path: gd }
-                        },
-                    ));
-                    break;
                 }
                 found
             }
@@ -592,7 +636,7 @@ pub fn mirrors(
 
 /// The groups of the variables, and the local of each variable.
 type VarInfo<'a> = (
-    &'a BTreeMap<VarId, Result<(PlaceId, EmbedGroup), Out>>,
+    &'a BTreeMap<VarId, Result<Groups, Out>>,
     &'a BTreeMap<VarId, (BodyId, LocalId)>,
 );
 
@@ -604,7 +648,10 @@ type VarInfo<'a> = (
 ///
 /// The two sides of a join do not agree, or a node starts a local that
 /// exists, or ends or borrows one that does not exist.
-fn live_locals(out: &[EmbedNode], groups: &[EmbedGroup]) -> Result<(usize, Vec<Vec<bool>>), Out> {
+fn live_locals(
+    out: &[EmbedNode],
+    groups: &[Vec<EmbedGroup>],
+) -> Result<(usize, Vec<Vec<bool>>), Out> {
     let root = |i: &EmbedInstr| match *i {
         EmbedInstr::Borrow { x, .. }
         | EmbedInstr::BorrowPath { x, .. }
@@ -615,7 +662,7 @@ fn live_locals(out: &[EmbedNode], groups: &[EmbedGroup]) -> Result<(usize, Vec<V
     let nl = 1 + out
         .iter()
         .filter_map(|n| root(&n.instr))
-        .chain(groups.iter().map(|g| g.root))
+        .chain(groups.iter().flatten().map(|g| g.root))
         .max()
         .unwrap_or(0);
     let mut start = vec![true; nl];
@@ -800,7 +847,7 @@ fn one_body(
         }
     }
     let clo_vars = closure_values(p, f, &keys, locals, nodes);
-    let mut gs: BTreeMap<VarId, (PlaceId, EmbedGroup)> = BTreeMap::new();
+    let mut gs: BTreeMap<VarId, Groups> = BTreeMap::new();
     for v in touched {
         if clo_vars.contains(&v) {
             // B2+: the group of a closure value is not used. Its captured
@@ -811,11 +858,11 @@ fn one_body(
                 gs.insert(
                     v,
                     (
-                        pl,
-                        EmbedGroup {
+                        vec![pl],
+                        vec![EmbedGroup {
                             root,
                             path: Vec::new(),
-                        },
+                        }],
                     ),
                 );
             }
@@ -823,41 +870,55 @@ fn one_body(
         }
         match all_groups.get(&v) {
             Some(Ok((pl, g))) => {
-                gs.insert(
-                    v,
-                    (
-                        *pl,
-                        EmbedGroup {
-                            root: g.root,
-                            path: g.path.clone(),
-                        },
-                    ),
-                );
+                gs.insert(v, (pl.clone(), copy_groups(g)));
             }
             Some(Err(why)) => return Err(why),
             None => {}
         }
     }
-    let index: BTreeMap<VarId, usize> = gs.keys().enumerate().map(|(i, v)| (*v, i)).collect();
+    // B1m: the versions of a local that one node uses together (a join of
+    // the paths that give the local its values) are one variable of the
+    // mirror, with the places of each version.
+    let joined = joined_versions(f, &local, locals, &clo_vars, &gs);
+    for (v, r) in &joined {
+        if let Some((pl, g)) = gs.remove(v) {
+            if let Some(into) = gs.get_mut(r) {
+                for (p, g) in pl.into_iter().zip(g) {
+                    if !into.0.contains(&p) {
+                        into.0.push(p);
+                        into.1.push(g);
+                    }
+                }
+            }
+        }
+    }
+    let mut index: BTreeMap<VarId, usize> = gs.keys().enumerate().map(|(i, v)| (*v, i)).collect();
+    for (v, r) in &joined {
+        if let Some(&i) = index.get(r) {
+            index.insert(*v, i);
+        }
+    }
     let nn = nodes.len();
     let at = |n: NodeId| local.get(&n.index()).copied();
+    // The facts of a version are facts of its variable (once).
+    let add = |to: &mut Vec<Vec<usize>>, v: VarId, n: NodeId| {
+        if let (Some(&i), Some(k)) = (index.get(&v), at(n).and_then(|x| to.get_mut(x))) {
+            if !k.contains(&i) {
+                k.push(i);
+            }
+        }
+    };
     let mut kill: Vec<Vec<usize>> = vec![Vec::new(); nn];
     for &(v, n) in &f.rebound_at {
-        if let (Some(&i), Some(k)) = (index.get(&v), at(n).and_then(|x| kill.get_mut(x))) {
-            k.push(i);
-        }
+        add(&mut kill, v, n);
     }
     let mut uses: Vec<Vec<usize>> = vec![Vec::new(); nn];
     for &(v, n) in &f.uses {
-        if let (Some(&i), Some(u)) = (index.get(&v), at(n).and_then(|x| uses.get_mut(x))) {
-            u.push(i);
-        }
+        add(&mut uses, v, n);
     }
     let mut gens: Vec<Vec<usize>> = vec![Vec::new(); nn];
     for &(v, n) in gen {
-        if let (Some(&i), Some(g)) = (index.get(&v), at(n).and_then(|x| gens.get_mut(x))) {
-            g.push(i);
-        }
+        add(&mut gens, v, n);
     }
     let mut muts: Vec<Vec<PlaceId>> = vec![Vec::new(); nn];
     for &(n, m) in &f.mutates_at {
@@ -866,7 +927,7 @@ fn one_body(
         }
     }
     let vars: Vec<VarId> = gs.keys().copied().collect();
-    let group_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| &g.1);
+    let group_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| g.1.as_slice());
     let local_of = |i: usize| vars.get(i).and_then(|v| locals.get(v)).copied();
     let is_clo = |i: usize| vars.get(i).is_some_and(|v| clo_vars.contains(v));
     let mut per_local: BTreeMap<(BodyId, LocalId), usize> = BTreeMap::new();
@@ -875,9 +936,13 @@ fn one_body(
             *per_local.entry(l).or_default() += 1;
         }
     }
-    // A version of a local with more than one (track P stage P1).
-    let is_version =
-        |i: usize| local_of(i).is_some_and(|l| per_local.get(&l).is_some_and(|&k| k > 1));
+    // A version of a local with more than one (track P stage P1), or a
+    // variable of joined versions (B1m).
+    let join_tops: BTreeSet<VarId> = joined.values().copied().collect();
+    let is_version = |i: usize| {
+        local_of(i).is_some_and(|l| per_local.get(&l).is_some_and(|&k| k > 1))
+            || vars.get(i).is_some_and(|v| join_tops.contains(v))
+    };
     // The root of each local of the component (B1+).
     let root_of = |key: (BodyId, LocalId)| -> Option<usize> {
         e.roots
@@ -908,7 +973,7 @@ fn one_body(
         nodes,
         succs,
         &kill,
-        &|i| group_of(i).map(|g| (g.root, g.path.clone())),
+        &|i| group_of(i).is_some(),
         &local_of,
     )?;
     for (n, &global) in nodes.iter().enumerate() {
@@ -970,9 +1035,12 @@ fn one_body(
                             .collect()
                     };
                     let placed_group = |i: usize| {
-                        vars.get(i)
-                            .and_then(|v| gs.get(v))
-                            .map(|(pl, g)| (*pl, g.root, g.path.clone()))
+                        vars.get(i).and_then(|v| gs.get(v)).map(|(pl, g)| {
+                            pl.iter()
+                                .zip(g)
+                                .map(|(p, g)| (*p, g.root, g.path.clone()))
+                                .collect()
+                        })
                     };
                     statement_binding(
                         p,
@@ -1016,26 +1084,44 @@ fn one_body(
                 .into_iter()
                 .partition(|&i| is_clo(i));
             let ms = muts.get(n).map_or(&[][..], Vec::as_slice);
+            let gen_here = gens.get(n).map_or(&[][..], Vec::as_slice);
             let mut args = Vec::new();
             for &i in &used {
                 let v = vars.get(i).ok_or("a variable out of range")?;
-                let place = gs.get(v).map(|g| g.0).ok_or("no group")?;
-                args.push((i, ms.contains(&place)));
+                let places = gs.get(v).map(|g| &g.0).ok_or("no group")?;
+                let changed = places.iter().filter(|p| ms.contains(p)).count();
+                // B1m: a mutable argument changes each of its places. With
+                // a change of only some of them, the checker must invalidate
+                // each variable below the others too.
+                if changed > 0 && changed < places.len() {
+                    let ga = group_of(i).unwrap_or(&[]);
+                    let missed = (0..vars.len()).any(|w| {
+                        !gen_here.contains(&w)
+                            && group_of(w).is_some_and(|gw| {
+                                ga.iter().any(|m| gw.iter().any(|p| group_below(m, p)))
+                            })
+                    });
+                    if missed {
+                        return Err("a change of one place of a reference with more places");
+                    }
+                }
+                args.push((i, changed > 0));
             }
             // A change through a reference at an inline part (a field)
             // whose group is above the group of a reference into another
             // part: B1 changes the whole allocation, so it kills more than
             // the checker, which compares the places.
             for &(a, is_mut) in &args {
-                let Some((pa, ga)) = vars.get(a).and_then(|v| gs.get(v)) else {
+                let Some((pas, gas)) = vars.get(a).and_then(|v| gs.get(v)) else {
                     continue;
                 };
                 if is_mut
-                    && gs.values().any(|(pw, gw)| {
-                        gw.root == ga.root
-                            && gw.path.len() > ga.path.len()
-                            && gw.path.starts_with(&ga.path)
-                            && !strictly_above(f, *pa, *pw)
+                    && pas.iter().zip(gas).any(|(pa, ga)| {
+                        gs.values().any(|(pws, gws)| {
+                            pws.iter()
+                                .zip(gws)
+                                .any(|(pw, gw)| group_below(ga, gw) && !strictly_above(f, *pa, *pw))
+                        })
                     })
                 {
                     return Err("a change of a part above a reference into another part");
@@ -1048,11 +1134,18 @@ fn one_body(
                 let named = args.iter().any(|&(i, _)| {
                     vars.get(i)
                         .and_then(|v| gs.get(v))
-                        .is_some_and(|g| g.0 == m)
+                        .is_some_and(|g| g.0.contains(&m))
                 });
-                if !named && gs.values().any(|g| strictly_above(f, m, g.0)) {
-                    let place_of = |i: usize| vars.get(i).and_then(|v| gs.get(v)).map(|g| g.0);
-                    let gen_here = gens.get(n).map_or(&[][..], Vec::as_slice);
+                if !named
+                    && gs
+                        .values()
+                        .any(|g| g.0.iter().any(|&q| strictly_above(f, m, q)))
+                {
+                    // Only a reference with one place can stand for `m`.
+                    let place_of = |i: usize| match vars.get(i).and_then(|v| gs.get(v)) {
+                        Some((pl, _)) if pl.len() == 1 => pl.first().copied(),
+                        _ => None,
+                    };
                     widen_mut(
                         f,
                         m,
@@ -1129,11 +1222,21 @@ fn one_body(
         }
     }
     let clos = closure_kinds(&mut out, vars.len(), &|i| is_clo(i), &|i, n| {
-        vars.get(i)
-            .and_then(|v| gs.get(v))
-            .is_some_and(|g| muts.get(n).is_some_and(|ms| ms.contains(&g.0)))
+        vars.get(i).and_then(|v| gs.get(v)).is_some_and(|g| {
+            muts.get(n)
+                .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
+        })
     })?;
-    let groups: Vec<EmbedGroup> = gs.into_values().map(|(_, g)| g).collect();
+    // B1m: a closure value has one group for each captured reference, and
+    // the flag `is_mut` changes each place of the reference.
+    for k in clos.iter().flatten() {
+        if k.iter()
+            .any(|&(i, _)| group_of(i).is_some_and(|g| g.len() > 1))
+        {
+            return Err("a closure value that captures a reference with more places");
+        }
+    }
+    let groups: Vec<Vec<EmbedGroup>> = gs.into_values().map(|(_, g)| g).collect();
     // A local of a spliced body (a scope body, a handled body) with no
     // `Live`: the body gets it at its start, as a parameter, and the mirror
     // has no node for that start. If no reference points into it, its end is
@@ -1151,21 +1254,75 @@ fn one_body(
         .collect();
     for n in &mut out {
         if let EmbedInstr::Free { x } = n.instr {
-            if !allocs.contains(&x) && !own_roots.contains(&x) && groups.iter().all(|g| g.root != x)
+            if !allocs.contains(&x)
+                && !own_roots.contains(&x)
+                && groups.iter().flatten().all(|g| g.root != x)
             {
                 n.instr = EmbedInstr::Nop;
             }
         }
     }
     let (nl, live) = live_locals(&out, &groups)?;
-    Ok(EmbedBody {
+    let m = EmbedBody {
         nodes: out,
         groups,
         params,
         nl,
         live,
         clos,
-    })
+    };
+    // A variable of joined versions has the facts of each version. The
+    // checker found no error for each version, but the facts of the joined
+    // variable can have more invalidations than one version. Then the body
+    // is out of the fragment (not a disagreement): B1m cannot state the
+    // join with these facts.
+    if !joined.is_empty() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err("a join of versions of a local that the checker facts of the joined variable do not accept");
+    }
+    Ok(m)
+}
+
+/// B1m: the versions of a local that one node of the island (`local`) uses
+/// together, as a map from each version to the version that stands for the
+/// group of versions (the first one). Closure values are not joined.
+fn joined_versions(
+    f: &FnFacts,
+    local: &BTreeMap<usize, usize>,
+    locals: &BTreeMap<VarId, (BodyId, LocalId)>,
+    clo_vars: &BTreeSet<VarId>,
+    gs: &BTreeMap<VarId, Groups>,
+) -> BTreeMap<VarId, VarId> {
+    let mut at: BTreeMap<(usize, (BodyId, LocalId)), Vec<VarId>> = BTreeMap::new();
+    for &(v, n) in &f.uses {
+        if !local.contains_key(&n.index()) || clo_vars.contains(&v) || !gs.contains_key(&v) {
+            continue;
+        }
+        if let Some(&l) = locals.get(&v) {
+            let e = at.entry((n.index(), l)).or_default();
+            if !e.contains(&v) {
+                e.push(v);
+            }
+        }
+    }
+    // A union-find: each link goes to a smaller version, so the walk ends.
+    let mut up: BTreeMap<VarId, VarId> = BTreeMap::new();
+    let top = |up: &BTreeMap<VarId, VarId>, mut v: VarId| {
+        while let Some(&u) = up.get(&v) {
+            v = u;
+        }
+        v
+    };
+    for vs in at.values() {
+        if let Some((&first, rest)) = vs.split_first() {
+            for &w in rest {
+                let (a, b) = (top(&up, first), top(&up, w));
+                if a != b {
+                    up.insert(a.max(b), a.min(b));
+                }
+            }
+        }
+    }
+    up.keys().map(|&v| (v, top(&up, v))).collect()
 }
 
 /// The `Ret` nodes of the calls of an island (`nodes`, global indices, the
@@ -1180,7 +1337,7 @@ fn call_rets(
     nodes: &[usize],
     succs: &[Vec<usize>],
     kill: &[Vec<usize>],
-    group_of: &dyn Fn(usize) -> Option<(usize, Vec<u32>)>,
+    has_group: &dyn Fn(usize) -> bool,
     local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
 ) -> Result<BTreeMap<usize, (usize, usize)>, Out> {
     let local: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
@@ -1224,7 +1381,7 @@ fn call_rets(
         let dsts: Vec<usize> = k
             .iter()
             .copied()
-            .filter(|&d| local_of(d) == Some(target) && group_of(d).is_some())
+            .filter(|&d| local_of(d) == Some(target) && has_group(d))
             .collect();
         let [dst] = dsts.as_slice() else {
             if dsts.is_empty() {
@@ -1247,30 +1404,48 @@ fn call_rets(
 }
 
 /// The `Main` node of a call whose result `dst` is a reference: a
-/// `CallRet`. The result is below the group of an argument (the one with
-/// the longest group path). Its anchor is the root of that group (`up` is
-/// the length of the group path): the callee returns a reference in the
-/// group of `dst` (`points_into`), and a group root never dies at a call.
-/// So the result can stay valid when the call invalidates the argument
-/// (the `in` form of ADR 0005).
+/// `CallRet`. The result is below the groups of an argument (the one with
+/// the longest group paths). Its anchor is the root of each group of that
+/// argument (`up` is the length of the group paths, so they must have one
+/// length): the callee returns a reference in a group of `dst`
+/// (`points_into`), and a group root never dies at a call. So the result
+/// can stay valid when the call invalidates the argument (the `in` form of
+/// ADR 0005). With more places (B1m), each group of the argument with the
+/// path of the result must be a group of `dst`.
 fn call_ret_instr<'g>(
     args: Vec<(usize, bool)>,
     dst: usize,
-    group_of: &dyn Fn(usize) -> Option<&'g EmbedGroup>,
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
 ) -> Result<EmbedInstr, Out> {
     let gd = group_of(dst).ok_or("no group")?;
-    let mut best: Option<(usize, usize)> = None;
+    let mut best: Option<(usize, usize, Vec<u32>)> = None;
     for (k, &(i, _)) in args.iter().enumerate() {
         let Some(ga) = group_of(i) else { continue };
-        if ga.root == gd.root
-            && gd.path.starts_with(&ga.path)
-            && best.is_none_or(|(_, len)| ga.path.len() > len)
-        {
-            best = Some((k, ga.path.len()));
+        let Some(first) = ga.first() else { continue };
+        let up = first.path.len();
+        if ga.iter().any(|g| g.path.len() != up) {
+            continue;
+        }
+        // The paths of the result below the first group of the argument.
+        for d in gd {
+            if d.root != first.root || !d.path.starts_with(&first.path) {
+                continue;
+            }
+            let path = d.path.get(up..).map(<[u32]>::to_vec).unwrap_or_default();
+            let fits = ga.iter().all(|g| {
+                gd.iter().any(|d| {
+                    d.root == g.root
+                        && d.path.len() == up + path.len()
+                        && d.path.starts_with(&g.path)
+                        && d.path.get(up..) == Some(path.as_slice())
+                })
+            });
+            if fits && best.as_ref().is_none_or(|b| up > b.1) {
+                best = Some((k, up, path));
+            }
         }
     }
-    let (arg, up) = best.ok_or("a result with no argument above it")?;
-    let path = gd.path.get(up..).map(<[u32]>::to_vec).unwrap_or_default();
+    let (arg, up, path) = best.ok_or("a result with no argument above it")?;
     Ok(EmbedInstr::CallRet {
         args,
         arg,
@@ -1290,7 +1465,7 @@ fn widen_mut<'g>(
     m: PlaceId,
     args: &mut [(usize, bool)],
     place_of: &dyn Fn(usize) -> Option<PlaceId>,
-    group_of: &dyn Fn(usize) -> Option<&'g EmbedGroup>,
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
     gen_here: &[usize],
     nv: usize,
 ) -> Result<(), Out> {
@@ -1311,8 +1486,7 @@ fn widen_mut<'g>(
     let ga = group_of(a).ok_or(WHY)?;
     for v in 0..nv {
         let Some(gv) = group_of(v) else { continue };
-        let below =
-            gv.root == ga.root && gv.path.len() > ga.path.len() && gv.path.starts_with(&ga.path);
+        let below = ga.iter().any(|m| gv.iter().any(|p| group_below(m, p)));
         if below && !gen_here.contains(&v) {
             return Err(WHY);
         }

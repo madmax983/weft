@@ -11794,6 +11794,31 @@ l13; link 408, weft-verified 188. No `Linear` fork: a copy shares the linear rec
 the model shares the resource. No change of interpreter behavior. Open: the fields stay
 `pub` (Verus does not let a public spec read a private field); the link does not prove
 that each `Clause` frame has its own record; after `err_dup` the link gives no relation.
+Multi-place references as built (P4 part 3, third step): a reference with more than one
+place. B1m (`proofs/borrowing/src/multi.rs`) gives each reference a set of possible
+groups; a kill of one group kills it, and a run gives it one group. `cfg_soundness_m`
+reduces to B1 through a selection of one group for each reference (`lemma_sel_post`,
+static). B1m has all the instructions of the mirror: `BorrowPath`, `CopyClo` and
+`CallClo` (`hcall_sets`), and a call with a result, which anchors the result in each
+group of the argument set (`anchor_set`, `ret_ok_m`). L2-multi
+(`proofs/link/src/multi_link.rs`, `thm_w0301_no_ub_m`) is L2-clo with a map of group
+sets and closure captures as sets. `ir_embed` has group sets (`EmbedBody::groups:
+Vec<Vec<EmbedGroup>>`): a binding must give one of the groups of its set
+(`spec_has`), rule 3 looks at each group of a mutable argument (`spec_inv_set`), and
+each reference parameter has at least one group. `thm_ir_w0301_no_ub` and
+`thm_ir_w0301_no_ub_checked` take a start state with `sel(ss0, embed_ms0(b))`. The glue
+(`factgen::embed`) gives one group for each place of a reference, and merges the
+versions of a local that one node uses together into one variable (`joined_versions`);
+the merge is out if the checker facts of the merged variable do not pass. Corpus: 2027 of 3026 components, 4064 of 5299 bodies (100 with a reference with more than one place),
+all pass; 30 of 30 dropped groups of a binding found. `weft check --proof-coverage`
+(after the merge with the effects certificate): the borrowing certificate covers 3901 of 5610 bodies (before: 3814); with the effects certificate 3750 of 5610 bodies and 1750 of 3158 functions have both proofs (before: 3666 and 1738), 0 disagreements. Borrowing 338 verified, link 1100, weft-verified 504; mutation rows
+`b1ma` to `b1mc` and `e6` to `e9` (`e1`, `e7`, `p1`, `r2` and `v1` follow the group sets);
+all 27 borrowing and 117 link mutations are caught. Open: 25 bodies with locals that differ at a join
+and 7 joins that the checker facts do not accept; 9 bodies with a closure value that
+captures a reference with more than one place. The biggest reasons out of the fragment
+do not come from joins: 338 kills that are not a binding or the end of a version, 215
+places that are not a group path, 212 bindings that are not in the fragment. The details are in
+`docs/plan/p4-l2ir.md`.
 
 P1 as built (part 1): versions of a whole local, in the fact generator
 (`factgen/vars.rs`, `factgen/holders.rs`, `factgen/templates.rs`). A local gets versions

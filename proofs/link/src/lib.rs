@@ -66,6 +66,8 @@ pub mod model;
 pub mod soundness;
 #[path = "../../borrowing/src/cfg.rs"]
 pub mod cfg;
+#[path = "../../borrowing/src/multi.rs"]
+pub mod multi;
 #[path = "../../borrowing/src/layout.rs"]
 pub mod layout;
 #[path = "../../borrowing/src/layout_proof.rs"]
@@ -91,6 +93,8 @@ pub mod footprint_link;
 pub mod dataflow_link;
 /// L2-clo: `propagate` and the B1 CFG checker with closure values.
 pub mod clo_link;
+/// L2-multi: `propagate` and the B1m checker (a set of groups for each reference).
+pub mod multi_link;
 /// L2-IR: the embedding of the reference facts of an IR body.
 pub mod embed_link;
 /// L2-K: the verified fact kernel at a B1 call.

@@ -8358,6 +8358,11 @@ the `gen` of a reference in L2-clo is masked by its bindings (as `lfp_e`), so
 second-class: it is not stored in the heap, not captured by another closure value and
 not returned.
 
+With multi-place references (P4 part 3, third step), each variable of the mirror has a
+set of possible groups, and `thm_ir_w0301_no_ub` uses L2-multi (`multi_link.rs`), which
+is L2-clo with group sets on B1m. The start state must give each reference parameter
+one of its groups (`sel(ss0, embed_ms0(b))`).
+
 ### 9.3 B3 (`layout.rs`)
 
 The projections are the steps of B3: `Field` is `Field(f)`; `Variant` after a `Switch` is

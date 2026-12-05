@@ -254,6 +254,95 @@ tested hypothesis (`ir §9.8`, gap 6). A closure value that leaves the maker (a
 call argument, a stored value) is B2's gap 2: the island proof still holds,
 but no maker node runs it.
 
+## Part 3 as built (third step): a reference with more than one place
+
+The checker gives a reference a set of places (`points_into`), for example after a
+join of two borrows of different locals, or for a captured reference that can point
+into one of two places of the maker. B1 gives each reference one group, and its join
+drops a reference with two different groups. So these bodies were out of the fragment
+("a reference with more than one place", 370 bodies).
+
+**The model (B1m, `proofs/borrowing/src/multi.rs`).** The checker state `MState` gives
+each valid reference a set of possible groups (a may-point-to set). A call kills a
+reference if a mutable argument, with one of its possible groups, has one of the
+possible groups of the reference as a strict child (`killed_m`). A free of `x` kills a
+reference if one of its possible groups has the root `x`. A binding gives the set of the
+source (`child_set` for a `Child`). The edge rule is `sub_m`: the successor keeps some of
+the references, each with the same or more groups. The proof does not repeat B1: a B1
+state `ss` selects an `MState` (`sel`) if it gives each reference one group of its set.
+`lemma_sel_post` is static: if `ss` selects `ms` and B1m accepts the instruction, then
+B1 accepts it in `ss`, and the B1 state after it selects the B1m state after it. Along a
+run the selected B1 states follow the bindings of the run, so `lemma_preserve` and
+`lemma_no_ub` of the base proof give `cfg_soundness_m`. Closure values (B2) and the
+returned reference of a call are in B1m too. `multi_examples.rs`: B1m accepts a join of
+`&a` and `&b` that B1 rejects with each annotation, rejects the join with a free of `b`
+before the read, a run of the rejected program has UB, and a run of the accepted one
+meets each hypothesis of `cfg_soundness_m`.
+
+**L2-multi (`proofs/link/src/multi_link.rs`).** The facts with a static map of group
+sets `g: Map<Var, Set<Group>>`: `invalidated_at_m` (rule 3 on some pair of groups; a
+free on some group), `instr_groups_ok_m` (the static set of a binding includes each
+group that the instruction can give), `w0301_ok_m`, `bound_before_use_m` (the start state
+holds a parameter with groups among its static groups). `thm_lfp_annotation_checks_m`:
+the annotation that keeps each valid reference with its whole static set passes
+`cfg_check_m`. `thm_w0301_no_ub_m`: no run has UB, from each start state with a B1
+state that selects the start state of the checker. The single-group L2 stays as it was.
+`examples.rs`: `ex_join_single_facts_fail` (no single-group map fits the join) and
+`ex_join_multi_hypotheses` (the join meets each hypothesis of `thm_w0301_no_ub_m`).
+
+**The check (`ir_embed`).** `EmbedBody::groups` is `Vec<Vec<EmbedGroup>>`: the possible
+groups of each variable. `spec_group_ok`: the set of a `Borrow` or a `BorrowPath` has
+the group that it gives (`spec_has`); the set of a `Child` (or a `Copy`) has each group
+of the source with the label (or as it is). `spec_invalidates`: some group of a mutable
+argument is above some group of the variable (`spec_inv_set`, `spec_set_below`), or some
+group has the root of a free. A `CallRet` needs each group of the argument set to be at
+least `up` long (`spec_anchor_ok`), and the set of the `Ret` node has the group of each
+anchor plus the path (`spec_result_ok`). Each reference parameter has at least one group.
+The exec code: `has_group`, `all_in`, `set_below`, `inv_group`, `inv_set`, `anchor_ok`,
+`result_ok`, `params_ok`. `embed_link` maps the sets to B1 group sets (`embed_gset`,
+`embed_cgroups` for the captures of a closure value) and proves the hypotheses of
+L2-multi for all the instructions of the mirror. `thm_ir_w0301_no_ub` and
+`thm_ir_w0301_no_ub_checked` now take a start state `ss0` with `sel(ss0, embed_ms0(b))`
+(each reference parameter in one of its groups).
+
+**The model after the merge with main.** B1m and L2-multi have the instructions that main
+added to B1 and L2-clo: `BorrowPath`, `CopyClo`, `CallClo` (`hcall_sets`: the sets of the
+arguments and the captured sets of the closure arguments), and a call with a result. The
+result of a call anchors in each group of the argument set (`anchor_set`); `ret_ok_m`
+needs the call not to kill the anchor set. L2-multi is now L2-clo with sets: a map
+`g: Map<Var, Set<Group>>` and the captures `CSets`.
+
+**The glue.** `groups` gives each variable the group of each of its places. A
+binding statement binds the version whose set has each group of the instruction. A
+call argument is mutable if `mutates_at` names one of its places; if only some of its
+places change, each variable below one of its groups must be invalidated there. The
+anchor of a call result is the common prefix of the argument groups. A join: the
+versions of a local that one node uses together are merged into one variable
+(`joined_versions`, a union of versions); the merge is out of the fragment if the checker
+facts of the merged variable do not pass (`accepts`, `embed_errors`).
+
+Result: 4064 of 5299 bodies in the fragment, 2027 of 3026 components; 100 bodies with a
+reference with more than one place, and each body passes. 30 of 30 dropped groups of a
+binding found (a group that a `Borrow`, `BorrowPath`, `Child` or `Copy` gives, removed
+from a set with more than one group); the other mutations of the test are all found.
+`weft check --proof-coverage` on the corpus: the borrowing certificate covers 3901 of 5610 bodies (main had 3814); 3750 bodies and 1750 functions have the borrowing and the effects proof (main had 3666 and 1738); 0 disagreements. The ratchet in
+`crates/weft-check/tests/proof_coverage.rs` has the new numbers.
+
+| Reason (bodies out of the fragment) | Bodies |
+| --- | --- |
+| a kill that is not a binding or the end of a version | 338 |
+| a place that is not a group path | 215 |
+| a binding that is not in the fragment | 212 |
+| a change of a place with no reference to it | 157 |
+| a borrow that is not in the fragment | 106 |
+| a result with no argument above it | 70 |
+| locals that differ at a join | 25 |
+| a closure value that captures a reference with more places | 9 |
+| a join of versions that the checker facts of the joined variable do not accept | 7 |
+
+Link 1100 verified, borrowing 338, weft-verified 504. Mutation rows: borrowing `b1ma`,
+`b1mb`, `b1mc`; link `e6` to `e9` (and `e1`, `e7`, `p1`, `r2` and `v1` follow the group sets). All 27 borrowing and 117 link mutations are caught.
+
 ## Limits
 
 - The check proves the facts of the fragment, not the fragment rule of the glue: a
