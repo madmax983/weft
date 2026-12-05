@@ -914,124 +914,572 @@ pub fn check_monotone(succ: &[Vec<usize>], rank: &[usize]) -> (r: bool)
     true
 }
 
-/// Finds the targets that a gen node reaches, where `kill` has the kill
-/// nodes: each target `t` with `spec_in_lfp(succ, gen, kill, t)`.
+/// The flags of the values of `row`, for `n` indices.
+pub open spec fn spec_mask(n: int, row: Seq<usize>) -> Seq<bool> {
+    Seq::new(n as nat, |k: int| spec_row_has(row, k))
+}
+
+/// The kill nodes of the two searches of [`reach_targets`], at node `k`.
+/// `killm` has the kill nodes, `tgtm` the targets and `back` the result of
+/// the backward search. The backward search (`fwd` false) stops at a kill
+/// node that is not a target and at a node with a rank below `low`
+/// ([`spec_back_kill`]). The forward search (`fwd` true) stops at a kill
+/// node and at each node outside the search region ([`spec_region`]).
+pub open spec fn spec_kill_at(
+    killm: Seq<bool>,
+    tgtm: Seq<bool>,
+    back: Seq<bool>,
+    rank: Seq<usize>,
+    low: int,
+    fwd: bool,
+    k: int,
+) -> bool {
+    if fwd {
+        killm[k] || !((tgtm[k] || back[k]) && rank[k] >= low)
+    } else {
+        (killm[k] && !tgtm[k]) || rank[k] < low
+    }
+}
+
+/// The kill nodes of [`spec_kill_at`], as flags.
+pub open spec fn spec_kills(
+    killm: Seq<bool>,
+    tgtm: Seq<bool>,
+    back: Seq<bool>,
+    rank: Seq<usize>,
+    low: int,
+    fwd: bool,
+) -> Seq<bool> {
+    Seq::new(killm.len(), |k: int| spec_kill_at(killm, tgtm, back, rank, low, fwd, k))
+}
+
+/// The work space of [`reach_targets`]: four lists of `n` flags, each flag
+/// false.
+pub open spec fn spec_clear(s: Seq<bool>, n: int) -> bool {
+    &&& s.len() == n
+    &&& forall|i: int| 0 <= i < n ==> !(#[trigger] s[i])
+}
+
+/// [`spec_kill_at`] at node `k`.
+fn kill_at(
+    killm: &[bool],
+    tgtm: &[bool],
+    back: &[bool],
+    rank: &[usize],
+    low: usize,
+    fwd: bool,
+    k: usize,
+) -> (r: bool)
+    requires
+        k < killm@.len(),
+        tgtm@.len() == killm@.len(),
+        back@.len() == killm@.len(),
+        rank@.len() == killm@.len(),
+    ensures
+        r == spec_kill_at(killm@, tgtm@, back@, rank@, low as int, fwd, k as int),
+{
+    if fwd {
+        killm[k] || !((tgtm[k] || back[k]) && rank[k] >= low)
+    } else {
+        (killm[k] && !tgtm[k]) || rank[k] < low
+    }
+}
+
+/// A mark of one more node keeps the marks of the successors of each node.
+pub proof fn lemma_marks_grow(succ: Seq<Seq<usize>>, out: Seq<bool>, q: int)
+    requires
+        0 <= q < out.len(),
+        forall|p: int, j: int|
+            0 <= p < succ.len() && 0 <= j < succ[p].len() ==> (#[trigger] succ[p][j]) < out.len(),
+    ensures
+        forall|x: int|
+            0 <= x < succ.len() && #[trigger] crate::dataflow::spec_succs_marked(succ, out, x)
+                ==> crate::dataflow::spec_succs_marked(succ, out.update(q, true), x),
+{
+    assert forall|x: int|
+        0 <= x < succ.len() && #[trigger] crate::dataflow::spec_succs_marked(
+            succ,
+            out,
+            x,
+        ) implies crate::dataflow::spec_succs_marked(succ, out.update(q, true), x) by {
+        assert forall|j: int| 0 <= j < succ[x].len() implies out.update(
+            q,
+            true,
+        )[#[trigger] succ[x][j] as int] by {
+            assert(out[succ[x][j] as int]);
+        }
+    }
+}
+
+/// A mark of node `q` and a push of `q` onto `touched` keep the touched list
+/// equal to the marked nodes.
+pub proof fn lemma_touch(out: Seq<bool>, touched: Seq<usize>, q: usize)
+    requires
+        q < out.len(),
+        forall|i: int| 0 <= i < out.len() ==> (out[i] <==> #[trigger] spec_row_has(touched, i)),
+        forall|j: int| 0 <= j < touched.len() ==> (#[trigger] touched[j]) < out.len(),
+    ensures
+        forall|i: int|
+            0 <= i < out.len() ==> (out.update(q as int, true)[i] <==> #[trigger] spec_row_has(
+                touched.push(q),
+                i,
+            )),
+        forall|j: int| 0 <= j < touched.push(q).len() ==> (#[trigger] touched.push(q)[j]) < out.len(),
+{
+    let t2 = touched.push(q);
+    assert forall|i: int| 0 <= i < out.len() implies (out.update(q as int, true)[i]
+        <==> #[trigger] spec_row_has(t2, i)) by {
+        if spec_row_has(touched, i) {
+            let j = choose|j: int| 0 <= j < touched.len() && touched[j] as int == i;
+            assert(t2[j] == touched[j]);
+        }
+        if spec_row_has(t2, i) {
+            let j = choose|j: int| 0 <= j < t2.len() && t2[j] as int == i;
+            if j < touched.len() {
+                assert(t2[j] == touched[j]);
+            }
+        }
+        if i == q as int {
+            assert(t2[touched.len() as int] == q);
+        }
+    }
+    assert forall|j: int| 0 <= j < t2.len() implies (#[trigger] t2[j]) < out.len() by {
+        if j < touched.len() {
+            assert(t2[j] == touched[j]);
+        }
+    }
+}
+
+/// The least fixpoint of `dataflow::propagate` from the gen nodes `seeds`.
+///
+/// `spec_kill_at` gives the kill nodes. `out` has `n` flags, all false, at
+/// the start. At the end, it has the flags of the fixpoint. The result lists
+/// the nodes with a set flag, so a caller can clear them again.
+///
+/// The search looks only at the nodes that it marks and at their edges, not
+/// at each node of the graph. It is the work list of `dataflow::propagate`
+/// with a list of seeds in place of the flags of the gen nodes, and its proof
+/// uses the lemmas of `dataflow.rs`.
+// The arguments of `spec_kill_at` are arguments of their own: the proof
+// reads each one.
+#[allow(clippy::too_many_arguments)]
+pub fn search(
+    adj: &[Vec<usize>],
+    seeds: &[usize],
+    killm: &[bool],
+    tgtm: &[bool],
+    back: &[bool],
+    rank: &[usize],
+    low: usize,
+    fwd: bool,
+    out: &mut Vec<bool>,
+) -> (touched: Vec<usize>)
+    requires
+        forall|p: int, j: int|
+            0 <= p < adj@.len() && 0 <= j < adj@[p]@.len() ==> (#[trigger] adj@[p]@[j])
+                < adj@.len(),
+        forall|j: int| 0 <= j < seeds@.len() ==> (#[trigger] seeds@[j]) < adj@.len(),
+        killm@.len() == adj@.len(),
+        tgtm@.len() == adj@.len(),
+        back@.len() == adj@.len(),
+        rank@.len() == adj@.len(),
+        spec_clear(old(out)@, adj@.len() as int),
+    ensures
+        final(out)@.len() == adj@.len(),
+        forall|i: int|
+            0 <= i < adj@.len() ==> #[trigger] final(out)@[i] == crate::dataflow::spec_in_lfp(
+                crate::dataflow::spec_view(adj),
+                spec_mask(adj@.len() as int, seeds@),
+                spec_kills(killm@, tgtm@, back@, rank@, low as int, fwd),
+                i,
+            ),
+        forall|i: int|
+            0 <= i < adj@.len() ==> (final(out)@[i] <==> #[trigger] spec_row_has(touched@, i)),
+        forall|j: int| 0 <= j < touched@.len() ==> (#[trigger] touched@[j]) < adj@.len(),
+{
+    // `n` is used only in the specs.
+    #[allow(unused_variables)]
+    let n = adj.len();
+    let ghost sv = crate::dataflow::spec_view(adj);
+    let ghost gen = spec_mask(n as int, seeds@);
+    let ghost kill = spec_kills(killm@, tgtm@, back@, rank@, low as int, fwd);
+    proof {
+        assert(sv.len() == n);
+        assert forall|p: int, j: int| 0 <= p < sv.len() && 0 <= j < sv[p].len() implies (
+        #[trigger] sv[p][j]) < sv.len() by {
+            assert(sv[p] == adj@[p]@);
+        }
+        assert(crate::dataflow::spec_well_formed(sv, gen, kill));
+        assert forall|i: int| 0 <= i < out@.len() && #[trigger] out@[i] implies crate::dataflow::spec_in_lfp(
+            sv,
+            gen,
+            kill,
+            i,
+        ) by {}
+    }
+    let mut work: Vec<usize> = Vec::new();
+    let mut touched: Vec<usize> = Vec::new();
+    let mut s: usize = 0;
+    while s < seeds.len()
+        invariant
+            s <= seeds.len(),
+            n == adj.len(),
+            sv == crate::dataflow::spec_view(adj),
+            gen == spec_mask(n as int, seeds@),
+            kill == spec_kills(killm@, tgtm@, back@, rank@, low as int, fwd),
+            forall|j: int| 0 <= j < seeds@.len() ==> (#[trigger] seeds@[j]) < n,
+            crate::dataflow::spec_work_inv(sv, gen, kill, out@, work@, 0, -1),
+            forall|j: int| 0 <= j < s ==> #[trigger] crate::dataflow::spec_succs_marked(
+                sv,
+                out@,
+                seeds@[j] as int,
+            ),
+            forall|i: int| 0 <= i < n ==> (out@[i] <==> #[trigger] spec_row_has(touched@, i)),
+            forall|j: int| 0 <= j < touched@.len() ==> (#[trigger] touched@[j]) < n,
+        decreases seeds.len() - s,
+    {
+        let p = seeds[s];
+        proof {
+            assert(seeds@[s as int] == p);
+            assert(gen[p as int]);
+        }
+        let row = &adj[p];
+        assert(row@ == sv[p as int]);
+        let mut j: usize = 0;
+        while j < row.len()
+            invariant
+                s < seeds.len(),
+                p == seeds@[s as int],
+                p < n,
+                gen[p as int],
+                j <= row.len(),
+                row@ == sv[p as int],
+                n == adj.len(),
+                sv == crate::dataflow::spec_view(adj),
+                gen == spec_mask(n as int, seeds@),
+                kill == spec_kills(killm@, tgtm@, back@, rank@, low as int, fwd),
+                forall|j2: int| 0 <= j2 < seeds@.len() ==> (#[trigger] seeds@[j2]) < n,
+                crate::dataflow::spec_work_inv(sv, gen, kill, out@, work@, 0, -1),
+                forall|j2: int| 0 <= j2 < s ==> #[trigger] crate::dataflow::spec_succs_marked(
+                    sv,
+                    out@,
+                    seeds@[j2] as int,
+                ),
+                forall|jj: int| 0 <= jj < j ==> out@[#[trigger] sv[p as int][jj] as int],
+                forall|i: int| 0 <= i < n ==> (out@[i] <==> #[trigger] spec_row_has(touched@, i)),
+                forall|j2: int| 0 <= j2 < touched@.len() ==> (#[trigger] touched@[j2]) < n,
+            decreases row.len() - j,
+        {
+            let q = row[j];
+            if !out[q] {
+                proof {
+                    crate::dataflow::lemma_step_sound(sv, gen, kill, p as int, j as int);
+                    crate::dataflow::lemma_mark_and_push(sv, gen, kill, out@, work@, 0, -1, q);
+                    lemma_marks_grow(sv, out@, q as int);
+                    lemma_touch(out@, touched@, q);
+                    assert forall|j2: int| 0 <= j2 < s implies #[trigger] crate::dataflow::spec_succs_marked(
+                        sv,
+                        out@.update(q as int, true),
+                        seeds@[j2] as int,
+                    ) by {
+                        assert(crate::dataflow::spec_succs_marked(sv, out@, seeds@[j2] as int));
+                    }
+                }
+                out.set(q, true);
+                work.push(q);
+                touched.push(q);
+            }
+            j += 1;
+        }
+        assert(crate::dataflow::spec_succs_marked(sv, out@, p as int));
+        s += 1;
+    }
+    proof {
+        assert forall|p: int| 0 <= p < n && gen[p] implies #[trigger] crate::dataflow::spec_succs_marked(
+            sv,
+            out@,
+            p,
+        ) by {
+            let j = choose|j: int| 0 <= j < seeds@.len() && seeds@[j] as int == p;
+            assert(crate::dataflow::spec_succs_marked(sv, out@, seeds@[j] as int));
+        }
+        assert(crate::dataflow::spec_work_inv(sv, gen, kill, out@, work@, n as int, -1));
+    }
+    while !work.is_empty()
+        invariant
+            n == adj.len(),
+            sv == crate::dataflow::spec_view(adj),
+            gen == spec_mask(n as int, seeds@),
+            kill == spec_kills(killm@, tgtm@, back@, rank@, low as int, fwd),
+            killm@.len() == n,
+            tgtm@.len() == n,
+            back@.len() == n,
+            rank@.len() == n,
+            crate::dataflow::spec_work_inv(sv, gen, kill, out@, work@, n as int, -1),
+            forall|i: int| 0 <= i < n ==> (out@[i] <==> #[trigger] spec_row_has(touched@, i)),
+            forall|j2: int| 0 <= j2 < touched@.len() ==> (#[trigger] touched@[j2]) < n,
+        decreases 2 * crate::dataflow::spec_count_unmarked(out@) + work.len(),
+    {
+        let ghost before = work@;
+        match work.pop() {
+            None => {},
+            Some(p) => {
+                proof {
+                    crate::dataflow::lemma_pop(sv, gen, kill, out@, before, work@, p);
+                }
+                if !kill_at(killm, tgtm, back, rank, low, fwd, p) {
+                    let ghost bound = 2 * crate::dataflow::spec_count_unmarked(out@) + work.len();
+                    let row = &adj[p];
+                    assert(row@ == sv[p as int]);
+                    let mut j: usize = 0;
+                    while j < row.len()
+                        invariant
+                            p < n,
+                            !kill[p as int],
+                            out@[p as int],
+                            j <= row.len(),
+                            row@ == sv[p as int],
+                            n == adj.len(),
+                            sv == crate::dataflow::spec_view(adj),
+                            gen == spec_mask(n as int, seeds@),
+                            kill == spec_kills(killm@, tgtm@, back@, rank@, low as int, fwd),
+                            crate::dataflow::spec_work_inv(sv, gen, kill, out@, work@, n as int, p as int),
+                            forall|jj: int| 0 <= jj < j ==> out@[#[trigger] sv[p as int][jj] as int],
+                            2 * crate::dataflow::spec_count_unmarked(out@) + work.len() <= bound,
+                            forall|i: int| 0 <= i < n ==> (out@[i] <==> #[trigger] spec_row_has(touched@, i)),
+                            forall|j2: int| 0 <= j2 < touched@.len() ==> (#[trigger] touched@[j2]) < n,
+                        decreases row.len() - j,
+                    {
+                        let q = row[j];
+                        if !out[q] {
+                            proof {
+                                crate::dataflow::lemma_step_sound(sv, gen, kill, p as int, j as int);
+                                crate::dataflow::lemma_mark_and_push(
+                                    sv,
+                                    gen,
+                                    kill,
+                                    out@,
+                                    work@,
+                                    n as int,
+                                    p as int,
+                                    q,
+                                );
+                                lemma_touch(out@, touched@, q);
+                            }
+                            out.set(q, true);
+                            work.push(q);
+                            touched.push(q);
+                        }
+                        j += 1;
+                    }
+                    assert(crate::dataflow::spec_succs_marked(sv, out@, p as int));
+                }
+            },
+        }
+    }
+    proof {
+        assert(work@ =~= Seq::<usize>::empty());
+        crate::dataflow::lemma_done(sv, gen, kill, out@);
+    }
+    touched
+}
+
+/// Finds the targets that a gen node reaches, where `kills` has the kill
+/// nodes: each target `t` with `spec_in_lfp(succ, gen, kill, t)`, for the
+/// flags `gen` of `gens` and `kill` of `kills`.
 ///
 /// The search runs in the region of the targets: one backward search from
 /// the targets, then one forward search where each node outside the region
 /// is a kill node (`lemma_region`). The ranks do not go down along an edge,
 /// and each gen node has a rank of `low` or more. So the region has only
-/// nodes with a rank of `low` or more. The search sees only the region and
-/// the nodes next to it. The second result is the size of the region, for
-/// the work counters of the checker.
+/// nodes with a rank of `low` or more.
+///
+/// The two searches look only at the nodes that they mark ([`search`]), and
+/// the flags of the kill nodes, the targets and the two searches are in the
+/// work space `killm`, `tgtm`, `back` and `fwd`: each flag is false at the
+/// start and at the end. So a call costs as much as the region and the
+/// nodes next to it, not as much as the graph. A call that made a list of
+/// flags for each node made the work of the checker grow with the product
+/// of the variables and the nodes (the shape `handlers` of the scale test).
+///
+/// The second result is the size of the region, for the work counters of
+/// the checker.
+// The four lists of flags of the work space are arguments of their own: the
+// proof reads each one.
+#[allow(clippy::too_many_arguments)]
 pub fn reach_targets(
     succ: &[Vec<usize>],
     pred: &[Vec<usize>],
-    gen: &[bool],
-    kill: &[bool],
+    gens: &[usize],
+    kills: &[usize],
     targets: &[usize],
     rank: &[usize],
     low: usize,
+    killm: &mut Vec<bool>,
+    tgtm: &mut Vec<bool>,
+    back: &mut Vec<bool>,
+    fwd: &mut Vec<bool>,
 ) -> (r: (Vec<bool>, usize))
     requires
-        crate::dataflow::spec_well_formed(crate::dataflow::spec_view(succ), gen@, kill@),
-        crate::dataflow::spec_well_formed(crate::dataflow::spec_view(pred), gen@, kill@),
+        forall|p: int, j: int|
+            0 <= p < succ@.len() && 0 <= j < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j])
+                < succ@.len(),
+        forall|p: int, j: int|
+            0 <= p < pred@.len() && 0 <= j < pred@[p]@.len() ==> (#[trigger] pred@[p]@[j])
+                < pred@.len(),
+        pred@.len() == succ@.len(),
         forall|p: int, q: int| #[trigger]
             crate::dataflow::spec_edge(crate::dataflow::spec_view(succ), p, q) == crate::dataflow::spec_edge(crate::dataflow::spec_view(pred), q, p),
+        forall|j: int| 0 <= j < gens@.len() ==> (#[trigger] gens@[j]) < succ@.len(),
+        forall|j: int| 0 <= j < kills@.len() ==> (#[trigger] kills@[j]) < succ@.len(),
         forall|j: int| 0 <= j < targets@.len() ==> (#[trigger] targets@[j]) < succ@.len(),
         rank@.len() == succ@.len(),
         spec_monotone(crate::dataflow::spec_view(succ), rank@),
-        forall|p: int| 0 <= p < gen@.len() && #[trigger] gen@[p] ==> rank@[p] >= low,
+        forall|j: int| 0 <= j < gens@.len() ==> rank@[#[trigger] gens@[j] as int] >= low,
+        spec_clear(old(killm)@, succ@.len() as int),
+        spec_clear(old(tgtm)@, succ@.len() as int),
+        spec_clear(old(back)@, succ@.len() as int),
+        spec_clear(old(fwd)@, succ@.len() as int),
     ensures
+        spec_clear(final(killm)@, succ@.len() as int),
+        spec_clear(final(tgtm)@, succ@.len() as int),
+        spec_clear(final(back)@, succ@.len() as int),
+        spec_clear(final(fwd)@, succ@.len() as int),
         r.0@.len() == targets@.len(),
         forall|j: int|
             0 <= j < targets@.len() ==> #[trigger] r.0@[j] == crate::dataflow::spec_in_lfp(
                 crate::dataflow::spec_view(succ),
-                gen@,
-                kill@,
+                spec_mask(succ@.len() as int, gens@),
+                spec_mask(succ@.len() as int, kills@),
                 targets@[j] as int,
             ),
 {
     let ghost sv = crate::dataflow::spec_view(succ);
     let ghost pv = crate::dataflow::spec_view(pred);
     let ghost li = low as int;
+    // `n` is used only in the specs.
+    #[allow(unused_variables)]
     let n = succ.len();
-    let tgt = mask_of(n, targets);
-    // The kill nodes of the backward search: a target does not stop it, a
-    // node with a rank below `low` does.
-    let mut kb = falses(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n,
-            n == succ@.len(),
-            tgt@.len() == n,
-            kill@.len() == n,
-            rank@.len() == n,
-            kb@.len() == n,
-            forall|k: int| 0 <= k < i ==> #[trigger] kb@[k] == ((kill@[k] && !tgt@[k]) || rank@[k] < low),
-        decreases n - i,
-    {
-        kb.set(i, (kill[i] && !tgt[i]) || rank[i] < low);
-        i += 1;
-    }
+    let ghost gen = spec_mask(n as int, gens@);
+    let ghost kill = spec_mask(n as int, kills@);
+    let ghost tgt = spec_mask(n as int, targets@);
+    mark(killm, kills, true);
+    mark(tgtm, targets, true);
     proof {
-        assert(kb@ =~= spec_back_kill(tgt@, kill@, rank@, li));
+        assert(killm@ =~= kill);
+        assert(tgtm@ =~= tgt);
     }
-    let back = crate::dataflow::propagate(pred, &tgt, &kb);
-    // The gen and kill nodes of the forward search in the region.
-    let mut g2 = falses(n);
-    let mut k2 = falses(n);
-    let mut size: usize = 0;
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n,
-            n == succ@.len(),
-            tgt@.len() == n,
-            gen@.len() == n,
-            kill@.len() == n,
-            rank@.len() == n,
-            back@.len() == n,
-            g2@.len() == n,
-            k2@.len() == n,
-            size <= i,
-            forall|k: int|
-                0 <= k < i ==> #[trigger] g2@[k] == (gen@[k] && ((tgt@[k] || back@[k]) && rank@[k] >= low)),
-            forall|k: int|
-                0 <= k < i ==> #[trigger] k2@[k] == (kill@[k] || !((tgt@[k] || back@[k]) && rank@[k] >= low)),
-        decreases n - i,
-    {
-        let inside = (tgt[i] || back[i]) && rank[i] >= low;
-        if inside {
-            size += 1;
+    // The backward search from the targets. The kill nodes of the forward
+    // search are not set yet: `fwd` is all false.
+    let touched_b = search(pred, targets, killm, tgtm, fwd, rank, low, false, back);
+    proof {
+        let kb = spec_back_kill(tgt, kill, rank@, li);
+        assert(spec_kills(killm@, tgtm@, fwd@, rank@, li, false) =~= kb);
+        assert(spec_mask(pred@.len() as int, targets@) =~= tgt);
+        assert(pv.len() == n);
+        assert forall|p: int, j: int| 0 <= p < pv.len() && 0 <= j < pv[p].len() implies (
+        #[trigger] pv[p][j]) < pv.len() by {
+            assert(pv[p] == pred@[p]@);
         }
-        g2.set(i, gen[i] && inside);
-        k2.set(i, kill[i] || !inside);
+        assert forall|p: int, j: int| 0 <= p < sv.len() && 0 <= j < sv[p].len() implies (
+        #[trigger] sv[p][j]) < sv.len() by {
+            assert(sv[p] == succ@[p]@);
+        }
+    }
+    // The gen nodes in the region.
+    let mut seeds: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < gens.len()
+        invariant
+            i <= gens.len(),
+            n == succ@.len(),
+            back@.len() == n,
+            tgtm@.len() == n,
+            rank@.len() == n,
+            forall|j: int| 0 <= j < gens@.len() ==> (#[trigger] gens@[j]) < n,
+            forall|j: int| 0 <= j < seeds@.len() ==> (#[trigger] seeds@[j]) < n,
+            forall|k: int|
+                #[trigger] spec_row_has(seeds@, k) <==> exists|j: int|
+                    0 <= j < i && gens@[j] as int == k && (tgtm@[k] || back@[k]) && rank@[k]
+                        >= low,
+        decreases gens.len() - i,
+    {
+        let g = gens[i];
+        let ghost before = seeds@;
+        if (tgtm[g] || back[g]) && rank[g] >= low {
+            seeds.push(g);
+        }
+        proof {
+            assert forall|k: int| #[trigger] spec_row_has(seeds@, k) <==> exists|j: int|
+                0 <= j < i + 1 && gens@[j] as int == k && (tgtm@[k] || back@[k]) && rank@[k]
+                    >= low by {
+                if spec_row_has(seeds@, k) {
+                    let j2 = choose|j2: int| 0 <= j2 < seeds@.len() && seeds@[j2] as int == k;
+                    if j2 < before.len() {
+                        assert(seeds@[j2] == before[j2]);
+                        assert(spec_row_has(before, k));
+                    } else {
+                        assert(gens@[i as int] as int == k);
+                    }
+                }
+                if exists|j: int|
+                    0 <= j < i + 1 && gens@[j] as int == k && (tgtm@[k] || back@[k]) && rank@[k]
+                        >= low {
+                    let j = choose|j: int|
+                        0 <= j < i + 1 && gens@[j] as int == k && (tgtm@[k] || back@[k])
+                            && rank@[k] >= low;
+                    if j < i {
+                        assert(spec_row_has(before, k));
+                        let j2 = choose|j2: int| 0 <= j2 < before.len() && before[j2] as int == k;
+                        assert(seeds@[j2] == before[j2]);
+                    } else {
+                        assert(seeds@[before.len() as int] == g);
+                    }
+                }
+            }
+            assert forall|j: int| 0 <= j < seeds@.len() implies (#[trigger] seeds@[j]) < n by {
+                if j < before.len() {
+                    assert(seeds@[j] == before[j]);
+                }
+            }
+        }
         i += 1;
     }
+    // The forward search in the region.
+    let touched_f = search(succ, seeds.as_slice(), killm, tgtm, back, rank, low, true, fwd);
     proof {
-        let kbs = spec_back_kill(tgt@, kill@, rank@, li);
-        assert(kb@ == kbs);
-        assert forall|k: int| 0 <= k < n implies ((tgt@[k] || back@[k]) && rank@[k] >= low) == #[trigger] spec_region(
-            pv,
-            tgt@,
-            kill@,
-            rank@,
-            li,
-            k,
-        ) by {};
-        assert(g2@ =~= Seq::new(
-            gen@.len(),
-            |k: int| gen@[k] && spec_region(pv, tgt@, kill@, rank@, li, k),
-        ));
-        assert(k2@ =~= Seq::new(
-            kill@.len(),
-            |k: int| kill@[k] || !spec_region(pv, tgt@, kill@, rank@, li, k),
-        ));
-        assert(crate::dataflow::spec_well_formed(pv, tgt@, kbs));
+        let kb = spec_back_kill(tgt, kill, rank@, li);
+        let g2 = Seq::new(gen.len(), |k: int| gen[k] && spec_region(pv, tgt, kill, rank@, li, k));
+        let k2 = Seq::new(kill.len(), |k: int| kill[k] || !spec_region(pv, tgt, kill, rank@, li, k));
+        assert forall|k: int| 0 <= k < n implies (#[trigger] spec_region(pv, tgt, kill, rank@, li, k))
+            == ((tgtm@[k] || back@[k]) && rank@[k] >= low) by {
+            assert(back@[k] == crate::dataflow::spec_in_lfp(pv, tgt, kb, k));
+        }
+        assert forall|k: int| 0 <= k < n implies #[trigger] spec_mask(n as int, seeds@)[k] == g2[k] by {
+            if spec_row_has(seeds@, k) {
+                let j = choose|j: int|
+                    0 <= j < gens@.len() && gens@[j] as int == k && (tgtm@[k] || back@[k])
+                        && rank@[k] >= low;
+                assert(spec_row_has(gens@, k));
+            }
+            if g2[k] {
+                let j = choose|j: int| 0 <= j < gens@.len() && gens@[j] as int == k;
+                assert(exists|j: int|
+                    0 <= j < gens@.len() && gens@[j] as int == k && (tgtm@[k] || back@[k])
+                        && rank@[k] >= low);
+            }
+        }
+        assert(spec_mask(n as int, seeds@) =~= g2);
+        assert(spec_kills(killm@, tgtm@, back@, rank@, li, true) =~= k2);
+        assert forall|p: int| 0 <= p < gen.len() && #[trigger] gen[p] implies rank@[p] >= low by {
+            let j = choose|j: int| 0 <= j < gens@.len() && gens@[j] as int == p;
+        }
     }
-    let fwd = crate::dataflow::propagate(succ, &g2, &k2);
+    proof {
+        assert forall|i2: int| 0 <= i2 < n && !spec_row_has(kills@, i2) implies !(#[trigger] killm@[i2]) by {
+            assert(killm@[i2] == kill[i2]);
+        }
+    }
     let mut out: Vec<bool> = Vec::new();
     let mut j: usize = 0;
     while j < targets.len()
@@ -1039,42 +1487,130 @@ pub fn reach_targets(
             j <= targets.len(),
             n == succ@.len(),
             fwd@.len() == n,
-            tgt@.len() == n,
-            rank@.len() == n,
             out@.len() == j,
-            li == low as int,
-            sv == crate::dataflow::spec_view(succ),
-            pv == crate::dataflow::spec_view(pred),
-            forall|k: int| 0 <= k < n ==> #[trigger] tgt@[k] == spec_row_has(targets@, k),
             forall|jj: int| 0 <= jj < targets@.len() ==> (#[trigger] targets@[jj]) < n,
             forall|k: int|
                 0 <= k < n ==> #[trigger] fwd@[k] == crate::dataflow::spec_in_lfp(
                     sv,
-                    Seq::new(gen@.len(), |k: int| gen@[k] && spec_region(pv, tgt@, kill@, rank@, li, k)),
-                    Seq::new(kill@.len(), |k: int| kill@[k] || !spec_region(pv, tgt@, kill@, rank@, li, k)),
+                    Seq::new(gen.len(), |k: int| gen[k] && spec_region(pv, tgt, kill, rank@, li, k)),
+                    Seq::new(kill.len(), |k: int| kill[k] || !spec_region(pv, tgt, kill, rank@, li, k)),
                     k,
                 ),
             forall|jj: int|
                 0 <= jj < j ==> #[trigger] out@[jj] == crate::dataflow::spec_in_lfp(
                     sv,
-                    gen@,
-                    kill@,
+                    gen,
+                    kill,
                     targets@[jj] as int,
                 ),
-            crate::dataflow::spec_well_formed(sv, gen@, kill@),
-            crate::dataflow::spec_well_formed(pv, tgt@, spec_back_kill(tgt@, kill@, rank@, li)),
+            sv == crate::dataflow::spec_view(succ),
+            pv == crate::dataflow::spec_view(pred),
+            gen == spec_mask(n as int, gens@),
+            kill == spec_mask(n as int, kills@),
+            tgt == spec_mask(n as int, targets@),
+            li == low as int,
+            crate::dataflow::spec_well_formed(sv, gen, kill),
+            crate::dataflow::spec_well_formed(pv, tgt, spec_back_kill(tgt, kill, rank@, li)),
             forall|p: int, q: int| #[trigger] crate::dataflow::spec_edge(sv, p, q) == crate::dataflow::spec_edge(pv, q, p),
+            rank@.len() == n,
             spec_monotone(sv, rank@),
-            forall|p: int| 0 <= p < gen@.len() && #[trigger] gen@[p] ==> rank@[p] >= low,
+            forall|p: int| 0 <= p < gen.len() && #[trigger] gen[p] ==> rank@[p] >= low,
+            forall|i2: int| 0 <= i2 < n ==> (fwd@[i2] <==> #[trigger] spec_row_has(touched_f@, i2)),
+            forall|j2: int| 0 <= j2 < touched_f@.len() ==> (#[trigger] touched_f@[j2]) < n,
+            forall|i2: int| 0 <= i2 < n ==> (back@[i2] <==> #[trigger] spec_row_has(touched_b@, i2)),
+            forall|j2: int| 0 <= j2 < touched_b@.len() ==> (#[trigger] touched_b@[j2]) < n,
+            killm@.len() == n,
+            forall|i2: int| 0 <= i2 < n && !spec_row_has(kills@, i2) ==> !(#[trigger] killm@[i2]),
+            forall|j2: int| 0 <= j2 < kills@.len() ==> (#[trigger] kills@[j2]) < n,
+            fwd@.len() == n,
+            back@.len() == n,
+            tgtm@ == tgt,
+            tgtm@.len() == n,
         decreases targets.len() - j,
     {
         let t = targets[j];
         proof {
-            assert(spec_row_has(targets@, t as int));
-            lemma_region(sv, pv, gen@, kill@, tgt@, rank@, li, t as int);
+            assert(targets@[j as int] == t);
+            assert(tgt[t as int]);
+            lemma_region(sv, pv, gen, kill, tgt, rank@, li, t as int);
         }
         out.push(fwd[t]);
         j += 1;
+    }
+    // The size of the region: the nodes of the backward search and the
+    // targets, with a rank of `low` or more.
+    let mut size: usize = 0;
+    let mut k: usize = 0;
+    while k < touched_b.len()
+        invariant
+            k <= touched_b.len(),
+            rank@.len() == n,
+            n == succ@.len(),
+            forall|i2: int| 0 <= i2 < n ==> (fwd@[i2] <==> #[trigger] spec_row_has(touched_f@, i2)),
+            forall|j2: int| 0 <= j2 < touched_f@.len() ==> (#[trigger] touched_f@[j2]) < n,
+            forall|i2: int| 0 <= i2 < n ==> (back@[i2] <==> #[trigger] spec_row_has(touched_b@, i2)),
+            forall|j2: int| 0 <= j2 < touched_b@.len() ==> (#[trigger] touched_b@[j2]) < n,
+            killm@.len() == n,
+            forall|i2: int| 0 <= i2 < n && !spec_row_has(kills@, i2) ==> !(#[trigger] killm@[i2]),
+            forall|j2: int| 0 <= j2 < kills@.len() ==> (#[trigger] kills@[j2]) < n,
+            fwd@.len() == n,
+            back@.len() == n,
+            tgtm@ == tgt,
+            tgtm@.len() == n,
+            forall|jj: int| 0 <= jj < targets@.len() ==> (#[trigger] targets@[jj]) < n,
+        decreases touched_b.len() - k,
+    {
+        if rank[touched_b[k]] >= low && size < usize::MAX {
+            size += 1;
+        }
+        k += 1;
+    }
+    // A target counts once: the loop clears its flag.
+    proof {
+        assert forall|i2: int| 0 <= i2 < n && !spec_row_has(targets@, i2) implies !(#[trigger] tgtm@[i2]) by {
+            assert(tgtm@[i2] == tgt[i2]);
+        }
+    }
+    let mut k: usize = 0;
+    while k < targets.len()
+        invariant
+            k <= targets.len(),
+            n == succ@.len(),
+            rank@.len() == n,
+            back@.len() == n,
+            tgtm@.len() == n,
+            forall|jj: int| 0 <= jj < targets@.len() ==> (#[trigger] targets@[jj]) < n,
+            forall|i2: int| 0 <= i2 < n && !spec_row_has(targets@, i2) ==> !(#[trigger] tgtm@[i2]),
+            forall|i2: int| 0 <= i2 < n ==> (fwd@[i2] <==> #[trigger] spec_row_has(touched_f@, i2)),
+            forall|j2: int| 0 <= j2 < touched_f@.len() ==> (#[trigger] touched_f@[j2]) < n,
+            forall|i2: int| 0 <= i2 < n ==> (back@[i2] <==> #[trigger] spec_row_has(touched_b@, i2)),
+            forall|j2: int| 0 <= j2 < touched_b@.len() ==> (#[trigger] touched_b@[j2]) < n,
+            killm@.len() == n,
+            forall|i2: int| 0 <= i2 < n && !spec_row_has(kills@, i2) ==> !(#[trigger] killm@[i2]),
+            forall|j2: int| 0 <= j2 < kills@.len() ==> (#[trigger] kills@[j2]) < n,
+            fwd@.len() == n,
+            back@.len() == n,
+        decreases targets.len() - k,
+    {
+        let t = targets[k];
+        if tgtm[t] {
+            if !back[t] && rank[t] >= low && size < usize::MAX {
+                size += 1;
+            }
+            tgtm.set(t, false);
+        }
+        k += 1;
+    }
+    // The flags go back to false.
+    mark(fwd, touched_f.as_slice(), false);
+    mark(back, touched_b.as_slice(), false);
+    mark(tgtm, targets, false);
+    mark(killm, kills, false);
+    proof {
+        assert forall|i2: int| 0 <= i2 < n implies !(#[trigger] killm@[i2]) by {}
+        assert forall|i2: int| 0 <= i2 < n implies !(#[trigger] tgtm@[i2]) by {}
+        assert forall|i2: int| 0 <= i2 < n implies !(#[trigger] back@[i2]) by {}
+        assert forall|i2: int| 0 <= i2 < n implies !(#[trigger] fwd@[i2]) by {}
     }
     (out, size)
 }

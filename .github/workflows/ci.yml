@@ -31,6 +31,10 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - name: corpus agreement (release, more random cases)
         run: PROPTEST_CASES=2048 cargo test --release -p weft-check --test agreement_random
+      # The time bounds of the scale tests hold only in a release build. In a
+      # debug build `cargo test --workspace` ignores them.
+      - name: scale (release, time bounds)
+        run: cargo test --release -p weft-check --test scale -- --nocapture
 
   coverage:
     name: coverage

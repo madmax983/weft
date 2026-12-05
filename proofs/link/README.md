@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 42 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1114 verified, 0 errors
+verification results:: 1123 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
-| `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
+| `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 33, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `multi` | 10 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
@@ -992,7 +992,7 @@ value to go on with); the model gives the operational part.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 130 mutations make
+`python3` and `verus`. It takes about three hours. All 134 mutations make
 `verify.sh` fail. For 58 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -1099,10 +1099,14 @@ that postcondition.
 | g2 | Spec only: the first rule of `abort_unhandled` drops `!spared_at`. | no | `weft-verified flows_linear.rs` |
 | g3 | `multi_violations` drops `once_var(V) :- immovable(V)` (exec only). | no | `weft-verified flows_multi.rs` |
 | g4 | Spec only: `live_in` follows `live_out` also at a node that rebinds the variable. | no | `weft-verified flows_multi.rs` |
-| g5 | `reach_targets` stops the backward search also at a target that is a kill node (exec only). | no | `weft-verified flows.rs` |
+| g5 | `reach_targets` stops the backward search also at a target that is a kill node (spec and exec of `spec_kill_at`). | no | `weft-verified flows.rs` |
 | g6 | Spec only: `moved` and `unset` go on after a node that rebinds the variable. | no | `weft-verified flows_moves.rs` |
 | g7 | `moves_violations` reports each move as `moved_immovable` (exec only). | no | `weft-verified flows_moves.rs` |
 | g8 | `check_monotone` accepts ranks that go down along an edge (exec only). | no | `weft-verified flows.rs` |
+| i1 | `search` goes on past a kill node (exec only). | no | `weft-verified flows.rs` |
+| i2 | `reach_targets` does not clear the flags of the forward search (exec only). | no | `weft-verified flows.rs` |
+| i3 | `reach_targets` gives the flags of the backward search, not of the forward search (exec only). | no | `weft-verified flows.rs` |
+| i4 | `search` does not list a node that it marks (exec only). | no | `weft-verified flows.rs` |
 | q1 | L4 spec: `resume` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_twin_rejected`) |
 | q2 | L4 spec: the multi rule forgets `k` (`v_all_many`). | no | `weft-verified eff_embed.rs`, `eff_link.rs`, `eff_examples.rs` |
 | q3 | L4 spec: an edge can add `k` (`v_flows` without `b.k ==> a.k`). | no | `weft-verified eff_embed.rs`, `eff_link.rs`, `eff_examples.rs` |
