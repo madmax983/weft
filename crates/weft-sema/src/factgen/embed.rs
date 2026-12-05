@@ -73,6 +73,15 @@
 //! (rule 4 of W0301), and the anchor of a result does not count the
 //! argument of the result.
 //!
+//! Results with no argument above them (`docs/plan/core-ir.md` 6,
+//! "Function-value results as built"): a call whose result no argument is
+//! above (a function value of a parameter that returns a function value,
+//! `Vec.new()` for a vector of references), and each run of a closure
+//! value with a result. The callee gives a reference that is valid when it
+//! returns, into a group of the result. So the `Ret` node is a borrow of
+//! the one group of the result, or a copy of a new parameter with the
+//! groups of the result (`fresh_results`).
+//!
 //! Closure values in a struct or a tuple (`docs/plan/core-ir.md` 6,
 //! "Closure values in a struct or a tuple as built"): B2+ reads a closure
 //! value as its list of captured references. These are copies of one
@@ -1506,6 +1515,8 @@ fn one_body(
     // The new references of the calls that change a local in place: the
     // node of the call, the borrow and its group.
     let mut temps: Vec<(usize, EmbedInstr, EmbedGroup)> = Vec::new();
+    // The `Main` nodes of the calls with a result that no argument is above.
+    let mut fresh: Vec<usize> = Vec::new();
     for (n, &global) in nodes.iter().enumerate() {
         let mut extra_uses: Vec<usize> = Vec::new();
         // A use of two versions of one local: a join of the paths that give
@@ -1841,8 +1852,12 @@ fn one_body(
             if reads_only {
                 EmbedInstr::Nop
             } else if !clos_used.is_empty() {
+                // B2 has no result of a run that the mirror can state
+                // (`EmbedInstr::Invoke` and `EmbedInstr::CallClo` bind
+                // nothing). The `Ret` node gets the result as a new
+                // reference (`fresh_results`).
                 if result.is_some() {
-                    return Err("a call with a closure value and a result");
+                    fresh.push(n);
                 }
                 let callee = key.and_then(|k| callee_local(p, k));
                 let invoked: Vec<usize> = clos_used
@@ -1863,7 +1878,18 @@ fn one_body(
                     _ => return Err("an invoke with a closure value as an argument"),
                 }
             } else if let Some(dst) = result {
-                call_ret_instr(args, dst, &|i| group_of(i))?
+                if let Some(instr) = call_ret_instr(&args, dst, &|i| group_of(i))? {
+                    instr
+                } else {
+                    // No argument is above the result: the `Ret` node
+                    // gets the result as a new reference (`fresh_results`).
+                    fresh.push(n);
+                    if args.is_empty() {
+                        EmbedInstr::Nop
+                    } else {
+                        EmbedInstr::Call { args }
+                    }
+                }
             } else if args.is_empty() {
                 EmbedInstr::Nop
             } else {
@@ -1947,6 +1973,11 @@ fn one_body(
     if has_temps {
         temp_gens(&mut out, &groups, &clos, vars.len());
     }
+    let first_new = groups.len();
+    let probe = fresh_results(&mut out, &mut groups, &mut clos, &mut params, &fresh)?;
+    if groups.len() > first_new {
+        temp_gens(&mut out, &groups, &clos, first_new);
+    }
     for &(n, x, sb) in &scope_starts {
         let into_body = |m: usize| {
             nodes
@@ -2003,7 +2034,126 @@ fn one_body(
     if !joined.is_empty() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err("a join of versions of a local that the checker facts of the joined variable do not accept");
     }
+    // A new parameter of a result with no argument above it must be valid
+    // from the entry to the result. If the check fails with it, a probe
+    // tells a fault of the facts from a body that is only out of the
+    // fragment: the mirror with a borrow of one group of the result.
+    if m.groups.len() > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        let mut m = m;
+        for (r, dst, x, path) in probe {
+            if let Some(d) = m.nodes.get_mut(r) {
+                d.instr = borrow_of(dst, x, path);
+                d.uses.retain(|&v| v < first_new);
+            }
+        }
+        // The probe gives a verdict only when it has the shape of a
+        // mirror and its facts have a use of an invalid reference.
+        if !embed_errors(&m).is_empty() || accepts(&m) {
+            return Err(NOT_AT_ENTRY);
+        }
+        return Ok(m);
+    }
     Ok(m)
+}
+
+/// The probe of a new parameter: the `Ret` node, the result, and the root
+/// and path of the first group of the result.
+type Probe = (usize, usize, usize, Vec<u32>);
+
+/// A result with no argument above it whose new parameter is not valid
+/// from the entry to the result.
+const NOT_AT_ENTRY: Out =
+    "a result with no argument above it, with groups that the entry does not give";
+
+/// `dst = &x`, or `dst = &x.p` through the child groups `path`.
+fn borrow_of(dst: usize, x: usize, path: Vec<u32>) -> EmbedInstr {
+    if path.is_empty() {
+        EmbedInstr::Borrow { dst, x }
+    } else {
+        EmbedInstr::BorrowPath { dst, x, path }
+    }
+}
+
+/// The `Ret` nodes of the calls `fresh`: no argument of the call is above
+/// the result (for example a function value of a parameter that returns a
+/// function value, or `Vec.new()` for a vector of references). The callee
+/// gives a reference that is valid when it returns, into a group of the
+/// result (the facts, `points_into`). So the `Ret` node is not a `Ret`.
+///
+/// - The result has one group that is not a wildcard: the `Ret` node is a
+///   borrow of that group (`Borrow` or `BorrowPath`). A B1 borrow points to
+///   each allocation of the group (the indices are free).
+/// - Otherwise (a wildcard group, or more groups): a new parameter gets
+///   the groups of the result, and the `Ret` node copies it. A parameter
+///   starts in each group of its set (B1m), at each depth of a wildcard
+///   group. The check then needs the new parameter valid from the entry
+///   to the result: this is stricter than the facts. The roots of the
+///   groups must exist at the entry (no `Alloc` starts them).
+///
+/// The call node stays a `Call` (or a `Nop`) with its arguments.
+/// Gives, for each new parameter, the `Ret` node, the result, and the root
+/// and path of its first group: a borrow there is the probe of `one_body`.
+///
+/// # Errors
+///
+/// A result that is a closure value: B2 has no closure value of a call.
+/// A new parameter with a group whose root a node of the body starts.
+fn fresh_results(
+    out: &mut [EmbedNode],
+    groups: &mut Vec<Vec<EmbedGroup>>,
+    clos: &mut Vec<VarKind>,
+    params: &mut Vec<usize>,
+    fresh: &[usize],
+) -> Result<Vec<Probe>, Out> {
+    let mut probe = Vec::new();
+    // The locals that a node starts do not exist at the entry.
+    let started: BTreeSet<usize> = out
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Alloc { x } => Some(x),
+            _ => None,
+        })
+        .collect();
+    for r in 0..out.len() {
+        let Some(EmbedInstr::Ret { dst, call }) = out.get(r).map(|d| &d.instr) else {
+            continue;
+        };
+        let (dst, call) = (*dst, *call);
+        if !fresh.contains(&call) {
+            continue;
+        }
+        if clos.get(dst).is_some_and(Option::is_some) {
+            return Err("a result that is a closure value");
+        }
+        let gd = groups.get(dst).ok_or("no group")?;
+        let new = match gd.as_slice() {
+            [g] if !g.wild => borrow_of(dst, g.root, g.path.clone()),
+            [first, ..] => {
+                // A new parameter points into a local that exists at the
+                // entry: else no start state has it.
+                if gd.iter().any(|g| started.contains(&g.root)) {
+                    return Err(NOT_AT_ENTRY);
+                }
+                let t = groups.len();
+                probe.push((r, dst, first.root, first.path.clone()));
+                groups.push(copy_groups(gd));
+                clos.push(None);
+                params.push(t);
+                if let Some(e) = out.first_mut() {
+                    e.kill.push(t);
+                }
+                if let Some(d) = out.get_mut(r) {
+                    d.uses.push(t);
+                }
+                EmbedInstr::Copy { dst, src: t }
+            }
+            [] => return Err("no group"),
+        };
+        if let Some(d) = out.get_mut(r) {
+            d.instr = new;
+        }
+    }
+    Ok(probe)
 }
 
 /// The instruction gives `v` a new value (`spec_binds` of `ir_embed`).
@@ -2413,12 +2563,13 @@ fn call_rets(
 /// (`points_into`), and a group root never dies at a call. So the result
 /// can stay valid when the call invalidates the argument (the `in` form of
 /// ADR 0005). With more places (B1m), each group of the argument with the
-/// path of the result must be a group of `dst`.
+/// path of the result must be a group of `dst`. `None` if no argument is
+/// above the result (`fresh_results`).
 fn call_ret_instr<'g>(
-    args: Vec<(usize, bool)>,
+    args: &[(usize, bool)],
     dst: usize,
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
-) -> Result<EmbedInstr, Out> {
+) -> Result<Option<EmbedInstr>, Out> {
     let gd = group_of(dst).ok_or("no group")?;
     let mut best: Option<(usize, usize, Vec<u32>)> = None;
     for (k, &(i, _)) in args.iter().enumerate() {
@@ -2470,13 +2621,12 @@ fn call_ret_instr<'g>(
             }
         }
     }
-    let (arg, up, path) = best.ok_or("a result with no argument above it")?;
-    Ok(EmbedInstr::CallRet {
-        args,
+    Ok(best.map(|(arg, up, path)| EmbedInstr::CallRet {
+        args: args.to_vec(),
         arg,
         up,
         path,
-    })
+    }))
 }
 
 /// A change of place `m` that no used reference names (for example

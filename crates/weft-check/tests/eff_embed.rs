@@ -602,20 +602,22 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // The ratchet: raise these numbers when the coverage grows.
         // The W0504 mode (a clause of `fail` has no continuation) moved the
         // four clauses of `fail` that resume (program 121) from "accepted" to
-        // "rejected by both".
+        // "rejected by both". Plan stage DEADCAP (a perform through a
+        // capability whose handler ended stops the run) brought in the
+        // bodies with a run outside the handler of a capture.
         assert!(
-            inside >= 5331,
+            inside >= 5371,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5123,
+            accepted >= 5163,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
             rejected >= 146,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [391, 5123, 391, 101, 4, 21, 1, 17];
+        let floors = [391, 5163, 391, 101, 4, 21, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }

@@ -7512,6 +7512,13 @@ As built (plan stage I3, handlers and continuations):
   row, with the effect of the capability. In a debug build an assertion checks
   that the handler is the handler of the capability, if the mark of that
   handler is on the stack of the task and has a clause for the operation.
+  As built (plan stage DEADCAP, ADR 0017): for a user effect, if the mark of
+  the handler of the capability is not on the stack of the task, the run stops
+  with a fault ("a capability left its handler"). Before, the machine used the
+  next handler of the effect in the lexical handlers of the frame (an outer
+  handler, a handler of a caller, or the runtime). A standard effect and a
+  perform in a body of a copy of the fact generator (`Program::first_copy`,
+  the flag `strict` of `PerformCap`) keep that lookup.
 - `Resume(kont, arg)` is the place of `kont`, `Read`, the argument, then
   `CallValue(1)`: a call of the continuation value. The result goes to the
   destination as for a call.

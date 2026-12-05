@@ -1311,9 +1311,14 @@ impl<'a> BodyCx<'a> {
                         self.place(c)?;
                         self.emit(Op::Read);
                         self.operands(args)?;
+                        let strict = self
+                            .p
+                            .first_copy
+                            .is_none_or(|f| u32_of(self.id.index()) < f);
                         self.emit(Op::PerformCap {
                             op: op.index(),
                             n: u32_of(args.len()),
+                            strict,
                         });
                     }
                 }

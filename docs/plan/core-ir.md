@@ -12270,6 +12270,77 @@ Still out (74 bodies): each form below needs a model of its own.
   `resume_value_returned`, `resume_value_stored`, `resume_value_in_task`): a resume point
   in a clause of another handler, or a nested resume while the clause waits.
 
+Escaped capabilities as built (track P, plan stage DEADCAP, 2026-12-05; ADR 0017). The
+39 bodies of "a capability that leaves its handler" (the components of `capture_to_outer_local`
+and `to_outer_operation` of `62_cap_escape`, `own_operation_through_closure` of
+`66_cap_paths`, `leak` and `run_leaked` of `195_closure_conts`, `multi_strong` and
+`nested_closures_kept` of `206_handler_env_leftovers` with `main` as a caller, and `direct`,
+`clause_local`, `multi_between` of `216_kept_closures`) were out of both certificates. The
+question was which handler serves a perform through a capture whose handler ended.
+
+The decision: none. The user decided that a perform through a capability whose handler
+ended is a run-time fault (stage DEADCAP, `docs/plan/handoff.md` section 4). It is also
+the meaning in the effects model: a perform through a capability whose handler is not on
+the stack is the error state `err_dead_cap` (E4), and ADR 0005 says that a capability
+lives only while its handled body runs. The interpreter did not agree: `find_handler` took
+the next handler of the effect in the handler environment of the closure (an outer handler
+of the maker, a handler of a caller of the maker, or the runtime). So the change is in the
+interpreter, not in the model:
+
+- `Op::PerformCap` stops the run with a fault ("a capability left its handler") when the
+  effect is a user effect and the mark of the handler of the capability is not on the
+  stack of the task (`Machine::handler_on_stack`): the handled body ended, a clause of the
+  handler runs, or the perform runs on another task. A handler with no clause for the
+  operation passes it on as before (its mark is there). Two exceptions keep the old
+  lookup: a standard effect (the runtime serves it, and the failure of a task goes to the
+  handlers of its scope, `child_fail_lexical`), and a perform in a body that a copy of the
+  fact generator added. A copy of a callee is lowered again in the capability environment
+  of its call, so a perform through the row of the program can be a perform through a
+  capability there (`c11_c2_loop_instance_bad` of `fixes/r0kb1`: the program sends the
+  `run` past a dead handler to `main`, and the copy must do the same). The IR program
+  has `first_copy` (the first body that `instantiate` added), and `compile_ir` gives
+  `Op::PerformCap` the flag `strict` for a body before it.
+- A run outside the handler of a capture (`clause::note_pending_escape`) of a user effect
+  whose perform is not in a copy (`clause::in_copy`, the body of the closure of the run)
+  now ends at the perform. The facts give the run no capability (`apply::live_cap`) and go
+  on after the run node, so they have more paths than the run: they are full.
+  `factgen::components` (`components_with(.., escapes_full)`, `escape_not_full`) and
+  `components_split` no longer keep out a component for such a run. A run of a standard
+  effect or in a copy keeps the component out, as before (`Noted::Escape` carries the
+  copy flag). The choice of a view of the program (`site_view`, `site_copies`, the weak
+  view and the kont copies in `components_built`) keeps the old test, so the checker
+  keeps its view. The copies of the callees in `components_built` take the new test:
+  `run` takes them when the W0313 is reported.
+- The verdict does not change: such a program still needs a W0313 or a W0314 of the
+  handler (stage R0g, `emit_each`); with none, the facts decide only by their errors, else
+  W0708. The effects model, `eff_check`, `eff_link`, the glue `factgen::eff_embed` and the
+  facts do not change. No proof changes: the stop is E4, which W0313 decides
+  (`eff_escape::first_escape`, `escape_link`).
+
+R-KEPT-RESCUE of rule D form 3 (`kept::rescue_free`) is no longer a part of the soundness
+of that rule; it stays (precision only), and its removal is open.
+
+Corpus (`proof_coverage.rs`, after the merge with the wildcard places): both
+certificates 4212 bodies (was 4173), 1989 of 3158 functions (was 1979); borrowing 4383
+(was 4344), effects 5197 (was 5157); 0 disagreements; no body is out for "a capability
+that leaves its handler". `eff_embed.rs`: 5349 bodies in the fragment (was 5309), 5141
+accepted by both (was 5101), 146 rejected by both, 0 disagreements, each mutation
+caught. `embed.rs`: 2401 of 3040 components (2233 closure or clause bodies, 2145 with
+references). Tests
+`a_run_outside_the_handler_of_a_capture_gets_the_proofs` (`proof_coverage.rs`) and
+`a_perform_through_a_capability_whose_handler_ended_stops_the_run` (`semantics.rs`).
+Gates (tier 1, after the merge of the scale branch; the wildcard branch changes no
+interpreter code): 0 blockers, 0 lost-fault; fact
+oracle 0 failures (2455 pass). The oracle cache ran again (8259 programs). Nine programs
+change their oracle verdict from clean to fault, each one rejected by the checker: W0313
+for `fixes/r0kb1/n04_loop_instance_ok`, `fixes/r0z/d2_local_keep_bad`,
+`fixes/r0z120/b03_loop_rewritten_inside_rt` (with W0301) and `fixes/r0z8/a02_two_values_bad`
+(before, another handler served the perform: the W0313 was a false positive of the run,
+now a true one); W0708 (R-KEPT-RESCUE) for the DEADCAP probes `fixes/r0zq01/q40` to `q44`.
+No check result changes. Open: remove R-KEPT-RESCUE (K5), so that these five probes get
+the W0313 of rule D form 3; a standard effect keeps the old lookup (a run outside the
+handler of a capture of a standard effect stays out of the certificates).
+
 Borrowing fragment: glue encodings with the existing instructions as built (track P,
 2026-12-05). Four of the five largest reasons out of the borrowing certificate on main
 (a kill that is not a binding or the end of a version 342, a binding that is not in the
@@ -12464,6 +12535,66 @@ keeps" (7: a closure that keeps a closure value goes to a callee as an argument,
 the facts do not use the kept value there). Two closure values in one value need a
 model change: a closure value whose captured references are the references of more
 closure values (a join, in B2+, L2-clo and `ir_embed`). It is not started.
+
+
+Function-value results as built (track P, 2026-12-05). "A result with no argument
+above it" kept 121 bodies out of the borrowing certificate, and "a call with a closure
+value and a result" kept 19 more. In each one a call gives a reference (or a value with
+references) whose groups are not below a reference argument of the call: a function
+value of a parameter that returns a function value (`f()` in `pick3(f)`, the captures
+of `f` are a place of the caller), a run of a closure value that returns a reference
+below a capture (`let f = || &w.entities[0]; f()`), a constructor such as `Vec.new()`
+for a vector of closure values or references (the facts give the variable the places of
+the later contents). B1 has a result of a run (`Ret` of `Invoke`, `CallClo`), but the
+mirror instructions `Invoke` and `CallClo` bind nothing, and a `CallRet` needs an
+argument above the result. The verified code, the models and the link do not change:
+`weft_sema::factgen::embed::fresh_results` gives these encodings with the existing
+instructions, and each new mirror goes through `embed_errors` and `accepts` as before.
+
+- **The argument.** The callee gives a reference that is valid when it returns (modular
+  soundness, gap 4) into a group of the result (`points_into`, a hypothesis of the
+  link). The `Ret` node comes after the `Main` node of the call, so a new reference to
+  that group at the `Ret` node is valid exactly where the result is. After the `Ret`
+  node the checker invalidates the result by its groups, as for each binding. The call
+  node stays a `Call` (or a `Nop`, an `Invoke`, a `CallClo`) with its arguments, so its
+  changes stay in the mirror.
+- **One group, not a wildcard.** The `Ret` node is a `Borrow` (or a `BorrowPath`) of
+  that group. A B1 borrow points to some allocation of the group (the indices are
+  free), so it stands for each value that the callee can give. `live_locals` needs the
+  root to exist at the node.
+- **A wildcard group, or more groups.** One borrow cannot give each group at each depth.
+  A new parameter gets the groups of the result, and the `Ret` node copies it (`Copy`).
+  A parameter starts in each group of its set (B1m), at each depth of a wildcard group
+  (`den_at`). The new parameter must be valid from the entry to the `Ret` node: each node
+  that invalidates it gets it in `gen` (`temp_gens`), and `accepts` reads it. This is
+  stricter than the facts. Each root of its groups must exist at the entry (no `Alloc`
+  starts it), else no start state has the parameter. When the check fails with the new
+  parameter, a probe (the mirror with a borrow of the first group of the result, with no
+  new parameter) decides: if the probe passes, the body is out ("a result with no
+  argument above it, with groups that the entry does not give"); if the facts of the
+  probe have a use of an invalid reference, the body is rejected (and a disagreement if
+  the checker accepts it).
+- **A closure value as the result.** B2 has no closure value of a call. The body is out
+  ("a result that is a closure value"); the corpus has none.
+
+Corpus: the borrowing certificate covers 4414 of 5610 bodies (was 4344); both
+certificates 4243 bodies (was 4173) and 2042 of 3158 functions (was 1979); effects 5157
+(no change); 0 disagreements; 283 bodies rejected (was 263: bad cases of programs with
+W0301 whose bodies now have a mirror). `tests/embed.rs`: 2473 of 3029 components (was
+2391), 4701 of 5305 bodies (was 4611), 71 bodies with a wildcard group (was 37); all
+mutations caught. New test `a_result_with_no_argument_above_it_is_in_the_fragment`.
+Ratchets raised.
+
+Of the 140 bodies: 70 are proved; 20 are rejected (bad cases, as the checker); 8 stay out
+with "a result with no argument above it, with groups that the entry does not give" (a
+wildcard group, or more groups, with a root that the body starts or that a node before
+the result changes; for example `Vec.new()` for a vector of references into locals of
+the body); the others stop at another reason, mostly "no version fits the binding" (+27,
+closure values in a struct or a tuple), "a binding that is not in the fragment" (+7) and
+"a change of one place of a reference with more places" (+6). Open: a choice of borrows
+at the `Ret` node (one branch for each group) would cover more groups that are not
+wildcards; a result at each depth below a group with no anchor (a B1 `Ret` change, or a
+new instruction) would remove the entry condition of the new parameter.
 
 
 ## 7. Estimates and risks
