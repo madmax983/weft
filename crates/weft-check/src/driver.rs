@@ -153,6 +153,23 @@ fn check_pending(
             }
         } else {
             let mut ir = check_bodies(view, files);
+            // The facts of the copies of stage R0k-c1 (`Pending::copy_part`)
+            // make more facts full. If the facts without the copies find an
+            // error, the copy facts give the result when they find each of
+            // these errors (a rejection is always sound). The check and the
+            // proof certificates then read the same facts. Else the result is
+            // as before: so no verdict changes, and no diagnostic goes away
+            // or moves.
+            if let Some(part) = p.copy_part.take().filter(|_| !ir.ok()) {
+                let mut pv = analysis.clone();
+                pv.bodies = part.bodies;
+                pv.diags = part.diags;
+                pv.sigs = part.sigs;
+                let c = check_bodies(pv, files);
+                if !c.ok() && covers_errors(&c, &ir) {
+                    return c;
+                }
+            }
             if !ir.ok() {
                 return ir;
             }
@@ -198,6 +215,22 @@ fn check_pending(
         s.fallback = Some(p.reason.clone());
     }
     refuse(&analysis, files, kept, &p.reason)
+}
+
+/// True if each error of `b` is an error of `a`, with the same code, unit
+/// and span.
+fn covers_errors(a: &Checked, b: &Checked) -> bool {
+    let key = |d: &Diagnostic| (d.code, d.unit, d.span.lo, d.span.hi);
+    let have: std::collections::BTreeSet<_> = a
+        .diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(key)
+        .collect();
+    b.diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .all(|d| have.contains(&key(d)))
 }
 
 /// Adds the errors of the rules of Z1 `z1` to the check `ir`, in the order

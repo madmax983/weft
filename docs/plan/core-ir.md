@@ -12039,6 +12039,88 @@ With the handlers that stop an abort (PR #231) in main: both certificates 3666 b
 1738 of 3158 functions; borrowing 3814, effects 5132 of 5610; `eff_embed.rs` 5301 of
 5354 in the fragment, 5097 accepted by both, 142 rejected by both; 0 disagreements.
 
+Full facts for captured resume as built (track P, the bodies of "a `resume` of a
+captured continuation", 2026-12-05). The copies of stage R0k-c1 and the kont regions of
+R0z Z4 give a `resume` of a captured continuation a resume point of its clause (the copy
+of the closure body at its run). Before, the check took the facts of the copies only for
+a program whose facts without the copies find no error, and only if the copies cover
+each such `resume` (`Pending::copy`). A program with an error used the weak facts (the
+`resume` moves its argument and uses the continuation), and `components_split` put each
+component with such a `resume` out of both certificates, also a component whose `resume`
+the copies cover. The change:
+
+- `factgen::kont_view` also gives the facts of the copies when the copies cover only
+  some of these constructs (no note of another reason is left). `run` keeps them in the
+  new field `Pending::copy_part` (with full copies too).
+- `weft_check::check_pending`: if the facts without the copies find an error, the copy
+  facts give the result when they find each of these errors (same code, unit and span;
+  `covers_errors`). A rejection is always sound, and no diagnostic goes away or moves.
+  Else the old order applies (the facts without the copies, then `Pending::copy`, Z1,
+  the views, W0708). So no verdict changes: only a rejected program can get more
+  errors.
+- `factgen::components_split` takes the same program (`kont_split`): when each
+  component outside the split has no full facts only for such a `resume` and the
+  program gets copies, the split of the program with the copies (with
+  `clause::KontCovered`). A component whose emit with the copies has no note has full
+  facts. When the check took the facts without the copies, the prune step of
+  `proof::coverage` finds the difference ("other facts").
+
+Diagnostics: `123_resume_scope_ends.wf` gets W0301 at lines 86, 97, 113 and 126
+(`resume_in_closure`, `resume_in_callee`, `moved_in_closure`, `cleared_in_closure`): the
+clause uses a reference after a closure or a callee runs the `resume`, and the handled
+body frees or changes the place. The old pipeline found these errors (the markers were
+`old: W0301`); the weak facts did not. In `63_suspension.wf` the copy facts put the
+errors of `fresh_to_callee`, `fresh_to_holding_callee` and `fresh_to_generic_holder` in
+the copies of the callees (`twice`, `call_after_choose`, `hold_across`), so they do not
+cover the errors at the calls, and the check keeps the facts without the copies.
+Checker rules, facts of the other programs and the interpreter do not change.
+
+Gates (tier 1): 0 blockers, 0 lost-fault; fact oracle 0 failures. Of the 402 programs of
+tier 1 with this reason, five get more errors, each one at a `//~ W0301` marker of the
+program: `123_resume_scope_ends.wf`, `r3/redteam/p/v1_resume.wf`, `w1_oprefs.wf`,
+`w2_oprefs.wf` and `r3/redteam/repro/R3RT4_resume_closure_param.wf`. Each one is a
+`changed` row (entry 385, and a new entry for `w1_oprefs.wf`). No other verdict or
+diagnostic changes (the 103 refused programs stay refused).
+
+Corpus (`proof_coverage.rs`): both certificates 3691 bodies (was 3666), 1743 of 3158
+functions (was 1738); borrowing 3840 (was 3814), effects 5161 (was 5132); 0
+disagreements. `eff_embed.rs`: 5309 of 5363 bodies in the fragment, 5105 accepted by both,
+142 rejected by both, 0 disagreements. `embed.rs`: 2003 of 3029 components. Test
+`a_covered_captured_resume_gets_the_proofs_next_to_an_error` (`proof_coverage.rs`).
+
+Still out: 104 bodies of "a `resume` of a captured continuation" (each certificate), in
+four programs. The copies do not cover them, and the weak facts are not full for them.
+The forms, with what the interpreter does (`weft run --unchecked`):
+
+- The closure leaves the clause and runs after the clause ends (W0313; 122, 195): the
+  interpreter stops ("a continuation was resumed after it was dropped"). The weak facts
+  go on after the stop, so they have more paths than the run. But a static proof that
+  each run of the closure comes after the end of the activation of the clause is not
+  built: a callee or a clause of an outer handler can run the closure while the clause
+  runs.
+- A task or a fork branch runs the closure (W0314; 122, 198): the interpreter runs the
+  rest of the handled body on the task. The facts have no resume point in a task.
+- A clause of an outer handler runs the closure (`to_outer_operation`, W0502): the rest
+  of the handled body runs in that clause, while the inner clause waits.
+- The closure runs two times (W0502; 195, 63): the first run is a resume point, the
+  second one uses a moved value.
+- A run in the clause that the copies refuse (63, `in_a_local_of_the_clause` of 122,
+  `in_sim` of 198): a `multi` handler in the program (R-ROW-K, R-A5, R-SITE of Z4C-a),
+  a generic field, a block of `sim.run` in a program with an error.
+
+Each form needs a model of its own (a resume point in a task, a resume point in a clause
+of another handler, the end of a clause activation in the facts). In tier 1, 103
+programs are refused (W0708) for this reason (the review probes of the kont regions,
+`tests/gate/probes/fixes/r0z4*`, `r0z10`), and 291 more have the pending record and an
+error.
+
+The capabilities that leave their handler (39 bodies) stay out too. The interpreter does
+not stop at such a perform: the machine finds a handler of the effect in the handler
+environment of the closure (`find_handler`, `finds_handler_of_cap`), so an outer handler
+of the same effect can serve it. The facts give the capture no capability there
+(`apply::live_cap`), so they are not full: a model needs the handlers of the environment
+of the closure at its run.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

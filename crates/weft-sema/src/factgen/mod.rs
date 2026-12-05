@@ -3767,11 +3767,14 @@ pub fn components_split(a: &Analysis) -> Option<Split> {
     let built = site_view(a, irbuild::build(a));
     let u = match split_of(a, &built, false) {
         Ok(split) => {
+            if let Some(k) = split.as_ref().and_then(|x| kont_split(a, &built, &x.1)) {
+                return Some(k);
+            }
             return split.map(|(components, outside)| Split {
                 built,
                 components,
                 outside,
-            })
+            });
         }
         Err(u) => u,
     };
@@ -3783,6 +3786,55 @@ pub fn components_split(a: &Analysis) -> Option<Split> {
     }
     let inst = instantiate::instantiate(&built)?;
     let (components, outside) = split_of(a, &inst.built, inst.weak_ok).ok()??;
+    Some(Split {
+        built: inst.built,
+        components,
+        outside,
+    })
+}
+
+/// The split of the program of `built` with the copies of stage R0k-c1
+/// ([`kont_view`], [`Pending::copy_part`]), if each component outside the
+/// split `outside` of `built` has no full facts only for a `resume` of a
+/// captured continuation, and the program gets copies. The check reads the
+/// facts of these copies first (`weft_check::check_analysis`), so the
+/// components of the copies are the components of the check. A component
+/// whose emit with the copies notes no construct has full facts.
+fn kont_split(
+    a: &Analysis,
+    built: &Built,
+    outside: &std::collections::BTreeMap<usize, String>,
+) -> Option<Split> {
+    let kont = format!(
+        "the body has no full facts: {}",
+        crate::analysis::clause::KONT_CAPTURED
+    );
+    let callee = "a callee has no full facts: ";
+    if !outside
+        .values()
+        .all(|r| *r == kont || r.starts_with(callee))
+    {
+        return None;
+    }
+    let inst = instantiate::instantiate_kont_for(built, binary_main(a))?;
+    let covered: std::collections::BTreeSet<weft_ir::BodyId> = inst
+        .covered
+        .iter()
+        .filter_map(|c| inst.built.program.closures.get(c.index()).map(|d| d.body))
+        .collect();
+    if covered.is_empty() && inst.built.program.resume_handles.is_empty() {
+        return None;
+    }
+    let (components, outside) = {
+        let _covered = crate::analysis::clause::KontCovered::enter(covered);
+        split_of(a, &inst.built, inst.weak_ok).ok()??
+    };
+    if !outside
+        .values()
+        .all(|r| *r == kont || r.starts_with(callee))
+    {
+        return None;
+    }
     Some(Split {
         built: inst.built,
         components,
@@ -5314,6 +5366,16 @@ pub struct Pending {
     /// as it uses [`Pending::weak`], and before it. A program with these
     /// facts has no [`Pending::weak`].
     pub part: Option<Box<IrFacts>>,
+    /// The facts of the program with the copies of stage R0k-c1, if each
+    /// construct with no full facts is a `resume` of a captured continuation
+    /// and the program gets copies. The copies can cover only some of these
+    /// constructs: a component whose emit has no note left has full facts.
+    /// If the facts without the copies find an error, the check gives the
+    /// result of these facts when they find each of those errors (a
+    /// rejection is always sound; `weft_check::check_analysis`). The split
+    /// of the components (`components_split`) takes the same program. Else
+    /// the check goes on as without them.
+    pub copy_part: Option<Box<IrFacts>>,
 }
 
 impl PartialEq for Pending {
@@ -5324,6 +5386,7 @@ impl PartialEq for Pending {
             && self.weak.is_some() == other.weak.is_some()
             && self.markers_only == other.markers_only
             && self.part.is_some() == other.part.is_some()
+            && self.copy_part.is_some() == other.copy_part.is_some()
     }
 }
 
@@ -5579,6 +5642,7 @@ pub(crate) fn run(
             weak: None,
             markers_only: true,
             part: None,
+            copy_part: None,
         });
     }
     if let Some(u) = pend.first() {
@@ -5589,16 +5653,21 @@ pub(crate) fn run(
         // (F17): the copies of the closure bodies at their runs can put the
         // perform at a node of the handled body (plan stage R0z Z3, part f).
         let rest = pend.iter().all(|x| copy_reasons(&x.reason));
-        let copy = if kont {
-            kont_view(a, &built, &s, no_runtime, kept.clone())
+        let (copy, copy_part) = if kont {
+            match kont_view(a, &built, &s, no_runtime, kept.clone()) {
+                Some((f, true)) => (Some(f.clone()), Some(f)),
+                Some((f, false)) => (None, Some(f)),
+                None => (None, None),
+            }
         } else if rest {
-            rest_view(a, &built, &s, no_runtime, kept.clone())
+            (rest_view(a, &built, &s, no_runtime, kept.clone()), None)
         } else {
-            None
+            (None, None)
         };
         s.pending = Some(Pending {
             reason: u.to_string(),
             copy,
+            copy_part,
             rule_g: false,
             weak: None,
             markers_only: false,
@@ -5844,6 +5913,7 @@ fn weak_or_rule_g(
                     weak: Some(w),
                     markers_only: false,
                     part: None,
+                    copy_part: None,
                 });
             }
         }
@@ -6000,6 +6070,7 @@ fn rule_g(
         weak: None,
         markers_only: false,
         part: None,
+        copy_part: None,
     });
     (s, Some(out))
 }
@@ -6322,15 +6393,19 @@ fn binary_main(a: &Analysis) -> bool {
 }
 
 /// The facts of the program `built` with the copies of stage R0k-c1
-/// (`instantiate::instantiate_kont`), if they have no construct with no full
-/// facts ([`Pending::copy`]).
+/// (`instantiate::instantiate_kont`), and true if they have no construct
+/// with no full facts ([`Pending::copy`]). False if the copies leave a
+/// `resume` of a captured continuation ([`Pending::copy_part`]).
+///
+/// `None` if the program gets no copy, if the emit fails, or if a note of
+/// another reason is left.
 fn kont_view(
     a: &Analysis,
     built: &Built,
     s: &Scope,
     no_runtime: bool,
     kept: Vec<Diagnostic>,
-) -> Option<Box<IrFacts>> {
+) -> Option<(Box<IrFacts>, bool)> {
     let inst = instantiate::instantiate_kont_for(built, binary_main(a))?;
     let covered: std::collections::BTreeSet<weft_ir::BodyId> = inst
         .covered
@@ -6362,11 +6437,16 @@ fn kont_view(
         emit(&input, &mut facts)
     };
     let left = crate::analysis::clause::take_pending();
-    if second.is_err() || !left.is_empty() {
+    let kont_only = left
+        .iter()
+        .all(|x| x.reason == crate::analysis::clause::KONT_CAPTURED);
+    if second.is_err() || !kont_only {
+        let _ = crate::analysis::clause::take_z1_sink();
         return None;
     }
-    // The copies give the program full facts: the check uses no error of Z1
-    // there (the program is in scope without Z1).
+    // The check uses no error of Z1 with these facts: with full facts the
+    // program is in scope without Z1, and with a note left only an error of
+    // the facts rejects it.
     let z1 = crate::analysis::clause::take_z1_sink();
     let out = finish(
         a,
@@ -6377,7 +6457,7 @@ fn kont_view(
         no_runtime,
     );
     let _ = crate::analysis::clause::take_pending();
-    Some(Box::new(out))
+    Some((Box::new(out), left.is_empty()))
 }
 
 /// The facts of the program `built` with the copies of stage R0k-a
