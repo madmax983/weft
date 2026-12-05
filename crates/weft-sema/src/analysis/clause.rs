@@ -966,10 +966,16 @@ pub fn call_op_clauses(
         let e = tys.effects().get(d.effect.index())?;
         m.get(&e.identity)
     });
+    // The verified filter (`weft_verified::eff_sites::kept_clauses`, L5
+    // part 2).
+    let ops: Vec<u32> = d.clauses.iter().map(|(op, _)| op.0).collect();
+    let w: Vec<u32> = known.map_or_else(Vec::new, |k| k.iter().copied().collect());
+    let kept = weft_verified::eff_sites::kept_clauses(&ops, known.is_some(), &w);
     d.clauses
         .iter()
-        .filter(|(op, _)| known.is_none_or(|k| k.contains(&op.0)))
-        .copied()
+        .zip(kept)
+        .filter(|(_, k)| *k)
+        .map(|(c, _)| *c)
         .collect()
 }
 
@@ -2053,17 +2059,20 @@ fn finish_handle(
                 })
         })
     });
-    let how = if value.flat().fns.iter().any(own) {
-        Some(Escape::Value)
-    } else if let Some(name) = local {
-        Some(name.map_or(Escape::Stored, Escape::Local))
-    } else if ends
-        .iter()
-        .any(|s| s.behind_fns().values().any(|fs| fs.iter().any(own)))
-    {
-        Some(Escape::Stored)
-    } else {
-        None
+    // The carriers in their order: the value of the `handle`, a local, a
+    // heap slot. The decision is verified (`weft_verified::eff_escape`, L5
+    // part 2: rule d of the effects checker).
+    let carriers = vec![
+        value.flat().fns.iter().any(own),
+        local.is_some(),
+        ends.iter()
+            .any(|s| s.behind_fns().values().any(|fs| fs.iter().any(own))),
+    ];
+    let how = match weft_verified::eff_escape::first_escape(&carriers) {
+        Some(0) => Some(Escape::Value),
+        Some(1) => Some(local.flatten().map_or(Escape::Stored, Escape::Local)),
+        Some(_) => Some(Escape::Stored),
+        None => None,
     };
     // The check gives W0313 (`crate::factgen::checks::cap_escapes`).
     if let Some(how) = how {
