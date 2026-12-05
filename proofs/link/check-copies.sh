@@ -48,6 +48,8 @@ EXPECTED=(
     ../../borrowing/src/tasks_cfg.rs
     ../../../crates/weft-verified/src/eff_embed.rs
     ../../../crates/weft-verified/src/eff_rows.rs
+    ../../../crates/weft-verified/src/eff_sites.rs
+    ../../../crates/weft-verified/src/eff_escape.rs
     ../../borrowing/src/modular.rs
     ../../effects/src/model.rs
     ../../effects/src/checker.rs
@@ -58,6 +60,8 @@ EXPECTED=(
     ../../effects/src/own_steps.rs
     ../../effects/src/safety.rs
     ../../effects/src/progress.rs
+    ../../effects/src/made_site.rs
+    ../../effects/src/per_op.rs
 )
 
 # The files that hold the includes, and the directory (relative to src/) to

@@ -11562,6 +11562,53 @@ which `proofs/effects/src/made_site.rs` and `per_op.rs` model) and the closed ro
 performs that leave the unit, not its CFG (L4 has the CFG, with stub capabilities in
 place of the real effects). W0313 (rule d: `factgen::checks::cap_escapes` and the escape
 analysis of `analysis::clause`) and W0504 (the type pass) have no link.
+L5 part 2 as built (track P gap 8, part 2, 2026-12-05): the decision core of the facts
+that the row checks use, and of W0313, is verified exec code that the fact generator
+calls, with a link to the models. `crates/weft-verified/src/eff_sites.rs` has
+`resolve_chain` (the local handlers of an effect on a chain of capability environments,
+up to the first captured capability; `frames::resolve_all` now builds the chain rows,
+`EnvRow { adds, handler }`, and calls it), `made_site_core` (the made-site rule of
+`frames::made_site_dests`: each made environment is an index on the run chain, and the
+result is the handlers of `resolve_chain` from each such index that the old
+destinations `run_dests` also hold; `None` if an environment is not on the chain),
+`pass_ops` (one step of the walk of `frames::call_row_ops` at a call: the operations of
+the callee that the handler around the call passes on, or `None` for a capture; it
+replaces the loop in `fn_ops_walk`) and `kept_clauses` (the filter of
+`clause::call_op_clauses`). `crates/weft-verified/src/eff_escape.rs` has
+`first_escape`, the decision of W0313 for a capability (the first carrier, in the order
+value, local, heap slot, that holds a closure that can perform through the capability of
+the handler; `analysis::clause` calls it). All postconditions are exact.
+`proofs/link/src/sites_link.rs` includes `made_site.rs` and `per_op.rs` of the effects
+development and proves `lemma_resolve_model` (`resolve_chain` is `in_resolve_all` of the
+model chain), `thm_made_site_sound` (the handler that a run of a made value reaches, for
+each set of live handlers, is a destination if the old destinations hold it),
+`thm_made_site_inner` (a handler inside each made environment is no destination and no
+run reaches it), `thm_pass_step` (`pass_ops` is the step `prev ∩ passes` of `ops_at`),
+`thm_kept_reached` and `thm_recursive_kept` (the filter keeps the clause of each
+operation that the callee performs, also at each depth of a recursion, if the walk set
+holds the operations of the body). `proofs/link/src/escape_link.rs` builds a mirror of
+the `handle` (its body returns the capability of the handler if a carrier escapes) and
+proves `lemma_esc_mirror` (the mirror keeps the rules of the effects checker exactly
+when no carrier escapes: rule d) and `thm_escape_sound`, `thm_w0313_sound` (E1, E4, no
+error state). Guards `ex_made_site`, `ex_pass_kept`, `ex_escape`; mutation rows `y1` to
+`y7` and `z1` to `z3` (109 link rows, all caught). The results of the corpus do not change. Link 1044 verified,
+weft-verified 484.
+Open after part 2: the inputs of the verified cores are still unverified: the made
+environments (`made_envs`, `arg_made`), the old destinations (`run_dests`,
+`henv_unknown`), the serving of an operation (`clause::serving_path`), the rest of the
+walk of `call_row_ops` (which bodies and calls it visits, and the skip of a recursive
+call, which `thm_recursive_kept` justifies only if the walk set holds `base`), the
+carriers of W0313 (`performs_cap`, `behind_fns`), the escapes `Given` and `Kont`, and the
+other producers of `escapes_at` (`templates`, `handlers::row_only_handled`,
+`captured_calls`). The closed rows (`declared_effect`, `param_effect`) are not
+verified. W0504 has no link, and a link is not possible without a change of the model:
+the type pass decides W0504 on the syntax of a clause of `Fail.fail`
+(`typeck::expr::fail_resume`), and the effects model has only the modes `Once` and
+`Multi`. A clause of a `once` operation that resumes keeps all rules of the checker, and
+E1 to E5 hold for it. The property that W0504 keeps (the code after a failure has no
+value to go on with) is a property of the types, not of the effects model. A link needs
+a third mode (a clause with no continuation: `Resume` is not allowed), E1 to E5 again
+for it, the mode in the L4 mirror, and a verified check of the clause.
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in

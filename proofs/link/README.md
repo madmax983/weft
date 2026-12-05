@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 37 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 993 verified, 0 errors
+check-copies: 41 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1044 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -60,6 +60,9 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `modular` | 34 | Included from `proofs/borrowing/src/` (gap 4: `modular_soundness`) |
 | `eff_embed` | 41 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
 | `eff_rows` | 11 | Included from `crates/weft-verified/src/` (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803; `rules.rs` calls them) |
+| `eff_sites` | 23 | Included from `crates/weft-verified/src/` (L5 part 2: `resolve_chain`, `made_site_core`, `pass_ops`, `kept_clauses`; `frames.rs` and `clause.rs` of `weft-sema` call them) |
+| `eff_escape` | 2 | Included from `crates/weft-verified/src/` (L5 part 2: `first_escape`, the decision of W0313 for a capability; `analysis::clause` calls it) |
+| `effects::made_site`, `effects::per_op` | 4, 6 | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the models of the made-site rule and of the clause runs per operation) |
 | `places_link` | 29 | L1: rule 3 and the B3 model |
 | `footprint_link` | 30 | L1b: footprints, `within`, `overlaps` and `W0301::overlaps` (track P gap 5) |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
@@ -72,6 +75,8 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `eff_link` | 13 | L4: the mirror of the effects fragment and the effects checker |
 | `eff_examples` | 3 | L4: vacuity guards |
 | `rows_link` | 12 | L5: the row checks and E1, E4, with the vacuity guards `ex_rows_ok`, `ex_rows_rejected`, `ex_started` |
+| `sites_link` | 11 | L5 part 2: `eff_sites` and the models `made_site`, `per_op`, with the vacuity guards `ex_made_site`, `ex_pass_kept` |
+| `escape_link` | 5 | L5 part 2: W0313 (`first_escape`) and rule (d), E1, E4, with the vacuity guard `ex_escape` |
 | `summary_link` | 4 | L-sum: the summary check and the callee effect (gaps 3 and 4) |
 | `examples` | 32 | Vacuity guards and gap witnesses |
 
@@ -796,10 +801,72 @@ verified: `escapes_at` (with the made-site rule of a closure,
 `frames::made_site_dests`, and the per-operation clause runs,
 `frames::call_row_ops`, whose models are `proofs/effects/src/made_site.rs`
 and `per_op.rs`), `declared_effect` and `param_effect` (closed under
-implication by the type pass). W0313 (rule d, `factgen::checks::cap_escapes`
-and the escape analysis of `analysis::clause`) and W0504 (the type pass) have
-no link yet.
+implication by the type pass). L5 part 2 (below) verifies the decision core
+of the made-site rule, of the clause runs per operation and of W0313, and
+links them to `made_site.rs`, `per_op.rs` and rule (d). W0504 (the type pass)
+has no link.
 
+
+## L5 part 2. The decision core of the facts (`src/sites_link.rs`, `src/escape_link.rs`)
+
+`crates/weft-verified/src/eff_sites.rs` has the parts of the fact generator
+that decide the destinations of a run of a function value and the clauses
+that a call runs. `weft-sema` calls them in place of its old loops:
+
+| Exec function | Caller | Exact postcondition |
+| --- | --- | --- |
+| `resolve_chain(c, from)` | `frames::resolve_all` (which builds the chain rows `EnvRow { adds, handler }`) | `out@ == spec_resolve(c@, from)`: the handler of each environment that adds the effect, up to the first one that adds it with no handler. `lemma_resolve_member`: the members are `spec_in_resolve`. |
+| `made_site_core(run, made, old)` | `frames::made_site_dests` | `None` exactly when `made` is empty or an index is not on the run chain; else `h` is in the result exactly when `old` holds `h` and `spec_resolve(run, made[k])` holds `h` for some `k` (`spec_made_dest`). |
+| `pass_ops(sub, handled, serve)` | `frames::fn_ops_walk` (the walk of `call_row_ops`) | `None` exactly when an operation goes out through a capture; else the operations that the handler passes on, in their order (`spec_pass_upto`). |
+| `kept_clauses(ops, known, w)` | `clause::call_op_clauses` | Entry `i` is `spec_kept(known, w, ops[i])`: no walk set, or the walk set holds the operation. |
+
+`crates/weft-verified/src/eff_escape.rs` has `first_escape(own)`, the
+decision of W0313 for a capability (`analysis::clause` calls it): `None`
+exactly when no carrier escapes (`spec_no_escape`), else the first carrier
+that escapes. The carriers are the value of the `handle`, a local of the
+site and a heap slot, in this order.
+
+`sites_link.rs` embeds a chain row for effect `e` as the model environment
+that adds `{e}` (or nothing) with the same handler (`env_e`, `chain_m`).
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_resolve_model` | `spec_resolve(c, from)` holds `h` exactly when `in_resolve_all(chain_m(c, from, e), e, h)` of `made_site.rs` holds. |
+| `thm_made_site_sound` | The handler that a run of a value made at `made[k]` reaches (`reach_from`, any set of live handlers) is in `spec_made_dest` if `old` holds it (`lemma_made_site_sound`). |
+| `thm_made_site_inner` | With unique handler ids on the run chain, a handler at an index inside each made environment is not in `spec_made_dest`, and no run of a made value reaches it (`lemma_inner_not_dest`). |
+| `thm_pass_step` | If `serve` gives the operations that the handler passes on (`passes`), the set of `pass_ops` is `ops_set(sub) ∩ passes`: the step of `ops_at`. |
+| `thm_kept_reached` | If the walk set holds each operation that the callee performs, `kept_clauses` keeps the clause of each such operation (`lemma_filter_keeps_reached`). |
+| `thm_recursive_kept` | If the walk set holds `base`, the filter keeps the clause of each operation of `ops_at(base, passes, d)` (`lemma_recursive_call_sound`): the skip of a recursive call loses no clause. |
+
+`escape_link.rs` builds `esc_mirror(own)`: `main` handles effect 0 around
+the handled body; the body performs through the new capability and returns
+it if a carrier escapes; the clause resumes.
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_esc_mirror` | `spec_eff_ok(esc_mirror(own))` holds exactly when `spec_no_escape(own)` holds (rule d: a handled body cannot return its own capability). |
+| `thm_escape_sound` | If no carrier escapes, no execution of `embed_eff` of the mirror reaches an error state, and E1 and E4 hold. |
+| `thm_w0313_sound` | A result `None` of `first_escape` (no W0313) gives a mirror that keeps the rules. |
+
+Vacuity guards: `ex_made_site` (an inner handler is no destination, an
+outer one is, and the old destinations filter), `ex_pass_kept` (a served
+operation stops, a passed one goes on and its clause runs), `ex_escape` (no
+escape: accepted; a local keeps the closure: rejected).
+
+Limits: the inputs of the verified cores are not verified: the made
+environments (`made_envs`, `arg_made`), the old destinations (`run_dests`,
+`henv_unknown`), the serving of an operation (`clause::serving_path`), the
+rest of the walk of `call_row_ops` (which bodies and calls it visits, and
+the skip of a recursive call), the carriers of W0313 (`performs_cap`,
+`behind_fns`) and the escapes `Given` and `Kont`. The model of the made-site
+rule needs the chain of a made environment to be a suffix of the run chain:
+the glue gives the index of the environment on the run chain, and the
+chains of capability environments form a tree. W0504 has no link: the
+effects model has only the modes `Once` and `Multi`, so a clause that
+resumes keeps the rules of the checker for each operation, and E1 to E5
+hold for it. W0504 keeps a property of the types (the code after a failure
+has no value to go on with). A link needs a mode with no continuation in
+the model, and E1 to E5 again for it.
 ## Examples (`src/examples.rs`)
 
 | Example | What it shows |
@@ -831,8 +898,8 @@ no link yet.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 99 mutations make
-`verify.sh` fail. For 40 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 109 mutations make
+`verify.sh` fail. For 46 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -947,6 +1014,16 @@ that postcondition.
 | x3 | L5 mirror: a perform of an effect out of the row gets capability 0 (`r_cap`). | yes | `rows_link.rs` |
 | x4 | L5 mirror: each harness block handles effect 0, not the effect of the row. | yes | `rows_link.rs` |
 | x5 | L5 exec: `started_check` gives no W0803 with no runtime (exec only). | no | `weft-verified eff_rows.rs` |
+| y1 | L5b exec: `resolve_chain` does not stop at an environment that adds the effect with no handler (exec only). | no | `weft-verified eff_sites.rs` |
+| y2 | L5b spec and exec: the walk of `resolve_chain` goes on past a captured capability. | no | `weft-verified eff_sites.rs` |
+| y3 | L5b spec and exec: `made_site_core` does not intersect with the old destinations. | no | `weft-verified eff_sites.rs`, `sites_link.rs` |
+| y4 | L5b embedding: `env_e` adds no effect for a row that adds the effect. | yes | `sites_link.rs` |
+| y5 | L5b model: `in_resolve_all` of `made_site.rs` does not stop at a captured capability. | yes | `sites_link.rs` |
+| y6 | L5b spec and exec: `pass_ops` passes each operation on, also one that a local clause serves. | yes | `sites_link.rs` |
+| y7 | L5b spec and exec: `kept_clauses` keeps the clauses whose operation is not in the walk set. | yes | `sites_link.rs` |
+| z1 | L5b exec: `first_escape` does not look at the value of the `handle` (exec only). | no | `weft-verified eff_escape.rs` |
+| z2 | L5b mirror: the handled body of `esc_mirror` returns no capability, also when a carrier escapes. | yes | `escape_link.rs` |
+| z3 | L5b spec and exec: W0313 looks only at the first carrier (`spec_no_escape`, `first_escape`). | yes | `escape_link.rs`, `eff_escape.rs` (in the link run) |
 
 ## What stays only tested
 

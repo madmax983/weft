@@ -889,31 +889,61 @@ pub fn resolve_all(
     effect: &str,
     value: bool,
 ) -> Vec<Dest> {
-    let mut out = Vec::new();
+    let (_, rows) = env_chain(p, tys, env, effect);
+    // The verified walk (`weft_verified::eff_sites`, L5 part 2).
+    let mut out = handler_dests(&weft_verified::eff_sites::resolve_chain(&rows, 0), value);
+    out.push(Dest::Past);
+    out
+}
+
+/// The chain of capability environment `env` for the effect with identity
+/// `effect`, from `env` to the outer environment: the id of each
+/// environment, and its row for `weft_verified::eff_sites` (does it add the
+/// effect, and the handler of the handled body that opens it). The chain
+/// has at most one environment for each id.
+fn env_chain(
+    p: &Program,
+    tys: &TyTable,
+    env: CapEnvId,
+    effect: &str,
+) -> (Vec<CapEnvId>, Vec<weft_verified::eff_sites::EnvRow>) {
+    let mut ids = Vec::new();
+    let mut rows = Vec::new();
     let mut at = Some(env);
-    // The chain has at most one environment for each id.
     for _ in 0..=p.cap_envs.len() {
         let Some(id) = at else { break };
         let Some(e) = p.cap_envs.get(id.index()) else {
             break;
         };
-        if e.adds
+        let adds = e
+            .adds
             .iter()
-            .any(|(x, _)| identity(tys, *x) == Some(effect))
-        {
-            let handler = p.bodies.iter().find_map(|b| match b.kind {
-                BodyKind::Handled(h) if b.cap_env == id => Some(h),
+            .any(|(x, _)| identity(tys, *x) == Some(effect));
+        // Only an environment that adds the effect needs its handler.
+        let handler = if adds {
+            p.bodies.iter().find_map(|b| match b.kind {
+                BodyKind::Handled(h) if b.cap_env == id => Some(u64::from(h.0)),
                 _ => None,
-            });
-            match handler {
-                Some(handler) => out.push(Dest::Handler { handler, value }),
-                None => break,
-            }
-        }
+            })
+        } else {
+            None
+        };
+        ids.push(id);
+        rows.push(weft_verified::eff_sites::EnvRow { adds, handler });
         at = e.parent;
     }
-    out.push(Dest::Past);
-    out
+    (ids, rows)
+}
+
+/// The destinations of the handler ids `hs` of the verified walk.
+fn handler_dests(hs: &[u64], value: bool) -> Vec<Dest> {
+    hs.iter()
+        .filter_map(|h| u32::try_from(*h).ok())
+        .map(|h| Dest::Handler {
+            handler: HandlerId(h),
+            value,
+        })
+        .collect()
 }
 
 /// The destinations of an abort of the effect with identity `effect` in the
@@ -2038,19 +2068,33 @@ fn fn_ops_walk(
                         }
                     };
                     for (e, ops) in sub {
-                        match resolve(p, tys, *env, &e, true) {
-                            Dest::Past => out.entry(e).or_default().extend(ops),
-                            Dest::Handler { handler, .. } => {
-                                for op in ops {
-                                    match clause::serving_path(p, handler, weft_ir::OpIdx(op)) {
-                                        clause::Served::Local(_) => {}
-                                        clause::Served::Caller => {
-                                            out.entry(e.clone()).or_default().insert(op);
-                                        }
-                                        clause::Served::Capture(..) => return None,
+                        let ops: Vec<u32> = ops.into_iter().collect();
+                        let handler = match resolve(p, tys, *env, &e, true) {
+                            Dest::Past => None,
+                            Dest::Handler { handler, .. } => Some(handler),
+                        };
+                        // How the handler around the call serves each
+                        // operation of the callee.
+                        let serve: Vec<u8> = handler.map_or_else(Vec::new, |h| {
+                            ops.iter()
+                                .map(|op| {
+                                    use weft_verified::eff_sites as v;
+                                    match clause::serving_path(p, h, weft_ir::OpIdx(*op)) {
+                                        clause::Served::Local(_) => v::SERVED_LOCAL,
+                                        clause::Served::Caller => v::SERVED_CALLER,
+                                        clause::Served::Capture(..) => v::SERVED_CAPTURE,
                                     }
-                                }
-                            }
+                                })
+                                .collect()
+                        });
+                        // The verified step (`weft_verified::eff_sites::pass_ops`,
+                        // L5 part 2): the operations that go on to the caller.
+                        let passed =
+                            weft_verified::eff_sites::pass_ops(&ops, handler.is_some(), &serve)?;
+                        // With no handler, the effect has an entry also with
+                        // no operation.
+                        if handler.is_none() || !passed.is_empty() {
+                            out.entry(e).or_default().extend(passed);
                         }
                     }
                 }
@@ -2558,24 +2602,31 @@ pub fn made_site_dests(
             }
         }
     }
-    if envs.is_empty() || !envs.iter().all(|m| on_chain(p, env, *m)) {
-        return None;
-    }
-    // Each local handler of the effect on the chain of each such
-    // environment ([`resolve_all`]), not only the first one: a value made in
+    // The decision is verified (`weft_verified::eff_sites::made_site_core`,
+    // L5 part 2): each made environment must be on the chain of `env` (an
+    // index of the chain), and there must be one at least. The result has
+    // each local handler of the effect on the chain of each such
+    // environment (`resolve_all`), not only the first one: a value made in
     // an earlier run of a handled body performs past the handler of that
-    // run, which has ended.
-    let mut out: Vec<Dest> = envs
+    // run, which has ended. Both this set and [`run_dests`] (with past the
+    // function) hold each destination, so their intersection does too.
+    // [`run_dests`] knows a value that was made in this run of the handled
+    // body of the innermost handler (`made_under`): then the outer handlers
+    // go (`fp01`, `fp03` of HENV-SHADOW).
+    let (ids, rows) = env_chain(p, tys, env, effect);
+    let made: Vec<usize> = envs
         .iter()
-        .flat_map(|m| resolve_all(p, tys, *m, effect, true))
+        .map(|m| ids.iter().position(|x| x == m).unwrap_or(ids.len()))
         .collect();
-    // Both this set and [`run_dests`] (with past the function) hold each
-    // destination, so their intersection does too. [`run_dests`] knows a
-    // value that was made in this run of the handled body of the innermost
-    // handler (`made_under`): then the outer handlers go (`fp01`, `fp03` of
-    // HENV-SHADOW).
-    let old = run_dests(p, tys, sums, at, env, effect);
-    out.retain(|d| *d == Dest::Past || old.contains(d));
+    let old: Vec<u64> = run_dests(p, tys, sums, at, env, effect)
+        .iter()
+        .filter_map(|d| match d {
+            Dest::Handler { handler, .. } => Some(u64::from(handler.0)),
+            Dest::Past => None,
+        })
+        .collect();
+    let hs = weft_verified::eff_sites::made_site_core(&rows, &made, &old)?;
+    let mut out = handler_dests(&hs, true);
     out.push(Dest::Past);
     out.sort();
     out.dedup();
@@ -2597,19 +2648,6 @@ pub fn value_run_dests(
 ) -> Vec<Dest> {
     made_site_dests(p, tys, sums, at, env, effect)
         .unwrap_or_else(|| run_dests(p, tys, sums, at, env, effect))
-}
-
-/// True if capability environment `m` is `env` or an environment around it.
-fn on_chain(p: &Program, env: CapEnvId, m: CapEnvId) -> bool {
-    let mut at = Some(env);
-    for _ in 0..=p.cap_envs.len() {
-        match at {
-            Some(x) if x == m => return true,
-            Some(x) => at = p.cap_envs.get(x.index()).and_then(|e| e.parent),
-            None => return false,
-        }
-    }
-    false
 }
 
 /// True if the function values of operand `op` of body `body` are known for

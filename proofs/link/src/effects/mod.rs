@@ -21,3 +21,7 @@ pub mod own_steps;
 pub mod safety;
 #[path = "../../../effects/src/progress.rs"]
 pub mod progress;
+#[path = "../../../effects/src/made_site.rs"]
+pub mod made_site;
+#[path = "../../../effects/src/per_op.rs"]
+pub mod per_op;

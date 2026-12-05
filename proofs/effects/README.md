@@ -22,8 +22,8 @@ all executions of all checked programs.
 | E5. Multi-shot restriction | `e5_multi_shot_restriction` | `src/safety.rs` | verified |
 | All errors | `soundness` | `src/safety.rs` | verified |
 | No stuck state | `progress`, `no_stuck` | `src/progress.rs` | verified |
-| Made-site rule of a closure (issue #120) | `lemma_made_site_sound`, `lemma_inner_not_dest` | `src/made_site.rs` | verified |
-| Clause runs of a call per operation (stage R0z P-OP) | `lemma_filter_keeps_reached`, `lemma_recursion_adds_nothing`, `lemma_recursive_call_sound`, `lemma_param_run_sound`, `lemma_local_multi_no_caller_row` | `src/per_op.rs` | verified |
+| Made-site rule of a closure (issue #120) | `lemma_made_site_sound`, `lemma_inner_not_dest` | `src/made_site.rs` | verified; linked to `eff_sites::made_site_core` (`proofs/link/src/sites_link.rs`) |
+| Clause runs of a call per operation (stage R0z P-OP) | `lemma_filter_keeps_reached`, `lemma_recursion_adds_nothing`, `lemma_recursive_call_sound`, `lemma_param_run_sound`, `lemma_local_multi_no_caller_row` | `src/per_op.rs` | verified; linked to `eff_sites::pass_ops`, `kept_clauses` (`proofs/link/src/sites_link.rs`) |
 | Vacuity guards | `example_*` | `src/examples.rs`, `src/dead_copy.rs` | verified |
 
 ## The model (`src/model.rs`)
