@@ -56,6 +56,7 @@ pub mod holders;
 pub mod instantiate;
 mod kept;
 pub mod kernel;
+pub mod late;
 pub mod nodes;
 pub mod prune;
 pub mod rels;
@@ -3883,6 +3884,8 @@ fn split_of(a: &Analysis, built: &Built, weak: bool) -> Result<Option<SplitParts
         }
     }
     let mut why: BTreeMap<usize, String> = BTreeMap::new();
+    let late = late::late_konts(&built.program);
+    let mut skipped = false;
     for (at, n) in log {
         // A note of no emit is a note of the whole program, and a marker is
         // a note of main.
@@ -3893,6 +3896,16 @@ fn split_of(a: &Analysis, built: &Built, weak: bool) -> Result<Option<SplitParts
                     return Ok(None);
                 }
                 why.entry(i).or_insert(r);
+            }
+            // Rule R-LATE (`late`): the `resume` of such a closure runs only
+            // after the end of its clause, so the weak facts are full.
+            Noted::Kont(src) => {
+                if late::is_late(&built.program, &late, src) {
+                    skipped = true;
+                    continue;
+                }
+                why.entry(i)
+                    .or_insert_with(|| clause::KONT_CAPTURED.to_string());
             }
             Noted::Escape(h) => {
                 why.entry(i).or_insert_with(|| CAP_LEAVES.to_string());
@@ -3906,7 +3919,9 @@ fn split_of(a: &Analysis, built: &Built, weak: bool) -> Result<Option<SplitParts
         }
     }
     if why.is_empty() {
-        return Ok(None);
+        // Each note is a closure of rule R-LATE: each component has full
+        // facts.
+        return Ok(skipped.then(|| (components, BTreeMap::new())));
     }
     let failed: BTreeSet<usize> = why.keys().copied().collect();
     let (reach, _) = reaching(a, built, &failed);

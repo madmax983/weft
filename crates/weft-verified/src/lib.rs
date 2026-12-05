@@ -20,6 +20,7 @@ pub mod ir_cells;
 pub mod ir_embed;
 pub mod ir_temps;
 pub mod ir_wf;
+pub mod kont_late;
 pub mod lifecycle;
 pub mod modes;
 pub mod places;

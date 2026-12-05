@@ -51,6 +51,7 @@ EXPECTED=(
     ../../../crates/weft-verified/src/eff_rows.rs
     ../../../crates/weft-verified/src/eff_sites.rs
     ../../../crates/weft-verified/src/eff_escape.rs
+    ../../../crates/weft-verified/src/kont_late.rs
     ../../borrowing/src/modular.rs
     ../../effects/src/model.rs
     ../../effects/src/checker.rs

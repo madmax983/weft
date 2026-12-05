@@ -144,6 +144,25 @@ impl Continuation {
     {
         self.state = ContState::Dropped;
     }
+
+    /// Records the exit of the clause frame of the continuation: a return of
+    /// the clause or an unwind past it. It is `drop_now`, then `end` if the
+    /// drop does not abort. Returns true if the exit aborts the computation:
+    /// the continuation was never resumed. After the exit each resume fails
+    /// (`AlreadyDropped`), also a resume by a closure that the clause gave
+    /// away (the rule R-LATE, `kont_late.rs`).
+    pub const fn exit_clause(&mut self) -> (aborts: bool)
+        ensures
+            final(self).multi == old(self).multi,
+            aborts == (old(self).state == ContState::Fresh),
+            final(self).state == ContState::Dropped,
+    {
+        let aborts = self.drop_now();
+        if !aborts {
+            self.end();
+        }
+        aborts
+    }
 }
 
 /// The state of a linear value.

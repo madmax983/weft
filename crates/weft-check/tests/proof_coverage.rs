@@ -21,15 +21,15 @@ use weft_check::proof::{coverage, Cert};
 use weft_sema::Options;
 
 /// The bodies of the corpus with a borrowing proof, at the last count.
-const BORROWING_BODIES: usize = 4344;
+const BORROWING_BODIES: usize = 4374;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
 /// 121) from "proved" to "rejected": the type pass rejects them.
-const EFFECTS_BODIES: usize = 5157;
+const EFFECTS_BODIES: usize = 5179;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4173;
+const PROVED_BODIES: usize = 4195;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
@@ -156,19 +156,21 @@ fn a_construct_with_no_full_facts_keeps_out_only_the_bodies_that_reach_it() {
 
 /// A program with a `resume` of a captured continuation that the copies of
 /// stage R0k-c1 cover and one that they do not cover (here it escapes its
-/// clause, W0313). The check reads the facts of the copies
+/// clause, W0313, and the clause calls code after the make, so rule R-LATE
+/// does not apply). The check reads the facts of the copies
 /// (`Pending::copy_part`), so the function whose `resume` the copies cover
 /// has full facts and gets the proofs. The other function stays out.
 #[test]
 fn a_covered_captured_resume_gets_the_proofs_next_to_an_error() {
     let src = "effect Ask { fn ask() -> u64 }\n\
         effect Note { fn note(x: u64) }\n\
+        fn call_it(f: fn()) { f() }\n\
         fn in_place() -> u64 {\n\
         handle Ask { fn ask() { let k = || resume(5)\n k() } } in ask() + 1\n\
         }\n\
         fn to_outer_local() {\n\
         let k = || print(0)\n\
-        handle Note { fn note(x) { k = || resume(()) } } in note(1)   //~ W0313\n\
+        handle Note { fn note(x) { k = || resume(())\n call_it(|| print(1)) } } in note(1)   //~ W0313\n\
         k()\n\
         }\n\
         fn main() { print(in_place())\n to_outer_local() }\n";
@@ -184,6 +186,47 @@ fn a_covered_captured_resume_gets_the_proofs_next_to_an_error() {
         why.reason()
             .contains(weft_sema::analysis::clause::KONT_CAPTURED),
         "`to_outer_local`: {}",
+        why.reason()
+    );
+}
+
+/// Rule R-LATE (`weft_sema::factgen::late`): a clause makes a closure that
+/// resumes its continuation, and no code runs in the clause after the make.
+/// The closure runs only after the clause ends, so its `resume` fails at run
+/// time, and the weak facts are full. The component gets the proofs (the
+/// clause itself is outside the effects proof: it does not resume). In the
+/// twin the clause calls code after the make, which could run the closure
+/// while the clause runs, so the component stays out.
+#[test]
+fn a_resume_after_the_end_of_its_clause_gets_the_proofs() {
+    let src = "effect Note { fn note(x: u64) }\n\
+        fn call_it(f: fn()) { f() }\n\
+        fn late() {\n\
+        let k = || print(0)\n\
+        handle Note { fn note(x) { k = || resume(()) } } in note(1)   //~ W0313\n\
+        k()\n\
+        }\n\
+        fn not_late() {\n\
+        let k = || print(0)\n\
+        handle Note { fn note(x) { k = || resume(())\n call_it(|| print(1)) } } in note(1)   //~ W0313\n\
+        k()\n\
+        }\n\
+        fn main() { late()\n not_late() }\n";
+    let p = fn_proof(src, "late");
+    assert_eq!(p.proved_by(Cert::Borrowing), p.bodies.len(), "{p:?}");
+    let (_, cert, why) = p.first_unproved().expect("the clause has no effects proof");
+    assert_eq!(cert, Cert::Effects, "{why:?}");
+    assert!(
+        why.reason().contains("not resumed by its clause"),
+        "`late`: {}",
+        why.reason()
+    );
+    let p = fn_proof(src, "not_late");
+    let (_, _, why) = p.first_unproved().expect("an unproved body");
+    assert!(
+        why.reason()
+            .contains(weft_sema::analysis::clause::KONT_CAPTURED),
+        "`not_late`: {}",
         why.reason()
     );
 }

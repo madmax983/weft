@@ -604,18 +604,18 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // four clauses of `fail` that resume (program 121) from "accepted" to
         // "rejected by both".
         assert!(
-            inside >= 5309,
+            inside >= 5331,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5101,
+            accepted >= 5123,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
             rejected >= 146,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [391, 5101, 391, 101, 4, 21, 1, 17];
+        let floors = [391, 5123, 391, 101, 4, 21, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }

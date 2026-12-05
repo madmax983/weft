@@ -12189,6 +12189,85 @@ of the same effect can serve it. The facts give the capture no capability there
 (`apply::live_cap`), so they are not full: a model needs the handlers of the environment
 of the closure at its run.
 
+Rule R-LATE as built (track P, the bodies of "a `resume` of a captured continuation",
+2026-12-05). A part of the 104 bodies above needs no model of a resume point: the
+`resume` of the closure can run only after the end of its clause, and then it fails.
+
+- The argument. A clause body `cb` makes a closure `c` with one `Kont` capture of the
+  continuation of `cb`, at exactly one statement of the program. Each block on each path
+  of `cb` from the block of the make has a quiet terminator: a `Goto`, a `Switch`, a
+  `Return`, an `Unreachable`, a call of `Vec.push` or `Vec.new`, or a call of a function
+  item whose normal blocks have only quiet terminators (no cycle). So no code runs in
+  `cb` between the make and the exit of the clause frame, and no other task runs there
+  (the scheduler switches tasks only at a wait, and a quiet terminator does not wait). A
+  quiet callee cannot abort (no perform, no `assert`, no call that is not quiet; a failed
+  bounds check is a fault, which stops the program), so the cleanup edge of a quiet call
+  is not a path. When the clause frame leaves the stack (a return or an unwind), the
+  interpreter calls the verified `drop_now`, then `end` if the drop does not abort. The
+  new verified `Continuation::exit_clause` is these two calls; its postcondition is that
+  the record is `Dropped`. Each
+  later `resume` of the record fails with `AlreadyDropped` and stops the run. So each run
+  of `c` reaches its `resume` only after the end of the clause, and the run stops there.
+  The weak facts (the node moves its argument, uses the continuation and goes on) have
+  more paths than each run; the facts of each other node are those of the code that runs;
+  the rest of the handled body runs only at a resume point of the clause itself (before
+  the make), which the facts model. Thus the facts of each node are full for the two
+  certificates: the borrowing theorem and the effects theorem are about the states of each
+  run, and each run is a prefix of a run of the mirror.
+- The verified code. `crates/weft-verified/src/kont_late.rs` has `late_quiet` (the
+  decision on a mirror of the clause body: the quiet flag and the successors of each
+  block; the postcondition: a true result gives `spec_late_ok`, each block on each path
+  from the start is quiet; 11 verified). `lifecycle.rs` has `exit_clause`. The
+  interpreter does not call it yet: it makes the same two calls inline at the two exits of
+  a clause frame. A change of `crates/weft-interp` changes the hash of the IR oracle cache
+  (`tests/gate`), so the change waits for the next run of the oracle.
+  `proofs/link/src/late_link.rs` proves `lemma_path_reach`, `thm_late_path_quiet` (each
+  block of a run of the clause from the make is quiet), `late_resume_linked` and
+  `thm_late_run` (with `exit_clause`, a later resume fails). `lifecycle_link.rs` has
+  `exit_linked`: `exit_clause` is the model step `step_return`, as `return_linked`, and it
+  ends the record. Mutations `cr1` to `cr4`.
+- The glue. `factgen::late::late_konts` finds the closures of the rule on the program of
+  the split. The notes of `KONT_CAPTURED` now carry the construct
+  (`clause::KontSrc`: a `Resume` with no resume point in a body, or a run of a closure with
+  a `Kont` capture; `clause::note_kont`, `Noted::Kont`). `components_split` does not put a
+  component outside for a note of a closure of the rule, or of a `Resume` in its body.
+  The facts, the verdicts and the interpreter do not change.
+
+Corpus (`proof_coverage.rs`): both certificates 4195 bodies (was 4173); borrowing 4374
+(was 4344), effects 5179 (was 5157); functions 1979 (no change: the clause of each such
+closure does not resume, so its effects proof is out, "a continuation that is not resumed
+by its clause"); 0 disagreements. "A `resume` of a captured continuation" goes from 104
+to 74 bodies (and 2 bodies of a caller). The new bodies are those of `to_outer_local`,
+`to_generic_field`, `to_option`, `as_handle_value`, `to_storing_callee` (122) and
+`kont_local`, `kont_value`, `kont_stored` (195). `eff_embed.rs`: 5331 of 5393 bodies in
+the fragment, 5123 accepted by both. `embed.rs`: 2399 of 3037 components (was 2391),
+4641 of 5335 bodies. Test
+`a_resume_after_the_end_of_its_clause_gets_the_proofs` (`proof_coverage.rs`): the twin
+that calls code after the make stays out.
+
+Still out (74 bodies): each form below needs a model of its own.
+
+- A run of the closure in the clause that the copies refuse: `in_a_local_of_the_clause`
+  (122, the walk through a generic field), the closures of 63 that run in the clause
+  (`fresh_in_closure`, `fresh_in_closure_twice`, `fresh_in_nested_closure`,
+  `fresh_in_field`, `fresh_to_callee`, `fresh_to_holding_callee`,
+  `fresh_to_generic_holder`: a `once` continuation in a program with a `multi` handler,
+  R-ROW-ONCE of Z4C-a), `kont_twice` (195, two runs). These need the copies of R0k-c1
+  for a `once` continuation in a program with a `multi` handler: a model of the frame
+  copy with a closure that holds a `once` continuation.
+- A `resume` in a handled body inside the clause (`resume_escapes`, 63): R-PB-MULTI. A
+  local form of the rule (no `multi` operation can run while the clause frames live) is
+  possible, but it needs the row of the function and of each function value that runs
+  there.
+- `in_sim` (198): R-RT-TASK refuses the runtime resume because the program has tasks in
+  other functions. A local form needs a proof that no task lives while the block runs.
+- A task or a fork branch runs the closure (W0314; `in_a_task`, `race`,
+  `in_a_fork_branch`, `in_task`, `in_fork`): a resume point in a task.
+- A clause of an outer handler runs the closure (`to_outer_operation`) and the closure
+  that a `resume` gives to the handled body (`through_resume_value`,
+  `resume_value_returned`, `resume_value_stored`, `resume_value_in_task`): a resume point
+  in a clause of another handler, or a nested resume while the clause waits.
+
 Borrowing fragment: glue encodings with the existing instructions as built (track P,
 2026-12-05). Four of the five largest reasons out of the borrowing certificate on main
 (a kill that is not a binding or the end of a version 342, a binding that is not in the
