@@ -118,6 +118,14 @@ struct Flow<'a> {
     /// The result of the task of each spawn site and of each branch of a
     /// `fork`: the result of a run of its value (plan stage R0i-b fix).
     tasks: HashMap<weft_ir::SpawnId, Val>,
+    /// For each effect and operation with a clause: the join of argument
+    /// `k` of each perform of it, at index `k`. Each clause of the
+    /// operation gets it ([`pass_ops`]).
+    op_args: HashMap<(weft_ir::EffectId, u32), Vec<Val>>,
+    /// For each effect and operation with a clause: the join of the values
+    /// that its clauses give to `resume`. A perform of the operation gets
+    /// it.
+    op_resumed: HashMap<(weft_ir::EffectId, u32), Val>,
     /// The values grew in this pass.
     grew: bool,
 }
@@ -433,6 +441,8 @@ fn run<'a>(p: &'a Program, tys: &'a TyTable) -> Flow<'a> {
         vals: HashMap::new(),
         writes: HashMap::new(),
         tasks: HashMap::new(),
+        op_args: HashMap::new(),
+        op_resumed: HashMap::new(),
         grew: true,
     };
     for (i, body) in p.bodies.iter().enumerate() {
@@ -465,8 +475,40 @@ fn run<'a>(p: &'a Program, tys: &'a TyTable) -> Flow<'a> {
             let b = BodyId(super::id_of(i));
             pass_body(&mut f, b, &clauses);
         }
+        pass_ops(&mut f, &clauses);
     }
     f
+}
+
+/// One pass of the analysis over the operations with a clause: each clause
+/// of an operation gets the arguments of each perform of it, and the
+/// operation gets the values that each clause gives to `resume`.
+///
+/// Each perform joins its arguments into one value for each operation, and
+/// gets the values of `resume` from one value for each operation. So a pass
+/// looks at each perform and each clause once. A perform that looked at
+/// each clause of its operation made the work grow with the product of the
+/// performs and the clauses (the shape `handlers` of the scale test). The
+/// values at the fixpoint are the same.
+fn pass_ops(f: &mut Flow<'_>, clauses: &HashMap<(weft_ir::EffectId, u32), Vec<BodyId>>) {
+    let p = f.p;
+    for (key, cbs) in clauses {
+        let args = f.op_args.get(key).cloned().unwrap_or_default();
+        let mut given = Val::default();
+        for &cb in cbs {
+            let Some(cbody) = p.body(cb) else {
+                continue;
+            };
+            for (k, v) in args.iter().enumerate() {
+                if let Some(&pl) = cbody.params.get(k) {
+                    f.put(cb, pl, v);
+                }
+            }
+            given.join(&resumed(f, cb));
+        }
+        let grew = f.op_resumed.entry(*key).or_default().join(&given);
+        f.grew |= grew;
+    }
 }
 
 /// True if the declared type of field `k` of the struct or of variant `v`
@@ -835,19 +877,26 @@ fn pass_body(
                 let Some(e) = perform_effect(p, f.tys, b, cap) else {
                     continue;
                 };
-                for &cb in clauses.get(&(e, op.0)).into_iter().flatten() {
-                    let Some(cbody) = p.body(cb) else {
-                        continue;
-                    };
-                    for (k, a) in args.iter().enumerate() {
-                        if let Some(&pl) = cbody.params.get(k) {
-                            let v = f.operand(b, a);
-                            f.put(cb, pl, &v);
-                        }
-                    }
-                    let given = resumed(f, cb);
-                    f.put(b, base(dest), &given);
+                // The clauses of the operation get the arguments, and the
+                // destination gets the values of `resume` ([`pass_ops`]).
+                let key = (e, op.0);
+                if clauses.get(&key).is_none_or(Vec::is_empty) {
+                    continue;
                 }
+                let vals: Vec<Val> = args.iter().map(|a| f.operand(b, a)).collect();
+                let joined = f.op_args.entry(key).or_default();
+                let mut grew = false;
+                for (k, v) in vals.iter().enumerate() {
+                    if joined.len() <= k {
+                        joined.push(Val::default());
+                    }
+                    if let Some(x) = joined.get_mut(k) {
+                        grew |= x.join(v);
+                    }
+                }
+                f.grew |= grew;
+                let given = f.op_resumed.get(&key).cloned().unwrap_or_default();
+                f.put(b, base(dest), &given);
             }
             TermKind::Handle { handler, dest, .. } => {
                 if let Some(h) = p.handlers.get(handler.index()) {

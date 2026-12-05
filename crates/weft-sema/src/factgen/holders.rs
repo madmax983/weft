@@ -42,7 +42,7 @@
 //! goes to the current versions. So a reference that a body stores behind
 //! `out`, then reads back after its referent changes, is W0301.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use weft_facts::{FnFacts, NodeId, PlaceId, VarId, VarInfo, VarKind};
 
@@ -145,9 +145,18 @@ pub struct Holders {
     by_var: HashMap<VarId, usize>,
     /// The events, in the order of the templates.
     events: Vec<Event>,
-    /// For each node: the places that each part can hold before the node,
-    /// in the order of [`Holders::parts`].
+    /// For each node: the places that each part that is not a whole local
+    /// can hold before the node, in the order of [`Holders::partial`]. The
+    /// versions of a whole local do not use the state (track P stage P1),
+    /// so a whole local has no entry: with one entry for each local, the
+    /// work grows with the product of the locals and the nodes.
     before: BTreeMap<NodeId, Vec<BTreeSet<PlaceId>>>,
+    /// The parts that are not whole locals, in the order of
+    /// [`Holders::parts`].
+    partial: Vec<usize>,
+    /// For each part: its position in [`Holders::partial`], if it is not a
+    /// whole local.
+    pos: Vec<Option<usize>>,
     /// The heap slots, in the order that the states show them.
     slots: Vec<Slot>,
     /// The slot of each place of a slot.
@@ -212,6 +221,12 @@ impl Holders {
                 .filter_map(|(_, s, _)| s.get(steps.len()..).map(<[PathStep]>::to_vec))
                 .collect();
             out.by_var.insert(*var, out.parts.len());
+            if steps.is_empty() {
+                out.pos.push(None);
+            } else {
+                out.pos.push(Some(out.partial.len()));
+                out.partial.push(out.parts.len());
+            }
             out.parts.push(Part {
                 key: *key,
                 steps: steps.clone(),
@@ -240,11 +255,18 @@ impl Holders {
     /// the first time gets its placeholder variable in `facts`.
     pub fn before(&mut self, n: NodeId, st: &State, facts: &mut FnFacts) {
         self.slots_before(n, st, facts);
-        if self.parts.is_empty() || self.before.contains_key(&n) {
+        if self.partial.is_empty() || self.before.contains_key(&n) {
             return;
         }
-        let cur = (0..self.parts.len()).map(|i| self.holds(i, st)).collect();
+        let cur = self.partial.iter().map(|&i| self.holds(i, st)).collect();
         self.before.insert(n, cur);
+    }
+
+    /// The places that part `i` can hold before node `n`, if the state
+    /// before `n` has a record and `i` is not a whole local.
+    fn before_of(&self, n: NodeId, i: usize) -> Option<&BTreeSet<PlaceId>> {
+        let at = self.pos.get(i).copied().flatten()?;
+        self.before.get(&n).and_then(|c| c.get(at))
     }
 
     /// Records the places of each heap slot in the state `st` before node `n`.
@@ -441,20 +463,88 @@ impl Holders {
         // The nodes that the values of each version of a whole local reach
         // on the edges of the facts, with no new value of the local between.
         let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        let mut pred: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
         for &(a, b) in &facts.cfg_edge {
             succ.entry(a).or_default().push(b);
+            pred.entry(b).or_default().push(a);
         }
-        let reach_of = |defs: &BTreeSet<NodeId>, stop: &BTreeSet<NodeId>| {
+        // The code below asks if a version of a whole local reaches a node
+        // only at the nodes of the queries of the part: a use, a write
+        // through the local and a weak definition.
+        let mut queries: Vec<BTreeSet<NodeId>> = vec![BTreeSet::new(); self.parts.len()];
+        let mut ask = |v: VarId, n: NodeId| {
+            if let Some(q) = self
+                .by_var
+                .get(&v)
+                .filter(|&&i| self.parts.get(i).is_some_and(|p| p.whole))
+                .and_then(|&i| queries.get_mut(i))
+            {
+                q.insert(n);
+            }
+        };
+        for &(v, n) in &facts.uses {
+            ask(v, n);
+        }
+        for &(n, v) in &facts.writes_via {
+            ask(v, n);
+        }
+        for e in &events {
+            if let Event::Add {
+                n: Some(n), part, ..
+            } = e
+            {
+                if let Some(q) = queries.get_mut(*part) {
+                    q.insert(*n);
+                }
+            }
+        }
+        // The region of each whole local: the nodes that come before a
+        // query on a path with no new value of the local between them. A
+        // search from the values of a version reaches a query only through
+        // the region, so it stops at each node outside the region. Then the
+        // work is the sum of the sizes of the regions, not the number of
+        // nodes for each version (the shape `blocks` of the scale test).
+        let regions: Vec<HashSet<NodeId>> = queries
+            .iter()
+            .zip(&strong)
+            .map(|(q, stop)| {
+                let mut region: HashSet<NodeId> = q.iter().copied().collect();
+                let mut work: Vec<NodeId> = q.iter().copied().collect();
+                while let Some(m) = work.pop() {
+                    for &p in pred.get(&m).into_iter().flatten() {
+                        if region.insert(p) && !stop.contains(&p) {
+                            work.push(p);
+                        }
+                    }
+                }
+                region
+            })
+            .collect();
+        // The nodes of the region of part `i` that the values at `defs`
+        // reach on the edges of the facts, with no new value of the local
+        // (a node of `stop`) between. At each query of the part, this is the
+        // same as the search in the whole graph.
+        let reach_of = |i: usize, defs: &BTreeSet<NodeId>, stop: &BTreeSet<NodeId>| {
             let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+            let Some(region) = regions.get(i) else {
+                return seen;
+            };
             let mut work: Vec<NodeId> = defs
                 .iter()
                 .flat_map(|d| succ.get(d).into_iter().flatten().copied())
+                .filter(|m| region.contains(m))
                 .collect();
             while let Some(m) = work.pop() {
                 if !seen.insert(m) || stop.contains(&m) {
                     continue;
                 }
-                work.extend(succ.get(&m).into_iter().flatten().copied());
+                work.extend(
+                    succ.get(&m)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|x| region.contains(x)),
+                );
             }
             seen
         };
@@ -477,7 +567,7 @@ impl Holders {
                             v.always
                                 || cache
                                     .entry(v.var)
-                                    .or_insert_with(|| reach_of(&v.defs, &st))
+                                    .or_insert_with(|| reach_of(*part, &v.defs, &st))
                                     .contains(n)
                         }
                     };
@@ -500,12 +590,7 @@ impl Holders {
             }
             let mut found = false;
             let cur = n.map(|n| {
-                let mut c = self
-                    .before
-                    .get(&n)
-                    .and_then(|c| c.get(*part))
-                    .cloned()
-                    .unwrap_or_default();
+                let mut c = self.before_of(n, *part).cloned().unwrap_or_default();
                 c.extend(refs.iter().copied());
                 c
             });
@@ -534,7 +619,7 @@ impl Holders {
                 let whole = self.parts.get(i).is_some_and(|p| p.whole);
                 let st = strong.get(i).cloned().unwrap_or_default();
                 vs.iter()
-                    .map(|v| (whole && !v.always).then(|| reach_of(&v.defs, &st)))
+                    .map(|v| (whole && !v.always).then(|| reach_of(i, &v.defs, &st)))
                     .collect()
             })
             .collect();
@@ -568,7 +653,7 @@ impl Holders {
                 }
                 return here;
             }
-            match self.before.get(&n).and_then(|c| c.get(i)) {
+            match self.before_of(n, i) {
                 Some(cur) => vs
                     .iter()
                     .filter(|v| !v.all.is_disjoint(cur))
@@ -629,11 +714,8 @@ impl Holders {
         // again at each node where it is not current, so its invalid state
         // stops there.
         for (n, cur) in &self.before {
-            for (i, vs) in versions.iter().enumerate() {
-                if self.parts.get(i).is_some_and(|p| p.whole) {
-                    continue;
-                }
-                let Some(c) = cur.get(i) else {
+            for (&i, c) in self.partial.iter().zip(cur) {
+                let Some(vs) = versions.get(i) else {
                     continue;
                 };
                 for v in vs.iter().filter(|v| v.all.is_disjoint(c)) {
