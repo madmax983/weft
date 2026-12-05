@@ -557,7 +557,8 @@ Changes from the machine sketch, each with its source:
 ### 3.3 Text form
 
 `weft ir FILE [FUNCTION]` prints the IR (with `FUNCTION`: its body and the bodies inside
-it, such as its closures). Each local is `_n` with its kind and name. A
+it, such as its closures). `weft ir --json FILE` prints the whole program and its type
+table as JSON (`crates/weft-ir/src/json.rs`); Track M reads it into Lean (ADR 0017). Each local is `_n` with its kind and name. A
 block is `bbN`, and `(cleanup)` marks a cleanup block. Each terminator shows its normal
 successors and its cleanup block. The printer is the format of the golden files
 (`crates/weft-sema/tests/ir_golden/*.ir`). Section 5.37 has an example.

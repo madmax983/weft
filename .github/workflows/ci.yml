@@ -93,6 +93,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@v2
       - name: cache elan, the toolchain and the build
         uses: actions/cache@v4
         with:
@@ -107,7 +111,11 @@ jobs:
               | sh -s -- -y --default-toolchain none
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Lean IR types follow crates/weft-ir
+        run: python3 -I proofs/lean/tools/check_syntax.py
       - name: verify
         run: proofs/lean/verify.sh
       - name: mutations
         run: proofs/lean/mutations/run.sh
+      - name: read the IR of the corpus into Lean
+        run: proofs/lean/tools/ir-corpus.sh

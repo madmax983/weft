@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// What a body is. Each kind is one `CodeKind` of the interpreter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum BodyKind {
     /// A function body.
     Fn(FnId),
@@ -40,7 +40,7 @@ impl BodyKind {
 }
 
 /// One body: one frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Body {
     /// What the body is.
     pub kind: BodyKind,
@@ -67,6 +67,7 @@ pub struct Body {
     /// The capability environment at the entry.
     pub cap_env: CapEnvId,
     /// Where the body comes from.
+    #[serde(skip)]
     pub origin: Origin,
 }
 
@@ -119,7 +120,7 @@ impl Body {
 }
 
 /// A local.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct LocalDecl {
     /// The final type.
     pub ty: TyId,
@@ -133,11 +134,12 @@ pub struct LocalDecl {
     /// A move of it into that call is not a move of a `!Move` value (W0604).
     pub in_place: bool,
     /// Where the local comes from.
+    #[serde(skip)]
     pub origin: Origin,
 }
 
 /// What a local is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum LocalKind {
     /// The return slot `_0`.
     Return,
@@ -177,7 +179,7 @@ pub enum LocalKind {
 }
 
 /// Why a temporary exists. Diagnostics use it to name the value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum TempKind {
     /// An operand of a call, an operator or an aggregate.
     Operand,

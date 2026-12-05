@@ -127,6 +127,31 @@ fn facts_are_datalog() {
 }
 
 #[test]
+fn ir_json_prints_the_whole_program() {
+    let file = "crates/weft-sema/tests/ir_golden/ret_ref.wf";
+    let all = cmd(&["ir", "--json", file]);
+    assert_eq!(all.code, 0, "{}", all.stderr);
+    assert!(
+        all.text
+            .starts_with("{\"version\":1,\"tys\":{\"tys\":[\"Unit\""),
+        "{}",
+        all.text
+    );
+    assert!(all.text.contains("\"name\":\"dangle\""), "{}", all.text);
+    assert!(
+        all.text.contains(
+            "{\"Assign\":[{\"local\":0,\"proj\":[]},{\"Ref\":{\"local\":1,\"proj\":[]}}]}"
+        ),
+        "{}",
+        all.text
+    );
+    assert!(all.text.ends_with("}\n"));
+    let one = cmd(&["ir", "--json", file, "dangle"]);
+    assert_eq!(one.code, 1);
+    assert!(one.stderr.contains("give no FUNCTION"), "{}", one.stderr);
+}
+
+#[test]
 fn ir_prints_the_core_ir() {
     let file = "crates/weft-sema/tests/ir_golden/ret_ref.wf";
     let all = cmd(&["ir", file]);

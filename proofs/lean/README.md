@@ -11,7 +11,7 @@ accepted program reaches UB (the theorem M-SAFE).
 | Stage | Content | Status |
 | --- | --- | --- |
 | M0 | Lake project, `verify.sh` (build with no warning, word scan, axiom check), mutation table, CI job | done |
-| M1 | The core IR in Lean, read from `weft ir --json`; the rules V1 to V21 | not started |
+| M1 | The core IR in Lean, read from `weft ir --json`; the rules V1 to V21 | part 1 done: the types, the reader and the round trip on the corpus. Part 2 (V1 to V21) not started. |
 | M2 | The executable machine; the differential test against `weft-interp` | not started |
 | M3 to M12 | See `docs/plan/lean-soundness.md` | not started |
 
@@ -19,6 +19,11 @@ accepted program reaches UB (the theorem M-SAFE).
 
 | File | Content |
 | --- | --- |
+| `Weft/IR/Syntax.lean` | The IR types of `crates/weft-ir`, with the same names, read from JSON. |
+| `Weft/IR/Json.lean` | `parseDoc` and `roundTrip` for the JSON form of `weft ir --json`. |
+| `Main.lean` | The tool `weftir` (`lake exe weftir read FILE...`). |
+| `tools/check_syntax.py` | Checks that each Lean IR type has the variants or fields of its Rust type. |
+| `tools/ir-corpus.sh` | Runs `weft ir --json` on each corpus program and reads the result with `weftir` (a round trip: no field is lost). |
 | `Weft/Util/Assoc.lean` | Finite maps as association lists, with the lemmas of `get?` after `set` and `erase`. The machine of M2 uses them. |
 | `THEOREMS` | The theorems that the axiom check reads. |
 | `verify.sh` | The check of this project. |
@@ -40,8 +45,10 @@ Install [elan](https://github.com/leanprover/elan). It reads the pinned toolchai
 `lean-toolchain`. Then:
 
 ```bash
-./verify.sh            # build, word scan, axiom check
-mutations/run.sh       # the mutation table
+./verify.sh                          # build, word scan, axiom check
+mutations/run.sh                     # the mutation table
+python3 -I tools/check_syntax.py     # from the repository root
+tools/ir-corpus.sh                   # the IR of the corpus into Lean
 ```
 
 `../verify-all.sh` runs `verify.sh` too. In CI the job `lean proofs` runs it, and the
@@ -55,3 +62,12 @@ Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
 | m0b | a proof uses a new axiom (word scan off) | the axiom check |
 | m0c | an `axiom` declaration | the word scan |
 | m0d | a wrong statement | `lake build` |
+
+## The JSON form of the IR
+
+`weft ir --json FILE` prints the whole program and its type table as one JSON
+document (`crates/weft-ir/src/json.rs`, version 1). The form is the default form of
+`serde`, which is also the form of the `FromJson` that Lean derives for a constructor
+with unnamed fields. The source origins are not in it. A change of the IR types
+needs the same change in `Weft/IR/Syntax.lean`; `tools/check_syntax.py` and the round
+trip of `tools/ir-corpus.sh` find a difference.

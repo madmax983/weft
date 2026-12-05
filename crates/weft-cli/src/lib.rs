@@ -25,7 +25,7 @@ commands:
   run     [PROFILE] [GROUPS] [RUN] PATH                           check, then run `fn main`
   test    [PROFILE] [GROUPS] [RUN] PATH                           check, then run the test blocks
   facts   [PROFILE] [GROUPS] PATH [FUNCTION]                      print the facts in Datalog syntax
-  ir      [PROFILE] PATH [FUNCTION]                              print the core IR (docs/ir.md)
+  ir      [PROFILE] [--json] PATH [FUNCTION]                     print the core IR (docs/ir.md)
   agree   [PROFILE] [GROUPS] PATH                                 compare the checker with spec/weft.dl
   lint    [PROFILE] [GROUPS] --rules RULES.dl PATH                run user lint rules over the facts
   explain CODE                                                   explain a diagnostic code
@@ -142,7 +142,7 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
         ],
         "lint" => &["--rules", "--groups"],
         "facts" | "agree" => &["--groups"],
-        "ir" => &[],
+        "ir" => &["--json"],
         "explain" | "deps" | "spec" | "help" | "--help" | "-h" => return Some(Vec::new()),
         _ => return None,
     };
@@ -738,7 +738,19 @@ fn ir(f: &Flags) -> Result<Output> {
         )
     };
     let mut out = Output::default();
+    if f.json {
+        // The JSON form is of the whole program (Track M reads it).
+        if only.is_some() {
+            out.stderr = "error: `ir --json` prints the whole program; give no FUNCTION\n".into();
+            out.code = 1;
+            return Ok(out);
+        }
+        out.text = weft_ir::json::to_json(&built.program, &built.tys)
+            .map_err(|e| anyhow::anyhow!("cannot write the JSON form of the IR: {e}"))?;
+        out.text.push('\n');
+    }
     match only {
+        _ if f.json => {}
         None => out.text = weft_sema::irbuild::text(&built, &at),
         Some(name) => {
             let Some(e) = built.entries.iter().find(|e| e.name == *name) else {

@@ -8,3 +8,7 @@ relaxedAutoImplicit = false
 
 [[lean_lib]]
 name = "Weft"
+
+[[lean_exe]]
+name = "weftir"
+root = "Main"
