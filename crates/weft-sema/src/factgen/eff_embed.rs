@@ -28,6 +28,18 @@
 //! (`moved`)". The other nodes of a chain get the state after the node
 //! before them. The check then compares the facts at each edge.
 //!
+//! A node that starts a task (`spawned_at`, a `fork` branch too) is a node
+//! like the others: the stub call takes the values that move into the task,
+//! and the closure body of the task is an island with a mirror of its own.
+//! A scope can cancel the task before it runs: the stub stands for that
+//! too when each value that moves there has `on abort`, and else it aborts
+//! while it holds them (`task_moves`; `docs/plan/core-ir.md`, "Effects
+//! fragment: tasks as built"). The result of a frame that the body runs in
+//! place (a scope body, a handled body) is a linear value of the body
+//! (`own_result`). A live value whose scope ends at a node stays live
+//! there (`unconsumed`). A move of a part that leaves a linear rest
+//! (`rest_linear`) does not end the value.
+//!
 //! A body that the fragment does not cover gives the reason. The verified
 //! check proves nothing about it.
 
@@ -103,7 +115,7 @@ pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrore
             Err("an edge into the entry")
         } else {
             let clause = i > 0 && i > c.emitted.closure_entries.len();
-            one_body(f, &ix, clause, &nodes, &cfg)
+            one_body(f, &ix, (clause, &own_result(p, c, b)), &nodes, &cfg)
         };
         out.push(EffMirrored {
             body: b,
@@ -115,6 +127,26 @@ pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrore
         });
     }
     Ok(out)
+}
+
+/// The variables of the result of body `b` (`_0`, [`VarKind::Result`]):
+/// the body gives the value back to its caller. The result of a frame that
+/// the body runs in place (a handled body, a scope body) is not in it: the
+/// body moves that value at the site of the frame.
+fn own_result(p: &weft_ir::Program, c: &Component, b: weft_ir::BodyId) -> Vec<usize> {
+    let ret = |l: weft_ir::LocalId| {
+        p.bodies
+            .get(b.index())
+            .and_then(|d| d.locals.get(l.index()))
+            .is_some_and(|d| d.kind == weft_ir::LocalKind::Return)
+    };
+    c.emitted
+        .vars
+        .keys()
+        .enumerate()
+        .filter(|(_, k)| matches!(k, super::vars::VarKey::S(x, l) if *x == b && ret(*l)))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// The edges of a component.
@@ -213,6 +245,8 @@ struct Index {
     uses: Vec<Vec<usize>>,
     /// For each node: the variables that a local handler spares there.
     spared: Vec<Vec<usize>>,
+    /// For each node: the variables whose scope ends there.
+    scope_end: Vec<Vec<usize>>,
     /// The nodes that can abort.
     may_abort: Vec<bool>,
     /// The nodes that can copy the frame.
@@ -221,6 +255,9 @@ struct Index {
     resumes: Vec<bool>,
     /// The nodes that start a task.
     spawns: Vec<bool>,
+    /// The nodes that start a task that captures a linear value with no
+    /// `on abort` (the premise of the task rule of W0602).
+    drops: Vec<bool>,
 }
 
 impl Index {
@@ -274,10 +311,22 @@ impl Index {
             unwound: rows(&f.unwound_at),
             uses: rows(&f.uses),
             spared: rows(&f.spared_at),
+            scope_end: rows(&f.scope_end),
             may_abort: flags(&mut f.may_abort.iter().copied()),
             multi,
             resumes: flags(&mut f.resumes_at.iter().map(|&(p, _)| p)),
             spawns: flags(&mut f.spawned_at.iter().map(|&(_, p)| p)),
+            drops: flags(&mut f.spawned_at.iter().filter_map(|&(t, p)| {
+                f.captures
+                    .iter()
+                    .any(|&(u, x)| {
+                        u == t
+                            && f.vars
+                                .get(x.index())
+                                .is_some_and(|i| i.linear && !i.has_on_abort)
+                    })
+                    .then_some(p)
+            })),
         }
     }
 }
@@ -308,7 +357,7 @@ struct Events {
 fn one_body(
     f: &FnFacts,
     ix: &Index,
-    clause: bool,
+    (clause, own): (bool, &[usize]),
     nodes: &[usize],
     cfg: &Cfg,
 ) -> Result<EffMirror, Out> {
@@ -335,14 +384,14 @@ fn one_body(
         }
     }
     // The linear variables (not the result of the body: a move into it
-    // gives the value to the caller) and their slots.
+    // gives the value to the caller, [`own_result`]) and their slots.
     let mut slot_of: BTreeMap<usize, usize> = BTreeMap::new();
     for &p in nodes {
         for &v in at(&ix.rebound, p).iter().chain(at(&ix.overwrites, p)) {
             let Some(info) = f.vars.get(v) else {
                 return Err("a variable out of range");
             };
-            if info.linear && info.kind != VarKind::Result {
+            if info.linear && !own.contains(&v) {
                 if !info.generic.is_empty() {
                     return Err("a linear value whose flags depend on a type parameter");
                 }
@@ -383,9 +432,14 @@ fn one_body(
     };
     let once = kvar.is_some_and(|k| f.vars.get(k).is_some_and(|i| i.once));
     // Each fact node of the body, and the checks of the fragment.
-    for &p in nodes {
-        if flag(&ix.spawns, p) {
-            return Err("a task");
+    // The nodes where a task can drop a linear value with no `on abort`
+    // ([`task_moves`]).
+    let mut cancels = vec![false; nodes.len()];
+    for (i, &p) in nodes.iter().enumerate() {
+        if task_moves(f, ix, p)? {
+            if let Some(x) = cancels.get_mut(i) {
+                *x = true;
+            }
         }
         for &v in at(&ix.uses, p) {
             let cont = f
@@ -395,9 +449,6 @@ fn one_body(
             if cont && (Some(v) != kvar || !flag(&ix.resumes, p)) {
                 return Err("a continuation that is not resumed by its clause");
             }
-        }
-        if at(&ix.rest, p).iter().any(|v| slot_of.contains_key(v)) {
-            return Err("a partial move of a linear value");
         }
         if at(&ix.unwound, p).iter().any(|v| slot_of.contains_key(v)) {
             return Err("an abort path that ends a linear value");
@@ -415,7 +466,7 @@ fn one_body(
     let kstate = kvar.map(|k| cont_state(ix, nodes, succs, k));
     // The capabilities of the body.
     let mut env: Vec<usize> = Vec::new();
-    if nodes.iter().any(|&p| flag(&ix.may_abort, p)) {
+    if nodes.iter().any(|&p| flag(&ix.may_abort, p)) || cancels.contains(&true) {
         env.push(EFF_ONCE);
     }
     if nodes.iter().any(|&p| flag(&ix.multi, p)) {
@@ -461,21 +512,25 @@ fn one_body(
         };
         first.push(mnodes.len());
         let mut chain: Vec<EffInstr> = Vec::new();
-        let ups: Vec<usize> = [(ev.ups.0, EFF_ONCE), (ev.ups.1, EFF_MULTI)]
+        let cancel = cancels.get(i).copied().unwrap_or(false);
+        let ups: Vec<usize> = [(ev.ups.0 || cancel, EFF_ONCE), (ev.ups.1, EFF_MULTI)]
             .iter()
             .filter(|&&(on, _)| on)
             .map(|&(_, e)| e)
             .collect();
+        if ev.resume && cancel {
+            return Err("a resume that starts a task");
+        }
         if ev.resume {
             if !ev.ends.is_empty() {
-                chain.push(b.call_stub(&[], &ev.ends, &on_abort, &cap_of)?);
+                chain.push(b.call_stub(&[], &ev.ends, &on_abort, &cap_of, false)?);
             }
             chain.push(EffInstr::Resume);
             if ev.ups.0 && !env.contains(&EFF_ONCE) || ev.ups.1 && !env.contains(&EFF_MULTI) {
                 return Err("a resume that passes up an effect out of the row");
             }
         } else if !ups.is_empty() || !ev.ends.is_empty() {
-            chain.push(b.call_stub(&ups, &ev.ends, &on_abort, &cap_of)?);
+            chain.push(b.call_stub(&ups, &ev.ends, &on_abort, &cap_of, cancel)?);
         }
         for &s in &ev.makes {
             let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
@@ -491,7 +546,7 @@ fn one_body(
             chain.push(EffInstr::Return);
         }
         if chain.is_empty() || stop {
-            chain.push(b.call_stub(&[], &[], &on_abort, &cap_of)?);
+            chain.push(b.call_stub(&[], &[], &on_abort, &cap_of, false)?);
         }
         let len = chain.len();
         for (j, instr) in chain.into_iter().enumerate() {
@@ -548,6 +603,42 @@ fn one_body(
     })
 }
 
+/// The values that move into a task at node `p` (`spawned_at`).
+///
+/// A scope can cancel a task before it runs (a sibling fails, or the owner
+/// is cancelled). Then the closure of the task goes away with the values
+/// that moved into it, and the unwinder finishes each one with its
+/// `on abort` (ADR 0010). If the task runs, its closure body is an island
+/// of its own, with a mirror of its own. So the stub call of the node
+/// stands for the task, and the mirror is faithful when a cancel loses no
+/// linear value:
+///
+/// - `Ok(false)`: `p` starts no task, or each linear value that moves at
+///   `p` has `on abort` (a closure has `on abort` only when each linear
+///   value that it captures by move has it), and each linear value that a
+///   task of `p` captures has it. The stub consumes the values;
+/// - `Ok(true)`: a linear value with no `on abort` moves at `p`, and a task
+///   of `p` captures a linear value with no `on abort`: the premise of the
+///   task rule of W0602. The stub aborts while it holds the values;
+/// - else the body is out: a linear value with no `on abort` moves at `p`,
+///   but no task of `p` captures one (the value goes into a block that
+///   starts the task, not into the task); or a task of `p` captures a
+///   linear value with no `on abort` that does not move at `p`.
+fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
+    if !flag(&ix.spawns, p) {
+        return Ok(false);
+    }
+    let lost = at(&ix.moved, p)
+        .iter()
+        .any(|&v| f.vars.get(v).is_some_and(|i| i.linear && !i.has_on_abort));
+    match (lost, flag(&ix.drops, p)) {
+        (false, false) => Ok(false),
+        (true, true) => Ok(true),
+        (true, false) => Err("a linear value with no on abort that moves where a task starts"),
+        (false, true) => Err("a task that captures a linear value with no on abort"),
+    }
+}
+
 /// What fact node `p` does. `lin` is the state before it.
 fn events(
     ix: &Index,
@@ -557,9 +648,13 @@ fn events(
     lin: &[Option<bool>],
 ) -> Events {
     let live = |s: usize| lin.get(s).copied().flatten().is_some();
+    // A live value whose scope ends at `p` is dropped there (`unconsumed`
+    // of the checker), also when the node moves it: the stub does not take
+    // it, so it stays live after the node.
     let mut ends: Vec<usize> = at(&ix.moved, p)
         .iter()
         .filter(|v| !at(&ix.rest, p).contains(v))
+        .filter(|v| !at(&ix.scope_end, p).contains(v))
         .filter_map(|v| slot_of.get(v).copied())
         .filter(|&s| live(s))
         .collect();
@@ -736,7 +831,7 @@ struct Builder {
     blocks: Vec<Option<EffBlock>>,
     /// The stub of each signature: the capabilities and the flags of the
     /// linear parameters.
-    stubs: BTreeMap<(Vec<usize>, Vec<bool>), usize>,
+    stubs: BTreeMap<(Vec<usize>, Vec<bool>, bool), usize>,
     /// The clause stub of each handle site: its capabilities and its mode.
     clause_stubs: BTreeMap<(Vec<usize>, bool), usize>,
 }
@@ -767,23 +862,25 @@ impl Builder {
     }
 
     /// A call of the stub that passes up the effects `ups` and takes the
-    /// linear values in `slots`.
+    /// linear values in `slots`. With `cancel`, the stub aborts before it
+    /// consumes them ([`stub`]).
     fn call_stub(
         &mut self,
         ups: &[usize],
         slots: &[usize],
         on_abort: &[bool],
         cap_of: &dyn Fn(usize) -> Option<usize>,
+        cancel: bool,
     ) -> Result<EffInstr, Out> {
         let lins: Vec<bool> = slots
             .iter()
             .map(|&s| on_abort.get(s).copied().ok_or("a slot out of range"))
             .collect::<Result<_, _>>()?;
-        let key = (ups.to_vec(), lins.clone());
+        let key = (ups.to_vec(), lins.clone(), cancel);
         let block = if let Some(&b) = self.stubs.get(&key) {
             b
         } else {
-            let b = self.add(stub(ups, &lins));
+            let b = self.add(stub(ups, &lins, cancel));
             self.stubs.insert(key, b);
             b
         };
@@ -880,7 +977,7 @@ impl Builder {
             blocks: self
                 .blocks
                 .into_iter()
-                .map(|b| b.unwrap_or_else(|| stub(&[], &[])))
+                .map(|b| b.unwrap_or_else(|| stub(&[], &[], false)))
                 .collect(),
             main,
         }
@@ -919,8 +1016,11 @@ fn two(caps: &[usize], instr: EffInstr) -> EffBlock {
 }
 
 /// A callee with the row `caps` and the linear parameters `lins`: it
-/// consumes each parameter, then returns.
-fn stub(caps: &[usize], lins: &[bool]) -> EffBlock {
+/// consumes each parameter, then returns. With `cancel` (a task that the
+/// scope can cancel before it runs, [`task_moves`]), it first performs the
+/// `once` operation of `A` while the parameters are live: an abort that
+/// unwinds them.
+fn stub(caps: &[usize], lins: &[bool], cancel: bool) -> EffBlock {
     let n = lins.len();
     let ann = |j: usize| EffAnn {
         env: caps.to_vec(),
@@ -931,13 +1031,21 @@ fn stub(caps: &[usize], lins: &[bool]) -> EffBlock {
             .collect(),
         k: false,
     };
-    let mut nodes: Vec<EffNode> = (0..n)
-        .map(|j| EffNode {
-            instr: EffInstr::Consume { slot: j },
-            succ: vec![j + 1],
-            ann: ann(j),
-        })
-        .collect();
+    let abort = caps.iter().position(|&e| e == EFF_ONCE).filter(|_| cancel);
+    let off = usize::from(abort.is_some());
+    let mut nodes: Vec<EffNode> = Vec::with_capacity(n + 1 + off);
+    if let Some(cap) = abort {
+        nodes.push(EffNode {
+            instr: EffInstr::Perform { cap, op: 0 },
+            succ: vec![1],
+            ann: ann(0),
+        });
+    }
+    nodes.extend((0..n).map(|j| EffNode {
+        instr: EffInstr::Consume { slot: j },
+        succ: vec![j + 1 + off],
+        ann: ann(j),
+    }));
     nodes.push(EffNode {
         instr: EffInstr::Return,
         succ: Vec::new(),

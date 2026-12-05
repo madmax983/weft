@@ -26,6 +26,8 @@ use weft_sema::factgen::eff_embed::{eff_mirrors, EffMirror};
 use weft_sema::Options;
 use weft_verified::eff_embed::{eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig};
 
+/// The effect with one `once` operation in a mirror.
+const EFF_ONCE: usize = 0;
 /// The effect with one `multi` operation in a mirror.
 const EFF_MULTI: usize = 1;
 
@@ -241,14 +243,76 @@ fn add_a_copy(m: &mut EffMirror) -> bool {
     false
 }
 
+/// A missed cancel of a task: a call of the body that moves a linear value
+/// with no `on abort` becomes a start of a task that the scope can cancel
+/// (a wrong `spawned_at`, or a glue that forgets the task rule of W0602).
+/// The callee aborts (the `once` operation of `A`) while it holds the
+/// values, as the stub of the glue for such a start does.
+fn add_a_cancel(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    let env = m.prog.blocks[b].sig.caps.clone();
+    let Some(ac) = env.iter().position(|&e| e == EFF_ONCE) else {
+        return false;
+    };
+    for n in 0..m.prog.blocks[b].nodes.len() {
+        let nd = &m.prog.blocks[b].nodes[n];
+        let Some(EffInstr::Call { block, caps, moves }) = call_of(&nd.instr) else {
+            continue;
+        };
+        if !moves
+            .iter()
+            .any(|&s| nd.ann.lin.get(s) == Some(&Some(false)))
+        {
+            continue;
+        }
+        let callee = &m.prog.blocks[block].sig;
+        let (mut ccaps, lins) = (callee.caps.clone(), callee.lins.clone());
+        let mut caps = caps;
+        if !ccaps.contains(&EFF_ONCE) {
+            ccaps.push(EFF_ONCE);
+            caps.push(ac);
+        }
+        let stub = add_stub(&mut m.prog, &ccaps, &lins);
+        // The stub aborts first: a `perform` of `A` before its consumes.
+        let cap = ccaps.iter().position(|&e| e == EFF_ONCE).unwrap_or(0);
+        let sb = &mut m.prog.blocks[stub];
+        for node in &mut sb.nodes {
+            for x in &mut node.succ {
+                *x += 1;
+            }
+        }
+        let ann = EffAnn {
+            env: ccaps.clone(),
+            lin: lins.iter().map(|&oa| Some(oa)).collect(),
+            k: false,
+        };
+        sb.nodes.insert(
+            0,
+            EffNode {
+                instr: EffInstr::Perform { cap, op: 0 },
+                succ: vec![1],
+                ann,
+            },
+        );
+        m.prog.blocks[b].nodes[n].instr = EffInstr::Call {
+            block: stub,
+            caps,
+            moves,
+        };
+        return true;
+    }
+    false
+}
+
 /// The mutations, by name.
 type Mutation = fn(&mut EffMirror) -> bool;
-const MUTATIONS: [(&str, Mutation); 5] = [
+const MUTATIONS: [(&str, Mutation); 6] = [
     ("drop a consume", drop_a_consume),
     ("add a false resume", add_a_false_resume),
     ("forget a live value", forget_a_live_value),
     ("drop an on abort", drop_an_on_abort),
     ("add a copy", add_a_copy),
+    ("add a cancel", add_a_cancel),
 ];
 
 /// The corpus programs in scope of the `ir` pipeline.
@@ -298,7 +362,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 5]>,
+    mut mutate: Option<&mut [(usize, usize); 6]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -337,6 +401,15 @@ fn verdicts(
         for (k, one) in ms.into_iter().enumerate() {
             let m = match one.mirror {
                 Err(why) => {
+                    if std::env::var("EFF_WHY").is_ok_and(|w| w == why)
+                        && std::env::var("EFF_DUMP").is_ok()
+                    {
+                        eprintln!(
+                            "{name} `{fname}` body {k}: {why}; nodes {:?}; clauses {:?} closures {:?}",
+                            one.nodes, comp.emitted.clause_entries, comp.emitted.closure_entries
+                        );
+                        eprintln!("{}", weft_check::bridge::facts_text(&comp.facts));
+                    }
                     out.push((fname.clone(), Verdict::Out(why)));
                     continue;
                 }
@@ -347,7 +420,14 @@ fn verdicts(
             let v = match (rejected, res) {
                 (false, Ok(())) => Verdict::Accepted,
                 (true, Err(_)) => Verdict::Rejected,
-                (true, Ok(())) => Verdict::CheckerOnly,
+                (true, Ok(())) => {
+                    if std::env::var("EFF_DUMP").is_ok_and(|d| d == "checker") {
+                        eprintln!("{name} `{fname}` body {k}: {:#?}", m.prog);
+                        eprintln!("first: {:?}, nodes: {:?}", m.first, one.nodes);
+                        eprintln!("{}", weft_check::bridge::facts_text(&comp.facts));
+                    }
+                    Verdict::CheckerOnly
+                }
                 (false, Err(e)) => {
                     if std::env::var("EFF_DUMP").is_ok() {
                         eprintln!("{name} `{fname}` body {k}: {:#?}", m.prog);
@@ -384,7 +464,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let (mut all, mut accepted, mut rejected, mut checker_only) = (0usize, 0usize, 0usize, 0usize);
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
-    let mut counts = [(0usize, 0usize); 5];
+    let mut counts = [(0usize, 0usize); 6];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -433,18 +513,18 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     if std::env::var("EFF_FILE").is_err() {
         // The ratchet: raise these numbers when the coverage grows.
         assert!(
-            inside >= 4340,
+            inside >= 4946,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 4191,
+            accepted >= 4758,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 95,
+            rejected >= 127,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [194, 4191, 194, 7, 4];
+        let floors = [371, 4758, 371, 95, 4, 19];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
@@ -498,6 +578,45 @@ fn the_dead_once_copy_probe_passes_and_its_twins_fail() {
                 .filter(inside)
                 .all(|v| matches!(v, Verdict::Accepted | Verdict::Rejected)),
             "the twin `{twin}`: {vs:?}"
+        );
+    }
+}
+
+/// Program 161: the bodies that start tasks are in the fragment. A task
+/// that captures a value with `on abort` passes the check; a task that
+/// captures a value with no `on abort` fails it (W0602: the scope can
+/// cancel the task before it runs).
+#[test]
+fn task_starts_are_in_the_fragment() {
+    let (name, src) = corpus()
+        .into_iter()
+        .find(|(n, _)| n == "161_task_captures.wf")
+        .expect("program 161 exists");
+    let vs = verdicts(&name, &src, None);
+    for (f, v) in &vs {
+        eprintln!("{f}: {v:?}");
+    }
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for clean in ["task_owns_lock", "task_makes", "branch_owns_lock"] {
+        let v = of(clean);
+        assert!(
+            !v.is_empty() && v.iter().all(|v| **v == Verdict::Accepted),
+            "`{clean}`: {v:?}"
+        );
+    }
+    for bad in [
+        "task_owns",
+        "task_owns_alone",
+        "task_owns_local",
+        "branch_owns",
+    ] {
+        let v = of(bad);
+        assert!(v.iter().any(|v| **v == Verdict::Rejected), "`{bad}`: {v:?}");
+        assert!(
+            v.iter()
+                .all(|v| matches!(v, Verdict::Accepted | Verdict::Rejected)),
+            "`{bad}`: {v:?}"
         );
     }
 }
