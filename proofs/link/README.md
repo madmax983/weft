@@ -970,7 +970,7 @@ value to go on with); the model gives the operational part.
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
 `python3` and `verus`. It takes about two hours. All 124 mutations make
-`verify.sh` fail. For 54 of them, `crates/weft-verified` still verifies
+`verify.sh` fail. For 52 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
