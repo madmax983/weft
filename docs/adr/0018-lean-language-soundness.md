@@ -1,7 +1,8 @@
-# ADR 0017: Language soundness in Lean 4 (Track M)
+# ADR 0018: Language soundness in Lean 4 (Track M)
 
 Status: accepted (Mark, 2026-12-05: start M0 to M2 now; a deadlock is UB; Mathlib is
-allowed). Date: 2026-12-05. Plan: `docs/plan/lean-soundness.md`.
+allowed). Date: 2026-12-05. Merged as 0017 in PR #243; renumbered to 0018, because ADR
+0017 is the dead capability fault (DEADCAP). Plan: `docs/plan/lean-soundness.md`.
 
 ## Context
 

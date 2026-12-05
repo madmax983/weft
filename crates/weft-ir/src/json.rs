@@ -1,6 +1,6 @@
 //! The JSON form of a program: `weft ir --json`.
 //!
-//! Track M (ADR 0017) reads this form into Lean (`proofs/lean/Weft/IR`). Each type
+//! Track M (ADR 0018) reads this form into Lean (`proofs/lean/Weft/IR`). Each type
 //! of the IR has the default form of `serde`: a struct is an object, an enum
 //! variant with no fields is a string, a variant with one field is `{"Name": v}`,
 //! a variant with more fields is `{"Name": [a, b]}` and a variant with named fields

@@ -1,6 +1,6 @@
 # Track M: language soundness in Lean 4
 
-The Lean 4 part of the soundness proof of Weft (ADR 0017,
+The Lean 4 part of the soundness proof of Weft (ADR 0018,
 `docs/plan/lean-soundness.md`). Track P (`proofs/borrowing`, `proofs/effects`,
 `proofs/link`) proves in Verus that the Rust checker agrees with its models. Track M
 proves that the rules of the checker make a program safe: no run of the core IR of an
@@ -31,7 +31,7 @@ accepted program reaches UB (the theorem M-SAFE).
 | `verify.sh` | The check of this project. |
 | `mutations/` | The mutation table (`run.sh`). |
 
-## Rules (ADR 0017, decision 8)
+## Rules (ADR 0018, decision 8)
 
 - No `sorry`, `admit`, `native_decide`, `implemented_by`, `unsafe`, and no `axiom`
   declaration. `verify.sh` scans the sources.

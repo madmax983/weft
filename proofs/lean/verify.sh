@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check the Lean proofs of Track M (ADR 0017). Needs `lake` on PATH (elan).
+# Check the Lean proofs of Track M (ADR 0018). Needs `lake` on PATH (elan).
 #
 # 1. `lake build --wfail`: each file compiles with no error and no warning.
 # 2. The sources have no `sorry`, `admit`, `native_decide`, `implemented_by`,

@@ -476,6 +476,7 @@ structure Program where
   resume_handles : Array ResumeHandle
   unrun : Array ClosureId
   copied_calls : Array CopiedCall
+  first_copy : Option Nat
   deriving Repr, BEq, ToJson, FromJson
 
 /-- The JSON document of `weft ir --json`. -/

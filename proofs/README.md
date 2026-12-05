@@ -6,7 +6,7 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 | --- | --- | --- |
 | `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses), B1m (a set of groups for each reference) and gap 4 (modular soundness of a callee body) and wildcard places (a down-closed set of groups, rule 4 for the own argument) proved (346 verified). See `borrowing/README.md`. |
 | `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved, with the mode `Fail` (no continuation, W0504) (182 verified). See `effects/README.md`. |
-| `lean/` | Track M (ADR 0017): the core IR, its machine and the proof of M-SAFE (an accepted program reaches no UB) in Lean 4. | M0 (the project, the checks, the mutation table). See `lean/README.md`. |
+| `lean/` | Track M (ADR 0018): the core IR, its machine and the proof of M-SAFE (an accepted program reaches no UB) in Lean 4. | M0 (the project, the checks, the mutation table). See `lean/README.md`. |
 | `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference). | Proved (1123 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement

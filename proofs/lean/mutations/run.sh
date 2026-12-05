@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the mutation tests of the Lean proofs (ADR 0008, ADR 0017). Needs `lake`
+# Run the mutation tests of the Lean proofs (ADR 0008, ADR 0018). Needs `lake`
 # and `python3`.
 #
 # Each mutation is a script NAME.py in this directory. Line 1 is
