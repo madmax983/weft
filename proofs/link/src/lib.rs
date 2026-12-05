@@ -45,6 +45,8 @@ pub mod flows_moves;
 pub mod w0301;
 #[path = "../../../crates/weft-verified/src/eff_embed.rs"]
 pub mod eff_embed;
+#[path = "../../../crates/weft-verified/src/eff_rows.rs"]
+pub mod eff_rows;
 #[path = "../../../crates/weft-verified/src/summary_check.rs"]
 pub mod summary_check;
 
@@ -97,6 +99,8 @@ pub mod lifecycle_link;
 pub mod eff_link;
 /// L4: the vacuity guards of the mirror of the effects fragment.
 pub mod eff_examples;
+/// L5: the effect-row checks (W0702, W0705, W0805, W0803) and E1, E4.
+pub mod rows_link;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.
 pub mod tasks_link;
 /// L-sum: the summary check and the callee effect (gaps 3 and 4).

@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 448 verified, 0 errors
+verification results:: 459 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -35,6 +35,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
 | `eff_embed` | 41 (track P stage L4) |
+| `eff_rows` | 11 (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803 with exact postconditions; `weft_check::rules` calls `row_outside` and `started_check`) |
 | `w0301` | in the total (see below) |
 | `flows` | 24 |
 | `flows_linear` | 9 |

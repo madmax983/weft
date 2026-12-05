@@ -11529,6 +11529,39 @@ about 1% more; the second build of the IR is most of the cost of the option. Ope
 glue of the effects mirror is not proved; tasks, local handlers that stop an abort,
 partial moves of linear values and shared linear values are out; the 54 bodies that only
 the checker rejects get "proved" for effects, because the check does not see the reason.
+
+L5 as built (track P gap 8, part 1, 2026-12-04): the effect-row checks W0702, W0705,
+W0805 and W0803 run verified code and have a link to E1 and E4. The decision of each
+check is a row check: each effect that leaves a unit is in the row that the code around
+the unit serves. `crates/weft-verified/src/eff_rows.rs` has `row_outside` (W0702: the
+row is `declared_effect`, the performs are `escapes_at`; W0705: one call for each key
+`(P, I)` of `fn_arg_effect` and `param_effect`, and of `fn_flow_effect` and
+`flow_effect`) and `started_check` (W0805 and W0803: the row of the runtime is the
+standard effects, or no effect with no runtime). The postconditions are exact (the
+indexes of the performs out of the row, in their order) and say that the results are
+empty exactly when `spec_row_ok` holds. `rules.rs` (`effects`, `args`, `root_bodies`)
+calls them in place of its old loops, so the production path runs the verified code; the
+checker gives each effect identity a number (`EffectIds`). The results do not change.
+`proofs/link/src/rows_link.rs` builds the mirror of a unit in the form of L4
+(`rows_mirror`: a harness of nested `handle` blocks, one for each effect of the row,
+around the unit, which performs each effect that leaves it through the capability of
+that effect, or through no capability if the row does not hold it) and proves
+`lemma_rows_mirror` (`spec_eff_ok` of the mirror exactly when `spec_row_ok`) and
+`thm_rows_sound` (with `lemma_eff_check`, `soundness`, `e1_effect_safety` and
+`e4_lexical_resolution`: no error state, no perform with no handler, each perform goes
+to the handler that made its capability). `thm_w0702_sound` and `thm_started_sound`
+state it for the results of the exec checks. So for W0702 and W0705: if the code around
+the unit serves its row, each effect that leaves the unit has a handler; for W0805 and
+W0803: each effect that leaves `main` or a test reaches a root handler of the runtime.
+Guards `ex_rows_ok`, `ex_rows_rejected`, `ex_started`; mutation rows `x1` to `x5` (99 link
+rows, all caught). Link 993 verified, weft-verified 459.
+Open (gap 8, part 2): the facts are hypotheses. `escapes_at` (with the made-site rule,
+`frames::made_site_dests`, and the per-operation clause runs, `frames::call_row_ops`,
+which `proofs/effects/src/made_site.rs` and `per_op.rs` model) and the closed rows
+(`declared_effect`, `param_effect`) come from unverified code; the mirror has only the
+performs that leave the unit, not its CFG (L4 has the CFG, with stub capabilities in
+place of the real effects). W0313 (rule d: `factgen::checks::cap_escapes` and the escape
+analysis of `analysis::clause`) and W0504 (the type pass) have no link.
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in

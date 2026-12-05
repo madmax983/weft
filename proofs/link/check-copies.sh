@@ -47,6 +47,7 @@ EXPECTED=(
     ../../borrowing/src/tasks.rs
     ../../borrowing/src/tasks_cfg.rs
     ../../../crates/weft-verified/src/eff_embed.rs
+    ../../../crates/weft-verified/src/eff_rows.rs
     ../../borrowing/src/modular.rs
     ../../effects/src/model.rs
     ../../effects/src/checker.rs
