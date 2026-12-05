@@ -63,7 +63,7 @@ pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
         sig: VSig { caps: none, rets: none, kmode: None, lins: Seq::empty() },
         nslots: 0,
         nodes: seq![
-            esc_node(VInstr::Handle { eff: 0, clauses: seq![2nat], body: 1 }, seq![1nat], none, false),
+            esc_node(VInstr::Handle { eff: 0, clauses: seq![2nat], body: 1, moves: seq![] }, seq![1nat], none, false),
             esc_node(VInstr::Return, none, none, false),
         ],
     };
@@ -106,7 +106,7 @@ pub proof fn lemma_esc_mirror(own: Seq<bool>)
     let b0 = p.blocks[0];
     let b1 = p.blocks[1];
     let b2 = p.blocks[2];
-    let i0 = VInstr::Handle { eff: 0, clauses: seq![2nat], body: 1 };
+    let i0 = VInstr::Handle { eff: 0, clauses: seq![2nat], body: 1, moves: seq![] };
     assert(b0.nodes[0].instr == i0);
     if spec_no_escape(own) {
         assert(esc_rets(own) == none);
@@ -122,9 +122,10 @@ pub proof fn lemma_esc_mirror(own: Seq<bool>)
         assert(b1.sig.caps =~= none.push(0nat));
         lemma_no_modes(p, none);
         let after = v_post(p, b0.sig, b0.nodes[0].ann, i0);
+        assert(v_remove_moves(b0.nodes[0].ann.lin, seq![]) =~= b0.nodes[0].ann.lin);
         assert(after == esc_ann(none, false));
         assert(v_susp_ok(p, b0.sig, after, none));
-        assert(v_handle_ok(p, b0.sig, b0.nodes[0].ann, 0, clauses, 1));
+        assert(v_handle_ok(p, b0.sig, b0.nodes[0].ann, 0, clauses, 1, seq![]));
         assert(v_node_ok(p, b0, 0));
         assert(v_node_ok(p, b0, 1));
         assert forall|n: int| 0 <= n < b0.nodes.len() implies #[trigger] v_node_ok(p, b0, n) by {
@@ -157,7 +158,7 @@ pub proof fn lemma_esc_mirror(own: Seq<bool>)
     } else {
         assert(esc_rets(own) == seq![0nat]);
         assert(b1.sig.rets[0] == 0nat);
-        assert(!v_handle_ok(p, b0.sig, b0.nodes[0].ann, 0, seq![2nat], 1));
+        assert(!v_handle_ok(p, b0.sig, b0.nodes[0].ann, 0, seq![2nat], 1, seq![]));
         assert(!v_node_ok(p, b0, 0));
         assert(!v_block_ok(p, b0));
     }

@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weft_check::check_source;
 use weft_facts::NodeId;
@@ -161,14 +162,38 @@ fn forget_a_live_value(m: &mut EffMirror) -> bool {
 fn drop_an_on_abort(m: &mut EffMirror) -> bool {
     let b = m.block;
     let env = m.prog.blocks[b].sig.caps.clone();
+    drop_on_abort_in(m, b, &|c| env.get(c) == Some(&0))
+}
+
+/// A missed `on abort` in a handled body whose clause can stop an abort:
+/// a linear value of the handled body (not one that the `handle` moves
+/// into it) with an `on abort` handler that is live (and not taken) at a
+/// call that performs the operation of the handler (the last capability
+/// of the block) gets no handler (a wrong frame of a value, or a glue
+/// that forgets the abort to a local handler).
+fn drop_an_on_abort_in_a_handled_body(m: &mut EffMirror) -> bool {
+    for hb in m.handled.clone() {
+        let local = m.prog.blocks[hb].sig.caps.len() - 1;
+        if drop_on_abort_in(m, hb, &|c| c == local) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The change of [`drop_an_on_abort`] in block `b`, at a call that passes
+/// up a capability `c` with `aborts(c)`. The linear parameters of the
+/// block keep their flags.
+fn drop_on_abort_in(m: &mut EffMirror, b: usize, aborts: &dyn Fn(usize) -> bool) -> bool {
+    let params = m.prog.blocks[b].sig.lins.len();
     let slot = m.prog.blocks[b].nodes.iter().find_map(|nd| {
         let EffInstr::Call { caps, moves, .. } = &nd.instr else {
             return None;
         };
-        let aborts = caps.iter().any(|&c| env.get(c) == Some(&0));
-        let s =
-            (0..nd.ann.lin.len()).find(|&s| nd.ann.lin[s] == Some(true) && !moves.contains(&s))?;
-        aborts.then_some(s)
+        let at_abort = caps.iter().any(|&c| aborts(c));
+        let s = (params..nd.ann.lin.len())
+            .find(|&s| nd.ann.lin[s] == Some(true) && !moves.contains(&s))?;
+        at_abort.then_some(s)
     });
     let Some(s) = slot else {
         return false;
@@ -306,13 +331,17 @@ fn add_a_cancel(m: &mut EffMirror) -> bool {
 
 /// The mutations, by name.
 type Mutation = fn(&mut EffMirror) -> bool;
-const MUTATIONS: [(&str, Mutation); 6] = [
+const MUTATIONS: [(&str, Mutation); 7] = [
     ("drop a consume", drop_a_consume),
     ("add a false resume", add_a_false_resume),
     ("forget a live value", forget_a_live_value),
     ("drop an on abort", drop_an_on_abort),
     ("add a copy", add_a_copy),
     ("add a cancel", add_a_cancel),
+    (
+        "drop an on abort in a handled body",
+        drop_an_on_abort_in_a_handled_body,
+    ),
 ];
 
 /// The corpus programs in scope of the `ir` pipeline.
@@ -340,6 +369,22 @@ fn corpus() -> Vec<(String, String)> {
         .collect()
 }
 
+/// The bodies that both accept and whose mirror has a handled body whose
+/// clause can stop an abort.
+static HANDLED: AtomicUsize = AtomicUsize::new(0);
+/// The bodies of [`HANDLED`] whose mirror moves a linear value into a
+/// handled body.
+static MOVED_IN: AtomicUsize = AtomicUsize::new(0);
+
+/// A `handle` of the mirror moves a linear value into its body.
+fn moves_into_a_handle(m: &EffMirror) -> bool {
+    m.prog.blocks.iter().any(|b| {
+        b.nodes
+            .iter()
+            .any(|n| matches!(&n.instr, EffInstr::Handle { moves, .. } if !moves.is_empty()))
+    })
+}
+
 /// The verdict of the effects check on one body.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
@@ -362,7 +407,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 6]>,
+    mut mutate: Option<&mut [(usize, usize); 7]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -417,6 +462,12 @@ fn verdicts(
             };
             let rejected = one.nodes.iter().any(|p| bad.contains(p));
             let res = eff_check(&m.prog);
+            if mutate.is_some() && !rejected && res.is_ok() && !m.handled.is_empty() {
+                HANDLED.fetch_add(1, Ordering::Relaxed);
+                if moves_into_a_handle(&m) {
+                    MOVED_IN.fetch_add(1, Ordering::Relaxed);
+                }
+            }
             let v = match (rejected, res) {
                 (false, Ok(())) => Verdict::Accepted,
                 (true, Err(_)) => Verdict::Rejected,
@@ -464,7 +515,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let (mut all, mut accepted, mut rejected, mut checker_only) = (0usize, 0usize, 0usize, 0usize);
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
-    let mut counts = [(0usize, 0usize); 6];
+    let mut counts = [(0usize, 0usize); 7];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -499,6 +550,14 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     for g in &gaps {
         eprintln!("  checker only: {g}");
     }
+    let (handled, moved_in) = (
+        HANDLED.load(Ordering::Relaxed),
+        MOVED_IN.load(Ordering::Relaxed),
+    );
+    eprintln!(
+        "  accepted with a handled body whose clause can stop an abort: {handled} \
+         ({moved_in} move a linear value into it)"
+    );
     for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
         eprintln!("  mutation `{what}`: {caught} of {made} caught");
     }
@@ -513,18 +572,18 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     if std::env::var("EFF_FILE").is_err() {
         // The ratchet: raise these numbers when the coverage grows.
         assert!(
-            inside >= 5242,
+            inside >= 5301,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5048,
+            accepted >= 5097,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 132,
+            rejected >= 142,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [386, 5048, 386, 101, 4, 19];
+        let floors = [391, 5097, 391, 101, 4, 21, 1];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
@@ -550,10 +609,10 @@ fn the_dead_once_copy_probe_passes_and_its_twins_fail() {
     for (f, v) in &vs {
         eprintln!("{f}: {v:?}");
     }
-    // The entry bodies are out: the clause of `Ask` that does not resume
-    // stops the abort of the handled body ("an abort path that comes back
-    // to the normal path"). The clause of `Ask` (the dead continuation
-    // across `choose`) and the clause of `Choice` are in.
+    // The clause of `Ask` (the dead continuation across `choose`) and the
+    // clause of `Choice` are in. The entry bodies are in too: the clause
+    // of `Ask` that does not resume stops the abort of the handled body,
+    // and the mirror runs the handled body under a `handle` of its own.
     let inside = |v: &&&Verdict| !matches!(v, Verdict::Out(_));
     let probe = of("dead_copy");
     assert!(
@@ -619,4 +678,58 @@ fn task_starts_are_in_the_fragment() {
             "`{bad}`: {v:?}"
         );
     }
+}
+
+/// Programs 124 and 120: a body with a local handler whose clause stops an
+/// abort is in the fragment (`docs/plan/core-ir.md`, "Effects model:
+/// handlers that stop an abort as built"). The mirror runs the handled
+/// body under a `handle`: a value of the site that the handled body does
+/// not touch is not in the frame that the abort unwinds (`inline_abort`
+/// passes), a value of the handled body with no `on abort` is
+/// (`inside_abort` fails, W0602), and a clause that aborts past the body
+/// reaches the site too (`clause_fails` fails, W0602). In `undo_caught`
+/// the `handle` moves the task into the handled body, which joins it.
+#[test]
+fn stopped_aborts_are_in_the_fragment() {
+    let find = |file: &str| {
+        corpus()
+            .into_iter()
+            .find(|(n, _)| n == file)
+            .expect("the program exists")
+    };
+    let (name, src) = find("124_local_suspends.wf");
+    let vs = verdicts(&name, &src, None);
+    for (f, v) in &vs {
+        eprintln!("{f}: {v:?}");
+    }
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    let entry = |f: &str| of(f).first().copied();
+    assert_eq!(entry("inline_abort"), Some(&Verdict::Accepted));
+    assert_eq!(entry("inside_abort"), Some(&Verdict::Rejected));
+    assert_eq!(entry("clause_fails"), Some(&Verdict::Rejected));
+    let (name, src) = find("120_on_abort_effects.wf");
+    let vs = verdicts(&name, &src, None);
+    let undo: Vec<&Verdict> = vs
+        .iter()
+        .filter(|(n, _)| n == "undo_caught")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(undo.first().copied(), Some(&Verdict::Accepted), "{undo:?}");
+    // The mirror of `undo_caught` moves the task into the handled body.
+    let c = check_source(&name, &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comp = comps
+        .expect("the components exist")
+        .into_iter()
+        .find(|c| c.facts.name == "undo_caught")
+        .expect("`undo_caught` has a component");
+    let m = eff_mirrors(&prog.program, &comp)
+        .expect("the mirrors exist")
+        .swap_remove(0)
+        .mirror
+        .expect("the entry body is in the fragment");
+    assert_eq!(m.handled.len(), 1);
+    assert!(moves_into_a_handle(&m));
 }

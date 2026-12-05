@@ -74,7 +74,7 @@ pub open spec fn e_instr(i: VInstr) -> Instr {
         VInstr::Acquire { slot, on_abort } => Instr::Acquire { slot, on_abort },
         VInstr::Consume { slot } => Instr::Consume { slot },
         VInstr::Call { block, caps, moves } => Instr::Call { block, caps, moves },
-        VInstr::Handle { eff, clauses, body } => Instr::Handle { eff, clauses, body },
+        VInstr::Handle { eff, clauses, body, moves } => Instr::Handle { eff, clauses, body, moves },
         VInstr::Perform { cap, op } => Instr::Perform { cap, op },
         VInstr::Resume => Instr::Resume,
         VInstr::Return => Instr::Return,
@@ -259,9 +259,24 @@ pub proof fn lemma_post(p: VProg, sig: VSig, a: VAnn, i: VInstr)
             }
             assert(x.lin =~= y.lin);
         },
-        VInstr::Handle { eff, clauses, body } => {
+        VInstr::Handle { eff, clauses, body, moves } => {
             assert(pr.blocks[body].sig.rets == p.blocks[body as int].sig.rets);
             assert(x.env =~= y.env);
+            lemma_remove_all(e_lin(a.lin), moves);
+            let rl = v_remove_moves(a.lin, moves);
+            assert forall|sl: Slot| #[trigger] x.lin.contains_key(sl) == y.lin.contains_key(sl) by {
+                if sl < a.lin.len() {
+                    assert(rl[sl as int] == if moves.contains(sl) {
+                        None
+                    } else {
+                        a.lin[sl as int]
+                    });
+                }
+            }
+            assert forall|sl: Slot| #[trigger] x.lin.contains_key(sl) implies x.lin[sl] == y.lin[sl] by {
+                assert(rl[sl as int] == a.lin[sl as int]);
+            }
+            assert(x.lin =~= y.lin);
         },
         _ => {},
     }
@@ -289,10 +304,14 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
                 assert(v_live(a.lin, moves[j]));
             }
         },
-        VInstr::Handle { eff, clauses, body } => {
+        VInstr::Handle { eff, clauses, body, moves } => {
             let bs = p.blocks[body as int].sig;
             assert(pr.blocks[body].sig == e_sig(bs));
             lemma_susp(p, sig, v_post(p, sig, a, i), a.env);
+            assert forall|j: int| 0 <= j < moves.len() implies ss.lin.contains_key(#[trigger] moves[j])
+                && ss.lin[moves[j]] == pr.blocks[body].sig.lins[j] by {
+                assert(v_live(a.lin, moves[j]));
+            }
             assert forall|o: int| 0 <= o < clauses.len() implies pr.blocks.contains_key(#[trigger] clauses[o])
                 && pr.blocks[clauses[o]].sig == (Sig {
                 caps: ss.env,

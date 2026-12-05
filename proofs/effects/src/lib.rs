@@ -15,3 +15,4 @@ pub mod examples;
 pub mod dead_copy;
 pub mod made_site;
 pub mod per_op;
+pub mod stop;

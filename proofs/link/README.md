@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 41 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1044 verified, 0 errors
+verification results:: 1045 verified, 0 errors
 ```
 
 The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
 | `summary_check` | 6 | Included from `crates/weft-verified/src/` (track P gap 3: the summary check; `weft_sema::analysis::callgraph::infer` calls it) |
 | `modular` | 34 | Included from `proofs/borrowing/src/` (gap 4: `modular_soundness`) |
-| `eff_embed` | 41 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
+| `eff_embed` | 42 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
 | `eff_rows` | 11 | Included from `crates/weft-verified/src/` (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803; `rules.rs` calls them) |
 | `eff_sites` | 23 | Included from `crates/weft-verified/src/` (L5 part 2: `resolve_chain`, `made_site_core`, `pass_ops`, `kept_clauses`; `frames.rs` and `clause.rs` of `weft-sema` call them) |
 | `eff_escape` | 2 | Included from `crates/weft-verified/src/` (L5 part 2: `first_escape`, the decision of W0313 for a capability; `analysis::clause` calls it) |
@@ -758,7 +758,16 @@ body in the fragment (`docs/plan/core-ir.md`, L4 part 3 as built): 0
 disagreements, 4191 bodies accepted. The glue is not proved: that W0601,
 W0602, W0501 and W0503 give a mirror that passes `eff_check` is tested on
 the corpus, not proved. Tasks, local handlers that stop an abort and partial
-moves are out of the fragment.
+moves were out of the fragment at L4; later stages add them (`docs/plan/core-ir.md`).
+
+A `Handle` of the mirror moves linear values into its body (`moves`), as a
+`Call` does: `v_handle_ok` needs one live slot with the flag of each linear
+parameter of the body and no duplicates, and `v_post` removes the moved slots
+(`remove_moves` in the exec code). `lemma_post` and `lemma_instr` link these
+rules to the `Handle` rules of the extended effects model, so `thm_eff_sound`
+covers a handled body that holds linear values and a clause that stops the
+abort (`docs/plan/core-ir.md`, "Effects model: handlers that stop an abort as
+built").
 
 ## L5. The effect rows (`src/rows_link.rs`)
 
@@ -898,8 +907,8 @@ the model, and E1 to E5 again for it.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 109 mutations make
-`verify.sh` fail. For 46 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about fifteen minutes. All 113 mutations make
+`verify.sh` fail. For 48 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -947,6 +956,10 @@ that postcondition.
 | l13 | `fork_multi` gives a fresh record, not the state of the original (spec and exec). | yes | `lifecycle_link.rs` |
 | w1 | `edge_errors` does not check the cleanup side of a normal edge (exec only). | no | `weft-verified ir_wf.rs` |
 | w2 | Spec only: `spec_term_ok` lets a cleanup block end with any terminator (no V3). | no | `weft-verified ir_wf.rs` |
+| w3 | L4 spec: a handle does not need the moved slots live with the flags of the body (`v_handle_ok`). | yes | `eff_link.rs` |
+| w4 | L4 spec: a handle keeps the moved slots live in the site (`v_post`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` |
+| w5 | L4 exec: `instr_ok` does not check the moves of a handle (exec only). | no | `weft-verified eff_embed.rs` |
+| w6 | L4 spec: a handle body can take more linear parameters than the handle moves (`v_handle_ok`). | yes | `eff_link.rs` |
 | f1 | `write_through` gives `writes_via` with no `below` check (exec only). | no | `weft-verified factgen.rs` |
 | k1 | `call_main` drops the places of a result that the callee lends from `lends_mut` (exec only). | no | `weft-verified factgen.rs` |
 | k2 | `end` gives `scope_end` on a cleanup path too (exec only). | no | `weft-verified factgen.rs` |
@@ -1001,7 +1014,7 @@ that postcondition.
 | q4 | L4 exec: `instr_ok` checks the abort rule at a `multi` perform (exec only). | no | `weft-verified eff_embed.rs` |
 | q5 | L4 spec: a call keeps the moved slots live in the caller (`v_remove_moves`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
 | q6 | L4 spec: the entry state of each block has `k` (`v_entry`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_entry`) |
-| q7 | L4 spec: a perform does not need its capability in scope. | yes | `eff_link.rs` (`lemma_instr`) |
+| q7 | L4 spec: a perform does not need its capability in scope. | yes | `eff_link.rs` (`lemma_instr`), `rows_link.rs` |
 | o1 | `overlaps` checks only that `p` can be a prefix of `q` (spec and exec). | no | `weft-verified w0301.rs`, `footprint_link.rs`, `tasks_link.rs` |
 | o2 | `within` takes the elements step as within a split side (spec and exec), and the lemmas of `places.rs` that then fail are dropped. | yes | `footprint_link.rs` |
 | o3 | `inside_stated` does not check that only stable steps follow a plain stated place (spec and exec). | yes | `footprint_link.rs` |

@@ -88,11 +88,11 @@ pub open spec fn p_dead(ca: Seq<Instr>) -> Prog {
         blocks: map![
             DM() => Block {
                 sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![] },
-                code: seq![Instr::Handle { eff: EC(), clauses: seq![DCC()], body: DB1() }, Instr::Return],
+                code: seq![Instr::Handle { eff: EC(), clauses: seq![DCC()], body: DB1(), moves: seq![] }, Instr::Return],
             },
             DB1() => Block {
                 sig: Sig { caps: seq![EC()], rets: seq![], kmode: None, lins: seq![] },
-                code: seq![Instr::Handle { eff: EA(), clauses: seq![DCA()], body: DB2() }, Instr::Return],
+                code: seq![Instr::Handle { eff: EA(), clauses: seq![DCA()], body: DB2(), moves: seq![] }, Instr::Return],
             },
             DB2() => Block {
                 sig: Sig { caps: seq![EC(), EA()], rets: seq![], kmode: None, lins: seq![] },
@@ -400,7 +400,7 @@ pub proof fn example_dead_copy_trace()
     let tr = dtr();
     // handle C
     let s = tr[0];
-    let d = do_handle(prog, s, EC(), seq![DCC()], DB1());
+    let d = do_handle(prog, s, EC(), seq![DCC()], DB1(), seq![]);
     assert(handle_rets(prog, seq![0], DB1()) =~= Seq::<HId>::empty());
     assert(d.stack =~= tr[1].stack);
     assert(d.hinfo =~= tr[1].hinfo);
@@ -408,7 +408,7 @@ pub proof fn example_dead_copy_trace()
     assert(step_handle(prog, tr[0], tr[1]));
     // handle A
     let s = tr[1];
-    let d = do_handle(prog, s, EA(), seq![DCA()], DB2());
+    let d = do_handle(prog, s, EA(), seq![DCA()], DB2(), seq![]);
     assert(handle_rets(prog, seq![0, 1], DB2()) =~= Seq::<HId>::empty());
     assert(tf(s).env + handle_rets(prog, tf(s).env.push(1), DB2()) =~= seq![0]);
     assert(tf(s).env.push(1) =~= seq![0, 1]);
