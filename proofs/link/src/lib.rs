@@ -47,6 +47,10 @@ pub mod w0301;
 pub mod eff_embed;
 #[path = "../../../crates/weft-verified/src/eff_rows.rs"]
 pub mod eff_rows;
+#[path = "../../../crates/weft-verified/src/eff_sites.rs"]
+pub mod eff_sites;
+#[path = "../../../crates/weft-verified/src/eff_escape.rs"]
+pub mod eff_escape;
 #[path = "../../../crates/weft-verified/src/summary_check.rs"]
 pub mod summary_check;
 
@@ -105,6 +109,12 @@ pub mod eff_link;
 pub mod eff_examples;
 /// L5: the effect-row checks (W0702, W0705, W0805, W0803) and E1, E4.
 pub mod rows_link;
+/// L5 part 2: the decision core of the facts of the row checks (the
+/// made-site rule and the clause runs per operation) and the models
+/// `made_site`, `per_op`.
+pub mod sites_link;
+/// L5 part 2: W0313 for a capability and rule (d) of the effects checker.
+pub mod escape_link;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.
 pub mod tasks_link;
 /// L-sum: the summary check and the callee effect (gaps 3 and 4).

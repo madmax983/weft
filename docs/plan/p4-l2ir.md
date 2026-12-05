@@ -325,8 +325,9 @@ Result: 3790 of 5008 bodies in the fragment, 1936 of 2910 components; 100 bodies
 reference with more than one place, and each body passes. 30 of 30 dropped groups of a
 binding found (a group that a `Borrow`, `BorrowPath`, `Child` or `Copy` gives, removed
 from a set with more than one group); the other mutations of the test are all found.
-`weft check --proof-coverage` on the corpus: 3628 of 5248 bodies and 1801 of 3158
-functions proved (main had 3539 and 1787), 0 disagreements; the ratchet in
+`weft check --proof-coverage` on the corpus: the borrowing certificate covers 3628 of
+5289 bodies (main had 3541); 3084 bodies and 1369 functions have the borrowing and the
+effects proof (main had 3000 and 1357); 0 disagreements. The ratchet in
 `crates/weft-check/tests/proof_coverage.rs` has the new numbers.
 
 | Reason (bodies out of the fragment) | Bodies |
@@ -341,8 +342,8 @@ functions proved (main had 3539 and 1787), 0 disagreements; the ratchet in
 | a closure value that captures a reference with more places | 9 |
 | a join of versions that the checker facts of the joined variable do not accept | 7 |
 
-Link 1048 verified, borrowing 338, weft-verified 478. Mutation rows: borrowing `b1ma`,
-`b1mb`, `b1mc`; link `e6` to `e9` (and `e1`, `e7`, `p1`, `r2` and `v1` follow the group sets). All 27 borrowing and 103 link mutations are caught.
+Link 1099 verified, borrowing 338, weft-verified 503. Mutation rows: borrowing `b1ma`,
+`b1mb`, `b1mc`; link `e6` to `e9` (and `e1`, `e7`, `p1`, `r2` and `v1` follow the group sets). All 27 borrowing and 113 link mutations are caught.
 
 ## Limits
 

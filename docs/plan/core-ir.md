@@ -11488,7 +11488,48 @@ twin fails (W0503); the entry bodies are out (the clause with no `resume`). So
 `thm_eff_sound` holds for each accepted body in the fragment, on its mirror. Gaps: the
 glue (the instructions from the facts) is not proved; tasks, local handlers that stop
 an abort, and partial moves are out; `weft check --proof-coverage` and
-`--require-proof` do not run the effects certificate yet (only W0301).
+`--require-proof` do not run the effects certificate yet (only W0301; closed by the
+next note).
+
+Effects certificate in weft check as built (2026-12-04). `weft_check::proof::coverage`
+now gives each body two certificates (`proof::BodyProof`): the borrowing certificate of
+gap 1 (W0301) and the effects certificate. The effects certificate runs
+`factgen::eff_embed::eff_mirrors` on the component and `eff_embed::eff_check` on the
+mirror of each body. It uses the same component and the same prune check as the
+borrowing certificate: if the pruned facts are not the facts that the checker saw, both
+certificates are out. The status of each certificate is proved, outside (with the
+reason of the glue), rejected or disagreement. If `eff_check` fails on a body, the body
+is "rejected" only when the checker finds an effects error (W0601 `unconsumed` or
+`overwritten`, W0602, W0302/W0501/W0502 `use_after_move`, W0503) at a node of the body,
+on the facts of the component and also on the pruned facts. Else it is a disagreement.
+A body that the checker rejects and that `eff_check` accepts is proved for the
+certificate (as for borrowing). The rule: a body is proved only when both certificates
+hold, and a function is proved only when each of its bodies is proved. A function that
+the glue does not reach (no component) has one body, out for both certificates; a
+function whose component the glue cannot use has one status for each of its bodies.
+`--require-proof` gives one W0709 for each function with a body that a certificate does
+not prove: a disagreement first (borrowing, then effects), then a body outside. The
+message names the rules (`no proof of W0301` or `no proof of the effects rules (W0302,
+W0501, W0502, W0503, W0601, W0602)`) and the proof (`the proof` or `the effects proof`).
+A body that the checker rejects for the rules of the certificate gets no W0709.
+`--proof-coverage` prints, for each function, the bodies proved by both certificates,
+by each certificate, and the first body and certificate with no proof; the summary adds
+the count for each certificate (JSON: `borrowing_bodies`, `effects_bodies`, and
+`certificate` in `unproved`). The reasons have the certificate as a prefix. The default
+output of `weft check` does not change. Corpus (`weft-check/tests/proof_coverage.rs`, a
+ratchet for each count), 5289 bodies: borrowing 3541 proved, 121 rejected, 1627 out;
+effects 4218 proved, 95 rejected, 976 out (a task 583, the IR has no components 169, no
+IR component 79, an abort path that comes back to the normal path 57, a partial move
+28, other facts than those of the IR 28, other reasons 32); both 3000 bodies, 1357 of
+3158 functions; 0 disagreements for each certificate. The effects certificate makes the
+count of proved functions fall from 1787 to 1357, mostly for tasks. Cost (release build,
+224 corpus files, CPU time): `weft check` 4.3 s, `--proof-coverage` with the borrowing
+certificate only 9.8 s, with both certificates 9.9 s. The effects certificate costs
+about 1% more; the second build of the IR is most of the cost of the option. Open: the
+glue of the effects mirror is not proved; tasks, local handlers that stop an abort,
+partial moves of linear values and shared linear values are out; the 54 bodies that only
+the checker rejects get "proved" for effects, because the check does not see the reason.
+
 L5 as built (track P gap 8, part 1, 2026-12-04): the effect-row checks W0702, W0705,
 W0805 and W0803 run verified code and have a link to E1 and E4. The decision of each
 check is a row check: each effect that leaves a unit is in the row that the code around
@@ -11521,6 +11562,53 @@ which `proofs/effects/src/made_site.rs` and `per_op.rs` model) and the closed ro
 performs that leave the unit, not its CFG (L4 has the CFG, with stub capabilities in
 place of the real effects). W0313 (rule d: `factgen::checks::cap_escapes` and the escape
 analysis of `analysis::clause`) and W0504 (the type pass) have no link.
+L5 part 2 as built (track P gap 8, part 2, 2026-12-05): the decision core of the facts
+that the row checks use, and of W0313, is verified exec code that the fact generator
+calls, with a link to the models. `crates/weft-verified/src/eff_sites.rs` has
+`resolve_chain` (the local handlers of an effect on a chain of capability environments,
+up to the first captured capability; `frames::resolve_all` now builds the chain rows,
+`EnvRow { adds, handler }`, and calls it), `made_site_core` (the made-site rule of
+`frames::made_site_dests`: each made environment is an index on the run chain, and the
+result is the handlers of `resolve_chain` from each such index that the old
+destinations `run_dests` also hold; `None` if an environment is not on the chain),
+`pass_ops` (one step of the walk of `frames::call_row_ops` at a call: the operations of
+the callee that the handler around the call passes on, or `None` for a capture; it
+replaces the loop in `fn_ops_walk`) and `kept_clauses` (the filter of
+`clause::call_op_clauses`). `crates/weft-verified/src/eff_escape.rs` has
+`first_escape`, the decision of W0313 for a capability (the first carrier, in the order
+value, local, heap slot, that holds a closure that can perform through the capability of
+the handler; `analysis::clause` calls it). All postconditions are exact.
+`proofs/link/src/sites_link.rs` includes `made_site.rs` and `per_op.rs` of the effects
+development and proves `lemma_resolve_model` (`resolve_chain` is `in_resolve_all` of the
+model chain), `thm_made_site_sound` (the handler that a run of a made value reaches, for
+each set of live handlers, is a destination if the old destinations hold it),
+`thm_made_site_inner` (a handler inside each made environment is no destination and no
+run reaches it), `thm_pass_step` (`pass_ops` is the step `prev ∩ passes` of `ops_at`),
+`thm_kept_reached` and `thm_recursive_kept` (the filter keeps the clause of each
+operation that the callee performs, also at each depth of a recursion, if the walk set
+holds the operations of the body). `proofs/link/src/escape_link.rs` builds a mirror of
+the `handle` (its body returns the capability of the handler if a carrier escapes) and
+proves `lemma_esc_mirror` (the mirror keeps the rules of the effects checker exactly
+when no carrier escapes: rule d) and `thm_escape_sound`, `thm_w0313_sound` (E1, E4, no
+error state). Guards `ex_made_site`, `ex_pass_kept`, `ex_escape`; mutation rows `y1` to
+`y7` and `z1` to `z3` (109 link rows, all caught). The results of the corpus do not change. Link 1044 verified,
+weft-verified 484.
+Open after part 2: the inputs of the verified cores are still unverified: the made
+environments (`made_envs`, `arg_made`), the old destinations (`run_dests`,
+`henv_unknown`), the serving of an operation (`clause::serving_path`), the rest of the
+walk of `call_row_ops` (which bodies and calls it visits, and the skip of a recursive
+call, which `thm_recursive_kept` justifies only if the walk set holds `base`), the
+carriers of W0313 (`performs_cap`, `behind_fns`), the escapes `Given` and `Kont`, and the
+other producers of `escapes_at` (`templates`, `handlers::row_only_handled`,
+`captured_calls`). The closed rows (`declared_effect`, `param_effect`) are not
+verified. W0504 has no link, and a link is not possible without a change of the model:
+the type pass decides W0504 on the syntax of a clause of `Fail.fail`
+(`typeck::expr::fail_resume`), and the effects model has only the modes `Once` and
+`Multi`. A clause of a `once` operation that resumes keeps all rules of the checker, and
+E1 to E5 hold for it. The property that W0504 keeps (the code after a failure has no
+value to go on with) is a property of the types, not of the effects model. A link needs
+a third mode (a clause with no continuation: `Resume` is not allowed), E1 to E5 again
+for it, the mode in the L4 mirror, and a verified check of the clause.
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in
@@ -11610,11 +11698,12 @@ each reference parameter has at least one group. `thm_ir_w0301_no_ub` and
 versions of a local that one node uses together into one variable (`joined_versions`);
 the merge is out if the checker facts of the merged variable do not pass. Corpus: 1936 of
 2910 components, 3790 of 5008 bodies (100 with a reference with more than one place),
-all pass; 30 of 30 dropped groups of a binding found. `weft check --proof-coverage`:
-3628 of 5248 bodies and 1801 of 3158 functions proved (before: 3539 and 1787), 0
-disagreements. Borrowing 338 verified, link 1048, weft-verified 478; mutation rows
+all pass; 30 of 30 dropped groups of a binding found. `weft check --proof-coverage`
+(after the merge with the effects certificate): the borrowing certificate covers 3628 of
+5289 bodies (before: 3541); with the effects certificate 3084 of 5289 bodies and 1369 of
+3158 functions have both proofs (before: 3000 and 1357), 0 disagreements. Borrowing 338 verified, link 1099, weft-verified 503; mutation rows
 `b1ma` to `b1mc` and `e6` to `e9` (`e1`, `e7`, `p1`, `r2` and `v1` follow the group sets);
-all 27 borrowing and 103 link mutations are caught. Open: 25 bodies with locals that differ at a join
+all 27 borrowing and 113 link mutations are caught. Open: 25 bodies with locals that differ at a join
 and 7 joins that the checker facts do not accept; 9 bodies with a closure value that
 captures a reference with more than one place. The biggest reasons out of the fragment
 do not come from joins: 338 kills that are not a binding or the end of a version, 215

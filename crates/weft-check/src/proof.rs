@@ -1,38 +1,86 @@
-//! The proof certificate of W0301 on the program that `weft check` checks
-//! (track P, gap 1; `docs/plan/core-ir.md` 6, "Gap 1 as built").
+//! The proof certificates of the program that `weft check` checks (track P,
+//! gap 1 and stage L4; `docs/plan/core-ir.md` 6, "Gap 1 as built" and
+//! "Effects certificate in weft check as built").
 //!
-//! For each component of the `ir` pipeline, the glue of sema
-//! (`weft_sema::factgen::embed::mirrors`) builds the mirror of each body:
-//! the entry body, each closure body and each clause body. The mirror reads
-//! the facts of the component before the prune step of stage C1.4. The
-//! certificate first makes sure that the pruned facts are the facts that
-//! the checker saw. The gen sets of the mirror are those of the checker
-//! ([`crate::rules::invalidated_at`]), not those of the spec.
+//! For each component of the `ir` pipeline, the glue of sema builds the
+//! mirror of each body: the entry body, each closure body and each clause
+//! body. The mirrors read the facts of the component before the prune step
+//! of stage C1.4. The certificates first make sure that the pruned facts
+//! are the facts that the checker saw. Each body then gets two
+//! certificates:
 //!
-//! Two verified functions then run on each mirror:
+//! - the borrowing certificate (W0301). The glue is
+//!   `weft_sema::factgen::embed::mirrors`, with the gen sets of the checker
+//!   ([`crate::rules::invalidated_at`]), not those of the spec. Two verified
+//!   functions run on the mirror: `weft_verified::ir_embed::embed_errors`
+//!   (the facts fit the instructions) and `weft_verified::ir_embed::accepts`
+//!   (no node uses a variable in the fixpoint of the facts). If both pass,
+//!   `thm_ir_w0301_no_ub_checked` of `proofs/link` applies to the body: no
+//!   run of its B1 CFG has a use of an invalid reference, from each start
+//!   state that gives each reference parameter one of its groups;
+//! - the effects certificate (W0302, W0501, W0502, W0503, W0601, W0602).
+//!   The glue is `weft_sema::factgen::eff_embed::eff_mirrors`. The verified
+//!   function `weft_verified::eff_embed::eff_check` runs on the mirror. If
+//!   it passes, `thm_eff_sound` of `proofs/link` applies to the mirror: each
+//!   linear value is consumed once (E1, E2), an abort ends only linear
+//!   values with `on abort` (E3), a `once` continuation resumes at most once
+//!   (E4), a `multi` copy has no live linear value (E5), and no run gets
+//!   stuck.
 //!
-//! - `weft_verified::ir_embed::embed_errors`: the facts fit the
-//!   instructions (`spec_embed_ok`, `spec_bound_ok`);
-//! - `weft_verified::ir_embed::accepts`: no node uses a variable in the
-//!   fixpoint of the facts of the mirror (`spec_accepts`, which is
-//!   `mirror_accepts` of `proofs/link` by `lemma_accepts`).
+//! A body is proved when both certificates hold.
 //!
-//! If both pass, `thm_ir_w0301_no_ub_checked` of `proofs/link` applies to
-//! the body: no run of its B1 CFG has a use of an invalid reference, from
-//! each start state that gives each reference parameter one of its groups.
-//!
-//! The certificate costs a second build of the IR and of the facts, so it
-//! runs only on request (`weft check --proof-coverage`, `--require-proof`).
+//! The certificates cost a second build of the IR and of the facts, so they
+//! run only on request (`weft check --proof-coverage`, `--require-proof`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use weft_facts::FnFacts;
+use weft_facts::{FnFacts, NodeId, Violations};
 use weft_syntax::ast::Span;
 use weft_syntax::diag::{Code, Diagnostic};
+use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::ir_embed::{accepts, embed_errors};
 
 use crate::driver::Checked;
-use crate::rules::{invalidated_at, try_check};
+use crate::rules::{invalidated_at, try_check, Report};
+
+/// A proof certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cert {
+    /// The borrowing certificate: W0301.
+    Borrowing,
+    /// The effects certificate: W0302, W0501, W0502, W0503, W0601 and W0602.
+    Effects,
+}
+
+impl Cert {
+    /// The two certificates, in the order of the reports.
+    pub const ALL: [Self; 2] = [Self::Borrowing, Self::Effects];
+
+    /// The name, as one word: `borrowing` or `effects`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Borrowing => "borrowing",
+            Self::Effects => "effects",
+        }
+    }
+
+    /// The rules that the certificate proves, as text.
+    pub const fn rules(self) -> &'static str {
+        match self {
+            Self::Borrowing => "W0301",
+            Self::Effects => "the effects rules (W0302, W0501, W0502, W0503, W0601, W0602)",
+        }
+    }
+
+    /// The errors of the checker that agree with a failed certificate, as
+    /// text.
+    pub const fn errors(self) -> &'static str {
+        match self {
+            Self::Borrowing => "W0301",
+            Self::Effects => "an effects error",
+        }
+    }
+}
 
 /// Why a body has no proof.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,8 +116,47 @@ impl Unproved {
     }
 }
 
-/// The proof status of one body.
+/// The proof status of one body for one certificate.
 pub type Status = Result<(), Unproved>;
+
+/// The proof of one body: the status of each certificate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BodyProof {
+    /// The status of the borrowing certificate (W0301).
+    pub borrowing: Status,
+    /// The status of the effects certificate.
+    pub effects: Status,
+}
+
+impl BodyProof {
+    /// A body with the same status for the two certificates.
+    fn both(s: &Status) -> Self {
+        Self {
+            borrowing: s.clone(),
+            effects: s.clone(),
+        }
+    }
+
+    /// The status of certificate `cert`.
+    pub const fn status(&self, cert: Cert) -> &Status {
+        match cert {
+            Cert::Borrowing => &self.borrowing,
+            Cert::Effects => &self.effects,
+        }
+    }
+
+    /// True if the two certificates hold for the body.
+    pub const fn proved(&self) -> bool {
+        self.borrowing.is_ok() && self.effects.is_ok()
+    }
+
+    /// The certificates that do not hold, with the reasons.
+    pub fn unproved(&self) -> impl Iterator<Item = (Cert, &Unproved)> {
+        Cert::ALL
+            .into_iter()
+            .filter_map(|c| self.status(c).as_ref().err().map(|u| (c, u)))
+    }
+}
 
 /// The proof of one function: a component of the `ir` pipeline, with its
 /// bodies.
@@ -83,23 +170,44 @@ pub struct FnProof {
     pub unit: usize,
     /// The span of the entry node of the function.
     pub span: Span,
-    /// The status of each body: the entry body first, then the closure and
+    /// The proof of each body: the entry body first, then the closure and
     /// clause bodies.
-    pub bodies: Vec<Status>,
+    pub bodies: Vec<BodyProof>,
 }
 
 impl FnProof {
-    /// True if each body of the function has the proof.
+    /// True if each certificate holds for each body of the function.
     pub fn proved(&self) -> bool {
-        self.bodies.iter().all(Result::is_ok)
+        self.bodies.iter().all(BodyProof::proved)
     }
 
-    /// The first body with no proof, with its index.
-    pub fn first_unproved(&self) -> Option<(usize, &Unproved)> {
+    /// The count of bodies for which certificate `cert` holds.
+    pub fn proved_by(&self, cert: Cert) -> usize {
         self.bodies
             .iter()
-            .enumerate()
-            .find_map(|(k, s)| s.as_ref().err().map(|u| (k, u)))
+            .filter(|b| b.status(cert).is_ok())
+            .count()
+    }
+
+    /// The count of bodies for which the two certificates hold.
+    pub fn proved_bodies(&self) -> usize {
+        self.bodies.iter().filter(|b| b.proved()).count()
+    }
+
+    /// The first body and certificate with no proof, with its index. A
+    /// disagreement comes first. Then a body outside a proof, then a body
+    /// that the checker rejects. For one body, the borrowing certificate
+    /// comes before the effects certificate.
+    pub fn first_unproved(&self) -> Option<(usize, Cert, &Unproved)> {
+        let find = |want: fn(&Unproved) -> bool| {
+            self.bodies
+                .iter()
+                .enumerate()
+                .find_map(|(k, b)| b.unproved().find(|(_, u)| want(u)).map(|(c, u)| (k, c, u)))
+        };
+        find(|u| matches!(u, Unproved::Disagreement(_)))
+            .or_else(|| find(|u| matches!(u, Unproved::Outside(_))))
+            .or_else(|| find(|_| true))
     }
 }
 
@@ -112,46 +220,55 @@ pub struct Coverage {
 }
 
 impl Coverage {
-    /// The count of bodies with the proof, and the count of all bodies.
-    pub fn bodies(&self) -> (usize, usize) {
-        let all = self.functions.iter().map(|f| f.bodies.len()).sum();
-        let proved = self
-            .functions
-            .iter()
-            .flat_map(|f| &f.bodies)
-            .filter(|s| s.is_ok())
-            .count();
-        (proved, all)
+    /// The count of all bodies.
+    fn all_bodies(&self) -> usize {
+        self.functions.iter().map(|f| f.bodies.len()).sum()
     }
 
-    /// The count of functions with the proof for each body, and the count
-    /// of all functions.
+    /// The count of bodies for which the two certificates hold, and the
+    /// count of all bodies.
+    pub fn bodies(&self) -> (usize, usize) {
+        let proved = self.functions.iter().map(FnProof::proved_bodies).sum();
+        (proved, self.all_bodies())
+    }
+
+    /// The count of bodies for which certificate `cert` holds, and the count
+    /// of all bodies.
+    pub fn bodies_by(&self, cert: Cert) -> (usize, usize) {
+        let proved = self.functions.iter().map(|f| f.proved_by(cert)).sum();
+        (proved, self.all_bodies())
+    }
+
+    /// The count of functions with a proof of each certificate for each
+    /// body, and the count of all functions.
     pub fn functions(&self) -> (usize, usize) {
         let proved = self.functions.iter().filter(|f| f.proved()).count();
         (proved, self.functions.len())
     }
 
-    /// The bodies where the checker and the proof disagree: the function
-    /// name, the body index and the reason.
-    pub fn disagreements(&self) -> Vec<(&str, usize, &str)> {
+    /// The bodies where the checker and a proof disagree: the function name,
+    /// the body index, the certificate and the reason.
+    pub fn disagreements(&self) -> Vec<(&str, usize, Cert, &str)> {
         let mut out = Vec::new();
         for f in &self.functions {
-            for (k, s) in f.bodies.iter().enumerate() {
-                if let Err(u @ Unproved::Disagreement(_)) = s {
-                    out.push((f.name.as_str(), k, u.reason()));
+            for (k, b) in f.bodies.iter().enumerate() {
+                for (c, u) in b.unproved() {
+                    if let Unproved::Disagreement(r) = u {
+                        out.push((f.name.as_str(), k, c, r.as_str()));
+                    }
                 }
             }
         }
         out
     }
 
-    /// The count of bodies with no proof for each reason, the most frequent
-    /// first (then in the order of the text).
+    /// The count of bodies with no proof for each certificate and reason,
+    /// the most frequent first (then in the order of the text).
     pub fn reasons(&self) -> Vec<(String, usize)> {
         let mut m: BTreeMap<String, usize> = BTreeMap::new();
-        for s in self.functions.iter().flat_map(|f| &f.bodies) {
-            if let Err(u) = s {
-                *m.entry(format!("{}: {}", u.kind(), u.reason()))
+        for b in self.functions.iter().flat_map(|f| &f.bodies) {
+            for (c, u) in b.unproved() {
+                *m.entry(format!("{} {}: {}", c.name(), u.kind(), u.reason()))
                     .or_default() += 1;
             }
         }
@@ -166,19 +283,24 @@ fn entry_span(f: &FnFacts) -> Span {
     f.nodes.first().map_or(Span { lo: 0, hi: 0 }, |n| n.span)
 }
 
-/// The proof of a function with one status for all of it.
-fn whole(c: &Checked, i: usize, why: Unproved) -> FnProof {
+/// The proof of function `i` with `bodies`.
+fn fn_proof(c: &Checked, i: usize, bodies: Vec<BodyProof>) -> FnProof {
     let b = &c.analysis.bodies[i];
     FnProof {
         index: i,
         name: b.facts.name.clone(),
         unit: b.unit,
         span: entry_span(&b.facts),
-        bodies: vec![Err(why)],
+        bodies,
     }
 }
 
-/// Builds the proof certificate of each function of `c`.
+/// The proof of a function with `n` bodies and one status for all of them.
+fn whole(c: &Checked, i: usize, n: usize, why: Unproved) -> FnProof {
+    fn_proof(c, i, vec![BodyProof::both(&Err(why)); n.max(1)])
+}
+
+/// Builds the proof certificates of each function of `c`.
 ///
 /// A program that the `ir` pipeline refuses (W0708) has no checked
 /// function, so its coverage is empty. It runs on a large stack
@@ -200,7 +322,7 @@ fn coverage_here(c: &Checked) -> Coverage {
         Err(u) => {
             let why = format!("the IR has no components: {}", u.reason);
             for (i, slot) in out.iter_mut().enumerate() {
-                *slot = Some(whole(c, i, Unproved::Outside(why.clone())));
+                *slot = Some(whole(c, i, 1, Unproved::Outside(why.clone())));
             }
         }
         Ok(comps) => {
@@ -222,6 +344,7 @@ fn coverage_here(c: &Checked) -> Coverage {
                 whole(
                     c,
                     i,
+                    1,
                     Unproved::Outside("the function has no IR component".into()),
                 )
             })
@@ -230,17 +353,50 @@ fn coverage_here(c: &Checked) -> Coverage {
     Coverage { functions }
 }
 
+/// The nodes where the checker finds an error that the effects certificate
+/// proves absent: W0601 (`unconsumed`, `overwritten`), W0602
+/// (`abort_unhandled`), W0302, W0501 and W0502 (`use_after_move`) and W0503
+/// (`live_across_multi`).
+fn effects_errors(v: &Violations) -> BTreeSet<NodeId> {
+    v.unconsumed
+        .iter()
+        .chain(&v.overwritten)
+        .chain(&v.abort_unhandled)
+        .chain(&v.use_after_move)
+        .chain(&v.live_across_multi)
+        .map(|&(_, p)| p)
+        .collect()
+}
+
+/// `v` if it has `n` statuses, else `n` statuses outside the proof.
+fn fit(v: Vec<Status>, n: usize) -> Vec<Status> {
+    if v.len() == n {
+        v
+    } else {
+        vec![
+            Err(Unproved::Outside(
+                "the glue gives a different count of bodies".into()
+            ));
+            n
+        ]
+    }
+}
+
 /// The proof of one function: component `comp`, checked as body `i` with
 /// the facts `facts` and the report `r`.
 fn one(
     c: &Checked,
     i: usize,
     facts: &FnFacts,
-    r: &crate::rules::Report,
+    r: &Report,
     prog: &weft_ir::Program,
     comp: &weft_sema::factgen::Component,
 ) -> FnProof {
-    // The mirror reads the facts of the component, before the prune step of
+    // The bodies of the component: the entry body, the closure bodies and
+    // the clause bodies (the islands of the glue).
+    let e = &comp.emitted;
+    let n = 1 + e.closure_entries.len() + e.clause_entries.len();
+    // The mirrors read the facts of the component, before the prune step of
     // stage C1.4 (`weft_sema::factgen::prune`): the IR tables name their
     // nodes. The checker saw the pruned facts. So the pruned facts of the
     // component must be the facts that the checker saw, else the proof is
@@ -251,32 +407,54 @@ fn one(
         return whole(
             c,
             i,
+            n,
             Unproved::Outside("the checker saw other facts than those of the IR".into()),
         );
     }
-    // The gen sets and the W0301 verdict of the checker on the facts that
-    // the mirror reads. The prune step keeps the verdict: a different
-    // verdict is a disagreement (a bug of the prune step).
-    let (gen, full) = match (invalidated_at(&comp.facts), try_check(&comp.facts)) {
-        (Ok(g), Ok(r)) => (g, r),
-        (Err(e), _) | (_, Err(e)) => return whole(c, i, Unproved::Outside(e.to_string())),
+    // The verdict of the checker on the facts that the mirrors read.
+    let full = match try_check(&comp.facts) {
+        Ok(full) => full,
+        Err(e) => return whole(c, i, n, Unproved::Outside(e.to_string())),
+    };
+    let borrowing = fit(borrowing(prog, comp, &full, r, n), n);
+    let effects = fit(effects(prog, comp, &full, r, n), n);
+    let bodies = borrowing
+        .into_iter()
+        .zip(effects)
+        .map(|(borrowing, effects)| BodyProof { borrowing, effects })
+        .collect();
+    fn_proof(c, i, bodies)
+}
+
+/// The borrowing certificate of each body of component `comp`. `full` is
+/// the report of the checker on the facts of the component, and `r` the
+/// report on the pruned facts.
+fn borrowing(
+    prog: &weft_ir::Program,
+    comp: &weft_sema::factgen::Component,
+    full: &Report,
+    r: &Report,
+    n: usize,
+) -> Vec<Status> {
+    let all = |u: Unproved| vec![Err(u); n];
+    // The gen sets of the checker on the facts that the mirror reads. The
+    // prune step keeps the W0301 verdict: a different verdict is a
+    // disagreement (a bug of the prune step).
+    let gen = match invalidated_at(&comp.facts) {
+        Ok(g) => g,
+        Err(e) => return all(Unproved::Outside(e.to_string())),
     };
     if full.violations.error.is_empty() != r.violations.error.is_empty() {
-        return whole(
-            c,
-            i,
-            Unproved::Disagreement(
-                "the W0301 verdict of the checker differs before and after the prune step".into(),
-            ),
-        );
+        return all(Unproved::Disagreement(
+            "the W0301 verdict of the checker differs before and after the prune step".into(),
+        ));
     }
     let ms = match weft_sema::factgen::embed::mirrors(prog, comp, &gen) {
         Ok(ms) => ms,
-        Err(why) => return whole(c, i, Unproved::Outside(why.into())),
+        Err(why) => return all(Unproved::Outside(why.into())),
     };
     let rejected = !r.violations.error.is_empty();
-    let bodies = ms
-        .iter()
+    ms.iter()
         .map(|m| {
             let m = m
                 .mirror
@@ -296,34 +474,65 @@ fn one(
                 Unproved::Disagreement(text)
             })
         })
-        .collect();
-    FnProof {
-        index: i,
-        name: facts.name.clone(),
-        unit: c.analysis.bodies[i].unit,
-        span: entry_span(facts),
-        bodies,
-    }
+        .collect()
+}
+
+/// The effects certificate of each body of component `comp`. `full` is the
+/// report of the checker on the facts of the component, and `r` the report
+/// on the pruned facts.
+///
+/// A body whose mirror fails the check is "rejected" only if the checker
+/// finds an effects error at a node of the body, and also on the pruned
+/// facts. Else the checker and the proof disagree.
+fn effects(
+    prog: &weft_ir::Program,
+    comp: &weft_sema::factgen::Component,
+    full: &Report,
+    r: &Report,
+    n: usize,
+) -> Vec<Status> {
+    let ms = match weft_sema::factgen::eff_embed::eff_mirrors(prog, comp) {
+        Ok(ms) => ms,
+        Err(why) => return vec![Err(Unproved::Outside(why.into())); n],
+    };
+    let bad = effects_errors(&full.violations);
+    let rejects = !effects_errors(&r.violations).is_empty();
+    ms.iter()
+        .map(|m| {
+            let mirror = m
+                .mirror
+                .as_ref()
+                .map_err(|why| Unproved::Outside((*why).into()))?;
+            let Err(e) = eff_check(&mirror.prog) else {
+                return Ok(());
+            };
+            let text = match e {
+                EffError::Main => "the effects check fails: the main block of the mirror",
+                EffError::Block { .. } => "the effects check fails: a rule of the block",
+                EffError::Node { .. } => "the effects check fails: a rule of a node",
+            }
+            .to_string();
+            let here = m.nodes.iter().any(|p| bad.contains(p));
+            Err(if here && rejects {
+                Unproved::Rejected(text)
+            } else {
+                Unproved::Disagreement(text)
+            })
+        })
+        .collect()
 }
 
 /// The W0709 errors of `--require-proof`.
 ///
-/// One error for each function with a body that has no proof. A function that the checker rejects with W0301, and
-/// whose mirror fails for that reason, gets no W0709: the W0301 error
-/// already rejects it.
+/// One error for each function with a body that has no proof of a
+/// certificate ([`FnProof::first_unproved`]). A body that the checker
+/// rejects with an error of the certificate, and whose mirror fails for
+/// that reason, needs no W0709: the error of the checker already rejects
+/// it.
 pub fn refusals(cov: &Coverage) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for f in &cov.functions {
-        // A disagreement first, then a body outside the proof.
-        let find = |want: fn(&Unproved) -> bool| {
-            f.bodies
-                .iter()
-                .enumerate()
-                .find_map(|(k, s)| s.as_ref().err().filter(|u| want(u)).map(|u| (k, u)))
-        };
-        let Some((k, u)) = find(|u| matches!(u, Unproved::Disagreement(_)))
-            .or_else(|| find(|u| matches!(u, Unproved::Outside(_))))
-        else {
+        let Some((k, cert, u)) = f.first_unproved() else {
             continue;
         };
         let part = if k == 0 {
@@ -331,15 +540,21 @@ pub fn refusals(cov: &Coverage) -> Vec<Diagnostic> {
         } else {
             format!("its body {k} (a closure or a clause)")
         };
+        let proof = match cert {
+            Cert::Borrowing => "the proof",
+            Cert::Effects => "the effects proof",
+        };
         let msg = match u {
+            Unproved::Rejected(_) => continue,
             Unproved::Disagreement(r) => format!(
-                "`{}` has no proof of W0301: the checker accepts {part}, but the proof rejects it ({r}). This is a bug of the checker or of the glue",
-                f.name
-            ),
-            _ => format!(
-                "`{}` has no proof of W0301: {part} is outside the proof ({})",
+                "`{}` has no proof of {}: the checker accepts {part}, but {proof} rejects it ({r}). This is a bug of the checker or of the glue",
                 f.name,
-                u.reason()
+                cert.rules()
+            ),
+            Unproved::Outside(r) => format!(
+                "`{}` has no proof of {}: {part} is outside {proof} ({r})",
+                f.name,
+                cert.rules()
             ),
         };
         let mut d = Diagnostic::error(Code::W0709, msg, f.span);
@@ -353,14 +568,21 @@ pub fn refusals(cov: &Coverage) -> Vec<Diagnostic> {
 mod tests {
     use super::*;
 
-    fn f(name: &str, bodies: Vec<Status>) -> FnProof {
+    fn f(name: &str, bodies: Vec<(Status, Status)>) -> FnProof {
         FnProof {
             index: 0,
             name: name.into(),
             unit: 1,
             span: Span { lo: 3, hi: 4 },
-            bodies,
+            bodies: bodies
+                .into_iter()
+                .map(|(borrowing, effects)| BodyProof { borrowing, effects })
+                .collect(),
         }
+    }
+
+    fn out(r: &str) -> Status {
+        Err(Unproved::Outside(r.into()))
     }
 
     /// A disagreement is a W0709 error of its own text, before a body
@@ -372,17 +594,25 @@ mod tests {
                 f(
                     "a",
                     vec![
-                        Err(Unproved::Outside("x".into())),
-                        Err(Unproved::Disagreement("y".into())),
+                        (out("x"), Ok(())),
+                        (Err(Unproved::Disagreement("y".into())), Ok(())),
                     ],
                 ),
-                f("b", vec![Ok(()), Err(Unproved::Rejected("z".into()))]),
-                f("c", vec![Ok(())]),
+                f(
+                    "b",
+                    vec![
+                        (Ok(()), Ok(())),
+                        (Err(Unproved::Rejected("z".into())), Ok(())),
+                    ],
+                ),
+                f("c", vec![(Ok(()), Ok(()))]),
             ],
         };
         assert_eq!(cov.bodies(), (2, 5));
+        assert_eq!(cov.bodies_by(Cert::Borrowing), (2, 5));
+        assert_eq!(cov.bodies_by(Cert::Effects), (5, 5));
         assert_eq!(cov.functions(), (1, 3));
-        assert_eq!(cov.disagreements(), vec![("a", 1, "y")]);
+        assert_eq!(cov.disagreements(), vec![("a", 1, Cert::Borrowing, "y")]);
         let ds = refusals(&cov);
         assert_eq!(ds.len(), 1, "{ds:?}");
         assert_eq!(ds[0].code, Code::W0709);
@@ -400,10 +630,48 @@ mod tests {
         assert_eq!(
             cov.reasons(),
             vec![
-                ("disagreement: y".to_string(), 1),
-                ("outside: x".to_string(), 1),
-                ("rejected: z".to_string(), 1)
+                ("borrowing disagreement: y".to_string(), 1),
+                ("borrowing outside: x".to_string(), 1),
+                ("borrowing rejected: z".to_string(), 1)
             ]
+        );
+    }
+
+    /// A body is proved only when the two certificates hold. A body outside
+    /// the effects proof gets a W0709 that names the effects rules. An
+    /// effects disagreement comes before a borrowing body outside the proof.
+    #[test]
+    fn a_body_needs_both_certificates() {
+        let cov = Coverage {
+            functions: vec![
+                f("a", vec![(Ok(()), out("e"))]),
+                f(
+                    "b",
+                    vec![
+                        (out("x"), Ok(())),
+                        (Ok(()), Err(Unproved::Disagreement("d".into()))),
+                    ],
+                ),
+                f("c", vec![(Ok(()), Err(Unproved::Rejected("r".into())))]),
+            ],
+        };
+        assert_eq!(cov.bodies(), (0, 4));
+        assert_eq!(cov.bodies_by(Cert::Borrowing), (3, 4));
+        assert_eq!(cov.bodies_by(Cert::Effects), (1, 4));
+        assert_eq!(cov.functions(), (0, 3));
+        assert_eq!(cov.disagreements(), vec![("b", 1, Cert::Effects, "d")]);
+        let ds = refusals(&cov);
+        assert_eq!(ds.len(), 2, "{ds:?}");
+        assert_eq!(
+            ds[0].message,
+            "`a` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): its body is outside the effects proof (e)"
+        );
+        assert!(
+            ds[1].message.starts_with(
+                "`b` has no proof of the effects rules (W0302, W0501, W0502, W0503, W0601, W0602): the checker accepts its body 1 (a closure or a clause), but the effects proof rejects it (d)"
+            ),
+            "{}",
+            ds[1].message
         );
     }
 }

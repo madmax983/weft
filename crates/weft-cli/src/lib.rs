@@ -47,14 +47,18 @@ group (A to F) is on by default.
 check the program in full: each body that it does not support and each
 construct with no full facts, not only the first one.
 
-PROOF is [--proof-coverage] [--require-proof]. They run the proof certificate
-of W0301 (the verified embedding check of track P) on each body that the
-checker checks, with the gen sets of the checker. --proof-coverage prints the
-status of each function (proved, or unproved and why) and a summary.
+PROOF is [--proof-coverage] [--require-proof]. They run the two proof
+certificates of track P on each body that the checker checks: the borrowing
+certificate of W0301 (the verified embedding check, with the gen sets of the
+checker) and the effects certificate of W0302, W0501, W0502, W0503, W0601 and
+W0602 (the verified effects check). A body is proved when both certificates
+hold. --proof-coverage prints the status of each function (proved, or
+unproved and why) and a summary with the count for each certificate.
 --require-proof makes each function with a body that has no proof an error
-(W0709). A body where the checker accepts W0301 but the proof fails is a
-disagreement: a bug of the checker or of the glue. Without these options the
-certificate does not run, because it builds the IR and the facts again.
+(W0709). A body where the checker accepts the rules of a certificate but the
+certificate fails is a disagreement: a bug of the checker or of the glue.
+Without these options the certificates do not run, because they build the IR
+and the facts again.
 
 RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]
 [--ir-trace].
@@ -483,7 +487,7 @@ fn check(f: &Flags) -> Result<Output> {
     if f.reasons {
         stderr.push_str(&reasons_notes(f, &pkg));
     }
-    // The proof certificate runs only on request: it builds the IR again.
+    // The proof certificates run only on request: they build the IR again.
     let cov = (f.proof_coverage || f.require_proof).then(|| proof::coverage(&c));
     if let (true, Some(cov)) = (f.require_proof, &cov) {
         c.diags.extend(proof::refusals(cov));
@@ -578,28 +582,20 @@ const TOP_REASONS: usize = 5;
 /// The text of `weft check --proof-coverage`: one line for each function,
 /// then the summary. With `json`, one JSON object for each line.
 fn coverage_text(cov: &proof::Coverage, json: bool) -> String {
+    use proof::Cert;
     let mut out = String::new();
     for fp in &cov.functions {
-        let (proved, all) = (
-            fp.bodies.iter().filter(|s| s.is_ok()).count(),
-            fp.bodies.len(),
-        );
+        let (proved, all) = (fp.proved_bodies(), fp.bodies.len());
+        let (borrowing, effects) = (fp.proved_by(Cert::Borrowing), fp.proved_by(Cert::Effects));
         // A disagreement first, else the first body with no proof.
-        let bad = fp
-            .bodies
-            .iter()
-            .enumerate()
-            .find_map(|(k, s)| match s {
-                Err(u @ proof::Unproved::Disagreement(_)) => Some((k, u)),
-                _ => None,
-            })
-            .or_else(|| fp.first_unproved());
+        let bad = fp.first_unproved();
         if json {
             let why = bad.map_or_else(
                 || "null".to_string(),
-                |(k, u)| {
+                |(k, c, u)| {
                     format!(
-                        "{{\"body\":{k},\"kind\":\"{}\",\"reason\":{}}}",
+                        "{{\"body\":{k},\"certificate\":\"{}\",\"kind\":\"{}\",\"reason\":{}}}",
+                        c.name(),
                         u.kind(),
                         json_escape(u.reason())
                     )
@@ -607,22 +603,25 @@ fn coverage_text(cov: &proof::Coverage, json: bool) -> String {
             );
             let _ = writeln!(
                 out,
-                "{{\"proof\":{{\"function\":{},\"proved\":{},\"bodies\":{all},\"proved_bodies\":{proved},\"unproved\":{why}}}}}",
+                "{{\"proof\":{{\"function\":{},\"proved\":{},\"bodies\":{all},\"proved_bodies\":{proved},\"borrowing_bodies\":{borrowing},\"effects_bodies\":{effects},\"unproved\":{why}}}}}",
                 json_escape(&fp.name),
                 fp.proved()
             );
-        } else if let Some((k, u)) = bad {
+        } else if let Some((k, c, u)) = bad {
             let what = match u {
                 proof::Unproved::Disagreement(_) => {
-                    "DISAGREEMENT (a bug of the checker or of the glue)"
+                    "DISAGREEMENT (a bug of the checker or of the glue)".to_string()
                 }
-                proof::Unproved::Rejected(_) => "unproved (the checker rejects it with W0301)",
-                proof::Unproved::Outside(_) => "unproved",
+                proof::Unproved::Rejected(_) => {
+                    format!("unproved (the checker rejects it with {})", c.errors())
+                }
+                proof::Unproved::Outside(_) => "unproved".to_string(),
             };
             let _ = writeln!(
                 out,
-                "proof: `{}`: {what}: {proved} of {all} bodies; body {k}: {}",
+                "proof: `{}`: {what}: {proved} of {all} bodies (borrowing {borrowing}, effects {effects}); body {k}: {}: {}",
                 fp.name,
+                c.name(),
                 u.reason()
             );
         } else {
@@ -631,6 +630,8 @@ fn coverage_text(cov: &proof::Coverage, json: bool) -> String {
     }
     let (pb, ab) = cov.bodies();
     let (pf, af) = cov.functions();
+    let (bb, _) = cov.bodies_by(Cert::Borrowing);
+    let (eb, _) = cov.bodies_by(Cert::Effects);
     let dis = cov.disagreements().len();
     let reasons = cov.reasons();
     if json {
@@ -641,13 +642,13 @@ fn coverage_text(cov: &proof::Coverage, json: bool) -> String {
             .collect();
         let _ = writeln!(
             out,
-            "{{\"proof_coverage\":{{\"proved_bodies\":{pb},\"bodies\":{ab},\"proved_functions\":{pf},\"functions\":{af},\"disagreements\":{dis},\"top_reasons\":[{}]}}}}",
+            "{{\"proof_coverage\":{{\"proved_bodies\":{pb},\"bodies\":{ab},\"borrowing_bodies\":{bb},\"effects_bodies\":{eb},\"proved_functions\":{pf},\"functions\":{af},\"disagreements\":{dis},\"top_reasons\":[{}]}}}}",
             top.join(",")
         );
     } else {
         let _ = writeln!(
             out,
-            "proof coverage: {pb} of {ab} bodies proved ({pf} of {af} functions), {dis} disagreement(s)"
+            "proof coverage: {pb} of {ab} bodies proved ({pf} of {af} functions), {dis} disagreement(s); borrowing {bb} of {ab}, effects {eb} of {ab} bodies"
         );
         for (r, n) in reasons.iter().take(TOP_REASONS) {
             let _ = writeln!(out, "  {n:4} {r}");
