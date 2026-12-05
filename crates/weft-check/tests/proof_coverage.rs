@@ -21,7 +21,7 @@ use weft_check::proof::{coverage, Cert};
 use weft_sema::Options;
 
 /// The bodies of the corpus with a borrowing proof, at the last count.
-const BORROWING_BODIES: usize = 4374;
+const BORROWING_BODIES: usize = 4477;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -29,11 +29,11 @@ const BORROWING_BODIES: usize = 4374;
 const EFFECTS_BODIES: usize = 5179;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4195;
+const PROVED_BODIES: usize = 4298;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 1979;
+const PROVED_FUNCTIONS: usize = 2040;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
