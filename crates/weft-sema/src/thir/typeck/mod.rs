@@ -83,8 +83,9 @@ struct Cont {
     arg: Ty,
     /// The type of the value of the `handle`.
     ret: Ty,
-    /// The clause is a clause of `Fail.fail` (W0504).
-    fail: bool,
+    /// The mode of the operation of the clause. A clause of `Fail.fail`
+    /// has the mode `Fail`: it has no continuation (W0504).
+    mode: weft_verified::eff_embed::OpMode,
 }
 
 /// A local of the body.

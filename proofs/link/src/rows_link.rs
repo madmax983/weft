@@ -83,7 +83,7 @@ pub open spec fn r_node(instr: VInstr, succ: Seq<nat>, env: Seq<nat>, k: bool) -
 }
 
 /// A block with no slots, no returned capability and no linear parameter.
-pub open spec fn r_block(env: Seq<nat>, kmode: Option<bool>, nodes: Seq<VNode>) -> VBlock {
+pub open spec fn r_block(env: Seq<nat>, kmode: Option<OpMode>, nodes: Seq<VNode>) -> VBlock {
     VBlock { sig: VSig { caps: env, rets: Seq::empty(), kmode, lins: Seq::empty() }, nslots: 0, nodes }
 }
 
@@ -130,7 +130,7 @@ pub open spec fn r_clause_block(row: Seq<usize>, i: int) -> VBlock {
     let env = r_env(row, i);
     r_block(
         env,
-        Some(false),
+        Some(OpMode::Once),
         seq![r_node(VInstr::Resume, seq![1nat], env, true), r_node(VInstr::Return, Seq::empty(), env, false)],
     )
 }
@@ -140,7 +140,7 @@ pub open spec fn r_clause_block(row: Seq<usize>, i: int) -> VBlock {
 pub open spec fn rows_mirror(row: Seq<usize>, performs: Seq<usize>, ne: nat) -> VProg {
     let n = row.len() as int;
     VProg {
-        effs: Seq::new(ne, |e: int| seq![false]),
+        effs: Seq::new(ne, |e: int| seq![OpMode::Once]),
         blocks: Seq::new(
             (2 * n + 1) as nat,
             |b: int|
@@ -199,15 +199,15 @@ proof fn lemma_no_rets(p: VProg, env: Seq<nat>, eff: nat, body: nat)
 /// No effect of the mirror has a `multi` operation, and each has a `once` one.
 proof fn lemma_modes(p: VProg, es: Seq<nat>, ne: nat)
     requires
-        p.effs == Seq::new(ne, |e: int| seq![false]),
+        p.effs == Seq::new(ne, |e: int| seq![OpMode::Once]),
     ensures
-        !v_any_mode(p, es, true),
+        !v_any_mode(p, es, OpMode::Multi),
 {
-    if v_any_mode(p, es, true) {
-        let j = choose|j: int| 0 <= j < es.len() && #[trigger] v_has_mode(p, es[j], true);
+    if v_any_mode(p, es, OpMode::Multi) {
+        let j = choose|j: int| 0 <= j < es.len() && #[trigger] v_has_mode(p, es[j], OpMode::Multi);
         let e = es[j];
-        let o = choose|o: int| 0 <= o < p.effs[e as int].len() && #[trigger] p.effs[e as int][o] == true;
-        assert(p.effs[e as int] == seq![false]);
+        let o = choose|o: int| 0 <= o < p.effs[e as int].len() && #[trigger] p.effs[e as int][o] == OpMode::Multi;
+        assert(p.effs[e as int] == seq![OpMode::Once]);
     }
 }
 
@@ -237,7 +237,7 @@ proof fn lemma_blocks_ok(row: Seq<usize>, performs: Seq<usize>, ne: nat, b: int)
         lemma_env_push(row, b);
         lemma_no_rets(p, env, eff, body);
         assert(eff < ne);
-        assert(p.effs[eff as int] == seq![false]);
+        assert(p.effs[eff as int] == seq![OpMode::Once]);
         assert(v_clause_ok(p, env, eff, c, 0));
         let clauses = seq![c];
         assert forall|o: int| 0 <= o < clauses.len() implies #[trigger] v_clause_ok(p, env, eff, clauses[o], o) by {
@@ -267,7 +267,7 @@ proof fn lemma_blocks_ok(row: Seq<usize>, performs: Seq<usize>, ne: nat, b: int)
                 let cap = r_cap(row, e);
                 assert(env[cap as int] == e as nat);
                 assert((e as nat) < ne);
-                assert(p.effs[e as int] == seq![false]);
+                assert(p.effs[e as int] == seq![OpMode::Once]);
                 assert(v_perform_ok(p, vb.sig, vb.nodes[k].ann, cap, 0));
                 assert(vb.nodes[k + 1].ann == r_ann(env, false));
             }

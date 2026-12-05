@@ -323,7 +323,7 @@ fn coverage_here(c: &Checked) -> Coverage {
     let mut out: Vec<Option<FnProof>> = vec![None; n];
     // The proof of the function of component `comp` of program `prog`.
     let put = |out: &mut Vec<Option<FnProof>>,
-               prog: &weft_ir::Program,
+               prog: &weft_sema::irbuild::Built,
                comp: &weft_sema::factgen::Component| {
         let i = comp.index;
         let (Some(b), Some(r)) = (c.analysis.bodies.get(i), c.reports.get(i)) else {
@@ -342,13 +342,13 @@ fn coverage_here(c: &Checked) -> Coverage {
     match (comps, split) {
         (Ok(comps), _) => {
             for comp in &comps {
-                put(&mut out, &prog.program, comp);
+                put(&mut out, &prog, comp);
             }
         }
         (Err(_), Some(split)) => {
             for comp in &split.components {
                 let Some(why) = split.outside.get(&comp.index) else {
-                    put(&mut out, &split.built.program, comp);
+                    put(&mut out, &split.built, comp);
                     continue;
                 };
                 let n = 1 + comp.emitted.closure_entries.len() + comp.emitted.clause_entries.len();
@@ -417,7 +417,7 @@ fn one(
     i: usize,
     facts: &FnFacts,
     r: &Report,
-    prog: &weft_ir::Program,
+    prog: &weft_sema::irbuild::Built,
     comp: &weft_sema::factgen::Component,
 ) -> FnProof {
     // The bodies of the component: the entry body, the closure bodies and
@@ -444,8 +444,8 @@ fn one(
         Ok(full) => full,
         Err(e) => return whole(c, i, n, Unproved::Outside(e.to_string())),
     };
-    let borrowing = fit(borrowing(prog, comp, &full, r, n), n);
-    let effects = fit(effects(prog, comp, &full, r, n), n);
+    let borrowing = fit(borrowing(&prog.program, comp, &full, r, n), n);
+    let effects = fit(effects(prog, comp, &full, r, &c.diags, n), n);
     let bodies = borrowing
         .into_iter()
         .zip(effects)
@@ -513,13 +513,14 @@ fn borrowing(
 /// finds an effects error at a node of the body, and also on the pruned
 /// facts. Else the checker and the proof disagree.
 fn effects(
-    prog: &weft_ir::Program,
+    prog: &weft_sema::irbuild::Built,
     comp: &weft_sema::factgen::Component,
     full: &Report,
     r: &Report,
+    diags: &[Diagnostic],
     n: usize,
 ) -> Vec<Status> {
-    let ms = match weft_sema::factgen::eff_embed::eff_mirrors(prog, comp) {
+    let ms = match weft_sema::factgen::eff_embed::eff_mirrors(&prog.program, &prog.tys, comp) {
         Ok(ms) => ms,
         Err(why) => return vec![Err(Unproved::Outside(why.into())); n],
     };
@@ -540,8 +541,16 @@ fn effects(
                 EffError::Node { .. } => "the effects check fails: a rule of a node",
             }
             .to_string();
+            // W0504 is an error of the type pass: the check rejects a clause
+            // of `fail` that resumes, and the type pass rejects it too.
+            let fail = mirror
+                .prog
+                .blocks
+                .get(mirror.block)
+                .is_some_and(|b| b.sig.kmode == Some(weft_verified::eff_embed::OpMode::Fail))
+                && weft_sema::factgen::eff_embed::w0504_rejects(&prog.program, m.body, diags);
             let here = m.nodes.iter().any(|p| bad.contains(p));
-            Err(if here && rejects {
+            Err(if (here && rejects) || fail {
                 Unproved::Rejected(text)
             } else {
                 Unproved::Disagreement(text)

@@ -7,6 +7,7 @@ use weft_syntax::ast::{
     self, BinOp, Expr, ExprKind, Lit, Pattern, PatternKind, Span, StrPart, UnOp,
 };
 use weft_syntax::diag::Code;
+use weft_verified::eff_embed::OpMode;
 
 use super::{expr_tail, idx, Cont, Jump, Lite, PathRef, Place, Tc, Val};
 use crate::effects;
@@ -278,8 +279,8 @@ impl Tc<'_> {
 
     fn name(&mut self, id: &ast::Ident, e: &Expr) -> Val {
         if let Some(l) = self.lookup_local(&id.name) {
-            if self.locals[l].cont.as_ref().is_some_and(|k| k.fail) {
-                self.fail_resume(e.span);
+            if let Some(mode) = self.locals[l].cont.as_ref().map(|k| k.mode) {
+                self.cont_use(mode, e.span);
             }
             self.rec_local(e, l, false);
             let loc = &self.locals[l];
@@ -1166,7 +1167,13 @@ impl Tc<'_> {
         self.locals[k].cont = Some(Cont {
             arg: op.ret.clone(),
             ret: ty.clone(),
-            fail: def.is_std && def.name == "Fail",
+            mode: if def.is_std && def.name == "Fail" {
+                OpMode::Fail
+            } else if op.multi {
+                OpMode::Multi
+            } else {
+                OpMode::Once
+            },
         });
         self.jumps.push(Jump::Fence);
         let cv = self.block(&c.body);
@@ -1206,23 +1213,30 @@ impl Tc<'_> {
         v
     }
 
-    /// W0504: a clause of `Fail.fail` resumes, or names its continuation.
-    pub(super) fn fail_resume(&mut self, span: Span) {
-        let d = weft_syntax::diag::Diagnostic::error(
-            Code::W0504,
-            "a clause of `fail` cannot resume the computation that failed",
-            span,
-        )
-        .note("the code after a failure has no value to go on with; give the value of the `handle` instead");
-        self.diags.push(d);
+    /// W0504: a use at `span` of the continuation of a clause of an
+    /// operation of mode `mode` (a `resume`, or a name of the continuation).
+    /// The verified decision `rejected_uses` rejects each use in a clause
+    /// of `Fail.fail`: the operation has no continuation. `proofs/link`
+    /// (`eff_link.rs`, `thm_w0504_hyp`) proves that a program that passes it
+    /// keeps the rule of the effects model for the mode `Fail`.
+    pub(super) fn cont_use(&mut self, mode: OpMode, span: Span) {
+        for at in weft_verified::eff_embed::rejected_uses(mode, &[span]) {
+            let d = weft_syntax::diag::Diagnostic::error(
+                Code::W0504,
+                "a clause of `fail` cannot resume the computation that failed",
+                at,
+            )
+            .note("the code after a failure has no value to go on with; give the value of the `handle` instead");
+            self.diags.push(d);
+        }
     }
 
     /// The continuation of local `l`, if it is one.
-    pub(super) fn cont_of(&self, l: usize) -> Option<(Ty, Ty, bool)> {
+    pub(super) fn cont_of(&self, l: usize) -> Option<(Ty, Ty, OpMode)> {
         self.locals[l]
             .cont
             .as_ref()
-            .map(|k| (k.arg.clone(), k.ret.clone(), k.fail))
+            .map(|k| (k.arg.clone(), k.ret.clone(), k.mode))
     }
 
     /// The value of a call of a function value with result type `ret`: a
