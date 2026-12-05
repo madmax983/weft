@@ -12324,7 +12324,65 @@ the fragment (a reference loaded from a container), a kill that is not a binding
 `perform` result), `Rc`, no version fits, a join that the facts do not accept. Open:
 a one-place wildcard (needs the `same_one` correlation and a call result at any depth
 below its anchor, a B1 `Ret` change); "no version fits the binding" (139 bodies,
-mostly closure values in a struct or a tuple: not started).
+mostly closure values in a struct or a tuple: done, see below).
+
+Closure values in a struct or a tuple as built (track P, 2026-12-05). "No version fits
+the binding" had 139 bodies on main. Most were closure values in a part of a local: a
+struct, a tuple or a variant that holds a closure, a copy of its field, a write of a
+field, and closures that keep such a value. The work needed no new instruction and no
+model change: B2+ reads a closure value as its list of captured references, and these
+forms are copies of one closure value or calls that get more closure values.
+`weft_sema::factgen::embed` gives these encodings. The verified code, the models and
+the link do not change: each new mirror goes through `embed_errors` and `accepts` as
+before. The argument for each one:
+
+- **A value that holds one closure value.** A struct, a tuple or a variant whose only
+  operand that holds references is a closure value holds the captured references of
+  that closure value and no other: a `CopyClo` of it (`closure_values`). This is the
+  argument of "Copies of one variable" above, for a closure value. A copy of a part of
+  such a value (`copy h.f`, no dereference) reads the variable of the deepest part
+  above with a variable of its own, or the variable of the local: a `CopyClo`. A write
+  of a part with a variable of its own (`h.f = c`) from a closure value binds that
+  part: a `CopyClo`. Two closure values in one value (a vector `[f, g]`) stay out.
+- **A copy through a `Kept` capture.** In a closure body, `env.k.rest` (no
+  dereference) of a `Kept` capture is the value of `src.rest` of the maker when the
+  closure runs; the facts use the variable of `src` (`value_through_captures`, as
+  `through_captures` does for a borrow).
+- **A closure that keeps a closure value.** A `Kept` capture is the cell of the
+  variable: the closure reads the value when it runs, not when it is made. So the
+  `MkClosure` does not capture that closure value. Each run of the family of the maker
+  (an `Invoke`, or a `CallClo` that gets it) must also get a closure value of each such
+  variable; else the body is out (`kept_runs_ok`, "a run of a closure value with no use
+  of what it keeps"). Such a run then passes the captured references of the value that
+  the cell holds at that time. A capture of a closure value in another mode stays out.
+- **A run with more closure values.** A run of a closure value whose node uses other
+  closure values (a closure value that a `Kept` capture reads, or a closure argument)
+  is a `CallClo` of all of them. B2+ `Invoke` is a `CallClo` with only that closure
+  value, so a `CallClo` passes at least the same references (more kills, more checks).
+  This replaces "an invoke with a closure value as an argument".
+- **A read of a part with no reference.** A copy of a part with no reference from a
+  value that holds a closure value (`n = copy t.1`) runs nothing and touches no
+  reference: a `Nop`. Without it the node was a `CallClo`, and the mirror killed more
+  than the checker (a disagreement on a clean variant of `closure_in_tuple` of 37).
+
+Corpus: the borrowing certificate covers 4447 of 5610 bodies (was 4344); both
+certificates 4276 bodies (was 4173) and 2040 of 3158 functions (was 1979); effects 5157
+(no change); 0 disagreements; 278 bodies rejected (was 263: programs with W0301 whose
+bodies now have a mirror). "No version fits the binding" goes from 139 to 40 bodies; "a
+closure value that captures a closure value" (27) and "an invoke with a closure value
+as an argument" (23) go to 0. `tests/embed.rs`: 2480 of 3029 components (was 2391),
+4730 of 5305 bodies (was 4611), 430 bodies with a closure value; all mutations caught.
+New test `a_closure_value_in_a_struct_or_a_tuple_is_in_the_fragment`. Ratchets raised.
+
+Still out ("no version fits the binding", 40 bodies): borrows through a reference into
+a variant payload or an element at more than one level (18; not closures), copies of a
+whole local (9, for example a parameter function value), an element of a vector of
+closures (`copy v[i]`, 4; the move path stops at the element), a vector of two closure
+values (2), and copies and writes of a field (7, in 74, 113 and 154). New reason "a run of a closure value with no use of what it
+keeps" (7: a closure that keeps a closure value goes to a callee as an argument, and
+the facts do not use the kept value there). Two closure values in one value need a
+model change: a closure value whose captured references are the references of more
+closure values (a join, in B2+, L2-clo and `ir_embed`). It is not started.
 
 
 ## 7. Estimates and risks
