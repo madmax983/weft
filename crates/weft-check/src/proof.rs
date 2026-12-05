@@ -16,7 +16,8 @@
 //!   (the facts fit the instructions) and `weft_verified::ir_embed::accepts`
 //!   (no node uses a variable in the fixpoint of the facts). If both pass,
 //!   `thm_ir_w0301_no_ub_checked` of `proofs/link` applies to the body: no
-//!   run of its B1 CFG has a use of an invalid reference;
+//!   run of its B1 CFG has a use of an invalid reference, from each start
+//!   state that gives each reference parameter one of its groups;
 //! - the effects certificate (W0302, W0501, W0502, W0503, W0601, W0602).
 //!   The glue is `weft_sema::factgen::eff_embed::eff_mirrors`. The verified
 //!   function `weft_verified::eff_embed::eff_check` runs on the mirror. If

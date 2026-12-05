@@ -124,7 +124,7 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
             let hit = node
                 .gen
                 .iter()
-                .position(|&v| groups.get(v).is_some_and(|g| g.root == x));
+                .position(|&v| groups.get(v).is_some_and(|g| g.iter().any(|g| g.root == x)));
             if let Some(i) = hit {
                 node.gen.remove(i);
                 return true;
@@ -134,15 +134,64 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         let (EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. }) = &node.instr else {
             continue;
         };
+        // One group of a mutable argument above one group of `v`.
         let hit = node.gen.iter().position(|&v| {
-            groups.get(v).is_some_and(|g| {
-                args.iter()
-                    .any(|&(a, is_mut)| is_mut && groups.get(a).is_some_and(|ga| above(ga, g)))
+            groups.get(v).is_some_and(|gv| {
+                args.iter().any(|&(a, is_mut)| {
+                    is_mut
+                        && groups
+                            .get(a)
+                            .is_some_and(|ga| ga.iter().any(|x| gv.iter().any(|y| above(x, y))))
+                })
             })
         });
         if let Some(i) = hit {
             node.gen.remove(i);
             return true;
+        }
+    }
+    false
+}
+
+/// Removes from a variable with more than one group a group that a
+/// binding gives it (a variable with more than one place, B1m): the group
+/// of the place of a `Borrow` or a `BorrowPath`, or a group of the source
+/// of a `Child` (with the label) or a `Copy`.
+fn drop_a_bound_group(m: &mut EmbedBody) -> bool {
+    for node in &m.nodes {
+        let (dst, needed): (usize, Vec<(usize, Vec<u32>)>) = match &node.instr {
+            EmbedInstr::Borrow { dst, x } => (*dst, vec![(*x, Vec::new())]),
+            EmbedInstr::BorrowPath { dst, x, path } => (*dst, vec![(*x, path.clone())]),
+            EmbedInstr::Child { dst, src, label } => (
+                *dst,
+                m.groups.get(*src).map_or_else(Vec::new, |gs| {
+                    gs.iter()
+                        .map(|g| {
+                            let mut p = g.path.clone();
+                            p.push(*label);
+                            (g.root, p)
+                        })
+                        .collect()
+                }),
+            ),
+            EmbedInstr::Copy { dst, src } => (
+                *dst,
+                m.groups.get(*src).map_or_else(Vec::new, |gs| {
+                    gs.iter().map(|g| (g.root, g.path.clone())).collect()
+                }),
+            ),
+            _ => continue,
+        };
+        if let Some(gs) = m.groups.get_mut(dst) {
+            if gs.len() > 1 {
+                let hit = gs
+                    .iter()
+                    .position(|g| needed.iter().any(|(r, p)| g.root == *r && g.path == *p));
+                if let Some(i) = hit {
+                    gs.remove(i);
+                    return true;
+                }
+            }
         }
     }
     false
@@ -183,7 +232,9 @@ fn drop_a_closure_gen(m: &mut EmbedBody) -> bool {
                             && m.groups
                                 .get(a)
                                 .zip(m.groups.get(c))
-                                .is_some_and(|(ga, gc)| above(ga, gc))
+                                .is_some_and(|(ga, gc)| {
+                                    ga.iter().any(|x| gc.iter().any(|y| above(x, y)))
+                                })
                     })
                 })
             })
@@ -267,6 +318,9 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // (bodies with a `Free`, with a `Free` of a borrowed root), and the
     // freed locals that the mutation keeps (made, caught).
     let (mut frees, mut kept) = ((0usize, 0usize), (0usize, 0usize));
+    // B1m: the bodies in the fragment with a reference with more than one
+    // group, and the dropped groups of a binding (made, caught).
+    let (mut multi, mut dropped) = (0usize, (0usize, 0usize));
     for path in paths {
         if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
             continue;
@@ -320,6 +374,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 with_clos += usize::from(m.clos.iter().any(Option::is_some));
                 islands += usize::from(k > 0);
                 with_refs += usize::from(!m.groups.is_empty());
+                multi += usize::from(m.groups.iter().any(|g| g.len() > 1));
                 with_ends += usize::from(
                     m.nodes
                         .iter()
@@ -335,7 +390,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     })
                     .collect();
                 frees.0 += usize::from(!freed.is_empty());
-                frees.1 += usize::from(m.groups.iter().any(|g| freed.contains(&g.root)));
+                frees.1 += usize::from(m.groups.iter().flatten().any(|g| freed.contains(&g.root)));
                 let errs = embed_errors(m);
                 if !errs.is_empty() {
                     failures.push(format!("{name}: `{}` body {k}: {errs:?}", comp.facts.name));
@@ -383,6 +438,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     gens.0 += 1;
                     gens.1 += usize::from(!embed_errors(&m).is_empty());
                 }
+                let mut m = again();
+                if drop_a_bound_group(&mut m) {
+                    dropped.0 += 1;
+                    dropped.1 += usize::from(!embed_errors(&m).is_empty());
+                }
             }
             inside += usize::from(whole);
         }
@@ -395,6 +455,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     eprintln!(
         "B1+: {} bodies with a free, {} with a free of a borrowed root",
         frees.0, frees.1
+    );
+    eprintln!(
+        "B1m: {multi} bodies with a reference with more than one place; mutations caught: {} of \
+         {} dropped groups of a binding",
+        dropped.1, dropped.0
     );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
@@ -410,6 +475,10 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         clo_gens.1, clo_gens.0, clo_uses.1, clo_uses.0
     );
     assert_eq!(bent.0, bent.1, "a bent path that the check does not see");
+    assert_eq!(
+        dropped.0, dropped.1,
+        "a dropped group of a binding that the check does not see"
+    );
     assert_eq!(
         clo_gens.0, clo_gens.1,
         "a dropped closure invalidation that the check does not see"

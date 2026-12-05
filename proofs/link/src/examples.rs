@@ -1270,8 +1270,10 @@ pub fn ex_embed_ok_not_vacuous() {
     nodes2.push(
         EmbedNode { instr: EmbedInstr::Read { src: 0 }, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() },
     );
-    let mut groups: Vec<EmbedGroup> = Vec::new();
-    groups.push(EmbedGroup { root: 0, path: Vec::new() });
+    let mut g0: Vec<EmbedGroup> = Vec::new();
+    g0.push(EmbedGroup { root: 0, path: Vec::new() });
+    let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
+    groups.push(g0);
     let mut live2: Vec<Vec<bool>> = Vec::new();
     live2.push(Vec::new());
     let mut clos2: Vec<Option<Vec<(usize, bool)>>> = Vec::new();
@@ -1283,6 +1285,121 @@ pub fn ex_embed_ok_not_vacuous() {
     assert(!spec_embed_ok(bad));
 }
 
+/// `if .. { r = &a } else { r = &b }; read r` as a B1 CFG: after the join,
+/// `r` points into `a` or into `b`.
+pub open spec fn xm_join() -> Cfg {
+    seq![
+        Node { instr: Instr::Call { args: Seq::empty(), ret: None }, succs: seq![1nat, 2nat] },
+        Node { instr: Instr::Borrow { dst: 0, x: 0 }, succs: seq![3nat] },
+        Node { instr: Instr::Borrow { dst: 0, x: 1 }, succs: seq![3nat] },
+        Node { instr: Instr::Read { src: 0, field: 0 }, succs: seq![] },
+    ]
+}
+
+/// The two places of `r`, as a set of groups.
+pub open spec fn xm_groups() -> Map<Var, Set<Group>> {
+    map![0nat => set![Group { root: 0, path: Seq::empty() }, Group { root: 1, path: Seq::empty() }]]
+}
+
+/// The start: the locals `a` and `b`, no reference.
+pub open spec fn xm_ss0() -> SState {
+    SState { locals: set![0nat, 1nat], vars: Map::empty(), clos: Map::empty() }
+}
+
+/// The start of the B1m checker.
+pub open spec fn xm_ms0() -> crate::multi::MState {
+    crate::multi::MState { locals: set![0nat, 1nat], vars: Map::empty(), clos: Map::empty() }
+}
+
+/// L2 with one group for each reference cannot state the join: no static
+/// group map fits both borrows of `r`.
+pub proof fn ex_join_single_facts_fail(g: Map<Var, Group>)
+    ensures
+        !facts_ok(xm_join(), xm_ss0(), g),
+{
+    let c = xm_join();
+    if facts_ok(c, xm_ss0(), g) {
+        assert(instr_groups_ok(c[1].instr, g));
+        assert(instr_groups_ok(c[2].instr, g));
+        assert(g[0] == Group { root: 0, path: Seq::empty() });
+        assert(g[0] == Group { root: 1, path: Seq::empty() });
+    }
+}
+
+/// Vacuity guard for L2-multi: the join meets each hypothesis of
+/// `thm_w0301_no_ub_m` (with the two groups of `r`), so the theorem applies
+/// to its runs.
+pub proof fn ex_join_multi_hypotheses()
+    ensures
+        crate::multi_link::facts_ok_m(xm_join(), xm_groups(), Map::empty()),
+        locals_ok(xm_join(), xm_ss0(), const_locals(xm_join(), xm_ss0())),
+        crate::multi_link::w0301_ok_m(xm_join(), xm_groups(), Map::empty()),
+        crate::multi_link::bound_before_use_m(
+            xm_join(),
+            xm_ms0(),
+            xm_groups(),
+            |v: Var, n: int| v == 0 && 0 <= n <= 2,
+        ),
+        crate::multi_link::cbound_before_use_m(xm_join(), xm_ms0(), Map::empty(), |c: crate::model::CVar, n: int| false),
+        crate::multi::sel(xm_ss0(), xm_ms0()),
+{
+    use crate::multi_link::*;
+    let c = xm_join();
+    let g = xm_groups();
+    let cg: CSets = Map::empty();
+    let ga = Group { root: 0, path: Seq::empty() };
+    let gb = Group { root: 1, path: Seq::empty() };
+    assert(g[0].contains(ga));
+    assert(g[0].contains(gb));
+    assert forall|n: int, j: int| 0 <= n < c.len() && 0 <= j < c[n].succs.len() implies #[trigger] c[n].succs[j] < c.len() by {
+        if n == 0 {
+            assert(j == 0 || j == 1);
+        }
+    }
+    assert(cfg_wf(c));
+    assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_groups_ok_m(c[n].instr, g, cg) by {
+        if n == 0 {
+            assert(crate::multi::ret_ok_m(sarg_sets(g, Seq::empty()), None));
+        }
+    }
+    assert forall|v: Var| #[trigger] g.contains_key(v) implies set_fits(g[v]) by {
+        assert(v == 0);
+        assert forall|q: Group| #[trigger] g[v].contains(q) implies fits(q.path) by {
+            assert(q == ga || q == gb);
+        }
+    }
+    assert(facts_ok_m(c, g, cg));
+    let ls = const_locals(c, xm_ss0());
+    assert forall|n: int, j: int|
+        0 <= n < c.len() && 0 <= j < c[n].succs.len() && #[trigger] c[n].succs[j] < c.len() implies ls[c[n].succs[j] as int] == next_locals(ls[n], c[n].instr) by {}
+    assert(locals_ok(c, xm_ss0(), ls));
+    // No node invalidates `r`, so its fixpoint is empty.
+    assert forall|n: int, v: Var| 0 <= n < c.len() && #[trigger] crate::clo_link::uses_c(c[n].instr, v) implies !lfp_m(c, g, cg, v, n) by {
+        let gen = gen_seq_m(c, g, cg, v);
+        let kill = crate::clo_link::kill_seq_c(c, v);
+        assert forall|p: int| 0 <= p < gen.len() implies !gen[p] by {
+            if p == 0 {
+                assert forall|q: Group| #[trigger] g[v].contains(q) implies !grp_invalidated_at_m(c[0].instr, g, cg, q) by {
+                    assert(call_ssets(c[0].instr, g, cg) =~= Seq::<(Set<Group>, bool)>::empty());
+                }
+                assert(!invalidated_at_m(c[0].instr, g, cg, v));
+            }
+        }
+        assert(spec_closed(cfg_succ(c), gen, kill, Set::<int>::empty()));
+    }
+    assert forall|n: int, cv: crate::model::CVar| 0 <= n < c.len() && #[trigger] crate::clo_link::cuses(c[n].instr, cv) implies !clfp_m(c, g, cg, cv, n) by {}
+    let unb = |v: Var, n: int| v == 0 && 0 <= n <= 2;
+    assert forall|v: Var, n: int, j: int|
+        #![trigger unb(v, n), c[n].succs[j]]
+        0 <= n < c.len() && 0 <= j < c[n].succs.len() && unb(v, n) && !binds(c[n].instr, v) implies unb(
+        v,
+        c[n].succs[j] as int,
+    ) by {
+        assert(n == 0);
+        assert(j == 0 || j == 1);
+    }
+    assert(crate::multi::sel(xm_ss0(), xm_ms0()));
+}
 
 /// The `in` form of ADR 0005 as a mirror (the old gap of `ret_ok`):
 /// `a = pick(w, x) / mut(w)` with the parameters `w` (variable 0, group
@@ -1325,10 +1442,16 @@ pub fn ex_ir_in_form() {
     p5.push(5);
     let mut q5: Vec<u32> = Vec::new();
     q5.push(5);
-    let mut groups: Vec<EmbedGroup> = Vec::new();
-    groups.push(EmbedGroup { root: 0, path: Vec::new() });
-    groups.push(EmbedGroup { root: 0, path: p5 });
-    groups.push(EmbedGroup { root: 0, path: q5 });
+    let mut w: Vec<EmbedGroup> = Vec::new();
+    w.push(EmbedGroup { root: 0, path: Vec::new() });
+    let mut x: Vec<EmbedGroup> = Vec::new();
+    x.push(EmbedGroup { root: 0, path: p5 });
+    let mut a: Vec<EmbedGroup> = Vec::new();
+    a.push(EmbedGroup { root: 0, path: q5 });
+    let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
+    groups.push(w);
+    groups.push(x);
+    groups.push(a);
     let mut params: Vec<usize> = Vec::new();
     params.push(0);
     params.push(1);
@@ -1350,11 +1473,15 @@ pub fn ex_ir_in_form() {
     proof {
         let ns = b.nodes@;
         let gs = b.groups@;
-        assert(gs[1].path@ =~= gs[0].path@.push(5u32));
-        assert(gs[2].path@ =~= gs[1].path@ + Seq::<u32>::empty());
-        assert(spec_below(gs[0], gs[1]) && spec_below(gs[0], gs[2])) by {
-            assert(gs[1].path@.subrange(0, 0) =~= gs[0].path@);
-            assert(gs[2].path@.subrange(0, 0) =~= gs[0].path@);
+        assert(gs[0]@.len() == 1 && gs[1]@.len() == 1 && gs[2]@.len() == 1);
+        let e0 = gs[0]@[0];
+        let e1 = gs[1]@[0];
+        let e2 = gs[2]@[0];
+        assert(e1.path@ =~= e0.path@.push(5u32));
+        assert(e2.path@ =~= e1.path@ + Seq::<u32>::empty());
+        assert(spec_below(e0, e1) && spec_below(e0, e2)) by {
+            assert(e1.path@.subrange(0, 0) =~= e0.path@);
+            assert(e2.path@.subrange(0, 0) =~= e0.path@);
         }
         assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_node_shape(ns[n], 3, 3) by {}
         let cl = b.clos@;
@@ -1363,8 +1490,15 @@ pub fn ex_ir_in_form() {
         assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_facts_ok(ns[n], gs, cl) by {
             if n == 0 {
                 assert forall|v: usize| v < gs.len() && #[trigger] spec_invalidates(ns[0].instr, gs, cl, v) implies ns[0].gen@.contains(v) by {
-                    let k = choose|k: int| 0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 && #[trigger] spec_below(gs[ns[0].instr->CallRet_args@[k].0 as int], gs[v as int]);
+                    let sv = gs[v as int]@;
+                    let q = choose|q: int| 0 <= q < sv.len() && #[trigger] spec_inv_group(ns[0].instr, gs, cl, sv[q]);
+                    let k = choose|k: int|
+                        0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 && #[trigger] spec_set_below(
+                            gs[ns[0].instr->CallRet_args@[k].0 as int]@,
+                            sv[q],
+                        );
                     assert(k == 0);
+                    let a = choose|a: int| 0 <= a < gs[0]@.len() && #[trigger] spec_below(gs[0]@[a], sv[q]);
                     assert(v != 0);
                     assert(ns[0].gen@[(v - 1) as int] == v);
                 }
@@ -1379,14 +1513,28 @@ pub fn ex_ir_in_form() {
                 }
             }
         }
-        assert(gs[0].path@.subrange(0, 0) =~= Seq::<u32>::empty());
-        assert(gs[1].path@.subrange(0, 0) =~= Seq::<u32>::empty());
+        assert(e0.path@.subrange(0, 0) =~= Seq::<u32>::empty());
+        assert(e1.path@.subrange(0, 0) =~= Seq::<u32>::empty());
         assert(spec_anchor_ok(ns[0].instr->CallRet_args@, 1, 1, gs)) by {
-            assert forall|k: int| 0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 implies !#[trigger] spec_below_at(
-                gs[ns[0].instr->CallRet_args@[k].0 as int],
-                0,
-                gs[1].path@.subrange(0, 0),
-            ) by {}
+            assert forall|q: int| 0 <= q < gs[1]@.len() implies #[trigger] spec_anchor_one(
+                ns[0].instr->CallRet_args@,
+                1,
+                gs,
+                gs[1]@[q],
+            ) by {
+                assert(q == 0);
+                assert forall|k: int| 0 <= k < 2 && ns[0].instr->CallRet_args@[k].1 implies !#[trigger] spec_set_below_at(
+                    gs[ns[0].instr->CallRet_args@[k].0 as int]@,
+                    0,
+                    e1.path@.subrange(0, 0),
+                ) by {
+                    assert(k == 0);
+                    assert(!spec_below_at(e0, 0, e1.path@.subrange(0, 0)));
+                }
+            }
+        }
+        assert(spec_result_ok(ns[0].instr->CallRet_args@, 1, Seq::empty(), gs, gs[2]@)) by {
+            assert(spec_has(gs[2]@, e1.root, e1.path@ + Seq::<u32>::empty()));
         }
         assert forall|m: int, j: int|
             0 <= m < 3 && 0 <= j < ns[m].succs@.len() && #[trigger] ns[m].succs@[j] == 1usize implies m == 0 by {}

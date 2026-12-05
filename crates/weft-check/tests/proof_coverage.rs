@@ -21,17 +21,17 @@ use weft_check::proof::{coverage, Cert};
 use weft_sema::Options;
 
 /// The bodies of the corpus with a borrowing proof, at the last count.
-const BORROWING_BODIES: usize = 3814;
+const BORROWING_BODIES: usize = 3901;
 
 /// The bodies of the corpus with an effects proof, at the last count.
 const EFFECTS_BODIES: usize = 5132;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 3666;
+const PROVED_BODIES: usize = 3750;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 1738;
+const PROVED_FUNCTIONS: usize = 1750;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

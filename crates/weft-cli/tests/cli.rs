@@ -1305,6 +1305,17 @@ const OUTSIDE: &str = "struct P { a: u64, b: u64 }
 fn pick(c: bool) {
     let p = P { a: 1, b: 2 }
     let r = if c { &p.a } else { &p.b }
+    let f = || print(r)
+    f()
+}
+fn main() { pick(true) }
+";
+
+/// A reference with two places after a join. The proof covers it (B1m).
+const JOINED: &str = "struct P { a: u64, b: u64 }
+fn pick(c: bool) {
+    let p = P { a: 1, b: 2 }
+    let r = if c { &p.a } else { &p.b }
     print(r)
 }
 fn main() { pick(true) }
@@ -1359,6 +1370,20 @@ fn run() {
 ";
 
 #[test]
+fn proof_coverage_proves_a_reference_with_two_places() {
+    let dir = scratch("proof_joined", &[("joined.wf", JOINED)]);
+    let path = format!("{dir}/joined.wf");
+    let out = cmd(&["check", "--require-proof", &path]);
+    assert_eq!(out.code, 0, "{}", out.text);
+    let out = cmd(&["check", "--proof-coverage", &path]);
+    assert!(
+        out.text.contains("proof: `pick`: proved: 1 of 1 bodies"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
 fn proof_coverage_shows_a_proved_program() {
     let dir = scratch("proof_proved", &[("proved.wf", PROVED)]);
     let path = format!("{dir}/proved.wf");
@@ -1405,28 +1430,28 @@ fn proof_coverage_shows_a_body_outside_the_fragment() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text.contains(
-            "proof: `pick`: unproved: 0 of 1 bodies (borrowing 0, effects 1); body 0: borrowing: a use of two versions of a local (a join)"
+            "proof: `pick`: unproved: 1 of 2 bodies (borrowing 1, effects 2); body 0: borrowing: a closure value that captures a reference with more places"
         ),
         "{}",
         out.text
     );
     assert!(
         out.text
-            .contains("proof coverage: 1 of 2 bodies proved (1 of 2 functions), 0 disagreement(s); borrowing 1 of 2, effects 2 of 2 bodies"),
+            .contains("proof coverage: 2 of 3 bodies proved (1 of 2 functions), 0 disagreement(s); borrowing 2 of 3, effects 3 of 3 bodies"),
         "{}",
         out.text
     );
     let out = cmd(&["check", "--json", "--proof-coverage", &path]);
     assert!(
         out.text.contains(
-            "{\"proof\":{\"function\":\"pick\",\"proved\":false,\"bodies\":1,\"proved_bodies\":0,\"borrowing_bodies\":0,\"effects_bodies\":1,\"unproved\":{\"body\":0,\"certificate\":\"borrowing\",\"kind\":\"outside\""
+            "{\"proof\":{\"function\":\"pick\",\"proved\":false,\"bodies\":2,\"proved_bodies\":1,\"borrowing_bodies\":1,\"effects_bodies\":2,\"unproved\":{\"body\":0,\"certificate\":\"borrowing\",\"kind\":\"outside\""
         ),
         "{}",
         out.text
     );
     assert!(
         out.text
-            .contains("{\"proof_coverage\":{\"proved_bodies\":1,\"bodies\":2,\"borrowing_bodies\":1,\"effects_bodies\":2,"),
+            .contains("{\"proof_coverage\":{\"proved_bodies\":2,\"bodies\":3,\"borrowing_bodies\":2,\"effects_bodies\":3,"),
         "{}",
         out.text
     );
@@ -1440,7 +1465,7 @@ fn require_proof_refuses_a_body_with_no_proof_with_w0709() {
     assert_eq!(out.code, 1, "{}", out.text);
     assert!(
         out.text.starts_with(
-            "error[W0709]: `pick` has no proof of W0301: its body is outside the proof (a use of two versions of a local (a join))"
+            "error[W0709]: `pick` has no proof of W0301: its body is outside the proof (a closure value that captures a reference with more places)"
         ),
         "{}",
         out.text

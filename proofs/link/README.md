@@ -19,11 +19,11 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 41 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1045 verified, 0 errors
+check-copies: 42 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1100 verified, 0 errors
 ```
 
-The count is from track P gap 2 and stage P6 (2026-12-04): P5 part 2 gave 374 (with the
+The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -54,6 +54,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
 | `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 24, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
+| `multi` | 10 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
 | `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
 | `summary_check` | 6 | Included from `crates/weft-verified/src/` (track P gap 3: the summary check; `weft_sema::analysis::callgraph::infer` calls it) |
@@ -67,7 +68,6 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `footprint_link` | 30 | L1b: footprints, `within`, `overlaps` and `W0301::overlaps` (track P gap 5) |
 | `dataflow_link` | in the total | L2: `propagate` and the B1 CFG checker; L2-free (`thm_w0301_no_ub_l`: `Alloc` and `Free` with a locals annotation, track P stage P5 part 2) |
 | `clo_link` | 17 | L2-clo: `propagate` and the B1 CFG checker with closure values (`MkClosure`, `Invoke`, `CopyClo`, `CallClo`), with `Alloc` and `Free` (track P stage P8) |
-| `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-clo as lemmas |
 | `w0301_link` | in the total | L2-gen: the spec `invalidated_at` of the verified gen sets is the `invalidated_at` of L2 on B1 facts |
 | `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
 | `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
@@ -78,7 +78,9 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `sites_link` | 11 | L5 part 2: `eff_sites` and the models `made_site`, `per_op`, with the vacuity guards `ex_made_site`, `ex_pass_kept` |
 | `escape_link` | 5 | L5 part 2: W0313 (`first_escape`) and rule (d), E1, E4, with the vacuity guard `ex_escape` |
 | `summary_link` | 4 | L-sum: the summary check and the callee effect (gaps 3 and 4) |
-| `examples` | 32 | Vacuity guards and gap witnesses |
+| `examples` | 34 | Vacuity guards and gap witnesses |
+| `multi_link` | 17 | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
+| `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
@@ -491,6 +493,23 @@ After the merge with gap 2 and P5 part 3, 3445 of 5006 bodies are in the
 fragment (1760 of 2905 components, 1214 bodies with references). Each one
 passes; 92 of 92 bent paths found.
 
+Part 3, third step: a reference with more than one place. Each variable of
+the mirror has a set of possible groups (`EmbedBody::groups:
+Vec<Vec<EmbedGroup>>`), one for each of its places. `embed_groups` maps them
+to B1 group sets, and `embed_cgroups` maps the captures of a closure value to
+sets. The lemmas above give the hypotheses of L2-multi (`facts_ok_m`,
+`bound_before_use_m`, `w0301_ok_m`) for all the instructions of the mirror:
+`BorrowPath`, closure values, `CallRet` and `Ret`, `Alloc` and `Free`.
+`thm_ir_w0301_no_ub` and `thm_ir_w0301_no_ub_checked` now use
+`thm_w0301_no_ub_m` and take a start state `ss0` with
+`sel(ss0, embed_ms0(b))`: each reference parameter points into one of its
+groups. The glue (`factgen::embed`) gives one group for each place of a
+reference, and it merges the versions of a local that a join uses together
+into one variable. 2027 of 3026 components and 4064 of 5299 bodies are in the
+fragment (100 with a variable with more than one group), and each one passes.
+The test also drops a group that a binding gives from a set with more than one
+group (30 of 30 found).
+
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 
 Track P stage P2 part 2. The facts of the `Main` node of a call come from
@@ -552,6 +571,24 @@ Thus: the gen set of `rules.rs` is the spec `invalidated_at` (verified,
 assume. The L2 note above ("The link definition has only the call rule")
 stays true for the model: the B1 model has no wildcard, lend or free.
 
+## L2-multi. A set of groups for each reference (`src/multi_link.rs`)
+
+The facts of the checker give a reference a set of places (`points_into`).
+L2-multi takes a static map of group sets `g: Map<Var, Set<Group>>` and the
+B1m model (`proofs/borrowing/src/multi.rs`). `invalidated_at_m` is rule 3 on
+some pair of groups (a group of a mutable argument above a group of the
+variable), or a free of the root of some group of the variable.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_lfp_annotation_checks_m` | If `facts_ok_m`, `locals_ok`, `w0301_ok_m` and `bound_before_use_m` hold, the annotation that keeps each valid reference with its whole static set passes `cfg_check_m`. |
+| `thm_w0301_no_ub_m` | Then no run of the CFG has UB, from each start state with a B1 state that selects the start state of the checker (`sel`). |
+
+`ex_join_single_facts_fail` shows that no single-group map fits a join of
+`&a` and `&b` (so L2 cannot state it), and `ex_join_multi_hypotheses` shows
+that the join meets each hypothesis of `thm_w0301_no_ub_m`. The minimality
+and exactness theorems of L2 (`thm_model_invalid_contains_lfp`,
+`thm_dataflow_exact`) are not repeated for sets.
 ## L-sum. The summary check and the callee effect (`src/summary_link.rs`)
 
 Each B-theorem models a call as `callee_effect`: the callee changes only what
@@ -891,6 +928,8 @@ the model, and E1 to E5 again for it.
 | `ex_rejected` | W0301 rejects a read of the child reference after the call. No model annotation with the static groups passes `cfg_check`. |
 | `ex_gen_and_kill` | Gap witness for `no_gen_kill` (see "Which direction"). |
 | `ex_ir_in_form` | Vacuity guard for the `in` form: a mirror with a `CallRet` that mutates the group above its result argument, its `Ret` node and a read of the result passes `spec_embed_ok`, `spec_bound_ok` and the checker, and the call kills the argument. |
+| `ex_join_single_facts_fail` | Gap witness for L2: no static map with one group for each reference fits a join of `&a` and `&b`. |
+| `ex_join_multi_hypotheses` | Vacuity guard for L2-multi: the join of `&a` and `&b` with a read after it meets each hypothesis of `thm_w0301_no_ub_m`. |
 | `ex_embed_ok_not_vacuous` | Vacuity guard for L2-IR: a mirror with one `Nop` passes `spec_embed_ok` and `spec_bound_ok`; a mirror whose checker facts miss the use of a `Read` does not. |
 | `ex_double_resume` | A second exec resume of a `once` continuation fails where the model state is `err_resume_used`. |
 | `ex_once_drop`, `ex_multi_drop` | The abort at a clause return, for `once` and for `multi` (a model step for both since L4). |
@@ -907,8 +946,8 @@ the model, and E1 to E5 again for it.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 113 mutations make
-`verify.sh` fail. For 48 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about two hours. All 117 mutations make
+`verify.sh` fail. For 50 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -925,9 +964,9 @@ that postcondition.
 | Mutation | What it changes | Core verifies | Fails in |
 | --- | --- | --- | --- |
 | m1 | Rule 3 without the unstable step (spec and exec). | no | `weft-verified places.rs`, `places_link.rs` |
-| m1b | As m1, and the lemmas of `places.rs` that need the unstable step change too. | yes | `places_link.rs` |
+| m1b | As m1, and the lemmas of `places.rs` that need the unstable step change too. | no | `places_link.rs` |
 | m2 | Rule 3 needs two steps after `m` (spec and exec). | no | `weft-verified places.rs`, `examples.rs`, `places_link.rs` |
-| m11 | Rule 3 needs the unstable step after the first step past `m` (spec and exec). | yes | `examples.rs`, `places_link.rs` |
+| m11 | Rule 3 needs the unstable step after the first step past `m` (spec and exec). | no | `examples.rs`, `places_link.rs` |
 | m3 | `Elem` and `Seg` do not alias (spec and exec). | no | `weft-verified places.rs`, `places_link.rs` |
 | m3b | As m3, and `Seg` is not within `Elem` (spec and exec). | yes | `places_link.rs` |
 | m4 | `Deref` does not alias `Deref` (spec and exec). | no | `weft-verified places.rs`, `places_link.rs` |
@@ -974,6 +1013,10 @@ that postcondition.
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
 | e4 | `unbound_nodes` does not start `unb` at a node that ends a variable. | no | `ir_embed.rs` |
 | e5 | `spec_bound_ok` drops the rule that `unb` holds at a node that ends a variable. | yes | `embed_link.rs` |
+| e6 | `has_group` compares only the roots of the groups of a binding, not the paths (exec only). | no | `weft-verified ir_embed.rs` |
+| e7 | `set_below` looks only at the first possible group of a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
+| e8 | `set_invalidated_at`: an instruction invalidates a reference only if it invalidates each of its possible groups. | yes | `multi_link.rs` |
+| e9 | Model: `sub_m` lets a successor state give a reference fewer possible groups. | yes | `borrowing multi.rs`, `multi_link.rs` |
 | h1 | `mutation_kills` does not check a wildcard change (exec only). | no | `weft-verified w0301.rs` |
 | h2 | `free_kills` does not check the overlap of a moved part (exec only). | no | `weft-verified w0301.rs` |
 | h3 | The frees of a move do not check `part_moved_at` (exec only). | no | `weft-verified w0301.rs` |

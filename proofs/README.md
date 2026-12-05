@@ -4,9 +4,9 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 
 | Crate | Content | Status |
 | --- | --- | --- |
-| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses) and gap 4 (modular soundness of a callee body) proved (315 verified). See `borrowing/README.md`. |
+| `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses), B1m (a set of groups for each reference) and gap 4 (modular soundness of a callee body) proved (338 verified). See `borrowing/README.md`. |
 | `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved (176 verified). See `effects/README.md`. |
-| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check). | Proved (1045 verified). See `link/README.md` for the gaps. |
+| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference). | Proved (1100 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
 with the Datalog spec: the checker and the spec run on the same facts. So agreement

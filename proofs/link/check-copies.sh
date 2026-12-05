@@ -41,6 +41,7 @@ EXPECTED=(
     ../../borrowing/src/model.rs
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs
+    ../../borrowing/src/multi.rs
     ../../borrowing/src/layout.rs
     ../../borrowing/src/layout_proof.rs
     ../../borrowing/src/layout_examples.rs
