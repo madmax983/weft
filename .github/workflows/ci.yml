@@ -86,4 +86,28 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/verus/source/target-verus/release:$PATH"
           export VERUS_Z3_PATH="$GITHUB_WORKSPACE/verus/source/z3"
-          proofs/verify-all.sh
+          WEFT_LEAN_OWN_JOB=1 proofs/verify-all.sh
+
+  lean:
+    name: lean proofs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: cache elan, the toolchain and the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            proofs/lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('proofs/lean/lean-toolchain', 'proofs/lean/lakefile.toml', 'proofs/lean/lake-manifest.json') }}
+      - name: install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: verify
+        run: proofs/lean/verify.sh
+      - name: mutations
+        run: proofs/lean/mutations/run.sh

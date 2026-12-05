@@ -1,0 +1,9 @@
+# The theorems that `verify.sh` gives to `#print axioms`. One name for each line.
+# Each one may depend only on the axioms `propext`, `Quot.sound` and
+# `Classical.choice` (ADR 0017, decision 8). Add each main theorem of a stage here.
+Weft.Assoc.get?_empty
+Weft.Assoc.get?_set_same
+Weft.Assoc.get?_set_other
+Weft.Assoc.get?_erase_same
+Weft.Assoc.get?_erase_other
+Weft.Assoc.contains_iff
