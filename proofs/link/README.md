@@ -791,7 +791,7 @@ moves are out of the fragment.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about fifteen minutes. All 91 mutations make
+`python3` and `verus`. It takes about one and a half hours. All 95 mutations make
 `verify.sh` fail. For 36 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -809,9 +809,9 @@ that postcondition.
 | Mutation | What it changes | Core verifies | Fails in |
 | --- | --- | --- | --- |
 | m1 | Rule 3 without the unstable step (spec and exec). | no | `weft-verified places.rs`, `places_link.rs` |
-| m1b | As m1, and the lemmas of `places.rs` that need the unstable step change too. | yes | `places_link.rs` |
+| m1b | As m1, and the lemmas of `places.rs` that need the unstable step change too. | no | `places_link.rs` |
 | m2 | Rule 3 needs two steps after `m` (spec and exec). | no | `weft-verified places.rs`, `examples.rs`, `places_link.rs` |
-| m11 | Rule 3 needs the unstable step after the first step past `m` (spec and exec). | yes | `examples.rs`, `places_link.rs` |
+| m11 | Rule 3 needs the unstable step after the first step past `m` (spec and exec). | no | `examples.rs`, `places_link.rs` |
 | m3 | `Elem` and `Seg` do not alias (spec and exec). | no | `weft-verified places.rs`, `places_link.rs` |
 | m3b | As m3, and `Seg` is not within `Elem` (spec and exec). | yes | `places_link.rs` |
 | m4 | `Deref` does not alias `Deref` (spec and exec). | no | `weft-verified places.rs`, `places_link.rs` |

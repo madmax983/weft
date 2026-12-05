@@ -11581,7 +11581,8 @@ the merge is out if the checker facts of the merged variable do not pass. Corpus
 all pass; 30 of 30 dropped groups of a binding found. `weft check --proof-coverage`:
 3628 of 5248 bodies and 1801 of 3158 functions proved (before: 3539 and 1787), 0
 disagreements. Borrowing 298 verified, link 981, weft-verified 461; mutation rows
-`b1ma` to `b1mc` and `e6` to `e9`. Open: 25 bodies with locals that differ at a join
+`b1ma` to `b1mc` and `e6` to `e9` (`e1`, `e7`, `p1`, `r2` and `v1` follow the group sets);
+all 23 borrowing and 95 link mutations are caught. Open: 25 bodies with locals that differ at a join
 and 7 joins that the checker facts do not accept; 9 bodies with a closure value that
 captures a reference with more than one place. The biggest reasons out of the fragment
 do not come from joins: 338 kills that are not a binding or the end of a version, 215
