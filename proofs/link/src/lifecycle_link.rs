@@ -105,7 +105,9 @@ pub fn perform_linked(
 /// resume that the model calls an error (`err_resume_used`) fails in exec.
 /// Before a drop, the exec resume succeeds exactly when the model allows it.
 /// After a drop, the exec resume fails. For a `multi` record, the model can
-/// still allow it (see the module comment).
+/// still allow it (see the module comment). The resume is not in a clause
+/// of a `fail` operation: the type pass rejects that (W0504), so the
+/// interpreter never runs it, and the model has no step for it.
 pub fn resume_linked(k: &mut Continuation, Ghost(prog): Ghost<Prog>, Ghost(s): Ghost<State>) -> (r: Result<(), ContError>)
     requires
         at_instr(prog, s),
@@ -113,6 +115,7 @@ pub fn resume_linked(k: &mut Continuation, Ghost(prog): Ghost<Prog>, Ghost(s): G
         tf(s).k is Some,
         s.konts.contains_key(tf(s).k->0),
         kont_rel(*old(k), s.konts[tf(s).k->0]),
+        prog.blocks[tf(s).block].sig.kmode != Some(Mode::Fail),
     ensures
         r is Ok ==> step_resume(prog, s, do_resume(s)) && do_resume(s).konts.contains_key(tf(s).k->0)
             && kont_rel(*final(k), do_resume(s).konts[tf(s).k->0]),
@@ -194,6 +197,7 @@ pub open spec fn multi_resume(prog: Prog, s: State) -> bool {
     &&& at_instr(prog, s)
     &&& instr_at(prog, tf(s)) is Resume
     &&& resume_ok_dyn(s, tf(s))
+    &&& prog.blocks[tf(s).block].sig.kmode != Some(Mode::Fail)
     &&& s.konts[tf(s).k->0].multi
 }
 

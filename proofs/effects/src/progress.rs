@@ -122,6 +122,7 @@ pub proof fn progress(prog: Prog, s: State)
                 assert(step(prog, s, s2));
             },
             Instr::Resume => {
+                assert(prog.blocks[f.block].sig.kmode != Some(Mode::Fail));
                 assert(step_resume(prog, s, do_resume(s)));
                 assert(step(prog, s, do_resume(s)));
             },

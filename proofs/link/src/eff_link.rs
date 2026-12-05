@@ -47,16 +47,16 @@ verus! {
 // ---------------------------------------------------------------------------
 
 /// The mode of an operation of the mirror.
-pub open spec fn mode_of(multi: bool) -> Mode {
-    if multi {
-        Mode::Multi
-    } else {
-        Mode::Once
+pub open spec fn mode_of(m: OpMode) -> Mode {
+    match m {
+        OpMode::Once => Mode::Once,
+        OpMode::Multi => Mode::Multi,
+        OpMode::Fail => Mode::Fail,
     }
 }
 
 /// The mode of the continuation of a block of the mirror.
-pub open spec fn e_kmode(k: Option<bool>) -> Option<Mode> {
+pub open spec fn e_kmode(k: Option<OpMode>) -> Option<Mode> {
     match k {
         Some(m) => Some(mode_of(m)),
         None => None,
@@ -116,7 +116,7 @@ pub open spec fn e_block(b: VBlock) -> Block {
 /// The model program of the mirror.
 pub open spec fn embed_eff(p: VProg) -> Prog {
     Prog {
-        effs: Map::new(Set::<nat>::range(0, p.effs.len()), |e: nat| p.effs[e as int].map_values(|m: bool| mode_of(m))),
+        effs: Map::new(Set::<nat>::range(0, p.effs.len()), |e: nat| p.effs[e as int].map_values(|m: OpMode| mode_of(m))),
         blocks: Map::new(Set::<nat>::range(0, p.blocks.len()), |b: nat| e_block(p.blocks[b as int])),
         main: p.main,
     }
@@ -165,7 +165,7 @@ pub open spec fn e_anns(p: VProg) -> Map<BlockId, Seq<SS>> {
 // ---------------------------------------------------------------------------
 
 /// The modes of the effects are the same.
-pub proof fn lemma_has_mode(p: VProg, e: nat, m: bool)
+pub proof fn lemma_has_mode(p: VProg, e: nat, m: OpMode)
     ensures
         has_mode(embed_eff(p), e, mode_of(m)) == v_has_mode(p, e, m),
 {
@@ -182,7 +182,7 @@ pub proof fn lemma_has_mode(p: VProg, e: nat, m: bool)
 }
 
 /// `any_mode` is the same.
-pub proof fn lemma_any_mode(p: VProg, es: Seq<nat>, m: bool)
+pub proof fn lemma_any_mode(p: VProg, es: Seq<nat>, m: OpMode)
     ensures
         any_mode(embed_eff(p), es, mode_of(m)) == v_any_mode(p, es, m),
 {
@@ -206,15 +206,16 @@ pub proof fn lemma_susp(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>)
     ensures
         susp_ok(embed_eff(p), e_sig(sig), e_ss(after), ups),
 {
-    lemma_any_mode(p, ups, false);
-    lemma_any_mode(p, ups, true);
+    lemma_any_mode(p, ups, OpMode::Once);
+    lemma_any_mode(p, ups, OpMode::Fail);
+    lemma_any_mode(p, ups, OpMode::Multi);
     let ss = e_ss(after);
-    if v_any_mode(p, ups, false) {
+    if v_any_mode(p, ups, OpMode::Once) || v_any_mode(p, ups, OpMode::Fail) {
         assert forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) implies ss.lin[sl] by {
             assert(after.lin[sl as int] != Some(false));
         }
     }
-    if v_any_mode(p, ups, true) {
+    if v_any_mode(p, ups, OpMode::Multi) {
         assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
             if sl < after.lin.len() {
                 assert(after.lin[sl as int] is None);
@@ -329,7 +330,7 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
         VInstr::Perform { cap, op } => {
             let e = a.env[cap as int];
             assert(pr.effs[e][op as int] == mode_of(p.effs[e as int][op as int]));
-            if p.effs[e as int][op as int] {
+            if p.effs[e as int][op as int] == OpMode::Multi {
                 assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
                     if sl < a.lin.len() {
                         assert(a.lin[sl as int] is None);
@@ -550,6 +551,85 @@ pub proof fn thm_eff_sound(p: VProg, tr: Seq<State>)
     lemma_eff_check(p);
     soundness(embed_eff(p), tr);
     no_stuck(embed_eff(p), tr);
+}
+
+// ---------------------------------------------------------------------------
+// W0504: the decision of the type pass gives the rule of the model
+// ---------------------------------------------------------------------------
+
+/// The result of `rejected_uses(mode, uses)` (its exact postcondition).
+pub open spec fn rejected(mode: OpMode, uses: Seq<nat>) -> Seq<nat> {
+    if v_resume_allowed(Some(mode)) {
+        Seq::empty()
+    } else {
+        uses
+    }
+}
+
+/// W0504 passes on block `b` of the mirror: each `resume` node of the
+/// block is one of the uses `uses` of its continuation, and for a clause
+/// the decision `rejected_uses` of the type pass rejects no use.
+pub open spec fn w0504_passes(b: VBlock, uses: Seq<nat>) -> bool {
+    &&& forall|n: int| 0 <= n < b.nodes.len() && (#[trigger] b.nodes[n]).instr is Resume ==> uses.contains(n as nat)
+    &&& forall|m: OpMode| b.sig.kmode == Some(m) ==> #[trigger] rejected(m, uses).len() == 0
+}
+
+/// **W0504.** If the decision passes on each block of the mirror, the
+/// embedding has no `resume` in a clause of a `fail` operation: no state of
+/// it (reachable or not) is `err_resume_fail`. This is the hypothesis of
+/// the model for the mode `Fail`: with `check`, the theorems E1 to E5 hold
+/// (`thm_eff_sound`).
+pub proof fn thm_w0504_hyp(p: VProg, uses: Seq<Seq<nat>>, s: State)
+    requires
+        uses.len() == p.blocks.len(),
+        forall|b: int| 0 <= b < p.blocks.len() ==> #[trigger] w0504_passes(p.blocks[b], uses[b]),
+    ensures
+        !err_resume_fail(embed_eff(p), s),
+{
+    let pr = embed_eff(p);
+    if err_resume_fail(pr, s) {
+        let f = tf(s);
+        let bi = f.block;
+        let b = p.blocks[bi as int];
+        let nn = b.nodes.len() as int;
+        let pc = f.pc as int;
+        assert(pr.blocks.contains_key(bi));
+        assert(pr.blocks[bi] == e_block(b));
+        assert(pr.blocks[bi].code[pc] is Resume);
+        assert(pc != 0);
+        assert(pc != 2 * nn + 1);
+        lemma_pc(nn, pc);
+        if pc % 2 == 1 {
+            let n = (pc - 1) / 2;
+            lemma_code_at(b, n);
+            assert(b.nodes[n].instr is Resume);
+            assert(w0504_passes(b, uses[bi as int]));
+            assert(uses[bi as int].contains(n as nat));
+            assert(e_kmode(b.sig.kmode) == Some(Mode::Fail));
+            assert(b.sig.kmode == Some(OpMode::Fail));
+            assert(rejected(OpMode::Fail, uses[bi as int]).len() == 0);
+        } else {
+            let n = (pc - 2) / 2;
+            lemma_code_at(b, n);
+        }
+    }
+}
+
+/// The rule of `resume` in `eff_check` is the same decision
+/// (`resume_allowed`): in a mirror that keeps the rules, each `resume` node
+/// is in a block whose continuation the decision allows.
+pub proof fn lemma_eff_ok_w0504(p: VProg, bi: int, n: int)
+    requires
+        spec_eff_ok(p),
+        0 <= bi < p.blocks.len(),
+        0 <= n < p.blocks[bi].nodes.len(),
+        p.blocks[bi].nodes[n].instr is Resume,
+    ensures
+        v_resume_allowed(p.blocks[bi].sig.kmode),
+        rejected(p.blocks[bi].sig.kmode->Some_0, seq![n as nat]).len() == 0,
+{
+    assert(v_block_ok(p, p.blocks[bi]));
+    assert(v_node_ok(p, p.blocks[bi], n));
 }
 
 } // verus!

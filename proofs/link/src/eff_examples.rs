@@ -36,7 +36,7 @@ pub open spec fn xn(instr: VInstr, succ: Seq<nat>, ann: VAnn) -> VNode {
 }
 
 /// A block with no slots, no returned capability and no linear parameter.
-pub open spec fn xb(caps: Seq<nat>, kmode: Option<bool>, nodes: Seq<VNode>) -> VBlock {
+pub open spec fn xb(caps: Seq<nat>, kmode: Option<OpMode>, nodes: Seq<VNode>) -> VBlock {
     VBlock { sig: VSig { caps, rets: seq![], kmode, lins: seq![] }, nslots: 0, nodes }
 }
 
@@ -55,7 +55,7 @@ pub open spec fn ca_nodes() -> Seq<VNode> {
 /// clause of `choose`.
 pub open spec fn ex_probe(ca: Seq<VNode>) -> VProg {
     VProg {
-        effs: seq![seq![true], seq![false]],
+        effs: seq![seq![OpMode::Multi], seq![OpMode::Once]],
         blocks: seq![
             xb(seq![], None, seq![
                 xn(VInstr::Handle { eff: 0, clauses: seq![4], body: 1, moves: seq![] }, seq![1], xa(seq![], false)),
@@ -69,8 +69,8 @@ pub open spec fn ex_probe(ca: Seq<VNode>) -> VProg {
                 xn(VInstr::Perform { cap: 1, op: 0 }, seq![1], xa(seq![0, 1], false)),
                 xn(VInstr::Return, seq![], xa(seq![0, 1], false)),
             ]),
-            xb(seq![0], Some(false), ca),
-            xb(seq![], Some(true), seq![
+            xb(seq![0], Some(OpMode::Once), ca),
+            xb(seq![], Some(OpMode::Multi), seq![
                 xn(VInstr::Resume, seq![1], xa(seq![], true)),
                 xn(VInstr::Resume, seq![2], xa(seq![], true)),
                 xn(VInstr::Return, seq![], xa(seq![], true)),
@@ -83,15 +83,15 @@ pub open spec fn ex_probe(ca: Seq<VNode>) -> VProg {
 /// `Choice` has no `once` operation, and `Ask` no `multi` one.
 pub proof fn lemma_probe_modes(ca: Seq<VNode>)
     ensures
-        !v_any_mode(ex_probe(ca), seq![0nat], false),
-        !v_has_mode(ex_probe(ca), 0, false),
-        !v_has_mode(ex_probe(ca), 1, true),
+        !v_any_mode(ex_probe(ca), seq![0nat], OpMode::Once),
+        !v_has_mode(ex_probe(ca), 0, OpMode::Once),
+        !v_has_mode(ex_probe(ca), 1, OpMode::Multi),
 {
     let p = ex_probe(ca);
-    assert(p.effs[0] == seq![true]);
-    assert(p.effs[1] == seq![false]);
-    if v_any_mode(p, seq![0nat], false) {
-        let j = choose|j: int| 0 <= j < 1 && #[trigger] v_has_mode(p, seq![0nat][j], false);
+    assert(p.effs[0] == seq![OpMode::Multi]);
+    assert(p.effs[1] == seq![OpMode::Once]);
+    if v_any_mode(p, seq![0nat], OpMode::Once) {
+        let j = choose|j: int| 0 <= j < 1 && #[trigger] v_has_mode(p, seq![0nat][j], OpMode::Once);
         assert(seq![0nat][j] == 0);
     }
 }
@@ -104,8 +104,8 @@ pub proof fn ex_probe_ok()
 {
     let p = ex_probe(ca_nodes());
     lemma_probe_modes(ca_nodes());
-    assert(p.effs[0][0]);
-    assert(!p.effs[1][0]);
+    assert(p.effs[0][0] == OpMode::Multi);
+    assert(p.effs[1][0] == OpMode::Once);
     assert forall|b: int| 0 <= b < p.blocks.len() implies #[trigger] v_block_ok(p, p.blocks[b]) by {
         let blk = p.blocks[b];
         assert(v_entry(blk).lin =~= seq![]);
@@ -134,8 +134,8 @@ pub proof fn ex_probe_ok()
 pub proof fn ex_twin_rejected(q: VProg)
     requires
         q.blocks.len() == 5,
-        q.effs == seq![seq![true], seq![false]],
-        q.blocks[3].sig == (VSig { caps: seq![0], rets: seq![], kmode: Some(false), lins: seq![] }),
+        q.effs == seq![seq![OpMode::Multi], seq![OpMode::Once]],
+        q.blocks[3].sig == (VSig { caps: seq![0], rets: seq![], kmode: Some(OpMode::Once), lins: seq![] }),
         q.blocks[3].nodes.len() == 3,
         q.blocks[3].nodes[0].instr == (VInstr::Perform { cap: 0, op: 0 }),
         q.blocks[3].nodes[0].succ == seq![1nat],
@@ -150,7 +150,7 @@ pub proof fn ex_twin_rejected(q: VProg)
         assert(v_node_ok(q, b, 1));
         let a0 = b.nodes[0].ann;
         assert(a0.env == seq![0nat]);
-        assert(q.effs[0][0]);
+        assert(q.effs[0][0] == OpMode::Multi);
         assert(!a0.k);
         assert(b.nodes[0].succ[0] == 1);
         assert(v_flows(v_post(q, b.sig, a0, b.nodes[0].instr), b.nodes[1].ann));
