@@ -19,7 +19,7 @@
 //!
 //! A quiet terminator runs no code and does not wait: a `Goto`, a `Switch`,
 //! a `Return`, an `Unreachable`, a call of `Vec.push` or `Vec.new`, or a
-//! call of a function item whose code is quiet too ([`quiet_fn`]). So no
+//! call of a function item whose code is quiet too (`quiet_fn`). So no
 //! code runs between the make and the end of the clause, and no other task
 //! runs there (the scheduler switches tasks only at a wait). The exit of the
 //! clause frame ends the continuation record (the verified
@@ -28,7 +28,7 @@
 //!
 //! Thus the weak facts have more paths than each run, and the facts of each
 //! other node are those of the code that runs: the facts are full for the
-//! proofs. A note of such a closure ([`clause::KontSrc`]) does not put its
+//! proofs. A note of such a closure (`clause::KontSrc`) does not put its
 //! component outside the proofs ([`super::components_split`]). The rule
 //! changes no facts and no verdict of the checker.
 
