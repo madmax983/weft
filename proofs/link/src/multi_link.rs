@@ -9,7 +9,7 @@
 //! places of the reference.
 //!
 //! This file proves the result of L2-clo for static maps of group sets
-//! (`g: Map<Var, Set<Group>>`, and `cg` with a set for each captured
+//! (`g: Map<Var, ISet<Group>>`, and `cg` with a set for each captured
 //! reference) on the B1m model (`proofs/borrowing/src/multi.rs`):
 //!
 //! * `thm_lfp_annotation_checks_m`: if the facts hold, W0301 accepts and
@@ -31,7 +31,7 @@ use crate::cfg::{Cfg, is_cfg_trace};
 use crate::soundness::inv;
 use crate::multi::{
     MState, sel, sub_m, sub_seq_m, cfg_check_m, instr_ok_m, post_m, post_call_m, killed_m, caps_killed_m, arg_sets,
-    ret_ok_m, child_set, ext_set, hcall_sets, invoke_sets, consume_m, anchor_set, cfg_soundness_m,
+    killed_mo, is_own, arg_vars, ret_ok_m, child_set, ext_set, hcall_sets, invoke_sets, consume_m, anchor_set, cfg_soundness_m,
 };
 use crate::dataflow_link::{
     grp_invalidates, fits, lemma_grp_invalidates, cfg_wf, cfg_succ, lemma_cfg_succ, binds, uses, arg_uses, locals_ok,
@@ -42,21 +42,21 @@ use crate::clo_link::{cbinds, uses_c, cuses, clo_arg, kill_seq_c, ckill_seq};
 verus! {
 
 /// The static captured group sets of each closure value, with the modes.
-pub type CSets = Map<CVar, Seq<(Set<Group>, bool)>>;
+pub type CSets = Map<CVar, Seq<(ISet<Group>, bool)>>;
 
 // ---------------------------------------------------------------------------
 // The facts with sets of groups
 // ---------------------------------------------------------------------------
 
 /// The group sets of the arguments, from the static map.
-pub open spec fn sarg_sets(g: Map<Var, Set<Group>>, args: Seq<(Var, bool)>) -> Seq<(Set<Group>, bool)> {
+pub open spec fn sarg_sets(g: Map<Var, ISet<Group>>, args: Seq<(Var, bool)>) -> Seq<(ISet<Group>, bool)> {
     Seq::new(args.len(), |k: int| (g[args[k].0], args[k].1))
 }
 
 /// The static group sets that a call passes: the explicit arguments, then
 /// the captured sets of the invoked closure value or of the closure
 /// arguments.
-pub open spec fn call_ssets(i: Instr, g: Map<Var, Set<Group>>, cg: CSets) -> Seq<(Set<Group>, bool)> {
+pub open spec fn call_ssets(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets) -> Seq<(ISet<Group>, bool)> {
     match i {
         Instr::Call { args, .. } => sarg_sets(g, args),
         Instr::Invoke { clo, args, .. } => sarg_sets(g, args) + cg[clo],
@@ -65,57 +65,71 @@ pub open spec fn call_ssets(i: Instr, g: Map<Var, Set<Group>>, cg: CSets) -> Seq
     }
 }
 
-/// Rule 3 on sets: a mutable argument, with one of its groups, invalidates
-/// the place `p`.
-pub open spec fn gs_invalidates_m(gs: Seq<(Set<Group>, bool)>, p: Group) -> bool {
-    exists|k: int, m: Group|
-        #![trigger gs[k], grp_invalidates(m, p)]
-        0 <= k < gs.len() && gs[k].1 && gs[k].0.contains(m) && grp_invalidates(m, p)
-}
-
-/// The instruction invalidates the place `p`: rule 3 at a call, an invoke
-/// or a call with closure arguments, and a free of the root of `p`.
-pub open spec fn grp_invalidated_at_m(i: Instr, g: Map<Var, Set<Group>>, cg: CSets, p: Group) -> bool {
+/// The variables of the explicit arguments of a call-like instruction.
+pub open spec fn call_vars(i: Instr) -> Seq<Var> {
     match i {
-        Instr::Free { x } => p.root == x,
-        _ => gs_invalidates_m(call_ssets(i, g, cg), p),
+        Instr::Call { args, .. } => arg_vars(args),
+        Instr::Invoke { args, .. } => arg_vars(args),
+        Instr::CallClo { args, .. } => arg_vars(args),
+        _ => Seq::empty(),
     }
 }
 
-/// The instruction invalidates one of the places of the set `s`.
-pub open spec fn set_invalidated_at(i: Instr, g: Map<Var, Set<Group>>, cg: CSets, s: Set<Group>) -> bool {
-    exists|p: Group| #[trigger] s.contains(p) && grp_invalidated_at_m(i, g, cg, p)
+/// Rule 3 on sets for the reference `own` (`None` for a captured reference
+/// of a closure value): a mutable argument that is not `own` itself, with
+/// one of its groups, invalidates the place `p`. `vs` are the variables of
+/// the explicit arguments (rule 4 of W0301: a change through a reference
+/// leaves it valid).
+pub open spec fn gs_invalidates_m(gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>, own: Option<Var>, p: Group) -> bool {
+    exists|k: int, m: Group|
+        #![trigger gs[k], grp_invalidates(m, p)]
+        0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && grp_invalidates(m, p)
+}
+
+/// The instruction invalidates the place `p` of `own`: rule 3 at a call,
+/// an invoke or a call with closure arguments, and a free of the root of
+/// `p`.
+pub open spec fn grp_invalidated_at_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, own: Option<Var>, p: Group) -> bool {
+    match i {
+        Instr::Free { x } => p.root == x,
+        _ => gs_invalidates_m(call_ssets(i, g, cg), call_vars(i), own, p),
+    }
+}
+
+/// The instruction invalidates one of the places of the set `s` of `own`.
+pub open spec fn set_invalidated_at(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, own: Option<Var>, s: ISet<Group>) -> bool {
+    exists|p: Group| #[trigger] s.contains(p) && grp_invalidated_at_m(i, g, cg, own, p)
 }
 
 /// `invalidated_at(v, n)` for a reference `v`: one of its places.
-pub open spec fn invalidated_at_m(i: Instr, g: Map<Var, Set<Group>>, cg: CSets, v: Var) -> bool {
-    set_invalidated_at(i, g, cg, g[v])
+pub open spec fn invalidated_at_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, v: Var) -> bool {
+    set_invalidated_at(i, g, cg, Some(v), g[v])
 }
 
 /// `invalidated_at(c, n)` for a closure value `c`: one place of one of its
 /// captured references.
-pub open spec fn cinvalidated_at_m(i: Instr, g: Map<Var, Set<Group>>, cg: CSets, c: CVar) -> bool {
-    exists|j: int| 0 <= j < cg[c].len() && #[trigger] set_invalidated_at(i, g, cg, cg[c][j].0)
+pub open spec fn cinvalidated_at_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, c: CVar) -> bool {
+    exists|j: int| 0 <= j < cg[c].len() && #[trigger] set_invalidated_at(i, g, cg, None, cg[c][j].0)
 }
 
 /// The `gen` vector of the checker for the reference `v`: the nodes that
 /// invalidate `v` and do not rebind it.
-pub open spec fn gen_seq_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, v: Var) -> Seq<bool> {
+pub open spec fn gen_seq_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, v: Var) -> Seq<bool> {
     Seq::new(cfg.len(), |n: int| invalidated_at_m(cfg[n].instr, g, cg, v) && !binds(cfg[n].instr, v))
 }
 
 /// The `gen` vector of the checker for the closure value `c`.
-pub open spec fn cgen_seq_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, c: CVar) -> Seq<bool> {
+pub open spec fn cgen_seq_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, c: CVar) -> Seq<bool> {
     Seq::new(cfg.len(), |n: int| cinvalidated_at_m(cfg[n].instr, g, cg, c))
 }
 
 /// `invalid(v, n)` of the checker for the reference `v`.
-pub open spec fn lfp_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, v: Var, n: int) -> bool {
+pub open spec fn lfp_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, v: Var, n: int) -> bool {
     spec_in_lfp(cfg_succ(cfg), gen_seq_m(cfg, g, cg, v), kill_seq_c(cfg, v), n)
 }
 
 /// `invalid(c, n)` of the checker for the closure value `c`.
-pub open spec fn clfp_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, c: CVar, n: int) -> bool {
+pub open spec fn clfp_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, c: CVar, n: int) -> bool {
     spec_in_lfp(cfg_succ(cfg), cgen_seq_m(cfg, g, cg, c), ckill_seq(cfg, c), n)
 }
 
@@ -126,7 +140,7 @@ pub open spec fn clfp_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, c: CVar, n
 /// The static groups of each binding include each group that the
 /// instruction can give it. An `Invoke` and a `CallClo` have no result,
 /// and an `Invoke` is not one-shot.
-pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, Set<Group>>, cg: CSets) -> bool {
+pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets) -> bool {
     match i {
         Instr::Borrow { dst, x } => g.contains_key(dst) && g[dst].contains(Group { root: x, path: Seq::empty() }),
         Instr::BorrowPath { dst, x, path } => g.contains_key(dst) && g[dst].contains(Group { root: x, path }),
@@ -139,7 +153,7 @@ pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, Set<Group>>, cg: CSets)
         Instr::Write { src, .. } => g.contains_key(src),
         Instr::Call { args, ret } => {
             &&& forall|k: int| 0 <= k < args.len() ==> g.contains_key(#[trigger] args[k].0)
-            &&& ret_ok_m(sarg_sets(g, args), ret)
+            &&& ret_ok_m(sarg_sets(g, args), arg_vars(args), ret)
             &&& match ret {
                 None => true,
                 Some(r) => r.arg < args.len() && g.contains_key(r.dst) && ext_set(
@@ -171,17 +185,17 @@ pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, Set<Group>>, cg: CSets)
 }
 
 /// Each label of each group of the set fits into a step id.
-pub open spec fn set_fits(s: Set<Group>) -> bool {
+pub open spec fn set_fits(s: ISet<Group>) -> bool {
     forall|p: Group| #[trigger] s.contains(p) ==> fits(p.path)
 }
 
 /// Each label of each group of each set fits into a step id.
-pub open spec fn all_fit_m(gs: Seq<(Set<Group>, bool)>) -> bool {
+pub open spec fn all_fit_m(gs: Seq<(ISet<Group>, bool)>) -> bool {
     forall|k: int| 0 <= k < gs.len() ==> set_fits(#[trigger] gs[k].0)
 }
 
 /// The static facts with sets of groups.
-pub open spec fn facts_ok_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets) -> bool {
+pub open spec fn facts_ok_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets) -> bool {
     &&& cfg_wf(cfg)
     &&& forall|n: int| 0 <= n < cfg.len() ==> #[trigger] instr_groups_ok_m(cfg[n].instr, g, cg)
     &&& forall|v: Var| #[trigger] g.contains_key(v) ==> set_fits(g[v])
@@ -189,7 +203,7 @@ pub open spec fn facts_ok_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets) -> boo
 }
 
 /// W0301 accepts: no node uses a reference or a closure value in its fixpoint.
-pub open spec fn w0301_ok_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets) -> bool {
+pub open spec fn w0301_ok_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets) -> bool {
     &&& forall|n: int, v: Var| 0 <= n < cfg.len() && #[trigger] uses_c(cfg[n].instr, v) ==> !lfp_m(cfg, g, cg, v, n)
     &&& forall|n: int, c: CVar| 0 <= n < cfg.len() && #[trigger] cuses(cfg[n].instr, c) ==> !clfp_m(cfg, g, cg, c, n)
 }
@@ -201,7 +215,7 @@ pub open spec fn w0301_ok_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets) -> boo
 pub open spec fn bound_before_use_m(
     cfg: Cfg,
     ms0: MState,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     unb: spec_fn(Var, int) -> bool,
 ) -> bool {
     &&& forall|v: Var|
@@ -234,12 +248,12 @@ pub open spec fn cbound_before_use_m(cfg: Cfg, ms0: MState, cg: CSets, cunb: spe
 // ---------------------------------------------------------------------------
 
 /// The checker treats the reference `v` as valid at `n`.
-pub open spec fn valid_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, unb: spec_fn(Var, int) -> bool, v: Var, n: int) -> bool {
+pub open spec fn valid_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, unb: spec_fn(Var, int) -> bool, v: Var, n: int) -> bool {
     g.contains_key(v) && !lfp_m(cfg, g, cg, v, n) && !unb(v, n)
 }
 
 /// The checker treats the closure value `c` as valid at `n`.
-pub open spec fn cvalid_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, cunb: spec_fn(CVar, int) -> bool, c: CVar, n: int) -> bool {
+pub open spec fn cvalid_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, cunb: spec_fn(CVar, int) -> bool, c: CVar, n: int) -> bool {
     cg.contains_key(c) && !clfp_m(cfg, g, cg, c, n) && !cunb(c, n)
 }
 
@@ -248,7 +262,7 @@ pub open spec fn cvalid_m(cfg: Cfg, g: Map<Var, Set<Group>>, cg: CSets, cunb: sp
 pub open spec fn lfp_ann_m(
     cfg: Cfg,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
@@ -291,7 +305,7 @@ pub proof fn lemma_in_lfp_step_m(cfg: Cfg, gen: Seq<bool>, kill: Seq<bool>, n: i
 pub proof fn lemma_valid_pred_m(
     cfg: Cfg,
     ms0: MState,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     v: Var,
@@ -325,7 +339,7 @@ pub proof fn lemma_valid_pred_m(
 pub proof fn lemma_cvalid_pred_m(
     cfg: Cfg,
     ms0: MState,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     cunb: spec_fn(CVar, int) -> bool,
     c: CVar,
@@ -374,7 +388,7 @@ pub proof fn lemma_cat_clos_eq_m(m1: CSets, m2: CSets, cs: Seq<CVar>)
 }
 
 /// Two lists of sets that fit give a list that fits.
-pub proof fn lemma_all_fit_concat_m(a: Seq<(Set<Group>, bool)>, b: Seq<(Set<Group>, bool)>)
+pub proof fn lemma_all_fit_concat_m(a: Seq<(ISet<Group>, bool)>, b: Seq<(ISet<Group>, bool)>)
     requires
         all_fit_m(a),
         all_fit_m(b),
@@ -415,29 +429,46 @@ pub proof fn lemma_cat_clos_fit_m(cg: CSets, cs: Seq<CVar>)
 
 /// The B1m kill rule on a list of sets that fit gives an invalidation of
 /// the set by rule 3.
-pub proof fn lemma_killed_inv(i: Instr, g: Map<Var, Set<Group>>, cg: CSets, s: Set<Group>)
+pub proof fn lemma_killed_inv(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, own: Option<Var>, s: ISet<Group>)
     requires
         !(i is Free),
         all_fit_m(call_ssets(i, g, cg)),
         set_fits(s),
-        killed_m(call_ssets(i, g, cg), s),
+        killed_mo(call_ssets(i, g, cg), call_vars(i), own, s),
     ensures
-        set_invalidated_at(i, g, cg, s),
+        set_invalidated_at(i, g, cg, own, s),
 {
     let gs = call_ssets(i, g, cg);
+    let vs = call_vars(i);
     let (k, m, p) = choose|k: int, m: Group, p: Group|
         #![trigger gs[k], strict_child(p, m)]
-        0 <= k < gs.len() && gs[k].1 && gs[k].0.contains(m) && s.contains(p) && strict_child(p, m);
+        0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && s.contains(p) && strict_child(
+            p,
+            m,
+        );
     assert(set_fits(gs[k].0));
     assert(fits(m.path));
     assert(fits(p.path));
     lemma_grp_invalidates(m, p);
-    assert(gs_invalidates_m(gs, p));
-    assert(grp_invalidated_at_m(i, g, cg, p));
+    assert(gs_invalidates_m(gs, vs, own, p));
+    assert(grp_invalidated_at_m(i, g, cg, own, p));
+}
+
+/// A rule 3 kill is a rule 3 kill for no reference (`own` is `None`).
+pub proof fn lemma_killed_none(gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>, s: ISet<Group>)
+    requires
+        killed_m(gs, s),
+    ensures
+        killed_mo(gs, vs, None, s),
+{
+    let (k, m, p) = choose|k: int, m: Group, p: Group|
+        #![trigger gs[k], strict_child(p, m)]
+        0 <= k < gs.len() && gs[k].1 && gs[k].0.contains(m) && s.contains(p) && strict_child(p, m);
+    assert(!is_own(vs, None, k));
 }
 
 /// The argument sets of the static map fit.
-pub proof fn lemma_sarg_fit_m(g: Map<Var, Set<Group>>, args: Seq<(Var, bool)>)
+pub proof fn lemma_sarg_fit_m(g: Map<Var, ISet<Group>>, args: Seq<(Var, bool)>)
     requires
         forall|v: Var| #[trigger] g.contains_key(v) ==> set_fits(g[v]),
         forall|k: int| 0 <= k < args.len() ==> g.contains_key(#[trigger] args[k].0),
@@ -452,7 +483,7 @@ pub proof fn lemma_sarg_fit_m(g: Map<Var, Set<Group>>, args: Seq<(Var, bool)>)
 
 /// The argument sets of a call are the static sets when each argument is
 /// valid with its static set.
-pub proof fn lemma_arg_sets(ms: MState, g: Map<Var, Set<Group>>, args: Seq<(Var, bool)>)
+pub proof fn lemma_arg_sets(ms: MState, g: Map<Var, ISet<Group>>, args: Seq<(Var, bool)>)
     requires
         forall|k: int|
             0 <= k < args.len() ==> ms.vars.contains_key(#[trigger] args[k].0) && ms.vars[args[k].0] == g[args[k].0],
@@ -466,7 +497,7 @@ pub proof fn lemma_arg_sets(ms: MState, g: Map<Var, Set<Group>>, args: Seq<(Var,
 /// valid in `an` with their static sets, the sets of the model are
 /// `call_ssets`, they fit, and the model state after the node is the state
 /// after a call with these sets.
-pub proof fn lemma_call_sets(an: MState, i: Instr, g: Map<Var, Set<Group>>, cg: CSets)
+pub proof fn lemma_call_sets(an: MState, i: Instr, g: Map<Var, ISet<Group>>, cg: CSets)
     requires
         i is Call || i is Invoke || i is CallClo,
         instr_groups_ok_m(i, g, cg),
@@ -476,7 +507,7 @@ pub proof fn lemma_call_sets(an: MState, i: Instr, g: Map<Var, Set<Group>>, cg: 
         forall|c: CVar| #[trigger] cuses(i, c) ==> an.clos.contains_key(c) && an.clos[c] == cg[c],
     ensures
         all_fit_m(call_ssets(i, g, cg)),
-        post_m(an, i) == post_call_m(an, call_ssets(i, g, cg), match i {
+        post_m(an, i) == post_call_m(an, call_ssets(i, g, cg), call_vars(i), match i {
             Instr::Call { ret, .. } => ret,
             _ => None,
         }),
@@ -526,7 +557,7 @@ pub proof fn lemma_call_sets(an: MState, i: Instr, g: Map<Var, Set<Group>>, cg: 
 pub proof fn lemma_ann_m(
     cfg: Cfg,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
@@ -549,7 +580,7 @@ pub open spec fn node_hyps_m(
     ss0: SState,
     ms0: MState,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
@@ -562,7 +593,7 @@ pub open spec fn node_hyps_m(
 }
 
 /// Each item that the instruction uses has a static set.
-pub proof fn lemma_used_in_g_m(i: Instr, g: Map<Var, Set<Group>>, cg: CSets)
+pub proof fn lemma_used_in_g_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets)
     requires
         instr_groups_ok_m(i, g, cg),
     ensures
@@ -603,7 +634,7 @@ pub proof fn lemma_edge_vars_m(
     ss0: SState,
     ms0: MState,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
@@ -650,12 +681,12 @@ pub proof fn lemma_edge_vars_m(
         match i {
             Instr::Borrow { dst, x } => {
                 if v == dst {
-                    assert(p.vars[v] =~= set![Group { root: x, path: Seq::empty() }]);
+                    assert(p.vars[v] =~= iset![Group { root: x, path: Seq::empty() }]);
                 }
             },
             Instr::BorrowPath { dst, x, path } => {
                 if v == dst {
-                    assert(p.vars[v] =~= set![Group { root: x, path }]);
+                    assert(p.vars[v] =~= iset![Group { root: x, path }]);
                 }
             },
             Instr::Child { dst, src, label } => {
@@ -670,10 +701,10 @@ pub proof fn lemma_edge_vars_m(
                 lemma_call_sets(an, i, g, cg);
                 let gs = call_ssets(i, g, cg);
                 if !binds(i, v) {
-                    if killed_m(gs, g[v]) {
-                        lemma_killed_inv(i, g, cg, g[v]);
+                    if killed_mo(gs, call_vars(i), Some(v), g[v]) {
+                        lemma_killed_inv(i, g, cg, Some(v), g[v]);
                     }
-                    assert(!killed_m(gs, an.vars[v]));
+                    assert(!killed_mo(gs, call_vars(i), Some(v), an.vars[v]));
                 } else {
                     let r = ret->0;
                     assert(gs[r.arg as int].0 == g[args[r.arg as int].0]);
@@ -682,22 +713,22 @@ pub proof fn lemma_edge_vars_m(
             Instr::Invoke { .. } => {
                 lemma_call_sets(an, i, g, cg);
                 let gs = call_ssets(i, g, cg);
-                if killed_m(gs, g[v]) {
-                    lemma_killed_inv(i, g, cg, g[v]);
+                if killed_mo(gs, call_vars(i), Some(v), g[v]) {
+                    lemma_killed_inv(i, g, cg, Some(v), g[v]);
                 }
             },
             Instr::CallClo { .. } => {
                 lemma_call_sets(an, i, g, cg);
                 let gs = call_ssets(i, g, cg);
-                if killed_m(gs, g[v]) {
-                    lemma_killed_inv(i, g, cg, g[v]);
+                if killed_mo(gs, call_vars(i), Some(v), g[v]) {
+                    lemma_killed_inv(i, g, cg, Some(v), g[v]);
                 }
             },
             Instr::Free { x } => {
                 assert forall|q: Group| #[trigger] an.vars[v].contains(q) implies q.root != x by {
                     if q.root == x {
-                        assert(grp_invalidated_at_m(i, g, cg, q));
-                        assert(set_invalidated_at(i, g, cg, g[v]));
+                        assert(grp_invalidated_at_m(i, g, cg, Some(v), q));
+                        assert(set_invalidated_at(i, g, cg, Some(v), g[v]));
                     }
                 }
             },
@@ -712,7 +743,7 @@ pub proof fn lemma_edge_clos_m(
     ss0: SState,
     ms0: MState,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
@@ -776,7 +807,8 @@ pub proof fn lemma_edge_clos_m(
                         let k = choose|k: int| 0 <= k < cg[c].len() && killed_m(gs, #[trigger] cg[c][k].0);
                         assert(all_fit_m(cg[c]));
                         assert(set_fits(cg[c][k].0));
-                        lemma_killed_inv(i, g, cg, cg[c][k].0);
+                        lemma_killed_none(gs, call_vars(i), cg[c][k].0);
+                        lemma_killed_inv(i, g, cg, None, cg[c][k].0);
                         assert(cinvalidated_at_m(i, g, cg, c));
                     }
                 }
@@ -785,8 +817,8 @@ pub proof fn lemma_edge_clos_m(
                 assert forall|k: int, q: Group|
                     0 <= k < an.clos[c].len() && #[trigger] an.clos[c][k].0.contains(q) implies q.root != x by {
                     if q.root == x {
-                        assert(grp_invalidated_at_m(i, g, cg, q));
-                        assert(set_invalidated_at(i, g, cg, cg[c][k].0));
+                        assert(grp_invalidated_at_m(i, g, cg, None, q));
+                        assert(set_invalidated_at(i, g, cg, None, cg[c][k].0));
                         assert(cinvalidated_at_m(i, g, cg, c));
                     }
                 }
@@ -802,7 +834,7 @@ pub proof fn lemma_node_ok_m(
     ss0: SState,
     ms0: MState,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
@@ -881,7 +913,7 @@ pub proof fn thm_lfp_annotation_checks_m(
     ss0: SState,
     ms0: MState,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
@@ -950,7 +982,7 @@ pub proof fn thm_w0301_no_ub_m(
     ss0: SState,
     ms0: MState,
     ls: Seq<Set<Local>>,
-    g: Map<Var, Set<Group>>,
+    g: Map<Var, ISet<Group>>,
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,

@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 42 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1116 verified, 0 errors
+verification results:: 1123 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1116. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -510,6 +510,26 @@ fragment (100 with a variable with more than one group), and each one passes.
 The test also drops a group that a binding gives from a set with more than one
 group (30 of 30 found).
 
+Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard places
+as built"). A group of the mirror has a flag `wild`. A wildcard group stands
+for each B1 group at or below it whose labels fit into a step id
+(`den_at`, `den`), so `embed_gset` is an infinite set (`ISet<Group>`, also in
+B1m and L2-multi: a vstd `Set` is finite). The verified check follows the
+wildcard rules of W0301: `spec_below_at` kills a wildcard group when one path
+is a prefix of the other (kill by overlap), and a non-wildcard group as
+before (strict prefix). `spec_covers`, `spec_grow` and `spec_all_in` give the
+groups of a binding: a wildcard source needs a wildcard destination at or
+above it. The anchor of a result on a wildcard argument is a wildcard group
+too (`spec_anchor_one` with `ga.wild`). Rule 4 of W0301 (a change through a
+reference leaves it valid): an explicit argument that is the reference itself
+does not invalidate it (`spec_is_own`; a captured reference has no such
+rule), and the anchor of a result does not count the argument of the result.
+The lemmas: `lemma_below_den` (B1 rule 3 on two groups that two mirror groups
+stand for gives `spec_below_at`), `lemma_anchor_den`, `lemma_ext_den`,
+`lemma_all_in`, `lemma_call_vars` and `lemma_inv_group` with the own
+reference. In the corpus, 37 bodies in the fragment have a wildcard group;
+the test drops an invalidation by overlap (3 of 3 found).
+
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 
 Track P stage P2 part 2. The facts of the `Main` node of a call come from
@@ -574,10 +594,13 @@ stays true for the model: the B1 model has no wildcard, lend or free.
 ## L2-multi. A set of groups for each reference (`src/multi_link.rs`)
 
 The facts of the checker give a reference a set of places (`points_into`).
-L2-multi takes a static map of group sets `g: Map<Var, Set<Group>>` and the
+L2-multi takes a static map of group sets `g: Map<Var, ISet<Group>>` and the
 B1m model (`proofs/borrowing/src/multi.rs`). `invalidated_at_m` is rule 3 on
 some pair of groups (a group of a mutable argument above a group of the
-variable), or a free of the root of some group of the variable.
+variable), or a free of the root of some group of the variable. An explicit
+argument that is the variable itself does not count (`gs_invalidates_m` with
+`call_vars` and the own variable; rule 4 of W0301). The sets are `ISet<Group>`:
+a wildcard set is infinite.
 
 | Theorem | Statement |
 | --- | --- |
@@ -969,8 +992,8 @@ value to go on with); the model gives the operational part.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about two hours. All 128 mutations make
-`verify.sh` fail. For 52 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 134 mutations make
+`verify.sh` fail. For 58 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1062,6 +1085,12 @@ that postcondition.
 | a1 | `accepts` does not check the uses in the fixpoint (exec only). | no | `weft-verified ir_embed.rs` |
 | a2 | `spec_kill_of` and `accepts` kill each variable at each node (spec and exec). | yes | `embed_link.rs` (`lemma_accepts`) |
 | v5 | `spec_kinds_ok` drops the rule that a `MkClosure` gives the captured references of its closure value (spec and exec). | yes | `embed_link.rs` |
+| u1 | Wildcard places: `spec_below_at` and `below_at` kill a wildcard group only when the mutated group is at or above its base (spec and exec). | yes | `embed_link.rs` |
+| u2 | Wildcard places: `spec_covers` and `has_group` let a group that is not a wildcard group cover a wildcard group with the same path (spec and exec). | yes | `embed_link.rs` |
+| u3 | Wildcard places: the anchor of a result on a wildcard argument is not a wildcard group (`spec_anchor_one`, `anchor_one`; spec and exec). | yes | `embed_link.rs` |
+| u4 | Rule 4: `spec_is_own` and `inv_group` also skip a captured reference that is the reference itself (spec and exec). | yes | `embed_link.rs` |
+| u5 | Wildcard places: `spec_grow` and `all_in` add the labels to a wildcard source group (spec and exec). | yes | `embed_link.rs` |
+| u6 | L2-IR: a wildcard group of the mirror stands only for its base group (`den_at`). | yes | `embed_link.rs` |
 | n1 | W0405 does not check a write of the task against a read of the node (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
 | n2 | W0405 does not check a mutation of the node against a read of the task (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
 | n3 | `task_conflicts` checks only the nodes where the task is not active (exec only). | no | `weft-verified task_conflict.rs` |

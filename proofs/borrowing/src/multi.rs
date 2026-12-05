@@ -14,7 +14,10 @@
 //!
 //! * a call kills a reference if a mutable argument, with one of its
 //!   possible groups, kills one of the possible groups of the reference
-//!   (`killed_m`);
+//!   (`killed_mo`). An explicit argument that is the reference itself does
+//!   not count: in a run it has the group of the reference, and a call
+//!   does not kill the group of its own mutable argument (rule 4 of W0301:
+//!   a change through a reference leaves it valid);
 //! * a free of `x` kills a reference if one of its possible groups has the
 //!   root `x`;
 //! * a binding gives the set of the source (each group with the new label
@@ -27,6 +30,13 @@
 //! state after it selects the B1m state after it. Along a run the B1 states
 //! of the run follow the bindings that the run did, so the B1 invariant and
 //! `lemma_preserve` of the base proof give the result.
+//!
+//! A set can be infinite. The wildcard set `down_set(g)` holds each group
+//! at or below `g`: a reference into a place that the checker does not
+//! know, below a known place (a wildcard place of the facts, a side of a
+//! split). Rule 3 on such a set is a kill by overlap (`lemma_killed_down`):
+//! a mutable argument kills it exactly when one of the two groups is at or
+//! below the other, as the wildcard rules of W0301 (`wild_at`, `overlaps`).
 //!
 //! Main theorem: `cfg_soundness_m`.
 
@@ -46,12 +56,12 @@ verus! {
 /// and the modes of their captured references.
 pub struct MState {
     pub locals: Set<Local>,
-    pub vars: Map<Var, Set<Group>>,
-    pub clos: Map<CVar, Seq<(Set<Group>, bool)>>,
+    pub vars: Map<Var, ISet<Group>>,
+    pub clos: Map<CVar, Seq<(ISet<Group>, bool)>>,
 }
 
 /// The groups `gs` pick one group of each set of `ms`, with the same modes.
-pub open spec fn sel_seq(gs: Seq<(Group, bool)>, ms: Seq<(Set<Group>, bool)>) -> bool {
+pub open spec fn sel_seq(gs: Seq<(Group, bool)>, ms: Seq<(ISet<Group>, bool)>) -> bool {
     &&& gs.len() == ms.len()
     &&& forall|k: int| #![trigger gs[k]] 0 <= k < gs.len() ==> ms[k].0.contains(gs[k].0) && ms[k].1 == gs[k].1
 }
@@ -66,7 +76,7 @@ pub open spec fn sel(ss: SState, ms: MState) -> bool {
 }
 
 /// Each set of `b` is in the set of `a` at the same index, with the same modes.
-pub open spec fn sub_seq_m(a: Seq<(Set<Group>, bool)>, b: Seq<(Set<Group>, bool)>) -> bool {
+pub open spec fn sub_seq_m(a: Seq<(ISet<Group>, bool)>, b: Seq<(ISet<Group>, bool)>) -> bool {
     &&& a.len() == b.len()
     &&& forall|k: int| #![trigger a[k]] 0 <= k < a.len() ==> b[k].0.subset_of(a[k].0) && a[k].1 == b[k].1
 }
@@ -80,77 +90,129 @@ pub open spec fn sub_m(a: MState, b: MState) -> bool {
 }
 
 /// The groups of `s`, each with the label `label` added.
-pub open spec fn child_set(s: Set<Group>, label: Label) -> Set<Group> {
+pub open spec fn child_set(s: ISet<Group>, label: Label) -> ISet<Group> {
     s.map(|h: Group| Group { root: h.root, path: h.path.push(label) })
 }
 
 /// The groups of `s`, each with the labels `path` added.
-pub open spec fn ext_set(s: Set<Group>, path: Seq<Label>) -> Set<Group> {
+pub open spec fn ext_set(s: ISet<Group>, path: Seq<Label>) -> ISet<Group> {
     s.map(|h: Group| Group { root: h.root, path: h.path + path })
 }
 
 /// The possible groups and the modes of the arguments of a call.
-pub open spec fn arg_sets(ms: MState, args: Seq<(Var, bool)>) -> Seq<(Set<Group>, bool)> {
+pub open spec fn arg_sets(ms: MState, args: Seq<(Var, bool)>) -> Seq<(ISet<Group>, bool)> {
     Seq::new(args.len(), |k: int| (ms.vars[args[k].0], args[k].1))
 }
 
 /// The possible groups and the modes of the arguments of an invoke:
 /// explicit, then captured.
-pub open spec fn invoke_sets(ms: MState, clo: CVar, args: Seq<(Var, bool)>) -> Seq<(Set<Group>, bool)> {
+pub open spec fn invoke_sets(ms: MState, clo: CVar, args: Seq<(Var, bool)>) -> Seq<(ISet<Group>, bool)> {
     arg_sets(ms, args) + ms.clos[clo]
 }
 
 /// Rule 3 on sets: a mutable argument, with one of its possible groups,
 /// kills one of the groups of `gset`.
-pub open spec fn killed_m(gs: Seq<(Set<Group>, bool)>, gset: Set<Group>) -> bool {
+pub open spec fn killed_m(gs: Seq<(ISet<Group>, bool)>, gset: ISet<Group>) -> bool {
     exists|k: int, m: Group, g: Group|
         #![trigger gs[k], strict_child(g, m)]
         0 <= k < gs.len() && gs[k].1 && gs[k].0.contains(m) && gset.contains(g) && strict_child(g, m)
 }
 
+/// The variables of the explicit arguments of a call: the first items of
+/// its argument list.
+pub open spec fn arg_vars(args: Seq<(Var, bool)>) -> Seq<Var> {
+    Seq::new(args.len(), |k: int| args[k].0)
+}
+
+/// Item `k` of the argument list is the explicit argument `own` itself.
+pub open spec fn is_own(vs: Seq<Var>, own: Option<Var>, k: int) -> bool {
+    k < vs.len() && own == Some(vs[k])
+}
+
+/// Rule 3 on sets for the reference `own` (`None`: no reference, such as a
+/// captured group of a closure value): a mutable argument that is not
+/// `own` itself, with one of its possible groups, kills one of the groups
+/// of `gset`. `vs` are the variables of the explicit arguments. In a run
+/// an argument `own` has the group of `own`, and no group is a strict
+/// child group of itself, so it does not count (rule 4 of W0301).
+pub open spec fn killed_mo(gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>, own: Option<Var>, gset: ISet<Group>) -> bool {
+    exists|k: int, m: Group, g: Group|
+        #![trigger gs[k], strict_child(g, m)]
+        0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && gset.contains(g)
+            && strict_child(g, m)
+}
+
+/// A group is in the image of a set exactly when some group of the set
+/// gives it.
+pub proof fn lemma_imap_contains(s: ISet<Group>, f: spec_fn(Group) -> Group, b: Group)
+    ensures
+        s.map(f).contains(b) <==> exists|a: Group| s.contains(a) && b == f(a),
+{
+    broadcast use vstd::iset::lemma_iset_new;
+}
+
+/// The groups at or below `g`: a wildcard set.
+pub open spec fn down_set(g: Group) -> ISet<Group> {
+    ISet::new(|h: Group| h.root == g.root && g.path.is_prefix_of(h.path))
+}
+
 /// The call kills one of the captured references of a closure value.
-pub open spec fn caps_killed_m(gs: Seq<(Set<Group>, bool)>, cg: Seq<(Set<Group>, bool)>) -> bool {
+pub open spec fn caps_killed_m(gs: Seq<(ISet<Group>, bool)>, cg: Seq<(ISet<Group>, bool)>) -> bool {
     exists|j: int| 0 <= j < cg.len() && killed_m(gs, #[trigger] cg[j].0)
 }
 
-/// The reference variables that survive a call with the argument sets `gs`.
-pub open spec fn survivors_m(ms: MState, gs: Seq<(Set<Group>, bool)>) -> Map<Var, Set<Group>> {
-    Map::new(ms.vars.dom().filter(|v: Var| !killed_m(gs, ms.vars[v])), |v: Var| ms.vars[v])
+/// The reference variables that survive a call with the argument sets `gs`
+/// and the explicit argument variables `vs`.
+pub open spec fn survivors_m(ms: MState, gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>) -> Map<Var, ISet<Group>> {
+    Map::new(ms.vars.dom().filter(|v: Var| !killed_mo(gs, vs, Some(v), ms.vars[v])), |v: Var| ms.vars[v])
 }
 
 /// The closure values that survive a call with the argument sets `gs`.
-pub open spec fn clos_survivors_m(ms: MState, gs: Seq<(Set<Group>, bool)>) -> Map<CVar, Seq<(Set<Group>, bool)>> {
+pub open spec fn clos_survivors_m(ms: MState, gs: Seq<(ISet<Group>, bool)>) -> Map<CVar, Seq<(ISet<Group>, bool)>> {
     Map::new(ms.clos.dom().filter(|c: CVar| !caps_killed_m(gs, ms.clos[c])), |c: CVar| ms.clos[c])
 }
 
 /// The anchor groups (`up` labels above) of the groups of `s`.
-pub open spec fn anchor_set(s: Set<Group>, up: nat) -> Set<Group> {
+pub open spec fn anchor_set(s: ISet<Group>, up: nat) -> ISet<Group> {
     s.map(|h: Group| anchor_group(h, up))
 }
 
 /// The possible groups and the modes of the arguments of a call with
 /// closure arguments: explicit, then the captured sets of each closure value.
-pub open spec fn hcall_sets(ms: MState, args: Seq<(Var, bool)>, cs: Seq<CVar>) -> Seq<(Set<Group>, bool)> {
+pub open spec fn hcall_sets(ms: MState, args: Seq<(Var, bool)>, cs: Seq<CVar>) -> Seq<(ISet<Group>, bool)> {
     arg_sets(ms, args) + cat_clos(ms.clos, cs)
+}
+
+/// The reference of the argument of a returned reference, if it is an
+/// explicit argument.
+pub open spec fn ret_own(vs: Seq<Var>, r: Ret) -> Option<Var> {
+    if r.arg < vs.len() {
+        Some(vs[r.arg as int])
+    } else {
+        None
+    }
 }
 
 /// A returned reference must come from an anchor that the call does not
 /// kill, for each possible group of the argument. Each possible group of
-/// the argument has `up` labels or more.
-pub open spec fn ret_ok_m(gs: Seq<(Set<Group>, bool)>, ret: Option<Ret>) -> bool {
+/// the argument has `up` labels or more. The argument itself does not
+/// count: in a run it has the group of the argument, and the anchor is at
+/// or above that group.
+pub open spec fn ret_ok_m(gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>, ret: Option<Ret>) -> bool {
     match ret {
         None => true,
         Some(r) => {
             &&& r.arg < gs.len()
             &&& forall|g: Group| #[trigger] gs[r.arg as int].0.contains(g) ==> r.up <= g.path.len()
-            &&& !killed_m(gs, anchor_set(gs[r.arg as int].0, r.up))
+            &&& !killed_mo(gs, vs, ret_own(vs, r), anchor_set(gs[r.arg as int].0, r.up))
         },
     }
 }
 
-/// The B1m state after a call with the argument sets `gs`.
-pub open spec fn post_call_m(ms: MState, gs: Seq<(Set<Group>, bool)>, ret: Option<Ret>) -> MState {
-    let ms1 = MState { vars: survivors_m(ms, gs), clos: clos_survivors_m(ms, gs), ..ms };
+/// The B1m state after a call with the argument sets `gs` and the explicit
+/// argument variables `vs`.
+pub open spec fn post_call_m(ms: MState, gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>, ret: Option<Ret>) -> MState {
+    let ms1 = MState { vars: survivors_m(ms, gs, vs), clos: clos_survivors_m(ms, gs), ..ms };
     match ret {
         None => ms1,
         Some(r) => MState { vars: ms1.vars.insert(r.dst, ext_set(gs[r.arg as int].0, r.path)), ..ms1 },
@@ -196,14 +258,14 @@ pub open spec fn instr_ok_m(ms: MState, i: Instr) -> bool {
         Instr::Write { src, .. } => ms.vars.contains_key(src),
         Instr::Call { args, ret } => {
             &&& forall|k: int| 0 <= k < args.len() ==> ms.vars.contains_key(#[trigger] args[k].0)
-            &&& ret_ok_m(arg_sets(ms, args), ret)
+            &&& ret_ok_m(arg_sets(ms, args), arg_vars(args), ret)
         },
         Instr::MkClosure { caps, .. } => forall|k: int|
             0 <= k < caps.len() ==> ms.vars.contains_key(#[trigger] caps[k].0),
         Instr::Invoke { clo, args, ret, .. } => {
             &&& ms.clos.contains_key(clo)
             &&& forall|k: int| 0 <= k < args.len() ==> ms.vars.contains_key(#[trigger] args[k].0)
-            &&& ret_ok_m(invoke_sets(ms, clo, args), ret)
+            &&& ret_ok_m(invoke_sets(ms, clo, args), arg_vars(args), ret)
         },
         Instr::Alloc { x } => !ms.locals.contains(x),
         Instr::Free { x } => ms.locals.contains(x),
@@ -211,7 +273,7 @@ pub open spec fn instr_ok_m(ms: MState, i: Instr) -> bool {
         Instr::CallClo { args, clos, ret } => {
             &&& forall|k: int| 0 <= k < args.len() ==> ms.vars.contains_key(#[trigger] args[k].0)
             &&& forall|j: int| 0 <= j < clos.len() ==> ms.clos.contains_key(#[trigger] clos[j])
-            &&& ret_ok_m(hcall_sets(ms, args, clos), ret)
+            &&& ret_ok_m(hcall_sets(ms, args, clos), arg_vars(args), ret)
         },
         Instr::BorrowPath { x, .. } => ms.locals.contains(x),
     }
@@ -220,7 +282,7 @@ pub open spec fn instr_ok_m(ms: MState, i: Instr) -> bool {
 /// The B1m state after instruction `i`.
 pub open spec fn post_m(ms: MState, i: Instr) -> MState {
     match i {
-        Instr::Borrow { dst, x } => MState { vars: ms.vars.insert(dst, set![root_group(x)]), ..ms },
+        Instr::Borrow { dst, x } => MState { vars: ms.vars.insert(dst, iset![root_group(x)]), ..ms },
         Instr::Child { dst, src, label } => MState {
             vars: ms.vars.insert(dst, child_set(ms.vars[src], label)),
             ..ms
@@ -235,11 +297,12 @@ pub open spec fn post_m(ms: MState, i: Instr) -> MState {
         },
         Instr::Read { .. } => ms,
         Instr::Write { .. } => ms,
-        Instr::Call { args, ret } => post_call_m(ms, arg_sets(ms, args), ret),
+        Instr::Call { args, ret } => post_call_m(ms, arg_sets(ms, args), arg_vars(args), ret),
         Instr::MkClosure { clo, caps } => MState { clos: ms.clos.insert(clo, arg_sets(ms, caps)), ..ms },
         Instr::Invoke { clo, args, ret, once } => post_call_m(
             consume_m(ms, clo, once),
             invoke_sets(ms, clo, args),
+            arg_vars(args),
             ret,
         ),
         Instr::Alloc { x } => MState { locals: ms.locals.insert(x), ..ms },
@@ -252,9 +315,9 @@ pub open spec fn post_m(ms: MState, i: Instr) -> MState {
             },
             ..ms
         },
-        Instr::CallClo { args, clos, ret } => post_call_m(ms, hcall_sets(ms, args, clos), ret),
+        Instr::CallClo { args, clos, ret } => post_call_m(ms, hcall_sets(ms, args, clos), arg_vars(args), ret),
         Instr::BorrowPath { dst, x, path } => MState {
-            vars: ms.vars.insert(dst, set![Group { root: x, path }]),
+            vars: ms.vars.insert(dst, iset![Group { root: x, path }]),
             ..ms
         },
     }
@@ -303,7 +366,7 @@ pub proof fn lemma_sel_sub(ss: SState, a: MState, b: MState)
 }
 
 /// B1 rule 3 on selected groups is B1m rule 3 on the sets.
-pub proof fn lemma_killed_sel(gs: Seq<(Group, bool)>, gsm: Seq<(Set<Group>, bool)>, gset: Set<Group>, g: Group)
+pub proof fn lemma_killed_sel(gs: Seq<(Group, bool)>, gsm: Seq<(ISet<Group>, bool)>, gset: ISet<Group>, g: Group)
     requires
         sel_seq(gs, gsm),
         gset.contains(g),
@@ -315,6 +378,114 @@ pub proof fn lemma_killed_sel(gs: Seq<(Group, bool)>, gsm: Seq<(Set<Group>, bool
     assert(gsm[k].0.contains(gs[k].0) && gsm[k].1 == gs[k].1);
     let m = gs[k].0;
     assert(0 <= k < gsm.len() && gsm[k].1 && gsm[k].0.contains(m) && gset.contains(g) && strict_child(g, m));
+}
+
+/// B1 rule 3 on selected groups is B1m rule 3 on the sets for the
+/// reference `own`, if no argument that is `own` itself kills `g`.
+pub proof fn lemma_killed_sel_o(
+    gs: Seq<(Group, bool)>,
+    gsm: Seq<(ISet<Group>, bool)>,
+    vs: Seq<Var>,
+    own: Option<Var>,
+    gset: ISet<Group>,
+    g: Group,
+)
+    requires
+        sel_seq(gs, gsm),
+        gset.contains(g),
+        killed(gs, g),
+        forall|k: int| 0 <= k < gs.len() && #[trigger] is_own(vs, own, k) ==> !strict_child(g, gs[k].0),
+    ensures
+        killed_mo(gsm, vs, own, gset),
+{
+    let k = choose|k: int| 0 <= k < gs.len() && gs[k].1 && #[trigger] strict_child(g, gs[k].0);
+    assert(!is_own(vs, own, k));
+    assert(gsm[k].0.contains(gs[k].0) && gsm[k].1 == gs[k].1);
+    let m = gs[k].0;
+    assert(0 <= k < gsm.len() && gsm[k].1 && !is_own(vs, own, k) && gsm[k].0.contains(m) && gset.contains(g)
+        && strict_child(g, m));
+}
+
+/// A rule 3 kill without the arguments of `own` is a rule 3 kill.
+pub proof fn lemma_killed_mo_m(gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>, own: Option<Var>, gset: ISet<Group>)
+    requires
+        killed_mo(gs, vs, own, gset),
+    ensures
+        killed_m(gs, gset),
+{
+    let (k, m, g) = choose|k: int, m: Group, g: Group|
+        #![trigger gs[k], strict_child(g, m)]
+        0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && gset.contains(g)
+            && strict_child(g, m);
+    assert(0 <= k < gs.len() && gs[k].1 && gs[k].0.contains(m) && gset.contains(g) && strict_child(g, m));
+}
+
+/// **Kill by overlap.** Rule 3 kills the wildcard set of `p` exactly when
+/// a mutable argument has a possible group `m` such that one of `m` and
+/// `p` is at or below the other (the same root, and one path is a prefix
+/// of the other).
+pub proof fn lemma_killed_down(gs: Seq<(ISet<Group>, bool)>, vs: Seq<Var>, own: Option<Var>, p: Group)
+    ensures
+        killed_mo(gs, vs, own, down_set(p)) <==> exists|k: int, m: Group|
+            #![trigger gs[k].0.contains(m)]
+            0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && m.root == p.root && (
+            m.path.is_prefix_of(p.path) || p.path.is_prefix_of(m.path)),
+{
+    if killed_mo(gs, vs, own, down_set(p)) {
+        let (k, m, g) = choose|k: int, m: Group, g: Group|
+            #![trigger gs[k], strict_child(g, m)]
+            0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && down_set(p).contains(g)
+                && strict_child(g, m);
+        // `m` and `p` are both prefixes of the path of `g`.
+        if m.path.len() <= p.path.len() {
+            assert forall|i: int| 0 <= i < m.path.len() implies m.path[i] == p.path[i] by {
+                assert(g.path.subrange(0, m.path.len() as int)[i] == m.path[i]);
+                assert(p.path.is_prefix_of(g.path));
+                assert(g.path[i] == p.path[i]);
+            }
+            assert(m.path.is_prefix_of(p.path));
+        } else {
+            assert forall|i: int| 0 <= i < p.path.len() implies p.path[i] == m.path[i] by {
+                assert(g.path.subrange(0, m.path.len() as int)[i] == m.path[i]);
+                assert(g.path[i] == p.path[i]);
+            }
+            assert(p.path.is_prefix_of(m.path));
+        }
+    }
+    if exists|k: int, m: Group|
+        #![trigger gs[k].0.contains(m)]
+        0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && m.root == p.root && (
+        m.path.is_prefix_of(p.path) || p.path.is_prefix_of(m.path)) {
+        let (k, m) = choose|k: int, m: Group|
+            #![trigger gs[k].0.contains(m)]
+            0 <= k < gs.len() && gs[k].1 && !is_own(vs, own, k) && gs[k].0.contains(m) && m.root == p.root && (
+            m.path.is_prefix_of(p.path) || p.path.is_prefix_of(m.path));
+        // A group below both: the longer path, with one more label.
+        let long = if m.path.len() <= p.path.len() { p.path } else { m.path };
+        let g = Group { root: p.root, path: long.push(0) };
+        assert(g.path.subrange(0, m.path.len() as int) =~= m.path) by {
+            assert forall|i: int| 0 <= i < m.path.len() implies g.path[i] == m.path[i] by {
+                if m.path.len() > p.path.len() {
+                } else {
+                    assert(m.path.is_prefix_of(p.path) || m.path.len() == p.path.len());
+                    if p.path.is_prefix_of(m.path) {
+                        assert(m.path.len() == p.path.len());
+                        assert(p.path[i] == m.path[i]);
+                    }
+                }
+            }
+        }
+        assert(p.path.is_prefix_of(g.path)) by {
+            assert forall|i: int| 0 <= i < p.path.len() implies p.path[i] == g.path[i] by {
+                if m.path.len() > p.path.len() {
+                    assert(p.path.is_prefix_of(m.path) || m.path.is_prefix_of(p.path));
+                    assert(p.path.is_prefix_of(m.path));
+                }
+            }
+        }
+        assert(down_set(p).contains(g));
+        assert(strict_child(g, m));
+    }
 }
 
 /// The argument groups of a call select its argument sets.
@@ -340,9 +511,9 @@ pub proof fn lemma_sel_args(ss: SState, ms: MState, args: Seq<(Var, bool)>)
 /// The selection of two sequences gives the selection of their concatenation.
 pub proof fn lemma_sel_seq_concat(
     a: Seq<(Group, bool)>,
-    am: Seq<(Set<Group>, bool)>,
+    am: Seq<(ISet<Group>, bool)>,
     b: Seq<(Group, bool)>,
-    bm: Seq<(Set<Group>, bool)>,
+    bm: Seq<(ISet<Group>, bool)>,
 )
     requires
         sel_seq(a, am),
@@ -397,27 +568,39 @@ pub proof fn lemma_sel_post_call(
     ss: SState,
     ms: MState,
     gs: Seq<(Group, bool)>,
-    gsm: Seq<(Set<Group>, bool)>,
+    gsm: Seq<(ISet<Group>, bool)>,
+    vs: Seq<Var>,
     ret: Option<Ret>,
 )
     requires
         sel(ss, ms),
         sel_seq(gs, gsm),
-        ret_ok_m(gsm, ret),
+        ret_ok_m(gsm, vs, ret),
+        forall|k: int| 0 <= k < vs.len() ==> k < gs.len() && gs[k].0 == ss.vars[#[trigger] vs[k]],
     ensures
         ret_ok(gs, ret),
-        sel(post_call(ss, gs, ret), post_call_m(ms, gsm, ret)),
+        sel(post_call(ss, gs, ret), post_call_m(ms, gsm, vs, ret)),
 {
     let p = post_call(ss, gs, ret);
-    let pm = post_call_m(ms, gsm, ret);
+    let pm = post_call_m(ms, gsm, vs, ret);
     if let Some(r) = ret {
         let g = gs[r.arg as int].0;
         assert(gsm[r.arg as int].0.contains(g));
         let a = anchor_group(g, r.up);
-        gsm[r.arg as int].0.lemma_map_contains(|h: Group| anchor_group(h, r.up), g);
+        lemma_imap_contains(gsm[r.arg as int].0, |h: Group| anchor_group(h, r.up), a);
         assert(anchor_set(gsm[r.arg as int].0, r.up).contains(a));
         if killed(gs, a) {
-            lemma_killed_sel(gs, gsm, anchor_set(gsm[r.arg as int].0, r.up), a);
+            // An argument that is the reference of the argument has the
+            // group `g`, and the anchor is not a strict child group of `g`.
+            assert forall|k: int| 0 <= k < gs.len() && #[trigger] is_own(vs, ret_own(vs, r), k) implies !strict_child(
+                a,
+                gs[k].0,
+            ) by {
+                assert(vs[k] == vs[r.arg as int]);
+                assert(gs[k].0 == ss.vars[vs[k]]);
+                assert(gs[r.arg as int].0 == ss.vars[vs[r.arg as int]]);
+            }
+            lemma_killed_sel_o(gs, gsm, vs, ret_own(vs, r), anchor_set(gsm[r.arg as int].0, r.up), a);
         }
     }
     assert forall|v: Var| #[trigger] pm.vars.contains_key(v) implies p.vars.contains_key(v) && pm.vars[v].contains(
@@ -432,14 +615,21 @@ pub proof fn lemma_sel_post_call(
             let h = gs[r.arg as int].0;
             assert(gsm[r.arg as int].0.contains(h));
             assert(p.vars[v] == Group { root: h.root, path: h.path + r.path });
-            gsm[r.arg as int].0.lemma_map_contains(|h: Group| Group { root: h.root, path: h.path + r.path }, p.vars[v]);
+            lemma_imap_contains(gsm[r.arg as int].0, |h: Group| Group { root: h.root, path: h.path + r.path }, p.vars[v]);
             assert(ext_set(gsm[r.arg as int].0, r.path).contains(p.vars[v]));
         } else {
-            assert(survivors_m(ms, gsm).contains_key(v));
+            assert(survivors_m(ms, gsm, vs).contains_key(v));
             assert(ms.vars.contains_key(v));
-            assert(!killed_m(gsm, ms.vars[v]));
+            assert(!killed_mo(gsm, vs, Some(v), ms.vars[v]));
             if killed(gs, ss.vars[v]) {
-                lemma_killed_sel(gs, gsm, ms.vars[v], ss.vars[v]);
+                // An argument that is `v` itself has the group of `v`.
+                assert forall|k: int| 0 <= k < gs.len() && #[trigger] is_own(vs, Some(v), k) implies !strict_child(
+                    ss.vars[v],
+                    gs[k].0,
+                ) by {
+                    assert(gs[k].0 == ss.vars[vs[k]]);
+                }
+                lemma_killed_sel_o(gs, gsm, vs, Some(v), ms.vars[v], ss.vars[v]);
             }
             assert(survivors(ss, gs).contains_key(v));
         }
@@ -459,6 +649,20 @@ pub proof fn lemma_sel_post_call(
             assert(caps_killed_m(gsm, ms.clos[c]));
         }
         assert(clos_survivors(ss, gs).contains_key(c));
+    }
+}
+
+/// The explicit arguments come first: their groups are the groups of
+/// their variables.
+pub proof fn lemma_vars_prefix(ss: SState, args: Seq<(Var, bool)>, rest: Seq<(Group, bool)>)
+    ensures
+        forall|k: int|
+            0 <= k < arg_vars(args).len() ==> k < (arg_groups(ss, args) + rest).len() && (arg_groups(ss, args)
+                + rest)[k].0 == ss.vars[#[trigger] arg_vars(args)[k]],
+{
+    assert forall|k: int| 0 <= k < arg_vars(args).len() implies k < (arg_groups(ss, args) + rest).len() && (
+    arg_groups(ss, args) + rest)[k].0 == ss.vars[#[trigger] arg_vars(args)[k]] by {
+        assert((arg_groups(ss, args) + rest)[k] == arg_groups(ss, args)[k]);
     }
 }
 
@@ -494,7 +698,7 @@ pub proof fn lemma_sel_post(ss: SState, ms: MState, i: Instr)
                 } else {
                     let h = ss.vars[src];
                     assert(ms.vars[src].contains(h));
-                    ms.vars[src].lemma_map_contains(|h: Group| Group { root: h.root, path: h.path.push(label) }, p.vars[v]);
+                    lemma_imap_contains(ms.vars[src], |h: Group| Group { root: h.root, path: h.path.push(label) }, p.vars[v]);
                     assert(child_set(ms.vars[src], label).contains(p.vars[v]));
                 }
             }
@@ -514,7 +718,7 @@ pub proof fn lemma_sel_post(ss: SState, ms: MState, i: Instr)
         Instr::Write { .. } => {},
         Instr::Call { args, ret } => {
             lemma_sel_args(ss, ms, args);
-            lemma_sel_post_call(ss, ms, arg_groups(ss, args), arg_sets(ms, args), ret);
+            lemma_sel_post_call(ss, ms, arg_groups(ss, args), arg_sets(ms, args), arg_vars(args), ret);
         },
         Instr::MkClosure { clo, caps } => {
             lemma_sel_args(ss, ms, caps);
@@ -540,7 +744,8 @@ pub proof fn lemma_sel_post(ss: SState, ms: MState, i: Instr)
                 assert(ms.clos.contains_key(c));
             }
             assert(sel(cs, cm));
-            lemma_sel_post_call(cs, cm, invoke_groups(ss, clo, args), invoke_sets(ms, clo, args), ret);
+            lemma_vars_prefix(ss, args, ss.clos[clo]);
+            lemma_sel_post_call(cs, cm, invoke_groups(ss, clo, args), invoke_sets(ms, clo, args), arg_vars(args), ret);
         },
         Instr::Alloc { x } => {},
         Instr::CopyClo { cdst, csrc } => {
@@ -559,7 +764,8 @@ pub proof fn lemma_sel_post(ss: SState, ms: MState, i: Instr)
             lemma_sel_args(ss, ms, args);
             lemma_sel_cat_clos(ss, ms, clos);
             lemma_sel_seq_concat(arg_groups(ss, args), arg_sets(ms, args), cat_clos(ss.clos, clos), cat_clos(ms.clos, clos));
-            lemma_sel_post_call(ss, ms, hcall_groups(ss, args, clos), hcall_sets(ms, args, clos), ret);
+            lemma_vars_prefix(ss, args, cat_clos(ss.clos, clos));
+            lemma_sel_post_call(ss, ms, hcall_groups(ss, args, clos), hcall_sets(ms, args, clos), arg_vars(args), ret);
         },
         Instr::BorrowPath { dst, x, path } => {
             assert forall|v: Var| #[trigger] pm.vars.contains_key(v) implies p.vars.contains_key(v) && pm.vars[v].contains(
@@ -676,10 +882,10 @@ pub proof fn cfg_soundness_m(
 pub open spec fn lift(ss: SState) -> MState {
     MState {
         locals: ss.locals,
-        vars: Map::new(ss.vars.dom(), |v: Var| set![ss.vars[v]]),
+        vars: Map::new(ss.vars.dom(), |v: Var| iset![ss.vars[v]]),
         clos: Map::new(
             ss.clos.dom(),
-            |c: CVar| Seq::new(ss.clos[c].len(), |j: int| (set![ss.clos[c][j].0], ss.clos[c][j].1)),
+            |c: CVar| Seq::new(ss.clos[c].len(), |j: int| (iset![ss.clos[c][j].0], ss.clos[c][j].1)),
         ),
     }
 }
