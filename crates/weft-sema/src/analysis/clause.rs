@@ -2127,9 +2127,98 @@ thread_local! {
     static PENDING: std::cell::RefCell<Vec<(HandlerId, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The emit of the body whose notes [`NoteLog`] gives to it: a body has
+/// no full facts if the emit of its component notes a construct
+/// (`crate::factgen::components_split`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Noted {
+    /// A construct with no full facts ([`note_pending`]): its reason.
+    Construct(String),
+    /// A run outside a handler ([`note_pending_escape`]).
+    Escape(HandlerId),
+}
+
+/// The notes of a [`NoteLog`]: each note with the entry body of the emit
+/// that made it (`None`: no emit ran).
+pub type LoggedNotes = Vec<(Option<usize>, Noted)>;
+
+thread_local! {
+    /// The entry body (its index in `Analysis::bodies`) of the emit that
+    /// runs now (`crate::factgen::emit_parts`), if one runs.
+    static EMITTING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The notes of [`note_pending`] and [`note_pending_escape`] with the
+    /// body of the emit that made them (`None`: no emit ran), while a
+    /// [`NoteLog`] is live.
+    static NOTE_LOG: std::cell::RefCell<Option<LoggedNotes>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A log of the notes with the body of each one.
+///
+/// While a value of this type is live, each note of [`note_pending`] and
+/// [`note_pending_escape`] goes into a log with the entry body of the emit
+/// that made it ([`EmitOf`]). The log keeps a note that the sinks already
+/// have, so each body has all its notes.
+#[derive(Debug)]
+pub struct NoteLog {
+    old: Option<LoggedNotes>,
+}
+
+impl NoteLog {
+    /// Starts an empty log.
+    pub fn enter() -> Self {
+        let old = NOTE_LOG.with(|l| l.replace(Some(Vec::new())));
+        Self { old }
+    }
+
+    /// The notes of the log until now, in their order.
+    pub fn notes(&self) -> LoggedNotes {
+        NOTE_LOG.with(|l| l.borrow().clone().unwrap_or_default())
+    }
+}
+
+impl Drop for NoteLog {
+    fn drop(&mut self) {
+        let old = self.old.take();
+        NOTE_LOG.with(|l| l.replace(old));
+    }
+}
+
+/// While a value of this type is live, the emit of the entry body of a
+/// component runs ([`NoteLog`]).
+#[derive(Debug)]
+pub struct EmitOf {
+    old: Option<usize>,
+}
+
+impl EmitOf {
+    /// Starts the emit of the entry body with index `index`.
+    pub fn enter(index: usize) -> Self {
+        let old = EMITTING.with(|e| e.replace(Some(index)));
+        Self { old }
+    }
+}
+
+impl Drop for EmitOf {
+    fn drop(&mut self) {
+        EMITTING.with(|e| e.set(self.old));
+    }
+}
+
+/// Puts note `n` into the log of a live [`NoteLog`].
+fn log_note(n: Noted) {
+    let at = EMITTING.with(std::cell::Cell::get);
+    NOTE_LOG.with(|l| {
+        if let Some(v) = l.borrow_mut().as_mut() {
+            v.push((at, n));
+        }
+    });
+}
+
 /// Notes a run outside handler `h` (stage R0g, [`take_pending_escapes`]).
 /// With `task`, a W0314 rejects the program too.
 pub fn note_pending_escape(h: HandlerId, task: bool) {
+    log_note(Noted::Escape(h));
     PENDING.with(|p| {
         let mut p = p.borrow_mut();
         if !p.contains(&(h, task)) {
@@ -2278,6 +2367,13 @@ thread_local! {
 /// Notes a construct that the facts do not model (stage R0g): the program
 /// is in scope only if the `ir` pipeline rejects it.
 pub fn note_pending(u: crate::factgen::Unsupported) {
+    log_note(Noted::Construct(u.reason.clone()));
+    restore_pending(u);
+}
+
+/// Puts back a note that a reader took from the sink of [`note_pending`].
+/// The log of a [`NoteLog`] has it already, so it does not get it again.
+pub fn restore_pending(u: crate::factgen::Unsupported) {
     UNMODELED.with(|p| {
         let mut p = p.borrow_mut();
         if !p.contains(&u) {

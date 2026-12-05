@@ -374,7 +374,7 @@ fn verdicts(
         return Vec::new();
     }
     let built = weft_sema::irbuild::build(&c.analysis);
-    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let (prog, comps) = weft_sema::factgen::full_components(&c.analysis, built);
     let Ok(comps) = comps else {
         return Vec::new();
     };
@@ -513,18 +513,18 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     if std::env::var("EFF_FILE").is_err() {
         // The ratchet: raise these numbers when the coverage grows.
         assert!(
-            inside >= 4946,
+            inside >= 5242,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 4758,
+            accepted >= 5048,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 127,
+            rejected >= 132,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [371, 4758, 371, 95, 4, 19];
+        let floors = [386, 5048, 386, 101, 4, 19];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
