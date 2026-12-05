@@ -11,6 +11,18 @@
 //!   reads a freed allocation.
 //! * A run of the accepted program meets every hypothesis of
 //!   `cfg_soundness_m`, so the theorem applies to it.
+//!
+//! Wildcard sets and the own argument (`down_set`, `killed_mo`):
+//!
+//! * A mutable argument below the base of a wildcard reference kills it
+//!   (kill by overlap), but it does not kill a reference to the base group
+//!   only (`example_overlap_kills`).
+//! * A call with the wildcard reference itself as its mutable argument does
+//!   not kill it, but the rule without the own argument does
+//!   (`example_own_keeps`).
+//! * The result of a call in the `in` form on a wildcard argument keeps its
+//!   anchor, but the anchor rule without the own argument kills it
+//!   (`example_own_anchor`).
 
 use vstd::prelude::*;
 use crate::model::*;
@@ -67,8 +79,8 @@ pub open spec fn m_none() -> MState {
 }
 
 /// The two possible groups of `r` after the join.
-pub open spec fn both() -> Set<Group> {
-    set![root_group(0), root_group(1)]
+pub open spec fn both() -> ISet<Group> {
+    iset![root_group(0), root_group(1)]
 }
 
 /// The B1m annotation of `join_cfg`: `r` with the groups `a` and `b` after the join.
@@ -81,8 +93,8 @@ proof fn lemma_lift_jss0()
     ensures
         lift(jss0()) == m_none(),
 {
-    assert(lift(jss0()).vars =~= Map::<Var, Set<Group>>::empty());
-    assert(lift(jss0()).clos =~= Map::<CVar, Seq<(Set<Group>, bool)>>::empty());
+    assert(lift(jss0()).vars =~= Map::<Var, ISet<Group>>::empty());
+    assert(lift(jss0()).clos =~= Map::<CVar, Seq<(ISet<Group>, bool)>>::empty());
 }
 
 /// B1m accepts `join_cfg`.
@@ -100,15 +112,15 @@ pub proof fn example_join_ok_m()
     assert(sub_m(a[2], p0));
     let p1 = post_m(m_none(), Instr::Borrow { dst: 0, x: 0 });
     let p2 = post_m(m_none(), Instr::Borrow { dst: 0, x: 1 });
-    assert(p1.vars[0] =~= set![root_group(0)]);
-    assert(p2.vars[0] =~= set![root_group(1)]);
+    assert(p1.vars[0] =~= iset![root_group(0)]);
+    assert(p2.vars[0] =~= iset![root_group(1)]);
     assert(p1.vars[0].subset_of(both()));
     assert(p2.vars[0].subset_of(both()));
     assert(sub_m(a[3], p1));
     assert(sub_m(a[3], p2));
     assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_ok_m(a[n], c[n].instr) by {
         if n == 0 {
-            assert(ret_ok_m(arg_sets(a[0], Seq::empty()), None));
+            assert(ret_ok_m(arg_sets(a[0], Seq::empty()), Seq::empty(), None));
         }
     }
     assert forall|n: int, j: int| 0 <= n < c.len() && 0 <= j < c[n].succs.len() implies #[trigger] c[n].succs[j]
@@ -161,7 +173,7 @@ pub proof fn example_join_free_rejected_m(ms0: MState, ann: Seq<MState>)
         assert(c[3].succs[0] == 4);
         let p2 = post_m(ann[2], c[2].instr);
         assert(sub_m(ann[3], p2));
-        assert(p2.vars[0] == set![root_group(1)]);
+        assert(p2.vars[0] == iset![root_group(1)]);
         let p3 = post_m(ann[3], c[3].instr);
         assert(sub_m(ann[4], p3));
         assert(p3.vars.contains_key(0));
@@ -348,6 +360,115 @@ pub proof fn example_join_sound()
     }
     assert(is_cfg_trace(c, path, t));
     cfg_soundness_m(c, jss0(), lift(jss0()), join_ann(), path, t);
+}
+
+// ---------------------------------------------------------------------------
+// Wildcard sets and the own argument
+// ---------------------------------------------------------------------------
+
+/// The group of local 0 with the path `p`.
+pub open spec fn g0(p: Seq<Label>) -> Group {
+    Group { root: 0, path: p }
+}
+
+/// A mutable argument with the group `[3]` kills the wildcard set of `[]`
+/// (the group `[3, 0]` is below both), but not the set with the group `[]`
+/// only.
+pub proof fn example_overlap_kills()
+    ensures
+        killed_mo(seq![(iset![g0(seq![3nat])], true)], seq![1nat], Some(0nat), down_set(g0(Seq::empty()))),
+        !killed_mo(seq![(iset![g0(seq![3nat])], true)], seq![1nat], Some(0nat), iset![g0(Seq::empty())]),
+{
+    let gs = seq![(iset![g0(seq![3nat])], true)];
+    let vs = seq![1nat];
+    let m = g0(seq![3nat]);
+    assert(gs[0].0.contains(m));
+    assert(!is_own(vs, Some(0nat), 0));
+    assert(Seq::<Label>::empty().is_prefix_of(m.path));
+    lemma_killed_down(gs, vs, Some(0nat), g0(Seq::empty()));
+    if killed_mo(gs, vs, Some(0nat), iset![g0(Seq::empty())]) {
+        let (k, m2, g) = choose|k: int, m2: Group, g: Group|
+            #![trigger gs[k], strict_child(g, m2)]
+            0 <= k < gs.len() && gs[k].1 && !is_own(vs, Some(0nat), k) && gs[k].0.contains(m2) && iset![
+                g0(Seq::empty()),
+            ].contains(g) && strict_child(g, m2);
+        assert(m2 == m);
+        assert(g == g0(Seq::empty()));
+    }
+}
+
+/// A call with the wildcard reference `r` (0) as its only mutable argument
+/// keeps `r`: the own argument does not count. Without that rule, the call
+/// kills `r` (each group below `[1]` is a strict child group of another).
+pub proof fn example_own_keeps()
+    ensures
+        !killed_mo(seq![(down_set(g0(seq![1nat])), true)], seq![0nat], Some(0nat), down_set(g0(seq![1nat]))),
+        killed_m(seq![(down_set(g0(seq![1nat])), true)], down_set(g0(seq![1nat]))),
+{
+    let d = down_set(g0(seq![1nat]));
+    let gs = seq![(d, true)];
+    let vs = seq![0nat];
+    assert(is_own(vs, Some(0nat), 0));
+    let m = g0(seq![1nat]);
+    let g = g0(seq![1nat, 2nat]);
+    broadcast use vstd::iset::lemma_iset_new;
+    assert(m.path.is_prefix_of(m.path));
+    assert(m.path.is_prefix_of(g.path)) by {
+        assert(g.path.subrange(0, 1) =~= m.path);
+    }
+    assert(d.contains(m));
+    assert(d.contains(g));
+    assert(g.path.subrange(0, 1) =~= m.path);
+    assert(strict_child(g, m));
+    assert(gs[0].0.contains(m) && d.contains(g) && strict_child(g, m));
+}
+
+/// A call in the `in` form (`up` 1) on a wildcard argument below `[1]`
+/// keeps the anchor of its result: in a run the argument has one group,
+/// and its anchor is above it. Without the own rule the anchor of `[1, 2,
+/// 5]` (the group `[1, 2]`) is killed by the group `[1]` of the argument.
+pub proof fn example_own_anchor()
+    ensures
+        ret_ok_m(
+            seq![(down_set(g0(seq![1nat])), true)],
+            seq![0nat],
+            Some(Ret { dst: 1, arg: 0, path: Seq::empty(), up: 1 }),
+        ),
+        killed_m(seq![(down_set(g0(seq![1nat])), true)], anchor_set(down_set(g0(seq![1nat])), 1)),
+{
+    let d = down_set(g0(seq![1nat]));
+    let gs = seq![(d, true)];
+    let vs = seq![0nat];
+    let r = Ret { dst: 1, arg: 0, path: Seq::empty(), up: 1 };
+    broadcast use vstd::iset::lemma_iset_new;
+    assert forall|g: Group| #[trigger] gs[0].0.contains(g) implies 1 <= g.path.len() by {
+        assert(seq![1nat].is_prefix_of(g.path));
+    }
+    assert(ret_own(vs, r) == Some(0nat));
+    assert(!killed_mo(gs, vs, ret_own(vs, r), anchor_set(d, 1))) by {
+        if killed_mo(gs, vs, ret_own(vs, r), anchor_set(d, 1)) {
+            let (k, m, g) = choose|k: int, m: Group, g: Group|
+                #![trigger gs[k], strict_child(g, m)]
+                0 <= k < gs.len() && gs[k].1 && !is_own(vs, ret_own(vs, r), k) && gs[k].0.contains(m)
+                    && anchor_set(d, 1).contains(g) && strict_child(g, m);
+            assert(k == 0);
+            assert(is_own(vs, ret_own(vs, r), 0));
+        }
+    }
+    let m = g0(seq![1nat]);
+    let h = g0(seq![1nat, 2nat, 5nat]);
+    let a = g0(seq![1nat, 2nat]);
+    assert(m.path.is_prefix_of(m.path));
+    assert(h.path.subrange(0, 1) =~= m.path);
+    assert(m.path.is_prefix_of(h.path));
+    assert(d.contains(m));
+    assert(d.contains(h));
+    assert(h.path.subrange(0, 2) =~= a.path);
+    assert(anchor_group(h, 1) == a);
+    assert(anchor_set(d, 1).contains(a));
+    assert(a.path.subrange(0, 1) =~= m.path);
+    assert(strict_child(a, m));
+    assert(gs[0].0.contains(m) && anchor_set(d, 1).contains(a) && strict_child(a, m));
 }
 
 } // verus!

@@ -183,7 +183,9 @@ fn drop_a_bound_group(m: &mut EmbedBody) -> bool {
             _ => continue,
         };
         if let Some(gs) = m.groups.get_mut(dst) {
-            if gs.len() > 1 {
+            // A wildcard group can cover the dropped group: then the set
+            // still holds it.
+            if gs.len() > 1 && !gs.iter().any(|g| g.wild) {
                 let hit = gs
                     .iter()
                     .position(|g| needed.iter().any(|(r, p)| g.root == *r && g.path == *p));
@@ -213,6 +215,68 @@ fn eff_args(m: &EmbedBody, i: &EmbedInstr) -> Vec<(usize, bool)> {
         }
         _ => Vec::new(),
     }
+}
+
+/// The number of explicit arguments of a node: the first items of
+/// `eff_args`.
+fn explicit(i: &EmbedInstr) -> usize {
+    match i {
+        EmbedInstr::Call { args }
+        | EmbedInstr::CallRet { args, .. }
+        | EmbedInstr::Invoke { args, .. }
+        | EmbedInstr::CallClo { args, .. } => args.len(),
+        _ => 0,
+    }
+}
+
+/// Wildcard places: removes the invalidation of a reference with a
+/// wildcard group at the first call that invalidates it only by overlap. A
+/// mutable argument (not the reference itself) has a group at or below
+/// the base of a wildcard group of the reference, but no group strictly
+/// above a group of the reference.
+fn drop_an_overlap_gen(m: &mut EmbedBody) -> bool {
+    let strict = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root && a.path.len() < b.path.len() && b.path.starts_with(&a.path)
+    };
+    let overlap = |a: &EmbedGroup, b: &EmbedGroup| {
+        a.root == b.root
+            && if b.wild {
+                b.path.starts_with(&a.path) || a.path.starts_with(&b.path)
+            } else {
+                strict(a, b)
+            }
+    };
+    for n in 0..m.nodes.len() {
+        let instr = &m.nodes[n].instr;
+        if matches!(instr, EmbedInstr::Free { .. }) {
+            continue;
+        }
+        let args = eff_args(m, instr);
+        let nexp = explicit(instr);
+        let hit = m.nodes[n].gen.iter().position(|&v| {
+            let Some(gv) = m.groups.get(v) else {
+                return false;
+            };
+            if m.clos.get(v).is_some_and(Option::is_some) || !gv.iter().any(|g| g.wild) {
+                return false;
+            }
+            let by = |rule: &dyn Fn(&EmbedGroup, &EmbedGroup) -> bool| {
+                args.iter().enumerate().any(|(k, &(a, is_mut))| {
+                    is_mut
+                        && !(k < nexp && a == v)
+                        && m.groups
+                            .get(a)
+                            .is_some_and(|ga| ga.iter().any(|x| gv.iter().any(|y| rule(x, y))))
+                })
+            };
+            by(&overlap) && !by(&strict)
+        });
+        if let Some(i) = hit {
+            m.nodes[n].gen.remove(i);
+            return true;
+        }
+    }
+    false
 }
 
 /// B2+: removes the invalidation of a closure value at the first node
@@ -321,6 +385,9 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // B1m: the bodies in the fragment with a reference with more than one
     // group, and the dropped groups of a binding (made, caught).
     let (mut multi, mut dropped) = (0usize, (0usize, 0usize));
+    // Wildcard places: the bodies in the fragment with a wildcard group,
+    // and the dropped invalidations by overlap (made, caught).
+    let (mut wild, mut overlaps) = (0usize, (0usize, 0usize));
     for path in paths {
         if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
             continue;
@@ -375,6 +442,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 islands += usize::from(k > 0);
                 with_refs += usize::from(!m.groups.is_empty());
                 multi += usize::from(m.groups.iter().any(|g| g.len() > 1));
+                wild += usize::from(m.groups.iter().flatten().any(|g| g.wild));
                 with_ends += usize::from(
                     m.nodes
                         .iter()
@@ -439,6 +507,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     gens.1 += usize::from(!embed_errors(&m).is_empty());
                 }
                 let mut m = again();
+                if drop_an_overlap_gen(&mut m) {
+                    overlaps.0 += 1;
+                    overlaps.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
                 if drop_a_bound_group(&mut m) {
                     dropped.0 += 1;
                     dropped.1 += usize::from(!embed_errors(&m).is_empty());
@@ -461,6 +534,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
          {} dropped groups of a binding",
         dropped.1, dropped.0
     );
+    eprintln!(
+        "wildcard places: {wild} bodies with a wildcard group; mutations caught: {} of {} \
+         dropped invalidations by overlap",
+        overlaps.1, overlaps.0
+    );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
     }
@@ -475,6 +553,12 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         clo_gens.1, clo_gens.0, clo_uses.1, clo_uses.0
     );
     assert_eq!(bent.0, bent.1, "a bent path that the check does not see");
+    assert_eq!(
+        overlaps.0, overlaps.1,
+        "a dropped invalidation by overlap that the check does not see"
+    );
+    assert!(wild >= 37, "only {wild} bodies with a wildcard group");
+    assert!(overlaps.0 >= 3, "too few invalidations by overlap");
     assert_eq!(
         dropped.0, dropped.1,
         "a dropped group of a binding that the check does not see"
@@ -523,15 +607,56 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2369, "only {inside} components in the fragment");
+    assert!(inside >= 2391, "only {inside} components in the fragment");
     assert!(
-        islands >= 2186,
+        islands >= 2204,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2108,
+        with_refs >= 2145,
         "only {with_refs} components with references"
     );
+}
+
+/// Wildcard places (`docs/plan/core-ir.md`, "Borrowing model: wildcard
+/// places as built"): `cur` walks down the list, so its place is the
+/// wildcard place `head..` (some place at or below `head`). The mirror of
+/// `set_last` has a wildcard group, passes the check, and the checker
+/// accepts its facts. So `thm_ir_w0301_no_ub` covers the body.
+#[test]
+fn a_wildcard_place_is_in_the_fragment() {
+    let src = "struct Node { val: u64, next: Vec<Node> }
+
+fn set_last(head: &Node, x: u64) / mut(head..) {
+    let cur = head
+    while cur.next.len() > 0 {
+        cur = &cur.next[0]
+    }
+    cur.val = x
+    print(cur.val)
+}
+
+fn main() {}
+";
+    let c = check_source("wild.wf", src, Options::from_markers(src));
+    assert!(c.diags.is_empty(), "{:?}", c.diags);
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "set_last")
+        .expect("a component of `set_last`");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    assert_eq!(gen, spec_invalidated_at(&comp.facts));
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let m = ms[0]
+        .mirror
+        .as_ref()
+        .expect("`set_last` is in the fragment");
+    assert!(m.groups.iter().flatten().any(|g| g.wild), "{m:?}");
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    assert!(accepts(m));
 }
 
 /// The `in` form of ADR 0005 (`proofs/link/README.md`, the old gap of

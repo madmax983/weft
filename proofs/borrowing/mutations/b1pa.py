@@ -1,5 +1,5 @@
 # DESC: B1+: a `BorrowPath` gives the root group (`post` drops the path).
-# EXPECT: 334 verified, 4 errors
+# EXPECT: 342 verified, 4 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/model.rs",
