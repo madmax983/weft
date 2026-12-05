@@ -23,9 +23,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weft_check::check_source;
 use weft_facts::NodeId;
-use weft_sema::factgen::eff_embed::{eff_mirrors, EffMirror};
+use weft_sema::factgen::eff_embed::{eff_mirrors, w0504_rejects, EffMirror};
 use weft_sema::Options;
-use weft_verified::eff_embed::{eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig};
+use weft_verified::eff_embed::{
+    eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig, OpMode,
+};
 
 /// The effect with one `once` operation in a mirror.
 const EFF_ONCE: usize = 0;
@@ -329,9 +331,31 @@ fn add_a_cancel(m: &mut EffMirror) -> bool {
     false
 }
 
+/// A resume in a clause of `fail` (a type pass that misses W0504): the
+/// first node of a clause body of `fail` becomes a `resume`, with `k` (the
+/// state at the entry of a clause). Only the rule of W0504 breaks.
+fn add_a_resume_of_fail(m: &mut EffMirror) -> bool {
+    let b = body(m);
+    if b.sig.kmode != Some(OpMode::Fail) {
+        return false;
+    }
+    let Some(first) = b.nodes.first_mut() else {
+        return false;
+    };
+    if matches!(first.instr, EffInstr::Return)
+        || matches!(&first.instr, EffInstr::Call { moves, .. } if !moves.is_empty())
+        || first.ann.lin.iter().any(Option::is_some)
+    {
+        return false;
+    }
+    first.instr = EffInstr::Resume;
+    first.ann.k = true;
+    true
+}
+
 /// The mutations, by name.
 type Mutation = fn(&mut EffMirror) -> bool;
-const MUTATIONS: [(&str, Mutation); 7] = [
+const MUTATIONS: [(&str, Mutation); 8] = [
     ("drop a consume", drop_a_consume),
     ("add a false resume", add_a_false_resume),
     ("forget a live value", forget_a_live_value),
@@ -342,6 +366,7 @@ const MUTATIONS: [(&str, Mutation); 7] = [
         "drop an on abort in a handled body",
         drop_an_on_abort_in_a_handled_body,
     ),
+    ("add a resume in a clause of fail", add_a_resume_of_fail),
 ];
 
 /// The corpus programs in scope of the `ir` pipeline.
@@ -407,7 +432,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 7]>,
+    mut mutate: Option<&mut [(usize, usize); 8]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -427,7 +452,7 @@ fn verdicts(
     for comp in &comps {
         let fname = comp.facts.name.clone();
         let bad = effect_violations(&comp.facts);
-        let ms = match eff_mirrors(&prog.program, comp) {
+        let ms = match eff_mirrors(&prog.program, &prog.tys, comp) {
             Err(why) => {
                 if std::env::var("EFF_DUMP").is_ok() {
                     eprintln!(
@@ -460,7 +485,11 @@ fn verdicts(
                 }
                 Ok(m) => m,
             };
-            let rejected = one.nodes.iter().any(|p| bad.contains(p));
+            // W0504 is an error of the type pass: a clause of `fail` that
+            // resumes.
+            let fail = m.prog.blocks[m.block].sig.kmode == Some(OpMode::Fail)
+                && w0504_rejects(&prog.program, one.body, &c.diags);
+            let rejected = fail || one.nodes.iter().any(|p| bad.contains(p));
             let res = eff_check(&m.prog);
             if mutate.is_some() && !rejected && res.is_ok() && !m.handled.is_empty() {
                 HANDLED.fetch_add(1, Ordering::Relaxed);
@@ -491,7 +520,7 @@ fn verdicts(
             if v == Verdict::Accepted {
                 if let Some(counts) = mutate.as_deref_mut() {
                     for (i, (_, mutation)) in MUTATIONS.iter().enumerate() {
-                        let mut again = eff_mirrors(&prog.program, comp)
+                        let mut again = eff_mirrors(&prog.program, &prog.tys, comp)
                             .expect("the mirrors are the same")
                             .swap_remove(k)
                             .mirror
@@ -515,7 +544,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let (mut all, mut accepted, mut rejected, mut checker_only) = (0usize, 0usize, 0usize, 0usize);
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
-    let mut counts = [(0usize, 0usize); 7];
+    let mut counts = [(0usize, 0usize); 8];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -571,19 +600,22 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     }
     if std::env::var("EFF_FILE").is_err() {
         // The ratchet: raise these numbers when the coverage grows.
+        // The W0504 mode (a clause of `fail` has no continuation) moved the
+        // four clauses of `fail` that resume (program 121) from "accepted" to
+        // "rejected by both".
         assert!(
             inside >= 5309,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5105,
+            accepted >= 5101,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 142,
+            rejected >= 146,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [391, 5105, 391, 101, 4, 21, 1];
+        let floors = [391, 5101, 391, 101, 4, 21, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
@@ -725,7 +757,7 @@ fn stopped_aborts_are_in_the_fragment() {
         .into_iter()
         .find(|c| c.facts.name == "undo_caught")
         .expect("`undo_caught` has a component");
-    let m = eff_mirrors(&prog.program, &comp)
+    let m = eff_mirrors(&prog.program, &prog.tys, &comp)
         .expect("the mirrors exist")
         .swap_remove(0)
         .mirror

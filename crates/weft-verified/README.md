@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 513 verified, 0 errors
+verification results:: 518 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 513.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -34,7 +34,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
-| `eff_embed` | 42 (track P stage L4; 41 before the moves into a `handle`) |
+| `eff_embed` | 47 (track P stage L4; 41 before the moves into a `handle`, 42 before the mode `fail`: `resume_allowed` and `rejected_uses` decide W0504, the type pass calls `rejected_uses`) |
 | `eff_rows` | 11 (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803 with exact postconditions; `weft_check::rules` calls `row_outside` and `started_check`) |
 | `eff_sites` | 23 (L5 part 2: the decision core of the facts of the row checks with exact postconditions: `resolve_chain` and `made_site_core` for `weft_sema::factgen::frames::resolve_all` and `made_site_dests`, `pass_ops` for the walk of `call_row_ops`, `kept_clauses` for `analysis::clause::call_op_clauses`) |
 | `eff_escape` | 2 (L5 part 2: `first_escape`, the decision of W0313 for a capability; `weft_sema::analysis::clause` calls it) |
@@ -368,6 +368,15 @@ instruction, with the abort rule and the multi rule at each suspension point),
 | `post` | `Some(x) ==> x@ == v_post(...)` (`None` when an index is out of range) |
 | `instr_ok`, `node_ok`, `block_ok` | `r ==>` the spec function |
 | `remove_moves` | `final(lin)@ == v_remove_moves(old(lin)@, moves)`: the moved slots of a `Call` or a `Handle` are empty |
+| `resume_allowed` | `r == v_resume_allowed(kmode)`: a clause whose mode is not `fail` (the rule of `resume`, W0504) |
+| `rejected_uses` | `r@ ==` all of `uses@` if the mode is `fail`, else empty: the decision of W0504 that the type pass calls (`weft_sema::thir::typeck`, `Tc::cont_use`) |
+| `eq_mode`, `eq_kmode` | `r == (x == y)` |
+
+The mode of an operation is `OpMode { Once, Multi, Fail }`. A clause of a
+`Fail` operation (`Fail.fail`) has no continuation: a `resume` there breaks the
+rule of `resume`, and `proofs/link/src/eff_link.rs` (`thm_w0504_hyp`) proves
+that a mirror that passes `rejected_uses` has no state `err_resume_fail` in the
+effects model.
 
 A `Handle` moves linear values into its body as a `Call` does (`moves`): `v_handle_ok` needs one live slot with the `on abort` flag of each linear parameter of the body and no duplicates, and `v_post` removes the moved slots. So a handled body can hold linear values, and a clause can stop the abort (`docs/plan/core-ir.md`, "Effects model: handlers that stop an abort as built").
 

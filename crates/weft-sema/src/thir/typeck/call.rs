@@ -582,16 +582,14 @@ impl Tc<'_> {
 
     /// `resume(v)` in a clause: the continuation in local `l`.
     fn resume(&mut self, l: usize, args: &[Arg], span: Span) -> Val {
-        let Some((arg, ret, fail)) = self.cont_of(l) else {
+        let Some((arg, ret, mode)) = self.cont_of(l) else {
             return Val::error();
         };
         if args.len() != 1 {
             self.err(Code::W0103, "`resume` takes one argument", span);
         }
         self.no_names("`resume`", args);
-        if fail {
-            self.fail_resume(span);
-        }
+        self.cont_use(mode, span);
         for a in args {
             let v = self.expr(&a.value);
             self.unify(&arg, &v.ty, a.value.span);

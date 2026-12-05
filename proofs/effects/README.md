@@ -1,11 +1,11 @@
 # Algebraic effects: soundness, machine-checked in Verus
 
 A formal model of Weft's algebraic effects (lexical handlers, capability passing,
-`once` and `multi` continuations, linear values with `on abort`, cancellation) with a
+`once` and `multi` continuations, `fail` operations with no continuation, linear values with `on abort`, cancellation) with a
 [Verus](https://github.com/verus-lang/verus) proof that the effect checker is sound.
 
 ```
-verification results:: 176 verified, 0 errors     (~20 s)
+verification results:: 182 verified, 0 errors     (~20 s)
 ```
 
 No `assume`, `admit`, `external_body` or extra axioms. Every theorem quantifies over
@@ -24,7 +24,8 @@ all executions of all checked programs.
 | No stuck state | `progress`, `no_stuck` | `src/progress.rs` | verified |
 | Made-site rule of a closure (issue #120) | `lemma_made_site_sound`, `lemma_inner_not_dest` | `src/made_site.rs` | verified; linked to `eff_sites::made_site_core` (`proofs/link/src/sites_link.rs`) |
 | Clause runs of a call per operation (stage R0z P-OP) | `lemma_filter_keeps_reached`, `lemma_recursion_adds_nothing`, `lemma_recursive_call_sound`, `lemma_param_run_sound`, `lemma_local_multi_no_caller_row` | `src/per_op.rs` | verified; linked to `eff_sites::pass_ops`, `kept_clauses` (`proofs/link/src/sites_link.rs`) |
-| Vacuity guards | `example_*` | `src/examples.rs`, `src/dead_copy.rs`, `src/stop.rs` | verified |
+| No resume in a clause of `fail` (W0504) | `e2_one_shot_safety` (3), `err_resume_fail` in `soundness` | `src/safety.rs` | verified; linked to `eff_embed::resume_allowed` and `rejected_uses` (`proofs/link/src/eff_link.rs`, `thm_w0504_hyp`) |
+| Vacuity guards | `example_*` | `src/examples.rs`, `src/dead_copy.rs`, `src/stop.rs`, `src/fail.rs` | verified |
 
 ## The model (`src/model.rs`)
 
@@ -34,7 +35,10 @@ A small first-order abstract machine.
   sequence of instructions. Each instruction goes on to the next one, except `Goto`,
   which jumps to one of its targets in the block (a CFG: a branch, a join, a loop;
   track P stage P7). An effect is a sequence of operations, each
-  `Once` or `Multi`.
+  `Once`, `Multi` or `Fail`. A `Fail` operation has no continuation for its
+  clause (a `fail`-like operation, W0504): the perform captures the frames
+  as for a `once` operation, and the machine has no `resume` step in its
+  clause.
 * **Signature.** `caps`: the effect of each capability parameter (the effect row).
   `rets`: the capability parameters that the block returns, as closures that capture
   them. `kmode`: `Some(m)` for a clause block, which receives a continuation of mode `m`.
@@ -96,6 +100,7 @@ disjunction.
 | `err_unhandled` | perform with no capability, no live handler frame, or an undeclared operation (E1) |
 | `err_dead_cap` | perform through a capability whose handler is gone (E4) |
 | `err_resume_used` | resume of a `once` continuation that is used or dropped (E2) |
+| `err_resume_fail` | resume in a clause of a `Fail` operation: the clause has no continuation (W0504). The machine has no step for it |
 | `err_no_k` | resume in a frame with no continuation |
 | `err_overwrite` | acquire into a slot that holds a linear value |
 | `err_use_moved` | consume of an empty slot, or a call that moves an empty slot |
@@ -139,9 +144,10 @@ frame can still resume is in no frame of a `multi` continuation.
 | (a) a call needs the callee's row | `Call`: each passed capability has the effect of the callee's parameter |
 | (c) a move into a call ends the value in the caller | `Call`: `moves` has no duplicates, each moved slot is live with the `on abort` flag of the parameter (`lins`), and `post` removes the moved slots. `Handle`: the same rules for `moves` and the linear parameters of the body. A clause has no linear parameters |
 | (b) `resume` consumes `k` | `Resume` needs `k`; `post` sets `k = false` for `once` |
+| W0504: a clause of `fail` has no continuation | `Resume` needs a clause whose mode is not `Fail` |
 | (c) a linear value is consumed on every normal path | `Return` needs `lin` empty; `Acquire` needs an empty slot; `Consume` needs a live slot |
-| (c) a value live across an abort needs `on abort` | abort rule (`all_abortable`) at a `once` perform, and at each suspension point that passes up a capability of an effect with a `once` operation |
-| `multi`: everything live across it is `many` | multi rule (`all_many`: no linear value, no usable `once` `k`) at a `multi` perform, and at each suspension point that passes up a capability of an effect with a `multi` operation |
+| (c) a value live across an abort needs `on abort` | abort rule (`all_abortable`) at a `once` or `fail` perform, and at each suspension point that passes up a capability of an effect with a `once` or a `fail` operation |
+| `multi`: everything live across it is `many` | multi rule (`all_many`: no linear value, no usable `once` or `fail` `k`) at a `multi` perform, and at each suspension point that passes up a capability of an effect with a `multi` operation |
 | (d) a capability cannot escape its handle | `Handle`: each `rets` index of the body is `< env.len()`, so it is not the new capability |
 
 A suspension point passes up capabilities. A call passes its arguments. A handle passes
@@ -166,6 +172,8 @@ pub proof fn e1_effect_safety(prog: Prog, tr: Seq<State>)
 pub proof fn e2_one_shot_safety(prog: Prog, tr: Seq<State>)
     ensures
         forall|i: int| 0 <= i < tr.len() ==> !err_resume_used(prog, tr[i]),
+        // no resume in a clause of a `fail` operation (W0504)
+        forall|i: int| 0 <= i < tr.len() ==> !err_resume_fail(prog, tr[i]),
         // at most one step resumes a given `once` continuation
         forall|i: int, j: int, kid: KId|
             resumes(prog, tr, i, kid) && resumes(prog, tr, j, kid) && !tr[i].konts[kid].multi ==> i == j,
@@ -292,6 +300,7 @@ Each guard is a verified lemma.
 | E5, dead copy (L4) | `example_dead_copy_checks` (`src/dead_copy.rs`) | `example_dead_copy_resume_rejected`: the twin resumes after the `multi` perform; no annotation has `k` there | `example_dead_copy_trace`: 7 states; after the first resume of `choose`, two frames hold the fresh `once` continuation of `ask` (no error) |
 | E2, join (P7) | `example_join_checks` | `example_join_resume_rejected`: a clause resumes on one path, joins, and resumes again; no annotation has `k` at the second resume | none (the E2 trace above) |
 | E3, moves (P6) | `example_move_checks` | `example_move_rejected`, `example_move_is_error`: `main` moves `x` into `f`, `f` consumes it, then `main` consumes `x` again; 5 states to `err_use_moved` | `example_move_trace` |
+| E2, no continuation (W0504, `src/fail.rs`) | `example_fail_ok_checks`: the body holds a value with `on abort` across a `fail` perform, and the clause returns | `example_fail_resume_rejected`, `example_fail_resume_is_error`: the clause of `fail` resumes; 4 states to `err_resume_fail`, with no `resume` step | `example_fail_hypotheses_satisfiable`: 9 states; the unwinder aborts the value, and the run ends |
 | E3, a clause stops the abort (`src/stop.rs`) | `example_stop_checks` | `example_stop_no_on_abort_rejected`, `example_stop_no_on_abort_is_error`: the moved value has no `on abort`; the run reaches `err_no_on_abort`. `example_stop_use_after_move_rejected`, `example_stop_use_after_move_is_error`: the site consumes the value after the handle moved it; the run reaches `err_use_moved` | `example_stop_trace`, `example_stop_sound` |
 
 * `example_hypotheses_satisfiable`: a full 10-state execution of the accepted program
@@ -318,8 +327,8 @@ Each guard is a verified lemma.
 
 ## Mutation tests
 
-Each mutation weakens one checker rule in `src/checker.rs`, or (`order`, `md`, `mu`, `ms4`)
-changes a step of the model. Each one makes a soundness lemma or a guard fail. The `*_rejected` guard of that rule also fails, as expected, because the
+Each mutation weakens one checker rule in `src/checker.rs`, or (`order`, `md`, `mu`, `ms4`,
+`mf5`, `mf6`) changes a step of the model. Each one makes a soundness lemma or a guard fail. The `*_rejected` guard of that rule also fails, as expected, because the
 weak checker accepts the bad program. `mutations/run.sh` runs them: each mutation is a
 script `mutations/NAME.py` that changes a copy of the crate in a temporary directory.
 The test passes only if Verus gives a result line with at least one error, and that
@@ -335,33 +344,39 @@ mutations/run.sh call     # one mutation
 
 | Name | Mutation | Result | Soundness lemma that fails |
 | --- | --- | --- | --- |
-| `a` | (a) drop `cap < env.len()` at `Perform` | 174 verified, 2 errors | `lemma_no_struct_error` (E1) |
-| `b` | (b) `Resume` keeps a `once` `k` usable | 171 verified, 5 errors | `lemma_b_resume` (E2: `k_sync`) |
-| `c1` | (c) drop the abort rule at a `once` perform | 173 verified, 3 errors | `lemma_capture_rules` (E3), `example_stop_no_on_abort_rejected` |
-| `c2` | (c) `Return` without the empty-`lin` check | 174 verified, 2 errors | `lemma_no_own_error` (E3: `err_leak`) |
-| `d` | (d) allow `rets[j] <= env.len()` at `Handle` | 173 verified, 3 errors | `lemma_a_handle` (`based`: E1, E4), `lemma_up_rule` |
-| `multi` | drop the multi rule at a `multi` perform | 173 verified, 3 errors | `lemma_capture_rules` (E5), `example_dead_copy_resume_rejected` |
-| `call` | drop the suspension rule at `Call` | 175 verified, 1 error | `lemma_up_rule` (E3, E5) |
-| `resume` | drop the suspension rule at `Resume` | 175 verified, 1 error | `lemma_up_rule` (E3, E5) |
-| `mv1` | (c) `Call` moves a slot that is not live | 175 verified, 1 error | `lemma_no_own_error` (E3: `err_use_moved`) |
-| `mv2` | (c) `Call` can move one slot twice | 175 verified, 1 error | `lemma_b_call` (E5: one owner) |
-| `mv3` | (c) `Call` moves a value whose `on abort` flag is not the one of the parameter | 175 verified, 1 error | `lemma_b_call` (E3) |
-| `mv4` | (c) after `Call`, the moved slots stay live in the caller | 174 verified, 2 errors | `lemma_b_call` (E3), `lemma_mv_states` |
-| `mv5` | (c) a handle body can take more linear parameters than the handle moves | 175 verified, 1 error | `lemma_b_handle` (E3) |
-| `ms1` | (c) `Handle` moves a value whose `on abort` flag is not the one of the body parameter | 175 verified, 1 error | `lemma_b_handle` (E3) |
-| `ms2` | (c) after `Handle`, the moved slots stay live in the site | 173 verified, 3 errors | `lemma_b_handle` (E3), `example_stop_checks`, `example_stop_use_after_move_rejected` |
-| `ms3` | (c) `Handle` can move one slot twice | 175 verified, 1 error | `lemma_b_handle` (E5: one owner) |
-| `ms4` | model: the handle copies the moved values into the body and keeps them in the site | 172 verified, 4 errors | `lemma_b_handle`, `lemma_a_handle`, `lemma_stop_steps_0_4`, `example_stop_use_after_move_is_error` |
-| `order` | model: the unwinder takes the newest value, not the highest slot | 174 verified, 2 errors | `lemma_max_slot_exists`, `example_unwind_order` |
-| `j1` | (b) the join keeps `k` that one edge does not have (no conjunction) | 174 verified, 2 errors | `lemma_b_goto` (E2: `k_sync`), `example_join_resume_rejected` |
-| `j3` | (c) the join lets `lin` differ on an edge | 175 verified, 1 error | `lemma_b_goto` (E3) |
-| `mk` | multi rule without the `k` condition (a copy can resume its `once` continuation) | 174 verified, 2 errors | `lemma_many_dead` (E5), `example_dead_copy_resume_rejected` |
-| `md` | model: a return drops only a fresh `once` continuation, not a fresh `multi` one | 175 verified, 1 error | `lemma_b_return_drop` (E3: the frames of the `multi` continuation can hold a fresh `once` continuation) |
-| `mu` | model: the unwinder drops only a fresh `once` continuation, not a fresh `multi` one | 175 verified, 1 error | `progress` |
+| `a` | (a) drop `cap < env.len()` at `Perform` | 180 verified, 2 errors | `lemma_no_struct_error` (E1) |
+| `b` | (b) `Resume` keeps a `once` `k` usable | 177 verified, 5 errors | `lemma_b_resume` (E2: `k_sync`) |
+| `c1` | (c) drop the abort rule at a `once` perform | 179 verified, 3 errors | `lemma_capture_rules` (E3), `example_stop_no_on_abort_rejected` |
+| `c2` | (c) `Return` without the empty-`lin` check | 180 verified, 2 errors | `lemma_no_own_error` (E3: `err_leak`) |
+| `d` | (d) allow `rets[j] <= env.len()` at `Handle` | 179 verified, 3 errors | `lemma_a_handle` (`based`: E1, E4), `lemma_up_rule` |
+| `multi` | drop the multi rule at a `multi` perform | 179 verified, 3 errors | `lemma_capture_rules` (E5), `example_dead_copy_resume_rejected` |
+| `call` | drop the suspension rule at `Call` | 181 verified, 1 error | `lemma_up_rule` (E3, E5) |
+| `resume` | drop the suspension rule at `Resume` | 181 verified, 1 error | `lemma_up_rule` (E3, E5) |
+| `mv1` | (c) `Call` moves a slot that is not live | 181 verified, 1 error | `lemma_no_own_error` (E3: `err_use_moved`) |
+| `mv2` | (c) `Call` can move one slot twice | 181 verified, 1 error | `lemma_b_call` (E5: one owner) |
+| `mv3` | (c) `Call` moves a value whose `on abort` flag is not the one of the parameter | 181 verified, 1 error | `lemma_b_call` (E3) |
+| `mv4` | (c) after `Call`, the moved slots stay live in the caller | 180 verified, 2 errors | `lemma_b_call` (E3), `lemma_mv_states` |
+| `mv5` | (c) a handle body can take more linear parameters than the handle moves | 181 verified, 1 error | `lemma_b_handle` (E3) |
+| `ms1` | (c) `Handle` moves a value whose `on abort` flag is not the one of the body parameter | 181 verified, 1 error | `lemma_b_handle` (E3) |
+| `ms2` | (c) after `Handle`, the moved slots stay live in the site | 179 verified, 3 errors | `lemma_b_handle` (E3), `example_stop_checks`, `example_stop_use_after_move_rejected` |
+| `ms3` | (c) `Handle` can move one slot twice | 181 verified, 1 error | `lemma_b_handle` (E5: one owner) |
+| `ms4` | model: the handle copies the moved values into the body and keeps them in the site | 178 verified, 4 errors | `lemma_b_handle`, `lemma_a_handle`, `lemma_stop_steps_0_4`, `example_stop_use_after_move_is_error` |
+| `order` | model: the unwinder takes the newest value, not the highest slot | 180 verified, 2 errors | `lemma_max_slot_exists`, `example_unwind_order` |
+| `j1` | (b) the join keeps `k` that one edge does not have (no conjunction) | 180 verified, 2 errors | `lemma_b_goto` (E2: `k_sync`), `example_join_resume_rejected` |
+| `j3` | (c) the join lets `lin` differ on an edge | 181 verified, 1 error | `lemma_b_goto` (E3) |
+| `mk` | multi rule without the `k` condition (a copy can resume its `once` continuation) | 180 verified, 2 errors | `lemma_many_dead` (E5), `example_dead_copy_resume_rejected` |
+| `md` | model: a return drops only a fresh `once` continuation, not a fresh `multi` one | 181 verified, 1 error | `lemma_b_return_drop` (E3: the frames of the `multi` continuation can hold a fresh `once` continuation) |
+| `mu` | model: the unwinder drops only a fresh `once` continuation, not a fresh `multi` one | 181 verified, 1 error | `progress` |
+| `mf1` | W0504: drop the no-continuation rule at `Resume` (a clause of `fail` can resume) | 180 verified, 2 errors | `lemma_no_own_error` (E2: `err_resume_fail`), `example_fail_resume_rejected` |
+| `mf2` | drop the abort rule at a suspension point that passes up a `fail` operation | 181 verified, 1 error | `lemma_up_rule` (E3) |
+| `mf3` | drop the abort rule at a `fail` perform | 181 verified, 1 error | `lemma_capture_rules` (E3) |
+| `mf4` | multi rule: the `k` condition counts only a `once` continuation, not a `fail` one | 181 verified, 1 error | `lemma_many_dead` (E5) |
+| `mf5` | model: a clause of a `fail` operation has a `resume` step | 181 verified, 1 error | `example_fail_resume_is_error` (the guard only: the checker still rejects the resume, so no soundness lemma needs the missing step) |
+| `mf6` | model: a perform of a `fail` operation captures a `multi` continuation | 179 verified, 3 errors | `lemma_b_perform_at`, `lemma_a_perform_at` (`k_link`), `lemma_steps_0_3` |
 
 L4 removed the rows `j2` and `j4` with `kmay`.
 
-The source in this directory has no mutation. It verifies with 176 verified, 0 errors.
+The source in this directory has no mutation. It verifies with 182 verified, 0 errors.
 
 ## Rules that the Weft checker must mirror
 
@@ -396,9 +411,12 @@ The proof needs these rules. Some are not obvious from the language description.
    that an inner continuation is older than the one that holds it.
 6. **Clauses run in the handle-site environment.** A clause does not get the new
    capability, and a clause returns no capabilities.
-7. **`fail` does not resume.** The model has no value for the code after a failure.
-   The Weft checker rejects a resume in a clause of `Fail.fail`, also in a closure
-   (W0504, ADR 0005).
+7. **`fail` does not resume.** The model has the mode `Fail`: its clause has no
+   continuation, the checker rejects a `resume` in it, and the machine has no step
+   for one (`err_resume_fail`). The Weft checker rejects a resume in a clause of
+   `Fail.fail`, also in a closure (W0504, ADR 0005). The type pass decides it with
+   the verified `weft_verified::eff_embed::rejected_uses`, and `proofs/link`
+   (`thm_w0504_hyp`) proves that a program that passes it has no such resume.
 8. **`on abort` is atomic.** The model runs `on abort` in one step. The Weft checker
    lets an `on abort` function perform only the standard effects that the root
    handlers serve, not `fail` and not a failure of the runtime, and change only the
@@ -428,8 +446,8 @@ The proof needs these rules. Some are not obvious from the language description.
   conditions, so each path of the CFG can run.
 * **One task.** Cancellation is a nondeterministic abort at any perform, up to the
   handler of that perform. Whole-task cancellation is the case where that handler is
-  the root (scheduler) handler. `fail` is an operation whose clause does not resume
-  (rule 7 mirrors it).
+  the root (scheduler) handler. `fail` is an operation of mode `Fail`: its clause has
+  no continuation (rule 7 mirrors it).
 * **`on abort` is atomic.** It cannot perform or fail (rule 8 mirrors it).
 * **Deep handlers only.** A resume puts the handler frame back.
 * **Spec checker.** `check` is a Verus spec. `crates/weft-verified/src/eff_embed.rs`

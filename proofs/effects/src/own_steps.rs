@@ -155,12 +155,6 @@ pub proof fn lemma_many_dead(prog: Prog, s: State, g: CFrame)
     assert(k_link(prog, s, g));
     assert(sig_of(prog, g).kmode is Some);
     assert(sig_of(prog, g).kmode != Some(Mode::Multi));
-    match sig_of(prog, g).kmode {
-        Some(Mode::Once) => {},
-        Some(Mode::Multi) => {},
-        None => {},
-    }
-    assert(sig_of(prog, g).kmode == Some(Mode::Once));
 }
 
 /// When the frames of the `multi` continuations do not change and no
@@ -200,6 +194,7 @@ pub proof fn lemma_up_rule(prog: Prog, s: State, f: CFrame, h: HId, mode: Mode)
         has_mode(prog, s.hinfo[h].eff, mode),
     ensures
         mode == Mode::Once ==> all_abortable(ss_of(prog, f)),
+        mode == Mode::Fail ==> all_abortable(ss_of(prog, f)),
         mode == Mode::Multi ==> all_many(sig_of(prog, f), ss_of(prog, f)),
 {
     lemma_susp_ss(prog, f);
@@ -255,6 +250,7 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
             j < m < s.stack.len() && #[trigger] s.stack[m] is Code ==> {
                 let g = s.stack[m]->Code_0;
                 &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Once ==> all_abortable(ss_of(prog, g))
+                &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Fail ==> all_abortable(ss_of(prog, g))
                 &&& op_mode(prog, s, tf(s).env[cap as int], op) == Mode::Multi ==> all_many(
                     sig_of(prog, g),
                     ss_of(prog, g),
@@ -275,6 +271,7 @@ pub proof fn lemma_capture_rules(prog: Prog, s: State, cap: nat, op: nat, j: int
     assert forall|m: int| j < m < s.stack.len() && #[trigger] s.stack[m] is Code implies {
         let g = s.stack[m]->Code_0;
         &&& mode == Mode::Once ==> all_abortable(ss_of(prog, g))
+        &&& mode == Mode::Fail ==> all_abortable(ss_of(prog, g))
         &&& mode == Mode::Multi ==> all_many(sig_of(prog, g), ss_of(prog, g))
     } by {
         if m < t {

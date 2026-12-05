@@ -6,12 +6,14 @@
 //! clause body: an island of the facts, as for [`super::embed::mirrors`])
 //! gets a mirror program of its own:
 //!
-//! - two effects: `A` with one `once` operation and `M` with one `multi`
-//!   operation;
+//! - three effects: `A` with one `once` operation, `M` with one `multi`
+//!   operation and `F` with one `fail` operation (no continuation, W0504);
 //! - the block of the body. Its capabilities are `A` if a node of the body
 //!   can abort (`may_abort`), and `M` if a node can copy it (`multi_at`). A
-//!   clause body has the mode of its continuation (the `once` flag of the
-//!   continuation variable);
+//!   clause body has the mode of its continuation: `fail` for a clause of
+//!   `Fail.fail`, else the `once` flag of the continuation variable. The
+//!   check rejects a clause of `fail` that resumes, as the type pass does
+//!   (W0504, `weft_verified::eff_embed::rejected_uses`; [`w0504_rejects`]);
 //! - for each fact node, a chain of mirror nodes: the `resume` of a clause
 //!   (a use of the continuation at a node of `resumes_at`), a call of a stub
 //!   that passes up `A` and `M` as the node needs and that takes the linear
@@ -46,7 +48,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::{FnFacts, NodeId, VarId, VarKind};
-use weft_verified::eff_embed::{EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig};
+use weft_verified::eff_embed::{EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig, OpMode};
 
 use super::embed::{islands_extra, Islands, Out};
 use super::frames::Dest;
@@ -57,6 +59,8 @@ use super::Component;
 const EFF_ONCE: usize = 0;
 /// The effect with one `multi` operation.
 const EFF_MULTI: usize = 1;
+/// The effect with one `fail` operation (no continuation).
+const EFF_FAIL: usize = 2;
 
 /// The mirror of one body of a component.
 #[derive(Debug)]
@@ -90,7 +94,11 @@ pub struct EffMirror {
 /// # Errors
 ///
 /// The reason when the islands of the component are not closed.
-pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrored>, Out> {
+pub fn eff_mirrors(
+    p: &weft_ir::Program,
+    tys: &weft_ir::TyTable,
+    c: &Component,
+) -> Result<Vec<EffMirrored>, Out> {
     let f = &c.facts;
     let (abort, copy) = cut_nodes(c);
     let sites = sites(p, c);
@@ -136,6 +144,7 @@ pub fn eff_mirrors(p: &weft_ir::Program, c: &Component) -> Result<Vec<EffMirrore
             let body = Body {
                 id: b,
                 clause,
+                fail: clause && fail_clause(p, tys, b),
                 own: own_result(p, c, b),
             };
             one_body(p, f, &ix, &body, &nodes, &cfg)
@@ -158,6 +167,8 @@ struct Body {
     id: weft_ir::BodyId,
     /// The body is a clause body.
     clause: bool,
+    /// The body is a clause of `Fail.fail`: it has no continuation.
+    fail: bool,
     /// The variables of the result of the body ([`own_result`]).
     own: Vec<usize>,
 }
@@ -754,6 +765,36 @@ fn frames(
     Ok(out)
 }
 
+/// The type pass rejects clause body `b` with W0504.
+///
+/// A W0504 diagnostic of `diags` is inside the source of the body. A checker that compares the
+/// verdict of the effects check on the mirror of a clause of `fail` uses
+/// it: W0504 is an error of the type pass, not of the facts.
+pub fn w0504_rejects(
+    p: &weft_ir::Program,
+    b: weft_ir::BodyId,
+    diags: &[weft_syntax::diag::Diagnostic],
+) -> bool {
+    let Some(sp) = p.body(b).map(|x| x.origin.span) else {
+        return false;
+    };
+    diags.iter().any(|d| {
+        d.code == weft_syntax::diag::Code::W0504 && sp.lo <= d.span.lo && d.span.hi <= sp.hi
+    })
+}
+
+/// Body `b` is a clause of `Fail.fail` (the standard effect `Fail`): its
+/// operation has no continuation.
+fn fail_clause(p: &weft_ir::Program, tys: &weft_ir::TyTable, b: weft_ir::BodyId) -> bool {
+    let Some(weft_ir::BodyKind::Clause(h, _)) = p.body(b).map(|x| x.kind) else {
+        return false;
+    };
+    p.handlers
+        .get(h.index())
+        .and_then(|d| tys.effects().get(d.effect.index()))
+        .is_some_and(|d| d.identity == super::frames::FAIL)
+}
+
 /// The mirror of one body with nodes `nodes` (the entry first).
 #[allow(clippy::too_many_lines)]
 fn one_body(
@@ -933,6 +974,15 @@ fn one_body(
         _ => return Err("a continuation outside a clause, or two"),
     };
     let once = kvar.is_some_and(|k| f.vars.get(k).is_some_and(|i| i.once));
+    let kmode = kvar.map(|_| {
+        if body.fail {
+            OpMode::Fail
+        } else if once {
+            OpMode::Once
+        } else {
+            OpMode::Multi
+        }
+    });
     // The capabilities that each node passes up, and the checks of the
     // fragment.
     let mut ups: BTreeMap<usize, BTreeSet<Tok>> = BTreeMap::new();
@@ -1095,7 +1145,6 @@ fn one_body(
         };
         let (wb, bb) = hblocks.get(fi).copied().ok_or("a frame out of range")?;
         if fi == 0 {
-            let kmode = kvar.map(|_| !once);
             b.set(
                 bb,
                 EffBlock {
@@ -1168,7 +1217,6 @@ fn one_body(
         );
     }
     let env = fs.list.first().map(Frame::effs).unwrap_or_default();
-    let kmode = kvar.map(|_| !once);
     let main = b.harness(&env, body_block, kmode);
     let handled = hblocks.iter().skip(1).map(|&(_, bb)| bb).collect();
     Ok(EffMirror {
@@ -1814,7 +1862,7 @@ impl Builder {
             sig: EffSig {
                 caps: caps.to_vec(),
                 rets: Vec::new(),
-                kmode: Some(false),
+                kmode: Some(OpMode::Once),
                 lins: Vec::new(),
             },
             nslots: 0,
@@ -1846,7 +1894,7 @@ impl Builder {
             sig: EffSig {
                 caps: caps.to_vec(),
                 rets: Vec::new(),
-                kmode: Some(multi),
+                kmode: Some(if multi { OpMode::Multi } else { OpMode::Once }),
                 lins: Vec::new(),
             },
             nslots: 0,
@@ -1867,7 +1915,7 @@ impl Builder {
     /// The blocks that make the capabilities `env` with `handle` and run
     /// the body: a call, or for a clause body (`kmode`) a `perform` of a
     /// handler whose clause is the body. Returns the main block.
-    fn harness(&mut self, env: &[usize], body: usize, kmode: Option<bool>) -> usize {
+    fn harness(&mut self, env: &[usize], body: usize, kmode: Option<OpMode>) -> usize {
         let n = env.len();
         // The innermost block first.
         let inner = match kmode {
@@ -1879,8 +1927,12 @@ impl Builder {
                     moves: Vec::new(),
                 },
             )),
-            Some(multi) => {
-                let eff = if multi { EFF_MULTI } else { EFF_ONCE };
+            Some(mode) => {
+                let eff = match mode {
+                    OpMode::Once => EFF_ONCE,
+                    OpMode::Multi => EFF_MULTI,
+                    OpMode::Fail => EFF_FAIL,
+                };
                 let mut caps = env.to_vec();
                 caps.push(eff);
                 let run = self.add(two(&caps, EffInstr::Perform { cap: n, op: 0 }));
@@ -1915,7 +1967,7 @@ impl Builder {
 
     fn finish(self, main: usize) -> EffProg {
         EffProg {
-            effs: vec![vec![false], vec![true]],
+            effs: vec![vec![OpMode::Once], vec![OpMode::Multi], vec![OpMode::Fail]],
             blocks: self
                 .blocks
                 .into_iter()
