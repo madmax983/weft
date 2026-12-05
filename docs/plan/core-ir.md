@@ -11595,6 +11595,54 @@ mirror needs the handled body as a `handle` block, and a handled body of the mod
 no linear value); the glue is not proved; the task rule reads `captures` as a
 hypothesis, as the other facts.
 
+Effects model: handlers that stop an abort as built (2026-12-05). The effects model
+(`proofs/effects`) has moves into a `handle`: `Instr::Handle { eff, clauses, body,
+moves }` moves the value in slot `moves[j]` of the site into slot `j` of the body, as
+`Call` does. The checker rule is the rule of a call: `moves` has one entry for each
+linear parameter of the body, no duplicates, each moved slot is live with the `on
+abort` flag of the parameter, and `post` removes the moved slots. So a handled body can
+hold linear values. A clause that returns with no `resume` stops the abort: the
+unwinder runs `on abort` for each value of the captured frames, which include the body,
+and the handle site goes on. E1 to E5, `soundness` and `no_stuck` are proved again for
+the extended model (`lemma_b_handle` is now the move proof of `lemma_b_call` with a
+handler frame between the site and the body). New guards in `src/stop.rs`: an accepted
+program whose clause stops the abort of a moved value, with a full 9-state execution
+that meets every hypothesis (`example_stop_trace`, `example_stop_sound`), and two
+rejected programs with a concrete bad execution (`err_no_on_abort`, `err_use_moved`).
+`eff_embed` of `weft-verified` has the same rules (`v_handle_ok`, `v_post`,
+`moves_ok`, `remove_moves`), and `thm_eff_sound` of the link covers them
+(`lemma_post`, `lemma_instr`). Counts: effects 176 verified (was 168), link 1045
+(was 1044), `weft-verified` 485 (was 484), 0 errors. New mutation rows: `ms1` to
+`ms4` of the effects development (the flag of a moved value, `post`, a duplicate move,
+and a model handle that copies the values), `mv5` changed (a body with more linear
+parameters than moves), and `w3` to `w6` of the link; all caught.
+
+The glue (`factgen::eff_embed`): each local handler whose `Landing` node has a
+predecessor (an abort path that comes back to the normal path) is a site. The handled
+body of the site gets a frame of its own in the mirror. The site block calls a wrapper
+block, the wrapper runs `Handle` with a clause stub that resumes, and the handled body
+is the body block of that `Handle`. The parameters of the body block are the values of
+the parent frame that move into the handled body. An abort to the local handler is a
+perform of the capability of the site, after the stub consumes the values of the node,
+so the model's cancel at that perform stands for the stopped abort. The node after the
+handle has an extra edge from the site node (the `Landing` path). A body is out when a
+value of the site that does not move into the handled body is live at a local abort
+point before its move (`a value of the site that a stopped abort keeps`, 2 bodies),
+because the model would unwind it. New mutation: `drop an on abort in a handled body`
+(1 of 1 caught). Test `stopped_aborts_are_in_the_fragment` (program 124: the clean
+local abort passes, the two bad ones fail; program 120: `undo_caught` passes, and its
+mirror moves a task handle into the handled body). Corpus (`eff_embed.rs`): 4998 of
+5041 bodies in the fragment (was 4946): 4801 accepted by both, 136 rejected by both, 61
+rejected only by the checker, 0 disagreements; 51 accepted bodies have a handled body,
+6 of them move a value into it; mutations 376, 4801, 376, 95, 4, 21 and 1, all caught.
+`proof_coverage.rs`, 5289 bodies: effects 4835 proved (was 4792), 136 rejected, 318
+out; both certificates 3396 bodies (was 3371), 1650 of 3158 functions (was 1629); 0
+disagreements. Open (the bodies out in `eff_embed.rs`): a closure that captures `resume` (a continuation that is not
+resumed by its clause, 13), shared linear values (14), flags that depend on a type
+parameter (5), values that a local handler spares (4), the task cases (4), a value of
+the site that a stopped abort keeps (2), and an abort path that comes back in a way
+that is not a site (1). The glue is not proved.
+
 L5 as built (track P gap 8, part 1, 2026-12-04): the effect-row checks W0702, W0705,
 W0805 and W0803 run verified code and have a link to E1 and E4. The decision of each
 check is a row check: each effect that leaves a unit is in the row that the code around
@@ -11765,8 +11813,8 @@ the merge is out if the checker facts of the merged variable do not pass. Corpus
 2910 components, 3790 of 5008 bodies (100 with a reference with more than one place),
 all pass; 30 of 30 dropped groups of a binding found. `weft check --proof-coverage`
 (after the merge with the effects certificate): the borrowing certificate covers 3628 of
-5289 bodies (before: 3541); with the effects certificate 3455 of 5289 bodies and 1641 of
-3158 functions have both proofs (before: 3371 and 1629), 0 disagreements. Borrowing 338 verified, link 1099, weft-verified 503; mutation rows
+5289 bodies (before: 3541); with the effects certificate 3480 of 5289 bodies and 1662 of
+3158 functions have both proofs (before: 3396 and 1650), 0 disagreements. Borrowing 338 verified, link 1100, weft-verified 504; mutation rows
 `b1ma` to `b1mc` and `e6` to `e9` (`e1`, `e7`, `p1`, `r2` and `v1` follow the group sets);
 all 27 borrowing and 113 link mutations are caught. Open: 25 bodies with locals that differ at a join
 and 7 joins that the checker facts do not accept; 9 bodies with a closure value that

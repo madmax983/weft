@@ -95,8 +95,9 @@ pub open spec fn post(prog: Prog, sig: Sig, ss: SS, i: Instr) -> SS {
             lin: remove_all(ss.lin, moves),
             ..ss
         },
-        Instr::Handle { eff, body, .. } => SS {
+        Instr::Handle { eff, body, moves, .. } => SS {
             env: ss.env + handle_ret_effs(prog, ss.env, eff, body),
+            lin: remove_all(ss.lin, moves),
             ..ss
         },
         Instr::Perform { .. } => ss,
@@ -174,15 +175,21 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
                     == prog.blocks[block].sig.lins[j]
             &&& susp_ok(prog, sig, post(prog, sig, ss, i), prog.blocks[block].sig.caps)
         },
-        // (a) the handle adds a capability for `eff`; (d) the body cannot return it
-        Instr::Handle { eff, clauses, body } => {
+        // (a) the handle adds a capability for `eff`; (d) the body cannot return
+        // it; (c) each moved value is live, with the type of the parameter of
+        // the body; (c) and multi rule at the handle for the values that stay
+        Instr::Handle { eff, clauses, body, moves } => {
             &&& prog.effs.contains_key(eff)
             &&& clauses.len() == prog.effs[eff].len()
             &&& clause_sig_ok(prog, ss.env, eff, clauses)
             &&& prog.blocks.contains_key(body)
             &&& prog.blocks[body].sig.caps == ss.env.push(eff)
             &&& prog.blocks[body].sig.kmode is None
-            &&& prog.blocks[body].sig.lins.len() == 0
+            &&& moves.len() == prog.blocks[body].sig.lins.len()
+            &&& moves.no_duplicates()
+            &&& forall|j: int|
+                0 <= j < moves.len() ==> ss.lin.contains_key(#[trigger] moves[j]) && ss.lin[moves[j]]
+                    == prog.blocks[body].sig.lins[j]
             &&& forall|j: int|
                 0 <= j < prog.blocks[body].sig.rets.len() ==> #[trigger] prog.blocks[body].sig.rets[j]
                     < ss.env.len()

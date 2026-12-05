@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 503 verified, 0 errors
+verification results:: 504 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 503.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -34,7 +34,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
-| `eff_embed` | 41 (track P stage L4) |
+| `eff_embed` | 42 (track P stage L4; 41 before the moves into a `handle`) |
 | `eff_rows` | 11 (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803 with exact postconditions; `weft_check::rules` calls `row_outside` and `started_check`) |
 | `eff_sites` | 23 (L5 part 2: the decision core of the facts of the row checks with exact postconditions: `resolve_chain` and `made_site_core` for `weft_sema::factgen::frames::resolve_all` and `made_site_dests`, `pass_ops` for the walk of `call_row_ops`, `kept_clauses` for `analysis::clause::call_op_clauses`) |
 | `eff_escape` | 2 (L5 part 2: `first_escape`, the decision of W0313 for a capability; `weft_sema::analysis::clause` calls it) |
@@ -48,7 +48,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With `summary_check` (track P gap 3) it gives `447 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `478 verified, 0 errors` with all modules.
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With `summary_check` (track P gap 3) it gives `447 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `504 verified, 0 errors` with all modules.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -363,6 +363,9 @@ instruction, with the abort rule and the multi rule at each suspension point),
 | `has_mode`, `any_mode`, `all_abortable`, `no_lin`, `all_many`, `susp_ok`, `flows` | `r ==` the spec function |
 | `post` | `Some(x) ==> x@ == v_post(...)` (`None` when an index is out of range) |
 | `instr_ok`, `node_ok`, `block_ok` | `r ==>` the spec function |
+| `remove_moves` | `final(lin)@ == v_remove_moves(old(lin)@, moves)`: the moved slots of a `Call` or a `Handle` are empty |
+
+A `Handle` moves linear values into its body as a `Call` does (`moves`): `v_handle_ok` needs one live slot with the `on abort` flag of each linear parameter of the body and no duplicates, and `v_post` removes the moved slots. So a handled body can hold linear values, and a clause can stop the abort (`docs/plan/core-ir.md`, "Effects model: handlers that stop an abort as built").
 
 `proofs/link/src/eff_link.rs` proves that `spec_eff_ok(p)` gives `check` of the
 embedding of `p` in the effects model, and thus E1 to E5 and `no_stuck` for it.

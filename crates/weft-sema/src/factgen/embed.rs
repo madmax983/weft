@@ -494,7 +494,27 @@ pub(crate) fn islands_with(
     c: &Component,
     keep: &dyn Fn(usize, usize) -> bool,
 ) -> Result<Islands, Out> {
+    islands_extra(c, keep, &[])
+}
+
+/// The islands of component `c` with the edges for which `keep(a, b)`
+/// holds, and the edges `extra` too ([`islands_with`]).
+///
+/// # Errors
+///
+/// As [`islands`].
+pub(crate) fn islands_extra(
+    c: &Component,
+    keep: &dyn Fn(usize, usize) -> bool,
+    extra: &[(usize, usize)],
+) -> Result<Islands, Out> {
     let f = &c.facts;
+    let edges: Vec<(usize, usize)> = f
+        .cfg_edge
+        .iter()
+        .map(|&(a, b)| (a.index(), b.index()))
+        .chain(extra.iter().copied())
+        .collect();
     let e = &c.emitted;
     if e.entry_node != NodeId(0) {
         return Err("an entry that is not node 0");
@@ -502,14 +522,14 @@ pub(crate) fn islands_with(
     let nn = f.nodes.len();
     let mut succs: Vec<Vec<usize>> = vec![Vec::new(); nn];
     let mut has_pred = vec![false; nn];
-    for &(a, b) in &f.cfg_edge {
-        if !keep(a.index(), b.index()) {
+    for &(a, b) in &edges {
+        if !keep(a, b) {
             continue;
         }
-        if let Some(s) = succs.get_mut(a.index()) {
-            s.push(b.index());
+        if let Some(s) = succs.get_mut(a) {
+            s.push(b);
         }
-        if let Some(h) = has_pred.get_mut(b.index()) {
+        if let Some(h) = has_pred.get_mut(b) {
             *h = true;
         }
     }
@@ -548,12 +568,12 @@ pub(crate) fn islands_with(
     // An edge from one island into another. A node that no entry reaches
     // (a `handle landing` with no predecessor) never runs on a path from an
     // entry, so the mirrors leave it out, with its edges.
-    for &(a, b) in &f.cfg_edge {
-        if !keep(a.index(), b.index()) {
+    for &(a, b) in &edges {
+        if !keep(a, b) {
             continue;
         }
-        let oa = owner.get(a.index()).copied().flatten();
-        let ob = owner.get(b.index()).copied().flatten();
+        let oa = owner.get(a).copied().flatten();
+        let ob = owner.get(b).copied().flatten();
         if oa.is_some() && ob.is_some() && oa != ob {
             return Err("an edge between bodies");
         }
