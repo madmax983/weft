@@ -21,17 +21,17 @@ use weft_check::proof::{coverage, Cert};
 use weft_sema::Options;
 
 /// The bodies of the corpus with a borrowing proof, at the last count.
-const BORROWING_BODIES: usize = 3628;
+const BORROWING_BODIES: usize = 3901;
 
 /// The bodies of the corpus with an effects proof, at the last count.
-const EFFECTS_BODIES: usize = 4835;
+const EFFECTS_BODIES: usize = 5132;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 3480;
+const PROVED_BODIES: usize = 3750;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 1662;
+const PROVED_FUNCTIONS: usize = 1750;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -97,4 +97,57 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
         pf >= PROVED_FUNCTIONS,
         "the proved functions drop: {pf}, at least {PROVED_FUNCTIONS}"
     );
+}
+
+/// The proof of the function `name` of the coverage of `src`.
+fn fn_proof(src: &str, name: &str) -> weft_check::proof::FnProof {
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    coverage(&c)
+        .functions
+        .into_iter()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no function `{name}`"))
+}
+
+/// A program with a construct that the facts do not model (here a `resume`
+/// of a captured continuation in a fork) keeps out only the component of
+/// that construct and the components that reach it. The other components
+/// have their facts, and their bodies get the proofs.
+#[test]
+fn a_construct_with_no_full_facts_keeps_out_only_the_bodies_that_reach_it() {
+    let src = "effect Ask { fn ask() -> u64 }\n\
+        fn in_fork() / par {\n\
+        let r = handle Ask {\n\
+        fn ask() {\n\
+        let (a, b) = fork(|| resume(1), || 2)   //~ W0314\n\
+        a + b\n\
+        }\n\
+        } in {\n\
+        ask() + 1\n\
+        }\n\
+        print(r)\n\
+        }\n\
+        fn plain() { let v = Vec.new()\n v.push(1)\n print(v.len()) }\n\
+        fn main() / par { in_fork()\n plain() }\n";
+    let plain = fn_proof(src, "plain");
+    assert!(
+        plain.proved(),
+        "`plain` has no proof: {:?}",
+        plain.first_unproved()
+    );
+    for f in ["in_fork", "main"] {
+        let p = fn_proof(src, f);
+        let (_, _, why) = p.first_unproved().expect("an unproved body");
+        assert!(
+            why.reason()
+                .contains(weft_sema::analysis::clause::KONT_CAPTURED),
+            "`{f}`: {}",
+            why.reason()
+        );
+        assert!(
+            !why.reason().contains("the IR has no components"),
+            "`{f}`: {}",
+            why.reason()
+        );
+    }
 }

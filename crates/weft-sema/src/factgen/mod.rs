@@ -268,7 +268,7 @@ pub fn emit_each(input: &Input<'_>, facts: &mut [FnFacts], first: bool) -> EachO
         {
             crate::analysis::clause::note_pending(Unsupported {
                 group: Group::D,
-                reason: "a capability that leaves its handler (stage F17)".to_string(),
+                reason: CAP_LEAVES.to_string(),
             });
         }
     }
@@ -400,7 +400,7 @@ fn infer_rows(
     let _ = frames::take_clause_dyn_found();
     let now = crate::analysis::clause::take_pending_raw();
     for u in before.into_iter().chain(now) {
-        crate::analysis::clause::note_pending(u);
+        crate::analysis::clause::restore_pending(u);
     }
     inf
 }
@@ -953,6 +953,8 @@ pub fn emit_parts(
     facts: &mut FnFacts,
 ) -> Result<Emitted, Unsupported> {
     use std::collections::BTreeMap;
+    // The notes of the emit are notes of this entry body (`components_split`).
+    let _emit_of = crate::analysis::clause::EmitOf::enter(index);
     let p = &built.program;
     let comp = component(built, entry);
     let mut tys = built.tys.clone();
@@ -3593,7 +3595,7 @@ fn components_with(
     if !escapes.is_empty() {
         return Err(Unsupported {
             group: Group::D,
-            reason: "a capability that leaves its handler (stage F17)".to_string(),
+            reason: CAP_LEAVES.to_string(),
         });
     }
     Ok(out)
@@ -3693,6 +3695,183 @@ pub fn components_built(
         }
     }
     (inst.built, second)
+}
+
+/// The components with full facts of the program that the `ir` pipeline
+/// checks: those of [`components_built`]. If it gives none, the components
+/// of [`components_split`] that are not outside.
+///
+/// # Errors
+///
+/// As [`components_built`], if [`components_split`] gives no components.
+pub fn full_components(a: &Analysis, built: Built) -> (Built, Result<Vec<Component>, Unsupported>) {
+    let (b, comps) = components_built(a, built);
+    if comps.is_ok() {
+        return (b, comps);
+    }
+    let Some(split) = components_split(a) else {
+        return (b, comps);
+    };
+    let full = split
+        .components
+        .into_iter()
+        .filter(|c| !split.outside.contains_key(&c.index))
+        .collect();
+    (split.built, Ok(full))
+}
+
+/// The reason of a run of a capability outside its handler that no
+/// diagnostic reports (stage R0g, `clause::note_pending_escape`).
+pub const CAP_LEAVES: &str = "a capability that leaves its handler (stage F17)";
+
+/// The components of a program whose facts are not full only at some
+/// components ([`components_split`]).
+#[derive(Clone, Debug)]
+pub struct Split {
+    /// The program of the components: the program that the `ir` pipeline
+    /// checks first ([`site_view`]).
+    pub built: Built,
+    /// The facts of each component, as [`components`] gives them.
+    pub components: Vec<Component>,
+    /// The components whose facts are not full, as the index of the entry
+    /// body in [`Analysis::bodies`], with the reason.
+    pub outside: std::collections::BTreeMap<usize, String>,
+}
+
+/// The components of a program that [`components`] refuses only for
+/// constructs with no full facts (stage R0g), with the components that
+/// these constructs touch.
+///
+/// The emit of each component ([`emit_parts`], in the inference of the
+/// summaries and after it) notes its own constructs with no full facts
+/// (`clause::note_pending`) and its runs outside a handler
+/// (`clause::note_pending_escape`). A log gives each note to its component
+/// (`clause::NoteLog`). A component is outside if:
+///
+/// - its emit noted a construct or a run outside a handler;
+/// - it has the `handle` of such a run;
+/// - it reaches such a component through a call, a function item as a
+///   value or an `on abort` function (`reaching`): the summary of the
+///   callee can be wrong.
+///
+/// The other components have full facts: the facts of a component come from
+/// its own bodies and the summaries of its callees.
+///
+/// `None` if [`components`] gives the program (all facts are full), if a
+/// body has no full facts for another reason (a body that the fact generator
+/// does not support), if a note comes from no emit of a component (it is a
+/// note of the whole program), if the handler of a run outside a handler
+/// has no component, or if a note is a marker of plan stage R0z C10, NREF
+/// or RCODE-P3 (a marker is a note of main).
+pub fn components_split(a: &Analysis) -> Option<Split> {
+    let built = site_view(a, irbuild::build(a));
+    let u = match split_of(a, &built, false) {
+        Ok(split) => {
+            return split.map(|(components, outside)| Split {
+                built,
+                components,
+                outside,
+            })
+        }
+        Err(u) => u,
+    };
+    // A body that the fact generator does not support with the program of
+    // the builder: `run` takes the copies of the callees (stage R0k-a), if
+    // the reason asks for them.
+    if !instantiate::wanted(&u) {
+        return None;
+    }
+    let inst = instantiate::instantiate(&built)?;
+    let (components, outside) = split_of(a, &inst.built, inst.weak_ok).ok()??;
+    Some(Split {
+        built: inst.built,
+        components,
+        outside,
+    })
+}
+
+/// The components of a program, and the components with no full facts
+/// with the reason ([`Split`]).
+type SplitParts = (Vec<Component>, std::collections::BTreeMap<usize, String>);
+
+/// The components of program `built` and the components with no full
+/// facts ([`components_split`]). `weak` is the weak form of the copies
+/// (`instantiate::Instantiated::weak_ok`).
+///
+/// # Errors
+///
+/// The reason of the first body that the fact generator does not support.
+fn split_of(a: &Analysis, built: &Built, weak: bool) -> Result<Option<SplitParts>, Unsupported> {
+    use crate::analysis::clause::{self, Noted};
+    use std::collections::{BTreeMap, BTreeSet};
+    let _ = clause::take_pending_raw();
+    let _ = clause::take_pending_escapes();
+    let (comps, log) = {
+        let log = clause::NoteLog::enter();
+        let _weak = weak.then(crate::analysis::transfer::WeakRowOps::enter);
+        let _closed = frames::ClosedFns::enter(closed_fns(a, built));
+        let comps = components_of(a, built);
+        (comps, log.notes())
+    };
+    let raw = clause::take_pending_raw();
+    let escapes = clause::take_pending_escapes();
+    let _ = clause::take_kept();
+    let components = comps?;
+    // A program with full facts: `components` gives it.
+    if clause::alone(raw).is_empty() && escapes.is_empty() {
+        return Ok(None);
+    }
+    // The entry of the component of each body.
+    let mut owner: BTreeMap<weft_ir::BodyId, usize> = BTreeMap::new();
+    for (i, e) in built.entries.iter().enumerate() {
+        if let Outcome::Built(entry) = e.outcome {
+            for b in component(built, entry) {
+                owner.insert(b, i);
+            }
+        }
+    }
+    let mut why: BTreeMap<usize, String> = BTreeMap::new();
+    for (at, n) in log {
+        // A note of no emit is a note of the whole program, and a marker is
+        // a note of main.
+        let Some(i) = at else { return Ok(None) };
+        match n {
+            Noted::Construct(r) => {
+                if clause::is_marker(&r) {
+                    return Ok(None);
+                }
+                why.entry(i).or_insert(r);
+            }
+            Noted::Escape(h) => {
+                why.entry(i).or_insert_with(|| CAP_LEAVES.to_string());
+                // A handler with no known component: no component is sure.
+                let site = built.program.handlers.get(h.index()).map(|d| d.site);
+                let Some(&j) = site.and_then(|b| owner.get(&b)) else {
+                    return Ok(None);
+                };
+                why.entry(j).or_insert_with(|| CAP_LEAVES.to_string());
+            }
+        }
+    }
+    if why.is_empty() {
+        return Ok(None);
+    }
+    let failed: BTreeSet<usize> = why.keys().copied().collect();
+    let (reach, _) = reaching(a, built, &failed);
+    let outside = reach
+        .into_iter()
+        .map(|i| {
+            let r = why.get(&i).map_or_else(
+                || {
+                    let first = why.values().next().map_or("", String::as_str);
+                    format!("a callee has no full facts: {first}")
+                },
+                |r| format!("the body has no full facts: {r}"),
+            );
+            (i, r)
+        })
+        .collect();
+    Ok(Some((components, outside)))
 }
 
 /// The program of the part view and its components (plan stage R0z Z6 Part

@@ -505,7 +505,7 @@ sets. The lemmas above give the hypotheses of L2-multi (`facts_ok_m`,
 `sel(ss0, embed_ms0(b))`: each reference parameter points into one of its
 groups. The glue (`factgen::embed`) gives one group for each place of a
 reference, and it merges the versions of a local that a join uses together
-into one variable. 1936 of 2910 components and 3790 of 5008 bodies are in the
+into one variable. 2027 of 3026 components and 4064 of 5299 bodies are in the
 fragment (100 with a variable with more than one group), and each one passes.
 The test also drops a group that a binding gives from a set with more than one
 group (30 of 30 found).
@@ -946,8 +946,8 @@ the model, and E1 to E5 again for it.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about two hours. All MUTN mutations make
-`verify.sh` fail. For MUTLO of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about two hours. All 117 mutations make
+`verify.sh` fail. For 50 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash

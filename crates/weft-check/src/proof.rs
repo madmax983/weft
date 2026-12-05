@@ -303,7 +303,10 @@ fn whole(c: &Checked, i: usize, n: usize, why: Unproved) -> FnProof {
 /// Builds the proof certificates of each function of `c`.
 ///
 /// A program that the `ir` pipeline refuses (W0708) has no checked
-/// function, so its coverage is empty. It runs on a large stack
+/// function, so its coverage is empty. A program with a construct that
+/// the facts do not model (stage R0g) gets the proofs of the components
+/// that the construct does not touch
+/// ([`weft_sema::factgen::components_split`]). It runs on a large stack
 /// ([`weft_sema::on_large_stack`]), as the check does.
 pub fn coverage(c: &Checked) -> Coverage {
     weft_sema::on_large_stack(|| coverage_here(c))
@@ -318,21 +321,46 @@ fn coverage_here(c: &Checked) -> Coverage {
     let built = weft_sema::irbuild::build(&c.analysis);
     let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
     let mut out: Vec<Option<FnProof>> = vec![None; n];
-    match comps {
-        Err(u) => {
+    // The proof of the function of component `comp` of program `prog`.
+    let put = |out: &mut Vec<Option<FnProof>>,
+               prog: &weft_ir::Program,
+               comp: &weft_sema::factgen::Component| {
+        let i = comp.index;
+        let (Some(b), Some(r)) = (c.analysis.bodies.get(i), c.reports.get(i)) else {
+            return;
+        };
+        if let Some(slot) = out.get_mut(i) {
+            *slot = Some(one(c, i, &b.facts, r, prog, comp));
+        }
+    };
+    // The constructs with no full facts can be in some components only:
+    // the other components have full facts.
+    let split = comps
+        .is_err()
+        .then(|| weft_sema::factgen::components_split(&c.analysis))
+        .flatten();
+    match (comps, split) {
+        (Ok(comps), _) => {
+            for comp in &comps {
+                put(&mut out, &prog.program, comp);
+            }
+        }
+        (Err(_), Some(split)) => {
+            for comp in &split.components {
+                let Some(why) = split.outside.get(&comp.index) else {
+                    put(&mut out, &split.built.program, comp);
+                    continue;
+                };
+                let n = 1 + comp.emitted.closure_entries.len() + comp.emitted.clause_entries.len();
+                if let Some(slot) = out.get_mut(comp.index) {
+                    *slot = Some(whole(c, comp.index, n, Unproved::Outside(why.clone())));
+                }
+            }
+        }
+        (Err(u), None) => {
             let why = format!("the IR has no components: {}", u.reason);
             for (i, slot) in out.iter_mut().enumerate() {
                 *slot = Some(whole(c, i, 1, Unproved::Outside(why.clone())));
-            }
-        }
-        Ok(comps) => {
-            for comp in &comps {
-                let i = comp.index;
-                let (Some(b), Some(r)) = (c.analysis.bodies.get(i), c.reports.get(i)) else {
-                    continue;
-                };
-                let Some(slot) = out.get_mut(i) else { continue };
-                *slot = Some(one(c, i, &b.facts, r, &prog.program, comp));
             }
         }
     }
