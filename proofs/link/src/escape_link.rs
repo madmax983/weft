@@ -76,11 +76,11 @@ pub open spec fn esc_mirror(own: Seq<bool>) -> VProg {
         ],
     };
     let clause = VBlock {
-        sig: VSig { caps: none, rets: none, kmode: Some(false), lins: Seq::empty() },
+        sig: VSig { caps: none, rets: none, kmode: Some(OpMode::Once), lins: Seq::empty() },
         nslots: 0,
         nodes: seq![esc_node(VInstr::Resume, seq![1nat], none, true), esc_node(VInstr::Return, none, none, false)],
     };
-    VProg { effs: seq![seq![false]], blocks: seq![main, body, clause], main: 0 }
+    VProg { effs: seq![seq![OpMode::Once]], blocks: seq![main, body, clause], main: 0 }
 }
 
 /// No effect of the mirror has a `multi` operation, and the environment
@@ -89,8 +89,9 @@ proof fn lemma_no_modes(p: VProg, es: Seq<nat>)
     requires
         es.len() == 0,
     ensures
-        !v_any_mode(p, es, true),
-        !v_any_mode(p, es, false),
+        !v_any_mode(p, es, OpMode::Multi),
+        !v_any_mode(p, es, OpMode::Once),
+        !v_any_mode(p, es, OpMode::Fail),
 {
 }
 

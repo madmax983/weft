@@ -1,8 +1,8 @@
 //! L4 (track P stage P7): a mirror of the effects fragment of a program, and
 //! a check of its annotation.
 //!
-//! The mirror ([`EffProg`]) has the effects (each operation `once` or
-//! `multi`) and the blocks. A block has a signature ([`EffSig`]: the effect
+//! The mirror ([`EffProg`]) has the effects (each operation `once`, `multi`
+//! or `fail`: [`OpMode`]) and the blocks. A block has a signature ([`EffSig`]: the effect
 //! of each capability, the returned capabilities, the mode of its
 //! continuation and the linear parameters) and nodes ([`EffNode`]). A node
 //! has one instruction of the fragment ([`EffInstr`]), its successors (the
@@ -11,6 +11,11 @@
 //! (`lin`) and the flag `k` (the node can still resume the continuation of
 //! the block). The glue fills `lin` from `live_linear` and `k` from `moved`
 //! of the continuation. The annotation is the state before the node.
+//!
+//! A clause of a `fail` operation has no continuation: a `resume` there is
+//! W0504. [`resume_allowed`] decides it. [`eff_check`] uses it at each
+//! `resume` node, and the type pass uses it at each use of the continuation
+//! of a clause ([`rejected_uses`]).
 //!
 //! [`eff_check`] checks the rules of the effects checker of
 //! `proofs/effects/src/checker.rs` on the mirror. Its postcondition: if the
@@ -38,6 +43,18 @@ verus! {
 // The mirror
 // ---------------------------------------------------------------------------
 
+/// The mode of an operation: how often its clause can resume the
+/// continuation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpMode {
+    /// At most one time.
+    Once,
+    /// Any number of times.
+    Multi,
+    /// Never: the clause has no continuation (`Fail.fail`, W0504).
+    Fail,
+}
+
 /// A block signature.
 #[derive(Debug)]
 pub struct EffSig {
@@ -45,8 +62,8 @@ pub struct EffSig {
     pub caps: Vec<usize>,
     /// The parameters that the block returns. Each entry is an index into `caps`.
     pub rets: Vec<usize>,
-    /// `Some(multi)` for a clause block: the mode of its continuation.
-    pub kmode: Option<bool>,
+    /// `Some(mode)` for a clause block: the mode of its continuation.
+    pub kmode: Option<OpMode>,
     /// The `on abort` flag of each linear parameter. A call moves linear
     /// parameter `j` into slot `j`.
     pub lins: Vec<bool>,
@@ -139,8 +156,8 @@ pub struct EffBlock {
 /// The effects fragment of a program.
 #[derive(Debug)]
 pub struct EffProg {
-    /// For each effect, the mode of each operation (`true`: `multi`).
-    pub effs: Vec<Vec<bool>>,
+    /// For each effect, the mode of each operation.
+    pub effs: Vec<Vec<OpMode>>,
     /// The blocks.
     pub blocks: Vec<EffBlock>,
     /// The main block.
@@ -177,8 +194,8 @@ pub struct VSig {
     pub caps: Seq<nat>,
     /// The returned capabilities.
     pub rets: Seq<nat>,
-    /// The mode of the continuation of a clause (`Some(true)`: `multi`).
-    pub kmode: Option<bool>,
+    /// The mode of the continuation of a clause.
+    pub kmode: Option<OpMode>,
     /// The `on abort` flag of each linear parameter.
     pub lins: Seq<bool>,
 }
@@ -263,7 +280,7 @@ pub struct VBlock {
 /// The view of an [`EffProg`].
 pub struct VProg {
     /// The modes of the operations of each effect.
-    pub effs: Seq<Seq<bool>>,
+    pub effs: Seq<Seq<OpMode>>,
     /// The blocks.
     pub blocks: Seq<VBlock>,
     /// The main block.
@@ -341,7 +358,7 @@ impl View for EffProg {
 
     open spec fn view(&self) -> VProg {
         VProg {
-            effs: self.effs@.map_values(|e: Vec<bool>| e@),
+            effs: self.effs@.map_values(|e: Vec<OpMode>| e@),
             blocks: self.blocks@.map_values(|b: EffBlock| b@),
             main: self.main as nat,
         }
@@ -352,14 +369,21 @@ impl View for EffProg {
 // The rules (the spec)
 // ---------------------------------------------------------------------------
 
-/// Effect `e` exists and has an operation of mode `multi`.
-pub open spec fn v_has_mode(p: VProg, e: nat, multi: bool) -> bool {
-    e < p.effs.len() && exists|o: int| 0 <= o < p.effs[e as int].len() && #[trigger] p.effs[e as int][o] == multi
+/// Effect `e` exists and has an operation of mode `m`.
+pub open spec fn v_has_mode(p: VProg, e: nat, m: OpMode) -> bool {
+    e < p.effs.len() && exists|o: int| 0 <= o < p.effs[e as int].len() && #[trigger] p.effs[e as int][o] == m
 }
 
-/// One of the effects `es` has an operation of mode `multi`.
-pub open spec fn v_any_mode(p: VProg, es: Seq<nat>, multi: bool) -> bool {
-    exists|j: int| 0 <= j < es.len() && #[trigger] v_has_mode(p, es[j], multi)
+/// One of the effects `es` has an operation of mode `m`.
+pub open spec fn v_any_mode(p: VProg, es: Seq<nat>, m: OpMode) -> bool {
+    exists|j: int| 0 <= j < es.len() && #[trigger] v_has_mode(p, es[j], m)
+}
+
+/// W0504: a block with the continuation mode `kmode` can resume. It is a
+/// clause (`Some`), and the operation of the clause is not a `fail`
+/// operation (no continuation).
+pub open spec fn v_resume_allowed(kmode: Option<OpMode>) -> bool {
+    kmode is Some && kmode != Some(OpMode::Fail)
 }
 
 /// A linear value is live in slot `s`.
@@ -377,17 +401,18 @@ pub open spec fn v_no_lin(lin: Seq<Option<bool>>) -> bool {
     forall|s: int| 0 <= s < lin.len() ==> #[trigger] lin[s] is None
 }
 
-/// Multi rule: no live linear value, and no `once` continuation that the
-/// node can still resume.
+/// Multi rule: no live linear value, and no `once` (or `fail`)
+/// continuation that the node can still resume.
 pub open spec fn v_all_many(sig: VSig, a: VAnn) -> bool {
     &&& v_no_lin(a.lin)
-    &&& !(a.k && sig.kmode == Some(false))
+    &&& !(a.k && sig.kmode is Some && sig.kmode != Some(OpMode::Multi))
 }
 
 /// The rules at a suspension point that passes up the effects `ups`.
 pub open spec fn v_susp_ok(p: VProg, sig: VSig, after: VAnn, ups: Seq<nat>) -> bool {
-    &&& v_any_mode(p, ups, false) ==> v_all_abortable(after.lin)
-    &&& v_any_mode(p, ups, true) ==> v_all_many(sig, after)
+    &&& v_any_mode(p, ups, OpMode::Once) ==> v_all_abortable(after.lin)
+    &&& v_any_mode(p, ups, OpMode::Fail) ==> v_all_abortable(after.lin)
+    &&& v_any_mode(p, ups, OpMode::Multi) ==> v_all_many(sig, after)
 }
 
 /// The effects of the capabilities that a callee returns.
@@ -423,7 +448,7 @@ pub open spec fn v_post(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> VAnn {
             ..a
         },
         VInstr::Perform { .. } => a,
-        VInstr::Resume => VAnn { k: if sig.kmode == Some(false) { false } else { a.k }, ..a },
+        VInstr::Resume => VAnn { k: if sig.kmode == Some(OpMode::Once) { false } else { a.k }, ..a },
         VInstr::Return => a,
     }
 }
@@ -487,8 +512,9 @@ pub open spec fn v_perform_ok(p: VProg, sig: VSig, a: VAnn, cap: nat, op: nat) -
     &&& cap < a.env.len()
     &&& e < p.effs.len()
     &&& op < p.effs[e as int].len()
-    &&& !p.effs[e as int][op as int] ==> v_all_abortable(a.lin)
-    &&& p.effs[e as int][op as int] ==> v_all_many(sig, a)
+    &&& p.effs[e as int][op as int] == OpMode::Once ==> v_all_abortable(a.lin)
+    &&& p.effs[e as int][op as int] == OpMode::Fail ==> v_all_abortable(a.lin)
+    &&& p.effs[e as int][op as int] == OpMode::Multi ==> v_all_many(sig, a)
 }
 
 /// The rules of one instruction in a block with signature `sig`.
@@ -501,7 +527,7 @@ pub open spec fn v_instr_ok(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> bool {
         VInstr::Perform { cap, op } => v_perform_ok(p, sig, a, cap, op),
         VInstr::Resume => {
             &&& a.k
-            &&& sig.kmode is Some
+            &&& v_resume_allowed(sig.kmode)
             &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Resume), a.env)
         },
         VInstr::Return => v_no_lin(a.lin),
@@ -651,10 +677,63 @@ proof fn lemma_nats_eq(a: Seq<usize>, b: Seq<usize>)
     }
 }
 
-/// `v_has_mode`.
-fn has_mode(p: &EffProg, e: usize, multi: bool) -> (r: bool)
+/// `x` and `y` are equal.
+const fn eq_mode(x: OpMode, y: OpMode) -> (r: bool)
     ensures
-        r == v_has_mode(p@, e as nat, multi),
+        r == (x == y),
+{
+    matches!((x, y), (OpMode::Once, OpMode::Once) | (OpMode::Multi, OpMode::Multi) | (OpMode::Fail, OpMode::Fail))
+}
+
+/// `x` and `y` are equal.
+const fn eq_kmode(x: Option<OpMode>, y: Option<OpMode>) -> (r: bool)
+    ensures
+        r == (x == y),
+{
+    match (x, y) {
+        (Some(u), Some(v)) => eq_mode(u, v),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// W0504: a block with the continuation mode `kmode` can resume
+/// (`v_resume_allowed`). The rule of `resume` in [`eff_check`] and the type
+/// pass ([`rejected_uses`]) use it.
+pub const fn resume_allowed(kmode: Option<OpMode>) -> (r: bool)
+    ensures
+        r == v_resume_allowed(kmode),
+{
+    match kmode {
+        Some(OpMode::Once | OpMode::Multi) => true,
+        Some(OpMode::Fail) | None => false,
+    }
+}
+
+/// W0504 in the type pass: the uses of the continuation that the rule rejects.
+///
+/// `uses` are the uses of the continuation of a clause of an operation of
+/// mode `mode`. A use is a `resume`, or a name of the continuation as a
+/// value. The result is all the uses if the clause cannot resume (a `fail`
+/// operation), else none.
+pub fn rejected_uses<T: Copy>(mode: OpMode, uses: &[T]) -> (r: Vec<T>)
+    ensures
+        r@ == if v_resume_allowed(Some(mode)) {
+            Seq::<T>::empty()
+        } else {
+            uses@
+        },
+{
+    if resume_allowed(Some(mode)) {
+        return Vec::new();
+    }
+    copy_vec(uses)
+}
+
+/// `v_has_mode`.
+fn has_mode(p: &EffProg, e: usize, m: OpMode) -> (r: bool)
+    ensures
+        r == v_has_mode(p@, e as nat, m),
 {
     if e >= p.effs.len() {
         return false;
@@ -667,11 +746,11 @@ fn has_mode(p: &EffProg, e: usize, multi: bool) -> (r: bool)
             o <= ops.len(),
             e < p.effs.len(),
             ops@ == p@.effs[e as int],
-            forall|o2: int| 0 <= o2 < o ==> ops@[o2] != multi,
+            forall|o2: int| 0 <= o2 < o ==> ops@[o2] != m,
         decreases ops.len() - o,
     {
-        if ops[o] == multi {
-            assert(p@.effs[e as int][o as int] == multi);
+        if eq_mode(ops[o], m) {
+            assert(p@.effs[e as int][o as int] == m);
             return true;
         }
         o += 1;
@@ -680,19 +759,19 @@ fn has_mode(p: &EffProg, e: usize, multi: bool) -> (r: bool)
 }
 
 /// `v_any_mode`.
-fn any_mode(p: &EffProg, es: &[usize], multi: bool) -> (r: bool)
+fn any_mode(p: &EffProg, es: &[usize], m: OpMode) -> (r: bool)
     ensures
-        r == v_any_mode(p@, nats(es@), multi),
+        r == v_any_mode(p@, nats(es@), m),
 {
     let mut j: usize = 0;
     while j < es.len()
         invariant
             j <= es.len(),
-            forall|j2: int| 0 <= j2 < j ==> !#[trigger] v_has_mode(p@, nats(es@)[j2], multi),
+            forall|j2: int| 0 <= j2 < j ==> !#[trigger] v_has_mode(p@, nats(es@)[j2], m),
         decreases es.len() - j,
     {
-        if has_mode(p, es[j], multi) {
-            assert(v_has_mode(p@, nats(es@)[j as int], multi));
+        if has_mode(p, es[j], m) {
+            assert(v_has_mode(p@, nats(es@)[j as int], m));
             return true;
         }
         j += 1;
@@ -747,7 +826,7 @@ fn all_many(sig: &EffSig, a: &EffAnn) -> (r: bool)
     ensures
         r == v_all_many(sig@, a@),
 {
-    no_lin(a.lin.as_slice()) && !(a.k && eq_opt(sig.kmode, Some(false)))
+    no_lin(a.lin.as_slice()) && !(a.k && sig.kmode.is_some() && !eq_kmode(sig.kmode, Some(OpMode::Multi)))
 }
 
 /// `v_susp_ok`.
@@ -755,9 +834,10 @@ fn susp_ok(p: &EffProg, sig: &EffSig, after: &EffAnn, ups: &[usize]) -> (r: bool
     ensures
         r == v_susp_ok(p@, sig@, after@, nats(ups@)),
 {
-    let once_ok = !any_mode(p, ups, false) || all_abortable(after.lin.as_slice());
-    let many_ok = !any_mode(p, ups, true) || all_many(sig, after);
-    once_ok && many_ok
+    let once_ok = !any_mode(p, ups, OpMode::Once) || all_abortable(after.lin.as_slice());
+    let fail_ok = !any_mode(p, ups, OpMode::Fail) || all_abortable(after.lin.as_slice());
+    let many_ok = !any_mode(p, ups, OpMode::Multi) || all_many(sig, after);
+    once_ok && fail_ok && many_ok
 }
 
 /// Clears the slots `moves` of `lin` (`v_remove_moves`).
@@ -924,7 +1004,7 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
             remove_moves(&mut lin, moves.as_slice());
         },
         EffInstr::Resume => {
-            let k = if eq_opt(sig.kmode, Some(false)) {
+            let k = if eq_kmode(sig.kmode, Some(OpMode::Once)) {
                 false
             } else {
                 a.k
@@ -1092,7 +1172,7 @@ fn clauses_ok(p: &EffProg, env: &[usize], eff: usize, clauses: &[usize]) -> (r: 
         proof {
             lemma_nats_eq(cs.caps@, env@);
         }
-        if !same || !cs.rets.is_empty() || !eq_opt(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() {
+        if !same || !cs.rets.is_empty() || !eq_kmode(cs.kmode, Some(ops[o])) || !cs.lins.is_empty() {
             return false;
         }
         assert(v_clause_ok(p@, nats(env@), eff as nat, nats(clauses@)[o as int], o as int));
@@ -1168,14 +1248,13 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 return false;
             }
             assert(p.effs@[e as int]@ == p@.effs[e as int]);
-            if p.effs[e][*op] {
-                all_many(sig, a)
-            } else {
-                all_abortable(a.lin.as_slice())
+            match p.effs[e][*op] {
+                OpMode::Multi => all_many(sig, a),
+                OpMode::Once | OpMode::Fail => all_abortable(a.lin.as_slice()),
             }
         },
         EffInstr::Resume => {
-            if !a.k || sig.kmode.is_none() {
+            if !a.k || !resume_allowed(sig.kmode) {
                 return false;
             }
             match post(p, sig, a, i) {
@@ -1352,7 +1431,7 @@ pub fn eff_check(p: &EffProg) -> (r: Result<(), EffError>)
 mod tests {
     use super::*;
 
-    fn sig(caps: Vec<usize>, kmode: Option<bool>) -> EffSig {
+    fn sig(caps: Vec<usize>, kmode: Option<OpMode>) -> EffSig {
         EffSig {
             caps,
             rets: Vec::new(),
@@ -1399,7 +1478,7 @@ mod tests {
         }
         ca.push(node(EffInstr::Return, Vec::new(), ann(vec![0], false)));
         EffProg {
-            effs: vec![vec![true], vec![false]],
+            effs: vec![vec![OpMode::Multi], vec![OpMode::Once]],
             blocks: vec![
                 block(
                     sig(Vec::new(), None),
@@ -1444,9 +1523,9 @@ mod tests {
                         node(EffInstr::Return, Vec::new(), ann(vec![0, 1], false)),
                     ],
                 ),
-                block(sig(vec![0], Some(false)), ca),
+                block(sig(vec![0], Some(OpMode::Once)), ca),
                 block(
-                    sig(Vec::new(), Some(true)),
+                    sig(Vec::new(), Some(OpMode::Multi)),
                     vec![
                         node(EffInstr::Resume, vec![1], ann(Vec::new(), true)),
                         node(EffInstr::Resume, vec![2], ann(Vec::new(), true)),
@@ -1475,6 +1554,74 @@ mod tests {
             eff_check(&probe(true, false)),
             Err(EffError::Node { block: 3, node: 1 })
         );
+    }
+
+    /// `handle E { op => clause } in body`, with `E.op` of mode `fail`.
+    /// The body performs `E.op`. With `resumes`, the clause resumes.
+    fn fail_prog(resumes: bool) -> EffProg {
+        let mut clause = Vec::new();
+        if resumes {
+            clause.push(node(EffInstr::Resume, vec![1], ann(Vec::new(), true)));
+        }
+        clause.push(node(
+            EffInstr::Return,
+            Vec::new(),
+            ann(Vec::new(), !resumes),
+        ));
+        EffProg {
+            effs: vec![vec![OpMode::Fail]],
+            blocks: vec![
+                block(
+                    sig(Vec::new(), None),
+                    vec![
+                        node(
+                            EffInstr::Handle {
+                                eff: 0,
+                                clauses: vec![2],
+                                body: 1,
+                                moves: Vec::new(),
+                            },
+                            vec![1],
+                            ann(Vec::new(), false),
+                        ),
+                        node(EffInstr::Return, Vec::new(), ann(Vec::new(), false)),
+                    ],
+                ),
+                block(
+                    sig(vec![0], None),
+                    vec![
+                        node(
+                            EffInstr::Perform { cap: 0, op: 0 },
+                            vec![1],
+                            ann(vec![0], false),
+                        ),
+                        node(EffInstr::Return, Vec::new(), ann(vec![0], false)),
+                    ],
+                ),
+                block(sig(Vec::new(), Some(OpMode::Fail)), clause),
+            ],
+            main: 0,
+        }
+    }
+
+    #[test]
+    fn a_clause_of_fail_cannot_resume() {
+        assert_eq!(eff_check(&fail_prog(false)), Ok(()));
+        assert_eq!(
+            eff_check(&fail_prog(true)),
+            Err(EffError::Node { block: 2, node: 0 })
+        );
+    }
+
+    #[test]
+    fn the_uses_of_the_continuation_of_fail_are_rejected() {
+        assert!(resume_allowed(Some(OpMode::Once)));
+        assert!(resume_allowed(Some(OpMode::Multi)));
+        assert!(!resume_allowed(Some(OpMode::Fail)));
+        assert!(!resume_allowed(None));
+        assert_eq!(rejected_uses(OpMode::Fail, &[3, 7]), vec![3, 7]);
+        assert!(rejected_uses(OpMode::Once, &[3, 7]).is_empty());
+        assert!(rejected_uses::<u32>(OpMode::Multi, &[]).is_empty());
     }
 
     #[test]

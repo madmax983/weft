@@ -11722,6 +11722,49 @@ E1 to E5 hold for it. The property that W0504 keeps (the code after a failure ha
 value to go on with) is a property of the types, not of the effects model. A link needs
 a third mode (a clause with no continuation: `Resume` is not allowed), E1 to E5 again
 for it, the mode in the L4 mirror, and a verified check of the clause.
+W0504 and the no-continuation mode as built (track P gap 8, rest, 2026-12-05): the
+effects model has a third mode, `Mode::Fail` (`proofs/effects/src/model.rs`). A perform of
+a `Fail` operation captures the frames as a perform of a `once` operation does. The
+clause cannot resume them: `step_resume` has no step in a clause of a `Fail` operation,
+and the new error state `err_resume_fail` (a `resume` there) is in `error`. The checker
+(`checker.rs`) rejects a `resume` in such a clause (`instr_ok`: `kmode != Some(Fail)`),
+applies the abort rule at a `fail` perform and at each suspension point that passes up a
+`fail` operation, and the multi rule counts a `fail` continuation as it counts a `once`
+one. E1 to E5, `soundness` and `no_stuck` hold again; E2 also gives "no state is
+`err_resume_fail`". Guards in `src/fail.rs`: `example_fail_hypotheses_satisfiable` (a
+value with `on abort` across a `fail` perform, the clause returns, the unwinder aborts
+the value, 9 states) and `example_fail_resume_rejected`, `example_fail_resume_is_error`
+(a clause of `fail` that resumes; 4 states to `err_resume_fail`, with no `resume` step).
+Effects mutation rows `mf1` to `mf6`. The L4 mirror (`crates/weft-verified/src/eff_embed.rs`)
+has `OpMode { Once, Multi, Fail }` in place of the flag `multi`. The rule of `resume` in
+`eff_check` calls the verified `resume_allowed` (exact: `v_resume_allowed`, a clause whose
+mode is not `Fail`). The type pass decides W0504 with the same code: each use of the
+continuation of a clause (a `resume`, or a name of it) goes to `rejected_uses` (exact
+postcondition: all uses if the mode is `Fail`, else none), which replaces the old flag
+test in `typeck::expr`/`typeck::call` (`Tc::cont_use`). `proofs/link/src/eff_link.rs`
+maps `OpMode::Fail` to `Mode::Fail` and proves `thm_w0504_hyp`: if the decision rejects
+no use of each block (and each `resume` node is a use), no state of the embedding, also
+an unreachable one, is `err_resume_fail`; `lemma_eff_ok_w0504`: a mirror that keeps the
+rules passes the decision at each `resume` node. `thm_eff_sound` covers the mode (E1 to
+E5 with `Fail`). The lifecycle link (`resume_linked`, `multi_resume`) now states that the
+resume is not in a clause of `fail` (the type pass rejects it). The glue
+(`factgen/eff_embed.rs`) gives a clause of `Fail.fail` (the standard effect `Fail`) the
+mode `Fail` and a third effect `F` in the harness. The check rejects a clause of `fail`
+that resumes, and the type pass rejects it too (`w0504_rejects`: a W0504 diagnostic in
+the source of the body), so `tests/eff_embed.rs` and `proof.rs` count it as rejected by
+both, not as a disagreement. Corpus: the diagnostics do not change; the effects fragment
+has 5301 bodies, 5093 accepted (4 fewer: the clauses of `fail` that resume in program 121
+moved to "rejected by both", 146) and 0 disagreements; the effects proofs of the corpus
+are 5129 (3 fewer, the same clauses), proved bodies 3747, functions 1747. Mutation of the
+mirror "add a resume in a clause of fail": 17 of 17 caught. Link mutation rows `j1` to
+`j7`. Effects 182 verified, link 1107, weft-verified 509.
+Open after this step: the uses that the type pass gives to `rejected_uses` and the
+`resume` nodes of the mirror come from two unverified producers (the type pass walk and
+`resumes_at` of the facts): `thm_w0504_hyp` needs each `resume` node to be a use. The
+property that W0504 keeps for the language (the code after a failure has no value to go
+on with) is still a property of the types; the model gives the operational part (no
+continuation, so no resume). Which operations are `Fail` (the standard effect `Fail`
+only) is the claim of the glue and of the type pass.
 P8 as built (B2+ and L2-clo): B1 has `CopyClo { cdst, csrc }` and
 `CallClo { args, clos, ret }` (`proofs/borrowing/src/model.rs`). A `CallClo` is a call
 whose argument list is `args`, then the captured pointers of each closure value in

@@ -20,6 +20,11 @@
 //!   `multi` one only if it never resumed).
 //!   The captured frames go to the unwinder (`pending`). The unwinder runs
 //!   `on abort` for each live linear value, top frame first, highest slot first.
+//! * An operation of mode `Fail` has no continuation for its clause (a
+//!   `fail`-like operation, W0504). The perform captures the frames as for a
+//!   `once` operation, but the clause cannot resume them: a `resume` in the
+//!   clause has no step (`err_resume_fail`). The clause returns, so the
+//!   captured frames always go to the unwinder.
 //! * A call can move linear values into the callee (`moves`).
 //! * `Cancel` models task cancellation at a suspension point: the perform
 //!   aborts at once, with the same unwinding.
@@ -55,9 +60,14 @@ pub type HId = nat;
 // ---------------------------------------------------------------------------
 
 /// How often a continuation of an operation can resume.
+/// * `Once`: at most one time.
+/// * `Multi`: any number of times.
+/// * `Fail`: never. The clause has no continuation (a `fail`-like
+///   operation: the code after it has no value to go on with, W0504).
 pub enum Mode {
     Once,
     Multi,
+    Fail,
 }
 
 /// A block signature.
@@ -604,10 +614,11 @@ pub open spec fn do_resume(s: State) -> State {
     }
 }
 
-/// Step: `resume` a usable continuation.
+/// Step: `resume` a usable continuation. A clause of a `Fail` operation has
+/// no continuation to resume, so it has no such step.
 pub open spec fn step_resume(prog: Prog, s: State, s2: State) -> bool {
-    at_instr(prog, s) && instr_at(prog, tf(s)) is Resume && resume_ok_dyn(s, tf(s)) && s2
-        == do_resume(s)
+    at_instr(prog, s) && instr_at(prog, tf(s)) is Resume && resume_ok_dyn(s, tf(s))
+        && prog.blocks[tf(s).block].sig.kmode != Some(Mode::Fail) && s2 == do_resume(s)
 }
 
 /// `return`. A clause frame with a fresh continuation drops it: the captured
@@ -768,6 +779,14 @@ pub open spec fn err_resume_used(prog: Prog, s: State) -> bool {
         && !s.konts[f.k->0].multi && s.konts[f.k->0].used
 }
 
+/// A resume in a clause of a `Fail` operation (W0504). The clause has no
+/// continuation to go on with.
+pub open spec fn err_resume_fail(prog: Prog, s: State) -> bool {
+    at_instr(prog, s) && instr_at(prog, tf(s)) is Resume && prog.blocks[tf(s).block].sig.kmode == Some(
+        Mode::Fail,
+    )
+}
+
 /// A resume in a frame that has no continuation.
 pub open spec fn err_no_k(prog: Prog, s: State) -> bool {
     let f = tf(s);
@@ -887,6 +906,7 @@ pub open spec fn error(prog: Prog, s: State) -> bool {
     ||| err_unhandled(prog, s)
     ||| err_dead_cap(prog, s)
     ||| err_resume_used(prog, s)
+    ||| err_resume_fail(prog, s)
     ||| err_no_k(prog, s)
     ||| err_overwrite(prog, s)
     ||| err_use_moved(prog, s)

@@ -46,6 +46,7 @@ pub proof fn lemma_no_own_error(prog: Prog, s: State)
         inv_b(prog, s),
     ensures
         !err_resume_used(prog, s),
+        !err_resume_fail(prog, s),
         !err_overwrite(prog, s),
         !err_use_moved(prog, s),
         !err_consumed_twice(prog, s),
@@ -321,7 +322,9 @@ pub proof fn lemma_used_mono(prog: Prog, tr: Seq<State>, a: int, b: int, kid: KI
 
 /// **E2. One-shot safety.** (1) A checked program never resumes a `once`
 /// continuation that was already resumed or dropped. (2) In any execution, a
-/// `once` continuation is resumed by at most one step.
+/// `once` continuation is resumed by at most one step. (3) A checked program
+/// never resumes in a clause of a `fail` operation (W0504): the clause has
+/// no continuation.
 pub proof fn e2_one_shot_safety(prog: Prog, tr: Seq<State>)
     requires
         check(prog),
@@ -329,11 +332,16 @@ pub proof fn e2_one_shot_safety(prog: Prog, tr: Seq<State>)
         tr[0] == init(prog),
     ensures
         forall|i: int| 0 <= i < tr.len() ==> !#[trigger] err_resume_used(prog, tr[i]),
+        forall|i: int| 0 <= i < tr.len() ==> !#[trigger] err_resume_fail(prog, tr[i]),
         forall|i: int, j: int, kid: KId|
             #[trigger] resumes(prog, tr, i, kid) && #[trigger] resumes(prog, tr, j, kid) && !tr[i].konts[kid].multi
                 ==> i == j,
 {
     assert forall|i: int| 0 <= i < tr.len() implies !#[trigger] err_resume_used(prog, tr[i]) by {
+        lemma_inv_trace(prog, tr, i);
+        lemma_no_own_error(prog, tr[i]);
+    }
+    assert forall|i: int| 0 <= i < tr.len() implies !#[trigger] err_resume_fail(prog, tr[i]) by {
         lemma_inv_trace(prog, tr, i);
         lemma_no_own_error(prog, tr[i]);
     }

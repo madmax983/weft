@@ -17,14 +17,17 @@
 //! Rules at suspension points (a call, a handle, a resume, a perform). A
 //! suspension point "passes up" some capabilities: the frames above can
 //! perform through them, and such a perform captures this frame.
-//! * Abort rule: if a passed-up capability has a `once` operation, the
-//!   continuation can abort, so each live linear value must declare `on abort`.
+//! * Abort rule: if a passed-up capability has a `once` or a `fail`
+//!   operation, the continuation can abort, so each live linear value must
+//!   declare `on abort`.
 //! * Multi rule: if a passed-up capability has a `multi` operation, the frame
 //!   can be copied, so it must hold no linear value, and it must not resume its
 //!   `once` continuation after the copy (`k` false). A fresh `once`
 //!   continuation that is dead can be copied: the copies share it, and none of
 //!   them resumes it (track P stage L4).
 //! * Escape rule (d): a handle body cannot return its own capability.
+//! * No-continuation rule (W0504): a clause of a `fail` operation cannot
+//!   resume (`Resume` needs a clause whose mode is not `Fail`).
 
 use vstd::prelude::*;
 use super::model::*;
@@ -59,17 +62,18 @@ pub open spec fn all_abortable(ss: SS) -> bool {
     forall|sl: Slot| #[trigger] ss.lin.contains_key(sl) ==> ss.lin[sl]
 }
 
-/// Multi rule: no live linear value, and no `once` continuation that the
-/// frame can still resume.
+/// Multi rule: no live linear value, and no `once` (or `fail`)
+/// continuation that the frame can still resume.
 pub open spec fn all_many(sig: Sig, ss: SS) -> bool {
     &&& forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl)
-    &&& !(ss.k && sig.kmode == Some(Mode::Once))
+    &&& !(ss.k && sig.kmode is Some && sig.kmode != Some(Mode::Multi))
 }
 
 /// The rules for a suspension point that passes up capabilities of effects
 /// `ups`. `after` is the checker state while the frame is suspended.
 pub open spec fn susp_ok(prog: Prog, sig: Sig, after: SS, ups: Seq<EffId>) -> bool {
     &&& any_mode(prog, ups, Mode::Once) ==> all_abortable(after)
+    &&& any_mode(prog, ups, Mode::Fail) ==> all_abortable(after)
     &&& any_mode(prog, ups, Mode::Multi) ==> all_many(sig, after)
 }
 
@@ -201,12 +205,15 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& prog.effs.contains_key(ss.env[cap as int])
             &&& op < prog.effs[ss.env[cap as int]].len()
             &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Once ==> all_abortable(ss)
+            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Fail ==> all_abortable(ss)
             &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Multi ==> all_many(sig, ss)
         },
-        // (b) the continuation is still usable
+        // (b) the continuation is still usable; W0504: a clause of a `fail`
+        // operation has no continuation
         Instr::Resume => {
             &&& ss.k
             &&& sig.kmode is Some
+            &&& sig.kmode != Some(Mode::Fail)
             &&& susp_ok(prog, sig, post(prog, sig, ss, i), ss.env)
         },
         // (c) every linear value is consumed on the normal path

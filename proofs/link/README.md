@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 42 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1100 verified, 0 errors
+verification results:: 1107 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `effects::model`, `effects::checker`, `effects::scope`, `effects::scope_steps`, `effects::lexical`, `effects::own`, `effects::own_steps`, `effects::safety`, `effects::progress` | in the total | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the model, the checker, the invariants and the theorems E1 to E5 and `no_stuck`; L4). The files refer to each other with `super::`, so they are a module of their own here: `crate::model` is the borrowing model. Until L4 only `model.rs` was included, as `effects_model`. |
 | `summary_check` | 6 | Included from `crates/weft-verified/src/` (track P gap 3: the summary check; `weft_sema::analysis::callgraph::infer` calls it) |
 | `modular` | 34 | Included from `proofs/borrowing/src/` (gap 4: `modular_soundness`) |
-| `eff_embed` | 42 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
+| `eff_embed` | 47 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
 | `eff_rows` | 11 | Included from `crates/weft-verified/src/` (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803; `rules.rs` calls them) |
 | `eff_sites` | 23 | Included from `crates/weft-verified/src/` (L5 part 2: `resolve_chain`, `made_site_core`, `pass_ops`, `kept_clauses`; `frames.rs` and `clause.rs` of `weft-sema` call them) |
 | `eff_escape` | 2 | Included from `crates/weft-verified/src/` (L5 part 2: `first_escape`, the decision of W0313 for a capability; `analysis::clause` calls it) |
@@ -72,7 +72,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `factgen_link` | in the total | L2-K: the facts of the verified kernel at a B1 call and at a B1+ `Free` are the `uses` and `invalidated_at` of L2 |
 | `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
 | `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
-| `eff_link` | 13 | L4: the mirror of the effects fragment and the effects checker |
+| `eff_link` | 15 | L4: the mirror of the effects fragment and the effects checker; W0504 and the mode `fail` (`thm_w0504_hyp`, `lemma_eff_ok_w0504`) |
 | `eff_examples` | 3 | L4: vacuity guards |
 | `rows_link` | 12 | L5: the row checks and E1, E4, with the vacuity guards `ex_rows_ok`, `ex_rows_rejected`, `ex_started` |
 | `sites_link` | 11 | L5 part 2: `eff_sites` and the models `made_site`, `per_op`, with the vacuity guards `ex_made_site`, `ex_pass_kept` |
@@ -850,7 +850,7 @@ and `per_op.rs`), `declared_effect` and `param_effect` (closed under
 implication by the type pass). L5 part 2 (below) verifies the decision core
 of the made-site rule, of the clause runs per operation and of W0313, and
 links them to `made_site.rs`, `per_op.rs` and rule (d). W0504 (the type pass)
-has no link.
+is linked to the mode `Fail` of the model (below).
 
 
 ## L5 part 2. The decision core of the facts (`src/sites_link.rs`, `src/escape_link.rs`)
@@ -907,12 +907,35 @@ the skip of a recursive call), the carriers of W0313 (`performs_cap`,
 `behind_fns`) and the escapes `Given` and `Kont`. The model of the made-site
 rule needs the chain of a made environment to be a suffix of the run chain:
 the glue gives the index of the environment on the run chain, and the
-chains of capability environments form a tree. W0504 has no link: the
-effects model has only the modes `Once` and `Multi`, so a clause that
-resumes keeps the rules of the checker for each operation, and E1 to E5
-hold for it. W0504 keeps a property of the types (the code after a failure
-has no value to go on with). A link needs a mode with no continuation in
-the model, and E1 to E5 again for it.
+chains of capability environments form a tree.
+
+## W0504: the mode with no continuation (`src/eff_link.rs`)
+
+The effects model has a third mode, `Mode::Fail` (a `fail`-like operation):
+its clause has no continuation. The machine has no `resume` step there, and a
+`resume` there is the error state `err_resume_fail`. The checker rejects it,
+and E1 to E5, `soundness` and `no_stuck` hold with the mode
+(`proofs/effects/src/fail.rs` has the vacuity guards). The mirror has
+`OpMode { Once, Multi, Fail }`; `mode_of` maps it to the model modes. The
+exec `resume_allowed(kmode)` (exact: `v_resume_allowed`, a clause whose mode
+is not `Fail`) is the rule of `resume` in `eff_check`, and
+`rejected_uses(mode, uses)` (exact: all uses for `Fail`, else none) is the
+decision of W0504 in the type pass (`Tc::cont_use`).
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_w0504_hyp` | If each `resume` node of each block is a use, and `rejected_uses` rejects no use of each block, no state of `embed_eff(p)` (reachable or not) is `err_resume_fail`: the hypothesis of the model for the mode `Fail`. |
+| `lemma_eff_ok_w0504` | A mirror that keeps the rules passes the decision at each `resume` node (the same `resume_allowed`). |
+
+The lifecycle link (`resume_linked`, `multi_resume`) states that the
+resume is not in a clause of `fail`: the type pass rejects it, so the
+interpreter does not run it.
+
+Limits: the uses that the type pass gives to `rejected_uses` and the
+`resume` nodes of the mirror (from `resumes_at` of the facts) come from two
+unverified producers; `thm_w0504_hyp` needs each `resume` node to be a use.
+W0504 keeps a property of the types too (the code after a failure has no
+value to go on with); the model gives the operational part.
 ## Examples (`src/examples.rs`)
 
 | Example | What it shows |
@@ -946,8 +969,8 @@ the model, and E1 to E5 again for it.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about two hours. All 117 mutations make
-`verify.sh` fail. For 48 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about two hours. All 124 mutations make
+`verify.sh` fail. For 52 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1080,6 +1103,13 @@ that postcondition.
 | z1 | L5b exec: `first_escape` does not look at the value of the `handle` (exec only). | no | `weft-verified eff_escape.rs` |
 | z2 | L5b mirror: the handled body of `esc_mirror` returns no capability, also when a carrier escapes. | yes | `escape_link.rs` |
 | z3 | L5b spec and exec: W0313 looks only at the first carrier (`spec_no_escape`, `first_escape`). | yes | `escape_link.rs`, `eff_escape.rs` (in the link run) |
+| j1 | W0504 spec: `resume` needs only a clause, also of a `fail` operation (`v_resume_allowed` without the mode). | no | `weft-verified eff_embed.rs` (`resume_allowed`), `eff_link.rs` (`lemma_instr`) |
+| j2 | W0504 exec: `resume_allowed` allows a clause of `fail` (exec only). | no | `weft-verified eff_embed.rs` |
+| j3 | W0504 exec: `rejected_uses` rejects no use (exec only). | no | `weft-verified eff_embed.rs` |
+| j4 | L4 spec and exec: a suspension point that passes up a `fail` operation needs no `on abort` (`v_susp_ok`, `susp_ok`). | yes | `eff_link.rs` (`lemma_susp`) |
+| j5 | L4 spec and exec: a `fail` perform needs no `on abort` (`v_perform_ok`, `instr_ok`). | yes | `eff_link.rs` (`lemma_instr`) |
+| j6 | L4 embedding: a `fail` operation of the mirror is a `once` operation of the model (`mode_of`). | yes | `eff_link.rs` |
+| j7 | L4 spec and exec: the multi rule counts only a `once` continuation, not a `fail` one (`v_all_many`, `all_many`). | yes | `eff_link.rs` |
 
 ## What stays only tested
 
