@@ -12239,14 +12239,17 @@ interpreter, not in the model:
 R-KEPT-RESCUE of rule D form 3 (`kept::rescue_free`) is no longer a part of the soundness
 of that rule; it stays (precision only), and its removal is open.
 
-Corpus (`proof_coverage.rs`): both certificates 4181 bodies (was 4142), 1976 of 3158
-functions (was 1966); borrowing 4352 (was 4313), effects 5197 (was 5157); 0
-disagreements; no body is out for "a capability that leaves its handler". `eff_embed.rs`:
-5349 bodies in the fragment, 5141 accepted by both, 146 rejected by both, 0
-disagreements, each mutation caught. `embed.rs`: 2379 of 3040 components. Tests
+Corpus (`proof_coverage.rs`, after the merge with the wildcard places): both
+certificates 4212 bodies (was 4173), 1989 of 3158 functions (was 1979); borrowing 4383
+(was 4344), effects 5197 (was 5157); 0 disagreements; no body is out for "a capability
+that leaves its handler". `eff_embed.rs`: 5349 bodies in the fragment (was 5309), 5141
+accepted by both (was 5101), 146 rejected by both, 0 disagreements, each mutation
+caught. `embed.rs`: 2401 of 3040 components (2233 closure or clause bodies, 2145 with
+references). Tests
 `a_run_outside_the_handler_of_a_capture_gets_the_proofs` (`proof_coverage.rs`) and
 `a_perform_through_a_capability_whose_handler_ended_stops_the_run` (`semantics.rs`).
-Gates (tier 1, after the merge of the scale branch): 0 blockers, 0 lost-fault; fact
+Gates (tier 1, after the merge of the scale branch; the wildcard branch changes no
+interpreter code): 0 blockers, 0 lost-fault; fact
 oracle 0 failures (2455 pass). The oracle cache ran again (8259 programs). Nine programs
 change their oracle verdict from clean to fault, each one rejected by the checker: W0313
 for `fixes/r0kb1/n04_loop_instance_ok`, `fixes/r0z/d2_local_keep_bad`,
