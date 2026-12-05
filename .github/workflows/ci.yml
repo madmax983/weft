@@ -119,3 +119,5 @@ jobs:
         run: proofs/lean/mutations/run.sh
       - name: read the IR of the corpus into Lean
         run: proofs/lean/tools/ir-corpus.sh
+      - name: the Lean machine against the interpreter
+        run: proofs/lean/tools/diff-run.sh
