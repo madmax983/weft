@@ -11981,6 +11981,64 @@ bodies (`summarize::closure`), a reference of the `in` form as a mutable
 target, and the mirror builder of the rows (`analysis::summary_check`, not
 Verus code).
 
+IR facts for fallback constructs as built (track P, the 169 bodies of "the IR has no
+components", 2026-12-05). The old text above says that the checker reads the facts of
+the old pipeline for these programs. That is not correct: the 10 corpus programs
+(`122_cont_escape`, `195_closure_conts`, `198_task_resumes`, `206_handler_env_leftovers`,
+`207_spawn_window`, `216_kept_closures`, `62_cap_escape`, `63_suspension`,
+`66_cap_paths`, `84_task_stores`) have IR facts, and the checker rejects each one with
+them (stage R0g, `Pending`: the facts are not full, so only an error decides; two of
+them have W0313 for each run outside a handler and no pending record). The fallback is
+in `factgen::components_with`: one note of a construct with no full facts
+(`clause::note_pending`) or one run outside a handler (`clause::note_pending_escape`)
+anywhere in the program gave `Err` for all components, so `proof::coverage` put each
+function out. The constructs themselves are still not in the facts. The change makes
+the refusal local to the components that the constructs touch:
+
+- `clause::NoteLog` logs each note with the entry body of the emit that made it
+  (`clause::EmitOf`, set by `factgen::emit_parts`, in the inference of the summaries and
+  after it). A put-back of a note (`clause::restore_pending`, in `infer_rows`) is not a
+  new note.
+- `factgen::components_split` emits the components of the program that the checker
+  used first (the site view; else the copies of the callees of stage R0k-a, as `run`
+  takes them, when the reason asks for them) and gives the components that are outside:
+  each component whose emit noted a construct or a run outside a handler, the component
+  of the `handle` of such a run, and each component that reaches one of them through a
+  call, a function item as a value or an `on abort` function (`reaching`, as rule G):
+  the summary of such a callee can be wrong. A note of no emit (a note of the whole
+  program, such as `SUMMARY_GAP` or the value destinations), a marker of C10, NREF or
+  RCODE-P3, or a handler with no component gives no split (all out, as before).
+- `proof::coverage` takes the split when `components_built` gives no components. The
+  other components get both certificates. The check of the prune step stays: a
+  component whose pruned facts are not the facts that the checker saw is out ("other
+  facts").
+  `factgen::full_components` (the components of `components_built`, else the components
+  of the split that are not outside) is the input of `tests/embed.rs` and
+  `tests/eff_embed.rs`.
+
+The checker, the facts and the interpreter do not change (the log only reads the
+notes). Corpus (`proof_coverage.rs`): both certificates 3637 bodies (was 3371), 1713 of
+3158 functions (was 1629); borrowing 3814 (was 3541), effects 5083 (was 4792); 0
+disagreements. The count of bodies is 5610 (was 5289): a function of these programs
+counted as one body before, and now its component gives each body. Still out, by the
+body that has the construct or a callee of it: a `resume` of a captured continuation 115,
+a capability that leaves its handler 40, a perform whose rest the facts do not find 8, a
+task that runs code of a caller 6, a task that runs a function variable that gets a new
+value 6, a task that runs a callback more than once 2 (each count for each
+certificate). `eff_embed.rs`: 5242 of 5354 bodies in the fragment (was 4946 of 5041),
+5048 accepted by both, 132 rejected by both, 0 disagreements; mutations 386, 5048, 386,
+101, 4 and 19, all caught. `embed.rs`: 2001 of 3026 components in the fragment (was
+1910 of 2910). Test `a_construct_with_no_full_facts_keeps_out_only_the_bodies_that_reach_it`
+(`proof_coverage.rs`). Open: the facts of the constructs themselves (a model of a
+captured continuation, of a capability outside its handler, of a task that runs code of
+a caller); the fact oracle does not run the split components (it needs all components of
+a program); the dependence of a component only on its callees is an argument, not a
+proof (the facts of a function are modular: a parameter of function type is code of a
+caller, and the walk of `param_row_ops` reads the IR of a function item, not its facts).
+With the handlers that stop an abort (PR #231) in main: both certificates 3666 bodies,
+1738 of 3158 functions; borrowing 3814, effects 5132 of 5610; `eff_embed.rs` 5301 of
+5354 in the fragment, 5097 accepted by both, 142 rejected by both; 0 disagreements.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

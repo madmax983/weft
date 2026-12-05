@@ -285,7 +285,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
             continue;
         }
         let built = weft_sema::irbuild::build(&c.analysis);
-        let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+        let (prog, comps) = weft_sema::factgen::full_components(&c.analysis, built);
         let Ok(comps) = comps else {
             continue;
         };
@@ -454,13 +454,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside > 1500, "only {inside} components in the fragment");
+    assert!(inside >= 2001, "only {inside} components in the fragment");
     assert!(
-        islands > 1300,
+        islands >= 1910,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs > 200,
+        with_refs >= 1510,
         "only {with_refs} components with references"
     );
 }
