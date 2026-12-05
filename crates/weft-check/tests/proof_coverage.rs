@@ -24,14 +24,14 @@ use weft_sema::Options;
 const BORROWING_BODIES: usize = 3628;
 
 /// The bodies of the corpus with an effects proof, at the last count.
-const EFFECTS_BODIES: usize = 4218;
+const EFFECTS_BODIES: usize = 4792;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 3084;
+const PROVED_BODIES: usize = 3455;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 1369;
+const PROVED_FUNCTIONS: usize = 1641;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

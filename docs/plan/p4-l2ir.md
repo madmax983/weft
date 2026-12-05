@@ -326,8 +326,8 @@ reference with more than one place, and each body passes. 30 of 30 dropped group
 binding found (a group that a `Borrow`, `BorrowPath`, `Child` or `Copy` gives, removed
 from a set with more than one group); the other mutations of the test are all found.
 `weft check --proof-coverage` on the corpus: the borrowing certificate covers 3628 of
-5289 bodies (main had 3541); 3084 bodies and 1369 functions have the borrowing and the
-effects proof (main had 3000 and 1357); 0 disagreements. The ratchet in
+5289 bodies (main had 3541); 3455 bodies and 1641 functions have the borrowing and the
+effects proof (main had 3371 and 1629); 0 disagreements. The ratchet in
 `crates/weft-check/tests/proof_coverage.rs` has the new numbers.
 
 | Reason (bodies out of the fragment) | Bodies |

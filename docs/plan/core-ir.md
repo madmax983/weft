@@ -11530,6 +11530,71 @@ glue of the effects mirror is not proved; tasks, local handlers that stop an abo
 partial moves of linear values and shared linear values are out; the 54 bodies that only
 the checker rejects get "proved" for effects, because the check does not see the reason.
 
+Effects fragment: tasks as built (2026-12-05). The glue `factgen::eff_embed` no longer
+cuts a body that starts a task (583 bodies). A node with `spawned_at` (a `spawn`, a
+`fork` branch, a call that runs a value as a task, the task nodes of W0405) is a node as
+the others: the stub call of the node takes the linear values that move there
+(`ends_linear`), and the closure body of the task is an island of the component with a
+mirror of its own (it was in the fragment before). The task handle is a linear value
+that the spawn makes (an `Acquire`), and a join or a detach moves it (the stub takes
+it); the result of a join is a new value of the destination. The soundness argument: the
+effects of a task do not reach the handlers of the task that starts it (W0314), so the
+stub passes up only what `may_abort` and `multi_at` of the node say. The values that a
+task holds when it starts are the values that move into it at its start node: the
+closure value (a closure has `on abort` only when each linear value that it captures by
+move has it, `closure_on_abort`), or the values that a call gives to a callee that runs
+them as a task. If the task runs, its own island covers what it does with them. A scope
+can cancel a task before it runs (a sibling fails, or the owner is cancelled); then the
+unwinder finishes each value of the closure with its `on abort` (ADR 0010). So when each
+linear value that moves at the start node has `on abort` (and each one that a task of
+the node captures has it), a cancel loses no value, and the stub (it consumes the
+values) stands for both cases. When a linear value with no `on abort` moves there and a
+task of the node captures a linear value with no `on abort` (`captures`, the premise of
+the task rule of W0602), the stub of the node aborts (it performs the `once` operation
+of `A`) while it holds the values, so the check of the `once` operation fails, as the
+checker does (W0602 at the node). When a linear value with no `on abort` moves there but
+no task of the node captures one (the value goes into a block that starts the task,
+program 163), the body is out (3 bodies). A task that captures a linear value with no
+`on abort` that does not move at its start node is out too (1 body): the argument needs
+the moves at the node. A task does not abort the task that starts it: the owner sees a
+cancel only at its own suspension points, which are `may_abort` nodes. Three changes of
+the glue came with it, because the scope bodies of tasks showed them. (1) The result
+variable of a frame that the body runs in place (a scope body, a handled body: `_0` of
+another IR body, `VarKind::Result`) is a linear value of the body; only the result of
+the body itself (`own_result`) goes to the caller. Before, each `Result` variable was
+left out, so an abort with a linear scope value live was not seen
+(`151_frame_values.wf`, `scope_linear_value`). (2) A live value whose scope ends at a
+node (`scope_end`) is not taken by the stub of the node, also when the node moves it:
+the checker finds `unconsumed` there, and the mirror then fails the flow into the
+successor (`126_element_drops.wf`, `detach_tx`, the result of a detached task). (3) A
+move of a part that leaves a linear rest (`rest_linear`, ADR 0007, R3RT1) is in the
+fragment: the value stays live in its slot, as `live_linear` of the checker says, and
+the moved part is a value of the callee or of its new variable (30 bodies). A new
+mutation `add a cancel` makes a call of an accepted body that moves a value with no `on
+abort` a start that the scope can cancel; the check finds each one (19 of 19). Test
+`task_starts_are_in_the_fragment` (program 161: the clean tasks and `fork` branches
+pass, the four bad ones fail). Corpus (`eff_embed.rs`): 4946 of 5041 bodies in the
+fragment (was 4340): 4758 accepted by both, 127 rejected by both, 61 rejected only by
+the checker, 0 disagreements; mutations 371, 4758, 371, 95, 4 and 19, all caught.
+`proof_coverage.rs`, 5289 bodies: effects 4792 proved (was 4218), 127 rejected, 370 out;
+both certificates 3371 bodies (was 3000), 1629 of 3158 functions (was 1357); 0
+disagreements. The bodies out: the IR has no components (169: the program has a
+construct that the facts of the `ir` pipeline do not model, such as a `resume` of a
+captured continuation (81), a task that runs code of a caller (34), a capability that
+leaves its handler (29), a perform whose rest the facts do not find (20), a task that
+runs a function variable that gets a new value (5); the checker then reads the facts of
+the old pipeline, so there are no IR facts to prove), the function has no IR component
+(79: each one is a function with a front-end error, such as an unknown name or a type
+error (W01xx), so the IR has no body for it), an abort path that comes back to the
+normal path (57), other facts than those of the IR (28), a continuation that is not
+resumed by its clause (12), a linear value that another body shares (12), a linear value
+whose flags depend on a type parameter (5), a value that a local handler spares (4), and
+the 4 task starts above. These two reasons of the IR (248 bodies) are not a gap of the
+report: no IR facts exist for them. Open: local handlers that stop an abort (57: the
+mirror needs the handled body as a `handle` block, and a handled body of the model takes
+no linear value); the glue is not proved; the task rule reads `captures` as a
+hypothesis, as the other facts.
+
 L5 as built (track P gap 8, part 1, 2026-12-04): the effect-row checks W0702, W0705,
 W0805 and W0803 run verified code and have a link to E1 and E4. The decision of each
 check is a row check: each effect that leaves a unit is in the row that the code around
@@ -11700,8 +11765,8 @@ the merge is out if the checker facts of the merged variable do not pass. Corpus
 2910 components, 3790 of 5008 bodies (100 with a reference with more than one place),
 all pass; 30 of 30 dropped groups of a binding found. `weft check --proof-coverage`
 (after the merge with the effects certificate): the borrowing certificate covers 3628 of
-5289 bodies (before: 3541); with the effects certificate 3084 of 5289 bodies and 1369 of
-3158 functions have both proofs (before: 3000 and 1357), 0 disagreements. Borrowing 338 verified, link 1099, weft-verified 503; mutation rows
+5289 bodies (before: 3541); with the effects certificate 3455 of 5289 bodies and 1641 of
+3158 functions have both proofs (before: 3371 and 1629), 0 disagreements. Borrowing 338 verified, link 1099, weft-verified 503; mutation rows
 `b1ma` to `b1mc` and `e6` to `e9` (`e1`, `e7`, `p1`, `r2` and `v1` follow the group sets);
 all 27 borrowing and 113 link mutations are caught. Open: 25 bodies with locals that differ at a join
 and 7 joins that the checker facts do not accept; 9 bodies with a closure value that
