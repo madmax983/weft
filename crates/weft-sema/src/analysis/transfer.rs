@@ -2398,7 +2398,12 @@ fn check_cap_apps(
                 else {
                     return Err(later);
                 };
-                super::clause::note_pending_escape(h, false);
+                let copy = a.closure.is_none_or(|c| {
+                    cx.p.closures
+                        .get(c.index())
+                        .is_none_or(|d| super::clause::in_copy(cx.p, d.body))
+                });
+                super::clause::note_pending_escape(h, false, copy);
                 note_dead_cap(cx, (body, block), a.closure, k, h);
                 continue;
             }
@@ -2455,7 +2460,12 @@ fn check_cap_apps(
                     let Some(h) = h else {
                         return Err(later);
                     };
-                    super::clause::note_pending_escape(h, true);
+                    let copy = a.closure.is_none_or(|c| {
+                        cx.p.closures
+                            .get(c.index())
+                            .is_none_or(|d| super::clause::in_copy(cx.p, d.body))
+                    });
+                    super::clause::note_pending_escape(h, true, copy);
                 }
             }
         }

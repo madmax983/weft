@@ -20,20 +20,23 @@ use weft_check::check_source;
 use weft_check::proof::{coverage, Cert};
 use weft_sema::Options;
 
-/// The bodies of the corpus with a borrowing proof, at the last count.
-const BORROWING_BODIES: usize = 4520;
+/// The bodies of the corpus with a borrowing proof, at the last count. Plan
+/// stage DEADCAP (a perform through a capability whose handler ended stops
+/// the run, ADR 0017) brought in the bodies with a run outside the handler
+/// of a capture.
+const BORROWING_BODIES: usize = 4559;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
 /// 121) from "proved" to "rejected": the type pass rejects them.
-const EFFECTS_BODIES: usize = 5157;
+const EFFECTS_BODIES: usize = 5197;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4349;
+const PROVED_BODIES: usize = 4388;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2104;
+const PROVED_FUNCTIONS: usize = 2114;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -186,4 +189,28 @@ fn a_covered_captured_resume_gets_the_proofs_next_to_an_error() {
         "`to_outer_local`: {}",
         why.reason()
     );
+}
+
+/// Plan stage DEADCAP (ADR 0017): a perform through a capability whose
+/// handler ended stops the run. The facts of a run outside the handler of
+/// a capture go on after the run node, so they are full: the function that
+/// runs the closure, its maker and their caller get the proofs. W0313
+/// rejects the program at the `handle`.
+#[test]
+fn a_run_outside_the_handler_of_a_capture_gets_the_proofs() {
+    let src = "effect Log { fn log(msg: String) }\n\
+        fn leak() -> fn() {\n\
+        handle Log { fn log(m) { resume(()) } } in { let f = || log(\"late\"); f }   //~ W0313\n\
+        }\n\
+        fn run_leaked() {\n\
+        let g = leak()\n\
+        g()\n\
+        }\n\
+        fn main() { run_leaked() }\n";
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    assert!(c.diags.iter().any(|d| d.code == "W0313"), "{:?}", c.diags);
+    for f in ["leak", "run_leaked", "main"] {
+        let p = fn_proof(src, f);
+        assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
+    }
 }

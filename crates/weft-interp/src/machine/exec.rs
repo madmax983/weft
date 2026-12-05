@@ -625,11 +625,25 @@ impl super::Machine<'_, '_> {
                 let henv = self.fr()?.henv.clone();
                 return self.perform(*effect, *op, args, &henv);
             }
-            Op::PerformCap { op, n } => {
+            Op::PerformCap { op, n, strict } => {
                 let args = self.pop_n(*n as usize)?;
                 let Value::Cap(Cap::Handler { effect, id }) = self.pop()? else {
                     return Err(self.fault("internal: a perform has no capability of a handler"));
                 };
+                // A capability of a user effect names one handler instance. A
+                // perform through it when the mark of the handler is not on
+                // the stack of the task (the handled body ended, a clause of
+                // the handler runs, or the perform runs on another task) has
+                // no handler (plan stage DEADCAP, ADR 0017; the error `E4` of
+                // `proofs/effects`). W0313 and W0314 reject these programs. A
+                // standard effect keeps the handlers of the frame and the
+                // runtime (a failure of a task goes to its scope). A copy of
+                // the fact generator keeps the handlers of the frame: there a
+                // perform through the row of the program can be a perform
+                // through a capability (`weft_ir::Program::first_copy`).
+                if *strict && !self.is_std_effect(effect) && !self.handler_on_stack(id) {
+                    return Err(self.fault(self.dead_cap_message(effect, *op)));
+                }
                 let henv = self.fr()?.henv.clone();
                 // The code of a copy region runs with the handlers of its
                 // closure value (plan stage R0k-b1'), so the check holds there
