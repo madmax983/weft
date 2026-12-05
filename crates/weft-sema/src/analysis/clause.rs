@@ -104,6 +104,9 @@ pub struct Handlers {
     /// The state of the abort edge of the terminator that the analysis ran
     /// last, if it ran a clause (`super::edges` takes it).
     pub abort_edge: Option<AbortEdge>,
+    /// For each body of the program: the bodies whose parent it is. It is
+    /// made once, at the first [`must_written`] that needs it.
+    children: std::cell::OnceCell<Vec<Vec<BodyId>>>,
     /// For each body: the locals that a path from the entry to the
     /// terminator of each block can assign (one bit set for each block;
     /// `crate::factgen::handlers::unassigned`).
@@ -3058,11 +3061,32 @@ fn must_written(cx: &Cx<'_>, h: HandlerId) -> Result<BTreeSet<super::domain::Key
     };
     // A body inside the handled body (not a closure body: its performs are
     // runs at the node that runs the closure) that runs a clause of `h`.
-    for (i, x) in p.bodies.iter().enumerate() {
-        let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
-        if id == hb || !inside(p, id, hb) || p.closure_of(id).is_some() {
+    // The search goes down from the handled body through the children of
+    // each body: a search of all bodies of the program for each handler
+    // made the work grow with the square of the handlers.
+    let children = cx.hx.children.get_or_init(|| {
+        let mut out: Vec<Vec<BodyId>> = vec![Vec::new(); p.bodies.len()];
+        for (i, x) in p.bodies.iter().enumerate() {
+            let id = BodyId(u32::try_from(i).unwrap_or(u32::MAX));
+            if let Some(c) = x.parent.and_then(|q| out.get_mut(q.index())) {
+                c.push(id);
+            }
+        }
+        out
+    });
+    let mut work: Vec<BodyId> = children.get(hb.index()).cloned().unwrap_or_default();
+    let mut seen: BTreeSet<BodyId> = BTreeSet::new();
+    while let Some(id) = work.pop() {
+        if id == hb || !seen.insert(id) {
             continue;
         }
+        work.extend(children.get(id.index()).into_iter().flatten().copied());
+        if p.closure_of(id).is_some() {
+            continue;
+        }
+        let Some(x) = p.body(id) else {
+            continue;
+        };
         if x.blocks.iter().any(|k| runs_h(id, &k.term.kind)) {
             return Ok(out);
         }

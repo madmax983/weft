@@ -492,7 +492,7 @@ fn many_handlers(n: usize) -> String {
     s
 }
 
-/// Sema and the checker take less than 2 s for 4000 blocks with a local and
+/// Sema and the checker take less than 5 s for 4000 blocks with a local and
 /// a reference each, for 3200 types with a local each, for a struct with
 /// 16000 fields, for a `match` of 8000 variants and for 4000 handlers. The
 /// first checker searched the whole function for each variable. Sema copied
@@ -503,37 +503,34 @@ fn many_handlers(n: usize) -> String {
 /// values, calls, locals and edges for each handler. Then these shapes took
 /// 2 s to 11 s in a release build.
 ///
-/// A clock is not stable on a loaded machine. So the bound is about five to
-/// thirty times the time of a release build, and the test runs only in a
-/// release build: `cargo test --release -p weft-check --test scale`. In a
+/// The default options run the `ir` pipeline (Phase R deleted the old
+/// pipeline), and [`ir`] gives the same options. The gate record of stage
+/// C1.4 in `docs/plan/core-ir.md` §5 gives about 1 s to 2 s for these shapes
+/// with the `ir` pipeline. The old bound of 2 s was for the old pipeline
+/// (0.06 s to 0.6 s). Quadratic passes made `blocks` take 61 s (the versions
+/// of track P stage P1 for each node), `handlers` 14 s (each perform joined
+/// into each clause, each handler looked at each body, each run node searched
+/// the node table) and the checker 5 s more on `handlers` (a list of flags
+/// for each node and each moved variable in the verified flow analyses). Now
+/// the shapes take about 0.1 s to 1.7 s in a release build.
+///
+/// A clock is not stable on a loaded machine. So the bound is about three to
+/// fifty times the time of a release build, and the test runs only in a
+/// release build: `cargo test --release -p weft-check --test scale`. CI runs
+/// it. Each of the quadratic passes above takes more than the bound. In a
 /// debug build, [`many_locals_check`] checks the same shapes, smaller, with no
 /// clock.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
 fn many_locals_check_in_time() {
+    assert_eq!(ir(), Options::default());
     for (name, src) in many_locals([4000, 3200, 16000, 8000, 4000]) {
         let start = std::time::Instant::now();
         let c = check_source("many.wf", &src, Options::default());
         let time = start.elapsed();
+        eprintln!("{name}: {time:?}");
         assert!(c.ok(), "{name}: {:?}", c.diags);
-        assert!(time.as_millis() < 2000, "{name}: {time:?}");
-        // The facts of the IR (plan stage C1): the same verdict, in a bound
-        // of time. The time criterion of §2.7.4 (at most two times the time
-        // of the old pipeline) is on the sum over tier 1; the gate record of
-        // stage C1.4 in `docs/plan/core-ir.md` §5 gives the times of these
-        // shapes (about 1 s to 2 s in a release build).
-        let start = std::time::Instant::now();
-        let c = check_source("many.wf", &src, ir());
-        let ir_time = start.elapsed();
-        // At stage C1 the `ir` check of `variants` took about 26 s: each
-        // test of the chain gave the variant tests of the scrutinee new
-        // values (a quadratic number of facts).
-        eprintln!("{name}: ir {ir_time:?}, old {time:?}");
-        assert!(c.ok(), "{name} (ir): {:?}", c.diags);
-        assert!(
-            ir_time.as_secs() < 15,
-            "{name}: ir {ir_time:?}, old {time:?}"
-        );
+        assert!(time.as_millis() < 5000, "{name}: {time:?}");
     }
 }
 
