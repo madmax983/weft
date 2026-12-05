@@ -607,13 +607,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2480, "only {inside} components in the fragment");
+    assert!(inside >= 2564, "only {inside} components in the fragment");
     assert!(
-        islands >= 2232,
+        islands >= 2240,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2264,
+        with_refs >= 2358,
         "only {with_refs} components with references"
     );
 }
@@ -1058,5 +1058,100 @@ fn main() {}
         .map_or(0, |c| c.1.len())
     {
         assert!(accepts(body("kept_ok", k)), "kept_ok body {k}");
+    }
+}
+
+/// Track P, function-value results (`docs/plan/core-ir.md` 6): a call
+/// whose result no argument is above. The callee gives a reference that is
+/// valid when it returns, into a group of the result, so the `Ret` node
+/// gets a new reference there.
+///
+/// - `fresh_vec`: `Vec.new()` for a vector of closures that capture `st`.
+///   The result has one group, so the `Ret` node is a `Borrow`.
+/// - `pick`: a function value of a parameter returns a function value. The
+///   result has a wildcard group (a place of the caller), so a new
+///   parameter gets the groups and the `Ret` node copies it.
+/// - `run_ok`, `run_bad`: a run of a closure value with a result (an
+///   `Invoke` and a `Ret` node). In `run_bad` the push invalidates the
+///   result: the mirror passes the embedding check and `accepts` rejects
+///   it, as the checker does (W0301).
+#[test]
+fn a_result_with_no_argument_above_it_is_in_the_fragment() {
+    let src = "struct Entity { hp: u64 }
+struct World { entities: Vec<Entity> }
+struct Stats { count: u64 }
+fn twice(g: fn()) {
+    g()
+    g()
+}
+fn fresh_vec(st: &Stats) / mut(st) {
+    let v = Vec.new()
+    v.push(|| { st.count += 1 })
+    twice(v[0])
+}
+fn pick(f: fn() -> fn()) -> Option<fn()> { Some(f()) }
+fn run_ok(world: &World) {
+    let f = || &world.entities[0]
+    print(f().hp)
+}
+fn run_bad(world: &World) / mut(world.entities) {
+    let f = || &world.entities[0]
+    let r = f()
+    world.entities.push(Entity { hp: 1 })
+    print(r.hp)   //~ W0301
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let body = |name: &str| -> (usize, &EmbedBody) {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let (n, m) = &ms[0];
+        let m = m
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        (*n, m)
+    };
+    // No node of these mirrors is a `CallRet` or a `Ret`.
+    let no_ret = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .all(|d| !matches!(d.instr, EmbedInstr::CallRet { .. } | EmbedInstr::Ret { .. }))
+    };
+    let (_, m) = body("fresh_vec");
+    assert!(accepts(m), "{m:?}");
+    assert!(no_ret(m), "{m:?}");
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::Borrow { .. })),
+        "{m:?}"
+    );
+    let (_, m) = body("pick");
+    assert!(accepts(m), "{m:?}");
+    assert!(no_ret(m), "{m:?}");
+    let t = *m.params.last().expect("a new parameter");
+    assert!(m.groups[t].iter().any(|g| g.wild), "{m:?}");
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::Copy { src, .. } if src == t)),
+        "{m:?}"
+    );
+    for (name, ok) in [("run_ok", true), ("run_bad", false)] {
+        let (_, m) = body(name);
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        assert!(no_ret(m), "{name}: {m:?}");
+        assert!(
+            m.nodes
+                .iter()
+                .any(|d| matches!(d.instr, EmbedInstr::Invoke { .. })),
+            "{name}: {m:?}"
+        );
     }
 }

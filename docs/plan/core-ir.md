@@ -12385,6 +12385,66 @@ model change: a closure value whose captured references are the references of mo
 closure values (a join, in B2+, L2-clo and `ir_embed`). It is not started.
 
 
+Function-value results as built (track P, 2026-12-05). "A result with no argument
+above it" kept 121 bodies out of the borrowing certificate, and "a call with a closure
+value and a result" kept 19 more. In each one a call gives a reference (or a value with
+references) whose groups are not below a reference argument of the call: a function
+value of a parameter that returns a function value (`f()` in `pick3(f)`, the captures
+of `f` are a place of the caller), a run of a closure value that returns a reference
+below a capture (`let f = || &w.entities[0]; f()`), a constructor such as `Vec.new()`
+for a vector of closure values or references (the facts give the variable the places of
+the later contents). B1 has a result of a run (`Ret` of `Invoke`, `CallClo`), but the
+mirror instructions `Invoke` and `CallClo` bind nothing, and a `CallRet` needs an
+argument above the result. The verified code, the models and the link do not change:
+`weft_sema::factgen::embed::fresh_results` gives these encodings with the existing
+instructions, and each new mirror goes through `embed_errors` and `accepts` as before.
+
+- **The argument.** The callee gives a reference that is valid when it returns (modular
+  soundness, gap 4) into a group of the result (`points_into`, a hypothesis of the
+  link). The `Ret` node comes after the `Main` node of the call, so a new reference to
+  that group at the `Ret` node is valid exactly where the result is. After the `Ret`
+  node the checker invalidates the result by its groups, as for each binding. The call
+  node stays a `Call` (or a `Nop`, an `Invoke`, a `CallClo`) with its arguments, so its
+  changes stay in the mirror.
+- **One group, not a wildcard.** The `Ret` node is a `Borrow` (or a `BorrowPath`) of
+  that group. A B1 borrow points to some allocation of the group (the indices are
+  free), so it stands for each value that the callee can give. `live_locals` needs the
+  root to exist at the node.
+- **A wildcard group, or more groups.** One borrow cannot give each group at each depth.
+  A new parameter gets the groups of the result, and the `Ret` node copies it (`Copy`).
+  A parameter starts in each group of its set (B1m), at each depth of a wildcard group
+  (`den_at`). The new parameter must be valid from the entry to the `Ret` node: each node
+  that invalidates it gets it in `gen` (`temp_gens`), and `accepts` reads it. This is
+  stricter than the facts. Each root of its groups must exist at the entry (no `Alloc`
+  starts it), else no start state has the parameter. When the check fails with the new
+  parameter, a probe (the mirror with a borrow of the first group of the result, with no
+  new parameter) decides: if the probe passes, the body is out ("a result with no
+  argument above it, with groups that the entry does not give"); if the facts of the
+  probe have a use of an invalid reference, the body is rejected (and a disagreement if
+  the checker accepts it).
+- **A closure value as the result.** B2 has no closure value of a call. The body is out
+  ("a result that is a closure value"); the corpus has none.
+
+Corpus: the borrowing certificate covers 4414 of 5610 bodies (was 4344); both
+certificates 4243 bodies (was 4173) and 2042 of 3158 functions (was 1979); effects 5157
+(no change); 0 disagreements; 283 bodies rejected (was 263: bad cases of programs with
+W0301 whose bodies now have a mirror). `tests/embed.rs`: 2473 of 3029 components (was
+2391), 4701 of 5305 bodies (was 4611), 71 bodies with a wildcard group (was 37); all
+mutations caught. New test `a_result_with_no_argument_above_it_is_in_the_fragment`.
+Ratchets raised.
+
+Of the 140 bodies: 70 are proved; 20 are rejected (bad cases, as the checker); 8 stay out
+with "a result with no argument above it, with groups that the entry does not give" (a
+wildcard group, or more groups, with a root that the body starts or that a node before
+the result changes; for example `Vec.new()` for a vector of references into locals of
+the body); the others stop at another reason, mostly "no version fits the binding" (+27,
+closure values in a struct or a tuple), "a binding that is not in the fragment" (+7) and
+"a change of one place of a reference with more places" (+6). Open: a choice of borrows
+at the `Ret` node (one branch for each group) would cover more groups that are not
+wildcards; a result at each depth below a group with no anchor (a B1 `Ret` change, or a
+new instruction) would remove the entry condition of the new parameter.
+
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
