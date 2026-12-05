@@ -11218,3 +11218,10 @@ files = ["tests/programs/252_ref_versions.wf"]
 codes = ["W0301"]
 reason = "track P stage P1: the old pipeline has one variable for `r`, so it gives W0301 also in `rebind_then_clear` and `rebind_in_both_branches`, where each path gives `r` a new reference before `a.clear()`. The `ir` pipeline gives W0301 only where a path keeps the old reference, and one error for two versions at one use"
 stage = "P1"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/r3/redteam/p/w1_oprefs.wf"]
+codes = ["W0301"]
+reason = "track P, full facts for captured resume: the program has a `resume` of a captured continuation in `closure_resume` (line 60) and other errors. The check now reads the facts with the copies of stage R0k-c1 (`Pending::copy_part`), which find each error of the facts without the copies and also W0301 at line 64: the clause resumes through the closure with a reference into `v`, and the body clears `v` before it uses the reference (the marker of line 64). The old pipeline misses this error; the program stays rejected"
+stage = "track P irgap2"
