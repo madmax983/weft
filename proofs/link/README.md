@@ -969,8 +969,8 @@ the model, and E1 to E5 again for it.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about two hours. All 117 mutations make
-`verify.sh` fail. For 48 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 123 mutations make
+`verify.sh` fail. For 54 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1062,6 +1062,12 @@ that postcondition.
 | a1 | `accepts` does not check the uses in the fixpoint (exec only). | no | `weft-verified ir_embed.rs` |
 | a2 | `spec_kill_of` and `accepts` kill each variable at each node (spec and exec). | yes | `embed_link.rs` (`lemma_accepts`) |
 | v5 | `spec_kinds_ok` drops the rule that a `MkClosure` gives the captured references of its closure value (spec and exec). | yes | `embed_link.rs` |
+| u1 | Wildcard places: `spec_below_at` and `below_at` kill a wildcard group only when the mutated group is at or above its base (spec and exec). | yes | `embed_link.rs` |
+| u2 | Wildcard places: `spec_covers` and `has_group` let a group that is not a wildcard group cover a wildcard group with the same path (spec and exec). | yes | `embed_link.rs` |
+| u3 | Wildcard places: the anchor of a result on a wildcard argument is not a wildcard group (`spec_anchor_one`, `anchor_one`; spec and exec). | yes | `embed_link.rs` |
+| u4 | Rule 4: `spec_is_own` and `inv_group` also skip a captured reference that is the reference itself (spec and exec). | yes | `embed_link.rs` |
+| u5 | Wildcard places: `spec_grow` and `all_in` add the labels to a wildcard source group (spec and exec). | yes | `embed_link.rs` |
+| u6 | L2-IR: a wildcard group of the mirror stands only for its base group (`den_at`). | yes | `embed_link.rs` |
 | n1 | W0405 does not check a write of the task against a read of the node (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
 | n2 | W0405 does not check a mutation of the node against a read of the task (spec and exec). | no | `weft-verified task_conflict.rs`, `tasks_link.rs` |
 | n3 | `task_conflicts` checks only the nodes where the task is not active (exec only). | no | `weft-verified task_conflict.rs` |
