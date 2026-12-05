@@ -1,8 +1,11 @@
 /-
 `weftir`: the command line tool of Track M.
 
-  weftir read FILE...   read each JSON file of `weft ir --json`; check that the
-                        reader keeps each field (a round trip)
+  weftir read FILE...     read each JSON file of `weft ir --json`; check that the
+                          reader keeps each field (a round trip) and that each body
+                          keeps the rules of `Weft.IR.Wf` (V1 to V7, V10, V17)
+  weftir mutate FILE...   change each program in small ways that break a rule, and
+                          check that `Weft.IR.Wf` rejects each change
 -/
 import Weft
 
@@ -12,11 +15,33 @@ def readOne (path : String) : IO Bool := do
   let text ← IO.FS.readFile path
   match Json.roundTrip text with
   | .ok d =>
-    IO.println s!"{path}: ok, {d.program.bodies.size} bodies, {Json.blockCount d.program} blocks"
-    return true
+    let p := d.program
+    let broken := (List.range p.bodies.size).filterMap fun b =>
+      match p.bodies[b]? with
+      | some bd => (bodyBroken p bd).map (fun r => s!"body b{b}: {r}")
+      | none => none
+    match broken with
+    | [] =>
+      IO.println s!"{path}: ok, {p.bodies.size} bodies, {Json.blockCount p} blocks, wf"
+      return true
+    | r :: _ =>
+      IO.eprintln s!"{path}: error: a broken rule: {r}"
+      return false
   | .error e =>
     IO.eprintln s!"{path}: error: {e}"
     return false
+
+def mutateOne (path : String) : IO (Nat × Bool) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .ok d =>
+    let (applied, missed) := Mutate.run d.program
+    if missed.isEmpty then return (applied, true)
+    IO.eprintln s!"{path}: error: the check accepts the mutations {missed}"
+    return (applied, false)
+  | .error e =>
+    IO.eprintln s!"{path}: error: {e}"
+    return (0, false)
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -27,6 +52,15 @@ def main (args : List String) : IO UInt32 := do
     if bad == 0 then return 0
     IO.eprintln s!"{bad} of {files.length} files failed"
     return 1
+  | "mutate" :: files@(_ :: _) =>
+    let mut bad := 0
+    let mut applied := 0
+    for f in files do
+      let (n, ok) ← mutateOne f
+      applied := applied + n
+      unless ok do bad := bad + 1
+    IO.println s!"mutations: {applied} applied on {files.length} files, {bad} files with a missed mutation"
+    return (if bad == 0 && applied > 0 then 0 else 1)
   | _ =>
-    IO.eprintln "usage: weftir read FILE..."
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE..."
     return 2

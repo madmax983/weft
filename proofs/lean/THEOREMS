@@ -7,3 +7,12 @@ Weft.Assoc.get?_set_other
 Weft.Assoc.get?_erase_same
 Weft.Assoc.get?_erase_other
 Weft.Assoc.contains_iff
+Weft.IR.edgesOk_iff
+Weft.IR.cellsOkB_sound
+Weft.IR.cellsOk_sound
+Weft.IR.reach_sub
+Weft.IR.reach_uses_ok
+Weft.IR.unwindsOk_iff
+Weft.IR.dropsOk_sound
+Weft.IR.bodyWf_sound
+Weft.IR.programWf_sound

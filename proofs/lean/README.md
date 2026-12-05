@@ -11,7 +11,7 @@ accepted program reaches UB (the theorem M-SAFE).
 | Stage | Content | Status |
 | --- | --- | --- |
 | M0 | Lake project, `verify.sh` (build with no warning, word scan, axiom check), mutation table, CI job | done |
-| M1 | The core IR in Lean, read from `weft ir --json`; the rules V1 to V21 | part 1 done: the types, the reader and the round trip on the corpus. Part 2 (V1 to V21) not started. |
+| M1 | The core IR in Lean, read from `weft ir --json`; well-formedness rules | done: the types, the reader and the round trip on the corpus (part 1); the rules V1 to V7, V10 and V17 with their proofs (part 2). The other rules come with the stage whose proof needs them. |
 | M2 | The executable machine; the differential test against `weft-interp` | not started |
 | M3 to M12 | See `docs/plan/lean-soundness.md` | not started |
 
@@ -21,6 +21,8 @@ accepted program reaches UB (the theorem M-SAFE).
 | --- | --- |
 | `Weft/IR/Syntax.lean` | The IR types of `crates/weft-ir`, with the same names, read from JSON. |
 | `Weft/IR/Json.lean` | `parseDoc` and `roundTrip` for the JSON form of `weft ir --json`. |
+| `Weft/IR/Wf.lean` | The rules V1, V2, V3, V7 (edges; `edgesOk_iff`), V4, V5, V6 (cells: a checked must annotation; `cellsOk_sound`, and `reach_uses_ok`: each use finds a cell on each path from the entry), V10 (`unwindsOk_iff`) and V17 (`dropsOk_sound`). `programWf_sound` puts them together. |
+| `Weft/IR/Mutate.lean` | Changes that break a rule (a `Goto` to no block, a normal block to a cleanup block, a lost `Live`, a lost `unwind`); `weftir mutate` checks that `programWf` rejects each one. |
 | `Main.lean` | The tool `weftir` (`lake exe weftir read FILE...`). |
 | `tools/check_syntax.py` | Checks that each Lean IR type has the variants or fields of its Rust type. |
 | `tools/ir-corpus.sh` | Runs `weft ir --json` on each corpus program and reads the result with `weftir` (a round trip: no field is lost). |
@@ -62,6 +64,9 @@ Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
 | m0b | a proof uses a new axiom (word scan off) | the axiom check |
 | m0c | an `axiom` declaration | the word scan |
 | m0d | a wrong statement | `lake build` |
+| m1a | the V3 check forgets cleanup blocks | `edgesOk_iff` |
+| m1b | the cell check does not check the successors | `cellBlockOkB_sound` |
+| m1c | the V17 check forgets the `Deref` | `dropsOk_sound` |
 
 ## The JSON form of the IR
 

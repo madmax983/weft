@@ -5,3 +5,5 @@ See `docs/adr/0017-lean-language-soundness.md` and `docs/plan/lean-soundness.md`
 import Weft.Util.Assoc
 import Weft.IR.Syntax
 import Weft.IR.Json
+import Weft.IR.Wf
+import Weft.IR.Mutate

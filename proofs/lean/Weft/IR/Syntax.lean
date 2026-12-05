@@ -166,7 +166,7 @@ inductive Proj where
 structure Place where
   «local» : LocalId
   proj : Array Proj
-  deriving Repr, BEq, ToJson, FromJson
+  deriving Repr, BEq, DecidableEq, ToJson, FromJson
 
 inductive Const where
   | Unit

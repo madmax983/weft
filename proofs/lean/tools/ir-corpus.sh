@@ -4,7 +4,9 @@
 # For each `.wf` file of tests/programs, examples, crates/weft-interp/tests and
 # crates/weft-sema/tests/ir_golden,
 # run `weft ir --json` and give the result to `weftir read`. `weftir` checks
-# that the Lean reader keeps each field (a round trip). A file that `weft` cannot
+# that the Lean reader keeps each field (a round trip) and that each body keeps
+# the rules of Weft.IR.Wf. Then `weftir mutate` breaks each program in small
+# ways and checks that Weft.IR.Wf rejects each change. A file that `weft` cannot
 # load (a syntax error, a module with no file) has no JSON form; the script
 # counts it and goes on. Needs cargo and lake.
 #
@@ -34,4 +36,5 @@ proofs/lean/.lake/build/bin/weftir read "$out"/*.json > "$out/read.log" || {
     grep -v ': ok' "$out/read.log" || true
     exit 1
 }
-echo "weftir: $(grep -c ': ok' "$out/read.log") files read with no loss"
+echo "weftir: $(grep -c ': ok' "$out/read.log") files read with no loss and well formed (V1-V7, V10, V17)"
+proofs/lean/.lake/build/bin/weftir mutate "$out"/*.json
