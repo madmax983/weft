@@ -2451,9 +2451,8 @@ fn a_dead_capability_that_runs_in_a_copied_frame_stops_the_run() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a5_copies");
     for name in ["c1_deadcap.wf", "c2_deadcap_multi.wf"] {
         let c = check(&fs::read_to_string(dir.join(name)).unwrap());
-        let e = match run_main(&c, &opts()) {
-            Ok(_) => panic!("{name}: the run passes"),
-            Err(e) => e,
+        let Err(e) = run_main(&c, &opts()) else {
+            panic!("{name}: the run passes");
         };
         assert!(
             e.message.contains("a capability left its handler"),

@@ -12246,7 +12246,16 @@ disagreements; no body is out for "a capability that leaves its handler". `eff_e
 disagreements, each mutation caught. `embed.rs`: 2379 of 3040 components. Tests
 `a_run_outside_the_handler_of_a_capture_gets_the_proofs` (`proof_coverage.rs`) and
 `a_perform_through_a_capability_whose_handler_ended_stops_the_run` (`semantics.rs`).
-GATE_PLACEHOLDER
+Gates (tier 1, after the merge of the scale branch): 0 blockers, 0 lost-fault; fact
+oracle 0 failures (2455 pass). The oracle cache ran again (8259 programs). Nine programs
+change their oracle verdict from clean to fault, each one rejected by the checker: W0313
+for `fixes/r0kb1/n04_loop_instance_ok`, `fixes/r0z/d2_local_keep_bad`,
+`fixes/r0z120/b03_loop_rewritten_inside_rt` (with W0301) and `fixes/r0z8/a02_two_values_bad`
+(before, another handler served the perform: the W0313 was a false positive of the run,
+now a true one); W0708 (R-KEPT-RESCUE) for the DEADCAP probes `fixes/r0zq01/q40` to `q44`.
+No check result changes. Open: remove R-KEPT-RESCUE (K5), so that these five probes get
+the W0313 of rule D form 3; a standard effect keeps the old lookup (a run outside the
+handler of a capture of a standard effect stays out of the certificates).
 
 Borrowing fragment: glue encodings with the existing instructions as built (track P,
 2026-12-05). Four of the five largest reasons out of the borrowing certificate on main

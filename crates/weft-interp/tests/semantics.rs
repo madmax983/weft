@@ -242,7 +242,7 @@ fn main() {
     // A handler with no clause for an operation still passes it on: its
     // mark is on the stack.
     let o = ok(
-        "fn main() / io {\n handle Log { fn info(m) { print(\"caught {m}\"); resume(()) } } in {\n let f = || log.warn(\"b\")\n f()\n }\n}",
+        "fn main() / io {\n handle Log { fn info(m) { print(\"caught\", m); resume(()) } } in {\n let f = || log.warn(\"b\")\n f()\n }\n}",
         0,
     );
     assert_eq!(o.stderr, "warn: b\n");

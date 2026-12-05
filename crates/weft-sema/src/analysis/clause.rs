@@ -2220,6 +2220,7 @@ fn log_note(n: Noted) {
 }
 
 /// Notes a run outside handler `h` (stage R0g, [`take_pending_escapes`]).
+///
 /// With `task`, a W0314 rejects the program too. `copy` is true if the
 /// perform is in a copy of the fact generator ([`in_copy`]): there the
 /// machine does not stop at it (plan stage DEADCAP).
@@ -2234,7 +2235,9 @@ pub fn note_pending_escape(h: HandlerId, task: bool, copy: bool) {
 }
 
 /// True if body `b` of program `p` is a body of a copy of the fact
-/// generator (`weft_ir::Program::first_copy`). The machine stops at a
+/// generator (`weft_ir::Program::first_copy`).
+///
+/// The machine stops at a
 /// perform through a capability whose handler is not on the stack only
 /// outside such a body (plan stage DEADCAP, ADR 0017).
 pub fn in_copy(p: &weft_ir::Program, b: BodyId) -> bool {
