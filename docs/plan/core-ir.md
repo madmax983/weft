@@ -12227,6 +12227,62 @@ at any path below its anchor: B1, B1m, L2-multi, `ir_embed`); a value with two
 references is one reference with a set, and only the B1m reading links it to two
 pointers (no theorem).
 
+Borrowing model: wildcard places as built (track P, 2026-12-05). The open item above
+needed a model change. It is done for wildcard places and the sides of a split; a
+one-place wildcard stays out.
+
+- **Model (B1m, `proofs/borrowing/src/multi.rs`).** The group sets of B1m are
+  `ISet<Group>` (a vstd `Set` is finite). A reference can have the wildcard set
+  `down_set(g)`: each group at or below `g`. B1m rule 3 on it is a kill by overlap
+  (`lemma_killed_down`): a mutable argument kills it exactly when one of the two
+  groups is at or below the other. This is the rule of W0301 for a wildcard place
+  (`wild_at`, `overlaps`).
+- **Rule 4 (the own argument).** A call does not kill a reference through an explicit
+  argument that is the reference itself (`killed_mo`, `is_own`): in a run that
+  argument has the group of the reference, and no group is a strict child group of
+  itself. The anchor rule `ret_ok_m` does not count the argument of the result
+  (`ret_own`). Without this rule, a walk such as `cur = &cur.next[0]` with a write
+  through `cur` kills `cur` (its wildcard set has groups above other groups of it).
+  A captured reference of a closure value has no such rule. `lemma_sel_post_call`
+  proves both against B1, so `cfg_soundness_m` holds as before.
+- **Verified check (`ir_embed.rs`).** `EmbedGroup` has a flag `wild`.
+  `spec_below_at` kills a wildcard group by overlap, and other groups by a strict
+  prefix, as before. A binding covers a wildcard source only with a wildcard group at
+  or above it (`spec_covers`, `spec_grow`, `spec_all_in`). The anchor of a result on a
+  wildcard argument is a wildcard group. `spec_inv_group` and `spec_anchor_one` skip
+  the own argument (`spec_is_own`, explicit arguments only).
+- **Link (`embed_link.rs`, `multi_link.rs`).** A wildcard group of the mirror stands
+  for each B1 group at or below it whose labels fit into a step id (`den_at`).
+  `lemma_below_den`, `lemma_anchor_den`, `lemma_ext_den` and `lemma_all_in` give the
+  hypotheses of L2-multi; `gs_invalidates_m` has the own variable (`call_vars`).
+  `thm_ir_w0301_no_ub_checked` holds as before.
+- **Glue (`factgen::embed`).** A place with a wildcard step or a split side gives a
+  wildcard group: the labels before that step (`group_path`). The mirror takes the two
+  sides of a split as places that overlap, so it can kill more than the checker; a
+  body where this changes the verdict is out (no disagreement). A change at a
+  wildcard place is a change of its base group (B1 then kills each group strictly
+  below the base: more than the change). A result fits a wildcard destination when the
+  destination covers the argument group with the path (`call_ret_instr`).
+
+Counts: Verus borrowing 346, link 1107, weft-verified 501 (0 errors). Corpus: the
+borrowing certificate covers 4344 of 5610 bodies (was 4313); both certificates 4177
+bodies (was 4146) and 1983 of 3158 functions (was 1970); effects 5161; 0
+disagreements; 263 bodies rejected (was 257: programs with W0301 whose bodies now
+have a mirror). "A place that is not a group path" goes from 180 to 17 bodies (the
+one-place wildcards and their callers). `tests/embed.rs`: 2391 of 3029 components,
+4611 of 5305 bodies, 37 bodies with a wildcard group; new mutation kind "drop an
+invalidation by overlap" (3 of 3 found); new test `a_wildcard_place_is_in_the_fragment`.
+Mutations: borrowing b7a, b7b, b7c; link u1 to u6. Ratchets raised.
+
+Most bodies that left "a place that is not a group path" now stop at another reason:
+a result with no argument above it (a function-value result), a change of a part
+above a reference into another part (the sides of a split), a binding that is not in
+the fragment (a reference loaded from a container), a kill that is not a binding (a
+`perform` result), `Rc`, no version fits, a join that the facts do not accept. Open:
+a one-place wildcard (needs the `same_one` correlation and a call result at any depth
+below its anchor, a B1 `Ret` change); "no version fits the binding" (139 bodies,
+mostly closure values in a struct or a tuple: not started).
+
 
 ## 7. Estimates and risks
 

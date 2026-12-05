@@ -62,12 +62,23 @@
 //! - A variable whose places are not group paths and that no node of the
 //!   body reads is not in the mirror.
 //!
+//! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
+//! places as built"): a place with a wildcard step or a side of a split
+//! gives a wildcard group (`EmbedGroup::wild`): the labels before that step,
+//! and each group at or below them (`group_path`). The mirror takes the two
+//! sides of a split as places that overlap. A one-place wildcard is
+//! still out. A binding covers a wildcard source only with a wildcard group
+//! at or above it (`from_source`, `covers`). A call does not invalidate a
+//! reference through an explicit argument that is the reference itself
+//! (rule 4 of W0301), and the anchor of a result does not count the
+//! argument of the result.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use weft_facts::{is_wild_step, FnFacts, NodeId, PlaceId, Step, StepKind, VarId};
+use weft_facts::{is_one_step, is_wild_step, FnFacts, NodeId, PlaceId, Step, StepKind, VarId};
 use weft_ir::{
     AggKind, BodyId, Callee, CaptureMode, DerefKind, LocalId, Operand, Place, Proj, Rvalue,
     StmtKind, TermKind,
@@ -109,13 +120,26 @@ const fn into_kid(s: &Step) -> bool {
     s.unstable && matches!(s.kind, StepKind::Elem | StepKind::Deref)
 }
 
-/// The group path of the steps of a place (B1, with the layout of B3): one
-/// label for each step into a child group. An inline step (a field, an
+/// The group of the steps of a place (B1, with the layout of B3): the
+/// group path, the wildcard flag and the full labels. The group path has
+/// one label for each step into a child group. An inline step (a field, an
 /// element of an array, a variant payload) stays in the allocation of its
-/// parent, so it adds no label. A wildcard step or a side of a split is not
-/// in the fragment.
-fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<Vec<u32>, Out> {
-    let mut path = Vec::new();
+/// parent, so it adds no label.
+///
+/// A wildcard step ([`weft_facts::WILD`]) stands for any place at or below
+/// its parent: the group is the wildcard group of the group path above the
+/// step (each group at or below it). The full labels go on below the step,
+/// with a new segment: they give the instruction of a borrow below a
+/// wildcard place ([`from_source`]). A side of a split names some of the
+/// elements below its parent, so it is a wildcard step too: the mirror
+/// takes the two sides of a split as places that overlap (more kills than
+/// the checker; a body where this changes the verdict is out). A one-place
+/// wildcard step (the place of one reference, such as the result of one
+/// call) is not in the fragment: the checker compares the places inside one
+/// one-place wildcard place by their steps (`same_one`).
+fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<PathOf, Out> {
+    let mut full = Vec::new();
+    let mut base: Option<Vec<u32>> = None;
     let mut seg = Vec::new();
     for s in steps {
         let inline = match s.kind {
@@ -123,22 +147,57 @@ fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<Vec<u32>, Out> {
             StepKind::Variant { .. } => true,
             StepKind::Seg { .. } => false,
         };
+        if is_one_step(s) {
+            return Err("a place that is not a group path");
+        }
+        // A side of a split names some of the elements above it: a place
+        // at or below its parent. So it is a wildcard step too.
+        if is_wild_step(s) || matches!(s.kind, StepKind::Seg { .. }) {
+            if base.is_none() {
+                base = Some(full.clone());
+            }
+            seg.clear();
+            continue;
+        }
         seg.push(*s);
         if into_kid(s) {
-            path.push(labels.of(&seg)?);
+            full.push(labels.of(&seg)?);
             seg.clear();
-        } else if !inline || is_wild_step(s) {
+        } else if !inline {
             return Err("a place that is not a group path");
         }
     }
-    Ok(path)
+    Ok(match base {
+        Some(path) => PathOf {
+            path,
+            wild: true,
+            full,
+        },
+        None => PathOf {
+            path: full.clone(),
+            wild: false,
+            full,
+        },
+    })
+}
+
+/// The group of a place ([`group_path`]).
+struct PathOf {
+    /// The group path.
+    path: Vec<u32>,
+    /// The group is a wildcard group.
+    wild: bool,
+    /// The labels of all the steps into child groups, also below a
+    /// wildcard step.
+    full: Vec<u32>,
 }
 
 /// The places of a reference variable, and their groups in the same order.
 type Groups = (Vec<PlaceId>, Vec<EmbedGroup>);
 
-/// A place of a reference variable, with the root and the path of its group.
-type PlaceGroup = (PlaceId, usize, Vec<u32>);
+/// A place of a reference variable, with the root, the path and the
+/// wildcard flag of its group, and its full labels ([`PathOf`]).
+type PlaceGroup = (PlaceId, usize, Vec<u32>, bool, Vec<u32>);
 
 /// The groups of each reference variable: one group for each of its places
 /// (a may-point-to set, B1m), each as a root and a path of labels
@@ -147,7 +206,13 @@ type PlaceGroup = (PlaceId, usize, Vec<u32>);
 ///
 /// It also gives the group of each place that a node changes
 /// (`mutates_at`), with the same labels.
-fn groups(f: &FnFacts) -> (BTreeMap<VarId, Result<Groups, Out>>, PlaceGroups) {
+fn groups(
+    f: &FnFacts,
+) -> (
+    BTreeMap<VarId, Result<Groups, Out>>,
+    PlaceGroups,
+    FullLabels,
+) {
     let mut places: BTreeMap<VarId, Vec<PlaceId>> = BTreeMap::new();
     for &(v, p) in &f.points_into {
         let e = places.entry(v).or_default();
@@ -160,17 +225,30 @@ fn groups(f: &FnFacts) -> (BTreeMap<VarId, Result<Groups, Out>>, PlaceGroups) {
         .into_iter()
         .map(|(v, ps)| (v, group(f, &mut labels, &ps)))
         .collect();
+    // A change of a wildcard place changes a place at or below its base:
+    // the change of the base group stands for it (B1 then changes each
+    // group below the base, as the wildcard rules of W0301 do).
     let mut changed = BTreeMap::new();
     for &(_, m) in &f.mutates_at {
         if changed.contains_key(&m) {
             continue;
         }
         let g = group(f, &mut labels, &[m])
-            .and_then(|(_, gs)| gs.into_iter().next().ok_or("a place with no group"));
+            .and_then(|(_, gs)| gs.into_iter().next().ok_or("a place with no group"))
+            .map(|g| EmbedGroup { wild: false, ..g });
         changed.insert(m, g);
     }
-    (vars, changed)
+    let mut full = BTreeMap::new();
+    for &(_, p) in &f.points_into {
+        if let Ok(x) = group_path(&mut labels, &f.place(p).steps) {
+            full.insert(p, x.full);
+        }
+    }
+    (vars, changed, full)
 }
+
+/// The full labels of each place of a reference ([`PathOf`]).
+type FullLabels = BTreeMap<PlaceId, Vec<u32>>;
 
 /// The group of each changed place ([`groups`]).
 type PlaceGroups = BTreeMap<PlaceId, Result<EmbedGroup, Out>>;
@@ -180,9 +258,9 @@ fn group(f: &FnFacts, labels: &mut Labels, ps: &[PlaceId]) -> Result<Groups, Out
     let mut gs = Vec::with_capacity(ps.len());
     for &p in ps {
         let info = f.place(p);
-        let path = group_path(labels, &info.steps)?;
+        let PathOf { path, wild, .. } = group_path(labels, &info.steps)?;
         let root = usize::try_from(info.root.0).map_err(|_| "a root id out of range")?;
-        gs.push(EmbedGroup { root, path });
+        gs.push(EmbedGroup { root, path, wild });
     }
     Ok((ps.to_vec(), gs))
 }
@@ -193,13 +271,32 @@ fn copy_groups(gs: &[EmbedGroup]) -> Vec<EmbedGroup> {
         .map(|g| EmbedGroup {
             root: g.root,
             path: g.path.clone(),
+            wild: g.wild,
         })
         .collect()
 }
 
-/// Group `p` is a strict child group of group `m`.
+/// A mutation of group `m` invalidates a group of `p` (`spec_below` of
+/// `ir_embed`): `p` is a strict child group of `m`, or `p` is a wildcard
+/// group and one path is a prefix of the other.
 fn group_below(m: &EmbedGroup, p: &EmbedGroup) -> bool {
-    p.root == m.root && p.path.len() > m.path.len() && p.path.starts_with(&m.path)
+    p.root == m.root
+        && if p.wild {
+            p.path.starts_with(&m.path) || m.path.starts_with(&p.path)
+        } else {
+            p.path.len() > m.path.len() && p.path.starts_with(&m.path)
+        }
+}
+
+/// The group `g` covers the group with the root `root`, the path `path` and
+/// the flag `wild` (`spec_has` of `ir_embed`).
+fn covers(g: &EmbedGroup, root: usize, path: &[u32], wild: bool) -> bool {
+    g.root == root
+        && if g.wild {
+            path.starts_with(&g.path)
+        } else {
+            !wild && g.path == path
+        }
 }
 
 /// The step kinds of the projections of a borrow below its base. `None` if
@@ -508,33 +605,52 @@ fn from_source(
             if sg.is_empty() {
                 continue;
             }
-            // The label of each place of the source: `None` for a copy.
-            let mut label: Option<Option<u32>> = None;
-            let all = sg.iter().all(|(ps, rs, gs)| {
-                dg.iter().any(|(pd, rd, gd)| {
-                    if rd != rs || !gd.starts_with(gs) || !extends(f, *ps, *pd, kinds) {
-                        return false;
+            // The label of the binding: `None` for a copy. A place of the
+            // destination that is a place of the source with the steps
+            // `kinds` gives it: the full labels below the source place,
+            // also below a wildcard step ([`PathOf`]).
+            let mut labels: Vec<Option<u32>> = Vec::new();
+            for (ps, rs, _, _, fs) in &sg {
+                for (pd, rd, _, _, fd) in &dg {
+                    if rd != rs || !fd.starts_with(fs) || !extends(f, *ps, *pd, kinds) {
+                        continue;
                     }
-                    let this = match &gd[gs.len()..] {
+                    let this = match &fd[fs.len()..] {
                         [] => None,
                         [x] => Some(*x),
-                        _ => return false,
+                        _ => continue,
                     };
-                    match label {
-                        None => {
-                            label = Some(this);
-                            true
-                        }
-                        Some(l) => l == this,
+                    if !labels.contains(&this) {
+                        labels.push(this);
                     }
-                })
-            });
-            if !all {
-                continue;
+                }
             }
+            // With the label, a group of the destination must cover each
+            // group of the source (`spec_all_in` of `ir_embed`): the same
+            // place with the steps, or a wildcard group above it.
+            let fits = |this: Option<u32>| {
+                sg.iter().all(|(_, rs, gs, ws, _)| {
+                    let grown: Vec<u32> = if *ws {
+                        gs.clone()
+                    } else {
+                        gs.iter().copied().chain(this).collect()
+                    };
+                    dg.iter().any(|(_, rd, gd, wd, _)| {
+                        let d = EmbedGroup {
+                            root: *rd,
+                            path: gd.clone(),
+                            wild: *wd,
+                        };
+                        covers(&d, *rs, &grown, *ws)
+                    })
+                })
+            };
+            let Some(label) = labels.into_iter().find(|&l| fits(l)) else {
+                continue;
+            };
             return match label {
-                Some(Some(label)) => Some((dst, EmbedInstr::Child { dst, src, label })),
-                _ => Some((dst, EmbedInstr::Copy { dst, src })),
+                Some(label) => Some((dst, EmbedInstr::Child { dst, src, label })),
+                None => Some((dst, EmbedInstr::Copy { dst, src })),
             };
         }
     }
@@ -595,8 +711,8 @@ fn ref_binding(
             continue;
         };
         // One place of the destination is the borrowed place.
-        for (pd, rd, gd) in dg {
-            if rd != x || !extends(f, root, pd, &kinds) {
+        for (pd, rd, gd, wd, _) in dg {
+            if rd != x || wd || !extends(f, root, pd, &kinds) {
                 continue;
             }
             return Ok(Some((
@@ -779,7 +895,7 @@ pub fn mirrors(
         succs,
         has_pred,
     } = islands(c)?;
-    let (gs, changed) = groups(f);
+    let (gs, changed, full) = groups(f);
     let locals = locals_of(c);
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
@@ -791,7 +907,7 @@ pub fn mirrors(
                 p,
                 c,
                 gen,
-                (&gs, &locals, &changed),
+                (&gs, &locals, &changed, &full),
                 (b, i == 0),
                 &nodes,
                 &succs,
@@ -815,6 +931,7 @@ type VarInfo<'a> = (
     &'a BTreeMap<VarId, Result<Groups, Out>>,
     &'a BTreeMap<VarId, (BodyId, LocalId)>,
     &'a PlaceGroups,
+    &'a FullLabels,
 );
 
 /// B1+: the number of locals and the locals at each node of a mirror. A
@@ -1001,7 +1118,7 @@ fn one_body(
     p: &weft_ir::Program,
     c: &Component,
     gen: &BTreeSet<(VarId, NodeId)>,
-    (all_groups, locals, mut_groups): VarInfo<'_>,
+    (all_groups, locals, mut_groups, full): VarInfo<'_>,
     (body_id, top): (BodyId, bool),
     nodes: &[usize],
     succs: &[Vec<usize>],
@@ -1073,6 +1190,7 @@ fn one_body(
                         vec![EmbedGroup {
                             root,
                             path: Vec::new(),
+                            wild: false,
                         }],
                     ),
                 );
@@ -1080,6 +1198,10 @@ fn one_body(
             continue;
         }
         match all_groups.get(&v) {
+            // A variable with a wildcard group and no use in the island: no
+            // node reads it, so the mirror leaves it out, as a variable
+            // with no group.
+            Some(Ok((_, g))) if g.iter().any(|x| x.wild) && !used_here.contains(&v) => {}
             Some(Ok((pl, g))) => {
                 gs.insert(v, (pl.clone(), copy_groups(g)));
             }
@@ -1244,7 +1366,10 @@ fn one_body(
                 vars.get(i).and_then(|v| gs.get(v)).map(|(pl, g)| {
                     pl.iter()
                         .zip(g)
-                        .map(|(p, g)| (*p, g.root, g.path.clone()))
+                        .map(|(p, g)| {
+                            let fl = full.get(p).cloned().unwrap_or_else(|| g.path.clone());
+                            (*p, g.root, g.path.clone(), g.wild, fl)
+                        })
                         .collect()
                 })
             };
@@ -1402,7 +1527,8 @@ fn one_body(
                 if changed > 0 && changed < places.len() {
                     let ga = group_of(i).unwrap_or(&[]);
                     let missed = (0..vars.len()).any(|w| {
-                        !gen_here.contains(&w)
+                        w != i
+                            && !gen_here.contains(&w)
                             && group_of(w).is_some_and(|gw| {
                                 ga.iter().any(|m| gw.iter().any(|p| group_below(m, p)))
                             })
@@ -1416,17 +1542,26 @@ fn one_body(
             // A change through a reference at an inline part (a field)
             // whose group is above the group of a reference into another
             // part: B1 changes the whole allocation, so it kills more than
-            // the checker, which compares the places.
+            // the checker, which compares the places. A wildcard group
+            // (an unknown place at or below its base) kills each group that
+            // it overlaps. Where the checker does not invalidate such a
+            // reference here, B1 cannot state the change.
             for &(a, is_mut) in &args {
                 let Some((pas, gas)) = vars.get(a).and_then(|v| gs.get(v)) else {
                     continue;
                 };
                 if is_mut
                     && pas.iter().zip(gas).any(|(pa, ga)| {
-                        gs.values().any(|(pws, gws)| {
-                            pws.iter()
-                                .zip(gws)
-                                .any(|(pw, gw)| group_below(ga, gw) && !strictly_above(f, *pa, *pw))
+                        // The argument itself keeps its group (rule 4: a
+                        // change through a reference leaves it valid).
+                        vars.iter().enumerate().any(|(w, v)| {
+                            w != a
+                                && !gen_here.contains(&w)
+                                && gs.get(v).is_some_and(|(pws, gws)| {
+                                    pws.iter().zip(gws).any(|(pw, gw)| {
+                                        group_below(ga, gw) && !strictly_above(f, *pa, *pw)
+                                    })
+                                })
                         })
                     })
                 {
@@ -1447,10 +1582,22 @@ fn one_body(
                         .values()
                         .any(|g| g.0.iter().any(|&q| strictly_above(f, m, q)))
                 {
-                    // Only a reference with one place can stand for `m`.
-                    let place_of = |i: usize| match vars.get(i).and_then(|v| gs.get(v)) {
-                        Some((pl, _)) if pl.len() == 1 => pl.first().copied(),
-                        _ => None,
+                    // A reference with one place can stand for `m`, and a
+                    // reference such that each change at the node is at or
+                    // below its place (`writes_via` of a version of it):
+                    // `m` is then below the place that it has in the run.
+                    let place_of = |i: usize| -> Option<Option<PlaceId>> {
+                        let via = f
+                            .writes_via
+                            .iter()
+                            .any(|&(wn, wv)| wn.index() == global && index.get(&wv) == Some(&i));
+                        if via {
+                            return Some(None);
+                        }
+                        match vars.get(i).and_then(|v| gs.get(v)) {
+                            Some((pl, _)) if pl.len() == 1 => pl.first().copied().map(Some),
+                            _ => None,
+                        }
                     };
                     let widened = widen_mut(
                         f,
@@ -1763,6 +1910,7 @@ fn temp_borrow(
         Some(Ok(g)) => EmbedGroup {
             root: g.root,
             path: g.path.clone(),
+            wild: false,
         },
         _ => return Err(WHY),
     };
@@ -2076,19 +2224,42 @@ fn call_ret_instr<'g>(
         if ga.iter().any(|g| g.path.len() != up) {
             continue;
         }
+        // The anchor of each group of the argument (its root, a wildcard
+        // group for a wildcard group) must survive the call
+        // (`spec_anchor_one` of `ir_embed`).
+        let anchor_dies = ga.iter().any(|g| {
+            let a = EmbedGroup {
+                root: g.root,
+                path: Vec::new(),
+                wild: g.wild,
+            };
+            // The argument itself does not count: its anchor is above it.
+            args.iter().any(|&(m, is_mut)| {
+                is_mut
+                    && m != i
+                    && group_of(m).is_some_and(|gm| gm.iter().any(|x| group_below(x, &a)))
+            })
+        });
+        if anchor_dies {
+            continue;
+        }
         // The paths of the result below the first group of the argument.
+        let mut paths: Vec<Vec<u32>> = vec![Vec::new()];
         for d in gd {
-            if d.root != first.root || !d.path.starts_with(&first.path) {
-                continue;
+            if d.root == first.root && d.path.starts_with(&first.path) {
+                paths.push(d.path.get(up..).map(<[u32]>::to_vec).unwrap_or_default());
             }
-            let path = d.path.get(up..).map(<[u32]>::to_vec).unwrap_or_default();
+        }
+        for path in paths {
+            // `d` covers each group of the argument with the path
+            // (`spec_result_ok` of `ir_embed`).
             let fits = ga.iter().all(|g| {
-                gd.iter().any(|d| {
-                    d.root == g.root
-                        && d.path.len() == up + path.len()
-                        && d.path.starts_with(&g.path)
-                        && d.path.get(up..) == Some(path.as_slice())
-                })
+                let grown: Vec<u32> = if g.wild {
+                    g.path.clone()
+                } else {
+                    g.path.iter().chain(&path).copied().collect()
+                };
+                gd.iter().any(|d| covers(d, g.root, &grown, g.wild))
             });
             if fits && best.as_ref().is_none_or(|b| up > b.1) {
                 best = Some((k, up, path));
@@ -2106,7 +2277,9 @@ fn call_ret_instr<'g>(
 
 /// A change of place `m` that no used reference names (for example
 /// `mut(w.entities)` with a reference to `w`): the call changes the used
-/// reference with the nearest place above `m`. In B1 the callee can then
+/// reference with the nearest place above `m`, or a used reference such
+/// that each change at the node is at or below its place in the run
+/// (`writes_via`, also with more places). In B1 the callee can then
 /// change each group below that reference. This is more than the change
 /// of `m`, so each variable below the group of that reference must be in
 /// `gen` (the checker invalidates it). Otherwise B1 cannot state the change.
@@ -2115,7 +2288,7 @@ fn widen_mut<'g>(
     f: &FnFacts,
     m: PlaceId,
     args: &mut [(usize, bool)],
-    place_of: &dyn Fn(usize) -> Option<PlaceId>,
+    place_of: &dyn Fn(usize) -> Option<Option<PlaceId>>,
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
     gen_here: &[usize],
     nv: usize,
@@ -2123,11 +2296,13 @@ fn widen_mut<'g>(
     const WHY: Out = "a change of a place with no reference to it";
     let mut best: Option<(usize, usize)> = None;
     for (k, &(i, _)) in args.iter().enumerate() {
-        let Some(pl) = place_of(i) else { continue };
-        if !strictly_above(f, pl, m) {
-            continue;
-        }
-        let depth = place_depth(f, pl);
+        // `Some(None)`: each change at the node is at or below the place of
+        // the reference in the run (`writes_via`).
+        let depth = match place_of(i) {
+            Some(None) => usize::MAX,
+            Some(Some(pl)) if strictly_above(f, pl, m) => place_depth(f, pl),
+            _ => continue,
+        };
         if best.is_none_or(|(_, d)| depth > d) {
             best = Some((k, depth));
         }
@@ -2137,7 +2312,7 @@ fn widen_mut<'g>(
     };
     let a = args.get(k).map(|x| x.0).ok_or(WHY)?;
     let ga = group_of(a).ok_or(WHY)?;
-    for v in 0..nv {
+    for v in (0..nv).filter(|&v| v != a) {
         let Some(gv) = group_of(v) else { continue };
         let below = ga.iter().any(|m| gv.iter().any(|p| group_below(m, p)));
         if below && !gen_here.contains(&v) {

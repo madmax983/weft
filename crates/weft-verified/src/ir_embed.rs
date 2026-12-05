@@ -164,12 +164,19 @@ pub enum EmbedInstr {
 }
 
 /// The group of a reference variable: a root local and a path of labels.
+///
+/// A wildcard group (`wild`) stands for each group at or below it: the
+/// reference can point into any of them (a wildcard place of the facts,
+/// such as a place of a caller below a parameter, or an element of a
+/// collection at a depth that the facts do not give).
 #[derive(Debug)]
 pub struct EmbedGroup {
     /// The root local.
     pub root: usize,
     /// The labels.
     pub path: Vec<u32>,
+    /// The group stands for each group at or below it.
+    pub wild: bool,
 }
 
 /// The kind of a variable of the mirror: `None` for a reference, the
@@ -343,12 +350,32 @@ pub open spec fn spec_eff_args(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>
     }
 }
 
-/// Group `p` is a strict child group of group `m`: the same root, and the
-/// path of `m` is a strict prefix of the path of `p` (rule 3 on groups).
+/// Path `a` is a prefix of path `b` (or equal to it).
+pub open spec fn spec_prefix(a: Seq<u32>, b: Seq<u32>) -> bool {
+    a.len() <= b.len() && b.subrange(0, a.len() as int) == a
+}
+
+/// Rule 3 on the group `p` with the path `p` and the flag `wild`: a
+/// mutation of a group of `m` invalidates a group of `p`. If `p` is not a
+/// wildcard group, the path of `m` is a strict prefix of `p` (also when
+/// `m` is a wildcard group: each group at or below `m` is at or below the
+/// path of `m`). If `p` is a wildcard group, one path is a prefix of the
+/// other: a group at or below `p` is then a strict child group of a group
+/// of `m` (kill by overlap, as the wildcard rules of W0301).
+pub open spec fn spec_below_at(m: EmbedGroup, root: usize, p: Seq<u32>, wild: bool) -> bool {
+    &&& m.root == root
+    &&& if wild {
+        spec_prefix(m.path@, p) || spec_prefix(p, m.path@)
+    } else {
+        m.path@.len() < p.len() && p.subrange(0, m.path@.len() as int) == m.path@
+    }
+}
+
+/// A mutation of a group of `m` invalidates a group of `p`
+/// (`spec_below_at`). For groups that are not wildcard groups: `p` is a
+/// strict child group of `m` (rule 3 on groups).
 pub open spec fn spec_below(m: EmbedGroup, p: EmbedGroup) -> bool {
-    &&& m.root == p.root
-    &&& m.path@.len() < p.path@.len()
-    &&& p.path@.subrange(0, m.path@.len() as int) == m.path@
+    spec_below_at(m, p.root, p.path@, p.wild)
 }
 
 /// One group of `ms` has `p` as a strict child group.
@@ -356,23 +383,54 @@ pub open spec fn spec_set_below(ms: Seq<EmbedGroup>, p: EmbedGroup) -> bool {
     exists|a: int| 0 <= a < ms.len() && #[trigger] spec_below(ms[a], p)
 }
 
-/// The instruction invalidates the place of group `p`: a mutable argument
-/// of a call (rule 3) with one possible group above `p`, or a free of the
-/// root of `p`.
-pub open spec fn spec_inv_group(i: EmbedInstr, gs: Seq<Vec<EmbedGroup>>, cl: Seq<Option<Vec<(usize, bool)>>>, p: EmbedGroup) -> bool {
+/// The number of explicit arguments of the instruction: the first items
+/// of `spec_eff_args`.
+pub open spec fn spec_explicit(i: EmbedInstr) -> int {
     match i {
-        EmbedInstr::Free { x } => p.root == x,
-        _ => exists|k: int|
-            0 <= k < spec_eff_args(i, cl).len() && spec_eff_args(i, cl)[k].1 && #[trigger] spec_set_below(
-                gs[spec_eff_args(i, cl)[k].0 as int]@,
-                p,
-            ),
+        EmbedInstr::Call { args } => args@.len() as int,
+        EmbedInstr::CallRet { args, .. } => args@.len() as int,
+        EmbedInstr::Invoke { args, .. } => args@.len() as int,
+        EmbedInstr::CallClo { args, .. } => args@.len() as int,
+        _ => 0,
     }
 }
 
-/// The instruction invalidates one group of the set `s`.
-pub open spec fn spec_inv_set(i: EmbedInstr, gs: Seq<Vec<EmbedGroup>>, cl: Seq<Option<Vec<(usize, bool)>>>, s: Seq<EmbedGroup>) -> bool {
-    exists|q: int| 0 <= q < s.len() && #[trigger] spec_inv_group(i, gs, cl, s[q])
+/// Argument `k` of the instruction is the reference `own` itself: an
+/// explicit argument. In each run it has the group of `own`, and a call
+/// does not invalidate the group of its own mutable argument (rule 4 of
+/// W0301: a change through a reference leaves that reference valid).
+pub open spec fn spec_is_own(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>>, own: Option<usize>, k: int) -> bool {
+    k < spec_explicit(i) && own == Some(spec_eff_args(i, cl)[k].0)
+}
+
+/// The instruction invalidates the place of group `p` of the reference
+/// `own` (`None` for a captured reference of a closure value): a mutable
+/// argument of a call (rule 3) that is not `own` itself, with one possible
+/// group above `p`, or a free of the root of `p`.
+pub open spec fn spec_inv_group(
+    i: EmbedInstr,
+    gs: Seq<Vec<EmbedGroup>>,
+    cl: Seq<Option<Vec<(usize, bool)>>>,
+    own: Option<usize>,
+    p: EmbedGroup,
+) -> bool {
+    match i {
+        EmbedInstr::Free { x } => p.root == x,
+        _ => exists|k: int|
+            0 <= k < spec_eff_args(i, cl).len() && spec_eff_args(i, cl)[k].1 && !spec_is_own(i, cl, own, k)
+                && #[trigger] spec_set_below(gs[spec_eff_args(i, cl)[k].0 as int]@, p),
+    }
+}
+
+/// The instruction invalidates one group of the set `s` of `own`.
+pub open spec fn spec_inv_set(
+    i: EmbedInstr,
+    gs: Seq<Vec<EmbedGroup>>,
+    cl: Seq<Option<Vec<(usize, bool)>>>,
+    own: Option<usize>,
+    s: Seq<EmbedGroup>,
+) -> bool {
+    exists|q: int| 0 <= q < s.len() && #[trigger] spec_inv_group(i, gs, cl, own, s[q])
 }
 
 /// The instruction invalidates `v`: one possible group of a reference, or
@@ -380,9 +438,9 @@ pub open spec fn spec_inv_set(i: EmbedInstr, gs: Seq<Vec<EmbedGroup>>, cl: Seq<O
 pub open spec fn spec_invalidates(i: EmbedInstr, gs: Seq<Vec<EmbedGroup>>, cl: Seq<Option<Vec<(usize, bool)>>>, v: usize) -> bool {
     if spec_is_clo(cl, v) {
         exists|j: int|
-            0 <= j < spec_caps(cl, v).len() && #[trigger] spec_inv_set(i, gs, cl, gs[spec_caps(cl, v)[j].0 as int]@)
+            0 <= j < spec_caps(cl, v).len() && #[trigger] spec_inv_set(i, gs, cl, None, gs[spec_caps(cl, v)[j].0 as int]@)
     } else {
-        spec_inv_set(i, gs, cl, gs[v as int]@)
+        spec_inv_set(i, gs, cl, Some(v), gs[v as int]@)
     }
 }
 
@@ -445,31 +503,28 @@ pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
     }
 }
 
-/// The group with root `root` and path `p` is a strict child group of
-/// group `m` (`spec_below` with the second group in parts).
-pub open spec fn spec_below_at(m: EmbedGroup, root: usize, p: Seq<u32>) -> bool {
-    &&& m.root == root
-    &&& m.path@.len() < p.len()
-    &&& p.subrange(0, m.path@.len() as int) == m.path@
-}
-
-/// One group of `ms` has the group with root `root` and path `p` as a
-/// strict child group.
-pub open spec fn spec_set_below_at(ms: Seq<EmbedGroup>, root: usize, p: Seq<u32>) -> bool {
-    exists|a: int| 0 <= a < ms.len() && #[trigger] spec_below_at(ms[a], root, p)
+/// A mutation of one group of `ms` invalidates a group of the group with
+/// root `root`, path `p` and the flag `wild` (`spec_below_at`).
+pub open spec fn spec_set_below_at(ms: Seq<EmbedGroup>, root: usize, p: Seq<u32>, wild: bool) -> bool {
+    exists|a: int| 0 <= a < ms.len() && #[trigger] spec_below_at(ms[a], root, p, wild)
 }
 
 /// The anchor of the result for the group `ga` of the argument survives
 /// the call: `up` is at most the length of the path of `ga`, and no
 /// possible group of a mutable argument invalidates the anchor group (`ga`
-/// without its last `up` labels).
-pub open spec fn spec_anchor_one(args: Seq<(usize, bool)>, up: usize, gs: Seq<Vec<EmbedGroup>>, ga: EmbedGroup) -> bool {
+/// without its last `up` labels). For a wildcard group `ga`, the anchor
+/// group is a wildcard group too: the anchor of a group below `ga` is at
+/// or below it. An argument that is the reference `own` of `ga` itself
+/// has the group `ga` in each run, and the anchor is above it: it does not
+/// count.
+pub open spec fn spec_anchor_one(args: Seq<(usize, bool)>, up: usize, gs: Seq<Vec<EmbedGroup>>, ga: EmbedGroup, own: usize) -> bool {
     &&& up <= ga.path@.len()
     &&& forall|k: int|
-        0 <= k < args.len() && args[k].1 ==> !#[trigger] spec_set_below_at(
+        0 <= k < args.len() && args[k].1 && args[k].0 != own ==> !#[trigger] spec_set_below_at(
             gs[args[k].0 as int]@,
             ga.root,
             ga.path@.subrange(0, ga.path@.len() - up),
+            ga.wild,
         )
 }
 
@@ -478,20 +533,46 @@ pub open spec fn spec_anchor_one(args: Seq<(usize, bool)>, up: usize, gs: Seq<Ve
 /// group of the argument (`spec_anchor_one`). This is `ret_ok` of B1m.
 pub open spec fn spec_anchor_ok(args: Seq<(usize, bool)>, arg: usize, up: usize, gs: Seq<Vec<EmbedGroup>>) -> bool {
     let s = gs[args[arg as int].0 as int]@;
-    forall|q: int| 0 <= q < s.len() ==> #[trigger] spec_anchor_one(args, up, gs, s[q])
+    forall|q: int| 0 <= q < s.len() ==> #[trigger] spec_anchor_one(args, up, gs, s[q], args[arg as int].0)
 }
 
-/// The set `s` has the group with the root `root` and the path `path`.
-pub open spec fn spec_has(s: Seq<EmbedGroup>, root: usize, path: Seq<u32>) -> bool {
-    exists|j: int| 0 <= j < s.len() && #[trigger] s[j].root == root && s[j].path@ == path
+/// The group `g` of the set covers the group with the path `path` and the
+/// flag `wild`: a wildcard group `g` covers each group at or below it, and
+/// a group that is not a wildcard group covers only itself.
+pub open spec fn spec_covers(g: EmbedGroup, path: Seq<u32>, wild: bool) -> bool {
+    if g.wild {
+        spec_prefix(g.path@, path)
+    } else {
+        !wild && g.path@ == path
+    }
+}
+
+/// The set `s` covers the group with the root `root`, the path `path` and
+/// the flag `wild` (`spec_covers`).
+pub open spec fn spec_has(s: Seq<EmbedGroup>, root: usize, path: Seq<u32>, wild: bool) -> bool {
+    exists|j: int| 0 <= j < s.len() && #[trigger] s[j].root == root && spec_covers(s[j], path, wild)
+}
+
+/// The path of group `g`, then `tail`. A wildcard group stays as it is: the
+/// groups below it with `tail` are at or below it.
+pub open spec fn spec_grow(g: EmbedGroup, tail: Seq<u32>) -> Seq<u32> {
+    if g.wild {
+        g.path@
+    } else {
+        g.path@ + tail
+    }
+}
+
+/// Each group of `src`, then `tail`, is covered by `d` (`spec_grow`).
+pub open spec fn spec_all_in(d: Seq<EmbedGroup>, src: Seq<EmbedGroup>, tail: Seq<u32>) -> bool {
+    forall|q: int| 0 <= q < src.len() ==> spec_has(d, #[trigger] src[q].root, spec_grow(src[q], tail), src[q].wild)
 }
 
 /// The result of a call with the arguments `args` (the `CallRet` fields
 /// `arg` and `path`) fits the groups `d` of the destination: for each
-/// possible group of the argument, `d` has that group, then `path`.
+/// possible group of the argument, `d` covers that group, then `path`.
 pub open spec fn spec_result_ok(args: Seq<(usize, bool)>, arg: usize, path: Seq<u32>, gs: Seq<Vec<EmbedGroup>>, d: Seq<EmbedGroup>) -> bool {
-    let s = gs[args[arg as int].0 as int]@;
-    forall|q: int| 0 <= q < s.len() ==> spec_has(d, #[trigger] s[q].root, s[q].path@ + path)
+    spec_all_in(d, gs[args[arg as int].0 as int]@, path)
 }
 
 /// The anchor of each `CallRet` survives the call (`spec_anchor_ok`). A
@@ -568,20 +649,10 @@ pub open spec fn spec_clos_shape(b: EmbedBody) -> bool {
 /// the label) or a `Copy`.
 pub open spec fn spec_group_ok(i: EmbedInstr, gs: Seq<Vec<EmbedGroup>>) -> bool {
     match i {
-        EmbedInstr::Borrow { dst, x } => spec_has(gs[dst as int]@, x, Seq::empty()),
-        EmbedInstr::BorrowPath { dst, x, path } => spec_has(gs[dst as int]@, x, path@),
-        EmbedInstr::Child { dst, src, label } => forall|k: int|
-            0 <= k < gs[src as int]@.len() ==> spec_has(
-                gs[dst as int]@,
-                #[trigger] gs[src as int]@[k].root,
-                gs[src as int]@[k].path@.push(label),
-            ),
-        EmbedInstr::Copy { dst, src } => forall|k: int|
-            0 <= k < gs[src as int]@.len() ==> spec_has(
-                gs[dst as int]@,
-                #[trigger] gs[src as int]@[k].root,
-                gs[src as int]@[k].path@,
-            ),
+        EmbedInstr::Borrow { dst, x } => spec_has(gs[dst as int]@, x, Seq::empty(), false),
+        EmbedInstr::BorrowPath { dst, x, path } => spec_has(gs[dst as int]@, x, path@, false),
+        EmbedInstr::Child { dst, src, label } => spec_all_in(gs[dst as int]@, gs[src as int]@, seq![label]),
+        EmbedInstr::Copy { dst, src } => spec_all_in(gs[dst as int]@, gs[src as int]@, Seq::empty()),
         _ => true,
     }
 }
@@ -1091,155 +1162,141 @@ fn instr_vars_ok(i: &EmbedInstr, nv: usize) -> (r: bool)
     }
 }
 
-/// Two label paths are equal.
-fn same_path(a: &[u32], b: &[u32]) -> (r: bool)
+/// The first `n` labels of `a` and `b` are the same.
+fn same_upto(a: &[u32], b: &[u32], n: usize) -> (r: bool)
+    requires
+        n <= a@.len(),
+        n <= b@.len(),
     ensures
-        r == (a@ == b@),
+        r == (a@.subrange(0, n as int) == b@.subrange(0, n as int)),
 {
-    if a.len() != b.len() {
-        return false;
-    }
     let mut i: usize = 0;
-    while i < a.len()
+    while i < n
         invariant
-            a@.len() == b@.len(),
-            i <= a@.len(),
+            i <= n,
+            n <= a@.len(),
+            n <= b@.len(),
             forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
-        decreases a.len() - i,
+        decreases n - i,
     {
         if a[i] != b[i] {
+            proof {
+                assert(a@.subrange(0, n as int)[i as int] != b@.subrange(0, n as int)[i as int]);
+            }
             return false;
         }
         i += 1;
     }
     proof {
-        assert(a@ =~= b@);
+        assert(a@.subrange(0, n as int) =~= b@.subrange(0, n as int));
     }
     true
 }
 
-/// Group `p` is a strict child group of group `m`.
+/// A mutation of group `m` invalidates a group of `p` (`spec_below`).
 fn below(m: &EmbedGroup, p: &EmbedGroup) -> (r: bool)
     ensures
         r == spec_below(*m, *p),
 {
-    if m.root != p.root || m.path.len() >= p.path.len() {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < m.path.len()
-        invariant
-            m.path@.len() < p.path@.len(),
-            i <= m.path@.len(),
-            forall|j: int| 0 <= j < i ==> m.path@[j] == p.path@[j],
-        decreases m.path.len() - i,
-    {
-        if m.path[i] != p.path[i] {
-            proof {
-                assert(p.path@.subrange(0, m.path@.len() as int)[i as int] != m.path@[i as int]);
-            }
-            return false;
-        }
-        i += 1;
-    }
+    let r = below_at(m, p.root, p.path.as_slice(), p.path.len(), p.wild);
     proof {
-        assert(p.path@.subrange(0, m.path@.len() as int) =~= m.path@);
+        assert(p.path@.subrange(0, p.path@.len() as int) =~= p.path@);
     }
-    true
+    r
 }
 
-/// The path `p`, with the label `extra` added if it is some.
-pub open spec fn spec_ext(p: Seq<u32>, extra: Option<u32>) -> Seq<u32> {
-    match extra {
-        None => p,
-        Some(l) => p.push(l),
-    }
-}
-
-/// Path `a` is path `b` with the label `extra` added (if it is some).
-fn path_is(a: &[u32], b: &[u32], extra: Option<u32>) -> (r: bool)
+/// Path `a` is a prefix of path `b`, then path `c`.
+fn prefix_cat(a: &[u32], b: &[u32], c: &[u32]) -> (r: bool)
     ensures
-        r == (a@ == spec_ext(b@, extra)),
+        r == spec_prefix(a@, b@ + c@),
 {
-    let Some(l) = extra else {
-        return same_path(a, b);
-    };
-    if a.is_empty() || a.len() - 1 != b.len() {
+    if a.len() > b.len() && a.len() - b.len() > c.len() {
+        return false;
+    }
+    let ghost bc = b@ + c@;
+    let mut j: usize = 0;
+    while j < a.len()
+        invariant
+            a@.len() <= bc.len(),
+            bc == b@ + c@,
+            j <= a@.len(),
+            forall|k: int| 0 <= k < j ==> a@[k] == bc[k],
+        decreases a.len() - j,
+    {
+        let want = if j < b.len() { b[j] } else { c[j - b.len()] };
         proof {
-            if a@ == b@.push(l) {
-                assert(a@.len() == b@.len() + 1);
+            if j < b@.len() {
+                assert(bc[j as int] == b@[j as int]);
+            } else {
+                assert(bc[j as int] == c@[j - b@.len()]);
             }
         }
-        return false;
-    }
-    if a[b.len()] != l {
-        proof {
-            assert(b@.push(l)[b@.len() as int] == l);
-        }
-        return false;
-    }
-    let mut j: usize = 0;
-    while j < b.len()
-        invariant
-            a@.len() == b@.len() + 1,
-            j <= b@.len(),
-            forall|k: int| 0 <= k < j ==> a@[k] == b@[k],
-        decreases b.len() - j,
-    {
-        if a[j] != b[j] {
+        if a[j] != want {
             proof {
-                assert(b@.push(l)[j as int] == b@[j as int]);
-                assert(a@[j as int] != b@.push(l)[j as int]);
+                assert(bc.subrange(0, a@.len() as int)[j as int] != a@[j as int]);
             }
             return false;
         }
         j += 1;
     }
     proof {
-        assert(a@ =~= b@.push(l));
+        assert(bc.subrange(0, a@.len() as int) =~= a@);
     }
     true
 }
 
-/// The set `s` has the group with the root `root` and the path `path`
-/// (with the label `extra` added if it is some).
-fn has_group(s: &[EmbedGroup], root: usize, path: &[u32], extra: Option<u32>) -> (r: bool)
+/// The set `s` covers the group with the root `root`, the path `p`, then
+/// `c`, and the flag `wild` (`spec_has`).
+fn has_group(s: &[EmbedGroup], root: usize, p: &[u32], c: &[u32], wild: bool) -> (r: bool)
     ensures
-        r == spec_has(s@, root, spec_ext(path@, extra)),
+        r == spec_has(s@, root, p@ + c@, wild),
 {
     let mut j: usize = 0;
     while j < s.len()
         invariant
             j <= s@.len(),
-            forall|k: int| 0 <= k < j ==> !(#[trigger] s@[k].root == root && s@[k].path@ == spec_ext(path@, extra)),
+            forall|k: int| 0 <= k < j ==> !(#[trigger] s@[k].root == root && spec_covers(s@[k], p@ + c@, wild)),
         decreases s.len() - j,
     {
-        if s[j].root == root && path_is(s[j].path.as_slice(), path, extra) {
-            return true;
+        if s[j].root == root {
+            let ok = if s[j].wild {
+                prefix_cat(s[j].path.as_slice(), p, c)
+            } else {
+                !wild && cat_is(s[j].path.as_slice(), p, c)
+            };
+            if ok {
+                return true;
+            }
         }
         j += 1;
     }
     false
 }
 
-/// Each possible group of `src` (with the label `extra`, if it is some) is
-/// a possible group of `dst`.
-fn all_in(dst: &[EmbedGroup], src: &[EmbedGroup], extra: Option<u32>) -> (r: bool)
+/// Each group of `src`, then `tail`, is covered by `d` (`spec_all_in`).
+fn all_in(d: &[EmbedGroup], src: &[EmbedGroup], tail: &[u32]) -> (r: bool)
     ensures
-        r == forall|k: int|
-            #![trigger src@[k]]
-            0 <= k < src@.len() ==> spec_has(dst@, src@[k].root, spec_ext(src@[k].path@, extra)),
+        r == spec_all_in(d@, src@, tail@),
 {
+    let e: Vec<u32> = Vec::new();
     let mut k: usize = 0;
     while k < src.len()
         invariant
             k <= src@.len(),
-            forall|j: int|
-                #![trigger src@[j]]
-                0 <= j < k ==> spec_has(dst@, src@[j].root, spec_ext(src@[j].path@, extra)),
+            e@ == Seq::<u32>::empty(),
+            forall|j: int| 0 <= j < k ==> spec_has(d@, #[trigger] src@[j].root, spec_grow(src@[j], tail@), src@[j].wild),
         decreases src.len() - k,
     {
-        if !has_group(dst, src[k].root, src[k].path.as_slice(), extra) {
+        let g = &src[k];
+        let ok = if g.wild {
+            has_group(d, g.root, g.path.as_slice(), e.as_slice(), true)
+        } else {
+            has_group(d, g.root, g.path.as_slice(), tail, false)
+        };
+        proof {
+            assert(g.path@ + e@ =~= g.path@);
+        }
+        if !ok {
             return false;
         }
         k += 1;
@@ -1256,62 +1313,27 @@ fn group_ok(i: &EmbedInstr, gs: &[Vec<EmbedGroup>]) -> (r: bool)
     ensures
         r == spec_group_ok(*i, gs@),
 {
+    let e: Vec<u32> = Vec::new();
+    proof {
+        assert(e@ + e@ =~= Seq::<u32>::empty());
+    }
     match i {
-        EmbedInstr::Borrow { dst, x } => {
-            let e: Vec<u32> = Vec::new();
-            let r = has_group(gs[*dst].as_slice(), *x, e.as_slice(), None);
-            proof {
-                assert(spec_ext(e@, None) =~= Seq::<u32>::empty());
-            }
-            r
-        },
+        EmbedInstr::Borrow { dst, x } => has_group(gs[*dst].as_slice(), *x, e.as_slice(), e.as_slice(), false),
         EmbedInstr::BorrowPath { dst, x, path } => {
-            let r = has_group(gs[*dst].as_slice(), *x, path.as_slice(), None);
+            let r = has_group(gs[*dst].as_slice(), *x, path.as_slice(), e.as_slice(), false);
             proof {
-                assert(spec_ext(path@, None) == path@);
+                assert(path@ + e@ =~= path@);
             }
             r
         },
         EmbedInstr::Child { dst, src, label } => {
-            let r = all_in(gs[*dst].as_slice(), gs[*src].as_slice(), Some(*label));
+            let t: Vec<u32> = vec![*label];
             proof {
-                let s = gs@[*src as int]@;
-                assert(r == forall|k: int|
-                    0 <= k < s.len() ==> spec_has(gs@[*dst as int]@, #[trigger] s[k].root, s[k].path@.push(*label))) by {
-                    if !r {
-                        let k = choose|k: int|
-                            #![trigger s[k]]
-                            0 <= k < s.len() && !spec_has(gs@[*dst as int]@, s[k].root, spec_ext(s[k].path@, Some(*label)));
-                        assert(!spec_has(gs@[*dst as int]@, s[k].root, s[k].path@.push(*label)));
-                    } else {
-                        assert forall|k: int| 0 <= k < s.len() implies spec_has(gs@[*dst as int]@, #[trigger] s[k].root, s[k].path@.push(*label)) by {
-                            assert(spec_has(gs@[*dst as int]@, s[k].root, spec_ext(s[k].path@, Some(*label))));
-                        }
-                    }
-                }
+                assert(t@ =~= seq![*label]);
             }
-            r
+            all_in(gs[*dst].as_slice(), gs[*src].as_slice(), t.as_slice())
         },
-        EmbedInstr::Copy { dst, src } => {
-            let r = all_in(gs[*dst].as_slice(), gs[*src].as_slice(), None);
-            proof {
-                let s = gs@[*src as int]@;
-                assert(r == forall|k: int|
-                    0 <= k < s.len() ==> spec_has(gs@[*dst as int]@, #[trigger] s[k].root, s[k].path@)) by {
-                    if !r {
-                        let k = choose|k: int|
-                            #![trigger s[k]]
-                            0 <= k < s.len() && !spec_has(gs@[*dst as int]@, s[k].root, spec_ext(s[k].path@, None));
-                        assert(!spec_has(gs@[*dst as int]@, s[k].root, s[k].path@));
-                    } else {
-                        assert forall|k: int| 0 <= k < s.len() implies spec_has(gs@[*dst as int]@, #[trigger] s[k].root, s[k].path@) by {
-                            assert(spec_has(gs@[*dst as int]@, s[k].root, spec_ext(s[k].path@, None)));
-                        }
-                    }
-                }
-            }
-            r
-        },
+        EmbedInstr::Copy { dst, src } => all_in(gs[*dst].as_slice(), gs[*src].as_slice(), e.as_slice()),
         _ => true,
     }
 }
@@ -1681,39 +1703,41 @@ proof fn lemma_eff_below(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>>, nv:
     }
 }
 
-/// The group `(root, p)` is a strict child group of group `m`.
-fn below_at(m: &EmbedGroup, root: usize, p: &[u32], len: usize) -> (r: bool)
+/// A mutation of group `m` invalidates a group of the group with root
+/// `root`, the first `len` labels of `p` and the flag `wild`
+/// (`spec_below_at`).
+fn below_at(m: &EmbedGroup, root: usize, p: &[u32], len: usize, wild: bool) -> (r: bool)
     requires
         len <= p@.len(),
     ensures
-        r == spec_below_at(*m, root, p@.subrange(0, len as int)),
+        r == spec_below_at(*m, root, p@.subrange(0, len as int), wild),
 {
     let ghost q = p@.subrange(0, len as int);
-    if m.root != root || m.path.len() >= len {
+    if m.root != root {
         return false;
     }
-    let mut i: usize = 0;
-    while i < m.path.len()
-        invariant
-            m.path@.len() < len,
-            len <= p@.len(),
-            q == p@.subrange(0, len as int),
-            i <= m.path@.len(),
-            forall|j: int| 0 <= j < i ==> m.path@[j] == p@[j],
-        decreases m.path.len() - i,
-    {
-        if m.path[i] != p[i] {
-            proof {
-                assert(q.subrange(0, m.path@.len() as int)[i as int] != m.path@[i as int]);
-            }
-            return false;
-        }
-        i += 1;
-    }
+    let ml = m.path.len();
+    let n = if ml < len { ml } else { len };
+    let eq = same_upto(m.path.as_slice(), p, n);
     proof {
-        assert(q.subrange(0, m.path@.len() as int) =~= m.path@);
+        assert(q.subrange(0, n as int) =~= p@.subrange(0, n as int));
+        if ml <= len {
+            assert(m.path@.subrange(0, n as int) =~= m.path@);
+            if spec_prefix(q, m.path@) {
+                assert(q.len() == m.path@.len());
+                assert(q =~= m.path@.subrange(0, len as int));
+                assert(q.subrange(0, ml as int) =~= q);
+            }
+        } else {
+            assert(q.subrange(0, n as int) =~= q);
+            assert(!spec_prefix(m.path@, q));
+        }
     }
-    true
+    if wild {
+        eq
+    } else {
+        ml < len && eq
+    }
 }
 
 /// Path `a` is path `b`, then path `c`.
@@ -1757,28 +1781,7 @@ fn cat_is(a: &[u32], b: &[u32], c: &[u32]) -> (r: bool)
     true
 }
 
-/// The set `d` has the group with the root `root` and the path `p`, then `c`.
-fn has_cat(d: &[EmbedGroup], root: usize, p: &[u32], c: &[u32]) -> (r: bool)
-    ensures
-        r == spec_has(d@, root, p@ + c@),
-{
-    let mut j: usize = 0;
-    while j < d.len()
-        invariant
-            j <= d@.len(),
-            forall|k: int| 0 <= k < j ==> !(#[trigger] d@[k].root == root && d@[k].path@ == p@ + c@),
-        decreases d.len() - j,
-    {
-        if d[j].root == root && cat_is(d[j].path.as_slice(), p, c) {
-            return true;
-        }
-        j += 1;
-    }
-    false
-}
-
 /// The result of a `CallRet` fits the groups `d` (`spec_result_ok`).
-#[verifier::loop_isolation(false)]
 fn result_ok(args: &[(usize, bool)], arg: usize, path: &[u32], gs: &[Vec<EmbedGroup>], d: &[EmbedGroup]) -> (r: bool)
     requires
         arg < args@.len(),
@@ -1786,40 +1789,27 @@ fn result_ok(args: &[(usize, bool)], arg: usize, path: &[u32], gs: &[Vec<EmbedGr
     ensures
         r == spec_result_ok(args@, arg, path@, gs@, d@),
 {
-    let s = gs[args[arg].0].as_slice();
-    let mut q: usize = 0;
-    while q < s.len()
-        invariant
-            s@ == gs@[args@[arg as int].0 as int]@,
-            q <= s@.len(),
-            forall|k: int| 0 <= k < q ==> spec_has(d@, #[trigger] s@[k].root, s@[k].path@ + path@),
-        decreases s.len() - q,
-    {
-        if !has_cat(d, s[q].root, s[q].path.as_slice(), path) {
-            return false;
-        }
-        q += 1;
-    }
-    true
+    all_in(d, gs[args[arg].0].as_slice(), path)
 }
 
-/// One group of `ms` has the group `(root, p)` as a strict child group,
-/// with `p` the first `len` labels.
-fn set_below_at(ms: &[EmbedGroup], root: usize, p: &[u32], len: usize) -> (r: bool)
+/// A mutation of one group of `ms` invalidates a group of the group
+/// `(root, p, wild)`, with `p` the first `len` labels
+/// (`spec_set_below_at`).
+fn set_below_at(ms: &[EmbedGroup], root: usize, p: &[u32], len: usize, wild: bool) -> (r: bool)
     requires
         len <= p@.len(),
     ensures
-        r == spec_set_below_at(ms@, root, p@.subrange(0, len as int)),
+        r == spec_set_below_at(ms@, root, p@.subrange(0, len as int), wild),
 {
     let mut a: usize = 0;
     while a < ms.len()
         invariant
             len <= p@.len(),
             a <= ms@.len(),
-            forall|k: int| 0 <= k < a ==> !#[trigger] spec_below_at(ms@[k], root, p@.subrange(0, len as int)),
+            forall|k: int| 0 <= k < a ==> !#[trigger] spec_below_at(ms@[k], root, p@.subrange(0, len as int), wild),
         decreases ms.len() - a,
     {
-        if below_at(&ms[a], root, p, len) {
+        if below_at(&ms[a], root, p, len, wild) {
             return true;
         }
         a += 1;
@@ -1830,11 +1820,11 @@ fn set_below_at(ms: &[EmbedGroup], root: usize, p: &[u32], len: usize) -> (r: bo
 /// The anchor of a `CallRet` survives the call for the group `ga` of the
 /// argument (`spec_anchor_one`).
 #[verifier::loop_isolation(false)]
-fn anchor_one(args: &[(usize, bool)], up: usize, gs: &[Vec<EmbedGroup>], ga: &EmbedGroup) -> (r: bool)
+fn anchor_one(args: &[(usize, bool)], up: usize, gs: &[Vec<EmbedGroup>], ga: &EmbedGroup, own: usize) -> (r: bool)
     requires
         forall|j: int| 0 <= j < args@.len() ==> #[trigger] args@[j].0 < gs@.len(),
     ensures
-        r == spec_anchor_one(args@, up, gs@, *ga),
+        r == spec_anchor_one(args@, up, gs@, *ga, own),
 {
     if up > ga.path.len() {
         return false;
@@ -1847,14 +1837,15 @@ fn anchor_one(args: &[(usize, bool)], up: usize, gs: &[Vec<EmbedGroup>], ga: &Em
             up <= ga.path@.len(),
             len == ga.path@.len() - up,
             forall|i: int|
-                0 <= i < k && args@[i].1 ==> !#[trigger] spec_set_below_at(
+                0 <= i < k && args@[i].1 && args@[i].0 != own ==> !#[trigger] spec_set_below_at(
                     gs@[args@[i].0 as int]@,
                     ga.root,
                     ga.path@.subrange(0, len as int),
+                    ga.wild,
                 ),
         decreases args.len() - k,
     {
-        if args[k].1 && set_below_at(gs[args[k].0].as_slice(), ga.root, ga.path.as_slice(), len) {
+        if args[k].1 && args[k].0 != own && set_below_at(gs[args[k].0].as_slice(), ga.root, ga.path.as_slice(), len, ga.wild) {
             return false;
         }
         k += 1;
@@ -1877,10 +1868,10 @@ fn anchor_ok(args: &[(usize, bool)], arg: usize, up: usize, gs: &[Vec<EmbedGroup
         invariant
             s@ == gs@[args@[arg as int].0 as int]@,
             q <= s@.len(),
-            forall|k: int| 0 <= k < q ==> #[trigger] spec_anchor_one(args@, up, gs@, s@[k]),
+            forall|k: int| 0 <= k < q ==> #[trigger] spec_anchor_one(args@, up, gs@, s@[k], args@[arg as int].0),
         decreases s.len() - q,
     {
-        if !anchor_one(args, up, gs, &s[q]) {
+        if !anchor_one(args, up, gs, &s[q], args[arg].0) {
             return false;
         }
         q += 1;
@@ -1971,7 +1962,7 @@ fn ret_missing(b: &EmbedBody) -> (r: Option<usize>)
     None
 }
 
-/// One group of `ms` has `p` as a strict child group.
+/// A mutation of one group of `ms` invalidates a group of `p`.
 fn set_below(ms: &[EmbedGroup], p: &EmbedGroup) -> (r: bool)
     ensures
         r == spec_set_below(ms@, *p),
@@ -1997,15 +1988,18 @@ fn set_below(ms: &[EmbedGroup], p: &EmbedGroup) -> (r: bool)
 fn inv_group(
     i: &EmbedInstr,
     eff: &[(usize, bool)],
+    nexp: usize,
+    own: Option<usize>,
     gs: &[Vec<EmbedGroup>],
     p: &EmbedGroup,
     Ghost(cl): Ghost<Seq<VarKind>>,
 ) -> (r: bool)
     requires
         eff@ == spec_eff_args(*i, cl),
+        nexp as int == spec_explicit(*i),
         forall|k: int| 0 <= k < eff@.len() ==> #[trigger] eff@[k].0 < gs@.len(),
     ensures
-        r == spec_inv_group(*i, gs@, cl, *p),
+        r == spec_inv_group(*i, gs@, cl, own, *p),
 {
     if let EmbedInstr::Free { x } = i {
         return p.root == *x;
@@ -2014,11 +2008,18 @@ fn inv_group(
     while k < eff.len()
         invariant
             k <= eff@.len(),
+            eff@ == spec_eff_args(*i, cl),
+            nexp as int == spec_explicit(*i),
             forall|j: int| 0 <= j < eff@.len() ==> #[trigger] eff@[j].0 < gs@.len(),
-            forall|j: int| 0 <= j < k ==> !(eff@[j].1 && #[trigger] spec_set_below(gs@[eff@[j].0 as int]@, *p)),
+            forall|j: int|
+                0 <= j < k ==> !(eff@[j].1 && !spec_is_own(*i, cl, own, j) && #[trigger] spec_set_below(
+                    gs@[eff@[j].0 as int]@,
+                    *p,
+                )),
         decreases eff.len() - k,
     {
-        if eff[k].1 && set_below(gs[eff[k].0].as_slice(), p) {
+        let mine = k < nexp && own == Some(eff[k].0);
+        if eff[k].1 && !mine && set_below(gs[eff[k].0].as_slice(), p) {
             proof {
                 assert(spec_eff_args(*i, cl)[k as int] == eff@[k as int]);
                 assert(spec_set_below(gs@[spec_eff_args(*i, cl)[k as int].0 as int]@, *p));
@@ -2030,31 +2031,49 @@ fn inv_group(
     false
 }
 
+/// The number of explicit arguments of the instruction (`spec_explicit`).
+fn explicit(i: &EmbedInstr) -> (r: usize)
+    ensures
+        r as int == spec_explicit(*i),
+{
+    match i {
+        EmbedInstr::Call { args }
+        | EmbedInstr::CallRet { args, .. }
+        | EmbedInstr::Invoke { args, .. }
+        | EmbedInstr::CallClo { args, .. } => args.len(),
+        _ => 0,
+    }
+}
+
 /// `spec_inv_set` of the set `s`, with the arguments `eff` of the
 /// instruction.
 fn inv_set(
     i: &EmbedInstr,
     eff: &[(usize, bool)],
+    nexp: usize,
+    own: Option<usize>,
     gs: &[Vec<EmbedGroup>],
     s: &[EmbedGroup],
     Ghost(cl): Ghost<Seq<VarKind>>,
 ) -> (r: bool)
     requires
         eff@ == spec_eff_args(*i, cl),
+        nexp as int == spec_explicit(*i),
         forall|k: int| 0 <= k < eff@.len() ==> #[trigger] eff@[k].0 < gs@.len(),
     ensures
-        r == spec_inv_set(*i, gs@, cl, s@),
+        r == spec_inv_set(*i, gs@, cl, own, s@),
 {
     let mut q: usize = 0;
     while q < s.len()
         invariant
             q <= s@.len(),
             eff@ == spec_eff_args(*i, cl),
+            nexp as int == spec_explicit(*i),
             forall|k: int| 0 <= k < eff@.len() ==> #[trigger] eff@[k].0 < gs@.len(),
-            forall|k: int| 0 <= k < q ==> !#[trigger] spec_inv_group(*i, gs@, cl, s@[k]),
+            forall|k: int| 0 <= k < q ==> !#[trigger] spec_inv_group(*i, gs@, cl, own, s@[k]),
         decreases s.len() - q,
     {
-        if inv_group(i, eff, gs, &s[q], Ghost(cl)) {
+        if inv_group(i, eff, nexp, own, gs, &s[q], Ghost(cl)) {
             return true;
         }
         q += 1;
@@ -2082,6 +2101,7 @@ fn gen_missing(i: &EmbedInstr, gs: &[Vec<EmbedGroup>], cl: &[Option<Vec<(usize, 
             v < gs@.len() && #[trigger] spec_invalidates(*i, gs@, cl@, v) ==> gen@.contains(v),
 {
     let eff = eff_args(i, cl);
+    let nexp = explicit(i);
     proof {
         lemma_eff_below(*i, cl@, gs@.len() as nat);
     }
@@ -2090,6 +2110,7 @@ fn gen_missing(i: &EmbedInstr, gs: &[Vec<EmbedGroup>], cl: &[Option<Vec<(usize, 
         invariant
             v <= gs@.len(),
             eff@ == spec_eff_args(*i, cl@),
+            nexp as int == spec_explicit(*i),
             forall|k: int| 0 <= k < eff@.len() ==> #[trigger] eff@[k].0 < gs@.len(),
             forall|w: usize| w < v && #[trigger] spec_invalidates(*i, gs@, cl@, w) ==> gen@.contains(w),
         decreases gs.len() - v,
@@ -2104,15 +2125,15 @@ fn gen_missing(i: &EmbedInstr, gs: &[Vec<EmbedGroup>], cl: &[Option<Vec<(usize, 
                         caps@ == cl@[v as int]->0@,
                         j <= caps@.len(),
                         found ==> exists|jj: int|
-                            0 <= jj < caps@.len() && #[trigger] spec_inv_set(*i, gs@, cl@, gs@[caps@[jj].0 as int]@),
+                            0 <= jj < caps@.len() && #[trigger] spec_inv_set(*i, gs@, cl@, None, gs@[caps@[jj].0 as int]@),
                         !found ==> forall|jj: int|
-                            0 <= jj < j ==> !#[trigger] spec_inv_set(*i, gs@, cl@, gs@[caps@[jj].0 as int]@),
+                            0 <= jj < j ==> !#[trigger] spec_inv_set(*i, gs@, cl@, None, gs@[caps@[jj].0 as int]@),
                     decreases caps.len() - j,
                 {
                     proof {
                         assert(cl@[v as int]->0@[j as int].0 < cl@.len());
                     }
-                    if !found && inv_set(i, eff.as_slice(), gs, gs[caps[j].0].as_slice(), Ghost(cl@)) {
+                    if !found && inv_set(i, eff.as_slice(), nexp, None, gs, gs[caps[j].0].as_slice(), Ghost(cl@)) {
                         found = true;
                     }
                     j += 1;
@@ -2123,7 +2144,7 @@ fn gen_missing(i: &EmbedInstr, gs: &[Vec<EmbedGroup>], cl: &[Option<Vec<(usize, 
                 }
                 found
             },
-            None => inv_set(i, eff.as_slice(), gs, gs[v].as_slice(), Ghost(cl@)),
+            None => inv_set(i, eff.as_slice(), nexp, Some(v), gs, gs[v].as_slice(), Ghost(cl@)),
         };
         proof {
             assert(hit == spec_invalidates(*i, gs@, cl@, v));
@@ -2742,6 +2763,7 @@ mod tests {
         vec![EmbedGroup {
             root,
             path: path.to_vec(),
+            wild: false,
         }]
     }
 
@@ -3227,20 +3249,24 @@ mod tests {
             EmbedGroup {
                 root: 0,
                 path: Vec::new(),
+                wild: false,
             },
             EmbedGroup {
                 root: 1,
                 path: Vec::new(),
+                wild: false,
             },
         ];
         let kids = vec![
             EmbedGroup {
                 root: 1,
                 path: vec![0],
+                wild: false,
             },
             EmbedGroup {
                 root: 0,
                 path: vec![0],
+                wild: false,
             },
         ];
         EmbedBody {
@@ -3304,10 +3330,12 @@ mod tests {
             EmbedGroup {
                 root: 1,
                 path: vec![0],
+                wild: false,
             },
             EmbedGroup {
                 root: 0,
                 path: vec![0],
+                wild: false,
             },
         ];
         b.nodes[2].instr = EmbedInstr::Borrow { dst: 0, x: 0 };
