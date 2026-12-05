@@ -523,9 +523,9 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2001, "only {inside} components in the fragment");
+    assert!(inside >= 2029, "only {inside} components in the fragment");
     assert!(
-        islands >= 1910,
+        islands >= 1914,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(

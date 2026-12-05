@@ -572,18 +572,18 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     if std::env::var("EFF_FILE").is_err() {
         // The ratchet: raise these numbers when the coverage grows.
         assert!(
-            inside >= 5301,
+            inside >= 5309,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5097,
+            accepted >= 5105,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
             rejected >= 142,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [391, 5097, 391, 101, 4, 21, 1];
+        let floors = [391, 5105, 391, 101, 4, 21, 1];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }

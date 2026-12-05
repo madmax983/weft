@@ -21,17 +21,17 @@ use weft_check::proof::{coverage, Cert};
 use weft_sema::Options;
 
 /// The bodies of the corpus with a borrowing proof, at the last count.
-const BORROWING_BODIES: usize = 3901;
+const BORROWING_BODIES: usize = 3927;
 
 /// The bodies of the corpus with an effects proof, at the last count.
-const EFFECTS_BODIES: usize = 5132;
+const EFFECTS_BODIES: usize = 5161;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 3750;
+const PROVED_BODIES: usize = 3775;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 1750;
+const PROVED_FUNCTIONS: usize = 1755;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -150,4 +150,38 @@ fn a_construct_with_no_full_facts_keeps_out_only_the_bodies_that_reach_it() {
             why.reason()
         );
     }
+}
+
+/// A program with a `resume` of a captured continuation that the copies of
+/// stage R0k-c1 cover and one that they do not cover (here it escapes its
+/// clause, W0313). The check reads the facts of the copies
+/// (`Pending::copy_part`), so the function whose `resume` the copies cover
+/// has full facts and gets the proofs. The other function stays out.
+#[test]
+fn a_covered_captured_resume_gets_the_proofs_next_to_an_error() {
+    let src = "effect Ask { fn ask() -> u64 }\n\
+        effect Note { fn note(x: u64) }\n\
+        fn in_place() -> u64 {\n\
+        handle Ask { fn ask() { let k = || resume(5)\n k() } } in ask() + 1\n\
+        }\n\
+        fn to_outer_local() {\n\
+        let k = || print(0)\n\
+        handle Note { fn note(x) { k = || resume(()) } } in note(1)   //~ W0313\n\
+        k()\n\
+        }\n\
+        fn main() { print(in_place())\n to_outer_local() }\n";
+    let p = fn_proof(src, "in_place");
+    assert!(
+        p.proved(),
+        "`in_place` has no proof: {:?}",
+        p.first_unproved()
+    );
+    let p = fn_proof(src, "to_outer_local");
+    let (_, _, why) = p.first_unproved().expect("an unproved body");
+    assert!(
+        why.reason()
+            .contains(weft_sema::analysis::clause::KONT_CAPTURED),
+        "`to_outer_local`: {}",
+        why.reason()
+    );
 }
