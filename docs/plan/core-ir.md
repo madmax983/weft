@@ -12395,7 +12395,125 @@ the fragment (a reference loaded from a container), a kill that is not a binding
 `perform` result), `Rc`, no version fits, a join that the facts do not accept. Open:
 a one-place wildcard (needs the `same_one` correlation and a call result at any depth
 below its anchor, a B1 `Ret` change); "no version fits the binding" (139 bodies,
-mostly closure values in a struct or a tuple: not started).
+mostly closure values in a struct or a tuple: done, see below).
+
+Closure values in a struct or a tuple as built (track P, 2026-12-05). "No version fits
+the binding" had 139 bodies on main. Most were closure values in a part of a local: a
+struct, a tuple or a variant that holds a closure, a copy of its field, a write of a
+field, and closures that keep such a value. The work needed no new instruction and no
+model change: B2+ reads a closure value as its list of captured references, and these
+forms are copies of one closure value or calls that get more closure values.
+`weft_sema::factgen::embed` gives these encodings. The verified code, the models and
+the link do not change: each new mirror goes through `embed_errors` and `accepts` as
+before. The argument for each one:
+
+- **A value that holds one closure value.** A struct, a tuple or a variant whose only
+  operand that holds references is a closure value holds the captured references of
+  that closure value and no other: a `CopyClo` of it (`closure_values`). This is the
+  argument of "Copies of one variable" above, for a closure value. A copy of a part of
+  such a value (`copy h.f`, no dereference) reads the variable of the deepest part
+  above with a variable of its own, or the variable of the local: a `CopyClo`. A write
+  of a part with a variable of its own (`h.f = c`) from a closure value binds that
+  part: a `CopyClo`. Two closure values in one value (a vector `[f, g]`) stay out.
+- **A copy through a `Kept` capture.** In a closure body, `env.k.rest` (no
+  dereference) of a `Kept` capture is the value of `src.rest` of the maker when the
+  closure runs; the facts use the variable of `src` (`value_through_captures`, as
+  `through_captures` does for a borrow).
+- **A closure that keeps a closure value.** A `Kept` capture is the cell of the
+  variable: the closure reads the value when it runs, not when it is made. So the
+  `MkClosure` does not capture that closure value. Each run of the family of the maker
+  (an `Invoke`, or a `CallClo` that gets it) must also get a closure value of each such
+  variable; else the body is out (`kept_runs_ok`, "a run of a closure value with no use
+  of what it keeps"). Such a run then passes the captured references of the value that
+  the cell holds at that time. A capture of a closure value in another mode stays out.
+- **A run with more closure values.** A run of a closure value whose node uses other
+  closure values (a closure value that a `Kept` capture reads, or a closure argument)
+  is a `CallClo` of all of them. B2+ `Invoke` is a `CallClo` with only that closure
+  value, so a `CallClo` passes at least the same references (more kills, more checks).
+  This replaces "an invoke with a closure value as an argument".
+- **A read of a part with no reference.** A copy of a part with no reference from a
+  value that holds a closure value (`n = copy t.1`) runs nothing and touches no
+  reference: a `Nop`. Without it the node was a `CallClo`, and the mirror killed more
+  than the checker (a disagreement on a clean variant of `closure_in_tuple` of 37).
+
+Corpus: the borrowing certificate covers 4447 of 5610 bodies (was 4344); both
+certificates 4276 bodies (was 4173) and 2040 of 3158 functions (was 1979); effects 5157
+(no change); 0 disagreements; 278 bodies rejected (was 263: programs with W0301 whose
+bodies now have a mirror). "No version fits the binding" goes from 139 to 40 bodies; "a
+closure value that captures a closure value" (27) and "an invoke with a closure value
+as an argument" (23) go to 0. `tests/embed.rs`: 2480 of 3029 components (was 2391),
+4730 of 5305 bodies (was 4611), 430 bodies with a closure value; all mutations caught.
+New test `a_closure_value_in_a_struct_or_a_tuple_is_in_the_fragment`. Ratchets raised.
+
+Still out ("no version fits the binding", 40 bodies): borrows through a reference into
+a variant payload or an element at more than one level (18; not closures), copies of a
+whole local (9, for example a parameter function value), an element of a vector of
+closures (`copy v[i]`, 4; the move path stops at the element), a vector of two closure
+values (2), and copies and writes of a field (7, in 74, 113 and 154). New reason "a run of a closure value with no use of what it
+keeps" (7: a closure that keeps a closure value goes to a callee as an argument, and
+the facts do not use the kept value there). Two closure values in one value need a
+model change: a closure value whose captured references are the references of more
+closure values (a join, in B2+, L2-clo and `ir_embed`). It is not started.
+
+
+Function-value results as built (track P, 2026-12-05). "A result with no argument
+above it" kept 121 bodies out of the borrowing certificate, and "a call with a closure
+value and a result" kept 19 more. In each one a call gives a reference (or a value with
+references) whose groups are not below a reference argument of the call: a function
+value of a parameter that returns a function value (`f()` in `pick3(f)`, the captures
+of `f` are a place of the caller), a run of a closure value that returns a reference
+below a capture (`let f = || &w.entities[0]; f()`), a constructor such as `Vec.new()`
+for a vector of closure values or references (the facts give the variable the places of
+the later contents). B1 has a result of a run (`Ret` of `Invoke`, `CallClo`), but the
+mirror instructions `Invoke` and `CallClo` bind nothing, and a `CallRet` needs an
+argument above the result. The verified code, the models and the link do not change:
+`weft_sema::factgen::embed::fresh_results` gives these encodings with the existing
+instructions, and each new mirror goes through `embed_errors` and `accepts` as before.
+
+- **The argument.** The callee gives a reference that is valid when it returns (modular
+  soundness, gap 4) into a group of the result (`points_into`, a hypothesis of the
+  link). The `Ret` node comes after the `Main` node of the call, so a new reference to
+  that group at the `Ret` node is valid exactly where the result is. After the `Ret`
+  node the checker invalidates the result by its groups, as for each binding. The call
+  node stays a `Call` (or a `Nop`, an `Invoke`, a `CallClo`) with its arguments, so its
+  changes stay in the mirror.
+- **One group, not a wildcard.** The `Ret` node is a `Borrow` (or a `BorrowPath`) of
+  that group. A B1 borrow points to some allocation of the group (the indices are
+  free), so it stands for each value that the callee can give. `live_locals` needs the
+  root to exist at the node.
+- **A wildcard group, or more groups.** One borrow cannot give each group at each depth.
+  A new parameter gets the groups of the result, and the `Ret` node copies it (`Copy`).
+  A parameter starts in each group of its set (B1m), at each depth of a wildcard group
+  (`den_at`). The new parameter must be valid from the entry to the `Ret` node: each node
+  that invalidates it gets it in `gen` (`temp_gens`), and `accepts` reads it. This is
+  stricter than the facts. Each root of its groups must exist at the entry (no `Alloc`
+  starts it), else no start state has the parameter. When the check fails with the new
+  parameter, a probe (the mirror with a borrow of the first group of the result, with no
+  new parameter) decides: if the probe passes, the body is out ("a result with no
+  argument above it, with groups that the entry does not give"); if the facts of the
+  probe have a use of an invalid reference, the body is rejected (and a disagreement if
+  the checker accepts it).
+- **A closure value as the result.** B2 has no closure value of a call. The body is out
+  ("a result that is a closure value"); the corpus has none.
+
+Corpus: the borrowing certificate covers 4414 of 5610 bodies (was 4344); both
+certificates 4243 bodies (was 4173) and 2042 of 3158 functions (was 1979); effects 5157
+(no change); 0 disagreements; 283 bodies rejected (was 263: bad cases of programs with
+W0301 whose bodies now have a mirror). `tests/embed.rs`: 2473 of 3029 components (was
+2391), 4701 of 5305 bodies (was 4611), 71 bodies with a wildcard group (was 37); all
+mutations caught. New test `a_result_with_no_argument_above_it_is_in_the_fragment`.
+Ratchets raised.
+
+Of the 140 bodies: 70 are proved; 20 are rejected (bad cases, as the checker); 8 stay out
+with "a result with no argument above it, with groups that the entry does not give" (a
+wildcard group, or more groups, with a root that the body starts or that a node before
+the result changes; for example `Vec.new()` for a vector of references into locals of
+the body); the others stop at another reason, mostly "no version fits the binding" (+27,
+closure values in a struct or a tuple), "a binding that is not in the fragment" (+7) and
+"a change of one place of a reference with more places" (+6). Open: a choice of borrows
+at the `Ret` node (one branch for each group) would cover more groups that are not
+wildcards; a result at each depth below a group with no anchor (a B1 `Ret` change, or a
+new instruction) would remove the entry condition of the new parameter.
 
 
 ## 7. Estimates and risks

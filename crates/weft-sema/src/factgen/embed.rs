@@ -73,6 +73,33 @@
 //! (rule 4 of W0301), and the anchor of a result does not count the
 //! argument of the result.
 //!
+//! Results with no argument above them (`docs/plan/core-ir.md` 6,
+//! "Function-value results as built"): a call whose result no argument is
+//! above (a function value of a parameter that returns a function value,
+//! `Vec.new()` for a vector of references), and each run of a closure
+//! value with a result. The callee gives a reference that is valid when it
+//! returns, into a group of the result. So the `Ret` node is a borrow of
+//! the one group of the result, or a copy of a new parameter with the
+//! groups of the result (`fresh_results`).
+//!
+//! Closure values in a struct or a tuple (`docs/plan/core-ir.md` 6,
+//! "Closure values in a struct or a tuple as built"): B2+ reads a closure
+//! value as its list of captured references. These are copies of one
+//! closure value (`CopyClo`, `closure_values`):
+//!
+//! - a struct, a tuple or a variant whose only operand that holds
+//!   references is a closure value;
+//! - a copy of a part (`copy h.f`, also `copy env.k.f` of a `Kept`
+//!   capture, `value_through_captures`) whose variable is a closure value;
+//! - a write of a part (`h.f = c`) from a closure value.
+//!
+//! A `Kept` capture of a closure value is the cell of the variable: the
+//! closure reads the value when it runs. So the maker does not capture it,
+//! and each run of the closure value must also get a closure value of that
+//! variable (`kept_runs_ok`). A run that gets more closure values is a
+//! `CallClo` of all of them. A copy of a part with no reference from a
+//! value that holds a closure value (`n = copy t.1`) is a `Nop`.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -358,6 +385,57 @@ fn through_captures(p: &weft_ir::Program, body: BodyId, q: &Place) -> (BodyId, P
     (b, q)
 }
 
+/// The place of the maker that a read of a value in a closure body names,
+/// through the `Kept` captures. A `Kept` capture is the cell of the
+/// variable `src` of the maker, so `env.k.rest` (no dereference) is the
+/// value of `src.rest` when the closure runs: the facts use the variable of
+/// `src` at the node (as in [`through_captures`]). Other places stay.
+fn value_through_captures(p: &weft_ir::Program, body: BodyId, q: &Place) -> (BodyId, Place) {
+    let (mut b, mut q) = (body, q.clone());
+    // A maker has a lower id than its closures, so the walk ends.
+    for _ in 0..p.bodies.len() {
+        let Some((c, k, CaptureMode::Kept)) = super::alpha::env_capture(p, b, &q) else {
+            break;
+        };
+        if q.proj.iter().any(|x| matches!(x, Proj::Deref(_))) {
+            break;
+        }
+        let Some((maker, mut next)) = p.closures.get(c.index()).and_then(|d| {
+            d.captures
+                .get(k as usize)
+                .map(|x| (d.maker, x.source.clone()))
+        }) else {
+            break;
+        };
+        next.proj.extend(q.proj.iter().skip(1).cloned());
+        b = maker;
+        q = next;
+    }
+    (b, q)
+}
+
+/// The locals (of the maker, or of an outer maker) whose whole value a
+/// `Kept` capture of closure `cid` holds. Closure `cid` is made in body
+/// `body`. A `Kept` capture is the cell of the variable: the closure reads
+/// the value of the variable when it runs, not when it is made.
+fn kept_sources(
+    p: &weft_ir::Program,
+    body: BodyId,
+    cid: weft_ir::ClosureId,
+) -> BTreeSet<(BodyId, LocalId)> {
+    let Some(d) = p.closures.get(cid.index()) else {
+        return BTreeSet::new();
+    };
+    d.captures
+        .iter()
+        .filter(|c| c.mode == CaptureMode::Kept)
+        .filter_map(|c| {
+            let (b, q) = value_through_captures(p, body, &c.source);
+            q.proj.is_empty().then(|| own(p, b, q.local))
+        })
+        .collect()
+}
+
 /// The local that owns local `l` of body `b`: the site local of an upvar.
 fn own(p: &weft_ir::Program, b: BodyId, l: LocalId) -> (BodyId, LocalId) {
     super::alpha::owner_local(p, b, l).unwrap_or((b, l))
@@ -507,24 +585,70 @@ fn statement_binding(
     }
     // B2+: a closure value. The maker captures the references that the
     // checker uses at the node, and a copy copies a closure value.
+    //
+    // A closure value in a part of a local (`closure_values`): a struct, a
+    // tuple or a variant with one operand that holds references, a copy of
+    // a part (`copy h.f`) and a write of a part (`h.f = c`) are copies of
+    // one closure value.
     if let Some(&dst) = dsts.iter().find(|&&d| (view.clo)(d)) {
-        if !lhs.proj.is_empty() {
-            return Err("a closure value that is not in the fragment");
-        }
+        let clo_src = |srcs: Vec<usize>| -> Result<Option<Binding>, Out> {
+            let src = srcs
+                .into_iter()
+                .find(|&i| (view.clo)(i))
+                .ok_or("a copy of a closure value with no use")?;
+            Ok(Some((dst, EmbedInstr::CopyClo { dst, src })))
+        };
         return match rv {
-            Rvalue::Aggregate(AggKind::Closure(_), _) => {
-                if view.all_used.iter().any(|&i| (view.clo)(i)) {
+            Rvalue::Aggregate(AggKind::Closure(cid), _) if lhs.proj.is_empty() => {
+                // A closure value that a `Kept` capture reads (`kept_sources`)
+                // is not a captured reference: the closure reads the cell of
+                // the variable when it runs. Each run of the closure value
+                // must use it (`kept_runs_ok`).
+                let kept = kept_sources(p, body, *cid);
+                if view
+                    .all_used
+                    .iter()
+                    .any(|&i| (view.clo)(i) && !(view.local)(i).is_some_and(|l| kept.contains(&l)))
+                {
                     return Err("a closure value that captures a closure value");
                 }
-                let caps = view.all_used.iter().map(|&i| (i, false)).collect();
+                let caps = view
+                    .all_used
+                    .iter()
+                    .filter(|&&i| !(view.clo)(i))
+                    .map(|&i| (i, false))
+                    .collect();
                 Ok(Some((dst, EmbedInstr::MkClosure { clo: dst, caps })))
             }
             Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
-                let src = (view.used)(own(p, body, s.local))
-                    .into_iter()
-                    .find(|&i| (view.clo)(i))
-                    .ok_or("a copy of a closure value with no use")?;
-                Ok(Some((dst, EmbedInstr::CopyClo { dst, src })))
+                clo_src((view.used)(own(p, body, s.local)))
+            }
+            Rvalue::Use(Operand::Copy(s) | Operand::Move(s))
+                if !s.proj.iter().any(|x| matches!(x, Proj::Deref(_))) =>
+            {
+                let (sb, s) = value_through_captures(p, body, s);
+                clo_src((view.part_srcs)(sb, &s))
+            }
+            Rvalue::Aggregate(AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..), ops)
+                if lhs.proj.is_empty() =>
+            {
+                let mut held = Vec::new();
+                for o in ops {
+                    match o {
+                        Operand::Const(_) => {}
+                        Operand::Copy(q) | Operand::Move(q) if q.proj.is_empty() => {
+                            let l = own(p, body, q.local);
+                            if (view.holds)(l) {
+                                held.push(l);
+                            }
+                        }
+                        _ => return Err("a closure value that is not in the fragment"),
+                    }
+                }
+                match held.as_slice() {
+                    [l] => clo_src((view.used)(*l)),
+                    _ => Err("a closure value that is not in the fragment"),
+                }
             }
             _ => Err("a closure value that is not in the fragment"),
         };
@@ -545,7 +669,8 @@ fn statement_binding(
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s))
             if !s.proj.iter().any(|x| matches!(x, Proj::Deref(_))) =>
         {
-            let srcs = (view.part_srcs)(body, s);
+            let (sb, s) = value_through_captures(p, body, s);
+            let srcs = (view.part_srcs)(sb, &s);
             from_source(f, &srcs, &[], &dsts, view)
         }
         // An aggregate (a struct, a tuple, a variant, a vector) with one
@@ -1054,15 +1179,34 @@ fn callee_local(p: &weft_ir::Program, key: NodeKey) -> Option<(BodyId, LocalId)>
     }
 }
 
+/// The part (the key of the local and the steps) of each version of a part
+/// with a variable of its own.
+type PartOf = BTreeMap<VarId, (crate::analysis::Key, Vec<crate::analysis::PathStep>)>;
+
 /// B2+: the closure values of an island. A variable is a closure value if a
 /// node of the island binds it to a new closure (`Aggregate` of a closure),
-/// or to a copy of a closure value. Each other variable is a reference (a
+/// or to a copy of such a closure value. Each other variable is a reference (a
 /// function value with no maker in the island too).
+///
+/// A closure value can be in a part of a local (track P, closure values in
+/// a struct or a tuple). These are copies of a closure value too:
+///
+/// - a struct, a tuple or a variant whose only operand that holds
+///   references is a closure value: the value holds the captured references
+///   of that closure value and no other;
+/// - a copy of a part of a local (`copy h.f`, no dereference) whose variable
+///   (the deepest part above with a variable of its own, or the local) is a
+///   closure value;
+/// - a write of a part with a variable of its own (`h.f = c`) from a
+///   closure value.
+///
+/// The binding (`statement_binding`) then gives each one a `CopyClo`, and
+/// fails if the source is not a closure value.
 fn closure_values(
     p: &weft_ir::Program,
     f: &FnFacts,
     keys: &BTreeMap<usize, NodeKey>,
-    locals: &BTreeMap<VarId, (BodyId, LocalId)>,
+    (locals, part_of): (&BTreeMap<VarId, (BodyId, LocalId)>, &PartOf),
     nodes: &[usize],
 ) -> BTreeSet<VarId> {
     let mut kills: BTreeMap<usize, Vec<VarId>> = BTreeMap::new();
@@ -1073,6 +1217,26 @@ fn closure_values(
     for &(v, n) in &f.uses {
         used.entry(n.index()).or_default().push(v);
     }
+    // The variable holds a part or all of the value of place `q` of body
+    // `b` with no dereference: a version of the local, or a version of a
+    // part at or above `q`.
+    let of_place = |v: &VarId, b: BodyId, q: &Place| -> bool {
+        if q.proj.iter().any(|x| matches!(x, Proj::Deref(_))) {
+            return false;
+        }
+        let (b, q) = value_through_captures(p, b, q);
+        let q = &q;
+        let l = own(p, b, q.local);
+        if locals.get(v) == Some(&l) {
+            return true;
+        }
+        let Ok(Some((key, path))) = crate::analysis::transfer::move_path(p, b, q) else {
+            return false;
+        };
+        part_of
+            .get(v)
+            .is_some_and(|(pk, ps)| *pk == key && path.starts_with(ps))
+    };
     let mut out = BTreeSet::new();
     loop {
         let before = out.len();
@@ -1081,26 +1245,56 @@ fn closure_values(
             else {
                 continue;
             };
-            if !lhs.proj.is_empty() {
-                continue;
-            }
+            let used_here = used.get(&g).map_or(&[][..], Vec::as_slice);
+            let from_clo = |q: &Place| {
+                used_here
+                    .iter()
+                    .any(|v| out.contains(v) && of_place(v, sb, q))
+            };
             let made = match rv {
-                Rvalue::Aggregate(AggKind::Closure(_), _) => true,
-                Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) if q.proj.is_empty() => {
-                    let src = own(p, sb, q.local);
-                    used.get(&g).is_some_and(|vs| {
-                        vs.iter()
-                            .any(|v| out.contains(v) && locals.get(v) == Some(&src))
-                    })
+                Rvalue::Aggregate(AggKind::Closure(_), _) => lhs.proj.is_empty(),
+                Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => from_clo(q),
+                Rvalue::Aggregate(
+                    AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..),
+                    ops,
+                ) if lhs.proj.is_empty() => {
+                    // Exactly one operand holds references, and it is a
+                    // closure value.
+                    let mut held = 0usize;
+                    let mut clo = false;
+                    for o in ops {
+                        if let Operand::Copy(q) | Operand::Move(q) = o {
+                            if used_here.iter().any(|v| of_place(v, sb, q)) {
+                                held += 1;
+                                clo |= from_clo(q);
+                            }
+                        }
+                    }
+                    held == 1 && clo
                 }
                 _ => false,
             };
-            if made {
-                let target = own(p, sb, lhs.local);
-                for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
-                    if locals.get(&v) == Some(&target) {
-                        out.insert(v);
-                    }
+            if !made {
+                continue;
+            }
+            let target = own(p, sb, lhs.local);
+            let part = if lhs.proj.is_empty() {
+                None
+            } else {
+                match crate::analysis::transfer::move_path(p, sb, lhs) {
+                    Ok(Some((key, path))) => Some((key, path)),
+                    _ => continue,
+                }
+            };
+            for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
+                let hit = match &part {
+                    None => locals.get(&v) == Some(&target),
+                    Some((key, path)) => part_of
+                        .get(&v)
+                        .is_some_and(|(pk, ps)| pk == key && ps == path),
+                };
+                if hit {
+                    out.insert(v);
                 }
             }
         }
@@ -1146,14 +1340,14 @@ fn one_body(
         .filter(|&&(_, n)| local.contains_key(&n.index()))
         .map(|&(v, _)| v)
         .collect();
-    let clo_vars = closure_values(p, f, &keys, locals, nodes);
     // The part of each version of a part with a variable of its own.
-    let part_of: BTreeMap<VarId, (crate::analysis::Key, Vec<crate::analysis::PathStep>)> = e
+    let part_of: PartOf = e
         .parts
         .iter()
         .filter(|x| !x.steps.is_empty())
         .flat_map(|x| x.vars.iter().map(move |&v| (v, (x.key, x.steps.clone()))))
         .collect();
+    let clo_vars = closure_values(p, f, &keys, (locals, &part_of), nodes);
     // The roots of the locals of the component.
     let local_roots: BTreeSet<usize> = e
         .roots
@@ -1321,6 +1515,8 @@ fn one_body(
     // The new references of the calls that change a local in place: the
     // node of the call, the borrow and its group.
     let mut temps: Vec<(usize, EmbedInstr, EmbedGroup)> = Vec::new();
+    // The `Main` nodes of the calls with a result that no argument is above.
+    let mut fresh: Vec<usize> = Vec::new();
     for (n, &global) in nodes.iter().enumerate() {
         let mut extra_uses: Vec<usize> = Vec::new();
         // A use of two versions of one local: a join of the paths that give
@@ -1643,9 +1839,25 @@ fn one_body(
                 .values()
                 .find(|&&(main, _)| main == n)
                 .map(|&(_, dst)| dst);
-            if !clos_used.is_empty() {
+            // A copy of a part of a value that holds a closure value, where
+            // the part holds no reference (`n = copy t.1`): the statement
+            // reads the value but runs nothing and touches no reference.
+            let reads_only = args.is_empty()
+                && ms.is_empty()
+                && result.is_none()
+                && key.and_then(|k| stmt_at(p, k)).is_some_and(|(_, st)| {
+                    matches!(st, StmtKind::Assign(_, Rvalue::Use(Operand::Copy(q) | Operand::Move(q)))
+                        if !q.proj.iter().any(|x| matches!(x, Proj::Deref(_))))
+                });
+            if reads_only {
+                EmbedInstr::Nop
+            } else if !clos_used.is_empty() {
+                // B2 has no result of a run that the mirror can state
+                // (`EmbedInstr::Invoke` and `EmbedInstr::CallClo` bind
+                // nothing). The `Ret` node gets the result as a new
+                // reference (`fresh_results`).
                 if result.is_some() {
-                    return Err("a call with a closure value and a result");
+                    fresh.push(n);
                 }
                 let callee = key.and_then(|k| callee_local(p, k));
                 let invoked: Vec<usize> = clos_used
@@ -1653,16 +1865,31 @@ fn one_body(
                     .copied()
                     .filter(|&i| callee.is_some() && local_of(i) == callee)
                     .collect();
+                // A run of a closure value that uses other closure values
+                // (a closure value that its `Kept` captures read, or a closure
+                // argument) is a call that gets all of them: the run can run
+                // each one (`CallClo`).
                 match invoked.as_slice() {
-                    [] => EmbedInstr::CallClo {
+                    [clo] if clos_used.len() == 1 => EmbedInstr::Invoke { clo: *clo, args },
+                    [] | [_] => EmbedInstr::CallClo {
                         args,
                         clos: clos_used,
                     },
-                    [clo] if clos_used.len() == 1 => EmbedInstr::Invoke { clo: *clo, args },
                     _ => return Err("an invoke with a closure value as an argument"),
                 }
             } else if let Some(dst) = result {
-                call_ret_instr(args, dst, &|i| group_of(i))?
+                if let Some(instr) = call_ret_instr(&args, dst, &|i| group_of(i))? {
+                    instr
+                } else {
+                    // No argument is above the result: the `Ret` node
+                    // gets the result as a new reference (`fresh_results`).
+                    fresh.push(n);
+                    if args.is_empty() {
+                        EmbedInstr::Nop
+                    } else {
+                        EmbedInstr::Call { args }
+                    }
+                }
             } else if args.is_empty() {
                 EmbedInstr::Nop
             } else {
@@ -1723,6 +1950,9 @@ fn one_body(
                 .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
         })
     })?;
+    if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &local_of) {
+        return Err("a run of a closure value with no use of what it keeps");
+    }
     // B1m: a closure value has one group for each captured reference, and
     // the flag `is_mut` changes each place of the reference.
     for k in clos.iter().flatten() {
@@ -1742,6 +1972,11 @@ fn one_body(
     }
     if has_temps {
         temp_gens(&mut out, &groups, &clos, vars.len());
+    }
+    let first_new = groups.len();
+    let probe = fresh_results(&mut out, &mut groups, &mut clos, &mut params, &fresh)?;
+    if groups.len() > first_new {
+        temp_gens(&mut out, &groups, &clos, first_new);
     }
     for &(n, x, sb) in &scope_starts {
         let into_body = |m: usize| {
@@ -1799,7 +2034,126 @@ fn one_body(
     if !joined.is_empty() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err("a join of versions of a local that the checker facts of the joined variable do not accept");
     }
+    // A new parameter of a result with no argument above it must be valid
+    // from the entry to the result. If the check fails with it, a probe
+    // tells a fault of the facts from a body that is only out of the
+    // fragment: the mirror with a borrow of one group of the result.
+    if m.groups.len() > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        let mut m = m;
+        for (r, dst, x, path) in probe {
+            if let Some(d) = m.nodes.get_mut(r) {
+                d.instr = borrow_of(dst, x, path);
+                d.uses.retain(|&v| v < first_new);
+            }
+        }
+        // The probe gives a verdict only when it has the shape of a
+        // mirror and its facts have a use of an invalid reference.
+        if !embed_errors(&m).is_empty() || accepts(&m) {
+            return Err(NOT_AT_ENTRY);
+        }
+        return Ok(m);
+    }
     Ok(m)
+}
+
+/// The probe of a new parameter: the `Ret` node, the result, and the root
+/// and path of the first group of the result.
+type Probe = (usize, usize, usize, Vec<u32>);
+
+/// A result with no argument above it whose new parameter is not valid
+/// from the entry to the result.
+const NOT_AT_ENTRY: Out =
+    "a result with no argument above it, with groups that the entry does not give";
+
+/// `dst = &x`, or `dst = &x.p` through the child groups `path`.
+fn borrow_of(dst: usize, x: usize, path: Vec<u32>) -> EmbedInstr {
+    if path.is_empty() {
+        EmbedInstr::Borrow { dst, x }
+    } else {
+        EmbedInstr::BorrowPath { dst, x, path }
+    }
+}
+
+/// The `Ret` nodes of the calls `fresh`: no argument of the call is above
+/// the result (for example a function value of a parameter that returns a
+/// function value, or `Vec.new()` for a vector of references). The callee
+/// gives a reference that is valid when it returns, into a group of the
+/// result (the facts, `points_into`). So the `Ret` node is not a `Ret`.
+///
+/// - The result has one group that is not a wildcard: the `Ret` node is a
+///   borrow of that group (`Borrow` or `BorrowPath`). A B1 borrow points to
+///   each allocation of the group (the indices are free).
+/// - Otherwise (a wildcard group, or more groups): a new parameter gets
+///   the groups of the result, and the `Ret` node copies it. A parameter
+///   starts in each group of its set (B1m), at each depth of a wildcard
+///   group. The check then needs the new parameter valid from the entry
+///   to the result: this is stricter than the facts. The roots of the
+///   groups must exist at the entry (no `Alloc` starts them).
+///
+/// The call node stays a `Call` (or a `Nop`) with its arguments.
+/// Gives, for each new parameter, the `Ret` node, the result, and the root
+/// and path of its first group: a borrow there is the probe of `one_body`.
+///
+/// # Errors
+///
+/// A result that is a closure value: B2 has no closure value of a call.
+/// A new parameter with a group whose root a node of the body starts.
+fn fresh_results(
+    out: &mut [EmbedNode],
+    groups: &mut Vec<Vec<EmbedGroup>>,
+    clos: &mut Vec<VarKind>,
+    params: &mut Vec<usize>,
+    fresh: &[usize],
+) -> Result<Vec<Probe>, Out> {
+    let mut probe = Vec::new();
+    // The locals that a node starts do not exist at the entry.
+    let started: BTreeSet<usize> = out
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Alloc { x } => Some(x),
+            _ => None,
+        })
+        .collect();
+    for r in 0..out.len() {
+        let Some(EmbedInstr::Ret { dst, call }) = out.get(r).map(|d| &d.instr) else {
+            continue;
+        };
+        let (dst, call) = (*dst, *call);
+        if !fresh.contains(&call) {
+            continue;
+        }
+        if clos.get(dst).is_some_and(Option::is_some) {
+            return Err("a result that is a closure value");
+        }
+        let gd = groups.get(dst).ok_or("no group")?;
+        let new = match gd.as_slice() {
+            [g] if !g.wild => borrow_of(dst, g.root, g.path.clone()),
+            [first, ..] => {
+                // A new parameter points into a local that exists at the
+                // entry: else no start state has it.
+                if gd.iter().any(|g| started.contains(&g.root)) {
+                    return Err(NOT_AT_ENTRY);
+                }
+                let t = groups.len();
+                probe.push((r, dst, first.root, first.path.clone()));
+                groups.push(copy_groups(gd));
+                clos.push(None);
+                params.push(t);
+                if let Some(e) = out.first_mut() {
+                    e.kill.push(t);
+                }
+                if let Some(d) = out.get_mut(r) {
+                    d.uses.push(t);
+                }
+                EmbedInstr::Copy { dst, src: t }
+            }
+            [] => return Err("no group"),
+        };
+        if let Some(d) = out.get_mut(r) {
+            d.instr = new;
+        }
+    }
+    Ok(probe)
 }
 
 /// The instruction gives `v` a new value (`spec_binds` of `ir_embed`).
@@ -2209,12 +2563,13 @@ fn call_rets(
 /// (`points_into`), and a group root never dies at a call. So the result
 /// can stay valid when the call invalidates the argument (the `in` form of
 /// ADR 0005). With more places (B1m), each group of the argument with the
-/// path of the result must be a group of `dst`.
+/// path of the result must be a group of `dst`. `None` if no argument is
+/// above the result (`fresh_results`).
 fn call_ret_instr<'g>(
-    args: Vec<(usize, bool)>,
+    args: &[(usize, bool)],
     dst: usize,
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
-) -> Result<EmbedInstr, Out> {
+) -> Result<Option<EmbedInstr>, Out> {
     let gd = group_of(dst).ok_or("no group")?;
     let mut best: Option<(usize, usize, Vec<u32>)> = None;
     for (k, &(i, _)) in args.iter().enumerate() {
@@ -2266,13 +2621,12 @@ fn call_ret_instr<'g>(
             }
         }
     }
-    let (arg, up, path) = best.ok_or("a result with no argument above it")?;
-    Ok(EmbedInstr::CallRet {
-        args,
+    Ok(best.map(|(arg, up, path)| EmbedInstr::CallRet {
+        args: args.to_vec(),
         arg,
         up,
         path,
-    })
+    }))
 }
 
 /// A change of place `m` that no used reference names (for example
@@ -2334,6 +2688,53 @@ fn find(up: &[usize], mut c: usize) -> usize {
         }
     }
     c
+}
+
+/// The closure values that the `Kept` captures of a closure read are not
+/// captured references of the maker (`statement_binding`): the closure
+/// reads the cell of the variable when it runs. So each run of a closure
+/// value of the family of the maker (an `Invoke`, or a `CallClo` that gets
+/// it) must also get a closure value of each such variable: the run then
+/// passes the captured references of the value that the cell holds at
+/// that time. A `MkClosure` node uses these closure values.
+fn kept_runs_ok(
+    out: &[EmbedNode],
+    nv: usize,
+    is_clo: &dyn Fn(usize) -> bool,
+    local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+) -> bool {
+    let mut up: Vec<usize> = (0..nv).collect();
+    for d in out {
+        if let EmbedInstr::CopyClo { dst, src } = d.instr {
+            let (a, b) = (find(&up, dst), find(&up, src));
+            if let Some(x) = up.get_mut(a) {
+                *x = b;
+            }
+        }
+    }
+    let mut kept: BTreeMap<usize, BTreeSet<Option<(BodyId, LocalId)>>> = BTreeMap::new();
+    for d in out {
+        if let EmbedInstr::MkClosure { clo, .. } = d.instr {
+            for &i in &d.uses {
+                if is_clo(i) {
+                    kept.entry(find(&up, clo)).or_default().insert(local_of(i));
+                }
+            }
+        }
+    }
+    out.iter().all(|d| {
+        let clos: &[usize] = match &d.instr {
+            EmbedInstr::Invoke { clo, .. } => std::slice::from_ref(clo),
+            EmbedInstr::CallClo { clos, .. } => clos,
+            _ => return true,
+        };
+        clos.iter().all(|&c| {
+            kept.get(&find(&up, c)).is_none_or(|ls| {
+                ls.iter()
+                    .all(|l| l.is_some() && clos.iter().any(|&c2| local_of(c2) == *l))
+            })
+        })
+    })
 }
 
 /// B2+: the kind of each variable of a mirror (`EmbedBody::clos`): the
