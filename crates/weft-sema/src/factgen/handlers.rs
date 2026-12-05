@@ -3496,6 +3496,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .map(|r| (r.node, OwnRows::of(facts, Some(r.node))))
         .collect();
     let mut post_rec: HashMap<NodeId, Vec<(BodyId, OwnRows)>> = HashMap::new();
+    // The first key of each node in the order of the table, made once: a
+    // search of the table for each run node made the work grow with the
+    // product of the runs and the nodes.
+    let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
+    for (k, &n) in t.table.iter() {
+        key_of.entry(n).or_insert(*k);
+    }
     // The body and the block of each node, made at the first run node that
     // needs it ([`slot_drops`]).
     let mut slot_nodes: Option<HashMap<NodeId, (BodyId, BlockId)>> = None;
@@ -3611,7 +3618,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         // the `UnwindExit` nodes of the abort to the handler too (A3 of the
         // summary oracle). Only the reads and the changes: a move or a use
         // there would count two times.
-        for x in timeout_unwind_nodes(t, r) {
+        for x in timeout_unwind_nodes(t, &key_of, r) {
             facts
                 .reads_at
                 .extend(new.reads_at.iter().map(|&(_, q)| (x, q)));
@@ -3701,8 +3708,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     );
     rc_shadows(facts, t.roots, hx);
     copy_group_vars(facts, hx, &rows);
+    // The handler of the first run of each clause.
+    let mut first_handler: HashMap<BodyId, HandlerId> = HashMap::new();
+    for r in &hx.runs {
+        first_handler.entry(r.clause).or_insert(r.handler);
+    }
     for (c, (pre, post)) in &regions {
-        let Some(h) = hx.runs.iter().find(|r| r.clause == *c).map(|r| r.handler) else {
+        let Some(&h) = first_handler.get(c) else {
             continue;
         };
         let Some(&(hid, _)) = hx.ids.get(&h) else {
@@ -3874,12 +3886,18 @@ fn drop_slot_vecs(t: &Tables<'_>, facts: &mut FnFacts) {
 /// timeout runs clause run `r` (stage R0d). A timeout unwinds the frame of
 /// the block first; the clause runs while that frame waits at its
 /// `UnwindExit`. Empty for another run.
-fn timeout_unwind_nodes(t: &Tables<'_>, r: &ClauseRun) -> Vec<NodeId> {
+///
+/// `key_of` has the first key of each node in the order of the table.
+fn timeout_unwind_nodes(
+    t: &Tables<'_>,
+    key_of: &HashMap<NodeId, NodeKey>,
+    r: &ClauseRun,
+) -> Vec<NodeId> {
     let p = t.p;
     if r.post {
         return Vec::new();
     }
-    let Some(key) = t.table.iter().find(|(_, &n)| n == r.node).map(|(k, _)| *k) else {
+    let Some(&key) = key_of.get(&r.node) else {
         return Vec::new();
     };
     let Some(b) = p.body(key.body) else {

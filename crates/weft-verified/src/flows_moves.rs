@@ -23,7 +23,7 @@
 //!
 //! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
 
-use crate::flows::{adjacency, check_monotone, mask_of, reach_targets, zeros, FlowFacts};
+use crate::flows::{adjacency, check_monotone, falses, reach_targets, zeros, FlowFacts};
 use crate::flows_linear::rows_of;
 use vstd::prelude::*;
 
@@ -204,6 +204,13 @@ pub fn reached_uses(
         assert(pv =~= Seq::new(pred@.len(), |i: int| pred@[i]@));
     }
     let gb = rows_of(f, g);
+    // The work space of `reach_targets`: it clears each flag again, so the
+    // variables use one work space, and a variable costs as much as its
+    // region.
+    let mut killm = falses(n);
+    let mut tgtm = falses(n);
+    let mut back = falses(n);
+    let mut fwd = falses(n);
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut searches: usize = 0;
     let mut region: usize = 0;
@@ -234,6 +241,10 @@ pub fn reached_uses(
             crate::flows_linear::spec_rows_of(f, rb@, f.rebound_at@),
             rank@.len() == n,
             crate::flows::spec_monotone(sv, rank@),
+            crate::flows::spec_clear(killm@, n as int),
+            crate::flows::spec_clear(tgtm@, n as int),
+            crate::flows::spec_clear(back@, n as int),
+            crate::flows::spec_clear(fwd@, n as int),
             forall|w: int, p: int| #[trigger]
                 crate::flows::spec_has(out@, w, p) == (0 <= w < v && crate::flows::spec_uses(f, w, p) && spec_flow_from(
                     f,
@@ -245,21 +256,21 @@ pub fn reached_uses(
     {
         let ghost vi = v as int;
         if !gb[v].is_empty() && !ub[v].is_empty() {
-            let gen = mask_of(n, gb[v].as_slice());
-            let kill = mask_of(n, rb[v].as_slice());
+            let ghost gen = crate::flows::spec_mask(n as int, gb@[vi]@);
+            let ghost kill = crate::flows::spec_mask(n as int, rb@[vi]@);
             proof {
-                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] gen@[p] == crate::flows::spec_has(
+                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] gen[p] == crate::flows::spec_has(
                     g@,
                     vi,
                     p,
                 ) by {
                     assert(crate::flows::spec_row_has(gb@[vi]@, p) == crate::flows::spec_has(g@, vi, p));
                 }
-                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] kill@[p]
+                assert forall|p: int| 0 <= p < f.nodes implies #[trigger] kill[p]
                     == crate::flows::spec_rebound_at(f, vi, p) by {
                     assert(crate::flows::spec_row_has(rb@[vi]@, p) == crate::flows::spec_rebound_at(f, vi, p));
                 }
-                lemma_flow(f, g@, sv, gen@, kill@, vi);
+                lemma_flow(f, g@, sv, gen, kill, vi);
                 assert forall|p: int, q: int| #[trigger] crate::dataflow::spec_edge(sv, p, q) == crate::dataflow::spec_edge(
                     pv,
                     q,
@@ -286,13 +297,41 @@ pub fn reached_uses(
             }
             proof {
                 assert(grow@ == gb@[vi]@);
-                assert forall|p: int| 0 <= p < gen@.len() && #[trigger] gen@[p] implies rank@[p] >= low by {
-                    let kk = choose|kk: int| 0 <= kk < grow@.len() && grow@[kk] as int == p;
-                    assert(rank@[grow@[kk] as int] >= low);
-                };
+                assert forall|kk: int| 0 <= kk < grow@.len() implies rank@[#[trigger] grow@[kk] as int] >= low by {};
             }
             let row = ub[v].as_slice();
-            let (hits, size) = reach_targets(sl, pl, &gen, &kill, row, rank, low);
+            let krow = rb[v].as_slice();
+            proof {
+                assert(krow@ == rb@[vi]@);
+                assert forall|kk: int| 0 <= kk < krow@.len() implies (#[trigger] krow@[kk]) < n by {};
+                assert forall|kk: int| 0 <= kk < row@.len() implies (#[trigger] row@[kk]) < n by {};
+                assert(sl@.len() == n);
+                assert forall|p: int, j: int|
+                    0 <= p < sl@.len() && 0 <= j < sl@[p]@.len() implies (#[trigger] sl@[p]@[j]) < sl@.len() by {
+                    assert(sv[p] == sl@[p]@);
+                }
+                assert forall|p: int, j: int|
+                    0 <= p < pl@.len() && 0 <= j < pl@[p]@.len() implies (#[trigger] pl@[p]@[j]) < pl@.len() by {
+                    assert(pv[p] == pl@[p]@);
+                }
+            }
+            let (hits, size) = reach_targets(
+                sl,
+                pl,
+                grow,
+                krow,
+                row,
+                rank,
+                low,
+                &mut killm,
+                &mut tgtm,
+                &mut back,
+                &mut fwd,
+            );
+            proof {
+                assert(crate::flows::spec_mask(sl@.len() as int, grow@) == gen);
+                assert(crate::flows::spec_mask(sl@.len() as int, krow@) == kill);
+            }
             if searches < usize::MAX - 2 {
                 searches += 2;
             }
@@ -312,12 +351,16 @@ pub fn reached_uses(
                     nv == f.vars,
                     row@ == ub@[vi]@,
                     hits@.len() == row@.len(),
+                    crate::flows::spec_clear(killm@, n as int),
+                    crate::flows::spec_clear(tgtm@, n as int),
+                    crate::flows::spec_clear(back@, n as int),
+                    crate::flows::spec_clear(fwd@, n as int),
                     forall|jj: int| 0 <= jj < row@.len() ==> (#[trigger] row@[jj]) < n,
                     forall|jj: int|
                         0 <= jj < row@.len() ==> #[trigger] hits@[jj] == crate::dataflow::spec_in_lfp(
                             sv,
-                            gen@,
-                            kill@,
+                            gen,
+                            kill,
                             row@[jj] as int,
                         ),
                     forall|w: int, p: int| #[trigger]

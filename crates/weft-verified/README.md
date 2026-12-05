@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 509 verified, 0 errors
+verification results:: 518 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -39,7 +39,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `eff_sites` | 23 (L5 part 2: the decision core of the facts of the row checks with exact postconditions: `resolve_chain` and `made_site_core` for `weft_sema::factgen::frames::resolve_all` and `made_site_dests`, `pass_ops` for the walk of `call_row_ops`, `kept_clauses` for `analysis::clause::call_op_clauses`) |
 | `eff_escape` | 2 (L5 part 2: `first_escape`, the decision of W0313 for a capability; `weft_sema::analysis::clause` calls it) |
 | `w0301` | in the total (see below) |
-| `flows` | 24 |
+| `flows` | 33 (24 before the sparse searches of `reach_targets`) |
 | `flows_linear` | 9 |
 | `flows_multi` | 21 |
 | `flows_moves` | 7 |
@@ -48,7 +48,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 
 The modules `flows`, `flows_linear`, `flows_multi` and `flows_moves` are
 from track P stage P7a (gap 7). With them, and with the other modules since
-the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With `summary_check` (track P gap 3) it gives `447 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `504 verified, 0 errors` with all modules.
+the count above (P2 part 2 included), the crate gives `268 verified, 0 errors` (2026-12-04). With `task_conflict` and `w0301` (track P gap 6) it gives `373 verified, 0 errors`. With the closure values of `ir_embed` (track P stage P8) it gives `392 verified, 0 errors`. With `ir_embed::accepts` (track P gap 1) it gives `400 verified, 0 errors`. With `eff_embed` (track P stage L4, 41) it gives `441 verified, 0 errors`. With `summary_check` (track P gap 3) it gives `447 verified, 0 errors`. With the group sets of `ir_embed` (track P stage P4 part 3, third step) it gives `504 verified, 0 errors` with all modules. With the sparse searches of `flows::reach_targets` it gives `513 verified, 0 errors`.
 
 To verify one module, add `--verify-module <name>`.
 
@@ -281,7 +281,11 @@ The proofs relate each spec relation to `spec_in_lfp` of `dataflow` with gen
 and kill flags of one variable (`lemma_live_linear`, `lemma_live_out`,
 `lemma_flow`): the two relations have the same closed sets. `reach_targets`
 (`flows.rs`) gives the fixpoint at the uses of a variable with two
-propagations in the region of the uses (`lemma_region`). The region has only
+propagations in the region of the uses (`lemma_region`). Each propagation is
+a `search`: a work list that starts from a list of seeds and looks only at
+the nodes that it marks. The flags of the kill nodes, the targets and the two
+searches are in a work space that each call clears again, so a variable
+costs as much as its region, not as much as the function. The region has only
 nodes with a rank of the least rank of a gen node or more. The ranks come
 from the checker (the strongly connected components); `check_monotone`
 checks that no edge goes to a lower rank before the ranks count. Else all
