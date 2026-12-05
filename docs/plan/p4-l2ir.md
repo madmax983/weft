@@ -460,3 +460,35 @@ The reasons out of the fragment, by body, after the merge:
 
 Borrowing 217 verified (`b1pa`, `b3c`, `b3d`), link 419 (`p1`, `p2`), weft-verified
 195.
+
+## Glue encodings with the existing instructions (borrowing fragment, 2026-12-05)
+
+The arguments are in `docs/plan/core-ir.md` section 6 ("Borrowing fragment: glue
+encodings with the existing instructions as built"). No verified code changes. The
+glue (`factgen::embed`) now gives: the end of any variable that no node reads before a
+new binding (`ends_unread`); the `W` variable of a variant test as a borrow of the
+variant place; the scope capability as a `Borrow` of its local, with new `Alloc` and
+`Free` nodes around the scope (`scope_frame`); copies of one variable (an aggregate
+with one operand that holds references, `copy x.f`, `x.f = t`, `&(*x.f).g`); a new
+mutable reference before a call that changes a local in place (`temp_borrow`); `Kept`
+captures of a reference; and it leaves out a variable with no group that no node
+reads.
+
+| | Before | After |
+| --- | --- | --- |
+| components with each body in the fragment (`tests/embed.rs`) | 2027 of 3026 | 2367 of 3026 |
+| bodies in the fragment (`tests/embed.rs`) | 4064 of 5299 | 4568 of 5299 |
+| borrowing certificate (`--proof-coverage`) | 3901 of 5610 | 4287 of 5610 |
+| both certificates, bodies | 3750 | 4121 |
+| both certificates, functions | 1750 of 3158 | 1965 of 3158 |
+
+| Reason (bodies out of the borrowing certificate) | Before | After |
+| --- | --- | --- |
+| a kill that is not a binding or the end of a version | 342 | 76 |
+| a place that is not a group path | 215 | 180 |
+| a binding that is not in the fragment | 212 | 61 |
+| a change of a place with no reference to it | 159 | 8 |
+| a borrow that is not in the fragment | 107 | 51 |
+| no version fits the binding | 6 | 130 |
+| a result with no argument above it | 72 | 76 |
+| locals that differ at a join | 33 | 42 |

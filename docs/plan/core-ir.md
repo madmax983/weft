@@ -12064,6 +12064,88 @@ With the handlers that stop an abort (PR #231) in main: both certificates 3666 b
 1738 of 3158 functions; borrowing 3814, effects 5132 of 5610; `eff_embed.rs` 5301 of
 5354 in the fragment, 5097 accepted by both, 142 rejected by both; 0 disagreements.
 
+Borrowing fragment: glue encodings with the existing instructions as built (track P,
+2026-12-05). Four of the five largest reasons out of the borrowing certificate on main
+(a kill that is not a binding or the end of a version 342, a binding that is not in the
+fragment 212, a change of a place with no reference to it 159, a borrow that is not in
+the fragment 107) did not need a new instruction. The other one (a place that is not a
+group path, 215) needs a model change (see Open below). `weft_sema::factgen::embed` now gives these
+encodings. The verified code, the models and the link do not change: each new mirror
+goes through `embed_errors` and `accepts` as before. The argument for each one:
+
+- **The end of any variable.** `spec_facts_ok` already lets a kill that binds nothing
+  be an end (`spec_ends`), and `spec_bound_ok` then needs the variable unbound there.
+  The glue took such a kill only for a version of a local. Now it takes it for each
+  variable when no node reads it (a `uses` fact, so at least as strict as the `unb` of
+  the check) on a path from the kill to a new binding (`ends_unread`). The kill gives
+  the variable a value that no node reads, so the mirror can drop the value. Examples:
+  the start (`Live`) and the end (`Dead`) of a local kill the parts of its old value; a
+  part version that is not current is killed at each node.
+- **The test of a variant.** `templates::bind_variant` binds the `W` variable of variant
+  `v` of `q` with the facts of a borrow of the variant place `q.v`. So the glue gives it
+  the instruction of `&q.v` (`Borrow`, `BorrowPath`, `Copy` or `Child`). As for each
+  borrow of a variant payload, type confusion is outside the B1 view (`erase.rs`).
+- **The scope capability.** When the capability is a loan of the scope
+  (`tasks::scope_cap_value`), its only place is the root of the capability local of the
+  scope body. So the `scope` node is a `Borrow` of that local (`scope_binding`). The
+  local starts when the scope starts and ends at its `Dead` in the scope body. So a new
+  node before the `scope` node is an `Alloc` of it, and an edge of the `scope` node that
+  does not go into the scope body (the abort of the scope) goes through a new `Free`
+  node (`scope_frame`). The new `Free` node gets in `gen` each variable that it
+  invalidates (`spec_invalidates`), so `spec_facts_ok` holds there.
+- **Copies of one variable.** An aggregate (a struct, a tuple, a variant, a vector) with
+  one operand that holds references holds only the references of that operand: a
+  `Copy` of it. With two such operands it is out. A copy of a part of a local
+  (`copy x.f`, no dereference) and a borrow through the reference of a part
+  (`&(*x.f).g`) read the version of the deepest part above with a variable of its own,
+  or the variable of the local: a `Copy` or a `Child`, as for a whole local. This is
+  the reading of a whole local with references that the glue had before (a parameter,
+  a copy): one reference with the set of the places of the value (B1m). A write of a
+  part with a variable of its own (`x.f = t`) binds the version of that part whose
+  places fit. The check of the groups (each place of the source in the set of the
+  destination) stays.
+- **A change of a local in place.** A node that changes place `m` of a local with no
+  used reference above `m` (a clause of a local handler that runs at a call, a run of
+  a function value, a task, an assignment of the whole local) is a call with a new
+  mutable reference to `m`. A new node before the call is a `Borrow` (or a
+  `BorrowPath`) of `m` into a new variable, with a kill of it; the call gets it as a
+  mutable argument (`temp_borrow`, `insert_before`). This is the meaning of a mutable
+  place argument. B1 then lets the callee change each group below the group of `m`, so
+  each variable below must be in `gen` of the node (else out), and no other mutable
+  argument there can be above it. Each node that invalidates the new variable gets it
+  in `gen` (`temp_gens`); the variable lives only from its borrow to the call, so these
+  facts change no verdict. If the check of the facts fails with it, the body is out.
+- **A `Kept` capture of a reference.** The cell of a `Kept` capture is the variable of
+  the maker, so `(*env.k).rest` in the closure body is `(*src).rest`, as for `ByMove`
+  (`through_captures`). No reference points into the cell itself (V13).
+- **A variable with no group and no use.** A variable whose places are not group paths
+  (a wildcard, a side of a split) and that no node of the body reads is not in the
+  mirror: no node reads its value.
+
+The new nodes come after the nodes of the facts (`Mirrored::nodes` keeps the fact
+nodes). Corpus: the borrowing certificate covers 4287 of 5610 bodies (was 3901); both
+certificates 4121 bodies (was 3750) and 1965 of 3158 functions (was 1750); effects 5132
+(no change); 0 disagreements; 253 bodies rejected (was 135: more bodies of programs with
+W0301 have a mirror). `tests/embed.rs`: 2367 of 3026 components (was 2027), 4568 of 5299
+bodies (was 4064); all mutations caught (1140 false ends, 1868 dropped uses, 1104
+dropped invalidations, 258 bent paths, 3321 kept freed locals, 39 dropped groups, 25
+and 332 closure mutations). New test
+`the_glue_encodings_with_the_existing_instructions_are_in_the_fragment`. Ratchets
+raised. Reasons out now (by body): a place that is not a group path 180 (wildcard
+places: a call result below an argument at an unknown depth, `a place of a caller..`,
+`v..`; and the sides of a split, `v[..k]`), no version fits the binding 130 (most are
+closure values in a struct or a tuple), a kill that is not a binding or the end of a
+version 76 (a part version that is current again at a join with no write; the result
+of a `perform` or a `resume`), a result with no argument above it 76 (a call with no
+reference argument whose result points into a place of the caller), a binding that is
+not in the fragment 61, bodies that share nodes 55, a borrow that is not in the
+fragment 51 (`Rc`), locals that differ at a join 42. Open: a wildcard place needs a
+model change (a group set with all the groups at or below a group, and a call result
+at any path below its anchor: B1, B1m, L2-multi, `ir_embed`); a value with two
+references is one reference with a set, and only the B1m reading links it to two
+pointers (no theorem).
+
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

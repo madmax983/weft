@@ -523,13 +523,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2001, "only {inside} components in the fragment");
+    assert!(inside >= 2367, "only {inside} components in the fragment");
     assert!(
-        islands >= 1910,
+        islands >= 2182,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 1510,
+        with_refs >= 2108,
         "only {with_refs} components with references"
     );
 }
@@ -657,4 +657,164 @@ fn main() {}
     assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
     assert!(!accepts(&m), "{m:?}");
     assert!(c.diags.iter().any(|d| d.code == "W0301"), "{:?}", c.diags);
+}
+
+/// The mirrors of the bodies of one component: for each body the number
+/// of its fact nodes and its mirror.
+type BodyMirrors = Vec<(usize, Result<EmbedBody, &'static str>)>;
+
+/// The mirrors of the components of `src`, by the name of each component,
+/// and the codes of the diagnostics.
+fn mirrors_of(src: &str) -> (Vec<(String, BodyMirrors)>, Vec<String>) {
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    let codes = c.diags.iter().map(|d| d.code.to_string()).collect();
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let out = comps
+        .iter()
+        .map(|comp| {
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen)
+                .expect("the mirrors")
+                .into_iter()
+                .map(|m| (m.nodes.len(), m.mirror))
+                .collect();
+            (comp.facts.name.clone(), ms)
+        })
+        .collect();
+    (out, codes)
+}
+
+/// Track P, the borrowing fragment as built (`docs/plan/core-ir.md` 6):
+/// the glue encodings with the existing instructions.
+///
+/// - `temp_ok`, `temp_bad`: a call changes the local `v` in place (the
+///   clause of the local handler runs at the call). The mirror puts a new
+///   node before the call: a `Borrow` of `v` into a new reference, which the
+///   call gets as a mutable argument. In `temp_bad` the call invalidates
+///   `r`: the mirror passes the embedding check and `accepts` rejects it,
+///   as the checker does (W0301).
+/// - `tested`: the test of a variant binds the `W` variable as a borrow of
+///   the variant place (a `Borrow`, with no `&` in the source).
+/// - `held`: a tuple with one reference and a copy of its part are `Copy`s,
+///   and a borrow through the reference of the part is a `Child`.
+/// - `scoped`: the `scope` node binds the capability as a `Borrow` of the
+///   capability local; new nodes start the local before the scope and end
+///   it on the abort edge.
+/// - `kept`: a closure body borrows through a `Kept` capture of a reference.
+#[test]
+fn the_glue_encodings_with_the_existing_instructions_are_in_the_fragment() {
+    let src = "effect Tick { fn tick() }
+struct World { entities: Vec<u64> }
+fn work(n: u64) { tick() }
+fn apply(f: fn(u64), n: u64) { f(n) }
+fn temp_ok() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        apply(work, 1)
+        let r = &v[0]
+        print(r + 0)
+    }
+}
+fn temp_bad() {
+    let v = Vec.new()
+    v.push(1)
+    handle Tick { fn tick() { v.clear()
+            resume(()) } } in {
+        let r = &v[0]
+        apply(work, 1)
+        print(r + 0)   //~ W0301
+    }
+}
+fn tested(o: Option<u64>) {
+    match o {
+        Some(x) => print(x),
+        None => print(0),
+    }
+}
+fn held(v: &Vec<u64>) {
+    let t = (v, 1)
+    let r = t.0
+    print(r[0])
+    let e = &t.0[0]
+    print(e)
+}
+fn scoped(v: &Vec<u64>) / async, par {
+    scope { s =>
+        let go = || s.spawn(|| v.len())
+        go()
+    }
+}
+fn kept(w: &World) {
+    let f = || { let es = &w.entities
+        print(es.len()) }
+    f()
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let body = |name: &str, k: usize| -> (usize, &EmbedBody) {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let (n, m) = &ms[k];
+        let m = m
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` body {k} is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        (*n, m)
+    };
+    // A new borrow before a call that changes a local in place.
+    for (name, ok) in [("temp_ok", true), ("temp_bad", false)] {
+        let (facts, m) = body(name, 0);
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        let fresh = m
+            .nodes
+            .iter()
+            .enumerate()
+            .skip(facts)
+            .find_map(|(k, d)| match d.instr {
+                EmbedInstr::Borrow { dst, .. } => Some((k, dst)),
+                _ => None,
+            });
+        let (k, t) = fresh.expect("a new borrow");
+        let call = m.nodes[k].succs[0];
+        assert!(
+            matches!(&m.nodes[call].instr, EmbedInstr::Call { args } if args.contains(&(t, true))),
+            "{name}: {m:?}"
+        );
+    }
+    let has = |m: &EmbedBody, p: &dyn Fn(&EmbedInstr) -> bool| m.nodes.iter().any(|d| p(&d.instr));
+    let (_, m) = body("tested", 0);
+    assert!(accepts(m));
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Borrow { .. })), "{m:?}");
+    let (_, m) = body("held", 0);
+    assert!(accepts(m));
+    let copies = m
+        .nodes
+        .iter()
+        .filter(|d| matches!(d.instr, EmbedInstr::Copy { .. }))
+        .count();
+    assert!(copies >= 2, "{m:?}");
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Child { .. })), "{m:?}");
+    let (facts, m) = body("scoped", 0);
+    assert!(accepts(m));
+    let added: Vec<&EmbedInstr> = m.nodes.iter().skip(facts).map(|d| &d.instr).collect();
+    assert!(
+        added.iter().any(|i| matches!(i, EmbedInstr::Alloc { .. })),
+        "{m:?}"
+    );
+    assert!(
+        added.iter().any(|i| matches!(i, EmbedInstr::Free { .. })),
+        "{m:?}"
+    );
+    let (_, m) = body("kept", 1);
+    assert!(accepts(m));
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Copy { .. })), "{m:?}");
 }

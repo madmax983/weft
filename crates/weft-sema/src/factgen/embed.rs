@@ -36,6 +36,32 @@
 //! (`closure_kinds`). A function value with no maker in the body (a
 //! parameter) stays a reference, as before.
 //!
+//! The borrowing fragment as built (track P, `docs/plan/core-ir.md` 6):
+//! more glue encodings with the instructions that exist.
+//!
+//! - A kill that binds nothing is the end of the variable (`spec_ends`),
+//!   for each variable, when no node reads it before a new binding
+//!   (`ends_unread`): the start of a local ends the parts of its old value,
+//!   and a part version that is not current ends.
+//! - The test of a variant binds its `W` variable as a borrow of the
+//!   variant place, as the template does (`templates::bind_variant`).
+//! - The `scope` node binds the scope capability as a borrow of the
+//!   capability local (`scope_binding`). New nodes start that local before
+//!   the `scope` node and end it on an edge that does not go into the scope
+//!   body (`scope_frame`).
+//! - An aggregate with one operand that holds references, a copy of a part
+//!   of a local (`copy x.f`), a write of a part with a variable of its own
+//!   (`x.f = t`) and a borrow through the reference of a part
+//!   (`&(*x.f).g`) are copies or children of one variable.
+//! - A call that changes a place of a local with no used reference above
+//!   it (for example a clause that runs at the call) gets a new mutable
+//!   reference to the place: a new node before the call borrows it
+//!   (`temp_borrow`, `insert_before`).
+//! - A `Kept` capture of a reference: `(*env.k)` in the closure body is the
+//!   reference of the maker (`through_captures`).
+//! - A variable whose places are not group paths and that no node of the
+//!   body reads is not in the mirror.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -118,7 +144,10 @@ type PlaceGroup = (PlaceId, usize, Vec<u32>);
 /// (a may-point-to set, B1m), each as a root and a path of labels
 /// ([`group_path`]). A variable with a place that is not a group gives the
 /// reason; a body that touches it is out of the fragment.
-fn groups(f: &FnFacts) -> BTreeMap<VarId, Result<Groups, Out>> {
+///
+/// It also gives the group of each place that a node changes
+/// (`mutates_at`), with the same labels.
+fn groups(f: &FnFacts) -> (BTreeMap<VarId, Result<Groups, Out>>, PlaceGroups) {
     let mut places: BTreeMap<VarId, Vec<PlaceId>> = BTreeMap::new();
     for &(v, p) in &f.points_into {
         let e = places.entry(v).or_default();
@@ -127,11 +156,24 @@ fn groups(f: &FnFacts) -> BTreeMap<VarId, Result<Groups, Out>> {
         }
     }
     let mut labels = Labels::default();
-    places
+    let vars = places
         .into_iter()
         .map(|(v, ps)| (v, group(f, &mut labels, &ps)))
-        .collect()
+        .collect();
+    let mut changed = BTreeMap::new();
+    for &(_, m) in &f.mutates_at {
+        if changed.contains_key(&m) {
+            continue;
+        }
+        let g = group(f, &mut labels, &[m])
+            .and_then(|(_, gs)| gs.into_iter().next().ok_or("a place with no group"));
+        changed.insert(m, g);
+    }
+    (vars, changed)
 }
+
+/// The group of each changed place ([`groups`]).
+type PlaceGroups = BTreeMap<PlaceId, Result<EmbedGroup, Out>>;
 
 /// The groups of a variable with the places `ps`: one group for each place.
 fn group(f: &FnFacts, labels: &mut Labels, ps: &[PlaceId]) -> Result<Groups, Out> {
@@ -176,8 +218,9 @@ fn proj_kinds(proj: &[Proj]) -> Option<Vec<StepKind>> {
 }
 
 /// The place that a borrow in a closure body names in the maker, through
-/// the captures. A reference that the environment holds (`ByMove`) is
-/// `(*env.k)`: it is the captured reference of the maker. A `ByRef` capture
+/// the captures. A reference that the environment holds (`ByMove`, or the
+/// cell of a `Kept` capture) is `(*env.k)`: it is the captured reference of
+/// the maker. A `ByRef` capture
 /// is `(*env.k)` too: it is the captured variable of the maker. Other
 /// places stay.
 fn through_captures(p: &weft_ir::Program, body: BodyId, q: &Place) -> (BodyId, Place) {
@@ -199,8 +242,15 @@ fn through_captures(p: &weft_ir::Program, body: BodyId, q: &Place) -> (BodyId, P
         };
         let mut next = src;
         match mode {
-            // `(*env.k).rest` is `(*src).rest`.
-            CaptureMode::ByMove => next.proj.extend(q.proj.iter().skip(1).cloned()),
+            // `(*env.k).rest` is `(*src).rest`. A `Kept` capture is the
+            // cell of the variable `src` of the maker, so `env.k` is the
+            // value of `src` when the closure runs: the facts use the
+            // variable of `src` at the node. No reference points into the
+            // cell itself (V13); this is a borrow through the reference
+            // that the cell holds.
+            CaptureMode::ByMove | CaptureMode::Kept => {
+                next.proj.extend(q.proj.iter().skip(1).cloned());
+            }
             // `(*env.k).rest` is `src.rest`.
             CaptureMode::ByRef => next.proj.extend(q.proj.iter().skip(2).cloned()),
             _ => break,
@@ -260,6 +310,12 @@ fn locals_of(c: &Component) -> BTreeMap<VarId, (BodyId, LocalId)> {
     out
 }
 
+/// A `W` variable of a mirror and its variant.
+type Tested = (usize, u32);
+
+/// A binding (the variable and its instruction).
+type Binding = (usize, EmbedInstr);
+
 /// The variables of a mirror and what the glue knows of each one.
 struct VarView<'a> {
     /// The used versions of the local of the owner (body, local) at the
@@ -273,6 +329,19 @@ struct VarView<'a> {
     clo: &'a dyn Fn(usize) -> bool,
     /// The variables that the checker uses at the node.
     all_used: &'a [usize],
+    /// The killed `W` variables of the tests of base place `q` of body `b`
+    /// at the node, each with its variant.
+    tests: &'a dyn Fn(BodyId, &Place) -> Vec<Tested>,
+    /// Some variable of the mirror holds a part or all of the value of the
+    /// local of the owner.
+    holds: &'a dyn Fn((BodyId, LocalId)) -> bool,
+    /// The used variables at the node that hold the value of place `q` of
+    /// body `b` with no dereference: the versions of the deepest part above
+    /// `q` with a variable of its own, else the versions of the local.
+    part_srcs: &'a dyn Fn(BodyId, &Place) -> Vec<usize>,
+    /// The killed versions at the node of the part with a variable of its
+    /// own that place `q` of body `b` names (a move path below a local).
+    part_dsts: &'a dyn Fn(BodyId, &Place) -> Vec<usize>,
 }
 
 /// True if the place `d` is the place `s` (or the root place `s`) plus
@@ -300,6 +369,11 @@ fn extends(f: &FnFacts, s: PlaceId, d: PlaceId, kinds: &[StepKind]) -> bool {
 /// steps into child groups of `p` (B1 with the layout of B3). For a local,
 /// no child group gives a `Borrow`, and more give a `BorrowPath`. Through a
 /// reference, no child group gives a `Copy`, and one gives a `Child`.
+///
+/// The test of a variant `t = discriminant(q)` binds the `W` variable of
+/// variant `v` of `q` (`templates::bind_variant`): its facts are the facts
+/// of a borrow of the variant place `q.v`. So it gets the instruction of the
+/// borrow `&q.v` (`view.tests` gives the `W` variables of `q` in `cands`).
 fn statement_binding(
     p: &weft_ir::Program,
     c: &Component,
@@ -307,24 +381,39 @@ fn statement_binding(
     cands: &[usize],
     view: &VarView<'_>,
 ) -> Result<Option<(usize, EmbedInstr)>, Out> {
-    let f = &c.facts;
     let StmtKind::Assign(lhs, rv) = st else {
         return Ok(None);
     };
-    if !lhs.proj.is_empty() {
+    if let Rvalue::Discriminant(q) = rv {
+        for (dst, v) in (view.tests)(body, q) {
+            let place = super::vars::variant_place(q, v);
+            if let Some(b) = ref_binding(p, c, (body, &place), &[dst], view)? {
+                return Ok(Some(b));
+            }
+        }
         return Ok(None);
     }
-    let dsts: Vec<usize> = cands
-        .iter()
-        .copied()
-        .filter(|&d| (view.local)(d) == Some(own(p, body, lhs.local)))
-        .collect();
+    // A write of a part `x.p` with a variable of its own binds a version
+    // of that part (`view.part_dsts`); a write of a whole local binds a
+    // version of the local.
+    let dsts: Vec<usize> = if lhs.proj.is_empty() {
+        cands
+            .iter()
+            .copied()
+            .filter(|&d| (view.local)(d) == Some(own(p, body, lhs.local)))
+            .collect()
+    } else {
+        (view.part_dsts)(body, lhs)
+    };
     if dsts.is_empty() {
         return Ok(None);
     }
     // B2+: a closure value. The maker captures the references that the
     // checker uses at the node, and a copy copies a closure value.
     if let Some(&dst) = dsts.iter().find(|&&d| (view.clo)(d)) {
+        if !lhs.proj.is_empty() {
+            return Err("a closure value that is not in the fragment");
+        }
         return match rv {
             Rvalue::Aggregate(AggKind::Closure(_), _) => {
                 if view.all_used.iter().any(|&i| (view.clo)(i)) {
@@ -343,106 +432,184 @@ fn statement_binding(
             _ => Err("a closure value that is not in the fragment"),
         };
     }
-    // A child, a copy or a part of a used version of the owner local `l`:
-    // the pair whose places fit `kinds` and whose groups fit one
-    // instruction.
-    // With more places (B1m), each place of the source must have a place
-    // of the destination that fits, with the same label.
-    let from = |l: (BodyId, LocalId), kinds: &[StepKind]| -> Option<(usize, EmbedInstr)> {
-        for &dst in &dsts {
-            let Some(dg) = (view.group)(dst) else {
-                continue;
-            };
-            for src in (view.used)(l) {
-                if (view.clo)(src) {
-                    continue;
-                }
-                let Some(sg) = (view.group)(src) else {
-                    continue;
-                };
-                if sg.is_empty() {
-                    continue;
-                }
-                // The label of each place of the source: `None` for a copy.
-                let mut label: Option<Option<u32>> = None;
-                let all = sg.iter().all(|(ps, rs, gs)| {
-                    dg.iter().any(|(pd, rd, gd)| {
-                        if rd != rs || !gd.starts_with(gs) || !extends(f, *ps, *pd, kinds) {
-                            return false;
-                        }
-                        let this = match &gd[gs.len()..] {
-                            [] => None,
-                            [x] => Some(*x),
-                            _ => return false,
-                        };
-                        match label {
-                            None => {
-                                label = Some(this);
-                                true
-                            }
-                            Some(l) => l == this,
-                        }
-                    })
-                });
-                if !all {
-                    continue;
-                }
-                return match label {
-                    Some(Some(label)) => Some((dst, EmbedInstr::Child { dst, src, label })),
-                    _ => Some((dst, EmbedInstr::Copy { dst, src })),
-                };
-            }
-        }
-        None
-    };
+    let f = &c.facts;
     let out = match rv {
-        Rvalue::Ref(q) => {
-            let (qb, q) = through_captures(p, body, q);
-            let owner = own(p, qb, q.local);
-            if let Some((Proj::Deref(DerefKind::Ref), rest)) = q.proj.split_first() {
-                let kinds = proj_kinds(rest).ok_or("a borrow that is not in the fragment")?;
-                from(owner, &kinds)
-            } else {
-                let kinds = proj_kinds(&q.proj).ok_or("a borrow that is not in the fragment")?;
-                let root = c
-                    .emitted
-                    .roots
-                    .local_roots()
-                    .find(|(key, _)| *key == owner)
-                    .map(|(_, r)| r)
-                    .ok_or("a borrow of a local with no root")?;
-                let x =
-                    usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
-                let mut found = None;
-                'dsts: for &dst in &dsts {
-                    let Some(dg) = (view.group)(dst) else {
-                        continue;
-                    };
-                    // One place of the destination is the borrowed place.
-                    for (pd, rd, gd) in dg {
-                        if rd != x || !extends(f, root, pd, &kinds) {
-                            continue;
-                        }
-                        found = Some((
-                            dst,
-                            if gd.is_empty() {
-                                EmbedInstr::Borrow { dst, x }
-                            } else {
-                                EmbedInstr::BorrowPath { dst, x, path: gd }
-                            },
-                        ));
-                        break 'dsts;
-                    }
-                }
-                found
-            }
-        }
+        Rvalue::Ref(q) => ref_binding(p, c, (body, q), &dsts, view)?,
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
-            from(own(p, body, s.local), &[])
+            from_source(f, &(view.used)(own(p, body, s.local)), &[], &dsts, view)
+        }
+        // A part of the value of a local, with no dereference (`copy x.f`,
+        // `copy x.V.0`): the value of a variable with references is one
+        // reference with a set of groups (B1m), so its part is a copy of it.
+        // The source is the variable of the part that holds the place: a
+        // version of a part above it, else a version of the local. This is
+        // the reading of a whole local with references (a parameter, a
+        // copy): one reference with the set of the places of the value.
+        Rvalue::Use(Operand::Copy(s) | Operand::Move(s))
+            if !s.proj.iter().any(|x| matches!(x, Proj::Deref(_))) =>
+        {
+            let srcs = (view.part_srcs)(body, s);
+            from_source(f, &srcs, &[], &dsts, view)
+        }
+        // An aggregate (a struct, a tuple, a variant, a vector) with one
+        // operand that holds references: its value holds the references of
+        // that operand and no other, so it is a copy of it. With two such
+        // operands it would hold two references, which is not one copy.
+        Rvalue::Aggregate(
+            AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..) | AggKind::Vec,
+            ops,
+        ) => {
+            let mut held = Vec::new();
+            for o in ops {
+                match o {
+                    Operand::Const(_) => {}
+                    Operand::Copy(q) | Operand::Move(q) if q.proj.is_empty() => {
+                        let l = own(p, body, q.local);
+                        if (view.holds)(l) {
+                            held.push(l);
+                        }
+                    }
+                    _ => return Err("a binding that is not in the fragment"),
+                }
+            }
+            match held.as_slice() {
+                [l] => from_source(f, &(view.used)(*l), &[], &dsts, view),
+                _ => return Err("a binding that is not in the fragment"),
+            }
         }
         _ => return Err("a binding that is not in the fragment"),
     };
     out.map(Some).ok_or("no version fits the binding")
+}
+
+/// A child or a copy of a used variable of `srcs` (the versions of one
+/// local, or of one part): the pair of a destination (one of `dsts`) and a
+/// source whose places fit `kinds` and whose groups fit one instruction. With more places (B1m),
+/// each place of the source must have a place of the destination that
+/// fits, with the same label.
+fn from_source(
+    f: &FnFacts,
+    srcs: &[usize],
+    kinds: &[StepKind],
+    dsts: &[usize],
+    view: &VarView<'_>,
+) -> Option<(usize, EmbedInstr)> {
+    for &dst in dsts {
+        let Some(dg) = (view.group)(dst) else {
+            continue;
+        };
+        for &src in srcs {
+            if (view.clo)(src) {
+                continue;
+            }
+            let Some(sg) = (view.group)(src) else {
+                continue;
+            };
+            if sg.is_empty() {
+                continue;
+            }
+            // The label of each place of the source: `None` for a copy.
+            let mut label: Option<Option<u32>> = None;
+            let all = sg.iter().all(|(ps, rs, gs)| {
+                dg.iter().any(|(pd, rd, gd)| {
+                    if rd != rs || !gd.starts_with(gs) || !extends(f, *ps, *pd, kinds) {
+                        return false;
+                    }
+                    let this = match &gd[gs.len()..] {
+                        [] => None,
+                        [x] => Some(*x),
+                        _ => return false,
+                    };
+                    match label {
+                        None => {
+                            label = Some(this);
+                            true
+                        }
+                        Some(l) => l == this,
+                    }
+                })
+            });
+            if !all {
+                continue;
+            }
+            return match label {
+                Some(Some(label)) => Some((dst, EmbedInstr::Child { dst, src, label })),
+                _ => Some((dst, EmbedInstr::Copy { dst, src })),
+            };
+        }
+    }
+    None
+}
+
+/// The binding of a borrow `&q` (in body `body`) to one of `dsts`: a
+/// `Borrow` or a `BorrowPath` of a local, or a `Copy` or a `Child` of a
+/// used reference. `None` if no destination fits.
+fn ref_binding(
+    p: &weft_ir::Program,
+    c: &Component,
+    (body, q): (BodyId, &Place),
+    dsts: &[usize],
+    view: &VarView<'_>,
+) -> Result<Option<(usize, EmbedInstr)>, Out> {
+    let f = &c.facts;
+    let (qb, q) = through_captures(p, body, q);
+    let owner = own(p, qb, q.local);
+    if let Some((Proj::Deref(DerefKind::Ref), rest)) = q.proj.split_first() {
+        let kinds = proj_kinds(rest).ok_or("a borrow that is not in the fragment")?;
+        return Ok(from_source(f, &(view.used)(owner), &kinds, dsts, view));
+    }
+    // `&(*x.p).rest`: a borrow through a reference that a part `x.p` of a
+    // local holds (`p` has no dereference). The variable of that part
+    // (`part_srcs`) is the source, as for `&(*s).rest`.
+    if let Some(at) = q
+        .proj
+        .iter()
+        .position(|x| matches!(x, Proj::Deref(DerefKind::Ref)))
+    {
+        let (pre, post) = q.proj.split_at(at);
+        if pre.iter().any(|x| matches!(x, Proj::Deref(_))) {
+            return Err("a borrow that is not in the fragment");
+        }
+        let kinds = post
+            .split_first()
+            .and_then(|(_, rest)| proj_kinds(rest))
+            .ok_or("a borrow that is not in the fragment")?;
+        let part = Place {
+            local: q.local,
+            proj: pre.to_vec(),
+        };
+        let srcs = (view.part_srcs)(qb, &part);
+        return Ok(from_source(f, &srcs, &kinds, dsts, view));
+    }
+    let kinds = proj_kinds(&q.proj).ok_or("a borrow that is not in the fragment")?;
+    let root = c
+        .emitted
+        .roots
+        .local_roots()
+        .find(|(key, _)| *key == owner)
+        .map(|(_, r)| r)
+        .ok_or("a borrow of a local with no root")?;
+    let x = usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
+    for &dst in dsts {
+        let Some(dg) = (view.group)(dst) else {
+            continue;
+        };
+        // One place of the destination is the borrowed place.
+        for (pd, rd, gd) in dg {
+            if rd != x || !extends(f, root, pd, &kinds) {
+                continue;
+            }
+            return Ok(Some((
+                dst,
+                if gd.is_empty() {
+                    EmbedInstr::Borrow { dst, x }
+                } else {
+                    EmbedInstr::BorrowPath { dst, x, path: gd }
+                },
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// The mirror of one body of a component: the entry body (with the handled
@@ -612,7 +779,7 @@ pub fn mirrors(
         succs,
         has_pred,
     } = islands(c)?;
-    let gs = groups(f);
+    let (gs, changed) = groups(f);
     let locals = locals_of(c);
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
@@ -620,7 +787,15 @@ pub fn mirrors(
         let mirror = if has_pred.get(en).copied().unwrap_or(true) {
             Err("an edge into the entry")
         } else {
-            one_body(p, c, gen, (&gs, &locals), (b, i == 0), &nodes, &succs)
+            one_body(
+                p,
+                c,
+                gen,
+                (&gs, &locals, &changed),
+                (b, i == 0),
+                &nodes,
+                &succs,
+            )
         };
         out.push(Mirrored {
             body: b,
@@ -634,10 +809,12 @@ pub fn mirrors(
     Ok(out)
 }
 
-/// The groups of the variables, and the local of each variable.
+/// The groups of the variables, the local of each variable and the group
+/// of each changed place.
 type VarInfo<'a> = (
     &'a BTreeMap<VarId, Result<Groups, Out>>,
     &'a BTreeMap<VarId, (BodyId, LocalId)>,
+    &'a PlaceGroups,
 );
 
 /// B1+: the number of locals and the locals at each node of a mirror. A
@@ -824,7 +1001,7 @@ fn one_body(
     p: &weft_ir::Program,
     c: &Component,
     gen: &BTreeSet<(VarId, NodeId)>,
-    (all_groups, locals): VarInfo<'_>,
+    (all_groups, locals, mut_groups): VarInfo<'_>,
     (body_id, top): (BodyId, bool),
     nodes: &[usize],
     succs: &[Vec<usize>],
@@ -846,7 +1023,41 @@ fn one_body(
             touched.insert(v);
         }
     }
+    let used_here: BTreeSet<VarId> = f
+        .uses
+        .iter()
+        .filter(|&&(_, n)| local.contains_key(&n.index()))
+        .map(|&(v, _)| v)
+        .collect();
     let clo_vars = closure_values(p, f, &keys, locals, nodes);
+    // The part of each version of a part with a variable of its own.
+    let part_of: BTreeMap<VarId, (crate::analysis::Key, Vec<crate::analysis::PathStep>)> = e
+        .parts
+        .iter()
+        .filter(|x| !x.steps.is_empty())
+        .flat_map(|x| x.vars.iter().map(move |&v| (v, (x.key, x.steps.clone()))))
+        .collect();
+    // The roots of the locals of the component.
+    let local_roots: BTreeSet<usize> = e
+        .roots
+        .local_roots()
+        .filter_map(|(_, r)| usize::try_from(f.place(r).root.0).ok())
+        .collect();
+    // The key of each variable.
+    let key_of: BTreeMap<VarId, VarKey> = e
+        .vars
+        .keys()
+        .filter_map(|key| e.vars.get(key).map(|id| (id, key.clone())))
+        .collect();
+    // The `W` variables: the test of a variant of a base place.
+    let tests: BTreeMap<VarId, (BodyId, Place, u32)> = e
+        .vars
+        .keys()
+        .filter_map(|key| match key {
+            VarKey::W(b, base, v) => e.vars.get(key).map(|id| (id, (*b, base.clone(), *v))),
+            _ => None,
+        })
+        .collect();
     let mut gs: BTreeMap<VarId, Groups> = BTreeMap::new();
     for v in touched {
         if clo_vars.contains(&v) {
@@ -872,6 +1083,10 @@ fn one_body(
             Some(Ok((pl, g))) => {
                 gs.insert(v, (pl.clone(), copy_groups(g)));
             }
+            // A variable whose places are not group paths, with no use in
+            // the island: no node reads it, so the mirror leaves it out (its
+            // kills and its `gen` facts too).
+            Some(Err(_)) if !used_here.contains(&v) => {}
             Some(Err(why)) => return Err(why),
             None => {}
         }
@@ -966,6 +1181,11 @@ fn one_body(
         }
     };
     let mut params = Vec::new();
+    // The kills that bind nothing: the end of the value of a variable.
+    let mut ends: Vec<(usize, usize)> = Vec::new();
+    // The `scope` nodes that bind the scope capability: the node, the
+    // root of the capability local and the scope body.
+    let mut scope_starts: Vec<(usize, usize, BodyId)> = Vec::new();
     let mut out: Vec<EmbedNode> = Vec::with_capacity(nn);
     let rets = call_rets(
         p,
@@ -976,7 +1196,11 @@ fn one_body(
         &|i| group_of(i).is_some(),
         &local_of,
     )?;
+    // The new references of the calls that change a local in place: the
+    // node of the call, the borrow and its group.
+    let mut temps: Vec<(usize, EmbedInstr, EmbedGroup)> = Vec::new();
     for (n, &global) in nodes.iter().enumerate() {
+        let mut extra_uses: Vec<usize> = Vec::new();
         // A use of two versions of one local: a join of the paths that give
         // the local its values. B1 has one variable for each use.
         let mut seen_locals = BTreeSet::new();
@@ -1008,68 +1232,150 @@ fn one_body(
             params.extend(k.iter().copied());
             None
         } else {
-            let st = key
-                .filter(|key| key.phase == Phase::Main && key.at != TERM)
-                .and_then(|key| {
-                    let b = p.bodies.get(key.body.index())?;
-                    let st = b
-                        .blocks
-                        .get(key.block.index())?
-                        .stmts
-                        .get(key.at as usize)?;
-                    Some((key.body, st))
-                });
-            match st {
-                Some((sb, st)) if !k.is_empty() => {
-                    let cands: Vec<usize> = k
+            let used_of = |l: (BodyId, LocalId)| -> Vec<usize> {
+                uses.get(n)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .copied()
+                    .filter(|&i| local_of(i) == Some(l))
+                    .collect()
+            };
+            let placed_group = |i: usize| {
+                vars.get(i).and_then(|v| gs.get(v)).map(|(pl, g)| {
+                    pl.iter()
+                        .zip(g)
+                        .map(|(p, g)| (*p, g.root, g.path.clone()))
+                        .collect()
+                })
+            };
+            let tests_here = |b: BodyId, q: &Place| -> Vec<Tested> {
+                k.iter()
+                    .filter_map(|&i| match vars.get(i).and_then(|v| tests.get(v)) {
+                        Some((tb, base, var)) if *tb == b && base == q => Some((i, *var)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let holds = |l: (BodyId, LocalId)| -> bool {
+                (0..vars.len()).any(|i| {
+                    local_of(i) == Some(l)
+                        || vars
+                            .get(i)
+                            .and_then(|v| key_of.get(v))
+                            .is_some_and(|k| match k {
+                                VarKey::S(b, x) | VarKey::C(b, x) => own(p, *b, *x) == l,
+                                VarKey::H(b, pl) | VarKey::U(b, pl) => own(p, *b, pl.local) == l,
+                                _ => false,
+                            })
+                        || vars
+                            .get(i)
+                            .and_then(|v| part_of.get(v))
+                            .is_some_and(|(pk, _)| own(p, pk.0, pk.1) == l)
+                })
+            };
+            let part_srcs = |b: BodyId, q: &Place| -> Vec<usize> {
+                let l = own(p, b, q.local);
+                let Ok(Some((key, path))) = crate::analysis::transfer::move_path(p, b, q) else {
+                    return Vec::new();
+                };
+                // The deepest part above `q` with a variable of its own.
+                let mut above: Option<&[crate::analysis::PathStep]> = None;
+                for (pk, ps) in part_of.values() {
+                    if *pk != key {
+                        continue;
+                    }
+                    if path.starts_with(ps) {
+                        if above.is_none_or(|d| ps.len() > d.len()) {
+                            above = Some(ps);
+                        }
+                    } else if ps.starts_with(&path) {
+                        // A part below `q` with a variable of its own: the
+                        // value of `q` holds more than one variable.
+                        return Vec::new();
+                    }
+                }
+                match above {
+                    Some(ps) => uses
+                        .get(n)
+                        .map_or(&[][..], Vec::as_slice)
                         .iter()
                         .copied()
-                        .filter(|&d| local_of(d).is_some())
-                        .collect();
-                    let used_of = |l: (BodyId, LocalId)| -> Vec<usize> {
-                        uses.get(n)
-                            .map_or(&[][..], Vec::as_slice)
-                            .iter()
-                            .copied()
-                            .filter(|&i| local_of(i) == Some(l))
-                            .collect()
-                    };
-                    let placed_group = |i: usize| {
-                        vars.get(i).and_then(|v| gs.get(v)).map(|(pl, g)| {
-                            pl.iter()
-                                .zip(g)
-                                .map(|(p, g)| (*p, g.root, g.path.clone()))
-                                .collect()
+                        .filter(|&i| {
+                            vars.get(i)
+                                .and_then(|v| part_of.get(v))
+                                .is_some_and(|(pk, x)| *pk == key && x.as_slice() == ps)
                         })
-                    };
-                    statement_binding(
-                        p,
-                        c,
-                        (sb, &st.kind),
-                        &cands,
-                        &VarView {
-                            used: &used_of,
-                            group: &placed_group,
-                            local: &local_of,
-                            clo: &is_clo,
-                            all_used: uses.get(n).map_or(&[][..], Vec::as_slice),
-                        },
-                    )?
+                        .collect(),
+                    None => used_of(l),
+                }
+            };
+            let part_dsts = |b: BodyId, q: &Place| -> Vec<usize> {
+                let Ok(Some((key, path))) = crate::analysis::transfer::move_path(p, b, q) else {
+                    return Vec::new();
+                };
+                if path.is_empty() {
+                    return Vec::new();
+                }
+                k.iter()
+                    .copied()
+                    .filter(|&i| {
+                        vars.get(i)
+                            .and_then(|v| part_of.get(v))
+                            .is_some_and(|(pk, ps)| *pk == key && *ps == path)
+                    })
+                    .collect()
+            };
+            let view = VarView {
+                used: &used_of,
+                group: &placed_group,
+                local: &local_of,
+                clo: &is_clo,
+                all_used: uses.get(n).map_or(&[][..], Vec::as_slice),
+                tests: &tests_here,
+                holds: &holds,
+                part_srcs: &part_srcs,
+                part_dsts: &part_dsts,
+            };
+            let cands: Vec<usize> = k
+                .iter()
+                .copied()
+                .filter(|&d| local_of(d).is_some())
+                .collect();
+            match key.filter(|_| !k.is_empty()) {
+                Some(key) if key.phase == Phase::Main && key.at != TERM => match stmt_at(p, key) {
+                    Some((sb, st)) => statement_binding(p, c, (sb, st), &cands, &view)?,
+                    None => None,
+                },
+                Some(key) if key.phase == Phase::Main => {
+                    match scope_binding(p, c, key, &cands, &view)? {
+                        Some((b, sb)) => {
+                            if let EmbedInstr::Borrow { x, .. } = b.1 {
+                                scope_starts.push((n, x, sb));
+                            }
+                            Some(b)
+                        }
+                        None => None,
+                    }
                 }
                 _ => None,
             }
         };
         // Each other kill is the end of an old version.
         let dst = bound.as_ref().map(|b| b.0);
-        if n != 0 && k.iter().any(|&v| Some(v) != dst && !is_version(v)) {
-            return Err("a kill that is not a binding or the end of a version");
+        if n != 0 {
+            for &v in &k {
+                if Some(v) != dst && !is_version(v) {
+                    ends.push((n, v));
+                }
+            }
         }
         let instr = if let Some((_, instr)) = bound {
             instr
         } else if let Some(i) = lifetime(n, key) {
             // B1+: `Live(l)` is an `Alloc` of the root of `l`, and `Dead(l)`
-            // on a normal path is a `Free` (`frees_at`).
-            if !uses.get(n).is_none_or(Vec::is_empty) || !k.is_empty() {
+            // on a normal path is a `Free` (`frees_at`). A kill there (the
+            // parts of the old value of the local) is an end.
+            if !uses.get(n).is_none_or(Vec::is_empty) {
                 return Err("a start or an end of a local with a use");
             }
             i
@@ -1146,7 +1452,7 @@ fn one_body(
                         Some((pl, _)) if pl.len() == 1 => pl.first().copied(),
                         _ => None,
                     };
-                    widen_mut(
+                    let widened = widen_mut(
                         f,
                         m,
                         &mut args,
@@ -1155,7 +1461,36 @@ fn one_body(
                         gen_here,
                         vars.len(),
                     )?;
+                    if !widened {
+                        // No used reference is above `m`: the call changes
+                        // a local in place. That is a call with a new
+                        // mutable reference to `m` (`temp_borrow`).
+                        let t = vars.len() + temps.len();
+                        let (instr, g) = temp_borrow(t, m, mut_groups, &local_roots)?;
+                        let below = (0..vars.len()).any(|w| {
+                            !gen_here.contains(&w)
+                                && group_of(w)
+                                    .is_some_and(|gw| gw.iter().any(|q| group_below(&g, q)))
+                        });
+                        let above = args.iter().any(|&(i, is_mut)| {
+                            is_mut
+                                && group_of(i)
+                                    .is_some_and(|ga| ga.iter().any(|q| group_below(q, &g)))
+                        });
+                        if below || above || n == 0 {
+                            return Err("a change of a place with no reference to it");
+                        }
+                        temps.push((n, instr, g));
+                        args.push((t, true));
+                        extra_uses.push(t);
+                    }
                 }
+            }
+            // Two new references at one node, one above the other: the call
+            // would invalidate one of its own arguments.
+            let mine: Vec<&EmbedGroup> = temps.iter().filter(|x| x.0 == n).map(|x| &x.2).collect();
+            if mine.iter().any(|a| mine.iter().any(|b| group_below(a, b))) {
+                return Err("a change of a place with no reference to it");
             }
             let result = rets
                 .values()
@@ -1197,9 +1532,23 @@ fn one_body(
             instr,
             succs: succ,
             kill: k,
-            uses: uses.get(n).cloned().unwrap_or_default(),
+            uses: uses
+                .get(n)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .chain(extra_uses)
+                .collect(),
             gen: gens.get(n).cloned().unwrap_or_default(),
         });
+    }
+    // An end of a variable that is not a version: the node gives the
+    // variable a value that the mirror does not follow (for example the
+    // start of a local, which ends the parts of its old value). The mirror
+    // makes the variable unbound there. That is correct only when no node
+    // reads the variable before a new binding.
+    if !ends_unread(&out, &ends) {
+        return Err("a kill that is not a binding or the end of a version");
     }
     if !top {
         // The captured references of the maker that the body uses: the
@@ -1236,7 +1585,26 @@ fn one_body(
             return Err("a closure value that captures a reference with more places");
         }
     }
-    let groups: Vec<Vec<EmbedGroup>> = gs.into_values().map(|(_, g)| g).collect();
+    let mut groups: Vec<Vec<EmbedGroup>> = gs.into_values().map(|(_, g)| g).collect();
+    let mut clos = clos;
+    let has_temps = !temps.is_empty();
+    for (n, instr, g) in temps {
+        groups.push(vec![g]);
+        clos.push(None);
+        insert_before(&mut out, n, instr);
+    }
+    if has_temps {
+        temp_gens(&mut out, &groups, &clos, vars.len());
+    }
+    for &(n, x, sb) in &scope_starts {
+        let into_body = |m: usize| {
+            nodes
+                .get(m)
+                .and_then(|g| keys.get(g))
+                .is_some_and(|k| inside(p, k.body, sb))
+        };
+        scope_frame(&mut out, n, x, &into_body, &groups, &clos)?;
+    }
     // A local of a spliced body (a scope body, a handled body) with no
     // `Live`: the body gets it at its start, as a parameter, and the mirror
     // has no node for that start. If no reference points into it, its end is
@@ -1276,10 +1644,292 @@ fn one_body(
     // variable can have more invalidations than one version. Then the body
     // is out of the fragment (not a disagreement): B1m cannot state the
     // join with these facts.
+    // A new reference of a call that changes a local in place: the check
+    // of the facts must hold with it, else the body is out.
+    if has_temps && !embed_errors(&m).is_empty() {
+        return Err("a change of a place with no reference to it");
+    }
     if !joined.is_empty() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err("a join of versions of a local that the checker facts of the joined variable do not accept");
     }
     Ok(m)
+}
+
+/// The instruction gives `v` a new value (`spec_binds` of `ir_embed`).
+const fn binds(i: &EmbedInstr, v: usize) -> bool {
+    match *i {
+        EmbedInstr::Borrow { dst, .. }
+        | EmbedInstr::BorrowPath { dst, .. }
+        | EmbedInstr::Child { dst, .. }
+        | EmbedInstr::Copy { dst, .. }
+        | EmbedInstr::Ret { dst, .. }
+        | EmbedInstr::CopyClo { dst, .. } => dst == v,
+        EmbedInstr::MkClosure { clo, .. } => clo == v,
+        _ => false,
+    }
+}
+
+/// True if no node of the mirror `out` uses variable `v` after an end
+/// `(n, v)` of `ends` (a kill that binds nothing) on a path with no binding
+/// of `v`. The walk starts at the successors of `n` and stops at a node that
+/// binds `v`. A use in the facts counts, so this is at least as strict as
+/// the `unb` of the check (`spec_bound_ok`), which reads the uses of the
+/// instructions.
+fn ends_unread(out: &[EmbedNode], ends: &[(usize, usize)]) -> bool {
+    for &(n, v) in ends {
+        let mut seen = vec![false; out.len()];
+        let mut work: Vec<usize> = out.get(n).map_or_else(Vec::new, |d| d.succs.clone());
+        while let Some(m) = work.pop() {
+            match seen.get_mut(m) {
+                Some(s) if !*s => *s = true,
+                _ => continue,
+            }
+            let Some(d) = out.get(m) else {
+                return false;
+            };
+            if d.uses.contains(&v) {
+                return false;
+            }
+            if !binds(&d.instr, v) {
+                work.extend(d.succs.iter().copied());
+            }
+        }
+    }
+    true
+}
+
+/// The binding of the scope capability at the `Main` node of a `scope`
+/// (`templates::scope_main`). When the capability is a loan of the scope
+/// (`tasks::scope_cap_value`), its facts are the facts of a borrow of the
+/// root of the capability local of the scope body. So it gets the
+/// instruction of the borrow `&s` of that local, with the scope body.
+/// `None` for each other terminator.
+fn scope_binding(
+    p: &weft_ir::Program,
+    c: &Component,
+    key: NodeKey,
+    cands: &[usize],
+    view: &VarView<'_>,
+) -> Result<Option<(Binding, BodyId)>, Out> {
+    let Some(TermKind::Scope { scope, .. }) = p
+        .bodies
+        .get(key.body.index())
+        .and_then(|b| b.blocks.get(key.block.index()))
+        .map(|blk| &blk.term.kind)
+    else {
+        return Ok(None);
+    };
+    let Some(sb) = p.scopes.get(scope.index()).map(|d| d.body) else {
+        return Ok(None);
+    };
+    let Some(cap) = p.bodies.get(sb.index()).and_then(|b| {
+        b.locals
+            .iter()
+            .position(|d| d.kind == weft_ir::LocalKind::ScopeCap)
+            .and_then(|i| u32::try_from(i).ok())
+    }) else {
+        return Ok(None);
+    };
+    let owner = own(p, sb, LocalId(cap));
+    let dsts: Vec<usize> = cands
+        .iter()
+        .copied()
+        .filter(|&d| (view.local)(d) == Some(owner))
+        .collect();
+    let whole = Place {
+        local: LocalId(cap),
+        proj: Vec::new(),
+    };
+    Ok(ref_binding(p, c, (sb, &whole), &dsts, view)?.map(|b| (b, sb)))
+}
+
+/// The new reference `t` of a call that changes place `m` of a local in
+/// place (a mutable place argument, such as `v.push(1)` on a local `v`):
+/// a `Borrow` of the local, or a `BorrowPath` to the group of `m`, and its
+/// group. The call then has `t` as a mutable argument. This is the meaning
+/// of a mutable place argument: the call gets a new reference to the place.
+///
+/// # Errors
+///
+/// The place is not a group path, or its root is not the root of a local.
+fn temp_borrow(
+    t: usize,
+    m: PlaceId,
+    mut_groups: &BTreeMap<PlaceId, Result<EmbedGroup, Out>>,
+    local_roots: &BTreeSet<usize>,
+) -> Result<(EmbedInstr, EmbedGroup), Out> {
+    const WHY: Out = "a change of a place with no reference to it";
+    let g = match mut_groups.get(&m) {
+        Some(Ok(g)) => EmbedGroup {
+            root: g.root,
+            path: g.path.clone(),
+        },
+        _ => return Err(WHY),
+    };
+    if !local_roots.contains(&g.root) {
+        return Err(WHY);
+    }
+    let instr = if g.path.is_empty() {
+        EmbedInstr::Borrow { dst: t, x: g.root }
+    } else {
+        EmbedInstr::BorrowPath {
+            dst: t,
+            x: g.root,
+            path: g.path.clone(),
+        }
+    };
+    Ok((instr, g))
+}
+
+/// Puts a new node with instruction `instr` (a borrow of a new reference)
+/// before node `n` of the mirror `out`: each edge into `n` goes to the new
+/// node, and the new node goes to `n`. The new node kills the reference
+/// that it binds, so the checker facts of the mirror see the new value.
+fn insert_before(out: &mut Vec<EmbedNode>, n: usize, instr: EmbedInstr) {
+    let k = out.len();
+    for d in out.iter_mut() {
+        for s in &mut d.succs {
+            if *s == n {
+                *s = k;
+            }
+        }
+    }
+    let kill = match instr {
+        EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => vec![dst],
+        _ => Vec::new(),
+    };
+    out.push(EmbedNode {
+        instr,
+        succs: vec![n],
+        kill,
+        uses: Vec::new(),
+        gen: Vec::new(),
+    });
+}
+
+/// The `gen` facts of the new references (the variables from `first` on):
+/// each node whose instruction invalidates one of them gets it in its
+/// `gen` (`spec_invalidates` of `ir_embed`: a free of its root, or a
+/// mutable argument of a call, or a mutable capture of a closure value that
+/// the call runs, above its group). A new reference lives from its borrow
+/// to the call right after it, so these facts change no verdict.
+fn temp_gens(out: &mut [EmbedNode], groups: &[Vec<EmbedGroup>], clos: &[VarKind], first: usize) {
+    for d in out.iter_mut() {
+        let mut_groups: Vec<&EmbedGroup> = {
+            let caps = |c: usize| clos.get(c).cloned().flatten().unwrap_or_default();
+            let eff: Vec<(usize, bool)> = match &d.instr {
+                EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => args.clone(),
+                EmbedInstr::Invoke { clo, args } => {
+                    args.iter().copied().chain(caps(*clo)).collect()
+                }
+                EmbedInstr::CallClo { args, clos: cs } => args
+                    .iter()
+                    .copied()
+                    .chain(cs.iter().flat_map(|&c| caps(c)))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            eff.iter()
+                .filter(|a| a.1)
+                .filter_map(|a| groups.get(a.0))
+                .flatten()
+                .collect()
+        };
+        for (t, gt) in groups.iter().enumerate().skip(first) {
+            let hit = gt.iter().any(|g| match d.instr {
+                EmbedInstr::Free { x } => g.root == x,
+                _ => mut_groups.iter().any(|m| group_below(m, g)),
+            });
+            if hit && !d.gen.contains(&t) {
+                d.gen.push(t);
+            }
+        }
+    }
+}
+
+/// True if body `b` is body `top` or a body inside it.
+fn inside(p: &weft_ir::Program, b: BodyId, top: BodyId) -> bool {
+    let mut cur = Some(b);
+    // A parent has a lower id, so the walk ends.
+    for _ in 0..=p.bodies.len() {
+        match cur {
+            Some(x) if x == top => return true,
+            Some(x) => cur = p.bodies.get(x.index()).and_then(|d| d.parent),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// The frame of the scope capability local `x` around the `scope` node `n`
+/// of the mirror `out` ([`scope_binding`]). The local of the scope body
+/// starts when the scope starts: a new node before `n` is an `Alloc` of
+/// `x`, and each edge into `n` goes to it. The scope body ends the local
+/// (its `Dead`). An edge of `n` that does not go into the scope body (the
+/// abort of the scope before its body runs) goes through a new node that
+/// is a `Free` of `x`. Its `gen` has each variable that the free
+/// invalidates (`spec_invalidates` of `ir_embed`), so the check of the
+/// facts holds there. The new nodes come after the nodes of the facts.
+///
+/// # Errors
+///
+/// The node is the entry, or the mirror has too many nodes.
+fn scope_frame(
+    out: &mut Vec<EmbedNode>,
+    n: usize,
+    x: usize,
+    into_body: &dyn Fn(usize) -> bool,
+    groups: &[Vec<EmbedGroup>],
+    clos: &[VarKind],
+) -> Result<(), Out> {
+    if n == 0 {
+        return Err("a scope at the entry");
+    }
+    let alloc = out.len();
+    for d in out.iter_mut() {
+        for s in &mut d.succs {
+            if *s == n {
+                *s = alloc;
+            }
+        }
+    }
+    out.push(EmbedNode {
+        instr: EmbedInstr::Alloc { x },
+        succs: vec![n],
+        kill: Vec::new(),
+        uses: Vec::new(),
+        gen: Vec::new(),
+    });
+    let rooted = |v: usize| groups.get(v).is_some_and(|g| g.iter().any(|g| g.root == x));
+    let gen: Vec<usize> = (0..groups.len())
+        .filter(|&v| match clos.get(v) {
+            Some(Some(caps)) => caps.iter().any(|&(i, _)| rooted(i)),
+            _ => rooted(v),
+        })
+        .collect();
+    let succs = out
+        .get(n)
+        .map(|d| d.succs.clone())
+        .ok_or("a node out of range")?;
+    let mut next = Vec::with_capacity(succs.len());
+    for t in succs {
+        if into_body(t) {
+            next.push(t);
+            continue;
+        }
+        next.push(out.len());
+        out.push(EmbedNode {
+            instr: EmbedInstr::Free { x },
+            succs: vec![t],
+            kill: Vec::new(),
+            uses: Vec::new(),
+            gen: gen.clone(),
+        });
+    }
+    if let Some(d) = out.get_mut(n) {
+        d.succs = next;
+    }
+    Ok(())
 }
 
 /// B1m: the versions of a local that one node of the island (`local`) uses
@@ -1460,6 +2110,7 @@ fn call_ret_instr<'g>(
 /// change each group below that reference. This is more than the change
 /// of `m`, so each variable below the group of that reference must be in
 /// `gen` (the checker invalidates it). Otherwise B1 cannot state the change.
+/// `Ok(false)` if no used reference is above `m`.
 fn widen_mut<'g>(
     f: &FnFacts,
     m: PlaceId,
@@ -1468,7 +2119,7 @@ fn widen_mut<'g>(
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
     gen_here: &[usize],
     nv: usize,
-) -> Result<(), Out> {
+) -> Result<bool, Out> {
     const WHY: Out = "a change of a place with no reference to it";
     let mut best: Option<(usize, usize)> = None;
     for (k, &(i, _)) in args.iter().enumerate() {
@@ -1481,7 +2132,9 @@ fn widen_mut<'g>(
             best = Some((k, depth));
         }
     }
-    let (k, _) = best.ok_or(WHY)?;
+    let Some((k, _)) = best else {
+        return Ok(false);
+    };
     let a = args.get(k).map(|x| x.0).ok_or(WHY)?;
     let ga = group_of(a).ok_or(WHY)?;
     for v in 0..nv {
@@ -1494,7 +2147,7 @@ fn widen_mut<'g>(
     if let Some(x) = args.get_mut(k) {
         x.1 = true;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The family of variable `c`: the root of its tree in `up`.
