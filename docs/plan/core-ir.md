@@ -12189,6 +12189,65 @@ of the same effect can serve it. The facts give the capture no capability there
 (`apply::live_cap`), so they are not full: a model needs the handlers of the environment
 of the closure at its run.
 
+Escaped capabilities as built (track P, plan stage DEADCAP, 2026-12-05; ADR 0017). The
+39 bodies of "a capability that leaves its handler" (the components of `capture_to_outer_local`
+and `to_outer_operation` of `62_cap_escape`, `own_operation_through_closure` of
+`66_cap_paths`, `leak` and `run_leaked` of `195_closure_conts`, `multi_strong` and
+`nested_closures_kept` of `206_handler_env_leftovers` with `main` as a caller, and `direct`,
+`clause_local`, `multi_between` of `216_kept_closures`) were out of both certificates. The
+question was which handler serves a perform through a capture whose handler ended.
+
+The decision: none. The user decided that a perform through a capability whose handler
+ended is a run-time fault (stage DEADCAP, `docs/plan/handoff.md` section 4). It is also
+the meaning in the effects model: a perform through a capability whose handler is not on
+the stack is the error state `err_dead_cap` (E4), and ADR 0005 says that a capability
+lives only while its handled body runs. The interpreter did not agree: `find_handler` took
+the next handler of the effect in the handler environment of the closure (an outer handler
+of the maker, a handler of a caller of the maker, or the runtime). So the change is in the
+interpreter, not in the model:
+
+- `Op::PerformCap` stops the run with a fault ("a capability left its handler") when the
+  effect is a user effect and the mark of the handler of the capability is not on the
+  stack of the task (`Machine::handler_on_stack`): the handled body ended, a clause of the
+  handler runs, or the perform runs on another task. A handler with no clause for the
+  operation passes it on as before (its mark is there). Two exceptions keep the old
+  lookup: a standard effect (the runtime serves it, and the failure of a task goes to the
+  handlers of its scope, `child_fail_lexical`), and a perform in a body that a copy of the
+  fact generator added. A copy of a callee is lowered again in the capability environment
+  of its call, so a perform through the row of the program can be a perform through a
+  capability there (`c11_c2_loop_instance_bad` of `fixes/r0kb1`: the program sends the
+  `run` past a dead handler to `main`, and the copy must do the same). The IR program
+  has `first_copy` (the first body that `instantiate` added), and `compile_ir` gives
+  `Op::PerformCap` the flag `strict` for a body before it.
+- A run outside the handler of a capture (`clause::note_pending_escape`) of a user effect
+  whose perform is not in a copy (`clause::in_copy`, the body of the closure of the run)
+  now ends at the perform. The facts give the run no capability (`apply::live_cap`) and go
+  on after the run node, so they have more paths than the run: they are full.
+  `factgen::components` (`components_with(.., escapes_full)`, `escape_not_full`) and
+  `components_split` no longer keep out a component for such a run. A run of a standard
+  effect or in a copy keeps the component out, as before (`Noted::Escape` carries the
+  copy flag). The choice of a view of the program (`site_view`, `site_copies`, the weak
+  view and the kont copies in `components_built`) keeps the old test, so the checker
+  keeps its view. The copies of the callees in `components_built` take the new test:
+  `run` takes them when the W0313 is reported.
+- The verdict does not change: such a program still needs a W0313 or a W0314 of the
+  handler (stage R0g, `emit_each`); with none, the facts decide only by their errors, else
+  W0708. The effects model, `eff_check`, `eff_link`, the glue `factgen::eff_embed` and the
+  facts do not change. No proof changes: the stop is E4, which W0313 decides
+  (`eff_escape::first_escape`, `escape_link`).
+
+R-KEPT-RESCUE of rule D form 3 (`kept::rescue_free`) is no longer a part of the soundness
+of that rule; it stays (precision only), and its removal is open.
+
+Corpus (`proof_coverage.rs`): both certificates 4181 bodies (was 4142), 1976 of 3158
+functions (was 1966); borrowing 4352 (was 4313), effects 5197 (was 5157); 0
+disagreements; no body is out for "a capability that leaves its handler". `eff_embed.rs`:
+5349 bodies in the fragment, 5141 accepted by both, 146 rejected by both, 0
+disagreements, each mutation caught. `embed.rs`: 2379 of 3040 components. Tests
+`a_run_outside_the_handler_of_a_capture_gets_the_proofs` (`proof_coverage.rs`) and
+`a_perform_through_a_capability_whose_handler_ended_stops_the_run` (`semantics.rs`).
+GATE_PLACEHOLDER
+
 Borrowing fragment: glue encodings with the existing instructions as built (track P,
 2026-12-05). Four of the five largest reasons out of the borrowing certificate on main
 (a kill that is not a binding or the end of a version 342, a binding that is not in the

@@ -2441,21 +2441,30 @@ fn a_post_node_does_not_mask_a_missing_performs_at_of_a_copy() {
 }
 
 /// A capability that left its handler (W0313, `tests/a5_copies`): the closure
-/// keeps the capability of an inner handler of `N` and runs in a copy after
-/// a `multi` resume. A5 fails (the facts name the inner capability, and the
-/// outer handler runs). Main does not see the copy and passes. The form with
-/// no copy fails as on main.
+/// keeps the capability of an inner handler of `N` and runs after that
+/// handler ended (also in a copy after a `multi` resume). Before plan stage
+/// DEADCAP the outer handler served the perform, and A5 failed (the facts
+/// name the inner capability). Now the machine stops at the perform (ADR
+/// 0017), before a clause runs: no clause of the outer handler runs.
 #[test]
-fn a_dead_capability_that_runs_in_a_copied_frame_fails_a5() {
+fn a_dead_capability_that_runs_in_a_copied_frame_stops_the_run() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a5_copies");
     for name in ["c1_deadcap.wf", "c2_deadcap_multi.wf"] {
         let c = check(&fs::read_to_string(dir.join(name)).unwrap());
-        let m = match run_main(&c, &opts()) {
-            Ok(_) => panic!("{name}: the run passes A5"),
-            Err(e) => e.message,
+        let e = match run_main(&c, &opts()) {
+            Ok(_) => panic!("{name}: the run passes"),
+            Err(e) => e,
         };
-        assert!(m.starts_with("clause oracle (A5)"), "{name}: {m}");
-        assert!(m.contains("main.N"), "{name}: {m}");
+        assert!(
+            e.message.contains("a capability left its handler"),
+            "{name}: {}",
+            e.message
+        );
+        assert!(
+            !e.outcome.stdout.contains("outer"),
+            "{name}: {}",
+            e.outcome.stdout
+        );
     }
 }
 

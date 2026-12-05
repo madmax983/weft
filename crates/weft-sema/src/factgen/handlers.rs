@@ -5026,7 +5026,11 @@ impl Region<'_> {
                     // pending `REST_NOT_FOUND`.
                     if x.maker {
                         if !in_body {
-                            clause::note_pending_escape(x.handler, true);
+                            clause::note_pending_escape(
+                                x.handler,
+                                true,
+                                clause::in_copy(self.p, x.at),
+                            );
                         }
                         continue;
                     }

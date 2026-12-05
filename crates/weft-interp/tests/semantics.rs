@@ -217,6 +217,37 @@ fn unhandled_user_effect_is_an_error() {
     assert!(e.message.contains("no handler for `Note.note`"));
 }
 
+/// Plan stage DEADCAP (ADR 0017): a perform through a capability whose
+/// handler ended stops the run, also when a handler of a caller of the
+/// maker handles the same effect. W0313 rejects the program. Before, the
+/// machine let the handler of `main` serve the perform.
+#[test]
+fn a_perform_through_a_capability_whose_handler_ended_stops_the_run() {
+    let src = "effect Log { fn log(msg: String) }
+fn leak() -> fn() {
+    handle Log { fn log(m) { resume(()) } } in { let f = || log(\"late\"); f }
+}
+fn main() {
+    handle Log { fn log(m) { print(\"main {m}\"); resume(()) } } in {
+        let g = leak()
+        g()
+        print(\"after\")
+    }
+}";
+    assert!(check(src).codes().iter().any(|x| *x == "W0313"));
+    let (out, err) = run_ir_unchecked(src);
+    assert_eq!(out, "");
+    let m = err.expect("the run stops");
+    assert!(m.contains("a capability left its handler"), "{m}");
+    // A handler with no clause for an operation still passes it on: its
+    // mark is on the stack.
+    let o = ok(
+        "fn main() / io {\n handle Log { fn info(m) { print(\"caught {m}\"); resume(()) } } in {\n let f = || log.warn(\"b\")\n f()\n }\n}",
+        0,
+    );
+    assert_eq!(o.stderr, "warn: b\n");
+}
+
 #[test]
 fn partial_handler_forwards_other_operations() {
     let src = "fn main() / io {\n handle Log { fn info(m) { print(\"caught {m}\"); resume(()) } } in {\n log.info(\"a\")\n log.warn(\"b\")\n }\n}";
@@ -1227,7 +1258,11 @@ mod ir_ops {
         let body = vec![
             var(0),
             Op::Read,
-            Op::PerformCap { op: 0, n: 0 },
+            Op::PerformCap {
+                op: 0,
+                n: 0,
+                strict: true,
+            },
             Op::Int(1),
             Op::Bin(weft_syntax::ast::BinOp::Add),
             Op::Return,
@@ -1243,7 +1278,14 @@ mod ir_ops {
         let o = run_units(ops, 0, 0, units).unwrap();
         assert_eq!(o.stdout, "42\n");
         // A capability that is not a capability of a handler is a fault.
-        let ops = vec![Op::Int(1), Op::PerformCap { op: 0, n: 0 }];
+        let ops = vec![
+            Op::Int(1),
+            Op::PerformCap {
+                op: 0,
+                n: 0,
+                strict: true,
+            },
+        ];
         assert!(fault(ops, 0, 0).contains("capability"));
     }
 
@@ -1263,7 +1305,11 @@ mod ir_ops {
         let inner = vec![
             Op::Var(VarRef::Cap(0)),
             Op::Read,
-            Op::PerformCap { op: 0, n: 0 },
+            Op::PerformCap {
+                op: 0,
+                n: 0,
+                strict: true,
+            },
             Op::Return,
         ];
         let ops = vec![

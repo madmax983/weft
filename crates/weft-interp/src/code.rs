@@ -205,6 +205,11 @@ pub enum Op {
         op: usize,
         /// The number of arguments.
         n: u32,
+        /// The perform is a perform of the program, not of a copy of the
+        /// fact generator (`weft_ir::Program::first_copy`): it stops the
+        /// run if the handler of the capability is not on the stack (plan
+        /// stage DEADCAP, ADR 0017).
+        strict: bool,
     },
     /// Makes a closure of the IR (`docs/ir.md` 8.1). It pops one operand
     /// for each capture: a place for a [`CapHold::Shared`] capture, else a
