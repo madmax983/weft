@@ -96,7 +96,7 @@ pub open spec fn r_handle_block(row: Seq<usize>, i: int) -> VBlock {
         None,
         seq![
             r_node(
-                VInstr::Handle { eff: row[i] as nat, clauses: seq![(n + 1 + i) as nat], body: (i + 1) as nat },
+                VInstr::Handle { eff: row[i] as nat, clauses: seq![(n + 1 + i) as nat], body: (i + 1) as nat, moves: seq![] },
                 seq![1nat],
                 env,
                 false,
@@ -244,11 +244,12 @@ proof fn lemma_blocks_ok(row: Seq<usize>, performs: Seq<usize>, ne: nat, b: int)
             assert(o == 0);
         }
         let after = v_post(p, vb.sig, vb.nodes[0].ann, i0);
+        assert(v_remove_moves(vb.nodes[0].ann.lin, seq![]) =~= vb.nodes[0].ann.lin);
         assert(after == r_ann(env, false));
         lemma_modes(p, env, ne);
         assert(v_all_abortable(after.lin));
         assert(v_susp_ok(p, vb.sig, after, env));
-        assert(v_handle_ok(p, vb.sig, vb.nodes[0].ann, eff, clauses, body));
+        assert(v_handle_ok(p, vb.sig, vb.nodes[0].ann, eff, clauses, body, seq![]));
         assert(v_node_ok(p, vb, 0));
         assert(v_node_ok(p, vb, 1));
         assert forall|k: int| 0 <= k < vb.nodes.len() implies #[trigger] v_node_ok(p, vb, k) by {

@@ -78,6 +78,8 @@ pub enum EffInstr {
         moves: Vec<usize>,
     },
     /// `handle eff { clauses } in body`. Clause `o` handles operation `o`.
+    /// The handle moves the value in slot `moves[j]` into slot `j` of the
+    /// body.
     Handle {
         /// The handled effect.
         eff: usize,
@@ -85,6 +87,8 @@ pub enum EffInstr {
         clauses: Vec<usize>,
         /// The body block.
         body: usize,
+        /// The moved slots.
+        moves: Vec<usize>,
     },
     /// Perform operation `op` through the capability `env[cap]`.
     Perform {
@@ -210,6 +214,8 @@ pub enum VInstr {
         clauses: Seq<nat>,
         /// The body.
         body: nat,
+        /// The moved slots.
+        moves: Seq<nat>,
     },
     /// See [`EffInstr::Perform`].
     Perform {
@@ -289,10 +295,11 @@ impl View for EffInstr {
                 caps: nats(caps@),
                 moves: nats(moves@),
             },
-            EffInstr::Handle { eff, clauses, body } => VInstr::Handle {
+            EffInstr::Handle { eff, clauses, body, moves } => VInstr::Handle {
                 eff: *eff as nat,
                 clauses: nats(clauses@),
                 body: *body as nat,
+                moves: nats(moves@),
             },
             EffInstr::Perform { cap, op } => VInstr::Perform { cap: *cap as nat, op: *op as nat },
             EffInstr::Resume => VInstr::Resume,
@@ -410,7 +417,11 @@ pub open spec fn v_post(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> VAnn {
             lin: v_remove_moves(a.lin, moves),
             ..a
         },
-        VInstr::Handle { eff, body, .. } => VAnn { env: a.env + v_handle_rets(p, a.env, eff, body), ..a },
+        VInstr::Handle { eff, body, moves, .. } => VAnn {
+            env: a.env + v_handle_rets(p, a.env, eff, body),
+            lin: v_remove_moves(a.lin, moves),
+            ..a
+        },
         VInstr::Perform { .. } => a,
         VInstr::Resume => VAnn { k: if sig.kmode == Some(false) { false } else { a.k }, ..a },
         VInstr::Return => a,
@@ -447,7 +458,15 @@ pub open spec fn v_call_ok(p: VProg, sig: VSig, a: VAnn, block: nat, caps: Seq<n
 }
 
 /// The rules of a handle.
-pub open spec fn v_handle_ok(p: VProg, sig: VSig, a: VAnn, eff: nat, clauses: Seq<nat>, body: nat) -> bool {
+pub open spec fn v_handle_ok(
+    p: VProg,
+    sig: VSig,
+    a: VAnn,
+    eff: nat,
+    clauses: Seq<nat>,
+    body: nat,
+    moves: Seq<nat>,
+) -> bool {
     let bs = p.blocks[body as int].sig;
     &&& eff < p.effs.len()
     &&& clauses.len() == p.effs[eff as int].len()
@@ -455,9 +474,11 @@ pub open spec fn v_handle_ok(p: VProg, sig: VSig, a: VAnn, eff: nat, clauses: Se
     &&& body < p.blocks.len()
     &&& bs.caps == a.env.push(eff)
     &&& bs.kmode is None
-    &&& bs.lins.len() == 0
+    &&& moves.len() == bs.lins.len()
+    &&& moves.no_duplicates()
+    &&& forall|j: int| 0 <= j < moves.len() ==> v_live(a.lin, #[trigger] moves[j]) && a.lin[moves[j] as int] == Some(bs.lins[j])
     &&& forall|j: int| 0 <= j < bs.rets.len() ==> #[trigger] bs.rets[j] < a.env.len()
-    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Handle { eff, clauses, body }), a.env)
+    &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Handle { eff, clauses, body, moves }), a.env)
 }
 
 /// The rules of a perform.
@@ -476,7 +497,7 @@ pub open spec fn v_instr_ok(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> bool {
         VInstr::Acquire { slot, .. } => slot < a.lin.len() && a.lin[slot as int] is None,
         VInstr::Consume { slot } => v_live(a.lin, slot),
         VInstr::Call { block, caps, moves } => v_call_ok(p, sig, a, block, caps, moves),
-        VInstr::Handle { eff, clauses, body } => v_handle_ok(p, sig, a, eff, clauses, body),
+        VInstr::Handle { eff, clauses, body, moves } => v_handle_ok(p, sig, a, eff, clauses, body, moves),
         VInstr::Perform { cap, op } => v_perform_ok(p, sig, a, cap, op),
         VInstr::Resume => {
             &&& a.k
@@ -739,6 +760,70 @@ fn susp_ok(p: &EffProg, sig: &EffSig, after: &EffAnn, ups: &[usize]) -> (r: bool
     once_ok && many_ok
 }
 
+/// Clears the slots `moves` of `lin` (`v_remove_moves`).
+fn remove_moves(lin: &mut Vec<Option<bool>>, moves: &[usize])
+    ensures
+        final(lin)@ == v_remove_moves(old(lin)@, nats(moves@)),
+{
+    let ghost old_lin = lin@;
+    let mut m: usize = 0;
+    while m < moves.len()
+        invariant
+            m <= moves.len(),
+            lin@.len() == old_lin.len(),
+            forall|s: int|
+                0 <= s < lin@.len() ==> #[trigger] lin@[s] == if nats(moves@).subrange(0, m as int).contains(
+                    s as nat,
+                ) {
+                    None
+                } else {
+                    old_lin[s]
+                },
+        decreases moves.len() - m,
+    {
+        let ghost before = lin@;
+        let mv = moves[m];
+        if mv < lin.len() {
+            lin.set(mv, None);
+        }
+        assert forall|s: int| 0 <= s < lin@.len() implies #[trigger] lin@[s] == if nats(moves@).subrange(
+            0,
+            m as int + 1,
+        ).contains(s as nat) {
+            None
+        } else {
+            old_lin[s]
+        } by {
+            let sub0 = nats(moves@).subrange(0, m as int);
+            let sub1 = nats(moves@).subrange(0, m as int + 1);
+            assert(sub1 =~= sub0.push(mv as nat));
+            assert(sub1[m as int] == mv as nat);
+            assert(before[s] == if sub0.contains(s as nat) {
+                None
+            } else {
+                old_lin[s]
+            });
+            if s == mv as int {
+                assert(sub1.contains(s as nat));
+            } else {
+                assert(lin@[s] == before[s]);
+                if sub0.contains(s as nat) {
+                    let w = choose|w: int| 0 <= w < sub0.len() && sub0[w] == s as nat;
+                    assert(sub1[w] == s as nat);
+                }
+                if sub1.contains(s as nat) {
+                    let w = choose|w: int| 0 <= w < sub1.len() && sub1[w] == s as nat;
+                    assert(w != m as int);
+                    assert(sub0[w] == s as nat);
+                }
+            }
+        }
+        m += 1;
+    }
+    assert(nats(moves@).subrange(0, m as int) =~= nats(moves@));
+    assert(lin@ =~= v_remove_moves(old_lin, nats(moves@)));
+}
+
 /// `v_post`, when its indices are in range.
 fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAnn>)
     ensures
@@ -797,64 +882,9 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
                 j += 1;
             }
             assert(want.subrange(0, j as int) =~= want);
-            let mut m: usize = 0;
-            while m < moves.len()
-                invariant
-                    m <= moves.len(),
-                    lin@.len() == a.lin@.len(),
-                    forall|s: int|
-                        0 <= s < lin@.len() ==> #[trigger] lin@[s] == if nats(moves@).subrange(0, m as int).contains(
-                            s as nat,
-                        ) {
-                            None
-                        } else {
-                            a.lin@[s]
-                        },
-                decreases moves.len() - m,
-            {
-                let ghost before = lin@;
-                let mv = moves[m];
-                if mv < lin.len() {
-                    lin.set(mv, None);
-                }
-                assert forall|s: int| 0 <= s < lin@.len() implies #[trigger] lin@[s] == if nats(moves@).subrange(
-                    0,
-                    m as int + 1,
-                ).contains(s as nat) {
-                    None
-                } else {
-                    a.lin@[s]
-                } by {
-                    let sub0 = nats(moves@).subrange(0, m as int);
-                    let sub1 = nats(moves@).subrange(0, m as int + 1);
-                    assert(sub1 =~= sub0.push(mv as nat));
-                    assert(sub1[m as int] == mv as nat);
-                    assert(before[s] == if sub0.contains(s as nat) {
-                        None
-                    } else {
-                        a.lin@[s]
-                    });
-                    if s == mv as int {
-                        assert(sub1.contains(s as nat));
-                    } else {
-                        assert(lin@[s] == before[s]);
-                        if sub0.contains(s as nat) {
-                            let w = choose|w: int| 0 <= w < sub0.len() && sub0[w] == s as nat;
-                            assert(sub1[w] == s as nat);
-                        }
-                        if sub1.contains(s as nat) {
-                            let w = choose|w: int| 0 <= w < sub1.len() && sub1[w] == s as nat;
-                            assert(w != m as int);
-                            assert(sub0[w] == s as nat);
-                        }
-                    }
-                }
-                m += 1;
-            }
-            assert(nats(moves@).subrange(0, m as int) =~= nats(moves@));
-            assert(lin@ =~= v_remove_moves(a.lin@, nats(moves@)));
+            remove_moves(&mut lin, moves.as_slice());
         },
-        EffInstr::Handle { eff, body, .. } => {
+        EffInstr::Handle { eff, body, moves, .. } => {
             if *body >= p.blocks.len() {
                 return None;
             }
@@ -891,6 +921,7 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
                 j += 1;
             }
             assert(want.subrange(0, j as int) =~= want);
+            remove_moves(&mut lin, moves.as_slice());
         },
         EffInstr::Resume => {
             let k = if eq_opt(sig.kmode, Some(false)) {
@@ -1092,7 +1123,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 None => false,
             }
         },
-        EffInstr::Handle { eff, clauses, body } => {
+        EffInstr::Handle { eff, clauses, body, moves } => {
             if *eff >= p.effs.len() || *body >= p.blocks.len() {
                 return false;
             }
@@ -1108,7 +1139,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 lemma_nats_eq(bs.caps@, want@);
                 assert(nats(want@) =~= nats(a.env@).push(*eff as nat));
             }
-            if !same || bs.kmode.is_some() || !bs.lins.is_empty() {
+            if !same || bs.kmode.is_some() || !moves_ok(a, moves.as_slice(), bs.lins.as_slice()) {
                 return false;
             }
             let mut j: usize = 0;
@@ -1378,6 +1409,7 @@ mod tests {
                                 eff: 0,
                                 clauses: vec![4],
                                 body: 1,
+                                moves: Vec::new(),
                             },
                             vec![1],
                             ann(Vec::new(), false),
@@ -1393,6 +1425,7 @@ mod tests {
                                 eff: 1,
                                 clauses: vec![3],
                                 body: 2,
+                                moves: Vec::new(),
                             },
                             vec![1],
                             ann(vec![0], false),

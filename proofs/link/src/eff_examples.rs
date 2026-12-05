@@ -58,11 +58,11 @@ pub open spec fn ex_probe(ca: Seq<VNode>) -> VProg {
         effs: seq![seq![true], seq![false]],
         blocks: seq![
             xb(seq![], None, seq![
-                xn(VInstr::Handle { eff: 0, clauses: seq![4], body: 1 }, seq![1], xa(seq![], false)),
+                xn(VInstr::Handle { eff: 0, clauses: seq![4], body: 1, moves: seq![] }, seq![1], xa(seq![], false)),
                 xn(VInstr::Return, seq![], xa(seq![], false)),
             ]),
             xb(seq![0], None, seq![
-                xn(VInstr::Handle { eff: 1, clauses: seq![3], body: 2 }, seq![1], xa(seq![0], false)),
+                xn(VInstr::Handle { eff: 1, clauses: seq![3], body: 2, moves: seq![] }, seq![1], xa(seq![0], false)),
                 xn(VInstr::Return, seq![], xa(seq![0], false)),
             ]),
             xb(seq![0, 1], None, seq![
@@ -114,10 +114,12 @@ pub proof fn ex_probe_ok()
             if b == 0 && n == 0 {
                 assert(v_clause_ok(p, seq![], 0, 4, 0));
                 assert(p.blocks[1].sig.caps =~= seq![].push(0nat));
+                assert(v_remove_moves(nd.ann.lin, seq![]) =~= nd.ann.lin);
                 assert(v_post(p, blk.sig, nd.ann, nd.instr).env =~= seq![]);
             } else if b == 1 && n == 0 {
                 assert(v_clause_ok(p, seq![0nat], 1, 3, 0));
                 assert(p.blocks[2].sig.caps =~= seq![0nat].push(1nat));
+                assert(v_remove_moves(nd.ann.lin, seq![]) =~= nd.ann.lin);
                 assert(v_post(p, blk.sig, nd.ann, nd.instr).env =~= seq![0nat]);
             }
         }

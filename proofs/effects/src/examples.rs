@@ -45,7 +45,7 @@ pub open spec fn CLAUSE() -> BlockId {
 
 /// `handle E { op => CLAUSE } in BODY`
 pub open spec fn handle_E() -> Instr {
-    Instr::Handle { eff: E(), clauses: seq![CLAUSE()], body: BODY() }
+    Instr::Handle { eff: E(), clauses: seq![CLAUSE()], body: BODY(), moves: seq![] }
 }
 
 /// A program with one effect `E` (one operation of mode `m`), a main block,
@@ -312,7 +312,7 @@ pub proof fn lemma_steps_0_3(prog: Prog, m: Mode, main_code: Seq<Instr>, rets: S
 {
     assert(init(prog) == s0());
     // handle
-    let d1 = do_handle(prog, s0(), E(), seq![CLAUSE()], BODY());
+    let d1 = do_handle(prog, s0(), E(), seq![CLAUSE()], BODY(), seq![]);
     assert(handle_rets(prog, seq![0], BODY()) =~= Seq::<HId>::empty());
     assert(d1.stack =~= s1().stack);
     assert(d1.hinfo =~= s1().hinfo);
@@ -686,7 +686,7 @@ pub proof fn example_escape_is_error()
         err_unhandled(p_escape(), t3()),
 {
     let prog = p_escape();
-    let d1 = do_handle(prog, s0(), E(), seq![CLAUSE()], BODY());
+    let d1 = do_handle(prog, s0(), E(), seq![CLAUSE()], BODY(), seq![]);
     assert(handle_rets(prog, seq![0], BODY()) =~= seq![0nat]);
     assert(d1.stack =~= t1().stack);
     assert(d1.hinfo =~= t1().hinfo);
@@ -848,11 +848,11 @@ pub open spec fn p_lex() -> Prog {
         blocks: map![
             MAIN() => Block {
                 sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![] },
-                code: seq![Instr::Handle { eff: E(), clauses: seq![LCA()], body: LBA() }, Instr::Return],
+                code: seq![Instr::Handle { eff: E(), clauses: seq![LCA()], body: LBA(), moves: seq![] }, Instr::Return],
             },
             LBA() => Block {
                 sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![] },
-                code: seq![Instr::Handle { eff: E(), clauses: seq![LCB()], body: LBB() }, Instr::Return],
+                code: seq![Instr::Handle { eff: E(), clauses: seq![LCB()], body: LBB(), moves: seq![] }, Instr::Return],
             },
             LBB() => Block {
                 sig: Sig { caps: seq![E(), E()], rets: seq![], kmode: None, lins: seq![] },
@@ -1014,13 +1014,13 @@ pub proof fn example_lexical()
     example_lex_checks();
     assert(init(prog) == l0());
     // handle (outer)
-    let d1 = do_handle(prog, l0(), E(), seq![LCA()], LBA());
+    let d1 = do_handle(prog, l0(), E(), seq![LCA()], LBA(), seq![]);
     assert(handle_rets(prog, seq![0], LBA()) =~= Seq::<HId>::empty());
     assert(d1.stack =~= l1().stack);
     assert(d1.hinfo =~= l1().hinfo);
     assert(step_handle(prog, l0(), l1()));
     // handle (inner)
-    let d2 = do_handle(prog, l1(), E(), seq![LCB()], LBB());
+    let d2 = do_handle(prog, l1(), E(), seq![LCB()], LBB(), seq![]);
     assert(handle_rets(prog, seq![0, 1], LBB()) =~= Seq::<HId>::empty());
     assert(seq![0nat].push(1) =~= seq![0nat, 1]);
     assert(d2.stack =~= l2().stack);
@@ -1190,7 +1190,7 @@ pub proof fn example_multi_ok()
     let prog = p_multi_ok();
     example_multi_ok_checks();
     assert(init(prog) == s0());
-    let d1 = do_handle(prog, s0(), E(), seq![CLAUSE()], BODY());
+    let d1 = do_handle(prog, s0(), E(), seq![CLAUSE()], BODY(), seq![]);
     assert(handle_rets(prog, seq![0], BODY()) =~= Seq::<HId>::empty());
     assert(d1.stack =~= s1().stack);
     assert(d1.hinfo =~= s1().hinfo);
