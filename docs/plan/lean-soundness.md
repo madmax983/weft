@@ -1,0 +1,251 @@
+# Track M: language soundness in Lean 4
+
+Status: plan for ADR 0017 (proposed). Date: 2026-12-05. Base: `main` at `6906cdb`.
+
+Read with: `docs/adr/0017-lean-language-soundness.md`, `docs/ir.md` (sections 3, 4, 8
+and 9), `proofs/README.md` and `proofs/link/README.md`.
+
+## 1. The question
+
+Track P proves "the checker enforces the rules of the Verus models". Track M proves
+"the rules make a Weft program safe": a program that the checker accepts cannot reach
+an undefined state of the real dynamic semantics. ADR 0017 gives the reasons for Lean
+and the three gaps (G-compose, G-values, G-adequacy).
+
+## 2. The chain of trust
+
+```mermaid
+flowchart TB
+    SRC["Weft source"] -->|"parse, typeck, build (tested: gate, engine differential)"| IR["Core IR"]
+    IR -->|"fact generator (Track P: verified kernel, L2-IR, L4, L5; rest tested)"| F["Facts"]
+    F -->|"weft-check = spec (agreement tests; Verus link for the exec core)"| OK["No violation"]
+
+    subgraph TrackM["Track M (Lean 4)"]
+        LIR["IR in Lean (from weft ir --json)"]
+        SEM["Executable machine semantics"]
+        GEN["Spec rules, generated from spec/weft.dl"]
+        FO["FactsOf ir facts"]
+        TY["Typing of values (typeck rules)"]
+        SAFE["M-SAFE: no reachable UB state"]
+        LIR --> SEM
+        GEN --> SAFE
+        FO --> SAFE
+        TY --> SAFE
+        SEM --> SAFE
+    end
+
+    IR -.->|"same program"| LIR
+    F -.->|"decided on the corpus"| FO
+    SEM -.->|"differential test"| INTERP["weft-interp (the dynamic semantics)"]
+    SAFE -.->|"simulation proofs"| VM["Verus models: B1, B1m, B3, B4+, effects"]
+```
+
+Solid arrows are the pipeline. Dotted arrows are the ties that keep Track M in step
+with the code.
+
+After Track M, gate 1a reads: if the checker accepts the facts of a program, and the
+facts describe its IR (`FactsOf`), then no run of the IR reaches UB. The parts that
+stay only tested are the lowering (source to IR) and the glue that
+`proofs/link/README.md` lists. Stage M-ELAB (section 7) is the option for the lowering.
+
+## 3. What "go wrong" means
+
+A state of the Lean machine is UB when the next step needs one of these and it does not
+hold. Each one is a named predicate, as `error` is in `proofs/effects`.
+
+| Predicate | Meaning | Rule today |
+| --- | --- | --- |
+| `ub_dangling` | a read, write or borrow through a reference whose allocation is gone or whose stamp changed | B1 to B3, W0301, W0312, W0204 |
+| `ub_type` | an operand has a value of the wrong shape (an integer for a struct, a missing variant payload, a call of a non-closure) | typeck (W0102 to W0120) |
+| `ub_uninit` | a read of a cell with no value, or of a moved place | V4 to V6, W0302, W0304 |
+| `ub_unhandled` | a perform with no live handler for its capability | E1, E4, W0702, W0313 |
+| `ub_kont` | a second resume of a `once` continuation, or a resume in a `fail` clause | E2, E5, W0501, W0504 |
+| `ub_linear` | a linear value that is dropped, consumed twice, or aborted not exactly once | E3, W0601, W0602 |
+| `ub_race` | two tasks touch overlapping groups and one of them writes | B4+, W0401, W0403, W0405 |
+| `ub_immovable` | a `!Move` value moves after it is pinned | W0604 (ADR 0007) |
+| `ub_rc` | a `Weak` upgrade or an `Rc` access that breaks the count invariant | RCTYPE |
+
+These are not UB (allowed stops): a panic, an `assert` failure, an integer overflow
+check, a bounds check, a deadlock that the scheduler reports, a run that does not stop,
+and the fault of a perform through a capability whose handler has ended (DEADCAP, a
+defined run-time fault by decision of 2026-11-28).
+
+**M-SAFE.** For each program `p`, facts `f` and start state `s0`: if `wf p` (V1 to V21),
+`typed p`, `FactsOf p f` and `violations f = ∅`, then each state that `s0` reaches is
+final, can step, or is an allowed stop. No reachable state is UB.
+
+## 4. Design
+
+### 4.1 Directory
+
+```text
+proofs/lean/
+  lakefile.lean, lean-toolchain     the pinned toolchain (stage M0)
+  Weft/IR/          Syntax.lean, Json.lean, Wf.lean (V1 to V21, decidable)
+  Weft/Sem/         Value.lean, Heap.lean, Machine.lean, Unwind.lean, Sched.lean, Ub.lean
+  Weft/Spec/        Gen.lean (generated), Datalog.lean (evaluator and its proof)
+  Weft/Facts/       FactsOf.lean (templates of docs/ir.md 6)
+  Weft/Typing/      Ty.lean, Values.lean, State.lean (typing of machine states)
+  Weft/Safety/      Seq.lean, Borrow.lean, Linear.lean, Effects.lean, Tasks.lean, Main.lean
+  Weft/Models/      B1.lean, B1m.lean, B3.lean, B4.lean, Eff.lean, Sim*.lean
+  Weft/Examples/    vacuity guards
+  tools/            spec2lean (Rust bin in crates/weft-check or a script), diff runner
+  mutations/        the mutation table and run.sh (ADR 0008 form)
+  MODELS.md         Lean definition to Verus definition, one row each
+  README.md         theorems, status, gaps
+```
+
+No Mathlib unless a stage needs it: it makes CI slow. Batteries is enough for the
+first stages. Stage M0 decides and records the choice.
+
+### 4.2 The semantics follows the interpreter, not the models
+
+The Lean machine is a small-step machine over the IR, with the state of `docs/ir.md` 8:
+a stack of frames (one body each), cells, a heap with allocation stamps (as the B1
+`DState`), handler instances, continuations (frames, `multi`, `used`), the pending list
+of the unwinder, and the task pool with a scheduler that takes its choices from a seed.
+It is executable (`partial def run` with fuel), so it runs on the corpus. The proofs use
+the step relation; a lemma shows that `run` follows the relation.
+
+The differential test (`proofs/lean/tools/diff`) runs each corpus program that `weft run`
+or `weft test` runs, with the same seed, on the two machines, and compares the printed
+output, the result, the fault kind and the order of the `on abort` runs. The interpreter
+compiles the IR to stack code (`docs/ir.md` 8.1), so the test compares what a run can
+observe, not each step.
+
+### 4.3 The static side: three parts
+
+1. **The generated spec.** `spec2lean` reads `spec/weft.dl` and writes one
+   `inductive` for each derived relation, one constructor for each rule, and the strata
+   for the negation (`!same_one`). Input relations become fields of a `Facts` structure.
+   The output is committed; CI regenerates it and fails on a difference.
+2. **`FactsOf p f`.** The templates of `docs/ir.md` 6 as a relation. The Verus kernel
+   (`crates/weft-verified/src/factgen.rs`) states the same templates as `spec_*`
+   functions; `MODELS.md` maps each one. The relation is decidable for a finite
+   program, so a Lean executable checks it on the facts that `weft facts` prints for the
+   corpus.
+3. **`typed p`.** The value types of `docs/ir.md` 2.3: each local has a type, each rvalue
+   and operand has the type of its destination, a `Switch` on a discriminant covers the
+   variants, a generic call is at an instance (generics are instantiated at the call
+   site, decision of 2026-11-28). The IR carries the final types, so this is a check, not
+   inference.
+
+### 4.4 The proof method
+
+A typing of machine states `⊢ s : Σ`, where `Σ` is the abstract state of the checker at
+each frame (the annotation of the facts at the pc). This is the `inv(s, ss)` of the B1
+model, lifted to all parts of the state:
+
+- heap typing: each allocation has a type and a group; each reference value has a group
+  that the facts give its holder (`points_into`) and a live stamp;
+- frame typing: each cell has its local type or is empty, as the init analysis says;
+- effects typing: the handler and continuation invariant of `proofs/effects`
+  (`inv_b`, `own.rs`), with linear ownership;
+- task typing: the footprints of running tasks are separated (B4+).
+
+Preservation: `⊢ s : Σ` and `s → s'` give `⊢ s' : Σ'`. Progress: `⊢ s : Σ` gives
+final, a step, or an allowed stop. Each part gets its own lemmas; a stage proves one
+part and leaves the rest as fields of an invariant that later stages fill.
+
+### 4.5 Keeping the two models in step
+
+| Tie | How | When it fails |
+| --- | --- | --- |
+| Lean machine vs interpreter | the differential test on the corpus, in CI | a change of `weft-interp` or `docs/ir.md` 8 |
+| Lean spec vs `spec/weft.dl` | generated, CI regenerates | a rule change (ADR 0002 gets item 10) |
+| Lean evaluator vs `weft-check` | the three checkers on the corpus facts | a checker bug or a generator bug |
+| `FactsOf` vs the fact generator | the decision procedure on the facts of the corpus | a factgen change that leaves the templates |
+| Lean models vs Verus models | `MODELS.md`, the simulation proofs, and the Verus vacuity examples exported as JSON and run on both | a change of a Verus model |
+| IR syntax | `weft ir --json` and a JSON schema test in Rust and in Lean | a change of `docs/ir.md` 3 |
+
+## 5. Stages
+
+Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.
+For Lean: no `sorry`, `admit`, new `axiom`, or `native_decide` in a proof; the axiom check
+passes; each theorem has vacuity guards and mutation rows.
+
+| Id | Title | Work | Exit | Size |
+| --- | --- | --- | --- | --- |
+| M0 | Lake project and CI | `proofs/lean`, pinned toolchain, Batteries, CI job with cache, `axioms.sh` (`#print axioms` on each main theorem), mutation `run.sh`. `verify-all.sh` runs `lake build`. | CI green; a mutation row that adds `sorry` fails the check | 1 PR |
+| M1 | IR in Lean | `weft ir --json` (Rust, with tests); `Weft/IR/Syntax.lean`, the JSON reader, `Wf.lean` (V1 to V21 as decidable props). | each corpus IR reads in Lean and `Wf` agrees with `weft_ir::verify` | 2 PRs |
+| M2 | The machine | `Weft/Sem`: values, heap with stamps, frames, cleanup chains and the unwinder, handlers and continuations, the scheduler with a seed; `Ub.lean` with the predicates of section 3. The differential runner. | the differential test passes on the corpus that `weft run`/`weft test` runs; each UB predicate has a program that reaches it | 3 to 4 PRs (sequential, effects, tasks) |
+| M3 | The generated spec and the evaluator | `spec2lean`; `Gen.lean`; `Datalog.lean` with the proof that the evaluator computes the stratified model. Item 10 in the rule-change list of `CLAUDE.md` and ADR 0002. | CI regenerates with no difference; the three checkers agree on the corpus facts | 2 PRs |
+| M4 | `FactsOf` and `typed` | the templates of `docs/ir.md` 6 as a relation with a decision procedure; the value typing. | each corpus program that `weft check` accepts meets both; a dropped fact on each program is found | 2 to 3 PRs |
+| M5 | Sequential safety, no references | values, aggregates, `match`, calls of items, cells, init: progress and preservation; `ub_type` and `ub_uninit` excluded. | theorem for the fragment; vacuity guards; mutation rows | 2 PRs |
+| M6 | References and groups | places, projections, groups, invalidation (rule 3), joins, the reference typing of the heap; `ub_dangling` excluded. Simulation to B1, B1m and B3 (`Weft/Models`). | theorem for the fragment with references; simulations proved | 3 to 4 PRs |
+| M7 | Closures and function values | captures (`ByRef`, `ByMove`, `Kept`), environments, dispatch (V20), calls of values; B2. | the M6 theorem with closures | 2 PRs |
+| M8 | Linear values and the unwinder | `Consume`, `on abort`, cleanup chains, `UnwindValue`, the order of the unwinder; `ub_linear` (E3) excluded. | theorem with linear values | 2 PRs |
+| M9 | Effects and handlers | capabilities, `Handle`, `Perform`, `Resume`, `once`/`multi`/`fail`, `multi` copies of frames that hold references, cancel; `ub_unhandled` and `ub_kont` excluded. Simulation to the effects model; E1 to E5 as corollaries. | theorem with effects; simulation proved | 3 to 4 PRs |
+| M10 | Tasks | `Scope`, `Spawn`, `Join`, `Detach`, `Fork`, `sim.run`, `with_timeout`, the scheduler; `ub_race` excluded. Simulation to B4+. Decision point: if the syntactic proof of separation is too large, ask Mark about a semantic (logical relation) proof for this part. | theorem with tasks | 3 PRs |
+| M11 | The rest of the language | `Rc`, `Box`, `Weak`, `!Move` values, generics at their instances, iterators, `Bounds`; `ub_rc` and `ub_immovable` excluded. | theorem for all IR forms | 2 to 3 PRs |
+| M12 | M-SAFE | the composed theorem of section 3; `proofs/README.md`, `README.md` (gate 1a), ADR 0017 accepted. | `#print axioms` clean; the gap list of the README updated | 1 PR |
+
+Total: 13 stages, about 28 to 36 PRs, and (from the size of the Verus models) about
+15 000 to 25 000 lines of Lean.
+
+```mermaid
+flowchart LR
+    M0 --> M1 --> M2
+    M1 --> M3 --> M4
+    M2 --> M5
+    M4 --> M5 --> M6 --> M7 --> M8 --> M9 --> M10 --> M11 --> M12
+    M6 -. "simulations" .-> VB["Verus B models"]
+    M9 -. "simulation" .-> VE["Verus effects model"]
+```
+
+M2 and M3/M4 can run in parallel. From M5 on, each stage extends the invariant of the
+one before, so they are in order. Inside a stage, the simulations and the vacuity
+examples can run next to the main proof.
+
+## 6. Effort and risk
+
+The estimate uses the pace of Track P (about 30 merged PRs from 2026-12-04 to
+2026-12-05, with up to 20 workers). Lean metatheory is slower per line than Verus glue,
+and the stages after M5 are in order, so parallel work helps less.
+
+| Part | Estimate | Risk |
+| --- | --- | --- |
+| M0 to M4 (tools, semantics, spec, facts) | 1 to 2 weeks | low: mostly engineering; the differential test will find interpreter edge cases that need a decision |
+| M5 to M8 (sequential, references, closures, linear) | 2 to 3 weeks | medium: the B models give the proof shape |
+| M9 (effects) | 1 to 2 weeks | high: `multi` copies of frames that hold borrows and linear values are where review rounds found most bugs; the proof can find real holes |
+| M10 (tasks) | 1 to 2 weeks | high: the possible switch to a semantic proof |
+| M11 and M12 | 1 week | medium |
+
+Total: about 6 to 10 weeks of calendar time. This is an estimate with no precedent in
+this repository. We will check it at the end of M5 and correct it.
+
+Expected yield: M2 and M4 will find disagreements between the interpreter, the facts and
+the spec before any proof runs. M6 to M11 can find soundness holes that the Verus models
+cannot show because each model sees only one part. Each hole becomes a GitHub issue with
+a repro program, as in Track P.
+
+## 7. Where it slots in the roadmap
+
+```mermaid
+flowchart LR
+    R["Phase R (done 2026-12-04)"] --> P["Track P: implementation links (now)"]
+    P --> M["Track M: language soundness (Lean)"]
+    P --> N["Phase 2: native compiler"]
+    M -. "reference semantics for compiler differential tests" .-> N
+    N --> G["Phase 3: GC tier"]
+    M --> E["Later: M-ELAB (lowering), Rust interop boundary"]
+```
+
+- Track M starts when the open links of Track P close (the gaps of
+  `proofs/link/README.md` and the open branches of Track P). M0 to M2 touch no Rust code
+  except `weft ir --json`, so a free worker can start them earlier with no conflict.
+- Phase 2 does not wait for Track M. When both run, the Lean machine is a second
+  reference for the compiler tests.
+- **M-ELAB (later).** The lowering from the typed tree to the IR. Two options: a proof
+  over a Lean model of the THIR, or translation validation per program (a Lean check that
+  the IR of a program is a lowering of its THIR). We choose when M12 is done.
+- **Rust interop (later).** The `rust!{...}` blocks of the future ideas list need a
+  boundary contract. M-SAFE gives the statement that the contract must keep.
+
+## 8. Open questions for Mark
+
+1. Start M0 to M2 now with a free worker, or wait until Track P is done? (The plan says
+   wait; the early start has no conflict.)
+2. The DEADCAP fault and a deadlock are allowed stops in section 3. Should a deadlock
+   be UB instead (a progress theorem for the scheduler)? That makes M10 larger.
+3. Mathlib: allow it if a stage needs it (slower CI), or keep to Batteries?
