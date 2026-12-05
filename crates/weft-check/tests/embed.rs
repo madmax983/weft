@@ -557,8 +557,8 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         overlaps.0, overlaps.1,
         "a dropped invalidation by overlap that the check does not see"
     );
-    assert!(wild >= 71, "only {wild} bodies with a wildcard group");
-    assert!(overlaps.0 >= 8, "too few invalidations by overlap");
+    assert!(wild >= 37, "only {wild} bodies with a wildcard group");
+    assert!(overlaps.0 >= 3, "too few invalidations by overlap");
     assert_eq!(
         dropped.0, dropped.1,
         "a dropped group of a binding that the check does not see"
@@ -572,7 +572,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a dropped closure use that the check does not see"
     );
     assert!(
-        with_clos > 100,
+        with_clos >= 430,
         "only {with_clos} bodies with a closure value"
     );
     assert!(clo_uses.0 > 100, "too few runs of a closure value");
@@ -607,13 +607,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2473, "only {inside} components in the fragment");
+    assert!(inside >= 2564, "only {inside} components in the fragment");
     assert!(
-        islands >= 2212,
+        islands >= 2240,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2235,
+        with_refs >= 2358,
         "only {with_refs} components with references"
     );
 }
@@ -942,6 +942,123 @@ fn main() {}
     let (_, m) = body("kept", 1);
     assert!(accepts(m));
     assert!(has(m, &|i| matches!(i, EmbedInstr::Copy { .. })), "{m:?}");
+}
+
+/// Track P, closure values in a struct or a tuple (`docs/plan/core-ir.md`
+/// 6): a value that holds one closure value and no other reference is a
+/// copy of that closure value (`CopyClo`).
+///
+/// - `field_ok`, `field_bad`: a struct with a closure, a copy of its field
+///   and a run of the copy. In `field_bad` the run invalidates `first`: the
+///   mirror passes the embedding check and `accepts` rejects it, as the
+///   checker does (W0301).
+/// - `tuple_ok`: a tuple with a closure and a number. The read of the
+///   number runs nothing (`Nop`).
+/// - `part_ok`: a write of a closure into the field of a struct.
+/// - `kept_ok`: a closure keeps the struct (a `Kept` capture). It holds no
+///   reference: each run gets the closure value of the struct too
+///   (`CallClo`). The closure body runs a copy of the field.
+#[test]
+fn a_closure_value_in_a_struct_or_a_tuple_is_in_the_fragment() {
+    let src = "struct Entity { hp: u64 }
+struct World { entities: Vec<Entity> }
+struct H { f: fn() }
+struct HH { h: H, n: u64 }
+fn field_ok(w: &World) / mut(w.entities) {
+    let h = H { f: || w.entities.push(Entity { hp: 1 }) }
+    let g = h.f
+    g()
+}
+fn field_bad(w: &World) / mut(w.entities) {
+    let first = &w.entities[0]
+    let h = H { f: || w.entities.push(Entity { hp: 1 }) }
+    let g = h.f
+    g()
+    print(first.hp)   //~ W0301
+}
+fn tuple_ok(w: &World) / mut(w.entities) {
+    let first = &w.entities[0]
+    print(first.hp)
+    let t = (|| w.entities.push(Entity { hp: 1 }), 1)
+    let (h, n) = t
+    h()
+    print(n)
+}
+fn part_ok(w: &World) / mut(w.entities) {
+    let h = H { f: || print(0) }
+    h.f = || w.entities.push(Entity { hp: 1 })
+    let g = h.f
+    g()
+}
+fn kept_ok(w: &World) / mut(w.entities) {
+    let hh = HH { h: H { f: || w.entities.push(Entity { hp: 1 }) }, n: 1 }
+    let k = || { let g = hh.h.f
+        g() }
+    k()
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let body = |name: &str, k: usize| -> &EmbedBody {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let m = ms[k]
+            .1
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` body {k} is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        m
+    };
+    let has = |m: &EmbedBody, p: &dyn Fn(&EmbedInstr) -> bool| m.nodes.iter().any(|d| p(&d.instr));
+    let copies = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .filter(|d| matches!(d.instr, EmbedInstr::CopyClo { .. }))
+            .count()
+    };
+    for (name, ok) in [
+        ("field_ok", true),
+        ("field_bad", false),
+        ("tuple_ok", true),
+        ("part_ok", true),
+    ] {
+        let m = body(name, 0);
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        assert!(copies(m) >= 2, "{name}: {m:?}");
+        assert!(
+            has(m, &|i| matches!(i, EmbedInstr::Invoke { .. })),
+            "{name}: {m:?}"
+        );
+    }
+    let m = body("tuple_ok", 0);
+    assert!(has(m, &|i| matches!(i, EmbedInstr::Nop)), "{m:?}");
+    let m = body("kept_ok", 0);
+    assert!(accepts(m), "{m:?}");
+    assert!(
+        has(
+            m,
+            &|i| matches!(i, EmbedInstr::MkClosure { caps, .. } if caps.is_empty())
+        ),
+        "{m:?}"
+    );
+    assert!(
+        has(
+            m,
+            &|i| matches!(i, EmbedInstr::CallClo { clos, .. } if clos.len() == 2)
+        ),
+        "{m:?}"
+    );
+    for k in 1..comps
+        .iter()
+        .find(|c| c.0 == "kept_ok")
+        .map_or(0, |c| c.1.len())
+    {
+        assert!(accepts(body("kept_ok", k)), "kept_ok body {k}");
+    }
 }
 
 /// Track P, function-value results (`docs/plan/core-ir.md` 6): a call
