@@ -48,6 +48,14 @@ pub struct Program {
     /// `docs/ir.md` 6.1). The block of the call now goes to the copy.
     /// Only a program with the copies of the fact generator has them.
     pub copied_calls: Vec<CopiedCall>,
+    /// The first body that the copies of the fact generator added: the
+    /// bodies from this index on are copies (`None`: a program of the
+    /// builder, with no copies). A copy of a callee body is lowered again in
+    /// the capability environment of its call, so a perform through the row
+    /// there can be a perform through a capability. The machine stops at a
+    /// perform through a capability whose handler is not on the stack only
+    /// outside these bodies (plan stage DEADCAP, ADR 0017).
+    pub first_copy: Option<u32>,
 }
 
 /// A call that got a copy of the callee body (issue #166, `docs/ir.md` 6.1): a

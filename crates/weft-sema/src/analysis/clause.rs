@@ -2127,7 +2127,7 @@ thread_local! {
     /// found no escape (stage R0g): `crate::factgen::emit` needs a W0313 of
     /// each handler (or a W0314 with the flag: the run can be on another
     /// task).
-    static PENDING: std::cell::RefCell<Vec<(HandlerId, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PENDING: std::cell::RefCell<Vec<(HandlerId, bool, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The emit of the body whose notes [`NoteLog`] gives to it: a body has
@@ -2137,8 +2137,9 @@ thread_local! {
 pub enum Noted {
     /// A construct with no full facts ([`note_pending`]): its reason.
     Construct(String),
-    /// A run outside a handler ([`note_pending_escape`]).
-    Escape(HandlerId),
+    /// A run outside a handler ([`note_pending_escape`]), and true if the
+    /// perform is in a copy of the fact generator ([`in_copy`]).
+    Escape(HandlerId, bool),
 }
 
 /// The notes of a [`NoteLog`]: each note with the entry body of the emit
@@ -2219,20 +2220,45 @@ fn log_note(n: Noted) {
 }
 
 /// Notes a run outside handler `h` (stage R0g, [`take_pending_escapes`]).
-/// With `task`, a W0314 rejects the program too.
-pub fn note_pending_escape(h: HandlerId, task: bool) {
-    log_note(Noted::Escape(h));
+///
+/// With `task`, a W0314 rejects the program too. `copy` is true if the
+/// perform is in a copy of the fact generator ([`in_copy`]): there the
+/// machine does not stop at it (plan stage DEADCAP).
+pub fn note_pending_escape(h: HandlerId, task: bool, copy: bool) {
+    log_note(Noted::Escape(h, copy));
     PENDING.with(|p| {
         let mut p = p.borrow_mut();
-        if !p.contains(&(h, task)) {
-            p.push((h, task));
+        if !p.contains(&(h, task, copy)) {
+            p.push((h, task, copy));
         }
     });
+}
+
+/// True if body `b` of program `p` is a body of a copy of the fact
+/// generator (`weft_ir::Program::first_copy`).
+///
+/// The machine stops at a
+/// perform through a capability whose handler is not on the stack only
+/// outside such a body (plan stage DEADCAP, ADR 0017).
+pub fn in_copy(p: &weft_ir::Program, b: BodyId) -> bool {
+    p.first_copy.is_some_and(|f| b.0 >= f)
 }
 
 /// The handlers of [`note_pending_escape`] since the last call, which
 /// clears them.
 pub fn take_pending_escapes() -> Vec<(HandlerId, bool)> {
+    let mut out: Vec<(HandlerId, bool)> = Vec::new();
+    for (h, task, _) in take_pending_escapes_copy() {
+        if !out.contains(&(h, task)) {
+            out.push((h, task));
+        }
+    }
+    out
+}
+
+/// The notes of [`note_pending_escape`] since the last call, with the flag
+/// of a perform in a copy, which clears them.
+pub fn take_pending_escapes_copy() -> Vec<(HandlerId, bool, bool)> {
     PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 

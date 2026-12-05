@@ -7321,7 +7321,14 @@ fn finish_inst(mut inst: Inst<'_>, orig: &Program, built: &Built) -> Option<Inst
     }
     let unrun = inst.p.unrun.len();
     let mut out = built.clone();
+    // The bodies of the copies come after the bodies of `built` (a program
+    // with copies already keeps its first copy).
+    let first = built
+        .program
+        .first_copy
+        .unwrap_or_else(|| u32::try_from(built.program.bodies.len()).unwrap_or(u32::MAX));
     out.program = inst.p;
+    out.program.first_copy = Some(first);
     out.tys = inst.tys;
     Some(Instantiated {
         built: out,

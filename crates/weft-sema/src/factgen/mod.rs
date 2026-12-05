@@ -3497,8 +3497,16 @@ pub struct Component {
 ///
 /// Returns [`Unsupported`] for the first body that the fact generator does
 /// not support (the program is not in scope).
+///
+/// A run outside the handler of a capability of a user effect
+/// (`clause::note_pending_escape`) does not make the facts less than full: a
+/// perform through such a capability whose handler is not on the stack of
+/// the task stops the run (plan stage DEADCAP, ADR 0017), and the facts go
+/// on after the run node. So they have
+/// more paths than the run. The verdict of such a program needs a W0313 or
+/// a W0314 of the handler (stage R0g, [`emit_each`]).
 pub fn components(a: &Analysis, built: &Built) -> Result<Vec<Component>, Unsupported> {
-    components_with(a, built, true)
+    components_with(a, built, true, true)
 }
 
 /// The program that the `ir` pipeline checks first (issue #175).
@@ -3518,7 +3526,7 @@ pub fn site_view(a: &Analysis, built: Built) -> Built {
             ..built.clone()
         };
         let view = site_copies(a, split);
-        let full = components_with(a, &view, true).is_ok();
+        let full = components_with(a, &view, true, false).is_ok();
         let _ = crate::analysis::clause::take_pending();
         let _ = crate::analysis::clause::take_z1_sink();
         if full {
@@ -3536,7 +3544,7 @@ fn site_copies(a: &Analysis, built: Built) -> Built {
     let Some(inst) = instantiate::instantiate_sites(&built, closures) else {
         return built;
     };
-    let res = components_with(a, &inst.built, true);
+    let res = components_with(a, &inst.built, true, false);
     if std::env::var_os("WEFT_INST_DEBUG").is_some() {
         if let Err(u) = &res {
             eprintln!("site view: not full: {u}");
@@ -3564,15 +3572,38 @@ fn closed_fns(a: &Analysis, built: &Built) -> std::collections::BTreeSet<weft_ir
         .collect()
 }
 
+/// True if a run outside handler `h` of `built` keeps its facts from being
+/// full: the handler handles a standard effect, or the perform is in a copy
+/// of the fact generator (`copy`, `clause::in_copy`). Then a perform
+/// through the capability of `h` when its mark is not on the stack of the
+/// task goes to the other handlers of the frame or to the runtime. Else
+/// the run stops there (plan stage DEADCAP, ADR 0017).
+fn escape_not_full(a: &Analysis, built: &Built, h: weft_ir::HandlerId, copy: bool) -> bool {
+    copy || built
+        .program
+        .handlers
+        .get(h.index())
+        .and_then(|d| a.program.effects.get(d.effect.index()))
+        .is_none_or(|e| e.is_std)
+}
+
 /// The components of [`components`]. With `first` (the program of the
 /// builder) a program whose only notes are the markers of the self form of
 /// plan stage R0z C10 is in scope, as in [`run`] (R-SELF-ALONE,
 /// `clause::alone`); the copies of a callee or of a continuation take the
 /// notes of main.
+///
+/// With `escapes_full`, a run outside the handler of a capability of a user
+/// effect does not refuse the program ([`components`]). The choice of a view of the program
+/// ([`site_view`], the copies of [`components_built`]) refuses it, as
+/// before plan stage DEADCAP: so the checker keeps its view. A perform in a
+/// copy of the fact generator, or a handler of a standard effect, refuses
+/// it in each case ([`escape_not_full`]).
 fn components_with(
     a: &Analysis,
     built: &Built,
     first: bool,
+    escapes_full: bool,
 ) -> Result<Vec<Component>, Unsupported> {
     let _ = crate::analysis::clause::take_pending();
     let _ = crate::analysis::clause::take_pending_escapes();
@@ -3586,13 +3617,16 @@ fn components_with(
     } else {
         crate::analysis::clause::main_list(raw)
     };
-    let escapes = crate::analysis::clause::take_pending_escapes();
+    let escapes = crate::analysis::clause::take_pending_escapes_copy();
     let _ = crate::analysis::clause::take_kept();
     let out = out?;
     if let Some(u) = pending.into_iter().next() {
         return Err(u);
     }
-    if !escapes.is_empty() {
+    if escapes
+        .iter()
+        .any(|&(h, _, copy)| !escapes_full || escape_not_full(a, built, h, copy))
+    {
         return Err(Unsupported {
             group: Group::D,
             reason: CAP_LEAVES.to_string(),
@@ -3642,7 +3676,7 @@ pub fn components_built(
                 .weak_ok
                 .then(crate::analysis::transfer::WeakRowOps::enter);
             let _covered = crate::analysis::clause::KontCovered::enter(covered);
-            components_with(a, &inst.built, false)
+            components_with(a, &inst.built, false, false)
         };
         return match second {
             Ok(x) => (inst.built, Ok(x)),
@@ -3665,11 +3699,14 @@ pub fn components_built(
         }
         return (built, first);
     };
+    // A run outside the handler of a capability of a user effect, whose
+    // perform is not in a copy, does not refuse the copies: `run` takes them
+    // when the W0313 is reported (plan stage DEADCAP).
     let second = {
         let _weak = inst
             .weak_ok
             .then(crate::analysis::transfer::WeakRowOps::enter);
-        components_with(a, &inst.built, false)
+        components_with(a, &inst.built, false, true)
     };
     // The part view (plan stage R0z Z6 Part C), as `run` takes it: before
     // the view of the closure runs.
@@ -3687,7 +3724,7 @@ pub fn components_built(
         if let Some(w) = weak_inst(&built) {
             let third = {
                 let _weak = w.weak_ok.then(crate::analysis::transfer::WeakRowOps::enter);
-                components(a, &w.built)
+                components_with(a, &w.built, true, false)
             };
             if third.is_ok() {
                 return (w.built, third);
@@ -3744,15 +3781,19 @@ pub struct Split {
 ///
 /// The emit of each component ([`emit_parts`], in the inference of the
 /// summaries and after it) notes its own constructs with no full facts
-/// (`clause::note_pending`) and its runs outside a handler
-/// (`clause::note_pending_escape`). A log gives each note to its component
+/// (`clause::note_pending`). A log gives each note to its component
 /// (`clause::NoteLog`). A component is outside if:
 ///
-/// - its emit noted a construct or a run outside a handler;
-/// - it has the `handle` of such a run;
+/// - its emit noted a construct;
 /// - it reaches such a component through a call, a function item as a
 ///   value or an `on abort` function (`reaching`): the summary of the
 ///   callee can be wrong.
+///
+/// A run outside the handler of a capability of a user effect
+/// (`clause::note_pending_escape`) keeps no component out: the run stops at
+/// the perform (plan stage DEADCAP, ADR 0017), and the facts go on after the
+/// run node. For a standard effect the component of the run and the
+/// component of the `handle` are outside, as for a construct.
 ///
 /// The other components have full facts: the facts of a component come from
 /// its own bodies and the summaries of its callees.
@@ -3760,8 +3801,8 @@ pub struct Split {
 /// `None` if [`components`] gives the program (all facts are full), if a
 /// body has no full facts for another reason (a body that the fact generator
 /// does not support), if a note comes from no emit of a component (it is a
-/// note of the whole program), if the handler of a run outside a handler
-/// has no component, or if a note is a marker of plan stage R0z C10, NREF
+/// note of the whole program), if the handler of a run outside the handler
+/// of a standard effect has no component, or if a note is a marker of plan stage R0z C10, NREF
 /// or RCODE-P3 (a marker is a note of main).
 pub fn components_split(a: &Analysis) -> Option<Split> {
     let built = site_view(a, irbuild::build(a));
@@ -3866,11 +3907,17 @@ fn split_of(a: &Analysis, built: &Built, weak: bool) -> Result<Option<SplitParts
         (comps, log.notes())
     };
     let raw = clause::take_pending_raw();
-    let escapes = clause::take_pending_escapes();
+    let escapes = clause::take_pending_escapes_copy();
     let _ = clause::take_kept();
     let components = comps?;
-    // A program with full facts: `components` gives it.
-    if clause::alone(raw).is_empty() && escapes.is_empty() {
+    // A program with full facts: `components` gives it. A run outside the
+    // handler of a capability of a user effect stops there (plan stage
+    // DEADCAP): the facts stay full ([`components`]).
+    if clause::alone(raw).is_empty()
+        && escapes
+            .iter()
+            .all(|&(h, _, copy)| !escape_not_full(a, built, h, copy))
+    {
         return Ok(None);
     }
     // The entry of the component of each body.
@@ -3894,7 +3941,12 @@ fn split_of(a: &Analysis, built: &Built, weak: bool) -> Result<Option<SplitParts
                 }
                 why.entry(i).or_insert(r);
             }
-            Noted::Escape(h) => {
+            // A run outside the handler of a capability of a user effect:
+            // the run stops at the perform (plan stage DEADCAP), and the
+            // facts go on after the run node, so they stay full. A standard
+            // effect keeps the other handlers of the frame and the runtime.
+            Noted::Escape(h, copy) if !escape_not_full(a, built, h, copy) => {}
+            Noted::Escape(h, _) => {
                 why.entry(i).or_insert_with(|| CAP_LEAVES.to_string());
                 // A handler with no known component: no component is sure.
                 let site = built.program.handlers.get(h.index()).map(|d| d.site);

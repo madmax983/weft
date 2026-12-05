@@ -131,13 +131,50 @@ impl super::Machine<'_, '_> {
         None
     }
 
+    /// Returns true if the mark of handler `id` is on the stack of the
+    /// current task. A perform through the capability of a handler whose
+    /// mark is not there stops the run (plan stage DEADCAP, ADR 0017): the
+    /// handled body of the handler ended, or the perform runs on another
+    /// task.
+    pub(crate) fn handler_on_stack(&self, id: u64) -> bool {
+        self.tasks.get(self.cur).is_some_and(|t| {
+            t.frames
+                .iter()
+                .any(|f| matches!(f, Frame::Handle(m) if m.id == id))
+        })
+    }
+
+    /// Returns true if `effect` is a standard effect: the runtime can serve
+    /// it (`root_op`).
+    pub(crate) fn is_std_effect(&self, effect: EffectId) -> bool {
+        self.rt
+            .prog
+            .effects
+            .get(effect.index())
+            .is_some_and(|e| e.is_std)
+    }
+
+    /// The message of the fault of a perform of `op` of `effect` through a
+    /// capability whose handler is not on the stack of the task
+    /// ([`Self::handler_on_stack`]).
+    pub(crate) fn dead_cap_message(&self, effect: EffectId, op: usize) -> String {
+        let e = self.rt.prog.effects.get(effect.index());
+        let ename = e.map_or("", |e| e.name.as_str());
+        let opname = e
+            .and_then(|e| e.ops.get(op))
+            .map_or("", |o| o.name.as_str());
+        format!(
+            "a capability left its handler: the handler of `{ename}.{opname}` is not on this task"
+        )
+    }
+
     /// Returns true if a perform of `op` of `effect` with the lexical
     /// handlers `henv` goes to handler `id`, the handler of the capability of
-    /// the perform (`docs/ir.md` 8.1). It is also true if the mark of handler
-    /// `id` is not on the stack of the task (the capability left its
-    /// handler, W0313), or if the handler has no clause for `op` (the
-    /// operation goes to an outer handler): then the machine finds a handler
-    /// as for a perform through the row.
+    /// the perform (`docs/ir.md` 8.1). It is also true if the handler has no
+    /// clause for `op` (the operation goes to an outer handler): then the
+    /// machine finds a handler as for a perform through the row. A mark of
+    /// `id` that is not on the stack of the task stops the run before this
+    /// check ([`Self::handler_on_stack`]); here it gives true.
     pub(crate) fn finds_handler_of_cap(
         &self,
         effect: EffectId,
