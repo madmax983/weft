@@ -47,4 +47,18 @@ private def smallRun : Option (Nat × Nat × Nat × Nat) := do
 #guard (smallRun.map (·.2.2.1)).getD 0 ≥ 4
 #guard (smallRun.map (·.2.2.2)) == some 0
 
+/-- The negation `x = -y` with `x` and `y` of the type of local `l` of body `f`, in a
+copy of `f` with one more local (5) of type `bool`. -/
+private def negOk (l : LocalId) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  let a ← bd.locals[1]?
+  let bd := { bd with locals := bd.locals.push { a with ty := 7 } }
+  return assignOk d.tys bd ⟨l, #[]⟩ (.Unary .Neg none (.Copy ⟨l, #[]⟩))
+
+-- A negation of an integer is typed; a negation of a bool is not (the machine has UB
+-- there).
+#guard negOk 1 == some true
+#guard negOk 5 == some false
+
 end Weft.Examples

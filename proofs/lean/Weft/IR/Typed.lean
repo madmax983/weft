@@ -333,7 +333,14 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
       | .Add | .Sub | .Mul | .Div | .Rem => ta
       | _ => constTy tys (.Bool true)
     same && fitsTy tys dest res
-  | .Unary .Neg _ a => fitsTy tys dest (operandTy tys bd a)
+  | .Unary .Neg _ a =>
+    -- The machine negates an integer only (`ub` on any other value).
+    let isInt := match operandTy tys bd a with
+      | some t => match (STy.unfold tys 64 t).map (·.1) with
+        | some (Ty.Int _) | some Ty.Never => true
+        | _ => false
+      | none => true
+    isInt && fitsTy tys dest (operandTy tys bd a)
   | .Unary .Not _ a =>
     let b := constTy tys (.Bool true)
     fitsTy tys dest b && fitsTy tys (operandTy tys bd a |>.map PTy.ty) b
