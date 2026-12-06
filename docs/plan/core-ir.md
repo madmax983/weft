@@ -12640,6 +12640,85 @@ wildcards; a result at each depth below a group with no anchor (a B1 `Ret` chang
 new instruction) would remove the entry condition of the new parameter.
 
 
+Chains, elements and copies that the mirror does not follow as built (track P,
+2026-12-06). After the two notes above, "no version fits the binding" kept 66 bodies out
+of the borrowing certificate on main, and "a result with no argument above it, with
+groups that the entry does not give" kept 11. The verified code, the models and the link
+do not change: `weft_sema::factgen::embed` gives these encodings with the existing
+instructions, and each new mirror goes through `embed_errors` and `accepts` as before.
+
+- **A chain of children.** A borrow through a reference into more than one child group
+  (`&(*s)[i].f[j]`, `&(*w).a[i].b[j].c`) is a chain of `Child` instructions:
+  `&(*t)[j]` with `t = &(*s)[i]`. For each label before the last one, a new node before
+  the borrow binds a new reference (`More::Chain`, `insert_before`). The new node uses
+  its source, so the facts of the mirror read it there. Nothing runs between the new
+  nodes and the borrow, so the new references are valid at the borrow. Each node that
+  can invalidate a new reference gets it in `gen` (`temp_gens`). The source must have one
+  group.
+- **The payload of a variant with one field.** The facts give no step to the field of
+  the payload of a variant with one field: the variant step names that field (`alpha`).
+  So the projection `.V.0` fits the step `.V` (`steps_fit`). The field is an inline step,
+  so it changes no group.
+- **An element of a collection.** A move path stops at an element. So the value of
+  `v[i]` (no dereference) is a part of the value of the deepest move path above the
+  element step (`value_path`): a `Copy` (or a `CopyClo`) of its variable. This is the
+  argument of "Copies of one variable": the value of a variable with references is one
+  reference with the set of the places of the value (B1m).
+- **A copy that the mirror does not follow.** In `dst = copy s` of a whole local, the
+  facts can give no variable of `s` a place, but give `dst` places. An example is a
+  clause that copies its parameter, a function value from the perform (`h.f = g`): the
+  checker finds the captures of `g` at the perform, not in the clause body. The
+  references of such a value do not come from a borrow of the body (a borrow gives its
+  variable a place). So they come from the entry. A new parameter with the groups of
+  `dst` stands for the value, and the copy is a `Copy` of it (`More::Untracked`,
+  `fresh_results`). The check then needs the new parameter valid from the entry to the
+  copy (stricter than the facts). The probe of "Function-value results as built" tells a
+  fault of the facts from a body that is only out. A borrow at the copy would not show
+  the changes between the entry and the copy, so the mirror never uses one here.
+- **A choice of borrows.** A result with no argument above it, with more groups, none a
+  wildcard, and a root that a node of the body starts (`Vec.new()` for a vector of
+  references into locals of the body), cannot have a new parameter. The `Ret` node is a
+  borrow of the first group, and a new node next to it (the same predecessors, the same
+  successors and the same facts) is a borrow of each other group (`branch_borrows`). The
+  callee gives a reference into one group of the result, and a B1 borrow points to each
+  allocation of its group, so each run takes the branch of the group of its result.
+
+The mutation "drop a group of a binding" of `tests/embed.rs` skips a group that two
+places of the variable give (a variant payload is an inline step, so `x` and `x.V` have
+one group): the set still holds it.
+
+Corpus: the borrowing certificate covers 4618 of 5610 bodies (was 4589); both
+certificates 4439 bodies (was 4410) and 2138 of 3158 functions (was 2114); effects 5219
+(no change); 0 disagreements; 325 bodies rejected (was 300: bad cases whose bodies now have
+a mirror; the checker rejects them too). "No version fits the binding" goes
+from 66 to 8 bodies; "a result with no argument above it, with groups that the entry does
+not give" goes from 11 to 8 (two bodies of 154 come in from "no version fits", one is
+proved and four are rejected). `tests/embed.rs`: 2631 of 3048 components, 4947 of 5375
+bodies, 485 bodies with a closure value; all mutations caught. New test
+`chains_elements_and_untracked_copies_are_in_the_fragment`. Ratchets raised.
+
+Still out:
+
+- "No version fits the binding" (8): a vector of two closure values (115 `array_second`,
+  `tuple_in_array`; needs a closure value whose captured references are those of more
+  closure values: a model change in B2+, the closure link and `ir_embed`); a copy of a
+  whole local whose value holds a closure value in a part (113 `field_of`, `h` with
+  `h.f` a closure value); a copy of a part with no reference into a variable with places
+  (113 `in_tuple`, `held_before`: `n = copy t.1`, the facts give `n` the places of `t`);
+  copies of a field with the places of the sides of a split into a variable of another
+  root (74, two bodies); a move of a whole local into a part version with other places
+  (154 `move_set`).
+- "A result with no argument above it, with groups that the entry does not give" (8):
+  a wildcard group with a root that the body starts (165 `main`, 173 three bodies, 83
+  `copies_into_held`, 86 `picks_through_callee`); a copy that the mirror does not follow,
+  of a value with no reference, into a part of a local that the body starts (154 `new_box`,
+  `store_unset`). A wildcard group needs a result at each depth below a group with no
+  anchor (a B1 `Ret` change). A value with no reference needs the type of the source
+  (the mirror cannot tell it from a value of the entry).
+- "A run of a closure value with no use of what it keeps" (7, programs 117 and 220): a
+  closure that keeps a closure value goes to a callee as an argument, and the facts do
+  not use the kept value there.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
