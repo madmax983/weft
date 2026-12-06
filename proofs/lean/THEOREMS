@@ -52,3 +52,8 @@ Weft.Safety.execStmt_assign_flat
 Weft.Safety.assign_inv
 Weft.Safety.live_inv
 Weft.Safety.dead_inv
+Weft.Safety.opKind_safe
+Weft.Safety.binary_kind
+Weft.Safety.rvKind_safe
+Weft.Safety.run_usesOnly
+Weft.Safety.stmt_inv

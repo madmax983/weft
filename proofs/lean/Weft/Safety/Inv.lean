@@ -47,6 +47,9 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
   /-- The `kept` table is not longer than the heap, so a new cell is not kept. -/
   ksz : s.kept.size ≤ s.heap.size
+  /-- The frame, the cell state and the init state have a slot for each local. -/
+  fsz : f.cells.size = i.size
+  csz : c.size = i.size
 
 theorem plain_of_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) {l : LocalId} {a : Addr}
@@ -128,7 +131,8 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   have hr2 : List.foldl Cells.step i rv.initOps = i := hrvops
   rw [hops, Cells.run, List.foldl_append, hr2, ← Cells.run]
   refine ⟨topIs_storeCell s f a r hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
-    by simpa [storeCell] using hinv.ksz⟩
+    by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
+    by rw [size_run]; exact hinv.csz⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -191,17 +195,18 @@ theorem addr_lt {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
 
 /-- `Live l` keeps the frame invariant: the local has a new cell with no value. -/
 theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
-    (l : LocalId) (hinv : FrameInv tys bd s f c i) (hl : l < f.cells.size)
-    (hi : l < i.size) :
+    (l : LocalId) (hinv : FrameInv tys bd s f c i) (hi : l < i.size) :
     Safe (execStmt env bd (.Live l)) s fun _ s' =>
       ∃ f', TopIs s' f' ∧ FrameInv tys bd s' f' (c.run [.live l]) (i.run [.kill l]) := by
+  have hl : l < f.cells.size := hinv.fsz ▸ hi
   unfold Safe
   rw [run_live env bd s f l hinv.top hl]
   dsimp only
   have hN : ∀ (j : LocalId) (b : Addr), f.cells[j]? = some (some b) → b < s.heap.size :=
     fun j b hb => addr_lt hinv hb
   refine ⟨_, topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), ?_⟩
-  refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv, ?_, ?_, ?_, ?_, ?_,
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     rw [heap_withTop, kept_withTop]
@@ -280,7 +285,8 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hf]
   dsimp only
   have tp := topIs_withTop _ f { f with cells := f.cells.set! l none } (topIs_free s f a hinv.top)
-  refine ⟨_, tp, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨_, tp, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_,
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     by_cases he : l = l'
