@@ -40,6 +40,7 @@ accepted program reaches UB (the theorem M-SAFE).
 | `Weft/Safety/Triple.lean` | Hoare triples of the machine monad (`Safe`, `Triple`), the run lemmas, `checkInt_safe`, `binary_int_safe`. |
 | `Weft/Safety/Place.lean` | The run of `top`, `cellOf`, `evalPlace`, `load` and `readOperand` on a plain local; `evalRvalue_binary_safe`. |
 | `Weft/Safety/Term.lean` | `goto_safe` and `switch_safe` in a body with no copy region. |
+| `Weft/Safety/Frame.lean` | The runs of `Live` (`run_live`: a new cell with no value) and `Dead` (`run_dead`: the cell is freed) on a plain local. |
 | `Weft/Examples/Datalog.lean` | Vacuity guards: the evaluator gives a model with recursion and negation, and refuses a spec that is not range restricted or not stratified. |
 | `Main.lean` | The tool `weftir` (`weftir read FILE...`, `weftir run FILE [--seed N] [--workers N] [--quantum N]`, `weftir spec FILE...`, `weftir typed FILE...`, `weftir factsof FILE...`). |
 | `tools/check_syntax.py` | Checks that each Lean IR type has the variants or fields of its Rust type. |

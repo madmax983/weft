@@ -45,3 +45,5 @@ Weft.Safety.goto_safe
 Weft.Safety.switch_safe
 Weft.IR.initOk_sound
 Weft.IR.reach_init_ok
+Weft.Safety.run_live
+Weft.Safety.run_dead
