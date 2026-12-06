@@ -257,3 +257,88 @@ fn a_run_outside_the_handler_of_a_capture_gets_the_proofs() {
         assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
     }
 }
+
+/// A closure with a `Kont` capture that runs through a function value of
+/// the interface of another component (a parameter, a field, a value that
+/// a callee gives back): the note of the run goes to the maker
+/// (`clause::note_kont` in `apply::closure_sigma`, at the node of the
+/// maker that applies the `runs` of the callee). The component that runs
+/// the value has facts of an interface value, as for each other value of
+/// a caller, and the parameter seed does not take a `Kont` closure
+/// (`transfer::seed_fn`). So the callees get the proofs, and the makers
+/// stay out. With no other error, the program is refused (W0708) and has
+/// no proofs (`docs/plan/core-ir.md` 6, "Continuation closures through a
+/// function value").
+#[test]
+fn a_continuation_closure_through_a_value_keeps_its_maker_out() {
+    let src = "effect Log { fn log(m: String) }\n\
+        struct H { f: fn() }\n\
+        fn mk_v() -> Vec<u64> { let v = Vec.new(); v.push(1); v }\n\
+        fn twice(f: fn()) { f()\n f() }\n\
+        fn run_field(h: H) { let f = h.f\n f() }\n\
+        fn hold(f: fn(), r: &u64) { f()\n print(r + 1) }\n\
+        fn by_twice() {\n\
+        handle Log { fn log(m) {\n\
+        let k = || resume(())\n\
+        twice(k)   //~ W0502\n\
+        } } in log(\"a\")\n\
+        }\n\
+        fn by_field() {\n\
+        handle Log { fn log(m) {\n\
+        let k = || resume(())\n\
+        run_field(H { f: k })   //~ W0502\n\
+        } } in log(\"b\")\n\
+        }\n\
+        fn by_hold() {\n\
+        let v = mk_v()\n\
+        handle Log { fn log(m) {\n\
+        let r = &v[0]\n\
+        let k = || resume(())\n\
+        hold(k, r)\n\
+        } } in { log(\"c\")\n v.clear() }\n\
+        }\n\
+        fn main() { by_hold() }\n";
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    let n = c.diags.iter().filter(|d| d.code == "W0502").count();
+    assert_eq!(n, 2, "{:?}", c.diags);
+    assert!(!c.refused(), "{:?}", c.diags);
+    let cov = coverage(&c);
+    let get = |name: &str| {
+        cov.functions
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no function `{name}`"))
+    };
+    for f in ["twice", "run_field", "hold"] {
+        let p = get(f);
+        assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
+    }
+    for f in ["by_twice", "by_field", "by_hold"] {
+        let (_, _, why) = get(f)
+            .first_unproved()
+            .unwrap_or_else(|| panic!("`{f}` has a proof"));
+        assert!(
+            why.reason()
+                .contains(weft_sema::analysis::clause::KONT_CAPTURED),
+            "`{f}`: {}",
+            why.reason()
+        );
+    }
+    // With no other error, the facts of `by_hold` miss the change of `v`
+    // that the `resume` runs while `hold` keeps `r`: the program is refused.
+    let alone = "effect Log { fn log(m: String) }\n\
+        fn mk_v() -> Vec<u64> { let v = Vec.new(); v.push(1); v }\n\
+        fn hold(f: fn(), r: &u64) { f()\n print(r + 1) }\n\
+        fn by_hold() {\n\
+        let v = mk_v()\n\
+        handle Log { fn log(m) {\n\
+        let r = &v[0]\n\
+        let k = || resume(())\n\
+        hold(k, r)\n\
+        } } in { log(\"c\")\n v.clear() }\n\
+        }\n\
+        fn main() { by_hold() }\n";
+    let c = check_source("t.wf", alone, Options::from_markers(alone));
+    assert!(c.refused(), "{:?}", c.diags);
+    assert!(coverage(&c).functions.is_empty());
+}

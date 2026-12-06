@@ -12270,6 +12270,49 @@ Still out (74 bodies): each form below needs a model of its own.
   `resume_value_returned`, `resume_value_stored`, `resume_value_in_task`): a resume point
   in a clause of another handler, or a nested resume while the clause waits.
 
+Continuation closures through a function value (track P, 2026-12-05). The question: a
+closure `c` with a `Kont` capture runs through a function value of the interface of
+another component (a parameter, a field, a vector element, a value that a callee gives
+back). That component gets no note of `KONT_CAPTURED`. Does it then get proofs that a run
+does not keep? The answer is no: this is not a gap. The argument has three parts.
+
+- Only the component of the maker of `c` sees `c` (the clause and its closures). The
+  program makes `c` only in the clause. A value leaves the clause only as an argument of
+  a call there, or through an escape (the value of the clause, a `resume` argument, a
+  local outside the `handle`, a heap slot), and each escape is W0313
+  (`clause::check_kont_escape`). In a callee the value is a value of the interface
+  (`FnVal::Param`, `ParamResult`, `Capture`, `CaptureResult`, or `Unknown` for the
+  result of an operation). The parameter seed of stage ALIASRUN does not take a closure
+  with a `Kont` capture (`transfer::seed_fn`), so the facts of the callee never run `c`.
+- The facts of the callee run a value of the interface as the code of a caller: the run
+  node can change the places of the callers and of each reference argument, abort, and
+  resume more than once (`Summary::unknown_multi`; W0503 and W0602 at the node). A
+  `resume` of `c` runs the rest of the handled body: code in the frames of the function of
+  the `handle`, which is a caller of the callee. So the facts of the callee have each path
+  of the run. A conflict between the run and an argument (a reference that the callee
+  keeps while the run changes its place) is an obligation of the caller, as for each
+  other value of a caller (W0301, W0312 at the call).
+- The caller applies the `runs` of the summary of the callee at its node
+  (`transfer::apply_value_at`, `apply::closure_sigma`, `apply::made_sigma`). There it
+  finds `c` and notes `KontSrc::Run(c)` (`clause::note_kont`) in the emit of the
+  maker. So the component of the maker, and each component that reaches it, is
+  outside (`components_split`), unless the copies of R0k-c1 cover the run
+  (`KontCovered`). Then the verdict: the weak facts find an error (a rejection is
+  sound), or the copies decide, or the program is refused (W0708) and has no proofs
+  (`proof::coverage` returns nothing for a refused program).
+
+The probes: a run through a parameter (`twice`, W0502), a field (`run_field`, W0502: a
+`once` closure in a place of type `fn()`), and `hold(k, r)`, where the handled body
+clears `v` after the `resume` while `hold` keeps `r = &v[0]`. Alone, `hold` is refused
+(W0708). With a W0502 in another function, `hold` gets its proofs and the maker stays out;
+`run --unchecked` stops in `hold` ("a place does not exist"). The same run of the plain
+form (`hold(|| v.clear(), r)`, W0312 at the call) also stops in `hold`, and `hold` also
+gets its proofs there: a certificate of a component is about its own facts, and the
+obligations at its interface belong to its callers. A run through a value that a callee
+gives back (`ident(k)`) and a run through a parameter with no other error are accepted;
+the copies of R0k-c1 cover them, and each function gets the proofs. Test
+`a_continuation_closure_through_a_value_keeps_its_maker_out` (`proof_coverage.rs`).
+
 Escaped capabilities as built (track P, plan stage DEADCAP, 2026-12-05; ADR 0017). The
 39 bodies of "a capability that leaves its handler" (the components of `capture_to_outer_local`
 and `to_outer_operation` of `62_cap_escape`, `own_operation_through_closure` of
