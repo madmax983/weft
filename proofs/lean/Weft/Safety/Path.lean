@@ -181,6 +181,50 @@ theorem evalPlace_path (s : State) (f : Frame) (l : LocalId) (a : Addr) (v : Val
       simp only [this, ↓reduceIte, run_bind]
       trivial
 
+/-- The place `(*r).ps` of a plain reference local `r` that holds a reference to cell
+`b`, with `Field` and `Variant` steps after the dereference: no UB, the state stays,
+and the place is in `b` with a value of the shape that `projKind` gives. -/
+theorem evalPlace_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (w : Val) (n : Nat)
+    (ht : TopIs s f) (hl : PlainLocal f r a) (hv : s.heap[a]? = some (some (.ref ⟨b, []⟩)))
+    (hw : s.heap[b]? = some (some w)) (ps : Array Proj) (rest : List Proj)
+    (hps : ps.toList = .Deref .Ref :: rest) (k0 k : VTy) (hw0 : ValOk k0 w)
+    (hk : projKind (.ty k0) rest = some k) :
+    Safe (evalPlace.go (n + 1) ⟨r, ps⟩) s fun q s' => s' = s ∧ q.addr = b ∧
+      ∃ w', w.get? q.path = some w' ∧ ValOk k w' := by
+  unfold evalPlace.go
+  simp only [bind_pure]
+  unfold Safe
+  simp only [run_bind, run_top s f ht, hl.copyEnv, hl.view]
+  simp only [run_cellOf s f r a ht hl.cell, run_pure, hps, List.forIn_cons]
+  simp only [run_bind, run_load s a _ hv]
+  refine path_loop _ s b w hw (fun i p => rfl) ?_ rest ⟨b, []⟩ (.ty k0) w k rfl rfl hw0 hk
+  rintro j p w' hw' ⟨a', j', ws, rfl⟩
+  unfold Safe
+  simp only [run_bind, hw']
+  · by_cases hj : j = j'
+    · subst hj
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, run_pure]
+      exact ⟨trivial, trivial, a', ws, rfl⟩
+    · have : (j != j') = true := by simpa using hj
+      simp only [this, ↓reduceIte, run_bind]
+      trivial
+
+/-- A copy of `(*r).ps` reads a value of the shape that `projKind` gives. -/
+theorem readOperand_deref (s : State) (f : Frame) (r : LocalId) (a b : Addr) (w : Val)
+    (ht : TopIs s f) (hl : PlainLocal f r a) (hv : s.heap[a]? = some (some (.ref ⟨b, []⟩)))
+    (hw : s.heap[b]? = some (some w)) (ps : Array Proj) (rest : List Proj)
+    (hps : ps.toList = .Deref .Ref :: rest) (k0 k : VTy) (hw0 : ValOk k0 w)
+    (hk : projKind (.ty k0) rest = some k) :
+    Safe (readOperand (.Copy ⟨r, ps⟩)) s fun x s' => s' = s ∧ ValOk k x := by
+  refine (safe_congr _ (evalPlace.go (99999 + 1) ⟨r, ps⟩ >>= load) s _ rfl).mpr ?_
+  refine safe_bind _ _ s _ _
+    (evalPlace_deref s f r a b w 99999 ht hl hv hw ps rest hps k0 k hw0 hk) ?_
+  rintro ⟨qa, qp⟩ s' ⟨rfl, hqa, w', hw', hwk⟩
+  simp only at hqa; subst hqa
+  unfold Safe
+  rw [run_load_path s' qa w w' qp hw hw']
+  exact ⟨rfl, hwk⟩
+
 /-- A copy of a place of a plain local with `Field` and `Variant` steps reads a value
 of the shape that `projKind` gives. -/
 theorem readOperand_path (s : State) (f : Frame) (l : LocalId) (a : Addr) (v : Val)

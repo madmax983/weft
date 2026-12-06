@@ -81,13 +81,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
     have hp' : proj = #[] := by simpa using hp
     subst hp'
-    split at hm
-    · rename_i k k' hk hk'
-      have hkk : k = k' := by simpa using hm
-      subst hkk
-      exact safe_mono _ s _ _ (assign_step env htys hinv l rv k hcl hk hk' hsz)
-        (fun _ _ h => h.2)
-    · cases hm
+    exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm) (fun _ _ h => h.2)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
     have hl : l < f.cells.size := hinv.fsz ▸ hst.1
@@ -128,16 +122,11 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
     have hp' : proj = #[] := by simpa using hp
     subst hp'
-    split at hm
-    · rename_i k k' hk hk'
-      have hkk : k = k' := by simpa using hm
-      subst hkk
-      refine safe_mono _ s _ _ (assign_step env htys hinv l rv k hcl hk hk' hsz) ?_
-      rintro _ _ ⟨h, _⟩ g hg
-      have : g = f := topIs_unique hg h.top
-      subst this
-      exact fun l' a' h' => Or.inl ⟨l', h'⟩
-    · cases hm
+    refine safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm) ?_
+    rintro _ _ ⟨h, _⟩ g hg
+    have : g = f := topIs_unique hg h.top
+    subst this
+    exact fun l' a' h' => Or.inl ⟨l', h'⟩
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
     have hl : l < f.cells.size := hinv.fsz ▸ hst.1

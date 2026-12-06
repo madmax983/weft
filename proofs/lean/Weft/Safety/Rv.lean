@@ -18,9 +18,16 @@ def _root_.Weft.IR.BinOp.arith : BinOp → Bool
   | _ => false
 
 /-- The shape of a place of the fragment in init state `i`: a local with a value, then
-`Field` and `Variant` steps. -/
+`Field` and `Variant` steps; or (stage M6) a reference local with a value, a
+dereference, then `Field` and `Variant` steps. -/
 def placeKind (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
-  if i.has p.local then (kindOf tys bd p.local).bind fun k0 => projKind (.ty k0) p.proj.toList
+  if i.has p.local then
+    match kindOf tys bd p.local with
+    | some k0 => projKind (.ty k0) p.proj.toList
+    | none =>
+      match refKindOf tys bd p.local, p.proj.toList with
+      | some k0, .Deref .Ref :: rest => projKind (.ty k0) rest
+      | _, _ => none
   else none
 
 /-- The kind of an operand of the fragment in init state `i`. -/
@@ -89,7 +96,17 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     split at h
     · rename_i hi
       cases hk0 : kindOf tys bd l with
-      | none => rw [hk0] at h; cases h
+      | none =>
+        rw [hk0] at h
+        simp only at h
+        split at h
+        · rename_i k0 rest hr hps
+          obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs l hi (by simp [hr])
+          obtain ⟨k1, b, w, x, hk1, hvb, hw, hwk, -, -, -⟩ := hra
+          rw [hr] at hk1; cases hk1; subst hvb
+          exact readOperand_deref s f l a b w hinv.top (plain_of_inv hinv ha) hv hw proj rest
+            hps k0 k hwk h
+        · cases h
       | some k0 =>
         rw [hk0] at h
         obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0)

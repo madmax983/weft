@@ -139,11 +139,11 @@ cells of the targets. -/
 theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : LocalId}
     {v : Val} (h : RefAt tys bd s f r v)
     (htg : ∀ x ∈ (targets tys bd).getD r [], f'.cells[x]? = f.cells[x]?)
-    (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ a : Addr, f.cells[x]? = some (some a) →
-      s'.heap[a]? = s.heap[a]?) :
+    (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy),
+      f.cells[x]? = some (some a) → kindOf tys bd x = some k → s'.heap[a]? = s.heap[a]?) :
     RefAt tys bd s' f' r v := by
   obtain ⟨k, b, w, x, hk, hv, hw, hwk, hxt, hxb, hxk⟩ := h
-  exact ⟨k, b, w, x, hk, hv, by rw [hin x hxt b hxb]; exact hw, hwk, hxt,
+  exact ⟨k, b, w, x, hk, hv, by rw [hin x hxt b k hxb hxk]; exact hw, hwk, hxt,
     by rw [htg x hxt]; exact hxb, hxk⟩
 
 /-- The `refs` field after a store of a value of the shape of a local of a value shape
@@ -340,7 +340,7 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         show (f.cells.set! l (some s.heap.size))[x]? = f.cells[x]?
         rw [cells_set _ _ _ _ hl]; simp [hxl]
-      · intro x _ a' hxa
+      · intro x _ a' _ hxa _
         exact hpush a' (addr_lt hinv hxa)
   · rw [heap_withTop, kept_withTop]; simp only [allocState, Array.size_push]
     have := hinv.ksz; omega
@@ -426,7 +426,7 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         show (f.cells.set! l none)[x]? = f.cells[x]?
         rw [cells_set _ _ _ _ hl]; simp [hxl]
-      · intro x hx a' hxa
+      · intro x hx a' _ hxa _
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         exact hfr a' (fun e => hxl (hinv.distinct l x a ha (e ▸ hxa)))
   · rw [heap_withTop, kept_withTop]; simpa [freeState] using hinv.ksz

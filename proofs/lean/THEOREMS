@@ -106,3 +106,9 @@ Weft.Safety.mainProg_safe
 Weft.Safety.runMain_safe
 Weft.Safety.run_uninit
 Weft.Safety.run_mention
+Weft.Safety.kindOf_of_ref
+Weft.Safety.refs_store
+Weft.Safety.ref_store_inv
+Weft.Safety.ref_rv_step
+Weft.Safety.ref_assign_step
+Weft.Safety.readOperand_deref

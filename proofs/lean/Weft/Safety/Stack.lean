@@ -42,7 +42,7 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
     refine ⟨a, v, ha, by rw [(hh l a ha).1]; exact hv, refAt_frame hra (fun _ _ => rfl) ?_⟩
-    intro x _ b hxb
+    intro x _ b _ hxb _
     exact (hh x b hxb).1
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an

@@ -288,6 +288,14 @@ writes), groups and joins come in part 2 and part 3.
   or a hole of the checker. Each one gets a line in the README. The formal link from
   the checker facts to the invalidation check (through `FactsOf`) is part of M6 part 3.
 
+As built (M6 part 1, steps 1 to 3): `Weft/Safety/Targets.lean`, the `refs` field of
+`FrameInv` (`RefAt`; in part 1 a reference points into its own frame, so `RefAt`
+names the target local), `Weft/Safety/RefStmt.lean` (`ref_store_inv`, `ref_rv_step`,
+`ref_assign_step`), `placeKind` with a dereference of a reference local
+(`readOperand_deref` in `Weft/Safety/Path.lean`). The check of a move is in `opKindM`
+(`freeOf` with the init state before the operand). Mutations m6a to m6c. Counts:
+284 bodies in the scalar fragment, 215 in the program fragment (from 267 and 198).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
