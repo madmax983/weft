@@ -763,7 +763,7 @@ fn verdicts(
     for comp in &comps {
         let fname = comp.facts.name.clone();
         let bad = effect_violations(&comp.facts);
-        let flows = weft_check::proof::flow_facts(&comp.facts);
+        let flows = weft_check::proof::flow_facts(&comp.facts).expect("the rows are in range");
         let ms = match eff_mirrors(&prog.program, &prog.tys, comp) {
             Err(why) => {
                 if std::env::var("EFF_DUMP").is_ok() {

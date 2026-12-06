@@ -130,7 +130,7 @@ use weft_ir::{
 use weft_verified::ir_embed::{
     accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
 };
-use weft_verified::ir_refine::{FactGraph, FactNode, Refinement};
+use weft_verified::ir_refine::{FactGraph, Refinement};
 
 use super::nodes::{NodeKey, Phase, TERM};
 use super::vars::VarKey;
@@ -1292,82 +1292,37 @@ pub fn mirrors(
     Ok(out)
 }
 
-/// The W0301 facts of a component in the flat form of
-/// `weft_verified::ir_refine`.
-///
-/// For each node: its successors (`cfg_edge`)
-/// and the variables that it rebinds (`rebound_at`), uses (`uses`) and
-/// invalidates (`gen`, the gen sets of the checker). The function copies
-/// the relations and adds nothing.
-pub fn fact_graph(f: &FnFacts, gen: &BTreeSet<(VarId, NodeId)>) -> FactGraph {
-    let mut nodes: Vec<FactNode> = (0..f.nodes.len())
-        .map(|_| FactNode {
-            succs: Vec::new(),
-            kill: Vec::new(),
-            uses: Vec::new(),
-            gen: Vec::new(),
-        })
-        .collect();
-    for &(a, b) in &f.cfg_edge {
-        if let Some(d) = nodes.get_mut(a.index()) {
-            d.succs.push(b.index());
-        }
-    }
-    for &(v, n) in &f.rebound_at {
-        if let Some(d) = nodes.get_mut(n.index()) {
-            d.kill.push(v.index());
-        }
-    }
-    for &(v, n) in &f.uses {
-        if let Some(d) = nodes.get_mut(n.index()) {
-            d.uses.push(v.index());
-        }
-    }
-    for &(v, n) in gen {
-        if let Some(d) = nodes.get_mut(n.index()) {
-            d.gen.push(v.index());
-        }
-    }
-    FactGraph { nodes }
-}
-
 /// The map from the facts of the component to the mirror of one body
 /// (`weft_verified::ir_refine::Refinement`).
 ///
 /// Node `m.nodes[i]` of the facts
 /// is node `i` of the mirror, and each variable of `m.vars` has its mirror
-/// variable. `g` is the [`fact_graph`] of the component.
-pub fn refinement(g: &FactGraph, m: &Mirrored) -> Refinement {
-    let mut node_of = vec![None; g.nodes.len()];
-    for (i, n) in m.nodes.iter().enumerate() {
-        if let Some(x) = node_of.get_mut(n.index()) {
-            *x = Some(i);
-        }
-    }
-    for &(n, i) in &m.landings {
-        if let Some(x) = node_of.get_mut(n.index()) {
-            *x = Some(i);
+/// variable. `g` is the W0301 facts of the component
+/// (`weft_check::proof::fact_graph`). `None` if a node of the lists is out
+/// of range.
+pub fn refinement(g: &FactGraph, m: &Mirrored) -> Option<Refinement> {
+    let len = g.nodes.len();
+    let nodes: Vec<usize> = m.nodes.iter().map(|n| n.index()).collect();
+    let landings: Vec<(usize, usize)> = m.landings.iter().map(|&(n, i)| (n.index(), i)).collect();
+    let vars: Vec<(usize, usize)> = m.vars.iter().map(|(v, &i)| (v.index(), i)).collect();
+    let mut mapped = vec![false; len];
+    for &n in nodes.iter().chain(landings.iter().map(|(n, _)| n)) {
+        if let Some(x) = mapped.get_mut(n) {
+            *x = true;
         }
     }
     let nv = g
         .nodes
         .iter()
         .flat_map(|d| d.kill.iter().chain(&d.uses).chain(&d.gen).copied())
-        .chain(m.vars.keys().map(|v| v.index()))
         .map(|v| v.saturating_add(1))
         .max()
         .unwrap_or(0);
-    let mut var_of = vec![None; nv];
-    for (v, &i) in &m.vars {
-        if let Some(x) = var_of.get_mut(v.index()) {
-            *x = Some(i);
-        }
-    }
     // The inert nodes: the nodes outside the body with an edge into it,
     // and each predecessor of an inert node. The check needs them to
     // invalidate nothing (for example a `handle landing` that no entry
-    // reaches).
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); g.nodes.len()];
+    // reaches). The check `ir_refine::refines` decides them.
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); len];
     for (a, d) in g.nodes.iter().enumerate() {
         for &b in &d.succs {
             if let Some(x) = preds.get_mut(b) {
@@ -1375,12 +1330,12 @@ pub fn refinement(g: &FactGraph, m: &Mirrored) -> Refinement {
             }
         }
     }
-    let mut inert = vec![false; g.nodes.len()];
+    let mut inert = vec![false; len];
     let mut work: Vec<usize> = Vec::new();
     for (q, ps) in preds.iter().enumerate() {
-        if node_of.get(q).copied().flatten().is_some() {
+        if mapped.get(q).copied().unwrap_or(false) {
             for &a in ps {
-                if node_of.get(a).copied().flatten().is_none() {
+                if !mapped.get(a).copied().unwrap_or(false) {
                     work.push(a);
                 }
             }
@@ -1393,11 +1348,9 @@ pub fn refinement(g: &FactGraph, m: &Mirrored) -> Refinement {
         }
         work.extend(preds.get(a).map_or(&[][..], Vec::as_slice));
     }
-    Refinement {
-        node_of,
-        var_of,
-        inert,
-    }
+    // The node map and the variable map: the verified copy of the lists
+    // (`copies::body_map`, `spec_map_of`).
+    weft_verified::copies::body_map(len, nv, &nodes, &landings, &vars, inert)
 }
 
 /// The groups of the variables, the local of each variable and the group

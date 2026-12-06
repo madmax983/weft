@@ -20,7 +20,7 @@
 //!   state that gives each reference parameter one of its groups. A third
 //!   verified function validates the glue: `weft_verified::ir_refine::refines`
 //!   compares the mirror with the W0301 facts of the component
-//!   (`factgen::embed::fact_graph`, `factgen::embed::refinement`). If it
+//!   ([`fact_graph`], `factgen::embed::refinement`). If it
 //!   fails, the body is outside ([`REFINE_FAILS`]). The glue puts some
 //!   nodes in no island, so no mirror has them.
 //!   `weft_verified::ir_refine::ir_rest` computes the W0301 errors at these
@@ -71,6 +71,15 @@
 //!   compare the errors of the spec, for each variable, on the facts before
 //!   and after the prune step ([`PRUNE_W0301`], [`PRUNE_EFFECTS`]).
 //!
+//! The flat forms of the facts that the verified checks read are verified
+//! copies of the rows of the facts (`FnFacts::rows`,
+//! `weft_verified::copies`): [`fact_graph`], [`flow_facts`], the input
+//! relations of `invalidated_at` and the map of each body. If a copy fails
+//! (an index out of range), each body of the component is outside
+//! ([`ROWS_FAIL`], [`MAP_FAILS`]). `thm_copies_w0301_pruned` and
+//! `thm_copies_effects_pruned` of `proofs/link` (`copies_link.rs`) state
+//! the theorems below on the rows.
+//!
 //! With them, `thm_glue_w0301_pruned` and `thm_glue_effects_pruned` of
 //! `proofs/link` (`glue_link.rs`) apply: when each body of a component is
 //! proved, the facts that the checker reports on have no W0301, W0302,
@@ -83,7 +92,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use weft_facts::{FnFacts, NodeId, Violations};
+use weft_facts::{FnFacts, NodeId, VarId, Violations};
 use weft_syntax::ast::Span;
 use weft_syntax::diag::{Code, Diagnostic};
 use weft_verified::eff_embed::{eff_check, EffError};
@@ -154,12 +163,38 @@ fn gens_ok(f: &FnFacts, graph: &FactGraph) -> Result<(), Unproved> {
     }
 }
 
-/// The facts mirror of the flow analyses of the facts `f`: the facts on
+/// The reason of the bodies of a component with a fact that has an index
+/// out of range, so that a verified copy of the facts fails
+/// (`copies::fact_graph`, `copies::flow_facts`).
+pub const ROWS_FAIL: &str = "a fact of the checker has an index out of range for its verified copy";
+
+/// The facts mirror of the flow analyses of the facts `f`.
+///
+/// These are the facts on
 /// which the checker computes W0601, W0602 and W0501, and on which the
-/// translation validation of the effects mirror runs.
+/// translation validation of the effects mirror runs. It is the verified
+/// copy of the rows of `f` (`copies::flow_facts`). `None` if a node of
+/// `may_abort` or `multi_at` is out of range.
 #[must_use]
-pub fn flow_facts(f: &FnFacts) -> weft_verified::flows::FlowFacts {
+pub fn flow_facts(f: &FnFacts) -> Option<weft_verified::flows::FlowFacts> {
     crate::flows::mirror(f)
+}
+
+/// The reason of the bodies of a component whose map of a body names a node
+/// out of range, so that the verified copy of the map fails
+/// (`copies::body_map`).
+pub const MAP_FAILS: &str = "the map of a body names a node out of range";
+
+/// The W0301 facts of the facts `f` with the gen sets `gen`.
+///
+/// The form is the flat form of `weft_verified::ir_refine`. It is the verified copy of the rows
+/// of `f` and of `gen` (`copies::fact_graph`, `spec_graph_of`): a node has
+/// a successor, a rebound variable, a use or a gen fact exactly when the
+/// rows have it. `None` if a row has an index out of range.
+#[must_use]
+pub fn fact_graph(f: &FnFacts, gen: &BTreeSet<(VarId, NodeId)>) -> Option<FactGraph> {
+    let gen: Vec<(usize, usize)> = gen.iter().map(|&(v, n)| (v.index(), n.index())).collect();
+    weft_verified::copies::fact_graph(&f.rows(), &gen)
 }
 
 /// A proof certificate.
@@ -602,7 +637,9 @@ fn borrowing(
         Err(why) => return all(Unproved::Outside(why.into())),
     };
     let rejected = !r.violations.error.is_empty();
-    let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+    let Some(graph) = fact_graph(&comp.facts, &gen) else {
+        return all(Unproved::Outside(ROWS_FAIL.into()));
+    };
     // The gen sets of the checker must be the rule `invalidated_at` of the
     // spec on the input relations (`glue::gens_exact`, verified).
     if let Err(u) = gens_ok(&comp.facts, &graph) {
@@ -612,7 +649,10 @@ fn borrowing(
     // have a W0301 error of the spec for the same variables as the facts
     // before it (`glue::ir_same_verdict`, verified).
     let after = match invalidated_at(pruned) {
-        Ok(g) => weft_sema::factgen::embed::fact_graph(pruned, &g),
+        Ok(g) => match fact_graph(pruned, &g) {
+            Some(after) => after,
+            None => return all(Unproved::Outside(ROWS_FAIL.into())),
+        },
         Err(e) => return all(Unproved::Outside(e.to_string())),
     };
     if let Err(u) = gens_ok(pruned, &after) {
@@ -625,10 +665,13 @@ fn borrowing(
     // a mirror node for it (`glue::ir_cover`, verified). The other nodes
     // have no mirror node, but they can run: they must have no W0301 error
     // on the facts.
-    let maps: Vec<_> = ms
+    let Some(maps) = ms
         .iter()
         .map(|one| weft_sema::factgen::embed::refinement(&graph, one))
-        .collect();
+        .collect::<Option<Vec<_>>>()
+    else {
+        return all(Unproved::Outside(MAP_FAILS.into()));
+    };
     let cover = ir_cover(graph.nodes.len(), &maps);
     let rest = ir_rest(&graph, &cover);
     ms.iter()
@@ -686,14 +729,18 @@ fn effects(
     let rejects = !effects_errors(&r.violations).is_empty();
     // The facts mirror of the flow analyses: the facts on which the checker
     // computes W0601, W0602 and W0501.
-    let flows = crate::flows::mirror(&comp.facts);
+    let Some(flows) = flow_facts(&comp.facts) else {
+        return vec![Err(Unproved::Outside(ROWS_FAIL.into())); n];
+    };
     // The verified checks below require `spec_flow_wf`.
     if !flow_wf(&flows) {
         return vec![Err(Unproved::Outside(FLOW_WF_FAILS.into())); n];
     }
     // The facts mirror after the prune step must have the same errors of
     // the spec, for the same variables (`glue::eff_same_verdict`, verified).
-    let after = crate::flows::mirror(pruned);
+    let Some(after) = flow_facts(pruned) else {
+        return vec![Err(Unproved::Outside(ROWS_FAIL.into())); n];
+    };
     if !flow_wf(&after) {
         return vec![Err(Unproved::Outside(FLOW_WF_FAILS.into())); n];
     }

@@ -12984,7 +12984,8 @@ What the validation does not show (open):
   verified. Closed by "Glue inputs as built" below (`eff_same_verdict`).
 - **Trusted inputs.** `flows::mirror` (in `weft-check`) makes the facts mirror from
   `FnFacts`; it is not verified (the analyses of the checker use the same mirror, so
-  the theorem is about the facts that the checker decides on). `r.cont` (the
+  the theorem is about the facts that the checker decides on). Now verified ("Fact
+  copies as built", `copies::flow_facts`). `r.cont` (the
   continuations, from `VarInfo.kind`) is not checked: a continuation that `r.cont`
   leaves out has no W0501 check on its mirror chain. `eff_moves` (below) checks
   `use_after_move` of each variable on the facts, so such a continuation still has
@@ -13073,7 +13074,7 @@ What stays open:
 - **The copies.** `rules::mirror` (the `WFacts` of `FnFacts`), `factgen::embed::fact_graph`
   (the `FactGraph`) and `flows::mirror` (the `FlowFacts`) copy the relations of
   `FnFacts` into the forms of the verified code. They are short and not verified. The
-  theorems are about these copies.
+  theorems are about these copies. Closed by "Fact copies as built" below.
 - **The checker.** The theorems are about the rules of the spec. The checker reports
   its own W0301 search (`rules.rs`); the agreement tests compare it with the spec. The
   checker of the effects is the verified `linear_violations` and `moves_violations`.
@@ -13081,6 +13082,90 @@ What stays open:
   claim for one body on the facts after the prune step needs a map of the nodes. The
   theorems after the prune step need each body of the component.
 - **The facts against the IR, W0302, W0502, W0503**: as above.
+
+Fact copies as built (track P, 2026-12-06). The theorems of "Glue inputs as built" are
+about the flat forms of the facts: `WFacts` (the input relations of `invalidated_at`),
+`FactGraph` (the W0301 facts of a component) and `FlowFacts` (the facts of the flow
+analyses). Glue code that is not verified made these forms from `FnFacts`
+(`rules::mirror`, `factgen::embed::fact_graph`, `flows::mirror`), and the map of each
+body (`factgen::embed::refinement`). A copy that drops, adds or changes a fact makes the
+theorems talk about other facts than the facts of the checker. Two of these copies
+dropped a fact with no error: `fact_graph` dropped a row with a node out of range, and
+`flows::mirror` dropped a node of `may_abort` or `multi_at` out of range (the flag list
+had no index for it).
+
+The choice. (1) The copies move into verified code, with postconditions that relate the
+rows to the flat forms. (2) A verified check compares the flat form with the rows on each
+run. Both need the facts in a form that verified code can read, so both keep one copy that
+is not verified (the row form below). (1) is better: the checker and the certificates use
+the verified copies, so no run can have a different copy, and no check can fail. (2) would
+keep the old copies and add a second walk of the facts. So the copies are verified (1).
+
+- **The row form.** `weft_verified::copies::FactRows` holds each relation of the facts as
+  a list of rows of indices, in the order of `FnFacts`, and one flag list for each flag of
+  a variable. `FnFacts::rows` (in `weft-facts`) makes it with one line for each relation
+  (`rows2`, `rows1`: the index of each id). This is the only copy that is not verified.
+  The test `the_row_form_is_the_input_facts_of_the_spec_and_the_copies_exist`
+  (`crates/weft-check/tests/copies.rs`) compares its rows, relation by relation, with
+  the input facts of the Datalog spec (`bridge::each_fact`, the facts that the agreement
+  tests give to the spec), for 6114 sets of facts of the corpus (each component, before
+  and after the prune step). Mutations that drop or add a row of the row form are found
+  each time (for `cfg_edge`, `uses`, `rebound_at`, `points_into`, `moved_at`,
+  `scope_end`, `may_abort` and `owner`).
+- **The copies (`crates/weft-verified/src/copies.rs`).** `w_facts` ensures `spec_w_of`:
+  each relation of the `WFacts` is the list of rows (sequence equality), and each place
+  is the place of the rows. `flow_facts` ensures `spec_flow_of`: each relation of the
+  `FlowFacts` is the list of rows, `call_arg` is the rows without the third value, and
+  each flag list has a flag exactly at the indices of its rows; it gives `None` only
+  when a node of `may_abort` or `multi_at` is out of range (or a capability is the
+  largest index). `fact_graph` ensures `spec_graph_of`: each row is in range, and a node
+  has a successor, a rebound variable, a use or a gen fact exactly when the rows have it;
+  it gives `None` only when a row is out of range (`spec_graph_in`). `body_map` (the node
+  map and the variable map of a body) ensures `spec_map_of`: a node has a mirror node
+  exactly when it is in the island or in a landing row, with that mirror node; the same
+  for the variables. The inert flags stay glue: `refines` decides them. `rules::mirror`,
+  `flows::mirror`, `proof::fact_graph` and `factgen::embed::refinement` now call these
+  functions. The checker uses the same copies (`rules::Ctx`, `flows::check`): a set of
+  facts with no flow copy is "not well formed" for the checker too.
+- **The theorems (`proofs/link/src/copies_link.rs`).** `lemma_rows_error` (in
+  `copies.rs`): on a copy, the W0301 error of the spec on the copy
+  (`glue::spec_raw_error`) is the error on the rows (`spec_rows_error`: `uses`, the least
+  fixpoint of `invalid` over the rows of `cfg_edge` and `rebound_at`, and
+  `invalidated_at` of the spec on the input relations of the rows).
+  `thm_copies_w0301_all` and `thm_copies_w0301_pruned`: with the checks of
+  `thm_glue_w0301_all` (`thm_glue_w0301_pruned`), the rows of the component (the rows
+  after the prune step) have no W0301 error of the spec. `thm_copies_effects_pruned`:
+  the copy of the rows after the prune step has no `unconsumed`, `overwritten`,
+  `abort_unhandled`, `use_after_move` or `live_across_multi`; `spec_flow_of` fixes each
+  view of the copy that the relations read. `lemma_island_mapped`: each node of the island
+  is in the map of its body, so it is in the cover. Vacuity guards:
+  `ex_copies_not_vacuous` (on the rows of `let a; let r = &a; end a; read r`, the copies
+  exist, the error of the spec on the rows holds at the read, and the copy of the rows
+  without the edge is not a copy of the rows: a dropped row breaks `spec_graph_of`) and
+  `ex_flow_copy_not_vacuous` (the flag of `may_abort` is at the node of the row only; a
+  node out of range gives no flag list).
+- **The certificate.** `weft_check::proof` makes each flat form with the verified
+  copies. If a copy fails, each body of the component is outside (`ROWS_FAIL`, "a fact of
+  the checker has an index out of range for its verified copy", or `MAP_FAILS`). In the
+  corpus, no copy fails.
+
+Coverage. Before and after: borrowing 4635, effects 5159, both 4399 of 5627 bodies, 2095
+of 3167 functions; 0 disagreements. No body is outside for a new reason.
+
+Counts: weft-verified 674 verified (was 645; `copies` adds 29), link 1326 verified (was
+1290; `copies` 29, `copies_link` 7). Mutations `cp1` to `cp11`, each caught (three only by the link: `cp8`, `cp9`, `cp11`).
+
+What stays open:
+
+- **The row form.** `FnFacts::rows` is not verified. It has one line for each relation,
+  and the test above compares it with `bridge::each_fact`, which is glue too (the
+  agreement tests depend on it). The places (root and steps) and the counts are compared
+  with `FnFacts` directly.
+- **The lists of the glue.** The island of a body (`Mirrored::nodes`), its landings and
+  its variable map come from the IR, not from the facts. `body_map` copies them exactly,
+  and the cover and `ir_rest` hold each node that no map has; which body a node belongs
+  to stays a choice of the glue.
+- **The checker, the facts against the IR, W0302, W0502, W0503 on the model**: as above.
 
 W0302, W0502 and W0503 in the effects certificate as built (track P, 2026-12-06). The
 effects certificate (`weft_check::proof`, `Cert::Effects`) stands for W0302, W0501,
@@ -13184,7 +13269,7 @@ for most affine values and `once` values, with no change to the model.
   state; a `once` token at a `multi` node that no local handler spares has a copy
   point with the slot live exactly when `spec_tok_mid(v, n)` holds. `tok_tables`
   computes `moved` and `live_out` with the verified analyses of the checker
-  (`propagate`, `flows_multi::lemma_live_out`). weft-verified: 660 verified (was 645 on main with `glue`).
+  (`propagate`, `flows_multi::lemma_live_out`). weft-verified: 689 verified (was 674 on main).
 - **The theorems (`proofs/link/src/affine_link.rs`).** `thm_tok_use_sound`: no
   `use_after_move` (W0302, W0502) of a token at a node of the body. `thm_tok_copy_sound`:
   no `live_across_multi` (W0503, rule 1) of a `once` token at a node of the body that
@@ -13193,7 +13278,7 @@ for most affine values and `once` values, with no change to the model.
   live at the copy, and the multi rule of the model fails). `eff_moves` and `eff_rest`
   give that hypothesis. `thm_glue_tokens` puts them with `thm_glue_effects`: in each
   run of the embedding, each `Consume` of a token finds a live value. Vacuity guard
-  `ex_tok_not_vacuous`. Link: 1312 verified (was 1290).
+  `ex_tok_not_vacuous`. Link: 1348 verified (was 1326).
 
 Coverage. The proved bodies do not change: borrowing 4635, effects 5159, both 4399 of
 5627 bodies, 2095 of 3167 functions; 0 disagreements. The change is in why a body is
@@ -13218,7 +13303,7 @@ facts only. Two new losses, `erase a token` (545 of 545 found) and `drop a token
 `reference_into_immovable` stays rejected on the facts (`EFF_MOVES_FAILS`).
 
 Mutations: effects `ma1` (no rule at `Consume`) and `ma2` (no rule at `Acquire`);
-link `af1` to `af7`, all caught, 187 link mutations in all (the state rule, the use rule, the state of the `Consume`, the
+link `af1` to `af7`, all caught, 198 link mutations in all (the state rule, the use rule, the state of the `Consume`, the
 state at the copy, the copy rule, `find_use` without the state, `spec_tok` without
 `moved`).
 
