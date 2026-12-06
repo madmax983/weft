@@ -824,6 +824,63 @@ theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         have : a ≠ a' := fun hh => hxl (hinv.distinct l x a ha (hh ▸ hxa))
         rw [heap_storeCell s a a' .moved hasz]; simp only [this, ↓reduceIte]; exact ⟨w', hw', hwk⟩
 
+/-- A move out of a whole reference local with a value: the value is a good
+reference, the cell holds no value, the local leaves the init state, and the
+invariant holds. -/
+theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (r : LocalId) (hi : i.has r = true)
+    (hr : (refKindOf tys bd r).isSome = true) :
+    ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
+      RefAt tys bd s f r v ∧
+      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill r]) ∧
+      Foot f s (storeCell s a .moved) := by
+  obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs r hi hr
+  have hasz : a < s.heap.size := lt_of_getElem? hv
+  have hisz : r < i.size := by
+    rcases Nat.lt_or_ge r i.size with h | h
+    · exact h
+    · rw [Cells.has] at hi; simp [Array.getD, Nat.not_lt.mpr h] at hi
+  have hkr : kindOf tys bd r = none := by
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hr
+    exact kindOf_of_ref hk
+  refine ⟨a, v, ha, hv, hra, ?_, foot_storeCell f s r a .moved ha⟩
+  refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
+    ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
+    by rw [size_run]; exact hinv.csz⟩
+  · intro l' a' ha'
+    obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
+    refine ⟨hk', ?_⟩
+    rw [heap_storeCell s a a' .moved hasz]
+    by_cases he : a = a'
+    · subst he; exact ⟨.moved, by simp, flat_moved⟩
+    · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
+  · intro l' hl' hn'
+    rw [has_kill i r l' hisz] at hl'
+    by_cases he : r = l'
+    · simp [he] at hl'
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', v', k', ha', hv', hk', hvk'⟩ := hinv.init l' hl' hn'
+      refine ⟨a', v', k', ha', ?_, hk', hvk'⟩
+      rw [heap_storeCell s a a' .moved hasz]
+      have : a ≠ a' := fun hh => he (hinv.distinct r l' a ha (hh ▸ ha'))
+      simp only [this, ↓reduceIte]; exact hv'
+  · intro r' hr' hrk
+    rw [has_kill i r r' hisz] at hr'
+    by_cases he : r = r'
+    · simp [he] at hr'
+    · simp only [he, ↓reduceIte] at hr'
+      obtain ⟨b, w, hb, hw, hra'⟩ := hinv.refs r' hr' hrk
+      have hab : a ≠ b := fun hh => he (hinv.distinct r r' a ha (hh ▸ hb))
+      refine ⟨b, w, hb, by rw [heap_storeCell s a b .moved hasz]; simp [hab, hw],
+        refAt_heap hra' rfl ?_ ?_⟩
+      · intro b' _ _ hb' _
+        have : a ≠ b' := fun hh => hb' r (hh ▸ ha)
+        refine keeps_of_eq ?_; rw [heap_storeCell s a b' .moved hasz]; simp [this]
+      · intro x _ a' k' w' hxa hxk hw' hwk
+        have hxr : r ≠ x := fun e => by rw [e] at hkr; rw [hkr] at hxk; cases hxk
+        have : a ≠ a' := fun hh => hxr (hinv.distinct r x a ha (hh ▸ hxa))
+        rw [heap_storeCell s a a' .moved hasz]; simp only [this, ↓reduceIte]; exact ⟨w', hw', hwk⟩
+
 /-- A store of a value of the kind of local `l` to its cell keeps the frame
 invariant, and `l` has a value after it. -/
 theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}

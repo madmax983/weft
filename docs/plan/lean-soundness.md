@@ -349,6 +349,16 @@ A reborrow `r = &(*r')` is a copy of the reference in `r'` (`run_reborrow`; `tar
 follows it). Mutation m6g. `tests/programs/268_scalar_refs.wf` has each of these
 forms.
 
+Moves in call arguments: `ArgsTyped` reads the arguments from left to right and
+threads the init state, so an argument can be a move of a whole local (a value, as in
+`opKindM`, or a reference, `move_ref_inv`). A reference argument whose target is a cell
+of the caller needs that cell to keep its value until the call: the targets of the
+reference arguments so far (`prot`) are not moved by a later argument (`Pres`,
+`mapM_read`). The caller waits with the init state after the arguments (`Waits`), so
+`stack_return` needs no rule that the arguments only read. Mutations m6h, m6i.
+Counts: 303 bodies in the scalar fragment, 232 in the program fragment (32 with a
+call).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

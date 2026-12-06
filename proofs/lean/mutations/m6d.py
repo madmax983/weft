@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '  | .Copy ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome &&\n      refKindOf tys bd r == refKindOf tys cb l\n'
+old = "        refKindOf tys bd r == refKindOf tys cb l then some r else none\n"
 assert s.count(old) == 1
-p.write_text(s.replace(old, '  | .Copy ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome &&\n      (refKindOf tys cb l).isSome\n'))
+p.write_text(s.replace(old, "        (refKindOf tys cb l).isSome then some r else none\n"))

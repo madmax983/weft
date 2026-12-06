@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Check the Lean proofs of Track M (ADR 0018). Needs `lake` on PATH (elan).
 #
-# 1. `lake build --wfail`: each file compiles with no error and no warning.
-# 2. The sources have no `sorry`, `admit`, `native_decide`, `implemented_by`,
+# 1. The semantics (`Weft/Sem`) has no `partial def` and no `repeat` or `while`
+#    loop: a proof must unfold it. (This text check comes first: such a loop also
+#    breaks the build of the proofs, and the error must name the loop.)
+# 2. `lake build --wfail`: each file compiles with no error and no warning.
+# 3. The sources have no `sorry`, `admit`, `native_decide`, `implemented_by`,
 #    `unsafe` and no `axiom` declaration.
-# 3. The semantics (`Weft/Sem`) has no `partial def` and no `repeat` or `while`
-#    loop: a proof must unfold it.
 # 4. Each theorem of THEOREMS depends only on `propext`, `Quot.sound` and
 #    `Classical.choice` (`#print axioms`).
 set -euo pipefail
@@ -14,22 +15,6 @@ cd "$(dirname "$0")"
 if ! command -v lake > /dev/null; then
     echo "error: lake is not on PATH (install elan, see proofs/lean/README.md)" >&2
     exit 1
-fi
-
-echo "== lake build"
-lake build --wfail
-
-if [ "${WEFT_LEAN_NO_SCAN:-}" = 1 ]; then
-    echo "== forbidden words: skipped (WEFT_LEAN_NO_SCAN, a mutation row)"
-else
-    echo "== forbidden words"
-    bad="$(grep -rnE '\b(sorry|admit|native_decide|implemented_by|unsafe)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' \
-        --include='*.lean' Weft Weft.lean || true)"
-    if [ -n "$bad" ]; then
-        echo "error: forbidden words in the Lean sources:" >&2
-        echo "$bad" >&2
-        exit 1
-    fi
 fi
 
 echo "== total semantics"
@@ -47,6 +32,22 @@ if [ -n "$bad" ]; then
     echo "error: a repeat or while loop in the semantics (Weft/Sem):" >&2
     echo "$bad" >&2
     exit 1
+fi
+
+echo "== lake build"
+lake build --wfail
+
+if [ "${WEFT_LEAN_NO_SCAN:-}" = 1 ]; then
+    echo "== forbidden words: skipped (WEFT_LEAN_NO_SCAN, a mutation row)"
+else
+    echo "== forbidden words"
+    bad="$(grep -rnE '\b(sorry|admit|native_decide|implemented_by|unsafe)\b|^[[:space:]]*(private[[:space:]]+|protected[[:space:]]+)?axiom[[:space:]]' \
+        --include='*.lean' Weft Weft.lean || true)"
+    if [ -n "$bad" ]; then
+        echo "error: forbidden words in the Lean sources:" >&2
+        echo "$bad" >&2
+        exit 1
+    fi
 fi
 
 echo "== axioms"
