@@ -15,9 +15,13 @@ namespace Weft.Safety
 open Weft.Sem Weft.IR
 
 /-- The shape of an operand of the fragment in init state `i`, with moves of whole
-locals. -/
+locals. No reference local with a value can point to a local that is moved
+(stage M6, `freeOf`). -/
 def opKindM (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
-  | .Move p => if p.proj.isEmpty && i.has p.local then kindOf tys bd p.local else none
+  | .Move p =>
+    if p.proj.isEmpty && i.has p.local && freeOf (targets tys bd) i p.local then
+      kindOf tys bd p.local
+    else none
   | o => opKind tys bd i o
 
 /-- The shapes of operands read from left to right. -/
@@ -69,10 +73,11 @@ theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨hp, hi⟩ := hc
+      obtain ⟨⟨hp, hi⟩, hfree⟩ := hc
       have hp' : proj = #[] := by simpa using hp
       subst hp'
-      obtain ⟨a, v, k', ha, hv, hk', hvk, hinv', hfoot⟩ := move_inv hinv l hi
+      obtain ⟨a, v, k', ha, hv, hk', hvk, hinv', hfoot⟩ :=
+        move_inv hinv l hi (refKindOf_of_kind h) hfree
       rw [h] at hk'; cases hk'
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv, run_kill_use]

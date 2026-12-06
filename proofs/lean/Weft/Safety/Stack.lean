@@ -34,11 +34,16 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
     (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
       s'.heap[a]? = s.heap[a]? ∧ s'.kept.getD a false = s.kept.getD a false)
     (hks : s'.kept.size ≤ s'.heap.size) : FrameInv tys bd s' f c i := by
-  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, hks, h.fsz, h.csz⟩
+  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz⟩
   · intro l a ha; rw [(hh l a ha).1, (hh l a ha).2]; exact h.live l a ha
-  · intro l hl
-    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl
+  · intro l hl hn
+    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl hn
     exact ⟨a, v, k, ha, by rw [(hh l a ha).1]; exact hv, hk, hvk⟩
+  · intro l hl hr
+    obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
+    refine ⟨a, v, ha, by rw [(hh l a ha).1]; exact hv, refAt_frame hra (fun _ _ => rfl) ?_⟩
+    intro x _ b hxb
+    exact (hh x b hxb).1
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
@@ -379,7 +384,6 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [Bool.and_eq_true] at hrd
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
-  obtain ⟨a, v, k, ha, hv, hkr, hvk⟩ := hinv.init bd.ret hret
   -- The caller.
   obtain ⟨⟨hBg, bdg, blkg, c0g, i0g, fn, ty, args, l, caps, n, u, d, hbg, hblkg, hc0g, hi0g,
     hclg, hendg, hkg, hpg, hchg, hdg, hdbg, hinvg⟩, hcr⟩ := hc
@@ -388,6 +392,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hdg] at hd''; cases hd''
   rw [hdbg] at hdb'; cases hdb'
   rw [he.body] at hb; cases hb
+  obtain ⟨a, v, k, ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   cases hnn
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1

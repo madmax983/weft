@@ -137,7 +137,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [Bool.and_eq_true] at hrd
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
-  obtain ⟨a, v, k, ha, hv, -, -⟩ := hinv.init bd.ret hret
+  obtain ⟨a, v, ha, hv⟩ := hinv.val bd.ret hret
   have hflat : FlatAt (ownList (storeCell s a .moved) bd f) (storeCell s a .moved) := by
     intro x hx w hw
     obtain ⟨j, hj⟩ := mem_ownList hx

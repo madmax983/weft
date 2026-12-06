@@ -1,5 +1,6 @@
 /-
-Shared references to whole locals (Track M, stage M6 part 1): the definitions.
+Shared references to whole locals (Track M, stage M6 part 1): the targets of the
+reference locals and the invalidation check.
 
 `refKindOf` gives the shape `k` of a local of type `&T`, where `T` has the value
 shape `k`. `targets` gives, for each reference local, the locals that it can point
@@ -12,7 +13,7 @@ local `x` (a move of `x`, `Dead x`, `Live x`), no reference local that can point
 `x` has a value. The init state is flow-sensitive, so `Dead r` before `Dead x` is
 enough. See `docs/plan/lean-soundness.md` 4.4a.
 -/
-import Weft.Safety.Stmt
+import Weft.Safety.Frame
 
 namespace Weft.Safety
 
@@ -23,13 +24,33 @@ shape of depth at most `flatDepth`. -/
 def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
-    match tys.tys[d.ty]? with
-    | some (.Ref t) =>
-      match vtyOf tys 16 (.mk t []) with
+    match STy.unfold tys 64 (.mk d.ty []) with
+    | some (.Ref t, env) =>
+      match vtyOf tys 16 (.mk t env) with
       | some k => if k.depth ≤ flatDepth then some k else none
       | none => none
     | _ => none
   | none => none
+
+/-- A local of a reference type has no value shape. -/
+theorem kindOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : refKindOf tys bd l = some k) : kindOf tys bd l = none := by
+  unfold refKindOf at h
+  unfold kindOf
+  split at h
+  · rename_i d hd
+    rw [hd]
+    split at h
+    · rename_i t env hu
+      simp only [vtyOf, hu]
+    · cases h
+  · cases h
+
+theorem refKindOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : refKindOf tys bd l = none := by
+  cases hr : refKindOf tys bd l with
+  | none => rfl
+  | some k' => rw [kindOf_of_ref hr] at h; cases h
 
 /-- A source of the value of a reference local: the address of a local, or the value
 of another reference local. -/
@@ -79,6 +100,17 @@ def refsTo (tg : Array (List LocalId)) (x : LocalId) : List LocalId :=
 /-- No reference local that can point to `x` has a value in init state `i`. -/
 def freeOf (tg : Array (List LocalId)) (i : Cells) (x : LocalId) : Bool :=
   (refsTo tg x).all fun r => !i.has r
+
+theorem not_target {tg : Array (List LocalId)} {i : Cells} {x r : LocalId}
+    (h : freeOf tg i x = true) (hr : i.has r = true) (hx : x ∈ tg.getD r []) : False := by
+  have hlt : r < tg.size := by
+    rcases Nat.lt_or_ge r tg.size with h' | h'
+    · exact h'
+    · simp [Array.getD, Nat.not_lt.mpr h'] at hx
+  unfold freeOf refsTo at h
+  rw [List.all_eq_true] at h
+  have := h r (List.mem_filter.mpr ⟨List.mem_range.mpr hlt, List.elem_eq_true_of_mem hx⟩)
+  rw [hr] at this; cases this
 
 /-- The locals that an operand moves. -/
 def _root_.Weft.IR.Operand.moved : Operand → List LocalId

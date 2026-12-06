@@ -401,7 +401,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
       · obtain ⟨v, hv⟩ := mem_zip_of_mem _ _ (by simpa using hlen) l hp
         exact args_cell _ _ l (by simpa using hlt) (Or.inl ⟨v, hv⟩)
       · exact absurd hp.symm e
-  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
+  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨?_, v, hv, hf⟩
@@ -409,13 +409,21 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
     have := hP2.newk a hge
     exact this
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl
+  · intro l hl _
     obtain ⟨hne, hc⟩ := entryInit_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k, hk, hvk⟩
     · exact absurd hq hne
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
+  · -- A parameter has a value shape (`ArgQ`), so it is not a reference local.
+    intro l hl hr
+    obtain ⟨hne, hc⟩ := entryInit_has cb l hl
+    obtain ⟨a, ha⟩ := hhas l hc
+    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+    rcases hq with hq | ⟨k, hk, -⟩
+    · exact absurd hq hne
+    · rw [refKindOf_of_kind hk] at hr; cases hr
   · rw [hSk, hSh]; exact hP2.ksz
   · rw [hGc, size_entryInit]; simp [hsz]
   · rw [size_entryCells, size_entryInit]

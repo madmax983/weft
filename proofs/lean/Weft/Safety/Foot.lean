@@ -89,14 +89,14 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
         (fun _ _ h => h.2)
     · cases hm
   | .Live l, hst =>
-    simp only [stmtFrag, decide_eq_true_eq] at hst
-    have hl : l < f.cells.size := hinv.fsz ▸ hst
+    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
+    have hl : l < f.cells.size := hinv.fsz ▸ hst.1
     unfold Safe
     rw [run_live env bd s f l hinv.top hl]
     exact foot_withTop f _ s _ (foot_alloc f s _)
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
-    obtain ⟨⟨hfor, hcl⟩, _⟩ := hst
+    obtain ⟨⟨⟨hfor, hcl⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
     obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
     unfold Safe
@@ -139,8 +139,8 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       exact fun l' a' h' => Or.inl ⟨l', h'⟩
     · cases hm
   | .Live l, hst =>
-    simp only [stmtFrag, decide_eq_true_eq] at hst
-    have hl : l < f.cells.size := hinv.fsz ▸ hst
+    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
+    have hl : l < f.cells.size := hinv.fsz ▸ hst.1
     unfold Safe
     rw [run_live env bd s f l hinv.top hl]
     intro g hg
@@ -155,7 +155,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       exact Or.inl ⟨l', h'⟩
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
-    obtain ⟨⟨hfor, hcl⟩, _⟩ := hst
+    obtain ⟨⟨⟨hfor, hcl⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
     obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
     have hl : l < f.cells.size := lt_of_getElem? ha

@@ -24,6 +24,7 @@ import Weft.Safety.Place
 import Weft.Safety.Term
 import Weft.Safety.VTy
 import Weft.Safety.Frame
+import Weft.Safety.Targets
 import Weft.Safety.Inv
 import Weft.Safety.Path
 import Weft.Safety.Show
@@ -39,4 +40,3 @@ import Weft.Safety.Stack
 import Weft.Safety.ProgCheck
 import Weft.Safety.Task
 import Weft.Safety.Run
-import Weft.Safety.Refs
