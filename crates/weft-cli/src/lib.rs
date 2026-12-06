@@ -25,7 +25,7 @@ commands:
   run     [PROFILE] [GROUPS] [RUN] PATH                           check, then run `fn main`
   test    [PROFILE] [GROUPS] [RUN] PATH                           check, then run the test blocks
   facts   [PROFILE] [GROUPS] PATH [FUNCTION]                      print the facts in Datalog syntax
-  ir      [PROFILE] PATH [FUNCTION]                              print the core IR (docs/ir.md)
+  ir      [PROFILE] [--json] PATH [FUNCTION]                     print the core IR (docs/ir.md)
   agree   [PROFILE] [GROUPS] PATH                                 compare the checker with spec/weft.dl
   lint    [PROFILE] [GROUPS] --rules RULES.dl PATH                run user lint rules over the facts
   explain CODE                                                   explain a diagnostic code
@@ -60,10 +60,12 @@ certificate fails is a disagreement: a bug of the checker or of the glue.
 Without these options the certificates do not run, because they build the IR
 and the facts again.
 
-RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]
-[--ir-trace].
+RUN is [--seed N] [--workers N] [--quantum N] [--unchecked] [--oracle]
+[--fact-oracle] [--ir-trace].
 `run` and `test` do not run a program that has errors, unless --unchecked is given.
 --seed (default 0) and --workers (1 to 1024, default 4) set the deterministic scheduler.
+--quantum (default 1000) is the number of steps before a loop back edge yields to
+the scheduler. The differential test of the Lean machine (Track M) sets it high.
 --oracle turns on strict run-time checks: a dangling reference, a moved `Vec`
 buffer, a linear leak, a data race and a stealable task that reaches a
 nonportable value are run-time errors.
@@ -111,6 +113,7 @@ struct Flags {
     rules: Option<String>,
     seed: Option<u64>,
     workers: Option<usize>,
+    quantum: Option<u64>,
     groups: Groups,
     positional: Vec<String>,
     /// The options as given, for the check that the command takes them.
@@ -134,6 +137,7 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
         "run" | "test" => &[
             "--seed",
             "--workers",
+            "--quantum",
             "--unchecked",
             "--oracle",
             "--fact-oracle",
@@ -142,7 +146,7 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
         ],
         "lint" => &["--rules", "--groups"],
         "facts" | "agree" => &["--groups"],
-        "ir" => &[],
+        "ir" => &["--json"],
         "explain" | "deps" | "spec" | "help" | "--help" | "-h" => return Some(Vec::new()),
         _ => return None,
     };
@@ -223,6 +227,13 @@ fn flags(args: &[String]) -> Result<Flags> {
             "--ir-trace" => f.ir_trace = true,
             "--rules" => f.rules = Some(it.next().context("--rules needs a file")?.clone()),
             "--seed" => f.seed = Some(number(&mut it, "--seed")?),
+            "--quantum" => {
+                let q: u64 = number(&mut it, "--quantum")?;
+                if q == 0 {
+                    bail!("--quantum needs a number from 1");
+                }
+                f.quantum = Some(q);
+            }
             "--groups" => f.groups = groups(it.next().map(String::as_str))?,
             s if s.starts_with("--groups=") => {
                 f.groups = groups(s.strip_prefix("--groups="))?;
@@ -722,11 +733,29 @@ fn inside(p: &weft_ir::Program, b: weft_ir::BodyId, top: weft_ir::BodyId) -> boo
     false
 }
 
+/// The user `extern fn` items of a program that the IR calls, for `ir --json`.
+fn user_externs(
+    prog: &weft_sema::Program,
+    fns: &std::collections::BTreeMap<weft_sema::FnId, weft_ir::FnId>,
+) -> Vec<weft_ir::json::UserExtern> {
+    fns.iter()
+        .filter_map(|(sf, f)| {
+            let d = prog.fns.get(sf.index())?;
+            (d.decl.is_extern && !d.is_std).then(|| weft_ir::json::UserExtern {
+                f: *f,
+                blocking: d.sig.effects.named.contains("Blocking"),
+            })
+        })
+        .collect()
+}
+
 fn ir(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
     let only = f.positional.get(1);
     let pkg = load(path)?;
-    let analysis = weft_sema::analyze(&pkg.units, pkg.options(f.profile));
+    let options = pkg.options(f.profile);
+    let no_runtime = options.no_runtime;
+    let analysis = weft_sema::analyze(&pkg.units, options);
     let built = weft_sema::irbuild::build(&analysis);
     let at = |unit: usize, span: weft_syntax::ast::Span| {
         pkg.files.get(unit).map_or_else(
@@ -738,7 +767,23 @@ fn ir(f: &Flags) -> Result<Output> {
         )
     };
     let mut out = Output::default();
+    if f.json {
+        // The JSON form is of the whole program (Track M reads it).
+        if only.is_some() {
+            out.stderr = "error: `ir --json` prints the whole program; give no FUNCTION\n".into();
+            out.code = 1;
+            return Ok(out);
+        }
+        let rt = weft_ir::json::Runtime {
+            no_runtime,
+            user_externs: user_externs(&analysis.program, &built.fns),
+        };
+        out.text = weft_ir::json::to_json(&built.program, &built.tys, &rt)
+            .map_err(|e| anyhow::anyhow!("cannot write the JSON form of the IR: {e}"))?;
+        out.text.push('\n');
+    }
     match only {
+        _ if f.json => {}
         None => out.text = weft_sema::irbuild::text(&built, &at),
         Some(name) => {
             let Some(e) = built.entries.iter().find(|e| e.name == *name) else {
@@ -986,6 +1031,7 @@ fn run_options(f: &Flags, pkg: &Package, capture: bool) -> RunOptions {
     RunOptions {
         seed: f.seed.unwrap_or(defaults.seed),
         workers: f.workers.unwrap_or(defaults.workers),
+        quantum: f.quantum.unwrap_or(defaults.quantum),
         capture_output: capture,
         no_runtime: pkg.options(f.profile).no_runtime,
         oracle: f.oracle,

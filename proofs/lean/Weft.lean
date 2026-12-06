@@ -1,0 +1,11 @@
+/-
+Weft Track M: the core IR, its machine and the proof of M-SAFE in Lean 4.
+See `docs/adr/0018-lean-language-soundness.md` and `docs/plan/lean-soundness.md`.
+-/
+import Weft.Util.Assoc
+import Weft.IR.Syntax
+import Weft.IR.Json
+import Weft.IR.Wf
+import Weft.IR.Mutate
+import Weft.Sem.Value
+import Weft.Sem.Machine

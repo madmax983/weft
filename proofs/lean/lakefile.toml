@@ -1,0 +1,14 @@
+name = "weft"
+version = "0.1.0"
+defaultTargets = ["Weft"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "Weft"
+
+[[lean_exe]]
+name = "weftir"
+root = "Main"

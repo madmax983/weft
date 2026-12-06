@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// The capability of a perform.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum CapOperand {
     /// A capability value in a place: the capability local of a handled body, an
     /// upvar local that names one, or a `Cap` field of a closure environment.
@@ -19,7 +19,7 @@ pub enum CapOperand {
 }
 
 /// The capabilities that a call gives to its callee.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum CapArgs {
     /// The lexical environment at the call. The callee gets the capability of each
     /// effect of its row from it.
@@ -29,17 +29,18 @@ pub enum CapArgs {
 }
 
 /// A terminator.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Term {
     /// What the terminator does.
     pub kind: TermKind,
     /// Where it comes from. For `Return`, the expression whose value the frame gives
     /// back (the tail, or the operand of `return`): W0204 reports this span.
+    #[serde(skip)]
     pub origin: Origin,
 }
 
 /// What a terminator does. A terminator with an `unwind` block can abort its frame.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum TermKind {
     /// Go to a block.
     Goto(BlockId),
@@ -207,7 +208,7 @@ pub enum TermKind {
 }
 
 /// What a call runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Callee {
     /// A function item with type arguments.
     Fn(FnId, Vec<TyId>),

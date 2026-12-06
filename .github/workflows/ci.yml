@@ -86,4 +86,40 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/verus/source/target-verus/release:$PATH"
           export VERUS_Z3_PATH="$GITHUB_WORKSPACE/verus/source/z3"
-          proofs/verify-all.sh
+          WEFT_LEAN_OWN_JOB=1 proofs/verify-all.sh
+
+  lean:
+    name: lean proofs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: cache elan, the toolchain and the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            proofs/lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('proofs/lean/lean-toolchain', 'proofs/lean/lakefile.toml', 'proofs/lean/lake-manifest.json') }}
+      - name: install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Lean IR types follow crates/weft-ir
+        run: python3 -I proofs/lean/tools/check_syntax.py
+      - name: verify
+        run: proofs/lean/verify.sh
+      - name: mutations
+        run: proofs/lean/mutations/run.sh
+      - name: read the IR of the corpus into Lean
+        run: proofs/lean/tools/ir-corpus.sh
+      - name: the Lean machine against the interpreter
+        run: proofs/lean/tools/diff-run.sh
+      - name: the Lean machine against the interpreter, another seed
+        run: WEFT_DIFF_SEED=7 proofs/lean/tools/diff-run.sh

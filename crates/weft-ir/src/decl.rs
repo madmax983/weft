@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// A whole program: each body of each unit, and the declarations.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Program {
     /// The bodies. The index is the [`BodyId`].
     pub bodies: Vec<Body>,
@@ -67,7 +67,7 @@ pub struct Program {
 /// callee stay at the call: the callee is a unit of its own, and it does not
 /// see that two of its arguments overlap (W0312). The fact generator gives the
 /// `Goto` the alias check of the call.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CopiedCall {
     /// The body of the call.
     pub body: BodyId,
@@ -98,7 +98,7 @@ pub struct CopiedCall {
 /// handled body runs in the run of the clause, so that `Resume` is a resume
 /// point of the clause. The fact generator makes a record only if no clause of
 /// the handler can run (no code performs an operation of the handler).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ResumeHandle {
     /// The local handler.
     pub handler: crate::HandlerId,
@@ -116,7 +116,7 @@ pub struct ResumeHandle {
 /// `resume` of the block is a resume point of the clause at the call node. The
 /// fact generator gives the call the facts of that resume point, and it does
 /// not apply the summary of the block.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ResumeRun {
     /// The clause body.
     pub body: BodyId,
@@ -135,7 +135,7 @@ pub struct ResumeRun {
 /// tests the closure of the value ([`crate::Rvalue::ClosureIs`]) and goes to the
 /// arm of the group if the test is true, else to the next test. The `otherwise`
 /// of the last test is the miss block: its terminator is `Unreachable`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Dispatch {
     /// The body of the run.
     pub body: BodyId,
@@ -148,7 +148,7 @@ pub struct Dispatch {
 }
 
 /// An arm of a [`Dispatch`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct DispatchArm {
     /// The closures of the group of the arm.
     pub closures: Vec<ClosureId>,
@@ -190,7 +190,7 @@ impl Dispatch {
 /// static capability environment of the code is [`CopyRegion::env`], not the
 /// environment of the body: a `Row` perform of the region is valid if `env` does
 /// not bind the effect (the operation goes past the function).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CopyRegion {
     /// The body that holds the blocks.
     pub body: BodyId,
@@ -278,7 +278,7 @@ impl Program {
 }
 
 /// A test block: its name (the interpreter runs tests by name) and its body.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct TestDecl {
     /// The name of the test.
     pub name: String,
@@ -287,7 +287,7 @@ pub struct TestDecl {
 }
 
 /// A function item.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct FnDecl {
     /// The path, for diagnostics.
     pub name: String,
@@ -306,7 +306,7 @@ pub struct FnDecl {
 }
 
 /// A function with a run-time meaning that its signature does not show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Intrinsic {
     /// `sim.run`: runs its block with the root handlers of a simulation.
     SimRun,
@@ -315,7 +315,7 @@ pub enum Intrinsic {
 }
 
 /// A closure literal.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct ClosureDecl {
     /// The body of the closure.
     pub body: BodyId,
@@ -332,7 +332,7 @@ pub struct ClosureDecl {
 }
 
 /// One capture: one field of an environment.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Capture {
     /// The captured place, in the maker body: a local, an upvar local, or a
     /// capture of the maker when the maker is a closure body (`env.j` for a
@@ -344,7 +344,7 @@ pub struct Capture {
 
 /// How an environment holds a capture. One function (`capture_mode`) decides it; the
 /// builder and the interpreter read the decision from the IR.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum CaptureMode {
     /// A reference to the cell of the variable. In the closure body the capture is
     /// `(*env.k)`. The end of the variable ends the cell.
@@ -364,7 +364,7 @@ pub enum CaptureMode {
 }
 
 /// A `handle` expression.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct HandlerDecl {
     /// The handled effect.
     pub effect: EffectId,
@@ -379,7 +379,7 @@ pub struct HandlerDecl {
 }
 
 /// A `scope` expression.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct ScopeDecl {
     /// The scope body. Its parameter is the scope capability.
     pub body: BodyId,
@@ -388,7 +388,7 @@ pub struct ScopeDecl {
 }
 
 /// A spawn site.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct SpawnDecl {
     /// The scope that joins the task. `None` for a `fork` branch, and for a
     /// spawn on a scope capability that does not name a scope binder (a
@@ -399,12 +399,13 @@ pub struct SpawnDecl {
     /// Where the task starts: the task argument of the spawn (the closure
     /// or the function value), or the branch of the `fork`. The checker
     /// names the task by the span of this expression (`stealable`).
+    #[serde(skip)]
     pub origin: Origin,
 }
 
 /// A static capability environment. Handlers are lexical, so the builder knows the
 /// capability of each effect at each point.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CapEnv {
     /// The environment around this one. `None` at the entry of a function or a test.
     pub parent: Option<CapEnvId>,
