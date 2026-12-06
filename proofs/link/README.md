@@ -19,11 +19,11 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 45 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1244 verified, 0 errors
+check-copies: 46 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1290 verified, 0 errors
 ```
 
-The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
+The count is from track P, the glue inputs (2026-12-06). Track P stage P5 part 2 gave 374 (with the
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -52,6 +52,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_refine` | 34 | Included from `crates/weft-verified/src/` (track P, glue validation: the translation validation `refines` of the borrowing mirror against the W0301 facts, and `ir_rest` for the nodes in no body; `weft_check::proof` calls them) |
 | `eff_refine` | 47 | Included from `crates/weft-verified/src/` (track P, effects glue validation: the translation validation `eff_refines` of the effects mirror against the facts mirror `FlowFacts`, `eff_rest` for the nodes in no body, `eff_moves` for W0302, W0502 and W0503 on the facts, and `flow_wf`; `weft_check::proof` calls them) |
+| `glue` | 35 | Included from `crates/weft-verified/src/` (track P, the glue inputs: `gens_exact` compares the gen sets of the W0301 facts with `invalidated_at` of the spec on the input relations; `ir_cover` and `eff_cover` compute the nodes in a body from the maps; `ir_same_verdict` and `eff_same_verdict` compare the verdicts of the spec before and after the prune step; `weft_check::proof` calls them) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
 | `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 33, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
@@ -84,6 +85,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `multi_link` | 17 | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
 | `eff_refine_link` | 12 | L4-glue: `thm_eff_refines_sound`, `thm_eff_body_sound` (with `eff_rest`, all nodes), `thm_eff_moves_sound` (with `eff_moves`: no W0302, W0501, W0502 or W0503 on the facts) and `thm_glue_effects` (a mirror that passes `eff_check` and `eff_refines`, and a body that passes `eff_moves`, give no W0601, W0602, W0501, W0302, W0502 or W0503 error on the facts of the checker), with the vacuity guards `ex_eff_refines_not_vacuous` and `ex_eff_moves_not_vacuous` |
 | `refine_link` | 7 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with the vacuity guard `ex_refines_not_vacuous` |
+| `glue_link` | 11 | L-glue-in: `thm_glue_w0301_raw` (one body, with the gen sets of the spec), `thm_glue_w0301_all` (all bodies of a component: no W0301 error of the spec on the input relations), `thm_glue_w0301_pruned` (the same on the facts after the prune step), `thm_glue_effects_all` and `thm_glue_effects_pruned` (W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves`), with the vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`, `ex_same_not_vacuous` |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -1099,8 +1101,8 @@ paths than the run.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 171 mutations make
-`verify.sh` fail. For 83 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 180 mutations make
+`verify.sh` fail. For 87 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1190,6 +1192,15 @@ that postcondition.
 | ew4 | Effects certificate: `moves_multi` gives the pairs of `use_before_set` for `use_after_move` (exec only). | no | `weft-verified eff_refine.rs` |
 | ew5 | Effects certificate, W0503: `spec_moves_ok` and `eff_moves` do not look at `live_across_multi` (spec and exec). | yes | `eff_refine_link.rs` |
 | ew6 | Effects certificate, W0302 and W0502: `spec_moves_ok` and `eff_moves` do not look at `use_after_move` (spec and exec). | yes | `eff_refine_link.rs` |
+| gs1 | Glue inputs: `gen_rows` counts a mutation at a node with `writes_via` (exec only). | no | `weft-verified glue.rs` |
+| gs2 | Glue inputs: `spec_gens_exact` lets the facts leave out a gen fact of the spec (spec only). | no | `weft-verified glue.rs`, `glue_link.rs` |
+| gs3 | Glue inputs: `ir_cover` covers each node below the length of a map (exec only). | no | `weft-verified glue.rs` |
+| gs4 | Glue inputs: `spec_ir_cover` lets a node be covered with no map of a body (spec only). | yes | `glue_link.rs` |
+| gs5 | Glue inputs: `ir_marks` finds no W0301 error of a variable (exec only). | no | `weft-verified glue.rs` |
+| gs6 | Glue inputs: `spec_ir_same` compares the W0301 verdict of variable 0 only (spec only). | yes | `glue_link.rs` |
+| gs7 | Glue inputs: `eff_same_verdict` does not compare `abort_unhandled` (exec only). | no | `weft-verified glue.rs` |
+| gs8 | Glue inputs: `spec_eff_cover` lets a node be covered with no map of a body (spec only). | yes | `glue_link.rs` |
+| gs9 | Glue inputs: `spec_eff_same` does not compare `live_across_multi` (spec only). | yes | `glue_link.rs` |
 | e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
 | e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |

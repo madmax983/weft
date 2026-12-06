@@ -1559,3 +1559,168 @@ fn a_landing_that_no_entry_reaches_is_in_the_mirror() {
     }
     assert!(!refines(&graph, m, &r));
 }
+
+/// The glue inputs of the certificates (`weft_verified::glue`) on the
+/// corpus: the gen sets of the checker are the rule `invalidated_at` of the
+/// spec (`gens_exact`), the cover of the maps holds each node of each
+/// island (`ir_cover`), and the facts before and after the prune step have
+/// the same W0301 and effects verdicts (`ir_same_verdict`,
+/// `eff_same_verdict`). Four mutations lose or add a fact, and the checks
+/// find each one.
+#[test]
+fn the_glue_inputs_pass_their_checks_on_the_corpus() {
+    use weft_verified::glue::{eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths: Vec<_> = fs::read_dir(root.join("tests/programs"))
+        .expect("tests/programs exists")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wf"))
+        .collect();
+    paths.sort();
+    // (components, components with a gen fact).
+    let (mut comps_seen, mut with_gens) = (0usize, 0usize);
+    // (made, caught) for each mutation: a dropped gen fact, an added gen
+    // fact, the W0301 errors after the prune step removed, the effects
+    // errors after the prune step removed.
+    let (mut dropped, mut added) = ((0usize, 0usize), (0usize, 0usize));
+    let (mut pruned_ir, mut pruned_eff) = ((0usize, 0usize), (0usize, 0usize));
+    // The nodes that the cover of the maps adds to the islands (landings).
+    let mut landings = 0usize;
+    let mut failures = Vec::new();
+    for path in paths {
+        let src = fs::read_to_string(&path).expect("the program is readable");
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let c = check_source(&name, &src, Options::from_markers(&src));
+        if !c
+            .analysis
+            .ir_scope
+            .as_ref()
+            .is_some_and(weft_sema::Scope::in_scope)
+        {
+            continue;
+        }
+        let built = weft_sema::irbuild::build(&c.analysis);
+        let (prog, comps) = weft_sema::factgen::full_components(&c.analysis, built);
+        let Ok(comps) = comps else {
+            continue;
+        };
+        for comp in &comps {
+            comps_seen += 1;
+            let at = format!("{name}: `{}`", comp.facts.name);
+            let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+            let w = weft_check::rules::gen_index(&comp.facts).expect("the facts are well formed");
+            let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+            if !gens_exact(&w, &graph) {
+                failures.push(format!("{at}: gens_exact"));
+            }
+            if !gen.is_empty() {
+                with_gens += 1;
+                let mut lost = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+                if let Some(d) = lost.nodes.iter_mut().find(|d| !d.gen.is_empty()) {
+                    d.gen.pop();
+                    dropped.0 += 1;
+                    dropped.1 += usize::from(!gens_exact(&w, &lost));
+                }
+            }
+            // A reference that no node invalidates: add a gen fact at node 0.
+            let refs: BTreeSet<VarId> = comp.facts.points_into.iter().map(|&(v, _)| v).collect();
+            if let Some(v) = refs.iter().find(|v| !gen.iter().any(|(g, _)| g == *v)) {
+                let mut more = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+                if let Some(d) = more.nodes.first_mut() {
+                    d.gen.push(v.index());
+                    added.0 += 1;
+                    added.1 += usize::from(!gens_exact(&w, &more));
+                }
+            }
+            // The cover of the maps holds each node of each island.
+            if let Ok(ms) = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) {
+                let maps: Vec<Refinement> = ms
+                    .iter()
+                    .map(|one| weft_sema::factgen::embed::refinement(&graph, one))
+                    .collect();
+                let cover = ir_cover(graph.nodes.len(), &maps);
+                let mut islands = vec![false; graph.nodes.len()];
+                for p in ms.iter().flat_map(|m| &m.nodes) {
+                    islands[p.index()] = true;
+                }
+                if islands.iter().zip(&cover).any(|(&i, &c)| i && !c) {
+                    failures.push(format!("{at}: a node of an island is not in the cover"));
+                }
+                landings += islands
+                    .iter()
+                    .zip(&cover)
+                    .filter(|&(&i, &c)| !i && c)
+                    .count();
+            }
+            // The prune step keeps the verdicts.
+            let mut pruned = comp.facts.clone();
+            weft_sema::factgen::prune::prune(&mut pruned);
+            let pgen = weft_check::invalidated_at(&pruned).expect("the facts are well formed");
+            let after = weft_sema::factgen::embed::fact_graph(&pruned, &pgen);
+            if !ir_same_verdict(&graph, &after) {
+                failures.push(format!("{at}: ir_same_verdict"));
+            }
+            let full =
+                weft_check::rules::try_check(&comp.facts).expect("the facts are well formed");
+            if !full.violations.error.is_empty() {
+                let mut quiet = weft_sema::factgen::embed::fact_graph(&pruned, &pgen);
+                for d in &mut quiet.nodes {
+                    d.uses.clear();
+                }
+                pruned_ir.0 += 1;
+                pruned_ir.1 += usize::from(!ir_same_verdict(&graph, &quiet));
+            }
+            let fb = weft_check::proof::flow_facts(&comp.facts);
+            let fa = weft_check::proof::flow_facts(&pruned);
+            if !weft_verified::eff_refine::flow_wf(&fb) || !weft_verified::eff_refine::flow_wf(&fa)
+            {
+                failures.push(format!("{at}: flow_wf"));
+                continue;
+            }
+            if !eff_same_verdict(&fb, &fa) {
+                failures.push(format!("{at}: eff_same_verdict"));
+            }
+            let v = &full.violations;
+            if !(v.unconsumed.is_empty()
+                && v.overwritten.is_empty()
+                && v.abort_unhandled.is_empty()
+                && v.use_after_move.is_empty())
+            {
+                let mut quiet = weft_check::proof::flow_facts(&pruned);
+                // No linear value and no move: no error of the four relations.
+                quiet.linear.iter_mut().for_each(|l| *l = false);
+                quiet.moved_at.clear();
+                pruned_eff.0 += 1;
+                pruned_eff.1 += usize::from(!eff_same_verdict(&fb, &quiet));
+            }
+        }
+    }
+    eprintln!(
+        "glue inputs: {comps_seen} components, {with_gens} with a gen fact, {landings} landings in the cover"
+    );
+    eprintln!(
+        "  mutations (made, caught): dropped gen {dropped:?}, added gen {added:?}, W0301 after the prune {pruned_ir:?}, effects after the prune {pruned_eff:?}"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for (what, n) in [
+        ("dropped gen", dropped),
+        ("added gen", added),
+        ("W0301 after the prune", pruned_ir),
+        ("effects after the prune", pruned_eff),
+    ] {
+        assert_eq!(n.0, n.1, "a mutation that the check does not see: {what}");
+    }
+    // The counts at the last measure.
+    assert!(
+        with_gens >= 1326,
+        "only {with_gens} components with a gen fact"
+    );
+    assert!(dropped.0 >= 1326 && added.0 >= 874, "too few gen mutations");
+    assert!(
+        pruned_ir.0 >= 464 && pruned_eff.0 >= 191,
+        "too few prune mutations"
+    );
+}

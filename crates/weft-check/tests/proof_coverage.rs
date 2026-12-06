@@ -26,7 +26,7 @@ use weft_sema::Options;
 /// of a capture. Chains of children, elements of a collection, copies that
 /// the mirror does not follow and a choice of borrows of a result brought
 /// in 29 more (`docs/plan/core-ir.md` 6).
-const BORROWING_BODIES: usize = 4618;
+const BORROWING_BODIES: usize = 4635;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -39,14 +39,14 @@ const BORROWING_BODIES: usize = 4618;
 /// of program 125) to "outside": the checker rejects each of them with one
 /// of these codes, and the mirror does not see these codes. So the old count
 /// was wrong for them.
-const EFFECTS_BODIES: usize = 5145;
+const EFFECTS_BODIES: usize = 5159;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4385;
+const PROVED_BODIES: usize = 4399;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2089;
+const PROVED_FUNCTIONS: usize = 2095;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

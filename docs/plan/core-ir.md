@@ -12850,10 +12850,12 @@ What the validation does not show (open):
 - **The checker.** The theorem is about the rule `error(R, P)` of the spec. The checker
   computes it with its own search (`rules.rs`), which the agreement tests compare with
   the spec. The certificate also uses the facts before the prune step; the W0301 verdict
-  before and after the prune step must be the same (else a disagreement).
+  before and after the prune step must be the same (else a disagreement). The verdict of
+  the spec is now compared in verified code ("Glue inputs as built", `ir_same_verdict`).
 - **The gen sets.** The theorem takes the gen sets of the checker (`rules::invalidated_at`)
   as given. The rule `invalidated_at` of the spec derives them from `points_into`,
   `mutates_at` and `frees_at`. Only the agreement tests show that the two are the same.
+  Closed by "Glue inputs as built" below (`glue::gens_exact`).
 - **Nodes in no body.** The guarantee is for the nodes of a body. A node that no entry
   reaches and that is not a landing is in no body. The checker can report W0301 there
   while each certificate is `Ok`. No run reaches such a node, so this does not break
@@ -12987,7 +12989,7 @@ What the validation does not show (open):
   component before the prune step (`factgen::prune`). The checker reports on the
   pruned facts. `weft_check::proof::one` checks that the prune step gives the facts
   that the checker saw, and `prune.rs` carries the result across; that step is not
-  verified.
+  verified. Closed by "Glue inputs as built" below (`eff_same_verdict`).
 - **Trusted inputs.** `flows::mirror` (in `weft-check`) makes the facts mirror from
   `FnFacts`; it is not verified (the analyses of the checker use the same mirror, so
   the theorem is about the facts that the checker decides on). `r.cont` (the
@@ -12999,7 +13001,94 @@ What the validation does not show (open):
   (`eff_refinement` and `embed::refinement` give each node of the list its chain or
   its mirror node), so each node is in the refinement of its body or in `eff_rest`;
   this is glue code, not verified. A node in the island of another body is the job of
-  the certificate of that body.
+  the certificate of that body. The cover is now computed from the maps in verified code
+  ("Glue inputs as built", `eff_cover`, `ir_cover`).
+
+Glue inputs as built (track P, 2026-12-06). The translation validators of the two
+mirrors took three inputs from glue code that is not verified: the gen sets of W0301,
+the cover (the nodes in a body), and the facts before the prune step. The verified
+module `weft_verified::glue` now checks each of them on each component, each time.
+`weft_check::proof` calls the checks. `proofs/link/src/glue_link.rs` joins them to the
+theorems of the validators.
+
+- **The gen sets (W0301).** `glue::gen_rows` computes, for each node, the variables
+  with `invalidated_at(v, n)` of `spec/weft.dl` on the input relations of the facts
+  (`points_into`, `mutates_at`, `performs_at` and `footprint`, `lends_mut`, `writes_via`,
+  `owner`, `moved_at`, `scope_end`, `unwound_at`, `releases_at`, `moved_part` and the
+  place table). It groups `points_into` by reference, calls the verified
+  `W0301::witnesses` and decides each witness with `writes_via`; `thm_gen_set` gives
+  the postcondition: row `n` holds `v` if and only if `s_invalidated_at(w, v, n)`.
+  `glue::gens_exact(w, f)` compares each gen set of the `FactGraph` with the row and
+  ensures `spec_gens_exact`. `lemma_raw_error`: then `spec_f_error` (the error on the
+  gen sets of the facts) is `spec_raw_error`, the rule `error(R, P)` of the spec with
+  `invalidated_at` from the input relations. The spec functions of `w0301` copy the
+  nine rules and the place rules (`alias`, `prefix`, `strict_prefix`, `crosses_unstable`,
+  `in_one`, `same_one`, `wild_at`, `overlaps`, `part_moved_at`, `frees_at`, and
+  `mutates_at` with its effects rule); no relation of the chain comes from elsewhere.
+  If the check fails, each body of the component is outside ("the gen sets of the
+  checker are not the rule invalidated_at of the spec"). The checker keeps its own
+  gen sets; the check compares them with the spec.
+- **The cover.** `glue::ir_cover(len, maps)` and `glue::eff_cover(len, maps)` compute
+  the cover from the maps of the bodies (`Refinement::node_of`,
+  `EffRefinement::node_of`): a node is covered if and only if a map has a mirror node
+  (a chain) for it (`spec_ir_cover`, `spec_eff_cover`). So each node of the facts is in
+  the map of a body or is checked by `ir_rest` (`eff_rest`). The borrowing cover now
+  holds the landings of `unreached_into` too (457 nodes in the corpus): the map of their
+  body has them, so `thm_refines_sound` covers them. A body with no effects map (its
+  mirror fails) adds its island to the cover in glue code: that body is not proved, and
+  the theorem of all bodies below needs a map for each body.
+- **The prune step.** `glue::ir_marks(f)` computes, for each variable, if the facts
+  have a W0301 error of it (the verified `propagate` for each variable with a gen fact
+  and a use). `glue::ir_same_verdict(before, after)` compares the two results and
+  ensures `spec_ir_same`. The facts after the prune step get their own gen sets and
+  their own `gens_exact` check. For the effects, `glue::eff_same_verdict` compares, for
+  each variable, if `linear_violations`, `moves_violations` and `multi_violations`
+  (exact postconditions) find an `unconsumed`, `overwritten`, `abort_unhandled`,
+  `use_after_move` or `live_across_multi` fact, on
+  the facts mirrors before and after the prune step (`spec_eff_same`). If a check
+  fails, each body of the component is a disagreement ("the W0301 verdict of the spec
+  differs before and after the prune step", and the same for the effects).
+- **The theorems (`glue_link.rs`).** `thm_glue_w0301_raw`: one body, with
+  `spec_gens_exact`; no node of the body and no node in no body has `spec_raw_error`.
+  `thm_glue_w0301_all`: if each body of the component passes `refines` and `accepts`,
+  the cover is `spec_ir_cover` of the maps, and the component passes `ir_rest` and
+  `gens_exact`, no node has `spec_raw_error`. `thm_glue_w0301_pruned` adds the facts
+  after the prune step: with `gens_exact` on them and `spec_ir_same`, the facts that the
+  checker reports on have no W0301 error of the spec on their own input relations.
+  `thm_glue_effects_all` and `thm_glue_effects_pruned` give the same for `unconsumed`,
+  `overwritten`, `abort_unhandled`, `use_after_move` and `live_across_multi` of each
+  variable (W0601, W0602, W0302, W0501, W0502, W0503), with `eff_moves` on each body. Vacuity guards:
+  `ex_gens_exact_not_vacuous` (on `let a; let r = &a; end a; read r`, the spec error
+  holds at the read, and facts with no gen fact at the end fail `spec_gens_exact`),
+  `ex_cover_not_vacuous` and `ex_same_not_vacuous`.
+
+Corpus: the coverage does not change (after the merge with W0302, W0502 and W0503 in
+the effects certificate: borrowing 4635, effects 5159, both 4399 of 5627 bodies, 2095 of
+3167 functions, the same as on `main`; 0 disagreements); no body is outside for a new
+reason.
+New test `the_glue_inputs_pass_their_checks_on_the_corpus` (`tests/embed.rs`): each
+of the 3057 components passes the three checks; four mutations make a check fail each
+time (1326 dropped gen facts, 874 added gen facts, 464 components whose W0301 errors
+the facts after the prune step lose, 191 components whose effects errors they lose).
+
+Counts: weft-verified 645 verified (was 610; `glue` adds 35), link 1290 verified (was
+1244; `glue` 35, `glue_link` 11). Mutations `gs1` to `gs9`, each caught (four only by
+the link). The check of the gen sets and of the prune step adds about 3 s to the 95 s of
+`tests/proof_coverage.rs`.
+
+What stays open:
+
+- **The copies.** `rules::mirror` (the `WFacts` of `FnFacts`), `factgen::embed::fact_graph`
+  (the `FactGraph`) and `flows::mirror` (the `FlowFacts`) copy the relations of
+  `FnFacts` into the forms of the verified code. They are short and not verified. The
+  theorems are about these copies.
+- **The checker.** The theorems are about the rules of the spec. The checker reports
+  its own W0301 search (`rules.rs`); the agreement tests compare it with the spec. The
+  checker of the effects is the verified `linear_violations` and `moves_violations`.
+- **One body after the prune step.** The prune step merges and renumbers nodes, so a
+  claim for one body on the facts after the prune step needs a map of the nodes. The
+  theorems after the prune step need each body of the component.
+- **The facts against the IR, W0302, W0502, W0503**: as above.
 
 W0302, W0502 and W0503 in the effects certificate as built (track P, 2026-12-06). The
 effects certificate (`weft_check::proof`, `Cert::Effects`) stands for W0302, W0501,

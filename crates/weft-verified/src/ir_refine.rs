@@ -233,7 +233,7 @@ pub open spec fn spec_outside_ok(f: FactGraph, r: Refinement, p: int) -> bool {
 // ---------------------------------------------------------------------------
 
 /// `v` is an item of `s`.
-fn holds_item(s: &[usize], v: usize) -> (r: bool)
+pub fn holds_item(s: &[usize], v: usize) -> (r: bool)
     ensures
         r == s@.contains(v),
 {
@@ -798,7 +798,7 @@ pub open spec fn spec_ir_rest(f: FactGraph, cover: Seq<bool>) -> bool {
 }
 
 /// A copy of the successors of each node, when each successor is a node.
-fn succ_rows(f: &FactGraph) -> (res: Option<Vec<Vec<usize>>>)
+pub fn succ_rows(f: &FactGraph) -> (res: Option<Vec<Vec<usize>>>)
     ensures
         res matches Some(s) ==> s@.len() == f.nodes@.len() && Seq::new(s@.len() as nat, |i: int| s@[i]@) == spec_fsucc(*f) && forall|
             p: int,
@@ -847,7 +847,7 @@ fn succ_rows(f: &FactGraph) -> (res: Option<Vec<Vec<usize>>>)
 }
 
 /// The flags of the nodes whose list `gen` (or `kill`) has `v`.
-fn flags_of(f: &FactGraph, v: usize, kill: bool) -> (res: Vec<bool>)
+pub fn flags_of(f: &FactGraph, v: usize, kill: bool) -> (res: Vec<bool>)
     ensures
         kill ==> res@ == spec_fkill_of(*f, v),
         !kill ==> res@ == spec_fgen_of(*f, v),
