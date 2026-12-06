@@ -1311,7 +1311,7 @@ body b51: scope s10; parent b50; cap_env e0; unwind_exit bb6
 
 body b52: fn simulated; cap_env e0; unwind_exit bb4
   _0: () (Return)
-  _1: fn() -> ((), ()) (Temp(Operand))
+  _1: fn() -> () (Temp(Operand))
   bb0:
     Live(_1)
     _1 = closure c12()
@@ -1328,40 +1328,47 @@ body b52: fn simulated; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b53: closure c12; parent b52; cap_env e0; unwind_exit bb7
-  _0: ((), ()) (Return)
-  _1: fn() -> ((), ()) (Env)
-  _2: Task<()> (Temp(Discarded))
-  _3: fn() -> () (Temp(Operand))
-  _4: fn() -> () / Async, Clock (Temp(Operand))
+body b53: closure c12; parent b52; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: ((), ()) (Temp(Discarded))
+  _3: Task<()> (Temp(Discarded))
+  _4: fn() -> () (Temp(Operand))
+  _5: fn() -> () / Async, Clock (Temp(Operand))
   bb0:
     Live(_2)
-    _2 = scope s11 -> [bb1, unwind: bb5]
-  bb1:
-    Dead(_2)
     Live(_3)
-    _3 = closure c14()
-    Live(_4)
-    _4 = const sleeper
-    _0 = fork [sp17: move _3, sp18: move _4] -> [bb2, unwind: bb3]
-  bb2:
-    Dead(_4)
+    _3 = scope s11 -> [bb1, unwind: bb5]
+  bb1:
     Dead(_3)
+    Live(_4)
+    _4 = closure c14()
+    Live(_5)
+    _5 = const sleeper
+    _2 = fork [sp17: move _4, sp18: move _5] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    _0 = const ()
     Return
   bb3 (cleanup):
-    Dead(_4)
+    Dead(_5)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_3)
+    Dead(_4)
     Goto(bb6)
   bb5 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    UnwindValue(_3, Drop)
+    Dead(_3)
     Goto(bb6)
   bb6 (cleanup):
-    Dead(_0)
+    Dead(_2)
     Goto(bb7)
   bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
     UnwindExit
 
 body b54: scope s11; parent b53; cap_env e0; unwind_exit bb8
