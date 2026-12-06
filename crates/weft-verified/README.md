@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 553 verified, 0 errors
+verification results:: 590 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515. Rule R-LATE adds `kont_late` (11) and `Continuation::exit_clause`, to 527. The translation validation of the borrowing mirror (`ir_refine`) adds 26, to 553.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515. Rule R-LATE adds `kont_late` (11) and `Continuation::exit_clause`, to 527. The translation validation of the borrowing mirror (`ir_refine`) adds 26, to 553. The translation validation of the effects mirror (`eff_refine`) adds 37, to 590.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -35,6 +35,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
 | `ir_refine` | 26 (track P, glue validation: `refines` decides `spec_refines`, the borrowing mirror has each edge, use and invalidation of the W0301 facts; `weft_check::proof` calls it) |
+| `eff_refine` | 37 (track P, effects glue validation: `eff_refines` decides `spec_eff_refines`, the effects mirror holds the linear values and the continuation state of the facts mirror `FlowFacts`; `weft_check::proof` calls it) |
 | `eff_embed` | 47 (track P stage L4; 41 before the moves into a `handle`, 42 before the mode `fail`: `resume_allowed` and `rejected_uses` decide W0504, the type pass calls `rejected_uses`) |
 | `eff_rows` | 11 (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803 with exact postconditions; `weft_check::rules` calls `row_outside` and `started_check`) |
 | `eff_sites` | 23 (L5 part 2: the decision core of the facts of the row checks with exact postconditions: `resolve_chain` and `made_site_core` for `weft_sema::factgen::frames::resolve_all` and `made_site_dests`, `pass_ops` for the walk of `call_row_ops`, `kept_clauses` for `analysis::clause::call_op_clauses`) |
@@ -370,6 +371,25 @@ of the checker), under a map of the nodes and the variables (`Refinement`).
 `proofs/link` (`refine_link.rs`, `thm_refines_sound`) proves that `spec_refines`
 and `ir_embed::spec_accepts` give no W0301 error (`spec_f_error`) on the facts
 at a node of the body. `weft_check::proof` calls `refines` on each mirror.
+
+## `eff_refine`: translation validation of the effects mirror
+
+The glue `weft_sema::factgen::eff_embed` makes the mirror of each body that
+`eff_embed` checks. `eff_refine` checks the mirror against the facts mirror of
+the flow analyses (`FlowFacts`, on which the checker computes W0601, W0602 and
+W0501), under a map (`EffRefinement`): the chain of mirror nodes of each node
+of the body, the slot of each linear variable in each frame, and the
+continuations.
+
+| Exec function | Ensures |
+| --- | --- |
+| `eff_refines` | `r ==> spec_eff_refines(f, p@, *r)` (requires `spec_flow_wf(f)`, as `linear_violations`): each chain is a path of its block; at each node of the body, each value of `live_linear` (computed with `propagate`) with a slot is live in the slot with its `on abort` flag, is not at its scope end, has an `Acquire` of the slot where the node gives it a new value, and has an abort point that keeps the slot where the node can abort; a value with no slot has none of the premises of `unconsumed`, `overwritten` and the first rule of `abort_unhandled`; a moved continuation has no `k`, and a use of a continuation has a `resume`; a value of the task rule of W0602 goes into a callee that aborts |
+
+`proofs/link` (`eff_refine_link.rs`, `thm_eff_refines_sound`) proves that
+`spec_eff_refines` and `eff_embed::spec_eff_ok` give no `unconsumed`,
+`overwritten`, `abort_unhandled` or (for a continuation) `use_after_move` on
+the facts at a node of the body. `weft_check::proof` calls `eff_refines` on
+each mirror that passes `eff_check`.
 
 ## `eff_embed`: the mirror of the effects fragment
 

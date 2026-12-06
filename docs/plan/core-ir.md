@@ -12732,13 +12732,100 @@ What the validation does not show (open):
   reaches and that is not a landing is in no body. The checker can report W0301 there
   while each certificate is `Ok`. No run reaches such a node, so this does not break
   the claim, but the certificate says nothing about it.
-- **The effects mirror.** `factgen::eff_embed` is not validated yet. Its mirror is not a
-  copy of facts: each fact node becomes a chain of model nodes, and the annotations
-  (`live_linear`, the continuation state) are a fixpoint of the glue that `eff_check`
-  checks. A validation needs a map from the effects facts (`moved_at`, `consumed`,
-  `ends_linear`, `resumes_at`, `may_abort`, `multi_at`) to the instructions of each
-  chain, and a theorem that `eff_check` on the mirror implies no W0601, W0602, W0501,
-  W0502, W0302 or W0503 error on those facts. It is not started.
+- **The effects mirror.** See "Effects glue validation as built" below: W0601, W0602
+  and W0501 are validated; W0302, W0502 and W0503 are not.
+
+Effects glue validation as built (track P, 2026-12-06). The glue
+`weft_sema::factgen::eff_embed` builds the effects mirror of each body from the facts.
+Its mirror is not a copy of facts: each fact node becomes a chain of model nodes, and
+the annotations (the live slots, the continuation flag `k`) are a fixpoint of the glue
+that `eff_check` checks. Before this stage, only `tests/eff_embed.rs` showed that the
+mirror holds what the facts hold. This stage adds a verified translation validation, on
+each body, each time, as for the borrowing mirror.
+
+- **The input.** The facts are the facts mirror of the flow analyses
+  (`weft_verified::flows::FlowFacts`, `weft_check::proof::flow_facts`). The checker
+  computes W0601 and W0602 on it with `flows_linear::linear_violations`, and W0501 with
+  `flows_moves::moves_violations`; their postconditions are the spec relations
+  `spec_unconsumed`, `spec_overwritten`, `spec_abort_unhandled` and
+  `spec_use_after_move`. So the theorem is about the exact relations that the checker
+  computes. The map (`weft_verified::eff_refine::EffRefinement`,
+  `factgen::eff_embed::eff_refinement`) gives for each node of the body its chain (the
+  frame, the first mirror node and the count of nodes, `EffMirror::chains`), for each
+  frame its block and the slot of each linear variable (`EffMirror::frames`), and the
+  variables that are continuations.
+- **The rules (`spec_eff_refines`, decided by `eff_refine::eff_refines`).** The check
+  computes `live_linear(v, _)` and, for each continuation, `moved(v, _)` with the
+  verified `propagate` (the lemmas `lemma_live_linear` of `flows_linear` and
+  `lemma_moved`). At each node `n` of the body: (1) the chain is a path of the block;
+  (2) for each `v` with `live_linear(v, n)` and a slot in the frame of `n`: the first
+  node of the chain has the slot live with the `on abort` flag of `v`; the scope of `v`
+  does not end at `n`; if `n` gives `v` a new value, the chain has an `Acquire` of the
+  slot before a node takes it; if `n` can abort and does not end `v`, the chain has an
+  abort point (a call whose callee has an effect with a `once` operation, or a `resume`
+  with such a capability in scope) that keeps the slot, before a node takes it;
+  (3) for each `v` with `live_linear(v, n)` and no slot (the result of the body, a value
+  of the frame around a handled body, or a value that an abort path makes live into a
+  `Landing`): no premise of `unconsumed`, `overwritten` and the first rule of
+  `abort_unhandled` holds there (`spec_direct`); (4) for each continuation `v`: if
+  `moved(v, n)`, the first node of the chain has no `k`; if `n` uses `v`, the chain has
+  a `resume`; (5) for each `v` of the task rule of W0602 at `n`: the chain has a call
+  that takes the slot of `v` (live, with no `on abort`) into a callee whose first node
+  performs a `once` operation.
+- **The theorem (`proofs/link/src/eff_refine_link.rs`).** `thm_eff_refines_sound`: if
+  `spec_eff_refines` and `spec_eff_ok` hold, no node of the body has `unconsumed` or
+  `overwritten` (W0601), `abort_unhandled` (W0602, both rules) or, for a continuation,
+  `use_after_move` (W0501). The proof follows a chain: an edge of the mirror copies the
+  linear state (`v_flows`), and an `Acquire` of a live slot breaks a rule, so a slot
+  that no node takes keeps its state along the chain (`lemma_chain_lin`), and `k` never
+  comes back (`lemma_chain_k`). Then the rule of the found node fails: the `Acquire`
+  (W0601), the suspension rule of the abort point (W0602), the `perform` of the callee
+  of a cancel (W0602, tasks) or the `resume` (W0501). `thm_glue_effects` adds
+  `thm_eff_sound`: if a mirror passes `eff_check` and `eff_refines`, the facts of the
+  checker have none of these errors in the body, and no run of the embedding reaches an
+  error state or gets stuck. The vacuity guard `ex_eff_refines_not_vacuous` shows a
+  body with a live linear value that passes, and that the mirror that forgets the value
+  fails.
+- **The certificate.** `weft_check::proof` runs `eff_refines` on each mirror that passes
+  `eff_check`. If it fails, the body is outside with the new reason "the effects mirror
+  does not hold the state of the facts of the checker".
+
+What the rules check on the mirror, and what on the facts. The model has no scope end:
+a value that it keeps live after its scope is an error only at a `return`, not on a
+path that never returns. So rule (2) checks `unconsumed` against the facts at the node
+(no live value at its scope end), not against the model. For the variables of rule
+(3) the mirror has no slot, so the rule checks the premises on the facts. In the
+corpus, the accepted bodies have 2708 pairs `live_linear(v, n)` at their nodes: 2565
+with a slot of the mirror, 143 checked on the facts (`tests/eff_embed.rs`). The other
+rules of W0601, W0602 and W0501 are decided by the rules of the model on the mirror.
+
+Counts: weft-verified 590 verified (was 553; `eff_refine` adds 37), link 1215 verified
+(was 1172; `eff_refine` 37 and `eff_refine_link` 6). Mutations `ev1` to `ev12`.
+The `once` check in `spec_aborts_first` is stronger than the proof needs: the model
+rejects a live linear value with no `on abort` at a `perform` of each mode. A mutation
+that removes the check is not caught, so it is not in the table.
+Corpus: the coverage does not change (borrowing 4589, effects 5219, both 4410 bodies,
+2114 of 3158 functions; 0 disagreements; no body is outside for the new reason; also
+the 62 bodies that the checker rejects and `eff_check` accepts pass the validation:
+their errors are W0302, W0502 or W0503). `tests/eff_embed.rs`: four losses keep the
+rules of the model and lose a fact of the checker, and the validation finds each one
+(391 erased linear values, 558 dropped `resume` nodes, 101 dropped aborts, 223 flipped
+`on abort` flags).
+
+What the validation does not show (open):
+
+- **W0302 and W0502.** `use_after_move` of an affine value or of a `once` closure. The
+  mirror has no affine values and no closure values: only linear slots and the
+  continuation. A validation needs a model of `once` values (B2 closure values, or a
+  `Linear` record of `lifecycle` for each affine value).
+- **W0503.** `live_across_multi` reads `live_out` (a backward liveness of uses), and
+  the mirror checks the linear state and `k` at a copy. For a linear value, `live_out`
+  and `live_linear` differ (a moved value with a later use is a W0302, a live value with
+  no later use is a W0601). For the continuation, `live_out(k)` at a copy with `k` moved
+  gives a W0501 later, but maybe at a node that is not in the body (a copy node). Not
+  started.
+- **The nodes of the facts that are not in a body**, and the facts against the IR, as
+  for the borrowing mirror.
 
 ## 7. Estimates and risks
 

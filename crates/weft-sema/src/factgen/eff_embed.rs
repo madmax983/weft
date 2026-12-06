@@ -44,6 +44,11 @@
 //!
 //! A body that the fragment does not cover gives the reason. The verified
 //! check proves nothing about it.
+//!
+//! The checker validates each mirror against its facts with the verified
+//! `weft_verified::eff_refine::eff_refines` ([`eff_refinement`] makes the
+//! map: [`EffMirror::chains`] and [`EffMirror::frames`]; `docs/plan/core-ir.md`,
+//! "Effects glue validation as built").
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,6 +92,77 @@ pub struct EffMirror {
     /// The block of each handled body whose clause can stop an abort
     /// (a site): the body of a `handle` of the mirror.
     pub handled: Vec<usize>,
+    /// The chain of each fact node of the body (in the order of
+    /// [`EffMirrored::nodes`]): its frame, its number of mirror nodes from
+    /// its first node, and the variables that an abort path makes live
+    /// into it.
+    pub chains: Vec<Chain>,
+    /// The frames of the mirror, the root first: the block and the slot of
+    /// each linear variable of the frame.
+    pub frames: Vec<(usize, BTreeMap<usize, usize>)>,
+}
+
+/// The chain of mirror nodes of one fact node.
+#[derive(Debug, Clone, Default)]
+pub struct Chain {
+    /// The frame (an index into [`EffMirror::frames`]).
+    pub frame: usize,
+    /// The number of mirror nodes from the first node.
+    pub len: usize,
+    /// The variables that an abort path makes live into the node (the
+    /// value of a clause that stops an abort, at a `Landing`).
+    pub pre: Vec<usize>,
+}
+
+/// The map of the translation validation of the effects mirror.
+///
+/// The map goes from the facts `f` of a component to the mirror `m` of the
+/// body with the fact nodes `nodes` ([`EffMirrored::nodes`]). The verified
+/// check `weft_verified::eff_refine::eff_refines` uses it. `None` when a
+/// node is out of range.
+#[must_use]
+pub fn eff_refinement(
+    f: &FnFacts,
+    nodes: &[NodeId],
+    m: &EffMirror,
+) -> Option<weft_verified::eff_refine::EffRefinement> {
+    use weft_verified::eff_refine::{EffAt, EffFrame, EffRefinement};
+    let mut node_of: Vec<Option<EffAt>> = (0..f.nodes.len()).map(|_| None).collect();
+    for (i, n) in nodes.iter().enumerate() {
+        let c = m.chains.get(i)?;
+        *node_of.get_mut(n.index())? = Some(EffAt {
+            frame: c.frame,
+            first: *m.first.get(i)?,
+            len: c.len,
+            pre: c.pre.clone(),
+        });
+    }
+    let frames = m
+        .frames
+        .iter()
+        .map(|(block, slots)| {
+            let mut slot_of = vec![None; f.vars.len()];
+            for (&v, &s) in slots {
+                if let Some(x) = slot_of.get_mut(v) {
+                    *x = Some(s);
+                }
+            }
+            EffFrame {
+                block: *block,
+                slot_of,
+            }
+        })
+        .collect();
+    let cont = f
+        .vars
+        .iter()
+        .map(|i| i.kind == VarKind::Continuation)
+        .collect();
+    Some(EffRefinement {
+        node_of,
+        frames,
+        cont,
+    })
 }
 
 /// Builds the effects mirror of each body of component `c`.
@@ -1113,6 +1189,7 @@ fn one_body(
         *x = (b.reserve(), b.reserve());
     }
     let mut first = vec![0usize; nodes.len()];
+    let mut chains = vec![Chain::default(); nodes.len()];
     for fi in 0..nf {
         let fr = fs.list.get(fi).ok_or("a frame out of range")?;
         let built = build_frame(
@@ -1129,10 +1206,19 @@ fn one_body(
             &hblocks,
             &mut b,
         )?;
+        let extra = extras.get(fi).map_or(&[][..], Vec::as_slice);
         for (j, &n) in fr.nodes.iter().enumerate() {
             if let (Some(&i), Some(&m)) = (in_body.get(&n), built.first.get(j)) {
                 if let Some(x) = first.get_mut(i) {
                     *x = m;
+                }
+                let end = built.first.get(j + 1).copied().unwrap_or(built.nodes.len());
+                if let Some(c) = chains.get_mut(i) {
+                    *c = Chain {
+                        frame: fi,
+                        len: end.saturating_sub(m),
+                        pre: extra.get(j).cloned().unwrap_or_default(),
+                    };
                 }
             }
         }
@@ -1219,11 +1305,19 @@ fn one_body(
     let env = fs.list.first().map(Frame::effs).unwrap_or_default();
     let main = b.harness(&env, body_block, kmode);
     let handled = hblocks.iter().skip(1).map(|&(_, bb)| bb).collect();
+    let frames = fs
+        .list
+        .iter()
+        .zip(&hblocks)
+        .map(|(fr, &(_, bb))| (bb, fr.slot_of.clone()))
+        .collect();
     Ok(EffMirror {
         prog: b.finish(main),
         block: body_block,
         first,
         handled,
+        chains,
+        frames,
     })
 }
 

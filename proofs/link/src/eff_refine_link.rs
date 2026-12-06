@@ -1,0 +1,471 @@
+//! # L4-glue. Translation validation of the effects mirror
+//!
+//! Track P, "Effects glue validation as built" (`docs/plan/core-ir.md` 6).
+//! The glue `weft_sema::factgen::eff_embed` builds the effects mirror of a
+//! body from the facts. No proof shows that the glue is correct. So the
+//! checker runs the verified check `eff_refine::eff_refines` on each mirror
+//! against the facts mirror of the flow analyses (`FlowFacts`), the facts
+//! on which the checker computes W0601, W0602 and W0501.
+//!
+//! This file proves what the check gives:
+//!
+//! * `thm_eff_refines_sound`: if `spec_eff_refines` holds and the mirror
+//!   keeps the rules of the effects model (`spec_eff_ok`, which
+//!   `eff_embed::eff_check` decides), then at each node of the body the
+//!   facts have no `unconsumed` and no `overwritten` (W0601), no
+//!   `abort_unhandled` (W0602, both rules), and no `use_after_move` of a
+//!   continuation (W0501). These are the spec relations of `spec/weft.dl`
+//!   that `flows_linear::linear_violations` and
+//!   `flows_moves::moves_violations` compute exactly.
+//! * `thm_glue_effects`: with `thm_eff_sound`, if a mirror passes
+//!   `eff_check` and `eff_refines`, then (1) the facts of the checker have
+//!   none of these errors in the body, and (2) no run of the embedding of
+//!   the mirror in the effects model reaches an error state or gets stuck.
+//! * `ex_eff_refines_not_vacuous`: a vacuity guard. A body with a live
+//!   linear value passes the rules, and the mirror without the value does
+//!   not.
+//!
+//! The proof follows the chain of mirror nodes of a node. Along a chain,
+//! the rules of the model keep the state of a slot that no node takes:
+//! each edge of the mirror copies the linear state, and an `Acquire` of a
+//! live slot breaks a rule. So a value that the facts keep live is live at
+//! the node of the chain that the check found, and the rule of that node
+//! (an `Acquire`, an abort point, a call of a callee that aborts, a
+//! `resume` with no continuation) fails. That contradicts `spec_eff_ok`.
+
+use vstd::prelude::*;
+use crate::eff_embed::*;
+use crate::eff_refine::*;
+use crate::flows::FlowFacts;
+use crate::flows_linear::{
+    spec_unconsumed, spec_overwritten, spec_abort_unhandled, spec_abort_live, spec_abort_task,
+    spec_live_linear, spec_has_on_abort, spec_ends_linear,
+};
+use crate::flows_moves::{spec_use_after_move, spec_moved};
+use crate::effects::model::{State, is_trace, init, error, final_state, step};
+use crate::eff_link::{embed_eff, thm_eff_sound};
+
+verus! {
+
+/// Along a chain, a live slot that no node before node `j` takes has the
+/// same state at node `j` as at the first node.
+proof fn lemma_chain_lin(p: VProg, blk: VBlock, first: int, len: int, s: nat, j: int)
+    requires
+        v_block_ok(p, blk),
+        spec_chain_ok(blk, first, len),
+        0 <= j < len,
+        s < blk.nodes[first].ann.lin.len(),
+        blk.nodes[first].ann.lin[s as int] is Some,
+        spec_kept(blk, first, j, s),
+    ensures
+        s < blk.nodes[first + j].ann.lin.len(),
+        blk.nodes[first + j].ann.lin[s as int] == blk.nodes[first].ann.lin[s as int],
+    decreases j,
+{
+    assert(v_node_ok(p, blk, first));
+    assert(v_node_ok(p, blk, first + j));
+    if j > 0 {
+        assert(spec_kept(blk, first, j - 1, s)) by {
+            assert forall|i: int| 0 <= i < j - 1 implies !#[trigger] spec_removes(blk.nodes[first + i].instr, s) by {
+                assert(!spec_removes(blk.nodes[first + i].instr, s));
+            }
+        }
+        lemma_chain_lin(p, blk, first, len, s, j - 1);
+        let i = first + j - 1;
+        assert(i == first + (j - 1));
+        let nd = blk.nodes[i];
+        assert(v_node_ok(p, blk, i));
+        assert(!(nd.instr is Return));
+        assert(nd.succ.len() > 0 && nd.succ[0] == i + 1);
+        let post = v_post(p, blk.sig, nd.ann, nd.instr);
+        assert(v_flows(post, blk.nodes[nd.succ[0] as int].ann));
+        assert(!spec_removes(nd.instr, s));
+        assert(post.lin[s as int] == nd.ann.lin[s as int]) by {
+            match nd.instr {
+                VInstr::Acquire { slot, on_abort } => {
+                    assert(v_instr_ok(p, blk.sig, nd.ann, nd.instr));
+                    assert(slot != s);
+                },
+                VInstr::Consume { slot } => {},
+                VInstr::Call { block, caps, moves } => {
+                    assert(!moves.contains(s));
+                },
+                VInstr::Handle { eff, clauses, body, moves } => {
+                    assert(!moves.contains(s));
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
+/// Along a chain, a node with no continuation to resume goes on to nodes
+/// with none.
+proof fn lemma_chain_k(p: VProg, blk: VBlock, first: int, len: int, j: int)
+    requires
+        v_block_ok(p, blk),
+        spec_chain_ok(blk, first, len),
+        0 <= j < len,
+        !blk.nodes[first].ann.k,
+    ensures
+        !blk.nodes[first + j].ann.k,
+    decreases j,
+{
+    if j > 0 {
+        lemma_chain_k(p, blk, first, len, j - 1);
+        let i = first + j - 1;
+        assert(i == first + (j - 1));
+        let nd = blk.nodes[i];
+        assert(v_node_ok(p, blk, i));
+        assert(!(nd.instr is Return));
+        let post = v_post(p, blk.sig, nd.ann, nd.instr);
+        assert(v_flows(post, blk.nodes[nd.succ[0] as int].ann));
+        assert(!post.k);
+    }
+}
+
+/// The facts have no error of the effects certificate for `v` at node `n`
+/// of the body.
+proof fn lemma_one(f: &FlowFacts, p: VProg, r: EffRefinement, v: int, n: int)
+    requires
+        spec_eff_refines(f, p, r),
+        spec_eff_ok(p),
+        spec_eff_mapped(r, n),
+    ensures
+        !spec_unconsumed(f, v, n),
+        !spec_overwritten(f, v, n),
+        !spec_abort_unhandled(f, v, n),
+        !(spec_cont(r, v) && spec_use_after_move(f, v, n)),
+{
+    assert(spec_eff_node_ok(f, p, r, n));
+    let at = r.node_of@[n].unwrap();
+    let b = r.frames@[at.frame as int].block as int;
+    let blk = p.blocks[b];
+    assert(blk == spec_blk(p, r, n));
+    assert(v_block_ok(p, p.blocks[b]));
+    let first = at.first as int;
+    let len = at.len as int;
+    assert(spec_chain_ok(blk, first, len));
+    let a0 = blk.nodes[first].ann;
+    assert(spec_live_ok(f, p, r, n, v));
+    assert(spec_cont_ok(f, p, r, n, v));
+    assert(spec_task_ok(f, p, r, n, v));
+    let slot = spec_slot(r, at.frame as int, v);
+    // W0601: `overwritten`.
+    if spec_overwritten(f, v, n) {
+        if let Some(s) = slot {
+            if !at.pre@.contains(v as usize) {
+                let j = choose|j: int|
+                    0 <= j < len && #[trigger] spec_is_acquire(blk.nodes[first + j].instr, s as nat) && spec_kept(
+                        blk,
+                        first,
+                        j,
+                        s as nat,
+                    );
+                lemma_chain_lin(p, blk, first, len, s as nat, j);
+                assert(v_node_ok(p, blk, first + j));
+                assert(v_instr_ok(p, blk.sig, blk.nodes[first + j].ann, blk.nodes[first + j].instr));
+            }
+        }
+    }
+    // W0602: a live value at an abort.
+    if spec_abort_live(f, v, n) {
+        if let Some(s) = slot {
+            if !at.pre@.contains(v as usize) {
+                let s = s as nat;
+                assert(a0.lin[s as int] == Some(false));
+                let j = choose|j: int|
+                    0 <= j < len && #[trigger] spec_abort_point(p, blk.nodes[first + j].ann, blk.nodes[first + j].instr, s)
+                        && spec_kept(blk, first, j, s);
+                lemma_chain_lin(p, blk, first, len, s, j);
+                let nd = blk.nodes[first + j];
+                assert(v_node_ok(p, blk, first + j));
+                assert(v_instr_ok(p, blk.sig, nd.ann, nd.instr));
+                let post = v_post(p, blk.sig, nd.ann, nd.instr);
+                match nd.instr {
+                    VInstr::Call { block, caps, moves } => {
+                        assert(v_call_ok(p, blk.sig, nd.ann, block, caps, moves));
+                        assert(post.lin[s as int] == Some(false));
+                        assert(v_all_abortable(post.lin));
+                    },
+                    VInstr::Resume => {
+                        assert(post.lin == nd.ann.lin);
+                        assert(v_all_abortable(post.lin));
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    // W0602: a value that moves into a task that can lose it.
+    if spec_abort_task(f, v, n) {
+        let s = slot.unwrap() as nat;
+        let j = choose|j: int|
+            0 <= j < len && #[trigger] spec_cancel_call(p, blk.nodes[first + j].instr, s) && spec_kept(blk, first, j, s);
+        lemma_chain_lin(p, blk, first, len, s, j);
+        let nd = blk.nodes[first + j];
+        assert(v_node_ok(p, blk, first + j));
+        assert(v_instr_ok(p, blk.sig, nd.ann, nd.instr));
+        match nd.instr {
+            VInstr::Call { block, caps, moves } => {
+                assert(v_call_ok(p, blk.sig, nd.ann, block, caps, moves));
+                let m = choose|m: int| 0 <= m < moves.len() && moves[m] == s;
+                let cb = p.blocks[block as int];
+                assert(v_live(nd.ann.lin, moves[m]) && nd.ann.lin[moves[m] as int] == Some(cb.sig.lins[m]));
+                assert(cb.sig.lins[m] == false);
+                assert(v_block_ok(p, p.blocks[block as int]));
+                assert(v_flows(v_entry(cb), cb.nodes[0].ann));
+                assert(v_entry(cb).lin[m] == Some(false));
+                assert(cb.nodes[0].ann.lin[m] == Some(false));
+                assert(v_node_ok(p, cb, 0));
+                assert(v_instr_ok(p, cb.sig, cb.nodes[0].ann, cb.nodes[0].instr));
+                match cb.nodes[0].instr {
+                    VInstr::Perform { cap, op } => {
+                        assert(cb.nodes[0].ann.env == cb.sig.caps);
+                        assert(v_perform_ok(p, cb.sig, cb.nodes[0].ann, cap, op));
+                        assert(v_all_abortable(cb.nodes[0].ann.lin));
+                    },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+    }
+    // W0501: a `resume` of a continuation after a move.
+    if spec_cont(r, v) && spec_use_after_move(f, v, n) {
+        assert(spec_moved(f, v, n));
+        assert(!a0.k);
+        let j = choose|j: int| 0 <= j < len && (#[trigger] blk.nodes[first + j]).instr is Resume;
+        lemma_chain_k(p, blk, first, len, j);
+        assert(v_node_ok(p, blk, first + j));
+        assert(v_instr_ok(p, blk.sig, blk.nodes[first + j].ann, blk.nodes[first + j].instr));
+    }
+}
+
+/// **Effects glue.** If the mirror holds the state of the facts
+/// (`spec_eff_refines`) and keeps the rules of the effects model
+/// (`spec_eff_ok`), the facts have no W0601, W0602 or (for a continuation)
+/// W0501 error at a node of the body.
+pub proof fn thm_eff_refines_sound(f: &FlowFacts, p: VProg, r: EffRefinement)
+    requires
+        spec_eff_refines(f, p, r),
+        spec_eff_ok(p),
+    ensures
+        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_unconsumed(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_overwritten(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_abort_unhandled(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) && spec_cont(r, v) ==> !#[trigger] spec_use_after_move(f, v, n),
+{
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) implies !#[trigger] spec_unconsumed(f, v, n) by {
+        lemma_one(f, p, r, v, n);
+    }
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) implies !#[trigger] spec_overwritten(f, v, n) by {
+        lemma_one(f, p, r, v, n);
+    }
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) implies !#[trigger] spec_abort_unhandled(f, v, n) by {
+        lemma_one(f, p, r, v, n);
+    }
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) && spec_cont(r, v) implies !#[trigger] spec_use_after_move(
+        f,
+        v,
+        n,
+    ) by {
+        lemma_one(f, p, r, v, n);
+    }
+}
+
+/// The certificate of the effects rules with the glue validated: if the
+/// mirror passes `eff_check` and `eff_refines`, the facts of the checker
+/// have no W0601, W0602 or W0501 error at a node of the body, and no run
+/// of the embedding of the mirror reaches an error state or gets stuck.
+pub proof fn thm_glue_effects(f: &FlowFacts, p: VProg, r: EffRefinement, tr: Seq<State>)
+    requires
+        spec_eff_refines(f, p, r),
+        spec_eff_ok(p),
+        is_trace(embed_eff(p), tr),
+        tr[0] == init(embed_eff(p)),
+    ensures
+        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_unconsumed(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_overwritten(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_abort_unhandled(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) && spec_cont(r, v) ==> !#[trigger] spec_use_after_move(f, v, n),
+        forall|i: int| 0 <= i < tr.len() ==> !#[trigger] error(embed_eff(p), tr[i]),
+        forall|i: int|
+            #![trigger tr[i]]
+            0 <= i < tr.len() ==> final_state(tr[i]) || exists|s2: State| #[trigger] step(embed_eff(p), tr[i], s2),
+{
+    thm_eff_refines_sound(f, p, r);
+    thm_eff_sound(p, tr);
+}
+
+} // verus!
+
+verus! {
+
+/// The mirror of the vacuity guard: `Acquire` slot 0 (with `on abort`),
+/// then `Consume` it, then `return`. `held` is the state of slot 0 before
+/// the `Consume`.
+pub open spec fn ex_mirror(held: Option<bool>) -> VProg {
+    let a = |l: Option<bool>| VAnn { env: seq![], lin: seq![l], k: false };
+    VProg {
+        effs: seq![],
+        blocks: seq![
+            VBlock {
+                sig: VSig { caps: seq![], rets: seq![], kmode: None, lins: seq![] },
+                nslots: 1,
+                nodes: seq![
+                    VNode { instr: VInstr::Acquire { slot: 0, on_abort: true }, succ: seq![1], ann: a(None) },
+                    VNode { instr: VInstr::Consume { slot: 0 }, succ: seq![2], ann: a(held) },
+                    VNode { instr: VInstr::Return, succ: seq![], ann: a(None) },
+                ],
+            },
+        ],
+        main: 0,
+    }
+}
+
+/// Vacuity guard: the facts of `let x = acquire(); consume(x)` (node 0
+/// binds the linear `x`, node 1 moves it) and the mirror with `x` live in
+/// slot 0 before the `Consume` pass the rules of `spec_eff_refines`, and
+/// `x` is live at node 1 (`live_linear`). The mirror that forgets the value
+/// there does not pass them.
+pub fn ex_eff_refines_not_vacuous() {
+    use crate::flows::*;
+    let mut cfg_edge: Vec<(usize, usize)> = Vec::new();
+    cfg_edge.push((0, 1));
+    let mut rebound_at: Vec<(usize, usize)> = Vec::new();
+    rebound_at.push((0, 0));
+    let mut moved_at: Vec<(usize, usize)> = Vec::new();
+    moved_at.push((0, 1));
+    let mut uses: Vec<(usize, usize)> = Vec::new();
+    uses.push((0, 1));
+    let mut linear: Vec<bool> = Vec::new();
+    linear.push(true);
+    let mut has_on_abort: Vec<bool> = Vec::new();
+    has_on_abort.push(true);
+    let mut once: Vec<bool> = Vec::new();
+    once.push(true);
+    let mut immovable: Vec<bool> = Vec::new();
+    immovable.push(false);
+    let mut may_abort: Vec<bool> = Vec::new();
+    may_abort.push(false);
+    may_abort.push(false);
+    let mut multi_at: Vec<bool> = Vec::new();
+    multi_at.push(false);
+    multi_at.push(false);
+    let f = FlowFacts {
+        nodes: 2,
+        vars: 1,
+        tasks: 0,
+        cfg_edge,
+        uses,
+        rebound_at,
+        moved_at,
+        unset_at: Vec::new(),
+        scope_end: Vec::new(),
+        overwrites: Vec::new(),
+        empty_at: Vec::new(),
+        unwound_at: Vec::new(),
+        rest_linear: Vec::new(),
+        spared_at: Vec::new(),
+        linear,
+        has_on_abort,
+        once,
+        immovable,
+        may_abort,
+        multi_at,
+        performs_at: Vec::new(),
+        resumes_at: Vec::new(),
+        clause_multi: Vec::new(),
+        body_multi: Vec::new(),
+        spawned_at: Vec::new(),
+        captures: Vec::new(),
+        places: Vec::new(),
+        owner: Vec::new(),
+        points_into: Vec::new(),
+        call_arg: Vec::new(),
+    };
+    let mut node_of: Vec<Option<EffAt>> = Vec::new();
+    node_of.push(Some(EffAt { frame: 0, first: 0, len: 1, pre: Vec::new() }));
+    node_of.push(Some(EffAt { frame: 0, first: 1, len: 2, pre: Vec::new() }));
+    let mut slot_of: Vec<Option<usize>> = Vec::new();
+    slot_of.push(Some(0));
+    let mut frames: Vec<EffFrame> = Vec::new();
+    frames.push(EffFrame { block: 0, slot_of });
+    let r = EffRefinement { node_of, frames, cont: Vec::new() };
+    proof {
+        let good = ex_mirror(Some(true));
+        let bad = ex_mirror(None);
+        // No node has a predecessor but node 1: `{1}` is closed, so
+        // nothing is live at node 0.
+        let one = Set::<int>::empty().insert(1);
+        assert forall|v: int| #[trigger] crate::flows_linear::spec_live_linear_closed(&f, v, one) by {
+            assert forall|p: int, q: int| #[trigger] spec_cfg_edge(&f, p, q) implies q == 1 by {
+                let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
+                    && f.cfg_edge@[i].1 as int == q;
+                assert(f.cfg_edge@[i] == (0usize, 1usize));
+            }
+        }
+        assert forall|v: int| !#[trigger] spec_live_linear(&f, v, 0) by {
+            assert(crate::flows_linear::spec_live_linear_closed(&f, v, one));
+        }
+        // `x` is live at node 1: node 0 gives it a value.
+        assert(f.rebound_at@[0] == (0usize, 0usize));
+        assert(f.cfg_edge@[0] == (0usize, 1usize));
+        assert(spec_rebound_at(&f, 0, 0));
+        assert(spec_cfg_edge(&f, 0, 1));
+        assert(!spec_has(f.empty_at@, 0, 0));
+        assert(crate::flows_linear::spec_linear(&f, 0));
+        assert(spec_live_linear(&f, 0, 1));
+        // The other variables are not linear.
+        assert forall|v: int, q: int| v != 0 implies !#[trigger] spec_live_linear(&f, v, q) by {
+            assert(!crate::flows_linear::spec_linear(&f, v));
+            crate::flows_linear::lemma_no_live(&f, v);
+        }
+        assert forall|n: int, v: int| 0 <= n < 2 implies #[trigger] spec_task_ok(&f, good, r, n, v) by {
+            assert(!spec_abort_task(&f, v, n));
+        }
+        assert forall|n: int, v: int| 0 <= n < 2 implies #[trigger] spec_cont_ok(&f, good, r, n, v) by {
+            assert(!spec_cont(r, v));
+        }
+        assert forall|n: int, v: int| 0 <= n < 2 implies #[trigger] spec_live_ok(&f, good, r, n, v) by {
+            if n == 1 && v == 0 {
+                assert(spec_slot(r, 0, 0) == Some(0usize));
+                assert(!spec_has(f.scope_end@, 0, 1));
+                assert(!spec_rebound_at(&f, 0, 1)) by {
+                    if spec_rebound_at(&f, 0, 1) {
+                        let i = choose|i: int| 0 <= i < f.rebound_at@.len() && (#[trigger] f.rebound_at@[i]).0 as int == 0
+                            && f.rebound_at@[i].1 as int == 1;
+                        assert(f.rebound_at@[i] == (0usize, 0usize));
+                    }
+                }
+                assert(!spec_has(f.overwrites@, 0, 1));
+                assert(!spec_flag(f.may_abort@, 1));
+                assert(spec_has_on_abort(&f, 0));
+            }
+        }
+        assert forall|n: int| #[trigger] spec_eff_mapped(r, n) implies spec_eff_node_ok(&f, good, r, n) by {
+            assert(spec_blk(good, r, n) == good.blocks[0]);
+            assert(spec_chain_ok(good.blocks[0], r.node_of@[n].unwrap().first as int, r.node_of@[n].unwrap().len as int));
+            assert forall|v: int| #[trigger] spec_live_ok(&f, good, r, n, v) by {
+                assert(spec_live_ok(&f, good, r, n, v));
+            }
+            assert forall|v: int| #[trigger] spec_cont_ok(&f, good, r, n, v) by {
+                assert(spec_cont_ok(&f, good, r, n, v));
+            }
+            assert forall|v: int| #[trigger] spec_task_ok(&f, good, r, n, v) by {
+                assert(spec_task_ok(&f, good, r, n, v));
+            }
+        }
+        assert(spec_eff_refines(&f, good, r));
+        // Without the value before the `Consume`, node 1 breaks the rule.
+        assert(spec_eff_mapped(r, 1));
+        assert(spec_slot(r, 0, 0) == Some(0usize));
+        assert(spec_blk(bad, r, 1) == bad.blocks[0]);
+        assert(!spec_live_ok(&f, bad, r, 1, 0));
+        assert(!spec_eff_node_ok(&f, bad, r, 1));
+        assert(!spec_eff_refines(&f, bad, r));
+    }
+}
+
+} // verus!
