@@ -1,0 +1,171 @@
+/-
+The end of a task (Track M, stage M5).
+
+At the `Return` of the last frame, the machine gives the result to no frame, so the
+task ends (`endTask`, `finishTask`). `stack_last`: this step has no UB, leaves no
+frame and stops the task with its result.
+-/
+import Weft.Safety.Stack
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- A loop that keeps the state and an invariant of its accumulator. -/
+theorem safe_forIn_inv {α β} (xs : List α) (b : β) (I : β → Prop) (F : α → β → M (ForInStep β))
+    (s : State) (hb : I b)
+    (hF : ∀ x ∈ xs, ∀ b, I b → Safe (F x b) s fun r s' => s' = s ∧ I (ForInStep.value r)) :
+    Safe (forIn xs b F) s fun b' s' => s' = s ∧ I b' := by
+  induction xs generalizing b with
+  | nil => exact safe_pure _ _ _ ⟨rfl, hb⟩
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    refine safe_bind _ _ s _ _ (hF x (List.mem_cons_self ..) b hb) ?_
+    rintro r s1 ⟨rfl, hr⟩
+    cases r with
+    | done b' => exact safe_pure _ _ _ ⟨rfl, hr⟩
+    | yield b' => exact ih b' hr fun y hy => hF y (List.mem_cons_of_mem _ hy)
+
+theorem isDone_keep (t : Nat) (s : State) : Safe (isDone t) s fun _ s' => s' = s :=
+  safe_pure _ _ _ rfl
+
+theorem allM_isDone_keep (xs : List Nat) (s : State) :
+    Safe (xs.allM isDone) s fun _ s' => s' = s := by
+  induction xs with
+  | nil => exact safe_pure _ _ _ rfl
+  | cons x xs ih =>
+    simp only [List.allM]
+    refine safe_bind _ _ s _ _ (isDone_keep x s) ?_
+    rintro r s1 rfl
+    cases r
+    · exact safe_pure _ _ _ rfl
+    · exact ih
+
+/-- No task waits for another. -/
+def NoBlocked (s : State) : Prop :=
+  ∀ (i : Nat) (t : Weft.Sem.Task), s.tasks[i]? = some t → t.st ≠ .blocked
+
+/-- With no blocked task, `wakeWaiters` wakes no task. -/
+theorem run_wakeWaiters (s : State) (h : NoBlocked s) :
+    StateT.run (ExceptT.run wakeWaiters) s = (.ok (), s) := by
+  unfold wakeWaiters
+  simp only [run_bind, run_get]
+  rw [run_forIn_yield s _ _ _ (fun _ b => b)]
+  · have hf : ∀ (xs : List Nat), List.foldl (fun (b : List Nat) (_ : Nat) => b) [] xs = [] := by
+      intro xs; induction xs <;> simp_all
+    simp only [hf, List.forIn_nil, run_pure]
+  · intro i b
+    cases hi : s.tasks[i]? with
+    | none => rfl
+    | some t =>
+      have hst : (t.st != TState.blocked) = true := by
+        have := h i t hi
+        revert this; cases t.st <;> intro hne <;> first | rfl | exact absurd rfl hne
+      simp only [hst, ↓reduceIte, run_pure]
+
+theorem noBlocked_done (s : State) (c : Nat) (h : NoBlocked s) (g : Weft.Sem.Task → Weft.Sem.Task)
+    (hg : ∀ x, (g x).st = .done) :
+    NoBlocked { s with tasks := s.tasks.modify c g } := by
+  intro i t hi
+  rw [Array.getElem?_modify] at hi
+  by_cases he : c = i
+  · subst he
+    simp only [↓reduceIte, Option.map_eq_some_iff] at hi
+    obtain ⟨a, -, rfl⟩ := hi
+    rw [hg]; intro e; cases e
+  · simp only [he, ↓reduceIte] at hi; exact h i t hi
+
+/-- The end of the running task with a value: no UB, no frame, the flow is `done`. -/
+theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
+    (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true) (hnb : NoBlocked s) :
+    Safe (endTask env v) s fun _ s' => s'.frames = [] ∧ s'.flow = .done := by
+  have hnb' := noBlocked_done { s with frames := [] } s.cur hnb
+    (fun x => { x with frames := [], st := .done, result := some (.ok v) }) fun _ => rfl
+  rcases t with ⟨fr, st, w, sw, sc, res, hd, cn, wk, wt, ws, sus, sm⟩
+  unfold Safe endTask finishTask taskOf setTask
+  simp only [run_bind, run_get, ht, run_pure, hh, ↓reduceIte, run_modify, beq_self_eq_true]
+  cases sc <;>
+  · rw [run_wakeWaiters]
+    · exact ⟨rfl, rfl⟩
+    · exact hnb'
+
+theorem tasks_foldl_free (xs : List Addr) (s : State) :
+    (xs.foldl freeState s).tasks = s.tasks ∧ (xs.foldl freeState s).cur = s.cur := by
+  induction xs generalizing s with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons a xs ih => exact ih (freeState s a)
+
+/-- The end of the task (the end of stage M5): at the `Return` of the last frame, a
+step of a stack of the fragment has no UB. The task ends: no frame is left and the
+flow of the task is `done`. -/
+theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (hs : StackInv env tys B ann s) (hl : LastReturn env s) (t : Weft.Sem.Task)
+    (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
+    (hnb : NoBlocked s) :
+    Safe (step env) s fun _ s' => s'.frames = [] ∧ s'.flow = .done := by
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩ := hs
+  obtain ⟨f', bd', blk, hfr', hb', hblk, hend, hk⟩ := hl
+  rw [hfr] at hfr'
+  obtain ⟨⟨⟩, ⟨⟩⟩ := List.cons.inj hfr'
+  rw [hb] at hb'; cases hb'
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, -, -, hinv⟩, -⟩ := hat
+  rw [hblk] at hblk'; cases hblk'
+  rw [hend] at hinv
+  have hfrag := (frag_unique hP f.body bd hB hb).1
+  have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
+  have hbe : bd.blocks[f.block] = blk := by
+    rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
+  -- The result of the frame has a value.
+  obtain ⟨-, hrd, -⟩ := (hbe ▸ hfrag.init.2.2 f.block hlt) i0 hi0
+  rw [Body.initBlockOps, readsOk_append, ← stmtsInit_all, hk] at hrd
+  have hret : (i0.run (stmtsInit blk blk.stmts.size)).has bd.ret = true := by
+    simp only [Bool.and_eq_true] at hrd
+    exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
+      (by simp)
+  obtain ⟨a, v, k, ha, hv, -, -⟩ := hinv.init bd.ret hret
+  have hflat : FlatAt (ownList (storeCell s a .moved) bd f) (storeCell s a .moved) := by
+    intro x hx w hw
+    obtain ⟨j, hj⟩ := mem_ownList hx
+    have hax : a < s.heap.size := addr_lt hinv ha
+    rw [heap_storeCell s a x _ hax] at hw
+    by_cases e : a = x
+    · simp only [e, ↓reduceIte, Option.some.injEq] at hw; subst hw; exact flat_moved
+    · simp only [e, ↓reduceIte] at hw
+      obtain ⟨-, w', hw', hf'⟩ := hinv.live j x hj
+      rw [hw'] at hw; cases hw; exact hf'
+  let s2 := popState (storeCell s a .moved) bd f []
+  have e : StateT.run (ExceptT.run (step env)) s =
+      StateT.run (ExceptT.run (endTask env v)) s2 := by
+    rw [run_step_code env s f [] bd blk hfr hb hblk]
+    simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
+    show StateT.run (ExceptT.run (top >>= fun f => match f.cells[bd.ret]? with
+      | some (some a) => load ⟨a, []⟩ >>= fun v => store ⟨a, []⟩ .moved >>= fun _ =>
+          endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
+      | _ => ub "the result has no cell")) s = _
+    simp only [run_bind, run_top s f ⟨_, hfr⟩, ha, run_load s a v hv, run_store_cell s a v _ hv,
+      run_endFrame env _ f bd hb hflat]
+    rw [run_pop _ (.code f) [] (by rw [frames_foldl_free]; exact hfr)]
+    rfl
+  unfold Safe; rw [e]
+  obtain ⟨htk, hcur⟩ := tasks_foldl_free (ownList (storeCell s a .moved) bd f) (storeCell s a .moved)
+  have ht2 : s2.tasks = s.tasks := htk
+  have hc2 : s2.cur = s.cur := hcur
+  exact endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hh
+    (fun i x hx => hnb i x (ht2 ▸ hx))
+
+/-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
+of the fragment again, or the task has ended with no frame. -/
+theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
+    (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
+    (hnb : NoBlocked s) :
+    Safe (step env) s fun _ s' =>
+      StackInv env tys B ann s' ∨ (s'.frames = [] ∧ s'.flow = .done) := by
+  by_cases hl : LastReturn env s
+  · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb)
+      fun _ _ h => Or.inr h
+  · exact safe_mono _ s _ _ (stack_step env tys B ann hP s hs hl) fun _ _ h => Or.inl h
+
+end Weft.Safety

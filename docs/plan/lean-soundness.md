@@ -223,7 +223,16 @@ As built (M5 parts 0 to 3):
   is data, and the init state takes the local out. `assign_gen` (`Inv.lean`) proves an
   assignment from any rvalue triple that keeps the frame invariant. Count: 237 bodies
   in the scalar fragment, 168 in the program fragment (20 with a call).
-- Next: moves in call arguments, the end of a task (the `Return` of the last frame),
+- The machine loops (part 4). Lean builds `repeat` and `while` on `repeatM`, whose
+  implementation is partial, so a proof can not unfold them. The scheduler loops
+  (`runQuantum`, `runAll`), `fireTimers` and `copyFrames` now use `for _ in [0:n]`
+  with a bound, and `verify.sh` rejects `repeat` and `while` in `Weft/Sem`.
+- The end of a task (part 5, `Weft/Safety/Task.lean`). `stack_last`: the `Return` of
+  the last frame gives the result to no frame, so `endTask` ends the task; with no
+  blocked task (`NoBlocked`), `wakeWaiters` wakes none. `task_step` puts it together
+  with `stack_step`.
+- Next: the first frame of `main` and the scheduler around the steps (`runMain` with
+  one task; M10 takes the general case), moves in call arguments,
   `assert`, a write to a field, equality of aggregates, and a link from `stmtFrag`
   to the typing judgement. Most other bodies wait for M6 to M11 (references 112,
   function values 135, `Vec` 104, handlers and effects about 200, linear values 76).

@@ -93,3 +93,7 @@ Weft.Safety.assign_gen
 Weft.Safety.opKindM_step
 Weft.Safety.rvKindM_step
 Weft.Safety.assign_step
+Weft.Safety.run_wakeWaiters
+Weft.Safety.endTask_safe
+Weft.Safety.stack_last
+Weft.Safety.task_step
