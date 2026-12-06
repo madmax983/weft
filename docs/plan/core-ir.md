@@ -13388,6 +13388,21 @@ most three times the nodes (`n = 1000`: 2 000 000 before, for 19 001 nodes). Cou
 weft-verified 749, link 1414. Mutations `ws8` to `ws10` (the cache for a reference with
 `writes_via`, and the wrong gen set), each caught (208 in all).
 
+The same shape took 17 s at `n = 2000` and 70 s at `n = 4000` from end to end, also
+before the change of the search. The time was in the fact generator, not in the checker:
+`Holders::finish_parts` (`crates/weft-sema/src/factgen/holders.rs`) made the backward
+region of each whole local and the forward reach of each version. Each of the `n`
+references lives across the `n` pushes, so the sum of the regions is `n * n`. The reach
+tells which version of a local is current at a node. A local with one version is current
+at each node, so it needs no reach. Now `finish_parts` makes a region only when a reach
+asks for it, and makes no reach for a local with one version. The facts do not change.
+The release test `references_into_one_place_check_in_time` requires less than 5 s at
+`n = 4000` (about 1.4 s now). Still open: when each reference is made just before a push
+(`let r = &v[0]` then `v.push(1)`, `n` times, then the uses), the region of each
+reference holds the rest of the body. Then the search of the checker for each reference
+(`flows::reach_targets`) and the fact generator (`emit_parts`, `emit_blocks`) both grow
+with `n * n` (about 3 s at `n = 4000`, 11 s at `n = 8000`). It was so before this change too.
+
 What stays open:
 
 - **The row form** (as above), **the hints** (they change only the work), **the

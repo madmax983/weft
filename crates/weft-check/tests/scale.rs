@@ -396,6 +396,23 @@ fn references_into_one_place_share_their_gen_list() {
     }
 }
 
+/// The shapes of [`one_place`] check in time with `n = 4000`. Before, the
+/// fact generator made the region of each reference that lives long
+/// (`Holders::finish_parts`) also for a reference with one version, so the
+/// shape "pushes, uses" took about 70 s in a release build.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn references_into_one_place_check_in_time() {
+    for (name, src, errors) in one_place(4000) {
+        let start = std::time::Instant::now();
+        let c = check_source("one.wf", &src, Options::default());
+        let time = start.elapsed();
+        eprintln!("{name}: {time:?}");
+        assert_eq!(c.diags.len(), errors, "{name}");
+        assert!(time.as_millis() < 5000, "{name}: {time:?}");
+    }
+}
+
 /// The loop cases of [`long_lived`] with the facts of the `ir` pipeline and
 /// the groups A and B on (the preview of stage F10a): the analysis of the
 /// loop widens at its head, the facts have one node for each statement, and
