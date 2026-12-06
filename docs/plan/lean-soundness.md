@@ -1,15 +1,15 @@
 # Track M: language soundness in Lean 4
 
-Status: plan for ADR 0017 (proposed). Date: 2026-12-05. Base: `main` at `6906cdb`.
+Status: plan for ADR 0018 (accepted). Date: 2026-12-05. Base: `main` at `6906cdb`.
 
-Read with: `docs/adr/0017-lean-language-soundness.md`, `docs/ir.md` (sections 3, 4, 8
+Read with: `docs/adr/0018-lean-language-soundness.md`, `docs/ir.md` (sections 3, 4, 8
 and 9), `proofs/README.md` and `proofs/link/README.md`.
 
 ## 1. The question
 
 Track P proves "the checker enforces the rules of the Verus models". Track M proves
 "the rules make a Weft program safe": a program that the checker accepts cannot reach
-an undefined state of the real dynamic semantics. ADR 0017 gives the reasons for Lean
+an undefined state of the real dynamic semantics. ADR 0018 gives the reasons for Lean
 and the three gaps (G-compose, G-values, G-adequacy).
 
 ## 2. The chain of trust
@@ -65,10 +65,18 @@ hold. Each one is a named predicate, as `error` is in `proofs/effects`.
 | `ub_immovable` | a `!Move` value moves after it is pinned | W0604 (ADR 0007) |
 | `ub_rc` | a `Weak` upgrade or an `Rc` access that breaks the count invariant | RCTYPE |
 
+| `ub_deadlock` | each task waits, no timer can wake one, and no outside input (a socket) is pending: the scheduler has nothing to run (`ErrorKind::Deadlock` of `weft-interp`) | none today: M10 proves it or finds the rule that is missing |
+
 These are not UB (allowed stops): a panic, an `assert` failure, an integer overflow
-check, a bounds check, a deadlock that the scheduler reports, a run that does not stop,
-and the fault of a perform through a capability whose handler has ended (DEADCAP, a
-defined run-time fault by decision of 2026-11-28).
+check, a bounds check, a run that does not stop, a wait for outside input, and the
+fault of a perform through a capability whose handler has ended (DEADCAP, a defined
+run-time fault by decision of 2026-11-28).
+
+A deadlock is UB (Mark, 2026-12-05): Weft must prevent deadlocks. The checker has no
+rule for it today. The structure of Weft concurrency (scoped tasks, a task handle is a
+value with one owner, `join` only of a handle that the joining task holds) should make
+a wait cycle impossible, but nothing proves it. M10 proves it; each shape that the
+checker accepts and that can deadlock becomes a GitHub issue and a new static rule.
 
 **M-SAFE.** For each program `p`, facts `f` and start state `s0`: if `wf p` (V1 to V21),
 `typed p`, `FactsOf p f` and `violations f = ∅`, then each state that `s0` reaches is
@@ -95,8 +103,9 @@ proofs/lean/
   README.md         theorems, status, gaps
 ```
 
-No Mathlib unless a stage needs it: it makes CI slow. Batteries is enough for the
-first stages. Stage M0 decides and records the choice.
+Mathlib is allowed (Mark, 2026-12-05). A stage adds it when its proofs need finite
+sets, maps or order theory. CI caches the build (`lake exe cache get`). M0 to M2 need
+only the core library.
 
 ### 4.2 The semantics follows the interpreter, not the models
 
@@ -166,8 +175,8 @@ passes; each theorem has vacuity guards and mutation rows.
 
 | Id | Title | Work | Exit | Size |
 | --- | --- | --- | --- | --- |
-| M0 | Lake project and CI | `proofs/lean`, pinned toolchain, Batteries, CI job with cache, `axioms.sh` (`#print axioms` on each main theorem), mutation `run.sh`. `verify-all.sh` runs `lake build`. | CI green; a mutation row that adds `sorry` fails the check | 1 PR |
-| M1 | IR in Lean | `weft ir --json` (Rust, with tests); `Weft/IR/Syntax.lean`, the JSON reader, `Wf.lean` (V1 to V21 as decidable props). | each corpus IR reads in Lean and `Wf` agrees with `weft_ir::verify` | 2 PRs |
+| M0 | Lake project and CI | `proofs/lean`, pinned toolchain, CI job with cache, `axioms.sh` (`#print axioms` on each main theorem), mutation `run.sh`. `verify-all.sh` runs `lake build`. | CI green; a mutation row that adds `sorry` fails the check | 1 PR |
+| M1 | IR in Lean | `weft ir --json` (Rust, with tests); `Weft/IR/Syntax.lean`, the JSON reader, `Wf.lean`: V1 to V7, V10 and V17 with a check and a proof for each. The other rules (V8, V9, V11 to V16, V18 to V21) come with the stage whose proof needs them. | each corpus IR reads in Lean with no loss and keeps the rules; a change that breaks a rule is rejected | 2 PRs |
 | M2 | The machine | `Weft/Sem`: values, heap with stamps, frames, cleanup chains and the unwinder, handlers and continuations, the scheduler with a seed; `Ub.lean` with the predicates of section 3. The differential runner. | the differential test passes on the corpus that `weft run`/`weft test` runs; each UB predicate has a program that reaches it | 3 to 4 PRs (sequential, effects, tasks) |
 | M3 | The generated spec and the evaluator | `spec2lean`; `Gen.lean`; `Datalog.lean` with the proof that the evaluator computes the stratified model. Item 10 in the rule-change list of `CLAUDE.md` and ADR 0002. | CI regenerates with no difference; the three checkers agree on the corpus facts | 2 PRs |
 | M4 | `FactsOf` and `typed` | the templates of `docs/ir.md` 6 as a relation with a decision procedure; the value typing. | each corpus program that `weft check` accepts meets both; a dropped fact on each program is found | 2 to 3 PRs |
@@ -176,9 +185,9 @@ passes; each theorem has vacuity guards and mutation rows.
 | M7 | Closures and function values | captures (`ByRef`, `ByMove`, `Kept`), environments, dispatch (V20), calls of values; B2. | the M6 theorem with closures | 2 PRs |
 | M8 | Linear values and the unwinder | `Consume`, `on abort`, cleanup chains, `UnwindValue`, the order of the unwinder; `ub_linear` (E3) excluded. | theorem with linear values | 2 PRs |
 | M9 | Effects and handlers | capabilities, `Handle`, `Perform`, `Resume`, `once`/`multi`/`fail`, `multi` copies of frames that hold references, cancel; `ub_unhandled` and `ub_kont` excluded. Simulation to the effects model; E1 to E5 as corollaries. | theorem with effects; simulation proved | 3 to 4 PRs |
-| M10 | Tasks | `Scope`, `Spawn`, `Join`, `Detach`, `Fork`, `sim.run`, `with_timeout`, the scheduler; `ub_race` excluded. Simulation to B4+. Decision point: if the syntactic proof of separation is too large, ask Mark about a semantic (logical relation) proof for this part. | theorem with tasks | 3 PRs |
+| M10 | Tasks | `Scope`, `Spawn`, `Join`, `Detach`, `Fork`, `sim.run`, `with_timeout`, the scheduler; `ub_race` and `ub_deadlock` excluded (the scheduler always has a task to run, a timer, or a wait for outside input). Simulation to B4+. Decision point: if the syntactic proof of separation is too large, ask Mark about a semantic (logical relation) proof for this part. | theorem with tasks | 3 PRs |
 | M11 | The rest of the language | `Rc`, `Box`, `Weak`, `!Move` values, generics at their instances, iterators, `Bounds`; `ub_rc` and `ub_immovable` excluded. | theorem for all IR forms | 2 to 3 PRs |
-| M12 | M-SAFE | the composed theorem of section 3; `proofs/README.md`, `README.md` (gate 1a), ADR 0017 accepted. | `#print axioms` clean; the gap list of the README updated | 1 PR |
+| M12 | M-SAFE | the composed theorem of section 3; `proofs/README.md`, `README.md` (gate 1a), ADR 0018 accepted. | `#print axioms` clean; the gap list of the README updated | 1 PR |
 
 Total: 13 stages, about 28 to 36 PRs, and (from the size of the Verus models) about
 15 000 to 25 000 lines of Lean.
@@ -231,9 +240,9 @@ flowchart LR
     M --> E["Later: M-ELAB (lowering), Rust interop boundary"]
 ```
 
-- Track M starts when the open links of Track P close (the gaps of
-  `proofs/link/README.md` and the open branches of Track P). M0 to M2 touch no Rust code
-  except `weft ir --json`, so a free worker can start them earlier with no conflict.
+- M0 to M2 start now, next to Track P (Mark, 2026-12-05). They touch no Rust code
+  except `weft ir --json`. M3 and later start when the open links of Track P close (the
+  gaps of `proofs/link/README.md` and the open branches of Track P).
 - Phase 2 does not wait for Track M. When both run, the Lean machine is a second
   reference for the compiler tests.
 - **M-ELAB (later).** The lowering from the typed tree to the IR. Two options: a proof
@@ -242,10 +251,8 @@ flowchart LR
 - **Rust interop (later).** The `rust!{...}` blocks of the future ideas list need a
   boundary contract. M-SAFE gives the statement that the contract must keep.
 
-## 8. Open questions for Mark
+## 8. Decisions of Mark (2026-12-05)
 
-1. Start M0 to M2 now with a free worker, or wait until Track P is done? (The plan says
-   wait; the early start has no conflict.)
-2. The DEADCAP fault and a deadlock are allowed stops in section 3. Should a deadlock
-   be UB instead (a progress theorem for the scheduler)? That makes M10 larger.
-3. Mathlib: allow it if a stage needs it (slower CI), or keep to Batteries?
+1. M0 to M2 start now, next to Track P.
+2. A deadlock is UB. Weft must prevent deadlocks (section 3, stage M10).
+3. Mathlib is allowed.

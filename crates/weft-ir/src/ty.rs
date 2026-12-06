@@ -22,7 +22,7 @@ use std::sync::Arc;
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
         pub struct $name(pub u32);
 
         impl $name {
@@ -48,7 +48,7 @@ id!(
 );
 
 /// An integer type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
 pub enum IntTy {
     /// `u8`.
     U8,
@@ -123,7 +123,7 @@ impl IntTy {
 ///
 /// It has no closure summary and no function item: the analysis finds the
 /// function values that a value of the type can be (`docs/ir.md` 2.1).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct FnTy {
     /// The parameter types, in order.
     pub params: Vec<TyId>,
@@ -136,7 +136,7 @@ pub struct FnTy {
 }
 
 /// A final type.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum Ty {
     /// `()`.
     Unit,
@@ -173,7 +173,7 @@ pub enum Ty {
 }
 
 /// A prelude definition that the IR knows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum Lang {
     /// `Vec<T>`.
     Vec,
@@ -196,7 +196,7 @@ pub enum Lang {
 }
 
 /// How `*x` works for an extern pointer type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum ExternDeref {
     /// The target never moves: references through it survive mutation.
     Stable,
@@ -207,7 +207,7 @@ pub enum ExternDeref {
 }
 
 /// A field of a struct.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct FieldDecl {
     /// The field name.
     pub name: String,
@@ -219,7 +219,7 @@ pub struct FieldDecl {
 }
 
 /// A variant of an enum.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct VariantDecl {
     /// The variant name.
     pub name: String,
@@ -228,7 +228,7 @@ pub struct VariantDecl {
 }
 
 /// The shape of a type definition.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum AdtKind {
     /// A struct.
     Struct(Vec<FieldDecl>),
@@ -245,7 +245,7 @@ pub enum AdtKind {
 
 /// A property of a type that a part of the type passes on. The rows of
 /// [`AdtDecl::props`] use this order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum TyProp {
     /// A part is a linear value.
     Linear,
@@ -294,7 +294,7 @@ impl TyProp {
 }
 
 /// When a property holds for the instances of a definition.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct PropRow {
     /// The property holds for every instance.
     pub always: bool,
@@ -304,7 +304,7 @@ pub struct PropRow {
 }
 
 /// A type definition: a struct, an enum or an extern type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct AdtDecl {
     /// The name.
     pub name: String,
@@ -339,7 +339,7 @@ impl AdtDecl {
 }
 
 /// An operation of an effect.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct OpDecl {
     /// The name.
     pub name: String,
@@ -352,7 +352,7 @@ pub struct OpDecl {
 }
 
 /// An effect.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EffectDecl {
     /// The name as the source writes it.
     pub name: String,
@@ -684,7 +684,7 @@ impl TyTable {
 /// The modes of a declaration (`@ uniq`, `@ once`) and the closures that a
 /// function value can be are not parts of the type. The builder and the
 /// analysis add them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct Props {
     /// The value is copied when it is read (plain data).
     pub copy: bool,

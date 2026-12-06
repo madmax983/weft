@@ -29,6 +29,7 @@
 
 pub mod body;
 pub mod decl;
+pub mod json;
 pub mod order;
 pub mod place;
 pub mod print;
@@ -53,7 +54,7 @@ pub use weft_syntax::ast::{ExprId, PatId};
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
         pub struct $name(pub u32);
 
         impl $name {

@@ -127,6 +127,32 @@ fn facts_are_datalog() {
 }
 
 #[test]
+fn ir_json_prints_the_whole_program() {
+    let file = "crates/weft-sema/tests/ir_golden/ret_ref.wf";
+    let all = cmd(&["ir", "--json", file]);
+    assert_eq!(all.code, 0, "{}", all.stderr);
+    assert!(
+        all.text.starts_with(
+            "{\"version\":3,\"no_runtime\":false,\"user_externs\":[],\"tys\":{\"tys\":[\"Unit\""
+        ),
+        "{}",
+        all.text
+    );
+    assert!(all.text.contains("\"name\":\"dangle\""), "{}", all.text);
+    assert!(
+        all.text.contains(
+            "{\"Assign\":[{\"local\":0,\"proj\":[]},{\"Ref\":{\"local\":1,\"proj\":[]}}]}"
+        ),
+        "{}",
+        all.text
+    );
+    assert!(all.text.ends_with("}\n"));
+    let one = cmd(&["ir", "--json", file, "dangle"]);
+    assert_eq!(one.code, 1);
+    assert!(one.stderr.contains("give no FUNCTION"), "{}", one.stderr);
+}
+
+#[test]
 fn ir_prints_the_core_ir() {
     let file = "crates/weft-sema/tests/ir_golden/ret_ref.wf";
     let all = cmd(&["ir", file]);
@@ -437,7 +463,8 @@ fn explain_and_help() {
         "run     [PROFILE] [GROUPS] [RUN] PATH",
         "test    [PROFILE] [GROUPS] [RUN] PATH",
         "GROUPS is --groups=LETTERS",
-        "RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]",
+        "RUN is [--seed N] [--workers N] [--quantum N] [--unchecked] [--oracle]",
+        "--quantum (default 1000)",
         "--ir-trace",
         "--unchecked",
         "--lib or --bin",
@@ -674,6 +701,23 @@ fn run_takes_seed_and_workers() {
         "--workers needs a number from 1 to 1024, found `0`"
     );
     assert_eq!(usage_error(&["run", "--seed"]), "--seed needs a number");
+}
+
+#[test]
+fn run_takes_a_quantum() {
+    let path = format!("{INTERP}/preempt.wf");
+    // With the default quantum the spinning task yields at a back edge, so
+    // the second task runs first. With a large quantum it does not yield.
+    let out = cmd(&["run", "--workers", "1", &path]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.text, "second ran\nspinner done\n");
+    let out = cmd(&["run", "--workers", "1", "--quantum", "1000000000", &path]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.text, "spinner done\nsecond ran\n");
+    assert_eq!(
+        usage_error(&["run", "--quantum", "0", &path]),
+        "--quantum needs a number from 1"
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use crate::{FieldIdx, FnId, IntTy, LocalId, SplitId, TyId, VariantIdx};
 
 /// A place: a local and projections.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct Place {
     /// The local. An upvar local names the cell of a local of the parent body.
     pub local: LocalId,
@@ -41,7 +41,7 @@ impl Place {
 /// One projection. Each one is one step of the place model (ADR 0003), except
 /// [`Proj::Deref`] of a reference, which goes to the places that the reference
 /// points into.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum Proj {
     /// Follow a pointer.
     Deref(DerefKind),
@@ -63,7 +63,7 @@ pub enum Proj {
 }
 
 /// A pointer kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum DerefKind {
     /// A reference: the place moves to the places that the reference points into.
     Ref,
@@ -74,7 +74,7 @@ pub enum DerefKind {
 }
 
 /// A side of a split.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum Side {
     /// `[..k]`.
     Left,
@@ -83,7 +83,7 @@ pub enum Side {
 }
 
 /// An operand. Each read of a place is an operand at one statement or terminator.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Operand {
     /// Read and copy. Only for a type with [`Props::copy`](crate::Props::copy).
     Copy(Place),
@@ -104,7 +104,7 @@ impl Operand {
 }
 
 /// A constant.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Const {
     /// `()`.
     Unit,

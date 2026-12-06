@@ -6,6 +6,7 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 | --- | --- | --- |
 | `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses), B1m (a set of groups for each reference) and gap 4 (modular soundness of a callee body) and wildcard places (a down-closed set of groups, rule 4 for the own argument) proved (346 verified). See `borrowing/README.md`. |
 | `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved, with the mode `Fail` (no continuation, W0504) (182 verified). See `effects/README.md`. |
+| `lean/` | Track M (ADR 0018): the core IR, its machine and the proof of M-SAFE (an accepted program reaches no UB) in Lean 4. | M0 to M2 (the project and its checks, the IR and its rules, the machine with its differential test). See `lean/README.md`. |
 | `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference, rule R-LATE of a resume after the end of its clause, the translation validation of the borrowing mirror and of the effects mirror). | Proved (1231 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
@@ -74,7 +75,7 @@ Run it with `link/verify.sh`. It runs `link/check-copies.sh` first.
 
 `link/README.md` gives the theorems and the gaps.
 
-`verify-all.sh` verifies `borrowing`, `effects`, `link` and `crates/weft-verified`. It
+`verify-all.sh` verifies `borrowing`, `effects`, `link`, `crates/weft-verified` and `lean`. It
 fails if one of them is missing, so the gate cannot pass without its proofs.
 
 Rules for proof crates: no `assume`, no `admit`, no `external_body`, no new axioms.

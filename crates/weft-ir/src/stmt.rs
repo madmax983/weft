@@ -3,7 +3,7 @@
 use crate::{ClosureId, FnId, IntTy, LocalId, Operand, Origin, Place, Term, TyId, VariantIdx};
 
 /// The right side of an assignment. No right side can change memory or suspend.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Rvalue {
     /// An operand.
     Use(Operand),
@@ -32,7 +32,7 @@ pub enum Rvalue {
 }
 
 /// A binary operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum BinOp {
     /// `+`.
     Add,
@@ -59,7 +59,7 @@ pub enum BinOp {
 }
 
 /// A unary operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum UnOp {
     /// `-x`.
     Neg,
@@ -68,7 +68,7 @@ pub enum UnOp {
 }
 
 /// What an aggregate builds.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum AggKind {
     /// A tuple.
     Tuple,
@@ -89,7 +89,7 @@ pub enum AggKind {
 }
 
 /// The source of an iterator.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum IterSource {
     /// The elements of a place. A scalar element is a copy; another element is a
     /// reference into the buffer.
@@ -99,7 +99,7 @@ pub enum IterSource {
 }
 
 /// A basic block.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Block {
     /// The statements.
     pub stmts: Vec<Stmt>,
@@ -110,16 +110,17 @@ pub struct Block {
 }
 
 /// A statement. It cannot suspend and has one successor.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Stmt {
     /// What the statement does.
     pub kind: StmtKind,
     /// Where it comes from.
+    #[serde(skip)]
     pub origin: Origin,
 }
 
 /// What a statement does.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum StmtKind {
     /// The local gets a new cell. It has no value yet.
     Live(LocalId),
@@ -156,7 +157,7 @@ pub enum StmtKind {
 }
 
 /// What the unwinder does with one value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum UnwindAction {
     /// Run this `on abort` function with the root handlers.
     OnAbort(FnId),
