@@ -197,14 +197,14 @@ theorem addr_lt {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
 theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hi : l < i.size) :
     Safe (execStmt env bd (.Live l)) s fun _ s' =>
-      ∃ f', TopIs s' f' ∧ FrameInv tys bd s' f' (c.run [.live l]) (i.run [.kill l]) := by
+      ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run [.live l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := hinv.fsz ▸ hi
   unfold Safe
   rw [run_live env bd s f l hinv.top hl]
   dsimp only
   have hN : ∀ (j : LocalId) (b : Addr), f.cells[j]? = some (some b) → b < s.heap.size :=
     fun j b hb => addr_lt hinv hb
-  refine ⟨_, topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), ?_⟩
+  refine ⟨f.cells.set! l (some s.heap.size), ?_⟩
   refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv, ?_, ?_, ?_, ?_, ?_,
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
   · intro l' a' ha'
@@ -276,7 +276,7 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hcl : c.has l = true)
     (hfor : bd.foreign l = false) (hc : l < c.size) (hi : l < i.size) :
     Safe (execStmt env bd (.Dead l)) s fun _ s' =>
-      ∃ f', TopIs s' f' ∧ FrameInv tys bd s' f' (c.run [.kill l]) (i.run [.kill l]) := by
+      ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run [.kill l]) (i.run [.kill l]) := by
   obtain ⟨a, ha⟩ := hinv.cell l hcl
   obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
   have hasz : a < s.heap.size := lt_of_getElem? hv
@@ -285,7 +285,7 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hf]
   dsimp only
   have tp := topIs_withTop _ f { f with cells := f.cells.set! l none } (topIs_free s f a hinv.top)
-  refine ⟨_, tp, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨_, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_,
     by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'

@@ -117,7 +117,8 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
     Safe (execStmt env bd st) s fun _ s' =>
-      ∃ f', FrameInv tys bd s' f' (c.run (bd.stmtOps st)) (i.run st.initOps) := by
+      ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run (bd.stmtOps st))
+        (i.run st.initOps) := by
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
@@ -133,12 +134,12 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       rw [hc]
       have hrvops : i.run rv.initOps = i := run_usesOnly i _ (usesOnly_rvInit rv k hk)
       exact safe_mono _ s _ _ (assign_inv env tys bd s f c i l rv k hinv hcl hk' hsz hrvops
-        (rvKind_safe env hinv rv k hk)) (fun _ s' h => ⟨f, h⟩)
+        (rvKind_safe env hinv rv k hk)) (fun _ s' h => ⟨f.cells, h⟩)
     · cases hm
   | .Live l, hst =>
     simp only [stmtFrag, decide_eq_true_eq] at hst
     exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst)
-      (fun _ _ ⟨f', _, h⟩ => ⟨f', h⟩)
+      (fun _ _ h => h)
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
     obtain ⟨⟨hfor, hcl⟩, hsz⟩ := hst
@@ -148,7 +149,7 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       split <;> rfl
     rw [hops]
     exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz)
-      (fun _ _ ⟨f', _, h⟩ => ⟨f', h⟩)
+      (fun _ _ h => h)
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
   | .Uninit _, hst => cases hst

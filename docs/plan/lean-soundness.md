@@ -171,7 +171,7 @@ Preservation: `⊢ s : Σ` and `s → s'` give `⊢ s' : Σ'`. Progress: `⊢ s 
 final, a step, or an allowed stop. Each part gets its own lemmas; a stage proves one
 part and leaves the rest as fields of an invariant that later stages fill.
 
-As built (M5 part 0 and the start of part 1):
+As built (M5 part 0 and part 1):
 
 - The machine is total. A proof cannot unfold a `partial def`, so each recursive
   function of `Weft/Sem/Machine.lean` takes fuel (`deepFuel`), and `verify.sh` rejects a
@@ -184,11 +184,19 @@ As built (M5 part 0 and the start of part 1):
   and `readOperand` on a plain local (`Weft/Safety/Place.lean`), then the operators
   (`binary_int_safe`), the rvalues and the statements (`execStmt_assign_binary_safe`).
   Where the machine has a concrete shape, the kernel unfolds it (`safe_congr ... rfl`).
-- Next: the value typing `ValTy` (a value of each `STy` of `Weft/IR/Typed.lean`), the
-  frame invariant (each cell that `ReachState` of `Weft/IR/Wf.lean` gives is a plain
-  cell; each local that the facts say is set holds a value of its type: the `moved`
-  and `unset` tuples of the model of `Weft/Spec`), the other rvalues and statements,
-  `Switch`, `Goto`, `Return` and the calls of items, and then the triple of `step`.
+- The frame invariant (`Weft/Safety/Inv.lean`, `FrameInv`) ties the frame to the
+  cell analysis of `Weft/IR/Wf.lean` and the init analysis of `Weft/IR/Init.lean`:
+  each cell is a live allocation of its own, not kept, with a flat value; each local
+  with a cell in the cell state has a cell; each local in the init state holds a value
+  of its kind. The init analysis is in Lean (a check of its result, as for the cells),
+  not the `moved` and `unset` tuples of the facts.
+- `stmt_inv` (`Weft/Safety/Stmt.lean`) and `step_at` (`Weft/Safety/Block.lean`): in a
+  body of the scalar fragment, each step of the machine has no UB and keeps the
+  position invariant `At`, until the frame comes to a `Return`. `weftir frag` counts
+  the bodies of the fragment in the corpus (68 of 6661).
+- Next: `Return` and the entry of a frame (the call of an item), then the value typing
+  `ValTy` for each `STy` of `Weft/IR/Typed.lean` in place of the scalar kinds, the
+  aggregates, `match`, and a link from `stmtFrag` to the typing judgement.
 
 ### 4.5 Keeping the two models in step
 

@@ -146,6 +146,16 @@ def initOne (path : String) : IO (Nat × Nat × Nat) := do
         IO.eprintln s!"{path}: body b{b}: a read of a local with no value"
     return (d.program.bodies.size, frag, bad)
 
+/-- The bodies of one file that `Weft.Safety.bodyFrag` accepts: the scalar fragment of
+stage M5, where `Weft.Safety.step_at` holds. Returns the bodies and the accepted ones. -/
+def fragOne (path : String) : IO (Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0)
+  | .ok d =>
+    let n := (d.program.bodies.toList.filter (Weft.Safety.bodyFrag d.tys)).length
+    return (d.program.bodies.size, n)
+
 /-- The relations that the templates of `Weft.Facts.FactsOf` ask for. -/
 def coveredRels : List String :=
   ["uses", "reads_at", "moved_at", "scope_end", "unwound_at", "cfg_edge"]
@@ -264,6 +274,15 @@ def main (args : List String) : IO UInt32 := do
       bad := bad + b
     IO.println s!"init: {files.length} files, {bodies} bodies, {frag} in the fragment, {bad} with a read of a local with no value"
     return if bad == 0 then 0 else 1
+  | "frag" :: files@(_ :: _) =>
+    let mut bodies := 0
+    let mut frag := 0
+    for f in files do
+      let (n, k) ← fragOne f
+      bodies := bodies + n
+      frag := frag + k
+    IO.println s!"frag: {files.length} files, {bodies} bodies, {frag} in the scalar fragment"
+    return 0
   | "factsof" :: files@(_ :: _) =>
     let mut comps := 0
     let mut reqs := 0
@@ -284,5 +303,5 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"factsof: {files.length} files, {comps} components, {reqs} requirements, {miss} missing; the check finds the loss of {found} of {covered} facts of the covered relations; {noDrop} files with requirements where it finds no loss"
     return if miss == 0 && noDrop == 0 then 0 else 1
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir factsof FILE..."
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir frag FILE... | weftir factsof FILE..."
     return 2

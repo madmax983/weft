@@ -26,3 +26,4 @@ import Weft.Safety.Frame
 import Weft.Safety.Inv
 import Weft.Safety.Rv
 import Weft.Safety.Stmt
+import Weft.Safety.Block

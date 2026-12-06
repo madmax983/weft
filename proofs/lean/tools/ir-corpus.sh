@@ -74,3 +74,6 @@ if [ "$found" -eq 0 ]; then
     exit 1
 fi
 echo "init: in the rejected programs the check finds $found bodies with a read of a local with no value"
+# The scalar fragment of stage M5 (`Weft.Safety.bodyFrag`): the bodies where
+# `step_at` holds. The count shows that the fragment is not empty.
+xargs proofs/lean/.lake/build/bin/weftir frag < "$out/accepted.list"

@@ -57,3 +57,11 @@ Weft.Safety.binary_kind
 Weft.Safety.rvKind_safe
 Weft.Safety.run_usesOnly
 Weft.Safety.stmt_inv
+Weft.Safety.goto_post
+Weft.Safety.inv_move
+Weft.Safety.inv_sub
+Weft.Safety.goto_at
+Weft.Safety.run_step_code
+Weft.Safety.step_at
+Weft.Safety.fragB_sound
+Weft.Safety.bodyFrag_sound
