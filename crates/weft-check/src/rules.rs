@@ -14,7 +14,7 @@ use weft_verified::eff_rows;
 use weft_verified::modes;
 use weft_verified::places;
 use weft_verified::task_conflict::task_conflicts;
-use weft_verified::w0301::{self, WCause, WFacts, WPlace, Witness, W0301};
+use weft_verified::w0301::{self, WCause, WFacts, Witness, W0301};
 
 /// What a node does that invalidates a reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -723,55 +723,10 @@ fn cause(c: WCause) -> Cause {
     }
 }
 
-/// The mirror of the facts that `invalidated_at` reads (`weft_verified::w0301`).
+/// The input relations of `invalidated_at` (`weft_verified::w0301`): the
+/// verified copy of the rows of `f` (`copies::w_facts`, `spec_w_of`).
 fn mirror(f: &FnFacts) -> WFacts {
-    fn pairs<A: Copy, B: Copy>(
-        r: &[(A, B)],
-        a: impl Fn(A) -> usize,
-        b: impl Fn(B) -> usize,
-    ) -> Vec<(usize, usize)> {
-        r.iter().map(|&(x, y)| (a(x), b(y))).collect()
-    }
-    let places = f
-        .places
-        .iter()
-        .map(|p| WPlace {
-            root: p.root.index(),
-            parent: p.parent.map(PlaceId::index),
-            steps: p.steps.clone(),
-            wildcard: p.is_wildcard(),
-            one_place: p.is_one_place(),
-        })
-        .collect();
-    let caps = f
-        .performs_at
-        .iter()
-        .map(|&(_, c)| c.index() + 1)
-        .chain(f.footprint.iter().map(|&(c, _)| c.index() + 1))
-        .max()
-        .unwrap_or(0);
-    let node = |n: NodeId| n.index();
-    let place = |p: PlaceId| p.index();
-    let var = |v: VarId| v.index();
-    WFacts {
-        places,
-        nodes: f.nodes.len(),
-        vars: f.vars.len(),
-        roots: f.roots.len(),
-        caps,
-        points_into: pairs(&f.points_into, var, place),
-        mutates_at: pairs(&f.mutates_at, node, place),
-        performs_at: pairs(&f.performs_at, node, |c: weft_facts::CapId| c.index()),
-        footprint: pairs(&f.footprint, |c: weft_facts::CapId| c.index(), place),
-        lends_mut: pairs(&f.lends_mut, node, place),
-        writes_via: pairs(&f.writes_via, node, var),
-        owner: pairs(&f.owner, place, var),
-        moved_at: pairs(&f.moved_at, var, node),
-        scope_end: pairs(&f.scope_end, var, node),
-        unwound_at: pairs(&f.unwound_at, var, node),
-        releases_at: pairs(&f.releases_at, node, place),
-        moved_part: pairs(&f.moved_part, place, node),
-    }
+    weft_verified::copies::w_facts(&f.rows())
 }
 
 /// Groups a `(var, node)` relation by variable.
@@ -850,7 +805,11 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
 
     invalidation(&cx, &rebound, &uses, &mut r);
     // W0302, W0304, W0501, W0502, W0503, W0601, W0602, W0604: verified code.
-    let flow = crate::flows::check(f, &cx.rank, &mut r.violations);
+    let Some(flow) = crate::flows::check(f, &cx.rank, &mut r.violations) else {
+        return Err(IllFormedFacts {
+            function: f.name.clone(),
+        });
+    };
     cx.searches
         .set(cx.searches.get().saturating_add(flow.searches));
     cx.part_nodes
