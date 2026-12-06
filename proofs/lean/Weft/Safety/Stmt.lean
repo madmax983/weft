@@ -90,6 +90,16 @@ theorem usesOnly_opsInit {tys : Tys} {bd : Body} {i : Cells} :
         rw [List.flatMap_cons]
         exact usesOnly_append (usesOnly_opInit o k hk) (usesOnly_opsInit os ks' hks)
 
+theorem usesOnly_showInit {tys : Tys} {bd : Body} {i : Cells} (os : List Operand)
+    (h : os.all (showOk tys bd i) = true) : UsesOnly (os.flatMap Operand.initOps) := by
+  intro op hop
+  obtain ⟨o, ho, hop⟩ := List.mem_flatMap.mp hop
+  have hs := List.all_eq_true.mp h o ho
+  simp only [showOk] at hs
+  split at hs
+  · rename_i k hk; exact usesOnly_opInit o k hk op hop
+  · cases hs
+
 theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : VTy)
     (h : rvKind tys bd i rv = some k) : UsesOnly rv.initOps := by
   match rv, h with
@@ -141,7 +151,72 @@ theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : V
   | .Iter _, h => cases h
   | .Len _, h => cases h
   | .ClosureIs _ _, h => cases h
-  | .Concat _, h => cases h
+  | .Concat ops, h =>
+    show UsesOnly (ops.toList.flatMap Operand.initOps)
+    simp only [rvKind] at h
+    split at h
+    · rename_i hall; exact usesOnly_showInit _ hall
+    · cases h
+
+/-- A change of the output keeps the frame invariant. -/
+theorem inv_out {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (o : Array String) :
+    FrameInv tys bd { s with out := o } { f with cells := f.cells } c i :=
+  ⟨hinv.top, hinv.noEnv, hinv.live, hinv.distinct, hinv.cell, hinv.init, hinv.ksz, hinv.fsz,
+    hinv.csz⟩
+
+/-- The operands of a `print` read values whose text has no UB and that are data. -/
+theorem opsShow_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) :
+    ∀ (os : List Operand), os.all (showOk tys bd i) = true →
+      Safe (os.mapM readOperand) s fun vs s' => s' = s ∧
+        ∀ v ∈ vs, ∃ k, ValOk k v ∧ k.adtsIn tys = true ∧ k.depth ≤ flatDepth
+  | [], _ => safe_pure _ _ _ ⟨rfl, fun _ h => by cases h⟩
+  | o :: os, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨ho, hos⟩ := h
+    simp only [showOk] at ho
+    split at ho
+    · rename_i k hk
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at ho
+      rw [List.mapM_cons]
+      refine safe_bind _ _ s _ _ (opKind_safe hinv o k hk) ?_
+      rintro v s1 ⟨hs1, hv⟩
+      subst hs1
+      refine safe_bind _ _ s1 _ _ (opsShow_safe hinv os hos) ?_
+      rintro vs s2 ⟨hs2, hvs⟩
+      subst hs2
+      refine safe_pure _ _ _ ⟨rfl, fun x hx => ?_⟩
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact ⟨k, hv, ho.1, ho.2⟩
+      · exact hvs x hx
+    · cases ho
+
+/-- A `print` of operands of the fragment has no UB; it changes only the output. -/
+theorem print_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (ops : Array Operand)
+    (h : ops.toList.all (showOk tys bd i) = true) :
+    Safe (execStmt env bd (.Print ops)) s fun _ s' => ∃ o, s' = { s with out := o } := by
+  simp only [execStmt]
+  refine safe_bind _ _ s _ _ (opsShow_safe hinv _ h) ?_
+  rintro vs s1 ⟨hs1, hvs⟩
+  subst hs1
+  refine safe_bind _ _ s1 _ _ (safe_mapM_keep _ _ s1 fun v hv => ?_) ?_
+  · obtain ⟨k, hk, ha, -⟩ := hvs v hv
+    exact showVal_safe env _ k v true 0 s1 hk (htys ▸ ha)
+  · rintro parts s2 hs2
+    subst hs2
+    refine safe_bind _ _ s2 _ (fun _ s' => ∃ o, s' = { s2 with out := o }) ?_ ?_
+    · exact ⟨_, rfl⟩
+    · rintro _ s3 ⟨o, rfl⟩
+      refine safe_bind _ _ _ _ _ (safe_forIn_keep _ _ _ _ fun v hv _ => ?_) ?_
+      rotate_left
+      · rintro _ s4 rfl
+        exact safe_pure _ _ _ ⟨o, rfl⟩
+      obtain ⟨k, hk, -, hd⟩ := hvs v hv
+      unfold Safe
+      simp only [run_bind, run_dropVal_flat v _ (flat_of_valOk hk hd), run_pure]
+      simp
 
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
@@ -152,6 +227,7 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
        | _, _ => false)
   | .Live l => decide (l < i.size)
   | .Dead l => !bd.foreign l && c.has l && decide (l < i.size)
+  | .Print ops => ops.toList.all (showOk tys bd i)
   | _ => false
 
 /-- A statement of the fragment has no UB and keeps the frame invariant. -/
@@ -196,7 +272,14 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   | .Uninit _, hst => cases hst
   | .Bounds _ _, hst => cases hst
   | .Mention _, hst => cases hst
-  | .Print _, hst => cases hst
+  | .Print ops, hst =>
+    simp only [stmtFrag] at hst
+    have hc : c.run (bd.stmtOps (.Print ops)) = c := run_usesOnly c _ (usesOnly_flatMap _)
+    have hi : i.run (StmtKind.initOps (.Print ops)) = i :=
+      run_usesOnly i _ (usesOnly_showInit _ hst)
+    rw [hc, hi]
+    exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ => by
+      subst hs'; exact ⟨f.cells, inv_out hinv o⟩
   | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst
 

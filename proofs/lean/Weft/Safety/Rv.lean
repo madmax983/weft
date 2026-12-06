@@ -6,6 +6,7 @@ locals with a value, or integer and bool constants. `rvKind_safe` shows that suc
 rvalue has no UB, keeps the state and gives a value of its kind.
 -/
 import Weft.Safety.Path
+import Weft.Safety.Show
 
 namespace Weft.Safety
 
@@ -43,6 +44,12 @@ def binKind (op : BinOp) (kx : VTy) : Option VTy :=
      else none)
   else (if kx = .int ∨ kx = .bool ∨ kx = .str ∨ kx = .dur then some .bool else none)
 
+/-- An operand of the fragment whose text `showVal` gives with no UB. -/
+def showOk (tys : Tys) (bd : Body) (i : Cells) (o : Operand) : Bool :=
+  match opKind tys bd i o with
+  | some k => k.adtsIn tys && decide (k.depth ≤ flatDepth)
+  | none => false
+
 /-- The kind of an rvalue of the fragment in init state `i`. -/
 def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
   | .Use o => opKind tys bd i o
@@ -69,6 +76,7 @@ def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
     match placeKind tys bd i p with
     | some (.enm ..) | some .bool | some .int => some .int
     | _ => none
+  | .Concat ops => if ops.toList.all (showOk tys bd i) then some .str else none
   | _ => none
 
 theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -405,9 +413,33 @@ theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     · exact key _ (by assumption) (Or.inl ⟨_, _, rfl⟩)
     · exact key _ (by assumption) (Or.inr (Or.inl rfl))
     · exact key _ (by assumption) (Or.inr (Or.inr rfl))
+  | .Concat ops, h =>
+    simp only [rvKind] at h
+    split at h
+    · rename_i hall
+      cases h
+      simp only [evalRvalue, ← Array.forIn_toList]
+      refine safe_bind _ _ s _ _ (safe_forIn_keep _ _ _ s ?_) ?_
+      · intro o ho acc
+        have hso := List.all_eq_true.mp hall o ho
+        simp only [showOk] at hso
+        split at hso
+        · rename_i k hk
+          refine safe_bind _ _ s _ _ (opKind_safe hinv o k hk) ?_
+          rintro v s1 ⟨hs1, hv⟩
+          subst hs1
+          simp only [Bool.and_eq_true] at hso
+          refine safe_bind _ _ s1 _ _ (showVal_safe env _ k v true 0 s1 hv (htys ▸ hso.1)) ?_
+          rintro _ s2 hs2
+          subst hs2
+          exact safe_pure _ _ _ ⟨rfl, _, rfl⟩
+        · cases hso
+      · rintro _ s1 hs1
+        subst hs1
+        exact safe_pure _ _ _ ⟨rfl, trivial⟩
+    · cases h
   | .Iter _, h => cases h
   | .Len _, h => cases h
   | .ClosureIs _ _, h => cases h
-  | .Concat _, h => cases h
 
 end Weft.Safety

@@ -122,7 +122,10 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
   | .Uninit _, hst => cases hst
   | .Bounds _ _, hst => cases hst
   | .Mention _, hst => cases hst
-  | .Print _, hst => cases hst
+  | .Print ops, hst =>
+    simp only [stmtFrag] at hst
+    exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ => by
+      subst hs'; exact foot_frames f s _ rfl rfl rfl
   | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst
 
@@ -187,7 +190,13 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   | .Uninit _, hst => cases hst
   | .Bounds _ _, hst => cases hst
   | .Mention _, hst => cases hst
-  | .Print _, hst => cases hst
+  | .Print ops, hst =>
+    simp only [stmtFrag] at hst
+    exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ g hg => by
+      subst hs'
+      have : g = f := topIs_unique hg hinv.top
+      subst this
+      exact fun l a h => Or.inl ⟨l, h⟩
   | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst
 
