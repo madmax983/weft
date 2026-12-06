@@ -32,6 +32,12 @@ inductive IterSt where
   | elems (buf : Addr) (next stop : Nat)
   deriving Repr, BEq, Inhabited
 
+/-- A capability that the runtime gives to `main(env)` (`Cap::Fs`, `Cap::Net`,
+`Cap::Stdout`). -/
+inductive RtCap where
+  | fs | net | stdout
+  deriving Repr, BEq, Inhabited
+
 /-- A run-time value. -/
 inductive Val where
   | unit
@@ -56,6 +62,10 @@ inductive Val where
   | iter (s : IterSt)
   /-- The capability of handler instance `id` of an effect. -/
   | cap (eff : EffectId) (id : Nat)
+  /-- A capability of the runtime (a field of the `Env` value of `main`). -/
+  | rcap (c : RtCap)
+  /-- An HTTP response (`Response.json`, `Response.text`). -/
+  | resp (status : Nat) (contentType body : String)
   /-- A continuation: the index of its record. -/
   | kont (k : Nat)
   /-- The handle of task `t`. -/

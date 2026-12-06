@@ -733,6 +733,22 @@ fn inside(p: &weft_ir::Program, b: weft_ir::BodyId, top: weft_ir::BodyId) -> boo
     false
 }
 
+/// The user `extern fn` items of a program that the IR calls, for `ir --json`.
+fn user_externs(
+    prog: &weft_sema::Program,
+    fns: &std::collections::BTreeMap<weft_sema::FnId, weft_ir::FnId>,
+) -> Vec<weft_ir::json::UserExtern> {
+    fns.iter()
+        .filter_map(|(sf, f)| {
+            let d = prog.fns.get(sf.index())?;
+            (d.decl.is_extern && !d.is_std).then(|| weft_ir::json::UserExtern {
+                f: *f,
+                blocking: d.sig.effects.named.contains("Blocking"),
+            })
+        })
+        .collect()
+}
+
 fn ir(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
     let only = f.positional.get(1);
@@ -758,7 +774,11 @@ fn ir(f: &Flags) -> Result<Output> {
             out.code = 1;
             return Ok(out);
         }
-        out.text = weft_ir::json::to_json(&built.program, &built.tys, no_runtime)
+        let rt = weft_ir::json::Runtime {
+            no_runtime,
+            user_externs: user_externs(&analysis.program, &built.fns),
+        };
+        out.text = weft_ir::json::to_json(&built.program, &built.tys, &rt)
             .map_err(|e| anyhow::anyhow!("cannot write the JSON form of the IR: {e}"))?;
         out.text.push('\n');
     }

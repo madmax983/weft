@@ -84,6 +84,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok d =>
       let env : Weft.Sem.Env := {
         prog := d.program, tys := d.tys, noRuntime := d.no_runtime
+        externs := d.user_externs
         seed := seed.toUInt64, workers := workers, quantum := quantum }
       let o := Weft.Sem.runMain env
       for l in o.out do IO.println l

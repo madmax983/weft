@@ -31,6 +31,10 @@ same=0; differ=0; ubs=0; rejected=0; total=0; ub_rejected=0
 declare -A why
 while IFS= read -r f; do
     grep -q '^fn main' "$f" || continue
+    # The main file of a package runs as the package (its directory).
+    case "$f" in
+        */src/main.wf) [ -f "${f%/src/main.wf}/weft.toml" ] && f="${f%/src/main.wf}" ;;
+    esac
     total=$((total + 1))
     checked=1
     if ! "$weft" check "$f" > /dev/null 2>&1; then

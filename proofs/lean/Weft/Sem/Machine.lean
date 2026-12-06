@@ -5,9 +5,11 @@ that the interpreter runs: function items, closures, places, references, `Vec`,
 `print`; effects (`handle`, `perform`, `resume`, `multi` continuations, the abort
 of a continuation, cleanup chains, linear values and `on abort`); and tasks
 (`scope`, `spawn`, `join`, `detach`, `fork`, cancellation, `with_timeout`,
-`sim.run`, virtual time and the seeded scheduler of `machine/mod.rs`). What it
-does not run yet (a `main` with parameters, network and file natives) stops with
-`unsupported`, and the differential test counts it out.
+`sim.run`, virtual time and the seeded scheduler of `machine/mod.rs`); `main(env)`
+with the capabilities of the runtime, and user `extern fn` calls (the default
+value of the result type; a `blocking` call waits one millisecond for the pool).
+It does not do real I/O (`FsCap.read`, `NetCap.listen`, `http.serve`): such a
+call stops with `unsupported`, and the differential test counts it out.
 
 The stack holds code frames and marks, as `machine::Frame` does. A value that a
 frame gets (a call result, a `resume` value) goes to the destination of the
@@ -254,6 +256,8 @@ structure Env where
   tys : Tys
   /-- No root handlers (`--no-runtime`). -/
   noRuntime : Bool := false
+  /-- The user `extern fn` items. -/
+  externs : Array UserExtern := #[]
   /-- The seed of the scheduler (`--seed`). -/
   seed : UInt64 := 0
   /-- The number of workers (`--workers`). -/
@@ -506,6 +510,8 @@ def binary (op : BinOp) (t : Option IntTy) (a b : Val) : M Val := do
     | .Add => return .str (x ++ y)
     | .Lt => return .bool (x < y)
     | .Gt => return .bool (y < x)
+    | .Le => return .bool (!(y < x))
+    | .Ge => return .bool (!(x < y))
     | _ => unsupported "this operator on strings"
   | _, _ => unsupported "this operator on these values"
 
@@ -568,6 +574,11 @@ partial def showVal (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M St
   | .fnItem f => return s!"<fn {(env.prog.fns[f]?.map (·.name)).getD "?"}>"
   | .iter _ => return "<iterator>"
   | .cap .. => return "<capability>"
+  | .resp _ _ b => return b
+  | .rcap c => return match c with
+    | .fs => "<FsCap>"
+    | .net => "<NetCap>"
+    | .stdout => "<Stdout>"
   | .kont _ => return "<continuation>"
   | .task t => return s!"<task {t}>"
   | .scope _ => return "<scope>"
@@ -895,6 +906,77 @@ partial def derefRecv (v : Val) : M Val := do
   | .ref p => derefRecv (← load p)
   | x => return x
 
+/-- Writes a JSON string literal (`json_str`). -/
+def jsonStr (s : String) : String := Id.run do
+  let mut out := "\""
+  for ch in s.toList do
+    out := out ++ match ch with
+      | '"' => "\\\""
+      | '\\' => "\\\\"
+      | '\n' => "\\n"
+      | '\t' => "\\t"
+      | '\r' => "\\r"
+      | c => if c.toNat < 0x20 then
+          let h := (Nat.toDigits 16 c.toNat)
+          "\\u" ++ String.ofList (List.replicate (4 - h.length) '0' ++ h)
+        else c.toString
+  return out ++ "\""
+
+/-- The JSON text of a value (`json`). A dangling reference and a value with no
+JSON form give `null`. -/
+partial def jsonVal (env : Env) (v : Val) (depth : Nat) : M String := do
+  if depth > 24 then return "null"
+  let heapAt (p : Ptr) : M (Option Val) := do
+    match (← get).heap[p.addr]? with
+    | some (some x) => return x.get? p.path
+    | _ => return none
+  let mut v := v
+  for _ in [0:24] do
+    match v with
+    | .ref p => match ← heapAt p with
+      | some x => v := x
+      | none => break
+    | _ => break
+  let list (vs : List Val) : M String := do
+    let parts ← vs.mapM (fun x => jsonVal env x (depth + 1))
+    return "[" ++ ",".intercalate parts ++ "]"
+  match v with
+  | .bool b => return toString b
+  | .int i => return toString i
+  | .dur d => return toString d
+  | .str s => return jsonStr s
+  | .tuple vs => list vs
+  | .strct a fs _ =>
+    let names := match (env.tys.adts[a]?).map (·.kind) with
+      | some (.Struct ds) => ds.toList.map (fun (d : FieldDecl) => d.name)
+      | _ => []
+    let mut parts : List String := []
+    for (f, i) in fs.zipIdx do
+      parts := parts ++ [jsonStr (names.getD i "") ++ ":" ++ (← jsonVal env f (depth + 1))]
+    return "{" ++ ",".intercalate parts ++ "}"
+  | .enm a k fs =>
+    let name := match (env.tys.adts[a]?).map (·.kind) with
+      | some (.Enum vs) => (vs[k]?.map (fun (d : VariantDecl) => d.name)).getD ""
+      | _ => ""
+    match name, fs with
+    | "None", [] => return "null"
+    | "Some", [x] => jsonVal env x (depth + 1)
+    | n, [] => return jsonStr n
+    | n, fs => return "{" ++ jsonStr n ++ ":" ++ (← list fs) ++ "}"
+  | .boxed c | .rc c => match ← heapAt ⟨c, []⟩ with
+    | some x => jsonVal env x (depth + 1)
+    | none => return "null"
+  | .list vs => list vs
+  | .vec c => match ← heapAt ⟨c, []⟩ with
+    | some (.list vs) => list vs
+    | _ => return "null"
+  | .slice c lo hi => match ← heapAt ⟨c, []⟩ with
+    | some (.list vs) =>
+      let lo' := min lo vs.length
+      list ((vs.drop lo').take ((max hi lo' |> min vs.length) - lo'))
+    | _ => return "null"
+  | _ => return "null"
+
 /-- A native function of the standard library (`machine/natives.rs`). -/
 def native (env : Env) (name : String) (args : List Val) : M Val := do
   let arg (i : Nat) : Val := args.getD i .unit
@@ -956,6 +1038,26 @@ def native (env : Env) (name : String) (args : List Val) : M Val := do
     match ← derefVal (arg 0) with
     | .str s => return .int s.utf8ByteSize
     | _ => fault "`len` needs a `String`"
+  | "Response.json" =>
+    let body ← jsonVal env (arg 0) 0
+    dropVal (arg 0)
+    return .resp 200 "application/json" body
+  | "Response.text" =>
+    return .resp 200 "text/plain" (← showVal env (arg 0) true 0)
+  | "Stdout.write" =>
+    let line ← showVal env (arg 1) true 0
+    modify fun s => { s with out := s.out.push line }
+    return .unit
+  | "Stdout.write_all" =>
+    let (a, lo, hi) ← elemsOf (arg 1)
+    match ← load ⟨a, []⟩ with
+    | .list vs =>
+      for x in (vs.drop lo).take (hi - lo) do
+        let line ← showVal env x true 0
+        modify fun s => { s with out := s.out.push line }
+    | _ => ub "a Vec buffer that is not a list"
+    dropVal (arg 1)
+    return .unit
   | n => unsupported s!"the native function `{n}`"
 
 /-! ## Frames -/
@@ -1844,6 +1946,27 @@ def joinDone (env : Env) (t : Nat) (henv : HEnv) : M Unit := do
     failWith env msg henv
   | none => fault "the task result was already taken"
 
+/-- The default value of a type, for a user `extern fn` (`default_of`). -/
+partial def defaultOf (env : Env) (t : TyId) : Val :=
+  match env.tys.tys[t]? with
+  | some (.Int _) => .int 0
+  | some .Bool => .bool false
+  | some (.Tuple ts) => .tuple (ts.toList.map (defaultOf env))
+  | some (.Adt a _) => match (env.tys.adts[a]?).bind (·.lang) with
+    | some .String => .str ""
+    | some .Duration => .dur 0
+    | _ => .unit
+  | _ => .unit
+
+/-- A call of a user `extern fn` that blocks (`blocking_call`): the task waits
+for the blocking pool. The pool gives the result one millisecond later. -/
+def blockingCall (v : Val) : M Unit := do
+  if ← checkInterrupt then return
+  let c := (← get).cur
+  let seq := (← taskOf c).waitSeq
+  addTimer ((← get).now + 1) (.wake c seq v)
+  block .sleep
+
 /-- Calls function `f` with the arguments (`call_fn`). A function with no body is
 a native function or an intrinsic of the runtime. -/
 def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Option BlockId) :
@@ -1855,7 +1978,12 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
     pushCode env (← mkFrame env b args (← top).henv)
   | none =>
     let henv := (← top).henv
-    match d.name, args with
+    -- An intrinsic is known by its meaning, not by its path.
+    let key := match d.intrinsic with
+      | some .SimRun => "sim.run"
+      | some .WithTimeout => "with_timeout"
+      | none => d.name
+    match key, args with
     | "with_timeout", [dv, body] =>
       let ms ← durArg dv
       let id := (← get).nextId
@@ -1902,6 +2030,12 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
       deliver env .unit
     | _, _ =>
       if d.intrinsic.isSome then unsupported s!"the intrinsic `{d.name}`"
+      if let some ux := env.externs.find? (·.f == f) then
+        for a in args do dropVal a
+        await dest next
+        if ux.blocking then blockingCall (defaultOf env d.ret)
+        else deliver env (defaultOf env d.ret)
+        return
       let v ← native env d.name args
       await dest next
       deliver env v
@@ -2320,9 +2454,22 @@ def runMain (env : Env) (fuel : Nat := 50000000) : Outcome :=
     match env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) with
     | some d => match d.body with
       | some b => do
-        let bd ← body env b
-        if !bd.params.isEmpty then unsupported "a `main` with parameters (the runtime gives them)"
-        pushCode env (← mkFrame env b [] [])
+        let args ← match d.params.toList with
+          | [] => pure []
+          | [t] => do
+            -- The `Env` value (`env_value`): a capability for each field that
+            -- the runtime knows.
+            let a ← adtOf env t
+            let fields := match (env.tys.adts[a]?).map (·.kind) with
+              | some (.Struct fs) => fs.toList.map fun fd => match fd.name with
+                | "fs" => Val.rcap .fs
+                | "net" => Val.rcap .net
+                | "stdout" => Val.rcap .stdout
+                | _ => Val.unit
+              | _ => []
+            pure [Val.strct a fields none]
+          | _ => unsupported "a `main` with more than one parameter"
+        pushCode env (← mkFrame env b args [])
       | none => unsupported "no main"
     | none => unsupported "no main"
     enqueue 0

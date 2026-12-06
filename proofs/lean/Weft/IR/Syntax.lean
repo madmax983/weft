@@ -479,11 +479,21 @@ structure Program where
   first_copy : Option Nat
   deriving Repr, BEq, ToJson, FromJson
 
+/-- A user `extern fn` (`weft_ir::json::UserExtern`). The runtime has no code
+for it: a call gives the default value of its result type. -/
+structure UserExtern where
+  f : FnId
+  /-- The signature states `Blocking`: a call runs on the blocking pool. -/
+  blocking : Bool
+  deriving Repr, BEq, ToJson, FromJson
+
 /-- The JSON document of `weft ir --json`. -/
 structure Doc where
   version : Nat
   /-- No root handlers (`--no-runtime`). -/
   no_runtime : Bool
+  /-- The user `extern fn` items. -/
+  user_externs : Array UserExtern
   tys : Tys
   program : Program
   deriving Repr, BEq, ToJson, FromJson

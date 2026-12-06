@@ -132,8 +132,9 @@ fn ir_json_prints_the_whole_program() {
     let all = cmd(&["ir", "--json", file]);
     assert_eq!(all.code, 0, "{}", all.stderr);
     assert!(
-        all.text
-            .starts_with("{\"version\":2,\"no_runtime\":false,\"tys\":{\"tys\":[\"Unit\""),
+        all.text.starts_with(
+            "{\"version\":3,\"no_runtime\":false,\"user_externs\":[],\"tys\":{\"tys\":[\"Unit\""
+        ),
         "{}",
         all.text
     );

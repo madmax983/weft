@@ -16,7 +16,7 @@ use crate::{
 
 /// The version of the JSON form. A change of the IR types that changes the
 /// form must increase it, and `proofs/lean/Weft/IR/Syntax.lean` must follow.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The type table of the JSON form: the type of each [`TyId`], in order.
 #[derive(Serialize)]
@@ -26,19 +26,40 @@ struct TyView<'a> {
     effects: &'a [EffectDecl],
 }
 
+/// A user `extern fn` (not of the standard library). The runtime has no code for
+/// it: a call gives the default value of its result type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct UserExtern {
+    /// The function.
+    pub f: crate::FnId,
+    /// The signature states `Blocking`: a call runs on the blocking pool.
+    pub blocking: bool,
+}
+
+/// The run-time facts of a program that the IR does not hold.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Runtime {
+    /// No root handlers (`--no-runtime`). Then no handler takes an operation
+    /// that the program does not handle itself.
+    pub no_runtime: bool,
+    /// The user `extern fn` items.
+    pub user_externs: Vec<UserExtern>,
+}
+
 /// The JSON document.
 #[derive(Serialize)]
 struct Doc<'a> {
     version: u32,
-    /// The profile of the program: no root handlers (`--no-runtime`). Then no
-    /// handler takes an operation that the program does not handle itself.
+    /// The profile of the program: no root handlers (`--no-runtime`).
     no_runtime: bool,
+    /// The user `extern fn` items.
+    user_externs: &'a [UserExtern],
     tys: TyView<'a>,
     program: &'a Program,
 }
 
-/// Returns the JSON form of `program` with its type table and its profile
-/// (`no_runtime`).
+/// Returns the JSON form of `program` with its type table and its run-time
+/// facts (`rt`).
 ///
 /// # Errors
 ///
@@ -47,14 +68,15 @@ struct Doc<'a> {
 pub fn to_json(
     program: &Program,
     tys: &TyTable,
-    no_runtime: bool,
+    rt: &Runtime,
 ) -> Result<String, serde_json::Error> {
     let all = (0..tys.len())
         .filter_map(|i| tys.try_get(TyId(crate::id_of(i))))
         .collect();
     let doc = Doc {
         version: VERSION,
-        no_runtime,
+        no_runtime: rt.no_runtime,
+        user_externs: &rt.user_externs,
         tys: TyView {
             tys: all,
             adts: tys.adts(),
@@ -75,10 +97,21 @@ mod tests {
         let mut tys = TyTable::new();
         let b = tys.intern(Ty::Bool);
         assert_eq!(b, TyId(1));
-        let s = to_json(&Program::default(), &tys, false).expect("json");
+        let rt = Runtime {
+            no_runtime: false,
+            user_externs: vec![UserExtern {
+                f: crate::FnId(0),
+                blocking: true,
+            }],
+        };
+        let s = to_json(&Program::default(), &tys, &rt).expect("json");
         let v: serde_json::Value = serde_json::from_str(&s).expect("parse");
         assert_eq!(v["version"], VERSION);
         assert_eq!(v["no_runtime"], false);
+        assert_eq!(
+            v["user_externs"],
+            serde_json::json!([{"f": 0, "blocking": true}])
+        );
         assert_eq!(v["tys"]["tys"], serde_json::json!(["Unit", "Bool"]));
         assert_eq!(v["program"]["bodies"], serde_json::json!([]));
     }
