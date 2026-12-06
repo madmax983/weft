@@ -296,6 +296,23 @@ names the target local), `Weft/Safety/RefStmt.lean` (`ref_store_inv`, `ref_rv_st
 (`freeOf` with the init state before the operand). Mutations m6a to m6c. Counts:
 284 bodies in the scalar fragment, 215 in the program fragment (from 267 and 198).
 
+### 4.4b M6 design, part 2: references as arguments
+
+- **The second form of `RefAt`.** A reference local can also point to a cell `b` that
+  is not a cell of its frame: the target of a reference argument. Then `b` holds a
+  value of the target shape. A step of the frame keeps each cell that is not its own
+  (`Foot`), so the target stays good while the frame runs.
+- **The stack.** `StackInv` gets one more rule: each such target of a frame is a cell
+  of a frame below it. The frames have no cell in common (`Disj`), so a step of the
+  top frame keeps the targets of each waiting frame, and the `Return` of the top frame
+  frees no target of a frame below.
+- **The call.** `ArgsTyped` takes, for a parameter of type `&T`, a copy of a whole
+  reference local of the caller with a value, of the same target shape. The target of
+  the argument is a cell of the caller (part 1 form) or a cell of a frame below the
+  caller (part 2 form), so it is a cell of a frame below the callee.
+- **Not in part 2.** A reference result (it can point into the callee), writes through
+  `&mut` (rule 3 for writes), references into parts of a value and into `Vec`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
