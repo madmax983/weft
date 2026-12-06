@@ -311,7 +311,18 @@ def schedView (s : State) :=
   (s.tasks, s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired)
 
 /-- The step from `s` to `s'` keeps the parts of the state that the scheduler reads. -/
-def Calm (s s' : State) : Prop := schedView s' = schedView s
+def Calm (s s' : State) : Prop :=
+  schedView s' = schedView s ∧ (s'.flow = s.flow ∨ s'.flow = .preempt)
+
+/-- A state change that keeps the scheduler state and the flow. -/
+theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow) :
+    Calm s s' := ⟨h, Or.inl hf⟩
+
+theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm s1 s3 := by
+  refine ⟨h2.1.trans h1.1, ?_⟩
+  rcases h2.2 with e | e
+  · rw [e]; exact h1.2
+  · exact Or.inr e
 
 /-- The footprint of frame `f` from `s` to `s'`. -/
 def Foot (f : Frame) (s s' : State) : Prop :=
@@ -321,11 +332,11 @@ def Foot (f : Frame) (s s' : State) : Prop :=
   s'.frames.tail = s.frames.tail ∧ Calm s s'
 
 theorem foot_refl (f : Frame) (s : State) : Foot f s s :=
-  ⟨Nat.le_refl _, fun _ _ _ => ⟨rfl, rfl⟩, rfl, rfl⟩
+  ⟨Nat.le_refl _, fun _ _ _ => ⟨rfl, rfl⟩, rfl, calm_same rfl rfl⟩
 
 theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
     (ha : f.cells[l]? = some (some a)) : Foot f s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun b _ hb => ⟨?_, rfl⟩, rfl, rfl⟩
+  refine ⟨by simp [storeCell], fun b _ hb => ⟨?_, rfl⟩, rfl, calm_same rfl rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]

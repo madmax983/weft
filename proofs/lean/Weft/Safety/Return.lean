@@ -185,8 +185,8 @@ theorem kept_foldl_free (xs : List Addr) (s : State) : (xs.foldl freeState s).ke
 theorem calm_foldl_free (xs : List Addr) (s : State) :
     Calm s { xs.foldl freeState s with frames := (xs.foldl freeState s).frames } := by
   induction xs generalizing s with
-  | nil => rfl
-  | cons a xs ih => exact (ih (freeState s a)).trans rfl
+  | nil => exact calm_same rfl rfl
+  | cons a xs ih => exact (ih (freeState s a)).trans (calm_same rfl rfl)
 
 theorem frames_foldl_free (xs : List Addr) (s : State) :
     (xs.foldl freeState s).frames = s.frames := by

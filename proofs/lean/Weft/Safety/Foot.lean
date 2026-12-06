@@ -30,7 +30,7 @@ theorem tail_withTop (s : State) (g : Frame) : (withTop s g).frames.tail = s.fra
   · rfl
 
 theorem calm_withTop (s : State) (g : Frame) : Calm s (withTop s g) := by
-  unfold withTop; split <;> rfl
+  unfold withTop; split <;> exact calm_same rfl rfl
 
 theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
     (hp : Safe m s P) (hq : Safe m s Q) : Safe m s fun a s' => P a s' ∧ Q a s' := by
@@ -39,13 +39,13 @@ theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
 
 theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
     (ha : f.cells[l]? = some (some a)) : Foot f s (freeState s a) := by
-  refine ⟨by simp [freeState], fun b _ hb => ⟨?_, rfl⟩, rfl, rfl⟩
+  refine ⟨by simp [freeState], fun b _ hb => ⟨?_, rfl⟩, rfl, calm_same rfl rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
 theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f s (allocState s v) := by
-  refine ⟨by simp [allocState], fun b hb _ => ⟨?_, ?_⟩, rfl, rfl⟩
+  refine ⟨by simp [allocState], fun b hb _ => ⟨?_, ?_⟩, rfl, calm_same rfl rfl⟩
   · simp only [allocState]
     rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb]
   · simp only [allocState]; exact getD_push_false _ _
@@ -110,7 +110,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ => by
-      subst hs'; exact foot_frames f s _ rfl rfl rfl rfl
+      subst hs'; exact foot_frames f s _ rfl rfl rfl (calm_same rfl rfl)
   | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst
 

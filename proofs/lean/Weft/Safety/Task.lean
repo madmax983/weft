@@ -75,12 +75,19 @@ theorem noBlocked_done (s : State) (c : Nat) (h : NoBlocked s) (g : Weft.Sem.Tas
     rw [hg]; intro e; cases e
   · simp only [he, ↓reduceIte] at hi; exact h i t hi
 
-/-- The task ended: no frame, the flow is `done`, and the running task is done with
-a result. -/
+/-- The running task after its end with value `v`. -/
+def doneTask (v : Val) (x : Weft.Sem.Task) : Weft.Sem.Task :=
+  { x with frames := [], st := .done, result := some (.ok v) }
+
+/-- The parts of the scheduler state that the end of a task keeps. -/
+def endView (s : State) :=
+  (s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired)
+
+/-- The task ended: no frame, the flow is `done`, the running task is done with a
+result, and the rest of the scheduler state is the same. -/
 def Ended (s s' : State) : Prop :=
-  s'.frames = [] ∧ s'.flow = .done ∧ s'.cur = s.cur ∧ s'.tasks.size = s.tasks.size ∧
-    (s'.tasks[s.cur]?.map (·.st)) = some .done ∧
-    ∃ v, (s'.tasks[s.cur]?.bind (·.result)) = some (.ok v)
+  s'.frames = [] ∧ s'.flow = .done ∧ endView s' = endView s ∧
+    ∃ v, s'.tasks = s.tasks.modify s.cur (doneTask v)
 
 /-- The end of the running task with a value: no UB, and the task ended. -/
 theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
@@ -93,8 +100,7 @@ theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
   simp only [run_bind, run_get, ht, run_pure, hh, ↓reduceIte, run_modify, beq_self_eq_true]
   cases sc <;>
   · rw [run_wakeWaiters]
-    · refine ⟨rfl, rfl, rfl, Array.size_modify .., ?_, v, ?_⟩ <;>
-        simp [Array.getElem?_modify, ht]
+    · exact ⟨rfl, rfl, rfl, v, rfl⟩
     · exact hnb'
 
 theorem tasks_foldl_free (xs : List Addr) (s : State) :
@@ -156,13 +162,17 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [run_pop _ (.code f) [] (by rw [frames_foldl_free]; exact hfr)]
     rfl
   unfold Safe; rw [e]
-  obtain ⟨htk, hcur⟩ := tasks_foldl_free (ownList (storeCell s a .moved) bd f) (storeCell s a .moved)
-  have ht2 : s2.tasks = s.tasks := htk
-  have hc2 : s2.cur = s.cur := hcur
+  have hv2 : schedView s2 = schedView s :=
+    (calm_foldl_free (ownList (storeCell s a .moved) bd f) (storeCell s a .moved)).1
+  have ht2 : s2.tasks = s.tasks := congrArg (·.1) hv2
+  have hc2 : s2.cur = s.cur := congrArg (·.2.1) hv2
+  have he2 : endView s2 = endView s := by
+    simp only [schedView, Prod.mk.injEq] at hv2
+    simp only [endView, hv2]
   refine safe_mono _ _ _ _ (endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hh
     (fun i x hx => hnb i x (ht2 ▸ hx))) ?_
-  rintro _ s' ⟨h1, h2, h3, h4, h5, w, h6⟩
-  exact ⟨h1, h2, h3.trans hc2, h4.trans (congrArg Array.size ht2), hc2 ▸ h5, w, hc2 ▸ h6⟩
+  rintro _ s' ⟨h1, h2, h3, w, h4⟩
+  exact ⟨h1, h2, h3.trans he2, w, by rw [h4, ht2, hc2]⟩
 
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
 of the fragment again, or the task has ended with no frame. -/

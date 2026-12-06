@@ -28,9 +28,9 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   rw [hfs]
   by_cases hc : (decide (b ≤ f.block) && !f.chain && decide (s.quantumUsed ≥ env.quantum)) = true
   · simp only [hc, ↓reduceIte, run_modify]
-    exact ⟨⟨fs, rfl⟩, trivial, trivial, rfl, rfl⟩
+    exact ⟨⟨fs, rfl⟩, trivial, trivial, rfl, rfl, Or.inr rfl⟩
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl⟩
+    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, calm_same rfl rfl⟩
 
 /-- The frame invariant holds for a frame with the same cells in a state with the
 same heap. -/

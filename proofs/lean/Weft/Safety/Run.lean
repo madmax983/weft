@@ -1,0 +1,565 @@
+/-
+A whole run of a program of the fragment with one task (Track M, stage M5).
+
+`runMain` runs `main` as the root task under the scheduler (`runAll`,
+`runQuantum`). With one task, the scheduler picks it, runs its steps until the end
+of its quantum or of the task, and picks it again. `run_safe`: if `main` is a body of
+the fragment with no parameters, the run has no UB.
+-/
+import Weft.Safety.Task
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The stack invariant does not depend on the parts of the state that the scheduler
+changes. -/
+theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : StackInv env tys B ann s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hf : s'.frames = s.frames) :
+    StackInv env tys B ann s' := by
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd⟩ := h
+  obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
+  refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
+    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk⟩, htys⟩, hch, ?_, hf ▸ hd⟩
+  exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨by rw [hh], by rw [hk]⟩)
+    (by rw [hh, hk]; exact hinv.ksz)
+
+/-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
+state of `I`, a round that stops gives a state of `Q`. -/
+theorem safe_forIn_loop {α β} (xs : List α) (b : β) (I Q : β → State → Prop)
+    (F : α → β → M (ForInStep β)) (s : State) (hb : I b s)
+    (hF : ∀ x ∈ xs, ∀ b s, I b s → Safe (F x b) s fun r s' => match r with
+      | .yield b' => I b' s'
+      | .done b' => Q b' s') :
+    Safe (forIn xs b F) s fun b' s' => I b' s' ∨ Q b' s' := by
+  induction xs generalizing b s with
+  | nil => exact safe_pure _ _ _ (Or.inl hb)
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    refine safe_bind _ _ s _ _ (hF x (List.mem_cons_self ..) b s hb) ?_
+    rintro r s1 hr
+    cases r with
+    | done b' => exact safe_pure _ _ _ (Or.inr hr)
+    | yield b' => exact ih b' s1 hr fun y hy => hF y (List.mem_cons_of_mem _ hy)
+
+/-- The fields of the task that the scheduler of one task needs. -/
+def TaskOk (t : Weft.Sem.Task) : Prop :=
+  t.handle = .live ∧ t.cancel = false ∧ t.wake = none ∧ t.sim = none ∧ t.scope = none
+
+/-- Each task in a run queue is task 0. -/
+def QAll0 (s : State) : Prop :=
+  ∀ (w : Nat) (q : List Nat), s.queues[w]? = some q → ∀ x ∈ q, x = 0
+
+/-- One task `t`, with the scheduler state that it needs. -/
+structure One (s : State) (t : Weft.Sem.Task) : Prop where
+  tasks : s.tasks = #[t]
+  ok : TaskOk t
+  cur : s.cur = 0
+  sims : s.sims = #[]
+  expired : s.expired = []
+  queues : QAll0 s
+  qsize : 0 < s.queues.size
+
+/-- The task is done with a result. -/
+def Fin (s : State) : Prop :=
+  ∃ (t : Weft.Sem.Task) (v : Val), s.tasks = #[t] ∧ t.st = .done ∧ t.result = some (.ok v)
+
+/-- The task is ready, and its stack is of the fragment. -/
+def Ready (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  ∃ t, One s t ∧ t.st = .ready ∧ StackInv env tys B ann s
+
+/-- The task is ready and in a run queue. -/
+def Queued (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  Ready env tys B ann s ∧ ∃ (w : Nat) (q : List Nat), s.queues[w]? = some q ∧ 0 ∈ q
+
+/-- In the loop of a quantum: the task runs with a stack of the fragment, or it is
+done. -/
+def InQ (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  ∃ t, One s t ∧
+    ((t.st = .running ∧ StackInv env tys B ann s ∧ (s.flow = .cont ∨ s.flow = .preempt)) ∨
+     (t.st = .done ∧ (∃ v, t.result = some (.ok v)) ∧ s.flow = .done))
+
+/-- The state change of a round of a quantum before its step. -/
+def tick (s : State) : State :=
+  { s with steps := s.steps + 1, quantumUsed := s.quantumUsed + 1, flow := .cont }
+
+theorem one_congr {s s' : State} {t : Weft.Sem.Task} (h : One s t) (h1 : s'.tasks = s.tasks)
+    (h2 : s'.cur = s.cur) (h3 : s'.sims = s.sims) (h4 : s'.expired = s.expired)
+    (h5 : s'.queues = s.queues) : One s' t :=
+  ⟨h1.trans h.tasks, h.ok, h2.trans h.cur, h3.trans h.sims, h4.trans h.expired,
+    fun w q hq => h.queues w q (h5 ▸ hq), h5 ▸ h.qsize⟩
+
+@[simp] theorem get0_one {α} (x : α) : (#[x] : Array α)[0]? = some x := rfl
+
+theorem modify_one {α} (x : α) (g : α → α) : (#[x].modify 0 g) = #[g x] := by
+  simp [Array.modify, Array.modifyM]
+
+/-- Task 0 at the end of the queue of worker `w`. -/
+theorem enqueue_q0 (s : State) (h : QAll0 s) (hs : 0 < s.queues.size) (n : Nat) :
+    let w := n % max s.queues.size 1
+    QAll0 { s with queues := s.queues.set! w (s.queues.getD w [] ++ [0]) } ∧
+    ∃ (w' : Nat) (q : List Nat),
+      (s.queues.set! w (s.queues.getD w [] ++ [0]))[w']? = some q ∧ 0 ∈ q := by
+  intro w
+  have hw : w < s.queues.size := by
+    show n % max s.queues.size 1 < _
+    have := Nat.mod_lt n (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_right s.queues.size 1))
+    omega
+  refine ⟨?_, w, s.queues.getD w [] ++ [0], ?_, List.mem_append_right _ (List.mem_singleton_self 0)⟩
+  · intro w' q hq x hx
+    simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hq
+    by_cases he : w = w'
+    · have hw' : w' < s.queues.size := he ▸ hw
+      simp only [he, hw', ↓reduceIte, Option.some.injEq] at hq
+      subst hq
+      rcases List.mem_append.mp hx with hx | hx
+      · rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hw'] at hx
+        exact h w' _ (Array.getElem?_eq_getElem hw') x hx
+      · simpa using hx
+    · simp only [he, ↓reduceIte] at hq
+      exact h w' q hq x hx
+  · simp [Array.set!_eq_setIfInBounds, hw]
+
+theorem one_view {s s' : State} {t : Weft.Sem.Task} (h : One s t)
+    (hv : schedView s' = schedView (tick s)) : One s' t := by
+  simp only [schedView, tick, Prod.mk.injEq] at hv
+  exact one_congr h hv.1 hv.2.1 hv.2.2.2.1 hv.2.2.2.2.2.2.2.2 hv.2.2.1
+
+/-- Each frame is a code frame. -/
+def AllCode (fs : List SFrame) : Prop := ∀ w ∈ fs, ∃ g, w = .code g
+
+theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs) : simIn.go n fs = none := by
+  induction fs generalizing n with
+  | nil => cases n <;> rfl
+  | cons w fs ih =>
+    obtain ⟨g, rfl⟩ := h w (List.mem_cons_self ..)
+    cases n with
+    | zero => rfl
+    | succ n => exact ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
+
+theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (ws : List SFrame) (b : BodyId)
+    (h : Chain env tys B ann s b ws) : AllCode ws := by
+  induction ws generalizing b with
+  | nil => intro w hw; cases hw
+  | cons w ws ih =>
+    cases w with
+    | code g =>
+      intro w' hw'
+      rcases List.mem_cons.mp hw' with rfl | hw'
+      · exact ⟨g, rfl⟩
+      · exact ih g.body h.2 w' hw'
+    | _ => exact absurd h (by simp [Chain])
+
+theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
+    AllCode s.frames := by
+  obtain ⟨f, ws, bd, hfr, -, -, -, -, hc, -⟩ := h
+  rw [hfr]
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact ⟨f, rfl⟩
+  · exact chain_code ws f.body hc w hw
+
+theorem safe_modify (g : State → State) (s : State) (Q : Unit → State → Prop) (h : Q () (g s)) :
+    Safe (modify g : M Unit) s Q := h
+
+theorem quantumRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (h : InQ env tys B ann s) :
+    Safe (quantumRound env 0 fuel) s fun r s' =>
+      (r = true → Queued env tys B ann s' ∨ Fin s') ∧ (r = false → InQ env tys B ann s') := by
+  obtain ⟨t, hO, ⟨hst, hS, hfl | hfl⟩ | ⟨hst, ⟨v, hv⟩, hfl⟩⟩ := h
+  · -- A step.
+    have e : StateT.run (ExceptT.run (quantumRound env 0 fuel)) s =
+        StateT.run (ExceptT.run (if s.steps ≥ fuel then (throw Stop.fuel : M Bool) else
+          (modify (tick) >>= fun _ => step env >>= fun _ => (pure false : M Bool)))) s := by
+      unfold quantumRound
+      simp only [run_bind, run_get, hfl]
+      split <;> rfl
+    refine (safe_congr _ _ s _ e).mpr ?_
+    split
+    · exact trivial
+    · refine safe_bind _ _ s _ (fun _ s1 => s1 = tick s)
+        (safe_modify tick s (fun _ s1 => s1 = tick s) rfl) ?_
+      rintro _ s1 rfl
+      have hS1 := stackInv_congr (s' := tick s) hS rfl rfl rfl
+      refine safe_bind _ _ _ _ _ (task_step env tys B ann hP _ hS1 t
+        (by simp [tick, hO.tasks, hO.cur]) (by rw [hO.ok.1]; rfl) ?_) ?_
+      · intro i x hx
+        simp only [tick, hO.tasks] at hx
+        have hx' : x = t := by
+          rcases i with _ | i
+          · simpa using hx.symm
+          · simp at hx
+        rw [hx', hst]; intro e; cases e
+      · rintro _ s' (⟨hS', hc⟩ | ⟨hfr, hfd, hev, w, htk⟩)
+        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => ⟨t, one_view hO hc.1,
+            Or.inl ⟨hst, hS', ?_⟩⟩⟩
+          rcases hc.2 with e | e
+          · exact Or.inl e
+          · exact Or.inr e
+        · refine safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => ⟨doneTask w t, ?_, Or.inr ⟨rfl,
+            ⟨w, rfl⟩, hfd⟩⟩⟩
+          simp only [endView, tick, Prod.mk.injEq] at hev
+          refine ⟨?_, ?_, hev.1.trans hO.cur, hev.2.2.1.trans hO.sims,
+            hev.2.2.2.2.2.2.2.trans hO.expired, fun w q hq => hO.queues w q (hev.2.1 ▸ hq),
+            hev.2.1 ▸ hO.qsize⟩
+          · rw [htk]; simp [tick, hO.tasks, hO.cur]
+          · obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
+            exact ⟨h1, h2, h3, h4, h5⟩
+  · -- The task is preempted: it goes back to its run queue.
+    unfold quantumRound enqueue taskOf setTask simOf framesOf simIn
+    have h0 : (#[t] : Array Weft.Sem.Task)[0]? = some t := rfl
+    have hsim := simIn_code deepFuel s.frames (stack_code hS)
+    obtain ⟨-, -, -, hsm, -⟩ := hO.ok
+    have hb : (TState.running == TState.running) = true := rfl
+    have hc : ((0 : Nat) == s.cur) = true := by rw [hO.cur]; rfl
+    simp only [Safe, run_bind, run_get, hfl, hO.tasks, hst, run_pure, h0, run_modify,
+      hb, ↓reduceIte, hc, hsim, Array.getElem?_modify, Option.map_some]
+    simp only [run_bind, run_get, Option.bind_some, hsm, run_modify]
+    obtain ⟨hq, w', q, hq', hm⟩ := enqueue_q0 s hO.queues hO.qsize t.worker
+    refine ⟨fun _ => Or.inl ⟨⟨{ t with st := .ready, worker := t.worker % max s.queues.size 1 },
+      ⟨by rw [modify_one, modify_one], ?_, hO.cur, hO.sims, hO.expired,
+      hq, by simpa using hO.qsize⟩, rfl, stackInv_congr hS rfl rfl rfl⟩, w', q, hq', hm⟩,
+      fun e => by cases e⟩
+    obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
+    exact ⟨h1, h2, h3, h4, h5⟩
+  · -- The task is done.
+    unfold quantumRound
+    simp only [Safe, run_bind, run_get, hfl, run_pure]
+    exact ⟨fun _ => Or.inr ⟨t, v, hO.tasks, hst, hv⟩, fun e => by cases e⟩
+
+theorem quantumLoop_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (h : InQ env tys B ann s) :
+    Safe (quantumLoop env 0 fuel) s fun _ s' => Queued env tys B ann s' ∨ Fin s' := by
+  unfold quantumLoop
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  refine safe_bind _ _ s _ _ (safe_forIn_loop _ _
+    (fun b s => b.1 = none ∧ InQ env tys B ann s)
+    (fun b s => b.1 = some () ∧ (Queued env tys B ann s ∨ Fin s)) _ s ⟨rfl, h⟩ ?_) ?_
+  · intro x _ b s hI
+    refine safe_bind _ _ s _ _ (quantumRound_safe env tys B ann hP fuel s hI.2) ?_
+    rintro r s1 ⟨h1, h2⟩
+    cases r
+    · exact safe_pure _ _ _ ⟨rfl, h2 rfl⟩
+    · exact safe_pure _ _ _ ⟨rfl, h1 rfl⟩
+  · rintro ⟨r, ⟨⟩⟩ s1 (⟨hr, -⟩ | ⟨hr, hq⟩)
+    · simp only at hr; subst hr; exact trivial
+    · simp only at hr; subst hr; exact safe_pure _ _ _ hq
+
+theorem startQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (s : State) (h : Ready env tys B ann s) :
+    Safe (startQuantum env 0) s fun _ s' => InQ env tys B ann s' := by
+  obtain ⟨t, hO, hst, hS⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5⟩ := hO.ok
+  have h0 : (#[t] : Array Weft.Sem.Task)[0]? = some t := rfl
+  unfold startQuantum switchTo checkInterrupt lateTimeout liveFrames defers framesOf taskOf
+    setTask
+  cases hsus : t.suspended
+  · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
+      run_modify, hO.tasks, modify_one, get0_one, hsus, Bool.false_eq_true]
+    exact ⟨_, ⟨rfl, ⟨h1, h2, h3, h4, h5⟩, rfl, hO.sims, hO.expired, hO.queues, hO.qsize⟩,
+      Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl, Or.inl rfl⟩⟩
+  · simp only [Safe, run_bind, run_get, hO.cur, beq_self_eq_true, ↓reduceIte, run_pure,
+      run_modify, hO.tasks, modify_one, get0_one, hsus, h2, Bool.false_and, hO.expired,
+      List.isEmpty_nil, Bool.false_eq_true]
+    have hcode := stack_code hS
+    rw [List.findSome?_eq_none_iff.mpr ?_]
+    · simp only [run_pure, Bool.not_false, ↓reduceIte, h3]
+      exact ⟨_, ⟨rfl, ⟨h1, rfl, rfl, h4, h5⟩, rfl, hO.sims, rfl, hO.queues, hO.qsize⟩,
+        Or.inl ⟨rfl, stackInv_congr hS rfl rfl rfl, Or.inl rfl⟩⟩
+    · intro x hx
+      obtain ⟨g, rfl⟩ := hcode x ((List.takeWhile_sublist _).subset (List.mem_reverse.mp hx))
+      rfl
+
+theorem runQuantum_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (h : Ready env tys B ann s) :
+    Safe (runQuantum env 0 fuel) s fun _ s' => Queued env tys B ann s' ∨ Fin s' := by
+  unfold runQuantum
+  refine safe_bind _ _ s _ _ (startQuantum_safe env tys B ann s h) ?_
+  intro _ s1 h1
+  exact quantumLoop_safe env tys B ann hP fuel s1 h1
+
+theorem below_lt (st : UInt64) (n : Nat) (h : 0 < n) : (below st n).2 < n := by
+  unfold below
+  have : (n == 0) = false := by simp; omega
+  simp only [this, Bool.false_eq_true, ↓reduceIte]
+  exact Nat.mod_lt _ h
+
+theorem mem_candidates (qs : Array (List Nat)) (p : Nat × Nat) (h : p ∈ candidates qs) :
+    ∃ q, qs[p.1]? = some q ∧ q.head? = some p.2 := by
+  simp only [candidates, List.mem_filterMap, List.mem_range] at h
+  obtain ⟨w, -, hw⟩ := h
+  cases hq : qs[w]? with
+  | none => simp [hq] at hw
+  | some q =>
+    rw [hq] at hw
+    cases hh : q.head? with
+    | none => simp [hh] at hw
+    | some x => simp [hh] at hw; subst hw; exact ⟨q, hq, hh⟩
+
+theorem candidates_ne (qs : Array (List Nat)) (w : Nat) (q : List Nat) (hq : qs[w]? = some q)
+    (x : Nat) (hx : x ∈ q) : candidates qs ≠ [] := by
+  intro he
+  have hw : w < qs.size := lt_of_getElem? hq
+  cases hh : q.head? with
+  | none => cases q with
+    | nil => cases hx
+    | cons => simp at hh
+  | some y =>
+    have : (w, y) ∈ candidates qs := by
+      simp only [candidates, List.mem_filterMap, List.mem_range]
+      exact ⟨w, hw, by simp [hq, hh]⟩
+    rw [he] at this; cases this
+
+theorem pick_one (s : State) (hsims : s.sims = #[]) (hQ : QAll0 s) (w : Nat) (q : List Nat)
+    (hq : s.queues[w]? = some q) (hx : 0 ∈ q) :
+    Safe pick s fun r s' => ∃ w', r = some (none, w', 0) ∧
+      s' = { s with sched := (below s.sched (candidates s.queues).length).1 } := by
+  have hne := candidates_ne s.queues w q hq 0 hx
+  have hpos : 0 < (candidates s.queues).length := List.length_pos_iff.mpr hne
+  have hlt := below_lt s.sched _ hpos
+  unfold pick
+  simp only [Safe, run_bind, run_get, hsims, List.size_toArray, List.length_nil,
+    List.range_zero, List.filter_nil, Nat.add_zero]
+  have h0 : ((candidates s.queues).length == 0) = false := by simp; omega
+  obtain ⟨p, hp⟩ : ∃ p, (candidates s.queues)[(below s.sched (candidates s.queues).length).2]? =
+      some p := ⟨_, List.getElem?_eq_getElem hlt⟩
+  obtain ⟨q', hq', hh⟩ := mem_candidates s.queues p (List.mem_of_getElem? hp)
+  have hp2 : p.2 = 0 := hQ p.1 q' hq' p.2 (List.mem_of_head? hh)
+  obtain ⟨w', t'⟩ := p
+  simp only at hp2
+  subst hp2
+  simp only [h0, Bool.false_eq_true, ↓reduceIte, run_bind, run_modify, hp, run_pure]
+  exact ⟨w', rfl, by rw [hsims]⟩
+
+/-- The state after `pick` took task 0 from the queue of worker `w`. -/
+abbrev afterPick (s : State) (w : Nat) : State :=
+  { s with queues := s.queues.modify w List.tail
+           sched := (below s.sched (candidates s.queues).length).1 }
+
+theorem schedRound_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (h : Queued env tys B ann s ∨ Fin s) :
+    Safe (schedRound env fuel) s fun r s' =>
+      (r = true → Fin s') ∧ (r = false → Queued env tys B ann s' ∨ Fin s') := by
+  rcases h with ⟨⟨t, hO, hst, hS⟩, w, q, hq, hx⟩ | ⟨t, v, ht, hst, hv⟩
+  · have hp := pick_one s hO.sims hO.queues w q hq hx
+    have hd : (t.st == TState.done) = false := by rw [hst]; rfl
+    unfold schedRound
+    unfold Safe at hp ⊢
+    simp only [isDone, run_bind, run_get, hO.tasks, get0_one, Option.map_some, Option.getD_some,
+      hd, Bool.false_eq_true, ↓reduceIte, run_pure]
+    generalize StateT.run (ExceptT.run pick) s = r at hp ⊢
+    rcases r with ⟨e | r, s1⟩
+    · revert hp; cases e <;> simp
+    · obtain ⟨w', rfl, rfl⟩ := hp
+      simp only [run_bind, run_modify]
+      have hR : Ready env tys B ann (afterPick s w') := by
+        refine ⟨t, ⟨hO.tasks, hO.ok, hO.cur, hO.sims, hO.expired, ?_, ?_⟩, hst,
+          stackInv_congr hS rfl rfl rfl⟩
+        · intro w2 q2 hq2 x hx2
+          simp only [Array.getElem?_modify] at hq2
+          split at hq2
+          · cases hq3 : s.queues[w2]? with
+            | none => simp [hq3] at hq2
+            | some q3 =>
+              simp only [hq3, Option.map_some, Option.some.injEq] at hq2
+              subst hq2
+              exact hO.queues w2 q3 hq3 x (List.mem_of_mem_tail hx2)
+          · exact hO.queues w2 q2 hq2 x hx2
+        · simpa [afterPick] using hO.qsize
+      have hr := runQuantum_safe env tys B ann hP fuel _ hR
+      unfold Safe at hr
+      generalize StateT.run (ExceptT.run (runQuantum env 0 fuel)) (afterPick s w') = r at hr ⊢
+      rcases r with ⟨e | r, s2⟩
+      · revert hr; cases e <;> simp
+      · simp only [run_pure]
+        exact ⟨(fun e => by cases e), fun _ => hr⟩
+  · unfold schedRound
+    simp only [Safe, isDone, run_bind, run_get, ht, get0_one, Option.map_some, Option.getD_some,
+      hst, run_pure]
+    exact ⟨fun _ => ⟨t, v, ht, hst, hv⟩, fun e => by cases e⟩
+
+theorem runAll_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat) (s : State)
+    (h : Queued env tys B ann s ∨ Fin s) :
+    Safe (runAll env fuel) s fun _ s' => Fin s' := by
+  unfold runAll
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  refine safe_bind _ _ s _ _ (safe_forIn_loop _ _
+    (fun b s => b.1 = none ∧ (Queued env tys B ann s ∨ Fin s))
+    (fun b s => b.1 = some () ∧ Fin s) _ s ⟨rfl, h⟩ ?_) ?_
+  · intro x _ b s hI
+    refine safe_bind _ _ s _ _ (schedRound_safe env tys B ann hP fuel s hI.2) ?_
+    rintro r s1 ⟨h1, h2⟩
+    cases r
+    · exact safe_pure _ _ _ ⟨rfl, h2 rfl⟩
+    · exact safe_pure _ _ _ ⟨rfl, h1 rfl⟩
+  · rintro ⟨r, ⟨⟩⟩ s1 (⟨hr, -⟩ | ⟨hr, hq⟩)
+    · simp only at hr; subst hr; exact trivial
+    · simp only at hr; subst hr; exact safe_pure _ _ _ hq
+
+/-- The state after the push of the frame of `main` (body `b`, no arguments). -/
+def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) : State :=
+  { allocState (argCells cb [] s).2 .moved with
+    frames := .code (entryFrame b cb henv (argCells cb [] s)) ::
+      (allocState (argCells cb [] s).2 .moved).frames }
+
+/-- The frame of `main` at its entry keeps the frame invariant (`entry_inv` with no
+caller). -/
+theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv) (s : State)
+    (he : EntryOk env b cb) (hks : s.kept.size ≤ s.heap.size) (hlen : cb.params.size = 0) :
+    FrameInv tys cb (mainState b cb henv s) (entryFrame b cb henv (argCells cb [] s))
+      cb.entryCells cb.entryInit := by
+  let G := entryFrame b cb henv (argCells cb [] s)
+  let S := mainState b cb henv s
+  have hP := slotInv_args (s0 := s) (n := cb.locals.size) (Q := ArgQ tys cb)
+    (cb.params.toList.zip []) (fun x hx => by simp at hx) _ (slotInv_init s _ _ hks)
+  have hsz : (argCells cb [] s).1.size = cb.locals.size := argCells_size cb [] s
+  have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
+    flat_moved (Or.inl rfl)
+  have hSh : S.heap = (allocState (argCells cb [] s).2 .moved).heap := rfl
+  have hSk : S.kept = (allocState (argCells cb [] s).2 .moved).kept := rfl
+  have hGc : G.cells = (argCells cb [] s).1.set! cb.ret (some (argCells cb [] s).2.heap.size) := rfl
+  have hcell : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a ∧
+      ∃ v, S.heap[a]? = some (some v) ∧ Flat v ∧ ArgQ tys cb l v := by
+    intro l a h; rw [hGc] at h; rw [hSh]; exact hP2.cell l a h
+  have hhas : ∀ l, cb.entryCells.has l = true → ∃ a, G.cells[l]? = some (some a) := by
+    intro l hl
+    have hlt : l < cb.locals.size := size_entryCells cb ▸ has_lt hl
+    rw [hGc, cells_set _ _ _ _ (by rw [hsz]; exact he.ret)]
+    by_cases e : cb.ret = l
+    · simp [e]
+    · simp only [e, ↓reduceIte]
+      rcases entry_has env b cb he l hl with hp | hp
+      · have h0 : cb.params = #[] := Array.size_eq_zero_iff.mp hlen
+        simp [h0] at hp
+      · exact absurd hp.symm e
+  refine ⟨⟨_, rfl⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_⟩
+  · intro l a h
+    obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
+    refine ⟨?_, v, hv, hf⟩
+    rw [hSk]
+    exact hP2.newk a hge
+  · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
+  · intro l hl
+    obtain ⟨hne, hc⟩ := entryInit_has cb l hl
+    obtain ⟨a, ha⟩ := hhas l hc
+    obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
+    rcases hq with hq | ⟨k, hk, hvk⟩
+    · exact absurd hq hne
+    · exact ⟨a, v, k, ha, hv, hk, hvk⟩
+  · rw [hSk, hSh]; exact hP2.ksz
+  · show G.cells.size = _
+    rw [hGc, size_entryInit]; simp [hsz]
+  · rw [size_entryCells, size_entryInit]
+
+/-- `enqueue 0` with one task in no simulation puts task 0 in a run queue. -/
+theorem enqueue_one (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (s : State) (t : Weft.Sem.Task)
+    (ht : s.tasks = #[t]) (hok : TaskOk t) (hst : t.st = .ready) (hc : s.cur = 0)
+    (hsims : s.sims = #[]) (hexp : s.expired = []) (hQ : QAll0 s) (hqs : 0 < s.queues.size)
+    (hS : StackInv env tys B ann s) :
+    Safe (enqueue 0) s fun _ s' => Queued env tys B ann s' := by
+  have hsim := simIn_code deepFuel s.frames (stack_code hS)
+  obtain ⟨h1, h2, h3, hsm, h5⟩ := hok
+  have hc' : ((0 : Nat) == s.cur) = true := by rw [hc]; rfl
+  unfold enqueue taskOf setTask simOf framesOf simIn
+  simp only [Safe, run_bind, run_get, ht, get0_one, run_pure, hc', ↓reduceIte, hsim,
+    Option.bind_some, hsm, run_modify]
+  obtain ⟨hq, w', q, hq', hm⟩ := enqueue_q0 s hQ hqs t.worker
+  refine ⟨⟨{ t with worker := t.worker % max s.queues.size 1 }, ⟨by rw [modify_one], ⟨h1, h2, h3,
+    hsm, h5⟩, hc, hsims, hexp, hq, by simpa using hqs⟩, hst, stackInv_congr hS rfl rfl rfl⟩,
+    w', q, hq', hm⟩
+
+/-- The program of a run whose `main` is a body of the fragment with no parameters has
+no UB. -/
+theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat)
+    (d : FnDecl) (b : BodyId) (cb : Body)
+    (hmain : env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) = some d)
+    (hdb : d.body = some b) (hpar : d.params = #[]) (hB : B b) (he : EntryOk env b cb)
+    (hlen : cb.params.size = 0) (htys : env.tys = tys) :
+    Safe (mainProg env fuel) (startState env) fun _ _ => True := by
+  have hlen' : cb.params.size = ([] : List Val).length := hlen
+  unfold mainProg
+  simp only [hmain, hdb, hpar, Array.toList_empty, pure_bind]
+  refine safe_bind _ _ _ _ (fun f s1 => f = entryFrame b cb [] (argCells cb [] (startState env)) ∧
+    s1 = allocState (argCells cb [] (startState env)).2 .moved) ?_ ?_
+  · unfold Safe; rw [run_mkFrame' env b cb [] [] _ he hlen']; exact ⟨rfl, rfl⟩
+  rintro f s1 ⟨rfl, rfl⟩
+  refine safe_bind _ _ _ _ (fun _ s2 => s2 = mainState b cb [] (startState env)) ?_ ?_
+  · unfold Safe pushCode push enterBlock enterAt
+    simp only [run_bind, run_modify]
+    rw [run_top _ (entryFrame b cb [] _) ⟨_, rfl⟩]
+    dsimp only
+    rw [find_region_none env (entryFrame b cb [] _) _ he.reg]
+    simp only [run_pure]
+    rw [run_setTop _ (entryFrame b cb [] _) _ ⟨_, rfl⟩]
+    rfl
+  rintro _ s2 rfl
+  -- The state after the push of the frame of `main`.
+  let S := mainState b cb [] (startState env)
+  have hv : schedView (argCells cb [] (startState env)).2 = schedView (startState env) :=
+    (calm_argCells cb [] (startState env)).1
+  simp only [schedView, Prod.mk.injEq] at hv
+  obtain ⟨hvt, hvc, hvq, hvs, -, -, -, -, hve⟩ := hv
+  have hfr0 : (argCells cb [] (startState env)).2.frames = [] := frames_argCells _ _ _
+  have hSf : S.frames = [.code (entryFrame b cb [] (argCells cb [] (startState env)))] := by
+    show _ :: (argCells cb [] (startState env)).2.frames = _
+    rw [hfr0]
+  have hks : (startState env).kept.size ≤ (startState env).heap.size := Nat.le_refl _
+  have hinv := start_inv env tys b cb [] (startState env) he hks hlen
+  have hfrag := (frag_unique hP b cb hB he.body).1
+  have hSI : StackInv env tys B ann S := by
+    refine ⟨_, [], cb, hSf, hB, he.body, ?_, rfl, trivial, ?_⟩
+    · exact at_entry env tys cb _ _ S _ he.body he.reg htys hfrag rfl rfl he.entry hinv
+    · rw [hSf]; exact List.pairwise_singleton _ _
+  refine safe_bind _ _ _ _ (fun _ s3 => Queued env tys B ann s3) (enqueue_one env tys B ann S
+    { frames := [] } hvt ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl hvc hvs hve ?_ ?_ hSI) ?_
+  · intro w q hq x hx
+    have : S.queues = Array.replicate (max env.workers 1) [] := hvq
+    rw [this] at hq
+    simp only [Array.getElem?_replicate] at hq
+    split at hq
+    · simp only [Option.some.injEq] at hq; subst hq; cases hx
+    · cases hq
+  · show 0 < (argCells cb [] (startState env)).2.queues.size
+    rw [hvq]; simp only [startState, Array.size_replicate]; omega
+  rintro _ s3 hq3
+  refine safe_bind _ _ _ _ (fun _ s4 => Fin s4) (runAll_safe env tys B ann hP fuel s3 (Or.inl hq3)) ?_
+  rintro _ s4 ⟨t, v, ht, -, hv⟩
+  unfold Safe taskOf
+  simp only [run_bind, run_get, ht, get0_one, run_pure, hv]
+
+/-- The main theorem of stage M5. A run of a program whose `main` is a body of the
+fragment with no parameters does not stop with UB, for each seed, number of workers and
+amount of fuel. -/
+theorem runMain_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel : Nat)
+    (d : FnDecl) (b : BodyId) (cb : Body)
+    (hmain : env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) = some d)
+    (hdb : d.body = some b) (hpar : d.params = #[]) (hB : B b) (he : EntryOk env b cb)
+    (hlen : cb.params.size = 0) (htys : env.tys = tys) (msg : String) :
+    (runMain env fuel).stop ≠ some (.ub msg) := by
+  have hs := mainProg_safe env tys B ann hP fuel d b cb hmain hdb hpar hB he hlen htys
+  unfold Safe at hs
+  unfold runMain
+  revert hs
+  generalize StateT.run (ExceptT.run (mainProg env fuel)) (startState env) = r
+  rcases r with ⟨e | ⟨⟩, s'⟩
+  · intro hs h
+    simp only [Option.some.injEq] at h
+    subst h
+    exact hs
+  · intro _ h; cases h
+
+end Weft.Safety

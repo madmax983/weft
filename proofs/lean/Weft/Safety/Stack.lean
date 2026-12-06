@@ -184,12 +184,12 @@ theorem calm_argCells (cb : Body) (args : List Val) (s : State) :
       Calm p.2 (xs.foldl (fun p x => argStep x p) p).2 := by
     intro xs
     induction xs with
-    | nil => intro p; rfl
+    | nil => intro p; exact calm_same rfl rfl
     | cons x xs ih =>
       intro p
       simp only [List.foldl_cons]
       refine (ih _).trans ?_
-      unfold argStep; split <;> rfl
+      unfold argStep; split <;> exact calm_same rfl rfl
   exact this _ _
 
 theorem calm_callState (b : BodyId) (cb : Body) (f : Frame) (dest : Place)

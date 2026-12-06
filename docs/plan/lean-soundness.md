@@ -231,8 +231,17 @@ As built (M5 parts 0 to 3):
   the last frame gives the result to no frame, so `endTask` ends the task; with no
   blocked task (`NoBlocked`), `wakeWaiters` wakes none. `task_step` puts it together
   with `stack_step`.
-- Next: the first frame of `main` and the scheduler around the steps (`runMain` with
-  one task; M10 takes the general case), moves in call arguments,
+- A run of `main` (part 6, `Weft/Safety/Run.lean`). A step now also keeps the
+  scheduler view of the state (`Calm`: the tasks, the queues, the timers, the scopes
+  and the step count do not change, and the flow is the same or `preempt`), so the
+  scheduler state stays known across a quantum. The scheduler is split into
+  `quantumRound`, `runQuantum`, `schedRound` and `runAll`, each with a `Safe` lemma
+  (`safe_forIn_loop` gives a bounded loop). With one task (`One`), the root task is
+  always ready or ended at the start of a round, so `pick` finds it and the deadlock
+  branch is not reached. `runMain_safe`: when `main` has no parameters and the program
+  fragment holds its body, `runMain` does not stop with UB. Mutation m5s (a preempted
+  task is not put back in its queue) breaks it.
+- Next: moves in call arguments,
   `assert`, a write to a field, equality of aggregates, and a link from `stmtFrag`
   to the typing judgement. Most other bodies wait for M6 to M11 (references 112,
   function values 135, `Vec` 104, handlers and effects about 200, linear values 76).
