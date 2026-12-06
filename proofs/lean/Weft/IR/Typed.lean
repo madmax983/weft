@@ -258,6 +258,19 @@ def operandOk (tys : Tys) (bd : Body) : Operand → Bool
 /-! ## Value typing -/
 
 
+/-- The type below the references, boxes and `Rc`s of type `s`: the type of the
+value that `derefVal` gives (`fuel` bounds the depth). -/
+def STy.derefTy (tys : Tys) : Nat → STy → STy
+  | 0, s => s
+  | n + 1, s =>
+    match STy.unfold tys 64 s with
+    | some (.Ref x, env) => STy.derefTy tys n (.mk x env)
+    | some (.Adt a args, env) =>
+      match adtLang tys a, args[0]? with
+      | some .Box, some x | some .Rc, some x => STy.derefTy tys n (.mk x env)
+      | _, _ => s
+    | _ => s
+
 /-- The type of an operand, or `none` if it is not computed. -/
 def operandTy (tys : Tys) (bd : Body) : Operand → Option STy
   | .Copy p | .Move p =>
@@ -335,8 +348,10 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
     let never (x : Option STy) : Option STy := match x with
       | some t => if (STy.unfold tys 64 t).map (·.1) == some .Never then none else some t
       | none => none
-    let ta := never (operandTy tys bd a)
-    let tb := never (operandTy tys bd b)
+    -- The machine reads an operand through its references, boxes and `Rc`s
+    -- (`derefVal`): the operator works on the types below them.
+    let ta := never ((operandTy tys bd a).map (STy.derefTy tys 16))
+    let tb := never ((operandTy tys bd b).map (STy.derefTy tys 16))
     let same := match ta, tb with
       | some x, some y => STy.eqF tys 32 x y
       | _, _ => true
@@ -344,6 +359,7 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
     let isCmp := match op with
       | .Add | .Sub | .Mul | .Div | .Rem => false
       | _ => true
+    -- An arithmetic operator gives a value of the type below the references.
     let res := if isCmp then constTy tys (.Bool true) else ta
     same && (!isCmp || (constTy tys (.Bool true)).isSome) && fitsTy tys dest res
   | .Unary .Neg _ a =>

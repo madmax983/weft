@@ -75,6 +75,22 @@ private def noBool (rv : Rvalue) : Option Bool := do
 #guard noBool (.Binary .Lt none (.Copy ⟨1, #[]⟩) (.Const (.Int 1 .I64))) == some false
 #guard noBool (.Binary .Add (some .I64) (.Copy ⟨1, #[]⟩) (.Const (.Int 1 .I64))) == some true
 
+/-- An assignment `dest = rv` in a copy of body `f` where local 5 has type `&i64`
+(a new entry 14 of the table). -/
+private def withRef (dest : LocalId) (rv : Rvalue) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  let a ← bd.locals[1]?
+  let tys := { d.tys with tys := d.tys.tys.push (.Ref 6) }
+  let bd := { bd with locals := bd.locals.push { a with ty := 14 } }
+  return assignOk tys bd ⟨dest, #[]⟩ rv
+
+-- The machine adds the integers below two references: `p + p` gives an `i64`, not a
+-- `&i64` (a copy of `*r` after `r = p + p` has UB).
+#guard withRef 5 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Copy ⟨5, #[]⟩)) == some false
+#guard withRef 1 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Copy ⟨5, #[]⟩)) == some true
+#guard withRef 1 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Const (.Int 1 .I64))) == some true
+
 /-- Checks on body `f` of the program. -/
 private def onF (k : Tys → Body → Bool) : Option Bool := do
   let d ← smallDoc
