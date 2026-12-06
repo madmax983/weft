@@ -1183,7 +1183,7 @@ corpus, and finds each dropped or added row.
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
 `python3` and `verus`. It takes about three hours. All 198 mutations make
-`verify.sh` fail. For 96 of them, `crates/weft-verified` still verifies
+`verify.sh` fail. For 94 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1219,11 +1219,11 @@ that postcondition.
 | d5 | Model: `strict_child` also holds for the group itself. | yes | `dataflow_link.rs`, `examples.rs` |
 | l1 | A dropped `multi` continuation can resume (spec and exec). | yes | `lifecycle_link.rs` |
 | l2 | `consume` accepts an `Aborted` value (spec and exec). | no | `weft-verified lifecycle.rs` (`consume_or_fault`), `lifecycle_link.rs` |
-| l3 | `drop_now` does not abort a fresh `multi` continuation (spec and exec). | yes | `lifecycle_link.rs` |
+| l3 | `drop_now` does not abort a fresh `multi` continuation (spec and exec). | no | `weft-verified lifecycle.rs` (`exit_clause`), `lifecycle_link.rs` |
 | l4 | Model: a used `once` continuation can resume. | yes | `lifecycle_link.rs` |
 | l5 | Model: `do_return` does not mark the dropped `once` record used. | yes | `lifecycle_link.rs` |
 | l6 | `unwind` also runs `on abort` for a consumed value (spec and exec). | yes | `lifecycle_link.rs` |
-| l7 | `drop_now` makes an aborted record `once` (spec and exec). | yes | `lifecycle_link.rs` |
+| l7 | `drop_now` makes an aborted record `once` (spec and exec). | no | `weft-verified lifecycle.rs` (`exit_clause`), `lifecycle_link.rs` |
 | l8 | `unwind` runs `on abort` for a type with no `on abort` (spec and exec). | yes | `lifecycle_link.rs` |
 | l10 | Model: a call does not move the values into the callee. | yes | `lifecycle_link.rs` |
 | l11 | `consume_or_fault` reports `Twice` for an aborted value (spec and exec). | yes | `lifecycle_link.rs` |
