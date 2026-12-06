@@ -23,3 +23,8 @@ Weft.Spec.fire_complete
 Weft.Spec.fix_correct
 Weft.Spec.evalStrata_correct
 Weft.Spec.eval_correct
+Weft.IR.operandsBroken_none
+Weft.IR.stmtBroken_none
+Weft.IR.termBroken_none
+Weft.IR.blockBroken_none
+Weft.IR.typedBroken_iff

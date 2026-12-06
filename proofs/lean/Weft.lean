@@ -14,3 +14,4 @@ import Weft.Spec.Datalog
 import Weft.Spec.Gen
 import Weft.Spec.Facts
 import Weft.Examples.Datalog
+import Weft.Examples.Typed

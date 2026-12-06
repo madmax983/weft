@@ -388,26 +388,157 @@ def termOperands : TermKind → List Operand
   | .Assert c _ _ => [c]
   | _ => []
 
-/-- The first typing rule that body `bd` breaks: V9 for an operand, the value
-typing of an assignment. -/
-def typedBroken (tys : Tys) (prog : Program) (bd : Body) : Option String := Id.run do
-  for i in [0:bd.blocks.size] do
-    let some blk := bd.blocks[i]? | continue
-    for st in blk.stmts do
-      for o in stmtOperands st.kind do
-        if !operandOk tys bd o then return some s!"bb{i}: V9 operand {repr o}"
-      if let .Assign p rv := st.kind then
-        if (placeTy tys bd p).isNone then return some s!"bb{i}: V8 place {repr p}"
-        if !assignOk tys bd p rv then return some s!"bb{i}: typing of {repr st.kind}"
-    for o in termOperands blk.term.kind do
-      if !operandOk tys bd o then return some s!"bb{i}: V9 operand {repr o}"
-    match blk.term.kind with
+/-- The first operand of `os` that breaks V9, as a message. -/
+def operandsBroken (tys : Tys) (bd : Body) (i : Nat) (os : List Operand) : Option String :=
+  os.findSome? fun o => if operandOk tys bd o then none else some s!"bb{i}: V9 operand {repr o}"
+
+/-- The first typing rule that statement `st` of block `i` breaks. -/
+def stmtBroken (tys : Tys) (bd : Body) (i : Nat) (st : Stmt) : Option String :=
+  match operandsBroken tys bd i (stmtOperands st.kind) with
+  | some r => some r
+  | none =>
+    match st.kind with
+    | .Assign p rv =>
+      if (placeTy tys bd p).isNone then some s!"bb{i}: V8 place {repr p}"
+      else if !assignOk tys bd p rv then some s!"bb{i}: typing of {repr st.kind}"
+      else none
+    | _ => none
+
+/-- The first typing rule that terminator kind `k` of block `i` breaks. -/
+def termBroken (tys : Tys) (prog : Program) (bd : Body) (i : Nat) (k : TermKind) :
+    Option String :=
+  match operandsBroken tys bd i (termOperands k) with
+  | some r => some r
+  | none =>
+    match k with
     | .Call callee args dest _ _ _ =>
-      if !callOk tys prog bd callee args dest then return some s!"bb{i}: typing of a call"
+      if !callOk tys prog bd callee args dest then some s!"bb{i}: typing of a call" else none
     | .Perform cap op args dest _ _ =>
-      if !performOk tys bd cap op args dest then return some s!"bb{i}: typing of a perform"
-    | _ => pure ()
-  return none
+      if !performOk tys bd cap op args dest then some s!"bb{i}: typing of a perform" else none
+    | _ => none
+
+/-- The first typing rule that block `blk` (number `i`) breaks. -/
+def blockBroken (tys : Tys) (prog : Program) (bd : Body) (i : Nat) (blk : Block) :
+    Option String :=
+  match blk.stmts.toList.findSome? (stmtBroken tys bd i) with
+  | some r => some r
+  | none => termBroken tys prog bd i blk.term.kind
+
+/-- The first typing rule that body `bd` breaks: V9 for an operand, V8 for an
+assigned place, the value typing of an assignment, a call or a perform. -/
+def typedBroken (tys : Tys) (prog : Program) (bd : Body) : Option String :=
+  (List.range bd.blocks.size).findSome? fun i =>
+    match bd.blocks[i]? with
+    | some blk => blockBroken tys prog bd i blk
+    | none => none
+
+/-! ## The typing judgement
+
+`BodyTyped` states the typing rules as a proposition. `typedBroken_iff` shows that
+the check finds no broken rule exactly when the judgement holds. -/
+
+/-- Statement `st` is typed: its operands satisfy V9; an assignment has a place
+with a type (V8) and a value that fits the place. -/
+def StmtTyped (tys : Tys) (bd : Body) (st : Stmt) : Prop :=
+  (∀ o ∈ stmtOperands st.kind, operandOk tys bd o = true) ∧
+  ∀ p rv, st.kind = .Assign p rv → (placeTy tys bd p).isSome ∧ assignOk tys bd p rv = true
+
+/-- Terminator kind `k` is typed: its operands satisfy V9; a call and a perform
+fit their callee or operation. -/
+def TermTyped (tys : Tys) (prog : Program) (bd : Body) (k : TermKind) : Prop :=
+  (∀ o ∈ termOperands k, operandOk tys bd o = true) ∧
+  (∀ callee args dest a b c, k = .Call callee args dest a b c →
+    callOk tys prog bd callee args dest = true) ∧
+  (∀ cap op args dest a b, k = .Perform cap op args dest a b →
+    performOk tys bd cap op args dest = true)
+
+/-- Each statement and the terminator of each block of `bd` are typed. -/
+def BodyTyped (tys : Tys) (prog : Program) (bd : Body) : Prop :=
+  ∀ blk ∈ bd.blocks.toList,
+    (∀ st ∈ blk.stmts.toList, StmtTyped tys bd st) ∧ TermTyped tys prog bd blk.term.kind
+
+theorem operandsBroken_none (tys : Tys) (bd : Body) (i : Nat) (os : List Operand) :
+    operandsBroken tys bd i os = none ↔ ∀ o ∈ os, operandOk tys bd o = true := by
+  unfold operandsBroken
+  rw [List.findSome?_eq_none_iff]
+  refine forall_congr' fun o => imp_congr_right fun _ => ?_
+  cases operandOk tys bd o <;> simp
+
+theorem stmtBroken_none (tys : Tys) (bd : Body) (i : Nat) (st : Stmt) :
+    stmtBroken tys bd i st = none ↔ StmtTyped tys bd st := by
+  unfold stmtBroken StmtTyped
+  rw [← operandsBroken_none tys bd i]
+  cases h : operandsBroken tys bd i (stmtOperands st.kind) with
+  | some r => simp
+  | none =>
+    simp only [true_and]
+    cases hk : st.kind with
+    | Assign p rv =>
+      simp only [StmtKind.Assign.injEq]
+      constructor
+      · intro hb p' rv' ⟨hp, hr⟩
+        subst hp; subst hr
+        cases hpt : placeTy tys bd p <;> cases ha : assignOk tys bd p rv <;> simp_all
+      · intro hall
+        have := hall p rv ⟨rfl, rfl⟩
+        cases hpt : placeTy tys bd p <;> simp_all
+    | _ => simp
+
+theorem termBroken_none (tys : Tys) (prog : Program) (bd : Body) (i : Nat) (k : TermKind) :
+    termBroken tys prog bd i k = none ↔ TermTyped tys prog bd k := by
+  unfold termBroken TermTyped
+  rw [← operandsBroken_none tys bd i]
+  cases h : operandsBroken tys bd i (termOperands k) with
+  | some r => simp
+  | none =>
+    simp only [true_and]
+    cases k with
+    | Call callee args dest a b c =>
+      cases hc : callOk tys prog bd callee args dest
+      · simp_all
+      · simp only [TermKind.Call.injEq, reduceCtorEq, false_imp_iff, implies_true, and_true,
+          hc, Bool.not_true, Bool.false_eq_true, ite_false, true_iff]
+        rintro _ _ _ _ _ _ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+        exact hc
+    | Perform cap op args dest a b =>
+      cases hc : performOk tys bd cap op args dest
+      · simp_all
+      · simp only [TermKind.Perform.injEq, reduceCtorEq, false_imp_iff, implies_true,
+          true_and, hc, Bool.not_true, Bool.false_eq_true, ite_false, true_iff]
+        rintro _ _ _ _ _ _ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+        exact hc
+    | _ => simp
+
+theorem blockBroken_none (tys : Tys) (prog : Program) (bd : Body) (i : Nat) (blk : Block) :
+    blockBroken tys prog bd i blk = none ↔
+      (∀ st ∈ blk.stmts.toList, StmtTyped tys bd st) ∧ TermTyped tys prog bd blk.term.kind := by
+  unfold blockBroken
+  have hs : blk.stmts.toList.findSome? (stmtBroken tys bd i) = none ↔
+      ∀ st ∈ blk.stmts.toList, StmtTyped tys bd st := by
+    rw [List.findSome?_eq_none_iff]
+    exact forall_congr' fun st => imp_congr_right fun _ => stmtBroken_none tys bd i st
+  rw [← hs, ← termBroken_none tys prog bd i]
+  cases blk.stmts.toList.findSome? (stmtBroken tys bd i) <;> simp
+
+/-- The check `typedBroken` finds no broken rule exactly when the body is typed. -/
+theorem typedBroken_iff (tys : Tys) (prog : Program) (bd : Body) :
+    typedBroken tys prog bd = none ↔ BodyTyped tys prog bd := by
+  unfold typedBroken BodyTyped
+  rw [List.findSome?_eq_none_iff]
+  constructor
+  · intro h blk hb
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hb
+    have hi' : i < bd.blocks.size := by simpa using hi
+    have := h i (List.mem_range.mpr hi')
+    rw [Array.getElem?_eq_getElem hi'] at this
+    simpa [blockBroken_none] using this
+  · intro h i _
+    cases hb : bd.blocks[i]? with
+    | none => rfl
+    | some blk =>
+      simp only
+      rw [blockBroken_none]
+      exact h blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb))
 
 /-! ## Mutations -/
 
