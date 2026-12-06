@@ -14,6 +14,10 @@
                           `status: fuel`. The options set the scheduler, as for
                           `weft run` (defaults: seed 0, 1 worker, quantum 1000
                           steps).
+  weftir factsof FILE...  read each output of `weft facts --frame` and check
+                          `Weft.Facts.FactsOf` on each component: print each missing
+                          requirement, and how many facts the check needs (their loss
+                          is found)
   weftir spec FILE...     read each output of `weft facts --model`, run the Lean
                           Datalog evaluator (`Weft.Spec.Datalog`) with the rules of
                           `Weft.Spec.Gen` on the facts of each body, and compare
@@ -101,6 +105,50 @@ def typedOne (path : String) : IO (Nat × Nat × Nat) := do
           IO.eprintln s!"{path}: body b{b}: a mutant with a wrong local type passes: {what}"
     return (d.program.bodies.size, bad, muts)
 
+/-- The relations that the templates of `Weft.Facts.FactsOf` ask for. -/
+def coveredRels : List String :=
+  ["uses", "reads_at", "moved_at", "scope_end", "unwound_at", "cfg_edge"]
+
+/-- `FactsOf` on each component of one output of `weft facts --frame`. Returns the
+components, the requirements, the missing ones, the facts of the covered relations,
+and the facts among them whose loss the check finds (the only fact that meets a
+requirement). -/
+def factsOfOne (path : String) : IO (Nat × Nat × Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  let (first, rest) := match text.splitOn "\n" with
+    | l :: ls => (l, "\n".intercalate ls)
+    | [] => ("", "")
+  let d ← match Json.parseDoc first with
+    | .ok d => pure d
+    | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 1, 0, 0)
+  let blocks ← match Weft.Spec.readBlocks rest with
+    | .ok b => pure b
+    | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 1, 0, 0)
+  let mut reqs := 0
+  let mut miss := 0
+  let mut covered := 0
+  let mut found := 0
+  for blk in blocks do
+    let (fr, facts) := Weft.Facts.readFrame blk.facts
+    let set : Std.HashSet Weft.Facts.Fact := Std.HashSet.ofList facts
+    let req := Weft.Facts.required d.tys d.program fr
+    reqs := reqs + req.length
+    let ms := Weft.Facts.missing d.tys d.program fr set.contains
+    miss := miss + ms.length
+    for r in ms.take 3 do
+      IO.eprintln s!"{path}: `{blk.name}`: no fact of {repr r}"
+    -- The facts whose loss `drop_found` shows the check finds.
+    let mut only : Std.HashSet Weft.Facts.Fact := {}
+    for r in req do
+      match r.filter set.contains with
+      | [f] => only := only.insert f
+      | _ => pure ()
+    for f in facts do
+      if coveredRels.contains f.1 then
+        covered := covered + 1
+        if only.contains f then found := found + 1
+  return (blocks.size, reqs, miss, covered, found)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | "read" :: files@(_ :: _) =>
@@ -164,6 +212,25 @@ def main (args : List String) : IO UInt32 := do
       bad := bad + b
     IO.println s!"spec: {files.length} files, {bodies} bodies, {bad} with a different model"
     return if bad == 0 then 0 else 1
+  | "factsof" :: files@(_ :: _) =>
+    let mut comps := 0
+    let mut reqs := 0
+    let mut miss := 0
+    let mut covered := 0
+    let mut found := 0
+    let mut noDrop := 0
+    for f in files do
+      let (c, r, m, cv, fd) ← factsOfOne f
+      comps := comps + c
+      reqs := reqs + r
+      miss := miss + m
+      covered := covered + cv
+      found := found + fd
+      if r > 0 && fd == 0 then
+        noDrop := noDrop + 1
+        IO.eprintln s!"{f}: the check finds the loss of no fact"
+    IO.println s!"factsof: {files.length} files, {comps} components, {reqs} requirements, {miss} missing; the check finds the loss of {found} of {covered} facts of the covered relations; {noDrop} files with requirements where it finds no loss"
+    return if miss == 0 && noDrop == 0 then 0 else 1
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE..."
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir factsof FILE..."
     return 2

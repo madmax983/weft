@@ -28,3 +28,6 @@ Weft.IR.stmtBroken_none
 Weft.IR.termBroken_none
 Weft.IR.blockBroken_none
 Weft.IR.typedBroken_iff
+Weft.Facts.missing_eq_nil_iff
+Weft.Facts.factsOf_mono
+Weft.Facts.drop_found

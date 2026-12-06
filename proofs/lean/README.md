@@ -14,7 +14,7 @@ accepted program reaches UB (the theorem M-SAFE).
 | M1 | The core IR in Lean, read from `weft ir --json`; well-formedness rules | done: the types, the reader and the round trip on the corpus (part 1); the rules V1 to V7, V10 and V17 with their proofs (part 2). The other rules come with the stage whose proof needs them. |
 | M2 | The executable machine; the differential test against `weft-interp` | done: `Weft/Sem` runs the whole core IR (effects, `multi` continuations, linear values, tasks, the seeded scheduler, virtual time). `tools/diff-run.sh`: 158 of 158 compared programs give the same lines and the same end on seeds 0, 7, 42 and 1234. Out: real I/O (`FsCap.read`, `NetCap.listen`, `http.serve`; 2 programs) and 3 programs that the interpreter does not run. |
 | M3 | The spec in Lean and a proved Datalog evaluator | done: `spec2lean` writes the rules of `spec/weft.dl` (`Weft/Spec/Gen.lean`); `Weft/Spec/Datalog.lean` defines the stratified model and proves that the evaluator computes it (`eval_correct`). `tools/spec-agree.sh`: the Lean model is the model of the spec runner on 3881 of 3881 corpus bodies (all derived relations). |
-| M4 | The typed IR and `FactsOf` | part 1 done: `Weft/IR/Typed.lean` gives the value typing of the IR (V8, V9, assignments, calls, performs) as a check and as a judgement `BodyTyped`; `typedBroken_iff` shows that they agree. `tools/ir-corpus.sh`: 7869 of 7875 corpus bodies are typed; the 6 others are a real hole (issue #251, listed in `tools/typed-known.txt`). The check rejects each of 6015 mutants. Part 2 (`FactsOf`): not started. |
+| M4 | The typed IR and `FactsOf` | part 1 done: `Weft/IR/Typed.lean` gives the value typing of the IR (V8, V9, assignments, calls, performs) as a check and as a judgement `BodyTyped`; `typedBroken_iff` shows that they agree. `tools/ir-corpus.sh`: 7869 of 7875 corpus bodies are typed; the 6 others are a real hole (issue #251, listed in `tools/typed-known.txt`). The check rejects each of 6015 mutants. Part 2 done: `weft facts --frame` prints the IR of the facts and, for each component, its facts and the map of its IR to them; `Weft/Facts/FactsOf.lean` states the templates T-USE, T-READ, T-MOVE, T-DEAD, T-NEXT and T-GOTO of `docs/ir.md` 6.4 as requirements, with the decision procedure `missing` (`missing_eq_nil_iff`). `tools/facts-of.sh`: 107652 requirements on 3654 components of 405 corpus programs, 0 missing; the check finds the loss of 106935 of 265999 facts of the covered relations (`drop_found`). The other templates come with the stage whose proof needs them. |
 | M5 to M12 | See `docs/plan/lean-soundness.md` | not started |
 
 ## Files
@@ -32,12 +32,15 @@ accepted program reaches UB (the theorem M-SAFE).
 | `Weft/Spec/Facts.lean` | Reads `weft facts --model` and compares the Lean model of each body with the model of the spec runner. |
 | `Weft/IR/Typed.lean` | The value typing of the IR: types with an environment of type arguments (`STy`), V8 (`placeTy`), V9 (`operandOk`), the typing of an assignment, a call and a perform, the judgement `BodyTyped` and the check `typedBroken` (`typedBroken_iff`). `typedMutants` gives bodies with a local of another type. |
 | `Weft/Examples/Typed.lean` | Vacuity guards: the check accepts a small typed program and rejects each of its mutants. |
+| `Weft/Facts/FactsOf.lean` | `FactsOf`: the frame of a component (`frame_node`, `frame_owner`, `frame_root`, `frame_reached`), the templates as requirements, the decision procedure `missing` (`missing_eq_nil_iff`), `factsOf_mono` and `drop_found`. |
+| `Weft/Examples/FactsOf.lean` | Vacuity guards: the facts of a small program meet 29 requirements, and the check finds the loss of a use, a read and an edge. |
 | `Weft/Examples/Datalog.lean` | Vacuity guards: the evaluator gives a model with recursion and negation, and refuses a spec that is not range restricted or not stratified. |
-| `Main.lean` | The tool `weftir` (`weftir read FILE...`, `weftir run FILE [--seed N] [--workers N] [--quantum N]`, `weftir spec FILE...`, `weftir typed FILE...`). |
+| `Main.lean` | The tool `weftir` (`weftir read FILE...`, `weftir run FILE [--seed N] [--workers N] [--quantum N]`, `weftir spec FILE...`, `weftir typed FILE...`, `weftir factsof FILE...`). |
 | `tools/check_syntax.py` | Checks that each Lean IR type has the variants or fields of its Rust type. |
 | `tools/spec-agree.sh` | The third checker: the Lean evaluator against the spec runner on the facts of each corpus program (`weftir spec`). |
 | `tools/diff-run.sh` | The differential test: each corpus program with `main` on `weft run` and on `weftir run` (one worker, a large quantum, `WEFT_DIFF_SEED`). |
 | `tools/ir-corpus.sh` | Runs `weft ir --json` on each corpus program and reads the result with `weftir` (a round trip: no field is lost), checks the rules, the mutations and the value typing (`weftir typed`). |
+| `tools/facts-of.sh` | `FactsOf` on the corpus: `weft facts --frame` on each program, then `weftir factsof`. |
 | `tools/typed-known.txt` | The bodies that break the value typing because of a known issue. The script fails if one of them passes. |
 | `Weft/Util/Assoc.lean` | Finite maps as association lists, with the lemmas of `get?` after `set` and `erase`. The machine of M2 uses them. |
 | `THEOREMS` | The theorems that the axiom check reads. |
@@ -65,6 +68,7 @@ mutations/run.sh                     # the mutation table
 python3 -I tools/check_syntax.py     # from the repository root
 tools/ir-corpus.sh                   # the IR of the corpus into Lean
 tools/spec-agree.sh                  # the Lean evaluator against the spec runner
+tools/facts-of.sh                    # FactsOf on the facts of the corpus
 ```
 
 `../verify-all.sh` runs `verify.sh` too. In CI the job `lean proofs` runs it, and the
@@ -89,6 +93,9 @@ Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
 | m4b | the statement check forgets the typing of an assignment | `stmtBroken_none` |
 | m4c | the V9 check finds no broken operand | `operandsBroken_none` |
 | m4d | the terminator check forgets the typing of a call | `termBroken_none` |
+| m4e | T-READ asks for no read | the guards in `Weft/Examples/FactsOf.lean` |
+| m4f | T-NEXT asks for no edge | the guards in `Weft/Examples/FactsOf.lean` |
+| m4g | `missing` keeps the met requirements | `missing_eq_nil_iff` |
 
 ## The JSON form of the IR
 

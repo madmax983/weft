@@ -139,6 +139,15 @@ observe, not each step.
    functions; `MODELS.md` maps each one. The relation is decidable for a finite
    program, so a Lean executable checks it on the facts that `weft facts` prints for the
    corpus.
+   As built (M4 part 2): the facts are of the program that the `ir` pipeline checks
+   (with the copies of the callees), so `weft facts --frame` prints that IR with the
+   facts and a frame: the node of each IR location, the owner local of each variable,
+   the root place of each local and the blocks that the analysis reaches. The facts are
+   the facts before `prune` (the rows that no rule reads stay); `prune` keeps the
+   violations (its module comment), and a later stage proves it. The first templates
+   are the operands (uses, reads, moves), `Dead` and the edges of a block; a template
+   applies only to a block that the analysis reaches, and not to a local of a closure
+   environment. Each other template comes with the stage whose proof needs it.
 3. **`typed p`.** The value types of `docs/ir.md` 2.3: each local has a type, each rvalue
    and operand has the type of its destination, a `Switch` on a discriminant covers the
    variants, a generic call is at an instance (generics are instantiated at the call

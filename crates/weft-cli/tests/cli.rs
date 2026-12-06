@@ -140,6 +140,30 @@ fn facts_model_prints_the_tuples_of_the_spec() {
 }
 
 #[test]
+fn facts_frame_prints_the_ir_the_facts_and_the_frame() {
+    let out = cmd(&["facts", "--frame", "tests/programs/02_bad.wf"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let (ir, rest) = out.text.split_once('\n').expect("the IR line");
+    assert!(ir.starts_with("{\"version\":3,"), "{ir}");
+    assert!(rest.contains("// facts of `bad`"), "{rest}");
+    assert!(rest.contains("cfg_edge(n"), "{rest}");
+    // The tables of the frame.
+    for t in [
+        "frame_node(n",
+        "frame_owner(v",
+        "frame_root(p",
+        "frame_reached(",
+    ] {
+        assert!(rest.contains(t), "{t}: {rest}");
+    }
+    assert!(rest.contains(", \"main\", 0)."), "{rest}");
+    // The frame is of the whole program.
+    let one = cmd(&["facts", "--frame", "tests/programs/02_bad.wf", "bad"]);
+    assert_eq!(one.code, 1);
+    assert!(one.stderr.contains("whole program"), "{}", one.stderr);
+}
+
+#[test]
 fn ir_json_prints_the_whole_program() {
     let file = "crates/weft-sema/tests/ir_golden/ret_ref.wf";
     let all = cmd(&["ir", "--json", file]);
