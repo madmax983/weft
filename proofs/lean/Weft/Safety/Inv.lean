@@ -16,18 +16,34 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- Reference local `r` holds `v`: a reference to the cell `b` of a target `x` of `r`
-in frame `f`, where `x` has shape `k`, the target shape of `r`, and `b` holds a value
-of shape `k`. (In part 1 of stage M6 a reference points into its own frame.) -/
+/-- The cell of local `l` of a stack frame, if it is a code frame. -/
+def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
+  | .code f, l => f.cells[l]?.join
+  | _, _ => none
+
+theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
+    (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
+  simp only [SFrame.cellOf]
+  cases f.cells[l]? with
+  | none => simp
+  | some x => cases x <;> simp
+
+/-- Reference local `r` holds `v`: a reference to a cell `b` that holds a value of
+shape `k`, the target shape of `r`. Cell `b` is the cell of a target `x` of `r` in
+frame `f`, where `x` has shape `k`; or it is not a cell of `f` but a cell of a frame
+below `f` (the target of a reference argument). -/
 def RefAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v : Val) : Prop :=
-  ∃ (k : VTy) (b : Addr) (w : Val) (x : LocalId), refKindOf tys bd r = some k ∧
-    v = .ref ⟨b, []⟩ ∧ s.heap[b]? = some (some w) ∧ ValOk k w ∧
-    x ∈ (targets tys bd).getD r [] ∧ f.cells[x]? = some (some b) ∧ kindOf tys bd x = some k
+  ∃ (k : VTy) (b : Addr) (w : Val), refKindOf tys bd r = some k ∧ v = .ref ⟨b, []⟩ ∧
+    s.heap[b]? = some (some w) ∧ ValOk k w ∧
+    ((∃ x : LocalId, x ∈ (targets tys bd).getD r [] ∧ f.cells[x]? = some (some b) ∧
+        kindOf tys bd x = some k) ∨
+      ((∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
+        ∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b))
 
 theorem refAt_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {r : LocalId} {v : Val}
-    (hh : s'.heap = s.heap) (hc : g.cells = f.cells) (h : RefAt tys bd s f r v) :
-    RefAt tys bd s' g r v := by
-  unfold RefAt; rw [hh, hc]; exact h
+    (hh : s'.heap = s.heap) (htl : s'.frames.tail = s.frames.tail) (hc : g.cells = f.cells)
+    (h : RefAt tys bd s f r v) : RefAt tys bd s' g r v := by
+  unfold RefAt; rw [hh, hc, htl]; exact h
 
 /-- The frame invariant. -/
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
@@ -72,17 +88,29 @@ theorem ne_of_ref_val {tys : Tys} {bd : Body} {l r : LocalId} {k : VTy}
   intro e; subst e
   rw [refKindOf_of_kind hk] at hr; cases hr
 
-/-- `RefAt` after a change of the heap that keeps a value of the shape of the local in
-each cell of a target. -/
+theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = some x) :
+    a < xs.size := by
+  rcases Nat.lt_or_ge a xs.size with h' | h'
+  · exact h'
+  · rw [Array.getElem?_eq_none h'] at h; cases h
+
+/-- `RefAt` after a change of the heap that keeps each cell that is not a cell of the
+frame, and that keeps a value of the shape of the local in each cell of a target. -/
 theorem refAt_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {r : LocalId} {v : Val}
-    (h : RefAt tys bd s f r v)
+    (h : RefAt tys bd s f r v) (htl : s'.frames.tail = s.frames.tail)
+    (hout : ∀ b : Addr, v = .ref ⟨b, []⟩ → b < s.heap.size →
+      (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
+      (∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) → s'.heap[b]? = s.heap[b]?)
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy) (w : Val),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → s.heap[a]? = some (some w) →
       ValOk k w → ∃ w', s'.heap[a]? = some (some w') ∧ ValOk k w') :
     RefAt tys bd s' f r v := by
-  obtain ⟨k, b, w, x, hk, hv, hw, hwk, hxt, hxb, hxk⟩ := h
-  obtain ⟨w', hw', hwk'⟩ := hin x hxt b k w hxb hxk hw hwk
-  exact ⟨k, b, w', x, hk, hv, hw', hwk', hxt, hxb, hxk⟩
+  obtain ⟨k, b, w, hk, hv, hw, hwk, hx | hx⟩ := h
+  · obtain ⟨x, hxt, hxb, hxk⟩ := hx
+    obtain ⟨w', hw', hwk'⟩ := hin x hxt b k w hxb hxk hw hwk
+    exact ⟨k, b, w', hk, hv, hw', hwk', Or.inl ⟨x, hxt, hxb, hxk⟩⟩
+  · exact ⟨k, b, w, hk, hv, by rw [hout b hv (lt_of_getElem? hw) hx.1 hx.2]; exact hw, hwk,
+      Or.inr (by rw [htl]; exact hx)⟩
 
 theorem heap_storeCell (s : State) (a b : Addr) (x : Val) (ha : a < s.heap.size) :
     (storeCell s a x).heap[b]? = if a = b then some (some x) else s.heap[b]? := by
@@ -128,23 +156,30 @@ theorem execStmt_assign_flat (env : Env) (bd : Body) (s : State) (f : Frame)
     run_load s a old ho, run_dropVal_flat old s hs, run_store_cell s a old v ho]
   exact ⟨v, hv, rfl⟩
 
-theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = some x) :
-    a < xs.size := by
-  rcases Nat.lt_or_ge a xs.size with h' | h'
-  · exact h'
-  · rw [Array.getElem?_eq_none h'] at h; cases h
-
-/-- `RefAt` after a change of the cells of the frame and of the heap that keep the
-cells of the targets. -/
+/-- `RefAt` after a change of the cells of the frame that keeps the cells of the targets
+and adds only new cells, and a change of the heap that keeps the cells it can point
+to. -/
 theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : LocalId}
-    {v : Val} (h : RefAt tys bd s f r v)
+    {v : Val} (h : RefAt tys bd s f r v) (htl : s'.frames.tail = s.frames.tail)
     (htg : ∀ x ∈ (targets tys bd).getD r [], f'.cells[x]? = f.cells[x]?)
+    (hnew : ∀ (x : LocalId) (b : Addr), f'.cells[x]? = some (some b) →
+      f.cells[x]? = some (some b) ∨ s.heap.size ≤ b)
+    (hout : ∀ b : Addr, v = .ref ⟨b, []⟩ → b < s.heap.size →
+      (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
+      (∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) → s'.heap[b]? = s.heap[b]?)
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → s'.heap[a]? = s.heap[a]?) :
     RefAt tys bd s' f' r v := by
-  obtain ⟨k, b, w, x, hk, hv, hw, hwk, hxt, hxb, hxk⟩ := h
-  exact ⟨k, b, w, x, hk, hv, by rw [hin x hxt b k hxb hxk]; exact hw, hwk, hxt,
-    by rw [htg x hxt]; exact hxb, hxk⟩
+  obtain ⟨k, b, w, hk, hv, hw, hwk, hx | hx⟩ := h
+  · obtain ⟨x, hxt, hxb, hxk⟩ := hx
+    exact ⟨k, b, w, hk, hv, by rw [hin x hxt b k hxb hxk]; exact hw, hwk,
+      Or.inl ⟨x, hxt, by rw [htg x hxt]; exact hxb, hxk⟩⟩
+  · refine ⟨k, b, w, hk, hv, by rw [hout b hv (lt_of_getElem? hw) hx.1 hx.2]; exact hw, hwk,
+      Or.inr ⟨?_, by rw [htl]; exact hx.2⟩⟩
+    intro x hxb
+    rcases hnew x b hxb with h1 | h1
+    · exact hx.1 x h1
+    · exact absurd (lt_of_getElem? hw) (Nat.not_lt.mpr h1)
 
 /-- The `refs` field after a store of a value of the shape of a local of a value shape
 to its cell, when the local gets a value. -/
@@ -161,7 +196,10 @@ theorem refs_store {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   simp only [hne, ↓reduceIte] at hr
   obtain ⟨b, v, hb, hv, hra⟩ := hinv.refs r hr hrk
   have hab : a ≠ b := fun hh => hne (hinv.distinct l r a ha (hh ▸ hb))
-  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra ?_⟩
+  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra rfl ?_ ?_⟩
+  · intro b' _ _ hb' _
+    have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
+    rw [heap_storeCell s a b' new hasz]; simp [this]
   · intro x _ a' k' w hxa hxk hw hwk
     rw [heap_storeCell s a a' new hasz]
     by_cases he : a = a'
@@ -221,6 +259,9 @@ end Weft.Safety
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
+
+theorem tail_withTop' (s : State) (g : Frame) : (withTop s g).frames.tail = s.frames.tail := by
+  unfold withTop; split <;> simp_all
 
 theorem heap_withTop (s : State) (g : Frame) : (withTop s g).heap = s.heap := by
   unfold withTop; split <;> rfl
@@ -335,11 +376,20 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         rw [heap_withTop]; simp only [allocState]
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb']
       refine ⟨b, v, by rw [cells_set _ _ _ _ hl]; simp [he, hb],
-        by rw [hpush b (addr_lt hinv hb)]; exact hv, refAt_frame hra ?_ ?_⟩
+        by rw [hpush b (addr_lt hinv hb)]; exact hv, refAt_frame hra (tail_withTop' _ _) ?_ ?_ ?_ ?_⟩
       · intro x hx
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         show (f.cells.set! l (some s.heap.size))[x]? = f.cells[x]?
         rw [cells_set _ _ _ _ hl]; simp [hxl]
+      · intro x b' hxb
+        change (f.cells.set! l (some s.heap.size))[x]? = some (some b') at hxb
+        rw [cells_set _ _ _ _ hl] at hxb
+        by_cases hxl : l = x
+        · simp only [hxl, ↓reduceIte, Option.some.injEq] at hxb
+          exact Or.inr (Nat.le_of_eq hxb)
+        · simp only [hxl, ↓reduceIte] at hxb; exact Or.inl hxb
+      · intro b' _ hb' _ _
+        exact hpush b' hb'
       · intro x _ a' _ hxa _
         exact hpush a' (addr_lt hinv hxa)
   · rw [heap_withTop, kept_withTop]; simp only [allocState, Array.size_push]
@@ -421,11 +471,19 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         rw [heap_withTop, heap_free s a b' hasz]; simp [Ne.symm hb']
       have hba : b ≠ a := fun hh => he (hinv.distinct l r a ha (hh ▸ hb))
       refine ⟨b, v, by rw [cells_set _ _ _ _ hl]; simp [he, hb], by rw [hfr b hba]; exact hv,
-        refAt_frame hra ?_ ?_⟩
+        refAt_frame hra (tail_withTop' _ _) ?_ ?_ ?_ ?_⟩
       · intro x hx
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         show (f.cells.set! l none)[x]? = f.cells[x]?
         rw [cells_set _ _ _ _ hl]; simp [hxl]
+      · intro x b' hxb
+        change (f.cells.set! l none)[x]? = some (some b') at hxb
+        rw [cells_set _ _ _ _ hl] at hxb
+        by_cases hxl : l = x
+        · simp [hxl] at hxb
+        · simp only [hxl, ↓reduceIte] at hxb; exact Or.inl hxb
+      · intro b' _ _ hb' _
+        exact hfr b' (fun e => hb' l (e ▸ ha))
       · intro x hx a' _ hxa _
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         exact hfr a' (fun e => hxl (hinv.distinct l x a ha (e ▸ hxa)))
@@ -530,7 +588,10 @@ theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       obtain ⟨b, w, hb, hw, hra⟩ := hinv.refs r hr hrk
       have hab : a ≠ b := fun hh => he (hinv.distinct l r a ha (hh ▸ hb))
       refine ⟨b, w, hb, by rw [heap_storeCell s a b .moved hasz]; simp [hab, hw],
-        refAt_heap hra ?_⟩
+        refAt_heap hra rfl ?_ ?_⟩
+      · intro b' _ _ hb' _
+        have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
+        rw [heap_storeCell s a b' .moved hasz]; simp [this]
       · intro x hx a' k' w' hxa _ hw' hwk
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         have : a ≠ a' := fun hh => hxl (hinv.distinct l x a ha (hh ▸ hxa))

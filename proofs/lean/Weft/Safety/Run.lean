@@ -21,7 +21,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd⟩ := h
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
-    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk⟩, htys⟩, hch, ?_, hf ▸ hd⟩
+    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk (by rw [hf])⟩, htys⟩, hch, ?_, hf ▸ hd⟩
   exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨by rw [hh], by rw [hk]⟩)
     (by rw [hh, hk]; exact hinv.ksz)
 

@@ -37,7 +37,8 @@ same heap. -/
 theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (ht : TopIs s' g) (hc : g.cells = f.cells)
     (he : g.copyEnvs = f.copyEnvs) (hv : g.views = f.views)
-    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) : FrameInv tys bd s' g c i := by
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (htl : s'.frames.tail = s.frames.tail) :
+    FrameInv tys bd s' g c i := by
   refine ⟨ht, he ▸ hv ▸ h.noEnv, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
@@ -45,7 +46,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
   · intro l hl hn; rw [hc, hh]; exact h.init l hl hn
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh hc hra⟩
+    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
   · rw [hh, hk]; exact h.ksz
   · rw [hc]; exact h.fsz
 
@@ -199,7 +200,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
     fun l a h => Or.inl ⟨l, h⟩, rfl, rfl⟩, foot_frames f s s' hh hk htl hcm⟩
-  have h1 := inv_move hinv htop rfl rfl rfl hh hk
+  have h1 := inv_move hinv htop rfl rfl rfl hh hk htl
   exact inv_sub h1 hsub hsub'
 
 theorem run_step_code (env : Env) (s : State) (f : Frame) (fs : List SFrame) (bd : Body)
@@ -239,6 +240,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     have hst := hbf.1 f.stmt hk
     have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
       (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
+      (tail_withTop' _ _)
     have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hst)
       (stmt_foot env tys bd _ _ _ _ htys _ h1 hst)) (stmt_new env tys bd _ _ _ _ htys _ h1 hst)
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })

@@ -23,7 +23,7 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     FrameInv tys bd (storeCell s a v) f c (i.run (setOps r)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hrk : (refKindOf tys bd r).isSome = true := by
-    obtain ⟨k, -, -, -, hk, -⟩ := hv; simp [hk]
+    obtain ⟨k, -, -, hk, -⟩ := hv; simp [hk]
   -- A local of a value shape has a cell other than `a`.
   have hval : ∀ (x : LocalId) (b : Addr) (k : VTy), kindOf tys bd x = some k →
       f.cells[x]? = some (some b) → a ≠ b := by
@@ -38,7 +38,7 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     rw [heap_storeCell s a a' v hasz]
     by_cases he : a = a'
     · subst he
-      obtain ⟨_, b, _, _, _, rfl, _⟩ := hv
+      obtain ⟨_, b, _, _, rfl, _⟩ := hv
       exact ⟨.ref ⟨b, []⟩, by simp, flat_ref _⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn
@@ -59,15 +59,22 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by_cases he : r = l'
     · subst he
       refine ⟨a, v, ha, by rw [heap_storeCell s a a v hasz]; simp, ?_⟩
-      obtain ⟨k, b, w, x, hk, hvb, hw, hwk, hxt, hxb, hxk⟩ := hv
-      exact ⟨k, b, w, x, hk, hvb, by rw [hin x b k hxk hxb]; exact hw, hwk, hxt, hxb, hxk⟩
+      obtain ⟨k, b, w, hk, hvb, hw, hwk, hx⟩ := hv
+      have hba : a ≠ b := by
+        rcases hx with ⟨x, -, hxb, hxk⟩ | hx
+        · exact hval x b k hxk hxb
+        · exact fun e => hx.1 r (e ▸ ha)
+      exact ⟨k, b, w, hk, hvb, by rw [heap_storeCell s a b v hasz]; simp [hba, hw], hwk, hx⟩
     · simp only [he, ↓reduceIte] at hl'
       obtain ⟨b, w, hb, hw, hra⟩ := h.refs l' hl' hrk'
       have hab : a ≠ b := fun e => he (h.distinct r l' a ha (e ▸ hb))
       refine ⟨b, w, hb, by rw [heap_storeCell s a b v hasz]; simp [hab, hw],
-        refAt_frame hra (fun _ _ => rfl) ?_⟩
-      intro x _ a'' k hxa hxk
-      exact hin x a'' k hxk hxa
+        refAt_frame hra rfl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
+      · intro b' _ _ hb' _
+        have : a ≠ b' := fun e => hb' r (e ▸ ha)
+        rw [heap_storeCell s a b' v hasz]; simp [this]
+      · intro x _ a'' k hxa hxk
+        exact hin x a'' k hxk hxa
 
 theorem run_ref_local (env : Env) (s : State) (f : Frame) (x : LocalId) (a : Addr)
     (ht : TopIs s f) (hl : PlainLocal f x a) :
@@ -113,7 +120,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
       simp only [Rvalue.initOps, Place.readOps]
       exact run_usesOnly i _ (fun o ho => by simp at ho; exact ⟨x, ho⟩)
     rw [hi]
-    exact ⟨⟨k, a, w, x, hk, rfl, hw, hwk, List.mem_of_elem_eq_true hxt, ha, hkx⟩, hinv,
+    exact ⟨⟨k, a, w, hk, rfl, hw, hwk, Or.inl ⟨x, List.mem_of_elem_eq_true hxt, ha, hkx⟩⟩, hinv,
       foot_refl f s⟩
   | Use o =>
     cases o with
@@ -133,9 +140,11 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
       simp only [Rvalue.initOps, Operand.initOps, Place.readOps]
       exact run_usesOnly i _ (fun o ho => by simp at ho; exact ⟨r', ho⟩)
     rw [hi]
-    obtain ⟨k, b, w, x, hk, hvb, hw, hwk, hxt, hxb, hxk⟩ := hra
-    exact ⟨⟨k, b, w, x, by rw [← hkr]; exact hk, hvb, hw, hwk,
-      List.mem_of_elem_eq_true (hsub x hxt), hxb, hxk⟩, hinv, foot_refl f s⟩
+    obtain ⟨k, b, w, hk, hvb, hw, hwk, hx⟩ := hra
+    refine ⟨⟨k, b, w, by rw [← hkr]; exact hk, hvb, hw, hwk, ?_⟩, hinv, foot_refl f s⟩
+    rcases hx with ⟨x, hxt, hxb, hxk⟩ | hx
+    · exact Or.inl ⟨x, List.mem_of_elem_eq_true (hsub x hxt), hxb, hxk⟩
+    · exact Or.inr hx
   | _ => simp [refRvOk] at h
 
 /-- An assignment of an rvalue of `refRvOk` to a whole reference local with a cell. -/

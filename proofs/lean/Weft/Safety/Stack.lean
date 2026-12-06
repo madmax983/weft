@@ -11,21 +11,9 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- The cell of local `l` of a stack frame, if it is a code frame. -/
-def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
-  | .code f, l => f.cells[l]?.join
-  | _, _ => none
-
 /-- Two stack frames have no cell in common. -/
 def Disj (x y : SFrame) : Prop :=
   ∀ (l₁ l₂ : LocalId) (a : Addr), x.cellOf l₁ = some a → y.cellOf l₂ = some a → False
-
-theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
-    (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
-  simp only [SFrame.cellOf]
-  cases f.cells[l]? with
-  | none => simp
-  | some x => cases x <;> simp
 
 /-- The frame invariant holds in a new state where the cells of the frame have the
 same contents. -/
@@ -33,7 +21,10 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
     (h : FrameInv tys bd s f c i) (ht : TopIs s' f)
     (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
       s'.heap[a]? = s.heap[a]? ∧ s'.kept.getD a false = s.kept.getD a false)
-    (hks : s'.kept.size ≤ s'.heap.size) : FrameInv tys bd s' f c i := by
+    (hks : s'.kept.size ≤ s'.heap.size) (htl : s'.frames.tail = s.frames.tail)
+    (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
+      s'.heap[b]? = s.heap[b]?) :
+    FrameInv tys bd s' f c i := by
   refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz⟩
   · intro l a ha; rw [(hh l a ha).1, (hh l a ha).2]; exact h.live l a ha
   · intro l hl hn
@@ -41,9 +32,12 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
     exact ⟨a, v, k, ha, by rw [(hh l a ha).1]; exact hv, hk, hvk⟩
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    refine ⟨a, v, ha, by rw [(hh l a ha).1]; exact hv, refAt_frame hra (fun _ _ => rfl) ?_⟩
-    intro x _ b _ hxb _
-    exact (hh x b hxb).1
+    refine ⟨a, v, ha, by rw [(hh l a ha).1]; exact hv,
+      refAt_frame hra htl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
+    · intro b _ _ _ ⟨w, hw, l', hl'⟩
+      exact hout w hw l' b hl'
+    · intro x _ b _ hxb _
+      exact (hh x b hxb).1
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
@@ -109,9 +103,11 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
         h8, h9, h10, hinv⟩, hc⟩ := h
       refine ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, d, h1, h2, h3, h4, h0, h5, h6, h7,
         h8, h9, h10, ?_⟩, ih _ hc (fun w hw => hh w (List.mem_cons_of_mem _ hw))⟩
-      refine inv_keep hinv ⟨ws, rfl⟩ ?_ hks
-      intro l' a ha
-      exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
+      refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
+      · intro l' a ha
+        exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
+      · intro w hw l' b hb
+        exact (hh w (List.mem_cons_of_mem _ hw) l' b hb).1
     | _ => exact absurd h (by simp [Chain])
 
 theorem opsOk_append (bd : Body) (u : Cells) (xs ys : List CellOp) :
@@ -303,8 +299,9 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   · refine ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, d, hb, hblk, hc0, hi0, hcl, hend, hk,
       rfl, hch, hd', hGb ▸ hdb, ?_⟩, ?_⟩
     · have h1 := inv_keep (s' := { s' with frames := .code f :: ws }) hinv ⟨ws, rfl⟩
-        (fun l' a ha => hold a (hfl l' a ha)) hks
-      exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl
+        (fun l' a ha => hold a (hfl l' a ha)) hks (by rw [hfr])
+        (fun w hw l' b hb => (hold b (hlt w (by rw [hfr] at hw; exact hw) l' b hb)).1)
+      exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body hc (fun w hw l' a ha => hold a (hlt w hw l' a ha)) hks
   · rw [hfr']
     have hd0 := hfr ▸ hd
@@ -492,15 +489,19 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h1 : FrameInv tys bdg P g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       (i0g.run (stmtsInit blkg blkg.stmts.size)) := by
     refine inv_keep hinvg ⟨xs, rfl⟩ ?_ (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm))
-    intro l' x hx
-    have := hnf (.code g) (List.mem_cons_self ..) l' x ((cellOf_code g l' x).mpr hx)
-    exact ⟨hPh x this.1 this.2, by rw [hPk]⟩
+      rfl ?_
+    · intro l' x hx
+      have := hnf (.code g) (List.mem_cons_self ..) l' x ((cellOf_code g l' x).mpr hx)
+      exact ⟨hPh x this.1 this.2, by rw [hPk]⟩
+    · intro w hw l' x hx
+      have := hnf w (List.mem_cons_of_mem _ hw) l' x hx
+      exact hPh x this.1 this.2
   have hlsz : l < (i0g.run (stmtsInit blkg blkg.stmts.size)).size := by
     rw [← hinvg.fsz]; exact lt_of_getElem? hbc
   have h2 := store_inv h1 l b hbc _ hkl v hvk hlsz
   have h3 := inv_move (s' := s')
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
-    h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; rfl)
+    h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; rfl) (by rw [hxs]; rfl)
   have h4 := inv_sub h3 hsub hsub'
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
     hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
