@@ -888,7 +888,13 @@ impl Tc<'_> {
             self.err(Code::W0103, "`sim.run` takes a block", span);
             return Val::default();
         };
-        let _ = self.closure_arg(body, Some(Ty::Unit));
+        // The body is a `fn()`: its value is a discarded expression
+        // statement (W0601 for a linear value), as the body of a function
+        // that returns `()`.
+        let _ = match &body.kind {
+            ExprKind::Closure { params, body: b } => self.unit_closure(body, params, b),
+            _ => self.closure_arg(body, Some(Ty::Unit)),
+        };
         self.live = true;
         Val::default()
     }
