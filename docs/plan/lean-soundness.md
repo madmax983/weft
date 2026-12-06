@@ -171,7 +171,7 @@ Preservation: `⊢ s : Σ` and `s → s'` give `⊢ s' : Σ'`. Progress: `⊢ s 
 final, a step, or an allowed stop. Each part gets its own lemmas; a stage proves one
 part and leaves the rest as fields of an invariant that later stages fill.
 
-As built (M5 part 0 and part 1):
+As built (M5 parts 0 to 2):
 
 - The machine is total. A proof cannot unfold a `partial def`, so each recursive
   function of `Weft/Sem/Machine.lean` takes fuel (`deepFuel`), and `verify.sh` rejects a
@@ -192,9 +192,18 @@ As built (M5 part 0 and part 1):
   not the `moved` and `unset` tuples of the facts.
 - `stmt_inv` (`Weft/Safety/Stmt.lean`) and `step_at` (`Weft/Safety/Block.lean`): in a
   body of the scalar fragment, each step of the machine has no UB and keeps the
-  position invariant `At`, until the frame comes to a `Return`. `weftir frag` counts
-  the bodies of the fragment in the corpus (68 of 6661).
-- Next: `Return` and the entry of a frame (the call of an item), then the value typing
+  position invariant `At`, until the frame comes to a `Return` or a call. A frame of
+  the fragment does not unwind, so the fragment skips the cleanup blocks.
+- The stack (`Weft/Safety/Stack.lean`): `StackInv` says that the top frame is `At` a
+  body of the fragment, that each frame below it waits at a call of the fragment
+  (`Waits`), and that no two frames share a cell. `stack_step`: a step keeps it and has
+  no UB (a step in the top frame, a call that pushes a frame at its entry with
+  `entry_inv`, a `Return` that gives the result to the caller), but at the `Return` of
+  the last frame. `progFragB` (`Weft/Safety/ProgCheck.lean`) checks a set of bodies
+  closed under the calls of the fragment. `weftir frag` counts the bodies in the
+  accepted programs of the corpus: 88 in the scalar fragment, 76 in the program
+  fragment (8 with a call), of 1259.
+- Next: the end of a task (the `Return` of the last frame), then the value typing
   `ValTy` for each `STy` of `Weft/IR/Typed.lean` in place of the scalar kinds, the
   aggregates, `match`, and a link from `stmtFrag` to the typing judgement.
 
