@@ -39,3 +39,4 @@ import Weft.Safety.Stack
 import Weft.Safety.ProgCheck
 import Weft.Safety.Task
 import Weft.Safety.Run
+import Weft.Safety.Refs

@@ -253,6 +253,41 @@ As built (M5 parts 0 to 3):
   to the typing judgement. Most other bodies wait for M6 to M11 (references 112,
   function values 135, `Vec` 104, handlers and effects about 200, linear values 76).
 
+### 4.4a M6 design, part 1: shared references to whole locals
+
+Part 1 adds the smallest form of a reference: `&x` of a whole local `x` of a value
+shape, kept in a whole local `r` of type `&T`, and reads through it (`*r`, a copy of
+`(*r).f`). There is no write through a reference, no reference in an aggregate, no
+reference as a result, and no reference into a `Vec`. Writes (`&mut`, rule 3 for
+writes), groups and joins come in part 2 and part 3.
+
+- **The kind of a local.** `lkindOf` gives `val k` (the `VTy` of today) or `ref k`
+  (a local of type `&T` where `T` has the value shape `k`).
+- **The targets.** `targets bd r` is the set of locals that reference local `r` can
+  point to, flow-insensitive over the body: `r = &x` adds `x`, `r = copy r'` and
+  `r = move r'` add the targets of `r'`. It is a function of the body, so the checks
+  of the statements keep their form (`stmtFrag tys bd c i`).
+- **The invariant.** The `init` field of `FrameInv` says, for each local `l` with a
+  value: if `l` is of kind `val k`, its cell holds a value of shape `k` (as today); if
+  `l` is of kind `ref k`, its cell holds `.ref ⟨b, []⟩` and cell `b` holds a value of
+  shape `k`, where `b` is the cell of a target of `l` in this frame, or `b` is not a
+  cell of this frame. A step of a frame changes only its own cells (`Foot`), so a
+  target in a frame below stays good while the frames above it run.
+- **Invalidation (rule 3 for reads, in the frame).** At each op that ends the value or
+  the cell of a local `x` (a move of `x`, `Dead x`, `Live x`), the check asks that no
+  reference local with a value can point to `x`: `∀ r ∈ refsTo bd x, ¬ i.has r`. The
+  init state is flow-sensitive, so `Dead r` before `Dead x` is enough. A write of a
+  whole value of the same shape to `x` keeps each reference good (the cell keeps a
+  value of shape `k`), so it asks nothing.
+- **Calls.** A reference argument points into the frame of the caller. The callee
+  frees only its own cells, which are new, so the target stays alive. A reference
+  result is out of part 1 (the destination must be of kind `val`).
+- **The bridge to the checker.** As for `Weft.IR.Init`, `tools/ir-corpus.sh` runs the
+  invalidation check on each body of the programs that `weft check` accepts: a body that the
+  checker accepts and the loan check refuses is a precision gap of the Lean analysis,
+  or a hole of the checker. Each one gets a line in the README. The formal link from
+  the checker facts to the invalidation check (through `FactsOf`) is part of M6 part 3.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

@@ -21,6 +21,8 @@
   weftir why FILE...      for each body out of the scalar fragment, the first
                           statement or terminator that the check refuses; print
                           how many bodies each reason has
+  weftir refs FILE...     run the invalidation check of M6 part 1 on each body with
+                          a reference local (`Weft.Safety.invalOk`)
   weftir factsof FILE...  read each output of `weft facts --frame` and check
                           `Weft.Facts.FactsOf` on each component: print each missing
                           requirement, and how many facts the check needs (their loss
@@ -324,6 +326,36 @@ def histogram (xs : List String) : Array (Nat × String) :=
   let keys := xs.eraseDups.map fun k => (xs.count k, k)
   keys.toArray.qsort fun a b => a.1 > b.1 || (a.1 == b.1 && a.2 < b.2)
 
+/-- The invalidation check of M6 part 1 (`Weft.Safety.invalOk`) on each body of a
+file with the init analysis (`Weft.IR.Init`). Returns the bodies with a reference
+local that gets a value, and the refusals (body, block, what). -/
+def refsOne (path : String) : IO (Nat × List String) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error _ => return (0, [])
+  | .ok d =>
+    let mut withRefs := 0
+    let mut bad : Array String := #[]
+    for bi in List.range d.program.bodies.size do
+      let some bd := d.program.bodies[bi]? | continue
+      if (Weft.Safety.refEdges d.tys bd).isEmpty then continue
+      withRefs := withRefs + 1
+      let tg := Weft.Safety.targets d.tys bd
+      let ia : CellAnn := initFix bd
+      for b in List.range bd.blocks.size do
+        match bd.blocks[b]?, ia[b]? with
+        | some blk, some (some (i0 : Cells)) =>
+          if blk.cleanup then continue
+          let mut i := i0
+          for st in blk.stmts.toList do
+            if !Weft.Safety.invalOk tg i st.kind then
+              bad := bad.push s!"{path}: body b{bi} block {b}: {stmtName st.kind}"
+            i := i.run st.kind.initOps
+          if !Weft.Safety.invalTermOk tg i blk.term.kind then
+            bad := bad.push s!"{path}: body b{bi} block {b}: term {termName blk.term.kind}"
+        | _, _ => pure ()
+    return (withRefs, bad.toList)
+
 /-- The relations that the templates of `Weft.Facts.FactsOf` ask for. -/
 def coveredRels : List String :=
   ["uses", "reads_at", "moved_at", "scope_end", "unwound_at", "cfg_edge"]
@@ -455,6 +487,16 @@ def main (args : List String) : IO UInt32 := do
       frag := frag + k
     IO.println s!"frag: {files.length} files, {bodies} bodies, {frag} in the scalar fragment, {prog} in the program fragment ({calls} with a call)"
     return 0
+  | "refs" :: files@(_ :: _) =>
+    let mut n := 0
+    let mut bad : Array String := #[]
+    for f in files do
+      let (k, b) ← refsOne f
+      n := n + k
+      bad := bad ++ b.toArray
+    for b in bad do IO.eprintln b
+    IO.println s!"refs: {files.length} files, {n} bodies with a reference local, {bad.size} refusals of the invalidation check"
+    return if bad.isEmpty then 0 else 1
   | "why" :: files@(_ :: _) =>
     let mut all : List (List String) := []
     for f in files do
@@ -489,5 +531,5 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"factsof: {files.length} files, {comps} components, {reqs} requirements, {miss} missing; the check finds the loss of {found} of {covered} facts of the covered relations; {noDrop} files with requirements where it finds no loss"
     return if miss == 0 && noDrop == 0 then 0 else 1
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir frag FILE... | weftir why FILE... | weftir factsof FILE..."
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir frag FILE... | weftir why FILE... | weftir refs FILE... | weftir factsof FILE..."
     return 2

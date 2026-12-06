@@ -81,6 +81,10 @@ echo "init: in the rejected programs the check finds $found bodies with a read o
 # The scalar fragment of stage M5 (`Weft.Safety.bodyFrag`): the bodies where
 # `step_at` holds. The count shows that the fragment is not empty.
 xargs proofs/lean/.lake/build/bin/weftir frag < "$out/accepted.list"
+# The invalidation check of M6 part 1 (`Weft.Safety.invalOk`): each body of the
+# accepted programs passes it. A refusal is a precision gap of the Lean check or a
+# hole of the checker.
+xargs proofs/lean/.lake/build/bin/weftir refs < "$out/accepted.list"
 if [ "$why" = "--why" ]; then
     xargs proofs/lean/.lake/build/bin/weftir why < "$out/accepted.list"
 fi
