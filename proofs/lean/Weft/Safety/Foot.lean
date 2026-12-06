@@ -39,13 +39,13 @@ theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
 
 theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
     (ha : f.cells[l]? = some (some a)) : Foot f s (freeState s a) := by
-  refine ⟨by simp [freeState], fun b _ hb => ⟨?_, rfl⟩, rfl, calm_same rfl rfl⟩
+  refine ⟨by simp [freeState], fun b _ hb => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
 theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f s (allocState s v) := by
-  refine ⟨by simp [allocState], fun b hb _ => ⟨?_, ?_⟩, rfl, calm_same rfl rfl⟩
+  refine ⟨by simp [allocState], fun b hb _ => ⟨keeps_of_eq ?_, ?_⟩, rfl, calm_same rfl rfl⟩
   · simp only [allocState]
     rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb]
   · simp only [allocState]; exact getD_push_false _ _
@@ -53,14 +53,14 @@ theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f s (allocState s v)
 /-- A change of the frames only keeps the footprint. -/
 theorem foot_frames (f : Frame) (s s' : State) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
     (ht : s'.frames.tail = s.frames.tail) (hc : Calm s s') : Foot f s s' := by
-  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ => ⟨by rw [hh], by rw [hk]⟩, ht, hc⟩
+  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩, ht, hc⟩
 
 theorem foot_withTop (f g : Frame) (s s' : State) (h : Foot f s s') :
     Foot f s (withTop s' g) := by
   have hc : Calm s (withTop s' g) := by unfold withTop; split <;> exact h.2.2.2
   refine ⟨by rw [heap_withTop]; exact h.1, fun b hb hn => ?_, by rw [tail_withTop]; exact h.2.2.1,
     hc⟩
-  rw [heap_withTop, kept_withTop]; exact h.2.1 b hb hn
+  unfold Keeps; rw [heap_withTop, kept_withTop]; exact h.2.1 b hb hn
 
 /-- A footprint from a state with the same heap, of a frame with the same cells. -/
 theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s1.kept = s.kept)
@@ -68,7 +68,7 @@ theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s
     (h : Foot g s1 s') : Foot f s s' := by
   refine ⟨hh ▸ h.1, fun b hb hn => ?_, by rw [h.2.2.1, ht], h.2.2.2.trans hcs⟩
   have := h.2.1 b (hh ▸ hb) (hc ▸ hn)
-  rw [hh, hk] at this; exact this
+  unfold Keeps at this ⊢; rw [hh, hk] at this; exact this
 
 /-- A statement of the fragment has the footprint of its frame. -/
 theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)

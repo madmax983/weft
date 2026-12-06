@@ -15,24 +15,30 @@ open Weft.Sem Weft.IR
 def Disj (x y : SFrame) : Prop :=
   ∀ (l₁ l₂ : LocalId) (a : Addr), x.cellOf l₁ = some a → y.cellOf l₂ = some a → False
 
-/-- The frame invariant holds in a new state where the cells of the frame have the
-same contents. -/
+/-- The frame invariant holds in a new state where each cell of the frame and of the
+frames below keeps its value or its scalar shape (`Keeps`). -/
 theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (ht : TopIs s' f)
     (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
-      s'.heap[a]? = s.heap[a]? ∧ s'.kept.getD a false = s.kept.getD a false)
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
     (hks : s'.kept.size ≤ s'.heap.size) (htl : s'.frames.tail = s.frames.tail)
     (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
-      s'.heap[b]? = s.heap[b]?) :
+      Keeps s s' b) :
     FrameInv tys bd s' f c i := by
   refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz⟩
-  · intro l a ha; rw [(hh l a ha).1, (hh l a ha).2]; exact h.live l a ha
+  · intro l a ha
+    obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
+    exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_flat (hh l a ha).1 hv hf⟩
   · intro l hl hn
     obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl hn
-    exact ⟨a, v, k, ha, by rw [(hh l a ha).1]; exact hv, hk, hvk⟩
+    obtain ⟨v', hv', hvk'⟩ := keeps_valOk (hh l a ha).1 hv hvk
+    exact ⟨a, v', k, ha, hv', hk, hvk'⟩
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    refine ⟨a, v, ha, by rw [(hh l a ha).1]; exact hv,
+    have hvr : ∃ b, v = .ref ⟨b, []⟩ := by
+      obtain ⟨_, b, _, _, hvb, _⟩ := hra; exact ⟨b, hvb⟩
+    obtain ⟨b0, hb0⟩ := hvr
+    refine ⟨a, v, ha, by rw [keeps_ref (hh l a ha).1 (hb0 ▸ hv)]; exact hv,
       refAt_frame hra htl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
     · intro b _ _ _ ⟨w, hw, l', hl'⟩
       exact hout w hw l' b hl'
@@ -92,7 +98,7 @@ have the same contents. -/
 theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s s' : State} (ws : List SFrame) (b : BodyId) (h : Chain env tys B ann s b ws)
     (hh : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-      s'.heap[a]? = s.heap[a]? ∧ s'.kept.getD a false = s.kept.getD a false)
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
     (hks : s'.kept.size ≤ s'.heap.size) : Chain env tys B ann s' b ws := by
   induction ws generalizing b with
   | nil => trivial
@@ -299,10 +305,12 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   · refine ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, d, hb, hblk, hc0, hi0, hcl, hend, hk,
       rfl, hch, hd', hGb ▸ hdb, ?_⟩, ?_⟩
     · have h1 := inv_keep (s' := { s' with frames := .code f :: ws }) hinv ⟨ws, rfl⟩
-        (fun l' a ha => hold a (hfl l' a ha)) hks (by rw [hfr])
-        (fun w hw l' b hb => (hold b (hlt w (by rw [hfr] at hw; exact hw) l' b hb)).1)
+        (fun l' a ha => ⟨keeps_of_eq (hold a (hfl l' a ha)).1, (hold a (hfl l' a ha)).2⟩) hks
+        (by rw [hfr])
+        (fun w hw l' b hb => keeps_of_eq (hold b (hlt w (by rw [hfr] at hw; exact hw) l' b hb)).1)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl
-    · exact chain_keep _ f.body hc (fun w hw l' a ha => hold a (hlt w hw l' a ha)) hks
+    · exact chain_keep _ f.body hc (fun w hw l' a ha =>
+        ⟨keeps_of_eq (hold a (hlt w hw l' a ha)).1, (hold a (hlt w hw l' a ha)).2⟩) hks
   · rw [hfr']
     have hd0 := hfr ▸ hd
     refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd0).2⟩⟩
@@ -495,10 +503,10 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       rfl ?_
     · intro l' x hx
       have := hnf (.code g) (List.mem_cons_self ..) l' x ((cellOf_code g l' x).mpr hx)
-      exact ⟨hPh x this.1 this.2, by rw [hPk]⟩
+      exact ⟨keeps_of_eq (hPh x this.1 this.2), by rw [hPk]⟩
     · intro w hw l' x hx
       have := hnf w (List.mem_cons_of_mem _ hw) l' x hx
-      exact hPh x this.1 this.2
+      exact keeps_of_eq (hPh x this.1 this.2)
   have hlsz : l < (i0g.run (stmtsInit blkg blkg.stmts.size)).size := by
     rw [← hinvg.fsz]; exact lt_of_getElem? hbc
   have h2 := store_inv h1 l b hbc _ hkl v hvk hlsz
@@ -515,7 +523,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro w hw l' x hx
     have hn := hnf w (List.mem_cons_of_mem _ hw) l' x hx
     have hxb : x ≠ b := fun e => hdg' w hw l l' x ((cellOf_code g l x).mpr (e ▸ hbc)) hx
-    exact ⟨hsh x hxb hn.1 hn.2, by rw [hkept]⟩
+    exact ⟨keeps_of_eq (hsh x hxb hn.1 hn.2), by rw [hkept]⟩
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩

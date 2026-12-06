@@ -322,6 +322,23 @@ parameter. The corpus has no call with a scalar reference argument, so
 `tests/programs/268_scalar_ref_args.wf` adds one. Mutation m6d. Counts: 288 bodies in
 the scalar fragment, 219 in the program fragment (24 with a call).
 
+### 4.4c M6 design, part 3: writes through references
+
+- **The statement.** `(*r) = rv` where `r` is a whole reference local with a value,
+  its target shape `k` is a scalar shape (`int`, `bool`, `unit`, `str`, `dur`), and
+  `rv` gives a value of shape `k`. The corpus has these as `r += 1` on a `&u64`.
+- **Shape-keeping writes.** The write changes the cell `b` of the target, which can be
+  a cell of a frame below. The cell keeps a value of shape `k`. A scalar value has
+  one shape only (`valOk_scalar_unique`), so each fact `ValOk k' (heap b)` of any frame
+  stays true with the new value.
+- **The footprint.** `Foot f s s'` lets a cell that is not a cell of `f` change, but
+  only as a shape-keeping write (`Keeps`): it keeps its value, or it keeps a scalar
+  value of one shape. A cell with a reference value is not a scalar, so it keeps its
+  value. `inv_keep` and `chain_keep` take `Keeps` in place of the same value.
+- **Not in part 3.** Writes of aggregate values through references (an enum shape
+  does not fix the variant list), writes to parts of a target, references into
+  fields and into `Vec`, reference results.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

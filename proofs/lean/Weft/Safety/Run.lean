@@ -22,7 +22,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk (by rw [hf])⟩, htys⟩, hch, ?_, hf ▸ hd⟩
-  exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨by rw [hh], by rw [hk]⟩)
+  exact chain_keep ws f.body hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (by rw [hh, hk]; exact hinv.ksz)
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a

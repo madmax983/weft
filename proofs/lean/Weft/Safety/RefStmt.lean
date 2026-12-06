@@ -72,9 +72,9 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         refAt_frame hra rfl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
       · intro b' _ _ hb' _
         have : a ≠ b' := fun e => hb' r (e ▸ ha)
-        rw [heap_storeCell s a b' v hasz]; simp [this]
+        refine keeps_of_eq ?_; rw [heap_storeCell s a b' v hasz]; simp [this]
       · intro x _ a'' k hxa hxk
-        exact hin x a'' k hxk hxa
+        exact keeps_of_eq (hin x a'' k hxk hxa)
 
 theorem run_ref_local (env : Env) (s : State) (f : Frame) (x : LocalId) (a : Addr)
     (ht : TopIs s f) (hl : PlainLocal f x a) :
