@@ -241,6 +241,13 @@ As built (M5 parts 0 to 3):
   branch is not reached. `runMain_safe`: when `main` has no parameters and the program
   fragment holds its body, `runMain` does not stop with UB. Mutation m5s (a preempted
   task is not put back in its queue) breaks it.
+- More of the fragment (part 7). A `Switch` on a moved local, and `Uninit` and
+  `Mention`. `weftir why` gives, for each body out of the scalar fragment, each
+  statement and terminator that the check refuses. Of the 407 bodies of accepted
+  programs with one reason only, nearly all wait for a later stage: handlers 71,
+  scopes 52, `perform` 47, `resume` 46, calls of function values 35, reads through
+  references, closure fields, `Vec` and linear structs. Counts: 267 bodies in the
+  scalar fragment, 198 in the program fragment (22 with a call).
 - Next: moves in call arguments,
   `assert`, a write to a field, equality of aggregates, and a link from `stmtFrag`
   to the typing judgement. Most other bodies wait for M6 to M11 (references 112,

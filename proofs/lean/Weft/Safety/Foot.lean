@@ -104,9 +104,11 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     exact foot_withTop f _ s _ (foot_free f s l a ha)
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
-  | .Uninit _, hst => cases hst
+  | .Uninit p, _ => unfold Safe; rw [run_uninit]; exact foot_refl f s
+  | .Mention p, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    unfold Safe; rw [(run_noop env hinv p hst.1 hst.2).1]; exact foot_refl f s
   | .Bounds _ _, hst => cases hst
-  | .Mention _, hst => cases hst
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ => by
@@ -170,9 +172,20 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       exact Or.inl ⟨l', h'⟩
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
-  | .Uninit _, hst => cases hst
+  | .Uninit p, _ =>
+    unfold Safe; rw [run_uninit]
+    intro g hg
+    have : g = f := topIs_unique hg hinv.top
+    subst this
+    exact fun l a h => Or.inl ⟨l, h⟩
+  | .Mention p, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    unfold Safe; rw [(run_noop env hinv p hst.1 hst.2).1]
+    intro g hg
+    have : g = f := topIs_unique hg hinv.top
+    subst this
+    exact fun l a h => Or.inl ⟨l, h⟩
   | .Bounds _ _, hst => cases hst
-  | .Mention _, hst => cases hst
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ g hg => by

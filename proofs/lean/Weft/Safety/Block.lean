@@ -103,11 +103,11 @@ theorem keyKind_some {k : Option VTy} (h : keyKind k = true) :
   | some .int, _ => exact ⟨_, rfl, Or.inl rfl⟩
   | some .bool, _ => exact ⟨_, rfl, Or.inr rfl⟩
 
-/-- A terminator of the fragment in init state `i`: a `Goto`, or a `Switch` on a copy
-of a whole scalar local with a value. -/
+/-- A terminator of the fragment in init state `i`: a `Goto`, or a `Switch` on an
+integer or a bool of the fragment (a copy, or a move of a whole local). -/
 def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Goto _ => true
-  | .Switch on _ _ => keyKind (opKind tys bd i on) && (on matches .Copy _)
+  | .Switch on _ _ => keyKind (opKindM tys bd i on)
   | _ => false
 
 /-- A call of the fragment in init state `i`: a call of a function item with scalar
@@ -208,16 +208,13 @@ theorem run_step_code (env : Env) (s : State) (f : Frame) (fs : List SFrame) (bd
   unfold step body
   simp only [run_bind, run_get, hfr, hb, hblk, run_pure]
 
-/-- A terminator of the fragment only reads, and its edges set nothing. -/
+/-- A terminator of the fragment changes no cell state, and its edges set nothing. -/
 theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
     (h : termFrag tys bd i tk = true) :
-    UsesOnly tk.useOps ∧ UsesOnly (tk.initOps bd.ret) ∧ ∀ b, tk.edgeOps b = [] := by
+    UsesOnly tk.useOps ∧ ∀ b, tk.edgeOps b = [] := by
   cases tk with
-  | Goto _ => exact ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ => rfl⟩
-  | Switch on _ _ =>
-    simp only [termFrag, Bool.and_eq_true] at h
-    obtain ⟨k, hk, -⟩ := keyKind_some h.1
-    exact ⟨usesOnly_operand on, usesOnly_opInit on k hk, fun _ => rfl⟩
+  | Goto _ => exact ⟨fun _ h => (by cases h), fun _ => rfl⟩
+  | Switch on _ _ => exact ⟨usesOnly_operand on, fun _ => rfl⟩
   | _ => simp [termFrag] at h
 
 /-- A step of the machine from a state at a body of the fragment, not at a `Return`,
@@ -268,46 +265,58 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
         cases blk.term.kind <;> simp [callFrag, Weft.IR.TermKind.leaves]
       · exact h
     rw [he] at hinv
-    obtain ⟨hu, hi, hed⟩ := termFrag_ops htf
-    have hinv' : ∀ b, FrameInv tys bd s f (c0.run (bd.blockOps blk))
-        ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b)) := by
-      intro b
+    obtain ⟨hu, hed⟩ := termFrag_ops htf
+    have hinv' : ∀ s1 b, FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
+        ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)) →
+        FrameInv tys bd s1 f (c0.run (bd.blockOps blk))
+          ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b)) := by
+      intro s1 b h
       rw [hed b, Body.blockOps, Body.initBlockOps, run_append, run_append,
-        run_usesOnly _ _ hu, run_usesOnly _ _ hi, ← stmtsOps_all, ← stmtsInit_all]
-      exact hinv
-    have hga := fun b (hs : b ∈ blk.term.kind.normalSuccs) =>
-      goto_at env tys bd ca ia s f hfrag hb hr htys blk c0 i0 hblk hc0 hi0 b
-        (List.mem_append_left _ hs) (fun blk' h' => by
+        run_usesOnly _ _ hu, ← stmtsOps_all, ← stmtsInit_all]
+      exact h
+    -- After the terminator reads its operand (state `s1`), a `Goto` to a normal
+    -- successor comes to the start of the successor.
+    have hga : ∀ s1, FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
+        ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)) →
+        Foot f s s1 → ∀ b, b ∈ blk.term.kind.normalSuccs →
+        Safe (goto env b) s1 fun _ s' =>
+          (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧
+            g.chain = f.chain) ∧ Foot f s s' := by
+      intro s1 h1 hf1 b hs
+      refine safe_mono _ s1 _ _ (goto_at env tys bd ca ia s1 f hfrag hb hr htys blk c0 i0 hblk
+        hc0 hi0 b (List.mem_append_left _ hs) (fun blk' h' => by
           obtain ⟨b', hb', hc'⟩ := hbf.2.2 b hs
-          rw [h'] at hb'; cases hb'; exact hc') (hinv' b)
+          rw [h'] at hb'; cases hb'; exact hc') (hinv' s1 b h1)) ?_
+      rintro _ s' ⟨⟨g, hg, hn, hgb, hgc⟩, hf⟩
+      exact ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hf1.1), hgb, hgc⟩,
+        foot_trans hf1 hf⟩
     generalize htk : blk.term.kind = tk at htf hga
     cases tk with
-    | Goto b => exact hga b (by simp [TermKind.normalSuccs])
+    | Goto b => exact hga s hinv (foot_refl f s) b (by simp [TermKind.normalSuccs])
     | Switch on arms other =>
-      simp only [termFrag, Bool.and_eq_true] at htf
-      obtain ⟨k, hk, hku⟩ := keyKind_some htf.1
+      simp only [termFrag] at htf
+      obtain ⟨k, hk, hku⟩ := keyKind_some htf
       refine (safe_congr _ (readOperand on >>= fun v => switchKey v >>= fun key =>
         match arms.find? (fun (x, _) => x == key) with
         | some (_, b) => goto env b
         | none => goto env other) s _ rfl).mpr ?_
-      refine safe_bind _ _ s _ _ (opKind_safe hinv on k hk) ?_
-      rintro v s1 ⟨hs1, hv⟩
-      rw [hs1]
+      refine safe_bind _ _ s _ _ (opKindM_step hinv on k hk) ?_
+      rintro v s1 ⟨hv, hinv1, hf1⟩
       have hsc : Scalar v ∧ v ≠ .unit := by
         rcases hku with rfl | rfl
         · obtain ⟨_, rfl⟩ := valOk_int.mp hv; exact ⟨trivial, by simp⟩
         · obtain ⟨_, rfl⟩ := valOk_bool.mp hv; exact ⟨trivial, by simp⟩
-      obtain ⟨key, hkey⟩ := run_switchKey_scalar v s hsc.1 hsc.2
-      refine safe_bind _ _ s _ (fun x s' => s' = s ∧ x = key) (by unfold Safe; rw [hkey]; simp) ?_
+      obtain ⟨key, hkey⟩ := run_switchKey_scalar v s1 hsc.1 hsc.2
+      refine safe_bind _ _ s1 _ (fun x s' => s' = s1 ∧ x = key) (by unfold Safe; rw [hkey]; simp) ?_
       rintro key' s2 ⟨hs2, rfl⟩
       rw [hs2]
       split
       · rename_i x b hf
-        refine hga b ?_
+        refine hga s1 hinv1 hf1 b ?_
         simp only [TermKind.normalSuccs, List.mem_append, List.mem_map, List.mem_cons]
         left
         exact ⟨(x, b), Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hf), rfl⟩
-      · exact hga other (by simp [TermKind.normalSuccs])
+      · exact hga s1 hinv1 hf1 other (by simp [TermKind.normalSuccs])
     | _ => simp [termFrag] at htf
 
 /-! ### The check -/

@@ -23,7 +23,35 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Live l => decide (l < i.size)
   | .Dead l => !bd.foreign l && c.has l && decide (l < i.size)
   | .Print ops => ops.toList.all (showOk tys bd i)
+  | .Uninit _ => true
+  | .Mention p => p.proj.isEmpty && c.has p.local
   | _ => false
+
+/-- `Uninit` keeps the state: the init analysis ends the value, the machine does
+nothing. -/
+theorem run_uninit (env : Env) (bd : Body) (s : State) (p : Place) :
+    StateT.run (ExceptT.run (execStmt env bd (.Uninit p))) s = (.ok (), s) := by
+  simp only [execStmt, run_pure]
+
+/-- A `Mention` of a whole local with a cell keeps the state. -/
+theorem run_mention (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hcl : c.has l = true) :
+    StateT.run (ExceptT.run (execStmt env bd (.Mention ⟨l, #[]⟩))) s = (.ok (), s) := by
+  obtain ⟨a, ha⟩ := hinv.cell l hcl
+  simp only [execStmt, run_bind, evalPlace, deepFuel_succ,
+    run_evalPlace_local s f l a 99999 hinv.top (plain_of_inv hinv ha), run_pure]
+
+/-- The state after a statement of the fragment that keeps the state. -/
+theorem run_noop (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (p : Place) (hm : p.proj.isEmpty = true)
+    (hcl : c.has p.local = true) :
+    StateT.run (ExceptT.run (execStmt env bd (.Mention p))) s = (.ok (), s) ∧
+      c.run (bd.stmtOps (.Mention p)) = c ∧ i.run (StmtKind.initOps (.Mention p)) = i := by
+  obtain ⟨l, proj⟩ := p
+  have hp' : proj = #[] := by simpa using hm
+  subst hp'
+  exact ⟨run_mention env hinv l hcl, run_usesOnly c _ (usesOnly_place _),
+    by simp [StmtKind.initOps]; rfl⟩
 
 /-- An assignment of an rvalue of the fragment (with moves) to a whole local of the
 same kind: no UB, the frame invariant with the init ops of the statement, and a
@@ -81,9 +109,14 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       (fun _ _ h => h)
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
-  | .Uninit _, hst => cases hst
+  | .Uninit p, _ =>
+    have hc : c.run (bd.stmtOps (.Uninit p)) = c := run_usesOnly c _ (usesOnly_place p)
+    unfold Safe; rw [run_uninit, hc]; exact ⟨f.cells, hinv⟩
+  | .Mention p, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨hrun, hc, hi⟩ := run_noop env hinv p hst.1 hst.2
+    unfold Safe; rw [hrun, hc, hi]; exact ⟨f.cells, hinv⟩
   | .Bounds _ _, hst => cases hst
-  | .Mention _, hst => cases hst
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     have hc : c.run (bd.stmtOps (.Print ops)) = c := run_usesOnly c _ (usesOnly_flatMap _)

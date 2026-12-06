@@ -104,3 +104,5 @@ Weft.Safety.runAll_safe
 Weft.Safety.start_inv
 Weft.Safety.mainProg_safe
 Weft.Safety.runMain_safe
+Weft.Safety.run_uninit
+Weft.Safety.run_mention
