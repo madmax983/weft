@@ -93,15 +93,15 @@ theorem stmtsInit_all (blk : Block) :
   rw [List.take_of_length_le (by simp)]
 
 /-- A kind that a `Switch` can read: an integer or a bool. -/
-def keyKind : Option SKind → Bool
+def keyKind : Option VTy → Bool
   | some .int | some .bool => true
   | _ => false
 
-theorem keyKind_some {k : Option SKind} (h : keyKind k = true) :
-    ∃ k', k = some k' ∧ k' ≠ .unit := by
+theorem keyKind_some {k : Option VTy} (h : keyKind k = true) :
+    ∃ k', k = some k' ∧ (k' = .int ∨ k' = .bool) := by
   match k, h with
-  | some .int, _ => exact ⟨_, rfl, by decide⟩
-  | some .bool, _ => exact ⟨_, rfl, by decide⟩
+  | some .int, _ => exact ⟨_, rfl, Or.inl rfl⟩
+  | some .bool, _ => exact ⟨_, rfl, Or.inr rfl⟩
 
 /-- A terminator of the fragment in init state `i`: a `Goto`, or a `Switch` on a copy
 of a whole scalar local with a value. -/
@@ -290,8 +290,11 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       refine safe_bind _ _ s _ _ (opKind_safe hinv on k hk) ?_
       rintro v s1 ⟨hs1, hv⟩
       rw [hs1]
-      obtain ⟨key, hkey⟩ := run_switchKey_scalar v s (scalar_of_valOk hv) (by
-        rintro rfl; cases k <;> simp_all [ValOk])
+      have hsc : Scalar v ∧ v ≠ .unit := by
+        rcases hku with rfl | rfl
+        · obtain ⟨_, rfl⟩ := valOk_int.mp hv; exact ⟨trivial, by simp⟩
+        · obtain ⟨_, rfl⟩ := valOk_bool.mp hv; exact ⟨trivial, by simp⟩
+      obtain ⟨key, hkey⟩ := run_switchKey_scalar v s hsc.1 hsc.2
       refine safe_bind _ _ s _ (fun x s' => s' = s ∧ x = key) (by unfold Safe; rw [hkey]; simp) ?_
       rintro key' s2 ⟨hs2, rfl⟩
       rw [hs2]

@@ -17,7 +17,7 @@ def _root_.Weft.IR.BinOp.arith : BinOp → Bool
   | _ => false
 
 /-- The kind of an operand of the fragment in init state `i`. -/
-def opKind (tys : Tys) (bd : Body) (i : Cells) : Operand → Option SKind
+def opKind (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
   | .Copy p => if p.proj.isEmpty && i.has p.local then kindOf tys bd p.local else none
   | .Const (.Int _ _) => some .int
   | .Const (.Bool _) => some .bool
@@ -27,12 +27,12 @@ def opKind (tys : Tys) (bd : Body) (i : Cells) : Operand → Option SKind
 /-- The kind of the value of operator `op` on two values of kind `kx`: an
 arithmetic operator on integers gives an integer, a comparison of two integers or
 two bools gives a bool. -/
-def binKind (op : BinOp) (kx : SKind) : Option SKind :=
+def binKind (op : BinOp) (kx : VTy) : Option VTy :=
   if op.arith then (if kx = .int then some .int else none)
-  else (if kx = .unit then none else some .bool)
+  else (if kx = .int ∨ kx = .bool then some .bool else none)
 
 /-- The kind of an rvalue of the fragment in init state `i`. -/
-def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option SKind
+def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
   | .Use o => opKind tys bd i o
   | .Unary .Neg _ o => if opKind tys bd i o = some .int then some .int else none
   | .Unary .Not _ o => if opKind tys bd i o = some .bool then some .bool else none
@@ -43,7 +43,7 @@ def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option SKind
   | _ => none
 
 theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (o : Operand) (k : SKind)
+    (hinv : FrameInv tys bd s f c i) (o : Operand) (k : VTy)
     (h : opKind tys bd i o = some k) :
     Safe (readOperand o) s fun v s' => s' = s ∧ ValOk k v := by
   match o, h with
@@ -72,28 +72,25 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
 
 /-- An operator on two values of kind `k`: no UB, and a value of the kind that
 `rvKind` gives. -/
-theorem binary_kind (op : BinOp) (t : Option IntTy) (kx : SKind) (a b : Val) (s : State)
-    (ha : ValOk kx a) (hb : ValOk kx b) (k : SKind)
+theorem binary_kind (op : BinOp) (t : Option IntTy) (kx : VTy) (a b : Val) (s : State)
+    (ha : ValOk kx a) (hb : ValOk kx b) (k : VTy)
     (hk : binKind op kx = some k) :
     Safe (binary op t a b) s fun v s' => s' = s ∧ ValOk k v := by
   unfold binKind at hk
-  cases kx with
-  | unit => cases op <;> simp [BinOp.arith] at hk
-  | bool =>
-    cases a <;> simp [ValOk] at ha
-    cases b <;> simp [ValOk] at hb
+  have ck : ∀ i, Safe (checkInt t i) s fun v s' => s' = s ∧ ValOk .int v := fun i =>
+    safe_mono _ s _ _ (checkInt_safe t i s) fun _ _ ⟨h1, h2⟩ => ⟨h1, by rw [h2]; trivial⟩
+  by_cases hkb : kx = .bool
+  · subst hkb
+    obtain ⟨x, rfl⟩ := valOk_bool.mp ha
+    obtain ⟨y, rfl⟩ := valOk_bool.mp hb
     cases op <;> simp [BinOp.arith] at hk <;> subst hk
     all_goals first
       | exact (safe_congr _ (pure _) s _ rfl).mpr (safe_pure _ s _ ⟨rfl, trivial⟩)
       | exact trivial
-  | int =>
-    cases a <;> simp [ValOk] at ha
-    cases b <;> simp [ValOk] at hb
-    rename_i x y
-    have ck : ∀ i, Safe (checkInt t i) s fun v s' => s' = s ∧ ValOk .int v := fun i => by
-      have := checkInt_safe t i s
-      unfold Safe at *
-      split at this <;> simp_all [ValOk]
+  by_cases hki : kx = .int
+  · subst hki
+    obtain ⟨x, rfl⟩ := valOk_int.mp ha
+    obtain ⟨y, rfl⟩ := valOk_int.mp hb
     cases op <;> simp [BinOp.arith] at hk <;> subst hk
     all_goals first
       | exact (safe_congr _ (checkInt t _) s _ rfl).mpr (ck _)
@@ -109,11 +106,12 @@ theorem binary_kind (op : BinOp) (t : Option IntTy) (kx : SKind) (a b : Val) (s 
       split
       · exact safe_fault _ _ _
       · exact ck _
+  · split at hk <;> simp_all
 
 /-- An rvalue of the fragment has no UB, keeps the state and gives a value of its
 kind. -/
 theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
-    {c i : Cells} (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : SKind)
+    {c i : Cells} (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : VTy)
     (h : rvKind tys bd i rv = some k) :
     Safe (evalRvalue env rv) s fun v s' => s' = s ∧ ValOk k v := by
   match rv, h with
@@ -150,12 +148,10 @@ theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       refine safe_bind _ _ s _ _ (opKind_safe hinv o .int ho') ?_
       rintro a s1 ⟨hs1, ha⟩
       rw [hs1]
-      cases a <;> simp [ValOk] at ha
-      rename_i x
+      obtain ⟨x, rfl⟩ := valOk_int.mp ha
       refine (safe_congr _ (checkInt t (-x)) s _ rfl).mpr ?_
-      have := checkInt_safe t (-x) s
-      unfold Safe at *
-      split at this <;> simp_all [ValOk]
+      exact safe_mono _ s _ _ (checkInt_safe t (-x) s) fun _ _ ⟨h1, h2⟩ =>
+        ⟨h1, by rw [h2]; trivial⟩
     · cases h
   | .Unary .Not t o, h =>
     simp only [rvKind] at h
@@ -170,7 +166,7 @@ theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       refine safe_bind _ _ s _ _ (opKind_safe hinv o .bool ho') ?_
       rintro a s1 ⟨hs1, ha⟩
       rw [hs1]
-      cases a <;> simp [ValOk] at ha
+      obtain ⟨x, rfl⟩ := valOk_bool.mp ha
       exact ⟨rfl, trivial⟩
     · cases h
   | .Ref _, h => cases h

@@ -2,7 +2,7 @@
 The cells of a frame (Track M, stage M5): the runs of `Live` and `Dead` on a plain
 local.
 -/
-import Weft.Safety.Term
+import Weft.Safety.VTy
 
 namespace Weft.Safety
 
@@ -51,15 +51,6 @@ end Weft.Safety
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
-
-/-- A scalar or no value: `dropVal` frees nothing. -/
-def Flat (v : Val) : Prop := Scalar v ∨ v = .moved
-
-theorem run_dropVal_flat (v : Val) (s : State) (hv : Flat v) :
-    StateT.run (ExceptT.run (dropVal v)) s = (.ok (), s) := by
-  rcases hv with hv | rfl
-  · cases v <;> simp_all [Scalar] <;> rfl
-  · rfl
 
 /-- The state after `free a`. -/
 def freeState (s : State) (a : Addr) : State := { s with heap := s.heap.set! a none }

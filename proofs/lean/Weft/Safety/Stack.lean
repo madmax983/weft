@@ -44,7 +44,7 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
 invariant, and `l` has a value after it. -/
 theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
-    (k : SKind) (hk : kindOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hsz : l < i.size) :
+    (k : VTy) (hk : kindOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hsz : l < i.size) :
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
@@ -55,7 +55,7 @@ theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' r hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨r, by simp, Or.inl (scalar_of_valOk hr)⟩
+    · subst he; exact ⟨r, by simp, flat_of_valOk hr (kindOf_depth hk)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl'
     rw [has_setOps i l l' hsz] at hl'
@@ -435,7 +435,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hax : a < s.heap.size := addr_lt hinv ha
     rw [heap_storeCell s a x _ hax] at hw
     by_cases e : a = x
-    · simp only [e, ↓reduceIte, Option.some.injEq] at hw; subst hw; exact Or.inr rfl
+    · simp only [e, ↓reduceIte, Option.some.injEq] at hw; subst hw; exact flat_moved
     · simp only [e, ↓reduceIte] at hw
       obtain ⟨-, w', hw', hf'⟩ := hinv.live j x hj
       rw [hw'] at hw; cases hw; exact hf'

@@ -22,6 +22,7 @@ import Weft.Examples.FactsOf
 import Weft.Safety.Triple
 import Weft.Safety.Place
 import Weft.Safety.Term
+import Weft.Safety.VTy
 import Weft.Safety.Frame
 import Weft.Safety.Inv
 import Weft.Safety.Rv

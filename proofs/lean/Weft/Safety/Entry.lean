@@ -373,11 +373,11 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
   have hP := slotInv_args (s0 := s1) (n := cb.locals.size) (Q := ArgQ tys cb) _
     (fun x hx => by
       obtain ⟨k, hk, hv⟩ := hty x hx
-      exact ⟨Or.inl (scalar_of_valOk hv), Or.inr ⟨k, hk, hv⟩⟩) _
+      exact ⟨flat_of_valOk hv (kindOf_depth hk), Or.inr ⟨k, hk, hv⟩⟩) _
     (slotInv_init s1 _ _ (by rw [hh1, hk1]; exact hks))
   have hsz : (argCells cb vs s1).1.size = cb.locals.size := argCells_size cb vs s1
   have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
-    (Or.inr rfl) (Or.inl rfl)
+    flat_moved (Or.inl rfl)
   have hSh : S.heap = (allocState (argCells cb vs s1).2 .moved).heap := rfl
   have hSk : S.kept = (allocState (argCells cb vs s1).2 .moved).kept := rfl
   have hGc : G.cells = (argCells cb vs s1).1.set! cb.ret (some (argCells cb vs s1).2.heap.size) := rfl
