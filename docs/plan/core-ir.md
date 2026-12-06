@@ -12971,32 +12971,32 @@ rules of the model and lose a fact of the checker, and the validation finds each
 
 What the validation does not show (open):
 
-- **W0302 and W0502.** `use_after_move` of an affine value or of a `once` closure. The
-  mirror has no affine values and no closure values: only linear slots and the
-  continuation. A validation needs a model of `once` values (B2 closure values, or a
-  `Linear` record of `lifecycle` for each affine value).
-- **W0503.** `live_across_multi` reads `live_out` (a backward liveness of uses), and
-  the mirror checks the linear state and `k` at a copy. For a linear value, `live_out`
-  and `live_linear` differ (a moved value with a later use is a W0302, a live value with
-  no later use is a W0601). For the continuation, `live_out(k)` at a copy with `k` moved
-  gives a W0501 later, but maybe at a node that is not in the body (a copy node). Not
-  started.
+- **W0302 and W0502 on the model.** `use_after_move` of an affine value or of a `once`
+  closure. The mirror has no affine values and no closure values: only linear slots
+  and the continuation. The certificate now checks these codes on the facts (see
+  "W0302, W0502 and W0503 in the effects certificate as built" below), but no model
+  run stands behind them. A proof on the model needs a model of `once` values (B2
+  closure values, or a `Linear` record of `lifecycle` for each affine value).
+- **W0503 on the model.** `live_across_multi` reads `live_out` (a backward liveness
+  of uses), and the mirror checks the linear state and `k` at a copy. For a linear
+  value, `live_out` and `live_linear` differ (a moved value with a later use is a
+  W0302, a live value with no later use is a W0601). For the continuation,
+  `live_out(k)` at a copy with `k` moved gives a W0501 later, but maybe at a node
+  that is not in the body (a copy node). The certificate checks W0503 on the facts
+  (below); a proof on the model is not started.
 - **The facts against the IR**, as for the borrowing mirror.
 - **What the theorem is about.** The theorem is about `comp.facts`, the facts of the
   component before the prune step (`factgen::prune`). The checker reports on the
   pruned facts. `weft_check::proof::one` checks that the prune step gives the facts
   that the checker saw, and `prune.rs` carries the result across; that step is not
   verified. Closed by "Glue inputs as built" below (`eff_same_verdict`).
-- **The certificate counts errors that it does not validate.** The effects certificate
-  of a body also stands for W0302, W0502 and W0503 (`effects_errors`), but the
-  validation shows only W0601, W0602 and W0501 (for a continuation). A body with only
-  a W0302, W0502 or W0503 error that the mirror does not see is "proved" for those
-  codes on the model alone.
 - **Trusted inputs.** `flows::mirror` (in `weft-check`) makes the facts mirror from
   `FnFacts`; it is not verified (the analyses of the checker use the same mirror, so
   the theorem is about the facts that the checker decides on). `r.cont` (the
   continuations, from `VarInfo.kind`) is not checked: a continuation that `r.cont`
-  leaves out has no W0501 check on its mirror chain. `cover` (the nodes of the
+  leaves out has no W0501 check on its mirror chain. `eff_moves` (below) checks
+  `use_after_move` of each variable on the facts, so such a continuation still has
+  no W0501 error in a proved body, but the model says nothing about it. `cover` (the nodes of the
   islands) is not checked. The refinement of a body maps each node of its island
   (`eff_refinement` and `embed::refinement` give each node of the list its chain or
   its mirror node), so each node is in the refinement of its body or in `eff_rest`;
@@ -13042,8 +13042,9 @@ theorems of the validators.
   and a use). `glue::ir_same_verdict(before, after)` compares the two results and
   ensures `spec_ir_same`. The facts after the prune step get their own gen sets and
   their own `gens_exact` check. For the effects, `glue::eff_same_verdict` compares, for
-  each variable, if `linear_violations` and `moves_violations` (exact postconditions)
-  find an `unconsumed`, `overwritten`, `abort_unhandled` or `use_after_move` fact, on
+  each variable, if `linear_violations`, `moves_violations` and `multi_violations`
+  (exact postconditions) find an `unconsumed`, `overwritten`, `abort_unhandled`,
+  `use_after_move` or `live_across_multi` fact, on
   the facts mirrors before and after the prune step (`spec_eff_same`). If a check
   fails, each body of the component is a disagreement ("the W0301 verdict of the spec
   differs before and after the prune step", and the same for the effects).
@@ -13055,21 +13056,23 @@ theorems of the validators.
   after the prune step: with `gens_exact` on them and `spec_ir_same`, the facts that the
   checker reports on have no W0301 error of the spec on their own input relations.
   `thm_glue_effects_all` and `thm_glue_effects_pruned` give the same for `unconsumed`,
-  `overwritten` and `abort_unhandled` of each variable, and `use_after_move` of each
-  variable that each map marks as a continuation. Vacuity guards:
+  `overwritten`, `abort_unhandled`, `use_after_move` and `live_across_multi` of each
+  variable (W0601, W0602, W0302, W0501, W0502, W0503), with `eff_moves` on each body. Vacuity guards:
   `ex_gens_exact_not_vacuous` (on `let a; let r = &a; end a; read r`, the spec error
   holds at the read, and facts with no gen fact at the end fail `spec_gens_exact`),
   `ex_cover_not_vacuous` and `ex_same_not_vacuous`.
 
-Corpus: the coverage does not change (borrowing 4618, effects 5207, both 4427 of 5610
-bodies, 2128 of 3158 functions; 0 disagreements); no body is outside for a new reason.
+Corpus: the coverage does not change (after the merge with W0302, W0502 and W0503 in
+the effects certificate: borrowing 4635, effects 5159, both 4399 of 5627 bodies, 2095 of
+3167 functions, the same as on `main`; 0 disagreements); no body is outside for a new
+reason.
 New test `the_glue_inputs_pass_their_checks_on_the_corpus` (`tests/embed.rs`): each
-of the 3048 components passes the three checks; four mutations make a check fail each
+of the 3057 components passes the three checks; four mutations make a check fail each
 time (1326 dropped gen facts, 874 added gen facts, 464 components whose W0301 errors
-the facts after the prune step lose, 188 components whose effects errors they lose).
+the facts after the prune step lose, 191 components whose effects errors they lose).
 
-Counts: weft-verified 641 verified (was 606; `glue` adds 35), link 1281 verified (was
-1235; `glue` 35, `glue_link` 11). Mutations `gs1` to `gs9`, each caught (four only by
+Counts: weft-verified 645 verified (was 610; `glue` adds 35), link 1290 verified (was
+1244; `glue` 35, `glue_link` 11). Mutations `gs1` to `gs9`, each caught (four only by
 the link). The check of the gen sets and of the prune step adds about 3 s to the 95 s of
 `tests/proof_coverage.rs`.
 
@@ -13085,10 +13088,75 @@ What stays open:
 - **One body after the prune step.** The prune step merges and renumbers nodes, so a
   claim for one body on the facts after the prune step needs a map of the nodes. The
   theorems after the prune step need each body of the component.
-- **`r.cont`.** The continuations of the effects maps come from `VarInfo.kind` and are
-  not checked. `thm_glue_effects_pruned` gives W0501 for the variables that each map
-  marks.
 - **The facts against the IR, W0302, W0502, W0503**: as above.
+
+W0302, W0502 and W0503 in the effects certificate as built (track P, 2026-12-06). The
+effects certificate (`weft_check::proof`, `Cert::Effects`) stands for W0302, W0501,
+W0502, W0503, W0601 and W0602. Before this stage, the validation showed W0601, W0602
+and W0501 (for a continuation) only. A body with a W0302, W0502 or W0503 error that the
+mirror does not see was "proved". In the corpus, 61 bodies (in 27 programs) that the
+checker rejects passed `eff_check`, `eff_refines` and `eff_rest`, and were "proved":
+their errors are W0302, W0502 or W0503 at a node of the body.
+
+A proof on the model is not possible with the parts that exist (see the open items
+above). So the certificate checks these codes directly on the facts, as `eff_rest` does
+for the nodes in no body:
+
+- **The check.** `weft_verified::eff_refine::moves_multi(f)` computes the pairs of
+  `use_after_move` and `live_across_multi` with `moves_violations` and
+  `multi_violations` (exact postconditions: `spec_moves_multi`).
+  `eff_moves(f, m, r)` gives `spec_eff_moves(f, r)` exactly: no `use_after_move`
+  (W0302, W0501, W0502) and no `live_across_multi` (W0503), for each variable, at
+  each node that the map `r` of the body maps. `eff_rest` now also checks
+  `live_across_multi` at the nodes in no body (`spec_rest_ok`).
+- **The theorem (`proofs/link/src/eff_refine_link.rs`).** `thm_eff_moves_sound`: with
+  `spec_eff_moves` and `spec_eff_rest`, no node of the body and no node in no body has
+  `use_after_move` or `live_across_multi` on the facts. `thm_glue_effects` requires
+  `spec_eff_moves` now, and its conclusion has all six codes. The vacuity guard
+  `ex_eff_moves_not_vacuous` shows three nodes in a line: the body of node 1 passes,
+  the body of node 2 (a use after move) and the body of node 0 (a `once` value live
+  across `multi`) do not. For W0302, W0502 and W0503 the theorem is the absence of the
+  spec relations on the facts of the checker, not a proof on the model: the checker
+  computes the same relations with the same verified analyses.
+- **The certificate.** `weft_check::proof` runs `eff_moves` on each body whose mirror
+  passes `eff_check`, `eff_refines` and `eff_rest`, with the map of `eff_refines`. If
+  it fails, the body is "rejected" when the checker reports an effects error at a node
+  of the body (also on the pruned facts), else a disagreement (new reason
+  `EFF_MOVES_FAILS`).
+
+Coverage. Before: borrowing 4618, effects 5207, both 4427 bodies, 2128 of 3158
+functions. After: borrowing 4618, effects 5145, both 4385 bodies, 2089 of 3158
+functions; 0 disagreements. Each of the 62 bodies that are no longer proved for the
+effects rules has an error of the checker with a `//~` marker in its program, so no
+error was missed: the old count was wrong for them. 61 are "rejected" by `eff_moves`:
+`04b_linear_bad` `twice`; `110_capture_by_value` `capture_into_taken`, `nested`,
+`never_called`; `111_late_capture` `late_once`; `115_joined_fn_values` `once_second`;
+`117_late_nested` `nested_once`; `125_multi_values` `argument_into_immovable`,
+`boxed_immovable`, `immovable`, `reference_into_immovable`, `resource`,
+`shared_closure`; `127_place_statements` `if_tail_moves`, `loop_tail_moves`;
+`14_tasks` `once_closure`; `150_frame_tails` `multi_clause_keeps_both`,
+`multi_statement`, `multi_tail_block`, `multi_tail_place`, `scope_immovable`,
+`scope_nested_block`, `scope_use_after_move`; `189_indirect_pass_on`
+`caller_multi_pass_on`, `multi_pass_on`; `192_clause_scope_tasks` `once_twice`;
+`193_value_runs_once_value` `twice_in_g` (bodies 0 and 1), `twice_in_loop`,
+`twice_through_field`, `twice_through_g`, `twice_through_item`; `194_task_runs`
+`once_spawned_twice` (bodies 0 and 1), `serve_once`; `197_fn_values_across_ops`
+`op_once`; `200_copy_steps` `once_twice`; `201_once_spared` `once_in_multi`,
+`once_run_after_m`; `203_clause_value_rows` `once_after` (body 3);
+`208_task_runs_again` `once_twice` (bodies 0 and 2); `223_code_task_frame`
+`twice_once_bad`; `23_fip_more` `twice_used`; `31_body_locals` `clause_move_twice`;
+`33_rc_deps` `receiver_moved`; `63_suspension` `once_to_holding_callee`;
+`71_closure_modes` `given_to_twice`, `nested_once`, `once_local_twice`,
+`once_pushed_then_called`, `once_to_twice`, `returned_uniq`, `uniq_across_multi`,
+`uniq_in_field`, `uniq_in_option`, `uniq_in_tuple`; `74_uniq_flow` `walk_scalars`,
+`walk_uniq`; `78_closure_returns` `kept_twice`, `passed_twice`. One body
+(`125_multi_values` `resource_temporary`, W0503 at a node in no island) is "outside"
+for `EFF_REST_FAILS`. 42 of the 62 bodies had the borrowing proof, so the count of
+bodies with both proofs drops by 42. `tests/eff_embed.rs`: 0 bodies are "rejected by
+the checker only" (was 61), and the test now requires 0. Test
+`a_use_after_move_or_a_value_live_across_multi_is_not_proved` (programs 23, 193 and 125,
+with clean twins). Counts: weft-verified 610 verified (was 606), link 1244 (was 1235).
+Mutations `ew1` to `ew6` (link `mutations/run.sh`; 171 in all).
 
 ## 7. Estimates and risks
 

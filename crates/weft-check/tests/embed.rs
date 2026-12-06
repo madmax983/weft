@@ -1720,7 +1720,7 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
     );
     assert!(dropped.0 >= 1326 && added.0 >= 874, "too few gen mutations");
     assert!(
-        pruned_ir.0 >= 464 && pruned_eff.0 >= 188,
+        pruned_ir.0 >= 464 && pruned_eff.0 >= 191,
         "too few prune mutations"
     );
 }

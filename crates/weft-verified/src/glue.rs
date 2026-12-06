@@ -985,13 +985,20 @@ pub open spec fn spec_uam_any(f: &FlowFacts, v: int) -> bool {
     exists|n: int| #[trigger] crate::flows_moves::spec_use_after_move(f, v, n)
 }
 
+/// The facts `f` have a `live_across_multi` fact of `v` at some node.
+pub open spec fn spec_lam_any(f: &FlowFacts, v: int) -> bool {
+    exists|n: int| #[trigger] crate::flows_multi::spec_live_across_multi(f, v, n)
+}
+
 /// The facts `a` and `b` have an `unconsumed`, `overwritten`,
-/// `abort_unhandled` and `use_after_move` fact of the same variables.
+/// `abort_unhandled`, `use_after_move` and `live_across_multi` fact of the
+/// same variables.
 pub open spec fn spec_eff_same(a: &FlowFacts, b: &FlowFacts) -> bool {
     &&& forall|v: int| #![trigger spec_unc_any(a, v)] #![trigger spec_unc_any(b, v)] spec_unc_any(a, v) == spec_unc_any(b, v)
     &&& forall|v: int| #![trigger spec_ovw_any(a, v)] #![trigger spec_ovw_any(b, v)] spec_ovw_any(a, v) == spec_ovw_any(b, v)
     &&& forall|v: int| #![trigger spec_abt_any(a, v)] #![trigger spec_abt_any(b, v)] spec_abt_any(a, v) == spec_abt_any(b, v)
     &&& forall|v: int| #![trigger spec_uam_any(a, v)] #![trigger spec_uam_any(b, v)] spec_uam_any(a, v) == spec_uam_any(b, v)
+    &&& forall|v: int| #![trigger spec_lam_any(a, v)] #![trigger spec_lam_any(b, v)] spec_lam_any(a, v) == spec_lam_any(b, v)
 }
 
 /// The list `r` has a pair `(v, _)`.
@@ -1021,8 +1028,8 @@ fn same_firsts(x: &[(usize, usize)], y: &[(usize, usize)]) -> (ok: bool)
 /// The check of the prune step for the effects rules.
 ///
 /// True only when the facts mirrors `a` (before the prune step) and `b`
-/// (after it) have an `unconsumed`, `overwritten`, `abort_unhandled` and
-/// `use_after_move` fact of the same variables.
+/// (after it) have an `unconsumed`, `overwritten`, `abort_unhandled`,
+/// `use_after_move` and `live_across_multi` fact of the same variables.
 pub fn eff_same_verdict(a: &FlowFacts, b: &FlowFacts) -> (ok: bool)
     requires
         crate::flows::spec_flow_wf(a),
@@ -1038,7 +1045,10 @@ pub fn eff_same_verdict(a: &FlowFacts, b: &FlowFacts) -> (ok: bool)
     let ovw = same_firsts(la.overwritten.as_slice(), lb.overwritten.as_slice());
     let abt = same_firsts(la.abort_unhandled.as_slice(), lb.abort_unhandled.as_slice());
     let uam = same_firsts(ma.use_after_move.as_slice(), mb.use_after_move.as_slice());
-    let ok = unc && ovw && abt && uam;
+    let xa = crate::flows_multi::multi_violations(a);
+    let xb = crate::flows_multi::multi_violations(b);
+    let lam = same_firsts(xa.as_slice(), xb.as_slice());
+    let ok = unc && ovw && abt && uam && lam;
     proof {
         if ok {
             assert forall|v: int| #![trigger spec_unc_any(a, v)] #![trigger spec_unc_any(b, v)] spec_unc_any(a, v) == spec_unc_any(b, v) by {
@@ -1111,6 +1121,24 @@ pub fn eff_same_verdict(a: &FlowFacts, b: &FlowFacts) -> (ok: bool)
                     assert(spec_first_in(ma.use_after_move@, v));
                     let p = choose|p: int| #[trigger] crate::flows::spec_has(ma.use_after_move@, v, p);
                     assert(crate::flows_moves::spec_use_after_move(a, v, p));
+                }
+            }
+            assert forall|v: int| #![trigger spec_lam_any(a, v)] #![trigger spec_lam_any(b, v)] spec_lam_any(a, v) == spec_lam_any(b, v) by {
+                if spec_lam_any(a, v) {
+                    let n = choose|n: int| #[trigger] crate::flows_multi::spec_live_across_multi(a, v, n);
+                    assert(crate::flows::spec_has(xa@, v, n));
+                    assert(spec_first_in(xa@, v));
+                    assert(spec_first_in(xb@, v));
+                    let p = choose|p: int| #[trigger] crate::flows::spec_has(xb@, v, p);
+                    assert(crate::flows_multi::spec_live_across_multi(b, v, p));
+                }
+                if spec_lam_any(b, v) {
+                    let n = choose|n: int| #[trigger] crate::flows_multi::spec_live_across_multi(b, v, n);
+                    assert(crate::flows::spec_has(xb@, v, n));
+                    assert(spec_first_in(xb@, v));
+                    assert(spec_first_in(xa@, v));
+                    let p = choose|p: int| #[trigger] crate::flows::spec_has(xa@, v, p);
+                    assert(crate::flows_multi::spec_live_across_multi(a, v, p));
                 }
             }
         }

@@ -26,22 +26,27 @@ use weft_sema::Options;
 /// of a capture. Chains of children, elements of a collection, copies that
 /// the mirror does not follow and a choice of borrows of a result brought
 /// in 29 more (`docs/plan/core-ir.md` 6).
-const BORROWING_BODIES: usize = 4618;
+const BORROWING_BODIES: usize = 4635;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
 /// 121) from "proved" to "rejected": the type pass rejects them. The check
 /// of the nodes in no mirror (`eff_rest`) moved 12 bodies (programs 81 and
 /// 226) to "outside": the checker has an effects error at a node in no
-/// mirror, so the mirror was no proof of them.
-const EFFECTS_BODIES: usize = 5207;
+/// mirror, so the mirror was no proof of them. The direct check of W0302,
+/// W0502 and W0503 on the facts (`eff_moves`, and `live_across_multi` in
+/// `eff_rest`) moved 61 bodies to "rejected" and one body (`resource_temporary`
+/// of program 125) to "outside": the checker rejects each of them with one
+/// of these codes, and the mirror does not see these codes. So the old count
+/// was wrong for them.
+const EFFECTS_BODIES: usize = 5159;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4427;
+const PROVED_BODIES: usize = 4399;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2128;
+const PROVED_FUNCTIONS: usize = 2095;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -346,4 +351,52 @@ fn a_continuation_closure_through_a_value_keeps_its_maker_out() {
     let c = check_source("t.wf", alone, Options::from_markers(alone));
     assert!(c.refused(), "{:?}", c.diags);
     assert!(coverage(&c).functions.is_empty());
+}
+
+/// The source of the corpus program `name`.
+fn corpus_program(name: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::read_to_string(root.join("tests/programs").join(name)).expect("the program is readable")
+}
+
+/// The mirror has no affine values and no closure values, and it does not
+/// compute `live_out`. So the effects certificate checks W0302, W0502 and
+/// W0503 directly on the facts (`eff_moves`, and `eff_rest` for the nodes
+/// in no body). A body with only such an error is rejected, not proved. Its
+/// clean twin is proved.
+#[test]
+fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
+    use weft_check::proof::{Unproved, EFF_MOVES_FAILS, EFF_REST_FAILS};
+    let rejected = |src: &str, f: &str| {
+        let p = fn_proof(src, f);
+        assert!(
+            p.bodies
+                .iter()
+                .any(|b| b.effects == Err(Unproved::Rejected(EFF_MOVES_FAILS.into()))),
+            "`{f}`: {p:?}"
+        );
+    };
+    let proved = |src: &str, f: &str| {
+        let p = fn_proof(src, f);
+        assert_eq!(p.proved_by(Cert::Effects), p.bodies.len(), "`{f}`: {p:?}");
+    };
+    // W0302: an affine value used after a move.
+    let src = corpus_program("23_fip_more.wf");
+    rejected(&src, "twice_used");
+    proved(&src, "twice");
+    // W0502: a `once` closure called twice.
+    let src = corpus_program("193_value_runs_once_value.wf");
+    rejected(&src, "twice_through_g");
+    proved(&src, "once_through_g");
+    // W0503: a `!Move` value live across a `multi` operation, at a node of
+    // the body and at a node in no body.
+    let src = corpus_program("125_multi_values.wf");
+    rejected(&src, "immovable");
+    proved(&src, "immovable_after");
+    let p = fn_proof(&src, "resource_temporary");
+    assert_eq!(
+        p.bodies[0].effects,
+        Err(Unproved::Outside(EFF_REST_FAILS.into())),
+        "{p:?}"
+    );
 }

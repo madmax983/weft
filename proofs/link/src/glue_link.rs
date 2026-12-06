@@ -22,8 +22,8 @@
 //!   facts after the prune step, the facts that the checker reports on have
 //!   no W0301 error of the spec.
 //! * `thm_glue_effects_all` and `thm_glue_effects_pruned`: the same for
-//!   W0601, W0602 and (for a continuation) W0501, with `eff_cover`,
-//!   `eff_rest` and `eff_same_verdict`.
+//!   W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves`,
+//!   `eff_cover`, `eff_rest` and `eff_same_verdict`.
 //! * The vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`
 //!   and `ex_same_not_vacuous`.
 
@@ -31,13 +31,14 @@ use vstd::prelude::*;
 use crate::dataflow::{spec_closed, spec_edge, spec_in_lfp};
 use crate::eff_embed::{spec_eff_ok, VProg};
 use crate::eff_refine::{
-    spec_cont, spec_covered as spec_eff_covered, spec_eff_mapped, spec_eff_refines, spec_eff_rest,
-    spec_rest_ok, EffRefinement,
+    spec_covered as spec_eff_covered, spec_eff_mapped, spec_eff_moves, spec_eff_refines, spec_eff_rest,
+    spec_moves_ok, spec_rest_ok, EffRefinement,
 };
 use crate::eff_refine_link::thm_eff_refines_sound;
 use crate::flows::FlowFacts;
 use crate::flows_linear::{spec_abort_unhandled, spec_overwritten, spec_unconsumed};
 use crate::flows_moves::spec_use_after_move;
+use crate::flows_multi::spec_live_across_multi;
 use crate::glue::*;
 use crate::ir_embed::{spec_accepts, EmbedBody};
 use crate::ir_refine::{
@@ -145,40 +146,36 @@ pub proof fn thm_glue_w0301_pruned(
 // W0601, W0602, W0501
 // ---------------------------------------------------------------------------
 
-/// Each map of `rs` marks `v` as a continuation.
-pub open spec fn spec_cont_all(rs: Seq<EffRefinement>, v: int) -> bool {
-    forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_cont(rs[k], v)
-}
-
 /// **All bodies of a component (effects).** If the mirror of each body
-/// passes `eff_check` and `eff_refines`, the cover is that of the maps of
-/// the bodies (`eff_cover`), and the component passes `eff_rest`, then no
-/// node has `unconsumed`, `overwritten` or `abort_unhandled`, and no node
-/// has `use_after_move` of a continuation.
+/// passes `eff_check`, `eff_refines` and `eff_moves`, the cover is that of
+/// the maps of the bodies (`eff_cover`), and the component passes
+/// `eff_rest`, then no node has `unconsumed`, `overwritten`,
+/// `abort_unhandled`, `use_after_move` or `live_across_multi`.
 pub proof fn thm_glue_effects_all(f: &FlowFacts, ps: Seq<VProg>, rs: Seq<EffRefinement>, cover: Seq<bool>)
     requires
         ps.len() == rs.len(),
         forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_refines(f, ps[k], rs[k]) && spec_eff_ok(ps[k]),
+        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves(f, rs[k]),
         spec_eff_cover(rs, f.nodes as int, cover),
         spec_eff_rest(f, cover),
     ensures
         forall|v: int, n: int| !#[trigger] spec_unconsumed(f, v, n),
         forall|v: int, n: int| !#[trigger] spec_overwritten(f, v, n),
         forall|v: int, n: int| !#[trigger] spec_abort_unhandled(f, v, n),
-        forall|v: int, n: int| spec_cont_all(rs, v) ==> !#[trigger] spec_use_after_move(f, v, n),
+        forall|v: int, n: int| !#[trigger] spec_use_after_move(f, v, n),
+        forall|v: int, n: int| !#[trigger] spec_live_across_multi(f, v, n),
 {
     assert forall|v: int, n: int|
-        !spec_unconsumed(f, v, n) && !spec_overwritten(f, v, n) && !spec_abort_unhandled(f, v, n) && (spec_cont_all(rs, v)
-            ==> !spec_use_after_move(f, v, n)) by {
+        !spec_unconsumed(f, v, n) && !spec_overwritten(f, v, n) && !spec_abort_unhandled(f, v, n)
+            && !spec_use_after_move(f, v, n) && !spec_live_across_multi(f, v, n) by {
         if spec_eff_covered(cover, n) {
             assert(cover[n]);
             assert(spec_some_eff_maps(rs, n));
             let k = choose|k: int| 0 <= k < rs.len() && #[trigger] spec_eff_mapped(rs[k], n);
             assert(spec_eff_refines(f, ps[k], rs[k]) && spec_eff_ok(ps[k]));
             thm_eff_refines_sound(f, ps[k], rs[k]);
-            if spec_cont_all(rs, v) {
-                assert(spec_cont(rs[k], v));
-            }
+            assert(spec_eff_moves(f, rs[k]));
+            assert(spec_moves_ok(f, v, n));
         } else {
             assert(spec_rest_ok(f, v, n));
         }
@@ -188,8 +185,8 @@ pub proof fn thm_glue_effects_all(f: &FlowFacts, ps: Seq<VProg>, rs: Seq<EffRefi
 /// **The facts that the checker reports on (effects).** With
 /// `thm_glue_effects_all` on the facts mirror `fc` before the prune step
 /// and `eff_same_verdict`, the facts mirror `fp` after it has no
-/// `unconsumed`, `overwritten` or `abort_unhandled`, and no
-/// `use_after_move` of a continuation.
+/// `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or
+/// `live_across_multi`.
 pub proof fn thm_glue_effects_pruned(
     fc: &FlowFacts,
     fp: &FlowFacts,
@@ -200,6 +197,7 @@ pub proof fn thm_glue_effects_pruned(
     requires
         ps.len() == rs.len(),
         forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_refines(fc, ps[k], rs[k]) && spec_eff_ok(ps[k]),
+        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves(fc, rs[k]),
         spec_eff_cover(rs, fc.nodes as int, cover),
         spec_eff_rest(fc, cover),
         spec_eff_same(fc, fp),
@@ -207,12 +205,13 @@ pub proof fn thm_glue_effects_pruned(
         forall|v: int, n: int| !#[trigger] spec_unconsumed(fp, v, n),
         forall|v: int, n: int| !#[trigger] spec_overwritten(fp, v, n),
         forall|v: int, n: int| !#[trigger] spec_abort_unhandled(fp, v, n),
-        forall|v: int, n: int| spec_cont_all(rs, v) ==> !#[trigger] spec_use_after_move(fp, v, n),
+        forall|v: int, n: int| !#[trigger] spec_use_after_move(fp, v, n),
+        forall|v: int, n: int| !#[trigger] spec_live_across_multi(fp, v, n),
 {
     thm_glue_effects_all(fc, ps, rs, cover);
     assert forall|v: int, n: int|
-        !spec_unconsumed(fp, v, n) && !spec_overwritten(fp, v, n) && !spec_abort_unhandled(fp, v, n) && (spec_cont_all(rs, v)
-            ==> !spec_use_after_move(fp, v, n)) by {
+        !spec_unconsumed(fp, v, n) && !spec_overwritten(fp, v, n) && !spec_abort_unhandled(fp, v, n)
+            && !spec_use_after_move(fp, v, n) && !spec_live_across_multi(fp, v, n) by {
         if spec_unconsumed(fp, v, n) {
             assert(spec_unc_any(fp, v));
             assert(spec_unc_any(fc, v));
@@ -225,9 +224,13 @@ pub proof fn thm_glue_effects_pruned(
             assert(spec_abt_any(fp, v));
             assert(spec_abt_any(fc, v));
         }
-        if spec_cont_all(rs, v) && spec_use_after_move(fp, v, n) {
+        if spec_use_after_move(fp, v, n) {
             assert(spec_uam_any(fp, v));
             assert(spec_uam_any(fc, v));
+        }
+        if spec_live_across_multi(fp, v, n) {
+            assert(spec_lam_any(fp, v));
+            assert(spec_lam_any(fc, v));
         }
     }
 }

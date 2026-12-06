@@ -48,6 +48,7 @@ use crate::flows_linear::{
     spec_live_linear, spec_has_on_abort, spec_ends_linear,
 };
 use crate::flows_moves::{spec_use_after_move, spec_moved};
+use crate::flows_multi::spec_live_across_multi;
 use crate::effects::model::{State, is_trace, init, error, final_state, step};
 use crate::eff_link::{embed_eff, thm_eff_sound};
 
@@ -296,6 +297,7 @@ pub proof fn thm_eff_body_sound(f: &FlowFacts, p: VProg, r: EffRefinement, cover
         forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_abort_unhandled(f, v, n),
         forall|v: int, n: int|
             (spec_eff_mapped(r, n) && spec_cont(r, v)) || !spec_covered(cover, n) ==> !#[trigger] spec_use_after_move(f, v, n),
+        forall|v: int, n: int| !spec_covered(cover, n) ==> !#[trigger] spec_live_across_multi(f, v, n),
 {
     thm_eff_refines_sound(f, p, r);
     assert forall|v: int, n: int| !spec_covered(cover, n) implies #[trigger] spec_rest_ok(f, v, n) by {};
@@ -320,32 +322,71 @@ pub proof fn thm_eff_body_sound(f: &FlowFacts, p: VProg, r: EffRefinement, cover
             assert(spec_rest_ok(f, v, n));
         }
     };
+    assert forall|v: int, n: int| !spec_covered(cover, n) implies !#[trigger] spec_live_across_multi(f, v, n) by {
+        assert(spec_rest_ok(f, v, n));
+    };
+}
+
+/// **W0302, W0502 and W0503 on the facts.** The mirror has no affine
+/// values and no closure values, and it does not compute `live_out`. So
+/// the certificate checks `use_after_move` and `live_across_multi`
+/// directly on the facts (`eff_refine::eff_moves`, exact). With
+/// `spec_eff_moves` and `spec_eff_rest`, no node of the body and no node in
+/// no body has one of these errors, for each variable. This is a check of
+/// the spec rules, not a proof on the model.
+pub proof fn thm_eff_moves_sound(f: &FlowFacts, r: EffRefinement, cover: Seq<bool>)
+    requires
+        spec_eff_moves(f, r),
+        spec_eff_rest(f, cover),
+    ensures
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_use_after_move(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_live_across_multi(f, v, n),
+{
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) implies !#[trigger] spec_use_after_move(f, v, n) by {
+        if spec_eff_mapped(r, n) {
+            assert(spec_moves_ok(f, v, n));
+        } else {
+            assert(spec_rest_ok(f, v, n));
+        }
+    };
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) implies !#[trigger] spec_live_across_multi(f, v, n) by {
+        if spec_eff_mapped(r, n) {
+            assert(spec_moves_ok(f, v, n));
+        } else {
+            assert(spec_rest_ok(f, v, n));
+        }
+    };
 }
 
 /// The certificate of the effects rules with the glue validated: if the
-/// mirror passes `eff_check` and `eff_refines`, and the component passes
-/// `eff_rest`, the facts of the checker have no W0601, W0602 or W0501
-/// error at a node of the body or at a node in no body, and no run of the
-/// embedding of the mirror reaches an error state or gets stuck.
+/// mirror passes `eff_check` and `eff_refines`, the body passes `eff_moves`
+/// and the component passes `eff_rest`, the facts of the checker have no
+/// W0601, W0602, W0501, W0302, W0502 or W0503 error at a node of the body
+/// or at a node in no body, and no run of the embedding of the mirror
+/// reaches an error state or gets stuck. The model decides W0601, W0602
+/// and W0501 (for a continuation); `eff_moves` decides W0302, W0502 and
+/// W0503 on the facts.
 pub proof fn thm_glue_effects(f: &FlowFacts, p: VProg, r: EffRefinement, cover: Seq<bool>, tr: Seq<State>)
     requires
         spec_eff_refines(f, p, r),
         spec_eff_ok(p),
         spec_eff_rest(f, cover),
+        spec_eff_moves(f, r),
         is_trace(embed_eff(p), tr),
         tr[0] == init(embed_eff(p)),
     ensures
         forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_unconsumed(f, v, n),
         forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_overwritten(f, v, n),
         forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_abort_unhandled(f, v, n),
-        forall|v: int, n: int|
-            (spec_eff_mapped(r, n) && spec_cont(r, v)) || !spec_covered(cover, n) ==> !#[trigger] spec_use_after_move(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_use_after_move(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_live_across_multi(f, v, n),
         forall|i: int| 0 <= i < tr.len() ==> !#[trigger] error(embed_eff(p), tr[i]),
         forall|i: int|
             #![trigger tr[i]]
             0 <= i < tr.len() ==> final_state(tr[i]) || exists|s2: State| #[trigger] step(embed_eff(p), tr[i], s2),
 {
     thm_eff_body_sound(f, p, r, cover);
+    thm_eff_moves_sound(f, r, cover);
     thm_eff_sound(p, tr);
 }
 
@@ -516,6 +557,187 @@ pub fn ex_eff_refines_not_vacuous() {
         assert(!spec_live_ok(&f, bad, r, 1, 0));
         assert(!spec_eff_node_ok(&f, bad, r, 1));
         assert(!spec_eff_refines(&f, bad, r));
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// The facts of the vacuity guard of `eff_moves`: three nodes in a line
+/// (0, 1, 2). Node 0 is a `multi` node. Variable 0 is affine: node 1 moves
+/// it and node 2 uses it (W0302 at node 2). Variable 1 is a `once` value
+/// that node 1 uses, so it is live out of node 0 (W0503 at node 0).
+fn ex_moves_facts() -> (f: FlowFacts)
+    ensures
+        f.cfg_edge@ == seq![(0usize, 1usize), (1usize, 2usize)],
+        f.uses@ == seq![(0usize, 2usize), (1usize, 1usize)],
+        f.moved_at@ == seq![(0usize, 1usize)],
+        f.once@ == seq![false, true],
+        f.multi_at@ == seq![true, false, false],
+        f.spared_at@.len() == 0,
+        f.performs_at@.len() == 0,
+        f.resumes_at@.len() == 0,
+{
+    let mut cfg_edge: Vec<(usize, usize)> = Vec::new();
+    cfg_edge.push((0, 1));
+    cfg_edge.push((1, 2));
+    let mut uses: Vec<(usize, usize)> = Vec::new();
+    uses.push((0, 2));
+    uses.push((1, 1));
+    let mut moved_at: Vec<(usize, usize)> = Vec::new();
+    moved_at.push((0, 1));
+    let mut once: Vec<bool> = Vec::new();
+    once.push(false);
+    once.push(true);
+    let mut multi_at: Vec<bool> = Vec::new();
+    multi_at.push(true);
+    multi_at.push(false);
+    multi_at.push(false);
+    let mut flags: Vec<bool> = Vec::new();
+    flags.push(false);
+    flags.push(false);
+    let mut nodes3: Vec<bool> = Vec::new();
+    nodes3.push(false);
+    nodes3.push(false);
+    nodes3.push(false);
+    let f = FlowFacts {
+        nodes: 3,
+        vars: 2,
+        tasks: 0,
+        cfg_edge,
+        uses,
+        rebound_at: Vec::new(),
+        moved_at,
+        unset_at: Vec::new(),
+        scope_end: Vec::new(),
+        overwrites: Vec::new(),
+        empty_at: Vec::new(),
+        unwound_at: Vec::new(),
+        rest_linear: Vec::new(),
+        spared_at: Vec::new(),
+        linear: flags.clone(),
+        has_on_abort: flags.clone(),
+        once,
+        immovable: flags,
+        may_abort: nodes3,
+        multi_at,
+        performs_at: Vec::new(),
+        resumes_at: Vec::new(),
+        clause_multi: Vec::new(),
+        body_multi: Vec::new(),
+        spawned_at: Vec::new(),
+        captures: Vec::new(),
+        places: Vec::new(),
+        owner: Vec::new(),
+        points_into: Vec::new(),
+        call_arg: Vec::new(),
+    };
+    f
+}
+
+/// A map whose body is node `at` of three nodes.
+fn ex_moves_map(at: usize) -> (r: EffRefinement)
+    requires
+        at < 3,
+    ensures
+        forall|n: int| #[trigger] spec_eff_mapped(r, n) == (n == at as int),
+{
+    let mut node_of: Vec<Option<EffAt>> = Vec::new();
+    let mut i: usize = 0;
+    while i < 3
+        invariant
+            i <= 3,
+            node_of@.len() == i,
+            forall|n: int| 0 <= n < i ==> (node_of@[n] is Some) == (n == at as int),
+        decreases 3 - i,
+    {
+        if i == at {
+            node_of.push(Some(EffAt { frame: 0, first: 0, len: 1, pre: Vec::new() }));
+        } else {
+            node_of.push(None);
+        }
+        i += 1;
+    }
+    EffRefinement { node_of, frames: Vec::new(), cont: Vec::new() }
+}
+
+/// Vacuity guard of the direct check of W0302, W0502 and W0503
+/// (`spec_eff_moves`): the body of node 1 passes it, the body of node 2
+/// does not (a use after move, W0302), and the body of node 0 does not (a
+/// `once` value live across `multi`, W0503).
+pub fn ex_eff_moves_not_vacuous() {
+    use crate::flows::*;
+    let f = ex_moves_facts();
+    let r0 = ex_moves_map(0);
+    let r1 = ex_moves_map(1);
+    let r2 = ex_moves_map(2);
+    proof {
+        // Only variable 0 has a `moved_at` fact.
+        assert forall|p: int| !#[trigger] spec_moved_at(&f, 1, p) by {
+            if spec_moved_at(&f, 1, p) {
+                let i = choose|i: int| 0 <= i < f.moved_at@.len() && (#[trigger] f.moved_at@[i]).0 as int == 1
+                    && f.moved_at@[i].1 as int == p;
+                assert(f.moved_at@[i] == (0usize, 1usize));
+            }
+        }
+        lemma_no_moved(&f, 1);
+        // Node 1 is not a `multi` node.
+        assert(!crate::flows_multi::spec_multi_at(&f, 1)) by {
+            assert(!spec_flag(f.multi_at@, 1));
+            assert forall|c: int| !#[trigger] spec_has(f.performs_at@, 1, c) by {}
+            assert forall|c: int| !#[trigger] spec_has(f.resumes_at@, 1, c) by {}
+        }
+        // The body of node 1 passes.
+        assert forall|v: int, n: int| spec_eff_mapped(r1, n) implies #[trigger] spec_moves_ok(&f, v, n) by {
+            assert(n == 1);
+            if v != 1 {
+                assert(!spec_uses(&f, v, 1)) by {
+                    if spec_uses(&f, v, 1) {
+                        let i = choose|i: int| 0 <= i < f.uses@.len() && (#[trigger] f.uses@[i]).0 as int == v
+                            && f.uses@[i].1 as int == 1;
+                        assert(i == 0 || i == 1);
+                    }
+                }
+            }
+            assert(!crate::flows_multi::spec_live_across_multi(&f, v, 1));
+        }
+        assert(spec_eff_moves(&f, r1));
+        // W0302 at node 2: node 1 moves variable 0, and node 2 uses it.
+        assert(f.moved_at@[0] == (0usize, 1usize));
+        assert(f.cfg_edge@[1] == (1usize, 2usize));
+        assert(f.uses@[0] == (0usize, 2usize));
+        assert(spec_has(f.moved_at@, 0, 1));
+        assert(spec_cfg_edge(&f, 1, 2));
+        assert(spec_uses(&f, 0, 2));
+        assert forall|s: Set<int>| #[trigger] crate::flows_moves::spec_flow_closed(&f, f.moved_at@, 0, s) implies s.contains(2) by {
+            assert(spec_has(f.moved_at@, 0, 1) && spec_cfg_edge(&f, 1, 2));
+        }
+        assert(crate::flows_moves::spec_moved(&f, 0, 2));
+        assert(crate::flows_moves::spec_use_after_move(&f, 0, 2));
+        assert(spec_eff_mapped(r2, 2));
+        assert(!spec_moves_ok(&f, 0, 2));
+        assert(!spec_eff_moves(&f, r2));
+        // W0503 at node 0: variable 1 is `once`, and node 1 uses it.
+        assert(f.cfg_edge@[0] == (0usize, 1usize));
+        assert(f.uses@[1] == (1usize, 1usize));
+        assert(spec_cfg_edge(&f, 0, 1));
+        assert(spec_uses(&f, 1, 1));
+        assert forall|si: Set<int>, so: Set<int>| #[trigger] crate::flows_multi::spec_live_closed(&f, 1, si, so) implies so.contains(0) by {
+            assert(si.contains(1));
+            assert(spec_cfg_edge(&f, 0, 1) && si.contains(1));
+        }
+        assert(crate::flows_multi::spec_live_out(&f, 1, 0));
+        assert(spec_flag(f.multi_at@, 0));
+        assert(crate::flows_multi::spec_multi_at(&f, 0));
+        assert(spec_flag(f.once@, 1));
+        assert(crate::flows_multi::spec_once_var(&f, 1));
+        assert(!spec_spared_at(&f, 1, 0));
+        assert(crate::flows_multi::spec_lam_once(&f, 1, 0));
+        assert(crate::flows_multi::spec_live_across_multi(&f, 1, 0));
+        assert(spec_eff_mapped(r0, 0));
+        assert(!spec_moves_ok(&f, 1, 0));
+        assert(!spec_eff_moves(&f, r0));
     }
 }
 

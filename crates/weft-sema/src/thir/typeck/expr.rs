@@ -897,6 +897,34 @@ impl Tc<'_> {
         body: &Expr,
         expected: Option<&FnTy>,
     ) -> Val {
+        self.closure_with(ce, params, body, expected, false)
+    }
+
+    /// Checks a closure literal whose result is `()` and returns the closure
+    /// value. The value of the body is a discarded expression statement: the
+    /// builder drops it (W0601 for a linear value, `docs/ir.md` 5.2). A
+    /// `return` in the body gives `()`.
+    pub(super) fn unit_closure(&mut self, ce: &Expr, params: &[ast::Param], body: &Expr) -> Val {
+        let f = FnTy {
+            params: Vec::new(),
+            ret: Ty::Unit,
+            effects: None,
+            summary: None,
+            item: None,
+        };
+        self.closure_with(ce, params, body, Some(&f), true)
+    }
+
+    /// Checks a closure literal. If `unit` is true, the result type is `()`
+    /// and the value of the body is discarded.
+    fn closure_with(
+        &mut self,
+        ce: &Expr,
+        params: &[ast::Param],
+        body: &Expr,
+        expected: Option<&FnTy>,
+        unit: bool,
+    ) -> Val {
         self.rec.open.push(ce.id);
         // A jump in the closure stays in it.
         let saved_loops = std::mem::take(&mut self.loops);
@@ -904,6 +932,7 @@ impl Tc<'_> {
         self.bodies += 1;
         self.push_frame();
         let ret = match expected {
+            _ if unit => Ty::Unit,
             Some(f) if !matches!(self.inf.shallow(&f.ret), Ty::Unit) => f.ret.clone(),
             _ => self.inf.fresh(),
         };
@@ -926,7 +955,9 @@ impl Tc<'_> {
         let returned = matches!(self.jumps.pop(), Some(Jump::Closure { returned: true, .. }));
         self.loops = saved_loops;
         // With a `return`, the result type is the type of the returns.
-        let ret_ty = if returned {
+        let ret_ty = if unit {
+            ret
+        } else if returned {
             if falls && !stated {
                 self.unify(&ret, &v.ty, expr_tail(body));
             }

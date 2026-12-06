@@ -1538,12 +1538,14 @@ pub open spec fn spec_covered(cover: Seq<bool>, n: int) -> bool {
 }
 
 /// The facts have no error of the effects certificate for `v` at `n`:
-/// no `unconsumed`, `overwritten`, `abort_unhandled` or `use_after_move`.
+/// no `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or
+/// `live_across_multi`.
 pub open spec fn spec_rest_ok(f: &FlowFacts, v: int, n: int) -> bool {
     &&& !crate::flows_linear::spec_unconsumed(f, v, n)
     &&& !crate::flows_linear::spec_overwritten(f, v, n)
     &&& !crate::flows_linear::spec_abort_unhandled(f, v, n)
     &&& !crate::flows_moves::spec_use_after_move(f, v, n)
+    &&& !crate::flows_multi::spec_live_across_multi(f, v, n)
 }
 
 /// At each node in no body (a node that the glue cuts from the islands,
@@ -1574,24 +1576,137 @@ fn all_covered(r: &[(usize, usize)], cover: &[bool]) -> (ok: bool)
     true
 }
 
+/// The pairs of the two relations that the effects certificate checks
+/// directly on the facts: `use_after_move` (W0302, W0501, W0502) and
+/// `live_across_multi` (W0503).
+#[derive(Debug)]
+pub struct MovesMulti {
+    /// `use_after_move(V, P)`.
+    pub use_after_move: Vec<(usize, usize)>,
+    /// `live_across_multi(V, P)`.
+    pub live_across_multi: Vec<(usize, usize)>,
+}
+
+/// `m` has exactly the pairs of `use_after_move` and `live_across_multi`
+/// of the facts `f`.
+pub open spec fn spec_moves_multi(f: &FlowFacts, m: &MovesMulti) -> bool {
+    &&& forall|v: int, p: int| #[trigger]
+        crate::flows::spec_has(m.use_after_move@, v, p) == crate::flows_moves::spec_use_after_move(f, v, p)
+    &&& forall|v: int, p: int| #[trigger]
+        crate::flows::spec_has(m.live_across_multi@, v, p) == crate::flows_multi::spec_live_across_multi(f, v, p)
+}
+
+/// Computes the pairs of `use_after_move` and `live_across_multi` with the
+/// verified analyses of the checker.
+pub fn moves_multi(f: &FlowFacts) -> (m: MovesMulti)
+    requires
+        crate::flows::spec_flow_wf(f),
+    ensures
+        spec_moves_multi(f, &m),
+{
+    let mv = crate::flows_moves::moves_violations(f, &[]);
+    let lam = crate::flows_multi::multi_violations(f);
+    MovesMulti { use_after_move: mv.use_after_move, live_across_multi: lam }
+}
+
+/// The facts have no `use_after_move` (W0302, W0501, W0502) and no
+/// `live_across_multi` (W0503) for `v` at `n`.
+pub open spec fn spec_moves_ok(f: &FlowFacts, v: int, n: int) -> bool {
+    &&& !crate::flows_moves::spec_use_after_move(f, v, n)
+    &&& !crate::flows_multi::spec_live_across_multi(f, v, n)
+}
+
+/// At each node of the body (each node that `r` maps), the facts have no
+/// `use_after_move` and no `live_across_multi`.
+///
+/// The mirror has no affine values and no closure values, and it does not
+/// compute `live_out`. So the certificate does not decide W0302, W0502 and
+/// W0503 on the mirror. It decides them on the facts.
+pub open spec fn spec_eff_moves(f: &FlowFacts, r: EffRefinement) -> bool {
+    forall|v: int, n: int| spec_eff_mapped(r, n) ==> #[trigger] spec_moves_ok(f, v, n)
+}
+
+/// No pair of `pr` has its node in the body of `r`.
+fn none_mapped(pr: &[(usize, usize)], r: &EffRefinement) -> (ok: bool)
+    ensures
+        ok == forall|v: int, n: int| #[trigger] crate::flows::spec_has(pr@, v, n) ==> !spec_eff_mapped(*r, n),
+{
+    let mut i: usize = 0;
+    while i < pr.len()
+        invariant
+            i <= pr@.len(),
+            forall|j: int| 0 <= j < i ==> !spec_eff_mapped(*r, (#[trigger] pr@[j]).1 as int),
+        decreases pr@.len() - i,
+    {
+        let n = pr[i].1;
+        if n < r.node_of.len() && r.node_of[n].is_some() {
+            proof {
+                assert(crate::flows::spec_has(pr@, pr@[i as int].0 as int, n as int));
+                assert(spec_eff_mapped(*r, n as int));
+            };
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|v: int, n: int| #[trigger] crate::flows::spec_has(pr@, v, n) implies !spec_eff_mapped(*r, n) by {
+            let j = choose|j: int| 0 <= j < pr@.len() && (#[trigger] pr@[j]).0 as int == v && pr@[j].1 as int == n;
+        }
+    };
+    true
+}
+
+/// The direct check of W0302, W0501, W0502 and W0503 on the nodes of a
+/// body. The result is true exactly when `spec_eff_moves` holds. `f` is
+/// only in the specification: `m` holds its pairs.
+#[allow(unused_variables)]
+pub fn eff_moves(f: &FlowFacts, m: &MovesMulti, r: &EffRefinement) -> (ok: bool)
+    requires
+        spec_moves_multi(f, m),
+    ensures
+        ok == spec_eff_moves(f, *r),
+{
+    let a = none_mapped(m.use_after_move.as_slice(), r);
+    let b = none_mapped(m.live_across_multi.as_slice(), r);
+    proof {
+        if a && b {
+            assert forall|v: int, n: int| spec_eff_mapped(*r, n) implies #[trigger] spec_moves_ok(f, v, n) by {
+                assert(!crate::flows::spec_has(m.use_after_move@, v, n));
+                assert(!crate::flows::spec_has(m.live_across_multi@, v, n));
+            }
+        }
+        if !a {
+            let (v, n) = choose|v: int, n: int| #[trigger] crate::flows::spec_has(m.use_after_move@, v, n) && spec_eff_mapped(*r, n);
+            assert(!spec_moves_ok(f, v, n));
+        }
+        if !b {
+            let (v, n) = choose|v: int, n: int| #[trigger] crate::flows::spec_has(m.live_across_multi@, v, n) && spec_eff_mapped(*r, n);
+            assert(!spec_moves_ok(f, v, n));
+        }
+    };
+    a && b
+}
+
 /// The check of the nodes in no body.
 ///
 /// The mirror has no node for a node that the glue cuts from the islands.
 /// These nodes can run in a body, so the check computes the errors there
 /// directly on the facts, with the verified analyses of the checker. The
-/// result is true only when no error is at such a node.
-pub fn eff_rest(f: &FlowFacts, cover: &[bool]) -> (res: bool)
+/// result is true only when no error is at such a node. `m` gives the
+/// pairs of `use_after_move` and `live_across_multi` ([`moves_multi`]).
+pub fn eff_rest(f: &FlowFacts, m: &MovesMulti, cover: &[bool]) -> (res: bool)
     requires
         crate::flows::spec_flow_wf(f),
+        spec_moves_multi(f, m),
     ensures
         res ==> spec_eff_rest(f, cover@),
 {
     let l = crate::flows_linear::linear_violations(f);
-    let m = crate::flows_moves::moves_violations(f, &[]);
     let linear = all_covered(l.unconsumed.as_slice(), cover) && all_covered(l.overwritten.as_slice(), cover);
     let aborts = all_covered(l.abort_unhandled.as_slice(), cover);
     let moves = all_covered(m.use_after_move.as_slice(), cover);
-    let ok = linear && aborts && moves;
+    let multi = all_covered(m.live_across_multi.as_slice(), cover);
+    let ok = linear && aborts && moves && multi;
     proof {
         if ok {
             assert forall|v: int, n: int| !spec_covered(cover@, n) implies #[trigger] spec_rest_ok(f, v, n) by {
@@ -1599,6 +1714,7 @@ pub fn eff_rest(f: &FlowFacts, cover: &[bool]) -> (res: bool)
                 assert(!crate::flows::spec_has(l.overwritten@, v, n));
                 assert(!crate::flows::spec_has(l.abort_unhandled@, v, n));
                 assert(!crate::flows::spec_has(m.use_after_move@, v, n));
+                assert(!crate::flows::spec_has(m.live_across_multi@, v, n));
             };
         }
     };
