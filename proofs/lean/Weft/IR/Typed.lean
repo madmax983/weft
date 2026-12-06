@@ -409,4 +409,40 @@ def typedBroken (tys : Tys) (prog : Program) (bd : Body) : Option String := Id.r
     | _ => pure ()
   return none
 
+/-! ## Mutations -/
+
+/-- A type of the table that differs from `t`: `Bool`, or the unit type if `t` is
+`Bool`. -/
+def otherTy (tys : Tys) (t : TyId) : Option TyId :=
+  let find (x : Ty) := tys.tys.toList.findIdx? (· == x)
+  if tys.tys[t]? == some .Bool then find .Unit else find .Bool
+
+/-- Bodies that break the value typing: for each assignment of a whole local from
+an operand or an aggregate whose type the check computes, the local gets another
+type. `typedBroken` must reject each one. -/
+def typedMutants (tys : Tys) (prog : Program) (bd : Body) : List (String × Body) := Id.run do
+  let mut out : List (String × Body) := []
+  for blk in bd.blocks do
+    for st in blk.stmts do
+      if let .Assign p rv := st.kind then
+        if !p.proj.isEmpty then continue
+        let known := match rv with
+          | .Use o => (operandTy tys bd o).isSome
+          | .Aggregate (.Struct _) _ | .Aggregate (.Variant ..) _ | .Aggregate .Tuple _ => true
+          | .Ref q =>
+            match placeTy tys bd q with
+            | some (.ty _) => true
+            | _ => false
+          | _ => false
+        if !known then continue
+        let some d := bd.locals[p.local]? | continue
+        match d.kind with
+        | .Env | .Upvar _ | .CopyEnv _ => continue
+        | _ => pure ()
+        let some t' := otherTy tys d.ty | continue
+        let bd' := { bd with locals := bd.locals.set! p.local { d with ty := t' } }
+        -- Only a change that the unchanged body accepts tests the check.
+        if (typedBroken tys prog bd).isNone then out := out ++ [(toString (repr st.kind), bd')]
+  return out
+
 end Weft.IR

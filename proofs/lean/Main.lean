@@ -79,20 +79,27 @@ def specOne (path : String) : IO (Nat × Nat) := do
 
 /-- The typing rules of each body of a file (`Weft.IR.Typed`). Returns the number
 of bodies and the number that break a rule. -/
-def typedOne (path : String) : IO (Nat × Nat) := do
+def typedOne (path : String) : IO (Nat × Nat × Nat) := do
   let text ← IO.FS.readFile path
   match Json.parseDoc text with
   | .error e =>
     IO.eprintln s!"{path}: error: {e}"
-    return (0, 1)
+    return (0, 1, 0)
   | .ok d =>
     let mut bad := 0
+    let mut muts := 0
     for b in [0:d.program.bodies.size] do
       let some bd := d.program.bodies[b]? | continue
       if let some r := typedBroken d.tys d.program bd then
         bad := bad + 1
         IO.eprintln s!"{path}: body b{b}: {r}"
-    return (d.program.bodies.size, bad)
+      -- Each mutant must break a rule: else the check misses a wrong type.
+      for (what, m) in typedMutants d.tys d.program bd do
+        muts := muts + 1
+        if (typedBroken d.tys d.program m).isNone then
+          bad := bad + 1
+          IO.eprintln s!"{path}: body b{b}: a mutant with a wrong local type passes: {what}"
+    return (d.program.bodies.size, bad, muts)
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -140,11 +147,13 @@ def main (args : List String) : IO UInt32 := do
   | "typed" :: files@(_ :: _) =>
     let mut bodies := 0
     let mut bad := 0
+    let mut muts := 0
     for f in files do
-      let (n, b) ← typedOne f
+      let (n, b, m) ← typedOne f
       bodies := bodies + n
       bad := bad + b
-    IO.println s!"typed: {files.length} files, {bodies} bodies, {bad} that break a typing rule"
+      muts := muts + m
+    IO.println s!"typed: {files.length} files, {bodies} bodies, {bad} that break a typing rule or keep a mutant; {muts} mutants"
     return if bad == 0 then 0 else 1
   | "spec" :: files@(_ :: _) =>
     let mut bodies := 0

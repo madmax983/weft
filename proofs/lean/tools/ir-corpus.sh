@@ -38,3 +38,17 @@ proofs/lean/.lake/build/bin/weftir read "$out"/*.json > "$out/read.log" || {
 }
 echo "weftir: $(grep -c ': ok' "$out/read.log") files read with no loss and well formed (V1-V7, V10, V17)"
 proofs/lean/.lake/build/bin/weftir mutate "$out"/*.json
+# The value typing (stage M4, `Weft.IR.Typed`): each body passes, and each mutant
+# with a wrong local type fails. A known failure is a line of `typed-known.txt`
+# (FILE: body bN) with its issue. A known failure that passes is an error too: the
+# fix must remove its line.
+proofs/lean/.lake/build/bin/weftir typed "$out"/*.json > "$out/typed.log" 2> "$out/typed.err" || true
+tail -1 "$out/typed.log"
+sed -n 's#^.*/\([^/]*\.json\): body \(b[0-9]*\): .*#\1: body \2#p' "$out/typed.err" | sort -u > "$out/typed.got"
+grep -v '^#' "$(dirname "$0")/typed-known.txt" | sed 's/ *#.*//' | sed '/^$/d' | sort -u > "$out/typed.want"
+if ! diff -u "$out/typed.want" "$out/typed.got"; then
+    echo "error: the typing failures differ from tools/typed-known.txt (- known, + found)" >&2
+    cat "$out/typed.err" >&2
+    exit 1
+fi
+echo "typed: the known failures are the failures ($(wc -l < "$out/typed.want"))"
