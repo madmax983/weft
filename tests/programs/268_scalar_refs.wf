@@ -1,0 +1,34 @@
+// Clean: references to locals of scalar and struct types.
+// (Lean M6 parts 2 and 3: a reference argument points to a cell of a frame below;
+// a write through a reference keeps the shape of the target; `&r` of a reference
+// `r` is the same reference.)
+struct P { x: u64, y: u64 }
+
+fn get(r: &u64) -> u64 { r + 0 }
+fn twice(r: &u64) -> u64 {
+    let a = get(r)
+    let b = get(r)
+    a + b
+}
+fn pick(r: &u64, q: &u64) -> u64 { r + q }
+fn again(r: &u64) -> u64 {
+    let q = &r
+    get(q)
+}
+fn bump(c: &u64) / mut(c) { c += 1 }
+fn set_x(p: &P, v: u64) / mut(p) { p.x = v }
+fn main() {
+    let x = 20
+    let y = 2
+    let rx = &x
+    let ry = &y
+    let t = twice(rx)
+    let p = pick(rx, ry)
+    let g = again(ry)
+    print(t + p + g)
+    bump(&x)
+    print(x)
+    let pt = P { x: 1, y: 2 }
+    set_x(&pt, 7)
+    print(pt.x + pt.y)
+}

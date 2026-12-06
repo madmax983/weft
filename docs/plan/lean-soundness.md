@@ -319,7 +319,7 @@ As built (M6 part 2): the second form of `RefAt` names the frames below in the s
 `ArgsTyped` has a second case for a copy of a whole reference local (`refArg_safe`,
 `refArgB`); `entry_inv` gives the new frame the second form for each reference
 parameter. The corpus has no call with a scalar reference argument, so
-`tests/programs/268_scalar_ref_args.wf` adds one. Mutation m6d. Counts: 288 bodies in
+`tests/programs/268_scalar_refs.wf` adds one. Mutation m6d. Counts: 288 bodies in
 the scalar fragment, 219 in the program fragment (24 with a call).
 
 ### 4.4c M6 design, part 3: writes through references
@@ -345,6 +345,9 @@ part keeps the shape of the whole value). `Weft/Safety/RefWrite.lean`
 (`deref_assign_step`); `inv_keep` moved to `Inv.lean`. Mutations m6e, m6f. Counts: 291
 bodies in the scalar fragment, 222 in the program fragment. The corpus writes through
 references mostly to structs with a `Vec` field; those wait for references into `Vec`.
+A reborrow `r = &(*r')` is a copy of the reference in `r'` (`run_reborrow`; `targets`
+follows it). Mutation m6g. `tests/programs/268_scalar_refs.wf` has each of these
+forms.
 
 ### 4.5 Keeping the two models in step
 

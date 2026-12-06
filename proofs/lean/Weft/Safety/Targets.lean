@@ -52,6 +52,17 @@ theorem refKindOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   | none => rfl
   | some k' => rw [kindOf_of_ref hr] at h; cases h
 
+/-- The projection `*` of a reference only. -/
+def isDerefRef : List Proj → Bool
+  | [.Deref .Ref] => true
+  | _ => false
+
+theorem isDerefRef_eq {ps : List Proj} (h : isDerefRef ps = true) : ps = [.Deref .Ref] := by
+  unfold isDerefRef at h
+  split at h
+  · rfl
+  · cases h
+
 /-- A source of the value of a reference local: the address of a local, or the value
 of another reference local. -/
 inductive RefSrc where
@@ -60,14 +71,16 @@ inductive RefSrc where
 
 /-- The sources of the reference locals of a body: each assignment of a whole
 reference local from `&x` of a whole local, or from a copy or a move of a whole
-reference local. -/
+reference local, or from `&(*r')` of a whole reference local (a copy of `r'`). -/
 def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
   bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
     match st.kind with
     | .Assign ⟨r, proj⟩ rv =>
       if proj.isEmpty && (refKindOf tys bd r).isSome then
         match rv with
-        | .Ref ⟨x, px⟩ => if px.isEmpty then some (r, .addr x) else none
+        | .Ref ⟨x, px⟩ =>
+          if px.isEmpty then some (r, .addr x)
+          else if isDerefRef px.toList then some (r, .copy x) else none
         | .Use (.Copy ⟨r', p'⟩) | .Use (.Move ⟨r', p'⟩) =>
           if p'.isEmpty then some (r, .copy r') else none
         | _ => none

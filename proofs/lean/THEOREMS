@@ -120,3 +120,4 @@ Weft.Safety.keeps_valOk
 Weft.Safety.data_get
 Weft.Safety.deref_assign_step
 Weft.Safety.inv_keep
+Weft.Safety.run_reborrow

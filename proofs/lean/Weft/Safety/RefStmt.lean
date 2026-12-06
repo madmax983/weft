@@ -83,14 +83,31 @@ theorem run_ref_local (env : Env) (s : State) (f : Frame) (x : LocalId) (a : Add
   simp only [evalRvalue, hb, evalPlace, deepFuel_succ, run_bind,
     run_evalPlace_local s f x a 99999 ht hl, run_pure]
 
+/-- `&(*r')` of a plain reference local `r'` that holds a reference to cell `b` gives
+the same reference. -/
+theorem run_reborrow (env : Env) (s : State) (f : Frame) (r' : LocalId) (a b : Addr)
+    (ht : TopIs s f) (hl : PlainLocal f r' a) (hv : s.heap[a]? = some (some (.ref ⟨b, []⟩))) :
+    StateT.run (ExceptT.run (evalRvalue env (.Ref ⟨r', #[.Deref .Ref]⟩))) s =
+      (.ok (.ref ⟨b, []⟩), s) := by
+  have hb : elemsBase ⟨r', #[.Deref .Ref]⟩ = none := by simp [elemsBase]; rfl
+  simp only [evalRvalue, hb, evalPlace, deepFuel_succ]
+  unfold evalPlace.go
+  simp only [run_bind, run_top s f ht, hl.copyEnv, hl.view]
+  simp only [run_cellOf s f r' a ht hl.cell, run_pure]
+  simp only [List.forIn_cons, List.forIn_nil, run_bind, run_load s a _ hv]
+  rfl
+
 /-- An rvalue of a reference local of the fragment: `&x` of a whole local `x` with a
 value, of the target shape of `r`, where `x` is a target of `r`; or a copy of a whole
 reference local with a value, of the same target shape, whose targets are targets of
 `r`. -/
 def refRvOk (tys : Tys) (bd : Body) (i : Cells) (r : LocalId) : Rvalue → Bool
   | .Ref ⟨x, px⟩ =>
-    px.isEmpty && i.has x && (refKindOf tys bd r).isSome &&
-      kindOf tys bd x == refKindOf tys bd r && ((targets tys bd).getD r []).contains x
+    (isDerefRef px.toList && i.has x && (refKindOf tys bd r).isSome &&
+      refKindOf tys bd x == refKindOf tys bd r &&
+      ((targets tys bd).getD x []).all (fun y => ((targets tys bd).getD r []).contains y)) ||
+    (px.isEmpty && i.has x && (refKindOf tys bd r).isSome &&
+      kindOf tys bd x == refKindOf tys bd r && ((targets tys bd).getD r []).contains x)
   | .Use (.Copy ⟨r', p'⟩) =>
     p'.isEmpty && i.has r' && (refKindOf tys bd r).isSome &&
       refKindOf tys bd r' == refKindOf tys bd r &&
@@ -106,7 +123,29 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
   cases rv with
   | Ref p =>
     obtain ⟨x, px⟩ := p
-    simp only [refRvOk, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [refRvOk, Bool.or_eq_true] at h
+    rcases h with h | h
+    · -- `&(*x)`: the same reference as `x`.
+      simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+      obtain ⟨⟨⟨⟨hp, hx⟩, hrs⟩, hkr⟩, hsub⟩ := h
+      have hp' : px = #[.Deref .Ref] := by
+        cases px with
+        | mk l => have := isDerefRef_eq hp; simp only at this; rw [this]
+      subst hp'
+      obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs x hx (by rw [hkr]; exact hrs)
+      obtain ⟨k, b, w, hk, hvb, hw, hwk, hxx⟩ := hra
+      subst hvb
+      unfold Safe
+      rw [run_reborrow env s f x a b hinv.top (plain_of_inv hinv ha) hv]
+      have hi : i.run (Rvalue.initOps (.Ref ⟨x, #[.Deref .Ref]⟩)) = i := by
+        simp only [Rvalue.initOps]
+        exact run_usesOnly i _ (usesOnly_readOps _)
+      rw [hi]
+      refine ⟨⟨k, b, w, by rw [← hkr]; exact hk, rfl, hw, hwk, ?_⟩, hinv, foot_refl f s⟩
+      rcases hxx with ⟨y, hyt, hyb, hyk⟩ | hxx
+      · exact Or.inl ⟨y, List.mem_of_elem_eq_true (hsub y hyt), hyb, hyk⟩
+      · exact Or.inr hxx
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨⟨hp, hx⟩, hrs⟩, hkx⟩, hxt⟩ := h
     have hp' : px = #[] := by simpa using hp
     subst hp'
