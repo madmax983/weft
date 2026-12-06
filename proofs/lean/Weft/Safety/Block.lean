@@ -156,7 +156,8 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hinv : FrameInv tys bd s f (c0.run (bd.blockOps blk))
       ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b))) :
     Safe (goto env b) s fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s) ∧ Foot f s s' := by
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
+        Foot f s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -169,7 +170,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   rintro _ s' ⟨htop, hh, hk, htl⟩
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', Nat.zero_le _, ?_⟩,
-    fun l a h => Or.inl ⟨l, h⟩⟩, foot_frames f s s' hh hk htl⟩
+    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl⟩, foot_frames f s s' hh hk htl⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk
   exact inv_sub h1 hsub hsub'
 
@@ -202,7 +203,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false) :
     Safe (step env) s fun _ s' =>
-      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s) ∧ Foot f s s' := by
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
+        Foot f s s' := by
   obtain ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0, hle, hinv⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0
@@ -228,7 +230,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       · exact Or.inl ⟨l', h'⟩
       · rw [heap_withTop] at h'; exact Or.inr h'
     refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0,
-      hpos, ?_⟩, hnc⟩, hfoot⟩
+      hpos, ?_⟩, hnc, rfl, rfl⟩, hfoot⟩
     rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
     exact h3
   · rename_i hk

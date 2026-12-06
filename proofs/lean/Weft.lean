@@ -30,3 +30,4 @@ import Weft.Safety.Block
 import Weft.Safety.Return
 import Weft.Safety.Foot
 import Weft.Safety.Entry
+import Weft.Safety.Stack

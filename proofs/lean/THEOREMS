@@ -77,3 +77,7 @@ Weft.Safety.run_mkFrame
 Weft.Safety.run_callFn
 Weft.Safety.entry_inv
 Weft.Safety.call_step
+Weft.Safety.stack_inner
+Weft.Safety.stack_call
+Weft.Safety.stack_return
+Weft.Safety.stack_step
