@@ -23,6 +23,7 @@ use weft_datalog::{evaluate, EvalOptions};
 use weft_facts::{FnFacts, NodeId, VarId};
 use weft_sema::Options;
 use weft_verified::ir_embed::{accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
+use weft_verified::ir_refine::{refines, FactGraph, Refinement};
 
 /// `invalidated_at` of the spec on facts `f`.
 fn spec_invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
@@ -356,6 +357,84 @@ fn keep_a_freed_local(m: &mut EmbedBody) -> bool {
     false
 }
 
+/// Translation validation (`ir_refine::refines`): a mutation of the mirror
+/// or of the map that loses a fact of the checker. Returns false when the
+/// body has no place for the mutation.
+fn lose_a_fact(kind: usize, g: &FactGraph, r: &mut Refinement, m: &mut EmbedBody) -> bool {
+    let at = |n: usize| r.node_of.get(n).copied().flatten();
+    let var = |v: usize| r.var_of.get(v).copied().flatten();
+    for (p, d) in g.nodes.iter().enumerate() {
+        let Some(x) = at(p) else { continue };
+        match kind {
+            // A use of the facts that the mirror node does not have.
+            0 => {
+                if let Some(i) = d.uses.iter().find_map(|&v| var(v)) {
+                    m.nodes[x].uses.retain(|&u| u != i);
+                    return true;
+                }
+            }
+            // An invalidation of the facts that the mirror node does not have.
+            1 => {
+                if let Some(i) = d.gen.iter().find_map(|&v| var(v)) {
+                    m.nodes[x].gen.retain(|&u| u != i);
+                    return true;
+                }
+            }
+            // A kill in the mirror that the facts do not have.
+            2 => {
+                if let Some(i) = (0..r.var_of.len())
+                    .filter(|v| !d.kill.contains(v))
+                    .find_map(var)
+                    .filter(|i| !m.nodes[x].kill.contains(i))
+                {
+                    m.nodes[x].kill.push(i);
+                    return true;
+                }
+            }
+            // An edge of the facts with no path in the mirror.
+            3 => {
+                if d.succs.iter().any(|&q| at(q).is_some()) {
+                    m.nodes[x].succs.clear();
+                    return true;
+                }
+            }
+            // A variable that the body uses and invalidates, with no mirror
+            // variable.
+            4 => {
+                let used = |v: usize| {
+                    g.nodes
+                        .iter()
+                        .enumerate()
+                        .any(|(n, e)| at(n).is_some() && e.uses.contains(&v))
+                };
+                if let Some(&v) = d.gen.iter().find(|&&v| var(v).is_some() && used(v)) {
+                    r.var_of[v] = None;
+                    return true;
+                }
+            }
+            // A node of the body that the map leaves out, with an edge into
+            // the body.
+            _ => {
+                if p != 0 && d.succs.iter().any(|&q| at(q).is_some()) {
+                    r.node_of[p] = None;
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The kinds of [`lose_a_fact`], as text.
+const LOST: [&str; 6] = [
+    "dropped uses",
+    "dropped invalidations",
+    "added kills",
+    "cut edges",
+    "unmapped variables",
+    "unmapped nodes",
+];
+
 #[test]
 fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -376,6 +455,12 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // (mutations made, mutations caught).
     let (mut killed, mut used, mut gens) = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
     let mut bent = (0usize, 0usize);
+    // Translation validation: (mirrors checked, mirrors that refine the
+    // facts), the mirrors that do not, and (made, caught) for each kind of
+    // lost fact.
+    let mut refined = (0usize, 0usize);
+    let mut not_refined = Vec::new();
+    let mut lost = [(0usize, 0usize); 6];
     // B2+: (bodies with a closure value, dropped closure invalidations made
     // and caught, dropped closure uses made and caught).
     let (mut with_clos, mut clo_gens, mut clo_uses) = (0usize, (0usize, 0usize), (0usize, 0usize));
@@ -424,6 +509,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 Ok(ms) => ms,
             };
             let mut whole = true;
+            let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
             for (k, one) in ms.iter().enumerate() {
                 bodies.0 += 1;
                 let m = match &one.mirror {
@@ -471,6 +557,24 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                         .mirror
                         .expect("the mirror is the same")
                 };
+                refined.0 += 1;
+                if refines(
+                    &graph,
+                    m,
+                    &weft_sema::factgen::embed::refinement(&graph, one),
+                ) {
+                    refined.1 += 1;
+                } else {
+                    not_refined.push(format!("{name}: `{}` body {k}", comp.facts.name));
+                }
+                for (kind, n) in lost.iter_mut().enumerate() {
+                    let mut m = again();
+                    let mut r = weft_sema::factgen::embed::refinement(&graph, one);
+                    if lose_a_fact(kind, &graph, &mut r, &mut m) {
+                        n.0 += 1;
+                        n.1 += usize::from(!refines(&graph, &m, &r));
+                    }
+                }
                 let mut m = again();
                 if add_a_false_end(&mut m) {
                     killed.0 += 1;
@@ -552,6 +656,29 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
          closure invalidations, {} of {} dropped closure uses",
         clo_gens.1, clo_gens.0, clo_uses.1, clo_uses.0
     );
+    eprintln!(
+        "translation validation: {} of {} mirrors refine the facts; mutations caught: {}",
+        refined.1,
+        refined.0,
+        LOST.iter()
+            .zip(&lost)
+            .map(|(what, n)| format!("{} of {} {what}", n.1, n.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(
+        not_refined.is_empty(),
+        "a mirror does not refine the facts of the checker:\n{}",
+        not_refined.join("\n")
+    );
+    assert!(refined.0 >= 4863, "only {} mirrors checked", refined.0);
+    for (what, n) in LOST.iter().zip(&lost) {
+        assert_eq!(
+            n.0, n.1,
+            "a lost fact that the validation does not see: {what}"
+        );
+        assert!(n.0 >= 10, "too few mutations: {what}");
+    }
     assert_eq!(bent.0, bent.1, "a bent path that the check does not see");
     assert_eq!(
         overlaps.0, overlaps.1,
@@ -1154,4 +1281,46 @@ fn main() {}
             "{name}: {m:?}"
         );
     }
+}
+
+/// Glue validation (`docs/plan/core-ir.md` 6, "Glue validation as built"):
+/// in `clause_site_local_task_ok`, a `handle landing` that no entry reaches
+/// goes into the entry body and invalidates variables that the body uses.
+/// The least fixpoint of the facts does not look at reachability, so the
+/// mirror gets a `Nop` node for it (`Mirrored::landings`), and the mirror
+/// refines the facts of the checker.
+#[test]
+fn a_landing_that_no_entry_reaches_is_in_the_mirror() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = root.join("tests/programs/196_made_closure_tasks.wf");
+    let src = fs::read_to_string(&path).expect("the program is readable");
+    let c = check_source(
+        "196_made_closure_tasks.wf",
+        &src,
+        Options::from_markers(&src),
+    );
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::full_components(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == "clause_site_local_task_ok")
+        .expect("a component of `clause_site_local_task_ok`");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = &ms[0];
+    let m = one
+        .mirror
+        .as_ref()
+        .expect("the entry body is in the fragment");
+    assert!(!one.landings.is_empty(), "no landing in the mirror");
+    let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+    let r = weft_sema::factgen::embed::refinement(&graph, one);
+    assert!(refines(&graph, m, &r));
+    // Without the landing node, the mirror says less than the facts.
+    let mut r = r;
+    for &(n, _) in &one.landings {
+        r.node_of[n.index()] = None;
+    }
+    assert!(!refines(&graph, m, &r));
 }

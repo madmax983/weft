@@ -113,6 +113,7 @@ use weft_ir::{
 use weft_verified::ir_embed::{
     accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
 };
+use weft_verified::ir_refine::{FactGraph, FactNode, Refinement};
 
 use super::nodes::{NodeKey, Phase, TERM};
 use super::vars::VarKey;
@@ -864,7 +865,89 @@ pub struct Mirrored {
     pub nodes: Vec<NodeId>,
     /// The mirror, or the reason when the body is not in the fragment.
     pub mirror: Result<EmbedBody, Out>,
+    /// The mirror variable of each variable of the facts that has one
+    /// (empty when the body is not in the fragment). The versions of a
+    /// local that a join uses together share one mirror variable.
+    pub vars: VarMap,
+    /// The nodes of the facts that no entry reaches and that go into the
+    /// body, each with its mirror node (`unreached_into`).
+    pub landings: Vec<(NodeId, usize)>,
 }
+
+/// The nodes of the facts with no predecessor, outside each island, whose
+/// successors are all in the island `nodes`.
+///
+/// An example is a `handle landing` that no entry reaches. No run gets to
+/// such a node. But the
+/// facts of the checker invalidate variables there, and the invalid state
+/// follows the edges into the body. So the mirror gets a `Nop` node for
+/// each one, with the same `gen` and `uses` facts and the same edges, and
+/// no kill. The locals of the node are those of its first successor (a
+/// `Nop` keeps the locals). Returns each such node with its mirror node.
+fn unreached_into(
+    c: &Component,
+    gen: &BTreeSet<(VarId, NodeId)>,
+    nodes: &[usize],
+    succs: &[Vec<usize>],
+    has_pred: &[bool],
+    vars: &VarMap,
+    m: &mut EmbedBody,
+) -> Vec<(NodeId, usize)> {
+    let local: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+    let f = &c.facts;
+    let mut out = Vec::new();
+    for (a, ss) in succs.iter().enumerate() {
+        if has_pred.get(a).copied().unwrap_or(true) || local.contains_key(&a) || ss.is_empty() {
+            continue;
+        }
+        let Some(to) = ss
+            .iter()
+            .map(|b| local.get(b).copied())
+            .collect::<Option<Vec<usize>>>()
+        else {
+            continue;
+        };
+        let Some(row) = to.first().and_then(|&t| m.live.get(t)).cloned() else {
+            continue;
+        };
+        if to.iter().any(|&t| m.live.get(t) != Some(&row)) {
+            continue;
+        }
+        let Ok(id) = u32::try_from(a) else {
+            continue;
+        };
+        let id = NodeId(id);
+        let mut gens: Vec<usize> = Vec::new();
+        for &(v, n) in gen {
+            if let (true, Some(&i)) = (n == id, vars.get(&v)) {
+                if !gens.contains(&i) {
+                    gens.push(i);
+                }
+            }
+        }
+        let mut uses: Vec<usize> = Vec::new();
+        for &(v, n) in &f.uses {
+            if let (true, Some(&i)) = (n == id, vars.get(&v)) {
+                if !uses.contains(&i) {
+                    uses.push(i);
+                }
+            }
+        }
+        out.push((id, m.nodes.len()));
+        m.nodes.push(EmbedNode {
+            instr: EmbedInstr::Nop,
+            succs: to,
+            kill: Vec::new(),
+            uses,
+            gen: gens,
+        });
+        m.live.push(row);
+    }
+    out
+}
+
+/// The mirror variable of each variable of the facts that has one.
+pub type VarMap = BTreeMap<VarId, usize>;
 
 /// The bodies of a component as islands of its facts: the entry of each
 /// body (the entry body, then the closure bodies and the clause bodies,
@@ -1038,7 +1121,16 @@ pub fn mirrors(
                 &succs,
             )
         };
+        let (mirror, vars, landings) = match mirror {
+            Ok((mut m, vars)) => {
+                let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
+                (Ok(m), vars, landings)
+            }
+            Err(why) => (Err(why), VarMap::new(), Vec::new()),
+        };
         out.push(Mirrored {
+            vars,
+            landings,
             body: b,
             nodes: nodes
                 .into_iter()
@@ -1048,6 +1140,114 @@ pub fn mirrors(
         });
     }
     Ok(out)
+}
+
+/// The W0301 facts of a component in the flat form of
+/// `weft_verified::ir_refine`.
+///
+/// For each node: its successors (`cfg_edge`)
+/// and the variables that it rebinds (`rebound_at`), uses (`uses`) and
+/// invalidates (`gen`, the gen sets of the checker). The function copies
+/// the relations and adds nothing.
+pub fn fact_graph(f: &FnFacts, gen: &BTreeSet<(VarId, NodeId)>) -> FactGraph {
+    let mut nodes: Vec<FactNode> = (0..f.nodes.len())
+        .map(|_| FactNode {
+            succs: Vec::new(),
+            kill: Vec::new(),
+            uses: Vec::new(),
+            gen: Vec::new(),
+        })
+        .collect();
+    for &(a, b) in &f.cfg_edge {
+        if let Some(d) = nodes.get_mut(a.index()) {
+            d.succs.push(b.index());
+        }
+    }
+    for &(v, n) in &f.rebound_at {
+        if let Some(d) = nodes.get_mut(n.index()) {
+            d.kill.push(v.index());
+        }
+    }
+    for &(v, n) in &f.uses {
+        if let Some(d) = nodes.get_mut(n.index()) {
+            d.uses.push(v.index());
+        }
+    }
+    for &(v, n) in gen {
+        if let Some(d) = nodes.get_mut(n.index()) {
+            d.gen.push(v.index());
+        }
+    }
+    FactGraph { nodes }
+}
+
+/// The map from the facts of the component to the mirror of one body
+/// (`weft_verified::ir_refine::Refinement`).
+///
+/// Node `m.nodes[i]` of the facts
+/// is node `i` of the mirror, and each variable of `m.vars` has its mirror
+/// variable. `g` is the [`fact_graph`] of the component.
+pub fn refinement(g: &FactGraph, m: &Mirrored) -> Refinement {
+    let mut node_of = vec![None; g.nodes.len()];
+    for (i, n) in m.nodes.iter().enumerate() {
+        if let Some(x) = node_of.get_mut(n.index()) {
+            *x = Some(i);
+        }
+    }
+    for &(n, i) in &m.landings {
+        if let Some(x) = node_of.get_mut(n.index()) {
+            *x = Some(i);
+        }
+    }
+    let nv = g
+        .nodes
+        .iter()
+        .flat_map(|d| d.kill.iter().chain(&d.uses).chain(&d.gen).copied())
+        .chain(m.vars.keys().map(|v| v.index()))
+        .map(|v| v.saturating_add(1))
+        .max()
+        .unwrap_or(0);
+    let mut var_of = vec![None; nv];
+    for (v, &i) in &m.vars {
+        if let Some(x) = var_of.get_mut(v.index()) {
+            *x = Some(i);
+        }
+    }
+    // The inert nodes: the nodes outside the body with an edge into it,
+    // and each predecessor of an inert node. The check needs them to
+    // invalidate nothing (for example a `handle landing` that no entry
+    // reaches).
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); g.nodes.len()];
+    for (a, d) in g.nodes.iter().enumerate() {
+        for &b in &d.succs {
+            if let Some(x) = preds.get_mut(b) {
+                x.push(a);
+            }
+        }
+    }
+    let mut inert = vec![false; g.nodes.len()];
+    let mut work: Vec<usize> = Vec::new();
+    for (q, ps) in preds.iter().enumerate() {
+        if node_of.get(q).copied().flatten().is_some() {
+            for &a in ps {
+                if node_of.get(a).copied().flatten().is_none() {
+                    work.push(a);
+                }
+            }
+        }
+    }
+    while let Some(a) = work.pop() {
+        match inert.get_mut(a) {
+            Some(x) if !*x => *x = true,
+            _ => continue,
+        }
+        work.extend(preds.get(a).map_or(&[][..], Vec::as_slice));
+    }
+    Refinement {
+        node_of,
+        var_of,
+        inert,
+    }
 }
 
 /// The groups of the variables, the local of each variable and the group
@@ -1316,7 +1516,7 @@ fn one_body(
     (body_id, top): (BodyId, bool),
     nodes: &[usize],
     succs: &[Vec<usize>],
-) -> Result<EmbedBody, Out> {
+) -> Result<(EmbedBody, VarMap), Out> {
     let f = &c.facts;
     let e = &c.emitted;
     let body = p.bodies.get(body_id.index()).ok_or("no body")?;
@@ -2051,9 +2251,9 @@ fn one_body(
         if !embed_errors(&m).is_empty() || accepts(&m) {
             return Err(NOT_AT_ENTRY);
         }
-        return Ok(m);
+        return Ok((m, index));
     }
-    Ok(m)
+    Ok((m, index))
 }
 
 /// The probe of a new parameter: the `Ret` node, the result, and the root

@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 515 verified, 0 errors
+verification results:: 541 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515. The translation validation of the borrowing mirror (`ir_refine`) adds 26, to 541.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -34,6 +34,7 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `tasks` | not recorded (see below) |
 | `window` | not recorded (see below) |
 | `task_conflict` | 12 (track P, W0405 against the task model) |
+| `ir_refine` | 26 (track P, glue validation: `refines` decides `spec_refines`, the borrowing mirror has each edge, use and invalidation of the W0301 facts; `weft_check::proof` calls it) |
 | `eff_embed` | 47 (track P stage L4; 41 before the moves into a `handle`, 42 before the mode `fail`: `resume_allowed` and `rejected_uses` decide W0504, the type pass calls `rejected_uses`) |
 | `eff_rows` | 11 (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803 with exact postconditions; `weft_check::rules` calls `row_outside` and `started_check`) |
 | `eff_sites` | 23 (L5 part 2: the decision core of the facts of the row checks with exact postconditions: `resolve_chain` and `made_site_core` for `weft_sema::factgen::frames::resolve_all` and `made_site_dests`, `pass_ops` for the walk of `call_row_ops`, `kept_clauses` for `analysis::clause::call_op_clauses`) |
@@ -345,6 +346,21 @@ the least fixpoint of the rules.
 
 `proofs/link/src/w0301_link.rs` proves that on the facts of a B1 CFG
 `s_invalidated_at` is the `invalidated_at` that the L2 theorems assume.
+
+## `ir_refine`: translation validation of the borrowing mirror
+
+The glue `weft_sema::factgen::embed` makes the mirror of each body that
+`ir_embed` checks. `ir_refine` checks the mirror against the W0301 facts of the
+component (`FactGraph`: the successors, `rebound_at`, `uses` and the gen sets
+of the checker), under a map of the nodes and the variables (`Refinement`).
+
+| Exec function | Ensures |
+| --- | --- |
+| `refines` | `r ==> spec_refines(*f, *b, *r)`: each edge of the facts in the body is a path of the mirror through nodes that kill no mapped variable; each use and invalidation of the facts is in the mirror; the mirror kills a variable only where the facts kill each variable that maps to it; a variable with no mirror variable has no `gen` fact or no use in the body; an edge into the body from outside comes from an inert node |
+
+`proofs/link` (`refine_link.rs`, `thm_refines_sound`) proves that `spec_refines`
+and `ir_embed::spec_accepts` give no W0301 error (`spec_f_error`) on the facts
+at a node of the body. `weft_check::proof` calls `refines` on each mirror.
 
 ## `eff_embed`: the mirror of the effects fragment
 

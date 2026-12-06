@@ -18,6 +18,7 @@ pub mod flows_moves;
 pub mod flows_multi;
 pub mod ir_cells;
 pub mod ir_embed;
+pub mod ir_refine;
 pub mod ir_temps;
 pub mod ir_wf;
 pub mod lifecycle;

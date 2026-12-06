@@ -33,6 +33,8 @@ pub mod ir_cells;
 pub mod ir_temps;
 #[path = "../../../crates/weft-verified/src/ir_embed.rs"]
 pub mod ir_embed;
+#[path = "../../../crates/weft-verified/src/ir_refine.rs"]
+pub mod ir_refine;
 #[path = "../../../crates/weft-verified/src/flows.rs"]
 pub mod flows;
 #[path = "../../../crates/weft-verified/src/flows_linear.rs"]
@@ -97,6 +99,8 @@ pub mod clo_link;
 pub mod multi_link;
 /// L2-IR: the embedding of the reference facts of an IR body.
 pub mod embed_link;
+/// L2-glue: the translation validation of the borrowing mirror.
+pub mod refine_link;
 /// L2-K: the verified fact kernel at a B1 call.
 pub mod factgen_link;
 /// L2-gen: the verified W0301 gen sets and the B1 facts.
