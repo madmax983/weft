@@ -16,5 +16,7 @@ sub(d,f,"""        if !b {
         }""","")
 sub(d,f,"""                assert(!crate::flows::spec_has(m.live_across_multi@, v, n));
             }
-        }""","""            }
-        }""")
+        }
+        if !a {""","""            }
+        }
+        if !a {""")

@@ -501,6 +501,18 @@ pub fn ex_eff_refines_not_vacuous() {
         assert forall|v: int| !#[trigger] spec_live_linear(&f, v, 0) by {
             assert(crate::flows_linear::spec_live_linear_closed(&f, v, one));
         }
+        // Nothing is moved: node 1 moves `x`, but it has no successor.
+        assert forall|v: int, q: int| !#[trigger] crate::flows_moves::spec_moved(&f, v, q) by {
+            let e = Set::<int>::empty();
+            assert forall|p: int, q2: int|
+                spec_has(f.moved_at@, v, p) && #[trigger] spec_cfg_edge(&f, p, q2) implies e.contains(q2) by {
+                let i = choose|i: int| 0 <= i < f.cfg_edge@.len() && (#[trigger] f.cfg_edge@[i]).0 as int == p
+                    && f.cfg_edge@[i].1 as int == q2;
+                let k = choose|k: int| 0 <= k < f.moved_at@.len() && (#[trigger] f.moved_at@[k]).0 as int == v
+                    && f.moved_at@[k].1 as int == p;
+            }
+            assert(crate::flows_moves::spec_flow_closed(&f, f.moved_at@, v, e));
+        }
         // `x` is live at node 1: node 0 gives it a value.
         assert(f.rebound_at@[0] == (0usize, 0usize));
         assert(f.cfg_edge@[0] == (0usize, 1usize));
@@ -547,6 +559,28 @@ pub fn ex_eff_refines_not_vacuous() {
             }
             assert forall|v: int| #[trigger] spec_task_ok(&f, good, r, n, v) by {
                 assert(spec_task_ok(&f, good, r, n, v));
+            }
+            assert forall|v: int| #[trigger] spec_lin_copy_ok(&f, good, r, n, v) by {
+                assert(!spec_flag(f.multi_at@, n));
+                assert(!crate::flows_multi::spec_multi_at(&f, n));
+            }
+            assert forall|v: int| #[trigger] spec_lin_use_ok(&f, good, r, n, v) by {
+                if v == 0 && n == 1 {
+                    let blk = good.blocks[0];
+                    assert(spec_removes(blk.nodes[1int + 0int].instr, 0));
+                    assert(blk.nodes[1int + 0int].ann.lin[0] == blk.nodes[1].ann.lin[0]);
+                    assert(spec_lin_use_at(blk, 1, 2, 0));
+                    assert(!crate::flows_moves::spec_moved(&f, 0, 1));
+                } else if v != 0 {
+                    assert(!crate::flows_linear::spec_linear(&f, v));
+                } else {
+                    assert(!spec_uses(&f, 0, n)) by {
+                        if spec_uses(&f, 0, n) {
+                            let i = choose|i: int| 0 <= i < f.uses@.len() && (#[trigger] f.uses@[i]).0 as int == 0
+                                && f.uses@[i].1 as int == n;
+                        }
+                    }
+                }
             }
         }
         assert(spec_eff_refines(&f, good, r));

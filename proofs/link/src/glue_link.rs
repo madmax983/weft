@@ -22,8 +22,9 @@
 //!   facts after the prune step, the facts that the checker reports on have
 //!   no W0301 error of the spec.
 //! * `thm_glue_effects_all` and `thm_glue_effects_pruned`: the same for
-//!   W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves`,
-//!   `eff_cover`, `eff_rest` and `eff_same_verdict`.
+//!   W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves_rest`
+//!   (`affine_link::thm_eff_moves_model`), `eff_cover`, `eff_rest` and
+//!   `eff_same_verdict`.
 //! * The vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`
 //!   and `ex_same_not_vacuous`.
 
@@ -31,7 +32,7 @@ use vstd::prelude::*;
 use crate::dataflow::{spec_closed, spec_edge, spec_in_lfp};
 use crate::eff_embed::{spec_eff_ok, VProg};
 use crate::eff_refine::{
-    spec_covered as spec_eff_covered, spec_eff_mapped, spec_eff_moves, spec_eff_refines, spec_eff_rest,
+    spec_covered as spec_eff_covered, spec_eff_mapped, spec_eff_moves, spec_eff_moves_rest, spec_eff_refines, spec_eff_rest,
     spec_moves_ok, spec_rest_ok, EffRefinement,
 };
 use crate::eff_refine_link::thm_eff_refines_sound;
@@ -147,7 +148,7 @@ pub proof fn thm_glue_w0301_pruned(
 // ---------------------------------------------------------------------------
 
 /// **All bodies of a component (effects).** If the mirror of each body
-/// passes `eff_check`, `eff_refines` and `eff_moves`, the cover is that of
+/// passes `eff_check`, `eff_refines` and `eff_moves_rest`, the cover is that of
 /// the maps of the bodies (`eff_cover`), and the component passes
 /// `eff_rest`, then no node has `unconsumed`, `overwritten`,
 /// `abort_unhandled`, `use_after_move` or `live_across_multi`.
@@ -155,7 +156,7 @@ pub proof fn thm_glue_effects_all(f: &FlowFacts, ps: Seq<VProg>, rs: Seq<EffRefi
     requires
         ps.len() == rs.len(),
         forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_refines(f, ps[k], rs[k]) && spec_eff_ok(ps[k]),
-        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves(f, rs[k]),
+        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves_rest(f, rs[k]),
         spec_eff_cover(rs, f.nodes as int, cover),
         spec_eff_rest(f, cover),
     ensures
@@ -174,6 +175,8 @@ pub proof fn thm_glue_effects_all(f: &FlowFacts, ps: Seq<VProg>, rs: Seq<EffRefi
             let k = choose|k: int| 0 <= k < rs.len() && #[trigger] spec_eff_mapped(rs[k], n);
             assert(spec_eff_refines(f, ps[k], rs[k]) && spec_eff_ok(ps[k]));
             thm_eff_refines_sound(f, ps[k], rs[k]);
+            assert(spec_eff_moves_rest(f, rs[k]));
+            crate::affine_link::thm_eff_moves_model(f, ps[k], rs[k]);
             assert(spec_eff_moves(f, rs[k]));
             assert(spec_moves_ok(f, v, n));
         } else {
@@ -197,7 +200,7 @@ pub proof fn thm_glue_effects_pruned(
     requires
         ps.len() == rs.len(),
         forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_refines(fc, ps[k], rs[k]) && spec_eff_ok(ps[k]),
-        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves(fc, rs[k]),
+        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves_rest(fc, rs[k]),
         spec_eff_cover(rs, fc.nodes as int, cover),
         spec_eff_rest(fc, cover),
         spec_eff_same(fc, fp),

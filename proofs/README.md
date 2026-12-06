@@ -24,11 +24,11 @@ passes `eff_check` and `eff_refines` holds the linear values and the continuatio
 of the facts on which the checker computes W0601, W0602 and W0501, so these facts have
 no such error in the body (`thm_glue_effects`). Both certificates also check the nodes
 that are in no mirror body directly on the facts (`ir_rest`, `eff_rest`). The effects
-mirror has no affine values and no closure values, and it does not compute `live_out`.
-So the effects certificate checks W0302, W0502 and W0503 (and W0501 for each variable)
-directly on the facts at the nodes of the body (`eff_refine::eff_moves`,
-`thm_eff_moves_sound`): for these codes it is a check of the spec rules, not a proof on
-the model. The instructions of the borrowing mirror against the IR are not validated.
+mirror gives the affine values and the `once` values a token, and the linear values a
+slot; `affine_link` proves W0302, W0502 and W0503 on the model for them. The effects
+certificate checks these codes directly on the facts only for the values that the
+model does not decide (`eff_refine::eff_moves_rest`, `thm_eff_moves_model`): a value
+with no slot in the frame of the node, and `live_across_multi` of a continuation. The instructions of the borrowing mirror against the IR are not validated.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
 embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
