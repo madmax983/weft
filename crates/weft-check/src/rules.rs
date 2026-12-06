@@ -913,6 +913,22 @@ pub fn invalidated_at(f: &FnFacts) -> Result<BTreeSet<(VarId, NodeId)>, IllForme
     Ok(out)
 }
 
+/// The verified W0301 indexes of `f` (`weft_verified::w0301::W0301`).
+///
+/// They are built on the mirror of the input relations that
+/// `invalidated_at` of the spec reads. The proof certificate ([`crate::proof`]) gives them to
+/// `weft_verified::glue::gens_exact`, which compares the gen sets of the
+/// checker with the rule of the spec.
+///
+/// # Errors
+///
+/// If the place facts of `f` are not well formed, as [`try_check`].
+pub fn gen_index(f: &FnFacts) -> Result<W0301, IllFormedFacts> {
+    W0301::new(mirror(f)).ok_or_else(|| IllFormedFacts {
+        function: f.name.clone(),
+    })
+}
+
 /// The places of a reference, grouped by root, in the order of `points_into`.
 type Paths = BTreeMap<RootId, Vec<PlaceId>>;
 

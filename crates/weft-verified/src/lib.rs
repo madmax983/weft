@@ -17,6 +17,7 @@ pub mod flows;
 pub mod flows_linear;
 pub mod flows_moves;
 pub mod flows_multi;
+pub mod glue;
 pub mod ir_cells;
 pub mod ir_embed;
 pub mod ir_refine;
