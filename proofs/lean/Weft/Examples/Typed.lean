@@ -91,6 +91,30 @@ private def withRef (dest : LocalId) (rv : Rvalue) : Option Bool := do
 #guard withRef 1 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Copy ⟨5, #[]⟩)) == some true
 #guard withRef 1 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Const (.Int 1 .I64))) == some true
 
+/-- An assignment `dest = x + x` in a copy of body `f` where local 5 has the type of
+`n` nested references to `i64` (entries 14.. of the table) and local 6 has type `&i64`
+(entry 14). -/
+private def deepRef (n : Nat) (dest : LocalId) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  let a ← bd.locals[1]?
+  let base := d.tys.tys.size
+  let refs := (List.range n).map fun k => Ty.Ref (if k == 0 then 6 else base + k - 1)
+  let tys := { d.tys with tys := d.tys.tys ++ refs.toArray }
+  let deep := { a with ty := base + n - 1 }
+  let one := { a with ty := base }
+  let bd := { bd with locals := (bd.locals.push deep).push one }
+  return assignOk tys bd ⟨dest, #[]⟩
+    (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Copy ⟨5, #[]⟩))
+
+-- The check strips 16 layers. With 16 layers the sum is an `i64`; with 17 the type of
+-- the value is not known, so the sum is not typed (not even into a `&i64`: the
+-- machine gives an integer there).
+#guard deepRef 16 1 == some true
+#guard deepRef 16 6 == some false
+#guard deepRef 17 1 == some false
+#guard deepRef 17 6 == some false
+
 /-- Checks on body `f` of the program. -/
 private def onF (k : Tys → Body → Bool) : Option Bool := do
   let d ← smallDoc

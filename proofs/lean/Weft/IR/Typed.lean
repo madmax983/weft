@@ -258,18 +258,26 @@ def operandOk (tys : Tys) (bd : Body) : Operand → Bool
 /-! ## Value typing -/
 
 
+/-- One step of `derefVal` on a value of type `s`: the type below a reference, a box
+or an `Rc`, or `none` if `s` is not one of them. -/
+def STy.derefStep (tys : Tys) (s : STy) : Option STy :=
+  match STy.unfold tys 64 s with
+  | some (.Ref x, env) => some (.mk x env)
+  | some (.Adt a args, env) =>
+    match adtLang tys a, args[0]? with
+    | some .Box, some x | some .Rc, some x => some (.mk x env)
+    | _, _ => none
+  | _ => none
+
 /-- The type below the references, boxes and `Rc`s of type `s`: the type of the
-value that `derefVal` gives (`fuel` bounds the depth). -/
-def STy.derefTy (tys : Tys) : Nat → STy → STy
-  | 0, s => s
+value that `derefVal` gives. It is `none` if more than `fuel` layers are below `s`:
+the check then does not know the type of the value. -/
+def STy.derefTy (tys : Tys) : Nat → STy → Option STy
+  | 0, s => if (STy.derefStep tys s).isSome then none else some s
   | n + 1, s =>
-    match STy.unfold tys 64 s with
-    | some (.Ref x, env) => STy.derefTy tys n (.mk x env)
-    | some (.Adt a args, env) =>
-      match adtLang tys a, args[0]? with
-      | some .Box, some x | some .Rc, some x => STy.derefTy tys n (.mk x env)
-      | _, _ => s
-    | _ => s
+    match STy.derefStep tys s with
+    | some t => STy.derefTy tys n t
+    | none => some s
 
 /-- The type of an operand, or `none` if it is not computed. -/
 def operandTy (tys : Tys) (bd : Body) : Operand → Option STy
@@ -350,8 +358,15 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
       | none => none
     -- The machine reads an operand through its references, boxes and `Rc`s
     -- (`derefVal`): the operator works on the types below them.
-    let ta := never ((operandTy tys bd a).map (STy.derefTy tys 16))
-    let tb := never ((operandTy tys bd b).map (STy.derefTy tys 16))
+    let da := (operandTy tys bd a).map (STy.derefTy tys 16)
+    let db := (operandTy tys bd b).map (STy.derefTy tys 16)
+    -- Too many layers below an operand: its type is not known, so the operation
+    -- is not typed.
+    let deep (x : Option (Option STy)) : Bool := match x with
+      | some none => true
+      | _ => false
+    let ta := never da.join
+    let tb := never db.join
     let same := match ta, tb with
       | some x, some y => STy.eqF tys 32 x y
       | _, _ => true
@@ -361,7 +376,8 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
       | _ => true
     -- An arithmetic operator gives a value of the type below the references.
     let res := if isCmp then constTy tys (.Bool true) else ta
-    same && (!isCmp || (constTy tys (.Bool true)).isSome) && fitsTy tys dest res
+    !deep da && !deep db && same && (!isCmp || (constTy tys (.Bool true)).isSome) &&
+      fitsTy tys dest res
   | .Unary .Neg _ a =>
     -- The machine negates an integer only (`ub` on any other value).
     let isInt := match operandTy tys bd a with
