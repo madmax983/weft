@@ -99,13 +99,27 @@ def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Switch on _ _ => (opKind tys bd i on).isSome && (on matches .Copy _)
   | _ => false
 
+/-- A call of the fragment in init state `i`: a call of a function item with scalar
+arguments, whose result goes to a whole scalar local, and that returns to a block. -/
+def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
+  | .Call (.Fn _ _) args dest _ (some _) _ =>
+    dest.proj.isEmpty && (kindOf tys bd dest.local).isSome &&
+      args.all (fun o => (opKind tys bd i o).isSome)
+  | _ => false
+
+/-- A terminator that leaves the frame: a `Return` or a call. -/
+def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
+  | .Return | .Call .. => true
+  | _ => false
+
 /-- A block of the fragment from the cell state `c0` and the init state `i0`: each
 statement is of the fragment in the states before it, and the terminator is a
-`Return` or of the fragment. -/
+`Return`, a call of the fragment, or of the fragment. -/
 def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
   (∀ k (hk : k < blk.stmts.size), stmtFrag tys bd (c0.run (stmtsOps bd blk k))
     (i0.run (stmtsInit blk k)) blk.stmts[k].kind = true) ∧
   (blk.term.kind = .Return ∨
+    callFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true ∨
     termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true)
 
 /-- Body `bd` is of the fragment with the cell annotation `ca` and the init
@@ -186,7 +200,7 @@ has no UB and comes to a state at the body again. -/
 theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
-      blk.term.kind ≠ .Return) :
+      blk.term.kind.leaves = false) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s) ∧ Foot f s s' := by
   obtain ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0, hle, hinv⟩ := hat
@@ -220,8 +234,11 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   · rename_i hk
     have he : f.stmt = blk.stmts.size := by omega
     have htf : termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true := by
-      rcases hbf.2 with h | h
-      · exact absurd h (hnr blk hblk he)
+      have hl := hnr blk hblk he
+      rcases hbf.2 with h | h | h
+      · rw [h] at hl; cases hl
+      · revert hl h
+        cases blk.term.kind <;> simp [callFrag, Weft.IR.TermKind.leaves]
       · exact h
     rw [he] at hinv
     obtain ⟨hu, hi, hed⟩ := termFrag_ops htf
@@ -267,6 +284,7 @@ def blockFragB (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Bool :=
   (List.finRange blk.stmts.size).all (fun k =>
     stmtFrag tys bd (c0.run (stmtsOps bd blk k)) (i0.run (stmtsInit blk k)) blk.stmts[k].kind) &&
   ((blk.term.kind matches .Return) ||
+    callFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind ||
     termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind)
 
 theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
@@ -274,11 +292,12 @@ theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
   simp only [blockFragB, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
   obtain ⟨hs, ht⟩ := h
   refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_⟩
-  rcases ht with ht | ht
+  rcases ht with (ht | ht) | ht
   · left
     revert ht
     cases blk.term.kind <;> simp
-  · exact Or.inr ht
+  · exact Or.inr (Or.inl ht)
+  · exact Or.inr (Or.inr ht)
 
 /-- `Frag` as a check, with given annotations. -/
 def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
