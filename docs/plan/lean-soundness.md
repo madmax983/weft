@@ -171,6 +171,25 @@ Preservation: `⊢ s : Σ` and `s → s'` give `⊢ s' : Σ'`. Progress: `⊢ s 
 final, a step, or an allowed stop. Each part gets its own lemmas; a stage proves one
 part and leaves the rest as fields of an invariant that later stages fill.
 
+As built (M5 part 0 and the start of part 1):
+
+- The machine is total. A proof cannot unfold a `partial def`, so each recursive
+  function of `Weft/Sem/Machine.lean` takes fuel (`deepFuel`), and `verify.sh` rejects a
+  `partial def` in `Weft/Sem`.
+- Progress and preservation are Hoare triples of the machine monad
+  (`Weft/Safety/Triple.lean`): `Safe m s Q` says that the run of `m` from `s` does not
+  stop with UB, and that a value `a` and the state `s'` after it hold `Q a s'`. A fault,
+  `unsupported` and the fuel are not UB. `safe_bind` composes them.
+- The lemmas go from the leaves up: the run of `top`, `cellOf`, `evalPlace`, `load`
+  and `readOperand` on a plain local (`Weft/Safety/Place.lean`), then the operators
+  (`binary_int_safe`), the rvalues and the statements (`execStmt_assign_binary_safe`).
+  Where the machine has a concrete shape, the kernel unfolds it (`safe_congr ... rfl`).
+- Next: the value typing `ValTy` (a value of each `STy` of `Weft/IR/Typed.lean`), the
+  frame invariant (each cell that `ReachState` of `Weft/IR/Wf.lean` gives is a plain
+  cell; each local that the facts say is set holds a value of its type: the `moved`
+  and `unset` tuples of the model of `Weft/Spec`), the other rvalues and statements,
+  `Switch`, `Goto`, `Return` and the calls of items, and then the triple of `step`.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
