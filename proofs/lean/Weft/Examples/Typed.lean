@@ -61,6 +61,20 @@ private def negOk (l : LocalId) : Option Bool := do
 #guard negOk 1 == some true
 #guard negOk 5 == some false
 
+/-- An assignment in body `f` with a type table where the bool type (index 7) is
+replaced by the unit type: the table holds no bool type. -/
+private def noBool (rv : Rvalue) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  let tys := { d.tys with tys := d.tys.tys.set! 7 .Unit }
+  return assignOk tys bd ⟨1, #[]⟩ rv
+
+-- With no bool type in the table, `!x` and a comparison are not typed (the machine
+-- has UB on `!1`); an addition of integers is typed.
+#guard noBool (.Unary .Not none (.Const (.Int 1 .I64))) == some false
+#guard noBool (.Binary .Lt none (.Copy ⟨1, #[]⟩) (.Const (.Int 1 .I64))) == some false
+#guard noBool (.Binary .Add (some .I64) (.Copy ⟨1, #[]⟩) (.Const (.Int 1 .I64))) == some true
+
 /-- Checks on body `f` of the program. -/
 private def onF (k : Tys → Body → Bool) : Option Bool := do
   let d ← smallDoc

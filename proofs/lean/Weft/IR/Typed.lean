@@ -340,10 +340,12 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
     let same := match ta, tb with
       | some x, some y => STy.eqF tys 32 x y
       | _, _ => true
-    let res := match op with
-      | .Add | .Sub | .Mul | .Div | .Rem => ta
-      | _ => constTy tys (.Bool true)
-    same && fitsTy tys dest res
+    -- A comparison gives a bool: the table must hold the bool type.
+    let isCmp := match op with
+      | .Add | .Sub | .Mul | .Div | .Rem => false
+      | _ => true
+    let res := if isCmp then constTy tys (.Bool true) else ta
+    same && (!isCmp || (constTy tys (.Bool true)).isSome) && fitsTy tys dest res
   | .Unary .Neg _ a =>
     -- The machine negates an integer only (`ub` on any other value).
     let isInt := match operandTy tys bd a with
@@ -353,8 +355,9 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
       | none => true
     isInt && fitsTy tys dest (operandTy tys bd a)
   | .Unary .Not _ a =>
+    -- The machine negates a bool only: the table must hold the bool type.
     let b := constTy tys (.Bool true)
-    fitsTy tys dest b && fitsTy tys (operandTy tys bd a |>.map PTy.ty) b
+    b.isSome && fitsTy tys dest b && fitsTy tys (operandTy tys bd a |>.map PTy.ty) b
   | _ => true
 
 
