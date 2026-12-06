@@ -1,0 +1,94 @@
+/-
+Places and operands of the machine (Track M, stage M5): the run of `evalPlace`,
+`load` and `readOperand` on a place of a local of the top frame, with no
+dereference.
+-/
+import Weft.Safety.Triple
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The top frame of the state is the code frame `f`. -/
+def TopIs (s : State) (f : Frame) : Prop := ∃ fs, s.frames = .code f :: fs
+
+theorem run_top (s : State) (f : Frame) (h : TopIs s f) :
+    StateT.run (ExceptT.run top) s = (.ok f, s) := by
+  obtain ⟨fs, h⟩ := h
+  unfold top
+  simp only [run_bind, run_get, h]
+  rfl
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+/-- Local `l` of frame `f` is a plain local: no closure environment, its cell is `a`. -/
+structure PlainLocal (f : Frame) (l : LocalId) (a : Addr) : Prop where
+  copyEnv : f.copyEnvs.lookup l = none
+  view : f.views.lookup l = none
+  cell : f.cells[l]? = some (some a)
+
+theorem run_cellOf (s : State) (f : Frame) (l : LocalId) (a : Addr) (ht : TopIs s f)
+    (hc : f.cells[l]? = some (some a)) :
+    StateT.run (ExceptT.run (cellOf l)) s = (.ok a, s) := by
+  unfold cellOf
+  simp only [run_bind, run_top s f ht, hc]
+  rfl
+
+/-- The place of a whole plain local is its cell. -/
+theorem run_evalPlace_local (s : State) (f : Frame) (l : LocalId) (a : Addr) (n : Nat)
+    (ht : TopIs s f) (hl : PlainLocal f l a) :
+    StateT.run (ExceptT.run (evalPlace.go (n + 1) ⟨l, #[]⟩)) s = (.ok ⟨a, []⟩, s) := by
+  unfold evalPlace.go
+  simp only [run_bind, run_top s f ht, hl.copyEnv, hl.view]
+  simp only [run_cellOf s f l a ht hl.cell]
+  rfl
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+theorem run_load (s : State) (a : Addr) (v : Val) (hv : s.heap[a]? = some (some v)) :
+    StateT.run (ExceptT.run (load ⟨a, []⟩)) s = (.ok v, s) := by
+  unfold load
+  simp only [run_bind, run_get, hv]
+  rfl
+
+theorem deepFuel_succ : deepFuel = 99999 + 1 := rfl
+
+/-- A copy of a whole plain local reads the value of its cell. -/
+theorem run_readOperand_copy (s : State) (f : Frame) (l : LocalId) (a : Addr) (v : Val)
+    (ht : TopIs s f) (hl : PlainLocal f l a) (hv : s.heap[a]? = some (some v)) :
+    StateT.run (ExceptT.run (readOperand (.Copy ⟨l, #[]⟩))) s = (.ok v, s) := by
+  simp only [readOperand, evalPlace, deepFuel_succ, run_bind,
+    run_evalPlace_local s f l a 99999 ht hl, run_load s a v hv]
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+/-- Local `l` of the top frame holds the integer `x` in its plain cell. -/
+def HoldsInt (s : State) (f : Frame) (l : LocalId) (x : Int) : Prop :=
+  ∃ a, PlainLocal f l a ∧ s.heap[a]? = some (some (.int x))
+
+/-- An operator on copies of two locals that hold integers gives a value or a fault,
+never UB, and does not change the state. -/
+theorem evalRvalue_binary_safe (env : Env) (s : State) (f : Frame) (op : BinOp)
+    (t : Option IntTy) (l₁ l₂ : LocalId) (x y : Int) (ht : TopIs s f)
+    (h₁ : HoldsInt s f l₁ x) (h₂ : HoldsInt s f l₂ y) :
+    Safe (evalRvalue env (.Binary op t (.Copy ⟨l₁, #[]⟩) (.Copy ⟨l₂, #[]⟩))) s
+      fun _ s' => s' = s := by
+  obtain ⟨a₁, hl₁, hv₁⟩ := h₁
+  obtain ⟨a₂, hl₂, hv₂⟩ := h₂
+  have e : StateT.run (ExceptT.run
+      (evalRvalue env (.Binary op t (.Copy ⟨l₁, #[]⟩) (.Copy ⟨l₂, #[]⟩)))) s =
+      StateT.run (ExceptT.run (binary op t (.int x) (.int y))) s := by
+    simp only [evalRvalue, run_bind, run_readOperand_copy s f l₁ a₁ _ ht hl₁ hv₁,
+      run_readOperand_copy s f l₂ a₂ _ ht hl₂ hv₂]
+  exact (safe_congr _ _ s _ e).mpr (binary_int_safe op t x y s)
+
+end Weft.Safety

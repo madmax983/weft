@@ -34,3 +34,6 @@ Weft.Facts.drop_found
 Weft.Safety.safe_bind
 Weft.Safety.checkInt_safe
 Weft.Safety.binary_int_safe
+Weft.Safety.run_evalPlace_local
+Weft.Safety.run_readOperand_copy
+Weft.Safety.evalRvalue_binary_safe

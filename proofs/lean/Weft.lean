@@ -18,3 +18,4 @@ import Weft.Examples.Typed
 import Weft.Facts.FactsOf
 import Weft.Examples.FactsOf
 import Weft.Safety.Triple
+import Weft.Safety.Place
