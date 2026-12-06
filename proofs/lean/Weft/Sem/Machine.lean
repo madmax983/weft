@@ -1456,9 +1456,7 @@ def addTimer (at_ : Nat) (tm : Timer) : M Unit := do
 
 /-- Fires each timer that is due (`fire_timers`). -/
 def fireTimers : M Unit := do
-  let mut fuel := (← get).timers.length + 1
-  while fuel > 0 do
-    fuel := fuel - 1
+  for _ in [0:(← get).timers.length + 1] do
     match (← get).timers with
     | [] => return
     | ((at_, _), tm) :: rest =>
@@ -1850,9 +1848,7 @@ def copyFrames (env : Env) (fs : List SFrame) : M (List SFrame) := do
   -- The continuations of the clause marks, also inside those continuations.
   let mut nested : List (Nat × List SFrame) := []
   let mut work := clauseConts fs
-  let mut fuel := 100000
-  while fuel > 0 do
-    fuel := fuel - 1
+  for _ in [0:100000] do
     match work with
     | [] => break
     | k :: rest =>
@@ -2476,7 +2472,9 @@ def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
       if let some v := task.wake then
         setTask t fun x => { x with wake := none }
         deliver env v
-  repeat
+  -- Each round that does not return adds a step, so round `fuel` stops with
+  -- `fuel` at the latest: the bound does not change the run.
+  for _ in [0:fuel + 1] do
     match (← get).flow with
     | .cont => pure ()
     | .yield | .preempt =>
@@ -2488,6 +2486,7 @@ def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
     if (← get).steps ≥ fuel then throw .fuel
     modify fun s => { s with steps := s.steps + 1, quantumUsed := s.quantumUsed + 1, flow := .cont }
     step env
+  throw .fuel
 
 /-- The ready tasks that a worker can run: the front of each queue. -/
 def candidates (qs : Array (List Nat)) : List (Nat × Nat) :=
@@ -2514,10 +2513,15 @@ def pick : M (Option (Option Nat × Nat × Nat)) := do
     let some (w, t) := inner[j]? | ub "no candidate"
     return some (some si, w, t)
 
+/-- The most rounds of the scheduler in a run. A round runs a quantum or fires a
+timer. The interpreter has no such bound; a run that needs more rounds stops with
+`fuel`. The differential test shows that no run of the corpus comes near it. -/
+def schedRounds (fuel : Nat) : Nat := 4 * fuel + deepFuel
+
 /-- Runs tasks until the root task ends (`run_until_done`). A state where each task
 waits and no timer can wake one is a deadlock: UB (ADR 0018, `ub_deadlock`). -/
 def runAll (env : Env) (fuel : Nat) : M Unit := do
-  repeat
+  for _ in [0:schedRounds fuel] do
     if ← isDone 0 then return
     match ← pick with
     | none =>
@@ -2530,6 +2534,7 @@ def runAll (env : Env) (fuel : Nat) : M Unit := do
           { sm with queues := sm.queues.modify w List.tail } }
       | none => modify fun s => { s with queues := s.queues.modify w List.tail }
       runQuantum env t fuel
+  throw .fuel
 
 /-- The result of a run: the printed lines, and how the run ended. -/
 structure Outcome where

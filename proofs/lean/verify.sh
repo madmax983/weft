@@ -4,7 +4,8 @@
 # 1. `lake build --wfail`: each file compiles with no error and no warning.
 # 2. The sources have no `sorry`, `admit`, `native_decide`, `implemented_by`,
 #    `unsafe` and no `axiom` declaration.
-# 3. The semantics (`Weft/Sem`) has no `partial def`: a proof must unfold it.
+# 3. The semantics (`Weft/Sem`) has no `partial def` and no `repeat` or `while`
+#    loop: a proof must unfold it.
 # 4. Each theorem of THEOREMS depends only on `propext`, `Quot.sound` and
 #    `Classical.choice` (`#print axioms`).
 set -euo pipefail
@@ -36,6 +37,14 @@ echo "== total semantics"
 bad="$(grep -rnE '^[[:space:]]*(private[[:space:]]+)?partial[[:space:]]+def' Weft/Sem || true)"
 if [ -n "$bad" ]; then
     echo "error: a partial def in the semantics (Weft/Sem):" >&2
+    echo "$bad" >&2
+    exit 1
+fi
+# `repeat` and `while` loops use `repeatM`, which a proof can not unfold either.
+# Use `for _ in [0:n]` with a bound.
+bad="$(grep -rnE '^[[:space:]]*(repeat|while)([[:space:]]|$)' Weft/Sem || true)"
+if [ -n "$bad" ]; then
+    echo "error: a repeat or while loop in the semantics (Weft/Sem):" >&2
     echo "$bad" >&2
     exit 1
 fi
