@@ -131,6 +131,9 @@ structure State where
   /-- The cells that a closure keeps (`CaptureMode::Kept`): the end of the
   variable does not end them, so the closure can read them later. -/
   kept : Array Bool := #[]
+  /-- The cells that a closure value holds for a `ByRef`, `Cap` or copied `Kont`
+  capture (`SlotKind::Capture`): a copy of a `multi` continuation copies them. -/
+  capture : Array Bool := #[]
   /-- The stack, the top first. -/
   frames : List SFrame
   conts : Array ContRec := #[]
@@ -159,7 +162,9 @@ def unsupported {α} (m : String) : M α := throw (.unsupported m)
 
 def alloc (v : Val) : M Addr := do
   let s ← get
-  set { s with heap := s.heap.push (some v), strong := s.strong.push 0, kept := s.kept.push false }
+  set { s with
+    heap := s.heap.push (some v), strong := s.strong.push 0
+    kept := s.kept.push false, capture := s.capture.push false }
   return s.heap.size
 
 def free (a : Addr) : M Unit :=
@@ -498,8 +503,10 @@ def mkClosure (env : Env) (c : ClosureId) (ops : List Operand) : M Val := do
       let a ← alloc (← readOperand o)
       cells := cells.push a
       owned := owned.push a
-    | .ByRef, o => cells := cells.push (← alloc (← readOperand o))
-    | .Cap, o@(.Copy _) | .Kont, o@(.Copy _) => cells := cells.push (← alloc (← readOperand o))
+    | .ByRef, o | .Cap, o@(.Copy _) | .Kont, o@(.Copy _) =>
+      let a ← alloc (← readOperand o)
+      modify fun s => { s with capture := s.capture.set! a true }
+      cells := cells.push a
     | _, _ => ub "a capability or a continuation capture is not a place"
   return .closure c cells.toList owned.toList (← top).henv
 
@@ -861,14 +868,14 @@ def goto (env : Env) (b : BlockId) : M Unit := do
 
 /-- The cells of a frame that it owns: not the cells of the site or of a kept
 capture, the last local first. -/
-def ownCells (env : Env) (f : Frame) : M (List Addr) := do
+def ownCells (env : Env) (f : Frame) (withKept : Bool := false) : M (List Addr) := do
   let bd ← body env f.body
   let mut out : Array Addr := #[]
   for l in (List.range f.cells.size).reverse do
     if bd.foreign l then continue
     if let some (some a) := f.cells[l]? then
       if (← get).heap[a]? matches some (some _) then
-        unless ← isKept a do out := out.push a
+        if withKept || !(← isKept a) then out := out.push a
   return out.toList
 
 /-- Ends the cells of a frame that ends (`cleanup_frame`). -/
@@ -1076,7 +1083,6 @@ def perform (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) (henv : 
   | none => rootOp env eff op args
   | some (idx, cl, outer) =>
     let multi := ((env.tys.effects[eff]?.bind (·.ops[op]?)).map (·.multi)).getD false
-    if multi then unsupported "a multi continuation (stage M2 part 2c)"
     let frames := (← get).frames
     let k := (← get).conts.size
     modify fun s => { s with
@@ -1085,6 +1091,139 @@ def perform (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) (henv : 
     push (.clause k)
     pushCode env (← mkFrame env cl.body args outer (binds := cl.binds) (kontVal := some (.kont k)))
 
+/-! ## Copies of `multi` continuations -/
+
+/-- The continuations of the clause marks in a list of frames. -/
+def clauseConts (fs : List SFrame) : List Nat :=
+  fs.filterMap fun f => match f with
+    | .clause k => some k
+    | _ => none
+
+def isCapture (a : Addr) : M Bool := return (← get).capture.getD a false
+
+/-- The buffers that a value owns, and the capture cells of its closures
+(`owned_cells`). -/
+partial def ownedCells (v : Val) (acc : List Addr) : M (List Addr) := do
+  match v with
+  | .tuple vs | .list vs | .strct _ vs _ | .enm _ _ vs =>
+    let mut acc := acc
+    for x in vs do acc ← ownedCells x acc
+    return acc
+  | .vec c | .boxed c =>
+    if acc.contains c then return acc
+    match (← get).heap[c]? with
+    | some (some inner) => ownedCells inner (c :: acc)
+    | _ => return acc
+  | .closure _ cells _ _ =>
+    let mut acc := acc
+    for c in cells do
+      if (← isCapture c) && !acc.contains c then acc := c :: acc
+    return acc
+  | _ => return acc
+
+/-- A value with each address of `m` and each continuation of `km` replaced by
+its copy (`Heap::remap`, `remap_conts`). A copied `Rc` handle counts. -/
+partial def remapVal (m : List (Addr × Addr)) (km : List (Nat × Nat)) (v : Val) : M Val := do
+  let a (x : Addr) : Addr := (m.lookup x).getD x
+  match v with
+  | .tuple vs => return .tuple (← vs.mapM (remapVal m km))
+  | .list vs => return .list (← vs.mapM (remapVal m km))
+  | .strct ad fs l => return .strct ad (← fs.mapM (remapVal m km)) l
+  | .enm ad k fs => return .enm ad k (← fs.mapM (remapVal m km))
+  | .vec c => return .vec (a c)
+  | .boxed c => return .boxed (a c)
+  | .slice c lo hi => return .slice (a c) lo hi
+  | .rc c =>
+    modify fun s => { s with strong := s.strong.set! c (s.strong.getD c 0 + 1) }
+    return .rc c
+  | .ref p => return .ref { p with addr := a p.addr }
+  | .iter (.elems b i h) => return .iter (.elems (a b) i h)
+  | .closure c cells owned h => return .closure c (cells.map a) (owned.map a) h
+  | .kont k => return .kont ((km.lookup k).getD k)
+  | x => return x
+
+/-- Copies a list of frames with the cell map and the continuation map. -/
+def copyList (m : List (Addr × Addr)) (km : List (Nat × Nat)) (fs : List SFrame) :
+    List SFrame :=
+  let a (x : Addr) : Addr := (m.lookup x).getD x
+  fs.map fun f => match f with
+    | .code cf => .code { cf with
+        cells := cf.cells.map (·.map a)
+        views := cf.views.map fun (l, arr) => (l, arr.map a)
+        owned := cf.owned.map a }
+    | .handle id cls outer => .handle id (cls.map fun c => { c with
+        binds := c.binds.map fun (l, b) => (l, match b with
+          | .cell x => .cell (a x)
+          | .view arr => .view (arr.map a)) }) outer
+    | .clause k => .clause ((km.lookup k).getD k)
+    | other => other
+
+/-- Copies the frames of a `multi` continuation (`copy_frames`). The cells that
+the frames own get fresh copies, so each resume starts from the captured state.
+A clause mark in them gets a copy of its continuation. The copies share each
+other cell: a local of the site, an `Rc` object, a kept cell that no frame owns. -/
+def copyFrames (env : Env) (fs : List SFrame) : M (List SFrame) := do
+  -- The continuations of the clause marks, also inside those continuations.
+  let mut nested : List (Nat × List SFrame) := []
+  let mut work := clauseConts fs
+  let mut fuel := 100000
+  while fuel > 0 do
+    fuel := fuel - 1
+    match work with
+    | [] => break
+    | k :: rest =>
+      work := rest
+      if nested.any (·.1 == k) then continue
+      let kfs := ((← get).conts[k]?.map (·.frames)).getD []
+      work := work ++ clauseConts kfs
+      nested := nested ++ [(k, kfs)]
+  let lists := fs :: nested.map (·.2)
+  let mut owned : List Addr := []
+  for l in lists do
+    for f in l do
+      match f with
+      | .code cf =>
+        owned := owned ++ (← ownCells env cf (withKept := true)) ++ cf.owned
+        for (_, arr) in cf.views do
+          for c in arr.toList do
+            if ← isCapture c then owned := owned ++ [c]
+      | .handle _ cls _ =>
+        for c in cls do
+          for (_, b) in c.binds do
+            let xs := match b with
+              | .cell x => [x]
+              | .view arr => arr.toList
+            for x in xs do
+              if ← isCapture x then owned := owned ++ [x]
+      | _ => pure ()
+  let mut extra : List Addr := []
+  for c in owned do
+    if let some (some v) := (← get).heap[c]? then extra ← ownedCells v extra
+  owned := owned ++ extra.reverse
+  -- Each nested continuation gets a record of its own, in the same state.
+  let mut km : List (Nat × Nat) := []
+  for (k, _) in nested do
+    if let some r := (← get).conts[k]? then
+      km := km ++ [(k, (← get).conts.size)]
+      modify fun s => { s with conts := s.conts.push { r with frames := [] } }
+  let mut m : List (Addr × Addr) := []
+  for c in owned do
+    if (m.lookup c).isSome then continue
+    let n ← alloc .moved
+    let st ← get
+    set { st with kept := st.kept.set! n (st.kept.getD c false),
+                  capture := st.capture.set! n (st.capture.getD c false) }
+    m := m ++ [(c, n)]
+  for (old, new) in m do
+    match (← get).heap[old]? with
+    | some (some v) => store ⟨new, []⟩ (← remapVal m km v)
+    | _ => free new
+  for (k, kfs) in nested do
+    if let some n := km.lookup k then
+      if let some r := (← get).conts[n]? then
+        modify fun s => { s with conts := s.conts.set! n { r with frames := copyList m km kfs } }
+  return copyList m km fs
+
 /-- Resumes continuation `k` with a value (`resume`). -/
 def resume (env : Env) (k : Nat) (v : Val) : M Unit := do
   let some r := (← get).conts[k]? | ub "no such continuation"
@@ -1092,9 +1231,13 @@ def resume (env : Env) (k : Nat) (v : Val) : M Unit := do
   | .dropped => fault "a continuation was resumed after it was dropped"
   | .resumed => if !r.multi then fault "a `once` continuation was resumed twice"
   | .fresh => pure ()
-  if r.multi then unsupported "a multi continuation (stage M2 part 2c)"
-  modify fun s => { s with conts := s.conts.set! k { r with st := .resumed, frames := [] } }
-  modify fun s => { s with frames := r.frames ++ s.frames }
+  let frames ← if r.multi then do
+      modify fun s => { s with conts := s.conts.set! k { r with st := .resumed } }
+      copyFrames env r.frames
+    else do
+      modify fun s => { s with conts := s.conts.set! k { r with st := .resumed, frames := [] } }
+      pure r.frames
+  modify fun s => { s with frames := frames ++ s.frames }
   deliver env v
 
 /-! ## Unwinding -/
