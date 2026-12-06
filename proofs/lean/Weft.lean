@@ -7,6 +7,7 @@ import Weft.IR.Syntax
 import Weft.IR.Json
 import Weft.IR.Wf
 import Weft.IR.Typed
+import Weft.IR.Init
 import Weft.IR.Mutate
 import Weft.Sem.Value
 import Weft.Sem.Machine
@@ -15,6 +16,7 @@ import Weft.Spec.Gen
 import Weft.Spec.Facts
 import Weft.Examples.Datalog
 import Weft.Examples.Typed
+import Weft.Examples.Init
 import Weft.Facts.FactsOf
 import Weft.Examples.FactsOf
 import Weft.Safety.Triple

@@ -20,6 +20,8 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 total=0
 none=0
+: > "$out/accepted.list"
+: > "$out/rejected.list"
 while IFS= read -r f; do
     total=$((total + 1))
     j="$out/$(echo "$f" | tr '/' '_').json"
@@ -28,7 +30,13 @@ while IFS= read -r f; do
         if [ ! -s "$j" ]; then
             none=$((none + 1))
             rm -f "$j"
+            continue
         fi
+    fi
+    if ./target/debug/weft check "$f" > /dev/null 2>&1; then
+        echo "$j" >> "$out/accepted.list"
+    else
+        echo "$j" >> "$out/rejected.list"
     fi
 done < <(find tests/programs examples crates/weft-interp/tests crates/weft-sema/tests/ir_golden -name '*.wf' | sort)
 echo "corpus: $total files, $none with no JSON form"
@@ -52,3 +60,17 @@ if ! diff -u "$out/typed.want" "$out/typed.got"; then
     exit 1
 fi
 echo "typed: the known failures are the failures ($(wc -l < "$out/typed.want"))"
+# The init analysis (stage M5, `Weft.IR.Init`): in each program that the checker
+# accepts, each body of the fragment (no partial move) passes. In the programs that
+# it rejects, the check finds some reads of a local with no value (it is not vacuous).
+xargs proofs/lean/.lake/build/bin/weftir init < "$out/accepted.list" 2> "$out/init.err" || {
+    cat "$out/init.err" >&2
+    echo "error: a body of an accepted program reads a local with no value" >&2
+    exit 1
+}
+found="$(xargs proofs/lean/.lake/build/bin/weftir init < "$out/rejected.list" 2>&1 | grep -c 'no value' || true)"
+if [ "$found" -eq 0 ]; then
+    echo "error: the init check finds no read with no value in the rejected programs" >&2
+    exit 1
+fi
+echo "init: in the rejected programs the check finds $found bodies with a read of a local with no value"

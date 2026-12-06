@@ -14,6 +14,8 @@
                           `status: fuel`. The options set the scheduler, as for
                           `weft run` (defaults: seed 0, 1 worker, quantum 1000
                           steps).
+  weftir init FILE...     check `Weft.IR.Init` on each body of the fragment (no
+                          partial move): each read finds a value
   weftir factsof FILE...  read each output of `weft facts --frame` and check
                           `Weft.Facts.FactsOf` on each component: print each missing
                           requirement, and how many facts the check needs (their loss
@@ -104,6 +106,45 @@ def typedOne (path : String) : IO (Nat × Nat × Nat) := do
           bad := bad + 1
           IO.eprintln s!"{path}: body b{b}: a mutant with a wrong local type passes: {what}"
     return (d.program.bodies.size, bad, muts)
+
+/-- A body of the fragment of the init analysis: no move and no `Drop` of a part of
+a local (a partial move). -/
+def initFragment (bd : Body) : Bool :=
+  let partOp : Operand → Bool := fun | .Move p => !p.proj.isEmpty | _ => false
+  let ops : StmtKind → List Operand := fun
+    | .Assign _ rv => match rv with
+      | .Use o | .Unary _ _ o => [o]
+      | .Binary _ _ a b | .Iter (.Range a b) => [a, b]
+      | .Aggregate _ os | .Concat os => os.toList
+      | _ => []
+    | .Print os => os.toList
+    | .Bounds _ o => [o]
+    | _ => []
+  bd.blocks.all fun blk =>
+    blk.stmts.all (fun st => !(ops st.kind).any partOp &&
+      match st.kind with | .Drop p => p.proj.isEmpty | _ => true) &&
+    !(match blk.term.kind with
+      | .Call _ args .. | .Perform _ _ args .. | .Fork _ args .. => args.any partOp
+      | .Switch o .. | .Assert o .. | .Resume _ o .. | .Join o .. | .Detach o _ => partOp o
+      | _ => false)
+
+/-- The init check (`Weft.IR.Init`) of each body of the fragment of a file. Returns the
+bodies, the bodies of the fragment, and the bodies that fail. -/
+def initOne (path : String) : IO (Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 1)
+  | .ok d =>
+    let mut frag := 0
+    let mut bad := 0
+    for b in [0:d.program.bodies.size] do
+      let some bd := d.program.bodies[b]? | continue
+      if !initFragment bd then continue
+      frag := frag + 1
+      if !initOk bd then
+        bad := bad + 1
+        IO.eprintln s!"{path}: body b{b}: a read of a local with no value"
+    return (d.program.bodies.size, frag, bad)
 
 /-- The relations that the templates of `Weft.Facts.FactsOf` ask for. -/
 def coveredRels : List String :=
@@ -212,6 +253,17 @@ def main (args : List String) : IO UInt32 := do
       bad := bad + b
     IO.println s!"spec: {files.length} files, {bodies} bodies, {bad} with a different model"
     return if bad == 0 then 0 else 1
+  | "init" :: files@(_ :: _) =>
+    let mut bodies := 0
+    let mut frag := 0
+    let mut bad := 0
+    for f in files do
+      let (n, fr, b) ← initOne f
+      bodies := bodies + n
+      frag := frag + fr
+      bad := bad + b
+    IO.println s!"init: {files.length} files, {bodies} bodies, {frag} in the fragment, {bad} with a read of a local with no value"
+    return if bad == 0 then 0 else 1
   | "factsof" :: files@(_ :: _) =>
     let mut comps := 0
     let mut reqs := 0
@@ -232,5 +284,5 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"factsof: {files.length} files, {comps} components, {reqs} requirements, {miss} missing; the check finds the loss of {found} of {covered} facts of the covered relations; {noDrop} files with requirements where it finds no loss"
     return if miss == 0 && noDrop == 0 then 0 else 1
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir factsof FILE..."
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir factsof FILE..."
     return 2
