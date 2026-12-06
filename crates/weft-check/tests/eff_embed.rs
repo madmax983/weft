@@ -28,14 +28,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weft_check::check_source;
-use weft_check::proof::EFF_REFINE_FAILS;
+use weft_check::proof::{EFF_REFINE_FAILS, EFF_REST_FAILS};
 use weft_facts::NodeId;
 use weft_sema::factgen::eff_embed::{eff_mirrors, eff_refinement, w0504_rejects, EffMirror};
 use weft_sema::Options;
 use weft_verified::eff_embed::{
     eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig, OpMode,
 };
-use weft_verified::eff_refine::eff_refines;
+use weft_verified::eff_refine::{eff_refines, eff_rest, flow_wf};
 
 /// The effect with one `once` operation in a mirror.
 const EFF_ONCE: usize = 0;
@@ -672,6 +672,16 @@ fn verdicts(
             }
             Ok(ms) => ms,
         };
+        // The nodes in no body must have no effects error (`eff_rest`).
+        assert!(
+            flow_wf(&flows),
+            "{name} `{fname}`: the facts mirror is not well formed"
+        );
+        let mut cover = vec![false; comp.facts.nodes.len()];
+        for p in ms.iter().flat_map(|m| &m.nodes) {
+            cover[p.index()] = true;
+        }
+        let rest = eff_rest(&flows, &cover);
         for (k, one) in ms.into_iter().enumerate() {
             let m = match one.mirror {
                 Err(why) => {
@@ -716,6 +726,22 @@ fn verdicts(
                         eprintln!("{}", weft_check::bridge::facts_text(&comp.facts));
                     }
                     Verdict::Out(EFF_REFINE_FAILS)
+                }
+                (_, Ok(())) if !rest => {
+                    if std::env::var("EFF_DUMP").is_ok_and(|d| d == "rest") {
+                        eprintln!("{name} `{fname}` body {k}: an error at a node in no body");
+                        for (i, x) in cover.iter().enumerate() {
+                            let n = NodeId(u32::try_from(i).unwrap_or(u32::MAX));
+                            if !x && bad.contains(&n) {
+                                let info = &comp.facts.nodes[i];
+                                eprintln!(
+                                    "  at {i}: {} / {} / {} / {}",
+                                    info.kind, info.at, info.label, info.detail
+                                );
+                            }
+                        }
+                    }
+                    Verdict::Out(EFF_REST_FAILS)
                 }
                 (false, Ok(())) => Verdict::Accepted,
                 (true, Err(_)) => Verdict::Rejected,
@@ -859,28 +885,28 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // capability whose handler ended stops the run) brought in the
         // bodies with a run outside the handler of a capture.
         assert!(
-            inside >= 5371,
+            inside >= 5359,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5163,
+            accepted >= 5152,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
             rejected >= 146,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [391, 5163, 391, 101, 4, 21, 1, 17];
+        let floors = [383, 5152, 383, 101, 3, 13, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
         // The losses of the translation validation (`eff_refine`).
-        let floors = [391, 558, 101, 223];
+        let floors = [383, 558, 101, 223];
         for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[8..]).zip(floors) {
             assert!(*made >= floor, "fewer losses `{what}`: {made}");
         }
         assert!(
-            HELD.load(Ordering::Relaxed) >= 2565,
+            HELD.load(Ordering::Relaxed) >= 2511,
             "fewer live linear values in a slot of the mirror"
         );
     }
@@ -889,6 +915,36 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
 /// Program 266: the probe (a dead `once` continuation when a `multi`
 /// operation copies the clause) passes the check, and the twins (a live
 /// continuation there: W0503) fail it.
+#[test]
+fn an_error_at_a_node_in_no_body_puts_the_body_outside() {
+    // In program 81 the W0602 of `aborts` is at a `held` node of the
+    // generic callee: the glue puts the node in no island, so no mirror
+    // has it. The mirror of the body passes `eff_check` and `eff_refines`.
+    // Only `eff_rest` finds the error, and the body is outside.
+    let (name, src) = corpus()
+        .into_iter()
+        .find(|(n, _)| n == "81_generic_holds.wf")
+        .expect("program 81 exists");
+    let vs = verdicts(&name, &src, None);
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for bad in ["aborts", "nested", "item_value_holds"] {
+        let v = of(bad);
+        assert!(
+            !v.is_empty() && v.iter().all(|v| **v == Verdict::Out(EFF_REST_FAILS)),
+            "`{bad}`: {v:?}"
+        );
+    }
+    // The clean twins: no error, so the bodies are in.
+    for ok in ["guarded", "no_abort_while_held"] {
+        let v = of(ok);
+        assert!(
+            !v.is_empty() && v.iter().all(|v| **v == Verdict::Accepted),
+            "`{ok}`: {v:?}"
+        );
+    }
+}
+
 #[test]
 fn the_dead_once_copy_probe_passes_and_its_twins_fail() {
     let (name, src) = corpus()

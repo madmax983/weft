@@ -12708,6 +12708,18 @@ invalidations, 2364 added kills, 4893 cut edges, 1098 unmapped variables, 4893 u
 nodes). New tests: `a_landing_that_no_entry_reaches_is_in_the_mirror` (`tests/embed.rs`)
 and the unit tests of `ir_refine`.
 
+The nodes in no body (review of PR #248, 2026-12-06). `thm_refines_sound` covers the
+mapped nodes only. A node in no island (in the corpus, 37 components have a `uses` row
+at such a node; none has a W0301 error there) could have a W0301 error while each
+certificate holds. The verified check `ir_refine::ir_rest(f, cover)` now computes the
+W0301 error at each use at a node with no `cover` flag directly on the `FactGraph`,
+with the verified `propagate` (the exact least fixpoint of `invalid`), and ensures
+`spec_ir_rest`. If it fails, each body of the component is outside ("a W0301 error is
+at a node that is in no mirror"). `thm_refines_body_sound` (link) covers all nodes;
+`thm_glue_w0301` requires `spec_ir_rest` now. The coverage does not change. Unit test
+`a_w0301_error_at_a_node_in_no_body_fails_the_rest_check`; mutations `gv7` (exec) and
+`gv8` (spec).
+
 What the validation does not show (open):
 
 - **The instructions.** `refines` compares the facts of the mirror with the facts of
@@ -12786,30 +12798,59 @@ each body, each time, as for the borrowing mirror.
   error state or gets stuck. The vacuity guard `ex_eff_refines_not_vacuous` shows a
   body with a live linear value that passes, and that the mirror that forgets the value
   fails.
-- **The certificate.** `weft_check::proof` runs `eff_refines` on each mirror that passes
-  `eff_check`. If it fails, the body is outside with the new reason "the effects mirror
-  does not hold the state of the facts of the checker".
+- **The certificate.** `weft_check::proof` first runs `eff_refine::flow_wf` on the facts
+  mirror. It decides `spec_flow_wf`, the precondition of `eff_refines`, `eff_rest`
+  and the analyses of the checker. If it fails, each body of the component is outside
+  ("the facts mirror of the flow analyses has an index out of range"). Then it runs
+  `eff_refines` on each mirror that passes `eff_check`. If it fails, the body is
+  outside with the new reason "the effects mirror does not hold the state of the facts
+  of the checker".
+- **The nodes in no body (review of PR #248).** The glue cuts nodes from the islands
+  (`keep = !abort[b] && !copy[b]`, `cut_nodes` in `factgen/eff_embed.rs`), and some
+  nodes of the facts are in no island at all (the `held` nodes of the summary of a
+  generic callee). These nodes have `node_of == None`, so `thm_eff_refines_sound` says
+  nothing about them. The templates do emit premises there. In the corpus, at nodes in
+  no island: `rebound_at` of a linear value at 21 `perform copy`, `call copy` and
+  `perform abort value` nodes; `rebound_at`, `moved_at` and `may_abort` at the `held`
+  nodes (12 components); one `scope_end` at a `dropped` node; one `may_abort` at a
+  `scope` node; no `uses` of a continuation. And 12 bodies (programs 81 and 226) had
+  an error of the checker at such a node (W0602 at a `held` node, W0502 at a `moved
+  twice` node) while the mirror passed `eff_check` and `eff_refines`: 11 of them were
+  "proved". The fix: the verified check `eff_refine::eff_rest(f, cover)` computes the
+  errors at each node with no `cover` flag directly on the facts, with
+  `linear_violations` and `moves_violations` (exact postconditions), and ensures
+  `spec_eff_rest` (no `unconsumed`, `overwritten`, `abort_unhandled` or
+  `use_after_move` at such a node). `cover` is the union of the nodes of the islands.
+  If it fails, each body of the component is outside ("an effects error is at a node
+  that is in no effects mirror"). `thm_eff_body_sound` (link) gives the theorem for
+  all nodes: a node of the body or a node in no body. `thm_glue_effects` requires
+  `spec_eff_rest` now. Test: `an_error_at_a_node_in_no_body_puts_the_body_outside`
+  (program 81, with clean twins). Mutations `ev13` (exec), `ev14` (spec), `ev15`
+  (`flow_wf`).
 
 What the rules check on the mirror, and what on the facts. The model has no scope end:
 a value that it keeps live after its scope is an error only at a `return`, not on a
 path that never returns. So rule (2) checks `unconsumed` against the facts at the node
 (no live value at its scope end), not against the model. For the variables of rule
 (3) the mirror has no slot, so the rule checks the premises on the facts. In the
-corpus, the accepted bodies have 2708 pairs `live_linear(v, n)` at their nodes: 2565
+corpus, the accepted bodies have 2654 pairs `live_linear(v, n)` at their nodes: 2511
 with a slot of the mirror, 143 checked on the facts (`tests/eff_embed.rs`). The other
 rules of W0601, W0602 and W0501 are decided by the rules of the model on the mirror.
 
-Counts: weft-verified 590 verified (was 553; `eff_refine` adds 37), link 1215 verified
-(was 1172; `eff_refine` 37 and `eff_refine_link` 6). Mutations `ev1` to `ev12`.
+Counts: weft-verified 604 verified (was 553; `eff_refine` adds 43, `ir_rest` in
+`ir_refine` 8), link 1231 verified (was 1172; `eff_refine` 43, `eff_refine_link` 7,
+`ir_rest` 8, `thm_refines_body_sound` 1). Mutations `ev1` to `ev15`, `gv7`, `gv8`.
 The `once` check in `spec_aborts_first` is stronger than the proof needs: the model
 rejects a live linear value with no `on abort` at a `perform` of each mode. A mutation
 that removes the check is not caught, so it is not in the table.
-Corpus: the coverage does not change (borrowing 4589, effects 5219, both 4410 bodies,
-2114 of 3158 functions; 0 disagreements; no body is outside for the new reason; also
-the 62 bodies that the checker rejects and `eff_check` accepts pass the validation:
-their errors are W0302, W0502 or W0503). `tests/eff_embed.rs`: four losses keep the
+Corpus: borrowing 4589 (no change), effects 5207 (was 5219), both 4398 bodies (was
+4410), 2104 of 3158 functions (was 2114); 0 disagreements. No body is outside for
+`EFF_REFINE_FAILS`. The 12 bodies that are now outside are those of `eff_rest`
+above: the old count was wrong for them. The 61 bodies that the checker rejects and
+`eff_check` accepts pass the validation: their errors are W0302, W0502 or W0503 at a
+node of the body. `tests/eff_embed.rs`: four losses keep the
 rules of the model and lose a fact of the checker, and the validation finds each one
-(391 erased linear values, 558 dropped `resume` nodes, 101 dropped aborts, 223 flipped
+(383 erased linear values, 558 dropped `resume` nodes, 101 dropped aborts, 223 flipped
 `on abort` flags).
 
 What the validation does not show (open):
@@ -12824,8 +12865,27 @@ What the validation does not show (open):
   no later use is a W0601). For the continuation, `live_out(k)` at a copy with `k` moved
   gives a W0501 later, but maybe at a node that is not in the body (a copy node). Not
   started.
-- **The nodes of the facts that are not in a body**, and the facts against the IR, as
-  for the borrowing mirror.
+- **The facts against the IR**, as for the borrowing mirror.
+- **What the theorem is about.** The theorem is about `comp.facts`, the facts of the
+  component before the prune step (`factgen::prune`). The checker reports on the
+  pruned facts. `weft_check::proof::one` checks that the prune step gives the facts
+  that the checker saw, and `prune.rs` carries the result across; that step is not
+  verified.
+- **The certificate counts errors that it does not validate.** The effects certificate
+  of a body also stands for W0302, W0502 and W0503 (`effects_errors`), but the
+  validation shows only W0601, W0602 and W0501 (for a continuation). A body with only
+  a W0302, W0502 or W0503 error that the mirror does not see is "proved" for those
+  codes on the model alone.
+- **Trusted inputs.** `flows::mirror` (in `weft-check`) makes the facts mirror from
+  `FnFacts`; it is not verified (the analyses of the checker use the same mirror, so
+  the theorem is about the facts that the checker decides on). `r.cont` (the
+  continuations, from `VarInfo.kind`) is not checked: a continuation that `r.cont`
+  leaves out has no W0501 check on its mirror chain. `cover` (the nodes of the
+  islands) is not checked. The refinement of a body maps each node of its island
+  (`eff_refinement` and `embed::refinement` give each node of the list its chain or
+  its mirror node), so each node is in the refinement of its body or in `eff_rest`;
+  this is glue code, not verified. A node in the island of another body is the job of
+  the certificate of that body.
 
 ## 7. Estimates and risks
 

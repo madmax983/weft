@@ -28,15 +28,18 @@ const BORROWING_BODIES: usize = 4589;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
-/// 121) from "proved" to "rejected": the type pass rejects them.
-const EFFECTS_BODIES: usize = 5219;
+/// 121) from "proved" to "rejected": the type pass rejects them. The check
+/// of the nodes in no mirror (`eff_rest`) moved 12 bodies (programs 81 and
+/// 226) to "outside": the checker has an effects error at a node in no
+/// mirror, so the mirror was no proof of them.
+const EFFECTS_BODIES: usize = 5207;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4410;
+const PROVED_BODIES: usize = 4398;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2114;
+const PROVED_FUNCTIONS: usize = 2104;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

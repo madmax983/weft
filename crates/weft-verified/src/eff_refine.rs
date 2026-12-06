@@ -1481,4 +1481,128 @@ pub fn eff_refines(f: &FlowFacts, p: &EffProg, r: &EffRefinement) -> (res: bool)
     true
 }
 
+/// The pairs of `r` are in range: each first item is below `a`, each
+/// second item below `b`.
+fn pairs_in(r: &[(usize, usize)], a: usize, b: usize) -> (ok: bool)
+    ensures
+        ok == crate::flows::spec_pairs_in(r@, a as int, b as int),
+{
+    let mut i: usize = 0;
+    while i < r.len()
+        invariant
+            i <= r@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] r@[j]).0 < a && r@[j].1 < b,
+        decreases r@.len() - i,
+    {
+        if r[i].0 >= a || r[i].1 >= b {
+            proof {
+                assert(!(r@[i as int].0 < a && r@[i as int].1 < b));
+            };
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Gives `spec_flow_wf(f)`: each index of the facts mirror is in range.
+/// The checker calls it before [`eff_refines`] and [`eff_rest`], which
+/// require it.
+pub fn flow_wf(f: &FlowFacts) -> (ok: bool)
+    ensures
+        ok == crate::flows::spec_flow_wf(f),
+{
+    let n = f.nodes;
+    let v = f.vars;
+    let nc = f.clause_multi.len();
+    let np = f.places.len();
+    let edges = n < usize::MAX && pairs_in(f.cfg_edge.as_slice(), n, n);
+    let at_nodes = pairs_in(f.uses.as_slice(), v, n) && pairs_in(f.rebound_at.as_slice(), v, n)
+        && pairs_in(f.moved_at.as_slice(), v, n) && pairs_in(f.unset_at.as_slice(), v, n)
+        && pairs_in(f.scope_end.as_slice(), v, n) && pairs_in(f.overwrites.as_slice(), v, n)
+        && pairs_in(f.empty_at.as_slice(), v, n) && pairs_in(f.unwound_at.as_slice(), v, n)
+        && pairs_in(f.rest_linear.as_slice(), v, n) && pairs_in(f.spared_at.as_slice(), v, n);
+    let flags = f.linear.len() == v && f.has_on_abort.len() == v && f.once.len() == v
+        && f.immovable.len() == v && f.may_abort.len() == n && f.multi_at.len() == n;
+    let caps = pairs_in(f.performs_at.as_slice(), n, nc) && pairs_in(f.resumes_at.as_slice(), n, nc)
+        && f.body_multi.len() == nc;
+    let rest = pairs_in(f.spawned_at.as_slice(), f.tasks, n) && pairs_in(f.captures.as_slice(), f.tasks, v)
+        && pairs_in(f.owner.as_slice(), np, v) && pairs_in(f.points_into.as_slice(), v, np)
+        && pairs_in(f.call_arg.as_slice(), n, np);
+    edges && at_nodes && flags && caps && rest
+}
+
+/// Node `n` is in a body of the component: `cover` has a set flag for it.
+pub open spec fn spec_covered(cover: Seq<bool>, n: int) -> bool {
+    0 <= n < cover.len() && cover[n]
+}
+
+/// The facts have no error of the effects certificate for `v` at `n`:
+/// no `unconsumed`, `overwritten`, `abort_unhandled` or `use_after_move`.
+pub open spec fn spec_rest_ok(f: &FlowFacts, v: int, n: int) -> bool {
+    &&& !crate::flows_linear::spec_unconsumed(f, v, n)
+    &&& !crate::flows_linear::spec_overwritten(f, v, n)
+    &&& !crate::flows_linear::spec_abort_unhandled(f, v, n)
+    &&& !crate::flows_moves::spec_use_after_move(f, v, n)
+}
+
+/// At each node in no body (a node that the glue cuts from the islands,
+/// such as a `Copy` node or a node of an abort path), the facts have no
+/// error of the effects certificate.
+pub open spec fn spec_eff_rest(f: &FlowFacts, cover: Seq<bool>) -> bool {
+    forall|v: int, n: int| !spec_covered(cover, n) ==> #[trigger] spec_rest_ok(f, v, n)
+}
+
+/// Each pair of `r` has its node in a body.
+fn all_covered(r: &[(usize, usize)], cover: &[bool]) -> (ok: bool)
+    ensures
+        ok ==> forall|v: int, n: int| #[trigger] crate::flows::spec_has(r@, v, n) ==> spec_covered(cover@, n),
+{
+    let mut i: usize = 0;
+    while i < r.len()
+        invariant
+            i <= r@.len(),
+            forall|j: int| 0 <= j < i ==> spec_covered(cover@, (#[trigger] r@[j]).1 as int),
+        decreases r@.len() - i,
+    {
+        let n = r[i].1;
+        if n >= cover.len() || !cover[n] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The check of the nodes in no body.
+///
+/// The mirror has no node for a node that the glue cuts from the islands.
+/// These nodes can run in a body, so the check computes the errors there
+/// directly on the facts, with the verified analyses of the checker. The
+/// result is true only when no error is at such a node.
+pub fn eff_rest(f: &FlowFacts, cover: &[bool]) -> (res: bool)
+    requires
+        crate::flows::spec_flow_wf(f),
+    ensures
+        res ==> spec_eff_rest(f, cover@),
+{
+    let l = crate::flows_linear::linear_violations(f);
+    let m = crate::flows_moves::moves_violations(f, &[]);
+    let linear = all_covered(l.unconsumed.as_slice(), cover) && all_covered(l.overwritten.as_slice(), cover);
+    let aborts = all_covered(l.abort_unhandled.as_slice(), cover);
+    let moves = all_covered(m.use_after_move.as_slice(), cover);
+    let ok = linear && aborts && moves;
+    proof {
+        if ok {
+            assert forall|v: int, n: int| !spec_covered(cover@, n) implies #[trigger] spec_rest_ok(f, v, n) by {
+                assert(!crate::flows::spec_has(l.unconsumed@, v, n));
+                assert(!crate::flows::spec_has(l.overwritten@, v, n));
+                assert(!crate::flows::spec_has(l.abort_unhandled@, v, n));
+                assert(!crate::flows::spec_has(m.use_after_move@, v, n));
+            };
+        }
+    };
+    ok
+}
+
 } // verus!

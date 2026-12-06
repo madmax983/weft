@@ -23,7 +23,7 @@ use weft_datalog::{evaluate, EvalOptions};
 use weft_facts::{FnFacts, NodeId, VarId};
 use weft_sema::Options;
 use weft_verified::ir_embed::{accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
-use weft_verified::ir_refine::{refines, FactGraph, Refinement};
+use weft_verified::ir_refine::{ir_rest, refines, FactGraph, Refinement};
 
 /// `invalidated_at` of the spec on facts `f`.
 fn spec_invalidated_at(f: &FnFacts) -> BTreeSet<(VarId, NodeId)> {
@@ -459,6 +459,8 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // facts), the mirrors that do not, and (made, caught) for each kind of
     // lost fact.
     let mut refined = (0usize, 0usize);
+    // The components whose nodes in no body have no W0301 error (`ir_rest`).
+    let mut rest = (0usize, 0usize);
     let mut not_refined = Vec::new();
     let mut lost = [(0usize, 0usize); 6];
     // B2+: (bodies with a closure value, dropped closure invalidations made
@@ -510,6 +512,12 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
             };
             let mut whole = true;
             let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+            let mut cover = vec![false; comp.facts.nodes.len()];
+            for p in ms.iter().flat_map(|m| &m.nodes) {
+                cover[p.index()] = true;
+            }
+            rest.0 += 1;
+            rest.1 += usize::from(ir_rest(&graph, &cover));
             for (k, one) in ms.iter().enumerate() {
                 bodies.0 += 1;
                 let m = match &one.mirror {
@@ -672,6 +680,12 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         not_refined.join("\n")
     );
     assert!(refined.0 >= 4893, "only {} mirrors checked", refined.0);
+    // No component of the corpus has a W0301 error at a node in no body.
+    eprintln!(
+        "nodes in no body: {} of {} components have no W0301 error there",
+        rest.1, rest.0
+    );
+    assert_eq!(rest.0, rest.1, "a W0301 error at a node in no body");
     for (what, n) in LOST.iter().zip(&lost) {
         assert_eq!(
             n.0, n.1,

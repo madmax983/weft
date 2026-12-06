@@ -17,9 +17,15 @@
 //!   continuation (W0501). These are the spec relations of `spec/weft.dl`
 //!   that `flows_linear::linear_violations` and
 //!   `flows_moves::moves_violations` compute exactly.
+//! * `thm_eff_body_sound`: the nodes that the glue cuts from the islands
+//!   (a `Copy` node, a node of an abort path) have no node in a mirror. The
+//!   check `eff_refine::eff_rest` computes the errors at these nodes
+//!   directly on the facts. With it, no node of the component that is in
+//!   no body has one of these errors (W0501: no `use_after_move` at all).
 //! * `thm_glue_effects`: with `thm_eff_sound`, if a mirror passes
-//!   `eff_check` and `eff_refines`, then (1) the facts of the checker have
-//!   none of these errors in the body, and (2) no run of the embedding of
+//!   `eff_check` and `eff_refines`, and the component passes `eff_rest`,
+//!   then (1) the facts of the checker have none of these errors in the
+//!   body or in no body, and (2) no run of the embedding of
 //!   the mirror in the effects model reaches an error state or gets stuck.
 //! * `ex_eff_refines_not_vacuous`: a vacuity guard. A body with a live
 //!   linear value passes the rules, and the mirror without the value does
@@ -274,27 +280,72 @@ pub proof fn thm_eff_refines_sound(f: &FlowFacts, p: VProg, r: EffRefinement)
     }
 }
 
-/// The certificate of the effects rules with the glue validated: if the
-/// mirror passes `eff_check` and `eff_refines`, the facts of the checker
-/// have no W0601, W0602 or W0501 error at a node of the body, and no run
-/// of the embedding of the mirror reaches an error state or gets stuck.
-pub proof fn thm_glue_effects(f: &FlowFacts, p: VProg, r: EffRefinement, tr: Seq<State>)
+/// **Effects glue, all nodes.** The check `eff_rest` covers the nodes in no
+/// body (`spec_covered`): the nodes that the glue cuts from the islands. With
+/// [`thm_eff_refines_sound`], the facts have no W0601 or W0602 error at a
+/// node of the body or at a node in no body, and no W0501 error at a node
+/// in no body or for a continuation at a node of the body.
+pub proof fn thm_eff_body_sound(f: &FlowFacts, p: VProg, r: EffRefinement, cover: Seq<bool>)
     requires
         spec_eff_refines(f, p, r),
         spec_eff_ok(p),
+        spec_eff_rest(f, cover),
+    ensures
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_unconsumed(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_overwritten(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_abort_unhandled(f, v, n),
+        forall|v: int, n: int|
+            (spec_eff_mapped(r, n) && spec_cont(r, v)) || !spec_covered(cover, n) ==> !#[trigger] spec_use_after_move(f, v, n),
+{
+    thm_eff_refines_sound(f, p, r);
+    assert forall|v: int, n: int| !spec_covered(cover, n) implies #[trigger] spec_rest_ok(f, v, n) by {};
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) implies !#[trigger] spec_unconsumed(f, v, n) by {
+        if !spec_covered(cover, n) {
+            assert(spec_rest_ok(f, v, n));
+        }
+    };
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) implies !#[trigger] spec_overwritten(f, v, n) by {
+        if !spec_covered(cover, n) {
+            assert(spec_rest_ok(f, v, n));
+        }
+    };
+    assert forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) implies !#[trigger] spec_abort_unhandled(f, v, n) by {
+        if !spec_covered(cover, n) {
+            assert(spec_rest_ok(f, v, n));
+        }
+    };
+    assert forall|v: int, n: int|
+        (spec_eff_mapped(r, n) && spec_cont(r, v)) || !spec_covered(cover, n) implies !#[trigger] spec_use_after_move(f, v, n) by {
+        if !spec_covered(cover, n) {
+            assert(spec_rest_ok(f, v, n));
+        }
+    };
+}
+
+/// The certificate of the effects rules with the glue validated: if the
+/// mirror passes `eff_check` and `eff_refines`, and the component passes
+/// `eff_rest`, the facts of the checker have no W0601, W0602 or W0501
+/// error at a node of the body or at a node in no body, and no run of the
+/// embedding of the mirror reaches an error state or gets stuck.
+pub proof fn thm_glue_effects(f: &FlowFacts, p: VProg, r: EffRefinement, cover: Seq<bool>, tr: Seq<State>)
+    requires
+        spec_eff_refines(f, p, r),
+        spec_eff_ok(p),
+        spec_eff_rest(f, cover),
         is_trace(embed_eff(p), tr),
         tr[0] == init(embed_eff(p)),
     ensures
-        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_unconsumed(f, v, n),
-        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_overwritten(f, v, n),
-        forall|v: int, n: int| spec_eff_mapped(r, n) ==> !#[trigger] spec_abort_unhandled(f, v, n),
-        forall|v: int, n: int| spec_eff_mapped(r, n) && spec_cont(r, v) ==> !#[trigger] spec_use_after_move(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_unconsumed(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_overwritten(f, v, n),
+        forall|v: int, n: int| spec_eff_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_abort_unhandled(f, v, n),
+        forall|v: int, n: int|
+            (spec_eff_mapped(r, n) && spec_cont(r, v)) || !spec_covered(cover, n) ==> !#[trigger] spec_use_after_move(f, v, n),
         forall|i: int| 0 <= i < tr.len() ==> !#[trigger] error(embed_eff(p), tr[i]),
         forall|i: int|
             #![trigger tr[i]]
             0 <= i < tr.len() ==> final_state(tr[i]) || exists|s2: State| #[trigger] step(embed_eff(p), tr[i], s2),
 {
-    thm_eff_refines_sound(f, p, r);
+    thm_eff_body_sound(f, p, r, cover);
     thm_eff_sound(p, tr);
 }
 
