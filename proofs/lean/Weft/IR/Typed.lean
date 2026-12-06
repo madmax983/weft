@@ -319,6 +319,24 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
           | none => false
         | _ => false
       | _ => true
+  | .Binary op _ a b =>
+    -- An operand of type `!` is in code that does not run (it fits each type).
+    let never (x : Option STy) : Option STy := match x with
+      | some t => if (STy.unfold tys 64 t).map (·.1) == some .Never then none else some t
+      | none => none
+    let ta := never (operandTy tys bd a)
+    let tb := never (operandTy tys bd b)
+    let same := match ta, tb with
+      | some x, some y => STy.eqF tys 32 x y
+      | _, _ => true
+    let res := match op with
+      | .Add | .Sub | .Mul | .Div | .Rem => ta
+      | _ => constTy tys (.Bool true)
+    same && fitsTy tys dest res
+  | .Unary .Neg _ a => fitsTy tys dest (operandTy tys bd a)
+  | .Unary .Not _ a =>
+    let b := constTy tys (.Bool true)
+    fitsTy tys dest b && fitsTy tys (operandTy tys bd a |>.map PTy.ty) b
   | _ => true
 
 
@@ -560,6 +578,10 @@ def typedMutants (tys : Tys) (prog : Program) (bd : Body) : List (String × Body
         let known := match rv with
           | .Use o => (operandTy tys bd o).isSome
           | .Aggregate (.Struct _) _ | .Aggregate (.Variant ..) _ | .Aggregate .Tuple _ => true
+          | .Binary _ _ a b | .Iter (.Range a b) =>
+            (operandTy tys bd a).isSome && (operandTy tys bd b).isSome &&
+              !(rv matches .Iter ..)
+          | .Unary _ _ a => (operandTy tys bd a).isSome
           | .Ref q =>
             match placeTy tys bd q with
             | some (.ty _) => true
