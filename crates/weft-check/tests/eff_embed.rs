@@ -11,8 +11,14 @@
 //! test prints the coverage, the reasons for the bodies out of the fragment,
 //! and the bodies that the checker rejects and the check also rejects.
 //!
+//! Each mirror that the check accepts must also pass the translation
+//! validation (`weft_verified::eff_refine::eff_refines`): it holds the
+//! linear values and the continuation state of the facts of the checker.
+//!
 //! The mutations change a mirror as a wrong glue or a wrong checker would.
-//! The check must find each change.
+//! The check must find each change. The losses keep the rules of the model
+//! and lose a fact of the checker: the translation validation must find
+//! each one.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -22,12 +28,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weft_check::check_source;
+use weft_check::proof::{EFF_REFINE_FAILS, EFF_REST_FAILS};
 use weft_facts::NodeId;
-use weft_sema::factgen::eff_embed::{eff_mirrors, w0504_rejects, EffMirror};
+use weft_sema::factgen::eff_embed::{eff_mirrors, eff_refinement, w0504_rejects, EffMirror};
 use weft_sema::Options;
 use weft_verified::eff_embed::{
     eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig, OpMode,
 };
+use weft_verified::eff_refine::{eff_refines, eff_rest, flow_wf};
 
 /// The effect with one `once` operation in a mirror.
 const EFF_ONCE: usize = 0;
@@ -200,6 +208,13 @@ fn drop_on_abort_in(m: &mut EffMirror, b: usize, aborts: &dyn Fn(usize) -> bool)
     let Some(s) = slot else {
         return false;
     };
+    set_off(m, b, s);
+    true
+}
+
+/// Slot `s` of block `b` gets no `on abort` handler: in each acquire, each
+/// annotation and each callee that takes it.
+fn set_off(m: &mut EffMirror, b: usize, s: usize) {
     for n in 0..m.prog.blocks[b].nodes.len() {
         let node = &mut m.prog.blocks[b].nodes[n];
         if let Some(x) = node.ann.lin.get_mut(s) {
@@ -233,7 +248,6 @@ fn drop_on_abort_in(m: &mut EffMirror, b: usize, aborts: &dyn Fn(usize) -> bool)
             _ => {}
         }
     }
-    true
 }
 
 /// A missed copy: a call of the body where a linear value stays live
@@ -353,6 +367,152 @@ fn add_a_resume_of_fail(m: &mut EffMirror) -> bool {
     true
 }
 
+/// A call of block `b` that does nothing: a callee with no capability and
+/// no linear parameter.
+fn nop_call(p: &mut EffProg) -> EffInstr {
+    let stub = add_stub(p, &[], &[]);
+    EffInstr::Call {
+        block: stub,
+        caps: Vec::new(),
+        moves: Vec::new(),
+    }
+}
+
+/// A lost linear value: the glue forgets a linear value of the body in the
+/// whole body (each acquire, each consume, each call that takes it and each
+/// annotation). The rules of the model still hold, but the mirror no longer
+/// holds a value that the facts keep live (`live_linear`).
+fn erase_a_linear_value(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    let blk = &m.prog.blocks[b];
+    if !blk.sig.lins.is_empty() {
+        return false;
+    }
+    let Some(s) = (0..blk.nslots).find(|&s| {
+        blk.nodes
+            .iter()
+            .any(|nd| nd.ann.lin.get(s).is_some_and(Option::is_some))
+    }) else {
+        return false;
+    };
+    if blk
+        .nodes
+        .iter()
+        .any(|nd| matches!(&nd.instr, EffInstr::Handle { moves, .. } if moves.contains(&s)))
+    {
+        return false;
+    }
+    for n in 0..m.prog.blocks[b].nodes.len() {
+        if let Some(x) = m.prog.blocks[b].nodes[n].ann.lin.get_mut(s) {
+            *x = None;
+        }
+        let instr = &m.prog.blocks[b].nodes[n].instr;
+        let touches = matches!(instr, EffInstr::Acquire { slot, .. } | EffInstr::Consume { slot } if *slot == s);
+        if touches {
+            let call = nop_call(&mut m.prog);
+            m.prog.blocks[b].nodes[n].instr = call;
+            continue;
+        }
+        let Some(EffInstr::Call { block, caps, moves }) = call_of(instr) else {
+            continue;
+        };
+        let Some(at) = moves.iter().position(|&x| x == s) else {
+            continue;
+        };
+        let callee = &m.prog.blocks[block].sig;
+        let (ccaps, mut lins) = (callee.caps.clone(), callee.lins.clone());
+        lins.remove(at);
+        let mut moves = moves;
+        moves.remove(at);
+        let stub = add_stub(&mut m.prog, &ccaps, &lins);
+        m.prog.blocks[b].nodes[n].instr = EffInstr::Call {
+            block: stub,
+            caps,
+            moves,
+        };
+    }
+    true
+}
+
+/// A lost `resume`: a `resume` of a clause body does nothing. The rules of
+/// the model still hold (an edge can drop the continuation), but the
+/// mirror no longer has the use of the continuation that the facts have.
+fn drop_a_resume(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    let Some(n) = m.prog.blocks[b]
+        .nodes
+        .iter()
+        .position(|nd| matches!(nd.instr, EffInstr::Resume))
+    else {
+        return false;
+    };
+    let call = nop_call(&mut m.prog);
+    m.prog.blocks[b].nodes[n].instr = call;
+    true
+}
+
+/// A lost abort: a call of the body that can abort (its callee has the
+/// effect `A`) while a linear value stays live loses the effect `A`. The
+/// rules of the model still hold, but the mirror no longer has the abort
+/// that the facts have (`may_abort`).
+fn drop_an_abort(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    for n in 0..m.prog.blocks[b].nodes.len() {
+        let nd = &m.prog.blocks[b].nodes[n];
+        let Some(EffInstr::Call { block, caps, moves }) = call_of(&nd.instr) else {
+            continue;
+        };
+        let kept = (0..nd.ann.lin.len()).any(|s| nd.ann.lin[s].is_some() && !moves.contains(&s));
+        let callee = &m.prog.blocks[block].sig;
+        let Some(at) = callee.caps.iter().position(|&e| e == EFF_ONCE) else {
+            continue;
+        };
+        if !kept || m.prog.blocks[block].nodes.len() != callee.lins.len() + 1 {
+            continue;
+        }
+        let (mut ccaps, lins) = (callee.caps.clone(), callee.lins.clone());
+        ccaps.remove(at);
+        let mut caps = caps;
+        caps.remove(at);
+        let stub = add_stub(&mut m.prog, &ccaps, &lins);
+        m.prog.blocks[b].nodes[n].instr = EffInstr::Call {
+            block: stub,
+            caps,
+            moves,
+        };
+        return true;
+    }
+    false
+}
+
+/// A wrong `on abort`: a linear value of the body with an `on abort`
+/// handler gets none, in the whole body. Where no abort sees it, the rules
+/// of the model still hold, but the mirror has another flag than the type
+/// of the value (`has_on_abort`).
+fn flip_an_on_abort(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    let params = m.prog.blocks[b].sig.lins.len();
+    let Some(s) = (params..m.prog.blocks[b].nslots).find(|&s| {
+        m.prog.blocks[b]
+            .nodes
+            .iter()
+            .any(|nd| nd.ann.lin.get(s) == Some(&Some(true)))
+    }) else {
+        return false;
+    };
+    set_off(m, b, s);
+    true
+}
+
+/// The mutations of the translation validation: each one keeps the rules
+/// of the model in many mirrors, and loses a fact of the checker.
+const LOSSES: [(&str, Mutation); 4] = [
+    ("erase a linear value", erase_a_linear_value),
+    ("drop a resume", drop_a_resume),
+    ("drop an abort", drop_an_abort),
+    ("flip an on abort", flip_an_on_abort),
+];
+
 /// The mutations, by name.
 type Mutation = fn(&mut EffMirror) -> bool;
 const MUTATIONS: [(&str, Mutation); 8] = [
@@ -400,6 +560,49 @@ static HANDLED: AtomicUsize = AtomicUsize::new(0);
 /// The bodies of [`HANDLED`] whose mirror moves a linear value into a
 /// handled body.
 static MOVED_IN: AtomicUsize = AtomicUsize::new(0);
+/// The pairs `live_linear(v, n)` at the nodes of the bodies that both
+/// accept, where the mirror holds `v` in a slot of the frame of `n`.
+static HELD: AtomicUsize = AtomicUsize::new(0);
+/// The pairs `live_linear(v, n)` at the nodes of the bodies that both
+/// accept, where the frame of `n` has no slot for `v` (or an abort path
+/// makes `v` live into `n`): the translation validation checks the
+/// premises of the rules on the facts there.
+static DIRECT: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts the pairs `live_linear(v, n)` of [`HELD`] and [`DIRECT`] for the
+/// mirror `m` of a body with the fact nodes `nodes`.
+fn count_live(f: &weft_facts::FnFacts, nodes: &[NodeId], m: &EffMirror) {
+    let n = f.nodes.len();
+    let mut succ = vec![Vec::new(); n];
+    for &(a, b) in &f.cfg_edge {
+        succ[a.index()].push(b.index());
+    }
+    let has = |r: &[(weft_facts::VarId, NodeId)], v: usize, p: usize| {
+        r.iter().any(|&(x, q)| x.index() == v && q.index() == p)
+    };
+    for v in (0..f.vars.len()).filter(|&v| f.vars[v].linear) {
+        let gen: Vec<bool> = (0..n)
+            .map(|p| {
+                (has(&f.rebound_at, v, p) && !has(&f.empty_at, v, p)) || has(&f.overwrites, v, p)
+            })
+            .collect();
+        let kill: Vec<bool> = (0..n)
+            .map(|p| {
+                (has(&f.moved_at, v, p) && !has(&f.rest_linear, v, p)) || has(&f.unwound_at, v, p)
+            })
+            .collect();
+        let live = weft_verified::dataflow::propagate(&succ, &gen, &kill);
+        for (i, p) in nodes.iter().enumerate() {
+            if !live[p.index()] {
+                continue;
+            }
+            let c = &m.chains[i];
+            let slotted = m.frames[c.frame].1.contains_key(&v) && !c.pre.contains(&v);
+            let at = if slotted { &HELD } else { &DIRECT };
+            at.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
 
 /// A `handle` of the mirror moves a linear value into its body.
 fn moves_into_a_handle(m: &EffMirror) -> bool {
@@ -432,7 +635,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 8]>,
+    mut mutate: Option<&mut [(usize, usize); 12]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -452,6 +655,7 @@ fn verdicts(
     for comp in &comps {
         let fname = comp.facts.name.clone();
         let bad = effect_violations(&comp.facts);
+        let flows = weft_check::proof::flow_facts(&comp.facts);
         let ms = match eff_mirrors(&prog.program, &prog.tys, comp) {
             Err(why) => {
                 if std::env::var("EFF_DUMP").is_ok() {
@@ -468,6 +672,16 @@ fn verdicts(
             }
             Ok(ms) => ms,
         };
+        // The nodes in no body must have no effects error (`eff_rest`).
+        assert!(
+            flow_wf(&flows),
+            "{name} `{fname}`: the facts mirror is not well formed"
+        );
+        let mut cover = vec![false; comp.facts.nodes.len()];
+        for p in ms.iter().flat_map(|m| &m.nodes) {
+            cover[p.index()] = true;
+        }
+        let rest = eff_rest(&flows, &cover);
         for (k, one) in ms.into_iter().enumerate() {
             let m = match one.mirror {
                 Err(why) => {
@@ -497,7 +711,38 @@ fn verdicts(
                     MOVED_IN.fetch_add(1, Ordering::Relaxed);
                 }
             }
+            let held = || {
+                eff_refinement(&comp.facts, &one.nodes, &m)
+                    .is_some_and(|map| eff_refines(&flows, &m.prog, &map))
+            };
             let v = match (rejected, res) {
+                (_, Ok(())) if !held() => {
+                    if std::env::var("EFF_DUMP").is_ok_and(|d| d == "refine") {
+                        eprintln!("{name} `{fname}` body {k}: {:#?}", m.prog);
+                        eprintln!(
+                            "first: {:?}, chains: {:?}, frames: {:?}, nodes: {:?}",
+                            m.first, m.chains, m.frames, one.nodes
+                        );
+                        eprintln!("{}", weft_check::bridge::facts_text(&comp.facts));
+                    }
+                    Verdict::Out(EFF_REFINE_FAILS)
+                }
+                (_, Ok(())) if !rest => {
+                    if std::env::var("EFF_DUMP").is_ok_and(|d| d == "rest") {
+                        eprintln!("{name} `{fname}` body {k}: an error at a node in no body");
+                        for (i, x) in cover.iter().enumerate() {
+                            let n = NodeId(u32::try_from(i).unwrap_or(u32::MAX));
+                            if !x && bad.contains(&n) {
+                                let info = &comp.facts.nodes[i];
+                                eprintln!(
+                                    "  at {i}: {} / {} / {} / {}",
+                                    info.kind, info.at, info.label, info.detail
+                                );
+                            }
+                        }
+                    }
+                    Verdict::Out(EFF_REST_FAILS)
+                }
                 (false, Ok(())) => Verdict::Accepted,
                 (true, Err(_)) => Verdict::Rejected,
                 (true, Ok(())) => {
@@ -519,6 +764,7 @@ fn verdicts(
             };
             if v == Verdict::Accepted {
                 if let Some(counts) = mutate.as_deref_mut() {
+                    count_live(&comp.facts, &one.nodes, &m);
                     for (i, (_, mutation)) in MUTATIONS.iter().enumerate() {
                         let mut again = eff_mirrors(&prog.program, &prog.tys, comp)
                             .expect("the mirrors are the same")
@@ -528,6 +774,24 @@ fn verdicts(
                         if mutation(&mut again) {
                             counts[i].0 += 1;
                             counts[i].1 += usize::from(eff_check(&again.prog).is_err());
+                        }
+                    }
+                    // The losses: where the rules of the model still hold,
+                    // the translation validation must find the lost fact.
+                    for (i, (_, loss)) in LOSSES.iter().enumerate() {
+                        let mut again = eff_mirrors(&prog.program, &prog.tys, comp)
+                            .expect("the mirrors are the same")
+                            .swap_remove(k)
+                            .mirror
+                            .expect("the mirror is the same");
+                        if loss(&mut again) && eff_check(&again.prog).is_ok() {
+                            let held = eff_refinement(&comp.facts, &one.nodes, &again)
+                                .is_some_and(|map| eff_refines(&flows, &again.prog, &map));
+                            if held && std::env::var("EFF_DUMP").is_ok_and(|d| d == "loss") {
+                                eprintln!("{name} `{fname}` body {k}: loss {i} not found");
+                            }
+                            counts[8 + i].0 += 1;
+                            counts[8 + i].1 += usize::from(!held);
                         }
                     }
                 }
@@ -544,7 +808,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let (mut all, mut accepted, mut rejected, mut checker_only) = (0usize, 0usize, 0usize, 0usize);
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
-    let mut counts = [(0usize, 0usize); 8];
+    let mut counts = [(0usize, 0usize); 12];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -590,6 +854,15 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
         eprintln!("  mutation `{what}`: {caught} of {made} caught");
     }
+    eprintln!(
+        "  live linear values at the nodes of the accepted bodies: {} in a slot of the mirror, {} \
+         checked on the facts",
+        HELD.load(Ordering::Relaxed),
+        DIRECT.load(Ordering::Relaxed)
+    );
+    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[8..]) {
+        eprintln!("  loss `{what}`: {caught} of {made} found by the translation validation");
+    }
     assert!(
         disagreements.is_empty(),
         "the effects check rejects bodies that the checker accepts:\n{}",
@@ -597,6 +870,12 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     );
     for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
         assert_eq!(made, caught, "the check misses the mutation `{what}`");
+    }
+    for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[8..]) {
+        assert_eq!(
+            made, caught,
+            "the translation validation misses the loss `{what}`"
+        );
     }
     if std::env::var("EFF_FILE").is_err() {
         // The ratchet: raise these numbers when the coverage grows.
@@ -606,27 +885,66 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // capability whose handler ended stops the run) brought in the
         // bodies with a run outside the handler of a capture.
         assert!(
-            inside >= 5371,
+            inside >= 5359,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5163,
+            accepted >= 5152,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
             rejected >= 146,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [391, 5163, 391, 101, 4, 21, 1, 17];
+        let floors = [383, 5152, 383, 101, 3, 13, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
+        // The losses of the translation validation (`eff_refine`).
+        let floors = [383, 558, 101, 223];
+        for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[8..]).zip(floors) {
+            assert!(*made >= floor, "fewer losses `{what}`: {made}");
+        }
+        assert!(
+            HELD.load(Ordering::Relaxed) >= 2511,
+            "fewer live linear values in a slot of the mirror"
+        );
     }
 }
 
 /// Program 266: the probe (a dead `once` continuation when a `multi`
 /// operation copies the clause) passes the check, and the twins (a live
 /// continuation there: W0503) fail it.
+#[test]
+fn an_error_at_a_node_in_no_body_puts_the_body_outside() {
+    // In program 81 the W0602 of `aborts` is at a `held` node of the
+    // generic callee: the glue puts the node in no island, so no mirror
+    // has it. The mirror of the body passes `eff_check` and `eff_refines`.
+    // Only `eff_rest` finds the error, and the body is outside.
+    let (name, src) = corpus()
+        .into_iter()
+        .find(|(n, _)| n == "81_generic_holds.wf")
+        .expect("program 81 exists");
+    let vs = verdicts(&name, &src, None);
+    let of =
+        |f: &str| -> Vec<&Verdict> { vs.iter().filter(|(n, _)| n == f).map(|(_, v)| v).collect() };
+    for bad in ["aborts", "nested", "item_value_holds"] {
+        let v = of(bad);
+        assert!(
+            !v.is_empty() && v.iter().all(|v| **v == Verdict::Out(EFF_REST_FAILS)),
+            "`{bad}`: {v:?}"
+        );
+    }
+    // The clean twins: no error, so the bodies are in.
+    for ok in ["guarded", "no_abort_while_held"] {
+        let v = of(ok);
+        assert!(
+            !v.is_empty() && v.iter().all(|v| **v == Verdict::Accepted),
+            "`{ok}`: {v:?}"
+        );
+    }
+}
+
 #[test]
 fn the_dead_once_copy_probe_passes_and_its_twins_fail() {
     let (name, src) = corpus()

@@ -781,6 +781,187 @@ pub fn refines(f: &FactGraph, b: &EmbedBody, r: &Refinement) -> (res: bool)
     true
 }
 
+// ---------------------------------------------------------------------------
+// The nodes in no body
+// ---------------------------------------------------------------------------
+
+/// Node `n` of the facts is in a body of the component: `cover` has a set
+/// flag for it.
+pub open spec fn spec_covered(cover: Seq<bool>, n: int) -> bool {
+    0 <= n < cover.len() && cover[n]
+}
+
+/// At each node in no body (a node that the glue puts in no island), the
+/// facts of the checker have no W0301 error.
+pub open spec fn spec_ir_rest(f: FactGraph, cover: Seq<bool>) -> bool {
+    forall|v: usize, n: int| !spec_covered(cover, n) ==> !#[trigger] spec_f_error(f, v, n)
+}
+
+/// A copy of the successors of each node, when each successor is a node.
+fn succ_rows(f: &FactGraph) -> (res: Option<Vec<Vec<usize>>>)
+    ensures
+        res matches Some(s) ==> s@.len() == f.nodes@.len() && Seq::new(s@.len() as nat, |i: int| s@[i]@) == spec_fsucc(*f) && forall|
+            p: int,
+            j: int,
+        |
+            0 <= p < s@.len() && 0 <= j < s@[p]@.len() ==> (#[trigger] s@[p]@[j]) < s@.len(),
+{
+    let n = f.nodes.len();
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut p: usize = 0;
+    while p < n
+        invariant
+            n == f.nodes@.len(),
+            p <= n,
+            out@.len() == p,
+            forall|q: int| 0 <= q < p ==> #[trigger] out@[q]@ == f.nodes@[q].succs@,
+            forall|q: int, j: int| 0 <= q < p && 0 <= j < out@[q]@.len() ==> (#[trigger] out@[q]@[j]) < n,
+        decreases n - p,
+    {
+        let src = &f.nodes[p].succs;
+        let mut row: Vec<usize> = Vec::new();
+        let mut j: usize = 0;
+        while j < src.len()
+            invariant
+                j <= src@.len(),
+                row@ == src@.subrange(0, j as int),
+                forall|k: int| 0 <= k < j ==> (#[trigger] row@[k]) < n,
+            decreases src@.len() - j,
+        {
+            if src[j] >= n {
+                return None;
+            }
+            row.push(src[j]);
+            j += 1;
+        }
+        proof {
+            assert(row@ =~= src@);
+        };
+        out.push(row);
+        p += 1;
+    }
+    proof {
+        assert(Seq::new(out@.len() as nat, |i: int| out@[i]@) =~= spec_fsucc(*f));
+    };
+    Some(out)
+}
+
+/// The flags of the nodes whose list `gen` (or `kill`) has `v`.
+fn flags_of(f: &FactGraph, v: usize, kill: bool) -> (res: Vec<bool>)
+    ensures
+        kill ==> res@ == spec_fkill_of(*f, v),
+        !kill ==> res@ == spec_fgen_of(*f, v),
+{
+    let n = f.nodes.len();
+    let mut out: Vec<bool> = Vec::new();
+    let mut p: usize = 0;
+    while p < n
+        invariant
+            n == f.nodes@.len(),
+            p <= n,
+            out@.len() == p,
+            forall|q: int|
+                0 <= q < p ==> #[trigger] out@[q] == if kill {
+                    f.nodes@[q].kill@.contains(v)
+                } else {
+                    f.nodes@[q].gen@.contains(v)
+                },
+        decreases n - p,
+    {
+        let x = if kill {
+            holds_item(f.nodes[p].kill.as_slice(), v)
+        } else {
+            holds_item(f.nodes[p].gen.as_slice(), v)
+        };
+        out.push(x);
+        p += 1;
+    }
+    proof {
+        if kill {
+            assert(out@ =~= spec_fkill_of(*f, v));
+        } else {
+            assert(out@ =~= spec_fgen_of(*f, v));
+        }
+    };
+    out
+}
+
+/// The check of the nodes in no body.
+///
+/// The mirrors have no node for a node in no island. Such a node can still
+/// run. The check computes the W0301 errors at these nodes directly on the
+/// facts: for each use at such a node, the least fixpoint of `invalid`
+/// with the verified `propagate`. The result is true only when no error
+/// is at such a node.
+pub fn ir_rest(f: &FactGraph, cover: &[bool]) -> (res: bool)
+    ensures
+        res ==> spec_ir_rest(*f, cover@),
+{
+    let n = f.nodes.len();
+    let Some(succ) = succ_rows(f) else {
+        return false;
+    };
+    let mut x: usize = 0;
+    while x < n
+        invariant
+            n == f.nodes@.len(),
+            x <= n,
+            succ@.len() == n,
+            Seq::new(succ@.len() as nat, |i: int| succ@[i]@) == spec_fsucc(*f),
+            forall|p: int, j: int| 0 <= p < succ@.len() && 0 <= j < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j]) < succ@.len(),
+            forall|v: usize, y: int| 0 <= y < x && !spec_covered(cover@, y) ==> !#[trigger] spec_f_error(*f, v, y),
+        decreases n - x,
+    {
+        if x < cover.len() && cover[x] {
+            x += 1;
+            continue;
+        }
+        let uses = &f.nodes[x].uses;
+        let mut k: usize = 0;
+        while k < uses.len()
+            invariant
+                n == f.nodes@.len(),
+                x < n,
+                succ@.len() == n,
+                uses@ == f.nodes@[x as int].uses@,
+                Seq::new(succ@.len() as nat, |i: int| succ@[i]@) == spec_fsucc(*f),
+                forall|p: int, j: int| 0 <= p < succ@.len() && 0 <= j < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j]) < succ@.len(),
+                forall|kk: int|
+                    0 <= kk < k ==> !crate::dataflow::spec_in_lfp(
+                        spec_fsucc(*f),
+                        spec_fgen_of(*f, #[trigger] uses@[kk]),
+                        spec_fkill_of(*f, uses@[kk]),
+                        x as int,
+                    ),
+            decreases uses@.len() - k,
+        {
+            let v = uses[k];
+            let gen = flags_of(f, v, false);
+            let kill = flags_of(f, v, true);
+            let out = crate::dataflow::propagate(succ.as_slice(), gen.as_slice(), kill.as_slice());
+            if out[x] {
+                return false;
+            }
+            k += 1;
+        }
+        proof {
+            assert forall|v: usize, y: int| 0 <= y <= x && !spec_covered(cover@, y) implies !#[trigger] spec_f_error(*f, v, y) by {
+                if y == x as int && spec_f_error(*f, v, y) {
+                    let kk = choose|kk: int| 0 <= kk < uses@.len() && uses@[kk] == v;
+                    assert(!crate::dataflow::spec_in_lfp(
+                        spec_fsucc(*f),
+                        spec_fgen_of(*f, uses@[kk]),
+                        spec_fkill_of(*f, uses@[kk]),
+                        x as int,
+                    ));
+                }
+            };
+        };
+        x += 1;
+    }
+    true
+}
+
 } // verus!
 
 #[cfg(test)]
@@ -913,5 +1094,29 @@ mod tests {
         // With no `gen` fact, node 3 is inert.
         f.nodes[3].gen.clear();
         assert!(refines(&f, &b, &r));
+    }
+
+    #[test]
+    fn a_w0301_error_at_a_node_in_no_body_fails_the_rest_check() {
+        // Node 0 (in the body) invalidates variable 0. Node 1 (in no body)
+        // uses it, and node 2 (in no body) rebinds it first.
+        let f = FactGraph {
+            nodes: vec![
+                fact(&[1, 2], &[], &[], &[0]),
+                fact(&[], &[], &[0], &[]),
+                fact(&[3], &[0], &[], &[]),
+                fact(&[], &[], &[0], &[]),
+            ],
+        };
+        // The error at node 1 is in no body.
+        assert!(!ir_rest(&f, &[true, false, false, false]));
+        // With node 1 in a body, the check leaves it to the mirror. Node 3
+        // has no error: node 2 rebinds the variable.
+        assert!(ir_rest(&f, &[true, true, false, false]));
+        // A successor out of range fails.
+        let bad = FactGraph {
+            nodes: vec![fact(&[5], &[], &[], &[])],
+        };
+        assert!(!ir_rest(&bad, &[true]));
     }
 }
