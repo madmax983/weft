@@ -12,13 +12,6 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- The footprint of frame `f` from `s` to `s'`. -/
-def Foot (f : Frame) (s s' : State) : Prop :=
-  s.heap.size ≤ s'.heap.size ∧
-  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) →
-    s'.heap[b]? = s.heap[b]? ∧ s'.kept.getD b false = s.kept.getD b false) ∧
-  s'.frames.tail = s.frames.tail
-
 /-- The new cells of frame `g` after a step of frame `f` from `s`: each is a cell of
 `f`, or a new allocation (at or above the old heap size). -/
 def NewCells (f g : Frame) (s : State) : Prop :=
@@ -40,16 +33,6 @@ theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
     (hp : Safe m s P) (hq : Safe m s Q) : Safe m s fun a s' => P a s' ∧ Q a s' := by
   unfold Safe at *
   split at hp <;> simp_all
-
-theorem foot_refl (f : Frame) (s : State) : Foot f s s :=
-  ⟨Nat.le_refl _, fun _ _ _ => ⟨rfl, rfl⟩, rfl⟩
-
-theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
-    (ha : f.cells[l]? = some (some a)) : Foot f s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun b _ hb => ⟨?_, rfl⟩, rfl⟩
-  have hne : a ≠ b := fun h => hb l (h ▸ ha)
-  simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
-  simp [hne]
 
 theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
     (ha : f.cells[l]? = some (some a)) : Foot f s (freeState s a) := by
@@ -90,18 +73,15 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hp, hcl⟩, _⟩, hm⟩ := hst
+    obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
     have hp' : proj = #[] := by simpa using hp
     subst hp'
     split at hm
     · rename_i k k' hk hk'
-      obtain ⟨a, ha⟩ := hinv.cell l hcl
-      obtain ⟨_, old, ho, hflat⟩ := hinv.live l a ha
-      have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
-        (plain_of_inv hinv ha) ho hflat (rvKind_safe env htys hinv rv k hk)
-      refine safe_mono _ s _ _ h ?_
-      rintro _ _ ⟨r, _, rfl⟩
-      exact foot_storeCell f s l a r ha
+      have hkk : k = k' := by simpa using hm
+      subst hkk
+      exact safe_mono _ s _ _ (assign_step env htys hinv l rv k hcl hk hk' hsz)
+        (fun _ _ h => h.2)
     · cases hm
   | .Live l, hst =>
     simp only [stmtFrag, decide_eq_true_eq] at hst
@@ -138,18 +118,16 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hp, hcl⟩, _⟩, hm⟩ := hst
+    obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
     have hp' : proj = #[] := by simpa using hp
     subst hp'
     split at hm
     · rename_i k k' hk hk'
-      obtain ⟨a, ha⟩ := hinv.cell l hcl
-      obtain ⟨_, old, ho, hflat⟩ := hinv.live l a ha
-      have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
-        (plain_of_inv hinv ha) ho hflat (rvKind_safe env htys hinv rv k hk)
-      refine safe_mono _ s _ _ h ?_
-      rintro _ _ ⟨r, _, rfl⟩ g hg
-      have : g = f := topIs_unique hg hinv.top
+      have hkk : k = k' := by simpa using hm
+      subst hkk
+      refine safe_mono _ s _ _ (assign_step env htys hinv l rv k hcl hk hk' hsz) ?_
+      rintro _ _ ⟨h, _⟩ g hg
+      have : g = f := topIs_unique hg h.top
       subst this
       exact fun l' a' h' => Or.inl ⟨l', h'⟩
     · cases hm

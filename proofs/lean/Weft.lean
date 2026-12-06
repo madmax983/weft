@@ -28,6 +28,8 @@ import Weft.Safety.Inv
 import Weft.Safety.Path
 import Weft.Safety.Show
 import Weft.Safety.Rv
+import Weft.Safety.Uses
+import Weft.Safety.RvMove
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return

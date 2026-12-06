@@ -40,36 +40,6 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
     obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl
     exact ⟨a, v, k, ha, by rw [(hh l a ha).1]; exact hv, hk, hvk⟩
 
-/-- A store of a value of the kind of local `l` to its cell keeps the frame
-invariant, and `l` has a value after it. -/
-theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
-    (k : VTy) (hk : kindOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hsz : l < i.size) :
-    FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
-  have hasz : a < s.heap.size := addr_lt h ha
-  refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
-    by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
-    by rw [size_run]; exact h.csz⟩
-  · intro l' a' ha'
-    obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
-    refine ⟨hk', ?_⟩
-    rw [heap_storeCell s a a' r hasz]
-    by_cases he : a = a'
-    · subst he; exact ⟨r, by simp, flat_of_valOk hr (kindOf_depth hk)⟩
-    · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl'
-    rw [has_setOps i l l' hsz] at hl'
-    by_cases he : l = l'
-    · subst he
-      refine ⟨a, r, k, ha, ?_, hk, hr⟩
-      simp [heap_storeCell s a a r hasz]
-    · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl'
-      refine ⟨a', v', k', ha', ?_, hk', hvk⟩
-      rw [heap_storeCell s a a' r hasz]
-      have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
-      simp only [this, ↓reduceIte]; exact hv'
-
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/

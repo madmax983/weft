@@ -88,3 +88,8 @@ Weft.Safety.readOperand_path
 Weft.Safety.opKinds_safe
 Weft.Safety.showVal_safe
 Weft.Safety.print_safe
+Weft.Safety.move_inv
+Weft.Safety.assign_gen
+Weft.Safety.opKindM_step
+Weft.Safety.rvKindM_step
+Weft.Safety.assign_step

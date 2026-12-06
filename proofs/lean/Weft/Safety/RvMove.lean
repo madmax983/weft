@@ -1,0 +1,242 @@
+/-
+Moves of whole locals in the rvalues of the fragment (Track M, stage M5).
+
+`opKindM` adds `Move l` of a whole local with a value to the operands of `opKind`.
+A move leaves no value in the cell and takes the local out of the init state, so an
+rvalue with moves changes the state. `rvKindM` reads its operands from left to
+right, each in the init state after the operands before it. `rvKindM_step`: such an
+rvalue has no UB, gives a value of its shape, keeps the frame invariant with the init
+state after its ops, and changes only cells of the frame.
+-/
+import Weft.Safety.Uses
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The shape of an operand of the fragment in init state `i`, with moves of whole
+locals. -/
+def opKindM (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
+  | .Move p => if p.proj.isEmpty && i.has p.local then kindOf tys bd p.local else none
+  | o => opKind tys bd i o
+
+/-- The shapes of operands read from left to right. -/
+def opsKindM (tys : Tys) (bd : Body) : Cells → List Operand → Option (List VTy)
+  | _, [] => some []
+  | i, o :: os =>
+    match opKindM tys bd i o, opsKindM tys bd (i.run o.initOps) os with
+    | some k, some ks => some (k :: ks)
+    | _, _ => none
+
+/-- The shape of an rvalue of the fragment in init state `i`, with moves. -/
+def rvKindM (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
+  | .Use o => opKindM tys bd i o
+  | .Unary .Neg _ o => if opKindM tys bd i o = some .int then some .int else none
+  | .Unary .Not _ o => if opKindM tys bd i o = some .bool then some .bool else none
+  | .Binary op _ x y =>
+    match opKindM tys bd i x, opKindM tys bd (i.run x.initOps) y with
+    | some kx, some ky => if kx = ky then binKind op kx else none
+    | _, _ => none
+  | .Aggregate .Tuple ops => (opsKindM tys bd i ops.toList).map .tuple
+  | .Aggregate (.Struct t) ops =>
+    match vtyOf tys 16 (.mk t []) with
+    | some (.strct a ks) =>
+      if opsKindM tys bd i ops.toList = some ks then some (.strct a ks) else none
+    | _ => none
+  | .Aggregate (.Variant t j) ops =>
+    match vtyOf tys 16 (.mk t []) with
+    | some (.enm a kss) =>
+      match kss[j]? with
+      | some ks => if opsKindM tys bd i ops.toList = some ks then some (.enm a kss) else none
+      | none => none
+    | _ => none
+  | rv => rvKind tys bd i rv
+
+theorem run_kill_use (i : Cells) (l : LocalId) :
+    i.run (Operand.initOps (.Move ⟨l, #[]⟩)) = i.run [.kill l] := by
+  simp [Operand.initOps, Place.readOps, Cells.run, Cells.step]
+
+/-- An operand of the fragment, with moves: no UB, a value of its shape, the
+invariant with the init state after its ops, and a footprint in the frame. -/
+theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (o : Operand) (k : VTy) (h : opKindM tys bd i o = some k) :
+    Safe (readOperand o) s fun v s' =>
+      ValOk k v ∧ FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f s s' := by
+  cases o with
+  | Move p =>
+    obtain ⟨l, proj⟩ := p
+    simp only [opKindM] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨hp, hi⟩ := hc
+      have hp' : proj = #[] := by simpa using hp
+      subst hp'
+      obtain ⟨a, v, k', ha, hv, hk', hvk, hinv', hfoot⟩ := move_inv hinv l hi
+      rw [h] at hk'; cases hk'
+      unfold Safe
+      rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv, run_kill_use]
+      exact ⟨hvk, hinv', hfoot⟩
+    · cases h
+  | Copy p =>
+    have h' : opKind tys bd i (.Copy p) = some k := h
+    refine safe_mono _ s _ _ (opKind_safe hinv _ k h') fun v s' ⟨hs, hv⟩ => ?_
+    subst hs
+    rw [run_usesOnly i _ (usesOnly_opInit _ k h')]
+    exact ⟨hv, hinv, foot_refl f _⟩
+  | Const cst =>
+    have h' : opKind tys bd i (.Const cst) = some k := h
+    refine safe_mono _ s _ _ (opKind_safe hinv _ k h') fun v s' ⟨hs, hv⟩ => ?_
+    subst hs
+    rw [run_usesOnly i _ (usesOnly_opInit _ k h')]
+    exact ⟨hv, hinv, foot_refl f _⟩
+
+/-- Operands of the fragment, read from left to right. -/
+theorem opsKindM_step {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
+    ∀ (os : List Operand) (i : Cells) (s : State) (ks : List VTy),
+      FrameInv tys bd s f c i → opsKindM tys bd i os = some ks →
+      Safe (os.mapM readOperand) s fun vs s' =>
+        ValOks ks vs ∧ FrameInv tys bd s' f c (i.run (os.flatMap Operand.initOps)) ∧ Foot f s s'
+  | [], i, s, ks, hinv, h => by
+    simp only [opsKindM, Option.some.injEq] at h
+    subst h
+    exact safe_pure _ _ _ ⟨trivial, hinv, foot_refl f s⟩
+  | o :: os, i, s, ks, hinv, h => by
+    simp only [opsKindM] at h
+    split at h
+    · rename_i k ks' hk hks
+      cases h
+      rw [List.mapM_cons]
+      refine safe_bind _ _ s _ _ (opKindM_step hinv o k hk) ?_
+      rintro v s1 ⟨hv, hinv1, hf1⟩
+      refine safe_bind _ _ s1 _ _ (opsKindM_step os _ s1 ks' hinv1 hks) ?_
+      rintro vs s2 ⟨hvs, hinv2, hf2⟩
+      refine safe_pure _ _ _ ⟨⟨hv, hvs⟩, ?_, foot_trans hf1 hf2⟩
+      rw [List.flatMap_cons, Cells.run, List.foldl_append]
+      exact hinv2
+    · cases h
+
+/-- An rvalue with no move: the step form of `rvKind_safe`. -/
+theorem rvKind_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : VTy)
+    (h : rvKind tys bd i rv = some k) :
+    Safe (evalRvalue env rv) s fun v s' =>
+      ValOk k v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f s s' := by
+  refine safe_mono _ s _ _ (rvKind_safe env htys hinv rv k h) fun v s' ⟨hs, hv⟩ => ?_
+  subst hs
+  rw [run_usesOnly i _ (usesOnly_rvInit rv k h)]
+  exact ⟨hv, hinv, foot_refl f _⟩
+
+/-- An rvalue of the fragment, with moves: no UB, a value of its shape, the frame
+invariant with the init state after its ops, and a footprint in the frame. -/
+theorem rvKindM_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
+    {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (rv : Rvalue)
+    (k : VTy) (h : rvKindM tys bd i rv = some k) :
+    Safe (evalRvalue env rv) s fun v s' =>
+      ValOk k v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f s s' := by
+  match rv, h with
+  | .Use o, h =>
+    simp only [rvKindM] at h
+    simp only [evalRvalue]
+    exact opKindM_step hinv o k h
+  | .Unary .Neg t o, h =>
+    simp only [rvKindM] at h
+    split at h
+    · rename_i ho
+      cases h
+      simp only [evalRvalue]
+      refine safe_bind _ _ s _ _ (opKindM_step hinv o .int ho) ?_
+      rintro a s1 ⟨ha, hinv1, hf1⟩
+      obtain ⟨x, rfl⟩ := valOk_int.mp ha
+      refine (safe_congr _ (checkInt t (-x)) s1 _ rfl).mpr ?_
+      exact safe_mono _ s1 _ _ (checkInt_safe t (-x) s1) fun _ _ ⟨h1, h2⟩ => by
+        subst h1; rw [h2]; exact ⟨trivial, hinv1, hf1⟩
+    · cases h
+  | .Unary .Not t o, h =>
+    simp only [rvKindM] at h
+    split at h
+    · rename_i ho
+      cases h
+      simp only [evalRvalue]
+      refine safe_bind _ _ s _ _ (opKindM_step hinv o .bool ho) ?_
+      rintro a s1 ⟨ha, hinv1, hf1⟩
+      obtain ⟨x, rfl⟩ := valOk_bool.mp ha
+      exact ⟨trivial, hinv1, hf1⟩
+    · cases h
+  | .Binary op t x y, h =>
+    simp only [rvKindM] at h
+    split at h
+    · rename_i kx ky hx hy
+      split at h
+      · rename_i he
+        have he' : kx = ky := by simpa using he
+        subst he'
+        simp only [evalRvalue]
+        refine safe_bind _ _ s _ _ (opKindM_step hinv x kx hx) ?_
+        rintro a s1 ⟨ha, hinv1, hf1⟩
+        refine safe_bind _ _ s1 _ _ (opKindM_step hinv1 y kx hy) ?_
+        rintro b s2 ⟨hb, hinv2, hf2⟩
+        refine safe_mono _ s2 _ _ (binary_kind op t kx a b s2 ha hb k h) fun v s3 ⟨h3, hv⟩ => ?_
+        subst h3
+        refine ⟨hv, ?_, foot_trans hf1 hf2⟩
+        simp only [Rvalue.initOps, Cells.run, List.foldl_append]
+        exact hinv2
+      · cases h
+    · cases h
+  | .Aggregate ak ops, h =>
+    cases ak with
+    | Tuple =>
+      simp only [rvKindM, Option.map_eq_some_iff] at h
+      obtain ⟨ks, hks, rfl⟩ := h
+      simp only [evalRvalue]
+      refine safe_bind _ _ s _ _ (opsKindM_step _ i s ks hinv hks) ?_
+      rintro vs s1 ⟨hvs, hinv1, hf1⟩
+      exact safe_pure _ _ _ ⟨hvs, hinv1, hf1⟩
+    | Struct t =>
+      simp only [rvKindM] at h
+      split at h
+      · rename_i a ks heq
+        split at h
+        · rename_i hks
+          cases h
+          obtain ⟨args, d, ht, hd, hl⟩ := vtyOf_strct heq
+          subst htys
+          simp only [evalRvalue]
+          refine safe_bind _ _ s _ _ (opsKindM_step _ i s ks hinv hks) ?_
+          rintro vs s1 ⟨hvs, hinv1, hf1⟩
+          unfold Safe
+          simp only [run_bind, adtOf, ht, hd, hl, Bool.false_eq_true, ↓reduceIte, run_pure]
+          exact ⟨⟨rfl, rfl, hvs⟩, hinv1, hf1⟩
+        · cases h
+      · cases h
+    | Variant t j =>
+      simp only [rvKindM] at h
+      split at h
+      · rename_i a kss heq
+        split at h
+        · rename_i ks hj
+          split at h
+          · rename_i hks
+            cases h
+            obtain ⟨args, ht⟩ := vtyOf_enm heq
+            subst htys
+            simp only [evalRvalue]
+            refine safe_bind _ _ s _ _ (opsKindM_step _ i s ks hinv hks) ?_
+            rintro vs s1 ⟨hvs, hinv1, hf1⟩
+            unfold Safe
+            simp only [run_bind, adtOf, ht, run_pure]
+            exact ⟨⟨rfl, variantOk_of_get hj hvs⟩, hinv1, hf1⟩
+          · cases h
+        · cases h
+      · cases h
+    | Array => exact rvKind_step env htys hinv _ k h
+    | Vec => exact rvKind_step env htys hinv _ k h
+    | Closure _ => exact rvKind_step env htys hinv _ k h
+  | .Ref p, h => exact rvKind_step env htys hinv _ k h
+  | .Iter src, h => exact rvKind_step env htys hinv _ k h
+  | .Len p, h => exact rvKind_step env htys hinv _ k h
+  | .Discriminant p, h => exact rvKind_step env htys hinv _ k h
+  | .ClosureIs p cs, h => exact rvKind_step env htys hinv _ k h
+  | .Concat ops, h => exact rvKind_step env htys hinv _ k h
+
+end Weft.Safety

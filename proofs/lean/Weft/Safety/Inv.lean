@@ -303,4 +303,128 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       · rw [heap_withTop, heap_free s a a' hasz]; simp [hne, hv']
   · rw [heap_withTop, kept_withTop]; simpa [freeState] using hinv.ksz
 
+/-- The footprint of frame `f` from `s` to `s'`. -/
+def Foot (f : Frame) (s s' : State) : Prop :=
+  s.heap.size ≤ s'.heap.size ∧
+  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) →
+    s'.heap[b]? = s.heap[b]? ∧ s'.kept.getD b false = s.kept.getD b false) ∧
+  s'.frames.tail = s.frames.tail
+
+theorem foot_refl (f : Frame) (s : State) : Foot f s s :=
+  ⟨Nat.le_refl _, fun _ _ _ => ⟨rfl, rfl⟩, rfl⟩
+
+theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
+    (ha : f.cells[l]? = some (some a)) : Foot f s (storeCell s a x) := by
+  refine ⟨by simp [storeCell], fun b _ hb => ⟨?_, rfl⟩, rfl⟩
+  have hne : a ≠ b := fun h => hb l (h ▸ ha)
+  simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+  simp [hne]
+
+theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f s1 s2) (h2 : Foot f s2 s3) :
+    Foot f s1 s3 := by
+  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn => ?_, by rw [h2.2.2, h1.2.2]⟩
+  obtain ⟨e1, k1⟩ := h1.2.1 b hb hn
+  obtain ⟨e2, k2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn
+  exact ⟨by rw [e2, e1], by rw [k2, k1]⟩
+
+/-- The run of a move of a whole plain local: the value, and the cell holds no value
+after it. -/
+theorem run_readOperand_move (s : State) (f : Frame) (l : LocalId) (a : Addr) (v : Val)
+    (ht : TopIs s f) (hl : PlainLocal f l a) (hv : s.heap[a]? = some (some v)) :
+    StateT.run (ExceptT.run (readOperand (.Move ⟨l, #[]⟩))) s = (.ok v, storeCell s a .moved) := by
+  simp only [readOperand, evalPlace, deepFuel_succ, run_bind,
+    run_evalPlace_local s f l a 99999 ht hl, run_load s a v hv, run_store_cell s a v .moved hv,
+    run_pure]
+
+/-- A move out of a whole local with a value: the value is of the kind of the local,
+the cell holds no value, the local leaves the init state, and the invariant holds. -/
+theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) :
+    ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
+      s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v ∧
+      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      Foot f s (storeCell s a .moved) := by
+  obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init l hi
+  have hasz : a < s.heap.size := lt_of_getElem? hv
+  have hisz : l < i.size := by
+    rcases Nat.lt_or_ge l i.size with h | h
+    · exact h
+    · rw [Cells.has] at hi; simp [Array.getD, Nat.not_lt.mpr h] at hi
+  refine ⟨a, v, k, ha, hv, hk, hvk, ?_, foot_storeCell f s l a .moved ha⟩
+  refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
+    by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
+    by rw [size_run]; exact hinv.csz⟩
+  · intro l' a' ha'
+    obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
+    refine ⟨hk', ?_⟩
+    rw [heap_storeCell s a a' .moved hasz]
+    by_cases he : a = a'
+    · subst he; exact ⟨.moved, by simp, flat_moved⟩
+    · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
+  · intro l' hl'
+    rw [has_kill i l l' hisz] at hl'
+    by_cases he : l = l'
+    · simp [he] at hl'
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', v', k', ha', hv', hk', hvk'⟩ := hinv.init l' hl'
+      refine ⟨a', v', k', ha', ?_, hk', hvk'⟩
+      rw [heap_storeCell s a a' .moved hasz]
+      have : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
+      simp only [this, ↓reduceIte]; exact hv'
+
+/-- A store of a value of the kind of local `l` to its cell keeps the frame
+invariant, and `l` has a value after it. -/
+theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
+    (k : VTy) (hk : kindOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hsz : l < i.size) :
+    FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
+  have hasz : a < s.heap.size := addr_lt h ha
+  refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
+    by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
+    by rw [size_run]; exact h.csz⟩
+  · intro l' a' ha'
+    obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
+    refine ⟨hk', ?_⟩
+    rw [heap_storeCell s a a' r hasz]
+    by_cases he : a = a'
+    · subst he; exact ⟨r, by simp, flat_of_valOk hr (kindOf_depth hk)⟩
+    · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
+  · intro l' hl'
+    rw [has_setOps i l l' hsz] at hl'
+    by_cases he : l = l'
+    · subst he
+      refine ⟨a, r, k, ha, ?_, hk, hr⟩
+      simp [heap_storeCell s a a r hasz]
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl'
+      refine ⟨a', v', k', ha', ?_, hk', hvk⟩
+      rw [heap_storeCell s a a' r hasz]
+      have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
+      simp only [this, ↓reduceIte]; exact hv'
+
+/-- An assignment to a whole local: the rvalue gives a value of the kind of the local
+and a state with the invariant (its moves leave the init state `i1`); the store keeps
+the invariant, and the footprint is the frame. -/
+theorem assign_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i1 : Cells)
+    (l : LocalId) (rv : Rvalue) (k : VTy) (hcl : c.has l = true)
+    (hk : kindOf tys bd l = some k) (hsz : l < i1.size)
+    (hrv : Safe (evalRvalue env rv) s fun v s' =>
+      ValOk k v ∧ FrameInv tys bd s' f c i1 ∧ Foot f s s') :
+    Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s'' =>
+      FrameInv tys bd s'' f c (i1.run (setOps l)) ∧ Foot f s s'' := by
+  have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ rv))) s =
+      StateT.run (ExceptT.run (evalRvalue env rv >>= fun v =>
+        evalPlace ⟨l, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
+          store p v)) s := rfl
+  refine (safe_congr _ _ s _ e).mpr ?_
+  refine safe_bind _ _ s _ _ hrv ?_
+  rintro v s' ⟨hv, hinv, hfoot⟩
+  obtain ⟨a, ha⟩ := hinv.cell l hcl
+  obtain ⟨-, old, ho, hflat⟩ := hinv.live l a ha
+  unfold Safe
+  simp only [run_bind, evalPlace, deepFuel_succ,
+    run_evalPlace_local s' f l a 99999 hinv.top (plain_of_inv hinv ha),
+    run_load s' a old ho, run_dropVal_flat old s' hflat, run_store_cell s' a old v ho]
+  exact ⟨store_inv hinv l a ha k hk v hv hsz, foot_trans hfoot (foot_storeCell f s' l a v ha)⟩
+
 end Weft.Safety

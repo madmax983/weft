@@ -217,8 +217,14 @@ As built (M5 parts 0 to 3):
   in the fragment. The frame position `At` holds `env.tys = tys`, because a struct
   literal reads the table of the program. Count: 221 bodies in the scalar fragment,
   152 in the program fragment (15 with a call).
-- Next: the end of a task (the `Return` of the last frame), `assert`, a move of a
-  whole local, a write to a field, equality of aggregates, and a link from `stmtFrag`
+- Moves of whole locals (part 4, `Weft/Safety/RvMove.lean`). An rvalue reads its
+  operands from left to right; each operand sees the init state after the operands
+  before it, so `f(move a, copy a)` is out. A move writes `.moved` to the cell, which
+  is data, and the init state takes the local out. `assign_gen` (`Inv.lean`) proves an
+  assignment from any rvalue triple that keeps the frame invariant. Count: 237 bodies
+  in the scalar fragment, 168 in the program fragment (20 with a call).
+- Next: moves in call arguments, the end of a task (the `Return` of the last frame),
+  `assert`, a write to a field, equality of aggregates, and a link from `stmtFrag`
   to the typing judgement. Most other bodies wait for M6 to M11 (references 112,
   function values 135, `Vec` 104, handlers and effects about 200, linear values 76).
 
