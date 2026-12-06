@@ -20,7 +20,7 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
     (hr : NoRegion env f.body) :
     Safe (goto env b) s fun _ s' =>
       TopIs s' { f with block := b, stmt := 0 } ∧ s'.heap = s.heap ∧ s'.kept = s.kept ∧
-      s'.frames.tail = s.frames.tail := by
+      s'.frames.tail = s.frames.tail ∧ Calm s s' := by
   obtain ⟨fs, hfs⟩ := ht
   unfold Safe goto enterBlock enterAt
   simp only [run_bind, run_top s f ⟨fs, hfs⟩, find_region_none env f f.block hr,
@@ -28,9 +28,9 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   rw [hfs]
   by_cases hc : (decide (b ≤ f.block) && !f.chain && decide (s.quantumUsed ≥ env.quantum)) = true
   · simp only [hc, ↓reduceIte, run_modify]
-    exact ⟨⟨fs, rfl⟩, trivial, trivial, rfl⟩
+    exact ⟨⟨fs, rfl⟩, trivial, trivial, rfl, rfl⟩
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl⟩
+    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl, rfl⟩
 
 /-- The frame invariant holds for a frame with the same cells in a state with the
 same heap. -/
@@ -190,11 +190,11 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   obtain ⟨t', ht', -, hsub'⟩ := his b hs
   have hbl : b < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   refine safe_mono _ s _ _ (goto_post env s f b hinv.top hr) ?_
-  rintro _ s' ⟨htop, hh, hk, htl⟩
+  rintro _ s' ⟨htop, hh, hk, htl, hcm⟩
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
     Nat.zero_le _, ?_⟩, htys⟩,
-    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl⟩, foot_frames f s s' hh hk htl⟩
+    fun l a h => Or.inl ⟨l, h⟩, rfl, rfl⟩, foot_frames f s s' hh hk htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk
   exact inv_sub h1 hsub hsub'
 
@@ -247,7 +247,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     rintro _ s' ⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩
     have hpos : f.stmt + 1 ≤ blk.stmts.size := hk
     have hfoot : Foot f s s' :=
-      foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (tail_withTop _ _) rfl hft
+      foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (tail_withTop _ _)
+        (calm_withTop _ _) rfl hft
     have hnc : NewCells f { f with stmt := f.stmt + 1, cells := cs } s := by
       intro l a h
       rcases hnew _ h3.top l a h with ⟨l', h'⟩ | h'

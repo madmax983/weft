@@ -75,10 +75,17 @@ theorem noBlocked_done (s : State) (c : Nat) (h : NoBlocked s) (g : Weft.Sem.Tas
     rw [hg]; intro e; cases e
   · simp only [he, ↓reduceIte] at hi; exact h i t hi
 
-/-- The end of the running task with a value: no UB, no frame, the flow is `done`. -/
+/-- The task ended: no frame, the flow is `done`, and the running task is done with
+a result. -/
+def Ended (s s' : State) : Prop :=
+  s'.frames = [] ∧ s'.flow = .done ∧ s'.cur = s.cur ∧ s'.tasks.size = s.tasks.size ∧
+    (s'.tasks[s.cur]?.map (·.st)) = some .done ∧
+    ∃ v, (s'.tasks[s.cur]?.bind (·.result)) = some (.ok v)
+
+/-- The end of the running task with a value: no UB, and the task ended. -/
 theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true) (hnb : NoBlocked s) :
-    Safe (endTask env v) s fun _ s' => s'.frames = [] ∧ s'.flow = .done := by
+    Safe (endTask env v) s fun _ s' => Ended s s' := by
   have hnb' := noBlocked_done { s with frames := [] } s.cur hnb
     (fun x => { x with frames := [], st := .done, result := some (.ok v) }) fun _ => rfl
   rcases t with ⟨fr, st, w, sw, sc, res, hd, cn, wk, wt, ws, sus, sm⟩
@@ -86,7 +93,8 @@ theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
   simp only [run_bind, run_get, ht, run_pure, hh, ↓reduceIte, run_modify, beq_self_eq_true]
   cases sc <;>
   · rw [run_wakeWaiters]
-    · exact ⟨rfl, rfl⟩
+    · refine ⟨rfl, rfl, rfl, Array.size_modify .., ?_, v, ?_⟩ <;>
+        simp [Array.getElem?_modify, ht]
     · exact hnb'
 
 theorem tasks_foldl_free (xs : List Addr) (s : State) :
@@ -103,7 +111,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv env tys B ann s) (hl : LastReturn env s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) :
-    Safe (step env) s fun _ s' => s'.frames = [] ∧ s'.flow = .done := by
+    Safe (step env) s fun _ s' => Ended s s' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, -, -, -⟩ := hs
   obtain ⟨f', bd', blk, hfr', hb', hblk, hend, hk⟩ := hl
   rw [hfr] at hfr'
@@ -151,8 +159,10 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨htk, hcur⟩ := tasks_foldl_free (ownList (storeCell s a .moved) bd f) (storeCell s a .moved)
   have ht2 : s2.tasks = s.tasks := htk
   have hc2 : s2.cur = s.cur := hcur
-  exact endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hh
-    (fun i x hx => hnb i x (ht2 ▸ hx))
+  refine safe_mono _ _ _ _ (endTask_safe env v s2 t (by rw [ht2, hc2]; exact ht) hh
+    (fun i x hx => hnb i x (ht2 ▸ hx))) ?_
+  rintro _ s' ⟨h1, h2, h3, h4, h5, w, h6⟩
+  exact ⟨h1, h2, h3.trans hc2, h4.trans (congrArg Array.size ht2), hc2 ▸ h5, w, hc2 ▸ h6⟩
 
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
 of the fragment again, or the task has ended with no frame. -/
@@ -161,8 +171,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
     (ht : s.tasks[s.cur]? = some t) (hh : (t.handle != .aborted) = true)
     (hnb : NoBlocked s) :
-    Safe (step env) s fun _ s' =>
-      StackInv env tys B ann s' ∨ (s'.frames = [] ∧ s'.flow = .done) := by
+    Safe (step env) s fun _ s' => (StackInv env tys B ann s' ∧ Calm s s') ∨ Ended s s' := by
   by_cases hl : LastReturn env s
   · exact safe_mono _ s _ _ (stack_last env tys B ann hP s hs hl t ht hh hnb)
       fun _ _ h => Or.inr h

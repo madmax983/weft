@@ -128,7 +128,8 @@ theorem deliver_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
     (ho : s.heap[b]? = some (some old)) (hfl : Flat old) (hr : NoRegion env g.body) :
     Safe (deliver env v) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
-      s'.heap = (storeCell s b v).heap ∧ s'.kept = s.kept ∧ s'.frames.tail = rest := by
+      s'.heap = (storeCell s b v).heap ∧ s'.kept = s.kept ∧ s'.frames.tail = rest ∧
+      Calm s s' := by
   let g1 : Frame := { g with pending := none, chain := false }
   have hs1 : TopIs (withTop s g1) g1 := topIs_withTop s g g1 ⟨rest, hfr⟩
   have hl1 : PlainLocal g1 l b := ⟨hl.copyEnv, hl.view, hl.cell⟩
@@ -149,8 +150,8 @@ theorem deliver_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, htl⟩ := h
-    refine ⟨ht, ?_, ?_, ?_⟩
+    obtain ⟨ht, hh, hk, htl, hcm⟩ := h
+    refine ⟨ht, ?_, ?_, ?_, hcm.trans (calm_withTop s g1)⟩
     · rw [hh]; simp [storeCell, heap_withTop]
     · rw [hk]; simp [storeCell, kept_withTop]
     · rw [htl]; simp [storeCell, withTop, hfr]
@@ -181,6 +182,12 @@ theorem kept_foldl_free (xs : List Addr) (s : State) : (xs.foldl freeState s).ke
   | nil => rfl
   | cons a xs ih => simp only [List.foldl_cons]; rw [ih]; rfl
 
+theorem calm_foldl_free (xs : List Addr) (s : State) :
+    Calm s { xs.foldl freeState s with frames := (xs.foldl freeState s).frames } := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a xs ih => exact (ih (freeState s a)).trans rfl
+
 theorem frames_foldl_free (xs : List Addr) (s : State) :
     (xs.foldl freeState s).frames = s.frames := by
   induction xs generalizing s with
@@ -208,7 +215,7 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
     Safe (execTerm env bd .Return) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
       s'.heap = (storeCell (popState (storeCell s a .moved) bd f (.code g :: rest)) b v).heap ∧
-      s'.kept = s.kept ∧ s'.frames.tail = rest := by
+      s'.kept = s.kept ∧ s'.frames.tail = rest ∧ Calm s s' := by
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have ho2 : s2.heap[b]? = some (some old) := by
@@ -232,8 +239,8 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
   split at h
   · rename_i heq
     rw [heq]
-    obtain ⟨ht, hh, hk, htl⟩ := h
-    refine ⟨ht, hh, ?_, htl⟩
+    obtain ⟨ht, hh, hk, htl, hcm⟩ := h
+    refine ⟨ht, hh, ?_, htl, hcm.trans (calm_foldl_free _ s1)⟩
     rw [hk]
     show ((ownList s1 bd f).foldl freeState s1).kept = s.kept
     rw [kept_foldl_free]; rfl

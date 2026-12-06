@@ -29,6 +29,9 @@ theorem tail_withTop (s : State) (g : Frame) : (withTop s g).frames.tail = s.fra
   · rename_i fs h; simp [h]
   · rfl
 
+theorem calm_withTop (s : State) (g : Frame) : Calm s (withTop s g) := by
+  unfold withTop; split <;> rfl
+
 theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
     (hp : Safe m s P) (hq : Safe m s Q) : Safe m s fun a s' => P a s' ∧ Q a s' := by
   unfold Safe at *
@@ -36,32 +39,34 @@ theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
 
 theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
     (ha : f.cells[l]? = some (some a)) : Foot f s (freeState s a) := by
-  refine ⟨by simp [freeState], fun b _ hb => ⟨?_, rfl⟩, rfl⟩
+  refine ⟨by simp [freeState], fun b _ hb => ⟨?_, rfl⟩, rfl, rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
 theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f s (allocState s v) := by
-  refine ⟨by simp [allocState], fun b hb _ => ⟨?_, ?_⟩, rfl⟩
+  refine ⟨by simp [allocState], fun b hb _ => ⟨?_, ?_⟩, rfl, rfl⟩
   · simp only [allocState]
     rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb]
   · simp only [allocState]; exact getD_push_false _ _
 
 /-- A change of the frames only keeps the footprint. -/
 theorem foot_frames (f : Frame) (s s' : State) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
-    (ht : s'.frames.tail = s.frames.tail) : Foot f s s' := by
-  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ => ⟨by rw [hh], by rw [hk]⟩, ht⟩
+    (ht : s'.frames.tail = s.frames.tail) (hc : Calm s s') : Foot f s s' := by
+  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ => ⟨by rw [hh], by rw [hk]⟩, ht, hc⟩
 
 theorem foot_withTop (f g : Frame) (s s' : State) (h : Foot f s s') :
     Foot f s (withTop s' g) := by
-  refine ⟨by rw [heap_withTop]; exact h.1, fun b hb hn => ?_, by rw [tail_withTop]; exact h.2.2⟩
+  have hc : Calm s (withTop s' g) := by unfold withTop; split <;> exact h.2.2.2
+  refine ⟨by rw [heap_withTop]; exact h.1, fun b hb hn => ?_, by rw [tail_withTop]; exact h.2.2.1,
+    hc⟩
   rw [heap_withTop, kept_withTop]; exact h.2.1 b hb hn
 
 /-- A footprint from a state with the same heap, of a frame with the same cells. -/
 theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s1.kept = s.kept)
-    (ht : s1.frames.tail = s.frames.tail) (hc : g.cells = f.cells) (h : Foot g s1 s') :
-    Foot f s s' := by
-  refine ⟨hh ▸ h.1, fun b hb hn => ?_, by rw [h.2.2, ht]⟩
+    (ht : s1.frames.tail = s.frames.tail) (hcs : Calm s s1) (hc : g.cells = f.cells)
+    (h : Foot g s1 s') : Foot f s s' := by
+  refine ⟨hh ▸ h.1, fun b hb hn => ?_, by rw [h.2.2.1, ht], h.2.2.2.trans hcs⟩
   have := h.2.1 b (hh ▸ hb) (hc ▸ hn)
   rw [hh, hk] at this; exact this
 
@@ -105,7 +110,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
   | .Print ops, hst =>
     simp only [stmtFrag] at hst
     exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ => by
-      subst hs'; exact foot_frames f s _ rfl rfl rfl
+      subst hs'; exact foot_frames f s _ rfl rfl rfl rfl
   | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst
 

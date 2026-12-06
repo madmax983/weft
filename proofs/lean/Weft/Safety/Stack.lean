@@ -178,6 +178,25 @@ theorem frag_unique {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hb] at hb'; cases hb'
   exact ⟨hf, hr⟩
 
+theorem calm_argCells (cb : Body) (args : List Val) (s : State) :
+    Calm s (argCells cb args s).2 := by
+  have : ∀ (xs : List (LocalId × Val)) (p : Array (Option Addr) × State),
+      Calm p.2 (xs.foldl (fun p x => argStep x p) p).2 := by
+    intro xs
+    induction xs with
+    | nil => intro p; rfl
+    | cons x xs ih =>
+      intro p
+      simp only [List.foldl_cons]
+      refine (ih _).trans ?_
+      unfold argStep; split <;> rfl
+  exact this _ _
+
+theorem calm_callState (b : BodyId) (cb : Body) (f : Frame) (dest : Place)
+    (next : Option BlockId) (vs : List Val) (s : State) :
+    Calm s (callState b cb f dest next vs s) :=
+  (calm_argCells cb vs _ : Calm _ _).trans (calm_withTop s _)
+
 /-- A step of the top frame inside its body keeps the stack invariant. -/
 theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f : Frame)
@@ -187,12 +206,13 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hd : List.Pairwise Disj s.frames)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind.leaves = false) :
-    Safe (step env) s fun _ s' => StackInv env tys B ann s' := by
+    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   have hfrag := (frag_unique hP f.body bd hB hb).1
   refine safe_mono _ s _ _ (step_at env tys bd _ _ s f hfrag hat hnr) ?_
   rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc⟩, hft⟩
+  refine ⟨?_, hft.2.2.2⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
-  have htl := hft.2.2
+  have htl := hft.2.2.1
   rw [hxs, hfr] at htl
   simp only [List.tail_cons] at htl
   subst htl
@@ -245,7 +265,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs)
     (n : Option BlockId) (u : Option BlockId)
     (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps n u) :
-    Safe (step env) s fun _ s' => StackInv env tys B ann s' := by
+    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   have htys := hat.tyEq
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -259,8 +279,9 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       htys⟩
   refine safe_mono _ s _ _ (call_step env tys bd _ _ s f hat0 blk c0 i0 hblk hc0 hi0 hend fn ty
     args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hty) ?_
-  rintro _ s' ⟨vs, fs, hfs, -, hG, hfr', hsz, hold, hnew⟩
+  rintro _ s' ⟨vs, fs, hfs, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
+  refine ⟨?_, hs' ▸ calm_callState _ _ _ _ _ _ _⟩
   rw [hend] at hinv
   have hlt := chain_lt _ f.body hc
   have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
@@ -342,7 +363,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hd : List.Pairwise Disj s.frames) (blk : Block)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (hk : blk.term.kind = .Return) :
-    Safe (step env) s fun _ s' => StackInv env tys B ann s' := by
+    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   have htys := hat.tyEq
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, -, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -418,7 +439,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   refine safe_mono _ s _ _ (return_to_code env bd s f g rest a v l b old n hfr he.body ha hv hflat
     hchg hpg (plain_of_inv hinvg hbc) (fun e => hgb.2 e.symm) hgb.1 ho hfl hrg) ?_
-  rintro _ s' ⟨htop, hheap, hkept, htl⟩
+  rintro _ s' ⟨htop, hheap, hkept, htl, hcm⟩
+  refine ⟨?_, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
   -- The state after the pop, before the store of the result.
@@ -500,7 +522,7 @@ the task). -/
 theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (hl : ¬ LastReturn env s) :
-    Safe (step env) s fun _ s' => StackInv env tys B ann s' := by
+    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd⟩ := hs
   obtain ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, -⟩ := hat.pos
   have hb' := hat.body

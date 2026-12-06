@@ -303,26 +303,37 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       · rw [heap_withTop, heap_free s a a' hasz]; simp [hne, hv']
   · rw [heap_withTop, kept_withTop]; simpa [freeState] using hinv.ksz
 
+/-- The parts of the state that the scheduler reads: the tasks, the running task,
+the run queues, the simulations, the timers, the scopes, the step count, the state of
+the random choice and the timeouts that passed. A step of a task of stage M5 does not
+change them. -/
+def schedView (s : State) :=
+  (s.tasks, s.cur, s.queues, s.sims, s.timers, s.scopes, s.steps, s.sched, s.expired)
+
+/-- The step from `s` to `s'` keeps the parts of the state that the scheduler reads. -/
+def Calm (s s' : State) : Prop := schedView s' = schedView s
+
 /-- The footprint of frame `f` from `s` to `s'`. -/
 def Foot (f : Frame) (s s' : State) : Prop :=
   s.heap.size ≤ s'.heap.size ∧
   (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) →
     s'.heap[b]? = s.heap[b]? ∧ s'.kept.getD b false = s.kept.getD b false) ∧
-  s'.frames.tail = s.frames.tail
+  s'.frames.tail = s.frames.tail ∧ Calm s s'
 
 theorem foot_refl (f : Frame) (s : State) : Foot f s s :=
-  ⟨Nat.le_refl _, fun _ _ _ => ⟨rfl, rfl⟩, rfl⟩
+  ⟨Nat.le_refl _, fun _ _ _ => ⟨rfl, rfl⟩, rfl, rfl⟩
 
 theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
     (ha : f.cells[l]? = some (some a)) : Foot f s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun b _ hb => ⟨?_, rfl⟩, rfl⟩
+  refine ⟨by simp [storeCell], fun b _ hb => ⟨?_, rfl⟩, rfl, rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
 theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f s1 s2) (h2 : Foot f s2 s3) :
     Foot f s1 s3 := by
-  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn => ?_, by rw [h2.2.2, h1.2.2]⟩
+  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn => ?_, by rw [h2.2.2.1, h1.2.2.1],
+    h2.2.2.2.trans h1.2.2.2⟩
   obtain ⟨e1, k1⟩ := h1.2.1 b hb hn
   obtain ⟨e2, k2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn
   exact ⟨by rw [e2, e1], by rw [k2, k1]⟩
