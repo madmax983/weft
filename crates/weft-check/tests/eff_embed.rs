@@ -14,6 +14,11 @@
 //! Each mirror that the check accepts must also pass the translation
 //! validation (`weft_verified::eff_refine::eff_refines`): it holds the
 //! linear values and the continuation state of the facts of the checker.
+//! The mirror does not decide W0302, W0502 and W0503. The certificate
+//! checks them on the facts (`weft_verified::eff_refine::eff_moves`). Each
+//! body that the checker rejects and whose mirror passes the check and the
+//! validation must fail `eff_moves`: no error of the checker is outside the
+//! certificate.
 //!
 //! The mutations change a mirror as a wrong glue or a wrong checker would.
 //! The check must find each change. The losses keep the rules of the model
@@ -28,14 +33,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weft_check::check_source;
-use weft_check::proof::{EFF_REFINE_FAILS, EFF_REST_FAILS};
+use weft_check::proof::{EFF_MOVES_FAILS, EFF_REFINE_FAILS, EFF_REST_FAILS};
 use weft_facts::NodeId;
 use weft_sema::factgen::eff_embed::{eff_mirrors, eff_refinement, w0504_rejects, EffMirror};
 use weft_sema::Options;
 use weft_verified::eff_embed::{
     eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig, OpMode,
 };
-use weft_verified::eff_refine::{eff_refines, eff_rest, flow_wf};
+use weft_verified::eff_refine::{eff_moves, eff_refines, eff_rest, flow_wf, moves_multi};
 
 /// The effect with one `once` operation in a mirror.
 const EFF_ONCE: usize = 0;
@@ -622,6 +627,10 @@ enum Verdict {
     Accepted,
     /// The checker and the check reject it.
     Rejected,
+    /// The checker rejects it, the mirror passes the check and the
+    /// validation, and the direct check of W0302, W0502 and W0503 on the
+    /// facts (`eff_moves`) rejects it.
+    OnFacts,
     /// The checker rejects it and the check accepts it (the check does not
     /// see the reason of the checker: a gap, not an error).
     CheckerOnly,
@@ -681,7 +690,8 @@ fn verdicts(
         for p in ms.iter().flat_map(|m| &m.nodes) {
             cover[p.index()] = true;
         }
-        let rest = eff_rest(&flows, &cover);
+        let mm = moves_multi(&flows);
+        let rest = eff_rest(&flows, &mm, &cover);
         for (k, one) in ms.into_iter().enumerate() {
             let m = match one.mirror {
                 Err(why) => {
@@ -715,6 +725,11 @@ fn verdicts(
                 eff_refinement(&comp.facts, &one.nodes, &m)
                     .is_some_and(|map| eff_refines(&flows, &m.prog, &map))
             };
+            // The direct check of W0302, W0502 and W0503 on the facts.
+            let moves = || {
+                eff_refinement(&comp.facts, &one.nodes, &m)
+                    .is_some_and(|map| eff_moves(&flows, &mm, &map))
+            };
             let v = match (rejected, res) {
                 (_, Ok(())) if !held() => {
                     if std::env::var("EFF_DUMP").is_ok_and(|d| d == "refine") {
@@ -743,6 +758,10 @@ fn verdicts(
                     }
                     Verdict::Out(EFF_REST_FAILS)
                 }
+                (false, Ok(())) if !moves() => {
+                    Verdict::Disagreement(format!("body {k}: {EFF_MOVES_FAILS}"))
+                }
+                (true, Ok(())) if !moves() => Verdict::OnFacts,
                 (false, Ok(())) => Verdict::Accepted,
                 (true, Err(_)) => Verdict::Rejected,
                 (true, Ok(())) => {
@@ -806,6 +825,7 @@ fn verdicts(
 fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let mut reasons: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut all, mut accepted, mut rejected, mut checker_only) = (0usize, 0usize, 0usize, 0usize);
+    let mut on_facts = 0usize;
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
     let mut counts = [(0usize, 0usize); 12];
@@ -821,6 +841,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
                 }
                 Verdict::Accepted => accepted += 1,
                 Verdict::Rejected => rejected += 1,
+                Verdict::OnFacts => on_facts += 1,
                 Verdict::CheckerOnly => {
                     checker_only += 1;
                     gaps.push(format!("{name}: `{fname}`"));
@@ -829,10 +850,11 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             }
         }
     }
-    let inside = accepted + rejected + checker_only + disagreements.len();
+    let inside = accepted + rejected + on_facts + checker_only + disagreements.len();
     eprintln!(
         "{inside} of {all} bodies in the fragment: {accepted} accepted by both, {rejected} \
-         rejected by both, {checker_only} rejected by the checker only, {} disagreements",
+         rejected by both, {on_facts} rejected by the checker and by the check on the facts \
+         (W0302, W0502, W0503), {checker_only} rejected by the checker only, {} disagreements",
         disagreements.len()
     );
     let mut top: Vec<_> = reasons.iter().collect();
@@ -868,6 +890,13 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         "the effects check rejects bodies that the checker accepts:\n{}",
         disagreements.join("\n")
     );
+    // Each error of the checker at a node of a body in the fragment is in
+    // the certificate: the mirror finds it, or `eff_moves` does.
+    assert!(
+        gaps.is_empty(),
+        "the checker rejects bodies that the effects certificate accepts:\n{}",
+        gaps.join("\n")
+    );
     for ((what, _), (made, caught)) in MUTATIONS.iter().zip(&counts) {
         assert_eq!(made, caught, "the check misses the mutation `{what}`");
     }
@@ -883,20 +912,27 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // four clauses of `fail` that resume (program 121) from "accepted" to
         // "rejected by both". Plan stage DEADCAP (a perform through a
         // capability whose handler ended stops the run) brought in the
-        // bodies with a run outside the handler of a capture.
+        // bodies with a run outside the handler of a capture. The check of
+        // `live_across_multi` at the nodes in no body (`eff_rest`) moved one
+        // body (`resource_temporary` of program 125, W0503) from "accepted"
+        // to "out": its error is at a node in no body.
         assert!(
-            inside >= 5359,
+            inside >= 5358,
             "the coverage fell: {inside} bodies in the fragment"
         );
         assert!(
-            accepted >= 5152,
+            accepted >= 5151,
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
             rejected >= 146,
             "the coverage fell: {rejected} bodies rejected"
         );
-        let floors = [383, 5152, 383, 101, 3, 13, 1, 17];
+        assert!(
+            on_facts >= 61,
+            "fewer bodies rejected by the check on the facts: {on_facts}"
+        );
+        let floors = [383, 5151, 383, 101, 3, 13, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }

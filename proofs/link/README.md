@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 45 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1235 verified, 0 errors
+verification results:: 1244 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
 | `ir_refine` | 34 | Included from `crates/weft-verified/src/` (track P, glue validation: the translation validation `refines` of the borrowing mirror against the W0301 facts, and `ir_rest` for the nodes in no body; `weft_check::proof` calls them) |
-| `eff_refine` | 43 | Included from `crates/weft-verified/src/` (track P, effects glue validation: the translation validation `eff_refines` of the effects mirror against the facts mirror `FlowFacts`, `eff_rest` for the nodes in no body, and `flow_wf`; `weft_check::proof` calls them) |
+| `eff_refine` | 47 | Included from `crates/weft-verified/src/` (track P, effects glue validation: the translation validation `eff_refines` of the effects mirror against the facts mirror `FlowFacts`, `eff_rest` for the nodes in no body, `eff_moves` for W0302, W0502 and W0503 on the facts, and `flow_wf`; `weft_check::proof` calls them) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
 | `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 33, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
@@ -82,7 +82,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `summary_link` | 4 | L-sum: the summary check and the callee effect (gaps 3 and 4) |
 | `examples` | 34 | Vacuity guards and gap witnesses |
 | `multi_link` | 17 | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
-| `eff_refine_link` | 7 | L4-glue: `thm_eff_refines_sound`, `thm_eff_body_sound` (with `eff_rest`, all nodes) and `thm_glue_effects` (a mirror that passes `eff_check` and `eff_refines` gives no W0601, W0602 or W0501 error on the facts of the checker), with the vacuity guard `ex_eff_refines_not_vacuous` |
+| `eff_refine_link` | 12 | L4-glue: `thm_eff_refines_sound`, `thm_eff_body_sound` (with `eff_rest`, all nodes), `thm_eff_moves_sound` (with `eff_moves`: no W0302, W0501, W0502 or W0503 on the facts) and `thm_glue_effects` (a mirror that passes `eff_check` and `eff_refines`, and a body that passes `eff_moves`, give no W0601, W0602, W0501, W0302, W0502 or W0503 error on the facts of the checker), with the vacuity guards `ex_eff_refines_not_vacuous` and `ex_eff_moves_not_vacuous` |
 | `refine_link` | 7 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with the vacuity guard `ex_refines_not_vacuous` |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
 
@@ -880,9 +880,11 @@ of each linear variable in each frame, and the continuations. `eff_refines` comp
 | Theorem | Statement |
 | --- | --- |
 | `thm_eff_refines_sound` | If `spec_eff_refines` and `spec_eff_ok` hold, no node of the body has `unconsumed`, `overwritten` (W0601), `abort_unhandled` (W0602, both rules) or, for a continuation, `use_after_move` (W0501) on the facts: the relations of `spec/weft.dl` that the checker computes. |
-| `thm_eff_body_sound` | With `spec_eff_rest` (the check `eff_rest` of the nodes in no body): no node of the body and no node in no body has `unconsumed`, `overwritten` or `abort_unhandled`; no node in no body has `use_after_move`, and no node of the body has it for a continuation. |
-| `thm_glue_effects` | With `thm_eff_sound`: if the mirror passes `eff_check` and `eff_refines`, and the component passes `eff_rest`, the facts of the checker have none of these errors in the body or at a node in no body, and no run of the embedding reaches an error state or gets stuck. |
+| `thm_eff_body_sound` | With `spec_eff_rest` (the check `eff_rest` of the nodes in no body): no node of the body and no node in no body has `unconsumed`, `overwritten` or `abort_unhandled`; no node in no body has `use_after_move` or `live_across_multi`, and no node of the body has `use_after_move` for a continuation. |
+| `thm_eff_moves_sound` | With `spec_eff_moves` (the check `eff_moves` on the facts at the nodes of the body) and `spec_eff_rest`: no node of the body and no node in no body has `use_after_move` (W0302, W0501, W0502) or `live_across_multi` (W0503), for each variable. A check of the spec rules on the facts, not a proof on the model. |
+| `thm_glue_effects` | With `thm_eff_sound`: if the mirror passes `eff_check` and `eff_refines`, the body passes `eff_moves` and the component passes `eff_rest`, the facts of the checker have no W0601, W0602, W0501, W0302, W0502 or W0503 error in the body or at a node in no body, and no run of the embedding reaches an error state or gets stuck. |
 | `ex_eff_refines_not_vacuous` | Vacuity guard: a body with a live linear value passes `spec_eff_refines`; the mirror that forgets the value does not. |
+| `ex_eff_moves_not_vacuous` | Vacuity guard: of three nodes in a line, the body of node 1 passes `spec_eff_moves`; the body of node 2 (a use after move) and the body of node 0 (a `once` value live across `multi`) do not. |
 
 The lemmas `lemma_chain_lin` and `lemma_chain_k` follow a chain: each edge of the
 mirror copies the linear state (`v_flows`), an `Acquire` of a live slot breaks a rule,
@@ -898,13 +900,20 @@ accepted bodies.
 The glue puts some nodes in no island (a `Copy` node, a node of an abort path, the
 `held` nodes of the summary of a generic callee), so no mirror has them. The check
 `eff_refine::eff_rest` computes the errors at these nodes directly on the facts, with
-`linear_violations` and `moves_violations`. In the corpus, 12 bodies (programs 81 and
-226) have an error of the checker at such a node; they are outside. `flow_wf` decides
-`spec_flow_wf`, the precondition of the checks, before they run.
+`linear_violations`, `moves_violations` and `multi_violations`. In the corpus, 13
+bodies (programs 81, 125 and 226) have an error of the checker at such a node; they are
+outside. `flow_wf` decides `spec_flow_wf`, the precondition of the checks, before they
+run.
 
-Not validated: W0302 and W0502 (the mirror has no affine values and no closure
-values), W0503 (`live_out` is a liveness of uses, the mirror checks the linear state
-and `k`), and the facts against the IR.
+W0302 and W0502 (the mirror has no affine values and no closure values) and W0503
+(`live_out` is a liveness of uses, the mirror checks the linear state and `k`) are not
+decided on the mirror. The certificate checks them on the facts: `eff_refine::eff_moves`
+gives `spec_eff_moves` exactly (no `use_after_move` and no `live_across_multi` at a
+node of the body), with the verified analyses of the checker. `thm_eff_moves_sound`
+gives the absence of these spec relations; it is not a proof on the model. In the
+corpus, 61 bodies that the checker rejects with one of these codes passed `eff_check`
+and `eff_refines` and were "proved"; now they are "rejected". Not validated: the facts
+against the IR.
 
 ## L5. The effect rows (`src/rows_link.rs`)
 
@@ -1090,8 +1099,8 @@ paths than the run.
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 165 mutations make
-`verify.sh` fail. For 80 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 171 mutations make
+`verify.sh` fail. For 83 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1175,6 +1184,12 @@ that postcondition.
 | ev13 | Effects glue validation: the check of the nodes in no body does not look at `abort_unhandled` (exec only). | no | `weft-verified eff_refine.rs` |
 | ev14 | Effects glue validation: a node in no body can have an `abort_unhandled` (spec only). | yes | `eff_refine_link.rs` |
 | ev15 | Effects glue validation: `flow_wf` does not check the second item of a pair (exec only). | no | `weft-verified eff_refine.rs` |
+| ew1 | Effects certificate, W0302, W0502 and W0503: `eff_moves` does not look at `live_across_multi` (exec only). | no | `weft-verified eff_refine.rs` |
+| ew2 | Effects certificate: the check of the nodes in no body does not look at `live_across_multi` (exec only). | no | `weft-verified eff_refine.rs` |
+| ew3 | Effects certificate spec: a node in no body can have a `live_across_multi` (spec only). | yes | `eff_refine_link.rs` |
+| ew4 | Effects certificate: `moves_multi` gives the pairs of `use_before_set` for `use_after_move` (exec only). | no | `weft-verified eff_refine.rs` |
+| ew5 | Effects certificate, W0503: `spec_moves_ok` and `eff_moves` do not look at `live_across_multi` (spec and exec). | yes | `eff_refine_link.rs` |
+| ew6 | Effects certificate, W0302 and W0502: `spec_moves_ok` and `eff_moves` do not look at `use_after_move` (spec and exec). | yes | `eff_refine_link.rs` |
 | e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
 | e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
