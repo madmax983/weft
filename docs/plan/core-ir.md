@@ -12725,6 +12725,13 @@ What the validation does not show (open):
   computes it with its own search (`rules.rs`), which the agreement tests compare with
   the spec. The certificate also uses the facts before the prune step; the W0301 verdict
   before and after the prune step must be the same (else a disagreement).
+- **The gen sets.** The theorem takes the gen sets of the checker (`rules::invalidated_at`)
+  as given. The rule `invalidated_at` of the spec derives them from `points_into`,
+  `mutates_at` and `frees_at`. Only the agreement tests show that the two are the same.
+- **Nodes in no body.** The guarantee is for the nodes of a body. A node that no entry
+  reaches and that is not a landing is in no body. The checker can report W0301 there
+  while each certificate is `Ok`. No run reaches such a node, so this does not break
+  the claim, but the certificate says nothing about it.
 - **The effects mirror.** `factgen::eff_embed` is not validated yet. Its mirror is not a
   copy of facts: each fact node becomes a chain of model nodes, and the annotations
   (`live_linear`, the continuation state) are a fixpoint of the glue that `eff_check`
