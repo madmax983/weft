@@ -53,6 +53,8 @@ pub mod eff_sites;
 pub mod eff_escape;
 #[path = "../../../crates/weft-verified/src/summary_check.rs"]
 pub mod summary_check;
+#[path = "../../../crates/weft-verified/src/kont_late.rs"]
+pub mod kont_late;
 
 // The group-borrowing model: the base model, its soundness, B1 (CFG), B3
 // (layout, its soundness proof and its examples) and B4 (tasks). Source:
@@ -115,6 +117,8 @@ pub mod rows_link;
 pub mod sites_link;
 /// L5 part 2: W0313 for a capability and rule (d) of the effects checker.
 pub mod escape_link;
+/// R-LATE: a `resume` of a captured continuation after the end of its clause.
+pub mod late_link;
 /// L4-tasks: W0405 of the checker and the access rule of the task model.
 pub mod tasks_link;
 /// L-sum: the summary check and the callee effect (gaps 3 and 4).

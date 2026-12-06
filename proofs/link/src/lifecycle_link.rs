@@ -150,6 +150,30 @@ pub fn return_linked(k: &mut Continuation, Ghost(prog): Ghost<Prog>, Ghost(s): G
     k.drop_now()
 }
 
+/// **Exit of a clause frame.** `exit_clause` is the `drop_now`, then the
+/// `end`, that the interpreter does when a clause frame leaves the stack at
+/// a return. It is the model step
+/// `step_return`, as `return_linked`, and the exec record is ended after it:
+/// each later exec resume fails (`resume_linked`, `late_link.rs`).
+pub fn exit_linked(k: &mut Continuation, Ghost(prog): Ghost<Prog>, Ghost(s): Ghost<State>) -> (aborts: bool)
+    requires
+        at_instr(prog, s),
+        instr_at(prog, tf(s)) is Return,
+        !nonempty(tf(s).slots),
+        tf(s).k is Some,
+        s.konts.contains_key(tf(s).k->0),
+        kont_rel(*old(k), s.konts[tf(s).k->0]),
+    ensures
+        step_return(prog, s, do_return(s)),
+        do_return(s).konts.contains_key(tf(s).k->0),
+        kont_rel(*final(k), do_return(s).konts[tf(s).k->0]),
+        holds_fresh(s, tf(s)) ==> aborts && do_return(s).pending == s.pending + s.konts[tf(s).k->0].frames,
+        !old(k).multi ==> (aborts == holds_fresh(s, tf(s))),
+        final(k).state == ContState::Dropped,
+{
+    k.exit_clause()
+}
+
 /// **End of a clause.** The interpreter ends the exec record after the drop
 /// of a clause return, of an unwind or of a frame that does not run. Then an
 /// exec resume fails. The model has no step here: its record does not change,
