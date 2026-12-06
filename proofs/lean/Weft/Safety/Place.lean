@@ -92,3 +92,95 @@ theorem evalRvalue_binary_safe (env : Env) (s : State) (f : Frame) (op : BinOp)
   exact (safe_congr _ _ s _ e).mpr (binary_int_safe op t x y s)
 
 end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+theorem run_dropVal_int (x : Int) (s : State) :
+    StateT.run (ExceptT.run (dropVal (.int x))) s = (.ok (), s) := rfl
+
+theorem run_dropVal_bool (b : Bool) (s : State) :
+    StateT.run (ExceptT.run (dropVal (.bool b))) s = (.ok (), s) := rfl
+
+/-- The state after a store of `x` into the whole cell `a`. -/
+def storeCell (s : State) (a : Addr) (x : Val) : State :=
+  { s with heap := s.heap.set! a (some x) }
+
+theorem run_store_cell (s : State) (a : Addr) (v x : Val) (hv : s.heap[a]? = some (some v)) :
+    StateT.run (ExceptT.run (store ⟨a, []⟩ x)) s = (.ok (), storeCell s a x) := by
+  unfold store
+  simp only [run_bind, run_get, hv]
+  rfl
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+/-- A scalar value: an integer or a bool. -/
+def Scalar : Val → Prop
+  | .int _ | .bool _ => True
+  | _ => False
+
+/-- An operator on two integers gives a scalar and keeps the state. -/
+theorem binary_int_scalar (op : BinOp) (t : Option IntTy) (x y : Int) (s : State) :
+    Safe (binary op t (.int x) (.int y)) s fun v s' => s' = s ∧ Scalar v := by
+  have ck : ∀ i, Safe (checkInt t i) s fun v s' => s' = s ∧ Scalar v := fun i => by
+    have := checkInt_safe t i s
+    unfold Safe at *
+    split at this <;> simp_all [Scalar]
+  cases op
+  all_goals first
+    | exact (safe_congr _ (checkInt t _) s _ rfl).mpr (ck _)
+    | exact (safe_congr _ (pure _) s _ rfl).mpr (safe_pure _ s _ ⟨rfl, trivial⟩)
+    | skip
+  · refine (safe_congr _ (if y == 0 then fault "division by zero" else checkInt t (x.tdiv y))
+      s _ rfl).mpr ?_
+    split
+    · exact safe_fault _ _ _
+    · exact ck _
+  · refine (safe_congr _ (if y == 0 then fault "division by zero" else checkInt t (x.tmod y))
+      s _ rfl).mpr ?_
+    split
+    · exact safe_fault _ _ _
+    · exact ck _
+
+/-- The statement `l = op(copy l₁, copy l₂)` on plain locals that hold integers, where
+`l` holds a scalar: no UB, and the cell of `l` gets a scalar. -/
+theorem execStmt_assign_binary_safe (env : Env) (bd : Body) (s : State) (f : Frame)
+    (op : BinOp) (t : Option IntTy) (l l₁ l₂ : LocalId) (x y : Int) (a : Addr) (old : Val)
+    (ht : TopIs s f) (h₁ : HoldsInt s f l₁ x) (h₂ : HoldsInt s f l₂ y)
+    (hl : PlainLocal f l a) (ho : s.heap[a]? = some (some old)) (hs : Scalar old) :
+    Safe (execStmt env bd (.Assign ⟨l, #[]⟩ (.Binary op t (.Copy ⟨l₁, #[]⟩) (.Copy ⟨l₂, #[]⟩))))
+      s fun _ s' => ∃ r, Scalar r ∧ s' = storeCell s a r := by
+  obtain ⟨a₁, hl₁, hv₁⟩ := h₁
+  obtain ⟨a₂, hl₂, hv₂⟩ := h₂
+  have e : StateT.run (ExceptT.run
+      (execStmt env bd (.Assign ⟨l, #[]⟩ (.Binary op t (.Copy ⟨l₁, #[]⟩) (.Copy ⟨l₂, #[]⟩)))))
+      s = StateT.run (ExceptT.run (binary op t (.int x) (.int y) >>= fun v =>
+        dropVal old >>= fun _ => store ⟨a, []⟩ v)) s := by
+    simp only [execStmt, evalRvalue, run_bind, run_readOperand_copy s f l₁ a₁ _ ht hl₁ hv₁,
+      run_readOperand_copy s f l₂ a₂ _ ht hl₂ hv₂]
+    have hb := binary_int_scalar op t x y s
+    unfold Safe at hb
+    split at hb
+    · rename_i v s' heq
+      obtain ⟨hss, -⟩ := hb
+      rw [hss] at heq
+      simp only [heq, evalPlace, deepFuel_succ, run_evalPlace_local s f l a 99999 ht hl,
+        run_load s a old ho]
+    · rename_i heq; simp only [heq]
+    · rename_i heq; simp only [heq]
+  refine (safe_congr _ _ s _ e).mpr ?_
+  refine safe_bind _ _ s _ (fun v s' => s' = s ∧ Scalar v) (binary_int_scalar op t x y s) ?_
+  rintro v s' ⟨hss, hv⟩
+  rw [hss]
+  have hd : StateT.run (ExceptT.run (dropVal old)) s = (.ok (), s) := by
+    cases old <;> simp_all [Scalar] <;> rfl
+  refine safe_bind _ _ s _ (fun _ s' => s' = s) (by unfold Safe; rw [hd]) ?_
+  rintro _ s2 hs2
+  rw [hs2]
+  unfold Safe; rw [run_store_cell s a old v ho]
+  exact ⟨v, hv, rfl⟩
+
+end Weft.Safety

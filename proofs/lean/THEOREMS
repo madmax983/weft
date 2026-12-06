@@ -37,3 +37,4 @@ Weft.Safety.binary_int_safe
 Weft.Safety.run_evalPlace_local
 Weft.Safety.run_readOperand_copy
 Weft.Safety.evalRvalue_binary_safe
+Weft.Safety.execStmt_assign_binary_safe
