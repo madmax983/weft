@@ -1,5 +1,5 @@
 # DESC: Gap 4: `ret_org` gives the origin of the argument to an `in` result too (`up` > 0).
-# EXPECT: 345 verified, 1 error
+# EXPECT: 346 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/modular.rs",

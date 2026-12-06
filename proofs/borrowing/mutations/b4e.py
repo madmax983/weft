@@ -1,5 +1,5 @@
 # DESC: B4+: `pstep` without the join wait (a join node does not wait for the child).
-# EXPECT: 345 verified, 1 error
+# EXPECT: 346 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/tasks_cfg.rs",

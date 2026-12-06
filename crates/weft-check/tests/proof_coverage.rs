@@ -23,8 +23,10 @@ use weft_sema::Options;
 /// The bodies of the corpus with a borrowing proof, at the last count. Plan
 /// stage DEADCAP (a perform through a capability whose handler ended stops
 /// the run, ADR 0017) brought in the bodies with a run outside the handler
-/// of a capture.
-const BORROWING_BODIES: usize = 4589;
+/// of a capture. Chains of children, elements of a collection, copies that
+/// the mirror does not follow and a choice of borrows of a result brought
+/// in 29 more (`docs/plan/core-ir.md` 6).
+const BORROWING_BODIES: usize = 4618;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -32,11 +34,11 @@ const BORROWING_BODIES: usize = 4589;
 const EFFECTS_BODIES: usize = 5219;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4410;
+const PROVED_BODIES: usize = 4439;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2114;
+const PROVED_FUNCTIONS: usize = 2138;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

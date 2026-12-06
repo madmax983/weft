@@ -161,6 +161,16 @@ pub enum EmbedInstr {
         /// The labels of the child groups.
         path: Vec<u32>,
     },
+    /// B2+: `dst` holds the closure values `srcs` (a vector or a tuple of
+    /// closures). It is a closure value whose captured references are the
+    /// captured references of each closure value of `srcs`, one list after
+    /// the other. A run of `dst` can run any of them, so it passes all.
+    JoinClo {
+        /// The new closure value.
+        dst: usize,
+        /// The closure values that it holds.
+        srcs: Vec<usize>,
+    },
 }
 
 /// The group of a reference variable: a root local and a path of labels.
@@ -286,6 +296,7 @@ pub open spec fn spec_binds(i: EmbedInstr, v: usize) -> bool {
         EmbedInstr::Ret { dst, .. } => dst == v,
         EmbedInstr::MkClosure { clo, .. } => clo == v,
         EmbedInstr::CopyClo { dst, .. } => dst == v,
+        EmbedInstr::JoinClo { dst, .. } => dst == v,
         _ => false,
     }
 }
@@ -301,6 +312,7 @@ pub open spec fn spec_uses(i: EmbedInstr, v: usize) -> bool {
         EmbedInstr::CallRet { args, .. } => exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v,
         EmbedInstr::MkClosure { caps, .. } => exists|k: int| 0 <= k < caps@.len() && #[trigger] caps@[k].0 == v,
         EmbedInstr::CopyClo { src, .. } => src == v,
+        EmbedInstr::JoinClo { srcs, .. } => exists|k: int| 0 <= k < srcs@.len() && #[trigger] srcs@[k] == v,
         EmbedInstr::Invoke { clo, args } => clo == v || exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v,
         EmbedInstr::CallClo { args, clos } => {
             ||| exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v
@@ -494,6 +506,7 @@ pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
         EmbedInstr::Ret { dst, .. } => dst < nv,
         EmbedInstr::MkClosure { clo, caps } => clo < nv && forall|k: int| 0 <= k < caps@.len() ==> #[trigger] caps@[k].0 < nv,
         EmbedInstr::CopyClo { dst, src } => dst < nv && src < nv,
+        EmbedInstr::JoinClo { dst, srcs } => dst < nv && forall|k: int| 0 <= k < srcs@.len() ==> #[trigger] srcs@[k] < nv,
         EmbedInstr::Invoke { clo, args } => clo < nv && forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv,
         EmbedInstr::CallClo { args, clos } => {
             &&& forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv
@@ -629,6 +642,11 @@ pub open spec fn spec_kinds_ok(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>
         EmbedInstr::Invoke { clo, args } => spec_is_clo(cl, clo) && spec_refs(cl, args@),
         EmbedInstr::CallClo { args, clos } => spec_refs(cl, args@) && forall|k: int|
             0 <= k < clos@.len() ==> spec_is_clo(cl, #[trigger] clos@[k]),
+        EmbedInstr::JoinClo { dst, srcs } => {
+            &&& spec_is_clo(cl, dst)
+            &&& forall|k: int| 0 <= k < srcs@.len() ==> spec_is_clo(cl, #[trigger] srcs@[k])
+            &&& spec_caps(cl, dst) == spec_cat_caps(cl, srcs@)
+        },
         _ => true,
     }
 }
@@ -957,7 +975,8 @@ const fn binds_var(i: &EmbedInstr, v: usize) -> (r: bool)
         | EmbedInstr::Child { dst, .. }
         | EmbedInstr::Copy { dst, .. }
         | EmbedInstr::Ret { dst, .. }
-        | EmbedInstr::CopyClo { dst, .. } => *dst == v,
+        | EmbedInstr::CopyClo { dst, .. }
+        | EmbedInstr::JoinClo { dst, .. } => *dst == v,
         EmbedInstr::MkClosure { clo, .. } => *clo == v,
         _ => false,
     }
@@ -1100,6 +1119,20 @@ fn used(i: &EmbedInstr) -> (r: Vec<usize>)
             }
             r
         },
+        EmbedInstr::JoinClo { srcs, .. } => {
+            let mut r: Vec<usize> = Vec::new();
+            push_ids(srcs.as_slice(), &mut r);
+            proof {
+                assert(r@ =~= srcs@);
+                assert forall|v: usize| spec_uses(*i, v) <==> r@.contains(v) by {
+                    if spec_uses(*i, v) {
+                        let k = choose|k: int| 0 <= k < srcs@.len() && #[trigger] srcs@[k] == v;
+                        assert(r@[k] == v);
+                    }
+                }
+            }
+            r
+        },
         _ => {
             let r: Vec<usize> = Vec::new();
             proof {
@@ -1158,6 +1191,7 @@ fn instr_vars_ok(i: &EmbedInstr, nv: usize) -> (r: bool)
             ok
         },
         EmbedInstr::CallClo { args, clos } => args_below(args.as_slice(), nv) && all_below(clos.as_slice(), nv),
+        EmbedInstr::JoinClo { dst, srcs } => *dst < nv && all_below(srcs.as_slice(), nv),
         _ => true,
     }
 }
@@ -1482,8 +1516,57 @@ fn kinds_ok(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: bool)
             }
             true
         },
+        EmbedInstr::JoinClo { dst, srcs } => {
+            if !is_clo(cl, *dst) {
+                return false;
+            }
+            let mut k: usize = 0;
+            while k < srcs.len()
+                invariant
+                    k <= srcs@.len(),
+                    forall|j: int| 0 <= j < k ==> spec_is_clo(cl@, #[trigger] srcs@[j]),
+                decreases srcs.len() - k,
+            {
+                if !is_clo(cl, srcs[k]) {
+                    proof {
+                        assert(!spec_is_clo(cl@, srcs@[k as int]));
+                    }
+                    return false;
+                }
+                k += 1;
+            }
+            let all = cat_caps(cl, srcs.as_slice());
+            caps_are(cl, *dst, all.as_slice())
+        },
         _ => true,
     }
+}
+
+/// B2+: `spec_cat_caps` of the closure values `cs`.
+fn cat_caps(cl: &[Option<Vec<(usize, bool)>>], cs: &[usize]) -> (r: Vec<(usize, bool)>)
+    ensures
+        r@ == spec_cat_caps(cl@, cs@),
+{
+    let mut r: Vec<(usize, bool)> = Vec::new();
+    let mut k: usize = 0;
+    while k < cs.len()
+        invariant
+            k <= cs@.len(),
+            r@ == spec_cat_caps(cl@, cs@.subrange(0, k as int)),
+        decreases cs.len() - k,
+    {
+        push_caps(cl, cs[k], &mut r);
+        proof {
+            let s1 = cs@.subrange(0, k + 1);
+            assert(s1.drop_last() =~= cs@.subrange(0, k as int));
+            assert(s1.last() == cs@[k as int]);
+        }
+        k += 1;
+    }
+    proof {
+        assert(cs@.subrange(0, cs@.len() as int) =~= cs@);
+    }
+    r
 }
 
 /// B2+: `spec_clos_shape` of the body.
