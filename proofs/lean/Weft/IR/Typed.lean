@@ -311,7 +311,9 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
           ops.size == fs.size && (fs.toList.zip ops.toList).all fun (fd, o) =>
             fd.place || fitsTy tys (some (.ty (.mk fd.ty argEnv))) (operandTy tys bd o)
         | _ => false
-      | _ => true
+      -- A type that is not an ADT: `adtOf` has UB.
+      | some _ => false
+      | none => true
   | .Aggregate (.Variant t v) ops =>
     let agg := STy.mk t []
     fitsTy tys dest (some agg) &&
@@ -326,7 +328,8 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
               fitsTy tys (some (.ty (.mk ft argEnv))) (operandTy tys bd o)
           | none => false
         | _ => false
-      | _ => true
+      | some _ => false
+      | none => true
   | .Binary op _ a b =>
     -- An operand of type `!` is in code that does not run (it fits each type).
     let never (x : Option STy) : Option STy := match x with
@@ -366,7 +369,8 @@ def callOk (tys : Tys) (prog : Program) (bd : Body) (callee : Callee) (args : Ar
     | none => false
     | some d =>
       let env := targs.toList.map fun x => STy.mk x []
-      d.params.size == args.size &&
+      -- The destination fits its projections (V8): the return stores there.
+      (placeTy tys bd dest).isSome && d.params.size == args.size &&
         (d.params.toList.zip args.toList).all (fun (t, o) =>
           fitsTy tys (some (.ty (.mk t env))) (operandTy tys bd o)) &&
         fitsTy tys (placeTy tys bd dest) (some (.mk d.ret env))
@@ -376,18 +380,24 @@ def callOk (tys : Tys) (prog : Program) (bd : Body) (callee : Callee) (args : Ar
 and the destination the result type of the operation. -/
 def performOk (tys : Tys) (bd : Body) (cap : CapOperand) (op : OpIdx) (args : Array Operand)
     (dest : Place) : Bool :=
-  let eff : Option EffectId := match cap with
-    | .Row e => some e
+  -- `some (some e)`: the effect; `some none`: not computed; `none`: the capability
+  -- place does not fit (V8) or is not a capability.
+  let eff : Option (Option EffectId) := match cap with
+    | .Row e => some (some e)
     | .Local p =>
       match placeTy tys bd p with
       | some (.ty s) =>
         match STy.unfold tys 64 s with
-        | some (.Cap e, _) => some e
-        | _ => none
-      | _ => none
+        | some (.Cap e, _) => some (some e)
+        | some _ => none
+        | none => some none
+      | some _ => some none
+      | none => none
+  (placeTy tys bd dest).isSome &&
   match eff with
-  | none => true
-  | some e =>
+  | none => false
+  | some none => true
+  | some (some e) =>
     match (tys.effects[e]?).bind (·.ops[op]?) with
     | none => false
     | some od =>

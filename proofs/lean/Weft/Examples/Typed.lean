@@ -77,5 +77,18 @@ private def onF (k : Tys → Body → Bool) : Option Bool := do
 -- A constant whose type is not in the table is not checked as a type: it breaks V9.
 #guard onF (fun tys bd => operandOk tys bd (.Const (.Int 1 .U8))) == some false
 #guard onF (fun tys bd => operandOk tys bd (.Const (.Int 1 .I64))) == some true
+-- A struct or variant literal of a type that is not an ADT (`i64`) is not typed.
+#guard onF (fun tys bd => assignOk tys bd ⟨1, #[]⟩ (.Aggregate (.Struct 6) #[])) == some false
+#guard onF (fun tys bd => assignOk tys bd ⟨1, #[]⟩ (.Aggregate (.Variant 6 0) #[])) == some false
+
+/-- A call of `f(1)` with the result to `dest`, in body `f`. -/
+private def callTo (dest : Place) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  return callOk d.tys d.program bd (.Fn 0 #[]) #[.Const (.Int 1 .I64)] dest
+
+-- The destination of a call fits its projections (V8).
+#guard callTo ⟨1, #[]⟩ == some true
+#guard callTo ⟨1, #[.Field 0]⟩ == some false
 
 end Weft.Examples
