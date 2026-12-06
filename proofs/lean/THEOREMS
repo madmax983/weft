@@ -73,3 +73,7 @@ Weft.Safety.deliver_code
 Weft.Safety.return_to_code
 Weft.Safety.safe_and
 Weft.Safety.stmt_foot
+Weft.Safety.run_mkFrame
+Weft.Safety.run_callFn
+Weft.Safety.entry_inv
+Weft.Safety.call_step
