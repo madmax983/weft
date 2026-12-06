@@ -469,15 +469,13 @@ def intTyRange : IntTy → Int × Int
   | .I8 => (-128, 127) | .I16 => (-32768, 32767) | .I32 => (-2147483648, 2147483647)
   | .I64 => (-9223372036854775808, 9223372036854775807)
 
-def checkInt (t : Option IntTy) (i : Int) : M Val := do
-  -- The interpreter keeps an integer in an `i64`.
-  if i < -9223372036854775808 || i > 9223372036854775807 then fault "integer overflow"
-  match t with
-  | some t =>
-    let (lo, hi) := intTyRange t
-    if i < lo || i > hi then fault "integer overflow"
-    return .int i
-  | none => return .int i
+/-- The integer `i` of type `t`, or a fault if it does not fit. The interpreter keeps
+an integer in an `i64`, so `i` must fit an `i64` too. -/
+def checkInt (t : Option IntTy) (i : Int) : M Val :=
+  let r := (t.map intTyRange).getD (intTyRange .I64)
+  if i < -9223372036854775808 || i > 9223372036854775807 || i < r.1 || i > r.2 then
+    fault "integer overflow"
+  else pure (.int i)
 
 /-- Structural equality of two values (the interpreter compares through references). -/
 def valEq.go (fuel : Nat) (a b : Val) : M Bool :=

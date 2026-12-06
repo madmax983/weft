@@ -31,3 +31,6 @@ Weft.IR.typedBroken_iff
 Weft.Facts.missing_eq_nil_iff
 Weft.Facts.factsOf_mono
 Weft.Facts.drop_found
+Weft.Safety.safe_bind
+Weft.Safety.checkInt_safe
+Weft.Safety.binary_int_safe
