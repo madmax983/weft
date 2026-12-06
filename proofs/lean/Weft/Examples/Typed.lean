@@ -72,5 +72,10 @@ private def onF (k : Tys → Body → Bool) : Option Bool := do
 #guard onF (fun tys bd => operandOk tys bd (.Copy ⟨2, #[.Field 0]⟩)) == some true
 -- A struct literal gives each field an operand: `P {}` is not typed.
 #guard onF (fun tys bd => assignOk tys bd ⟨2, #[]⟩ (.Aggregate (.Struct 11) #[])) == some false
+-- A reference to `*a` with `a: i64` does not fit (V8): the rvalue is not typed.
+#guard onF (fun tys bd => assignOk tys bd ⟨1, #[]⟩ (.Ref ⟨1, #[.Deref .Ref]⟩)) == some false
+-- A constant whose type is not in the table is not checked as a type: it breaks V9.
+#guard onF (fun tys bd => operandOk tys bd (.Const (.Int 1 .U8))) == some false
+#guard onF (fun tys bd => operandOk tys bd (.Const (.Int 1 .I64))) == some true
 
 end Weft.Examples

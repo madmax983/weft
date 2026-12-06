@@ -211,9 +211,27 @@ def localPTy (bd : Body) (l : LocalId) : Option PTy :=
 def placeTy (tys : Tys) (bd : Body) (p : Place) : Option PTy :=
   p.proj.toList.foldl (fun acc pr => acc.bind fun pt => project tys bd pt pr) (localPTy bd p.local)
 
+/-- The type of a constant: `some (some s)` a type, `some none` a type that is
+not checked (a function item), `none` a constant with no type in the table. -/
+def constTy (tys : Tys) : Const → Option STy
+  | .Unit => (tys.tys.toList.findIdx? (· == .Unit)).map (STy.mk · [])
+  | .Bool _ => (tys.tys.toList.findIdx? (· == .Bool)).map (STy.mk · [])
+  | .Int _ i => (tys.tys.toList.findIdx? (· == .Int i)).map (STy.mk · [])
+  | .Str _ =>
+    (tys.tys.toList.findIdx? fun t => match t with
+      | .Adt a _ => adtLang tys a == some .String
+      | _ => false).map (STy.mk · [])
+  | .Duration _ =>
+    (tys.tys.toList.findIdx? fun t => match t with
+      | .Adt a _ => adtLang tys a == some .Duration
+      | _ => false).map (STy.mk · [])
+  | .Fn .. => none
+
 /-- V9 for one operand. -/
 def operandOk (tys : Tys) (bd : Body) : Operand → Bool
-  | .Const _ => true
+  -- A constant has its type in the table; only a function item is not checked.
+  | .Const (.Fn ..) => true
+  | .Const c => (constTy tys c).isSome
   | .Copy p =>
     if p.proj.isEmpty then (bd.locals[p.local]?).all (·.props.copy)
     else
@@ -239,21 +257,6 @@ def operandOk (tys : Tys) (bd : Body) : Operand → Bool
 
 /-! ## Value typing -/
 
-/-- The type of a constant: `some (some s)` a type, `some none` a type that is
-not checked (a function item), `none` a constant with no type in the table. -/
-def constTy (tys : Tys) : Const → Option STy
-  | .Unit => (tys.tys.toList.findIdx? (· == .Unit)).map (STy.mk · [])
-  | .Bool _ => (tys.tys.toList.findIdx? (· == .Bool)).map (STy.mk · [])
-  | .Int _ i => (tys.tys.toList.findIdx? (· == .Int i)).map (STy.mk · [])
-  | .Str _ =>
-    (tys.tys.toList.findIdx? fun t => match t with
-      | .Adt a _ => adtLang tys a == some .String
-      | _ => false).map (STy.mk · [])
-  | .Duration _ =>
-    (tys.tys.toList.findIdx? fun t => match t with
-      | .Adt a _ => adtLang tys a == some .Duration
-      | _ => false).map (STy.mk · [])
-  | .Fn .. => none
 
 /-- The type of an operand, or `none` if it is not computed. -/
 def operandTy (tys : Tys) (bd : Body) : Operand → Option STy
@@ -281,6 +284,8 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
       | some (.Ref x, env) => STy.eqF tys 32 (.mk x env) s
       | some _ => false
       | none => true
+    -- A projection of the source that does not fit (V8): `evalPlace` has UB.
+    | _, none => false
     | _, _ => true
   | .Aggregate .Tuple ops =>
     match dest with
