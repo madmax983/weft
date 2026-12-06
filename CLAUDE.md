@@ -23,7 +23,10 @@ Weft Phase 1: a checker for places, modes and effects, specified in Datalog
   8. the generator in `crates/weft-check/tests/agreement_random.rs` for a new input relation;
   9. for a new input relation, its facts in the `ir` pipeline: a template in
      `crates/weft-sema/src/factgen/templates.rs` (or a part of the summaries in
-     `crates/weft-sema/src/analysis/`) and a `RELS` row in `factgen/rels.rs`.
+     `crates/weft-sema/src/analysis/`) and a `RELS` row in `factgen/rels.rs`;
+  10. the Lean copy of the spec: run `cargo run -p weft-check --bin spec2lean` (it
+     writes `proofs/lean/Weft/Spec/Gen.lean`; the test `spec_lean` fails if the file is
+     not up to date), then `proofs/lean/tools/spec-agree.sh` (Track M, ADR 0018).
   The agreement tests must pass.
 - Facts: `crates/weft-facts`. Fact generation (the `ir` pipeline): the type pass
   `crates/weft-sema/src/thir/typeck/`, the IR builder `crates/weft-sema/src/irbuild/`,
