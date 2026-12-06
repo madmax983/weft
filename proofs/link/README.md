@@ -100,6 +100,40 @@ The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 `../verify-all.sh` runs this crate, and the CI job runs `../verify-all.sh`.
 `verify.sh` runs `check-copies.sh` first.
 
+## The glue and its hypotheses
+
+The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
+with the Datalog spec: the checker and the spec run on the same facts. So agreement
+cannot test the facts that sema emits. These facts are hypotheses of the link
+(`facts_ok`, `bound_before_use`). Only tests check them: the sema unit tests, the
+corpus diagnostics and the B6 lints that `crates/weft-check/tests/hypotheses.rs` runs.
+The checker runs a verified translation validation on each borrowing mirror
+(`crates/weft-verified/src/ir_refine.rs`, `link/src/refine_link.rs`): a mirror that the
+proofs use has each edge, use and invalidation of the W0301 facts of the checker, so its
+proof covers the facts that the checker decides on (`thm_glue_w0301`). It also runs a
+verified translation validation on each effects mirror
+(`crates/weft-verified/src/eff_refine.rs`, `link/src/eff_refine_link.rs`): a mirror that
+passes `eff_check` and `eff_refines` holds the linear values and the continuation state
+of the facts on which the checker computes W0601, W0602 and W0501, so these facts have
+no such error in the body (`thm_glue_effects`). Both certificates also check the nodes
+that are in no mirror body directly on the facts (`ir_rest`, `eff_rest`). The effects
+mirror has no affine values and no closure values, and it does not compute `live_out`.
+So the effects certificate checks W0302, W0502 and W0503 (and W0501 for each variable)
+directly on the facts at the nodes of the body (`eff_refine::eff_moves`,
+`thm_eff_moves_sound`): for these codes it is a check of the spec rules, not a proof on
+the model. The instructions of the borrowing mirror against the IR are not validated.
+`ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
+returned reference at an ancestor of its argument, and for a mirror that passes the
+embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
+verified checks read (`WFacts`, `FactGraph`, `FlowFacts` and the map of each body) are
+verified copies of one row form of the facts (`crates/weft-verified/src/copies.rs`,
+`link/src/copies_link.rs`): each row is in the copy, and the copy has nothing else, so
+the theorems are about the rows of the checker (`thm_copies_w0301_pruned`,
+`thm_copies_effects_pruned`). Only the row form (`FnFacts::rows`, one line for each
+relation) is not verified; a test compares it with the input facts of the spec.
+`bound_before_use` and `no_gen_kill` hold on each corpus function with no
+expected error (the lints of `hypotheses.rs`), but no proof shows them.
+
 ## How the crate uses the sources
 
 The crate does not copy definitions. `src/lib.rs` includes the source files

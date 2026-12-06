@@ -111,7 +111,7 @@ logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
 | `crates/weft-interp` | The reference interpreter: it compiles the core IR (`compile_ir.rs`); handlers, continuations, scopes, deterministic simulation. |
 | `crates/weft-gate` | The diff gate of the core IR migration (not published). |
 | `crates/weft-cli` | The `weft` command and packages (`weft.toml`). |
-| `proofs/` | Verus soundness models: group borrowing and algebraic effects. See `proofs/README.md`. |
+| `proofs/` | Proofs: Verus models of group borrowing and algebraic effects, their link to the exec core, and the Lean proof of language soundness (Track M). See `proofs/README.md`. |
 | `std/prelude.wf` | The standard prelude. |
 | `tests/programs` | The design examples and at least one negative program per rule. |
 | `tests/ir_targets` | Acceptance targets of the core IR. Each file has bad cases that the checker accepts today and that fault at run time, controls that the checker finds today, and clean cases in test blocks (`docs/traceability.md`). |
@@ -129,7 +129,7 @@ logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
 - Phase 1 gate 1a (mechanized soundness): not complete. `proofs/borrowing` proves B1-B5
   for its model, and `proofs/effects` proves E1-E5 for its model. `proofs/link` proves
   B6: the exec core agrees with the models. `proofs/link/README.md` gives its gaps.
-  `proofs/README.md` lists what is proved and what is not.
+  `proofs/README.md` indexes the proof folders; the README of each folder lists what is proved and what is not.
 - The reference interpreter runs `main` and test blocks (`weft run`, `weft test`) on the
   core IR. It is the dynamic semantics, not the Phase 2 runtime.
 - Phase 2 (native compiler, `std.rt` on io_uring/kqueue/IOCP, HTTP/2/3, TLS) and Phase 3

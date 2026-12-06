@@ -14,7 +14,9 @@ accepted program reaches UB (the theorem M-SAFE).
 | M1 | The core IR in Lean, read from `weft ir --json`; well-formedness rules | done: the types, the reader and the round trip on the corpus (part 1); the rules V1 to V7, V10 and V17 with their proofs (part 2). The other rules come with the stage whose proof needs them. |
 | M2 | The executable machine; the differential test against `weft-interp` | done: `Weft/Sem` runs the whole core IR (effects, `multi` continuations, linear values, tasks, the seeded scheduler, virtual time). `tools/diff-run.sh`: 158 of 158 compared programs give the same lines and the same end on seeds 0, 7, 42 and 1234. Out: real I/O (`FsCap.read`, `NetCap.listen`, `http.serve`; 2 programs) and 3 programs that the interpreter does not run. |
 | M3 | The spec in Lean and a proved Datalog evaluator | done: `spec2lean` writes the rules of `spec/weft.dl` (`Weft/Spec/Gen.lean`); `Weft/Spec/Datalog.lean` defines the stratified model and proves that the evaluator computes it (`eval_correct`). `tools/spec-agree.sh`: the Lean model is the model of the spec runner on 3881 of 3881 corpus bodies (all derived relations). |
-| M4 to M12 | See `docs/plan/lean-soundness.md` | not started |
+| M4 | The typed IR and `FactsOf` | part 1 done: `Weft/IR/Typed.lean` gives the value typing of the IR (V8, V9, assignments with operators, calls, performs) as a check and as a judgement `BodyTyped`; `typedBroken_iff` shows that they agree. `tools/ir-corpus.sh`: each of 7893 corpus bodies is typed (the check found a real hole in 6 bodies, issue #251, now fixed; `tools/typed-known.txt` lists the known failures, none now). The check rejects each of 6788 mutants. Part 2 done: `weft facts --frame` prints the IR of the facts and, for each component, its facts and the map of its IR to them; `Weft/Facts/FactsOf.lean` states the templates T-USE, T-READ, T-MOVE, T-DEAD, T-NEXT and T-GOTO of `docs/ir.md` 6.4 as requirements, with the decision procedure `missing` (`missing_eq_nil_iff`). `tools/facts-of.sh`: 107652 requirements on 3654 components of 405 corpus programs, 0 missing; the check finds the loss of 106935 of 265999 facts of the covered relations (`drop_found`). The other templates come with the stage whose proof needs them. |
+| M5 | Sequential safety, no references | part 0 done: the machine is total. Each recursive function of `Weft/Sem/Machine.lean` takes fuel (`deepFuel`), so a proof can unfold it; `verify.sh` rejects a `partial def` in `Weft/Sem`. The differential test is unchanged (158 of 158). Part 1 in progress: `Weft/Safety/Triple.lean` (Hoare triples of the machine monad: `Safe`, `Triple`, `safe_bind`; `binary_int_safe`: an operator on two integers gives a value or a fault) and `Weft/Safety/Place.lean` (the run of `evalPlace` and `readOperand` on a plain local; `evalRvalue_binary_safe`; `execStmt_assign_binary_safe`: the statement `l = op(copy l1, copy l2)` on integer locals has no UB and gives `l` a scalar; `execStmt_assign_scalar` for any scalar rvalue: a copy, a constant, `-x`, `!b`) and `Weft/Safety/Term.lean` (`goto_safe`, `switch_safe`: a `Goto` and a `Switch` on a scalar in a body with no copy region have no UB). The init analysis `Weft/IR/Init.lean` (`reach_init_ok`): `tools/ir-corpus.sh` checks it on each body with no partial move of the programs that `weft check` accepts (1223 bodies, 0 fail), and it fails 29 bodies of the rejected programs. The frame invariant `Weft/Safety/Inv.lean` (`FrameInv`: each cell is a live allocation of its own that is not kept and holds a flat value, each local with a cell in the cell state has a cell, each local in the init state holds a value of its kind): `assign_inv`, `live_inv` and `dead_inv` show that an assignment of a scalar to a whole local, `Live` and `Dead` keep it, with the cell and init states moved by the ops of the statement. `Weft/Safety/Rv.lean` (`rvKind_safe`: a copy of a scalar local with a value, a constant, `-x`, `!b` or an operator on two of them has no UB and gives a value of its kind) and `Weft/Safety/Stmt.lean` (`stmt_inv`: each statement that `stmtFrag` accepts has no UB and keeps the frame invariant). `Weft/Safety/Block.lean`: `step_at` shows that a step of the machine in a body of the scalar fragment (`Frag`: the cell and init analyses pass, each statement is of the fragment, each terminator is a `Goto`, a `Switch` on a scalar local with a value, or a `Return`) has no UB and keeps `At` (the frame invariant with the analysis states at the position of the frame), until the frame comes to a `Return`. `bodyFrag` is the check, and `weftir frag` runs it. A frame of the fragment does not unwind, so the fragment skips the cleanup blocks (`NormalOk`: no normal edge goes to a cleanup block). Part 2: `Weft/Safety/Return.lean` (`return_to_code`: a `Return` frees the own cells of the callee, gives the result to the caller's cell, and the caller goes on at its next block), `Weft/Safety/Entry.lean` (`run_mkFrame`, `run_callFn`, `entry_inv`: a call of a function item pushes a frame of the callee at its entry with the frame invariant, and only new cells are its cells; `call_step`), `Weft/Safety/Stack.lean` (`StackInv`: the top frame is `At` a body of the fragment, each frame below it waits at a call of the fragment, and no two frames share a cell; `stack_step`: a step keeps `StackInv` and has no UB, but at the `Return` of the last frame, which ends the task) and `Weft/Safety/ProgCheck.lean` (`progFragB_sound`: the check of a set of bodies closed under the calls of the fragment). `tools/ir-corpus.sh` prints the counts: 88 bodies of the scalar fragment and 76 of the program fragment (8 with a call) in 1259 bodies of the accepted programs. Not yet: the end of a task, references, aggregates, `match` and calls of values. |
+| M6 to M12 | See `docs/plan/lean-soundness.md` | not started |
 
 ## Files
 
@@ -29,12 +31,32 @@ accepted program reaches UB (the theorem M-SAFE).
 | `Weft/Spec/Datalog.lean` | The syntax of Datalog, the stratified model (`Model`, `StratModel`), the evaluator (`Spec.eval`) and its proof: sound and complete for each round (`fire_sound`, `fire_complete`), the fixpoint (`fix_correct`), the strata (`eval_correct`). |
 | `Weft/Spec/Gen.lean` | GENERATED by `cargo run -p weft-check --bin spec2lean`: the rules of `spec/weft.dl`, the strata and the arities. Do not edit. |
 | `Weft/Spec/Facts.lean` | Reads `weft facts --model` and compares the Lean model of each body with the model of the spec runner. |
+| `Weft/IR/Typed.lean` | The value typing of the IR: types with an environment of type arguments (`STy`), V8 (`placeTy`), V9 (`operandOk`), the typing of an assignment, a call and a perform, the judgement `BodyTyped` and the check `typedBroken` (`typedBroken_iff`). `typedMutants` gives bodies with a local of another type. |
+| `Weft/Examples/Typed.lean` | Vacuity guards: the check accepts a small typed program and rejects each of its mutants. |
+| `Weft/Facts/FactsOf.lean` | `FactsOf`: the frame of a component (`frame_node`, `frame_owner`, `frame_root`, `frame_reached`), the templates as requirements, the decision procedure `missing` (`missing_eq_nil_iff`), `factsOf_mono` and `drop_found`. |
+| `Weft/Examples/FactsOf.lean` | Vacuity guards: the facts of a small program meet 29 requirements, and the check finds the loss of a use, a read and an edge. |
+| `Weft/IR/Init.lean` | The init analysis: each read of a local finds a value on each path from the entry (`initOk`, `initOk_sound`, `reach_init_ok`), on whole locals. |
+| `Weft/Examples/Init.lean` | Vacuity guards: the check passes two bodies and fails the read after a move (W0302). |
+| `Weft/Safety/Triple.lean` | Hoare triples of the machine monad (`Safe`, `Triple`), the run lemmas, `checkInt_safe`, `binary_int_safe`. |
+| `Weft/Safety/Place.lean` | The run of `top`, `cellOf`, `evalPlace`, `load` and `readOperand` on a plain local; `evalRvalue_binary_safe`. |
+| `Weft/Safety/Term.lean` | `goto_safe` and `switch_safe` in a body with no copy region. |
+| `Weft/Safety/Frame.lean` | The runs of `Live` (`run_live`: a new cell with no value) and `Dead` (`run_dead`: the cell is freed) on a plain local. |
+| `Weft/Safety/Inv.lean` | The frame invariant `FrameInv` of the scalar fragment, and the statements that keep it (`assign_inv`, `live_inv`, `dead_inv`). |
+| `Weft/Safety/Rv.lean` | The rvalues of the scalar fragment and their kinds (`rvKind`, `rvKind_safe`). |
+| `Weft/Safety/Stmt.lean` | The statements of the scalar fragment (`stmtFrag`) and `stmt_inv`. |
+| `Weft/Safety/Block.lean` | The bodies of the scalar fragment (`Frag`, `bodyFrag`), the position invariant `At`, and `step_at`. |
+| `Weft/Safety/Return.lean` | The end of a frame (`run_endFrame`), a value that comes back to a caller (`deliver_code`), and `return_to_code`. |
+| `Weft/Safety/Entry.lean` | The frame that a call of a function item pushes (`run_mkFrame`, `run_callFn`), its invariant (`entry_inv`), and `call_step`. |
+| `Weft/Safety/Stack.lean` | The program fragment (`ProgFrag`), the stack invariant (`StackInv`: `Waits`, `Chain`, `Disj`), and `stack_step`. |
+| `Weft/Safety/ProgCheck.lean` | The check of the program fragment (`progFragB`, `progFragB_sound`). |
 | `Weft/Examples/Datalog.lean` | Vacuity guards: the evaluator gives a model with recursion and negation, and refuses a spec that is not range restricted or not stratified. |
-| `Main.lean` | The tool `weftir` (`weftir read FILE...`, `weftir run FILE [--seed N] [--workers N] [--quantum N]`). |
+| `Main.lean` | The tool `weftir` (`weftir read FILE...`, `weftir run FILE [--seed N] [--workers N] [--quantum N]`, `weftir spec FILE...`, `weftir typed FILE...`, `weftir factsof FILE...`). |
 | `tools/check_syntax.py` | Checks that each Lean IR type has the variants or fields of its Rust type. |
 | `tools/spec-agree.sh` | The third checker: the Lean evaluator against the spec runner on the facts of each corpus program (`weftir spec`). |
 | `tools/diff-run.sh` | The differential test: each corpus program with `main` on `weft run` and on `weftir run` (one worker, a large quantum, `WEFT_DIFF_SEED`). |
-| `tools/ir-corpus.sh` | Runs `weft ir --json` on each corpus program and reads the result with `weftir` (a round trip: no field is lost). |
+| `tools/ir-corpus.sh` | Runs `weft ir --json` on each corpus program and reads the result with `weftir` (a round trip: no field is lost), checks the rules, the mutations and the value typing (`weftir typed`). |
+| `tools/facts-of.sh` | `FactsOf` on the corpus: `weft facts --frame` on each program, then `weftir factsof`. |
+| `tools/typed-known.txt` | The bodies that break the value typing because of a known issue. The script fails if one of them passes. |
 | `Weft/Util/Assoc.lean` | Finite maps as association lists, with the lemmas of `get?` after `set` and `erase`. The machine of M2 uses them. |
 | `THEOREMS` | The theorems that the axiom check reads. |
 | `verify.sh` | The check of this project. |
@@ -61,6 +83,7 @@ mutations/run.sh                     # the mutation table
 python3 -I tools/check_syntax.py     # from the repository root
 tools/ir-corpus.sh                   # the IR of the corpus into Lean
 tools/spec-agree.sh                  # the Lean evaluator against the spec runner
+tools/facts-of.sh                    # FactsOf on the facts of the corpus
 ```
 
 `../verify-all.sh` runs `verify.sh` too. In CI the job `lean proofs` runs it, and the
@@ -81,6 +104,24 @@ Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
 | m3b | a negated atom does not read the lower relations | `fire_sound` |
 | m3c | the fixpoint stops with no check that a round adds nothing | `fix_correct` |
 | m3d | the join skips the last candidate of each atom | `joinFold_complete` |
+| m4a | the typing of `Assign(p, Use o)` accepts each operand type | the guards in `Weft/Examples/Typed.lean` |
+| m4b | the statement check forgets the typing of an assignment | `stmtBroken_none` |
+| m4c | the V9 check finds no broken operand | `operandsBroken_none` |
+| m4d | the terminator check forgets the typing of a call | `termBroken_none` |
+| m4e | T-READ asks for no read | the guards in `Weft/Examples/FactsOf.lean` |
+| m4f | T-NEXT asks for no edge | the guards in `Weft/Examples/FactsOf.lean` |
+| m4g | `missing` keeps the met requirements | `missing_eq_nil_iff` |
+| m5a | a function of the machine is a `partial def` | the check of `verify.sh` that the semantics is total |
+| m5b | a division by zero is UB, not a fault | `binary_int_safe` |
+| m5c | a move does not end the value of the local | the guard in `Weft/Examples/Init.lean` |
+| m5d | the init check skips the reads of a terminator | the guard in `Weft/Examples/Init.lean` |
+| m5e | `Dead` frees the cell, but the local keeps it | `run_dead`, `dead_inv` in `Weft/Safety/` |
+| m5f | `<` on two integers gives an integer | `binary_kind` in `Weft/Safety/Rv.lean` |
+| m5g | a `Goto` enters its block at the second statement | `goto_post`, `step_at` in `Weft/Safety/Block.lean` |
+| m5h | a value that comes back to a caller leaves its `pending` set | `deliver_code`, `return_to_code` in `Weft/Safety/Return.lean` |
+| m5i | a call of a function item does not make the caller wait for the result | `run_callFn` in `Weft/Safety/Entry.lean` |
+| m5j | a new frame gets no cell for its result | `run_mkFrame` in `Weft/Safety/Entry.lean` |
+| m5k | a new frame starts at block 0, not at the entry block of its body | `run_mkFrame` in `Weft/Safety/Entry.lean` |
 
 ## The JSON form of the IR
 
