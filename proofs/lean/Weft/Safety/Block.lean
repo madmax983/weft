@@ -19,7 +19,8 @@ block, and keeps the heap. -/
 theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs s f)
     (hr : NoRegion env f.body) :
     Safe (goto env b) s fun _ s' =>
-      TopIs s' { f with block := b, stmt := 0 } ∧ s'.heap = s.heap ∧ s'.kept = s.kept := by
+      TopIs s' { f with block := b, stmt := 0 } ∧ s'.heap = s.heap ∧ s'.kept = s.kept ∧
+      s'.frames.tail = s.frames.tail := by
   obtain ⟨fs, hfs⟩ := ht
   unfold Safe goto enterBlock enterAt
   simp only [run_bind, run_top s f ⟨fs, hfs⟩, find_region_none env f f.block hr,
@@ -27,9 +28,9 @@ theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs 
   rw [hfs]
   by_cases hc : (decide (b ≤ f.block) && !f.chain && decide (s.quantumUsed ≥ env.quantum)) = true
   · simp only [hc, ↓reduceIte, run_modify]
-    exact ⟨⟨fs, rfl⟩, trivial, trivial⟩
+    exact ⟨⟨fs, rfl⟩, trivial, trivial, rfl⟩
   · simp only [hc, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨⟨fs, rfl⟩, rfl, rfl⟩
+    exact ⟨⟨fs, rfl⟩, rfl, rfl, rfl⟩
 
 /-- The frame invariant holds for a frame with the same cells in a state with the
 same heap. -/
@@ -140,7 +141,8 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hi0 : ia[f.block]? = some (some i0)) (b : BlockId) (hs : b ∈ blk.term.kind.succs)
     (hinv : FrameInv tys bd s f (c0.run (bd.blockOps blk))
       ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b))) :
-    Safe (goto env b) s fun _ s' => (∃ g, At env tys bd ca ia s' g) ∧ Foot f s s' := by
+    Safe (goto env b) s fun _ s' =>
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s) ∧ Foot f s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -150,9 +152,10 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   obtain ⟨t', ht', -, hsub'⟩ := his b hs
   have hbl : b < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   refine safe_mono _ s _ _ (goto_post env s f b hinv.top hr) ?_
-  rintro _ s' ⟨htop, hh, hk⟩
-  refine ⟨⟨{ f with block := b, stmt := 0 }, hb, hr, bd.blocks[b], t, t',
-    Array.getElem?_eq_getElem hbl, ht, ht', Nat.zero_le _, ?_⟩, foot_frames f s s' hh hk⟩
+  rintro _ s' ⟨htop, hh, hk, htl⟩
+  refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, bd.blocks[b], t, t',
+    Array.getElem?_eq_getElem hbl, ht, ht', Nat.zero_le _, ?_⟩,
+    fun l a h => Or.inl ⟨l, h⟩⟩, foot_frames f s s' hh hk htl⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk
   exact inv_sub h1 hsub hsub'
 
@@ -184,7 +187,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
       blk.term.kind ≠ .Return) :
-    Safe (step env) s fun _ s' => (∃ g, At env tys bd ca ia s' g) ∧ Foot f s s' := by
+    Safe (step env) s fun _ s' =>
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s) ∧ Foot f s s' := by
   obtain ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0, hle, hinv⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0
@@ -194,18 +198,23 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     have hst := hbf.1 f.stmt hk
     have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
       (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
-    have h2 := safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ _ h1 hst)
-      (stmt_foot env tys bd _ _ _ _ _ h1 hst)
+    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ _ h1 hst)
+      (stmt_foot env tys bd _ _ _ _ _ h1 hst)) (stmt_new env tys bd _ _ _ _ _ h1 hst)
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl
     refine safe_mono _ _ _ _ h2 ?_
-    rintro _ s' ⟨⟨cs, h3⟩, hft⟩
+    rintro _ s' ⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩
     have hpos : f.stmt + 1 ≤ blk.stmts.size := hk
     have hfoot : Foot f s s' :=
-      foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) rfl hft
+      foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (tail_withTop _ _) rfl hft
+    have hnc : NewCells f { f with stmt := f.stmt + 1, cells := cs } s := by
+      intro l a h
+      rcases hnew _ h3.top l a h with ⟨l', h'⟩ | h'
+      · exact Or.inl ⟨l', h'⟩
+      · rw [heap_withTop] at h'; exact Or.inr h'
     refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0,
-      hpos, ?_⟩⟩, hfoot⟩
+      hpos, ?_⟩, hnc⟩, hfoot⟩
     rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
     exact h3
   · rename_i hk
