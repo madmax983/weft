@@ -1,0 +1,237 @@
+fn f0 get(&u64) -> u64: b0
+fn f1 twice(&u64) -> u64: b1
+fn f2 pick(&u64, &u64) -> u64: b2
+fn f3 again(&u64) -> u64: b3
+fn f4 bump(&u64) -> () / (): b4
+fn f5 set_x(&P, u64) -> () / (): b5
+fn f6 main() -> (): b6
+cap_env e0
+
+body b0: fn get; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: &u64 (Param(0) `r`)
+  bb0:
+    _0 = Add<u64>(copy (*_1), const 0u64)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn twice; cap_env e0; unwind_exit bb6
+  _0: u64 (Return)
+  _1: &u64 (Param(0) `r`)
+  _2: u64 (User `a`)
+  _3: u64 (User `b`)
+  bb0:
+    Live(_2)
+    _2 = call get(copy _1) / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Live(_3)
+    _3 = call get(copy _1) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b2: fn pick; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: &u64 (Param(0) `r`)
+  _2: &u64 (Param(1) `q`)
+  bb0:
+    _0 = Add<u64>(copy (*_1), copy (*_2))
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b3: fn again; cap_env e0; unwind_exit bb4
+  _0: u64 (Return)
+  _1: &u64 (Param(0) `r`)
+  _2: &u64 (User `q`)
+  bb0:
+    Live(_2)
+    _2 = &(*_1)
+    _0 = call get(copy _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b4: fn bump; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &u64 (Param(0) `c`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<u64>(copy (*_1), const 1u64)
+    (*_1) = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b5: fn set_x; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &P (Param(0) `p`)
+  _2: u64 (Param(1) `v`)
+  _3: u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = copy _2
+    (*_1).0 = move _3
+    Dead(_3)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b6: fn main; cap_env e0; unwind_exit bb19
+  _0: () (Return)
+  _1: u64 (User `x`)
+  _2: u64 (User `y`)
+  _3: &u64 (User `rx`)
+  _4: &u64 (User `ry`)
+  _5: u64 (User `t`)
+  _6: u64 (User `p`)
+  _7: u64 (User `g`)
+  _8: () (Temp(Discarded))
+  _9: u64 (Temp(Operand))
+  _10: u64 (Temp(Operand))
+  _11: () (Temp(Discarded))
+  _12: &u64 (Temp(Operand))
+  _13: () (Temp(Discarded))
+  _14: P (User `pt`)
+  _15: () (Temp(Discarded))
+  _16: &P (Temp(Operand))
+  _17: u64 (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = const 20u64
+    Live(_2)
+    _2 = const 2u64
+    Live(_3)
+    _3 = &_1
+    Live(_4)
+    _4 = &_2
+    Live(_5)
+    _5 = call twice(copy _3) / e0 -> [bb1, unwind: bb13]
+  bb1:
+    Live(_6)
+    _6 = call pick(copy _3, copy _4) / e0 -> [bb2, unwind: bb12]
+  bb2:
+    Live(_7)
+    _7 = call again(copy _4) / e0 -> [bb3, unwind: bb11]
+  bb3:
+    Live(_8)
+    Live(_9)
+    Live(_10)
+    _10 = Add<u64>(copy _5, copy _6)
+    _9 = Add<u64>(move _10, copy _7)
+    Print(copy _9)
+    _8 = const ()
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Live(_11)
+    Live(_12)
+    _12 = &_1
+    _11 = call bump(move _12) / e0 -> [bb4, unwind: bb9]
+  bb4:
+    Dead(_12)
+    Dead(_11)
+    Live(_13)
+    Print(copy _1)
+    _13 = const ()
+    Dead(_13)
+    Live(_14)
+    _14 = P { const 1u64, const 2u64 }
+    Live(_15)
+    Live(_16)
+    _16 = &_14
+    _15 = call set_x(move _16, const 7u64) / e0 -> [bb5, unwind: bb6]
+  bb5:
+    Dead(_16)
+    Dead(_15)
+    Live(_17)
+    _17 = Add<u64>(copy _14.0, copy _14.1)
+    Print(copy _17)
+    _0 = const ()
+    Dead(_14)
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Dead(_17)
+    Return
+  bb6 (cleanup):
+    Dead(_16)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_15)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb11)
+  bb9 (cleanup):
+    Dead(_12)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_11)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_7)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_6)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_5)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_4)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_3)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_2)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_1)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_0)
+    Goto(bb19)
+  bb19 (cleanup):
+    UnwindExit
