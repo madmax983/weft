@@ -15,6 +15,22 @@ pub use weft_syntax::ast::Span;
 pub use weft_verified::modes::Modes;
 pub use weft_verified::places::{Step, StepKind};
 
+/// An id with an index (for [`FnFacts::rows`]).
+trait Ix: Copy {
+    /// The index of the id.
+    fn ix(self) -> usize;
+}
+
+/// The rows of a relation of two ids, as indices, in the same order.
+fn rows2<A: Ix, B: Ix>(r: &[(A, B)]) -> Vec<(usize, usize)> {
+    r.iter().map(|&(a, b)| (a.ix(), b.ix())).collect()
+}
+
+/// The rows of a relation of one id, as indices, in the same order.
+fn rows1<A: Ix>(r: &[A]) -> Vec<usize> {
+    r.iter().map(|&a| a.ix()).collect()
+}
+
 macro_rules! id_type {
     ($(#[$doc:meta])* $name:ident, $prefix:literal) => {
         $(#[$doc])*
@@ -25,6 +41,12 @@ macro_rules! id_type {
             /// Returns the index into the owning table.
             pub const fn index(self) -> usize {
                 self.0 as usize
+            }
+        }
+
+        impl Ix for $name {
+            fn ix(self) -> usize {
+                self.index()
             }
         }
 
@@ -668,6 +690,72 @@ pub struct FnFacts {
 }
 
 impl FnFacts {
+    /// The facts in the row form of the verified copies
+    /// (`weft_verified::copies::FactRows`). Each relation is the list of its
+    /// rows, as indices, in the same order; each flag list has one flag for
+    /// each variable. The verified copies make the flat forms of the
+    /// verified checks from it. This function is the only copy that is not
+    /// verified: it has one line for each relation, and a test compares
+    /// its rows with the input facts of the spec (`bridge::each_fact`).
+    pub fn rows(&self) -> weft_verified::copies::FactRows {
+        use weft_verified::copies::{FactRows, RowPlace};
+        let col = |flag: fn(&VarInfo) -> bool| self.vars.iter().map(flag).collect();
+        FactRows {
+            nodes: self.nodes.len(),
+            vars: self.vars.len(),
+            roots: self.roots.len(),
+            tasks: self.tasks.len(),
+            caps: self.caps as usize,
+            places: self
+                .places
+                .iter()
+                .map(|p| RowPlace {
+                    root: p.root.ix(),
+                    parent: p.parent.map(PlaceId::index),
+                    steps: p.steps.clone(),
+                    wildcard: p.is_wildcard(),
+                    one_place: p.is_one_place(),
+                })
+                .collect(),
+            linear: col(|v| v.linear),
+            has_on_abort: col(|v| v.has_on_abort),
+            once: col(|v| v.once),
+            immovable: col(|v| v.immovable),
+            cfg_edge: rows2(&self.cfg_edge),
+            points_into: rows2(&self.points_into),
+            mutates_at: rows2(&self.mutates_at),
+            performs_at: rows2(&self.performs_at),
+            footprint: rows2(&self.footprint),
+            rebound_at: rows2(&self.rebound_at),
+            uses: rows2(&self.uses),
+            moved_at: rows2(&self.moved_at),
+            scope_end: rows2(&self.scope_end),
+            overwrites: rows2(&self.overwrites),
+            unset_at: rows2(&self.unset_at),
+            empty_at: rows2(&self.empty_at),
+            unwound_at: rows2(&self.unwound_at),
+            owner: rows2(&self.owner),
+            moved_part: rows2(&self.moved_part),
+            rest_linear: rows2(&self.rest_linear),
+            releases_at: rows2(&self.releases_at),
+            spared_at: rows2(&self.spared_at),
+            resumes_at: rows2(&self.resumes_at),
+            spawned_at: rows2(&self.spawned_at),
+            captures: rows2(&self.captures),
+            lends_mut: rows2(&self.lends_mut),
+            writes_via: rows2(&self.writes_via),
+            call_arg: self
+                .call_arg
+                .iter()
+                .map(|&(p, a, i)| (p.ix(), a.ix(), i as usize))
+                .collect(),
+            may_abort: rows1(&self.may_abort),
+            multi_at: rows1(&self.multi_at),
+            clause_multi: rows1(&self.clause_multi),
+            body_multi: rows1(&self.body_multi),
+        }
+    }
+
     /// Returns the place record.
     pub fn place(&self, p: PlaceId) -> &PlaceInfo {
         &self.places[p.index()]

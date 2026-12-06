@@ -7,7 +7,7 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 | `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses), B1m (a set of groups for each reference) and gap 4 (modular soundness of a callee body) and wildcard places (a down-closed set of groups, rule 4 for the own argument) proved (347 verified). See `borrowing/README.md`. |
 | `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved, with the mode `Fail` (no continuation, W0504) (182 verified). See `effects/README.md`. |
 | `lean/` | Track M (ADR 0018): the core IR, its machine and the proof of M-SAFE (an accepted program reaches no UB) in Lean 4. | M0 to M3 (the project and its checks, the IR and its rules, the machine with its differential test, the spec in Lean with a proved evaluator). See `lean/README.md`. |
-| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference, rule R-LATE of a resume after the end of its clause, the translation validation of the borrowing mirror and of the effects mirror, the checks of its glue inputs). | Proved (1290 verified). See `link/README.md` for the gaps. |
+| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference, rule R-LATE of a resume after the end of its clause, the translation validation of the borrowing mirror and of the effects mirror, the checks of its glue inputs, the verified copies of the facts). | Proved (1326 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
 with the Datalog spec: the checker and the spec run on the same facts. So agreement
@@ -31,12 +31,19 @@ directly on the facts at the nodes of the body (`eff_refine::eff_moves`,
 the model. The instructions of the borrowing mirror against the IR are not validated.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
-embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). `bound_before_use` and `no_gen_kill` hold on each corpus function with no
+embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
+verified checks read (`WFacts`, `FactGraph`, `FlowFacts` and the map of each body) are
+verified copies of one row form of the facts (`crates/weft-verified/src/copies.rs`,
+`link/src/copies_link.rs`): each row is in the copy, and the copy has nothing else, so
+the theorems are about the rows of the checker (`thm_copies_w0301_pruned`,
+`thm_copies_effects_pruned`). Only the row form (`FnFacts::rows`, one line for each
+relation) is not verified; a test compares it with the input facts of the spec.
+`bound_before_use` and `no_gen_kill` hold on each corpus function with no
 expected error (the lints of `hypotheses.rs`), but no proof shows them. See
 `link/README.md`.
 
 The exec core that the checker runs is in `crates/weft-verified`. It is verified too
-(610 verified). See `crates/weft-verified/README.md` for the parts that the checker and
+(674 verified). See `crates/weft-verified/README.md` for the parts that the checker and
 the interpreter use.
 
 Run all proofs:

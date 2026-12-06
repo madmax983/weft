@@ -522,7 +522,8 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 Ok(ms) => ms,
             };
             let mut whole = true;
-            let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
             let mut cover = vec![false; comp.facts.nodes.len()];
             for p in ms.iter().flat_map(|m| &m.nodes) {
                 cover[p.index()] = true;
@@ -580,7 +581,8 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 if refines(
                     &graph,
                     m,
-                    &weft_sema::factgen::embed::refinement(&graph, one),
+                    &weft_sema::factgen::embed::refinement(&graph, one)
+                        .expect("the map is in range"),
                 ) {
                     refined.1 += 1;
                 } else {
@@ -588,7 +590,8 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 }
                 for (kind, n) in lost.iter_mut().enumerate() {
                     let mut m = again();
-                    let mut r = weft_sema::factgen::embed::refinement(&graph, one);
+                    let mut r = weft_sema::factgen::embed::refinement(&graph, one)
+                        .expect("the map is in range");
                     if lose_a_fact(kind, &graph, &mut r, &mut m) {
                         n.0 += 1;
                         n.1 += usize::from(!refines(&graph, &m, &r));
@@ -1549,8 +1552,8 @@ fn a_landing_that_no_entry_reaches_is_in_the_mirror() {
         .as_ref()
         .expect("the entry body is in the fragment");
     assert!(!one.landings.is_empty(), "no landing in the mirror");
-    let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
-    let r = weft_sema::factgen::embed::refinement(&graph, one);
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let r = weft_sema::factgen::embed::refinement(&graph, one).expect("the map is in range");
     assert!(refines(&graph, m, &r));
     // Without the landing node, the mirror says less than the facts.
     let mut r = r;
@@ -1612,13 +1615,15 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
             let at = format!("{name}: `{}`", comp.facts.name);
             let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
             let w = weft_check::rules::gen_index(&comp.facts).expect("the facts are well formed");
-            let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+            let graph =
+                weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
             if !gens_exact(&w, &graph) {
                 failures.push(format!("{at}: gens_exact"));
             }
             if !gen.is_empty() {
                 with_gens += 1;
-                let mut lost = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+                let mut lost = weft_check::proof::fact_graph(&comp.facts, &gen)
+                    .expect("the rows are in range");
                 if let Some(d) = lost.nodes.iter_mut().find(|d| !d.gen.is_empty()) {
                     d.gen.pop();
                     dropped.0 += 1;
@@ -1628,7 +1633,8 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
             // A reference that no node invalidates: add a gen fact at node 0.
             let refs: BTreeSet<VarId> = comp.facts.points_into.iter().map(|&(v, _)| v).collect();
             if let Some(v) = refs.iter().find(|v| !gen.iter().any(|(g, _)| g == *v)) {
-                let mut more = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+                let mut more = weft_check::proof::fact_graph(&comp.facts, &gen)
+                    .expect("the rows are in range");
                 if let Some(d) = more.nodes.first_mut() {
                     d.gen.push(v.index());
                     added.0 += 1;
@@ -1639,7 +1645,10 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
             if let Ok(ms) = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen) {
                 let maps: Vec<Refinement> = ms
                     .iter()
-                    .map(|one| weft_sema::factgen::embed::refinement(&graph, one))
+                    .map(|one| {
+                        weft_sema::factgen::embed::refinement(&graph, one)
+                            .expect("the map is in range")
+                    })
                     .collect();
                 let cover = ir_cover(graph.nodes.len(), &maps);
                 let mut islands = vec![false; graph.nodes.len()];
@@ -1659,22 +1668,24 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
             let mut pruned = comp.facts.clone();
             weft_sema::factgen::prune::prune(&mut pruned);
             let pgen = weft_check::invalidated_at(&pruned).expect("the facts are well formed");
-            let after = weft_sema::factgen::embed::fact_graph(&pruned, &pgen);
+            let after =
+                weft_check::proof::fact_graph(&pruned, &pgen).expect("the rows are in range");
             if !ir_same_verdict(&graph, &after) {
                 failures.push(format!("{at}: ir_same_verdict"));
             }
             let full =
                 weft_check::rules::try_check(&comp.facts).expect("the facts are well formed");
             if !full.violations.error.is_empty() {
-                let mut quiet = weft_sema::factgen::embed::fact_graph(&pruned, &pgen);
+                let mut quiet =
+                    weft_check::proof::fact_graph(&pruned, &pgen).expect("the rows are in range");
                 for d in &mut quiet.nodes {
                     d.uses.clear();
                 }
                 pruned_ir.0 += 1;
                 pruned_ir.1 += usize::from(!ir_same_verdict(&graph, &quiet));
             }
-            let fb = weft_check::proof::flow_facts(&comp.facts);
-            let fa = weft_check::proof::flow_facts(&pruned);
+            let fb = weft_check::proof::flow_facts(&comp.facts).expect("the rows are in range");
+            let fa = weft_check::proof::flow_facts(&pruned).expect("the rows are in range");
             if !weft_verified::eff_refine::flow_wf(&fb) || !weft_verified::eff_refine::flow_wf(&fa)
             {
                 failures.push(format!("{at}: flow_wf"));
@@ -1689,7 +1700,8 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
                 && v.abort_unhandled.is_empty()
                 && v.use_after_move.is_empty())
             {
-                let mut quiet = weft_check::proof::flow_facts(&pruned);
+                let mut quiet =
+                    weft_check::proof::flow_facts(&pruned).expect("the rows are in range");
                 // No linear value and no move: no error of the four relations.
                 quiet.linear.iter_mut().for_each(|l| *l = false);
                 quiet.moved_at.clear();
