@@ -28,14 +28,20 @@ def opKind (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
   | .Const (.Int _ _) => some .int
   | .Const (.Bool _) => some .bool
   | .Const .Unit => some .unit
+  | .Const (.Str _) => some .str
+  | .Const (.Duration _) => some .dur
   | _ => none
 
 /-- The kind of the value of operator `op` on two values of kind `kx`: an
 arithmetic operator on integers gives an integer, a comparison of two integers or
 two bools gives a bool. -/
 def binKind (op : BinOp) (kx : VTy) : Option VTy :=
-  if op.arith then (if kx = .int then some .int else none)
-  else (if kx = .int ∨ kx = .bool then some .bool else none)
+  if op.arith then
+    (if kx = .int then some .int
+     else if kx = .str ∧ op = .Add then some .str
+     else if kx = .dur ∧ (op = .Add ∨ op = .Sub) then some .dur
+     else none)
+  else (if kx = .int ∨ kx = .bool ∨ kx = .str ∨ kx = .dur then some .bool else none)
 
 /-- The kind of an rvalue of the fragment in init state `i`. -/
 def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
@@ -87,8 +93,8 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
   | .Const (.Bool _), h => cases h; exact ⟨rfl, trivial⟩
   | .Move _, h => cases h
   | .Const .Unit, h => cases h; exact ⟨rfl, trivial⟩
-  | .Const (.Str _), h => cases h
-  | .Const (.Duration _), h => cases h
+  | .Const (.Str _), h => cases h; exact ⟨rfl, trivial⟩
+  | .Const (.Duration _), h => cases h; exact ⟨rfl, trivial⟩
   | .Const (.Fn _ _), h => cases h
 
 /-- An operator on two values of kind `k`: no UB, and a value of the kind that
@@ -127,6 +133,28 @@ theorem binary_kind (op : BinOp) (t : Option IntTy) (kx : VTy) (a b : Val) (s : 
       split
       · exact safe_fault _ _ _
       · exact ck _
+  by_cases hks : kx = .str
+  · subst hks
+    obtain ⟨x, rfl⟩ := valOk_str.mp ha
+    obtain ⟨y, rfl⟩ := valOk_str.mp hb
+    cases op <;> simp [BinOp.arith] at hk <;> subst hk
+    all_goals first
+      | exact (safe_congr _ (pure _) s _ rfl).mpr (safe_pure _ s _ ⟨rfl, trivial⟩)
+      | exact trivial
+  by_cases hkd : kx = .dur
+  · subst hkd
+    obtain ⟨x, rfl⟩ := valOk_dur.mp ha
+    obtain ⟨y, rfl⟩ := valOk_dur.mp hb
+    cases op <;> simp [BinOp.arith] at hk <;> subst hk
+    all_goals first
+      | exact (safe_congr _ (pure _) s _ rfl).mpr (safe_pure _ s _ ⟨rfl, trivial⟩)
+      | exact trivial
+      | skip
+    refine (safe_congr _ (if y > x then fault "integer overflow" else pure (Val.dur (x - y)))
+      s _ rfl).mpr ?_
+    split
+    · exact safe_fault _ _ _
+    · exact safe_pure _ s _ ⟨rfl, trivial⟩
   · split at hk <;> simp_all
 
 theorem placeKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -203,7 +231,9 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
                 obtain ⟨_, _, rfl, _⟩ := h
                 exact ⟨args, d, rfl, hd, hl⟩
             · simp [Option.map_eq_some_iff] at h
-            · cases h
+            · split at h
+              · cases h
+              · split at h <;> cases h
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
@@ -235,7 +265,9 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
             · simp only [Option.map_eq_some_iff, VTy.enm.injEq] at h
               obtain ⟨_, _, rfl, _⟩ := h
               exact ⟨args, rfl⟩
-            · cases h
+            · split at h
+              · cases h
+              · split at h <;> cases h
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 

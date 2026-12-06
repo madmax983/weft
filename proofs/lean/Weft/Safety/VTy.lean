@@ -19,6 +19,10 @@ inductive VTy where
   | int
   | bool
   | unit
+  /-- A `String`. -/
+  | str
+  /-- A `Duration`. -/
+  | dur
   | tuple (ks : List VTy)
   | strct (a : AdtId) (ks : List VTy)
   | enm (a : AdtId) (vs : List (List VTy))
@@ -29,6 +33,8 @@ def ValOk : VTy → Val → Prop
   | .int, .int _ => True
   | .bool, .bool _ => True
   | .unit, .unit => True
+  | .str, .str _ => True
+  | .dur, .dur _ => True
   | .tuple ks, .tuple vs => ValOks ks vs
   | .strct a ks, .strct a' vs l => l = none ∧ a' = a ∧ ValOks ks vs
   | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
@@ -59,7 +65,7 @@ end
 
 mutual
 def VTy.eqb : VTy → VTy → Bool
-  | .int, .int | .bool, .bool | .unit, .unit => true
+  | .int, .int | .bool, .bool | .unit, .unit | .str, .str | .dur, .dur => true
   | .tuple ks, .tuple ks' => eqbs ks ks'
   | .strct a ks, .strct a' ks' => a == a' && eqbs ks ks'
   | .enm a kss, .enm a' kss' => a == a' && eqbss kss kss'
@@ -82,7 +88,7 @@ theorem VTy.eqb_eq : ∀ a b : VTy, a.eqb b = true → a = b := by
 
 mutual
 theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
-  | .int | .bool | .unit => rfl
+  | .int | .bool | .unit | .str | .dur => rfl
   | .tuple ks => by simp only [VTy.eqb]; exact eqbs_refl ks
   | .strct a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
   | .enm a kss => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbss_refl kss
@@ -101,7 +107,7 @@ instance : DecidableEq VTy := fun a b =>
 /-- Data: a scalar, no value, or a tuple, a struct with no linear record or an enum
 of data, to depth `n`. -/
 def Data : Nat → Val → Prop
-  | _, .int _ | _, .bool _ | _, .unit | _, .moved => True
+  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved => True
   | n + 1, .tuple vs | n + 1, .strct _ vs none | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
 
@@ -163,31 +169,30 @@ theorem data_of_valOk (k : VTy) (v : Val) (h : ValOk k v) : Data k.depth v := by
   induction k, v using ValOk.induct
     (motive_3 := fun ks vs => ValOks ks vs → ∀ x ∈ vs, Data (depths ks) x)
     (motive_2 := fun kss j vs => VariantOk kss j vs → ∀ x ∈ vs, Data (depthss kss) x) with
-  | case1 | case2 | case3 => simp [Data]
-  | case4 ks vs ih => exact ih h
-  | case5 a ks a' vs l ih => obtain ⟨rfl, -, h⟩ := h; exact ih h
-  | case6 a kss a' j vs ih => exact ih h.2
-  | case7 t x h1 h2 h3 h4 h5 h6 =>
+  | case1 | case2 | case3 | case4 | case5 => simp [Data]
+  | case6 ks vs ih => exact ih h
+  | case7 a ks a' vs l ih => obtain ⟨rfl, -, h⟩ := h; exact ih h
+  | case8 a kss a' j vs ih => exact ih h.2
+  | case9 t x =>
     exfalso
-    cases t <;> cases x
-    all_goals first
-      | exact h6 _ _ _ _ _ rfl rfl | exact h5 _ _ _ _ _ rfl rfl | exact h4 _ _ rfl rfl
-      | exact h3 rfl rfl | exact h2 _ rfl rfl | exact h1 _ rfl rfl | cases h
-  | case8 => rename_i hx; cases hx
-  | case9 k ks v vs ih1 ih2 =>
+    cases t <;> cases x <;> first
+      | (rename_i h1 h2 h3 h4 h5 h6 h7 h8; first | exact h7 _ _ _ _ _ rfl rfl | exact h8 _ _ _ _ _ rfl rfl)
+      | (simp_all; done) | cases h
+  | case10 => rename_i hx; cases hx
+  | case11 k ks v vs ih1 ih2 =>
     rename_i h x hx
     simp only [ValOks] at h
     rcases List.mem_cons.mp hx with rfl | hx
     · exact data_mono _ _ _ (ih1 h.1) (by simp only [depths]; exact Nat.le_max_left _ _)
     · exact data_mono _ _ _ (ih2 h.2 x hx) (by simp only [depths]; exact Nat.le_max_right _ _)
-  | case10 t x h1 h2 =>
+  | case12 t x h1 h2 =>
     rename_i h _ _
     cases t <;> cases x <;> simp_all [ValOks]
-  | case11 => rename_i h _ _; simp [VariantOk] at h
-  | case12 ks kss vs ih =>
+  | case13 => rename_i h _ _; simp [VariantOk] at h
+  | case14 ks kss vs ih =>
     rename_i h x hx
     exact data_mono _ _ _ (ih h x hx) (by simp only [depthss]; exact Nat.le_max_left _ _)
-  | case13 ks kss j vs ih =>
+  | case15 ks kss j vs ih =>
     rename_i h x hx
     exact data_mono _ _ _ (ih h x hx) (by simp only [depthss]; exact Nat.le_max_right _ _)
 
@@ -217,7 +222,10 @@ def vtyOf : Nat → STy → Option VTy
         | .Enum vs =>
           (vs.toList.mapM fun (vd : VariantDecl) => vd.fields.toList.mapM fun t => vtyOf n (.mk t argEnv)).map
             (.enm a)
-        | _ => none
+        | .Extern .. =>
+          if d.lang == some .String then some .str
+          else if d.lang == some .Duration then some .dur
+          else none
       | none => none
     | _ => none
 end
@@ -272,6 +280,16 @@ theorem valOk_unit {v : Val} : ValOk .unit v ↔ v = .unit := by
   cases v <;> first
     | exact ⟨fun _ => rfl, fun _ => trivial⟩
     | exact ⟨fun h => h.elim, fun h => by cases h⟩
+
+theorem valOk_str {v : Val} : ValOk .str v ↔ ∃ x, v = .str x := by
+  cases v <;> first
+    | exact ⟨fun _ => ⟨_, rfl⟩, fun _ => trivial⟩
+    | exact ⟨fun h => h.elim, fun ⟨_, h⟩ => by cases h⟩
+
+theorem valOk_dur {v : Val} : ValOk .dur v ↔ ∃ x, v = .dur x := by
+  cases v <;> first
+    | exact ⟨fun _ => ⟨_, rfl⟩, fun _ => trivial⟩
+    | exact ⟨fun h => h.elim, fun ⟨_, h⟩ => by cases h⟩
 
 /-- A value of shape `int` or `bool` is a scalar. -/
 theorem scalar_of_valOk {k : VTy} {v : Val} (h : ValOk k v)
