@@ -171,7 +171,7 @@ Preservation: `⊢ s : Σ` and `s → s'` give `⊢ s' : Σ'`. Progress: `⊢ s 
 final, a step, or an allowed stop. Each part gets its own lemmas; a stage proves one
 part and leaves the rest as fields of an invariant that later stages fill.
 
-As built (M5 parts 0 to 2):
+As built (M5 parts 0 to 3):
 
 - The machine is total. A proof cannot unfold a `partial def`, so each recursive
   function of `Weft/Sem/Machine.lean` takes fuel (`deepFuel`), and `verify.sh` rejects a
@@ -201,11 +201,26 @@ As built (M5 parts 0 to 2):
   `entry_inv`, a `Return` that gives the result to the caller), but at the `Return` of
   the last frame. `progFragB` (`Weft/Safety/ProgCheck.lean`) checks a set of bodies
   closed under the calls of the fragment. `weftir frag` counts the bodies in the
-  accepted programs of the corpus: 88 in the scalar fragment, 76 in the program
-  fragment (8 with a call), of 1259.
-- Next: the end of a task (the `Return` of the last frame), then the value typing
-  `ValTy` for each `STy` of `Weft/IR/Typed.lean` in place of the scalar kinds, the
-  aggregates, `match`, and a link from `stmtFrag` to the typing judgement.
+  accepted programs of the corpus (part 2): 88 in the scalar fragment, 76 in the
+  program fragment (8 with a call), of 1259.
+- Values have shapes (part 3, `Weft/Safety/VTy.lean`). The plan said a typing `ValTy`
+  for each `STy`. As built, `vtyOf` reads a finite shape `VTy` from an `STy` (an
+  integer, a bool, the unit, a `String`, a `Duration`, a tuple, a struct with no
+  linear record or an enum, with the shapes of its parts), and `ValOk k v` relates a
+  shape to a value. Shapes are compared by equality, so the check needs no `STy.eqF`.
+  A value of a shape is data: `dropVal` keeps the state (`run_dropVal_data`), so the
+  frame invariant holds data values in place of flat values.
+- Reads of `Field` and `Variant` places (`Weft/Safety/Path.lean`): a `Variant` step
+  on another variant is a fault, so a read of a payload needs no proof that the
+  `Switch` chose the variant. Literals of tuples, structs and enums, `Discriminant`,
+  `Concat` and `print` (`Weft/Safety/Show.lean`: the text of a value of a shape) are
+  in the fragment. The frame position `At` holds `env.tys = tys`, because a struct
+  literal reads the table of the program. Count: 221 bodies in the scalar fragment,
+  152 in the program fragment (15 with a call).
+- Next: the end of a task (the `Return` of the last frame), `assert`, a move of a
+  whole local, a write to a field, equality of aggregates, and a link from `stmtFrag`
+  to the typing judgement. Most other bodies wait for M6 to M11 (references 112,
+  function values 135, `Vec` 104, handlers and effects about 200, linear values 76).
 
 ### 4.5 Keeping the two models in step
 

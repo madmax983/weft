@@ -81,3 +81,10 @@ Weft.Safety.stack_inner
 Weft.Safety.stack_call
 Weft.Safety.stack_return
 Weft.Safety.stack_step
+Weft.Safety.run_dropVal_data
+Weft.Safety.data_of_valOk
+Weft.Safety.evalPlace_path
+Weft.Safety.readOperand_path
+Weft.Safety.opKinds_safe
+Weft.Safety.showVal_safe
+Weft.Safety.print_safe
