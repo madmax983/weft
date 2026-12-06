@@ -238,7 +238,7 @@ passes; each theorem has vacuity guards and mutation rows.
 | M9 | Effects and handlers | capabilities, `Handle`, `Perform`, `Resume`, `once`/`multi`/`fail`, `multi` copies of frames that hold references, cancel; `ub_unhandled` and `ub_kont` excluded. Simulation to the effects model; E1 to E5 as corollaries. | theorem with effects; simulation proved | 3 to 4 PRs |
 | M10 | Tasks | `Scope`, `Spawn`, `Join`, `Detach`, `Fork`, `sim.run`, `with_timeout`, the scheduler; `ub_race` and `ub_deadlock` excluded (the scheduler always has a task to run, a timer, or a wait for outside input). Simulation to B4+. Decision point: if the syntactic proof of separation is too large, ask Mark about a semantic (logical relation) proof for this part. | theorem with tasks | 3 PRs |
 | M11 | The rest of the language | `Rc`, `Box`, `Weak`, `!Move` values, generics at their instances, iterators, `Bounds`; `ub_rc` and `ub_immovable` excluded. | theorem for all IR forms | 2 to 3 PRs |
-| M12 | M-SAFE | the composed theorem of section 3; `proofs/README.md`, `README.md` (gate 1a), ADR 0018 accepted. | `#print axioms` clean; the gap list of the README updated | 1 PR |
+| M12 | M-SAFE | the composed theorem of section 3; `proofs/lean/README.md`, `README.md` (gate 1a), ADR 0018 accepted. | `#print axioms` clean; the gap list of the README updated | 1 PR |
 
 Total: 13 stages, about 28 to 36 PRs, and (from the size of the Verus models) about
 15 000 to 25 000 lines of Lean.
