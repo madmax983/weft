@@ -22,9 +22,17 @@ import Weft.Examples.FactsOf
 import Weft.Safety.Triple
 import Weft.Safety.Place
 import Weft.Safety.Term
+import Weft.Safety.VTy
 import Weft.Safety.Frame
+import Weft.Safety.Targets
 import Weft.Safety.Inv
+import Weft.Safety.Path
+import Weft.Safety.Show
 import Weft.Safety.Rv
+import Weft.Safety.Uses
+import Weft.Safety.RvMove
+import Weft.Safety.RefStmt
+import Weft.Safety.RefWrite
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return
@@ -32,3 +40,5 @@ import Weft.Safety.Foot
 import Weft.Safety.Entry
 import Weft.Safety.Stack
 import Weft.Safety.ProgCheck
+import Weft.Safety.Task
+import Weft.Safety.Run

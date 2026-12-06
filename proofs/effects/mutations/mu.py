@@ -1,5 +1,5 @@
 # DESC: model: the unwinder drops only a fresh `once` continuation, not a `multi` one.
-# EXPECT: 187 verified, 1 error
+# EXPECT: 190 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/model.rs"

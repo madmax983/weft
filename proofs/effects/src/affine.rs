@@ -28,6 +28,15 @@
 //!   and a run reaches `err_consumed_twice` without the rule
 //!   (`examples::example_multi_is_error`); a `many` value that the encoding
 //!   drops before the copy is accepted.
+//!
+//! A linear value needs no encoding: a use that keeps it is a `Consume`
+//! and an `Acquire` with the `on abort` flag of its type ([`lin_use_kept`]).
+//! The guards: a use that keeps a linear value, then its move, is
+//! accepted; the same use after the move is rejected. A value that a call
+//! holds across a `multi` operation of the callee (a reference argument
+//! into a `!Move` value, the third rule of W0503) stays in the frame of
+//! the caller across the call, and the multi rule at the call rejects it
+//! ([`example_borrow_call_rejected`]).
 
 #![allow(non_snake_case)]
 
@@ -313,6 +322,164 @@ pub proof fn example_many_accepted()
     }
     assert(block_ok_line(prog, CLAUSE()));
     lemma_check_line(prog);
+}
+
+// ---------------------------------------------------------------------------
+// Linear values (W0302 of a linear value, W0502 of a linear `once` closure)
+// ---------------------------------------------------------------------------
+
+/// A use of the linear value in `slot` that keeps it: the value is consumed
+/// and acquired again, with the `on abort` flag `on_abort` of its type.
+pub open spec fn lin_use_kept(slot: Slot, on_abort: bool) -> Seq<Instr> {
+    seq![Instr::Consume { slot }, Instr::Acquire { slot, on_abort }]
+}
+
+/// `let tx = begin(); read tx; rollback(tx)` for a linear `tx` with no
+/// `on abort`: `acquire tx ; consume tx ; acquire tx ; consume tx ;
+/// return`.
+pub open spec fn p_lin_kept() -> Prog {
+    p_main(seq![Instr::Acquire { slot: 0, on_abort: false }] + lin_use_kept(0, false) + seq![
+        Instr::Consume { slot: 0 },
+        Instr::Return,
+    ])
+}
+
+/// The checker accepts a use that keeps a linear value, then its move.
+pub proof fn example_lin_kept_accepted()
+    ensures
+        check(p_lin_kept()),
+{
+    let prog = p_lin_kept();
+    let code = prog.blocks[0].code;
+    assert(code =~= seq![
+        Instr::Acquire { slot: 0, on_abort: false },
+        Instr::Consume { slot: 0 },
+        Instr::Acquire { slot: 0, on_abort: false },
+        Instr::Consume { slot: 0 },
+        Instr::Return,
+    ]);
+    let one = Map::<Slot, bool>::empty().insert(0, false);
+    assert(ss_line(prog, 0, 0) == SS { env: seq![], lin: Map::empty(), k: false });
+    assert(ss_line(prog, 0, 1).lin =~= one);
+    assert(ss_line(prog, 0, 2).lin =~= Map::<Slot, bool>::empty());
+    assert(ss_line(prog, 0, 3).lin =~= one);
+    assert(ss_line(prog, 0, 4).lin =~= Map::<Slot, bool>::empty());
+    assert forall|pc: nat| pc < code.len() implies #[trigger] instr_ok_line(
+        prog,
+        prog.blocks[0].sig,
+        ss_line(prog, 0, pc),
+        code[pc as int],
+    ) by {
+        if pc == 0 {
+        } else if pc == 1 {
+        } else if pc == 2 {
+        } else if pc == 3 {
+        } else {
+            assert(pc == 4);
+        }
+    }
+    assert(block_ok_line(prog, 0));
+    assert(prog.blocks.dom() =~= set![0nat]);
+    lemma_check_line(prog);
+}
+
+/// `let tx = begin(); rollback(tx); read tx` for a linear `tx`: `acquire
+/// tx ; consume tx ;` then the use that keeps it, `return`.
+pub open spec fn p_lin_moved_kept() -> Prog {
+    p_main(seq![Instr::Acquire { slot: 0, on_abort: false }, Instr::Consume { slot: 0 }] + lin_use_kept(0, false)
+        + seq![Instr::Consume { slot: 0 }, Instr::Return])
+}
+
+/// The checker rejects a use that keeps a linear value after its move:
+/// the `Consume` of the use finds an empty slot.
+pub proof fn example_lin_moved_kept_rejected()
+    ensures
+        !check(p_lin_moved_kept()),
+{
+    let prog = p_lin_moved_kept();
+    let code = prog.blocks[0].code;
+    assert(code =~= seq![
+        Instr::Acquire { slot: 0, on_abort: false },
+        Instr::Consume { slot: 0 },
+        Instr::Consume { slot: 0 },
+        Instr::Acquire { slot: 0, on_abort: false },
+        Instr::Consume { slot: 0 },
+        Instr::Return,
+    ]);
+    assert(ss_line(prog, 0, 0) == SS { env: seq![], lin: Map::empty(), k: false });
+    assert(ss_line(prog, 0, 1).lin =~= Map::<Slot, bool>::empty().insert(0, false));
+    assert(ss_line(prog, 0, 2).lin =~= Map::<Slot, bool>::empty());
+    assert(!instr_ok_line(prog, prog.blocks[0].sig, ss_line(prog, 0, 2), prog.blocks[0].code[2]));
+    assert(!block_ok_line(prog, 0));
+    lemma_reject_line(prog, 0);
+}
+
+// ---------------------------------------------------------------------------
+// A value that a call holds across a `multi` operation (W0503)
+// ---------------------------------------------------------------------------
+
+/// The callee block of `p_borrow_call`.
+pub open spec fn CALLEE() -> BlockId {
+    3
+}
+
+/// `fn hold_ref(x: &Frame) / E { E.op(); x.buf[0] }` and its caller, which
+/// passes a reference into the `!Move` value `f` (the third rule of
+/// W0503):
+///
+/// ```text
+/// main:   handle E { op => clause } in body ; return
+/// body:   acquire f ; call hold_ref(E) ; consume f ; return
+/// hold:   perform E.op ; return
+/// clause: resume ; resume ; return
+/// ```
+///
+/// The call takes no value from the frame: the frame holds the token of
+/// `f` while the callee can copy it.
+pub open spec fn p_borrow_call() -> Prog {
+    let call = Instr::Call { block: CALLEE(), caps: seq![0nat], moves: seq![] };
+    Prog {
+        effs: map![E() => seq![Mode::Multi]],
+        blocks: map![
+            MAIN() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: None, lins: seq![] }, code: main_ok() },
+            BODY() => Block {
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![] },
+                code: seq![Instr::Acquire { slot: 0, on_abort: true }, call, Instr::Consume { slot: 0 }, Instr::Return],
+            },
+            CLAUSE() => Block { sig: Sig { caps: seq![], rets: seq![], kmode: Some(Mode::Multi), lins: seq![] }, code: clause_twice() },
+            CALLEE() => Block {
+                sig: Sig { caps: seq![E()], rets: seq![], kmode: None, lins: seq![] },
+                code: seq![Instr::Perform { cap: 0, op: 0 }, Instr::Return],
+            },
+        ],
+        main: MAIN(),
+    }
+}
+
+/// The checker rejects a token that a call holds across a `multi`
+/// operation of the callee: the multi rule at the call.
+pub proof fn example_borrow_call_rejected()
+    ensures
+        !check(p_borrow_call()),
+{
+    let prog = p_borrow_call();
+    let sig = prog.blocks[BODY()].sig;
+    let b1 = ss_line(prog, BODY(), 1);
+    assert(b1.lin.contains_key(0));
+    let i = prog.blocks[BODY()].code[1];
+    assert(i == Instr::Call { block: CALLEE(), caps: seq![0nat], moves: seq![] });
+    let after = post(prog, sig, b1, i);
+    assert(after.lin =~= b1.lin);
+    assert(after.lin.contains_key(0));
+    assert(!all_many(sig, after));
+    assert(has_mode(prog, prog.blocks[CALLEE()].sig.caps[0], Mode::Multi)) by {
+        assert(prog.effs[E()][0] == Mode::Multi);
+    }
+    assert(any_mode(prog, prog.blocks[CALLEE()].sig.caps, Mode::Multi));
+    assert(!susp_ok(prog, sig, after, prog.blocks[CALLEE()].sig.caps));
+    assert(!instr_ok_line(prog, sig, b1, i));
+    assert(!block_ok_line(prog, BODY()));
+    lemma_reject_line(prog, BODY());
 }
 
 } // verus!

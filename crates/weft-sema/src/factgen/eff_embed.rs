@@ -50,10 +50,21 @@
 //! use of the value consumes the token, and acquires it again if the value
 //! stays live. A suspension point that can copy the frame drops each
 //! `many` token before it and acquires it again after it; a `once` token
-//! stays, so the copies share it. A drop node on an edge and a drop before
-//! a `Return` end each token that is no longer live. A variable whose
-//! token an edge cannot carry, or with a fact in another frame, has no
-//! token ([`EffMirror::tokens`]).
+//! stays, so the copies share it. A `once` token that the frame holds
+//! across a `multi` node is live at the copy point: the value is live
+//! after the node, or a live reference or an argument of the node points
+//! into it (`weft_verified::eff_refine::spec_held`). A drop node on an edge
+//! and a drop before a `Return` end each token that is no longer live. A
+//! variable whose token an edge cannot carry, or with a fact in another
+//! frame, has no token ([`EffMirror::tokens`]).
+//!
+//! A use of a linear value with a slot that the node does not end
+//! consumes the slot and acquires it again (only consumes it if the slot is
+//! empty and the value is moved): the model then needs a live value for
+//! each use (`weft_verified::eff_refine::spec_lin_use_ok`, "W0302, W0502
+//! and W0503 of the other values on the effects model as built"). A linear
+//! `once` value that the frame holds across a `multi` node is live at a
+//! call that can copy the frame (`spec_lin_copy_ok`).
 //!
 //! A body that the fragment does not cover gives the reason. The verified
 //! check proves nothing about it.
@@ -506,6 +517,13 @@ struct Index {
     /// The nodes that start a task that captures a linear value with no
     /// `on abort` (the premise of the task rule of W0602).
     drops: Vec<bool>,
+    /// For each node: the variables of `live_across_multi` there (W0503).
+    /// At a `multi` node, a `once` value with a pair here and no live value
+    /// after the node has a reference or an argument into it
+    /// (`weft_verified::eff_refine::spec_held`).
+    lam: Vec<Vec<usize>>,
+    /// `moved(v, _)` of each linear variable `v` that a node uses.
+    lin_moved: BTreeMap<usize, Vec<bool>>,
 }
 
 impl Index {
@@ -550,7 +568,53 @@ impl Index {
                         .map(|&(p, _)| p),
                 ),
         );
+        // The pairs of `live_across_multi`, with the verified analysis of
+        // the checker. With no facts mirror, there are no pairs: then the
+        // translation validation fails on a body that needs them.
+        let mut lam = vec![Vec::new(); n];
+        if let Some(ff) = weft_verified::copies::flow_facts(&f.rows()) {
+            if weft_verified::eff_refine::flow_wf(&ff) {
+                for (v, p) in weft_verified::flows_multi::multi_violations(&ff) {
+                    if let Some(row) = lam.get_mut(p) {
+                        row.push(v);
+                    }
+                }
+            }
+        }
+        // `moved(v, _)` of the linear variables that a node uses.
+        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for &(a, b) in &f.cfg_edge {
+            if let (Some(x), true) = (succ.get_mut(a.index()), b.index() < n) {
+                x.push(b.index());
+            }
+        }
+        let mask = |r: &[(VarId, NodeId)], v: usize| -> Vec<bool> {
+            let mut out = vec![false; n];
+            for &(x, p) in r {
+                if x.index() == v {
+                    if let Some(m) = out.get_mut(p.index()) {
+                        *m = true;
+                    }
+                }
+            }
+            out
+        };
+        let used: BTreeSet<usize> = f.uses.iter().map(|&(v, _)| v.index()).collect();
+        let lin_moved = used
+            .into_iter()
+            .filter(|&v| f.vars.get(v).is_some_and(|i| i.linear))
+            .map(|v| {
+                let moved = weft_verified::dataflow::propagate(
+                    &succ,
+                    &mask(&f.moved_at, v),
+                    &mask(&f.rebound_at, v),
+                );
+                (v, moved)
+            })
+            .collect();
         Self {
+            lam,
+            lin_moved,
             rebound: rows(&f.rebound_at),
             empty: rows(&f.empty_at),
             overwrites: rows(&f.overwrites),
@@ -1600,6 +1664,33 @@ fn build_frame(
         if ev.resume && cancel {
             return Err("a resume that starts a task");
         }
+        let pre = extra.get(i).map_or(&[][..], Vec::as_slice);
+        // A linear `once` value that the frame holds across a `multi` node
+        // (`live_across_multi` of the checker) is live at a suspension
+        // point that can copy the frame (`spec_lin_copy_ok`). The multi
+        // rule of the model rejects it.
+        for (&v, &s) in &fr.slot_of {
+            let once = f
+                .vars
+                .get(v)
+                .is_some_and(|x| x.linear && (x.once || x.immovable));
+            if !once
+                || !flag(&ix.multi, n)
+                || at(&ix.spared, n).contains(&v)
+                || pre.contains(&v)
+                || !at(&ix.lam, n).contains(&v)
+            {
+                continue;
+            }
+            if ann.lin.get(s).copied().flatten().is_none() {
+                let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
+                chain.push(EffInstr::Acquire {
+                    slot: s,
+                    on_abort: oa,
+                });
+            }
+            chain.push(b.call_stub(&[Tok::Multi], &[], &on_abort, &cap_of, false)?);
+        }
         // The tokens: the uses at the node, the copies and the new values.
         let plans: Vec<(usize, TokPlan)> = toks
             .slot
@@ -1607,6 +1698,10 @@ fn build_frame(
             .map(|(&v, &s)| (s, toks.plan(ix, v, n)))
             .collect();
         let mut tlive: BTreeMap<usize, bool> = BTreeMap::new();
+        // The slots of the `once` tokens that the frame holds across the
+        // node only for the copy (`spec_held`): a later use of a moved
+        // value, a new value of the node, a reference or an argument.
+        let mut held: BTreeSet<usize> = BTreeSet::new();
         for &(s, ref pl) in &plans {
             if pl.consume {
                 chain.push(EffInstr::Consume { slot: s });
@@ -1617,7 +1712,14 @@ fn build_frame(
                     on_abort: true,
                 });
             }
-            tlive.insert(s, pl.mid);
+            if pl.shared && pl.held && !pl.mid {
+                chain.push(EffInstr::Acquire {
+                    slot: s,
+                    on_abort: true,
+                });
+                held.insert(s);
+            }
+            tlive.insert(s, pl.mid || held.contains(&s));
         }
         // A suspension point that can copy the frame: a token that the
         // copy does not share (a `many` value, or a value that the checker
@@ -1647,6 +1749,27 @@ fn build_frame(
                 &unshared(&tlive, caps_up.contains(&Tok::Multi)),
             );
         }
+        // A use of a linear value that the node does not end: the value is
+        // consumed and acquired again (a value that is not live: consumed
+        // only). The model then needs a live value for the use
+        // (`weft_verified::eff_refine::spec_lin_use_ok`).
+        for (&v, &s) in &fr.slot_of {
+            if !at(&ix.uses, n).contains(&v) || pre.contains(&v) || ev.ends.contains(&s) {
+                continue;
+            }
+            let live = ann.lin.get(s).copied().flatten();
+            let moved = ix.lin_moved.get(&v).is_some_and(|m| flag(m, n));
+            if live.is_none() && !moved {
+                continue;
+            }
+            chain.push(EffInstr::Consume { slot: s });
+            if let Some(oa) = live {
+                chain.push(EffInstr::Acquire {
+                    slot: s,
+                    on_abort: oa,
+                });
+            }
+        }
         for &s in &ev.makes {
             let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
             chain.push(EffInstr::Acquire {
@@ -1655,7 +1778,7 @@ fn build_frame(
             });
         }
         for &(s, ref pl) in &plans {
-            if pl.make {
+            if pl.make && !held.contains(&s) {
                 chain.push(EffInstr::Acquire {
                     slot: s,
                     on_abort: true,
@@ -1819,6 +1942,10 @@ struct TokPlan {
     shared: bool,
     /// The chain acquires the token for the new value of the node.
     make: bool,
+    /// The frame holds the value across the node (`spec_held`): a later
+    /// node uses it, or a reference or an argument of the node points into
+    /// it.
+    held: bool,
 }
 
 impl Tokens {
@@ -1853,6 +1980,7 @@ impl Tokens {
             mid,
             shared: once && flag(&ix.multi, n) && !spared,
             make: rb && !moves && lout && !mid,
+            held: lout || at(&ix.lam, n).contains(&v),
         }
     }
 }

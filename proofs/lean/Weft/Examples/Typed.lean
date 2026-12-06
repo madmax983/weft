@@ -61,6 +61,60 @@ private def negOk (l : LocalId) : Option Bool := do
 #guard negOk 1 == some true
 #guard negOk 5 == some false
 
+/-- An assignment in body `f` with a type table where the bool type (index 7) is
+replaced by the unit type: the table holds no bool type. -/
+private def noBool (rv : Rvalue) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  let tys := { d.tys with tys := d.tys.tys.set! 7 .Unit }
+  return assignOk tys bd ⟨1, #[]⟩ rv
+
+-- With no bool type in the table, `!x` and a comparison are not typed (the machine
+-- has UB on `!1`); an addition of integers is typed.
+#guard noBool (.Unary .Not none (.Const (.Int 1 .I64))) == some false
+#guard noBool (.Binary .Lt none (.Copy ⟨1, #[]⟩) (.Const (.Int 1 .I64))) == some false
+#guard noBool (.Binary .Add (some .I64) (.Copy ⟨1, #[]⟩) (.Const (.Int 1 .I64))) == some true
+
+/-- An assignment `dest = rv` in a copy of body `f` where local 5 has type `&i64`
+(a new entry 14 of the table). -/
+private def withRef (dest : LocalId) (rv : Rvalue) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  let a ← bd.locals[1]?
+  let tys := { d.tys with tys := d.tys.tys.push (.Ref 6) }
+  let bd := { bd with locals := bd.locals.push { a with ty := 14 } }
+  return assignOk tys bd ⟨dest, #[]⟩ rv
+
+-- The machine adds the integers below two references: `p + p` gives an `i64`, not a
+-- `&i64` (a copy of `*r` after `r = p + p` has UB).
+#guard withRef 5 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Copy ⟨5, #[]⟩)) == some false
+#guard withRef 1 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Copy ⟨5, #[]⟩)) == some true
+#guard withRef 1 (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Const (.Int 1 .I64))) == some true
+
+/-- An assignment `dest = x + x` in a copy of body `f` where local 5 has the type of
+`n` nested references to `i64` (entries 14.. of the table) and local 6 has type `&i64`
+(entry 14). -/
+private def deepRef (n : Nat) (dest : LocalId) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  let a ← bd.locals[1]?
+  let base := d.tys.tys.size
+  let refs := (List.range n).map fun k => Ty.Ref (if k == 0 then 6 else base + k - 1)
+  let tys := { d.tys with tys := d.tys.tys ++ refs.toArray }
+  let deep := { a with ty := base + n - 1 }
+  let one := { a with ty := base }
+  let bd := { bd with locals := (bd.locals.push deep).push one }
+  return assignOk tys bd ⟨dest, #[]⟩
+    (.Binary .Add (some .I64) (.Copy ⟨5, #[]⟩) (.Copy ⟨5, #[]⟩))
+
+-- The check strips 16 layers. With 16 layers the sum is an `i64`; with 17 the type of
+-- the value is not known, so the sum is not typed (not even into a `&i64`: the
+-- machine gives an integer there).
+#guard deepRef 16 1 == some true
+#guard deepRef 16 6 == some false
+#guard deepRef 17 1 == some false
+#guard deepRef 17 6 == some false
+
 /-- Checks on body `f` of the program. -/
 private def onF (k : Tys → Body → Bool) : Option Bool := do
   let d ← smallDoc

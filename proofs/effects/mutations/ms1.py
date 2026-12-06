@@ -1,5 +1,5 @@
 # DESC: (c) a handle can move a slot with a flag that is not the flag of the body parameter.
-# EXPECT: 187 verified, 1 error
+# EXPECT: 190 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/checker.rs"

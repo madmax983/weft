@@ -1,0 +1,302 @@
+/-
+The value types of the fragment (Track M, stage M5).
+
+`VTy` is the shape of a value that the fragment holds in a cell: an integer, a bool,
+the unit, a tuple, a struct with no linear record, or an enum, with the shapes of
+their parts. `vtyOf` gives the shape of a type of the table (with the types of its
+parameters), and `ValOk k v` says that value `v` has shape `k`. A value with a
+shape is data (`Data`): `dropVal` frees nothing and keeps the state.
+-/
+import Weft.Safety.Term
+import Weft.IR.Typed
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The shape of a value of the fragment. -/
+inductive VTy where
+  | int
+  | bool
+  | unit
+  /-- A `String`. -/
+  | str
+  /-- A `Duration`. -/
+  | dur
+  | tuple (ks : List VTy)
+  | strct (a : AdtId) (ks : List VTy)
+  | enm (a : AdtId) (vs : List (List VTy))
+  deriving Repr, Inhabited
+
+mutual
+def ValOk : VTy → Val → Prop
+  | .int, .int _ => True
+  | .bool, .bool _ => True
+  | .unit, .unit => True
+  | .str, .str _ => True
+  | .dur, .dur _ => True
+  | .tuple ks, .tuple vs => ValOks ks vs
+  | .strct a ks, .strct a' vs l => l = none ∧ a' = a ∧ ValOks ks vs
+  | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
+  | _, _ => False
+def ValOks : List VTy → List Val → Prop
+  | [], [] => True
+  | k :: ks, v :: vs => ValOk k v ∧ ValOks ks vs
+  | _, _ => False
+def VariantOk : List (List VTy) → Nat → List Val → Prop
+  | [], _, _ => False
+  | ks :: _, 0, vs => ValOks ks vs
+  | _ :: kss, j + 1, vs => VariantOk kss j vs
+end
+
+mutual
+def VTy.depth : VTy → Nat
+  | .tuple ks | .strct _ ks => depths ks + 1
+  | .enm _ kss => depthss kss + 1
+  | _ => 0
+def depths : List VTy → Nat
+  | [] => 0
+  | k :: ks => max k.depth (depths ks)
+def depthss : List (List VTy) → Nat
+  | [] => 0
+  | ks :: kss => max (depths ks) (depthss kss)
+end
+
+
+mutual
+def VTy.eqb : VTy → VTy → Bool
+  | .int, .int | .bool, .bool | .unit, .unit | .str, .str | .dur, .dur => true
+  | .tuple ks, .tuple ks' => eqbs ks ks'
+  | .strct a ks, .strct a' ks' => a == a' && eqbs ks ks'
+  | .enm a kss, .enm a' kss' => a == a' && eqbss kss kss'
+  | _, _ => false
+def eqbs : List VTy → List VTy → Bool
+  | [], [] => true
+  | k :: ks, k' :: ks' => k.eqb k' && eqbs ks ks'
+  | _, _ => false
+def eqbss : List (List VTy) → List (List VTy) → Bool
+  | [], [] => true
+  | ks :: kss, ks' :: kss' => eqbs ks ks' && eqbss kss kss'
+  | _, _ => false
+end
+
+theorem VTy.eqb_eq : ∀ a b : VTy, a.eqb b = true → a = b := by
+  intro a b h
+  induction a, b using VTy.eqb.induct (motive_3 := fun ks ks' => eqbs ks ks' = true → ks = ks')
+    (motive_2 := fun ks ks' => eqbss ks ks' = true → ks = ks') <;>
+    simp_all [VTy.eqb, eqbs, eqbss]
+
+mutual
+theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
+  | .int | .bool | .unit | .str | .dur => rfl
+  | .tuple ks => by simp only [VTy.eqb]; exact eqbs_refl ks
+  | .strct a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
+  | .enm a kss => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbss_refl kss
+theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
+  | [] => rfl
+  | k :: ks => by simp only [eqbs, VTy.eqb_refl k, eqbs_refl ks, Bool.and_self]
+theorem eqbss_refl : ∀ kss : List (List VTy), eqbss kss kss = true
+  | [] => rfl
+  | ks :: kss => by simp only [eqbss, eqbs_refl ks, eqbss_refl kss, Bool.and_self]
+end
+
+instance : DecidableEq VTy := fun a b =>
+  if h : a.eqb b then isTrue (VTy.eqb_eq a b h) else isFalse (by
+    intro e; subst e; exact h (VTy.eqb_refl a))
+
+/-- Data: a scalar, a reference, no value, or a tuple, a struct with no linear record or an enum
+of data, to depth `n`. -/
+def Data : Nat → Val → Prop
+  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _ => True
+  | n + 1, .tuple vs | n + 1, .strct _ vs none | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
+  | _, _ => False
+
+theorem run_forIn_noop {α β} (s : State) (xs : List α) (acc : β)
+    (F : α → β → M (ForInStep β))
+    (hF : ∀ x ∈ xs, ∀ b, StateT.run (ExceptT.run (F x b)) s = (.ok (.yield b), s)) :
+    StateT.run (ExceptT.run (forIn xs acc F)) s = (.ok acc, s) := by
+  induction xs generalizing acc with
+  | nil => rfl
+  | cons l xs ih =>
+    simp only [List.forIn_cons, run_bind, hF l (List.mem_cons_self ..)]
+    exact ih _ (fun l hl => hF l (List.mem_cons_of_mem _ hl))
+
+theorem run_dropVal_data : ∀ (n fuel : Nat) (v : Val) (s : State), Data n v → n < fuel →
+    StateT.run (ExceptT.run (dropVal.go fuel v)) s = (.ok (), s) := by
+  intro n
+  induction n with
+  | zero =>
+    intro fuel v s hv hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    cases v <;> simp_all [Data] <;> rfl
+  | succ n ih =>
+    intro fuel v s hv hf
+    obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    have go : ∀ vs : List Val, (∀ x ∈ vs, Data n x) →
+        StateT.run (ExceptT.run (forIn vs () fun x _ => do
+          dropVal.go f x; pure (ForInStep.yield ()) : M Unit)) s = (.ok (), s) := by
+      intro vs h
+      refine run_forIn_noop s vs () _ ?_
+      intro x hx b
+      simp only [run_bind, ih f x s (h x hx) (by omega)]
+      rfl
+    cases v with
+    | tuple vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
+    | strct a vs l =>
+      cases l with
+      | none => simp only [dropVal.go, run_bind, go vs hv]; rfl
+      | some _ => simp [Data] at hv
+    | enm a k vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
+    | _ => first | rfl | simp [Data] at hv
+
+theorem data_mono : ∀ (n m : Nat) (v : Val), Data n v → n ≤ m → Data m v := by
+  intro n
+  induction n with
+  | zero => intro m v h _; cases v <;> simp_all [Data]
+  | succ n ih =>
+    intro m v h hm
+    obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    cases v with
+    | tuple vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | strct a vs l =>
+      cases l with
+      | none => exact fun x hx => ih m x (h x hx) (by omega)
+      | some _ => simp [Data] at h
+    | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | _ => simp_all [Data]
+
+theorem data_of_valOk (k : VTy) (v : Val) (h : ValOk k v) : Data k.depth v := by
+  induction k, v using ValOk.induct
+    (motive_3 := fun ks vs => ValOks ks vs → ∀ x ∈ vs, Data (depths ks) x)
+    (motive_2 := fun kss j vs => VariantOk kss j vs → ∀ x ∈ vs, Data (depthss kss) x) with
+  | case1 | case2 | case3 | case4 | case5 => simp [Data]
+  | case6 ks vs ih => exact ih h
+  | case7 a ks a' vs l ih => obtain ⟨rfl, -, h⟩ := h; exact ih h
+  | case8 a kss a' j vs ih => exact ih h.2
+  | case9 t x =>
+    exfalso
+    cases t <;> cases x <;> first
+      | (rename_i h1 h2 h3 h4 h5 h6 h7 h8; first | exact h7 _ _ _ _ _ rfl rfl | exact h8 _ _ _ _ _ rfl rfl)
+      | (simp_all; done) | cases h
+  | case10 => rename_i hx; cases hx
+  | case11 k ks v vs ih1 ih2 =>
+    rename_i h x hx
+    simp only [ValOks] at h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact data_mono _ _ _ (ih1 h.1) (by simp only [depths]; exact Nat.le_max_left _ _)
+    · exact data_mono _ _ _ (ih2 h.2 x hx) (by simp only [depths]; exact Nat.le_max_right _ _)
+  | case12 t x h1 h2 =>
+    rename_i h _ _
+    cases t <;> cases x <;> simp_all [ValOks]
+  | case13 => rename_i h _ _; simp [VariantOk] at h
+  | case14 ks kss vs ih =>
+    rename_i h x hx
+    exact data_mono _ _ _ (ih h x hx) (by simp only [depthss]; exact Nat.le_max_left _ _)
+  | case15 ks kss j vs ih =>
+    rename_i h x hx
+    exact data_mono _ _ _ (ih h x hx) (by simp only [depthss]; exact Nat.le_max_right _ _)
+
+section
+variable (tys : Tys)
+
+/-- The shape of the values of type `s` (`fuel` bounds the depth). A struct with a
+linear record or a place field, a generic parameter and the other types have no
+shape. -/
+def vtyOf : Nat → STy → Option VTy
+  | 0, _ => none
+  | n + 1, s =>
+    match STy.unfold tys 64 s with
+    | some (.Int _, _) => some .int
+    | some (.Bool, _) => some .bool
+    | some (.Unit, _) => some .unit
+    | some (.Tuple ts, env) => (ts.toList.mapM fun t => vtyOf n (.mk t env)).map .tuple
+    | some (.Adt a args, env) =>
+      match tys.adts[a]? with
+      | some d =>
+        if d.linear then none else
+        let argEnv := args.toList.map fun x => STy.mk x env
+        match d.kind with
+        | .Struct fs =>
+          if fs.any (·.place) then none
+          else (fs.toList.mapM fun fd => vtyOf n (.mk fd.ty argEnv)).map (.strct a)
+        | .Enum vs =>
+          (vs.toList.mapM fun (vd : VariantDecl) => vd.fields.toList.mapM fun t => vtyOf n (.mk t argEnv)).map
+            (.enm a)
+        | .Extern .. =>
+          if d.lang == some .String then some .str
+          else if d.lang == some .Duration then some .dur
+          else none
+      | none => none
+    | _ => none
+end
+
+/-- The depth of the values in the cells of a frame of the fragment. -/
+def flatDepth : Nat := 32
+
+/-- The shape of local `l`, if its type has one of depth at most `flatDepth`. -/
+def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some k => if k.depth ≤ flatDepth then some k else none
+    | none => none
+  | none => none
+
+theorem kindOf_depth {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : k.depth ≤ flatDepth := by
+  unfold kindOf at h
+  split at h
+  · split at h
+    · split at h
+      · cases h; assumption
+      · cases h
+    · cases h
+  · cases h
+
+/-- Data to depth `flatDepth` (or no value): `dropVal` frees nothing. -/
+def Flat (v : Val) : Prop := Data flatDepth v
+
+theorem run_dropVal_flat (v : Val) (s : State) (hv : Flat v) :
+    StateT.run (ExceptT.run (dropVal v)) s = (.ok (), s) :=
+  run_dropVal_data flatDepth deepFuel v s hv (by decide)
+
+theorem flat_moved : Flat .moved := by simp [Flat, Data]
+
+theorem flat_of_valOk {k : VTy} {v : Val} (h : ValOk k v) (hd : k.depth ≤ flatDepth) :
+    Flat v :=
+  data_mono _ _ _ (data_of_valOk k v h) hd
+
+theorem valOk_int {v : Val} : ValOk .int v ↔ ∃ i, v = .int i := by
+  cases v <;> first
+    | exact ⟨fun _ => ⟨_, rfl⟩, fun _ => trivial⟩
+    | exact ⟨fun h => h.elim, fun ⟨_, h⟩ => by cases h⟩
+
+theorem valOk_bool {v : Val} : ValOk .bool v ↔ ∃ b, v = .bool b := by
+  cases v <;> first
+    | exact ⟨fun _ => ⟨_, rfl⟩, fun _ => trivial⟩
+    | exact ⟨fun h => h.elim, fun ⟨_, h⟩ => by cases h⟩
+
+theorem valOk_unit {v : Val} : ValOk .unit v ↔ v = .unit := by
+  cases v <;> first
+    | exact ⟨fun _ => rfl, fun _ => trivial⟩
+    | exact ⟨fun h => h.elim, fun h => by cases h⟩
+
+theorem valOk_str {v : Val} : ValOk .str v ↔ ∃ x, v = .str x := by
+  cases v <;> first
+    | exact ⟨fun _ => ⟨_, rfl⟩, fun _ => trivial⟩
+    | exact ⟨fun h => h.elim, fun ⟨_, h⟩ => by cases h⟩
+
+theorem valOk_dur {v : Val} : ValOk .dur v ↔ ∃ x, v = .dur x := by
+  cases v <;> first
+    | exact ⟨fun _ => ⟨_, rfl⟩, fun _ => trivial⟩
+    | exact ⟨fun h => h.elim, fun ⟨_, h⟩ => by cases h⟩
+
+/-- A value of shape `int` or `bool` is a scalar. -/
+theorem scalar_of_valOk {k : VTy} {v : Val} (h : ValOk k v)
+    (hk : k = .int ∨ k = .bool ∨ k = .unit) : Scalar v := by
+  rcases hk with rfl | rfl | rfl
+  · obtain ⟨_, rfl⟩ := valOk_int.mp h; trivial
+  · obtain ⟨_, rfl⟩ := valOk_bool.mp h; trivial
+  · rw [valOk_unit.mp h]; trivial
+
+end Weft.Safety

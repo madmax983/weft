@@ -26,7 +26,7 @@
 use vstd::prelude::*;
 use crate::copies::*;
 use crate::eff_embed::{spec_eff_ok, VProg};
-use crate::eff_refine::{spec_eff_moves, spec_eff_refines, spec_eff_rest, EffRefinement};
+use crate::eff_refine::{spec_eff_moves_rest, spec_eff_refines, spec_eff_rest, EffRefinement};
 use crate::flows::FlowFacts;
 use crate::flows_linear::{spec_abort_unhandled, spec_overwritten, spec_unconsumed};
 use crate::flows_moves::spec_use_after_move;
@@ -132,7 +132,7 @@ pub proof fn thm_copies_effects_pruned(
         spec_flow_of(rp, *fp),
         ps.len() == rs.len(),
         forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_refines(fc, ps[k], rs[k]) && spec_eff_ok(ps[k]),
-        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves(fc, rs[k]),
+        forall|k: int| 0 <= k < rs.len() ==> #[trigger] spec_eff_moves_rest(fc, rs[k]),
         spec_eff_cover(rs, fc.nodes as int, cover),
         spec_eff_rest(fc, cover),
         spec_eff_same(fc, fp),

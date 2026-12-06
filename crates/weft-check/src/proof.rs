@@ -45,18 +45,19 @@
 //!   these nodes directly on the facts. If one is there, each body is
 //!   outside ([`EFF_REST_FAILS`]). `weft_verified::eff_refine::flow_wf`
 //!   checks the precondition of the two checks first ([`FLOW_WF_FAILS`]).
-//!   The mirror has a token for most affine values and `once` values
-//!   (`thm_glue_tokens` of `proofs/link`: W0302, W0502 and W0503 of these
-//!   values on the model). The other values (linear values, values with
-//!   no slot, the second and third rules of W0503) have no token.
-//!   `weft_verified::eff_refine::eff_moves` checks `use_after_move` (W0302,
-//!   W0501, W0502) and `live_across_multi` (W0503) directly on the facts
+//!   The mirror has a token for most affine values and `once` values, and
+//!   a slot for each linear value. The model decides `use_after_move`
+//!   (W0302, W0501, W0502) of a token, of a continuation and of a linear
+//!   value with a slot, and `live_across_multi` (W0503, all three rules)
+//!   of a token (`thm_eff_moves_model` of `proofs/link`).
+//!   `weft_verified::eff_refine::eff_moves_rest` checks the other pairs
+//!   (a value with no slot in the frame of the node) directly on the facts
 //!   at each node of the body ([`EFF_MOVES_FAILS`]); `eff_rest` checks
-//!   them at the nodes in no body. If all pass, `thm_glue_effects` of
+//!   them at the nodes in no body. If all pass, `thm_glue_tokens` of
 //!   `proofs/link` adds: the facts of the checker have no W0601, W0602,
 //!   W0501, W0302, W0502 or W0503 error in the body or at a node in no
-//!   body. For W0302, W0502 and W0503 this is a check of the spec rules
-//!   on the facts, not a proof on the model.
+//!   body. For the pairs of `eff_moves_rest` this is a check of the spec
+//!   rules on the facts, not a proof on the model.
 //!
 //! Three checks of `weft_verified::glue` remove inputs that the theorems
 //! took from glue code that is not verified:
@@ -96,7 +97,7 @@ use weft_facts::{FnFacts, NodeId, VarId, Violations};
 use weft_syntax::ast::Span;
 use weft_syntax::diag::{Code, Diagnostic};
 use weft_verified::eff_embed::{eff_check, EffError};
-use weft_verified::eff_refine::{eff_moves, eff_refines, eff_rest, flow_wf, moves_multi};
+use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
 use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use weft_verified::ir_embed::{accepts, embed_errors};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
@@ -120,10 +121,12 @@ pub const EFF_REFINE_FAILS: &str =
 pub const EFF_REST_FAILS: &str = "an effects error is at a node that is in no effects mirror";
 
 /// The reason of a body with a use after move or a value live across
-/// `multi` at a node of the body (`eff_moves`).
+/// `multi` at a node of the body that the model does not decide
+/// (`eff_moves_rest`).
 ///
-/// These are W0302, W0501, W0502 and W0503. The mirror does not decide
-/// them, so the certificate checks them directly on the facts.
+/// These are W0302, W0501, W0502 and W0503 of a value with no slot in the
+/// frame of the node. The mirror does not decide them, so the certificate
+/// checks them directly on the facts.
 pub const EFF_MOVES_FAILS: &str =
     "the facts have a use after move or a value live across `multi` at a node of the body";
 
@@ -790,7 +793,7 @@ fn effects(
                 // fact, and the mirror is no proof of the facts.
                 let Some(map) = k
                     .and_then(|k| maps.get(k))
-                    .filter(|map| eff_refines(&flows, &mirror.prog, map))
+                    .filter(|map| eff_refines(&flows, &mm, &mirror.prog, map))
                 else {
                     return Err(Unproved::Outside(EFF_REFINE_FAILS.into()));
                 };
@@ -798,9 +801,12 @@ fn effects(
                     return Err(Unproved::Outside(EFF_REST_FAILS.into()));
                 }
                 // W0302, W0502 and W0503 on the facts at the nodes of the
-                // body. The checker computes them with the same verified
-                // analyses, so a failure is an error of the checker here.
-                if !eff_moves(&flows, &mm, map) {
+                // body, for the pairs that the model does not decide
+                // (`eff_moves_rest`). The model decides the others
+                // (`proofs/link`, `affine_link::thm_eff_moves_model`). The
+                // checker computes them with the same verified analyses,
+                // so a failure is an error of the checker here.
+                if !eff_moves_rest(&flows, &mm, map) {
                     let text = EFF_MOVES_FAILS.to_string();
                     return Err(if here && rejects {
                         Unproved::Rejected(text)

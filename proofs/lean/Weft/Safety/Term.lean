@@ -35,9 +35,10 @@ end Weft.Safety
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
-theorem run_switchKey_scalar (v : Val) (s : State) (hv : Scalar v) :
+theorem run_switchKey_scalar (v : Val) (s : State) (hv : Scalar v) (hu : v ≠ .unit) :
     ∃ k, StateT.run (ExceptT.run (switchKey v)) s = (.ok k, s) := by
   cases v <;> simp only [Scalar] at hv
+  · exact absurd rfl hu
   · exact ⟨_, rfl⟩
   · exact ⟨_, rfl⟩
 
@@ -46,9 +47,9 @@ region, has no UB. -/
 theorem switch_safe (env : Env) (bd : Body) (s : State) (f : Frame) (l : LocalId)
     (a : Addr) (v : Val) (arms : Array (Nat × BlockId)) (otherwise : BlockId)
     (ht : TopIs s f) (hl : PlainLocal f l a) (hv : s.heap[a]? = some (some v))
-    (hs : Scalar v) (hr : NoRegion env f.body) :
+    (hs : Scalar v) (hu : v ≠ .unit) (hr : NoRegion env f.body) :
     Safe (execTerm env bd (.Switch (.Copy ⟨l, #[]⟩) arms otherwise)) s fun _ _ => True := by
-  obtain ⟨k, hk⟩ := run_switchKey_scalar v s hs
+  obtain ⟨k, hk⟩ := run_switchKey_scalar v s hs hu
   have e : StateT.run (ExceptT.run (execTerm env bd (.Switch (.Copy ⟨l, #[]⟩) arms otherwise)))
       s = StateT.run (ExceptT.run (goto env (match arms.find? (fun (x, _) => x == k) with
         | some (_, b) => b

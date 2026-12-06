@@ -1,0 +1,155 @@
+/-
+Shared references to whole locals (Track M, stage M6 part 1): the targets of the
+reference locals and the invalidation check.
+
+`refKindOf` gives the shape `k` of a local of type `&T`, where `T` has the value
+shape `k`. `targets` gives, for each reference local, the locals that it can point
+to: a flow-insensitive fixpoint over the assignments of the body (`r = &x`,
+`r = copy r'`, `r = move r'`). `refsTo bd x` are the reference locals that can point
+to `x`.
+
+The invalidation check (`invalOk`): at an op that ends the value or the cell of a
+local `x` (a move of `x`, `Dead x`, `Live x`), no reference local that can point to
+`x` has a value. The init state is flow-sensitive, so `Dead r` before `Dead x` is
+enough. See `docs/plan/lean-soundness.md` 4.4a.
+-/
+import Weft.Safety.Frame
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The shape of the target of local `l`, if `l` is of type `&T` and `T` has a value
+shape of depth at most `flatDepth`. -/
+def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match STy.unfold tys 64 (.mk d.ty []) with
+    | some (.Ref t, env) =>
+      match vtyOf tys 16 (.mk t env) with
+      | some k => if k.depth ≤ flatDepth then some k else none
+      | none => none
+    | _ => none
+  | none => none
+
+/-- A local of a reference type has no value shape. -/
+theorem kindOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : refKindOf tys bd l = some k) : kindOf tys bd l = none := by
+  unfold refKindOf at h
+  unfold kindOf
+  split at h
+  · rename_i d hd
+    rw [hd]
+    split at h
+    · rename_i t env hu
+      simp only [vtyOf, hu]
+    · cases h
+  · cases h
+
+theorem refKindOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : refKindOf tys bd l = none := by
+  cases hr : refKindOf tys bd l with
+  | none => rfl
+  | some k' => rw [kindOf_of_ref hr] at h; cases h
+
+/-- The projection `*` of a reference only. -/
+def isDerefRef : List Proj → Bool
+  | [.Deref .Ref] => true
+  | _ => false
+
+theorem isDerefRef_eq {ps : List Proj} (h : isDerefRef ps = true) : ps = [.Deref .Ref] := by
+  unfold isDerefRef at h
+  split at h
+  · rfl
+  · cases h
+
+/-- A source of the value of a reference local: the address of a local, or the value
+of another reference local. -/
+inductive RefSrc where
+  | addr (x : LocalId)
+  | copy (r : LocalId)
+
+/-- The sources of the reference locals of a body: each assignment of a whole
+reference local from `&x` of a whole local, or from a copy or a move of a whole
+reference local, or from `&(*r')` of a whole reference local (a copy of `r'`). -/
+def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
+  bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
+    match st.kind with
+    | .Assign ⟨r, proj⟩ rv =>
+      if proj.isEmpty && (refKindOf tys bd r).isSome then
+        match rv with
+        | .Ref ⟨x, px⟩ =>
+          if px.isEmpty then some (r, .addr x)
+          else if isDerefRef px.toList then some (r, .copy x) else none
+        | .Use (.Copy ⟨r', p'⟩) | .Use (.Move ⟨r', p'⟩) =>
+          if p'.isEmpty then some (r, .copy r') else none
+        | _ => none
+      else none
+    | _ => none
+
+/-- One round of the targets: each edge adds its source to the targets of its
+reference local. -/
+def targetsRound (es : List (LocalId × RefSrc)) (t : Array (List LocalId)) :
+    Array (List LocalId) :=
+  es.foldl (fun t (r, src) =>
+    let add := match src with
+      | .addr x => [x]
+      | .copy r' => t.getD r' []
+    t.modify r fun xs => (xs ++ add.filter (fun x => !xs.contains x))) t
+
+/-- The targets of each reference local of a body (a fixpoint by rounds). -/
+def targets (tys : Tys) (bd : Body) : Array (List LocalId) :=
+  let es := refEdges tys bd
+  let n := bd.locals.size
+  let rec go : Nat → Array (List LocalId) → Array (List LocalId)
+    | 0, t => t
+    | k + 1, t => go k (targetsRound es t)
+  go (n + 1) (Array.replicate n [])
+
+/-- The reference locals that can point to `x`. -/
+def refsTo (tg : Array (List LocalId)) (x : LocalId) : List LocalId :=
+  (List.range tg.size).filter fun r => (tg.getD r []).contains x
+
+/-- No reference local that can point to `x` has a value in init state `i`. -/
+def freeOf (tg : Array (List LocalId)) (i : Cells) (x : LocalId) : Bool :=
+  (refsTo tg x).all fun r => !i.has r
+
+theorem not_target {tg : Array (List LocalId)} {i : Cells} {x r : LocalId}
+    (h : freeOf tg i x = true) (hr : i.has r = true) (hx : x ∈ tg.getD r []) : False := by
+  have hlt : r < tg.size := by
+    rcases Nat.lt_or_ge r tg.size with h' | h'
+    · exact h'
+    · simp [Array.getD, Nat.not_lt.mpr h'] at hx
+  unfold freeOf refsTo at h
+  rw [List.all_eq_true] at h
+  have := h r (List.mem_filter.mpr ⟨List.mem_range.mpr hlt, List.elem_eq_true_of_mem hx⟩)
+  rw [hr] at this; cases this
+
+/-- The locals that an operand moves. -/
+def _root_.Weft.IR.Operand.moved : Operand → List LocalId
+  | .Move p => [p.local]
+  | _ => []
+
+def _root_.Weft.IR.Rvalue.moved : Rvalue → List LocalId
+  | .Use o | .Unary _ _ o => o.moved
+  | .Binary _ _ x y => x.moved ++ y.moved
+  | .Aggregate _ ops | .Concat ops => ops.toList.flatMap Operand.moved
+  | _ => []
+
+/-- The invalidation check of a statement in init state `i`: each local that the
+statement moves, or whose cell it starts or ends, has no reference with a value that
+can point to it. -/
+def invalOk (tg : Array (List LocalId)) (i : Cells) : StmtKind → Bool
+  | .Live x | .Dead x => freeOf tg i x
+  | .Assign _ rv => rv.moved.all (freeOf tg i)
+  | .Print ops => (ops.toList.flatMap Operand.moved).all (freeOf tg i)
+  | .Drop p => freeOf tg i p.local
+  | _ => true
+
+/-- The invalidation check of a terminator in init state `i`. -/
+def invalTermOk (tg : Array (List LocalId)) (i : Cells) : TermKind → Bool
+  | .Switch on _ _ => on.moved.all (freeOf tg i)
+  | .Call _ args _ _ _ _ => (args.toList.flatMap Operand.moved).all (freeOf tg i)
+  | _ => true
+
+end Weft.Safety
