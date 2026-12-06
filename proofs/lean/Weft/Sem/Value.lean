@@ -58,6 +58,10 @@ inductive Val where
   | cap (eff : EffectId) (id : Nat)
   /-- A continuation: the index of its record. -/
   | kont (k : Nat)
+  /-- The handle of task `t`. -/
+  | task (t : Nat)
+  /-- The capability of scope `s`. -/
+  | scope (s : Nat)
   /-- A closure value (`ClosureVal`): closure `c`, one cell for each capture, and
   the cells that the closure moved a capture into. A call takes the value of each
   of those cells (`take_captures`). -/

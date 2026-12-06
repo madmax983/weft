@@ -10,11 +10,17 @@
 # says that it cannot occur. On a rejected program, UB can occur; the script
 # compares the lines before it.
 #
+# Both machines run with one worker and a quantum so large that no task yields
+# at a loop back edge (`--quantum`): then the tasks switch only at suspension
+# points, and the seeded scheduler (`rng.rs`) makes the same choices on both.
+# WEFT_DIFF_SEED sets the seed (default 0).
+#
 # Usage: proofs/lean/tools/diff-run.sh [-v]   (-v: show each program)
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 verbose="${1:-}"
+seed="${WEFT_DIFF_SEED:-0}"
 cargo build -q -p weft-cli || exit 1
 (cd proofs/lean && lake build -q weftir) || exit 1
 weft=./target/debug/weft
@@ -31,7 +37,7 @@ while IFS= read -r f; do
         rejected=$((rejected + 1)); checked=0
     fi
     "$weft" ir --json "$f" > "$work/p.json" 2> /dev/null || true
-    "$weftir" run "$work/p.json" > "$work/lean.out" 2> "$work/lean.err"
+    "$weftir" run "$work/p.json" --seed "$seed" --workers 1 --quantum 1000000000 > "$work/lean.out" 2> "$work/lean.err"
     status="$(grep '^status: ' "$work/lean.err" | head -1 | sed 's/^status: //')"
     case "$status" in
         unsupported*|fuel)
@@ -48,9 +54,9 @@ while IFS= read -r f; do
             ub_rejected=$((ub_rejected + 1)) ;;
     esac
     if [ "$checked" = 1 ]; then
-        timeout 60 "$weft" run "$f" > "$work/rust.out" 2> "$work/rust.err"
+        timeout 60 "$weft" run --seed "$seed" --workers 1 --quantum 1000000000 "$f" > "$work/rust.out" 2> "$work/rust.err"
     else
-        timeout 60 "$weft" run --unchecked "$f" > "$work/rust.out" 2> "$work/rust.err"
+        timeout 60 "$weft" run --seed "$seed" --workers 1 --quantum 1000000000 --unchecked "$f" > "$work/rust.out" 2> "$work/rust.err"
     fi
     code=$?
     if grep -q '^error: not run:' "$work/rust.err"; then

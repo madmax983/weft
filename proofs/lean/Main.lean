@@ -6,11 +6,14 @@
                           keeps the rules of `Weft.IR.Wf` (V1 to V7, V10, V17)
   weftir mutate FILE...   change each program in small ways that break a rule, and
                           check that `Weft.IR.Wf` rejects each change
-  weftir run FILE         run `main` on the Lean machine (`Weft.Sem.Machine`); print
+  weftir run FILE [--seed N] [--workers N] [--quantum N]
+                          run `main` on the Lean machine (`Weft.Sem.Machine`); print
                           the lines that it prints, then one status line on
                           standard error: `status: ok`, `status: fault MSG`,
                           `status: ub MSG`, `status: unsupported WHAT` or
-                          `status: fuel`
+                          `status: fuel`. The options set the scheduler, as for
+                          `weft run` (defaults: seed 0, 1 worker, quantum 1000
+                          steps).
 -/
 import Weft
 
@@ -66,12 +69,23 @@ def main (args : List String) : IO UInt32 := do
       unless ok do bad := bad + 1
     IO.println s!"mutations: {applied} applied on {files.length} files, {bad} files with a missed mutation"
     return (if bad == 0 && applied > 0 then 0 else 1)
-  | ["run", file] =>
+  | "run" :: file :: opts =>
+    let rec parse : List String → Option (Nat × Nat × Nat) → Option (Nat × Nat × Nat)
+      | [], acc => acc
+      | "--seed" :: n :: rest, some (_, w, q) => parse rest (n.toNat?.map (·, w, q))
+      | "--workers" :: n :: rest, some (s, _, q) => parse rest (n.toNat?.map (s, ·, q))
+      | "--quantum" :: n :: rest, some (s, w, _) => parse rest (n.toNat?.map (s, w, ·))
+      | _, _ => none
+    let some (seed, workers, quantum) := parse opts (some (0, 1, 1000))
+      | IO.eprintln "weftir run: bad options"; return 2
     let text ← IO.FS.readFile file
     match Json.parseDoc text with
     | .error e => IO.eprintln s!"{file}: error: {e}"; return 2
     | .ok d =>
-      let o := Weft.Sem.runMain { prog := d.program, tys := d.tys, noRuntime := d.no_runtime }
+      let env : Weft.Sem.Env := {
+        prog := d.program, tys := d.tys, noRuntime := d.no_runtime
+        seed := seed.toUInt64, workers := workers, quantum := quantum }
+      let o := Weft.Sem.runMain env
       for l in o.out do IO.println l
       match o.stop with
       | none => IO.eprintln "status: ok"; return 0
@@ -80,5 +94,5 @@ def main (args : List String) : IO UInt32 := do
       | some (.unsupported m) => IO.eprintln s!"status: unsupported {m}"; return 4
       | some .fuel => IO.eprintln "status: fuel"; return 5
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE"
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N]"
     return 2

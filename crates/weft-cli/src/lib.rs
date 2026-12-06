@@ -60,10 +60,12 @@ certificate fails is a disagreement: a bug of the checker or of the glue.
 Without these options the certificates do not run, because they build the IR
 and the facts again.
 
-RUN is [--seed N] [--workers N] [--unchecked] [--oracle] [--fact-oracle]
-[--ir-trace].
+RUN is [--seed N] [--workers N] [--quantum N] [--unchecked] [--oracle]
+[--fact-oracle] [--ir-trace].
 `run` and `test` do not run a program that has errors, unless --unchecked is given.
 --seed (default 0) and --workers (1 to 1024, default 4) set the deterministic scheduler.
+--quantum (default 1000) is the number of steps before a loop back edge yields to
+the scheduler. The differential test of the Lean machine (Track M) sets it high.
 --oracle turns on strict run-time checks: a dangling reference, a moved `Vec`
 buffer, a linear leak, a data race and a stealable task that reaches a
 nonportable value are run-time errors.
@@ -111,6 +113,7 @@ struct Flags {
     rules: Option<String>,
     seed: Option<u64>,
     workers: Option<usize>,
+    quantum: Option<u64>,
     groups: Groups,
     positional: Vec<String>,
     /// The options as given, for the check that the command takes them.
@@ -134,6 +137,7 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
         "run" | "test" => &[
             "--seed",
             "--workers",
+            "--quantum",
             "--unchecked",
             "--oracle",
             "--fact-oracle",
@@ -223,6 +227,13 @@ fn flags(args: &[String]) -> Result<Flags> {
             "--ir-trace" => f.ir_trace = true,
             "--rules" => f.rules = Some(it.next().context("--rules needs a file")?.clone()),
             "--seed" => f.seed = Some(number(&mut it, "--seed")?),
+            "--quantum" => {
+                let q: u64 = number(&mut it, "--quantum")?;
+                if q == 0 {
+                    bail!("--quantum needs a number from 1");
+                }
+                f.quantum = Some(q);
+            }
             "--groups" => f.groups = groups(it.next().map(String::as_str))?,
             s if s.starts_with("--groups=") => {
                 f.groups = groups(s.strip_prefix("--groups="))?;
@@ -1000,6 +1011,7 @@ fn run_options(f: &Flags, pkg: &Package, capture: bool) -> RunOptions {
     RunOptions {
         seed: f.seed.unwrap_or(defaults.seed),
         workers: f.workers.unwrap_or(defaults.workers),
+        quantum: f.quantum.unwrap_or(defaults.quantum),
         capture_output: capture,
         no_runtime: pkg.options(f.profile).no_runtime,
         oracle: f.oracle,

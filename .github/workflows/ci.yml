@@ -121,3 +121,5 @@ jobs:
         run: proofs/lean/tools/ir-corpus.sh
       - name: the Lean machine against the interpreter
         run: proofs/lean/tools/diff-run.sh
+      - name: the Lean machine against the interpreter, another seed
+        run: WEFT_DIFF_SEED=7 proofs/lean/tools/diff-run.sh

@@ -1,19 +1,22 @@
 /-
-The Lean machine for the core IR (Track M, stage M2). It runs function items,
-closures, places, references, `Vec`, `Box` and `Rc` buffers, aggregates, `match`,
-loops and iterators, `assert` and `print`, and effects: `handle`, `perform`,
-`resume` of a `once` continuation, the abort of a continuation, cleanup chains,
-linear values and `on abort`. `multi` continuations and tasks come in the next
-parts: a program that reaches one of them stops with `unsupported`, and the
-differential test counts it out.
+The Lean machine for the core IR (Track M, stage M2). It runs the whole core IR
+that the interpreter runs: function items, closures, places, references, `Vec`,
+`Box` and `Rc` buffers, aggregates, `match`, loops and iterators, `assert` and
+`print`; effects (`handle`, `perform`, `resume`, `multi` continuations, the abort
+of a continuation, cleanup chains, linear values and `on abort`); and tasks
+(`scope`, `spawn`, `join`, `detach`, `fork`, cancellation, `with_timeout`,
+`sim.run`, virtual time and the seeded scheduler of `machine/mod.rs`). What it
+does not run yet (a `main` with parameters, network and file natives) stops with
+`unsupported`, and the differential test counts it out.
 
-The stack holds code frames and marks, as `machine::Frame` does: a `handle` mark,
-a clause mark with its continuation, and an unwinding. A value that a frame gets
-(a call result, a `resume` value) goes to the destination of the terminator that
-the frame waits at (`Frame.pending`).
+The stack holds code frames and marks, as `machine::Frame` does. A value that a
+frame gets (a call result, a `resume` value) goes to the destination of the
+terminator that the frame waits at (`Frame.pending`). A deadlock (each task waits
+and no timer can wake one) is UB (ADR 0018, `ub_deadlock`).
 
 The machine is a small-step machine: `step` runs one statement or one terminator
-of the top frame, or one step of an unwinding. `run` repeats it with fuel.
+of the top frame, or one step of an unwinding or a `fork`. `runAll` is the
+scheduler loop.
 -/
 import Weft.Sem.Value
 import Weft.IR.Wf
@@ -86,12 +89,21 @@ structure Clause where
   binds : List (LocalId × Bind)
   deriving Repr, Inhabited
 
+/-- How a task ended (`TaskResult`). -/
+inductive TaskRes where
+  | ok (v : Val)
+  | failed (msg : String)
+  | cancelled
+  deriving Repr, Inhabited
+
 /-- What happens when an unwinding ends (`After`). -/
 inductive After where
   /-- Give a value to the frame below. -/
   | deliver (v : Val)
-  /-- End the run with a failure. -/
-  | fail (msg : String)
+  /-- End the task. -/
+  | finish (r : TaskRes)
+  /-- Perform `fail(msg)` with these handlers (a timeout, a failed child). -/
+  | fail (msg : String) (henv : HEnv)
   deriving Repr, Inhabited
 
 /-- One frame of the stack (`machine::Frame`). -/
@@ -102,8 +114,18 @@ inductive SFrame where
   /-- A running clause and its continuation. -/
   | clause (k : Nat)
   /-- An unwinding: the frames that remain (the innermost first), the linear
-  values that wait for `on abort`, and what happens at the end. -/
-  | unwind (frames : List SFrame) (aborts : List Val) (after : After)
+  values that wait for `on abort`, and what happens at the end. `prepass` says
+  that the children of its scopes were cancelled; `children` must end first. -/
+  | unwind (frames : List SFrame) (aborts : List Val) (after : After) (prepass : Bool)
+      (children : List Nat)
+  /-- A `scope`. -/
+  | scope (s : Nat)
+  /-- A `fork` that waits for its branches. -/
+  | fork (s : Nat) (tasks : List Nat) (henv : HEnv)
+  /-- A `with_timeout` block. -/
+  | timeout (id : Nat) (henv : HEnv)
+  /-- A `sim.run` body, and the simulated worker of the task before it. -/
+  | sim (sim : Nat) (outer : Nat)
   deriving Repr, Inhabited
 
 /-- The state of a continuation (`ContState`). -/
@@ -123,6 +145,66 @@ inductive LinSt where
   | live | consumed | aborted
   deriving Repr, BEq, Inhabited
 
+/-- The state of a task (`TState`). -/
+inductive TState where
+  | ready | running | blocked | done
+  deriving Repr, BEq, Inhabited
+
+/-- What a blocked task waits for (`Wait`). -/
+inductive Wait where
+  | sleep
+  | join (t : Nat)
+  | scope (s : Nat)
+  | children (ts : List Nat)
+  deriving Repr, BEq, Inhabited
+
+/-- A task (`Task`). The frames of the running task are in `State.frames`. -/
+structure Task where
+  frames : List SFrame
+  st : TState := .ready
+  worker : Nat := 0
+  simWorker : Nat := 0
+  scope : Option Nat := none
+  result : Option TaskRes := none
+  /-- The linear state of the handle; its `on abort` cancels the task. -/
+  handle : LinSt := .live
+  cancel : Bool := false
+  wake : Option Val := none
+  wait : Option Wait := none
+  waitSeq : Nat := 0
+  suspended : Bool := true
+  /-- The simulation of the spawn site. -/
+  sim : Option Nat := none
+  deriving Repr, Inhabited
+
+/-- A scope (`ScopeRec`). -/
+structure ScopeRec where
+  owner : Nat
+  children : List Nat := []
+  failure : Option String := none
+  propagated : Bool := false
+  henv : HEnv
+  deriving Repr, Inhabited
+
+/-- A timer (`Timer`). -/
+inductive Timer where
+  | wake (task : Nat) (seq : Nat) (v : Val)
+  | timeout (task : Nat) (id : Nat)
+  deriving Repr, Inhabited
+
+/-- A simulation (`SimState`). -/
+structure SimSt where
+  start : Nat
+  sched : UInt64
+  rand : UInt64
+  queues : Array (List Nat)
+  deriving Repr, Inhabited
+
+/-- What a step did (`Flow`). -/
+inductive Flow where
+  | cont | yield | preempt | block | done
+  deriving Repr, BEq, Inhabited
+
 /-- The state of the machine. -/
 structure State where
   heap : Array (Option Val)
@@ -139,10 +221,31 @@ structure State where
   conts : Array ContRec := #[]
   /-- Each linear value: its state, and if its type has `on abort`. -/
   lins : Array (LinSt × Bool) := #[]
-  /-- The next handler instance. -/
-  nextId : Nat := 0
+  /-- The next handler instance or timeout. -/
+  nextId : Nat := 1
   out : Array String
   steps : Nat
+  tasks : Array Task := #[]
+  /-- The running task. Its frames are `frames`. -/
+  cur : Nat := 0
+  /-- The run queue of each worker. -/
+  queues : Array (List Nat) := #[[]]
+  scopes : Array ScopeRec := #[]
+  /-- The timers, by time and number. -/
+  timers : List ((Nat × Nat) × Timer) := []
+  timerSeq : Nat := 0
+  /-- The `with_timeout` blocks whose deadline passed. -/
+  expired : List Nat := []
+  /-- The virtual time in milliseconds. -/
+  now : Nat := 0
+  sched : UInt64 := 0
+  rand : UInt64 := 0
+  sims : Array SimSt := #[]
+  /-- The tasks whose handle a drop ended. -/
+  droppedTasks : List Nat := []
+  /-- What the last step did. -/
+  flow : Flow := .cont
+  quantumUsed : Nat := 0
   deriving Inhabited
 
 /-- The program and its types. -/
@@ -151,6 +254,12 @@ structure Env where
   tys : Tys
   /-- No root handlers (`--no-runtime`). -/
   noRuntime : Bool := false
+  /-- The seed of the scheduler (`--seed`). -/
+  seed : UInt64 := 0
+  /-- The number of workers (`--workers`). -/
+  workers : Nat := 1
+  /-- The steps before a back edge yields to the scheduler. -/
+  quantum : Nat := 1000
 
 abbrev M := ExceptT Stop (StateM State)
 
@@ -194,6 +303,7 @@ partial def dropVal (v : Val) : M Unit := do
     match (← get).heap[a]? with
     | some (some inner) => dropVal inner; free a
     | _ => pure ()
+  | .task t => modify fun s => { s with droppedTasks := t :: s.droppedTasks }
   | .rc a =>
     let n := (← get).strong.getD a 0
     modify fun s => { s with strong := s.strong.set! a (n - 1) }
@@ -274,6 +384,8 @@ partial def evalPlace (pl : Place) : M Ptr := do
     | .Deref .Ref =>
       match ← load p with
       | .ref q => p := q
+      -- A slice is a reference to a part of a buffer: `*s` names the slice.
+      | .slice .. => pure ()
       | _ => ub "a dereference of a value that is not a reference"
     | .Deref .Box | .Deref .Rc =>
       match ← load p with
@@ -457,6 +569,8 @@ partial def showVal (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M St
   | .iter _ => return "<iterator>"
   | .cap .. => return "<capability>"
   | .kont _ => return "<continuation>"
+  | .task t => return s!"<task {t}>"
+  | .scope _ => return "<scope>"
   | .closure .. => return "<closure>"
   | .moved => ub "a read of a moved value"
 
@@ -625,6 +739,9 @@ partial def extractLinear (v : Val) : M (Val × List Val) := do
     | none =>
       let (fs', f) ← many fs
       return (.strct a fs' l, f)
+  | .task t =>
+    if ((← get).tasks[t]?.map (·.handle)) == some LinSt.live then return (.moved, [v])
+    return (v, [])
   | .enm a k fs => let (fs', f) ← many fs; return (.enm a k fs', f)
   | .tuple vs => let (vs', f) ← many vs; return (.tuple vs', f)
   | .list vs => let (vs', f) ← many vs; return (.list vs', f)
@@ -660,6 +777,12 @@ def unwindLin (env : Env) (v : Val) : M Bool := do
       let ty := (env.tys.adts[a]?.map (·.name)).getD "?"
       fault s!"a linear value of type `{ty}` has no `on abort`, so the unwinder cannot finish it"
     | _ => return false
+  | .task t =>
+    -- The runtime cancels the task: that is the `on abort` of a handle.
+    if ((← get).tasks[t]?.map (·.handle)) == some LinSt.live then
+      modify fun s => { s with tasks := s.tasks.modify t fun x => { x with handle := .aborted } }
+      return true
+    return false
   | _ => return false
 
 /-- The values whose `on abort` must run; the others are dropped (`abort_found`). -/
@@ -754,14 +877,14 @@ def execStmt (env : Env) (bd : Body) (k : StmtKind) : M Unit := do
     let (rest, found) ← extractLinear v
     store p rest
     let live ← abortFound env found
-    unless live.isEmpty do push (.unwind [] live (.deliver .unit))
+    unless live.isEmpty do push (.unwind [] live (.deliver .unit) true [])
   | .UnwindKont l =>
     let some a := (← top).cells[l]?.join | return
     match (← get).heap[a]?.join with
     | some (.kont k) =>
       if ← dropNow k then
         let frames ← takeFrames k
-        unless frames.isEmpty do push (.unwind frames [] (.deliver .unit))
+        unless frames.isEmpty do push (.unwind frames [] (.deliver .unit) false [])
     | _ => pure ()
 
 /-! ## Calls -/
@@ -837,23 +960,27 @@ def native (env : Env) (name : String) (args : List Val) : M Val := do
 
 /-! ## Frames -/
 
-/-- Enters block `b` of the top frame. At the entry of a copy region the code runs
+/-- Block `b` of frame `f`, entered. At the entry of a copy region the code runs
 with the handlers of the closure value of the region (`PushHenv`). -/
-def enterBlock (env : Env) (b : BlockId) : M Unit := do
-  let f ← top
+def enterAt (env : Env) (f : Frame) (b : BlockId) : M Frame := do
   let f := { f with block := b, stmt := 0 }
-  setTop f
   let region := env.prog.regions.toList.find? fun r => r.body == f.body && r.blocks.contains b
   match region with
   | some r =>
     if r.entry == b then
-      let h ← match f.cells[r.value.local]?.join with
-        | some a => match (← get).heap[a]?.join with
-          | some (.closure _ _ _ h) => pure h
-          | _ => pure f.henv
-        | none => ub "the closure value of a copy region has no cell"
-      setTop { f with henv := h, saved := f.henv :: f.saved }
-  | none => pure ()
+      let some a := f.cells[r.value.local]?.join
+        | ub "the closure value of a copy region has no cell"
+      let cv : Option Val := (← get).heap[a]?.join
+      let h : HEnv := match cv with
+        | some (Val.closure _ _ _ h) => h
+        | _ => f.henv
+      return { f with henv := h, saved := f.henv :: f.saved }
+    return f
+  | none => return f
+
+/-- Enters block `b` of the top frame. -/
+def enterBlock (env : Env) (b : BlockId) : M Unit := do
+  setTop (← enterAt env (← top) b)
 
 /-- A `Goto` that leaves a copy region gives the frame its own handlers back. -/
 def goto (env : Env) (b : BlockId) : M Unit := do
@@ -865,6 +992,9 @@ def goto (env : Env) (b : BlockId) : M Unit := do
       | h :: rest => setTop { f with henv := h, saved := rest }
       | [] => pure ()
   enterBlock env b
+  -- A back edge yields when the quantum of the task is used (`BackEdge`).
+  if b ≤ f.block && !f.chain && (← get).quantumUsed ≥ env.quantum then
+    modify fun s => { s with flow := .preempt }
 
 /-- The cells of a frame that it owns: not the cells of the site or of a kept
 capture, the last local first. -/
@@ -884,6 +1014,14 @@ def endFrame (env : Env) (f : Frame) : M Unit := do
     if let some (some v) := (← get).heap[a]? then dropVal v
     free a
 
+/-- Removes the timer of timeout `id` (`remove_timeout`). -/
+def removeTimeout (id : Nat) : M Unit :=
+  modify fun s => { s with
+    timers := s.timers.filter fun (_, tm) => match tm with
+      | .timeout _ x => x != id
+      | _ => true
+    expired := s.expired.filter (· != id) }
+
 /-- Drops the frames of a continuation that will not run (`drop_frames`). -/
 partial def dropFrames (env : Env) (fs : List SFrame) : M Unit := do
   for f in fs do
@@ -893,8 +1031,9 @@ partial def dropFrames (env : Env) (fs : List SFrame) : M Unit := do
       let inner ← takeFrames k
       endCont k
       dropFrames env inner
-    | .unwind inner _ _ => dropFrames env inner
-    | .handle .. => pure ()
+    | .unwind inner .. => dropFrames env inner
+    | .timeout id _ => removeTimeout id
+    | _ => pure ()
 
 /-- Makes a frame of body `b` (`code_frame`). The arguments go to the parameters.
 `envCaps` are the capture cells of a closure; `binds` name the cells of the site
@@ -902,8 +1041,8 @@ for the upvar locals; `capVal` is the capability of a handled body, and `kontVal
 the continuation of a clause. -/
 def mkFrame (env : Env) (b : BodyId) (args : List Val) (henv : HEnv)
     (envCaps : Array Addr := #[]) (binds : List (LocalId × Bind) := [])
-    (capVal : Option Val := none) (kontVal : Option Val := none) (owned : List Addr := []) :
-    M Frame := do
+    (capVal : Option Val := none) (kontVal : Option Val := none) (owned : List Addr := [])
+    (scopeVal : Option Val := none) : M Frame := do
   let bd ← body env b
   let kind (l : LocalId) : Option LocalKind := bd.locals[l]?.map (·.kind)
   let mut cells : Array (Option Addr) := Array.replicate bd.locals.size none
@@ -925,6 +1064,10 @@ def mkFrame (env : Env) (b : BodyId) (args : List Val) (henv : HEnv)
   for l in List.range bd.locals.size do
     match kind l with
     | some LocalKind.Env => views := (l, envCaps) :: views
+    | some LocalKind.ScopeCap =>
+      match scopeVal with
+      | some sv => cells := cells.set! l (some (← alloc sv))
+      | none => ub "a scope body gets no scope capability"
     | some (LocalKind.Upvar _) =>
       match binds.lookup l with
       | some (.cell a) => cells := cells.set! l (some a)
@@ -965,19 +1108,301 @@ def await (dest : Place) (next : Option BlockId) : M Unit := do
 /-- Adds frames and linear values to the unwinding on top (`unwind_top`). -/
 def addToUnwind (frames : List SFrame) (aborts : List Val) : M Unit := do
   match (← get).frames with
-  | .unwind fs ab after :: rest =>
-    modify fun s => { s with frames := .unwind (frames ++ fs) (ab ++ aborts) after :: rest }
+  | .unwind fs ab after pre kids :: rest =>
+    modify fun s => { s with frames := .unwind (frames ++ fs) (ab ++ aborts) after pre kids :: rest }
   | _ => ub "no unwinding on top"
 
-/-- Aborts the whole run (`abort_task`): each frame unwinds, then the run fails. -/
-def abortTask (msg : String) : M Unit :=
-  modify fun s => { s with frames := [.unwind s.frames [] (.fail msg)] }
+/-- Aborts the whole current task (`abort_task`): each frame unwinds, then the task
+ends with `r`. -/
+def abortTask (r : TaskRes) : M Unit :=
+  modify fun s => { s with frames := [.unwind s.frames [] (.finish r) false []] }
+
+/-! ## Tasks -/
+
+/-- The `SplitMix64` generator (`rng.rs`): the next state and value. -/
+def splitmix (st : UInt64) : UInt64 × UInt64 :=
+  let st := st + 0x9E3779B97F4A7C15
+  let z := (st ^^^ (st >>> 30)) * 0xBF58476D1CE4E5B9
+  let z := (z ^^^ (z >>> 27)) * 0x94D049BB133111EB
+  (st, z ^^^ (z >>> 31))
+
+/-- A value in `0..n` (`Rng::below`); 0 with no step when `n` is 0. -/
+def below (st : UInt64) (n : Nat) : UInt64 × Nat :=
+  if n == 0 then (st, 0) else
+    let (st', z) := splitmix st
+    (st', z.toNat % n)
+
+def isUnwind : SFrame → Bool
+  | .unwind .. => true
+  | _ => false
+
+/-- The frames of task `t`, the top first. -/
+def framesOf (t : Nat) : M (List SFrame) := do
+  let s ← get
+  if t == s.cur then return s.frames
+  return ((s.tasks[t]?).map (·.frames)).getD []
+
+def taskOf (t : Nat) : M Task := do
+  match (← get).tasks[t]? with
+  | some x => return x
+  | none => ub s!"no task {t}"
+
+def setTask (t : Nat) (f : Task → Task) : M Unit :=
+  modify fun s => { s with tasks := s.tasks.modify t f }
+
+def isDone (t : Nat) : M Bool := return ((← get).tasks[t]?.map (·.st == .done)).getD true
+
+/-- The simulation of the nearest `Sim` frame. -/
+partial def simIn : List SFrame → Option Nat
+  | [] => none
+  | .sim s _ :: _ => some s
+  | .unwind fs .. :: rest => (simIn fs).orElse fun _ => simIn rest
+  | _ :: rest => simIn rest
+
+/-- The simulation that task `t` runs in (`sim_of`). -/
+def simOf (t : Nat) : M (Option Nat) := do
+  match simIn (← framesOf t) with
+  | some s => return some s
+  | none => return ((← get).tasks[t]?).bind (·.sim)
+
+/-- Puts ready task `t` in the run queue of its worker (`enqueue`). -/
+def enqueue (t : Nat) : M Unit := do
+  let task ← taskOf t
+  match ← simOf t with
+  | some si =>
+    let some sm := (← get).sims[si]? | ub "no such simulation"
+    let n := max sm.queues.size 1
+    let w := task.simWorker % n
+    let q := sm.queues.getD w []
+    modify fun s => { s with sims := s.sims.set! si { sm with queues := sm.queues.set! w (q ++ [t]) } }
+    setTask t fun x => { x with simWorker := w }
+  | none =>
+    let qs := (← get).queues
+    let n := max qs.size 1
+    let w := task.worker % n
+    modify fun s => { s with queues := s.queues.set! w (qs.getD w [] ++ [t]) }
+    setTask t fun x => { x with worker := w }
+
+/-- Makes a ready task of a blocked one (`wake`). -/
+def wake (t : Nat) (v : Option Val) : M Unit := do
+  let task ← taskOf t
+  if task.st != .blocked then return
+  setTask t fun x => { x with
+    st := .ready, wait := none, waitSeq := x.waitSeq + 1, wake := v.orElse fun _ => x.wake }
+  enqueue t
+
+/-- Blocks the current task (`block`). -/
+def block (w : Wait) : M Unit := do
+  let c := (← get).cur
+  setTask c fun x => { x with st := .blocked, wait := some w, suspended := true }
+  modify fun s => { s with flow := .block }
+
+/-- An unwinding runs on the stack of task `t` (`defers`). -/
+def defers (t : Nat) : M Bool := return (← framesOf t).any isUnwind
+
+/-- The frames of task `t` above its innermost unwinding (`live_base`). -/
+def liveFrames (t : Nat) : M (List SFrame) := return (← framesOf t).takeWhile (!isUnwind ·)
+
+/-- Asks task `t` to stop at its next suspension point (`cancel`). -/
+def cancel (t : Nat) : M Unit := do
+  let task ← taskOf t
+  if task.st == .done || task.cancel then return
+  setTask t fun x => { x with cancel := true }
+  if task.st == .blocked && !(← defers t) then wake t none
+
+/-- The tasks of each scope in a list of frames (`children_in`). -/
+partial def childrenIn (fs : List SFrame) : M (List Nat) := do
+  let mut out : List Nat := []
+  for f in fs do
+    match f with
+    | .scope sid | .fork sid _ _ =>
+      out := out ++ (((← get).scopes[sid]?).map (·.children)).getD []
+    | .clause k =>
+      let inner : List SFrame := (((← get).conts[k]?).map (·.frames)).getD []
+      out := out ++ (← childrenIn inner)
+    | .unwind inner .. => out := out ++ (← childrenIn inner)
+    | _ => pure ()
+  return out
+
+/-- Wakes each task whose wait holds now (`wake_waiters`). -/
+def wakeWaiters : M Unit := do
+  let ts := (← get).tasks
+  let mut ready : List Nat := []
+  for i in List.range ts.size do
+    let some t := ts[i]? | continue
+    if t.st != .blocked then continue
+    let ok ← match t.wait with
+      | some (.join j) => isDone j
+      | some (.scope sid) => do
+        match (← get).scopes[sid]? with
+        | some sc => sc.children.allM isDone
+        | none => pure true
+      | some (.children cs) => cs.allM isDone
+      | _ => pure false
+    if ok then ready := ready ++ [i]
+  for t in ready do wake t none
+
+/-- A child of a scope failed: cancel its siblings and tell the owner (`child_failed`). -/
+def childFailed (sid child : Nat) (msg : String) : M Unit := do
+  let some sc := (← get).scopes[sid]? | return
+  if sc.failure.isNone then
+    modify fun s => { s with scopes := s.scopes.set! sid { sc with failure := some msg } }
+  for c in sc.children do
+    if c != child then cancel c
+  let owner ← taskOf sc.owner
+  let waitsHere := match owner.wait with
+    | some (.scope x) => x == sid
+    | some (.join j) => sc.children.contains j
+    | some (.children _) => true
+    | _ => false
+  if owner.st == .done || waitsHere then return
+  let live ← liveFrames sc.owner
+  let hasFrame := live.any fun f => match f with
+    | .scope x | .fork x _ _ => x == sid
+    | _ => false
+  let propagated := (((← get).scopes[sid]?).map (·.propagated)).getD false
+  if owner.st == .blocked && !propagated && hasFrame then wake sc.owner none
+
+/-- Records the end of task `t` (`finish_task`). -/
+def finishTask (t : Nat) (r : TaskRes) : M Unit := do
+  let task ← taskOf t
+  setTask t fun x => { x with st := .done, result := some r, frames := [] }
+  if t == (← get).cur then modify fun s => { s with frames := [] }
+  match task.scope, r with
+  | some sid, .failed m => childFailed sid t m
+  | _, _ => pure ()
+  wakeWaiters
+
+/-! ## Timers -/
+
+def addTimer (at_ : Nat) (tm : Timer) : M Unit := do
+  let n := (← get).timerSeq + 1
+  let key := (at_, n)
+  let ts := (← get).timers
+  let before := ts.filter fun (k, _) => k.1 < at_ || (k.1 == at_ && k.2 < n)
+  let after := ts.filter fun (k, _) => !(k.1 < at_ || (k.1 == at_ && k.2 < n))
+  modify fun s => { s with timerSeq := n, timers := before ++ [(key, tm)] ++ after }
+
+/-- Fires each timer that is due (`fire_timers`). -/
+def fireTimers : M Unit := do
+  let mut fuel := (← get).timers.length + 1
+  while fuel > 0 do
+    fuel := fuel - 1
+    match (← get).timers with
+    | [] => return
+    | ((at_, _), tm) :: rest =>
+      if at_ > (← get).now then return
+      modify fun s => { s with timers := rest }
+      match tm with
+      | .wake task seq v =>
+        let ok := ((← get).tasks[task]?).any fun x => x.st == .blocked && x.waitSeq == seq
+        if ok then wake task (some v)
+      | .timeout task id =>
+        if ← isDone task then continue
+        modify fun s => { s with expired := s.expired ++ [id] }
+        let live ← liveFrames task
+        let has := live.any fun f => match f with
+          | .timeout x _ => x == id
+          | _ => false
+        if has && (← taskOf task).st == .blocked then wake task none
+
+/-- Moves the virtual clock to the next timer (`advance_to_next_timer`). -/
+def advanceToNextTimer : M Bool := do
+  match (← get).timers with
+  | [] => return false
+  | ((at_, _), _) :: _ =>
+    if at_ > (← get).now then modify fun s => { s with now := at_ }
+    fireTimers
+    return true
+
+/-! ## Interrupts -/
+
+/-- Splits the frames at the topmost frame that `p` takes: the frames up to it,
+and the rest. -/
+def splitAt (p : SFrame → Bool) (fs : List SFrame) : Option (List SFrame × List SFrame) :=
+  match fs.findIdx? p with
+  | some i => some (fs.take (i + 1), fs.drop (i + 1))
+  | none => none
+
+/-- Aborts the `with_timeout` block of timeout `id` (`timeout_unwind`). -/
+def timeoutUnwind (id : Nat) : M Bool := do
+  let isIt (f : SFrame) : Bool := match f with
+    | .timeout x _ => x == id
+    | _ => false
+  let some (taken, rest) := splitAt isIt (← get).frames | return false
+  let henv := match taken.getLast? with
+    | some (.timeout _ h) => h
+    | _ => []
+  modify fun s => { s with frames := .unwind taken [] (.fail "timeout" henv) false [] :: rest }
+  return true
+
+/-- The outermost live `with_timeout` block whose deadline passed times out
+(`late_timeout`). -/
+def lateTimeout : M Bool := do
+  let st ← get
+  if st.expired.isEmpty then return false
+  let live ← liveFrames st.cur
+  let id? := live.reverse.findSome? fun f => match f with
+    | .timeout x _ => if st.expired.contains x then some x else none
+    | _ => none
+  let some id := id? | return false
+  modify fun s => { s with expired := s.expired.filter (· != id) }
+  timeoutUnwind id
+
+/-- A child of scope `sid` failed: the frames of the scope unwind, then `fail(msg)`
+runs with the handlers of the scope (`scope_fail_unwind`). -/
+def scopeFailUnwind (sid : Nat) : M Bool := do
+  let isIt (f : SFrame) : Bool := match f with
+    | .scope x | .fork x _ _ => x == sid
+    | _ => false
+  let some (taken, rest) := splitAt isIt (← get).frames | return false
+  let some sc := (← get).scopes[sid]? | return false
+  let some msg := sc.failure | return false
+  modify fun s => { s with
+    scopes := s.scopes.set! sid { sc with propagated := true }
+    frames := .unwind taken [] (.fail msg sc.henv) false [] :: rest }
+  return true
+
+/-- Handles a cancel, a deadline or a failed child at a suspension point
+(`check_interrupt`). True if it started an unwinding. -/
+def checkInterrupt : M Bool := do
+  let c := (← get).cur
+  if (← taskOf c).cancel && !(← defers c) then
+    abortTask .cancelled
+    return true
+  if ← lateTimeout then return true
+  let live ← liveFrames c
+  let scs := (← get).scopes
+  let sid? := live.reverse.findSome? fun f => match f with
+    | .scope x | .fork x _ _ =>
+      match scs[x]? with
+      | some sc => if !sc.propagated && sc.failure.isSome && sc.owner == c then some x else none
+      | none => none
+    | _ => none
+  match sid? with
+  | some sid => scopeFailUnwind sid
+  | none => return false
+
+/-- Ends the current task with a value (`end_task`). If the unwinder finished
+its handle, the task finishes the live linear parts of the value first. -/
+def endTask (env : Env) (v : Val) : M Unit := do
+  let c := (← get).cur
+  if (← taskOf c).handle != .aborted then
+    finishTask c (.ok v)
+    modify fun s => { s with flow := .done }
+    return
+  let (rest, found) ← extractLinear v
+  let live ← abortFound env found
+  if live.isEmpty then
+    finishTask c (.ok rest)
+    modify fun s => { s with flow := .done }
+  else push (.unwind [] live (.finish (.ok rest)) true [])
 
 /-- Gives a value to the frame on top (`deliver`). Marks pass it down. A clause that
 ends with no `resume` aborts its continuation. -/
 partial def deliver (env : Env) (v : Val) : M Unit := do
   match (← get).frames with
-  | [] => dropVal v
+  | [] => endTask env v
   | .code f :: _ =>
     if f.chain then dropVal v
     else match f.pending with
@@ -991,11 +1416,18 @@ partial def deliver (env : Env) (v : Val) : M Unit := do
         | none => fault "a call that does not return returned"
       | none => ub "a value comes to a frame that waits for none"
   | .unwind .. :: _ => dropVal v
-  | .handle .. :: _ => let _ ← pop; deliver env v
+  | .handle .. :: _ | .scope _ :: _ => let _ ← pop; deliver env v
+  | .timeout id _ :: _ => let _ ← pop; removeTimeout id; deliver env v
+  | .sim _ outer :: _ =>
+    let _ ← pop
+    let c := (← get).cur
+    setTask c fun x => { x with simWorker := outer }
+    deliver env v
+  | .fork .. :: _ => ub "a value reached a fork mark"
   | .clause k :: _ =>
     let _ ← pop
     let frames ← takeFrames k
-    if ← dropNow k then push (.unwind frames [] (.deliver v))
+    if ← dropNow k then push (.unwind frames [] (.deliver v) false [])
     else
       endCont k
       dropFrames env frames
@@ -1003,40 +1435,40 @@ partial def deliver (env : Env) (v : Val) : M Unit := do
 
 /-! ## Calls -/
 
-/-- Calls function `f` with the arguments (`call_fn`). -/
-def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Option BlockId) :
-    M Unit := do
-  let some d := env.prog.fns[f]? | ub s!"no function f{f}"
-  match d.body with
-  | some b =>
-    await dest next
-    pushCode env (← mkFrame env b args (← top).henv)
-  | none =>
-    if d.intrinsic.isSome then unsupported s!"the intrinsic `{d.name}` (stage M2 part 3)"
-    let v ← native env d.name args
-    store (← evalPlace dest) v
-    match next with
-    | some n => goto env n
-    | none => fault "a call that does not return returned"
+/-- The handlers of the innermost code frame (`top_henv`). -/
+def topHenv : M HEnv := do
+  let f? := (← get).frames.findSome? fun f => match f with
+    | .code cf => some cf.henv
+    | _ => none
+  return f?.getD []
 
-/-- Calls a closure value (`call_value`). The frame takes the value of each cell
-that the closure owns into a new cell (`take_captures`), so a second call finds a
-moved value there. -/
-def callClosure (env : Env) (c : ClosureId) (cells owned : List Addr) (h : HEnv)
-    (args : List Val) (dest : Place) (next : Option BlockId) : M Unit := do
-  let some d := env.prog.closures[c]? | ub s!"no closure c{c}"
-  let mut caps : Array Addr := #[]
-  let mut mine : List Addr := []
-  for a in cells do
-    if owned.contains a then
-      let v ← load ⟨a, []⟩
-      store ⟨a, []⟩ .moved
-      let a' ← alloc v
-      caps := caps.push a'
-      mine := mine ++ [a']
-    else caps := caps.push a
-  await dest next
-  pushCode env (← mkFrame env d.body args h (envCaps := caps) (owned := mine))
+/-- The first frame of a run of a closure value or a function item
+(`call_value`, `task_frame`). The frame takes the value of each cell that a
+closure owns into a new cell (`take_captures`), so a second run finds a moved
+value there. -/
+def valueFrame (env : Env) (fv : Val) (args : List Val) : M Frame := do
+  match ← derefVal fv with
+  | .closure c cells owned h =>
+    let some d := env.prog.closures[c]? | ub s!"no closure c{c}"
+    let mut caps : Array Addr := #[]
+    let mut mine : List Addr := []
+    for a in cells do
+      if owned.contains a then
+        let v ← load ⟨a, []⟩
+        store ⟨a, []⟩ .moved
+        let a' ← alloc v
+        caps := caps.push a'
+        mine := mine ++ [a']
+      else caps := caps.push a
+    let f ← mkFrame env d.body args h (envCaps := caps) (owned := mine)
+    enterAt env f f.block
+  | .fnItem fi =>
+    let some d := env.prog.fns[fi]? | ub s!"no function f{fi}"
+    let some b := d.body | unsupported "a native function as a task or a block"
+    let f ← mkFrame env b args (← topHenv)
+    enterAt env f f.block
+  | .moved => ub "a call of a moved value"
+  | _ => ub "a call of a value that is not a function"
 
 /-! ## Effects -/
 
@@ -1060,20 +1492,67 @@ def findHandler (eff : EffectId) (op : OpIdx) (henv : HEnv) :
       if let some cl := cls.find? (·.op == op) then return some (idx, cl, outer)
   return none
 
+/-- A `Duration` argument (`dur_arg`). -/
+def durArg (v : Val) : M Nat := do
+  match ← derefVal v with
+  | .dur d => return d
+  | .int i => return i.toNat
+  | _ => fault "a `Duration` is needed here"
+
+/-- Suspends the current task for `ms` milliseconds of virtual time (`sleep_for`). -/
+def sleepFor (ms : Nat) : M Unit := do
+  if ← checkInterrupt then return
+  let c := (← get).cur
+  let seq := (← taskOf c).waitSeq
+  addTimer ((← get).now + ms) (.wake c seq .unit)
+  block .sleep
+
+/-- Yields at a suspension point; the task stays ready (`yield_now`). -/
+def yieldNow : M Unit := do
+  if ← checkInterrupt then return
+  let c := (← get).cur
+  setTask c fun x => { x with suspended := true, wake := some .unit }
+  modify fun s => { s with flow := .yield }
+
 /-- An operation that no handler takes (`root_op`): the root handlers. -/
 def rootOp (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) : M Unit := do
   let some d := env.tys.effects[eff]? | ub "no such effect"
   let opName := (d.ops[op]?.map (·.name)).getD ""
   if !isStd env eff then fault s!"no handler for `{d.name}.{opName}` on this task"
-  if env.noRuntime then fault s!"no runtime: nothing handles `{d.name}.{opName}`"
-  match d.name with
-  | "Log" => deliver env .unit
-  | "Fail" =>
+  let c := (← get).cur
+  let child := (← taskOf c).scope.isSome
+  let sim ← simOf c
+  if env.noRuntime && sim.isNone && !(d.name == "Fail" && child) then
+    fault s!"no runtime: nothing handles `{d.name}.{opName}`"
+  match d.name, opName with
+  | "Log", _ => deliver env .unit
+  | "Fail", _ =>
     let msg ← match args with
       | a :: _ => showVal env a true 0
       | [] => pure ""
-    abortTask msg
-  | _ => unsupported s!"the runtime operation `{d.name}.{opName}` (stage M2 part 3)"
+    abortTask (.failed msg)
+  | "Clock", "now" =>
+    let sims := (← get).sims
+    let start := (sim.bind fun si => sims[si]?.map (·.start)).getD 0
+    deliver env (.dur ((← get).now - start))
+  | "Clock", "sleep" =>
+    let ms ← match args with
+      | a :: _ => durArg a
+      | [] => pure 0
+    sleepFor ms
+  | "Rand", _ =>
+    let r ← match sim with
+      | some si => do
+        let some sm := (← get).sims[si]? | ub "no such simulation"
+        let (st, z) := splitmix sm.rand
+        modify fun s => { s with sims := s.sims.set! si { sm with rand := st } }
+        pure z
+      | none => do
+        let (st, z) := splitmix (← get).rand
+        modify fun s => { s with rand := st }
+        pure z
+    deliver env (.int (r >>> 1).toNat)
+  | _, _ => yieldNow
 
 /-- Performs an operation (`perform`): the frames from the mark up become a
 continuation, and the clause runs above a clause mark. -/
@@ -1142,11 +1621,27 @@ partial def remapVal (m : List (Addr × Addr)) (km : List (Nat × Nat)) (v : Val
   | .kont k => return .kont ((km.lookup k).getD k)
   | x => return x
 
+/-- Gives the copy of a `with_timeout` block the timeout `new` with the deadline
+of timeout `old` (`copy_timeout`). Each copy times out on its own. -/
+def copyTimeout (old new : Nat) : M Unit := do
+  let deadline := (← get).timers.findSome? fun (k, tm) => match tm with
+    | .timeout task x => if x == old then some (k.1, task) else none
+    | _ => none
+  if let some (at_, task) := deadline then addTimer at_ (.timeout task new)
+  if (← get).expired.contains old then
+    modify fun s => { s with expired := s.expired ++ [new] }
+
 /-- Copies a list of frames with the cell map and the continuation map. -/
 def copyList (m : List (Addr × Addr)) (km : List (Nat × Nat)) (fs : List SFrame) :
-    List SFrame :=
+    M (List SFrame) := do
   let a (x : Addr) : Addr := (m.lookup x).getD x
-  fs.map fun f => match f with
+  fs.mapM fun f => match f with
+    | .timeout id h => do
+      let new := (← get).nextId
+      modify fun s => { s with nextId := s.nextId + 1 }
+      copyTimeout id new
+      return .timeout new h
+    | f => return match f with
     | .code cf => .code { cf with
         cells := cf.cells.map (·.map a)
         views := cf.views.map fun (l, arr) => (l, arr.map a)
@@ -1221,8 +1716,9 @@ def copyFrames (env : Env) (fs : List SFrame) : M (List SFrame) := do
   for (k, kfs) in nested do
     if let some n := km.lookup k then
       if let some r := (← get).conts[n]? then
-        modify fun s => { s with conts := s.conts.set! n { r with frames := copyList m km kfs } }
-  return copyList m km fs
+        let copy ← copyList m km kfs
+        modify fun s => { s with conts := s.conts.set! n { r with frames := copy } }
+  copyList m km fs
 
 /-- Resumes continuation `k` with a value (`resume`). -/
 def resume (env : Env) (k : Nat) (v : Val) : M Unit := do
@@ -1239,6 +1735,183 @@ def resume (env : Env) (k : Nat) (v : Val) : M Unit := do
       pure r.frames
   modify fun s => { s with frames := frames ++ s.frames }
   deliver env v
+  -- A deadline that passed while the block was in the continuation holds now.
+  let _ ← lateTimeout
+
+/-- Performs `fail(msg)` with the handlers `henv` (`fail`). -/
+def failWith (env : Env) (msg : String) (henv : HEnv) : M Unit := do
+  let e? := (List.range env.tys.effects.size).find? fun e =>
+    (env.tys.effects[e]?.map (·.identity)) == some "Fail"
+  match e? with
+  | none => abortTask (.failed msg)
+  | some e =>
+    let op := ((env.tys.effects[e]?.bind fun d => d.ops.toList.findIdx? (·.name == "fail"))).getD 0
+    perform env e op [.str msg] henv
+
+/-! ## Tasks: spawn, join, fork -/
+
+/-- Makes a scope whose owner is the current task (`new_scope`). -/
+def newScope (henv : HEnv) : M Nat := do
+  let st ← get
+  set { st with scopes := st.scopes.push { owner := st.cur, henv } }
+  return st.scopes.size
+
+/-- Spawns a closure or a function item as a child of scope `sid` (`spawn_task`).
+The task starts on the worker of its parent, in the simulation of the spawn site. -/
+def spawnTask (env : Env) (sid : Nat) (fv : Val) : M Nat := do
+  let fr ← valueFrame env fv []
+  let parent := (← get).cur
+  let sim ← simOf parent
+  let pt ← taskOf parent
+  let t := (← get).tasks.size
+  modify fun s => { s with tasks := s.tasks.push {
+    frames := [.code fr], worker := pt.worker, simWorker := pt.simWorker, scope := some sid, sim } }
+  enqueue t
+  modify fun s => { s with scopes := s.scopes.modify sid fun sc => { sc with children := sc.children ++ [t] } }
+  return t
+
+/-- The live linear parts of the results of the tasks that are done and that no
+`join` can take (`done_results`), each marked as finished by the unwinder. -/
+def doneResults (env : Env) (ts : List Nat) : M (List Val) := do
+  let mut found : List Val := []
+  for t in ts do
+    let task ← taskOf t
+    let held := task.handle == .live && !(← get).droppedTasks.contains t
+    match task.result with
+    | some (.ok v) =>
+      if held then continue
+      setTask t fun x => { x with result := none }
+      let (rest, f) ← extractLinear v
+      dropVal rest
+      found := found ++ f
+    | _ => pure ()
+  abortFound env found
+
+/-- A `fork` with a failed branch: the unwinder finishes the results of the other
+branches, then `fail(msg)` runs (`fail_after_results`). -/
+def failAfterResults (env : Env) (ts : List Nat) (msg : String) (henv : HEnv) : M Unit := do
+  push (.unwind [] [] (.fail msg henv) true [])
+  addToUnwind [] (← doneResults env ts)
+
+/-- A step of a `fork` mark on top (`fork_step`). -/
+def forkStep (env : Env) : M Unit := do
+  let some (.fork sid ts henv) := (← get).frames.head? | ub "no fork on top"
+  unless ← ts.allM isDone do
+    if ← checkInterrupt then return
+    block (.scope sid)
+    return
+  let _ ← pop
+  let some sc := (← get).scopes[sid]? | ub "no such scope"
+  match sc.failure with
+  | some msg =>
+    if !sc.propagated then
+      modify fun s => { s with scopes := s.scopes.set! sid { sc with propagated := true } }
+      failAfterResults env ts msg henv
+      return
+  | none => pure ()
+  let mut vals : List Val := []
+  for t in ts do
+    match (← taskOf t).result with
+    | some (.ok v) =>
+      setTask t fun x => { x with result := none }
+      vals := vals ++ [v]
+    | _ => vals := vals ++ [.unit]
+  -- A `fork` gives a tuple of the branch values.
+  deliver env (.tuple vals)
+
+/-- `join` on a task that is done (`join`). -/
+def joinDone (env : Env) (t : Nat) (henv : HEnv) : M Unit := do
+  let task ← taskOf t
+  if task.handle != .live then fault "a task handle was used twice"
+  setTask t fun x => { x with handle := .consumed }
+  match task.result with
+  | some (.ok v) =>
+    setTask t fun x => { x with result := none }
+    deliver env v
+  | some (.failed msg) =>
+    setTask t fun x => { x with result := none }
+    if let some sid := task.scope then
+      modify fun s => { s with scopes := s.scopes.modify sid fun sc => { sc with propagated := true } }
+    failWith env msg henv
+  | some .cancelled =>
+    setTask t fun x => { x with result := none }
+    let msg ← match task.scope with
+      | some sid => do
+        let some sc := (← get).scopes[sid]? | pure "task was cancelled"
+        modify fun s => { s with scopes := s.scopes.set! sid { sc with propagated := true } }
+        pure (sc.failure.getD "task was cancelled")
+      | none => pure "task was cancelled"
+    failWith env msg henv
+  | none => fault "the task result was already taken"
+
+/-- Calls function `f` with the arguments (`call_fn`). A function with no body is
+a native function or an intrinsic of the runtime. -/
+def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Option BlockId) :
+    M Unit := do
+  let some d := env.prog.fns[f]? | ub s!"no function f{f}"
+  match d.body with
+  | some b =>
+    await dest next
+    pushCode env (← mkFrame env b args (← top).henv)
+  | none =>
+    let henv := (← top).henv
+    match d.name, args with
+    | "with_timeout", [dv, body] =>
+      let ms ← durArg dv
+      let id := (← get).nextId
+      modify fun s => { s with nextId := s.nextId + 1 }
+      addTimer ((← get).now + ms) (.timeout (← get).cur id)
+      await dest next
+      push (.timeout id henv)
+      let fr ← valueFrame env body []
+      push (.code fr)
+    | "sim.run", [seedV, workersV, body] =>
+      let seed ← intOf seedV
+      let w ← intOf workersV
+      let workers := (if w < 1 then 1 else if w > 1024 then 1024 else w.toNat)
+      let sd : UInt64 := if seed < 0 then 0 else seed.toNat.toUInt64
+      let si := (← get).sims.size
+      modify fun s => { s with sims := s.sims.push {
+        start := s.now, sched := sd, rand := sd ^^^ 0x5EED_F00D_7A4D_C0DE,
+        queues := Array.replicate workers [] } }
+      let c := (← get).cur
+      let outer := (← taskOf c).simWorker
+      setTask c fun x => { x with simWorker := 0 }
+      await dest next
+      push (.sim si outer)
+      let fr ← valueFrame env body []
+      push (.code fr)
+    | "sleep", [dv] =>
+      await dest next
+      let clock? := (List.range env.tys.effects.size).find? fun e =>
+        (env.tys.effects[e]?.map (·.identity)) == some "Clock"
+      match clock? with
+      | some e =>
+        let op := ((env.tys.effects[e]?.bind fun d => d.ops.toList.findIdx? (·.name == "sleep"))).getD 0
+        perform env e op [dv] henv
+      | none => sleepFor (← durArg dv)
+    | "sim.clock.advance", [dv] =>
+      let ms ← durArg dv
+      modify fun s => { s with now := s.now + ms }
+      fireTimers
+      await dest next
+      deliver env .unit
+    | "sim.net.partition", _ | "sim.net.heal", _ =>
+      for a in args do dropVal a
+      await dest next
+      deliver env .unit
+    | _, _ =>
+      if d.intrinsic.isSome then unsupported s!"the intrinsic `{d.name}`"
+      let v ← native env d.name args
+      await dest next
+      deliver env v
+
+/-- Calls a closure value (`call_value`). -/
+def callClosure (env : Env) (fv : Val) (args : List Val) (dest : Place) (next : Option BlockId) :
+    M Unit := do
+  let fr ← valueFrame env fv args
+  await dest next
+  push (.code fr)
 
 /-! ## Unwinding -/
 
@@ -1252,7 +1925,18 @@ def runOnAbort (env : Env) (v : Val) : M Unit := do
     match f.bind (·.body) with
     | some b => pushCode env (← mkFrame env b [.strct a fs none] [])
     | none => dropVal v
+  | .task t =>
+    -- A cancel does not finish the result of a task that is done: the
+    -- unwinder finishes its linear parts now.
+    if ← isDone t then addToUnwind [] (← doneResults env [t]) else cancel t
   | _ => dropVal v
+
+/-- Sets the tasks that the unwinding on top waits for. -/
+def setUnwindChildren (kids : List Nat) : M Unit := do
+  match (← get).frames with
+  | .unwind fs ab after _ _ :: rest =>
+    modify fun s => { s with frames := .unwind fs ab after true kids :: rest }
+  | _ => ub "no unwinding on top"
 
 /-- Unwinds one frame (`unwind_frame`). A code frame that waits at a terminator
 with a cleanup block runs its cleanup chain. -/
@@ -1283,34 +1967,63 @@ def unwindFrame (env : Env) (fr : SFrame) : M Unit := do
       endCont k
       dropFrames env frames
   | .handle .. => pure ()
-  | .unwind fs ab after =>
+  | .unwind fs ab after _ _ =>
     let live ← match after with
-      | .deliver v => do
+      | .deliver v | .finish (.ok v) => do
         let (rest, found) ← extractLinear v
         dropVal rest
         abortFound env found
-      | .fail _ => pure []
+      | _ => pure []
     addToUnwind fs (ab ++ live)
+  | .scope sid | .fork sid _ _ =>
+    let all := (((← get).scopes[sid]?).map (·.children)).getD []
+    let kids ← all.filterM fun t => return !(← isDone t)
+    if !kids.isEmpty then
+      for t in kids do cancel t
+      addToUnwind [fr] []
+      setUnwindChildren kids
+      block (.children kids)
+    else addToUnwind [] (← doneResults env all)
+  | .timeout id _ => removeTimeout id
+  | .sim _ outer =>
+    let c := (← get).cur
+    setTask c fun x => { x with simWorker := outer }
 
-/-- One step of the unwinding on top (`unwind_step`). -/
+/-- One step of the unwinding on top (`unwind_step`). First it cancels the
+children of the scopes in its frames, and waits for them. -/
 def unwindStep (env : Env) : M Unit := do
-  match (← get).frames with
-  | .unwind fs ab after :: rest =>
-    match ab with
-    | v :: more =>
-      modify fun s => { s with frames := .unwind fs more after :: rest }
-      runOnAbort env v
+  let .unwind fs ab after pre kids :: rest := (← get).frames | ub "no unwinding on top"
+  let mut kids := kids
+  if !pre then
+    let all ← childrenIn fs
+    kids ← all.filterM fun t => return !(← isDone t)
+    for t in kids do cancel t
+    modify fun s => { s with frames := .unwind fs ab after true kids :: rest }
+  let pending ← kids.filterM fun t => return !(← isDone t)
+  if !pending.isEmpty then
+    block (.children pending)
+    return
+  match ab with
+  | v :: more =>
+    modify fun s => { s with frames := .unwind fs more after true kids :: rest }
+    runOnAbort env v
+  | [] =>
+    match fs with
+    | f :: more =>
+      modify fun s => { s with frames := .unwind more [] after true kids :: rest }
+      unwindFrame env f
     | [] =>
-      match fs with
-      | f :: more =>
-        modify fun s => { s with frames := .unwind more [] after :: rest }
-        unwindFrame env f
-      | [] =>
-        modify fun s => { s with frames := rest }
-        match after with
-        | .deliver v => deliver env v
-        | .fail m => throw (.fault m)
-  | _ => ub "no unwinding on top"
+      modify fun s => { s with frames := rest }
+      match after with
+      | .deliver v => deliver env v
+      | .finish r =>
+        finishTask (← get).cur r
+        modify fun s => { s with flow := .done }
+        return
+      | .fail m h => failWith env m h
+      -- The unwinding deferred the interrupts of the task (ADR 0010).
+      if (← get).flow != .done then
+        let _ ← checkInterrupt
 
 /-! ## Terminators -/
 
@@ -1340,7 +2053,7 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
   | .Assert cond next _ =>
     match ← derefVal (← readOperand cond) with
     | .bool true => goto env next
-    | .bool false => abortTask "the condition is false"
+    | .bool false => abortTask (.failed "the condition is false")
     | _ => ub "an assert of a value that is not a bool"
   | .IterNext iter dest next done =>
     let p ← evalPlace iter
@@ -1369,7 +2082,7 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
       let vs ← args.toList.mapM readOperand
       match ← derefVal cv with
       | .fnItem f => callFn env f vs dest next
-      | .closure c cells owned h => callClosure env c cells owned h vs dest next
+      | v@(.closure ..) => callClosure env v vs dest next
       | .kont k => await dest next; resume env k (vs.headD .unit)
       | .moved => ub "a call of a moved value"
       | _ => ub "a call of a value that is not a function"
@@ -1424,15 +2137,84 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
     push (.handle id clauses f.henv)
     pushCode env (← mkFrame env hd.handled [] ((hd.effect, id) :: f.henv) (binds := binds)
       (capVal := some (.cap hd.effect id)))
-  | .Scope .. | .ScopeWait .. | .Spawn .. | .Join .. | .Detach .. | .Fork .. =>
-    unsupported "tasks (stage M2 part 3)"
+  | .Scope sc dest next _ =>
+    let some sd := env.prog.scopes[sc]? | ub s!"no scope s{sc}"
+    let henv := (← top).henv
+    let sid ← newScope henv
+    let binds ← bindsFor env sd.body
+    await dest (some next)
+    push (.scope sid)
+    pushCode env (← mkFrame env sd.body [] henv (binds := binds) (scopeVal := some (.scope sid)))
+  | .ScopeWait pl _ next _ =>
+    let .scope sid ← derefVal (← load (← evalPlace pl)) | ub "a scope wait on a value that is not a scope"
+    let kids := (((← get).scopes[sid]?).map (·.children)).getD []
+    unless ← kids.allM isDone do
+      -- The terminator runs again when the task wakes.
+      if ← checkInterrupt then return
+      block (.scope sid)
+      return
+    let some sc := (← get).scopes[sid]? | ub "no such scope"
+    match sc.failure with
+    | some msg =>
+      if !sc.propagated then
+        modify fun s => { s with scopes := s.scopes.set! sid { sc with propagated := true } }
+        failWith env msg sc.henv
+        return
+    | none => pure ()
+    goto env next
+  | .Spawn _ scopeOp task dest next =>
+    let sv ← match scopeOp with
+      | .Copy p | .Move p => load (← evalPlace p)
+      | _ => ub "the scope of a spawn is a constant"
+    let .scope sid ← derefVal sv | ub "a spawn on a value that is not a scope"
+    let fv ← readOperand task
+    let t ← spawnTask env sid fv
+    match dest with
+    | some d =>
+      let p ← evalPlace d
+      dropVal (← load p)
+      store p (.task t)
+    | none => dropVal (.task t)
+    goto env next
+  | .Join task dest next _ =>
+    let pl ← match task with
+      | .Copy p | .Move p => pure p
+      | _ => ub "the task of a join is a constant"
+    let p ← evalPlace pl
+    let .task t ← derefVal (← load p) | ub "a join of a value that is not a task"
+    unless ← isDone t do
+      -- The terminator runs again when the task wakes.
+      if ← checkInterrupt then return
+      block (.join t)
+      return
+    if task matches .Move _ then store p .moved
+    await dest (some next)
+    joinDone env t (← top).henv
+  | .Detach task next =>
+    let v ← readOperand task
+    match ← derefVal v with
+    | .task t =>
+      if (← taskOf t).handle != .live then fault "a task handle was used twice"
+      setTask t fun x => { x with handle := .consumed }
+    | _ => pure ()
+    goto env next
+  | .Fork _ branches dest next _ =>
+    let fs ← branches.toList.mapM readOperand
+    let henv := (← top).henv
+    let sid ← newScope henv
+    let mut ts : List Nat := []
+    for fv in fs do
+      let t ← spawnTask env sid fv
+      setTask t fun x => { x with handle := .consumed }
+      ts := ts ++ [t]
+    await dest (some next)
+    push (.fork sid ts henv)
 
 /-! ## Steps and runs -/
 
-/-- One step: the next statement or the terminator of the top frame, or a step
-of the unwinding on top. -/
+/-- One step of the current task: the next statement or the terminator of the top
+frame, a step of the unwinding on top, or of the `fork` on top. -/
 def step (env : Env) : M Unit := do
-  modify fun s => { s with steps := s.steps + 1 }
   match (← get).frames with
   | .code f :: _ =>
     let bd ← body env f.body
@@ -1443,25 +2225,97 @@ def step (env : Env) : M Unit := do
     else
       execTerm env bd blk.term.kind
   | .unwind .. :: _ => unwindStep env
+  | .fork .. :: _ => forkStep env
   | _ :: _ => ub "a mark on top of the stack"
-  | [] => pure ()
+  | [] => modify fun s => { s with flow := .done }
 
-/-- Runs until no frame is left, or the fuel runs out. -/
-def runFuel (env : Env) : Nat → M Unit
-  | 0 => throw .fuel
-  | n + 1 => do
-    if (← get).frames.isEmpty then return
+/-- Makes task `t` the running task: its frames go to `State.frames`. -/
+def switchTo (t : Nat) : M Unit := do
+  let s ← get
+  if t == s.cur then return
+  let tasks := s.tasks.modify s.cur fun x => { x with frames := s.frames }
+  let fs : List SFrame := ((tasks[t]?).map (·.frames)).getD []
+  set { s with tasks, cur := t, frames := fs }
+
+/-- Runs task `t` until it yields, waits or ends (`run_quantum`). -/
+def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
+  switchTo t
+  modify fun s => { s with quantumUsed := 0, flow := .cont }
+  setTask t fun x => { x with st := .running }
+  let task ← taskOf t
+  if task.suspended then
+    setTask t fun x => { x with suspended := false }
+    if !(← checkInterrupt) then
+      if let some v := task.wake then
+        setTask t fun x => { x with wake := none }
+        deliver env v
+  repeat
+    match (← get).flow with
+    | .cont => pure ()
+    | .yield | .preempt =>
+      if (← taskOf t).st == .running then
+        setTask t fun x => { x with st := .ready }
+        enqueue t
+      return
+    | .block | .done => return
+    if (← get).steps ≥ fuel then throw .fuel
+    modify fun s => { s with steps := s.steps + 1, quantumUsed := s.quantumUsed + 1, flow := .cont }
     step env
-    runFuel env n
+
+/-- The ready tasks that a worker can run: the front of each queue. -/
+def candidates (qs : Array (List Nat)) : List (Nat × Nat) :=
+  (List.range qs.size).filterMap fun w => (qs[w]?.bind (·.head?)).map (w, ·)
+
+/-- Picks a simulation (or none), a worker and a task (`pick`). -/
+def pick : M (Option (Option Nat × Nat × Nat)) := do
+  let st ← get
+  let cands := candidates st.queues
+  let sims := (List.range st.sims.size).filter fun si =>
+    !(candidates ((st.sims[si]?.map (·.queues)).getD #[])).isEmpty
+  let total := cands.length + sims.length
+  if total == 0 then return none
+  let (r, i) := below st.sched total
+  modify fun s => { s with sched := r }
+  match cands[i]? with
+  | some (w, t) => return some (none, w, t)
+  | none =>
+    let some si := sims[i - cands.length]? | ub "no such simulation"
+    let some sm := (← get).sims[si]? | ub "no such simulation"
+    let inner := candidates sm.queues
+    let (r2, j) := below sm.sched inner.length
+    modify fun s => { s with sims := s.sims.set! si { sm with sched := r2 } }
+    let some (w, t) := inner[j]? | ub "no candidate"
+    return some (some si, w, t)
+
+/-- Runs tasks until the root task ends (`run_until_done`). A state where each task
+waits and no timer can wake one is a deadlock: UB (ADR 0018, `ub_deadlock`). -/
+def runAll (env : Env) (fuel : Nat) : M Unit := do
+  repeat
+    if ← isDone 0 then return
+    match ← pick with
+    | none =>
+      if ← advanceToNextTimer then continue
+      ub "deadlock: every task waits and no timer can wake one"
+    | some (sim, w, t) =>
+      match sim with
+      | some si =>
+        modify fun s => { s with sims := s.sims.modify si fun sm =>
+          { sm with queues := sm.queues.modify w List.tail } }
+      | none => modify fun s => { s with queues := s.queues.modify w List.tail }
+      runQuantum env t fuel
 
 /-- The result of a run: the printed lines, and how the run ended. -/
 structure Outcome where
   out : Array String
   stop : Option Stop
 
-/-- Runs function `main` of the program. -/
+/-- Runs function `main` of the program as the root task. -/
 def runMain (env : Env) (fuel : Nat := 50000000) : Outcome :=
-  let start : State := { heap := #[], strong := #[], frames := [], out := #[], steps := 0 }
+  let start : State := {
+    heap := #[], strong := #[], frames := [], out := #[], steps := 0
+    tasks := #[{ frames := [] }]
+    queues := Array.replicate (max env.workers 1) []
+    sched := env.seed, rand := env.seed ^^^ 0x5EED_F00D_7A4D_C0DE }
   let go : M Unit := do
     match env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) with
     | some d => match d.body with
@@ -1471,7 +2325,12 @@ def runMain (env : Env) (fuel : Nat := 50000000) : Outcome :=
         pushCode env (← mkFrame env b [] [])
       | none => unsupported "no main"
     | none => unsupported "no main"
-    runFuel env fuel
+    enqueue 0
+    runAll env fuel
+    match (← taskOf 0).result with
+    | some (.ok _) | none => pure ()
+    | some (.failed m) => fault m
+    | some .cancelled => fault "the task was cancelled"
   match (go.run).run start with
   | (.ok (), s) => { out := s.out, stop := none }
   | (.error e, s) => { out := s.out, stop := some e }
