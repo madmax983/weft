@@ -17,7 +17,13 @@
 //!   (no node uses a variable in the fixpoint of the facts). If both pass,
 //!   `thm_ir_w0301_no_ub_checked` of `proofs/link` applies to the body: no
 //!   run of its B1 CFG has a use of an invalid reference, from each start
-//!   state that gives each reference parameter one of its groups;
+//!   state that gives each reference parameter one of its groups. A third
+//!   verified function validates the glue: `weft_verified::ir_refine::refines`
+//!   compares the mirror with the W0301 facts of the component
+//!   (`factgen::embed::fact_graph`, `factgen::embed::refinement`). If it
+//!   fails, the body is outside ([`REFINE_FAILS`]). If it passes,
+//!   `thm_glue_w0301` of `proofs/link` adds: the facts of the checker have
+//!   no W0301 error in the body;
 //! - the effects certificate (W0302, W0501, W0502, W0503, W0601, W0602).
 //!   The glue is `weft_sema::factgen::eff_embed::eff_mirrors`. The verified
 //!   function `weft_verified::eff_embed::eff_check` runs on the mirror. If
@@ -39,6 +45,11 @@ use weft_syntax::ast::Span;
 use weft_syntax::diag::{Code, Diagnostic};
 use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::ir_embed::{accepts, embed_errors};
+use weft_verified::ir_refine::refines;
+
+/// The reason of a body whose mirror does not say what the facts of the
+/// checker say (the translation validation of the glue fails).
+pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the checker";
 
 use crate::driver::Checked;
 use crate::rules::{invalidated_at, try_check, Report};
@@ -482,9 +493,10 @@ fn borrowing(
         Err(why) => return all(Unproved::Outside(why.into())),
     };
     let rejected = !r.violations.error.is_empty();
+    let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
     ms.iter()
-        .map(|m| {
-            let m = m
+        .map(|one| {
+            let m = one
                 .mirror
                 .as_ref()
                 .map_err(|why| Unproved::Outside((*why).into()))?;
@@ -493,6 +505,15 @@ fn borrowing(
                 format!("the embedding check fails: {errs:?}")
             } else if !accepts(m) {
                 "the facts of the mirror have a use of an invalid reference".to_string()
+            } else if !refines(
+                &graph,
+                m,
+                &weft_sema::factgen::embed::refinement(&graph, one),
+            ) {
+                // Translation validation: the mirror must say at least what
+                // the facts of the checker say (`ir_refine::refines`). Else
+                // the glue lost a fact, and the mirror is no proof.
+                return Err(Unproved::Outside(REFINE_FAILS.into()));
             } else {
                 return Ok(());
             };
