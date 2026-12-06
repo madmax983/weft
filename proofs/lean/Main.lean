@@ -146,15 +146,39 @@ def initOne (path : String) : IO (Nat × Nat × Nat) := do
         IO.eprintln s!"{path}: body b{b}: a read of a local with no value"
     return (d.program.bodies.size, frag, bad)
 
-/-- The bodies of one file that `Weft.Safety.bodyFrag` accepts: the scalar fragment of
-stage M5, where `Weft.Safety.step_at` holds. Returns the bodies and the accepted ones. -/
-def fragOne (path : String) : IO (Nat × Nat) := do
+/-- The largest set of bodies that `Weft.Safety.progFragB` accepts: start with the
+bodies of the scalar fragment, then remove each body with a call that the check
+refuses, until no body goes. -/
+def progSet (env : Weft.Sem.Env) : List Nat := Id.run do
+  let n := env.prog.bodies.size
+  let mut bs := (List.range n).filter fun b => match env.prog.bodies[b]? with
+    | some bd => Weft.Safety.bodyFrag env.tys bd && Weft.Safety.noRegionB env b
+    | none => false
+  for _ in [0:n + 1] do
+    let next := bs.filter (Weft.Safety.bodyProgB env env.tys bs)
+    if next.length == bs.length then break
+    bs := next
+  return bs
+
+/-- The bodies of one file in the fragment of stage M5. Returns the bodies, the
+bodies that `Weft.Safety.bodyFrag` accepts (where `step_at` holds), the bodies of
+the program fragment (`Weft.Safety.progFragB`, where `stack_step` holds), and the
+bodies of the program fragment with a call. -/
+def fragOne (path : String) : IO (Nat × Nat × Nat × Nat) := do
   let text ← IO.FS.readFile path
   match Json.parseDoc text with
-  | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0)
+  | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 0, 0)
   | .ok d =>
     let n := (d.program.bodies.toList.filter (Weft.Safety.bodyFrag d.tys)).length
-    return (d.program.bodies.size, n)
+    let env : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let bs := progSet env
+    if !Weft.Safety.progFragB env d.tys bs then
+      IO.eprintln s!"{path}: error: the check refuses the set of bodies it computed"
+      return (d.program.bodies.size, n, 0, 0)
+    let hasCall (bd : Weft.IR.Body) : Bool :=
+      bd.blocks.any fun blk => (blk.term.kind matches .Call ..)
+    let calls := bs.filter fun b => (d.program.bodies[b]?.map hasCall).getD false
+    return (d.program.bodies.size, n, bs.length, calls.length)
 
 /-- The relations that the templates of `Weft.Facts.FactsOf` ask for. -/
 def coveredRels : List String :=
@@ -277,11 +301,15 @@ def main (args : List String) : IO UInt32 := do
   | "frag" :: files@(_ :: _) =>
     let mut bodies := 0
     let mut frag := 0
+    let mut prog := 0
+    let mut calls := 0
     for f in files do
-      let (n, k) ← fragOne f
+      let (n, k, p, c) ← fragOne f
+      prog := prog + p
+      calls := calls + c
       bodies := bodies + n
       frag := frag + k
-    IO.println s!"frag: {files.length} files, {bodies} bodies, {frag} in the scalar fragment"
+    IO.println s!"frag: {files.length} files, {bodies} bodies, {frag} in the scalar fragment, {prog} in the program fragment ({calls} with a call)"
     return 0
   | "factsof" :: files@(_ :: _) =>
     let mut comps := 0

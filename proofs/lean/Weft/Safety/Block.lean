@@ -112,32 +112,41 @@ def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
   | .Return | .Call .. => true
   | _ => false
 
+/-- Each normal successor of the block is a block that is not a cleanup block. A
+frame of the fragment does not unwind, so it does not come to a cleanup block. -/
+def NormalOk (bd : Body) (blk : Block) : Prop :=
+  ∀ k ∈ blk.term.kind.normalSuccs, ∃ b', bd.blocks[k]? = some b' ∧ b'.cleanup = false
+
 /-- A block of the fragment from the cell state `c0` and the init state `i0`: each
-statement is of the fragment in the states before it, and the terminator is a
-`Return`, a call of the fragment, or of the fragment. -/
+statement is of the fragment in the states before it, the terminator is a
+`Return`, a call of the fragment, or of the fragment, and no normal edge goes to a
+cleanup block. -/
 def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
   (∀ k (hk : k < blk.stmts.size), stmtFrag tys bd (c0.run (stmtsOps bd blk k))
     (i0.run (stmtsInit blk k)) blk.stmts[k].kind = true) ∧
   (blk.term.kind = .Return ∨
     callFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true ∨
-    termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true)
+    termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true) ∧
+  NormalOk bd blk
 
 /-- Body `bd` is of the fragment with the cell annotation `ca` and the init
-annotation `ia`. -/
+annotation `ia`: each block that is not a cleanup block is of the fragment. -/
 structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   cells : CellsOk bd ca
   init : InitOk bd ia
   blocks : ∀ (b : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[b]? = some blk →
-    ca[b]? = some (some c0) → ia[b]? = some (some i0) → BlockFrag tys bd c0 i0 blk
+    ca[b]? = some (some c0) → ia[b]? = some (some i0) → blk.cleanup = false →
+    BlockFrag tys bd c0 i0 blk
 
-/-- The top frame `f` is in body `bd`, at a block that the analyses reach, and the
-frame invariant holds with the states before its next statement. -/
+/-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
+not a cleanup block, and the frame invariant holds with the states before its next
+statement. -/
 structure At (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State) (f : Frame) :
     Prop where
   body : env.prog.bodies[f.body]? = some bd
   noRegion : NoRegion env f.body
   pos : ∃ (blk : Block) (c0 i0 : Cells), bd.blocks[f.block]? = some blk ∧
-    ca[f.block]? = some (some c0) ∧ ia[f.block]? = some (some i0) ∧
+    ca[f.block]? = some (some c0) ∧ ia[f.block]? = some (some i0) ∧ blk.cleanup = false ∧
     f.stmt ≤ blk.stmts.size ∧
     FrameInv tys bd s f (c0.run (stmtsOps bd blk f.stmt)) (i0.run (stmtsInit blk f.stmt))
 
@@ -153,6 +162,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     (hr : NoRegion env f.body) (blk : Block) (c0 i0 : Cells)
     (hblk : bd.blocks[f.block]? = some blk) (hc0 : ca[f.block]? = some (some c0))
     (hi0 : ia[f.block]? = some (some i0)) (b : BlockId) (hs : b ∈ blk.term.kind.succs)
+    (hbc : ∀ blk', bd.blocks[b]? = some blk' → blk'.cleanup = false)
     (hinv : FrameInv tys bd s f (c0.run (bd.blockOps blk))
       ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b))) :
     Safe (goto env b) s fun _ s' =>
@@ -169,7 +179,8 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   refine safe_mono _ s _ _ (goto_post env s f b hinv.top hr) ?_
   rintro _ s' ⟨htop, hh, hk, htl⟩
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, bd.blocks[b], t, t',
-    Array.getElem?_eq_getElem hbl, ht, ht', Nat.zero_le _, ?_⟩,
+    Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
+    Nat.zero_le _, ?_⟩,
     fun l a h => Or.inl ⟨l, h⟩, rfl, rfl⟩, foot_frames f s s' hh hk htl⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk
   exact inv_sub h1 hsub hsub'
@@ -205,9 +216,9 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
         Foot f s s' := by
-  obtain ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0, hle, hinv⟩ := hat
+  obtain ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
-  have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0
+  have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
   refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
   split
   · rename_i hk
@@ -230,14 +241,14 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       · exact Or.inl ⟨l', h'⟩
       · rw [heap_withTop] at h'; exact Or.inr h'
     refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0,
-      hpos, ?_⟩, hnc, rfl, rfl⟩, hfoot⟩
+      hcl, hpos, ?_⟩, hnc, rfl, rfl⟩, hfoot⟩
     rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
     exact h3
   · rename_i hk
     have he : f.stmt = blk.stmts.size := by omega
     have htf : termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true := by
       have hl := hnr blk hblk he
-      rcases hbf.2 with h | h | h
+      rcases hbf.2.1 with h | h | h
       · rw [h] at hl; cases hl
       · revert hl h
         cases blk.term.kind <;> simp [callFrag, Weft.IR.TermKind.leaves]
@@ -250,11 +261,14 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       rw [hed b, Body.blockOps, Body.initBlockOps, run_append, run_append,
         run_usesOnly _ _ hu, run_usesOnly _ _ hi, ← stmtsOps_all, ← stmtsInit_all]
       exact hinv
-    have hga := fun b hs => goto_at env tys bd ca ia s f hfrag hb hr blk c0 i0 hblk hc0 hi0 b hs
-      (hinv' b)
+    have hga := fun b (hs : b ∈ blk.term.kind.normalSuccs) =>
+      goto_at env tys bd ca ia s f hfrag hb hr blk c0 i0 hblk hc0 hi0 b
+        (List.mem_append_left _ hs) (fun blk' h' => by
+          obtain ⟨b', hb', hc'⟩ := hbf.2.2 b hs
+          rw [h'] at hb'; cases hb'; exact hc') (hinv' b)
     generalize htk : blk.term.kind = tk at htf hga
     cases tk with
-    | Goto b => exact hga b (by simp [TermKind.succs, TermKind.normalSuccs])
+    | Goto b => exact hga b (by simp [TermKind.normalSuccs])
     | Switch on arms other =>
       simp only [termFrag, Bool.and_eq_true, Option.isSome_iff_exists] at htf
       obtain ⟨⟨k, hk⟩, -⟩ := htf
@@ -272,11 +286,10 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       split
       · rename_i x b hf
         refine hga b ?_
-        simp only [TermKind.succs, TermKind.normalSuccs, List.mem_append, List.mem_map,
-          List.mem_cons]
-        left; left
+        simp only [TermKind.normalSuccs, List.mem_append, List.mem_map, List.mem_cons]
+        left
         exact ⟨(x, b), Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hf), rfl⟩
-      · exact hga other (by simp [TermKind.succs, TermKind.normalSuccs])
+      · exact hga other (by simp [TermKind.normalSuccs])
     | _ => simp [termFrag] at htf
 
 /-! ### The check -/
@@ -287,26 +300,35 @@ def blockFragB (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Bool :=
     stmtFrag tys bd (c0.run (stmtsOps bd blk k)) (i0.run (stmtsInit blk k)) blk.stmts[k].kind) &&
   ((blk.term.kind matches .Return) ||
     callFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind ||
-    termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind)
+    termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind) &&
+  blk.term.kind.normalSuccs.all (fun k => match bd.blocks[k]? with
+    | some b' => !b'.cleanup
+    | none => false)
 
 theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
     (h : blockFragB tys bd c0 i0 blk = true) : BlockFrag tys bd c0 i0 blk := by
   simp only [blockFragB, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
-  obtain ⟨hs, ht⟩ := h
-  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_⟩
-  rcases ht with (ht | ht) | ht
-  · left
-    revert ht
-    cases blk.term.kind <;> simp
-  · exact Or.inr (Or.inl ht)
-  · exact Or.inr (Or.inr ht)
+  obtain ⟨⟨hs, ht⟩, hn⟩ := h
+  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_⟩
+  · rcases ht with (ht | ht) | ht
+    · left
+      revert ht
+      cases blk.term.kind <;> simp
+    · exact Or.inr (Or.inl ht)
+    · exact Or.inr (Or.inr ht)
+  · intro k hk
+    have := hn k hk
+    revert this
+    cases bd.blocks[k]? with
+    | none => simp
+    | some b' => intro h; exact ⟨b', rfl, by simpa using h⟩
 
 /-- `Frag` as a check, with given annotations. -/
 def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
   cellsOkB bd ca && initOkB bd ia &&
   (List.range bd.blocks.size).all fun b =>
     match bd.blocks[b]?, ca[b]?, ia[b]? with
-    | some blk, some (some c0), some (some i0) => blockFragB tys bd c0 i0 blk
+    | some blk, some (some c0), some (some i0) => blk.cleanup || blockFragB tys bd c0 i0 blk
     | _, _, _ => true
 
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
@@ -314,9 +336,10 @@ theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd 
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hc, hi⟩, hb⟩ := h
   refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_⟩
-  intro b blk c0 i0 hblk hc0 hi0
+  intro b blk c0 i0 hblk hc0 hi0 hcl
   have := hb b (lt_of_getElem? hblk)
   rw [hblk, hc0, hi0] at this
+  simp only [hcl, Bool.false_or] at this
   exact blockFragB_sound tys bd c0 i0 blk this
 
 /-- The check of body `bd` with the annotations of the two analyses. -/

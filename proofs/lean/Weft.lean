@@ -31,3 +31,4 @@ import Weft.Safety.Return
 import Weft.Safety.Foot
 import Weft.Safety.Entry
 import Weft.Safety.Stack
+import Weft.Safety.ProgCheck
