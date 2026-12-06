@@ -42,6 +42,19 @@
 //! there (`unconsumed`). A move of a part that leaves a linear rest
 //! (`rest_linear`) does not end the value.
 //!
+//! An affine value or a `once` value of the root frame of the body (not
+//! linear, not a continuation) gets a slot too: a token, a linear value of
+//! the model with `on abort` (`proofs/effects/src/affine.rs`;
+//! `docs/plan/core-ir.md`, "W0302, W0502 and W0503 on the effects model as
+//! built"). The root block acquires each token that is live at the entry. A
+//! use of the value consumes the token, and acquires it again if the value
+//! stays live. A suspension point that can copy the frame drops each
+//! `many` token before it and acquires it again after it; a `once` token
+//! stays, so the copies share it. A drop node on an edge and a drop before
+//! a `Return` end each token that is no longer live. A variable whose
+//! token an edge cannot carry, or with a fact in another frame, has no
+//! token ([`EffMirror::tokens`]).
+//!
 //! A body that the fragment does not cover gives the reason. The verified
 //! check proves nothing about it.
 //!
@@ -98,8 +111,11 @@ pub struct EffMirror {
     /// into it.
     pub chains: Vec<Chain>,
     /// The frames of the mirror, the root first: the block and the slot of
-    /// each linear variable of the frame.
+    /// each linear variable of the frame (and of each token of the root).
     pub frames: Vec<(usize, BTreeMap<usize, usize>)>,
+    /// The slots of the tokens of the block of the body: the affine values
+    /// and the `once` values.
+    pub tokens: Vec<usize>,
 }
 
 /// The chain of mirror nodes of one fact node.
@@ -1182,6 +1198,8 @@ fn one_body(
     kept_by_stop(ix, &fs, &ups, &lives, cfg)?;
     // The blocks: the body, then a `handle` block and a body block for
     // each handled body.
+    let toks = tokens(f, ix, &fs, body, kvar);
+    let none = Tokens::default();
     let mut b = Builder::new();
     let body_block = b.reserve();
     let mut hblocks: Vec<(usize, usize)> = vec![(body_block, body_block); nf];
@@ -1204,6 +1222,7 @@ fn one_body(
             cfg,
             (&lives, &extras),
             &hblocks,
+            if fi == 0 { &toks } else { &none },
             &mut b,
         )?;
         let extra = extras.get(fi).map_or(&[][..], Vec::as_slice);
@@ -1212,7 +1231,7 @@ fn one_body(
                 if let Some(x) = first.get_mut(i) {
                     *x = m;
                 }
-                let end = built.first.get(j + 1).copied().unwrap_or(built.nodes.len());
+                let end = built.ends.get(j).copied().unwrap_or(m);
                 if let Some(c) = chains.get_mut(i) {
                     *c = Chain {
                         frame: fi,
@@ -1240,7 +1259,7 @@ fn one_body(
                         kmode,
                         lins: Vec::new(),
                     },
-                    nslots: fr.slot_of.len(),
+                    nslots: fr.slot_of.len() + toks.slot.len(),
                     nodes: built.nodes,
                 },
             );
@@ -1309,7 +1328,14 @@ fn one_body(
         .list
         .iter()
         .zip(&hblocks)
-        .map(|(fr, &(_, bb))| (bb, fr.slot_of.clone()))
+        .enumerate()
+        .map(|(fi, (fr, &(_, bb)))| {
+            let mut slots = fr.slot_of.clone();
+            if fi == 0 {
+                slots.extend(toks.slot.iter().map(|(&v, &s)| (v, s)));
+            }
+            (bb, slots)
+        })
         .collect();
     Ok(EffMirror {
         prog: b.finish(main),
@@ -1318,6 +1344,7 @@ fn one_body(
         handled,
         chains,
         frames,
+        tokens: toks.slot.values().copied().collect(),
     })
 }
 
@@ -1431,6 +1458,9 @@ struct Built {
     nodes: Vec<EffNode>,
     /// The first mirror node of each fact node of the frame.
     first: Vec<usize>,
+    /// The end (one past the last mirror node) of the chain of each fact
+    /// node of the frame.
+    ends: Vec<usize>,
 }
 
 /// The mirror nodes of frame `fi` of `fs`. `hblocks` has the `handle`
@@ -1448,12 +1478,15 @@ fn build_frame(
     cfg: &Cfg,
     (lives, extras): (&[FrameLive], &[FrameExtra]),
     hblocks: &[(usize, usize)],
+    toks: &Tokens,
     b: &mut Builder,
 ) -> Result<Built, Out> {
     let fr = fs.list.get(fi).ok_or("a frame out of range")?;
     let kvar = if fi == 0 { kvar } else { None };
-    let nslots = fr.slot_of.len();
-    let on_abort = fr.on_abort(f);
+    let nslots = fr.slot_of.len() + toks.slot.len();
+    // A token has `on abort`: the unwinder drops the value.
+    let mut on_abort = fr.on_abort(f);
+    on_abort.resize(nslots, true);
     let effs = fr.effs();
     let cap_of = |t: Tok| fr.env.iter().position(|&x| x == t);
     // The handled bodies whose `handle` is at a node of the frame.
@@ -1489,9 +1522,48 @@ fn build_frame(
         });
     }
     let mut first = Vec::with_capacity(fr.nodes.len());
-    let mut lasts: Vec<(usize, usize)> = Vec::new();
+    let mut ends = Vec::with_capacity(fr.nodes.len());
+    let mut lasts: Vec<(usize, usize, EffAnn)> = Vec::new();
+    let tok_at = |n: usize| -> Vec<Option<bool>> {
+        let mut row = vec![None; toks.slot.len()];
+        for (&v, &s) in &toks.slot {
+            if let Some(x) = row.get_mut(s.saturating_sub(fr.slot_of.len())) {
+                *x = toks.tok(ix, v, n).then_some(true);
+            }
+        }
+        row
+    };
+    // The prelude of the root: it acquires the tokens of the values that
+    // the entry gets from outside the body.
+    if let Some(&n0) = fr.nodes.first() {
+        let k0 = kstate
+            .as_ref()
+            .is_some_and(|ks| ks.first().copied().unwrap_or(false));
+        let mut ann = EffAnn {
+            env: effs.clone(),
+            lin: vec![None; nslots],
+            k: k0,
+        };
+        for (i, x) in tok_at(n0).into_iter().enumerate() {
+            if x.is_some() {
+                let s = fr.slot_of.len() + i;
+                let instr = EffInstr::Acquire {
+                    slot: s,
+                    on_abort: true,
+                };
+                let next = post(&ann, &instr, once);
+                let idx = mnodes.len();
+                mnodes.push(EffNode {
+                    instr,
+                    succ: vec![idx + 1],
+                    ann,
+                });
+                ann = next;
+            }
+        }
+    }
     for (i, &n) in fr.nodes.iter().enumerate() {
-        let lin_here: Vec<Option<bool>> = (0..nslots)
+        let mut lin_here: Vec<Option<bool>> = (0..fr.slot_of.len())
             .map(|s| {
                 live.get(i)
                     .and_then(|row| row.get(s))
@@ -1501,6 +1573,7 @@ fn build_frame(
             .zip(&on_abort)
             .map(|(l, &oa)| l.then_some(oa))
             .collect();
+        lin_here.extend(tok_at(n));
         let k_here = kstate
             .as_ref()
             .is_some_and(|ks| ks.get(i).copied().unwrap_or(false));
@@ -1520,23 +1593,59 @@ fn build_frame(
         first.push(mnodes.len());
         let mut chain: Vec<EffInstr> = Vec::new();
         let cancel = cancels.contains(&n);
-        let toks: Vec<Tok> = ups
+        let caps_up: Vec<Tok> = ups
             .get(&n)
             .map(|u| u.iter().copied().collect())
             .unwrap_or_default();
         if ev.resume && cancel {
             return Err("a resume that starts a task");
         }
+        // The tokens: the uses at the node, the copies and the new values.
+        let plans: Vec<(usize, TokPlan)> = toks
+            .slot
+            .iter()
+            .map(|(&v, &s)| (s, toks.plan(ix, v, n)))
+            .collect();
+        let mut tlive: BTreeMap<usize, bool> = BTreeMap::new();
+        for &(s, ref pl) in &plans {
+            if pl.consume {
+                chain.push(EffInstr::Consume { slot: s });
+            }
+            if pl.again {
+                chain.push(EffInstr::Acquire {
+                    slot: s,
+                    on_abort: true,
+                });
+            }
+            tlive.insert(s, pl.mid);
+        }
+        // A suspension point that can copy the frame: a token that the
+        // copy does not share (a `many` value, or a value that the checker
+        // does not count there) is consumed before it and acquired again
+        // after it. A `once` value at a `multi` node stays.
+        let unshared = |tlive: &BTreeMap<usize, bool>, m: bool| -> Vec<usize> {
+            plans
+                .iter()
+                .filter(|(s, pl)| m && !pl.shared && tlive.get(s).copied().unwrap_or(false))
+                .map(|&(s, _)| s)
+                .collect()
+        };
+        let multi_cap = cap_of(Tok::Multi).is_some();
         if ev.resume {
             if !ev.ends.is_empty() {
                 chain.push(b.call_stub(&[], &ev.ends, &on_abort, &cap_of, false)?);
             }
-            chain.push(EffInstr::Resume);
-            if toks.iter().any(|&t| cap_of(t).is_none()) {
+            copy(&mut chain, EffInstr::Resume, &unshared(&tlive, multi_cap));
+            if caps_up.iter().any(|&t| cap_of(t).is_none()) {
                 return Err("a resume that passes up an effect out of the row");
             }
-        } else if !toks.is_empty() || !ev.ends.is_empty() {
-            chain.push(b.call_stub(&toks, &ev.ends, &on_abort, &cap_of, cancel)?);
+        } else if !caps_up.is_empty() || !ev.ends.is_empty() {
+            let call = b.call_stub(&caps_up, &ev.ends, &on_abort, &cap_of, cancel)?;
+            copy(
+                &mut chain,
+                call,
+                &unshared(&tlive, caps_up.contains(&Tok::Multi)),
+            );
         }
         for &s in &ev.makes {
             let oa = on_abort.get(s).copied().ok_or("a slot out of range")?;
@@ -1544,6 +1653,15 @@ fn build_frame(
                 slot: s,
                 on_abort: oa,
             });
+        }
+        for &(s, ref pl) in &plans {
+            if pl.make {
+                chain.push(EffInstr::Acquire {
+                    slot: s,
+                    on_abort: true,
+                });
+                tlive.insert(s, true);
+            }
         }
         if let Some(&c) = children.get(&n) {
             let ch = fs.list.get(c).ok_or("a frame out of range")?;
@@ -1559,11 +1677,16 @@ fn build_frame(
                 .iter()
                 .map(|v| fr.slot_of.get(v).copied().ok_or("a slot out of range"))
                 .collect::<Result<_, _>>()?;
-            chain.push(EffInstr::Call {
-                block: wb,
-                caps,
-                moves,
-            });
+            let out = unshared(&tlive, ch.env.contains(&Tok::Multi));
+            copy(
+                &mut chain,
+                EffInstr::Call {
+                    block: wb,
+                    caps,
+                    moves,
+                },
+                &out,
+            );
         }
         let exit = fr.succ.get(i).is_none_or(Vec::is_empty);
         let returns = fr.returns.get(i).copied().unwrap_or(false);
@@ -1574,12 +1697,18 @@ fn build_frame(
         let stop =
             exit && !returns && (fi != 0 || flag(&cfg.stops, n) || !at(&cfg.all, n).is_empty());
         if exit && !stop {
+            for (&s, &l) in &tlive {
+                if l {
+                    chain.push(EffInstr::Consume { slot: s });
+                }
+            }
             chain.push(EffInstr::Return);
         }
         if chain.is_empty() || stop {
             chain.push(b.call_stub(&[], &[], &on_abort, &cap_of, false)?);
         }
         let len = chain.len();
+        let start = mnodes.len();
         for (j, instr) in chain.into_iter().enumerate() {
             let next = post(&ann, &instr, once);
             let idx = mnodes.len();
@@ -1598,17 +1727,44 @@ fn build_frame(
                 m.succ = vec![last];
             }
         } else if !exit {
-            lasts.push((mnodes.len() - 1, i));
+            lasts.push((mnodes.len() - 1, i, copy_ann(&ann)));
         }
+        ends.push(start + len);
     }
-    for (last, i) in lasts {
-        let succ: Vec<usize> = fr
-            .succ
-            .get(i)
-            .map_or(&[][..], Vec::as_slice)
-            .iter()
-            .map(|&j| first.get(j).copied().ok_or("a node out of range"))
-            .collect::<Result<_, _>>()?;
+    for (last, i, end) in lasts {
+        let mut succ: Vec<usize> = Vec::new();
+        for &j in fr.succ.get(i).map_or(&[][..], Vec::as_slice) {
+            let target = first.get(j).copied().ok_or("a node out of range")?;
+            let want = mnodes
+                .get(target)
+                .map(|m| m.ann.lin.clone())
+                .unwrap_or_default();
+            // An edge drops the tokens that the target does not have.
+            let drops: Vec<usize> = (fr.slot_of.len()..nslots)
+                .filter(|&s| {
+                    end.lin.get(s).copied().flatten().is_some()
+                        && want.get(s).copied().flatten().is_none()
+                })
+                .collect();
+            if drops.is_empty() {
+                succ.push(target);
+                continue;
+            }
+            succ.push(mnodes.len());
+            let mut ann = copy_ann(&end);
+            let k = drops.len();
+            for (d, &s) in drops.iter().enumerate() {
+                let instr = EffInstr::Consume { slot: s };
+                let next = post(&ann, &instr, once);
+                let idx = mnodes.len();
+                mnodes.push(EffNode {
+                    instr,
+                    succ: vec![if d + 1 < k { idx + 1 } else { target }],
+                    ann,
+                });
+                ann = next;
+            }
+        }
         if let Some(m) = mnodes.get_mut(last) {
             m.succ = succ;
         }
@@ -1616,7 +1772,173 @@ fn build_frame(
     Ok(Built {
         nodes: mnodes,
         first,
+        ends,
     })
+}
+
+/// The tokens of the root frame of a body: the affine values and the
+/// `once` values (not linear, not a continuation) that the body moves or
+/// that are `once` and that the body uses. A token is a linear value of
+/// the mirror with `on abort` (`proofs/effects/src/affine.rs`): a use of the
+/// value consumes it, a use that keeps the value acquires it again, a move
+/// or a run consumes it, and a drop consumes it. The token is live before
+/// a node exactly when a later node uses the value and the value is not
+/// moved there ([`Tokens::tok`]); the translation validation checks this
+/// (`weft_verified::eff_refine::spec_tok_ok`).
+#[derive(Debug, Default)]
+struct Tokens {
+    /// The slot of each variable with a token (after the linear slots).
+    slot: BTreeMap<usize, usize>,
+    /// The flows of each variable with a token.
+    flows: BTreeMap<usize, TokFlows>,
+}
+
+/// The flows of a variable with a token, on all nodes of the component.
+#[derive(Debug)]
+struct TokFlows {
+    /// `moved(v, _)`.
+    moved: Vec<bool>,
+    /// `live_out(v, _)`.
+    lout: Vec<bool>,
+    /// `once_var(v)`.
+    once: bool,
+}
+
+/// What the chain of a node does with a token.
+#[derive(Debug)]
+struct TokPlan {
+    /// The chain consumes the token first: a use, or a move of a live value.
+    consume: bool,
+    /// The chain acquires the token again after the use: the use keeps the
+    /// value, and a later node uses it.
+    again: bool,
+    /// The token is live at the suspension point of the node.
+    mid: bool,
+    /// A copy of the frame at the node shares the value: a `once` value at
+    /// a `multi` node that no local handler spares.
+    shared: bool,
+    /// The chain acquires the token for the new value of the node.
+    make: bool,
+}
+
+impl Tokens {
+    /// The token of `v` is live before node `n`: `uses(v, n)` or
+    /// `live_out(v, n)` with no new value at `n`, and not `moved(v, n)`.
+    fn tok(&self, ix: &Index, v: usize, n: usize) -> bool {
+        let Some(fl) = self.flows.get(&v) else {
+            return false;
+        };
+        let uses = at(&ix.uses, n).contains(&v);
+        let rb = at(&ix.rebound, n).contains(&v);
+        (uses || (flag(&fl.lout, n) && !rb)) && !flag(&fl.moved, n)
+    }
+
+    /// What the chain of node `n` does with the token of `v`.
+    fn plan(&self, ix: &Index, v: usize, n: usize) -> TokPlan {
+        let tok = self.tok(ix, v, n);
+        let (lout, once) = self
+            .flows
+            .get(&v)
+            .map_or((false, false), |fl| (flag(&fl.lout, n), fl.once));
+        let uses = at(&ix.uses, n).contains(&v);
+        let moves = at(&ix.moved, n).contains(&v);
+        let rb = at(&ix.rebound, n).contains(&v);
+        let spared = at(&ix.spared, n).contains(&v);
+        let consume = uses || (moves && tok);
+        let again = consume && !moves && !rb && lout && tok;
+        let mid = if consume { again } else { tok };
+        TokPlan {
+            consume,
+            again,
+            mid,
+            shared: once && flag(&ix.multi, n) && !spared,
+            make: rb && !moves && lout && !mid,
+        }
+    }
+}
+
+/// The tokens of the root frame of the body ([`Tokens`]).
+///
+/// A variable with a fact at a node of a handled body of the island has no
+/// token. Neither has a variable whose token an edge of the root frame
+/// cannot carry: an edge can drop a token (the target does not need the
+/// value), but it cannot make one.
+fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>) -> Tokens {
+    let Some(root) = fs.list.first() else {
+        return Tokens::default();
+    };
+    let mut cand: BTreeSet<usize> = BTreeSet::new();
+    let mut out: BTreeSet<usize> = BTreeSet::new();
+    for (&n, &fi) in &fs.of {
+        if fi != 0 {
+            out.extend(at(&ix.rebound, n));
+            out.extend(at(&ix.moved, n));
+            out.extend(at(&ix.uses, n));
+            continue;
+        }
+        cand.extend(at(&ix.moved, n));
+        for &v in at(&ix.uses, n) {
+            if f.vars.get(v).is_some_and(|i| i.once || i.immovable) {
+                cand.insert(v);
+            }
+        }
+    }
+    cand.retain(|v| {
+        !out.contains(v)
+            && Some(*v) != kvar
+            && !body.own.contains(v)
+            && f.vars
+                .get(*v)
+                .is_some_and(|i| !i.linear && i.kind != VarKind::Continuation)
+    });
+    if cand.is_empty() {
+        return Tokens::default();
+    }
+    let n = f.nodes.len();
+    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut pred: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for &(a, b) in &f.cfg_edge {
+        if let (Some(x), true) = (succ.get_mut(a.index()), b.index() < n) {
+            x.push(b.index());
+        }
+        if let (Some(x), true) = (pred.get_mut(b.index()), a.index() < n) {
+            x.push(a.index());
+        }
+    }
+    let mask = |rows: &[Vec<usize>], v: usize| -> Vec<bool> {
+        (0..n).map(|p| at(rows, p).contains(&v)).collect()
+    };
+    let mut toks = Tokens::default();
+    for &v in &cand {
+        let kill = mask(&ix.rebound, v);
+        let moved = weft_verified::dataflow::propagate(&succ, &mask(&ix.moved, v), &kill);
+        let lout = weft_verified::dataflow::propagate(&pred, &mask(&ix.uses, v), &kill);
+        let once = f.vars.get(v).is_some_and(|i| i.once || i.immovable);
+        toks.flows.insert(v, TokFlows { moved, lout, once });
+    }
+    // An edge of the root frame can drop a token, but not make one.
+    let mut bad: BTreeSet<usize> = BTreeSet::new();
+    for (i, &p) in root.nodes.iter().enumerate() {
+        for &j in root.succ.get(i).map_or(&[][..], Vec::as_slice) {
+            let Some(&q) = root.nodes.get(j) else {
+                continue;
+            };
+            for &v in &cand {
+                let pl = toks.plan(ix, v, p);
+                if toks.tok(ix, v, q) && !(pl.mid || pl.make) {
+                    bad.insert(v);
+                }
+            }
+        }
+    }
+    for v in &bad {
+        toks.flows.remove(v);
+    }
+    let base = root.slot_of.len();
+    for (k, &v) in toks.flows.keys().enumerate() {
+        toks.slot.insert(v, base + k);
+    }
+    toks
 }
 
 /// The values that move into a task at node `p` (`spawned_at`).
@@ -1693,6 +2015,27 @@ fn events(
         resume,
         ends,
         makes,
+    }
+}
+
+/// Pushes `instr`, a suspension point that can copy the frame, with the
+/// tokens in the slots `out` consumed before it and acquired again after
+/// it: the copy does not share these values.
+fn copy(chain: &mut Vec<EffInstr>, instr: EffInstr, out: &[usize]) {
+    chain.extend(out.iter().map(|&s| EffInstr::Consume { slot: s }));
+    chain.push(instr);
+    chain.extend(out.iter().map(|&s| EffInstr::Acquire {
+        slot: s,
+        on_abort: true,
+    }));
+}
+
+/// A copy of the state `a`.
+fn copy_ann(a: &EffAnn) -> EffAnn {
+    EffAnn {
+        env: a.env.clone(),
+        lin: a.lin.clone(),
+        k: a.k,
     }
 }
 

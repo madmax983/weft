@@ -45,8 +45,10 @@
 //!   these nodes directly on the facts. If one is there, each body is
 //!   outside ([`EFF_REST_FAILS`]). `weft_verified::eff_refine::flow_wf`
 //!   checks the precondition of the two checks first ([`FLOW_WF_FAILS`]).
-//!   The mirror has no affine values and no closure values, and it does
-//!   not compute `live_out`. So it does not decide W0302, W0502 and W0503.
+//!   The mirror has a token for most affine values and `once` values
+//!   (`thm_glue_tokens` of `proofs/link`: W0302, W0502 and W0503 of these
+//!   values on the model). The other values (linear values, values with
+//!   no slot, the second and third rules of W0503) have no token.
 //!   `weft_verified::eff_refine::eff_moves` checks `use_after_move` (W0302,
 //!   W0501, W0502) and `live_across_multi` (W0503) directly on the facts
 //!   at each node of the body ([`EFF_MOVES_FAILS`]); `eff_rest` checks

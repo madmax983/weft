@@ -5,9 +5,9 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 | Crate | Content | Status |
 | --- | --- | --- |
 | `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses), B1m (a set of groups for each reference) and gap 4 (modular soundness of a callee body) and wildcard places (a down-closed set of groups, rule 4 for the own argument) proved (347 verified). See `borrowing/README.md`. |
-| `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved, with the mode `Fail` (no continuation, W0504) (182 verified). See `effects/README.md`. |
+| `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved, with the mode `Fail` (no continuation, W0504), and affine values and `once` values as tokens (`affine_safety`) (188 verified). See `effects/README.md`. |
 | `lean/` | Track M (ADR 0018): the core IR, its machine and the proof of M-SAFE (an accepted program reaches no UB) in Lean 4. | M0 to M3 (the project and its checks, the IR and its rules, the machine with its differential test, the spec in Lean with a proved evaluator). See `lean/README.md`. |
-| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference, rule R-LATE of a resume after the end of its clause, the translation validation of the borrowing mirror and of the effects mirror). | Proved (1244 verified). See `link/README.md` for the gaps. |
+| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference, rule R-LATE of a resume after the end of its clause, the translation validation of the borrowing mirror and of the effects mirror, W0302, W0502 and W0503 of the tokens on the effects model). | Proved (1266 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
 with the Datalog spec: the checker and the spec run on the same facts. So agreement
@@ -24,11 +24,15 @@ passes `eff_check` and `eff_refines` holds the linear values and the continuatio
 of the facts on which the checker computes W0601, W0602 and W0501, so these facts have
 no such error in the body (`thm_glue_effects`). Both certificates also check the nodes
 that are in no mirror body directly on the facts (`ir_rest`, `eff_rest`). The effects
-mirror has no affine values and no closure values, and it does not compute `live_out`.
-So the effects certificate checks W0302, W0502 and W0503 (and W0501 for each variable)
-directly on the facts at the nodes of the body (`eff_refine::eff_moves`,
-`thm_eff_moves_sound`): for these codes it is a check of the spec rules, not a proof on
-the model. The instructions of the borrowing mirror against the IR are not validated.
+mirror has a token (a linear value of the model with `on abort`) for most affine values
+and `once` values, and the validation checks the tokens against `uses`, `moved` and
+`live_out` of the facts (`eff_refine::spec_tok_ok`). So W0302 and W0502 of a value with
+a token, and W0503 (first rule) of a `once` value with a token, are proved on the model
+(`link/src/affine_link.rs`, `thm_glue_tokens`; `effects/src/affine.rs`). The effects
+certificate also checks W0302, W0502 and W0503 (and W0501 for each variable) directly
+on the facts at the nodes of the body (`eff_refine::eff_moves`, `thm_eff_moves_sound`):
+for the values with no token it is a check of the spec rules, not a proof on the
+model. The instructions of the borrowing mirror against the IR are not validated.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
 embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). `bound_before_use` and `no_gen_kill` hold on each corpus function with no
@@ -36,7 +40,7 @@ expected error (the lints of `hypotheses.rs`), but no proof shows them. See
 `link/README.md`.
 
 The exec core that the checker runs is in `crates/weft-verified`. It is verified too
-(610 verified). See `crates/weft-verified/README.md` for the parts that the checker and
+(625 verified). See `crates/weft-verified/README.md` for the parts that the checker and
 the interpreter use.
 
 Run all proofs:
