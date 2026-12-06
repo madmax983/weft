@@ -671,7 +671,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 4863, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 4893, "only {} mirrors checked", refined.0);
     for (what, n) in LOST.iter().zip(&lost) {
         assert_eq!(
             n.0, n.1,
@@ -734,13 +734,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2574, "only {inside} components in the fragment");
+    assert!(inside >= 2582, "only {inside} components in the fragment");
     assert!(
-        islands >= 2269,
+        islands >= 2291,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2358,
+        with_refs >= 2364,
         "only {with_refs} components with references"
     );
 }

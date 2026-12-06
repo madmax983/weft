@@ -2140,6 +2140,29 @@ pub enum Noted {
     /// A run outside a handler ([`note_pending_escape`]), and true if the
     /// perform is in a copy of the fact generator ([`in_copy`]).
     Escape(HandlerId, bool),
+    /// A `resume` of a captured continuation ([`note_kont`]), with the
+    /// construct. Its reason is [`KONT_CAPTURED`].
+    Kont(KontSrc),
+}
+
+/// The construct of a note of [`KONT_CAPTURED`] ([`note_kont`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KontSrc {
+    /// A `Resume` with no resume point in this body.
+    Resume(BodyId),
+    /// A run of this closure, which has a `Kont` capture.
+    Run(weft_ir::ClosureId),
+}
+
+/// Notes [`KONT_CAPTURED`] for construct `src`, as [`note_pending`] does.
+/// The log of a [`NoteLog`] keeps the construct
+/// (`crate::factgen::components_split` reads it: rule R-LATE).
+pub fn note_kont(src: KontSrc) {
+    log_note(Noted::Kont(src));
+    restore_pending(crate::factgen::Unsupported {
+        group: crate::irbuild::scope::Group::D,
+        reason: KONT_CAPTURED.to_string(),
+    });
 }
 
 /// The notes of a [`NoteLog`]: each note with the entry body of the emit
@@ -2455,10 +2478,7 @@ pub fn note_kont_pending(p: &Program, body: BodyId) {
     if covered {
         return;
     }
-    note_pending(crate::factgen::Unsupported {
-        group: crate::irbuild::scope::Group::D,
-        reason: KONT_CAPTURED.to_string(),
-    });
+    note_kont(KontSrc::Resume(body));
 }
 
 /// The constructs of [`note_pending`] since the last call, which clears

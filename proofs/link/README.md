@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 42 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1155 verified, 0 errors
+check-copies: 44 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1172 verified, 0 errors
 ```
 
 The count is from track P stage P4 part 3, third step (2026-12-04). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1155. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -709,6 +709,7 @@ of that operation. Each model step is the model function itself.
 | `resume_linked` | `resume` | A success is the model step `step_resume`, and the records stay related. If the model state is `err_resume_used`, the exec resume fails and does not change the record. Before a drop, the exec succeeds exactly when the model allows the resume. After a drop, the exec resume fails. |
 | `return_linked` | `drop_now` at a clause return | The step is `step_return`, and the records stay related. The exec aborts when the model sends the captured frames to the unwinder; for a `once` continuation, exactly then. |
 | `end_linked` | `end` after a drop | The model record does not change. The exec record is `Dropped`, and the records stay related. |
+| `exit_linked` | `exit_clause` at a clause return (`drop_now`, then `end`) | The step is `step_return`, as for `return_linked`, and the records stay related. The exec record is `Dropped` after it, so each later exec resume fails (rule R-LATE). |
 | `unwind_drop_linked` | `drop_now` in the unwinder | If the model drops (`holds_fresh`), the exec aborts and the step is `step_unwind_drop`. Else the records stay related. |
 | `acquire_linked` | `Linear::new` | `do_acquire` adds a model resource. The new exec record and that resource satisfy `lin_rel`. The interpreter gives the `on abort` flag of the type. |
 | `consume_linked` | `consume` | A success is the model step `step_consume`. If the model state is `err_consumed_twice`, the exec consume fails and does not change the record. |
@@ -1015,13 +1016,34 @@ value to go on with); the model gives the operational part.
 | `ex_unwind_once` | The unwinder runs `on abort` once (`step_unwind_abort`). A duplicated pending frame then finds a dead value (`err_unwind_dead`), and the exec unwind does not run `on abort` again. |
 | `ex_unwind_no_on_abort` | Vacuity guard for E3: the unwinder finds a live value with no `on abort` (`err_no_on_abort`). The exec unwind fails and does not change the record. |
 
+## R-LATE. A `resume` after the end of its clause (`src/late_link.rs`)
+
+`crates/weft-verified/src/kont_late.rs` has `late_quiet`, the decision of rule R-LATE of
+the glue (`weft_sema::factgen::late`; `docs/plan/core-ir.md` 6, "Rule R-LATE as built"):
+each block on each path of the clause body from the block of the make of a closure with a
+`Kont` capture has a quiet terminator. Its postcondition: a true result gives
+`spec_late_ok`.
+
+| Item | Statement |
+| --- | --- |
+| `lemma_path_reach` | Each block of a run of the clause body from the start (a path along the successors) is in `spec_reach`. |
+| `thm_late_path_quiet` | With `spec_late_ok`, each block of such a run is quiet: no code runs between the make and the exit of the clause frame. |
+| `late_resume_linked` | A resume of a `Dropped` record fails with `AlreadyDropped` and does not change the record. |
+| `thm_late_run` | For the result true of `late_quiet`: each block of each run of the clause from the make is quiet, and after `exit_clause` a resume of the continuation fails. |
+
+Limits: the quiet flags and the successors come from the glue, which is not verified. That
+a quiet terminator runs no code and does not wait is an argument about the interpreter.
+The effects model has no closure that holds a continuation, so no model step stands for
+the failed resume: the run stops there, and the weak facts of the `resume` node have more
+paths than the run.
+
 ## Mutation tests
 
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 140 mutations make
-`verify.sh` fail. For 63 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 144 mutations make
+`verify.sh` fail. For 64 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1177,6 +1199,10 @@ that postcondition.
 | j5 | L4 spec and exec: a `fail` perform needs no `on abort` (`v_perform_ok`, `instr_ok`). | yes | `eff_link.rs` (`lemma_instr`) |
 | j6 | L4 embedding: a `fail` operation of the mirror is a `once` operation of the model (`mode_of`). | yes | `eff_link.rs` |
 | j7 | L4 spec and exec: the multi rule counts only a `once` continuation, not a `fail` one (`v_all_many`, `all_many`). | yes | `eff_link.rs` |
+| cr1 | R-LATE exec: `late_quiet` does not check the flag of a seen block. | no | `weft-verified kont_late.rs` |
+| cr2 | Lifecycle exec: `exit_clause` does not end a record that it does not drop. | no | `weft-verified lifecycle.rs` |
+| cr3 | R-LATE spec: `spec_reach` has no step along an edge, so `spec_late_ok` asks only for the start block. | yes | `late_link.rs` |
+| cr4 | R-LATE exec: `late_quiet` does not check that the seen blocks are closed under the successors. | no | `weft-verified kont_late.rs` |
 
 ## What stays only tested
 

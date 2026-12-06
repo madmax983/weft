@@ -747,10 +747,7 @@ pub fn closure_sigma(
             // not model its `resume`, so the program is in scope only if
             // the `ir` pipeline rejects it.
             weft_ir::CaptureMode::Kont => {
-                super::clause::note_pending(crate::factgen::Unsupported {
-                    group: crate::irbuild::scope::Group::D,
-                    reason: super::clause::KONT_CAPTURED.to_string(),
-                });
+                super::clause::note_kont(super::clause::KontSrc::Run(c));
                 s.captures.push(Vec::new());
                 s.cap_helds.push(Vec::new());
                 s.cap_deeps.push(Vec::new());
@@ -849,10 +846,7 @@ pub fn made_sigma(
     deep.dedup();
     for (k, cap) in decl.captures.iter().enumerate() {
         if cap.mode == weft_ir::CaptureMode::Kont {
-            super::clause::note_pending(crate::factgen::Unsupported {
-                group: crate::irbuild::scope::Group::D,
-                reason: super::clause::KONT_CAPTURED.to_string(),
-            });
+            super::clause::note_kont(super::clause::KontSrc::Run(c));
             s.captures.push(Vec::new());
             s.cap_helds.push(Vec::new());
             s.cap_deeps.push(Vec::new());

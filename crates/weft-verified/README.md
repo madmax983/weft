@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 541 verified, 0 errors
+verification results:: 553 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515. The translation validation of the borrowing mirror (`ir_refine`) adds 26, to 541.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515. Rule R-LATE adds `kont_late` (11) and `Continuation::exit_clause`, to 527. The translation validation of the borrowing mirror (`ir_refine`) adds 26, to 553.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -168,6 +168,7 @@ The interpreter uses these state machines at run time.
 | `Continuation::new` | The state is `Fresh`. |
 | `Continuation::resume` | The resume succeeds only if the state is `Fresh`, or `Resumed` for a `multi` continuation. A second resume of a `once` continuation fails with `AlreadyResumed`. A resume after a drop fails with `AlreadyDropped`. A failure does not change the state. |
 | `Continuation::drop_now` | The drop aborts only a `Fresh` continuation. Otherwise it does not change the state. The mode does not change. |
+| `Continuation::exit_clause` | The exit of a clause frame: `drop_now`, then `end` if the drop does not abort. It aborts exactly for a `Fresh` record, and the state is `Dropped` after it. The interpreter makes the same two calls at a clause return and at an unwind of a clause frame. |
 | `Continuation::fork_multi` | The new record is equal to the original (state and mode). The original does not change. |
 | `Linear::new` | The state is `Live`. The record keeps the `on abort` flag of the type. |
 | `Linear::consume` | The consume succeeds only for a `Live` value. A failure (`NotLive`) does not change the record. |
@@ -302,6 +303,14 @@ Two readings of the spec are in the mirror, not in the proofs:
 
 The code that makes the mirror from `FnFacts` (`weft-check/src/flows.rs`) is
 not verified.
+
+## `kont_late`: rule R-LATE
+
+`late_quiet` decides rule R-LATE of `weft_sema::factgen::late` on a mirror of a clause
+body (the quiet flag and the successors of each block): each block on each path from the
+block of the make of a closure that captures the continuation has a quiet terminator.
+Postcondition: a true result gives `spec_late_ok` (the soundness direction; a false result
+keeps the body out of the proofs). `proofs/link/src/late_link.rs` uses it.
 
 ## `w0301`: the gen sets of W0301
 
