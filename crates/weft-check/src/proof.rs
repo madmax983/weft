@@ -56,6 +56,24 @@
 //!   body. For W0302, W0502 and W0503 this is a check of the spec rules
 //!   on the facts, not a proof on the model.
 //!
+//! Three checks of `weft_verified::glue` remove inputs that the theorems
+//! took from glue code that is not verified:
+//!
+//! - the gen sets: `glue::gens_exact` compares the gen sets of the checker
+//!   in the W0301 facts with the rule `invalidated_at` of the spec on the
+//!   input relations ([`GENS_FAIL`]);
+//! - the cover: `glue::ir_cover` and `glue::eff_cover` compute the nodes in
+//!   a body from the maps of the bodies, so each node is in a map or is
+//!   checked by `ir_rest` (`eff_rest`);
+//! - the prune step: `glue::ir_same_verdict` and `glue::eff_same_verdict`
+//!   compare the errors of the spec, for each variable, on the facts before
+//!   and after the prune step ([`PRUNE_W0301`], [`PRUNE_EFFECTS`]).
+//!
+//! With them, `thm_glue_w0301_pruned` and `thm_glue_effects_pruned` of
+//! `proofs/link` (`glue_link.rs`) apply: when each body of a component is
+//! proved, the facts that the checker reports on have no W0301, W0302,
+//! W0501, W0502, W0503, W0601 or W0602 error of the spec.
+//!
 //! A body is proved when both certificates hold.
 //!
 //! The certificates cost a second build of the IR and of the facts, so they
@@ -68,8 +86,9 @@ use weft_syntax::ast::Span;
 use weft_syntax::diag::{Code, Diagnostic};
 use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::eff_refine::{eff_moves, eff_refines, eff_rest, flow_wf, moves_multi};
+use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use weft_verified::ir_embed::{accepts, embed_errors};
-use weft_verified::ir_refine::{ir_rest, refines};
+use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
@@ -102,7 +121,36 @@ pub const EFF_MOVES_FAILS: &str =
 pub const FLOW_WF_FAILS: &str = "the facts mirror of the flow analyses has an index out of range";
 
 use crate::driver::Checked;
-use crate::rules::{invalidated_at, try_check, Report};
+use crate::rules::{gen_index, invalidated_at, try_check, Report};
+
+/// The reason of the bodies of a component whose gen sets of W0301 are not
+/// the rule `invalidated_at` of the spec on the input relations
+/// (`glue::gens_exact`).
+pub const GENS_FAIL: &str =
+    "the gen sets of the checker are not the rule invalidated_at of the spec";
+
+/// The reason of the bodies of a component whose facts have a W0301 error
+/// of the spec for other variables after the prune step
+/// (`glue::ir_same_verdict`).
+pub const PRUNE_W0301: &str =
+    "the W0301 verdict of the spec differs before and after the prune step";
+
+/// The reason of the bodies of a component whose facts mirror has an
+/// effects error of the spec for other variables after the prune step
+/// (`glue::eff_same_verdict`).
+pub const PRUNE_EFFECTS: &str =
+    "the effects verdict of the spec differs before and after the prune step";
+
+/// Checks that the gen sets of `graph` are the rule `invalidated_at` of the
+/// spec on the input relations of `f` (`glue::gens_exact`, verified).
+fn gens_ok(f: &FnFacts, graph: &FactGraph) -> Result<(), Unproved> {
+    let w = gen_index(f).map_err(|e| Unproved::Outside(e.to_string()))?;
+    if gens_exact(&w, graph) {
+        Ok(())
+    } else {
+        Err(Unproved::Outside(GENS_FAIL.into()))
+    }
+}
 
 /// The facts mirror of the flow analyses of the facts `f`: the facts on
 /// which the checker computes W0601, W0602 and W0501, and on which the
@@ -513,8 +561,8 @@ fn one(
         Ok(full) => full,
         Err(e) => return whole(c, i, n, Unproved::Outside(e.to_string())),
     };
-    let borrowing = fit(borrowing(&prog.program, comp, &full, r, n), n);
-    let effects = fit(effects(prog, comp, &full, r, &c.diags, n), n);
+    let borrowing = fit(borrowing(&prog.program, comp, facts, &full, r, n), n);
+    let effects = fit(effects(prog, comp, facts, &full, r, &c.diags, n), n);
     let bodies = borrowing
         .into_iter()
         .zip(effects)
@@ -523,12 +571,13 @@ fn one(
     fn_proof(c, i, bodies)
 }
 
-/// The borrowing certificate of each body of component `comp`. `full` is
-/// the report of the checker on the facts of the component, and `r` the
-/// report on the pruned facts.
+/// The borrowing certificate of each body of component `comp`. `pruned`
+/// is the facts after the prune step, `full` is the report of the checker
+/// on the facts of the component, and `r` the report on the pruned facts.
 fn borrowing(
     prog: &weft_ir::Program,
     comp: &weft_sema::factgen::Component,
+    pruned: &FnFacts,
     full: &Report,
     r: &Report,
     n: usize,
@@ -552,17 +601,37 @@ fn borrowing(
     };
     let rejected = !r.violations.error.is_empty();
     let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
-    // The nodes in a body. The other nodes have no mirror node, but they
-    // can run: they must have no W0301 error on the facts.
-    let mut cover = vec![false; comp.facts.nodes.len()];
-    for p in ms.iter().flat_map(|m| &m.nodes) {
-        if let Some(x) = cover.get_mut(p.index()) {
-            *x = true;
-        }
+    // The gen sets of the checker must be the rule `invalidated_at` of the
+    // spec on the input relations (`glue::gens_exact`, verified).
+    if let Err(u) = gens_ok(&comp.facts, &graph) {
+        return all(u);
     }
+    // The facts after the prune step, with their own gen sets. They must
+    // have a W0301 error of the spec for the same variables as the facts
+    // before it (`glue::ir_same_verdict`, verified).
+    let after = match invalidated_at(pruned) {
+        Ok(g) => weft_sema::factgen::embed::fact_graph(pruned, &g),
+        Err(e) => return all(Unproved::Outside(e.to_string())),
+    };
+    if let Err(u) = gens_ok(pruned, &after) {
+        return all(u);
+    }
+    if !ir_same_verdict(&graph, &after) {
+        return all(Unproved::Disagreement(PRUNE_W0301.into()));
+    }
+    // The map of each body. A node is in a body when the map of a body has
+    // a mirror node for it (`glue::ir_cover`, verified). The other nodes
+    // have no mirror node, but they can run: they must have no W0301 error
+    // on the facts.
+    let maps: Vec<_> = ms
+        .iter()
+        .map(|one| weft_sema::factgen::embed::refinement(&graph, one))
+        .collect();
+    let cover = ir_cover(graph.nodes.len(), &maps);
     let rest = ir_rest(&graph, &cover);
     ms.iter()
-        .map(|one| {
+        .zip(&maps)
+        .map(|(one, map)| {
             let m = one
                 .mirror
                 .as_ref()
@@ -572,11 +641,7 @@ fn borrowing(
                 format!("the embedding check fails: {errs:?}")
             } else if !accepts(m) {
                 "the facts of the mirror have a use of an invalid reference".to_string()
-            } else if !refines(
-                &graph,
-                m,
-                &weft_sema::factgen::embed::refinement(&graph, one),
-            ) {
+            } else if !refines(&graph, m, map) {
                 // Translation validation: the mirror must say at least what
                 // the facts of the checker say (`ir_refine::refines`). Else
                 // the glue lost a fact, and the mirror is no proof.
@@ -595,9 +660,9 @@ fn borrowing(
         .collect()
 }
 
-/// The effects certificate of each body of component `comp`. `full` is the
-/// report of the checker on the facts of the component, and `r` the report
-/// on the pruned facts.
+/// The effects certificate of each body of component `comp`. `pruned` is
+/// the facts after the prune step, `full` is the report of the checker on
+/// the facts of the component, and `r` the report on the pruned facts.
 ///
 /// A body whose mirror fails the check is "rejected" only if the checker
 /// finds an effects error at a node of the body, and also on the pruned
@@ -605,6 +670,7 @@ fn borrowing(
 fn effects(
     prog: &weft_sema::irbuild::Built,
     comp: &weft_sema::factgen::Component,
+    pruned: &FnFacts,
     full: &Report,
     r: &Report,
     diags: &[Diagnostic],
@@ -623,19 +689,46 @@ fn effects(
     if !flow_wf(&flows) {
         return vec![Err(Unproved::Outside(FLOW_WF_FAILS.into())); n];
     }
+    // The facts mirror after the prune step must have the same errors of
+    // the spec, for the same variables (`glue::eff_same_verdict`, verified).
+    let after = crate::flows::mirror(pruned);
+    if !flow_wf(&after) {
+        return vec![Err(Unproved::Outside(FLOW_WF_FAILS.into())); n];
+    }
+    if !eff_same_verdict(&flows, &after) {
+        return vec![Err(Unproved::Disagreement(PRUNE_EFFECTS.into())); n];
+    }
+    // The map of each body with a mirror. A node is in a body when the map
+    // of a body has a chain for it (`glue::eff_cover`, verified). A body
+    // with no map is not proved, and its nodes are in a body too: they are
+    // the job of its own certificate. The other nodes have no mirror node,
+    // but they can run in a body: they must have no effects error on the
+    // facts.
+    let mut maps = Vec::new();
+    let mut map_of: Vec<Option<usize>> = Vec::with_capacity(ms.len());
+    for m in &ms {
+        let map = m.mirror.as_ref().ok().and_then(|mirror| {
+            weft_sema::factgen::eff_embed::eff_refinement(&comp.facts, &m.nodes, mirror)
+        });
+        map_of.push(map.map(|x| {
+            maps.push(x);
+            maps.len() - 1
+        }));
+    }
     // The pairs of `use_after_move` and `live_across_multi` of the facts.
     let mm = moves_multi(&flows);
-    // The nodes in a body. The other nodes have no mirror node, but they
-    // can run in a body: they must have no effects error on the facts.
-    let mut cover = vec![false; comp.facts.nodes.len()];
-    for p in ms.iter().flat_map(|m| &m.nodes) {
-        if let Some(x) = cover.get_mut(p.index()) {
-            *x = true;
+    let mut cover = eff_cover(comp.facts.nodes.len(), &maps);
+    for (m, _) in ms.iter().zip(&map_of).filter(|(_, k)| k.is_none()) {
+        for p in &m.nodes {
+            if let Some(x) = cover.get_mut(p.index()) {
+                *x = true;
+            }
         }
     }
     let rest = eff_rest(&flows, &mm, &cover);
     ms.iter()
-        .map(|m| {
+        .zip(&map_of)
+        .map(|(m, k)| {
             let mirror = m
                 .mirror
                 .as_ref()
@@ -646,9 +739,9 @@ fn effects(
                 // values and the continuation state of the facts of the
                 // checker (`eff_refine::eff_refines`). Else the glue lost a
                 // fact, and the mirror is no proof of the facts.
-                let Some(map) =
-                    weft_sema::factgen::eff_embed::eff_refinement(&comp.facts, &m.nodes, mirror)
-                        .filter(|map| eff_refines(&flows, &mirror.prog, map))
+                let Some(map) = k
+                    .and_then(|k| maps.get(k))
+                    .filter(|map| eff_refines(&flows, &mirror.prog, map))
                 else {
                     return Err(Unproved::Outside(EFF_REFINE_FAILS.into()));
                 };
@@ -658,7 +751,7 @@ fn effects(
                 // W0302, W0502 and W0503 on the facts at the nodes of the
                 // body. The checker computes them with the same verified
                 // analyses, so a failure is an error of the checker here.
-                if !eff_moves(&flows, &mm, &map) {
+                if !eff_moves(&flows, &mm, map) {
                     let text = EFF_MOVES_FAILS.to_string();
                     return Err(if here && rejects {
                         Unproved::Rejected(text)
