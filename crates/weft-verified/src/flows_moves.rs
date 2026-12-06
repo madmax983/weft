@@ -211,6 +211,8 @@ pub fn reached_uses(
     let mut tgtm = falses(n);
     let mut back = falses(n);
     let mut fwd = falses(n);
+    // No evidence: `reach_targets` does not use this work space.
+    let mut no_lab: Vec<usize> = Vec::new();
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut searches: usize = 0;
     let mut region: usize = 0;
@@ -315,7 +317,7 @@ pub fn reached_uses(
                     assert(pv[p] == pl@[p]@);
                 }
             }
-            let (hits, size) = reach_targets(
+            let (hits, size, _) = reach_targets(
                 sl,
                 pl,
                 grow,
@@ -327,6 +329,8 @@ pub fn reached_uses(
                 &mut tgtm,
                 &mut back,
                 &mut fwd,
+                false,
+                &mut no_lab,
             );
             proof {
                 assert(crate::flows::spec_mask(sl@.len() as int, grow@) == gen);

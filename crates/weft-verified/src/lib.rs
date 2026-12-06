@@ -32,5 +32,6 @@ pub mod summary_check;
 pub mod task_conflict;
 pub mod tasks;
 pub mod w0301;
+pub mod w0301_search;
 pub mod widen;
 pub mod window;
