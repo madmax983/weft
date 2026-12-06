@@ -53,7 +53,7 @@ proofs/lean/.lake/build/bin/weftir mutate "$out"/*.json
 proofs/lean/.lake/build/bin/weftir typed "$out"/*.json > "$out/typed.log" 2> "$out/typed.err" || true
 tail -1 "$out/typed.log"
 sed -n 's#^.*/\([^/]*\.json\): body \(b[0-9]*\): .*#\1: body \2#p' "$out/typed.err" | sort -u > "$out/typed.got"
-grep -v '^#' "$(dirname "$0")/typed-known.txt" | sed 's/ *#.*//' | sed '/^$/d' | sort -u > "$out/typed.want"
+{ grep -v '^#' "$(dirname "$0")/typed-known.txt" || true; } | sed 's/ *#.*//' | sed '/^$/d' | sort -u > "$out/typed.want"
 if ! diff -u "$out/typed.want" "$out/typed.got"; then
     echo "error: the typing failures differ from tools/typed-known.txt (- known, + found)" >&2
     cat "$out/typed.err" >&2

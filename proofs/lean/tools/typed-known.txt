@@ -1,9 +1,3 @@
 # Known failures of the value typing (`weftir typed`), one body for each line:
 # FILE.json: body bN   # issue. The file name is the corpus path with `/` as `_`.
-# Issue #251: the value of a `sim.run` block is not `()` (a linear value leaks).
-crates_weft-interp_tests_programs_sim_workers.wf.json: body b2
-crates_weft-interp_tests_programs_sim_workers.wf.json: body b8
-crates_weft-interp_tests_programs_sim_workers.wf.json: body b16
-crates_weft-interp_tests_programs_sim_workers.wf.json: body b25
-crates_weft-interp_tests_programs_sim_workers.wf.json: body b30
-tests_programs_61_task_paths.wf.json: body b52
+# None now: the fix of issue #251 (the value of a `sim.run` block) removed the last ones.
