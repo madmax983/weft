@@ -32,6 +32,7 @@ import Weft.Safety.Rv
 import Weft.Safety.Uses
 import Weft.Safety.RvMove
 import Weft.Safety.RefStmt
+import Weft.Safety.RefWrite
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return

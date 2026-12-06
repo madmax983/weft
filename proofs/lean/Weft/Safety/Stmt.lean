@@ -7,7 +7,7 @@ an assignment of an rvalue of the fragment to a whole scalar local of the same k
 statement has no UB and keeps the frame invariant, with the cell state moved by the
 cell ops of the statement and the init state moved by its init ops.
 -/
-import Weft.Safety.RefStmt
+import Weft.Safety.RefWrite
 
 namespace Weft.Safety
 
@@ -23,8 +23,8 @@ def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : B
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Assign p rv =>
-    p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
-      assignOk tys bd i p.local rv
+    (p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
+      assignOk tys bd i p.local rv) || derefAssignOk tys bd c i p rv
   | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l
   | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) && freeOf (targets tys bd) i l
   | .Print ops => ops.toList.all (showOk tys bd i)
@@ -102,15 +102,19 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         (i.run st.initOps) := by
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
-    have hp' : proj = #[] := by simpa using hp
-    subst hp'
-    have hc : c.run (bd.stmtOps (.Assign ⟨l, #[]⟩ rv)) = c :=
+    have hc : c.run (bd.stmtOps (.Assign ⟨l, proj⟩ rv)) = c :=
       run_usesOnly c _ (usesOnly_append (usesOnly_rvalue rv) (usesOnly_place _))
     rw [hc]
-    exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm)
-      (fun _ _ h => ⟨f.cells, h.1⟩)
+    simp only [stmtFrag, Bool.or_eq_true] at hst
+    rcases hst with hst | hst
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hst
+      obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
+      have hp' : proj = #[] := by simpa using hp
+      subst hp'
+      exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm)
+        (fun _ _ h => ⟨f.cells, h.1⟩)
+    · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst)
+        (fun _ _ h => ⟨f.cells, h.1⟩)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
     exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst.1 hst.2)

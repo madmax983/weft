@@ -77,11 +77,14 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     Safe (execStmt env bd st) s fun _ s' => Foot f s s' := by
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
-    have hp' : proj = #[] := by simpa using hp
-    subst hp'
-    exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm) (fun _ _ h => h.2)
+    simp only [stmtFrag, Bool.or_eq_true] at hst
+    rcases hst with hst | hst
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hst
+      obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
+      have hp' : proj = #[] := by simpa using hp
+      subst hp'
+      exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm) (fun _ _ h => h.2)
+    · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst) (fun _ _ h => h.2)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
     have hl : l < f.cells.size := hinv.fsz ▸ hst.1
@@ -118,11 +121,16 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     Safe (execStmt env bd st) s fun _ s' => ∀ g, TopIs s' g → NewCells f g s := by
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
-    have hp' : proj = #[] := by simpa using hp
-    subst hp'
-    refine safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm) ?_
+    simp only [stmtFrag, Bool.or_eq_true] at hst
+    refine safe_mono _ s (fun _ s' => FrameInv tys bd s' f c
+      (i.run (StmtKind.initOps (.Assign ⟨l, proj⟩ rv))) ∧ Foot f s s') _ ?_ ?_
+    · rcases hst with hst | hst
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at hst
+        obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
+        have hp' : proj = #[] := by simpa using hp
+        subst hp'
+        exact assign_any env htys hinv l rv hcl hsz hm
+      · exact deref_assign_step env htys hinv _ rv hst
     rintro _ _ ⟨h, _⟩ g hg
     have : g = f := topIs_unique hg h.top
     subst this

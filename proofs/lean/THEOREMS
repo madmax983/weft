@@ -114,3 +114,9 @@ Weft.Safety.ref_assign_step
 Weft.Safety.readOperand_deref
 Weft.Safety.refArg_safe
 Weft.Safety.refArgB_sound
+Weft.Safety.valOk_uniq_unique
+Weft.Safety.valOk_set
+Weft.Safety.keeps_valOk
+Weft.Safety.data_get
+Weft.Safety.deref_assign_step
+Weft.Safety.inv_keep

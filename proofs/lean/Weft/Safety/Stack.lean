@@ -15,36 +15,6 @@ open Weft.Sem Weft.IR
 def Disj (x y : SFrame) : Prop :=
   ∀ (l₁ l₂ : LocalId) (a : Addr), x.cellOf l₁ = some a → y.cellOf l₂ = some a → False
 
-/-- The frame invariant holds in a new state where each cell of the frame and of the
-frames below keeps its value or its scalar shape (`Keeps`). -/
-theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
-    (h : FrameInv tys bd s f c i) (ht : TopIs s' f)
-    (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
-      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
-    (hks : s'.kept.size ≤ s'.heap.size) (htl : s'.frames.tail = s.frames.tail)
-    (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
-      Keeps s s' b) :
-    FrameInv tys bd s' f c i := by
-  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz⟩
-  · intro l a ha
-    obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
-    exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_flat (hh l a ha).1 hv hf⟩
-  · intro l hl hn
-    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl hn
-    obtain ⟨v', hv', hvk'⟩ := keeps_valOk (hh l a ha).1 hv hvk
-    exact ⟨a, v', k, ha, hv', hk, hvk'⟩
-  · intro l hl hr
-    obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    have hvr : ∃ b, v = .ref ⟨b, []⟩ := by
-      obtain ⟨_, b, _, _, hvb, _⟩ := hra; exact ⟨b, hvb⟩
-    obtain ⟨b0, hb0⟩ := hvr
-    refine ⟨a, v, ha, by rw [keeps_ref (hh l a ha).1 (hb0 ▸ hv)]; exact hv,
-      refAt_frame hra htl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
-    · intro b _ _ _ ⟨w, hw, l', hl'⟩
-      exact hout w hw l' b hl'
-    · intro x _ b _ hxb _
-      exact (hh x b hxb).1
-
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/

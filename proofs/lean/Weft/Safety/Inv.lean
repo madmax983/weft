@@ -94,61 +94,210 @@ theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = som
   · exact h'
   · rw [Array.getElem?_eq_none h'] at h; cases h
 
-/-- A scalar shape: a value of it has no parts. -/
-def VTy.scalar : VTy → Bool
+mutual
+/-- A shape whose values have this shape only: scalars, tuples and structs of them
+(no enum: an enum shape does not fix its variant list). -/
+def VTy.uniq : VTy → Bool
   | .int | .bool | .unit | .str | .dur => true
-  | _ => false
+  | .tuple ks | .strct _ ks => uniqs ks
+  | .enm _ _ => false
+def uniqs : List VTy → Bool
+  | [] => true
+  | k :: ks => k.uniq && uniqs ks
+end
 
-/-- A value of a scalar shape has that shape only. -/
-theorem valOk_scalar_unique {k k' : VTy} {w : Val} (hs : k.scalar = true) (h : ValOk k w)
-    (h' : ValOk k' w) : k' = k := by
-  cases k with
-  | int => obtain ⟨_, rfl⟩ := valOk_int.mp h; cases k' <;> first | rfl | exact h'.elim
-  | bool => obtain ⟨_, rfl⟩ := valOk_bool.mp h; cases k' <;> first | rfl | exact h'.elim
-  | unit => rw [valOk_unit.mp h] at h'; cases k' <;> first | rfl | exact h'.elim
-  | str => obtain ⟨_, rfl⟩ := valOk_str.mp h; cases k' <;> first | rfl | exact h'.elim
-  | dur => obtain ⟨_, rfl⟩ := valOk_dur.mp h; cases k' <;> first | rfl | exact h'.elim
-  | _ => simp [VTy.scalar] at hs
+mutual
+theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk k w →
+    ValOk k' w → k' = k
+  | .int, k', w, _, h, h' => by
+    obtain ⟨_, rfl⟩ := valOk_int.mp h; cases k' <;> first | rfl | exact h'.elim
+  | .bool, k', w, _, h, h' => by
+    obtain ⟨_, rfl⟩ := valOk_bool.mp h; cases k' <;> first | rfl | exact h'.elim
+  | .unit, k', w, _, h, h' => by
+    rw [valOk_unit.mp h] at h'; cases k' <;> first | rfl | exact h'.elim
+  | .str, k', w, _, h, h' => by
+    obtain ⟨_, rfl⟩ := valOk_str.mp h; cases k' <;> first | rfl | exact h'.elim
+  | .dur, k', w, _, h, h' => by
+    obtain ⟨_, rfl⟩ := valOk_dur.mp h; cases k' <;> first | rfl | exact h'.elim
+  | .tuple ks, k', w, hu, h, h' => by
+    cases w with
+    | tuple vs =>
+      cases k' with
+      | tuple ks' =>
+        have := valOks_uniq_unique ks ks' vs hu h h'
+        rw [this]
+      | _ => exact h'.elim
+    | _ => exact h.elim
+  | .strct a ks, k', w, hu, h, h' => by
+    cases w with
+    | strct a' vs l =>
+      cases k' with
+      | strct b ks' =>
+        obtain ⟨_, ha, hv⟩ := h
+        obtain ⟨_, hb, hv'⟩ := h'
+        have := valOks_uniq_unique ks ks' vs hu hv hv'
+        rw [this, ← hb, ha]
+      | _ => exact h'.elim
+    | _ => exact h.elim
+  | .enm _ _, _, _, hu, _, _ => by simp [VTy.uniq] at hu
+theorem valOks_uniq_unique : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
+    ValOks ks vs → ValOks ks' vs → ks' = ks
+  | [], ks', vs, _, h, h' => by
+    cases vs with
+    | nil => cases ks' with
+      | nil => rfl
+      | cons => exact h'.elim
+    | cons => exact h.elim
+  | k :: ks, ks', vs, hu, h, h' => by
+    cases vs with
+    | nil => exact h.elim
+    | cons v vs =>
+      cases ks' with
+      | nil => exact h'.elim
+      | cons k' ks' =>
+        simp only [uniqs, Bool.and_eq_true] at hu
+        rw [valOk_uniq_unique k k' v hu.1 h.1 h'.1, valOks_uniq_unique ks ks' vs hu.2 h.2 h'.2]
+end
 
-/-- Cell `b` from `s` to `s'`: it keeps its value, or it keeps a value of one scalar
-shape (a write through a reference). -/
+theorem uniqs_get : ∀ (ks : List VTy) (j : Nat) (k : VTy), uniqs ks = true → ks[j]? = some k →
+    k.uniq = true
+  | [], _, _, _, h => by simp at h
+  | k0 :: ks, 0, k, hu, h => by
+    simp only [uniqs, Bool.and_eq_true] at hu
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    exact h ▸ hu.1
+  | _ :: ks, j + 1, k, hu, h => by
+    simp only [uniqs, Bool.and_eq_true] at hu
+    simp only [List.getElem?_cons_succ] at h
+    exact uniqs_get ks j k hu.2 h
+
+theorem valOks_getv : ∀ (ks : List VTy) (vs : List Val) (j : Nat) (v : Val), ValOks ks vs →
+    vs[j]? = some v → ∃ k, ks[j]? = some k ∧ ValOk k v
+  | [], [], _, _, _, h => by simp at h
+  | k :: ks, v0 :: vs, 0, v, h, hv => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hv
+    exact ⟨k, rfl, hv ▸ h.1⟩
+  | _ :: ks, _ :: vs, j + 1, v, h, hv => by
+    simp only [List.getElem?_cons_succ] at hv ⊢
+    exact valOks_getv ks vs j v h.2 hv
+  | [], _ :: _, _, _, h, _ => h.elim
+  | _ :: _, [], _, _, h, _ => h.elim
+
+theorem valOks_set : ∀ (ks : List VTy) (vs : List Val) (j : Nat) (k : VTy) (x : Val),
+    ValOks ks vs → ks[j]? = some k → ValOk k x → ValOks ks (vs.set j x)
+  | [], [], _, _, _, _, hk, _ => by simp at hk
+  | k0 :: ks, v0 :: vs, 0, k, x, h, hk, hx => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hk
+    subst hk
+    exact ⟨hx, h.2⟩
+  | _ :: ks, _ :: vs, j + 1, k, x, h, hk, hx => by
+    simp only [List.getElem?_cons_succ] at hk
+    exact ⟨h.1, valOks_set ks vs j k x h.2 hk hx⟩
+  | [], _ :: _, _, _, _, h, _, _ => h.elim
+  | _ :: _, [], _, _, _, h, _, _ => h.elim
+
+theorem valOks_length : ∀ (ks : List VTy) (vs : List Val), ValOks ks vs → ks.length = vs.length
+  | [], [], _ => rfl
+  | _ :: ks, _ :: vs, h => by simp [valOks_length ks vs h.2]
+  | [], _ :: _, h => h.elim
+  | _ :: _, [], h => h.elim
+
+/-- A write at a path of a value of a unique shape `k0`, of a value of the shape of
+the old part, keeps the shape `k0`. -/
+theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.uniq = true →
+    ValOk k0 w → w.get? p = some x → ValOk kf x → ValOk kf v →
+    ∃ w', w.set? p v = some w' ∧ ValOk k0 w'
+  | [], k0, w, x, v, kf, hu, hw, hx, hxk, hv => by
+    simp only [Val.get?, Option.some.injEq] at hx
+    subst hx
+    have e := valOk_uniq_unique k0 kf w hu hw hxk
+    subst e
+    exact ⟨v, rfl, hv⟩
+  | j :: p, k0, w, x, v, kf, hu, hw, hx, hxk, hv => by
+    cases k0 with
+    | tuple ks =>
+      cases w with
+      | tuple vs =>
+        simp only [Val.get?, Val.part?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+        obtain ⟨y, hy, hyx⟩ := hx
+        obtain ⟨ky, hky, hyk⟩ := valOks_getv ks vs j y hw hy
+        obtain ⟨y', hy', hyk'⟩ := valOk_set p ky y x v kf (uniqs_get ks j ky hu hky) hyk hyx hxk hv
+        obtain ⟨hj, hyj⟩ := List.getElem?_eq_some_iff.mp hy
+        refine ⟨.tuple (vs.set j y'), ?_, valOks_set ks vs j ky y' hw hky hyk'⟩
+        simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
+      | _ => exact hw.elim
+    | strct a ks =>
+      cases w with
+      | strct a' vs l =>
+        obtain ⟨hl, ha, hvs⟩ := hw
+        simp only [Val.get?, Val.part?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+        obtain ⟨y, hy, hyx⟩ := hx
+        obtain ⟨ky, hky, hyk⟩ := valOks_getv ks vs j y hvs hy
+        obtain ⟨y', hy', hyk'⟩ := valOk_set p ky y x v kf (uniqs_get ks j ky hu hky) hyk hyx hxk hv
+        obtain ⟨hj, hyj⟩ := List.getElem?_eq_some_iff.mp hy
+        refine ⟨.strct a' (vs.set j y') l, ?_, hl, ha, valOks_set ks vs j ky y' hvs hky hyk'⟩
+        simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
+      | _ => exact hw.elim
+    | enm _ _ => simp [VTy.uniq] at hu
+    | int => obtain ⟨_, rfl⟩ := valOk_int.mp hw; simp [Val.get?, Val.part?] at hx
+    | bool => obtain ⟨_, rfl⟩ := valOk_bool.mp hw; simp [Val.get?, Val.part?] at hx
+    | unit => rw [valOk_unit.mp hw] at hx; simp [Val.get?, Val.part?] at hx
+    | str => obtain ⟨_, rfl⟩ := valOk_str.mp hw; simp [Val.get?, Val.part?] at hx
+    | dur => obtain ⟨_, rfl⟩ := valOk_dur.mp hw; simp [Val.get?, Val.part?] at hx
+
+/-- A part of a value of depth `n` has depth `n`. -/
+theorem data_get : ∀ (p : List Nat) (n : Nat) (v x : Val), Data n v → v.get? p = some x →
+    Data n x
+  | [], n, v, x, h, hx => by
+    simp only [Val.get?, Option.some.injEq] at hx; exact hx ▸ h
+  | j :: p, n, v, x, h, hx => by
+    simp only [Val.get?, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+    obtain ⟨y, hy, hyx⟩ := hx
+    refine data_get p n y x ?_ hyx
+    cases n with
+    | zero => cases v <;> simp_all [Data, Val.part?]
+    | succ m =>
+      have hmem : ∀ vs : List Val, vs[j]? = some y → y ∈ vs := fun vs h =>
+        List.mem_of_getElem? h
+      cases v with
+      | tuple vs => exact data_mono m (m + 1) y (h y (hmem vs hy)) (Nat.le_succ m)
+      | strct a vs l =>
+        cases l with
+        | none => exact data_mono m (m + 1) y (h y (hmem vs hy)) (Nat.le_succ m)
+        | some _ => exact h.elim
+      | enm a k vs => exact data_mono m (m + 1) y (h y (hmem vs hy)) (Nat.le_succ m)
+      | _ => simp_all [Data, Val.part?]
+
+/-- Cell `b` from `s` to `s'`: it keeps its value, or it keeps a value of one unique
+flat shape (a write through a reference). -/
 def Keeps (s s' : State) (b : Addr) : Prop :=
   s'.heap[b]? = s.heap[b]? ∨
-    ∃ (k : VTy) (w w' : Val), k.scalar = true ∧ s.heap[b]? = some (some w) ∧
-      s'.heap[b]? = some (some w') ∧ ValOk k w ∧ ValOk k w'
+    ∃ (k : VTy) (w w' : Val), (k.uniq = true ∧ k.depth ≤ flatDepth) ∧
+      s.heap[b]? = some (some w) ∧ s'.heap[b]? = some (some w') ∧ ValOk k w ∧ ValOk k w'
 
 theorem keeps_refl (s : State) (b : Addr) : Keeps s s b := Or.inl rfl
 
 theorem keeps_of_eq {s s' : State} {b : Addr} (h : s'.heap[b]? = s.heap[b]?) : Keeps s s' b :=
   Or.inl h
 
-/-- A cell that keeps its value or its scalar shape keeps each shape of its value. -/
+/-- A cell that keeps its value or its shape keeps each shape of its value. -/
 theorem keeps_valOk {s s' : State} {b : Addr} {k : VTy} {w : Val} (h : Keeps s s' b)
     (hw : s.heap[b]? = some (some w)) (hk : ValOk k w) :
     ∃ w', s'.heap[b]? = some (some w') ∧ ValOk k w' := by
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
   · exact ⟨w, by rw [h]; exact hw, hk⟩
   · rw [hw] at h0; cases h0
-    have e := valOk_scalar_unique hs hk0 hk
+    have e := valOk_uniq_unique k0 k w hs.1 hk0 hk
     subst e
     exact ⟨w1, h1, hk1⟩
 
-theorem flat_of_scalar {k : VTy} {w : Val} (hs : k.scalar = true) (h : ValOk k w) : Flat w := by
-  cases k with
-  | int => obtain ⟨_, rfl⟩ := valOk_int.mp h; simp [Flat, Data]
-  | bool => obtain ⟨_, rfl⟩ := valOk_bool.mp h; simp [Flat, Data]
-  | unit => rw [valOk_unit.mp h]; simp [Flat, Data]
-  | str => obtain ⟨_, rfl⟩ := valOk_str.mp h; simp [Flat, Data]
-  | dur => obtain ⟨_, rfl⟩ := valOk_dur.mp h; simp [Flat, Data]
-  | _ => simp [VTy.scalar] at hs
-
-/-- A cell that keeps its value or its scalar shape keeps a flat value. -/
+/-- A cell that keeps its value or its shape keeps a flat value. -/
 theorem keeps_flat {s s' : State} {b : Addr} {w : Val} (h : Keeps s s' b)
     (hw : s.heap[b]? = some (some w)) (hf : Flat w) :
     ∃ w', s'.heap[b]? = some (some w') ∧ Flat w' := by
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
   · exact ⟨w, by rw [h]; exact hw, hf⟩
-  · exact ⟨w1, h1, flat_of_scalar hs hk1⟩
+  · exact ⟨w1, h1, flat_of_valOk hk1 hs.2⟩
 
 /-- A cell with a reference value keeps its value. -/
 theorem keeps_ref {s s' : State} {b : Addr} {p : Ptr} (h : Keeps s s' b)
@@ -156,7 +305,7 @@ theorem keeps_ref {s s' : State} {b : Addr} {p : Ptr} (h : Keeps s s' b)
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
   · exact h
   · rw [hw] at h0; cases h0
-    cases k0 <;> first | exact hk0.elim | simp [VTy.scalar] at hs
+    cases k0 <;> exact hk0.elim
 
 theorem keeps_trans {s s1 s2 : State} {b : Addr} (h1 : Keeps s s1 b) (h2 : Keeps s1 s2 b) :
     Keeps s s2 b := by
@@ -167,7 +316,7 @@ theorem keeps_trans {s s1 s2 : State} {b : Addr} (h1 : Keeps s s1 b) (h2 : Keeps
   · rcases h2 with h2 | ⟨k', w', w2, hs', h0', hw2, hk', hk2⟩
     · exact Or.inr ⟨k, w, w1, hs, h0, by rw [h2]; exact hw1, hk, hk1⟩
     · rw [hw1] at h0'; cases h0'
-      have e := valOk_scalar_unique hs hk1 hk'
+      have e := valOk_uniq_unique k k' w1 hs.1 hk1 hk'
       subst e
       exact Or.inr ⟨k', w, w2, hs, h0, hw2, hk, hk2⟩
 
@@ -729,5 +878,35 @@ theorem assign_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
     run_evalPlace_local s' f l a 99999 hinv.top (plain_of_inv hinv ha),
     run_load s' a old ho, run_dropVal_flat old s' hflat, run_store_cell s' a old v ho]
   exact ⟨store_inv hinv l a ha k hk v hv hsz, foot_trans hfoot (foot_storeCell f s' l a v ha)⟩
+
+/-- The frame invariant holds in a new state where each cell of the frame and of the
+frames below keeps its value or its shape (`Keeps`). -/
+theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) (ht : TopIs s' f)
+    (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hks : s'.kept.size ≤ s'.heap.size) (htl : s'.frames.tail = s.frames.tail)
+    (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
+      Keeps s s' b) :
+    FrameInv tys bd s' f c i := by
+  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz⟩
+  · intro l a ha
+    obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
+    exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_flat (hh l a ha).1 hv hf⟩
+  · intro l hl hn
+    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl hn
+    obtain ⟨v', hv', hvk'⟩ := keeps_valOk (hh l a ha).1 hv hvk
+    exact ⟨a, v', k, ha, hv', hk, hvk'⟩
+  · intro l hl hr
+    obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
+    have hvr : ∃ b, v = .ref ⟨b, []⟩ := by
+      obtain ⟨_, b, _, _, hvb, _⟩ := hra; exact ⟨b, hvb⟩
+    obtain ⟨b0, hb0⟩ := hvr
+    refine ⟨a, v, ha, by rw [keeps_ref (hh l a ha).1 (hb0 ▸ hv)]; exact hv,
+      refAt_frame hra htl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
+    · intro b _ _ _ ⟨w, hw, l', hl'⟩
+      exact hout w hw l' b hl'
+    · intro x _ b _ hxb _
+      exact (hh x b hxb).1
 
 end Weft.Safety

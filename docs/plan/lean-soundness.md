@@ -335,9 +335,16 @@ the scalar fragment, 219 in the program fragment (24 with a call).
   only as a shape-keeping write (`Keeps`): it keeps its value, or it keeps a scalar
   value of one shape. A cell with a reference value is not a scalar, so it keeps its
   value. `inv_keep` and `chain_keep` take `Keeps` in place of the same value.
-- **Not in part 3.** Writes of aggregate values through references (an enum shape
-  does not fix the variant list), writes to parts of a target, references into
-  fields and into `Vec`, reference results.
+- **Not in part 3.** Writes to targets with an enum shape (an enum shape does not fix
+  the variant list), references into fields and into `Vec`, reference results.
+
+As built (M6 part 3): `Keeps` and the check take a unique shape (`VTy.uniq`: scalars,
+and tuples and structs of unique shapes) in place of a scalar shape, so a write to a
+field of a struct target, `(*r).1 = v`, is in the fragment (`valOk_set`: a write of a
+part keeps the shape of the whole value). `Weft/Safety/RefWrite.lean`
+(`deref_assign_step`); `inv_keep` moved to `Inv.lean`. Mutations m6e, m6f. Counts: 291
+bodies in the scalar fragment, 222 in the program fragment. The corpus writes through
+references mostly to structs with a `Vec` field; those wait for references into `Vec`.
 
 ### 4.5 Keeping the two models in step
 
