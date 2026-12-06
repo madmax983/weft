@@ -6,6 +6,7 @@
 //!
 //! Verify with `verus crates/weft-verified/src/lib.rs --crate-type=lib`.
 
+pub mod copies;
 pub mod dataflow;
 pub mod eff_embed;
 pub mod eff_escape;

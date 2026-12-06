@@ -328,7 +328,7 @@ pub fn ex_graph(gen: bool, used: bool) -> (f: FactGraph)
 
 /// The end of the scope of `a` at node 0 invalidates `r` by the free rule
 /// of the spec.
-proof fn lemma_ex_invalidated(w: WFacts)
+pub proof fn lemma_ex_invalidated(w: WFacts)
     requires
         w.places@.len() == 1,
         w.points_into@ == seq![(0usize, 0usize)],
