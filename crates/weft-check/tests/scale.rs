@@ -353,6 +353,49 @@ fn long_lived_references_check_in_linear_work() {
     }
 }
 
+/// `n` references into one place and `n` mutations of the place: the
+/// mutations before the uses, after the uses, and in a loop with the uses.
+fn one_place(n: usize) -> Vec<(&'static str, String, usize)> {
+    let mut refs = String::new();
+    let mut uses = String::new();
+    for i in 0..n {
+        let _ = writeln!(refs, "    let r{i} = &v[0]");
+        let _ = writeln!(uses, "    print(r{i})");
+    }
+    let pushes = "    v.push(1)\n".repeat(n);
+    let head = "fn big(v: &Vec<u32>) / mut(v) {\n";
+    vec![
+        ("pushes, uses", format!("{head}{refs}{pushes}{uses}}}\n"), n),
+        ("uses, pushes", format!("{head}{refs}{uses}{pushes}}}\n"), 0),
+        (
+            "loop",
+            format!("{head}{refs}    loop {{\n{uses}{pushes}    }}\n}}\n"),
+            n,
+        ),
+    ]
+}
+
+/// The references into one place share their gen list ([`one_place`]). Each
+/// mutation is a witness for each reference, so a gen list for each
+/// reference costs `n` times `n`. With one list for the place, the work stays
+/// linear.
+#[test]
+fn references_into_one_place_share_their_gen_list() {
+    let n = 1000;
+    for (name, src, errors) in one_place(n) {
+        let c = check_source("one.wf", &src, Options::default());
+        let facts = &c.analysis.bodies[0].facts;
+        let (r, work) = check_counted(facts);
+        assert_eq!(r.violations.error.len(), errors, "{name}");
+        let nodes = facts.nodes.len() as u64;
+        assert!(
+            work.gen_nodes <= 3 * nodes,
+            "{name}: {nodes} nodes, {work:?}"
+        );
+        assert!(work.part_nodes <= 3 * nodes, "{name}: {work:?}");
+    }
+}
+
 /// The loop cases of [`long_lived`] with the facts of the `ir` pipeline and
 /// the groups A and B on (the preview of stage F10a): the analysis of the
 /// loop widens at its head, the facts have one node for each statement, and

@@ -13373,6 +13373,21 @@ Counts, after the merge of the tokens of the effects mirror: weft-verified 747 v
 (was 689; `w0301_search` 52, `first_labels` 6), link 1412 (was 1348; `search_link` 6).
 Mutations `ws1` to `ws7`, each caught (`ws6` only by the link; 205 in all).
 
+The gen lists of the references into one place (review of PR #259). With `n` references
+into one place and `n` mutations of it, each reference read all `n` witnesses of the place
+(`gen_list`) and found its gen set again by its `n` gen nodes (`var_reach`). That is
+`n * n` work, where the search before was linear. A release probe with `n = 4000` gave
+0.39 s for `check_counted`, against 0.04 s before. Now the cache keeps the gen nodes of each
+entry for a reference with no `writes_via`, with the index of their gen set and a floor of
+their ranks (`keep_gens`, `spec_gens_ok`, `lemma_gens_grow`). The next such reference uses
+them. `var_reach` finds the gen set before the test of the floor, so a reference with
+no hit also keeps its set. The counter `Work::gen_nodes` counts the witnesses that make
+the gen lists and the gen nodes that find their sets. The test
+`references_into_one_place_share_their_gen_list` in `tests/scale.rs` requires it to be at
+most three times the nodes (`n = 1000`: 2 000 000 before, for 19 001 nodes). Counts:
+weft-verified 749, link 1414. Mutations `ws8` to `ws10` (the cache for a reference with
+`writes_via`, and the wrong gen set), each caught (208 in all).
+
 What stays open:
 
 - **The row form** (as above), **the hints** (they change only the work), **the
