@@ -63,32 +63,84 @@ theorem entryOkB_sound (env : Env) (b : BodyId) (cb : Body) (hb : env.prog.bodie
     rw [hblk] at hen
     simpa using hen
 
-/-- `ArgsTyped` as a check. -/
-def argsTypedB (tys : Tys) (bd cb : Body) (i : Cells) : List Operand → List LocalId → Bool
-  | [], [] => true
-  | o :: os, l :: ls =>
-    (match opKind tys bd i o, kindOf tys cb l with
-      | some k, some k' => k == k'
-      | _, _ => false) && argsTypedB tys bd cb i os ls
-  | _, _ => false
+/-- A copy or a move of a whole reference local `r` with a value, not in `prot`, for a
+reference parameter `l` of the same target shape: the local `r`. -/
+def refArgOf (tys : Tys) (bd cb : Body) (i : Cells) (prot : List LocalId) (o : Operand)
+    (l : LocalId) : Option LocalId :=
+  match o with
+  | .Copy ⟨r, p⟩ | .Move ⟨r, p⟩ =>
+    if p.isEmpty && i.has r && !prot.contains r && (refKindOf tys bd r).isSome &&
+        refKindOf tys bd r == refKindOf tys cb l then some r else none
+  | _ => none
 
-theorem argsTypedB_sound (tys : Tys) (bd cb : Body) (i : Cells) (os : List Operand)
-    (ls : List LocalId) (h : argsTypedB tys bd cb i os ls = true) : ArgsTyped tys bd cb i os ls := by
-  induction os generalizing ls with
-  | nil => cases ls with
-    | nil => trivial
-    | cons => simp [argsTypedB] at h
-  | cons o os ih => cases ls with
-    | nil => simp [argsTypedB] at h
-    | cons l ls =>
-      simp only [argsTypedB, Bool.and_eq_true] at h
-      refine ⟨?_, ih ls h.2⟩
-      have h1 := h.1
-      revert h1
-      generalize opKind tys bd i o = a
-      generalize kindOf tys cb l = b
-      rcases a with _ | a <;> rcases b with _ | b <;> simp
-      exact fun e => e.symm
+theorem refArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List LocalId}
+    {o : Operand} {l r : LocalId} (h : refArgOf tys bd cb i prot o l = some r) :
+    ∃ k : VTy, (o = .Copy ⟨r, #[]⟩ ∨ o = .Move ⟨r, #[]⟩) ∧ i.has r = true ∧ r ∉ prot ∧
+      refKindOf tys bd r = some k ∧ refKindOf tys cb l = some k := by
+  have key : ∀ (r' : LocalId) (p : Array Proj),
+      (if p.isEmpty && i.has r' && !prot.contains r' && (refKindOf tys bd r').isSome &&
+        refKindOf tys bd r' == refKindOf tys cb l then some r' else none) = some r →
+      r' = r ∧ p = #[] ∧ ∃ k : VTy, i.has r = true ∧ r ∉ prot ∧
+        refKindOf tys bd r = some k ∧ refKindOf tys cb l = some k := by
+    intro r' p hc
+    split at hc
+    · rename_i hc'
+      cases hc
+      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hc'
+      obtain ⟨⟨⟨⟨hp, hr⟩, hnp⟩, hs⟩, he⟩ := hc'
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hs
+      refine ⟨rfl, by simpa using hp, k, hr, ?_, hk, by rw [← he, hk]⟩
+      simpa using hnp
+    · cases hc
+  cases o with
+  | Copy p =>
+    obtain ⟨r', p⟩ := p
+    obtain ⟨rfl, rfl, k, h1, h2, h3, h4⟩ := key r' p h
+    exact ⟨k, Or.inl rfl, h1, h2, h3, h4⟩
+  | Move p =>
+    obtain ⟨r', p⟩ := p
+    obtain ⟨rfl, rfl, k, h1, h2, h3, h4⟩ := key r' p h
+    exact ⟨k, Or.inr rfl, h1, h2, h3, h4⟩
+  | Const _ => simp [refArgOf] at h
+
+/-- `ArgsTyped` as a check. -/
+def argsTypedB (tys : Tys) (bd cb : Body) :
+    List LocalId → Cells → List Operand → List LocalId → Bool
+  | _, _, [], [] => true
+  | prot, i, o :: os, l :: ls =>
+    ((match opKindM tys bd i o, kindOf tys cb l with
+      | some k, some k' => k == k'
+      | _, _ => false) && o.moved.all (fun y => !prot.contains y) &&
+        argsTypedB tys bd cb prot (i.run o.initOps) os ls) ||
+    (match refArgOf tys bd cb i prot o l with
+     | some r => argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
+     | none => false)
+  | _, _, _, _ => false
+
+theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
+    ∀ (os : List Operand) (ls prot : List LocalId) (i : Cells),
+    argsTypedB tys bd cb prot i os ls = true → ArgsTyped tys bd cb prot i os ls
+  | [], [], _, _, _ => trivial
+  | [], _ :: _, _, _, h => by simp [argsTypedB] at h
+  | _ :: _, [], _, _, h => by simp [argsTypedB] at h
+  | o :: os, l :: ls, prot, i, h => by
+    simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with ⟨⟨h1, hm⟩, h2⟩ | h
+    · refine Or.inl ⟨?_, ?_, argsTypedB_sound tys bd cb os ls prot _ h2⟩
+      · revert h1
+        generalize opKindM tys bd i o = a
+        generalize kindOf tys cb l = b
+        rcases a with _ | a <;> rcases b with _ | b <;> simp
+        first | exact fun e => e.symm | exact fun e => ⟨a, rfl, e ▸ rfl⟩
+      · intro y hy
+        have := List.all_eq_true.mp hm y hy
+        simpa using this
+    · split at h
+      · rename_i r hr
+        obtain ⟨k, ho, hi, hp, hk, hl⟩ := refArgOf_sound hr
+        exact Or.inr ⟨r, k, ho, hi, hp, hk, hl,
+          argsTypedB_sound tys bd cb os ls _ _ h⟩
+      · cases h
 
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
@@ -101,7 +153,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
       | some cb_id => match env.prog.bodies[cb_id]? with
         | some cb =>
           n.isSome && decide (dest.proj = #[]) && bs.contains cb_id && entryOkB env cb_id cb &&
-            argsTypedB tys bd cb i args.toList cb.params.toList &&
+            argsTypedB tys bd cb [] i args.toList cb.params.toList &&
             (match kindOf tys cb cb.ret with
               | some kr => kindOf tys bd dest.local == some kr
               | none => false)
@@ -116,7 +168,7 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
     (h : callB env tys bs bd i (.Call (.Fn fn ty) args dest caps n u) = true) :
     ∃ d cb_id cb nn kr, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
       d.body = some cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
-      ArgsTyped tys bd cb i args.toList cb.params.toList ∧
+      ArgsTyped tys bd cb [] i args.toList cb.params.toList ∧
       kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr := by
   simp only [callB] at h
   split at h
@@ -131,7 +183,7 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
             Option.isSome_iff_exists] at h
           obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩ := h
           exact ⟨d, cb_id, cb, nn, kr, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
-            argsTypedB_sound tys bd cb _ _ _ ha, hkr, hd'⟩
+            argsTypedB_sound tys bd cb _ _ _ _ ha, hkr, hd'⟩
         · simp at h
       · simp at h
     · simp at h

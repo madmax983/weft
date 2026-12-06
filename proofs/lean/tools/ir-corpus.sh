@@ -10,8 +10,11 @@
 # load (a syntax error, a module with no file) has no JSON form; the script
 # counts it and goes on. Needs cargo and lake.
 #
-# Usage: proofs/lean/tools/ir-corpus.sh   (from any directory)
+# Usage: proofs/lean/tools/ir-corpus.sh [--why]   (from any directory)
+# With `--why`, it also prints why the bodies of the accepted programs are out of
+# the scalar fragment (`weftir why`).
 set -euo pipefail
+why="${1:-}"
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 cargo build -q -p weft-cli
@@ -49,11 +52,12 @@ proofs/lean/.lake/build/bin/weftir mutate "$out"/*.json
 # The value typing (stage M4, `Weft.IR.Typed`): each body passes, and each mutant
 # with a wrong local type fails. A known failure is a line of `typed-known.txt`
 # (FILE: body bN) with its issue. A known failure that passes is an error too: the
-# fix must remove its line.
+# fix must remove its line. With no file, there is no known failure.
 proofs/lean/.lake/build/bin/weftir typed "$out"/*.json > "$out/typed.log" 2> "$out/typed.err" || true
 tail -1 "$out/typed.log"
 sed -n 's#^.*/\([^/]*\.json\): body \(b[0-9]*\): .*#\1: body \2#p' "$out/typed.err" | sort -u > "$out/typed.got"
-{ grep -v '^#' "$(dirname "$0")/typed-known.txt" || true; } | sed 's/ *#.*//' | sed '/^$/d' | sort -u > "$out/typed.want"
+known="$(dirname "$0")/typed-known.txt"
+{ [ -f "$known" ] && grep -v '^#' "$known" || true; } | sed 's/ *#.*//' | sed '/^$/d' | sort -u > "$out/typed.want"
 if ! diff -u "$out/typed.want" "$out/typed.got"; then
     echo "error: the typing failures differ from tools/typed-known.txt (- known, + found)" >&2
     cat "$out/typed.err" >&2
@@ -77,3 +81,10 @@ echo "init: in the rejected programs the check finds $found bodies with a read o
 # The scalar fragment of stage M5 (`Weft.Safety.bodyFrag`): the bodies where
 # `step_at` holds. The count shows that the fragment is not empty.
 xargs proofs/lean/.lake/build/bin/weftir frag < "$out/accepted.list"
+# The invalidation check of M6 part 1 (`Weft.Safety.invalOk`): each body of the
+# accepted programs passes it. A refusal is a precision gap of the Lean check or a
+# hole of the checker.
+xargs proofs/lean/.lake/build/bin/weftir refs < "$out/accepted.list"
+if [ "$why" = "--why" ]; then
+    xargs proofs/lean/.lake/build/bin/weftir why < "$out/accepted.list"
+fi

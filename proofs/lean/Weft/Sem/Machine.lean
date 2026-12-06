@@ -1456,9 +1456,7 @@ def addTimer (at_ : Nat) (tm : Timer) : M Unit := do
 
 /-- Fires each timer that is due (`fire_timers`). -/
 def fireTimers : M Unit := do
-  let mut fuel := (← get).timers.length + 1
-  while fuel > 0 do
-    fuel := fuel - 1
+  for _ in [0:(← get).timers.length + 1] do
     match (← get).timers with
     | [] => return
     | ((at_, _), tm) :: rest =>
@@ -1850,9 +1848,7 @@ def copyFrames (env : Env) (fs : List SFrame) : M (List SFrame) := do
   -- The continuations of the clause marks, also inside those continuations.
   let mut nested : List (Nat × List SFrame) := []
   let mut work := clauseConts fs
-  let mut fuel := 100000
-  while fuel > 0 do
-    fuel := fuel - 1
+  for _ in [0:100000] do
     match work with
     | [] => break
     | k :: rest =>
@@ -2464,8 +2460,9 @@ def switchTo (t : Nat) : M Unit := do
   let fs : List SFrame := ((tasks[t]?).map (·.frames)).getD []
   set { s with tasks, cur := t, frames := fs }
 
-/-- Runs task `t` until it yields, waits or ends (`run_quantum`). -/
-def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
+/-- Starts a quantum of task `t`: it runs, and a suspended task gets the value
+that woke it. -/
+def startQuantum (env : Env) (t : Nat) : M Unit := do
   switchTo t
   modify fun s => { s with quantumUsed := 0, flow := .cont }
   setTask t fun x => { x with st := .running }
@@ -2476,18 +2473,34 @@ def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
       if let some v := task.wake then
         setTask t fun x => { x with wake := none }
         deliver env v
-  repeat
-    match (← get).flow with
-    | .cont => pure ()
-    | .yield | .preempt =>
-      if (← taskOf t).st == .running then
-        setTask t fun x => { x with st := .ready }
-        enqueue t
-      return
-    | .block | .done => return
-    if (← get).steps ≥ fuel then throw .fuel
-    modify fun s => { s with steps := s.steps + 1, quantumUsed := s.quantumUsed + 1, flow := .cont }
-    step env
+
+/-- One round of a quantum of task `t`: a step, or the end of the quantum (`true`).
+A task that yields or is preempted goes back to its run queue. -/
+def quantumRound (env : Env) (t : Nat) (fuel : Nat) : M Bool := do
+  match (← get).flow with
+  | .cont => pure ()
+  | .yield | .preempt =>
+    if (← taskOf t).st == .running then
+      setTask t fun x => { x with st := .ready }
+      enqueue t
+    return true
+  | .block | .done => return true
+  if (← get).steps ≥ fuel then throw .fuel
+  modify fun s => { s with steps := s.steps + 1, quantumUsed := s.quantumUsed + 1, flow := .cont }
+  step env
+  return false
+
+/-- The rounds of a quantum. Each round that does not end the quantum adds a step,
+so round `fuel` stops with `fuel` at the latest: the bound does not change the run. -/
+def quantumLoop (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
+  for _ in [0:fuel + 1] do
+    if ← quantumRound env t fuel then return
+  throw .fuel
+
+/-- Runs task `t` until it yields, waits or ends (`run_quantum`). -/
+def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
+  startQuantum env t
+  quantumLoop env t fuel
 
 /-- The ready tasks that a worker can run: the front of each queue. -/
 def candidates (qs : Array (List Nat)) : List (Nat × Nat) :=
@@ -2514,64 +2527,82 @@ def pick : M (Option (Option Nat × Nat × Nat)) := do
     let some (w, t) := inner[j]? | ub "no candidate"
     return some (some si, w, t)
 
-/-- Runs tasks until the root task ends (`run_until_done`). A state where each task
-waits and no timer can wake one is a deadlock: UB (ADR 0018, `ub_deadlock`). -/
+/-- The most rounds of the scheduler in a run. A round runs a quantum or fires a
+timer. The interpreter has no such bound; a run that needs more rounds stops with
+`fuel`. The differential test shows that no run of the corpus comes near it. -/
+def schedRounds (fuel : Nat) : Nat := 4 * fuel + deepFuel
+
+/-- One round of the scheduler: the end of the run (`true`), a quantum of a task
+that it picks, or the next timer. A state where each task waits and no timer can wake
+one is a deadlock: UB (ADR 0018, `ub_deadlock`). -/
+def schedRound (env : Env) (fuel : Nat) : M Bool := do
+  if ← isDone 0 then return true
+  match ← pick with
+  | none =>
+    if ← advanceToNextTimer then return false
+    ub "deadlock: every task waits and no timer can wake one"
+  | some (sim, w, t) =>
+    match sim with
+    | some si =>
+      modify fun s => { s with sims := s.sims.modify si fun sm =>
+        { sm with queues := sm.queues.modify w List.tail } }
+    | none => modify fun s => { s with queues := s.queues.modify w List.tail }
+    runQuantum env t fuel
+    return false
+
+/-- Runs tasks until the root task ends (`run_until_done`). -/
 def runAll (env : Env) (fuel : Nat) : M Unit := do
-  repeat
-    if ← isDone 0 then return
-    match ← pick with
-    | none =>
-      if ← advanceToNextTimer then continue
-      ub "deadlock: every task waits and no timer can wake one"
-    | some (sim, w, t) =>
-      match sim with
-      | some si =>
-        modify fun s => { s with sims := s.sims.modify si fun sm =>
-          { sm with queues := sm.queues.modify w List.tail } }
-      | none => modify fun s => { s with queues := s.queues.modify w List.tail }
-      runQuantum env t fuel
+  for _ in [0:schedRounds fuel] do
+    if ← schedRound env fuel then return
+  throw .fuel
 
 /-- The result of a run: the printed lines, and how the run ended. -/
 structure Outcome where
   out : Array String
   stop : Option Stop
 
+/-- The state at the start of a run: no frame, one task, an empty queue for each
+worker. -/
+def startState (env : Env) : State := {
+  heap := #[], strong := #[], frames := [], out := #[], steps := 0
+  tasks := #[{ frames := [] }]
+  queues := Array.replicate (max env.workers 1) []
+  sched := env.seed, rand := env.seed ^^^ 0x5EED_F00D_7A4D_C0DE }
+
+/-- The program of a run: the frame of `main` as task 0, the scheduler, and the
+result of task 0. -/
+def mainProg (env : Env) (fuel : Nat) : M Unit := do
+  match env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) with
+  | some d => match d.body with
+    | some b => do
+      let args ← match d.params.toList with
+        | [] => pure []
+        | [t] => do
+          -- The `Env` value (`env_value`): a capability for each field that
+          -- the runtime knows.
+          let a ← adtOf env t
+          let fields := match (env.tys.adts[a]?).map (·.kind) with
+            | some (.Struct fs) => fs.toList.map fun fd => match fd.name with
+              | "fs" => Val.rcap .fs
+              | "net" => Val.rcap .net
+              | "stdout" => Val.rcap .stdout
+              | _ => Val.unit
+            | _ => []
+          pure [Val.strct a fields none]
+        | _ => unsupported "a `main` with more than one parameter"
+      pushCode env (← mkFrame env b args [])
+    | none => unsupported "no main"
+  | none => unsupported "no main"
+  enqueue 0
+  runAll env fuel
+  match (← taskOf 0).result with
+  | some (.ok _) | none => pure ()
+  | some (.failed m) => fault m
+  | some .cancelled => fault "the task was cancelled"
+
 /-- Runs function `main` of the program as the root task. -/
 def runMain (env : Env) (fuel : Nat := 50000000) : Outcome :=
-  let start : State := {
-    heap := #[], strong := #[], frames := [], out := #[], steps := 0
-    tasks := #[{ frames := [] }]
-    queues := Array.replicate (max env.workers 1) []
-    sched := env.seed, rand := env.seed ^^^ 0x5EED_F00D_7A4D_C0DE }
-  let go : M Unit := do
-    match env.prog.fns.toList.find? (fun d => d.name == "main" && d.body.isSome) with
-    | some d => match d.body with
-      | some b => do
-        let args ← match d.params.toList with
-          | [] => pure []
-          | [t] => do
-            -- The `Env` value (`env_value`): a capability for each field that
-            -- the runtime knows.
-            let a ← adtOf env t
-            let fields := match (env.tys.adts[a]?).map (·.kind) with
-              | some (.Struct fs) => fs.toList.map fun fd => match fd.name with
-                | "fs" => Val.rcap .fs
-                | "net" => Val.rcap .net
-                | "stdout" => Val.rcap .stdout
-                | _ => Val.unit
-              | _ => []
-            pure [Val.strct a fields none]
-          | _ => unsupported "a `main` with more than one parameter"
-        pushCode env (← mkFrame env b args [])
-      | none => unsupported "no main"
-    | none => unsupported "no main"
-    enqueue 0
-    runAll env fuel
-    match (← taskOf 0).result with
-    | some (.ok _) | none => pure ()
-    | some (.failed m) => fault m
-    | some .cancelled => fault "the task was cancelled"
-  match (go.run).run start with
+  match ((mainProg env fuel).run).run (startState env) with
   | (.ok (), s) => { out := s.out, stop := none }
   | (.error e, s) => { out := s.out, stop := some e }
 

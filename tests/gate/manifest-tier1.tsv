@@ -159,6 +159,7 @@ a0dcf9df65e8285d0aab3ac74af5156a28aebe17cf6ed27a01b9b9f58d07d381	tests/programs/
 122205c9e9e4b47a390398ba7f2a8c59405d02a31a11eff9219ac3e71698d6d9	tests/programs/265_made_closure_back.wf	corpus	file	1	0	
 ad54ea61ab03aab5d7d982ae0aa7054fb0cfd9d377a130a55f4e3f3b4c3105cd	tests/programs/266_dead_once_copy.wf	corpus	file	1	0	
 c032b5354ef9513a60d2ad3fccf1492e64714282951512028b30ac83b68f4d8b	tests/programs/267_sim_run_value.wf	corpus	file	0	1	
+69d5ab1cdb1ca005601890488b2877714640afc6de8c83e4c149ce8c6c6c69ca	tests/programs/268_scalar_refs.wf	corpus	file	1	0	
 d33656e5e99fcf36dcc23e8b0898396547b36ceceaa61fc5b84bf0b4a328b200	tests/programs/26_eval_order.wf	corpus	file	0	0	
 da15d4fa49d280bffffbc976ba0997742bf3c953980638b15a7f116af2ea0ed3	tests/programs/27_ref_reads.wf	corpus	file	0	0	
 ea0be39e3a151c57290312017b591b2066e288c634a42050520aa61231d43bcb	tests/programs/28_write_through.wf	corpus	file	0	0	

@@ -117,9 +117,9 @@ end Weft.Safety
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
-/-- A scalar value: an integer or a bool. -/
+/-- A scalar value: an integer, a bool or the unit. -/
 def Scalar : Val → Prop
-  | .int _ | .bool _ => True
+  | .int _ | .bool _ | .unit => True
   | _ => False
 
 /-- An operator on two integers gives a scalar and keeps the state. -/

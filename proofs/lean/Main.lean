@@ -16,6 +16,13 @@
                           steps).
   weftir init FILE...     check `Weft.IR.Init` on each body of the fragment (no
                           partial move): each read finds a value
+  weftir frag FILE...     count the bodies of the fragment of stage M5 (the scalar
+                          fragment and the program fragment)
+  weftir why FILE...      for each body out of the scalar fragment, the first
+                          statement or terminator that the check refuses; print
+                          how many bodies each reason has
+  weftir refs FILE...     run the invalidation check of M6 part 1 on each body with
+                          a reference local (`Weft.Safety.invalOk`)
   weftir factsof FILE...  read each output of `weft facts --frame` and check
                           `Weft.Facts.FactsOf` on each component: print each missing
                           requirement, and how many facts the check needs (their loss
@@ -180,6 +187,176 @@ def fragOne (path : String) : IO (Nat × Nat × Nat × Nat) := do
     let calls := bs.filter fun b => (d.program.bodies[b]?.map hasCall).getD false
     return (d.program.bodies.size, n, bs.length, calls.length)
 
+/-- The name of the first projection of a place, or `local`. -/
+def projName (p : Place) : String :=
+  match (p.proj[0]? : Option Proj) with
+  | none => "local"
+  | some (.Deref _) => "deref"
+  | some (.Field _) => "field"
+  | some (.Variant _) => "variant"
+  | some (.Index _) => "index"
+  | some .Elems => "elems"
+  | some (.Split _ _) => "split"
+
+def operandName : Operand → String
+  | .Copy p => s!"copy {projName p}"
+  | .Move p => s!"move {projName p}"
+  | .Const _ => "const"
+
+def rvalueName : Rvalue → String
+  | .Use o => s!"use ({operandName o})"
+  | .Ref p => s!"ref {projName p}"
+  | .Binary .. => "binary"
+  | .Unary .. => "unary"
+  | .Aggregate k _ => match k with
+    | .Tuple => "tuple" | .Array => "array" | .Vec => "vec" | .Struct _ => "struct"
+    | .Variant .. => "variant" | .Closure _ => "closure"
+  | .Len _ => "len"
+  | .Discriminant _ => "discriminant"
+  | .ClosureIs .. => "closure-is"
+  | .Concat _ => "concat"
+  | .Iter _ => "iter"
+
+def stmtName : StmtKind → String
+  | .Assign p rv => if p.proj.isEmpty then s!"assign {rvalueName rv}" else s!"assign to {projName p}"
+  | .Live _ => "live" | .Dead _ => "dead" | .Drop _ => "drop" | .Consume _ => "consume"
+  | .Uninit _ => "uninit" | .Bounds .. => "bounds" | .Mention _ => "mention"
+  | .Print _ => "print" | .UnwindValue .. => "unwind-value" | .UnwindKont _ => "unwind-kont"
+
+def termName : TermKind → String
+  | .Goto _ => "goto" | .Switch .. => "switch" | .Return => "return"
+  | .UnwindExit => "unwind-exit" | .Unreachable => "unreachable"
+  | .Call (.Fn _ _) _ _ _ none _ => "call fn with no next"
+  | .Call (.Fn _ _) .. => "call fn (arg or dest)"
+  | .Call (.Value _) .. => "call value"
+  | .Perform .. => "perform" | .Resume .. => "resume" | .Handle .. => "handle"
+  | .Scope .. => "scope" | .ScopeWait .. => "scope-wait" | .Spawn .. => "spawn"
+  | .Join .. => "join" | .Detach .. => "detach" | .Fork .. => "fork"
+  | _ => "other term"
+
+/-- The outer form of the type of local `l`. -/
+def tyName (tys : Tys) (bd : Body) (l : LocalId) : String :=
+  match bd.locals[l]? with
+  | none => "?"
+  | some d => match tys.tys[d.ty]? with
+    | none => "?"
+    | some t => match t with
+      | .Unit => "unit" | .Bool => "bool" | .Never => "never" | .Int _ => "int"
+      | .Tuple _ => "tuple" | .Array .. => "array" | .Slice _ => "slice" | .Ref _ => "ref"
+      | .Adt a _ => match tys.adts[a]? with
+        | some ad => match ad.lang with
+          | some lg => s!"{repr lg}"
+          | none => if ad.linear then "linear adt" else "adt"
+        | none => "adt?"
+      | .Fn _ => "fn" | .Param _ => "param" | .Scope => "scope" | .Cap _ => "cap"
+      | .Cont .. => "cont" | .Iter _ => "iter"
+
+/-- Why `Weft.Safety.bodyFrag` refuses a body: each statement and terminator that it
+refuses, in order. -/
+def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
+  let ca : CellAnn := cellFix bd
+  let ia : CellAnn := initFix bd
+  if !cellsOkB bd ca then return ["cell analysis"]
+  if !initOkB bd ia then return ["init analysis"]
+  let mut out : Array String := #[]
+  for b in List.range bd.blocks.size do
+    match bd.blocks[b]?, ca[b]?, ia[b]? with
+    | some blk, some (some (c0 : Cells)), some (some (i0 : Cells)) =>
+      if blk.cleanup then continue
+      for k in List.finRange blk.stmts.size do
+        let st := blk.stmts[k].kind
+        if !Weft.Safety.stmtFrag tys bd (c0.run (Weft.Safety.stmtsOps bd blk k))
+            (i0.run (Weft.Safety.stmtsInit blk k)) st then
+          let i := i0.run (Weft.Safety.stmtsInit blk k)
+          let extra := match st with
+            | .Assign p (.Binary op _ x y) =>
+              let kx := Weft.Safety.opKindM tys bd i x
+              let ky := Weft.Safety.opKindM tys bd (i.run x.initOps) y
+              s!" {repr op}: {operandName x} {(repr kx).pretty} {operandName y} {(repr ky).pretty} into {tyName tys bd p.local}"
+            | .Assign p (.Aggregate (.Struct _) _) => s!" into {tyName tys bd p.local}"
+            | .Assign p (.Use o) =>
+              s!" {(repr (Weft.Safety.opKindM tys bd i o)).pretty} into {tyName tys bd p.local} {(repr (Weft.Safety.kindOf tys bd p.local)).pretty} cell {c0.run (Weft.Safety.stmtsOps bd blk k) |>.has p.local}"
+            | .Print ops => match ops.toList.find? (fun o => !Weft.Safety.showOk tys bd i o) with
+              | some o => s!" {operandName o}" ++ (match o with
+                | .Copy q | .Move q => s!" of type {tyName tys bd q.local}"
+                | _ => "")
+              | none => ""
+            | _ => ""
+          out := out.push s!"stmt {stmtName st}{extra}"
+      let i1 := i0.run (Weft.Safety.stmtsInit blk blk.stmts.size)
+      let t := blk.term.kind
+      if !((t matches .Return) || Weft.Safety.callFrag tys bd i1 t ||
+          Weft.Safety.termFrag tys bd i1 t) then
+        out := out.push <| match t with
+          | .Call (.Fn _ _) args dest _ (some _) _ =>
+            if !dest.proj.isEmpty then s!"term call fn: dest {projName dest}"
+            else if (Weft.Safety.kindOf tys bd dest.local).isNone then
+              s!"term call fn: dest of type {tyName tys bd dest.local}"
+            else match args.toList.find? (fun o => (Weft.Safety.opKindM tys bd i1 o).isNone &&
+                !Weft.Safety.refCopyOk tys bd i1 o) with
+              | some o =>
+                let base := match o with
+                  | .Copy p | .Move p =>
+                    if (Weft.Safety.kindOf tys bd p.local).isNone then
+                      s!" (base of type {tyName tys bd p.local})"
+                    else if !i1.has p.local then " (base with no value)" else ""
+                  | _ => ""
+                s!"term call fn: arg {operandName o}{base}"
+              | none => "term call fn"
+          | .Switch on _ _ => s!"term switch on {operandName on}"
+          | _ => s!"term {termName t}"
+      if !(t.normalSuccs.all fun k => match bd.blocks[k]? with
+          | some b' => !b'.cleanup
+          | none => false) then
+        out := out.push "edge to a cleanup block"
+    | _, _, _ => pure ()
+  return out.toList
+
+/-- The reasons of `whyBody` for each body of a file that is not in the scalar
+fragment. -/
+def whyOne (path : String) : IO (List (List String)) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error _ => return []
+  | .ok d =>
+    return d.program.bodies.toList.filterMap fun bd =>
+      if Weft.Safety.bodyFrag d.tys bd then none else some (whyBody d.tys bd)
+
+/-- A histogram of the strings, largest first. -/
+def histogram (xs : List String) : Array (Nat × String) :=
+  let keys := xs.eraseDups.map fun k => (xs.count k, k)
+  keys.toArray.qsort fun a b => a.1 > b.1 || (a.1 == b.1 && a.2 < b.2)
+
+/-- The invalidation check of M6 part 1 (`Weft.Safety.invalOk`) on each body of a
+file with the init analysis (`Weft.IR.Init`). Returns the bodies with a reference
+local that gets a value, and the refusals (body, block, what). -/
+def refsOne (path : String) : IO (Nat × List String) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error _ => return (0, [])
+  | .ok d =>
+    let mut withRefs := 0
+    let mut bad : Array String := #[]
+    for bi in List.range d.program.bodies.size do
+      let some bd := d.program.bodies[bi]? | continue
+      if (Weft.Safety.refEdges d.tys bd).isEmpty then continue
+      withRefs := withRefs + 1
+      let tg := Weft.Safety.targets d.tys bd
+      let ia : CellAnn := initFix bd
+      for b in List.range bd.blocks.size do
+        match bd.blocks[b]?, ia[b]? with
+        | some blk, some (some (i0 : Cells)) =>
+          if blk.cleanup then continue
+          let mut i := i0
+          for st in blk.stmts.toList do
+            if !Weft.Safety.invalOk tg i st.kind then
+              bad := bad.push s!"{path}: body b{bi} block {b}: {stmtName st.kind}"
+            i := i.run st.kind.initOps
+          if !Weft.Safety.invalTermOk tg i blk.term.kind then
+            bad := bad.push s!"{path}: body b{bi} block {b}: term {termName blk.term.kind}"
+        | _, _ => pure ()
+    return (withRefs, bad.toList)
+
 /-- The relations that the templates of `Weft.Facts.FactsOf` ask for. -/
 def coveredRels : List String :=
   ["uses", "reads_at", "moved_at", "scope_end", "unwound_at", "cfg_edge"]
@@ -311,6 +488,30 @@ def main (args : List String) : IO UInt32 := do
       frag := frag + k
     IO.println s!"frag: {files.length} files, {bodies} bodies, {frag} in the scalar fragment, {prog} in the program fragment ({calls} with a call)"
     return 0
+  | "refs" :: files@(_ :: _) =>
+    let mut n := 0
+    let mut bad : Array String := #[]
+    for f in files do
+      let (k, b) ← refsOne f
+      n := n + k
+      bad := bad ++ b.toArray
+    for b in bad do IO.eprintln b
+    IO.println s!"refs: {files.length} files, {n} bodies with a reference local, {bad.size} refusals of the invalidation check"
+    return if bad.isEmpty then 0 else 1
+  | "why" :: files@(_ :: _) =>
+    let mut all : List (List String) := []
+    for f in files do
+      all := all ++ (← whyOne f)
+    IO.println s!"why: {all.length} bodies out of the scalar fragment; the first refused item:"
+    for (n, k) in histogram (all.filterMap List.head?) do
+      IO.println s!"  {n}  {k}"
+    let only := all.filterMap fun rs => match rs.eraseDups with
+      | [r] => some r
+      | _ => none
+    IO.println s!"why: {only.length} bodies with one reason only:"
+    for (n, k) in histogram only do
+      IO.println s!"  {n}  {k}"
+    return 0
   | "factsof" :: files@(_ :: _) =>
     let mut comps := 0
     let mut reqs := 0
@@ -331,5 +532,5 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"factsof: {files.length} files, {comps} components, {reqs} requirements, {miss} missing; the check finds the loss of {found} of {covered} facts of the covered relations; {noDrop} files with requirements where it finds no loss"
     return if miss == 0 && noDrop == 0 then 0 else 1
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir frag FILE... | weftir factsof FILE..."
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir frag FILE... | weftir why FILE... | weftir refs FILE... | weftir factsof FILE..."
     return 2

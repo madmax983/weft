@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Check the Lean proofs of Track M (ADR 0018). Needs `lake` on PATH (elan).
 #
-# 1. `lake build --wfail`: each file compiles with no error and no warning.
-# 2. The sources have no `sorry`, `admit`, `native_decide`, `implemented_by`,
+# 1. The semantics (`Weft/Sem`) has no `partial def` and no `repeat` or `while`
+#    loop: a proof must unfold it. (This text check comes first: such a loop also
+#    breaks the build of the proofs, and the error must name the loop.)
+# 2. `lake build --wfail`: each file compiles with no error and no warning.
+# 3. The sources have no `sorry`, `admit`, `native_decide`, `implemented_by`,
 #    `unsafe` and no `axiom` declaration.
-# 3. The semantics (`Weft/Sem`) has no `partial def`: a proof must unfold it.
 # 4. Each theorem of THEOREMS depends only on `propext`, `Quot.sound` and
 #    `Classical.choice` (`#print axioms`).
 set -euo pipefail
@@ -12,6 +14,23 @@ cd "$(dirname "$0")"
 
 if ! command -v lake > /dev/null; then
     echo "error: lake is not on PATH (install elan, see proofs/lean/README.md)" >&2
+    exit 1
+fi
+
+echo "== total semantics"
+# A proof can not unfold a `partial def`: the machine must be total (M5).
+bad="$(grep -rnE '^[[:space:]]*(private[[:space:]]+)?partial[[:space:]]+def' Weft/Sem || true)"
+if [ -n "$bad" ]; then
+    echo "error: a partial def in the semantics (Weft/Sem):" >&2
+    echo "$bad" >&2
+    exit 1
+fi
+# `repeat` and `while` loops use `repeatM`, which a proof can not unfold either.
+# Use `for _ in [0:n]` with a bound.
+bad="$(grep -rnE '^[[:space:]]*(repeat|while)([[:space:]]|$)' Weft/Sem || true)"
+if [ -n "$bad" ]; then
+    echo "error: a repeat or while loop in the semantics (Weft/Sem):" >&2
+    echo "$bad" >&2
     exit 1
 fi
 
@@ -29,15 +48,6 @@ else
         echo "$bad" >&2
         exit 1
     fi
-fi
-
-echo "== total semantics"
-# A proof can not unfold a `partial def`: the machine must be total (M5).
-bad="$(grep -rnE '^[[:space:]]*(private[[:space:]]+)?partial[[:space:]]+def' Weft/Sem || true)"
-if [ -n "$bad" ]; then
-    echo "error: a partial def in the semantics (Weft/Sem):" >&2
-    echo "$bad" >&2
-    exit 1
 fi
 
 echo "== axioms"

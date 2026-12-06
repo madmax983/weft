@@ -7,155 +7,146 @@ an assignment of an rvalue of the fragment to a whole scalar local of the same k
 statement has no UB and keeps the frame invariant, with the cell state moved by the
 cell ops of the statement and the init state moved by its init ops.
 -/
-import Weft.Safety.Rv
+import Weft.Safety.RefWrite
 
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- Each op of the list is a use. A use changes no state. -/
-def UsesOnly (ops : List CellOp) : Prop := ∀ op ∈ ops, ∃ l, op = .use l
-
-theorem run_usesOnly (u : Cells) (ops : List CellOp) (h : UsesOnly ops) : u.run ops = u := by
-  induction ops with
-  | nil => rfl
-  | cons op ops ih =>
-    obtain ⟨l, rfl⟩ := h op (List.mem_cons_self ..)
-    exact ih (fun o ho => h o (List.mem_cons_of_mem _ ho))
-
-theorem usesOnly_append {a b : List CellOp} (ha : UsesOnly a) (hb : UsesOnly b) :
-    UsesOnly (a ++ b) := by
-  intro op h
-  rcases List.mem_append.mp h with h | h
-  · exact ha op h
-  · exact hb op h
-
-theorem usesOnly_place (p : Place) : UsesOnly p.useOps := by
-  intro op h
-  simp only [Place.useOps, List.mem_cons, List.mem_filterMap] at h
-  rcases h with rfl | ⟨x, _, hx⟩
-  · exact ⟨_, rfl⟩
-  · cases x <;> simp at hx
-    exact ⟨_, hx.symm⟩
-
-theorem usesOnly_readOps (p : Place) : UsesOnly p.readOps := usesOnly_place p
-
-theorem usesOnly_operand (o : Operand) : UsesOnly o.useOps := by
-  cases o
-  · exact usesOnly_place _
-  · exact usesOnly_place _
-  · intro _ h; cases h
-
-theorem usesOnly_flatMap (os : List Operand) : UsesOnly (os.flatMap Operand.useOps) := by
-  intro op h
-  obtain ⟨o, _, ho⟩ := List.mem_flatMap.mp h
-  exact usesOnly_operand o op ho
-
-theorem usesOnly_rvalue (rv : Rvalue) : UsesOnly rv.useOps := by
-  cases rv with
-  | Use o => exact usesOnly_operand o
-  | Unary _ _ o => exact usesOnly_operand o
-  | Binary _ _ x y => exact usesOnly_append (usesOnly_operand x) (usesOnly_operand y)
-  | Iter src =>
-    cases src with
-    | Range x y => exact usesOnly_append (usesOnly_operand x) (usesOnly_operand y)
-    | Elems p => exact usesOnly_place p
-  | Ref p => exact usesOnly_place p
-  | Len p => exact usesOnly_place p
-  | Discriminant p => exact usesOnly_place p
-  | ClosureIs p _ => exact usesOnly_place p
-  | Aggregate _ ops => exact usesOnly_flatMap _
-  | Concat ops => exact usesOnly_flatMap _
-
-theorem usesOnly_opInit {tys : Tys} {bd : Body} {i : Cells} (o : Operand) (k : Bool)
-    (h : opKind tys bd i o = some k) : UsesOnly o.initOps := by
-  cases o with
-  | Copy p => exact usesOnly_readOps p
-  | Move p => simp [opKind] at h
-  | Const _ => intro _ h; cases h
-
-theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : Bool)
-    (h : rvKind tys bd i rv = some k) : UsesOnly rv.initOps := by
-  match rv, h with
-  | .Use o, h => exact usesOnly_opInit o k h
-  | .Unary .Neg _ o, h =>
-    simp only [rvKind] at h
-    split at h
-    · rename_i ho; exact usesOnly_opInit o true (by simpa using ho)
-    · cases h
-  | .Unary .Not _ o, h =>
-    simp only [rvKind] at h
-    split at h
-    · rename_i ho; exact usesOnly_opInit o false (by simpa using ho)
-    · cases h
-  | .Binary _ _ x y, h =>
-    simp only [rvKind] at h
-    split at h
-    · rename_i kx ky hx hy
-      exact usesOnly_append (usesOnly_opInit x kx hx) (usesOnly_opInit y ky hy)
-    · cases h
-  | .Ref _, h => cases h
-  | .Aggregate _ _, h => cases h
-  | .Iter _, h => cases h
-  | .Len _, h => cases h
-  | .Discriminant _, h => cases h
-  | .ClosureIs _ _, h => cases h
-  | .Concat _, h => cases h
+/-- An assignment of the fragment to a whole local `l`: an rvalue of the shape of `l`,
+or (stage M6) a reference rvalue for a reference local (`refRvOk`). -/
+def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bool :=
+  (match rvKindM tys bd i rv, kindOf tys bd l with
+   | some k, some k' => k == k'
+   | _, _ => false) || refRvOk tys bd i l rv
 
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
   | .Assign p rv =>
-    p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
-      (match rvKind tys bd i rv, kindOf tys bd p.local with
-       | some k, some k' => k == k'
-       | _, _ => false)
-  | .Live l => decide (l < i.size)
-  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size)
+    (p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
+      assignOk tys bd i p.local rv) || derefAssignOk tys bd c i p rv
+  | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l
+  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) && freeOf (targets tys bd) i l
+  | .Print ops => ops.toList.all (showOk tys bd i)
+  | .Uninit _ => true
+  | .Mention p => p.proj.isEmpty && c.has p.local
   | _ => false
+
+/-- `Uninit` keeps the state: the init analysis ends the value, the machine does
+nothing. -/
+theorem run_uninit (env : Env) (bd : Body) (s : State) (p : Place) :
+    StateT.run (ExceptT.run (execStmt env bd (.Uninit p))) s = (.ok (), s) := by
+  simp only [execStmt, run_pure]
+
+/-- A `Mention` of a whole local with a cell keeps the state. -/
+theorem run_mention (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hcl : c.has l = true) :
+    StateT.run (ExceptT.run (execStmt env bd (.Mention ⟨l, #[]⟩))) s = (.ok (), s) := by
+  obtain ⟨a, ha⟩ := hinv.cell l hcl
+  simp only [execStmt, run_bind, evalPlace, deepFuel_succ,
+    run_evalPlace_local s f l a 99999 hinv.top (plain_of_inv hinv ha), run_pure]
+
+/-- The state after a statement of the fragment that keeps the state. -/
+theorem run_noop (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (p : Place) (hm : p.proj.isEmpty = true)
+    (hcl : c.has p.local = true) :
+    StateT.run (ExceptT.run (execStmt env bd (.Mention p))) s = (.ok (), s) ∧
+      c.run (bd.stmtOps (.Mention p)) = c ∧ i.run (StmtKind.initOps (.Mention p)) = i := by
+  obtain ⟨l, proj⟩ := p
+  have hp' : proj = #[] := by simpa using hm
+  subst hp'
+  exact ⟨run_mention env hinv l hcl, run_usesOnly c _ (usesOnly_place _),
+    by simp [StmtKind.initOps]; rfl⟩
+
+/-- An assignment of an rvalue of the fragment (with moves) to a whole local of the
+same kind: no UB, the frame invariant with the init ops of the statement, and a
+footprint in the frame. -/
+theorem assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (l : LocalId) (rv : Rvalue)
+    (k : VTy) (hcl : c.has l = true) (hk : rvKindM tys bd i rv = some k)
+    (hk' : kindOf tys bd l = some k) (hsz : l < i.size) :
+    Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
+      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
+        Foot f s s' := by
+  have hops : StmtKind.initOps (.Assign ⟨l, #[]⟩ rv) = rv.initOps ++ setOps l := by
+    simp [StmtKind.initOps, Place.writeOps]
+  have hrun : i.run (rv.initOps ++ setOps l) = (i.run rv.initOps).run (setOps l) := by
+    simp only [Cells.run, List.foldl_append]
+  rw [hops, hrun]
+  exact assign_gen env tys bd s f c _ l rv k hcl hk' (by rw [size_run]; exact hsz)
+    (rvKindM_step env htys hinv rv k hk)
+
+/-- An assignment of the fragment to a whole local: no UB, the frame invariant with the
+init ops of the statement, and a footprint in the frame. -/
+theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (l : LocalId) (rv : Rvalue)
+    (hcl : c.has l = true) (hsz : l < i.size) (h : assignOk tys bd i l rv = true) :
+    Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
+      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
+        Foot f s s' := by
+  simp only [assignOk, Bool.or_eq_true] at h
+  rcases h with hm | hm
+  · split at hm
+    · rename_i k k' hk hk'
+      have hkk : k = k' := by simpa using hm
+      subst hkk
+      exact assign_step env htys hinv l rv k hcl hk hk' hsz
+    · cases hm
+  · exact ref_assign_step env hinv l rv hcl hsz hm
 
 /-- A statement of the fragment has no UB and keeps the frame invariant. -/
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
-    (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
+    (htys : env.tys = tys) (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
     Safe (execStmt env bd st) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run (bd.stmtOps st))
         (i.run st.initOps) := by
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
-    have hp' : proj = #[] := by simpa using hp
-    subst hp'
-    split at hm
-    · rename_i k k' hk hk'
-      have hkk : k = k' := by simpa using hm
-      subst hkk
-      have hc : c.run (bd.stmtOps (.Assign ⟨l, #[]⟩ rv)) = c :=
-        run_usesOnly c _ (usesOnly_append (usesOnly_rvalue rv) (usesOnly_place _))
-      rw [hc]
-      have hrvops : i.run rv.initOps = i := run_usesOnly i _ (usesOnly_rvInit rv k hk)
-      exact safe_mono _ s _ _ (assign_inv env tys bd s f c i l rv k hinv hcl hk' hsz hrvops
-        (rvKind_safe env hinv rv k hk)) (fun _ s' h => ⟨f.cells, h⟩)
-    · cases hm
+    have hc : c.run (bd.stmtOps (.Assign ⟨l, proj⟩ rv)) = c :=
+      run_usesOnly c _ (usesOnly_append (usesOnly_rvalue rv) (usesOnly_place _))
+    rw [hc]
+    simp only [stmtFrag, Bool.or_eq_true] at hst
+    rcases hst with hst | hst
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hst
+      obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
+      have hp' : proj = #[] := by simpa using hp
+      subst hp'
+      exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm)
+        (fun _ _ h => ⟨f.cells, h.1⟩)
+    · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst)
+        (fun _ _ h => ⟨f.cells, h.1⟩)
   | .Live l, hst =>
-    simp only [stmtFrag, decide_eq_true_eq] at hst
-    exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst)
+    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
+    exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst.1 hst.2)
       (fun _ _ h => h)
   | .Dead l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
-    obtain ⟨⟨hfor, hcl⟩, hsz⟩ := hst
+    obtain ⟨⟨⟨hfor, hcl⟩, hsz⟩, hfree⟩ := hst
     have hc : l < c.size := hinv.csz ▸ hsz
     have hops : c.run (bd.stmtOps (.Dead l)) = c.run [.kill l] := by
       simp only [Body.stmtOps, hfor, Bool.false_eq_true, ↓reduceIte]
       split <;> rfl
     rw [hops]
-    exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz)
+    exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz hfree)
       (fun _ _ h => h)
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
-  | .Uninit _, hst => cases hst
+  | .Uninit p, _ =>
+    have hc : c.run (bd.stmtOps (.Uninit p)) = c := run_usesOnly c _ (usesOnly_place p)
+    unfold Safe; rw [run_uninit, hc]; exact ⟨f.cells, hinv⟩
+  | .Mention p, hst =>
+    simp only [stmtFrag, Bool.and_eq_true] at hst
+    obtain ⟨hrun, hc, hi⟩ := run_noop env hinv p hst.1 hst.2
+    unfold Safe; rw [hrun, hc, hi]; exact ⟨f.cells, hinv⟩
   | .Bounds _ _, hst => cases hst
-  | .Mention _, hst => cases hst
-  | .Print _, hst => cases hst
+  | .Print ops, hst =>
+    simp only [stmtFrag] at hst
+    have hc : c.run (bd.stmtOps (.Print ops)) = c := run_usesOnly c _ (usesOnly_flatMap _)
+    have hi : i.run (StmtKind.initOps (.Print ops)) = i :=
+      run_usesOnly i _ (usesOnly_showInit _ hst)
+    rw [hc, hi]
+    exact safe_mono _ s _ _ (print_safe env htys hinv ops hst) fun _ s' ⟨o, hs'⟩ => by
+      subst hs'; exact ⟨f.cells, inv_out hinv o⟩
   | .UnwindValue _ _, hst => cases hst
   | .UnwindKont _, hst => cases hst
 

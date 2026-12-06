@@ -171,7 +171,7 @@ Preservation: `⊢ s : Σ` and `s → s'` give `⊢ s' : Σ'`. Progress: `⊢ s 
 final, a step, or an allowed stop. Each part gets its own lemmas; a stage proves one
 part and leaves the rest as fields of an invariant that later stages fill.
 
-As built (M5 parts 0 to 2):
+As built (M5 parts 0 to 3):
 
 - The machine is total. A proof cannot unfold a `partial def`, so each recursive
   function of `Weft/Sem/Machine.lean` takes fuel (`deepFuel`), and `verify.sh` rejects a
@@ -201,11 +201,163 @@ As built (M5 parts 0 to 2):
   `entry_inv`, a `Return` that gives the result to the caller), but at the `Return` of
   the last frame. `progFragB` (`Weft/Safety/ProgCheck.lean`) checks a set of bodies
   closed under the calls of the fragment. `weftir frag` counts the bodies in the
-  accepted programs of the corpus: 88 in the scalar fragment, 76 in the program
-  fragment (8 with a call), of 1259.
-- Next: the end of a task (the `Return` of the last frame), then the value typing
-  `ValTy` for each `STy` of `Weft/IR/Typed.lean` in place of the scalar kinds, the
-  aggregates, `match`, and a link from `stmtFrag` to the typing judgement.
+  accepted programs of the corpus (part 2): 88 in the scalar fragment, 76 in the
+  program fragment (8 with a call), of 1259.
+- Values have shapes (part 3, `Weft/Safety/VTy.lean`). The plan said a typing `ValTy`
+  for each `STy`. As built, `vtyOf` reads a finite shape `VTy` from an `STy` (an
+  integer, a bool, the unit, a `String`, a `Duration`, a tuple, a struct with no
+  linear record or an enum, with the shapes of its parts), and `ValOk k v` relates a
+  shape to a value. Shapes are compared by equality, so the check needs no `STy.eqF`.
+  A value of a shape is data: `dropVal` keeps the state (`run_dropVal_data`), so the
+  frame invariant holds data values in place of flat values.
+- Reads of `Field` and `Variant` places (`Weft/Safety/Path.lean`): a `Variant` step
+  on another variant is a fault, so a read of a payload needs no proof that the
+  `Switch` chose the variant. Literals of tuples, structs and enums, `Discriminant`,
+  `Concat` and `print` (`Weft/Safety/Show.lean`: the text of a value of a shape) are
+  in the fragment. The frame position `At` holds `env.tys = tys`, because a struct
+  literal reads the table of the program. Count: 221 bodies in the scalar fragment,
+  152 in the program fragment (15 with a call).
+- Moves of whole locals (part 4, `Weft/Safety/RvMove.lean`). An rvalue reads its
+  operands from left to right; each operand sees the init state after the operands
+  before it, so `f(move a, copy a)` is out. A move writes `.moved` to the cell, which
+  is data, and the init state takes the local out. `assign_gen` (`Inv.lean`) proves an
+  assignment from any rvalue triple that keeps the frame invariant. Count: 237 bodies
+  in the scalar fragment, 168 in the program fragment (20 with a call).
+- The machine loops (part 4). Lean builds `repeat` and `while` on `repeatM`, whose
+  implementation is partial, so a proof can not unfold them. The scheduler loops
+  (`runQuantum`, `runAll`), `fireTimers` and `copyFrames` now use `for _ in [0:n]`
+  with a bound, and `verify.sh` rejects `repeat` and `while` in `Weft/Sem`.
+- The end of a task (part 5, `Weft/Safety/Task.lean`). `stack_last`: the `Return` of
+  the last frame gives the result to no frame, so `endTask` ends the task; with no
+  blocked task (`NoBlocked`), `wakeWaiters` wakes none. `task_step` puts it together
+  with `stack_step`.
+- A run of `main` (part 6, `Weft/Safety/Run.lean`). A step now also keeps the
+  scheduler view of the state (`Calm`: the tasks, the queues, the timers, the scopes
+  and the step count do not change, and the flow is the same or `preempt`), so the
+  scheduler state stays known across a quantum. The scheduler is split into
+  `quantumRound`, `runQuantum`, `schedRound` and `runAll`, each with a `Safe` lemma
+  (`safe_forIn_loop` gives a bounded loop). With one task (`One`), the root task is
+  always ready or ended at the start of a round, so `pick` finds it and the deadlock
+  branch is not reached. `runMain_safe`: when `main` has no parameters and the program
+  fragment holds its body, `runMain` does not stop with UB. Mutation m5s (a preempted
+  task is not put back in its queue) breaks it.
+- More of the fragment (part 7). A `Switch` on a moved local, and `Uninit` and
+  `Mention`. `weftir why` gives, for each body out of the scalar fragment, each
+  statement and terminator that the check refuses. Of the 407 bodies of accepted
+  programs with one reason only, nearly all wait for a later stage: handlers 71,
+  scopes 52, `perform` 47, `resume` 46, calls of function values 35, reads through
+  references, closure fields, `Vec` and linear structs. Counts: 267 bodies in the
+  scalar fragment, 198 in the program fragment (22 with a call).
+- Next: moves in call arguments,
+  `assert`, a write to a field, equality of aggregates, and a link from `stmtFrag`
+  to the typing judgement. Most other bodies wait for M6 to M11 (references 112,
+  function values 135, `Vec` 104, handlers and effects about 200, linear values 76).
+
+### 4.4a M6 design, part 1: shared references to whole locals
+
+Part 1 adds the smallest form of a reference: `&x` of a whole local `x` of a value
+shape, kept in a whole local `r` of type `&T`, and reads through it (`*r`, a copy of
+`(*r).f`). There is no write through a reference, no reference in an aggregate, no
+reference as a result, and no reference into a `Vec`. Writes (`&mut`, rule 3 for
+writes), groups and joins come in part 2 and part 3.
+
+- **The kind of a local.** `lkindOf` gives `val k` (the `VTy` of today) or `ref k`
+  (a local of type `&T` where `T` has the value shape `k`).
+- **The targets.** `targets bd r` is the set of locals that reference local `r` can
+  point to, flow-insensitive over the body: `r = &x` adds `x`, `r = copy r'` and
+  `r = move r'` add the targets of `r'`. It is a function of the body, so the checks
+  of the statements keep their form (`stmtFrag tys bd c i`).
+- **The invariant.** The `init` field of `FrameInv` says, for each local `l` with a
+  value: if `l` is of kind `val k`, its cell holds a value of shape `k` (as today); if
+  `l` is of kind `ref k`, its cell holds `.ref ⟨b, []⟩` and cell `b` holds a value of
+  shape `k`, where `b` is the cell of a target of `l` in this frame, or `b` is not a
+  cell of this frame. A step of a frame changes only its own cells (`Foot`), so a
+  target in a frame below stays good while the frames above it run.
+- **Invalidation (rule 3 for reads, in the frame).** At each op that ends the value or
+  the cell of a local `x` (a move of `x`, `Dead x`, `Live x`), the check asks that no
+  reference local with a value can point to `x`: `∀ r ∈ refsTo bd x, ¬ i.has r`. The
+  init state is flow-sensitive, so `Dead r` before `Dead x` is enough. A write of a
+  whole value of the same shape to `x` keeps each reference good (the cell keeps a
+  value of shape `k`), so it asks nothing.
+- **Calls.** A reference argument points into the frame of the caller. The callee
+  frees only its own cells, which are new, so the target stays alive. A reference
+  result is out of part 1 (the destination must be of kind `val`).
+- **The bridge to the checker.** As for `Weft.IR.Init`, `tools/ir-corpus.sh` runs the
+  invalidation check on each body of the programs that `weft check` accepts: a body that the
+  checker accepts and the loan check refuses is a precision gap of the Lean analysis,
+  or a hole of the checker. Each one gets a line in the README. The formal link from
+  the checker facts to the invalidation check (through `FactsOf`) is part of M6 part 3.
+
+As built (M6 part 1, steps 1 to 3): `Weft/Safety/Targets.lean`, the `refs` field of
+`FrameInv` (`RefAt`; in part 1 a reference points into its own frame, so `RefAt`
+names the target local), `Weft/Safety/RefStmt.lean` (`ref_store_inv`, `ref_rv_step`,
+`ref_assign_step`), `placeKind` with a dereference of a reference local
+(`readOperand_deref` in `Weft/Safety/Path.lean`). The check of a move is in `opKindM`
+(`freeOf` with the init state before the operand). Mutations m6a to m6c. Counts:
+284 bodies in the scalar fragment, 215 in the program fragment (from 267 and 198).
+
+### 4.4b M6 design, part 2: references as arguments
+
+- **The second form of `RefAt`.** A reference local can also point to a cell `b` that
+  is not a cell of its frame: the target of a reference argument. Then `b` holds a
+  value of the target shape. A step of the frame keeps each cell that is not its own
+  (`Foot`), so the target stays good while the frame runs.
+- **The stack.** `StackInv` gets one more rule: each such target of a frame is a cell
+  of a frame below it. The frames have no cell in common (`Disj`), so a step of the
+  top frame keeps the targets of each waiting frame, and the `Return` of the top frame
+  frees no target of a frame below.
+- **The call.** `ArgsTyped` takes, for a parameter of type `&T`, a copy of a whole
+  reference local of the caller with a value, of the same target shape. The target of
+  the argument is a cell of the caller (part 1 form) or a cell of a frame below the
+  caller (part 2 form), so it is a cell of a frame below the callee.
+- **Not in part 2.** A reference result (it can point into the callee), writes through
+  `&mut` (rule 3 for writes), references into parts of a value and into `Vec`.
+
+As built (M6 part 2): the second form of `RefAt` names the frames below in the state
+(`s.frames.tail`), so it is part of `FrameInv` and `StackInv` needs no new rule.
+`inv_keep` and `inv_move` ask that the cells of the frames below keep their values.
+`ArgsTyped` has a second case for a copy of a whole reference local (`refArg_safe`,
+`refArgB`); `entry_inv` gives the new frame the second form for each reference
+parameter. The corpus has no call with a scalar reference argument, so
+`tests/programs/268_scalar_refs.wf` adds one. Mutation m6d. Counts: 288 bodies in
+the scalar fragment, 219 in the program fragment (24 with a call).
+
+### 4.4c M6 design, part 3: writes through references
+
+- **The statement.** `(*r) = rv` where `r` is a whole reference local with a value,
+  its target shape `k` is a scalar shape (`int`, `bool`, `unit`, `str`, `dur`), and
+  `rv` gives a value of shape `k`. The corpus has these as `r += 1` on a `&u64`.
+- **Shape-keeping writes.** The write changes the cell `b` of the target, which can be
+  a cell of a frame below. The cell keeps a value of shape `k`. A scalar value has
+  one shape only (`valOk_scalar_unique`), so each fact `ValOk k' (heap b)` of any frame
+  stays true with the new value.
+- **The footprint.** `Foot f s s'` lets a cell that is not a cell of `f` change, but
+  only as a shape-keeping write (`Keeps`): it keeps its value, or it keeps a scalar
+  value of one shape. A cell with a reference value is not a scalar, so it keeps its
+  value. `inv_keep` and `chain_keep` take `Keeps` in place of the same value.
+- **Not in part 3.** Writes to targets with an enum shape (an enum shape does not fix
+  the variant list), references into fields and into `Vec`, reference results.
+
+As built (M6 part 3): `Keeps` and the check take a unique shape (`VTy.uniq`: scalars,
+and tuples and structs of unique shapes) in place of a scalar shape, so a write to a
+field of a struct target, `(*r).1 = v`, is in the fragment (`valOk_set`: a write of a
+part keeps the shape of the whole value). `Weft/Safety/RefWrite.lean`
+(`deref_assign_step`); `inv_keep` moved to `Inv.lean`. Mutations m6e, m6f. Counts: 291
+bodies in the scalar fragment, 222 in the program fragment. The corpus writes through
+references mostly to structs with a `Vec` field; those wait for references into `Vec`.
+A reborrow `r = &(*r')` is a copy of the reference in `r'` (`run_reborrow`; `targets`
+follows it). Mutation m6g. `tests/programs/268_scalar_refs.wf` has each of these
+forms.
+
+Moves in call arguments: `ArgsTyped` reads the arguments from left to right and
+threads the init state, so an argument can be a move of a whole local (a value, as in
+`opKindM`, or a reference, `move_ref_inv`). A reference argument whose target is a cell
+of the caller needs that cell to keep its value until the call: the targets of the
+reference arguments so far (`prot`) are not moved by a later argument (`Pres`,
+`mapM_read`). The caller waits with the init state after the arguments (`Waits`), so
+`stack_return` needs no rule that the arguments only read. Mutations m6h, m6i.
+Counts: 303 bodies in the scalar fragment, 232 in the program fragment (32 with a
+call).
 
 ### 4.5 Keeping the two models in step
 
