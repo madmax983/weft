@@ -1262,44 +1262,14 @@ fn a_violation_that_does_not_parse_is_an_error() {
 }
 
 proptest::proptest! {
-    /// The search for W0301 evidence finds, for each target, the first gen
-    /// that reaches it alone in the verified propagation.
+    /// The verified search of the region of the targets
+    /// (`flows::reach_targets`) gives the result of a propagation in the whole
+    /// graph at each target, with and without the floor of the ranks. Its
+    /// evidence is the first gen node that reaches the target alone. The
+    /// work space is clean after each search, so one work space serves the
+    /// next search.
     #[test]
-    fn first_reaching_is_the_first_gen_that_reaches_alone(
-        n in 1usize..12,
-        edges in proptest::collection::vec((0usize..12, 0usize..12), 0..30),
-        gens in proptest::collection::vec(0usize..12, 0..6),
-        kills in proptest::collection::vec(proptest::bool::ANY, 12),
-        targets in proptest::collection::vec(0usize..12, 0..6),
-    ) {
-        let mut succ = vec![Vec::new(); n];
-        let mut pred = vec![Vec::new(); n];
-        for (a, b) in edges {
-            succ[a % n].push(b % n);
-            pred[b % n].push(a % n);
-        }
-        let gens: Vec<usize> = gens.into_iter().map(|g| g % n).collect();
-        let targets: Vec<usize> = targets.into_iter().map(|t| t % n).collect();
-        let kill = kills[..n].to_vec();
-        let first = crate::rules::first_reaching(&succ, &pred, &gens, &kill, &targets);
-        for &t in &targets {
-            let naive = gens.iter().position(|&g| {
-                let mut one = vec![false; n];
-                one[g] = true;
-                weft_verified::dataflow::propagate(&succ, &one, &kill)[t]
-            });
-            proptest::prop_assert_eq!(first[t], naive, "target {}", t);
-        }
-    }
-}
-
-proptest::proptest! {
-    /// A propagation in the part of the graph that can reach the targets from
-    /// a gen node gives the result of a propagation in the whole graph at each
-    /// target, and so does the evidence search. This holds with and without
-    /// the floor of the ranks. The work space is clean after the search.
-    #[test]
-    fn a_part_has_the_result_of_the_whole_graph_at_the_targets(
+    fn the_evidence_of_a_search_is_the_first_gen_that_reaches_alone(
         n in 1usize..12,
         edges in proptest::collection::vec((0usize..12, 0usize..12), 0..30),
         gens in proptest::collection::vec(0usize..12, 0..6),
@@ -1307,6 +1277,7 @@ proptest::proptest! {
         targets in proptest::collection::vec(0usize..12, 0..6),
     ) {
         use weft_verified::dataflow::propagate;
+        use weft_verified::flows::reach_targets;
         let mut succ = vec![Vec::new(); n];
         let mut pred = vec![Vec::new(); n];
         for (a, b) in edges {
@@ -1326,41 +1297,27 @@ proptest::proptest! {
             kill[k] = true;
         }
         let whole = propagate(&succ, &gen, &kill);
-        let first = crate::rules::first_reaching(&succ, &pred, &gens, &kill, &targets);
         let rank = crate::rules::ranks(&succ, &pred);
         let low = gens.iter().map(|&g| rank[g]).min().unwrap_or(0);
-        let mut s = crate::rules::Scratch::new(n);
-        // Two searches with one work space: the second one uses the memory of
-        // the first one again.
-        for floor in [None, Some((rank.as_slice(), low)), None] {
-            crate::rules::part_of(&succ, &pred, &targets, &kills, &gens, floor, &mut s);
-            proptest::prop_assert!(s.local.iter().all(|&l| l == crate::rules::NOT_IN_PART));
-            proptest::prop_assert!(s.killed.iter().all(|&k| !k));
-            let part = &s.part;
-            // Each gen node of the part, once, in the order of the gen nodes.
-            let inside: Vec<usize> = (0..gens.len())
-                .filter(|&k| part.nodes.contains(&gens[k]))
-                .collect();
-            let listed: Vec<usize> = part.gens.iter().map(|&(k, _)| k).collect();
-            proptest::prop_assert_eq!(listed, inside);
-            let mut local_gen = vec![false; part.nodes.len()];
-            let mut order = Vec::new();
-            let mut of = Vec::new();
-            for &(k, i) in &part.gens {
-                proptest::prop_assert_eq!(part.nodes[i], gens[k]);
-                local_gen[i] = true;
-                order.push(i);
-                of.push(k);
-            }
-            let local = propagate(part.succ(), &local_gen, &part.kill);
-            let local_first =
-                crate::rules::first_reaching(part.succ(), part.pred(), &order, &part.kill, &part.targets);
-            for (&t, &i) in targets.iter().zip(&part.targets) {
-                proptest::prop_assert_eq!(part.nodes[i], t);
-                proptest::prop_assert_eq!(local[i], whole[t], "target {}", t);
-                let here = local_first[i].map(|k| gens[of[k]]);
-                let global = first[t].map(|k| gens[k]);
-                proptest::prop_assert_eq!(here, global, "evidence of target {}", t);
+        let zero = vec![0; n];
+        let (mut km, mut tm, mut bm, mut fm) = (vec![false; n], vec![false; n], vec![false; n], vec![false; n]);
+        let mut lab = vec![usize::MAX; n];
+        for (rk, lo) in [(&rank, low), (&zero, 0), (&rank, low)] {
+            let (hits, _, first) = reach_targets(
+                &succ, &pred, &gens, &kills, &targets, rk, lo, &mut km, &mut tm, &mut bm, &mut fm, true,
+                &mut lab,
+            );
+            proptest::prop_assert!(km.iter().chain(&tm).chain(&bm).chain(&fm).all(|&x| !x));
+            proptest::prop_assert!(lab.iter().all(|&l| l == usize::MAX));
+            for (j, &t) in targets.iter().enumerate() {
+                proptest::prop_assert_eq!(hits[j], whole[t], "target {}", t);
+                let naive = gens.iter().position(|&g| {
+                    let mut one = vec![false; n];
+                    one[g] = true;
+                    propagate(&succ, &one, &kill)[t]
+                });
+                let found = (first[j] != usize::MAX).then_some(first[j]);
+                proptest::prop_assert_eq!(found, naive, "evidence of target {}", t);
             }
         }
     }

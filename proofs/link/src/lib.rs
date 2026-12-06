@@ -45,6 +45,8 @@ pub mod flows_multi;
 pub mod flows_moves;
 #[path = "../../../crates/weft-verified/src/w0301.rs"]
 pub mod w0301;
+#[path = "../../../crates/weft-verified/src/w0301_search.rs"]
+pub mod w0301_search;
 #[path = "../../../crates/weft-verified/src/glue.rs"]
 pub mod glue;
 #[path = "../../../crates/weft-verified/src/copies.rs"]
@@ -118,6 +120,7 @@ pub mod lifecycle_link;
 /// L-glue-in: the checks of the gen sets, the cover and the prune step.
 pub mod glue_link;
 pub mod copies_link;
+pub mod search_link;
 /// L4: the mirror of the effects fragment and the checker of the effects model.
 pub mod eff_link;
 /// L4: the vacuity guards of the mirror of the effects fragment.

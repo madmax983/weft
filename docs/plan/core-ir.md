@@ -13084,7 +13084,8 @@ What stays open:
   `FnFacts` into the forms of the verified code. They are short and not verified. The
   theorems are about these copies. Closed by "Fact copies as built" below.
 - **The checker.** The theorems are about the rules of the spec. The checker reports
-  its own W0301 search (`rules.rs`); the agreement tests compare it with the spec. The
+  its own W0301 search (`rules.rs`); the agreement tests compare it with the spec.
+  Closed by "The W0301 search as built" below. The
   checker of the effects is the verified `linear_violations` and `moves_violations`.
 - **One body after the prune step.** The prune step merges and renumbers nodes, so a
   claim for one body on the facts after the prune step needs a map of the nodes. The
@@ -13242,6 +13243,65 @@ the checker only" (was 61), and the test now requires 0. Test
 `a_use_after_move_or_a_value_live_across_multi_is_not_proved` (programs 23, 193 and 125,
 with clean twins). Counts: weft-verified 610 verified (was 606), link 1244 (was 1235).
 Mutations `ew1` to `ew6` (link `mutations/run.sh`; 171 in all).
+
+The W0301 search as built (track P, 2026-12-06). The certificates prove that the rows of
+the checker have no W0301 error of the spec (`thm_copies_w0301_all`,
+`thm_copies_w0301_pruned`). But the checker reported W0301 from its own search in
+`crates/weft-check/src/rules.rs` (`invalidation`: the parts of the graph `part_of`, the
+rank floor, the regions of references with many candidates, the shared searches of the
+whole graph `Ctx::whole`, the evidence `first_reaching`). Only the agreement tests
+compared this search with the spec. If it accepted a body with an error of the spec, the
+body was safe only where a certificate also ran.
+
+The choice. (1) Move the decision into verified code with the relation of the spec as
+its postcondition. (2) A verified check of the result of the checker. A check of an
+accepted body must show that no use is in the least fixpoint, so it costs as much as
+the search itself. (1) is better: one search, and no run can have a different result.
+So the decision is verified (1).
+
+- **The decision.** `weft_verified::w0301_search::errors(s, r, rank, region)` takes the
+  verified indexes `W0301` and the row form `FactRows`. It ensures `spec_hit(hits, v, n)
+  == copies::spec_rows_error(r, s.facts, v, n)` for each reference and node. For each
+  reference with a use and a place: the witnesses of the verified indexes (all
+  candidates, kept in a hash table by the list of places, or the nodes of a region),
+  the gen decision with `writes_via` (`gen_list`), then `flows::reach_targets` in the
+  region of the uses, or the shared search of the whole graph of the same gen nodes
+  when no kill node is in its result. The references with the same gen nodes share
+  that search when their regions have cost as much as the graph, as before.
+- **The hints.** The ranks of the caller count only if `check_monotone` holds. The
+  region of the caller (`Ctx::region`, unchanged) counts only if `closed_back` shows
+  that it holds each node of the backward region of the uses; then `lemma_restrict`
+  (from `flows::lemma_region`) shows that the gen nodes in it give the result of all
+  gen nodes. The hints change only the work.
+- **The evidence.** `reach_targets` has a new output: for each target, the index of
+  the first gen node that reaches it alone (`first_labels`; `whole_labels` for the
+  shared search). Only its bounds are proved. The test
+  `the_evidence_of_a_search_is_the_first_gen_that_reaches_alone` and the agreement
+  tests (`first_evidence`) check it. `part_of`, `first_reaching`, `Ctx::reach` and
+  `Ctx::whole` are removed.
+- **The theorems (`proofs/link/src/search_link.rs`).** `thm_search_accepts`: a
+  reference with no hit has no W0301 error of the spec on the rows.
+  `thm_search_is_the_facts_relation`: on the copies with the gen sets of the spec, the
+  hits are `spec_f_error` of the `FactGraph` (the relation of `thm_refines_sound`).
+  `thm_search_agrees_all` and `thm_search_agrees_pruned`: where the checks of the
+  certificate pass, the checker has no hit. Vacuity guard `ex_search_not_vacuous`.
+
+Coverage. Before and after: borrowing 4635, effects 5159, both 4399 of 5627 bodies, 2095
+of 3167 functions; 0 disagreements. The release scale test: the times of
+`many_locals_check_in_time` do not change (alone, before and after: blocks 1.2 s,
+fields 0.8 to 1.0 s, variants 1.1 s, handlers 1.8 s; bound 5 s), and each work bound of
+`tests/scale.rs` holds.
+
+Counts: weft-verified 732 verified (was 674; `w0301_search` 52, `first_labels` 6), link
+1390 (was 1326; `search_link` 6). Mutations `ws1` to `ws7`, each caught (`ws6` only by
+the link).
+
+What stays open:
+
+- **The row form** (as above), **the hints** (they change only the work), **the
+  evidence** (only its bounds are proved), and the lines of `rules::invalidation` that
+  put each hit into `Violations`.
+- **The facts against the IR, W0302, W0502, W0503 on the model**: as above.
 
 ## 7. Estimates and risks
 

@@ -1,7 +1,8 @@
 //! The production checker: one specialized function per rule group of `spec/weft.dl`.
 //!
-//! Each forward or backward analysis calls the verified [`propagate`]. Each
-//! place comparison calls the verified place algebra.
+//! Each forward or backward analysis calls the verified
+//! `weft_verified::dataflow::propagate`. Each place comparison calls the verified place
+//! algebra.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +10,6 @@ use weft_facts::{
     uniqueness, FnFacts, HandlerId, Modes, NodeId, PlaceId, RootId, TaskId, TaskKind, VarId,
     Violations, CROSSES_THREADS,
 };
-use weft_verified::dataflow::propagate;
 use weft_verified::eff_rows;
 use weft_verified::modes;
 use weft_verified::places;
@@ -80,13 +80,13 @@ pub struct Work {
     /// The searches of the graph: each propagation and each evidence search.
     /// One search costs at most the size of the graph.
     pub searches: u64,
-    /// The nodes that the searches of the uses saw: the nodes of each part of
-    /// the graph (`part_of`), and all the nodes for each search of the whole
-    /// graph that references share. The cost of these searches grows with
-    /// this count.
+    /// The nodes that the searches of the uses saw: the nodes of the region
+    /// of each search (`flows::reach_targets`), and all the nodes for each
+    /// search of the whole graph that references share. The cost of these
+    /// searches grows with this count.
     pub part_nodes: u64,
-    /// The searches of the whole graph that references with the same witness
-    /// nodes share (`Ctx::whole`).
+    /// The searches of the whole graph that references with the same gen
+    /// nodes share (`w0301_search`).
     pub shared: u64,
     /// The nodes that the searches for the region of a reference saw
     /// (`Ctx::region`). Each search stops when it sees more nodes than the
@@ -123,91 +123,41 @@ struct Ctx<'a> {
     overlaps_calls: std::cell::Cell<u64>,
     /// The searches of the graph (`Work::searches`).
     searches: std::cell::Cell<u64>,
-    /// The nodes of the parts (`Work::part_nodes`).
+    /// The nodes of the regions (`Work::part_nodes`).
     part_nodes: std::cell::Cell<u64>,
     /// The shared searches (`Work::shared`).
     shared: std::cell::Cell<u64>,
     /// The nodes of the region searches (`Work::region_nodes`).
     region_nodes: std::cell::Cell<u64>,
-    /// The work space of [`part_of`].
+    /// The work space of [`Ctx::region`].
     scratch: std::cell::RefCell<Scratch>,
+    /// The row form of the facts (`FnFacts::rows`): the input of the
+    /// verified copies and of the verified W0301 search.
+    rows: weft_verified::copies::FactRows,
 }
 
-/// The work space of [`part_of`]. Each search puts the arrays `local` and
-/// `killed` back as they were, so a search costs as much as its part, not as
-/// much as the graph. The next search uses the memory of the part again.
-pub(crate) struct Scratch {
-    /// The index of each node in the part, or [`NOT_IN_PART`].
-    pub(crate) local: Vec<usize>,
+/// The work space of [`Ctx::region`]. Each search puts the arrays `local`
+/// and `killed` back as they were, so a search costs as much as its region,
+/// not as much as the graph.
+struct Scratch {
+    /// The mark of each node of the region, or [`NOT_IN_PART`].
+    local: Vec<usize>,
     /// The kill nodes of the search.
-    pub(crate) killed: Vec<bool>,
-    /// The part of the last search.
-    pub(crate) part: Part,
+    killed: Vec<bool>,
 }
 
 impl Scratch {
     /// The work space for a graph of `n` nodes.
-    pub(crate) fn new(n: usize) -> Self {
+    fn new(n: usize) -> Self {
         Self {
             local: vec![NOT_IN_PART; n],
             killed: vec![false; n],
-            part: Part::default(),
         }
     }
 }
 
-/// The index of a node that is not in the part.
-pub(crate) const NOT_IN_PART: usize = usize::MAX;
-
-/// The part of the graph that can reach a target from a gen node: the targets,
-/// and each node with a path to a target whose inner nodes are not kill nodes,
-/// and with a rank that is not less than the least rank of a gen node
-/// ([`ranks`]).
-///
-/// A path of [`propagate`] from a gen node to a target has only such nodes:
-/// each node on the path has a rank that is not less than the rank of the gen
-/// node. So a propagation in the part gives the result of a propagation in the
-/// whole graph at each target. Its cost grows with the size of the part.
-#[derive(Default)]
-pub(crate) struct Part {
-    /// The node of each index of the part.
-    pub(crate) nodes: Vec<usize>,
-    /// The successors in the part, by index. Only the first `nodes.len()`
-    /// entries are of this part: the others keep their memory for a later one.
-    succ: Vec<Vec<usize>>,
-    /// The predecessors in the part, by index, as `succ`.
-    pred: Vec<Vec<usize>>,
-    /// The kill nodes, by index.
-    pub(crate) kill: Vec<bool>,
-    /// The index of each target, in the order of the targets.
-    pub(crate) targets: Vec<usize>,
-    /// The gen nodes in the part: the index of each in the list of the gen
-    /// nodes and in the part, in the order of the list. A gen node outside the
-    /// part reaches no target.
-    pub(crate) gens: Vec<(usize, usize)>,
-    /// The targets, by index.
-    is_target: Vec<bool>,
-}
-
-impl Part {
-    /// The successors in the part, by index.
-    pub(crate) fn succ(&self) -> &[Vec<usize>] {
-        &self.succ[..self.nodes.len()]
-    }
-
-    /// The predecessors in the part, by index.
-    pub(crate) fn pred(&self) -> &[Vec<usize>] {
-        &self.pred[..self.nodes.len()]
-    }
-}
-
-/// The result of [`Ctx::whole`].
-struct Whole {
-    /// The nodes that a gen node reaches.
-    reached: Vec<bool>,
-    /// The first gen node that reaches each node alone.
-    first: Vec<Option<usize>>,
-}
+/// The mark of a node that is not in the region.
+const NOT_IN_PART: usize = usize::MAX;
 
 /// The witness of a node ([`witnesses`]).
 type NodeWitness = Witness;
@@ -227,7 +177,8 @@ impl<'a> Ctx<'a> {
         for &(p, a) in &f.reads_at {
             reads[p.index()].push(a);
         }
-        let w = W0301::new(mirror(f))?;
+        let rows = f.rows();
+        let w = W0301::new(weft_verified::copies::w_facts(&rows))?;
         let mut cx = Self {
             f,
             succ,
@@ -241,6 +192,7 @@ impl<'a> Ctx<'a> {
             shared: std::cell::Cell::new(0),
             region_nodes: std::cell::Cell::new(0),
             scratch: std::cell::RefCell::new(Scratch::new(n)),
+            rows,
         };
         cx.rank = ranks(&cx.succ, &cx.pred);
         Some(cx)
@@ -299,104 +251,18 @@ impl<'a> Ctx<'a> {
             )
     }
 
-    /// Finds the targets that a gen node reaches, where `kill` has the kill
-    /// nodes. `gens` has the gen nodes in the order of the nodes. The result
-    /// has, for each target in the order of `targets`, true if a gen node
-    /// reaches it. With `evidence`, it also has the first gen node that
-    /// reaches the target alone, as an index in `gens` ([`first_reaching`]).
-    ///
-    /// The search runs in the part of the graph that can reach the targets
-    /// from a gen node ([`Part`]): one backward search, the verified
-    /// [`propagate`] in the part, and the evidence search in the part.
-    fn reach(
-        &self,
-        gens: &[usize],
-        kill: &[NodeId],
-        targets: &[NodeId],
-        evidence: bool,
-    ) -> Vec<(bool, Option<usize>)> {
-        let low = self.low(gens);
-        self.reach_from(gens, low, kill, targets, evidence)
-    }
-
-    /// [`Ctx::reach`], where `low` is the least rank of a gen node, or less.
-    fn reach_from(
-        &self,
-        gens: &[usize],
-        low: Option<usize>,
-        kill: &[NodeId],
-        targets: &[NodeId],
-        evidence: bool,
-    ) -> Vec<(bool, Option<usize>)> {
-        let none = vec![(false, None); targets.len()];
-        // A gen node reaches only the nodes with a rank that is not less than
-        // its own rank.
-        let top = targets.iter().map(|t| self.rank[t.index()]).max();
-        let (Some(low), Some(top)) = (low, top) else {
-            return none;
-        };
-        if low > top {
-            return none;
-        }
-        self.searches.set(self.searches.get() + 1);
-        let targets: Vec<usize> = targets.iter().map(|t| t.index()).collect();
-        let kill: Vec<usize> = kill.iter().map(|k| k.index()).collect();
-        let mut scratch = self.scratch.borrow_mut();
-        part_of(
-            &self.succ,
-            &self.pred,
-            &targets,
-            &kill,
-            gens,
-            Some((&self.rank, low)),
-            &mut scratch,
-        );
-        let part = &scratch.part;
-        let size = u64::try_from(part.nodes.len()).unwrap_or(u64::MAX);
-        self.part_nodes
-            .set(self.part_nodes.get().saturating_add(size));
-        // The gen nodes of the part, by index of the part, in the order of
-        // `gens`, with their index in `gens`.
-        let mut gen = vec![false; part.nodes.len()];
-        let mut order: Vec<usize> = Vec::new();
-        let mut from: Vec<usize> = Vec::new();
-        for &(k, i) in &part.gens {
-            gen[i] = true;
-            order.push(i);
-            from.push(k);
-        }
-        if order.is_empty() {
-            return none;
-        }
-        self.searches.set(self.searches.get() + 1);
-        let out = propagate(part.succ(), &gen, &part.kill);
-        if !evidence {
-            return part.targets.iter().map(|&t| (out[t], None)).collect();
-        }
-        let hit: Vec<usize> = part.targets.iter().copied().filter(|&t| out[t]).collect();
-        if hit.is_empty() {
-            return none;
-        }
-        self.searches.set(self.searches.get() + 1);
-        let first = first_reaching(part.succ(), part.pred(), &order, &part.kill, &hit);
-        part.targets
-            .iter()
-            .map(|&t| (out[t], first[t].map(|k| from[k])))
-            .collect()
-    }
-
     /// The region of a reference: the nodes that can reach one of its uses
     /// `targets` with no kill node of `kill` on the way. It is one backward
     /// search from the targets, which stops at a kill node that is not a
-    /// target. These are the nodes of the part of [`part_of`] with no floor,
-    /// so a gen node outside the region reaches no target. The result is in
-    /// the order of the nodes. It is `None` if the search sees more than
-    /// `budget` nodes.
+    /// target. So a gen node outside the region reaches no target. The
+    /// result is in the order of the nodes. It is `None` if the search sees
+    /// more than `budget` nodes. It is a hint of the verified search
+    /// (`w0301_search::closed_back` checks it).
     fn region(&self, kill: &[NodeId], targets: &[NodeId], budget: usize) -> Option<Vec<usize>> {
         /// The mark in `local` of a target. Other nodes of the region get 0.
         const TARGET: usize = 1;
         let mut scratch = self.scratch.borrow_mut();
-        let Scratch { local, killed, .. } = &mut *scratch;
+        let Scratch { local, killed } = &mut *scratch;
         for k in kill {
             killed[k.index()] = true;
         }
@@ -442,147 +308,12 @@ impl<'a> Ctx<'a> {
         Some(seen)
     }
 
-    /// True if node `q` mutates, gives to a function value or frees a place
-    /// of a root of `ps`: `q` is in `changers` of such a root.
-    fn changes_root_of(&self, q: usize, ps: &Paths) -> bool {
-        let f = self.f;
-        let changes = self.muts(q).chain(self.lends(q));
-        let freed = self.frees(q).map(|(m, _)| m);
-        changes
-            .chain(freed)
-            .any(|m| ps.contains_key(&f.place(m).root))
-    }
-
-    /// The least rank of a node of `gens`.
-    fn low(&self, gens: &[usize]) -> Option<usize> {
-        gens.iter().map(|&g| self.rank[g]).min()
-    }
-
-    /// The nodes that a gen node of `gens` reaches in the whole graph with no
-    /// kill node, and the first gen node that reaches each node alone, as an
-    /// index in `gens` ([`first_reaching`]). It costs as much as two searches
-    /// of the graph.
-    fn whole(&self, gens: &[usize]) -> Whole {
-        self.searches.set(self.searches.get() + 2);
-        self.shared.set(self.shared.get() + 1);
-        let size = u64::try_from(self.n()).unwrap_or(u64::MAX);
-        self.part_nodes
-            .set(self.part_nodes.get().saturating_add(size));
-        let none = vec![false; self.n()];
-        let mut gen = none.clone();
-        for &g in gens {
-            gen[g] = true;
-        }
-        let all: Vec<usize> = (0..self.n()).collect();
-        Whole {
-            reached: propagate(&self.succ, &gen, &none),
-            first: first_reaching(&self.succ, &self.pred, gens, &none, &all),
-        }
-    }
-
     fn mask(&self, nodes: impl IntoIterator<Item = NodeId>) -> Vec<bool> {
         let mut m = vec![false; self.n()];
         for x in nodes {
             m[x.index()] = true;
         }
         m
-    }
-}
-
-/// Fills `s.part` with the part of the graph `succ`, `pred` that can reach
-/// `targets` from a gen node, where `kill` has the kill nodes ([`Part`]). With
-/// `floor` `Some((rank, low))`, the part has only the targets and the nodes
-/// with a `rank` of `low` or more: `low` is the least rank of a gen node.
-/// `gens` has the gen nodes in the order of the nodes, with no node two times,
-/// and `s.part.gens` gets those in the part. It is one backward search. `s` must have `local` all [`NOT_IN_PART`] and `killed` all
-/// false, and it has them again at the end.
-pub(crate) fn part_of(
-    succ: &[Vec<usize>],
-    pred: &[Vec<usize>],
-    targets: &[usize],
-    kill: &[usize],
-    gens: &[usize],
-    floor: Option<(&[usize], usize)>,
-    s: &mut Scratch,
-) {
-    let Scratch {
-        local,
-        killed,
-        part,
-    } = s;
-    for &k in kill {
-        killed[k] = true;
-    }
-    part.nodes.clear();
-    part.is_target.clear();
-    for &t in targets {
-        if local[t] == NOT_IN_PART {
-            local[t] = part.nodes.len();
-            part.nodes.push(t);
-            part.is_target.push(true);
-        }
-    }
-    // A target propagates to its predecessors, also when it is a kill node.
-    let mut work: Vec<usize> = (0..part.nodes.len()).collect();
-    while let Some(i) = work.pop() {
-        let q = part.nodes[i];
-        if killed[q] && !part.is_target[i] {
-            continue;
-        }
-        for &p in &pred[q] {
-            let high = floor.is_none_or(|(rank, low)| rank[p] >= low);
-            if local[p] == NOT_IN_PART && high {
-                local[p] = part.nodes.len();
-                work.push(part.nodes.len());
-                part.nodes.push(p);
-                part.is_target.push(false);
-            }
-        }
-    }
-    let m = part.nodes.len();
-    if part.succ.len() < m {
-        part.succ.resize_with(m, Vec::new);
-        part.pred.resize_with(m, Vec::new);
-    }
-    for (a, b) in part.succ.iter_mut().zip(part.pred.iter_mut()).take(m) {
-        a.clear();
-        b.clear();
-    }
-    for (i, &q) in part.nodes.iter().enumerate() {
-        for &r in &succ[q] {
-            let j = local[r];
-            if j != NOT_IN_PART {
-                part.succ[i].push(j);
-                part.pred[j].push(i);
-            }
-        }
-    }
-    part.kill.clear();
-    part.kill.extend(part.nodes.iter().map(|&q| killed[q]));
-    part.targets.clear();
-    part.targets.extend(targets.iter().map(|&t| local[t]));
-    // The gen nodes in the part: a look at each gen node, or a binary search
-    // for each node of the part, whichever costs less.
-    part.gens.clear();
-    if gens.len() <= part.nodes.len() {
-        for (k, &g) in gens.iter().enumerate() {
-            if local[g] != NOT_IN_PART {
-                part.gens.push((k, local[g]));
-            }
-        }
-    } else {
-        for (i, q) in part.nodes.iter().enumerate() {
-            if let Ok(k) = gens.binary_search(q) {
-                part.gens.push((k, i));
-            }
-        }
-        part.gens.sort_unstable();
-    }
-    for &q in &part.nodes {
-        local[q] = NOT_IN_PART;
-    }
-    for &k in kill {
-        killed[k] = false;
     }
 }
 
@@ -638,67 +369,6 @@ pub(crate) fn ranks(succ: &[Vec<usize>], pred: &[Vec<usize>]) -> Vec<usize> {
         next += 1;
     }
     rank
-}
-
-/// Finds, for each node in `targets`, the first gen node that reaches it
-/// alone. "Reaches" has the meaning of [`propagate`] with only that gen. The
-/// result has the index in `gens` for each node. Only the entries of the
-/// targets are exact.
-///
-/// First a backward search finds the nodes that can reach a target. A path
-/// from a gen to a target goes only through these nodes. Then one search runs
-/// from each gen, in order, in these nodes. A search marks each node that it
-/// reaches and that no earlier search marked, and it stops at marked nodes.
-/// When a search marks a node that is not a kill node, it marks the
-/// successors too. Thus an earlier search reached all that a later search can
-/// reach through a marked node. The cost is linear in the size of the graph.
-pub(crate) fn first_reaching(
-    succ: &[Vec<usize>],
-    pred: &[Vec<usize>],
-    gens: &[usize],
-    kill: &[bool],
-    targets: &[usize],
-) -> Vec<Option<usize>> {
-    // The nodes that reach a target: a predecessor of a target, or of a node
-    // that reaches a target and is not a kill node.
-    let mut is_target = vec![false; succ.len()];
-    for &t in targets {
-        is_target[t] = true;
-    }
-    let mut near = is_target.clone();
-    let mut work: Vec<usize> = (0..succ.len()).filter(|&t| is_target[t]).collect();
-    while let Some(q) = work.pop() {
-        if kill[q] && !is_target[q] {
-            continue;
-        }
-        for &p in &pred[q] {
-            if !near[p] {
-                near[p] = true;
-                work.push(p);
-            }
-        }
-    }
-    let mut first = vec![None; succ.len()];
-    for (k, &g) in gens.iter().enumerate() {
-        if !near[g] {
-            continue;
-        }
-        // A gen marks its successors, also when it is a kill node.
-        let mut next = &succ[g];
-        loop {
-            for &q in next {
-                if near[q] && first[q].is_none() {
-                    first[q] = Some(k);
-                    if !kill[q] {
-                        work.push(q);
-                    }
-                }
-            }
-            let Some(p) = work.pop() else { break };
-            next = &succ[p];
-        }
-    }
-    first
 }
 
 /// The place of an index of the verified indexes.
@@ -800,10 +470,12 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
         });
     };
     let mut r = Report::default();
-    let rebound = by_var(&f.rebound_at);
-    let uses = by_var(&f.uses);
-
-    invalidation(&cx, &rebound, &uses, &mut r);
+    // W0301: verified code.
+    if invalidation(&cx, &mut r).is_none() {
+        return Err(IllFormedFacts {
+            function: f.name.clone(),
+        });
+    }
     // W0302, W0304, W0501, W0502, W0503, W0601, W0602, W0604: verified code.
     let Some(flow) = crate::flows::check(f, &cx.rank, &mut r.violations) else {
         return Err(IllFormedFacts {
@@ -920,15 +592,6 @@ fn candidates(cx: &Ctx<'_>, ps: &Paths) -> usize {
     ps.keys().map(|rt| cx.w.changers(rt.index()).len()).sum()
 }
 
-/// The witnesses of [`witnesses`] at the nodes `nodes` only, in the order of
-/// the nodes. `nodes` is in the order of the nodes, with no node two times.
-fn witnesses_at(cx: &Ctx<'_>, ps: &Paths, nodes: &[usize]) -> Vec<NodeWitness> {
-    let mut calls = 0;
-    let out = cx.w.witnesses_at(&flat(ps), nodes, &mut calls);
-    cx.overlaps_calls.set(cx.overlaps_calls.get() + calls);
-    out
-}
-
 /// The witness of a node for a reference: its mutation, or its other cause at
 /// a node in `via`, where a mutation does not count (`writes_via(P, R)`).
 fn pick(w: &NodeWitness, via: Option<&BTreeSet<NodeId>>) -> Option<(PlaceId, Cause)> {
@@ -945,65 +608,21 @@ fn pick(w: &NodeWitness, via: Option<&BTreeSet<NodeId>>) -> Option<(PlaceId, Cau
     }
 }
 
-/// The gen nodes that some references share: the witness nodes of the
-/// references into one list of places, or into more lists with the same
-/// witness nodes.
-struct GenSet {
-    /// The gen nodes, in the order of the nodes.
-    nodes: Vec<usize>,
-    /// The least rank of a gen node.
-    low: Option<usize>,
-    /// The nodes of the parts of the searches of these gen nodes.
-    spent: u64,
-    /// The search of these gen nodes in the whole graph, with no kill node.
-    whole: Option<Whole>,
-}
-
-/// The least count of candidate witnesses for which a reference gets the
-/// witnesses in its region only ([`Ctx::region`]). With fewer candidates, the
-/// witnesses of all candidates cost little, and references with the same
-/// places share them.
+/// The least count of candidate witnesses for which the checker gives the
+/// region of a reference to the verified search ([`Ctx::region`]). With
+/// fewer candidates, the witnesses of all candidates cost little, and
+/// references with the same places share them.
 const REGION_MIN: usize = 32;
-
-/// The index in `sets` of the gen set with the witness nodes of `all`. A new
-/// list of nodes gets a new gen set.
-fn gen_set(
-    cx: &Ctx<'_>,
-    sets: &mut Vec<GenSet>,
-    set_of: &mut BTreeMap<Vec<usize>, usize>,
-    all: &[NodeWitness],
-) -> usize {
-    let nodes: Vec<usize> = all.iter().map(|w| w.node).collect();
-    *set_of.entry(nodes).or_insert_with_key(|nodes| {
-        sets.push(GenSet {
-            low: cx.low(nodes),
-            nodes: nodes.clone(),
-            spent: 0,
-            whole: None,
-        });
-        sets.len() - 1
-    })
-}
 
 /// W0301: `error(R, P)`.
 ///
-/// References that point into the same places share their witnesses
-/// ([`witnesses`]). Each reference with a witness has a search in the part of
-/// the graph that can reach its uses from a witness ([`Ctx::reach`]).
-///
-/// References with the same witness nodes also share a search in the whole
-/// graph with no kill node ([`Ctx::whole`]), when their parts have cost as
-/// much as the graph. A reference with no kill node in the result has the
-/// result of that search: a path from a gen node in the result has only nodes
-/// in the result, so no kill node stops it. Thus the shared search costs at
-/// most as much as the parts before it, and many references that a node
-/// invalidates, with uses after it, cost about as much as one.
-fn invalidation(
-    cx: &Ctx<'_>,
-    rebound: &BTreeMap<VarId, Vec<NodeId>>,
-    uses: &BTreeMap<VarId, Vec<NodeId>>,
-    r: &mut Report,
-) {
+/// The verified `weft_verified::w0301_search::errors` decides it on the row
+/// form of the facts. Its hits are exactly `error(R, P)` of the spec on the
+/// rows (`spec_rows_error`). This function gives it two hints that change
+/// only the work: the ranks ([`ranks`]) and the region of a reference with
+/// many candidate witnesses ([`Ctx::region`]). Then it puts the hits and
+/// their evidence into the report.
+fn invalidation(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
     let f = cx.f;
     let mut paths: BTreeMap<VarId, Paths> = BTreeMap::new();
     for &(v, p) in &f.points_into {
@@ -1014,111 +633,50 @@ fn invalidation(
     for &(p, v) in &f.writes_via {
         via.entry(v).or_default().insert(p);
     }
-    let size = u64::try_from(cx.n()).unwrap_or(u64::MAX);
-    // The witnesses of each list of places, with the index of their gen set.
-    let mut shared: BTreeMap<&Paths, (Vec<NodeWitness>, usize)> = BTreeMap::new();
-    let mut sets: Vec<GenSet> = Vec::new();
-    let mut set_of: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
-    for (&v, ps) in &paths {
-        let Some(used) = uses.get(&v) else { continue };
-        let kill = rebound.get(&v).map_or(&[][..], Vec::as_slice);
-        // A reference with many candidate witnesses and a small region (a
-        // temporary in a long function) gets the witnesses in its region
-        // only. A gen node outside the region reaches no use, so the result
-        // and the evidence are the same, but the work is the size of the
-        // region, not the count of the candidates (a chain of calls of a
-        // function value, where each call gives a place of one root).
-        let own_region = if shared.contains_key(ps) {
-            None
-        } else {
-            let budget = candidates(cx, ps);
-            (budget > REGION_MIN)
-                .then(|| cx.region(kill, used, budget))
-                .flatten()
-        };
-        // The witnesses of the reference in its own region.
-        let region_all: Vec<NodeWitness>;
-        let (all, set): (&[NodeWitness], usize) = if let Some(region) = own_region {
-            let nodes: Vec<usize> = region
-                .into_iter()
-                .filter(|&q| cx.changes_root_of(q, ps))
-                .collect();
-            region_all = witnesses_at(cx, ps, &nodes);
-            let set = gen_set(cx, &mut sets, &mut set_of, &region_all);
-            (&region_all, set)
-        } else {
-            let (all, set) = shared.entry(ps).or_insert_with(|| {
-                let all = witnesses(cx, ps);
-                let set = gen_set(cx, &mut sets, &mut set_of, &all);
-                (all, set)
-            });
-            (all, *set)
-        };
-        if all.is_empty() {
-            continue;
+    let rebound = by_var(&f.rebound_at);
+    let uses = by_var(&f.uses);
+    // A reference with many candidate witnesses and a small region (a
+    // temporary in a long function) gets the witnesses in its region only.
+    // The work is then the size of the region, not the count of the
+    // candidates (a chain of calls of a function value, where each call
+    // gives a place of one root).
+    let region = |v: usize| -> Option<Vec<usize>> {
+        let v = var_id(v);
+        let ps = paths.get(&v)?;
+        let used = uses.get(&v)?;
+        let budget = candidates(cx, ps);
+        if budget <= REGION_MIN {
+            return None;
         }
+        let kill = rebound.get(&v).map_or(&[][..], Vec::as_slice);
+        cx.region(kill, used, budget)
+    };
+    let out = weft_verified::w0301_search::errors(&cx.w, &cx.rows, &cx.rank, &region)?;
+    let add = |c: &std::cell::Cell<u64>, x: usize| {
+        c.set(c.get().saturating_add(u64::try_from(x).unwrap_or(u64::MAX)));
+    };
+    add(&cx.searches, out.searches);
+    add(&cx.part_nodes, out.region);
+    add(&cx.shared, out.shared);
+    cx.overlaps_calls
+        .set(cx.overlaps_calls.get().saturating_add(out.calls));
+    for h in &out.hits {
+        let v = var_id(h.var);
+        let u = NodeId(u32::try_from(h.node).unwrap_or(u32::MAX));
+        r.violations.error.insert((v, u));
+        // Evidence: the first invalidation that reaches the use on its own.
         let via_v = via.get(&v);
-        // A node in `via` with a mutation only is no gen node here.
-        let skips = via_v.is_some_and(|ns| {
-            ns.iter().any(|n| {
-                let k = all.binary_search_by_key(&n.index(), |w| w.node);
-                k.is_ok_and(|k| pick(&all[k], via_v).is_none())
-            })
-        });
-        // The gen nodes of the reference: all the witnesses, or those that
-        // count here.
-        let own: Vec<NodeWitness> = if skips {
-            all.iter()
-                .copied()
-                .filter(|w| pick(w, via_v).is_some())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let gens: &[NodeWitness] = if skips { &own } else { all };
-        let reached = if skips {
-            let nodes: Vec<usize> = own.iter().map(|w| w.node).collect();
-            cx.reach(&nodes, kill, used, true)
-        } else {
-            let gs = &mut sets[set];
-            let whole = gs
-                .whole
-                .as_ref()
-                .filter(|w| kill.iter().all(|k| !w.reached[k.index()]));
-            if let Some(w) = whole {
-                used.iter()
-                    .map(|u| (w.reached[u.index()], w.first[u.index()]))
-                    .collect()
-            } else {
-                let before = cx.part_nodes.get();
-                let reached = cx.reach_from(&gs.nodes, gs.low, kill, used, true);
-                gs.spent = gs
-                    .spent
-                    .saturating_add(cx.part_nodes.get().saturating_sub(before));
-                if gs.whole.is_none() && gs.spent >= size {
-                    gs.whole = Some(cx.whole(&gs.nodes));
-                }
-                reached
-            }
-        };
-        for (&u, &(bad, first)) in used.iter().zip(&reached) {
-            if !bad {
-                continue;
-            }
-            r.violations.error.insert((v, u));
-            // Evidence: the first invalidation that reaches the use on its own.
-            let first = first.and_then(|k| gens.get(k));
-            if let Some((w, (path, cause))) = first.and_then(|w| pick(w, via_v).map(|c| (w, c))) {
-                r.invalidations.push(Invalidation {
-                    var: v,
-                    path,
-                    at: NodeId(u32::try_from(w.node).unwrap_or(u32::MAX)),
-                    cause,
-                    used_at: u,
-                });
-            }
+        if let Some((w, (path, cause))) = h.first.and_then(|w| pick(&w, via_v).map(|c| (w, c))) {
+            r.invalidations.push(Invalidation {
+                var: v,
+                path,
+                at: NodeId(u32::try_from(w.node).unwrap_or(u32::MAX)),
+                cause,
+                used_at: u,
+            });
         }
     }
+    Some(())
 }
 
 /// W0702, W0703, W0402, W0312, W0801.

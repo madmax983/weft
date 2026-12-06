@@ -18,10 +18,10 @@ verus crates/weft-verified/src/lib.rs --crate-type=lib
 The result must be:
 
 ```text
-verification results:: 674 verified, 0 errors
+verification results:: 732 verified, 0 errors
 ```
 
-The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515. Rule R-LATE adds `kont_late` (11) and `Continuation::exit_clause`, to 527. The translation validation of the borrowing mirror (`ir_refine`) adds 26, to 553. The translation validation of the effects mirror (`eff_refine`) adds 37, to 590. The checks of the nodes in no body (`eff_refine::eff_rest`, `eff_refine::flow_wf`, `ir_refine::ir_rest`) add 14, to 604. Track P, a closure value that holds more closure values (`EmbedInstr::JoinClo`, `cat_caps`), adds 2, to 606. The direct check of W0302, W0502 and W0503 on the facts (`eff_refine::moves_multi`, `none_mapped`, `eff_moves`) adds 4, to 610. The checks of the glue inputs (`glue`) add 35, to 645. The verified copies of the facts (`copies`) add 29, to 674.
+The count is from track P stage P2 part 2 (2026-12-04), with all modules. Track P "W0405 against the task model" adds the module `task_conflict`. Track P gap 6 adds `w0301`. Track P stage P8 adds the closure values of `ir_embed`. Track P gap 1 adds `ir_embed::accepts`. Track P gap 3 adds `summary_check`. Track P gap 5 adds `places::inside_stated`. Track P gap 8 (L5) adds `eff_rows` (11), to 459. L5 part 2 adds `eff_sites` (23) and `eff_escape` (2), to 484. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed`, to 485. Track P stage P4 part 3, third step, adds the group sets of `ir_embed` (a set of possible groups for each variable), to 504. Track P gap 8, W0504, adds the mode `fail` to `eff_embed` (`OpMode`, `resume_allowed`, `rejected_uses`, and the equality of modes), to 509. The sparse searches of `flows::reach_targets` (`search`, `kill_at`, `lemma_marks_grow`, `lemma_touch`; the release scale test) add 9, to 518. The wildcard places (`EmbedGroup::wild`, the binding group checks `spec_covers`, `spec_grow` and `spec_all_in`) change the count of `ir_embed`, to 515. Rule R-LATE adds `kont_late` (11) and `Continuation::exit_clause`, to 527. The translation validation of the borrowing mirror (`ir_refine`) adds 26, to 553. The translation validation of the effects mirror (`eff_refine`) adds 37, to 590. The checks of the nodes in no body (`eff_refine::eff_rest`, `eff_refine::flow_wf`, `ir_refine::ir_rest`) add 14, to 604. Track P, a closure value that holds more closure values (`EmbedInstr::JoinClo`, `cat_caps`), adds 2, to 606. The direct check of W0302, W0502 and W0503 on the facts (`eff_refine::moves_multi`, `none_mapped`, `eff_moves`) adds 4, to 610. The checks of the glue inputs (`glue`) add 35, to 645. The verified copies of the facts (`copies`) add 29, to 674. The W0301 search of the checker (`w0301_search`, 52) and the evidence of `flows::reach_targets` (`first_labels`, 6) add 58, to 732.
 The per-module counts below are from before the modules `tasks`, `window`,
 `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and `ir_embed`.
 
@@ -38,12 +38,13 @@ The per-module counts below are from before the modules `tasks`, `window`,
 | `eff_refine` | 47 (track P, effects glue validation: `eff_refines` decides `spec_eff_refines`, the effects mirror holds the linear values and the continuation state of the facts mirror `FlowFacts`; `eff_rest` gives `spec_eff_rest`, no effects error at a node in no body; `eff_moves` decides `spec_eff_moves`, no W0302, W0501, W0502 or W0503 on the facts at a node of the body; `flow_wf` decides `spec_flow_wf`; `weft_check::proof` calls them) |
 | `glue` | 35 (track P, the glue inputs: `gens_exact`, `ir_cover`, `eff_cover`, `ir_same_verdict`, `eff_same_verdict`; `weft_check::proof` calls them) |
 | `copies` | 29 (track P, the fact copies: `w_facts`, `flow_facts`, `fact_graph` and `body_map` make the flat forms `WFacts`, `FlowFacts`, `FactGraph` and `Refinement` from the row form `FactRows` of the facts, with postconditions that say that each row is in the copy and that the copy has nothing else; `lemma_rows_error`; the checker and `weft_check::proof` call them) |
+| `w0301_search` | 52 (track P, the W0301 search: `errors` decides `error(R, P)` of the spec on the row form `FactRows`, with the exact postcondition `spec_hit == copies::spec_rows_error`; the hints of the caller (the ranks, the region of a reference) change only the work; `weft_check::rules::invalidation` calls it) |
 | `eff_embed` | 47 (track P stage L4; 41 before the moves into a `handle`, 42 before the mode `fail`: `resume_allowed` and `rejected_uses` decide W0504, the type pass calls `rejected_uses`) |
 | `eff_rows` | 11 (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803 with exact postconditions; `weft_check::rules` calls `row_outside` and `started_check`) |
 | `eff_sites` | 23 (L5 part 2: the decision core of the facts of the row checks with exact postconditions: `resolve_chain` and `made_site_core` for `weft_sema::factgen::frames::resolve_all` and `made_site_dests`, `pass_ops` for the walk of `call_row_ops`, `kept_clauses` for `analysis::clause::call_op_clauses`) |
 | `eff_escape` | 2 (L5 part 2: `first_escape`, the decision of W0313 for a capability; `weft_sema::analysis::clause` calls it) |
 | `w0301` | in the total (see below) |
-| `flows` | 33 (24 before the sparse searches of `reach_targets`) |
+| `flows` | 39 (24 before the sparse searches of `reach_targets`, 33 before the evidence `first_labels`) |
 | `flows_linear` | 9 |
 | `flows_multi` | 21 |
 | `flows_moves` | 7 |
@@ -358,6 +359,36 @@ the least fixpoint of the rules.
 
 `proofs/link/src/w0301_link.rs` proves that on the facts of a B1 CFG
 `s_invalidated_at` is the `invalidated_at` that the L2 theorems assume.
+
+## `w0301_search`: the W0301 decision of the checker
+
+Track P, "The W0301 search as built" (`docs/plan/core-ir.md` 6). The checker
+(`rules::invalidation`) reports `error(R, P)` of `spec/weft.dl` from this
+module. Before, the checker had its own search, and only the agreement tests
+compared it with the spec.
+
+| Exec function | Ensures |
+| --- | --- |
+| `errors` | `Some(o)`: `spec_hit(o.hits, v, n) == copies::spec_rows_error(r, s.facts, v, n)` for each `v` and `n`. `None` only if an index of `cfg_edge`, `uses` or `rebound_at` is out of range, or the counts of `r` and `s` differ. |
+| `closed_back` | `ok`: the list of the caller holds each node of the region of the uses (`flows::spec_region` with no ranks) |
+| `gen_list` | the gen nodes of the witnesses with the `writes_via` flags (`glue::spec_counts`) |
+| `changes`, `changers_in` | each node of the list that changes a root of the places of the reference is kept |
+| `var_reach` | the result at each use is `spec_in_lfp` of the gen nodes and the kill nodes (`flows::reach_targets`, or the shared search of the whole graph) |
+| `var_hits` | the hits of one reference are its errors on the rows |
+
+| Lemma | Statement |
+| --- | --- |
+| `lemma_rows_lfp` | The error on the rows is a use and `spec_in_lfp` on the graph of the rows. |
+| `lemma_restrict` | Gen nodes that hold each gen node of the region give the same result at each use (from `flows::lemma_region`). |
+| `lemma_kill_free` | Kill nodes outside the fixpoint with no kill node change nothing. |
+| `lemma_rank_floor` | A gen node reaches only nodes of its rank or higher. |
+| `lemma_gen_at`, `lemma_gen_all` | The witnesses of a list of nodes (of all nodes) give `invalidated_at` at the nodes of the list (at all nodes). |
+
+The hints of the caller change only the work: the ranks count only if
+`check_monotone` holds, and a region counts only if `closed_back` holds. The
+evidence (`WHit::first`, from `flows::first_labels` and `whole_labels`) has no
+specification. `proofs/link/src/search_link.rs` joins `errors` to the
+certificate theorems.
 
 ## `ir_refine`: translation validation of the borrowing mirror
 
