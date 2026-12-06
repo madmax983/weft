@@ -71,7 +71,7 @@ Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
 ## The JSON form of the IR
 
 `weft ir --json FILE` prints the whole program and its type table as one JSON
-document (`crates/weft-ir/src/json.rs`, version 1). The form is the default form of
+document (`crates/weft-ir/src/json.rs`, version 2, with the profile flag `no_runtime`). The form is the default form of
 `serde`, which is also the form of the `FromJson` that Lean derives for a constructor
 with unnamed fields. The source origins are not in it. A change of the IR types
 needs the same change in `Weft/IR/Syntax.lean`; `tools/check_syntax.py` and the round

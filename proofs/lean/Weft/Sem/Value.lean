@@ -16,6 +16,10 @@ open Weft.IR
 /-- An address of the heap. -/
 abbrev Addr := Nat
 
+/-- The lexical handlers (`HEnv`): for each handled effect, the handler instance,
+the innermost first. -/
+abbrev HEnv := List (EffectId × Nat)
+
 /-- A place at run time: an allocation and a path of steps into its value. -/
 structure Ptr where
   addr : Addr
@@ -36,7 +40,9 @@ inductive Val where
   | str (s : String)
   | dur (ms : Nat)
   | tuple (vs : List Val)
-  | strct (adt : AdtId) (fields : List Val)
+  /-- A struct value. A value of a linear type has a record (`lin`) that says
+  if it is live, consumed or finished by `on abort`. A copy keeps the record. -/
+  | strct (adt : AdtId) (fields : List Val) (lin : Option Nat)
   | enm (adt : AdtId) (variant : Nat) (fields : List Val)
   /-- The elements of a `Vec` buffer (only in a heap allocation). -/
   | list (vs : List Val)
@@ -48,11 +54,14 @@ inductive Val where
   | ref (p : Ptr)
   | fnItem (f : FnId)
   | iter (s : IterSt)
-  | cap
+  /-- The capability of handler instance `id` of an effect. -/
+  | cap (eff : EffectId) (id : Nat)
+  /-- A continuation: the index of its record. -/
+  | kont (k : Nat)
   /-- A closure value (`ClosureVal`): closure `c`, one cell for each capture, and
   the cells that the closure moved a capture into. A call takes the value of each
   of those cells (`take_captures`). -/
-  | closure (c : ClosureId) (cells : List Addr) (owned : List Addr)
+  | closure (c : ClosureId) (cells : List Addr) (owned : List Addr) (henv : HEnv)
   /-- A cell with no value: after `Live`, after a move, or a field that a
   literal does not give. -/
   | moved
@@ -62,14 +71,14 @@ namespace Val
 
 /-- Part `i` of a value with parts (a tuple, a struct, an enum payload, a list). -/
 def part? : Val → Nat → Option Val
-  | .tuple vs, i | .strct _ vs, i | .enm _ _ vs, i | .list vs, i => vs[i]?
+  | .tuple vs, i | .strct _ vs _, i | .enm _ _ vs, i | .list vs, i => vs[i]?
   | _, _ => none
 
 /-- Replaces part `i`. -/
 def setPart? (v : Val) (i : Nat) (x : Val) : Option Val :=
   match v with
   | .tuple vs => if i < vs.length then some (.tuple (vs.set i x)) else none
-  | .strct a vs => if i < vs.length then some (.strct a (vs.set i x)) else none
+  | .strct a vs l => if i < vs.length then some (.strct a (vs.set i x) l) else none
   | .enm a k vs => if i < vs.length then some (.enm a k (vs.set i x)) else none
   | .list vs => if i < vs.length then some (.list (vs.set i x)) else none
   | _ => none

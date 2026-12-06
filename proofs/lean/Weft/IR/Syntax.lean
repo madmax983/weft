@@ -482,6 +482,8 @@ structure Program where
 /-- The JSON document of `weft ir --json`. -/
 structure Doc where
   version : Nat
+  /-- No root handlers (`--no-runtime`). -/
+  no_runtime : Bool
   tys : Tys
   program : Program
   deriving Repr, BEq, ToJson, FromJson

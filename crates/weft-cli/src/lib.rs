@@ -726,7 +726,9 @@ fn ir(f: &Flags) -> Result<Output> {
     let path = Path::new(path_arg(f)?);
     let only = f.positional.get(1);
     let pkg = load(path)?;
-    let analysis = weft_sema::analyze(&pkg.units, pkg.options(f.profile));
+    let options = pkg.options(f.profile);
+    let no_runtime = options.no_runtime;
+    let analysis = weft_sema::analyze(&pkg.units, options);
     let built = weft_sema::irbuild::build(&analysis);
     let at = |unit: usize, span: weft_syntax::ast::Span| {
         pkg.files.get(unit).map_or_else(
@@ -745,7 +747,7 @@ fn ir(f: &Flags) -> Result<Output> {
             out.code = 1;
             return Ok(out);
         }
-        out.text = weft_ir::json::to_json(&built.program, &built.tys)
+        out.text = weft_ir::json::to_json(&built.program, &built.tys, no_runtime)
             .map_err(|e| anyhow::anyhow!("cannot write the JSON form of the IR: {e}"))?;
         out.text.push('\n');
     }

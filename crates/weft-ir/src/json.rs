@@ -16,7 +16,7 @@ use crate::{
 
 /// The version of the JSON form. A change of the IR types that changes the
 /// form must increase it, and `proofs/lean/Weft/IR/Syntax.lean` must follow.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The type table of the JSON form: the type of each [`TyId`], in order.
 #[derive(Serialize)]
@@ -30,22 +30,31 @@ struct TyView<'a> {
 #[derive(Serialize)]
 struct Doc<'a> {
     version: u32,
+    /// The profile of the program: no root handlers (`--no-runtime`). Then no
+    /// handler takes an operation that the program does not handle itself.
+    no_runtime: bool,
     tys: TyView<'a>,
     program: &'a Program,
 }
 
-/// Returns the JSON form of `program` with its type table.
+/// Returns the JSON form of `program` with its type table and its profile
+/// (`no_runtime`).
 ///
 /// # Errors
 ///
 /// If `serde_json` cannot write the form. The IR types have no map with keys
 /// that are not strings, so this does not occur.
-pub fn to_json(program: &Program, tys: &TyTable) -> Result<String, serde_json::Error> {
+pub fn to_json(
+    program: &Program,
+    tys: &TyTable,
+    no_runtime: bool,
+) -> Result<String, serde_json::Error> {
     let all = (0..tys.len())
         .filter_map(|i| tys.try_get(TyId(crate::id_of(i))))
         .collect();
     let doc = Doc {
         version: VERSION,
+        no_runtime,
         tys: TyView {
             tys: all,
             adts: tys.adts(),
@@ -66,9 +75,10 @@ mod tests {
         let mut tys = TyTable::new();
         let b = tys.intern(Ty::Bool);
         assert_eq!(b, TyId(1));
-        let s = to_json(&Program::default(), &tys).expect("json");
+        let s = to_json(&Program::default(), &tys, false).expect("json");
         let v: serde_json::Value = serde_json::from_str(&s).expect("parse");
         assert_eq!(v["version"], VERSION);
+        assert_eq!(v["no_runtime"], false);
         assert_eq!(v["tys"]["tys"], serde_json::json!(["Unit", "Bool"]));
         assert_eq!(v["program"]["bodies"], serde_json::json!([]));
     }

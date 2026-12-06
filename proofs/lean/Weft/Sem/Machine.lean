@@ -1,12 +1,19 @@
 /-
-The Lean machine for the core IR (Track M, stage M2 part 1): the sequential
-fragment. It runs function items, places, references, `Vec`, `Box` and `Rc`
-buffers, aggregates, `match`, loops and iterators, `assert` and `print`.
-Closures, effects and tasks come in the next parts: a program that reaches one of
-them stops with `unsupported`, and the differential test counts it out.
+The Lean machine for the core IR (Track M, stage M2). It runs function items,
+closures, places, references, `Vec`, `Box` and `Rc` buffers, aggregates, `match`,
+loops and iterators, `assert` and `print`, and effects: `handle`, `perform`,
+`resume` of a `once` continuation, the abort of a continuation, cleanup chains,
+linear values and `on abort`. `multi` continuations and tasks come in the next
+parts: a program that reaches one of them stops with `unsupported`, and the
+differential test counts it out.
+
+The stack holds code frames and marks, as `machine::Frame` does: a `handle` mark,
+a clause mark with its continuation, and an unwinding. A value that a frame gets
+(a call result, a `resume` value) goes to the destination of the terminator that
+the frame waits at (`Frame.pending`).
 
 The machine is a small-step machine: `step` runs one statement or one terminator
-of the top frame. `run` repeats it with fuel.
+of the top frame, or one step of an unwinding. `run` repeats it with fuel.
 -/
 import Weft.Sem.Value
 import Weft.IR.Wf
@@ -29,10 +36,11 @@ inductive Stop where
   | fuel
   deriving Repr, BEq, Inhabited
 
-/-- Where the result of a call goes in the caller. -/
+/-- Where a value that a frame gets goes: the destination of the terminator
+that the frame waits at, and the next block (`none`: the callee cannot return). -/
 structure Ret where
   dest : Place
-  next : BlockId
+  next : Option BlockId
   deriving Repr, Inhabited
 
 /-- A frame: one run of one body. -/
@@ -41,18 +49,79 @@ structure Frame where
   block : BlockId
   /-- The index of the next statement; the size of the statements is the terminator. -/
   stmt : Nat
-  /-- The cell of each local, if it has one. -/
+  /-- The cell of each local, if it has one. A whole upvar local has the cell of
+  the local of the site. -/
   cells : Array (Option Addr)
-  /-- Where the result goes, for a frame of a call. -/
-  ret : Option Ret
-  /-- The environment local of a closure body: `env.k` is capture cell `k`. -/
-  envLocal : Option LocalId := none
-  /-- The capture cells of a closure frame. -/
-  caps : Array Addr := #[]
+  /-- The terminator that the frame waits at: where a value goes when it comes. -/
+  pending : Option Ret := none
+  /-- The environment local of a closure body, and each upvar local that views a
+  closure environment: field `k` is cell `k` of the array. -/
+  views : List (LocalId × Array Addr) := []
   /-- The environment local of each copy region, and the place of its closure
   value: `e.k` is capture cell `k` of that value. -/
   copyEnvs : List (LocalId × Place) := []
+  /-- The cells that a closure moved a capture into, which this frame took. -/
+  owned : List Addr := []
+  /-- The lexical handlers. -/
+  henv : HEnv := []
+  /-- The handlers of the frame at the entry of each open copy region, the
+  innermost first. -/
+  saved : List HEnv := []
+  /-- The frame runs its cleanup chain (unwind mode, `docs/ir.md` 8.2). -/
+  chain : Bool := false
   deriving Repr, Inhabited
+
+/-- How a handled body or a clause names a local of its site. -/
+inductive Bind where
+  /-- The cell of a local. -/
+  | cell (a : Addr)
+  /-- The capture cells of a closure environment (a view). -/
+  | view (cells : Array Addr)
+  deriving Repr, Inhabited
+
+/-- One clause of a handler: the operation, the body and its upvar locals. -/
+structure Clause where
+  op : OpIdx
+  body : BodyId
+  binds : List (LocalId × Bind)
+  deriving Repr, Inhabited
+
+/-- What happens when an unwinding ends (`After`). -/
+inductive After where
+  /-- Give a value to the frame below. -/
+  | deliver (v : Val)
+  /-- End the run with a failure. -/
+  | fail (msg : String)
+  deriving Repr, Inhabited
+
+/-- One frame of the stack (`machine::Frame`). -/
+inductive SFrame where
+  | code (f : Frame)
+  /-- A `handle` mark: the delimiter of a continuation. -/
+  | handle (id : Nat) (clauses : List Clause) (outer : HEnv)
+  /-- A running clause and its continuation. -/
+  | clause (k : Nat)
+  /-- An unwinding: the frames that remain (the innermost first), the linear
+  values that wait for `on abort`, and what happens at the end. -/
+  | unwind (frames : List SFrame) (aborts : List Val) (after : After)
+  deriving Repr, Inhabited
+
+/-- The state of a continuation (`ContState`). -/
+inductive ContSt where
+  | fresh | resumed | dropped
+  deriving Repr, BEq, Inhabited
+
+/-- A captured continuation: its frames, the innermost first (the mark last). -/
+structure ContRec where
+  multi : Bool
+  st : ContSt
+  frames : List SFrame
+  deriving Repr, Inhabited
+
+/-- The state of a linear value (`LinState`). -/
+inductive LinSt where
+  | live | consumed | aborted
+  deriving Repr, BEq, Inhabited
 
 /-- The state of the machine. -/
 structure State where
@@ -62,7 +131,13 @@ structure State where
   /-- The cells that a closure keeps (`CaptureMode::Kept`): the end of the
   variable does not end them, so the closure can read them later. -/
   kept : Array Bool := #[]
-  frames : List Frame
+  /-- The stack, the top first. -/
+  frames : List SFrame
+  conts : Array ContRec := #[]
+  /-- Each linear value: its state, and if its type has `on abort`. -/
+  lins : Array (LinSt × Bool) := #[]
+  /-- The next handler instance. -/
+  nextId : Nat := 0
   out : Array String
   steps : Nat
   deriving Inhabited
@@ -71,6 +146,8 @@ structure State where
 structure Env where
   prog : Program
   tys : Tys
+  /-- No root handlers (`--no-runtime`). -/
+  noRuntime : Bool := false
 
 abbrev M := ExceptT Stop (StateM State)
 
@@ -107,7 +184,7 @@ def store (p : Ptr) (x : Val) : M Unit := do
 buffers inside them. An `Rc` buffer stays: other handles can share it. -/
 partial def dropVal (v : Val) : M Unit := do
   match v with
-  | .tuple vs | .strct _ vs | .enm _ _ vs | .list vs => for x in vs do dropVal x
+  | .tuple vs | .strct _ vs _ | .enm _ _ vs | .list vs => for x in vs do dropVal x
   | .vec a | .boxed a =>
     match (← get).heap[a]? with
     | some (some inner) => dropVal inner; free a
@@ -125,13 +202,21 @@ partial def dropVal (v : Val) : M Unit := do
 
 def top : M Frame := do
   match (← get).frames with
-  | f :: _ => return f
-  | [] => ub "no frame"
+  | .code f :: _ => return f
+  | _ => ub "no code frame on top"
 
 def setTop (f : Frame) : M Unit :=
   modify fun s => match s.frames with
-    | _ :: fs => { s with frames := f :: fs }
-    | [] => s
+    | .code _ :: fs => { s with frames := .code f :: fs }
+    | _ => s
+
+def push (f : SFrame) : M Unit :=
+  modify fun s => { s with frames := f :: s.frames }
+
+def pop : M (Option SFrame) := do
+  match (← get).frames with
+  | f :: fs => modify (fun s => { s with frames := fs }); return some f
+  | [] => return none
 
 def body (env : Env) (b : BodyId) : M Body :=
   match env.prog.bodies[b]? with
@@ -161,19 +246,18 @@ partial def evalPlace (pl : Place) : M Ptr := do
   let (start, rest) ← match f.copyEnvs.lookup pl.local, pl.proj.toList with
     | some v, .Field k :: rest =>
       match ← load (← evalPlace v) with
-      | .closure _ cells _ => match cells[k]? with
+      | .closure _ cells _ _ => match cells[k]? with
         | some a => pure ((⟨a, []⟩ : Ptr), rest)
         | none => ub "a copy environment names no capture cell"
       | _ => ub "the value of a copy region is not a closure"
     | some _, _ => ub "the environment of a copy region is used as a whole"
     | none, proj =>
-      if f.envLocal == some pl.local then
-        match proj with
-        | .Field k :: rest => match f.caps[k]? with
-          | some a => pure (⟨a, []⟩, rest)
-          | none => ub s!"the environment has no capture {k}"
-        | _ => ub "the environment is used as a whole"
-      else pure (⟨← cellOf pl.local, []⟩, proj)
+      match f.views.lookup pl.local, proj with
+      | some caps, .Field k :: rest => match caps[k]? with
+        | some a => pure (⟨a, []⟩, rest)
+        | none => ub s!"the environment has no capture {k}"
+      | some _, _ => ub "the environment is used as a whole"
+      | none, _ => pure (⟨← cellOf pl.local, []⟩, proj)
   let mut p : Ptr := start
   for pr in rest do
     match pr with
@@ -260,7 +344,7 @@ partial def valEq (a b : Val) : M Bool := do
   | .int x, .int y => return x == y
   | .str x, .str y => return x == y
   | .dur x, .dur y => return x == y
-  | .tuple xs, .tuple ys | .strct _ xs, .strct _ ys | .list xs, .list ys =>
+  | .tuple xs, .tuple ys | .strct _ xs _, .strct _ ys _ | .list xs, .list ys =>
     if xs.length != ys.length then return false
     for (x, y) in xs.zip ys do
       unless ← valEq x y do return false
@@ -333,7 +417,7 @@ partial def showVal (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M St
   | .tuple vs =>
     let parts ← vs.mapM (fun x => showVal env x false (depth + 1))
     return "(" ++ ", ".intercalate parts ++ (if vs.length == 1 then "," else "") ++ ")"
-  | .strct adt fs =>
+  | .strct adt fs _ =>
     let some d := env.tys.adts[adt]? | ub "no such type"
     if fs.isEmpty then return d.name
     let names : List String := match d.kind with
@@ -366,7 +450,8 @@ partial def showVal (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M St
   | .ref p => showVal env (← load p) topLevel (depth + 1)
   | .fnItem f => return s!"<fn {(env.prog.fns[f]?.map (·.name)).getD "?"}>"
   | .iter _ => return "<iterator>"
-  | .cap => return "<capability>"
+  | .cap .. => return "<capability>"
+  | .kont _ => return "<continuation>"
   | .closure .. => return "<closure>"
   | .moved => ub "a read of a moved value"
 
@@ -416,7 +501,7 @@ def mkClosure (env : Env) (c : ClosureId) (ops : List Operand) : M Val := do
     | .ByRef, o => cells := cells.push (← alloc (← readOperand o))
     | .Cap, o@(.Copy _) | .Kont, o@(.Copy _) => cells := cells.push (← alloc (← readOperand o))
     | _, _ => ub "a capability or a continuation capture is not a place"
-  return .closure c cells.toList owned.toList
+  return .closure c cells.toList owned.toList (← top).henv
 
 /-- The place of `&v[]`: the place before the `Elems` step. -/
 def elemsBase (pl : Place) : Option Place :=
@@ -449,7 +534,16 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     match k with
     | .Tuple => return .tuple vs
     | .Array | .Vec => return .vec (← alloc (.list vs))
-    | .Struct t => return .strct (← adtOf env t) vs
+    | .Struct t =>
+      let a ← adtOf env t
+      match env.tys.adts[a]? with
+      | some d =>
+        if d.linear then
+          let n := (← get).lins.size
+          modify fun s => { s with lins := s.lins.push (.live, d.on_abort.isSome) }
+          return .strct a vs (some n)
+        else return .strct a vs none
+      | none => ub "no such type"
     | .Variant t v => return .enm (← adtOf env t) v vs
     | .Closure _ => ub "unreachable: a closure aggregate"
   | .Len pl =>
@@ -477,7 +571,7 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     return .iter (.range a b)
   | .ClosureIs pl cs =>
     match ← load (← evalPlace pl) with
-    | .closure c _ _ => return .bool (cs.contains c)
+    | .closure c _ _ _ => return .bool (cs.contains c)
     | .moved => ub "a closure test of a moved value"
     | _ => return .bool false
 
@@ -501,6 +595,117 @@ def endCell (l : LocalId) : M Unit := do
     setCell l none
   | _ => pure ()
 
+/-! ## Linear values and continuations -/
+
+/-- Takes the live linear values out of a value (`extract_linear`): the rest of the
+value, and the values that it took. -/
+partial def extractLinear (v : Val) : M (Val × List Val) := do
+  let many (vs : List Val) : M (List Val × List Val) := do
+    let mut out : Array Val := #[]
+    let mut found : List Val := []
+    for x in vs do
+      let (r, f) ← extractLinear x
+      out := out.push r
+      found := found ++ f
+    return (out.toList, found)
+  match v with
+  | .strct a fs l =>
+    match l with
+    | some id =>
+      if (← get).lins[id]?.map (·.1) == some LinSt.live then return (.moved, [v])
+      let (fs', f) ← many fs
+      return (.strct a fs' l, f)
+    | none =>
+      let (fs', f) ← many fs
+      return (.strct a fs' l, f)
+  | .enm a k fs => let (fs', f) ← many fs; return (.enm a k fs', f)
+  | .tuple vs => let (vs', f) ← many vs; return (.tuple vs', f)
+  | .list vs => let (vs', f) ← many vs; return (.list vs', f)
+  | .vec c | .boxed c =>
+    match (← get).heap[c]? with
+    | some (some inner) =>
+      let (r, f) ← extractLinear inner
+      store ⟨c, []⟩ r
+      return (v, f)
+    | _ => return (v, [])
+  | .closure _ _ owned _ =>
+    let mut found : List Val := []
+    for c in owned do
+      match (← get).heap[c]? with
+      | some (some inner) =>
+        let (r, f) ← extractLinear inner
+        store ⟨c, []⟩ r
+        found := found ++ f
+      | _ => pure ()
+    return (v, found)
+  | _ => return (v, [])
+
+/-- Marks a live linear value as finished by the unwinder (`unwind_lin`). True if
+its `on abort` must run. A live value with no `on abort` is a fault. -/
+def unwindLin (env : Env) (v : Val) : M Bool := do
+  match v with
+  | .strct a _ (some id) =>
+    match (← get).lins[id]? with
+    | some (.live, true) =>
+      modify fun s => { s with lins := s.lins.set! id (.aborted, true) }
+      return true
+    | some (.live, false) =>
+      let ty := (env.tys.adts[a]?.map (·.name)).getD "?"
+      fault s!"a linear value of type `{ty}` has no `on abort`, so the unwinder cannot finish it"
+    | _ => return false
+  | _ => return false
+
+/-- The values whose `on abort` must run; the others are dropped (`abort_found`). -/
+def abortFound (env : Env) (found : List Val) : M (List Val) := do
+  let mut live : Array Val := #[]
+  for v in found do
+    if ← unwindLin env v then live := live.push v else dropVal v
+  return live.toList
+
+def takeFrames (k : Nat) : M (List SFrame) := do
+  match (← get).conts[k]? with
+  | some r =>
+    modify fun s => { s with conts := s.conts.set! k { r with frames := [] } }
+    return r.frames
+  | none => ub "no such continuation"
+
+/-- Drops a fresh continuation (`drop_now`): true if it was fresh (an abort). -/
+def dropNow (k : Nat) : M Bool := do
+  match (← get).conts[k]? with
+  | some r =>
+    if r.st == .fresh then
+      modify fun s => { s with conts := s.conts.set! k { r with st := .dropped } }
+      return true
+    return false
+  | none => ub "no such continuation"
+
+def endCont (k : Nat) : M Unit := do
+  match (← get).conts[k]? with
+  | some r => modify fun s => { s with conts := s.conts.set! k { r with st := .dropped } }
+  | none => ub "no such continuation"
+
+/-! ## Statements -/
+
+/-- The cell of a local and the path of an unwind place (`unwind_place`), or `none`
+if the place names no value. -/
+def unwindPlace (pl : Place) : M (Option Ptr) := do
+  let some a := (← top).cells[pl.local]?.join | return none
+  let mut p : Ptr := ⟨a, []⟩
+  for pr in pl.proj do
+    match pr with
+    | .Field i => p := { p with path := p.path ++ [i] }
+    | .Variant k =>
+      match (← get).heap[p.addr]?.join.bind (·.get? p.path) with
+      | some (.enm _ k' _) => if k != k' then return none
+      | _ => return none
+    | .Deref .Box =>
+      match (← get).heap[p.addr]?.join.bind (·.get? p.path) with
+      | some (.boxed c) => p := ⟨c, []⟩
+      | _ => return none
+    | .Elems => return some p
+    | _ => ub "an unwind place with a step that it cannot have"
+  return some p
+
 def execStmt (env : Env) (bd : Body) (k : StmtKind) : M Unit := do
   match k with
   | .Live l => setCell l (some (← alloc .moved))
@@ -515,7 +720,15 @@ def execStmt (env : Env) (bd : Body) (k : StmtKind) : M Unit := do
     let p ← evalPlace pl
     dropVal (← load p)
     store p .moved
-  | .Consume pl => let p ← evalPlace pl; store p .moved
+  | .Consume pl =>
+    match ← load (← evalPlace pl) with
+    | .strct _ _ (some id) =>
+      match (← get).lins[id]? with
+      | some (.live, oa) => modify fun s => { s with lins := s.lins.set! id (.consumed, oa) }
+      | some (.aborted, _) => fault "a linear value was consumed after `on abort` finished it"
+      | some (.consumed, _) => fault "a linear value was consumed twice"
+      | none => ub "no such linear value"
+    | _ => pure ()
   | .Uninit _ => pure ()
   | .Bounds pl i =>
     let base := (elemsBase pl).getD pl
@@ -528,7 +741,21 @@ def execStmt (env : Env) (bd : Body) (k : StmtKind) : M Unit := do
     let parts ← vs.mapM (fun v => showVal env v true 0)
     modify fun s => { s with out := s.out.push (" ".intercalate parts) }
     for v in vs do dropVal v
-  | .UnwindValue .. | .UnwindKont _ => unsupported "an unwind path (stage M2 part 2)"
+  | .UnwindValue pl _ =>
+    let some p ← unwindPlace pl | return
+    let some v := (← get).heap[p.addr]?.join.bind (·.get? p.path) | return
+    let (rest, found) ← extractLinear v
+    store p rest
+    let live ← abortFound env found
+    unless live.isEmpty do push (.unwind [] live (.deliver .unit))
+  | .UnwindKont l =>
+    let some a := (← top).cells[l]?.join | return
+    match (← get).heap[a]?.join with
+    | some (.kont k) =>
+      if ← dropNow k then
+        let frames ← takeFrames k
+        unless frames.isEmpty do push (.unwind frames [] (.deliver .unit))
+    | _ => pure ()
 
 /-! ## Calls -/
 
@@ -601,71 +828,346 @@ def native (env : Env) (name : String) (args : List Val) : M Val := do
     | _ => fault "`len` needs a `String`"
   | n => unsupported s!"the native function `{n}`"
 
-/-- Starts a frame of body `b` with the arguments in its parameters. -/
-def pushFrame (env : Env) (b : BodyId) (args : List Val) (ret : Option Ret)
-    (caps : Array Addr := #[]) : M Unit := do
+/-! ## Frames -/
+
+/-- Enters block `b` of the top frame. At the entry of a copy region the code runs
+with the handlers of the closure value of the region (`PushHenv`). -/
+def enterBlock (env : Env) (b : BlockId) : M Unit := do
+  let f ← top
+  let f := { f with block := b, stmt := 0 }
+  setTop f
+  let region := env.prog.regions.toList.find? fun r => r.body == f.body && r.blocks.contains b
+  match region with
+  | some r =>
+    if r.entry == b then
+      let h ← match f.cells[r.value.local]?.join with
+        | some a => match (← get).heap[a]?.join with
+          | some (.closure _ _ _ h) => pure h
+          | _ => pure f.henv
+        | none => ub "the closure value of a copy region has no cell"
+      setTop { f with henv := h, saved := f.henv :: f.saved }
+  | none => pure ()
+
+/-- A `Goto` that leaves a copy region gives the frame its own handlers back. -/
+def goto (env : Env) (b : BlockId) : M Unit := do
+  let f ← top
+  let region := env.prog.regions.toList.find? fun r => r.body == f.body && r.blocks.contains f.block
+  if let some r := region then
+    if !r.blocks.contains b then
+      match f.saved with
+      | h :: rest => setTop { f with henv := h, saved := rest }
+      | [] => pure ()
+  enterBlock env b
+
+/-- The cells of a frame that it owns: not the cells of the site or of a kept
+capture, the last local first. -/
+def ownCells (env : Env) (f : Frame) : M (List Addr) := do
+  let bd ← body env f.body
+  let mut out : Array Addr := #[]
+  for l in (List.range f.cells.size).reverse do
+    if bd.foreign l then continue
+    if let some (some a) := f.cells[l]? then
+      if (← get).heap[a]? matches some (some _) then
+        unless ← isKept a do out := out.push a
+  return out.toList
+
+/-- Ends the cells of a frame that ends (`cleanup_frame`). -/
+def endFrame (env : Env) (f : Frame) : M Unit := do
+  for a in ← ownCells env f do
+    if let some (some v) := (← get).heap[a]? then dropVal v
+    free a
+
+/-- Drops the frames of a continuation that will not run (`drop_frames`). -/
+partial def dropFrames (env : Env) (fs : List SFrame) : M Unit := do
+  for f in fs do
+    match f with
+    | .code cf => endFrame env cf
+    | .clause k =>
+      let inner ← takeFrames k
+      endCont k
+      dropFrames env inner
+    | .unwind inner _ _ => dropFrames env inner
+    | .handle .. => pure ()
+
+/-- Makes a frame of body `b` (`code_frame`). The arguments go to the parameters.
+`envCaps` are the capture cells of a closure; `binds` name the cells of the site
+for the upvar locals; `capVal` is the capability of a handled body, and `kontVal`
+the continuation of a clause. -/
+def mkFrame (env : Env) (b : BodyId) (args : List Val) (henv : HEnv)
+    (envCaps : Array Addr := #[]) (binds : List (LocalId × Bind) := [])
+    (capVal : Option Val := none) (kontVal : Option Val := none) (owned : List Addr := []) :
+    M Frame := do
   let bd ← body env b
+  let kind (l : LocalId) : Option LocalKind := bd.locals[l]?.map (·.kind)
   let mut cells : Array (Option Addr) := Array.replicate bd.locals.size none
-  let params := bd.params.toList.filter fun l =>
-    match bd.locals[l]?.map (·.kind) with
-    | some (LocalKind.Param _) => true
-    | _ => false
+  let params := bd.params.toList.filter fun l => kind l matches some (LocalKind.Param _)
+  if params.length != args.length then
+    fault s!"a body takes {params.length} arguments, found {args.length}"
   for (l, v) in params.zip args do
     if l < cells.size then cells := cells.set! l (some (← alloc v))
   if bd.ret < cells.size then cells := cells.set! bd.ret (some (← alloc .moved))
   for (_, l) in bd.caps do
-    if l < cells.size then cells := cells.set! l (some (← alloc .cap))
-  if bd.kont.isSome then unsupported "a clause frame (stage M2 part 2)"
-  let isUpvar (l : LocalId) : Bool :=
-    match bd.locals[l]?.map (·.kind) with
-    | some (LocalKind.Upvar _) => true
-    | _ => false
-  if (List.range bd.locals.size).any isUpvar then
-    unsupported "a frame with upvar locals (stage M2 part 2)"
-  let envLocal := (List.range bd.locals.size).find? fun l =>
-    bd.locals[l]?.map (·.kind) == some LocalKind.Env
+    match capVal with
+    | some c => if l < cells.size then cells := cells.set! l (some (← alloc c))
+    | none => ub "a body with a capability local gets no capability"
+  if let some (l, _) := bd.kont then
+    match kontVal with
+    | some kv => if l < cells.size then cells := cells.set! l (some (← alloc kv))
+    | none => ub "a clause gets no continuation"
+  let mut views : List (LocalId × Array Addr) := []
+  for l in List.range bd.locals.size do
+    match kind l with
+    | some LocalKind.Env => views := (l, envCaps) :: views
+    | some (LocalKind.Upvar _) =>
+      match binds.lookup l with
+      | some (.cell a) => cells := cells.set! l (some a)
+      | some (.view arr) => views := (l, arr) :: views
+      | none => ub s!"the upvar local _{l} has no cell of the site"
+    | _ => pure ()
   let copyEnvs := env.prog.regions.toList.filterMap fun r =>
     if r.body == b then r.env_local.map (·, r.value) else none
-  modify fun s => { s with frames :=
-    { body := b, block := bd.entry, stmt := 0, cells, ret, envLocal, caps, copyEnvs } :: s.frames }
+  return { body := b, block := bd.entry, stmt := 0, cells, views, copyEnvs, henv, owned }
 
-def goto (b : BlockId) : M Unit := do
+/-- Pushes a code frame and enters its first block. -/
+def pushCode (env : Env) (f : Frame) : M Unit := do
+  push (.code f)
+  enterBlock env f.block
+
+/-- The upvar locals of body `child`, with the cells of the top frame (its site)
+that they name. -/
+def bindsFor (env : Env) (child : BodyId) : M (List (LocalId × Bind)) := do
+  let cb ← body env child
   let f ← top
-  setTop { f with block := b, stmt := 0 }
+  let mut out : List (LocalId × Bind) := []
+  for l in List.range cb.locals.size do
+    match cb.locals[l]?.map (·.kind) with
+    | some (LocalKind.Upvar s) =>
+      match f.views.lookup s with
+      | some arr => out := (l, .view arr) :: out
+      | none => match f.cells[s]? with
+        | some (some a) => out := (l, .cell a) :: out
+        | _ => ub s!"an upvar local names _{s}, which has no cell"
+    | _ => pure ()
+  return out
 
-/-- Calls function `f` with the arguments. -/
+/-- Sets where the value that the top frame gets goes. -/
+def await (dest : Place) (next : Option BlockId) : M Unit := do
+  let f ← top
+  setTop { f with pending := some ⟨dest, next⟩ }
+
+/-- Adds frames and linear values to the unwinding on top (`unwind_top`). -/
+def addToUnwind (frames : List SFrame) (aborts : List Val) : M Unit := do
+  match (← get).frames with
+  | .unwind fs ab after :: rest =>
+    modify fun s => { s with frames := .unwind (frames ++ fs) (ab ++ aborts) after :: rest }
+  | _ => ub "no unwinding on top"
+
+/-- Aborts the whole run (`abort_task`): each frame unwinds, then the run fails. -/
+def abortTask (msg : String) : M Unit :=
+  modify fun s => { s with frames := [.unwind s.frames [] (.fail msg)] }
+
+/-- Gives a value to the frame on top (`deliver`). Marks pass it down. A clause that
+ends with no `resume` aborts its continuation. -/
+partial def deliver (env : Env) (v : Val) : M Unit := do
+  match (← get).frames with
+  | [] => dropVal v
+  | .code f :: _ =>
+    if f.chain then dropVal v
+    else match f.pending with
+      | some r =>
+        setTop { f with pending := none }
+        let p ← evalPlace r.dest
+        dropVal (← load p)
+        store p v
+        match r.next with
+        | some n => goto env n
+        | none => fault "a call that does not return returned"
+      | none => ub "a value comes to a frame that waits for none"
+  | .unwind .. :: _ => dropVal v
+  | .handle .. :: _ => let _ ← pop; deliver env v
+  | .clause k :: _ =>
+    let _ ← pop
+    let frames ← takeFrames k
+    if ← dropNow k then push (.unwind frames [] (.deliver v))
+    else
+      endCont k
+      dropFrames env frames
+      deliver env v
+
+/-! ## Calls -/
+
+/-- Calls function `f` with the arguments (`call_fn`). -/
 def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Option BlockId) :
     M Unit := do
   let some d := env.prog.fns[f]? | ub s!"no function f{f}"
   match d.body with
   | some b =>
-    match next with
-    | some n => pushFrame env b args (some ⟨dest, n⟩)
-    | none => pushFrame env b args none
+    await dest next
+    pushCode env (← mkFrame env b args (← top).henv)
   | none =>
     if d.intrinsic.isSome then unsupported s!"the intrinsic `{d.name}` (stage M2 part 3)"
     let v ← native env d.name args
     store (← evalPlace dest) v
     match next with
-    | some n => goto n
+    | some n => goto env n
     | none => fault "a call that does not return returned"
 
-/-- Calls a closure value (`call_value`). The frame takes the value of each
-cell that the closure owns into a new cell (`take_captures`), so a second
-call finds a moved value there. -/
-def callClosure (env : Env) (c : ClosureId) (cells owned : List Addr) (args : List Val)
-    (dest : Place) (next : Option BlockId) : M Unit := do
+/-- Calls a closure value (`call_value`). The frame takes the value of each cell
+that the closure owns into a new cell (`take_captures`), so a second call finds a
+moved value there. -/
+def callClosure (env : Env) (c : ClosureId) (cells owned : List Addr) (h : HEnv)
+    (args : List Val) (dest : Place) (next : Option BlockId) : M Unit := do
   let some d := env.prog.closures[c]? | ub s!"no closure c{c}"
   let mut caps : Array Addr := #[]
+  let mut mine : List Addr := []
   for a in cells do
     if owned.contains a then
       let v ← load ⟨a, []⟩
       store ⟨a, []⟩ .moved
-      caps := caps.push (← alloc v)
+      let a' ← alloc v
+      caps := caps.push a'
+      mine := mine ++ [a']
     else caps := caps.push a
-  match next with
-  | some n => pushFrame env d.body args (some ⟨dest, n⟩) caps
-  | none => pushFrame env d.body args none caps
+  await dest next
+  pushCode env (← mkFrame env d.body args h (envCaps := caps) (owned := mine))
+
+/-! ## Effects -/
+
+def isStd (env : Env) (e : EffectId) : Bool :=
+  match env.tys.effects[e]? with
+  | some d => !d.identity.contains '.'
+  | none => false
+
+/-- The mark and the clause for an operation (`find_handler`): the index of the
+mark on the stack, the clause, and the handlers outside the mark. -/
+def findHandler (eff : EffectId) (op : OpIdx) (henv : HEnv) :
+    M (Option (Nat × Clause × HEnv)) := do
+  let frames := (← get).frames
+  for (e, h) in henv do
+    if e != eff then continue
+    let idx? := frames.findIdx? fun f => match f with
+      | .handle id _ _ => id == h
+      | _ => false
+    let some idx := idx? | continue
+    if let some (.handle _ cls outer) := frames[idx]? then
+      if let some cl := cls.find? (·.op == op) then return some (idx, cl, outer)
+  return none
+
+/-- An operation that no handler takes (`root_op`): the root handlers. -/
+def rootOp (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) : M Unit := do
+  let some d := env.tys.effects[eff]? | ub "no such effect"
+  let opName := (d.ops[op]?.map (·.name)).getD ""
+  if !isStd env eff then fault s!"no handler for `{d.name}.{opName}` on this task"
+  if env.noRuntime then fault s!"no runtime: nothing handles `{d.name}.{opName}`"
+  match d.name with
+  | "Log" => deliver env .unit
+  | "Fail" =>
+    let msg ← match args with
+      | a :: _ => showVal env a true 0
+      | [] => pure ""
+    abortTask msg
+  | _ => unsupported s!"the runtime operation `{d.name}.{opName}` (stage M2 part 3)"
+
+/-- Performs an operation (`perform`): the frames from the mark up become a
+continuation, and the clause runs above a clause mark. -/
+def perform (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) (henv : HEnv) :
+    M Unit := do
+  match ← findHandler eff op henv with
+  | none => rootOp env eff op args
+  | some (idx, cl, outer) =>
+    let multi := ((env.tys.effects[eff]?.bind (·.ops[op]?)).map (·.multi)).getD false
+    if multi then unsupported "a multi continuation (stage M2 part 2c)"
+    let frames := (← get).frames
+    let k := (← get).conts.size
+    modify fun s => { s with
+      conts := s.conts.push { multi, st := .fresh, frames := frames.take (idx + 1) }
+      frames := frames.drop (idx + 1) }
+    push (.clause k)
+    pushCode env (← mkFrame env cl.body args outer (binds := cl.binds) (kontVal := some (.kont k)))
+
+/-- Resumes continuation `k` with a value (`resume`). -/
+def resume (env : Env) (k : Nat) (v : Val) : M Unit := do
+  let some r := (← get).conts[k]? | ub "no such continuation"
+  match r.st with
+  | .dropped => fault "a continuation was resumed after it was dropped"
+  | .resumed => if !r.multi then fault "a `once` continuation was resumed twice"
+  | .fresh => pure ()
+  if r.multi then unsupported "a multi continuation (stage M2 part 2c)"
+  modify fun s => { s with conts := s.conts.set! k { r with st := .resumed, frames := [] } }
+  modify fun s => { s with frames := r.frames ++ s.frames }
+  deliver env v
+
+/-! ## Unwinding -/
+
+/-- Runs `on abort` for one linear value (`run_on_abort`). Its result goes to the
+unwinding, which drops it. -/
+def runOnAbort (env : Env) (v : Val) : M Unit := do
+  match v with
+  | .strct a fs _ =>
+    let name := (env.tys.adts[a]?.bind (·.on_abort))
+    let f := name.bind fun n => env.prog.fns.toList.find? (fun d => d.name == n && d.body.isSome)
+    match f.bind (·.body) with
+    | some b => pushCode env (← mkFrame env b [.strct a fs none] [])
+    | none => dropVal v
+  | _ => dropVal v
+
+/-- Unwinds one frame (`unwind_frame`). A code frame that waits at a terminator
+with a cleanup block runs its cleanup chain. -/
+def unwindFrame (env : Env) (fr : SFrame) : M Unit := do
+  match fr with
+  | .code f =>
+    let bd ← body env f.body
+    let pad := if f.chain then none else
+      match bd.blocks[f.block]? with
+      | some blk => if f.stmt ≥ blk.stmts.size then blk.term.kind.unwindSucc else none
+      | none => none
+    match pad with
+    | some p =>
+      push (.code { f with chain := true, block := p, stmt := 0, pending := none })
+    | none =>
+      let mut found : List Val := []
+      for a in (← ownCells env f) ++ f.owned do
+        if let some (some v) := (← get).heap[a]? then
+          let (rest, fnd) ← extractLinear v
+          dropVal rest
+          found := found ++ fnd
+        if !f.owned.contains a then free a
+      addToUnwind [] (← abortFound env found)
+  | .clause k =>
+    let frames ← takeFrames k
+    if ← dropNow k then addToUnwind frames []
+    else
+      endCont k
+      dropFrames env frames
+  | .handle .. => pure ()
+  | .unwind fs ab after =>
+    let live ← match after with
+      | .deliver v => do
+        let (rest, found) ← extractLinear v
+        dropVal rest
+        abortFound env found
+      | .fail _ => pure []
+    addToUnwind fs (ab ++ live)
+
+/-- One step of the unwinding on top (`unwind_step`). -/
+def unwindStep (env : Env) : M Unit := do
+  match (← get).frames with
+  | .unwind fs ab after :: rest =>
+    match ab with
+    | v :: more =>
+      modify fun s => { s with frames := .unwind fs more after :: rest }
+      runOnAbort env v
+    | [] =>
+      match fs with
+      | f :: more =>
+        modify fun s => { s with frames := .unwind more [] after :: rest }
+        unwindFrame env f
+      | [] =>
+        modify fun s => { s with frames := rest }
+        match after with
+        | .deliver v => deliver env v
+        | .fail m => throw (.fault m)
+  | _ => ub "no unwinding on top"
 
 /-! ## Terminators -/
 
@@ -677,37 +1179,25 @@ def switchKey (v : Val) : M Nat := do
 
 def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
   match t with
-  | .Goto b => goto b
+  | .Goto b => goto env b
   | .Switch on arms otherwise =>
     let k ← switchKey (← readOperand on)
     match arms.find? (fun (v, _) => v == k) with
-    | some (_, b) => goto b
-    | none => goto otherwise
+    | some (_, b) => goto env b
+    | none => goto env otherwise
   | .Return =>
     let f ← top
-    let v ← match f.cells[bd.ret]? with
-      | some (some a) => do let v ← load ⟨a, []⟩; free a; pure v
-      | _ => ub "the result has no cell"
-    for c in f.cells do
-      if let some a := c then
-        if (← get).heap[a]? matches some (some _) then
-          if a != (f.cells[bd.ret]?.join.getD 0) && !(← isKept a) then free a
-    modify fun s => { s with frames := s.frames.drop 1 }
-    match f.ret with
-    | some r =>
-      let p ← evalPlace r.dest
-      dropVal (← load p)
-      store p v
-      goto r.next
-    | none =>
-      if (← get).frames.isEmpty then
-        modify fun s => { s with frames := [] }
-      else fault "a call that does not return returned"
+    let some (some a) := f.cells[bd.ret]? | ub "the result has no cell"
+    let v ← load ⟨a, []⟩
+    store ⟨a, []⟩ .moved
+    endFrame env f
+    let _ ← pop
+    deliver env v
   | .Unreachable => fault "no `match` arm matches the value"
   | .Assert cond next _ =>
     match ← derefVal (← readOperand cond) with
-    | .bool true => goto next
-    | .bool false => fault "the condition is false"
+    | .bool true => goto env next
+    | .bool false => abortTask "the condition is false"
     | _ => ub "an assert of a value that is not a bool"
   | .IterNext iter dest next done =>
     let p ← evalPlace iter
@@ -716,43 +1206,102 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
       if a < b then
         store p (.iter (.range (a + 1) b))
         store (← evalPlace dest) (.int a)
-        goto next
-      else goto done
+        goto env next
+      else goto env done
     | .iter (.elems buf i hi) =>
       if i < hi then
         store p (.iter (.elems buf (i + 1) hi))
         store (← evalPlace dest) (.ref ⟨buf, [i]⟩)
-        goto next
-      else goto done
+        goto env next
+      else goto env done
     | _ => ub "a next of a value that is not an iterator"
   | .Call callee args dest _ next _ =>
-    let vs ← args.toList.mapM readOperand
     match callee with
-    | .Fn f _ => callFn env f vs dest next
+    | .Fn f _ =>
+      let vs ← args.toList.mapM readOperand
+      callFn env f vs dest next
     | .Value o =>
-      match ← derefVal (← readOperand o) with
+      -- The callee is read before the arguments (`docs/ir.md` 5.21).
+      let cv ← readOperand o
+      let vs ← args.toList.mapM readOperand
+      match ← derefVal cv with
       | .fnItem f => callFn env f vs dest next
-      | .closure c cells owned => callClosure env c cells owned vs dest next
+      | .closure c cells owned h => callClosure env c cells owned h vs dest next
+      | .kont k => await dest next; resume env k (vs.headD .unit)
       | .moved => ub "a call of a moved value"
       | _ => ub "a call of a value that is not a function"
-  | .UnwindExit => unsupported "an unwind path (stage M2 part 2)"
-  | .Perform .. | .Resume .. | .Handle .. => unsupported "effects (stage M2 part 2)"
+  | .UnwindExit =>
+    let f ← top
+    let _ ← pop
+    let mut found : List Val := []
+    for a in (← ownCells env f) ++ f.owned do
+      if let some (some v) := (← get).heap[a]? then
+        let (rest, fnd) ← extractLinear v
+        dropVal rest
+        found := found ++ fnd
+      if !f.owned.contains a then free a
+    addToUnwind [] (← abortFound env found)
+  | .Perform cap op args dest next _ =>
+    let (eff, viaCap) ← match cap with
+      | .Row e => pure (e, none)
+      | .Local pl => do
+        match ← derefVal (← load (← evalPlace pl)) with
+        | .cap e id => pure (e, some id)
+        | _ => ub "a perform through a value that is not a capability"
+    let vs ← args.toList.mapM readOperand
+    let f ← top
+    if let some id := viaCap then
+      let strict := env.prog.first_copy.all (f.body < ·)
+      let onStack := (← get).frames.any fun x => match x with
+        | .handle i _ _ => i == id
+        | _ => false
+      if strict && !isStd env eff && !onStack then
+        let d := env.tys.effects[eff]?
+        let en := (d.map (·.name)).getD ""
+        let on := ((d.bind (·.ops[op]?)).map (·.name)).getD ""
+        fault s!"a capability left its handler: the handler of `{en}.{on}` is not on this task"
+    await dest (some next)
+    perform env eff op vs f.henv
+  | .Resume kont arg dest next _ =>
+    let kv ← load (← evalPlace kont)
+    let v ← readOperand arg
+    match ← derefVal kv with
+    | .kont k => await dest (some next); resume env k v
+    | _ => ub "a resume of a value that is not a continuation"
+  | .Handle h dest next _ =>
+    let some hd := env.prog.handlers[h]? | ub s!"no handler h{h}"
+    let f ← top
+    let id := (← get).nextId
+    modify fun s => { s with nextId := s.nextId + 1 }
+    let mut clauses : List Clause := []
+    for (op, b) in hd.clauses.toList do
+      clauses := clauses ++ [{ op, body := b, binds := ← bindsFor env b }]
+    let binds ← bindsFor env hd.handled
+    await dest (some next)
+    push (.handle id clauses f.henv)
+    pushCode env (← mkFrame env hd.handled [] ((hd.effect, id) :: f.henv) (binds := binds)
+      (capVal := some (.cap hd.effect id)))
   | .Scope .. | .ScopeWait .. | .Spawn .. | .Join .. | .Detach .. | .Fork .. =>
     unsupported "tasks (stage M2 part 3)"
 
 /-! ## Steps and runs -/
 
-/-- One step: the next statement or the terminator of the top frame. -/
+/-- One step: the next statement or the terminator of the top frame, or a step
+of the unwinding on top. -/
 def step (env : Env) : M Unit := do
-  let f ← top
-  let bd ← body env f.body
-  let some blk := bd.blocks[f.block]? | ub s!"no block bb{f.block}"
   modify fun s => { s with steps := s.steps + 1 }
-  if h : f.stmt < blk.stmts.size then
-    setTop { f with stmt := f.stmt + 1 }
-    execStmt env bd blk.stmts[f.stmt].kind
-  else
-    execTerm env bd blk.term.kind
+  match (← get).frames with
+  | .code f :: _ =>
+    let bd ← body env f.body
+    let some blk := bd.blocks[f.block]? | ub s!"no block bb{f.block}"
+    if h : f.stmt < blk.stmts.size then
+      setTop { f with stmt := f.stmt + 1 }
+      execStmt env bd blk.stmts[f.stmt].kind
+    else
+      execTerm env bd blk.term.kind
+  | .unwind .. :: _ => unwindStep env
+  | _ :: _ => ub "a mark on top of the stack"
+  | [] => pure ()
 
 /-- Runs until no frame is left, or the fuel runs out. -/
 def runFuel (env : Env) : Nat → M Unit
@@ -776,7 +1325,7 @@ def runMain (env : Env) (fuel : Nat := 50000000) : Outcome :=
       | some b => do
         let bd ← body env b
         if !bd.params.isEmpty then unsupported "a `main` with parameters (the runtime gives them)"
-        pushFrame env b [] none
+        pushCode env (← mkFrame env b [] [])
       | none => unsupported "no main"
     | none => unsupported "no main"
     runFuel env fuel

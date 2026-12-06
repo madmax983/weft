@@ -133,7 +133,7 @@ fn ir_json_prints_the_whole_program() {
     assert_eq!(all.code, 0, "{}", all.stderr);
     assert!(
         all.text
-            .starts_with("{\"version\":1,\"tys\":{\"tys\":[\"Unit\""),
+            .starts_with("{\"version\":2,\"no_runtime\":false,\"tys\":{\"tys\":[\"Unit\""),
         "{}",
         all.text
     );

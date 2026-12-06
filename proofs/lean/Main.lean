@@ -71,7 +71,7 @@ def main (args : List String) : IO UInt32 := do
     match Json.parseDoc text with
     | .error e => IO.eprintln s!"{file}: error: {e}"; return 2
     | .ok d =>
-      let o := Weft.Sem.runMain { prog := d.program, tys := d.tys }
+      let o := Weft.Sem.runMain { prog := d.program, tys := d.tys, noRuntime := d.no_runtime }
       for l in o.out do IO.println l
       match o.stop with
       | none => IO.eprintln "status: ok"; return 0
