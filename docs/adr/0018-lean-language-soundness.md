@@ -1,6 +1,8 @@
-# ADR 0017: Language soundness in Lean 4 (Track M)
+# ADR 0018: Language soundness in Lean 4 (Track M)
 
-Status: proposed. Date: 2026-12-05. Plan: `docs/plan/lean-soundness.md`.
+Status: accepted (Mark, 2026-12-05: start M0 to M2 now; a deadlock is UB; Mathlib is
+allowed). Date: 2026-12-05. Merged as 0017 in PR #243; renumbered to 0018, because ADR
+0017 is the dead capability fault (DEADCAP). Plan: `docs/plan/lean-soundness.md`.
 
 ## Context
 
@@ -73,8 +75,9 @@ definitions (a Lean definition can run on test inputs).
 6. **The main theorem** (M-SAFE): for an IR program `p` that is well-formed (V1 to V21),
    well-typed, and has facts `f` with `FactsOf p f` and no violation in `f` under the
    generated spec, each reachable state of the machine is a final state, a state that
-   can step, or an allowed stop (a panic, an `assert` failure, a deadlock that the
-   scheduler reports). It is never a UB state. The proof is syntactic: a typing of
+   can step, or an allowed stop (a panic, an `assert` failure). It is never a UB
+   state. A deadlock is UB: Weft must prevent deadlocks, so M-SAFE includes a
+   progress theorem for the scheduler. The proof is syntactic: a typing of
    machine states, preservation and progress, as the Verus models do with
    `inv(s, ss)`.
 7. **The Verus models become corollaries.** For each model (B1, B1m, B3, B4+, the
@@ -89,9 +92,10 @@ definitions (a Lean definition can run on test inputs).
    `#print axioms` on each main theorem and allows only `propext`, `Quot.sound` and
    `Classical.choice`. Each theorem has vacuity guards and a mutation table, as in
    ADR 0008.
-9. **Order.** Track M starts when the Track P implementation links are done (the open
-   items of `proofs/link/README.md`). Stages M0 to M2 do not touch Rust code or
-   `proofs/`, so they can start earlier if a worker is free. Phase 2 (the native
+9. **Order.** Stages M0 to M2 start now, next to Track P (Mark, 2026-12-05): they do
+   not touch the Rust checker or the Verus proofs. Stages M3 and later start when the
+   Track P implementation links are done (the open items of
+   `proofs/link/README.md`). Phase 2 (the native
    compiler) does not wait for Track M. The Lean semantics becomes a reference for the
    compiler differential tests of Phase 2.
 
@@ -117,6 +121,11 @@ definitions (a Lean definition can run on test inputs).
   Rust fact generator in Lean. Track P already does this in Verus, and two proof tools
   for one Rust crate would double the sync work. We look at it again only if a part of
   sema is too hard for Verus.
+- **Batteries only.** Mathlib makes CI slower. We allow it (Mark, 2026-12-05), because
+  its finite sets, maps and order theory save work in the proofs. CI caches its build.
+- **A deadlock as an allowed stop.** This makes M10 smaller, but Weft must prevent
+  deadlocks (Mark, 2026-12-05). If M10 finds a program shape that the checker accepts
+  and that can deadlock, it is a soundness hole: a GitHub issue and a new static rule.
 - **Hand-written Lean rules for the checker.** Without the generator, the Lean rules and
   `spec/weft.dl` can drift with no error. ADR 0002 already lists nine places for each
   rule change. The generator adds one more, but it is automatic.

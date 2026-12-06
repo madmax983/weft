@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Read the IR of each corpus program into Lean (Track M, stage M1).
+#
+# For each `.wf` file of tests/programs, examples, crates/weft-interp/tests and
+# crates/weft-sema/tests/ir_golden,
+# run `weft ir --json` and give the result to `weftir read`. `weftir` checks
+# that the Lean reader keeps each field (a round trip) and that each body keeps
+# the rules of Weft.IR.Wf. Then `weftir mutate` breaks each program in small
+# ways and checks that Weft.IR.Wf rejects each change. A file that `weft` cannot
+# load (a syntax error, a module with no file) has no JSON form; the script
+# counts it and goes on. Needs cargo and lake.
+#
+# Usage: proofs/lean/tools/ir-corpus.sh   (from any directory)
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+cargo build -q -p weft-cli
+(cd proofs/lean && lake build -q weftir)
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+total=0
+none=0
+while IFS= read -r f; do
+    total=$((total + 1))
+    j="$out/$(echo "$f" | tr '/' '_').json"
+    if ! ./target/debug/weft ir --json "$f" > "$j" 2> /dev/null || [ ! -s "$j" ]; then
+        # `weft ir` exits 1 for a builder bug report too; keep the JSON if it has one.
+        if [ ! -s "$j" ]; then
+            none=$((none + 1))
+            rm -f "$j"
+        fi
+    fi
+done < <(find tests/programs examples crates/weft-interp/tests crates/weft-sema/tests/ir_golden -name '*.wf' | sort)
+echo "corpus: $total files, $none with no JSON form"
+proofs/lean/.lake/build/bin/weftir read "$out"/*.json > "$out/read.log" || {
+    grep -v ': ok' "$out/read.log" || true
+    exit 1
+}
+echo "weftir: $(grep -c ': ok' "$out/read.log") files read with no loss and well formed (V1-V7, V10, V17)"
+proofs/lean/.lake/build/bin/weftir mutate "$out"/*.json
