@@ -313,6 +313,15 @@ names the target local), `Weft/Safety/RefStmt.lean` (`ref_store_inv`, `ref_rv_st
 - **Not in part 2.** A reference result (it can point into the callee), writes through
   `&mut` (rule 3 for writes), references into parts of a value and into `Vec`.
 
+As built (M6 part 2): the second form of `RefAt` names the frames below in the state
+(`s.frames.tail`), so it is part of `FrameInv` and `StackInv` needs no new rule.
+`inv_keep` and `inv_move` ask that the cells of the frames below keep their values.
+`ArgsTyped` has a second case for a copy of a whole reference local (`refArg_safe`,
+`refArgB`); `entry_inv` gives the new frame the second form for each reference
+parameter. The corpus has no call with a scalar reference argument, so
+`tests/programs/268_scalar_ref_args.wf` adds one. Mutation m6d. Counts: 288 bodies in
+the scalar fragment, 219 in the program fragment (24 with a call).
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

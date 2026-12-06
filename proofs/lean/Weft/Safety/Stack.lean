@@ -349,9 +349,12 @@ theorem argsTyped_uses {tys : Tys} {bd cb : Body} {i : Cells} (os : List Operand
     cases ls with
     | nil => exact h.elim
     | cons l ls =>
-      obtain ⟨⟨k, hk, -⟩, h⟩ := h
+      obtain ⟨ho, h⟩ := h
       rw [List.flatMap_cons]
-      exact usesOnly_append (usesOnly_opInit o k hk) (ih ls h)
+      refine usesOnly_append ?_ (ih ls h)
+      rcases ho with ⟨k, hk, -⟩ | ⟨r, -, rfl, -⟩
+      · exact usesOnly_opInit o k hk
+      · exact usesOnly_readOps _
 
 /-- A `Return` of the top frame to the frame that waits below it keeps the stack
 invariant: the caller gets the result in its destination local and goes on at the

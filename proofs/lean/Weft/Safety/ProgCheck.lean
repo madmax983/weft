@@ -63,13 +63,36 @@ theorem entryOkB_sound (env : Env) (b : BodyId) (cb : Body) (hb : env.prog.bodie
     rw [hblk] at hen
     simpa using hen
 
+/-- A copy of a whole reference local for a reference parameter of the same target
+shape. -/
+def refArgB (tys : Tys) (bd cb : Body) (i : Cells) (o : Operand) (l : LocalId) : Bool :=
+  match o with
+  | .Copy ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome &&
+      refKindOf tys bd r == refKindOf tys cb l
+  | _ => false
+
+theorem refArgB_sound {tys : Tys} {bd cb : Body} {i : Cells} {o : Operand} {l : LocalId}
+    (h : refArgB tys bd cb i o l = true) :
+    ∃ (r : LocalId) (k : VTy), o = .Copy ⟨r, #[]⟩ ∧ i.has r = true ∧
+      refKindOf tys bd r = some k ∧ refKindOf tys cb l = some k := by
+  cases o with
+  | Copy p =>
+    obtain ⟨r, p⟩ := p
+    simp only [refArgB, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨hp, hr⟩, hs⟩, he⟩ := h
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hs
+    have hp' : p = #[] := by simpa using hp
+    exact ⟨r, k, by rw [hp'], hr, hk, by rw [← he, hk]⟩
+  | Move _ => simp [refArgB] at h
+  | Const _ => simp [refArgB] at h
+
 /-- `ArgsTyped` as a check. -/
 def argsTypedB (tys : Tys) (bd cb : Body) (i : Cells) : List Operand → List LocalId → Bool
   | [], [] => true
   | o :: os, l :: ls =>
-    (match opKind tys bd i o, kindOf tys cb l with
+    ((match opKind tys bd i o, kindOf tys cb l with
       | some k, some k' => k == k'
-      | _, _ => false) && argsTypedB tys bd cb i os ls
+      | _, _ => false) || refArgB tys bd cb i o l) && argsTypedB tys bd cb i os ls
   | _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) (i : Cells) (os : List Operand)
@@ -81,14 +104,16 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) (i : Cells) (os : List Opera
   | cons o os ih => cases ls with
     | nil => simp [argsTypedB] at h
     | cons l ls =>
-      simp only [argsTypedB, Bool.and_eq_true] at h
+      simp only [argsTypedB, Bool.and_eq_true, Bool.or_eq_true] at h
       refine ⟨?_, ih ls h.2⟩
-      have h1 := h.1
-      revert h1
-      generalize opKind tys bd i o = a
-      generalize kindOf tys cb l = b
-      rcases a with _ | a <;> rcases b with _ | b <;> simp
-      exact fun e => e.symm
+      rcases h.1 with h1 | h1
+      · refine Or.inl ?_
+        revert h1
+        generalize opKind tys bd i o = a
+        generalize kindOf tys cb l = b
+        rcases a with _ | a <;> rcases b with _ | b <;> simp
+        exact fun e => e.symm
+      · exact Or.inr (refArgB_sound h1)
 
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the

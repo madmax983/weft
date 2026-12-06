@@ -112,3 +112,5 @@ Weft.Safety.ref_store_inv
 Weft.Safety.ref_rv_step
 Weft.Safety.ref_assign_step
 Weft.Safety.readOperand_deref
+Weft.Safety.refArg_safe
+Weft.Safety.refArgB_sound

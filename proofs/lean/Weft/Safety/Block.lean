@@ -115,12 +115,18 @@ def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Switch on _ _ => keyKind (opKindM tys bd i on)
   | _ => false
 
+/-- A copy of a whole reference local with a value: an argument for a reference
+parameter. -/
+def refCopyOk (tys : Tys) (bd : Body) (i : Cells) : Operand → Bool
+  | .Copy ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome
+  | _ => false
+
 /-- A call of the fragment in init state `i`: a call of a function item with scalar
 arguments, whose result goes to a whole scalar local, and that returns to a block. -/
 def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Call (.Fn _ _) args dest _ (some _) _ =>
     dest.proj.isEmpty && (kindOf tys bd dest.local).isSome &&
-      args.all (fun o => (opKind tys bd i o).isSome)
+      args.all (fun o => (opKind tys bd i o).isSome || refCopyOk tys bd i o)
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/

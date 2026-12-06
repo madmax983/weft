@@ -292,7 +292,8 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
             if !dest.proj.isEmpty then s!"term call fn: dest {projName dest}"
             else if (Weft.Safety.kindOf tys bd dest.local).isNone then
               s!"term call fn: dest of type {tyName tys bd dest.local}"
-            else match args.toList.find? (fun o => (Weft.Safety.opKind tys bd i1 o).isNone) with
+            else match args.toList.find? (fun o => (Weft.Safety.opKind tys bd i1 o).isNone &&
+                !Weft.Safety.refCopyOk tys bd i1 o) with
               | some o =>
                 let base := match o with
                   | .Copy p | .Move p =>
