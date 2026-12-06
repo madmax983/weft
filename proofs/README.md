@@ -7,13 +7,18 @@ Verus proofs for Weft Phase 1. The pinned Verus revision is in `VERUS_VERSION`.
 | `borrowing/` | Soundness of group borrowing: places, calls, branches and loops, captured references, inline layout, task separation, progress. | B1-B5, B1+ (frees, borrows of a path), B2+ (closure values as call arguments), B3 to B1, B4+ (tasks by accesses), B1m (a set of groups for each reference) and gap 4 (modular soundness of a callee body) and wildcard places (a down-closed set of groups, rule 4 for the own argument) proved (346 verified). See `borrowing/README.md`. |
 | `effects/` | Soundness of algebraic effects: effect safety, one-shot, abort, lexical handlers, multi-shot restriction, progress. | E1-E5 proved, with the mode `Fail` (no continuation, W0504) (182 verified). See `effects/README.md`. |
 | `lean/` | Track M (ADR 0018): the core IR, its machine and the proof of M-SAFE (an accepted program reaches no UB) in Lean 4. | M0 to M2 (the project and its checks, the IR and its rules, the machine with its differential test). See `lean/README.md`. |
-| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference, rule R-LATE of a resume after the end of its clause). | Proved (1140 verified). See `link/README.md` for the gaps. |
+| `link/` | B6: the exec core agrees with the models (places, dataflow, lifecycle, W0405, the effects fragment, the effect rows and the decision core of their facts, W0313, the summary check, a set of groups for each reference, rule R-LATE of a resume after the end of its clause, the translation validation of the borrowing mirror). | Proved (1172 verified). See `link/README.md` for the gaps. |
 
 The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
 with the Datalog spec: the checker and the spec run on the same facts. So agreement
 cannot test the facts that sema emits. These facts are hypotheses of the link
 (`facts_ok`, `bound_before_use`). Only tests check them: the sema unit tests, the
 corpus diagnostics and the B6 lints that `crates/weft-check/tests/hypotheses.rs` runs.
+The checker runs a verified translation validation on each borrowing mirror
+(`crates/weft-verified/src/ir_refine.rs`, `link/src/refine_link.rs`): a mirror that the
+proofs use has each edge, use and invalidation of the W0301 facts of the checker, so its
+proof covers the facts that the checker decides on (`thm_glue_w0301`). The instructions
+of the mirror against the IR and the effects mirror are not validated.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
 embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). `bound_before_use` and `no_gen_kill` hold on each corpus function with no
@@ -21,7 +26,7 @@ expected error (the lints of `hypotheses.rs`), but no proof shows them. See
 `link/README.md`.
 
 The exec core that the checker runs is in `crates/weft-verified`. It is verified too
-(527 verified). See `crates/weft-verified/README.md` for the parts that the checker and
+(553 verified). See `crates/weft-verified/README.md` for the parts that the checker and
 the interpreter use.
 
 Run all proofs:

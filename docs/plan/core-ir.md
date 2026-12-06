@@ -12270,6 +12270,49 @@ Still out (74 bodies): each form below needs a model of its own.
   `resume_value_returned`, `resume_value_stored`, `resume_value_in_task`): a resume point
   in a clause of another handler, or a nested resume while the clause waits.
 
+Continuation closures through a function value (track P, 2026-12-05). The question: a
+closure `c` with a `Kont` capture runs through a function value of the interface of
+another component (a parameter, a field, a vector element, a value that a callee gives
+back). That component gets no note of `KONT_CAPTURED`. Does it then get proofs that a run
+does not keep? The answer is no: this is not a gap. The argument has three parts.
+
+- Only the component of the maker of `c` sees `c` (the clause and its closures). The
+  program makes `c` only in the clause. A value leaves the clause only as an argument of
+  a call there, or through an escape (the value of the clause, a `resume` argument, a
+  local outside the `handle`, a heap slot), and each escape is W0313
+  (`clause::check_kont_escape`). In a callee the value is a value of the interface
+  (`FnVal::Param`, `ParamResult`, `Capture`, `CaptureResult`, or `Unknown` for the
+  result of an operation). The parameter seed of stage ALIASRUN does not take a closure
+  with a `Kont` capture (`transfer::seed_fn`), so the facts of the callee never run `c`.
+- The facts of the callee run a value of the interface as the code of a caller: the run
+  node can change the places of the callers and of each reference argument, abort, and
+  resume more than once (`Summary::unknown_multi`; W0503 and W0602 at the node). A
+  `resume` of `c` runs the rest of the handled body: code in the frames of the function of
+  the `handle`, which is a caller of the callee. So the facts of the callee have each path
+  of the run. A conflict between the run and an argument (a reference that the callee
+  keeps while the run changes its place) is an obligation of the caller, as for each
+  other value of a caller (W0301, W0312 at the call).
+- The caller applies the `runs` of the summary of the callee at its node
+  (`transfer::apply_value_at`, `apply::closure_sigma`, `apply::made_sigma`). There it
+  finds `c` and notes `KontSrc::Run(c)` (`clause::note_kont`) in the emit of the
+  maker. So the component of the maker, and each component that reaches it, is
+  outside (`components_split`), unless the copies of R0k-c1 cover the run
+  (`KontCovered`). Then the verdict: the weak facts find an error (a rejection is
+  sound), or the copies decide, or the program is refused (W0708) and has no proofs
+  (`proof::coverage` returns nothing for a refused program).
+
+The probes: a run through a parameter (`twice`, W0502), a field (`run_field`, W0502: a
+`once` closure in a place of type `fn()`), and `hold(k, r)`, where the handled body
+clears `v` after the `resume` while `hold` keeps `r = &v[0]`. Alone, `hold` is refused
+(W0708). With a W0502 in another function, `hold` gets its proofs and the maker stays out;
+`run --unchecked` stops in `hold` ("a place does not exist"). The same run of the plain
+form (`hold(|| v.clear(), r)`, W0312 at the call) also stops in `hold`, and `hold` also
+gets its proofs there: a certificate of a component is about its own facts, and the
+obligations at its interface belong to its callers. A run through a value that a callee
+gives back (`ident(k)`) and a run through a parameter with no other error are accepted;
+the copies of R0k-c1 cover them, and each function gets the proofs. Test
+`a_continuation_closure_through_a_value_keeps_its_maker_out` (`proof_coverage.rs`).
+
 Escaped capabilities as built (track P, plan stage DEADCAP, 2026-12-05; ADR 0017). The
 39 bodies of "a capability that leaves its handler" (the components of `capture_to_outer_local`
 and `to_outer_operation` of `62_cap_escape`, `own_operation_through_closure` of
@@ -12596,6 +12639,106 @@ at the `Ret` node (one branch for each group) would cover more groups that are n
 wildcards; a result at each depth below a group with no anchor (a B1 `Ret` change, or a
 new instruction) would remove the entry condition of the new parameter.
 
+
+Glue validation as built (track P, 2026-12-05). The glue `weft_sema::factgen::embed`
+builds the borrowing mirror of each body from the IR and from the facts. Before this
+stage, only tests (`crates/weft-check/tests/embed.rs`, with mutation counts) showed
+that the mirror says what the facts say. The proofs (`thm_ir_w0301_no_ub_checked`) are
+about the mirror, not about the facts that the checker decides on. This stage adds
+translation validation: a verified check runs on each body, each time, and compares the
+mirror with the facts of the checker. A proof of the glue itself (for all programs) is
+not possible with the parts that exist: the glue reads the IR and the summaries, which
+have no verified semantics. A check of each output needs only the facts, so it was the
+better approach.
+
+- **The input.** `weft_verified::ir_refine::FactGraph` is the W0301 part of the facts of
+  the component in a flat form: for each node, its successors (`cfg_edge`) and the
+  variables that it rebinds (`rebound_at`), uses (`uses`) and invalidates (the gen sets
+  of the checker, `rules::invalidated_at`, which the verified `w0301` module computes).
+  `factgen::embed::fact_graph` copies the relations and adds nothing.
+  `Refinement` maps each node of the body to its mirror node, each variable of the facts
+  to its mirror variable (`Mirrored::vars`; the versions of a local that a join uses
+  share one), and marks the inert nodes (`factgen::embed::refinement`).
+- **The rules (`spec_refines`, decided by `refines`).** (1) An edge of the facts into
+  the body comes from the body or from an inert node; each predecessor of an inert node
+  is inert; an inert node is outside the body and invalidates no variable that the body
+  uses. (2) Each edge of the facts between two nodes of the body is a path of the
+  mirror: an edge out of the mirror node, then a walk along first successors through
+  nodes that kill no mapped variable (the new nodes of `insert_before` and
+  `scope_frame`). (3) At each node of the body, the mirror node uses and invalidates
+  each mapped variable that the facts use and invalidate there. (4) The mirror kills a
+  mapped variable only where the facts kill each variable that maps to it. (5) A
+  variable with no mirror variable has no `gen` fact in the body, or no use in it.
+- **The theorem (`proofs/link/src/refine_link.rs`).** `thm_refines_sound`: if
+  `spec_refines` and `spec_accepts` hold, no node of the body has `error(v, n)` of
+  `spec/weft.dl` on the facts (`spec_f_error`: `uses` and the least fixpoint of
+  `invalid` over `cfg_edge`, `invalidated_at` and `rebound_at`). The proof maps each
+  closed set of the mirror to a closed set of the facts (a node of the body is in it
+  when its mirror node is; a node outside the body when it is not inert).
+  `thm_glue_w0301` adds `thm_ir_w0301_no_ub_checked`: if a mirror passes
+  `embed_errors`, `accepts` and `refines`, the facts of the checker have no W0301 error
+  in the body and no run of the B1 CFG of the mirror has UB. So the mirror whose runs
+  the model proves safe has each edge, use and invalidation of the facts that the
+  checker decides on. The vacuity guard `ex_refines_not_vacuous` shows a body with a use
+  that passes, and that the mirror without the use fails.
+- **The certificate.** `weft_check::proof` runs `refines` on each mirror that passes
+  `embed_errors` and `accepts`. If it fails, the body is outside with the new reason
+  "the mirror does not refine the facts of the checker" (never proved).
+- **The glue fix.** The first run of the check rejected 330 bodies that were proved (331
+  mirrors in `tests/embed.rs`). In
+  each one a node of the facts that no entry reaches (a `handle landing` with no
+  predecessor) has an edge into the body. The mirror left it out, but the least
+  fixpoint of the facts does not look at reachability. In all but two of them, that
+  node invalidates no variable that the body uses (the inert nodes above). In two bodies (`clause_site_local_task`
+  and `clause_site_local_task_ok` of `196_made_closure_tasks.wf`) the landing node
+  invalidates variables that the body uses, so the mirror said less than the facts.
+  The glue now gives each such node (no predecessor, outside each island, all
+  successors in the body) a `Nop` node in the mirror with the same `gen` and `uses`
+  facts, no kill and the locals of its successor (`unreached_into`,
+  `Mirrored::landings`). No run gets to it, so the runs of the mirror do not change.
+
+Counts (after the merge with rule R-LATE): weft-verified 553 verified (was 527;
+`ir_refine` adds 26), link 1172 verified (was 1140; `ir_refine` 26 and `refine_link` 6).
+Mutations `gv1` to `gv6`. Corpus: the coverage does not change (borrowing 4589, effects
+5219, both 4410 bodies, 2114 of 3158 functions; 0 disagreements; no body is outside for
+the new reason). `tests/embed.rs`: each of the 4893 mirrors in the fragment refines the
+facts (also the rejected ones); six mutations of the mirror or of the map lose a fact of
+the checker, and the check finds each one (2244 dropped uses, 1395 dropped
+invalidations, 2364 added kills, 4893 cut edges, 1098 unmapped variables, 4893 unmapped
+nodes). New tests: `a_landing_that_no_entry_reaches_is_in_the_mirror` (`tests/embed.rs`)
+and the unit tests of `ir_refine`.
+
+What the validation does not show (open):
+
+- **The instructions.** `refines` compares the facts of the mirror with the facts of
+  the checker. `embed_errors` compares the facts of the mirror with its instructions,
+  but only in one direction: the facts can have more uses and invalidations than the
+  instructions, and the instructions come from the IR statements, not from the facts.
+  So no theorem says that the B1 CFG of the mirror (`embed(b)`) runs as the IR runs.
+  That needs a semantics of the IR and a simulation of the IR by B1 (a new model
+  layer).
+- **The facts.** The facts themselves come from sema (the templates, the summaries, σ);
+  `facts_ok` of the facts against the IR stays a hypothesis (the B6 lints of
+  `tests/hypotheses.rs`). The gen sets are verified (`w0301`, L2-gen); `fact_graph` and
+  `refinement` are short unverified copies.
+- **The checker.** The theorem is about the rule `error(R, P)` of the spec. The checker
+  computes it with its own search (`rules.rs`), which the agreement tests compare with
+  the spec. The certificate also uses the facts before the prune step; the W0301 verdict
+  before and after the prune step must be the same (else a disagreement).
+- **The gen sets.** The theorem takes the gen sets of the checker (`rules::invalidated_at`)
+  as given. The rule `invalidated_at` of the spec derives them from `points_into`,
+  `mutates_at` and `frees_at`. Only the agreement tests show that the two are the same.
+- **Nodes in no body.** The guarantee is for the nodes of a body. A node that no entry
+  reaches and that is not a landing is in no body. The checker can report W0301 there
+  while each certificate is `Ok`. No run reaches such a node, so this does not break
+  the claim, but the certificate says nothing about it.
+- **The effects mirror.** `factgen::eff_embed` is not validated yet. Its mirror is not a
+  copy of facts: each fact node becomes a chain of model nodes, and the annotations
+  (`live_linear`, the continuation state) are a fixpoint of the glue that `eff_check`
+  checks. A validation needs a map from the effects facts (`moved_at`, `consumed`,
+  `ends_linear`, `resumes_at`, `may_abort`, `multi_at`) to the instructions of each
+  chain, and a theorem that `eff_check` on the mirror implies no W0601, W0602, W0501,
+  W0502, W0302 or W0503 error on those facts. It is not started.
 
 ## 7. Estimates and risks
 
