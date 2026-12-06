@@ -13380,6 +13380,93 @@ What stays open:
   put each hit into `Violations`.
 - **The facts against the IR, W0302, W0502, W0503 on the model**: as above.
 
+W0302, W0502 and W0503 of the other values on the effects model as built (track P,
+2026-12-06). The tokens stage left five bodies that only the check on the facts
+rejected. This stage proves their codes on the model too, and the certificate now
+checks on the facts only the pairs that the model does not decide. The effects model
+does not change.
+
+- **Linear values (W0302, W0502 of a linear value).** A linear value has a slot of its
+  frame. A use that the node does not end is a `Consume` and an `Acquire` of the slot
+  (only a `Consume` when the slot is empty and the value is moved), as for a token
+  (`proofs/effects/src/affine.rs`: `lin_use_kept`, `example_lin_kept_accepted`,
+  `example_lin_moved_kept_rejected`). The validation (`eff_refine::spec_lin_use_ok`)
+  checks, at each node `n` that uses a linear value `v` with a slot of the frame of `n`
+  (and that no abort path makes live into `n`), when the slot is live at the first
+  node or `v` is moved: a live slot means that `v` is not moved, and the chain has a
+  node that takes the value out of the slot with the state of the first node. The
+  model needs a live slot at that node. `affine_link::thm_lin_use_sound`: no
+  `use_after_move` of such a value. Guard `ex_lin_use_not_vacuous`: the facts of
+  `rollback(tx); rollback(tx)` and the mirror with the second use pass the validation
+  and fail the model; without the use, the validation fails.
+- **The copy rule with `spec_held` (W0503, all three rules).** The copy rule of a
+  `once` token at a `multi` node now compares the slot at the copy point with
+  `spec_held(v, n)`: `v` is live after `n`, or a live reference points into `v`
+  (`spec_ref_held`, the second rule), or an argument of `n` points into `v`
+  (`spec_arg_held`, the third rule). The glue acquires the token before the copy point
+  when the frame holds the value and the token is empty there. The validation computes
+  `spec_held` with the pairs of `live_across_multi` of the checker (`lemma_held`: with
+  the premises of the copy rule, `spec_held` is `live_out` or `live_across_multi`), so
+  `eff_refines` takes the `MovesMulti` of `moves_multi`. `thm_tok_copy_sound` now gives
+  no `live_across_multi` (all three rules) of a token, with no hypothesis on the moves
+  of the variable and also at a node that gives it a new value. Guard
+  `ex_held_not_vacuous`: a reference into a `!Move` value that is live after a `multi`
+  node holds the token at the copy; the chain with the token empty there fails the
+  validation. Effects guard `example_borrow_call_rejected`: a call that holds a token
+  across a `multi` operation of the callee is rejected by the multi rule at the call.
+- **The copy rule of a linear value (W0503, all three rules).** A linear `once` value
+  (or a linear `!Move` value) with a slot of the frame of a `multi` node `n` that no
+  local handler spares, and that the frame holds there (`spec_held`), must be live at
+  a suspension point of the chain that can copy the frame
+  (`eff_refine::spec_lin_copy_ok`). The glue puts a call stub of a `multi` operation
+  at the start of the chain for such a value (with an `Acquire` first if the slot is
+  empty), so the multi rule of the model rejects it. `thm_tok_copy_sound` now gives no
+  `live_across_multi` at a node of the body for each value that the model decides
+  (`spec_lam_on_model`: a token, or a linear value with a slot).
+- **The part on the facts (`eff_refine::eff_moves_rest`).** `spec_eff_moves_rest`
+  asks no `use_after_move` and no `live_across_multi` at a node of the body only for
+  the pairs that the model does not decide (`spec_uam_on_model`: a token, a
+  continuation, or a linear value with a slot; for `live_across_multi`,
+  `spec_lam_on_model`: a token, or a linear value with a slot).
+  `affine_link::thm_eff_moves_model`: `spec_eff_refines`, `spec_eff_ok` and
+  `spec_eff_moves_rest` give `spec_eff_moves`. The certificate (`weft_check::proof`)
+  calls `eff_moves_rest` in place of `eff_moves`. `thm_glue_tokens`,
+  `glue_link::thm_glue_effects_all` and `copies_link::thm_copies_effects_pruned` take
+  `spec_eff_moves_rest`.
+
+Coverage. The proved bodies do not change: borrowing 4635, effects 5159, both 4399 of
+5627 bodies, 2095 of 3167 functions; 0 disagreements. "The effects check fails" (a
+proof on the model) goes from 206 to 211 bodies, and "the facts have a use after move
+or a value live across `multi`" (the check on the facts only) goes from 5 to 0:
+`04b_linear_bad` `twice`, `14_tasks` `once_closure`, `71_closure_modes`
+`given_to_twice`, `125_multi_values` `reference_into_immovable` and
+`argument_into_immovable`. `tests/proof_coverage.rs` requires at least 211 and at most
+0. `tests/eff_embed.rs`: 5376 of 5450 bodies in the fragment, 5165 accepted, 211
+rejected by both, 0 on the facts only, 0 disagreements; in the accepted bodies, 670
+uses of linear values have a slot of the mirror and 79 are checked on the facts only
+(1381 and 48 for the affine values and the `once` values, as before). A new loss,
+`drop a linear use`, is found 192 of 192 times by the translation validation.
+
+Mutations: effects `ml1` (the suspension rule at `Call` does not see the live values);
+link `ln1` to `ln9` (the state of a used linear value, the state of the node that
+takes it, the node itself, `spec_ref_held` in `spec_held`, the copy rule of a token
+with `live_out` only, `spec_uam_on_model` with each slot, `lin_use_ok` without the
+state check, no copy rule of a linear value, and the copy rule of a linear value with
+`live_out` only; each caught, 214 link mutations in all). Counts, after the merge of
+the W0301 search: effects 191 verified, link 1427, weft-verified 758, borrowing 347.
+
+Still on the facts (`eff_moves_rest`, `eff_rest`), and not on the model:
+
+- the values with no slot in the frame of the node: a value with a fact in a frame
+  that is not the root (a handled body, a closure) and that is not a linear value of
+  that frame, a value that an edge of the mirror cannot carry, the result of a body,
+  and a linear value that an abort path makes live into the node (`at.pre`);
+- `live_across_multi` of a continuation (a continuation is not a linear value of the
+  model with `on abort`; the `k` condition of the multi rule covers only its own
+  resume);
+- the nodes in no body (`eff_rest`);
+- the facts against the IR, as for all of the effects certificate.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

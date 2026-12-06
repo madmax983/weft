@@ -46,12 +46,15 @@ const EFFECTS_BODIES: usize = 5159;
 /// `docs/plan/core-ir.md` 6) moved 56 bodies from a rejection on the facts
 /// only (W0302, W0502 and W0503) to this rejection, and one body from
 /// "an effects error at a node in no mirror". The model proves these
-/// codes now (`proofs/link/src/affine_link.rs`).
-const EFFECTS_BY_MODEL: usize = 206;
+/// codes now (`proofs/link/src/affine_link.rs`). The rule of the linear
+/// uses and the copy rule with `spec_held` moved the last 5 bodies: three
+/// with W0302 or W0502 of a linear value, two with the second and the
+/// third rules of W0503.
+const EFFECTS_BY_MODEL: usize = 211;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
-const EFFECTS_ON_FACTS: usize = 5;
+const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
 const PROVED_BODIES: usize = 4399;
@@ -113,7 +116,7 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
         "the bodies that the model rejects drop: {by_model}, at least {EFFECTS_BY_MODEL}"
     );
     assert!(
-        on_facts <= EFFECTS_ON_FACTS,
+        on_facts == EFFECTS_ON_FACTS,
         "the bodies that only the facts reject grow: {on_facts}, at most {EFFECTS_ON_FACTS}"
     );
     assert!(
@@ -388,12 +391,13 @@ fn corpus_program(name: &str) -> String {
 /// token for an affine value and for a `once` value (`proofs/effects/src/affine.rs`),
 /// so the model rejects a use after a move, a second run and a `once` value
 /// live across a `multi` operation: the effects check of the mirror fails.
-/// A reference into a `!Move` value live across a `multi` operation (the
-/// second rule of W0503) has no token: the certificate checks it directly on
-/// the facts (`eff_moves`). Each clean twin is proved.
+/// A use of a linear value consumes its slot, so the model rejects a use of
+/// a moved linear value too. A reference or an argument into a `!Move`
+/// value holds its token across the `multi` operation (the second and the
+/// third rules of W0503). Each clean twin is proved.
 #[test]
 fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
-    use weft_check::proof::{Unproved, EFF_MOVES_FAILS, EFF_REST_FAILS};
+    use weft_check::proof::{Unproved, EFF_REST_FAILS};
     let by_model = |src: &str, f: &str| {
         let p = fn_proof(src, f);
         assert!(
@@ -401,15 +405,6 @@ fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
                 &b.effects,
                 Err(Unproved::Rejected(r)) if r.starts_with("the effects check fails")
             )),
-            "`{f}`: {p:?}"
-        );
-    };
-    let on_facts = |src: &str, f: &str| {
-        let p = fn_proof(src, f);
-        assert!(
-            p.bodies
-                .iter()
-                .any(|b| b.effects == Err(Unproved::Rejected(EFF_MOVES_FAILS.into()))),
             "`{f}`: {p:?}"
         );
     };
@@ -436,6 +431,18 @@ fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
         Err(Unproved::Outside(EFF_REST_FAILS.into())),
         "{p:?}"
     );
-    // W0503, second rule: a reference into a `!Move` value.
-    on_facts(&src, "reference_into_immovable");
+    // W0503, second and third rules: a reference and an argument into a
+    // `!Move` value.
+    by_model(&src, "reference_into_immovable");
+    by_model(&src, "argument_into_immovable");
+    // W0302 and W0502 of a linear value: a moved transaction, and a
+    // linear `once` closure run twice and given to a callee that runs it
+    // twice.
+    let src = corpus_program("04b_linear_bad.wf");
+    by_model(&src, "twice");
+    proved(&src, "fine");
+    let src = corpus_program("14_tasks.wf");
+    by_model(&src, "once_closure");
+    let src = corpus_program("71_closure_modes.wf");
+    by_model(&src, "given_to_twice");
 }

@@ -8,10 +8,10 @@ sub(d,f,"""        &&& crate::flows_multi::spec_once_var(f, v) && crate::flows_m
             at.first as int,
             at.len as int,
             s as nat,
-            spec_tok_mid(f, v, n),
+            spec_held(f, v, n),
         )
 ""","")
-sub(d,f,"""                if once && mm[n] && !sp && !find_copy(p, b, first, len, s, lout && !moved && !ma && !rb) {
-                    return false;
-                }
+sub(d,f,"""                    if !find_copy(p, b, first, len, s, held) {
+                        return false;
+                    }
 ""","")

@@ -47,17 +47,23 @@
 //!   on uses the value, and the value is not moved). If `n` uses `v`, the
 //!   chain has a `Consume` of the slot with that state. If `v` is a `once`
 //!   value and `n` is a `multi` node, the chain has a suspension point that
-//!   can copy the frame, with the slot live there exactly when the value
-//!   stays live across `n` (`spec_tok_mid`).
+//!   can copy the frame, with the slot live there exactly when the frame
+//!   holds the value across `n` (`spec_held`: the value is live after `n`,
+//!   or a live reference or an argument of `n` points into it);
+//! - for each linear value `v` with a slot (`spec_lin_use_ok`): if `n` uses
+//!   `v`, and the slot is live at the first node or `v` is moved, the slot
+//!   is live only when `v` is not moved, and the chain has a node that
+//!   takes the value out of the slot with the state of the first node.
 //!
 //! `proofs/link` (`eff_refine_link.rs`, `thm_eff_refines_sound`) proves: if
 //! `spec_eff_refines` holds and the mirror keeps the rules
 //! (`eff_embed::spec_eff_ok`), then the facts have no `unconsumed`,
 //! `overwritten`, `abort_unhandled` or (for a continuation)
-//! `use_after_move` at a node of the body. `affine_link.rs` adds, from the
-//! token rules: no `use_after_move` of a token (W0302, W0502), and no
-//! `live_across_multi` of a `once` token (W0503, first rule) at a node of
-//! the body that does not give it a new value.
+//! `use_after_move` at a node of the body. `affine_link.rs` adds: no
+//! `use_after_move` of a token or of a linear value with a slot (W0302,
+//! W0502), and no `live_across_multi` of a token (W0503, all three rules).
+//! [`eff_moves_rest`] checks the other pairs on the facts, and
+//! `thm_eff_moves_model` gives `spec_eff_moves` from it.
 //!
 //! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
 
@@ -330,14 +336,32 @@ pub open spec fn spec_tok(f: &FlowFacts, v: int, n: int) -> bool {
     &&& !crate::flows_moves::spec_moved(f, v, n)
 }
 
-/// The token of `v` is live at the suspension point of node `n`: after
-/// the uses at `n`, a later node uses the value, and `n` does not move it
-/// or give it a new value.
-pub open spec fn spec_tok_mid(f: &FlowFacts, v: int, n: int) -> bool {
-    &&& crate::flows_multi::spec_live_out(f, v, n)
-    &&& !crate::flows_moves::spec_moved(f, v, n)
-    &&& !crate::flows::spec_moved_at(f, v, n)
-    &&& !crate::flows::spec_rebound_at(f, v, n)
+/// A reference into the `!Move` value `v` is live after node `n`: a
+/// variable `r` points into a place `a` inside `v` (`spec_inside`), and a
+/// later node uses `r`.
+pub open spec fn spec_ref_held(f: &FlowFacts, v: int, n: int) -> bool {
+    exists|r: int, a: int|
+        #[trigger] crate::flows::spec_has(f.points_into@, r, a) && crate::flows_multi::spec_live_out(f, r, n)
+            && crate::flows_multi::spec_inside(f, a, v)
+}
+
+/// A reference argument of node `n` points into a place inside the `!Move`
+/// value `v`: the callee holds the reference while it runs.
+pub open spec fn spec_arg_held(f: &FlowFacts, v: int, n: int) -> bool {
+    exists|a: int| #[trigger] crate::flows::spec_has(f.call_arg@, n, a) && crate::flows_multi::spec_inside(f, a, v)
+}
+
+/// The frame holds the value `v` across the suspension point of node `n`:
+/// a later node uses `v` (`live_out`), a live reference points into it
+/// ([`spec_ref_held`]), or an argument of `n` points into it
+/// ([`spec_arg_held`]). A copy of the frame at `n` then has the value.
+/// The value of a node that gives `v` a new value is in the frame before
+/// the copy, and a moved value that a later node uses is too: the encoding
+/// keeps the value in the frame where the checker counts it.
+pub open spec fn spec_held(f: &FlowFacts, v: int, n: int) -> bool {
+    ||| crate::flows_multi::spec_live_out(f, v, n)
+    ||| spec_ref_held(f, v, n)
+    ||| spec_arg_held(f, v, n)
 }
 
 /// Instruction `i` is a `Consume` of slot `s`.
@@ -385,8 +409,8 @@ pub open spec fn spec_copy_at(p: crate::eff_embed::VProg, blk: crate::eff_embed:
 ///   the state of the first node;
 /// - a copy: if `n` is a `multi` node and `v` is a `once` value that no
 ///   local handler spares there, the chain has a suspension point that can
-///   copy the frame, and the slot is live there exactly when `spec_tok_mid`
-///   holds.
+///   copy the frame, and the slot is live there exactly when the frame
+///   holds the value across `n` ([`spec_held`]).
 pub open spec fn spec_tok_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffRefinement, n: int, v: int) -> bool {
     let at = r.node_of@[n].unwrap();
     let blk = spec_blk(p, r, n);
@@ -403,8 +427,73 @@ pub open spec fn spec_tok_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffRe
             at.first as int,
             at.len as int,
             s as nat,
-            spec_tok_mid(f, v, n),
+            spec_held(f, v, n),
         )
+    }
+}
+
+/// The copy rule of a linear value `v` with a slot at node `n` of the
+/// body (W0503 of a linear value): if `v` is a `once` value, `n` is a
+/// `multi` node that no local handler spares for `v`, and the frame holds
+/// `v` across `n` ([`spec_held`]), the chain has a suspension point that
+/// can copy the frame with the slot live. The multi rule of the model
+/// rejects a live linear value there.
+pub open spec fn spec_lin_copy_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffRefinement, n: int, v: int) -> bool {
+    let at = r.node_of@[n].unwrap();
+    let blk = spec_blk(p, r, n);
+    let s = spec_slot(r, at.frame as int, v).unwrap();
+    spec_lin_slot(f, r, at, v) && crate::flows_multi::spec_once_var(f, v) && crate::flows_multi::spec_multi_at(f, n)
+        && !crate::flows::spec_spared_at(f, v, n) && spec_held(f, v, n) ==> spec_copy_at(
+        p,
+        blk,
+        at.first as int,
+        at.len as int,
+        s as nat,
+        true,
+    )
+}
+
+/// Variable `v` is a linear value with a slot in the frame of the chain
+/// `at`, and no abort path makes it live into the node (`at.pre`).
+pub open spec fn spec_lin_slot(f: &FlowFacts, r: EffRefinement, at: EffAt, v: int) -> bool {
+    &&& spec_slot(r, at.frame as int, v) is Some
+    &&& crate::flows_linear::spec_linear(f, v)
+    &&& !spec_cont(r, v)
+    &&& !at.pre@.contains(v as usize)
+}
+
+/// The chain has a node that takes the value out of slot `s` (a `Consume`,
+/// or a call or a `handle` that moves it), with the state of the slot at
+/// the first node: the use of a linear value at the node.
+pub open spec fn spec_lin_use_at(blk: crate::eff_embed::VBlock, first: int, len: int, s: nat) -> bool {
+    exists|j: int|
+        0 <= j < len && #[trigger] spec_removes(blk.nodes[first + j].instr, s) && s < blk.nodes[first + j].ann.lin.len()
+            && blk.nodes[first + j].ann.lin[s as int] == blk.nodes[first].ann.lin[s as int]
+}
+
+/// The rule of a use of a linear value `v` at node `n` of the body (W0302
+/// of a linear value, W0502 of a linear `once` closure). If `n` uses `v`,
+/// and the slot of `v` is live at the first node of the chain or `v` is
+/// moved at `n`:
+///
+/// - the slot is live at the first node only when `v` is not moved at
+///   `n`;
+/// - the chain has a node that takes the value out of the slot with the
+///   state of the first node ([`spec_lin_use_at`]). A use that keeps the
+///   value is a `Consume` and an `Acquire`, as for a token.
+///
+/// The model needs a live slot at that node. So a use of a moved value
+/// makes the mirror fail the rules of the model.
+pub open spec fn spec_lin_use_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffRefinement, n: int, v: int) -> bool {
+    let at = r.node_of@[n].unwrap();
+    let blk = spec_blk(p, r, n);
+    let a0 = blk.nodes[at.first as int].ann;
+    let s = spec_slot(r, at.frame as int, v).unwrap();
+    spec_lin_slot(f, r, at, v) && crate::flows::spec_uses(f, v, n) && ((s < a0.lin.len() && a0.lin[s as int] is Some)
+        || crate::flows_moves::spec_moved(f, v, n)) ==> {
+        &&& s < a0.lin.len()
+        &&& a0.lin[s as int] is Some ==> !crate::flows_moves::spec_moved(f, v, n)
+        &&& spec_lin_use_at(blk, at.first as int, at.len as int, s as nat)
     }
 }
 
@@ -418,6 +507,8 @@ pub open spec fn spec_eff_node_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: 
     &&& forall|v: int| #[trigger] spec_cont_ok(f, p, r, n, v)
     &&& forall|v: int| #[trigger] spec_task_ok(f, p, r, n, v)
     &&& forall|v: int| #[trigger] spec_tok_ok(f, p, r, n, v)
+    &&& forall|v: int| #[trigger] spec_lin_use_ok(f, p, r, n, v)
+    &&& forall|v: int| #[trigger] spec_lin_copy_ok(f, p, r, n, v)
 }
 
 /// The mirror `p` holds the linear values and the continuation state of
@@ -1537,8 +1628,9 @@ pub open spec fn spec_tok_tables_ok(f: &FlowFacts, need: Seq<bool>, mt: Seq<Vec<
         0 <= v < f.vars && need[v] ==> spec_table(#[trigger] lo[v]@, f.nodes as int, |q: int| crate::flows_multi::spec_live_out(f, v, q))
 }
 
-/// The variables with a token in a frame of `r` (a slot, not linear, not a
-/// continuation), and the tables of `moved` and `live_out` for them.
+/// The variables with a slot in a frame of `r` that are not
+/// continuations (the tokens and the linear values), and the tables of
+/// `moved` and `live_out` for them.
 fn tok_tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<bool>, Vec<Vec<bool>>, Vec<Vec<bool>>))
     requires
         crate::flows::spec_flow_wf(f),
@@ -1565,7 +1657,7 @@ fn tok_tables(f: &FlowFacts, r: &EffRefinement) -> (res: (Vec<bool>, Vec<Vec<boo
                 crate::flows::spec_flow_wf(f),
             decreases so.len() - v,
         {
-            if so[v].is_some() && !f.linear[v] && !(v < r.cont.len() && r.cont[v]) {
+            if so[v].is_some() && !(v < r.cont.len() && r.cont[v]) {
                 need.set(v, true);
             }
             v += 1;
@@ -1835,6 +1927,106 @@ fn find_copy(p: &EffProg, b: usize, first: usize, len: usize, s: usize, mid: boo
     false
 }
 
+/// Finds the use of the linear value in slot `s` in the chain of `len`
+/// nodes from `first` of block `b` ([`spec_lin_use_at`]).
+fn find_touch(p: &EffProg, b: usize, first: usize, len: usize, s: usize) -> (r: bool)
+    requires
+        b < p.blocks@.len(),
+        first + len <= p.blocks@[b as int].nodes@.len(),
+        len > 0,
+    ensures
+        r ==> spec_lin_use_at(p@.blocks[b as int], first as int, len as int, s as nat),
+{
+    let blk = &p.blocks[b];
+    let ghost vb = p@.blocks[b as int];
+    assert(blk@ == vb);
+    let a0 = &blk.nodes[first].ann;
+    assert(a0@ == vb.nodes[first as int].ann);
+    if s >= a0.lin.len() {
+        return false;
+    }
+    let mut j: usize = 0;
+    while j < len
+        invariant
+            j <= len,
+            b < p.blocks@.len(),
+            first + len <= blk.nodes.len(),
+            blk@ == vb,
+            vb == p@.blocks[b as int],
+            a0@ == vb.nodes[first as int].ann,
+            s < a0.lin.len(),
+        decreases len - j,
+    {
+        let nd = &blk.nodes[first + j];
+        assert(nd@ == vb.nodes[first + j]);
+        if removes(&nd.instr, s) && s < nd.ann.lin.len() && same_flag(nd.ann.lin[s], a0.lin[s]) {
+            assert(spec_removes(vb.nodes[first + j].instr, s as nat));
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// The pair `(a, b)` is in `r`.
+fn has_pair(r: &[(usize, usize)], a: usize, b: usize) -> (res: bool)
+    ensures
+        res == crate::flows::spec_has(r@, a as int, b as int),
+{
+    let mut i: usize = 0;
+    while i < r.len()
+        invariant
+            i <= r@.len(),
+            forall|j: int| 0 <= j < i ==> !((#[trigger] r@[j]).0 == a && r@[j].1 == b),
+        decreases r@.len() - i,
+    {
+        if r[i].0 == a && r[i].1 == b {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// At a `multi` node `n` that no local handler spares for the `once`
+/// variable `v`, the frame holds `v` across `n` exactly when `v` is live
+/// after `n` or `live_across_multi(v, n)` holds: the second and the third
+/// rules of `live_across_multi` are [`spec_ref_held`] and
+/// [`spec_arg_held`] with these premises.
+pub proof fn lemma_held(f: &FlowFacts, v: int, n: int)
+    requires
+        crate::flows_multi::spec_multi_at(f, n),
+        crate::flows_multi::spec_once_var(f, v),
+        !crate::flows::spec_spared_at(f, v, n),
+    ensures
+        spec_held(f, v, n) == (crate::flows_multi::spec_live_out(f, v, n)
+            || crate::flows_multi::spec_live_across_multi(f, v, n)),
+{
+    if spec_ref_held(f, v, n) {
+        let (r, a) = choose|r: int, a: int|
+            #[trigger] crate::flows::spec_has(f.points_into@, r, a) && crate::flows_multi::spec_live_out(f, r, n)
+                && crate::flows_multi::spec_inside(f, a, v);
+        assert(crate::flows_multi::spec_lam_ref(f, v, n));
+    }
+    if spec_arg_held(f, v, n) {
+        let a = choose|a: int| #[trigger] crate::flows::spec_has(f.call_arg@, n, a) && crate::flows_multi::spec_inside(f, a, v);
+        assert(crate::flows_multi::spec_lam_arg(f, v, n));
+    }
+    if crate::flows_multi::spec_lam_ref(f, v, n) {
+        let (r, a) = choose|r: int, a: int|
+            #[trigger] crate::flows::spec_has(f.points_into@, r, a) && crate::flows_multi::spec_multi_at(f, n)
+                && crate::flows_multi::spec_live_out(f, r, n) && crate::flows_multi::spec_inside(f, a, v)
+                && !crate::flows::spec_spared_at(f, v, n);
+        assert(spec_ref_held(f, v, n));
+    }
+    if crate::flows_multi::spec_lam_arg(f, v, n) {
+        let a = choose|a: int|
+            #[trigger] crate::flows::spec_has(f.call_arg@, n, a) && crate::flows_multi::spec_multi_at(f, n)
+                && crate::flows_multi::spec_inside(f, a, v) && !crate::flows::spec_spared_at(f, v, n);
+        assert(spec_arg_held(f, v, n));
+    }
+}
+
 /// The rules of the tokens at node `n` ([`spec_tok_ok`]) for each
 /// variable.
 #[allow(clippy::too_many_arguments, clippy::branches_sharing_code)]
@@ -1845,6 +2037,7 @@ fn tok_ok(
     w: &Rows,
     tt: (&[bool], &[Vec<bool>], &[Vec<bool>]),
     mm: &[bool],
+    lam: &[(usize, usize)],
     n: usize,
     fr: usize,
     b: usize,
@@ -1855,6 +2048,8 @@ fn tok_ok(
         crate::flows::spec_flow_wf(f),
         spec_rows_ok(f, *w),
         spec_tok_tables_ok(f, tt.0@, tt.1@, tt.2@),
+        forall|v: int, q: int| #[trigger]
+            crate::flows::spec_has(lam@, v, q) == crate::flows_multi::spec_live_across_multi(f, v, q),
         mm@.len() == f.nodes,
         forall|q: int| 0 <= q < f.nodes ==> #[trigger] mm@[q] == crate::flows_multi::spec_multi_at(f, q),
         n < f.nodes,
@@ -1888,6 +2083,8 @@ fn tok_ok(
             crate::flows::spec_flow_wf(f),
             spec_rows_ok(f, *w),
             spec_tok_tables_ok(f, need@, mt@, lo@),
+            forall|v2: int, q: int| #[trigger]
+                crate::flows::spec_has(lam@, v2, q) == crate::flows_multi::spec_live_across_multi(f, v2, q),
             mm@.len() == f.nodes,
             forall|q: int| 0 <= q < f.nodes ==> #[trigger] mm@[q] == crate::flows_multi::spec_multi_at(f, q),
             n < f.nodes,
@@ -1934,12 +2131,10 @@ fn tok_ok(
                 let lout = !lo[v].is_empty() && lo[v][n];
                 let uses = row_has(w.us[v].as_slice(), n);
                 let rb = row_has(w.rb[v].as_slice(), n);
-                let ma = row_has(w.mv[v].as_slice(), n);
                 let sp = row_has(w.sp[v].as_slice(), n);
                 proof {
                     assert(uses == crate::flows::spec_uses(f, vi, n as int));
                     assert(rb == crate::flows::spec_rebound_at(f, vi, n as int));
-                    assert(ma == crate::flows::spec_moved_at(f, vi, n as int));
                     assert(sp == crate::flows::spec_spared_at(f, vi, n as int));
                 }
                 let tok = (uses || (lout && !rb)) && !moved;
@@ -1950,8 +2145,15 @@ fn tok_ok(
                     return false;
                 }
                 let once = f.once[v] || f.immovable[v];
-                if once && mm[n] && !sp && !find_copy(p, b, first, len, s, lout && !moved && !ma && !rb) {
-                    return false;
+                if once && mm[n] && !sp {
+                    proof {
+                        assert(crate::flows_multi::spec_once_var(f, vi));
+                        lemma_held(f, vi, n as int);
+                    }
+                    let held = lout || has_pair(lam, v, n);
+                    if !find_copy(p, b, first, len, s, held) {
+                        return false;
+                    }
                 }
                 assert(spec_tok_ok(f, p@, *r, n as int, vi));
             } else {
@@ -1970,15 +2172,185 @@ fn tok_ok(
     true
 }
 
+/// The rule of the uses of the linear values at node `n`
+/// ([`spec_lin_use_ok`]) for each variable.
+#[allow(clippy::too_many_arguments)]
+fn lin_use_ok(
+    f: &FlowFacts,
+    p: &EffProg,
+    r: &EffRefinement,
+    w: &Rows,
+    tt: (&[bool], &[Vec<bool>], &[Vec<bool>]),
+    mm: &[bool],
+    lam: &[(usize, usize)],
+    n: usize,
+    fr: usize,
+    b: usize,
+    first: usize,
+    len: usize,
+) -> (res: bool)
+    requires
+        crate::flows::spec_flow_wf(f),
+        spec_rows_ok(f, *w),
+        spec_tok_tables_ok(f, tt.0@, tt.1@, tt.2@),
+        forall|v: int, q: int| #[trigger]
+            crate::flows::spec_has(lam@, v, q) == crate::flows_multi::spec_live_across_multi(f, v, q),
+        mm@.len() == f.nodes,
+        forall|q: int| 0 <= q < f.nodes ==> #[trigger] mm@[q] == crate::flows_multi::spec_multi_at(f, q),
+        n < f.nodes,
+        r.node_of@.len() == f.nodes,
+        r.node_of@[n as int] is Some,
+        r.node_of@[n as int].unwrap().frame == fr,
+        r.node_of@[n as int].unwrap().first == first,
+        r.node_of@[n as int].unwrap().len == len,
+        fr < r.frames@.len(),
+        r.frames@[fr as int].block == b,
+        b < p.blocks@.len(),
+        spec_chain_ok(p@.blocks[b as int], first as int, len as int),
+    ensures
+        res ==> forall|v: int| #[trigger] spec_lin_use_ok(f, p@, *r, n as int, v),
+        res ==> forall|v: int| #[trigger] spec_lin_copy_ok(f, p@, *r, n as int, v),
+{
+    let (need, mt, lo) = tt;
+    let slots = &r.frames[fr].slot_of;
+    if slots.len() > f.vars {
+        return false;
+    }
+    let ghost at = r.node_of@[n as int].unwrap();
+    let pre = match &r.node_of[n] {
+        Some(x) => &x.pre,
+        None => {
+            return false;
+        },
+    };
+    assert(pre@ == at.pre@);
+    let blk = &p.blocks[b];
+    let ghost vb = p@.blocks[b as int];
+    assert(blk@ == vb);
+    assert(spec_blk(p@, *r, n as int) == vb);
+    let a0 = &blk.nodes[first].ann;
+    assert(a0@ == vb.nodes[first as int].ann);
+    let mut v: usize = 0;
+    while v < f.vars
+        invariant
+            v <= f.vars,
+            crate::flows::spec_flow_wf(f),
+            spec_rows_ok(f, *w),
+            spec_tok_tables_ok(f, need@, mt@, lo@),
+            forall|v2: int, q: int| #[trigger]
+                crate::flows::spec_has(lam@, v2, q) == crate::flows_multi::spec_live_across_multi(f, v2, q),
+            mm@.len() == f.nodes,
+            forall|q: int| 0 <= q < f.nodes ==> #[trigger] mm@[q] == crate::flows_multi::spec_multi_at(f, q),
+            n < f.nodes,
+            r.node_of@.len() == f.nodes,
+            r.node_of@[n as int] is Some,
+            at == r.node_of@[n as int].unwrap(),
+            pre@ == at.pre@,
+            at.frame == fr,
+            at.first == first,
+            at.len == len,
+            fr < r.frames@.len(),
+            slots == r.frames@[fr as int].slot_of,
+            slots@.len() <= f.vars,
+            r.frames@[fr as int].block == b,
+            b < p.blocks@.len(),
+            blk == p.blocks@[b as int],
+            blk@ == vb,
+            vb == p@.blocks[b as int],
+            spec_blk(p@, *r, n as int) == vb,
+            spec_chain_ok(vb, first as int, len as int),
+            a0@ == vb.nodes[first as int].ann,
+            forall|v2: int| 0 <= v2 < v ==> #[trigger] spec_lin_use_ok(f, p@, *r, n as int, v2),
+            forall|v2: int| 0 <= v2 < v ==> #[trigger] spec_lin_copy_ok(f, p@, *r, n as int, v2),
+        decreases f.vars - v,
+    {
+        let ghost vi = v as int;
+        let slot = if v < slots.len() {
+            slots[v]
+        } else {
+            None
+        };
+        assert(slot == spec_slot(*r, fr as int, vi));
+        let cont = v < r.cont.len() && r.cont[v];
+        assert(cont == spec_cont(*r, vi));
+        if let Some(s) = slot {
+            let uses = row_has(w.us[v].as_slice(), n);
+            assert(uses == crate::flows::spec_uses(f, vi, n as int));
+            let lin = f.linear[v] && !cont && !holds_item(pre.as_slice(), v);
+            assert(lin == spec_lin_slot(f, *r, at, vi));
+            let sp = row_has(w.sp[v].as_slice(), n);
+            assert(sp == crate::flows::spec_spared_at(f, vi, n as int));
+            let once = f.once[v] || f.immovable[v];
+            assert(once == crate::flows_multi::spec_once_var(f, vi));
+            if lin && once && mm[n] && !sp {
+                if !need[v] {
+                    return false;
+                }
+                proof {
+                    lemma_held(f, vi, n as int);
+                    assert(spec_table(lo@[vi]@, f.nodes as int, |q: int| crate::flows_multi::spec_live_out(f, vi, q)));
+                    lemma_table(lo@[vi]@, f.nodes as int, |q: int| crate::flows_multi::spec_live_out(f, vi, q), n as int);
+                }
+                let lout = !lo[v].is_empty() && lo[v][n];
+                if (lout || has_pair(lam, v, n)) && !find_copy(p, b, first, len, s, true) {
+                    return false;
+                }
+            }
+            assert(spec_lin_copy_ok(f, p@, *r, n as int, vi));
+            if lin && uses {
+                if !need[v] {
+                    return false;
+                }
+                proof {
+                    assert(spec_table(mt@[vi]@, f.nodes as int, |q: int| crate::flows_moves::spec_moved(f, vi, q)));
+                    lemma_table(mt@[vi]@, f.nodes as int, |q: int| crate::flows_moves::spec_moved(f, vi, q), n as int);
+                }
+                let moved = !mt[v].is_empty() && mt[v][n];
+                let live = s < a0.lin.len() && a0.lin[s].is_some();
+                if live || moved {
+                    if s >= a0.lin.len() || (live && moved) {
+                        return false;
+                    }
+                    if !find_touch(p, b, first, len, s) {
+                        return false;
+                    }
+                }
+                assert(spec_lin_use_ok(f, p@, *r, n as int, vi));
+            } else {
+                proof {
+                    assert(!(spec_lin_slot(f, *r, at, vi) && crate::flows::spec_uses(f, vi, n as int)));
+                };
+            }
+        }
+        v += 1;
+    }
+    proof {
+        assert forall|v2: int| #[trigger] spec_lin_use_ok(f, p@, *r, n as int, v2) by {
+            if !(0 <= v2 < f.vars) {
+                assert(spec_slot(*r, fr as int, v2) is None);
+            }
+        }
+        assert forall|v2: int| #[trigger] spec_lin_copy_ok(f, p@, *r, n as int, v2) by {
+            if !(0 <= v2 < f.vars) {
+                assert(spec_slot(*r, fr as int, v2) is None);
+            }
+        }
+    }
+    true
+}
+
 /// Decides `spec_eff_refines`.
 ///
 /// The mirror `p` holds the linear values and the continuation state of
 /// the facts `f` on the nodes of the body, under the map `r`. The checker
 /// calls it on each mirror that passes `eff_check`; a mirror that fails is
-/// not a proof of its body.
-pub fn eff_refines(f: &FlowFacts, p: &EffProg, r: &EffRefinement) -> (res: bool)
+/// not a proof of its body. `m` gives the pairs of `live_across_multi`
+/// ([`moves_multi`]): at a `multi` node, they give the values that a
+/// reference or an argument holds across the node (`lemma_held`).
+pub fn eff_refines(f: &FlowFacts, m: &MovesMulti, p: &EffProg, r: &EffRefinement) -> (res: bool)
     requires
         crate::flows::spec_flow_wf(f),
+        spec_moves_multi(f, m),
     ensures
         res ==> spec_eff_refines(f, p@, *r),
 {
@@ -2009,9 +2381,10 @@ pub fn eff_refines(f: &FlowFacts, p: &EffProg, r: &EffRefinement) -> (res: bool)
             st@.len() == f.nodes,
             forall|q: int| 0 <= q < f.nodes && !#[trigger] st@[q] ==> !crate::flows_linear::spec_starts_linear_task(f, q),
             spec_tok_tables_ok(f, need@, tm@, tl@),
+            spec_moves_multi(f, m),
             mm@.len() == f.nodes,
             forall|q: int| 0 <= q < f.nodes ==> #[trigger] mm@[q] == crate::flows_multi::spec_multi_at(f, q),
-            forall|m: int| 0 <= m < n && #[trigger] spec_eff_mapped(*r, m) ==> spec_eff_node_ok(f, p@, *r, m),
+            forall|k: int| 0 <= k < n && #[trigger] spec_eff_mapped(*r, k) ==> spec_eff_node_ok(f, p@, *r, k),
         decreases f.nodes - n,
     {
         if let Some(at) = &r.node_of[n] {
@@ -2037,7 +2410,10 @@ pub fn eff_refines(f: &FlowFacts, p: &EffProg, r: &EffRefinement) -> (res: bool)
                 return false;
             }
             let tt = (need.as_slice(), tm.as_slice(), tl.as_slice());
-            if !tok_ok(f, p, r, &w, tt, mm.as_slice(), n, fr, b, first, len) {
+            if !tok_ok(f, p, r, &w, tt, mm.as_slice(), m.live_across_multi.as_slice(), n, fr, b, first, len) {
+                return false;
+            }
+            if !lin_use_ok(f, p, r, &w, tt, mm.as_slice(), m.live_across_multi.as_slice(), n, fr, b, first, len) {
                 return false;
             }
             proof {
@@ -2188,10 +2564,9 @@ pub open spec fn spec_moves_ok(f: &FlowFacts, v: int, n: int) -> bool {
 /// At each node of the body (each node that `r` maps), the facts have no
 /// `use_after_move` and no `live_across_multi`.
 ///
-/// The tokens of the mirror (`spec_tok_ok`) give these codes on the model
-/// for the variables with a token. The other variables (linear values,
-/// values with no slot, the second and third rules of W0503) have no
-/// token, so the certificate also decides these codes on the facts.
+/// The model decides most of these pairs (`proofs/link`,
+/// `affine_link::thm_eff_moves_model`). The certificate checks the others
+/// on the facts with [`eff_moves_rest`].
 pub open spec fn spec_eff_moves(f: &FlowFacts, r: EffRefinement) -> bool {
     forall|v: int, n: int| spec_eff_mapped(r, n) ==> #[trigger] spec_moves_ok(f, v, n)
 }
@@ -2227,8 +2602,11 @@ fn none_mapped(pr: &[(usize, usize)], r: &EffRefinement) -> (ok: bool)
 }
 
 /// The direct check of W0302, W0501, W0502 and W0503 on the nodes of a
-/// body. The result is true exactly when `spec_eff_moves` holds. `f` is
-/// only in the specification: `m` holds its pairs.
+/// body.
+///
+/// The result is true exactly when `spec_eff_moves` holds. `f` is
+/// only in the specification: `m` holds its pairs. The certificate calls
+/// [`eff_moves_rest`]: the model decides the other pairs.
 #[allow(unused_variables)]
 pub fn eff_moves(f: &FlowFacts, m: &MovesMulti, r: &EffRefinement) -> (ok: bool)
     requires
@@ -2255,6 +2633,179 @@ pub fn eff_moves(f: &FlowFacts, m: &MovesMulti, r: &EffRefinement) -> (ok: bool)
         }
     };
     a && b
+}
+
+/// The model decides `use_after_move(v, n)` at node `n` of the body: `v`
+/// has a token in the frame of `n` (`spec_tok_ok`), `v` is a continuation
+/// (`spec_cont_ok`), or `v` is a linear value with a slot of the frame
+/// that no abort path makes live into `n` (`spec_lin_use_ok`).
+pub open spec fn spec_uam_on_model(f: &FlowFacts, r: EffRefinement, v: int, n: int) -> bool {
+    let at = r.node_of@[n].unwrap();
+    ||| spec_token(f, r, at.frame as int, v)
+    ||| spec_cont(r, v)
+    ||| spec_lin_slot(f, r, at, v)
+}
+
+/// The facts have no `use_after_move` and no `live_across_multi` for `v`
+/// at `n` that the model does not decide. The model decides
+/// `use_after_move` for [`spec_uam_on_model`], and `live_across_multi` for
+/// [`spec_lam_on_model`] (the copy rules, with [`spec_held`]).
+pub open spec fn spec_moves_rest_ok(f: &FlowFacts, r: EffRefinement, v: int, n: int) -> bool {
+    &&& !spec_uam_on_model(f, r, v, n) ==> !crate::flows_moves::spec_use_after_move(f, v, n)
+    &&& !spec_lam_on_model(f, r, v, n) ==> !crate::flows_multi::spec_live_across_multi(f, v, n)
+}
+
+/// The model decides `live_across_multi(v, n)` at node `n` of the body:
+/// `v` has a token in the frame of `n` (`spec_tok_ok`), or `v` is a linear
+/// value with a slot of the frame that no abort path makes live into `n`
+/// (`spec_lin_copy_ok`).
+pub open spec fn spec_lam_on_model(f: &FlowFacts, r: EffRefinement, v: int, n: int) -> bool {
+    let at = r.node_of@[n].unwrap();
+    spec_token(f, r, at.frame as int, v) || spec_lin_slot(f, r, at, v)
+}
+
+/// At each node of the body, the facts have no `use_after_move` and no
+/// `live_across_multi` that the model does not decide. This is the part
+/// of W0302, W0502 and W0503 that the certificate checks on the facts
+/// only. `proofs/link` (`affine_link.rs`, `thm_eff_moves_model`) proves
+/// `spec_eff_moves` from it, `spec_eff_refines` and the rules of the model.
+pub open spec fn spec_eff_moves_rest(f: &FlowFacts, r: EffRefinement) -> bool {
+    forall|v: int, n: int| spec_eff_mapped(r, n) ==> #[trigger] spec_moves_rest_ok(f, r, v, n)
+}
+
+/// The model decides the pair `(v, n)` ([`spec_uam_on_model`] for `uam`,
+/// [`spec_lam_on_model`] for `!uam`). `n` is a node of the body.
+fn on_model(f: &FlowFacts, r: &EffRefinement, v: usize, n: usize, uam: bool) -> (res: Option<bool>)
+    requires
+        crate::flows::spec_flow_wf(f),
+        spec_eff_mapped(*r, n as int),
+    ensures
+        res is Some ==> r.node_of@[n as int].unwrap().frame < r.frames@.len(),
+        res == Some(true) && uam ==> spec_uam_on_model(f, *r, v as int, n as int),
+        res == Some(true) && !uam ==> spec_lam_on_model(f, *r, v as int, n as int),
+        res == Some(false) && uam ==> !spec_uam_on_model(f, *r, v as int, n as int),
+        res == Some(false) && !uam ==> !spec_lam_on_model(f, *r, v as int, n as int),
+{
+    let Some(at) = &r.node_of[n] else {
+        return None;
+    };
+    let ghost ga = r.node_of@[n as int].unwrap();
+    assert(at.frame == ga.frame && at.pre@ == ga.pre@);
+    let fr = at.frame;
+    if fr >= r.frames.len() {
+        return None;
+    }
+    let slots = &r.frames[fr].slot_of;
+    let slot = v < slots.len() && slots[v].is_some();
+    assert(slot == spec_slot(*r, fr as int, v as int) is Some);
+    let cont = v < r.cont.len() && r.cont[v];
+    assert(cont == spec_cont(*r, v as int));
+    let linear = v < f.linear.len() && f.linear[v];
+    assert(linear == crate::flows_linear::spec_linear(f, v as int));
+    let token = slot && !linear && !cont;
+    let lin = slot && linear && !cont && !holds_item(at.pre.as_slice(), v);
+    if !uam {
+        return Some(token || lin);
+    }
+    Some(token || cont || lin)
+}
+
+/// Decides `spec_eff_moves_rest` (the result true gives it). `f` is
+/// only in the specification: `m` holds its pairs.
+pub fn eff_moves_rest(f: &FlowFacts, m: &MovesMulti, r: &EffRefinement) -> (ok: bool)
+    requires
+        crate::flows::spec_flow_wf(f),
+        spec_moves_multi(f, m),
+    ensures
+        ok ==> spec_eff_moves_rest(f, *r),
+{
+    let mut k: usize = 0;
+    while k < 2
+        invariant
+            crate::flows::spec_flow_wf(f),
+            spec_moves_multi(f, m),
+            k <= 2,
+            k >= 1 ==> forall|v: int, n: int|
+                spec_eff_mapped(*r, n) && !spec_uam_on_model(f, *r, v, n) ==> !#[trigger] crate::flows::spec_has(
+                    m.use_after_move@,
+                    v,
+                    n,
+                ),
+            k >= 2 ==> forall|v: int, n: int|
+                spec_eff_mapped(*r, n) && !spec_lam_on_model(f, *r, v, n) ==> !#[trigger] crate::flows::spec_has(
+                    m.live_across_multi@,
+                    v,
+                    n,
+                ),
+        decreases 2 - k,
+    {
+        let uam = k == 0;
+        let pr = if uam {
+            &m.use_after_move
+        } else {
+            &m.live_across_multi
+        };
+        let mut i: usize = 0;
+        while i < pr.len()
+            invariant
+                crate::flows::spec_flow_wf(f),
+                spec_moves_multi(f, m),
+                k < 2,
+                uam == (k == 0),
+                pr@ == (if uam { m.use_after_move@ } else { m.live_across_multi@ }),
+                i <= pr@.len(),
+                k >= 1 ==> forall|v: int, n: int|
+                    spec_eff_mapped(*r, n) && !spec_uam_on_model(f, *r, v, n) ==> !#[trigger] crate::flows::spec_has(
+                        m.use_after_move@,
+                        v,
+                        n,
+                    ),
+                forall|j: int|
+                    0 <= j < i && #[trigger] spec_eff_mapped(*r, pr@[j].1 as int) ==> (if uam {
+                        spec_uam_on_model(f, *r, pr@[j].0 as int, pr@[j].1 as int)
+                    } else {
+                        spec_lam_on_model(f, *r, pr@[j].0 as int, pr@[j].1 as int)
+                    }),
+            decreases pr@.len() - i,
+        {
+            let (v, n) = pr[i];
+            if n < r.node_of.len() && r.node_of[n].is_some() {
+                assert(spec_eff_mapped(*r, n as int));
+                match on_model(f, r, v, n, uam) {
+                    Some(true) => {},
+                    _ => {
+                        return false;
+                    },
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|v: int, n: int|
+                spec_eff_mapped(*r, n) && !(if uam {
+                    spec_uam_on_model(f, *r, v, n)
+                } else {
+                    spec_lam_on_model(f, *r, v, n)
+                }) implies !#[trigger] crate::flows::spec_has(pr@, v, n) by {
+                if crate::flows::spec_has(pr@, v, n) {
+                    let j = choose|j: int| 0 <= j < pr@.len() && (#[trigger] pr@[j]).0 as int == v && pr@[j].1 as int == n;
+                    assert(spec_eff_mapped(*r, pr@[j].1 as int));
+                }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|v: int, n: int| spec_eff_mapped(*r, n) implies #[trigger] spec_moves_rest_ok(f, *r, v, n) by {
+            if !spec_uam_on_model(f, *r, v, n) {
+                assert(!crate::flows::spec_has(m.use_after_move@, v, n));
+            }
+            if !spec_lam_on_model(f, *r, v, n) {
+                assert(!crate::flows::spec_has(m.live_across_multi@, v, n));
+            }
+        }
+    }
+    true
 }
 
 /// The check of the nodes in no body.

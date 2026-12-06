@@ -16,10 +16,12 @@
 //! linear values and the continuation state of the facts of the checker.
 //! The tokens of the mirror (affine values and `once` values) decide
 //! W0302, W0502 and W0503 for most variables; the test counts the uses with
-//! a token. The certificate also checks these codes on the facts
-//! (`weft_verified::eff_refine::eff_moves`). Each
+//! a token. A use of a linear value consumes its slot: the model decides
+//! W0302 and W0502 for the linear values with a slot; the test counts the
+//! uses with a slot. The certificate checks the other pairs on the facts
+//! (`weft_verified::eff_refine::eff_moves_rest`). Each
 //! body that the checker rejects and whose mirror passes the check and the
-//! validation must fail `eff_moves`: no error of the checker is outside the
+//! validation must fail `eff_moves_rest`: no error of the checker is outside the
 //! certificate.
 //!
 //! The mutations change a mirror as a wrong glue or a wrong checker would.
@@ -42,7 +44,7 @@ use weft_sema::Options;
 use weft_verified::eff_embed::{
     eff_check, EffAnn, EffBlock, EffInstr, EffNode, EffProg, EffSig, OpMode,
 };
-use weft_verified::eff_refine::{eff_moves, eff_refines, eff_rest, flow_wf, moves_multi};
+use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
 
 /// The effect with one `once` operation in a mirror.
 const EFF_ONCE: usize = 0;
@@ -569,15 +571,51 @@ fn drop_a_token_use(m: &mut EffMirror) -> bool {
     true
 }
 
+/// A lost use of a linear value: a use that keeps a linear value of the
+/// body (a `Consume` of its slot, then an `Acquire`) does nothing. The
+/// rules of the model still hold, but the mirror no longer has the use
+/// that the facts have (`spec_lin_use_ok`).
+fn drop_a_linear_use(m: &mut EffMirror) -> bool {
+    let b = m.block;
+    let Some((_, slots)) = m.frames.first() else {
+        return false;
+    };
+    let linear: BTreeSet<usize> = slots
+        .values()
+        .copied()
+        .filter(|s| !m.tokens.contains(s))
+        .collect();
+    let nodes = &m.prog.blocks[b].nodes;
+    let Some((n, s, oa)) = (0..nodes.len().saturating_sub(1)).find_map(|n| {
+        match (&nodes[n].instr, &nodes[n + 1].instr) {
+            (EffInstr::Consume { slot }, EffInstr::Acquire { slot: t, on_abort })
+                if slot == t && linear.contains(slot) && nodes[n].succ == vec![n + 1] =>
+            {
+                Some((n, *slot, *on_abort))
+            }
+            _ => None,
+        }
+    }) else {
+        return false;
+    };
+    let (c1, c2) = (nop_call(&mut m.prog), nop_call(&mut m.prog));
+    let blk = &mut m.prog.blocks[b];
+    blk.nodes[n].instr = c1;
+    blk.nodes[n + 1].instr = c2;
+    blk.nodes[n + 1].ann.lin[s] = Some(oa);
+    true
+}
+
 /// The mutations of the translation validation: each one keeps the rules
 /// of the model in many mirrors, and loses a fact of the checker.
-const LOSSES: [(&str, Mutation); 6] = [
+const LOSSES: [(&str, Mutation); 7] = [
     ("erase a linear value", erase_a_linear_value),
     ("drop a resume", drop_a_resume),
     ("drop an abort", drop_an_abort),
     ("flip an on abort", flip_an_on_abort),
     ("erase a token", erase_a_token),
     ("drop a token use", drop_a_token_use),
+    ("drop a linear use", drop_a_linear_use),
 ];
 
 /// The mutations, by name.
@@ -678,7 +716,7 @@ fn count_live(f: &weft_facts::FnFacts, nodes: &[NodeId], m: &EffMirror) {
 /// and W0503 for them.
 static TOK_HELD: AtomicUsize = AtomicUsize::new(0);
 /// The uses of [`TOK_HELD`] where the mirror has no token: the certificate
-/// checks them on the facts only (`eff_moves`).
+/// checks them on the facts only (`eff_moves_rest`).
 static TOK_DIRECT: AtomicUsize = AtomicUsize::new(0);
 
 /// Counts the uses of [`TOK_HELD`] and [`TOK_DIRECT`] for the mirror `m`
@@ -708,6 +746,34 @@ fn count_tokens(f: &weft_facts::FnFacts, nodes: &[NodeId], m: &EffMirror) {
     }
 }
 
+/// The uses of a linear value at the nodes of the bodies that both accept,
+/// where the frame of the node has a slot for the value and no abort path
+/// makes it live into the node: the model decides W0302 and W0502 for them
+/// (`spec_lin_use_ok`).
+static LIN_HELD: AtomicUsize = AtomicUsize::new(0);
+/// The uses of [`LIN_HELD`] where the frame has no slot for the value: the
+/// certificate checks them on the facts only (`eff_moves_rest`).
+static LIN_DIRECT: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts the uses of [`LIN_HELD`] and [`LIN_DIRECT`] for the mirror `m`
+/// of a body with the fact nodes `nodes`.
+fn count_linear_uses(f: &weft_facts::FnFacts, nodes: &[NodeId], m: &EffMirror) {
+    for &(v, p) in &f.uses {
+        let v = v.index();
+        let info = &f.vars[v];
+        if !info.linear || info.kind == weft_facts::VarKind::Continuation {
+            continue;
+        }
+        let Some(i) = nodes.iter().position(|&n| n == p) else {
+            continue;
+        };
+        let c = &m.chains[i];
+        let slotted = m.frames[c.frame].1.contains_key(&v) && !c.pre.contains(&v);
+        let at = if slotted { &LIN_HELD } else { &LIN_DIRECT };
+        at.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// A `handle` of the mirror moves a linear value into its body.
 fn moves_into_a_handle(m: &EffMirror) -> bool {
     m.prog.blocks.iter().any(|b| {
@@ -728,7 +794,7 @@ enum Verdict {
     Rejected,
     /// The checker rejects it, the mirror passes the check and the
     /// validation, and the direct check of W0302, W0502 and W0503 on the
-    /// facts (`eff_moves`) rejects it.
+    /// facts (`eff_moves_rest`) rejects it.
     OnFacts,
     /// The checker rejects it and the check accepts it (the check does not
     /// see the reason of the checker: a gap, not an error).
@@ -743,7 +809,7 @@ enum Verdict {
 fn verdicts(
     name: &str,
     src: &str,
-    mut mutate: Option<&mut [(usize, usize); 14]>,
+    mut mutate: Option<&mut [(usize, usize); 15]>,
 ) -> Vec<(String, Verdict)> {
     let c = check_source(name, src, Options::from_markers(src));
     if !c
@@ -822,12 +888,12 @@ fn verdicts(
             }
             let held = || {
                 eff_refinement(&comp.facts, &one.nodes, &m)
-                    .is_some_and(|map| eff_refines(&flows, &m.prog, &map))
+                    .is_some_and(|map| eff_refines(&flows, &mm, &m.prog, &map))
             };
             // The direct check of W0302, W0502 and W0503 on the facts.
             let moves = || {
                 eff_refinement(&comp.facts, &one.nodes, &m)
-                    .is_some_and(|map| eff_moves(&flows, &mm, &map))
+                    .is_some_and(|map| eff_moves_rest(&flows, &mm, &map))
             };
             let v = match (rejected, res) {
                 (_, Ok(())) if !held() => {
@@ -884,6 +950,7 @@ fn verdicts(
                 if let Some(counts) = mutate.as_deref_mut() {
                     count_live(&comp.facts, &one.nodes, &m);
                     count_tokens(&comp.facts, &one.nodes, &m);
+                    count_linear_uses(&comp.facts, &one.nodes, &m);
                     for (i, (_, mutation)) in MUTATIONS.iter().enumerate() {
                         let mut again = eff_mirrors(&prog.program, &prog.tys, comp)
                             .expect("the mirrors are the same")
@@ -905,7 +972,7 @@ fn verdicts(
                             .expect("the mirror is the same");
                         if loss(&mut again) && eff_check(&again.prog).is_ok() {
                             let held = eff_refinement(&comp.facts, &one.nodes, &again)
-                                .is_some_and(|map| eff_refines(&flows, &again.prog, &map));
+                                .is_some_and(|map| eff_refines(&flows, &mm, &again.prog, &map));
                             if held && std::env::var("EFF_DUMP").is_ok_and(|d| d == "loss") {
                                 eprintln!("{name} `{fname}` body {k}: loss {i} not found");
                             }
@@ -929,7 +996,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
     let mut disagreements = Vec::new();
     let mut gaps = Vec::new();
     let mut facts_only = Vec::new();
-    let mut counts = [(0usize, 0usize); 14];
+    let mut counts = [(0usize, 0usize); 15];
     for (name, src) in corpus() {
         for (fname, v) in verdicts(&name, &src, Some(&mut counts)) {
             all += 1;
@@ -995,6 +1062,12 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         TOK_HELD.load(Ordering::Relaxed),
         TOK_DIRECT.load(Ordering::Relaxed)
     );
+    eprintln!(
+        "  uses of linear values at the nodes of the accepted bodies: {} with a slot of the \
+         mirror, {} checked on the facts only",
+        LIN_HELD.load(Ordering::Relaxed),
+        LIN_DIRECT.load(Ordering::Relaxed)
+    );
     for ((what, _), (made, caught)) in LOSSES.iter().zip(&counts[8..]) {
         eprintln!("  loss `{what}`: {caught} of {made} found by the translation validation");
     }
@@ -1004,7 +1077,7 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         disagreements.join("\n")
     );
     // Each error of the checker at a node of a body in the fragment is in
-    // the certificate: the mirror finds it, or `eff_moves` does.
+    // the certificate: the mirror finds it, or `eff_moves_rest` does.
     assert!(
         gaps.is_empty(),
         "the checker rejects bodies that the effects certificate accepts:\n{}",
@@ -1038,22 +1111,24 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
             "the coverage fell: {accepted} bodies accepted"
         );
         assert!(
-            rejected >= 206,
+            rejected >= 211,
             "the coverage fell: {rejected} bodies rejected"
         );
         // The tokens (affine values and `once` values) moved 56 of the 61
         // bodies that only `eff_moves` rejected to "rejected by both": the
-        // model sees their W0302, W0502 or W0503 error. This is a ceiling.
+        // model sees their W0302, W0502 or W0503 error. The rule of the
+        // linear uses and the copy rule with `spec_held` moved the other 5.
+        // This is a ceiling.
         assert!(
-            on_facts <= 5,
-            "more bodies rejected by the check on the facts only: {on_facts}"
+            on_facts == 0,
+            "bodies rejected by the check on the facts only: {on_facts}"
         );
         let floors = [386, 5165, 898, 153, 33, 13, 1, 17];
         for (((what, _), (made, _)), floor) in MUTATIONS.iter().zip(&counts).zip(floors) {
             assert!(*made >= floor, "fewer mutations `{what}`: {made}");
         }
         // The losses of the translation validation (`eff_refine`).
-        let floors = [898, 558, 102, 707, 545, 203];
+        let floors = [898, 558, 102, 707, 545, 203, 192];
         for (((what, _), (made, _)), floor) in LOSSES.iter().zip(&counts[8..]).zip(floors) {
             assert!(*made >= floor, "fewer losses `{what}`: {made}");
         }
@@ -1064,6 +1139,10 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         assert!(
             TOK_HELD.load(Ordering::Relaxed) >= 1381,
             "fewer uses of affine and once values with a token of the mirror"
+        );
+        assert!(
+            LIN_HELD.load(Ordering::Relaxed) >= 670,
+            "fewer uses of linear values with a slot of the mirror"
         );
     }
 }
