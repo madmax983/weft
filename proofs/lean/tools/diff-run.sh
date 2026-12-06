@@ -60,7 +60,15 @@ while IFS= read -r f; do
     fi
     lean_ok=1; [ "$status" = "ok" ] || lean_ok=0
     rust_ok=1; [ "$code" -eq 0 ] || rust_ok=0
-    if cmp -s "$work/lean.out" "$work/rust.out" && [ "$lean_ok" = "$rust_ok" ]; then
+    # After UB on a rejected program the language gives no meaning, so the
+    # interpreter can print more (`<dangling>`): the lines of the Lean
+    # machine must be the first lines of the interpreter.
+    prefix=0
+    if [ "$checked" = 0 ] && [ "${status#ub}" != "$status" ]; then
+        n="$(wc -l < "$work/lean.out")"
+        head -n "$n" "$work/rust.out" | cmp -s - "$work/lean.out" && prefix=1
+    fi
+    if [ "$prefix" = 1 ] || { cmp -s "$work/lean.out" "$work/rust.out" && [ "$lean_ok" = "$rust_ok" ]; }; then
         same=$((same + 1))
         [ -n "$verbose" ] && echo "same  $f ($status)"
     else

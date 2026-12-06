@@ -45,6 +45,13 @@ structure Frame where
   cells : Array (Option Addr)
   /-- Where the result goes, for a frame of a call. -/
   ret : Option Ret
+  /-- The environment local of a closure body: `env.k` is capture cell `k`. -/
+  envLocal : Option LocalId := none
+  /-- The capture cells of a closure frame. -/
+  caps : Array Addr := #[]
+  /-- The environment local of each copy region, and the place of its closure
+  value: `e.k` is capture cell `k` of that value. -/
+  copyEnvs : List (LocalId × Place) := []
   deriving Repr, Inhabited
 
 /-- The state of the machine. -/
@@ -52,6 +59,9 @@ structure State where
   heap : Array (Option Val)
   /-- The strong count of each `Rc` allocation. -/
   strong : Array Nat
+  /-- The cells that a closure keeps (`CaptureMode::Kept`): the end of the
+  variable does not end them, so the closure can read them later. -/
+  kept : Array Bool := #[]
   frames : List Frame
   out : Array String
   steps : Nat
@@ -72,7 +82,7 @@ def unsupported {α} (m : String) : M α := throw (.unsupported m)
 
 def alloc (v : Val) : M Addr := do
   let s ← get
-  set { s with heap := s.heap.push (some v), strong := s.strong.push 0 }
+  set { s with heap := s.heap.push (some v), strong := s.strong.push 0, kept := s.kept.push false }
   return s.heap.size
 
 def free (a : Addr) : M Unit :=
@@ -146,9 +156,26 @@ def intOf (v : Val) : M Int := do
   | _ => ub "an integer was expected"
 
 /-- The run-time place of an IR place. -/
-def evalPlace (pl : Place) : M Ptr := do
-  let mut p : Ptr := ⟨← cellOf pl.local, []⟩
-  for pr in pl.proj do
+partial def evalPlace (pl : Place) : M Ptr := do
+  let f ← top
+  let (start, rest) ← match f.copyEnvs.lookup pl.local, pl.proj.toList with
+    | some v, .Field k :: rest =>
+      match ← load (← evalPlace v) with
+      | .closure _ cells _ => match cells[k]? with
+        | some a => pure ((⟨a, []⟩ : Ptr), rest)
+        | none => ub "a copy environment names no capture cell"
+      | _ => ub "the value of a copy region is not a closure"
+    | some _, _ => ub "the environment of a copy region is used as a whole"
+    | none, proj =>
+      if f.envLocal == some pl.local then
+        match proj with
+        | .Field k :: rest => match f.caps[k]? with
+          | some a => pure (⟨a, []⟩, rest)
+          | none => ub s!"the environment has no capture {k}"
+        | _ => ub "the environment is used as a whole"
+      else pure (⟨← cellOf pl.local, []⟩, proj)
+  let mut p : Ptr := start
+  for pr in rest do
     match pr with
     | .Field i => p := { p with path := p.path ++ [i] }
     | .Variant k =>
@@ -340,6 +367,7 @@ partial def showVal (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M St
   | .fnItem f => return s!"<fn {(env.prog.fns[f]?.map (·.name)).getD "?"}>"
   | .iter _ => return "<iterator>"
   | .cap => return "<capability>"
+  | .closure .. => return "<closure>"
   | .moved => ub "a read of a moved value"
 
 /-! ## Right sides -/
@@ -363,6 +391,32 @@ def adtOf (env : Env) (t : TyId) : M AdtId := do
   match env.tys.tys[t]? with
   | some (.Adt a _) => return a
   | _ => ub "an aggregate of a type that is not a definition"
+
+/-- A closure value (`compile_ir::closure`, `MakeClosureIr`). A `Kept` capture
+shares the cell of the variable. A `ByMove` capture and a moved `once`
+continuation get a cell that the closure owns. A `ByRef` capture and a copied
+capability or continuation get a cell of their own. -/
+def mkClosure (env : Env) (c : ClosureId) (ops : List Operand) : M Val := do
+  let some d := env.prog.closures[c]? | ub s!"no closure c{c}"
+  if d.captures.size != ops.length then ub "a closure has a wrong number of operands"
+  let mut cells : Array Addr := #[]
+  let mut owned : Array Addr := #[]
+  for (cap, o) in d.captures.toList.zip ops do
+    match cap.mode, o with
+    | .Kept, .Copy pl =>
+      let p ← evalPlace pl
+      if !p.path.isEmpty then ub "a kept capture is not a whole cell"
+      modify fun s => { s with kept := s.kept.set! p.addr true }
+      cells := cells.push p.addr
+    | .Kept, _ => ub "a kept capture is not a place"
+    | .ByMove, o | .Kont, o@(.Move _) =>
+      let a ← alloc (← readOperand o)
+      cells := cells.push a
+      owned := owned.push a
+    | .ByRef, o => cells := cells.push (← alloc (← readOperand o))
+    | .Cap, o@(.Copy _) | .Kont, o@(.Copy _) => cells := cells.push (← alloc (← readOperand o))
+    | _, _ => ub "a capability or a continuation capture is not a place"
+  return .closure c cells.toList owned.toList
 
 /-- The place of `&v[]`: the place before the `Elems` step. -/
 def elemsBase (pl : Place) : Option Place :=
@@ -389,6 +443,7 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     match ← derefVal (← readOperand a) with
     | .bool b => return .bool !b
     | _ => ub "a `not` of a value that is not a bool"
+  | .Aggregate (.Closure c) ops => mkClosure env c ops.toList
   | .Aggregate k ops =>
     let vs ← ops.toList.mapM readOperand
     match k with
@@ -396,7 +451,7 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     | .Array | .Vec => return .vec (← alloc (.list vs))
     | .Struct t => return .strct (← adtOf env t) vs
     | .Variant t v => return .enm (← adtOf env t) v vs
-    | .Closure _ => unsupported "a closure value (stage M2 part 2)"
+    | .Closure _ => ub "unreachable: a closure aggregate"
   | .Len pl =>
     let base := (elemsBase pl).getD pl
     let (_, lo, hi) ← elemsOf (← load (← evalPlace base))
@@ -420,7 +475,11 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     let a ← intOf (← readOperand x)
     let b ← intOf (← readOperand y)
     return .iter (.range a b)
-  | .ClosureIs .. => unsupported "a closure dispatch (stage M2 part 2)"
+  | .ClosureIs pl cs =>
+    match ← load (← evalPlace pl) with
+    | .closure c _ _ => return .bool (cs.contains c)
+    | .moved => ub "a closure test of a moved value"
+    | _ => return .bool false
 
 /-! ## Statements -/
 
@@ -429,9 +488,12 @@ def setCell (l : LocalId) (a : Option Addr) : M Unit := do
   if l < f.cells.size then setTop { f with cells := f.cells.set! l a }
   else ub s!"no local _{l}"
 
+def isKept (a : Addr) : M Bool := return (← get).kept.getD a false
+
 def endCell (l : LocalId) : M Unit := do
   match (← top).cells[l]? with
   | some (some a) =>
+    if ← isKept a then setCell l none; return
     match (← get).heap[a]? with
     | some (some v) => dropVal v
     | _ => pure ()
@@ -540,18 +602,32 @@ def native (env : Env) (name : String) (args : List Val) : M Val := do
   | n => unsupported s!"the native function `{n}`"
 
 /-- Starts a frame of body `b` with the arguments in its parameters. -/
-def pushFrame (env : Env) (b : BodyId) (args : List Val) (ret : Option Ret) : M Unit := do
+def pushFrame (env : Env) (b : BodyId) (args : List Val) (ret : Option Ret)
+    (caps : Array Addr := #[]) : M Unit := do
   let bd ← body env b
   let mut cells : Array (Option Addr) := Array.replicate bd.locals.size none
-  for (l, v) in bd.params.toList.zip args do
+  let params := bd.params.toList.filter fun l =>
+    match bd.locals[l]?.map (·.kind) with
+    | some (LocalKind.Param _) => true
+    | _ => false
+  for (l, v) in params.zip args do
     if l < cells.size then cells := cells.set! l (some (← alloc v))
   if bd.ret < cells.size then cells := cells.set! bd.ret (some (← alloc .moved))
   for (_, l) in bd.caps do
     if l < cells.size then cells := cells.set! l (some (← alloc .cap))
   if bd.kont.isSome then unsupported "a clause frame (stage M2 part 2)"
-  if (List.range bd.locals.size).any bd.foreign then
-    unsupported "a frame with upvar locals or an environment (stage M2 part 2)"
-  modify fun s => { s with frames := { body := b, block := bd.entry, stmt := 0, cells, ret } :: s.frames }
+  let isUpvar (l : LocalId) : Bool :=
+    match bd.locals[l]?.map (·.kind) with
+    | some (LocalKind.Upvar _) => true
+    | _ => false
+  if (List.range bd.locals.size).any isUpvar then
+    unsupported "a frame with upvar locals (stage M2 part 2)"
+  let envLocal := (List.range bd.locals.size).find? fun l =>
+    bd.locals[l]?.map (·.kind) == some LocalKind.Env
+  let copyEnvs := env.prog.regions.toList.filterMap fun r =>
+    if r.body == b then r.env_local.map (·, r.value) else none
+  modify fun s => { s with frames :=
+    { body := b, block := bd.entry, stmt := 0, cells, ret, envLocal, caps, copyEnvs } :: s.frames }
 
 def goto (b : BlockId) : M Unit := do
   let f ← top
@@ -573,6 +649,23 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
     match next with
     | some n => goto n
     | none => fault "a call that does not return returned"
+
+/-- Calls a closure value (`call_value`). The frame takes the value of each
+cell that the closure owns into a new cell (`take_captures`), so a second
+call finds a moved value there. -/
+def callClosure (env : Env) (c : ClosureId) (cells owned : List Addr) (args : List Val)
+    (dest : Place) (next : Option BlockId) : M Unit := do
+  let some d := env.prog.closures[c]? | ub s!"no closure c{c}"
+  let mut caps : Array Addr := #[]
+  for a in cells do
+    if owned.contains a then
+      let v ← load ⟨a, []⟩
+      store ⟨a, []⟩ .moved
+      caps := caps.push (← alloc v)
+    else caps := caps.push a
+  match next with
+  | some n => pushFrame env d.body args (some ⟨dest, n⟩) caps
+  | none => pushFrame env d.body args none caps
 
 /-! ## Terminators -/
 
@@ -598,7 +691,7 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
     for c in f.cells do
       if let some a := c then
         if (← get).heap[a]? matches some (some _) then
-          if a != (f.cells[bd.ret]?.join.getD 0) then free a
+          if a != (f.cells[bd.ret]?.join.getD 0) && !(← isKept a) then free a
     modify fun s => { s with frames := s.frames.drop 1 }
     match f.ret with
     | some r =>
@@ -639,7 +732,9 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
     | .Value o =>
       match ← derefVal (← readOperand o) with
       | .fnItem f => callFn env f vs dest next
-      | _ => unsupported "a call of a closure value (stage M2 part 2)"
+      | .closure c cells owned => callClosure env c cells owned vs dest next
+      | .moved => ub "a call of a moved value"
+      | _ => ub "a call of a value that is not a function"
   | .UnwindExit => unsupported "an unwind path (stage M2 part 2)"
   | .Perform .. | .Resume .. | .Handle .. => unsupported "effects (stage M2 part 2)"
   | .Scope .. | .ScopeWait .. | .Spawn .. | .Join .. | .Detach .. | .Fork .. =>

@@ -49,6 +49,10 @@ inductive Val where
   | fnItem (f : FnId)
   | iter (s : IterSt)
   | cap
+  /-- A closure value (`ClosureVal`): closure `c`, one cell for each capture, and
+  the cells that the closure moved a capture into. A call takes the value of each
+  of those cells (`take_captures`). -/
+  | closure (c : ClosureId) (cells : List Addr) (owned : List Addr)
   /-- A cell with no value: after `Live`, after a move, or a field that a
   literal does not give. -/
   | moved
