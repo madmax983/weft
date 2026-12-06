@@ -71,3 +71,5 @@ Weft.Safety.run_ownCells
 Weft.Safety.run_endFrame
 Weft.Safety.deliver_code
 Weft.Safety.return_to_code
+Weft.Safety.safe_and
+Weft.Safety.stmt_foot
