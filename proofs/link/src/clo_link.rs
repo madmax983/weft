@@ -87,6 +87,7 @@ pub open spec fn cbinds(i: Instr, c: CVar) -> bool {
     match i {
         Instr::MkClosure { clo, .. } => clo == c,
         Instr::CopyClo { cdst, .. } => cdst == c,
+        Instr::JoinClo { cdst, .. } => cdst == c,
         _ => false,
     }
 }
@@ -114,6 +115,7 @@ pub open spec fn cuses(i: Instr, c: CVar) -> bool {
         Instr::Invoke { clo, .. } => clo == c,
         Instr::CallClo { clos, .. } => clo_arg(clos, c),
         Instr::CopyClo { csrc, .. } => csrc == c,
+        Instr::JoinClo { cs, .. } => clo_arg(cs, c),
         _ => false,
     }
 }

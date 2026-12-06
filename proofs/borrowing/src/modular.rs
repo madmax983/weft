@@ -186,6 +186,7 @@ pub open spec fn post_org(o: Org, i: Instr) -> Org {
             },
             ..o
         },
+        Instr::JoinClo { cdst, cs } => Org { clos: join_clos(o.clos, cdst, cs), ..o },
         Instr::CallClo { args, ret, .. } => match ret {
             None => o,
             Some(r) => set_org(o, r.dst, ret_org(arg_orgs(o, args), r)),
@@ -956,6 +957,7 @@ pub proof fn lemma_step_frame(s0: DState, ps: Seq<(Ptr, bool)>, s: DState, ss: S
         Instr::Read { .. } => {},
         Instr::MkClosure { .. } => {},
         Instr::CopyClo { .. } => {},
+        Instr::JoinClo { .. } => {},
         Instr::BorrowPath { .. } => {},
     }
 }
@@ -1577,6 +1579,35 @@ pub proof fn lemma_step_orgs(s: DState, ss: SState, ps: Seq<(Ptr, bool)>, o: Org
                 assert(s2.clos.contains_key(c) && s2.clos[c] == s.clos[c0]);
                 assert forall|j: int| 0 <= j < o2.clos[c].len() implies #[trigger] org_ptr_ok(s2, ps, o2.clos[c][j], s2.clos[c][j].0) by {
                     assert(org_ptr_ok(s, ps, o.clos[c0][j], s.clos[c0][j].0));
+                }
+            }
+        },
+        Instr::JoinClo { cdst, cs } => {
+            assert forall|v: Var| #[trigger] o2.vars.contains_key(v) implies s2.vars.contains_key(v) && org_ptr_ok(
+                s2, ps, Some(o2.vars[v]), s2.vars[v]) by {
+                assert(po.vars.contains_key(v));
+                assert(org_ptr_ok(s, ps, Some(o.vars[v]), s.vars[v]));
+            }
+            assert forall|c: CVar| #[trigger] o2.clos.contains_key(c) implies s2.clos.contains_key(c) && org_ptrs_ok(
+                s2, ps, o2.clos[c], s2.clos[c]) by {
+                assert(po.clos.contains_key(c));
+                if c == cdst {
+                    assert(has_clos(o.clos, cs));
+                    assert forall|j: int| 0 <= j < cs.len() implies s.clos.contains_key(#[trigger] cs[j]) by {
+                        assert(o.clos.contains_key(cs[j]));
+                    }
+                    lemma_cat_orgs(s, ps, o, cs);
+                    let xs = cat_clos(o.clos, cs);
+                    let qs = cat_clos(s.clos, cs);
+                    assert(o2.clos[c] == xs && s2.clos[c] == qs);
+                    assert forall|j: int| 0 <= j < o2.clos[c].len() implies #[trigger] org_ptr_ok(s2, ps, o2.clos[c][j], s2.clos[c][j].0) by {
+                        assert(org_ptr_ok(s, ps, xs[j], qs[j].0));
+                    }
+                } else {
+                    assert(org_ptrs_ok(s, ps, o.clos[c], s.clos[c]));
+                    assert forall|j: int| 0 <= j < o2.clos[c].len() implies #[trigger] org_ptr_ok(s2, ps, o2.clos[c][j], s2.clos[c][j].0) by {
+                        assert(org_ptr_ok(s, ps, o.clos[c][j], s.clos[c][j].0));
+                    }
                 }
             }
         },

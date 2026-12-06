@@ -378,6 +378,29 @@ proof fn lemma_cat_clos_idx<A>(m: Map<CVar, Seq<A>>, cs: Seq<CVar>, j: int, x: i
 }
 
 /// Two maps that agree on the closure values `cs` give the same list of captures.
+/// B2+: each item of `cat_clos(m, cs)` is an item of the list of one
+/// closure value of `cs`.
+proof fn lemma_cat_clos_from<A>(m: Map<CVar, Seq<A>>, cs: Seq<CVar>, r: int) -> (jx: (int, int))
+    requires
+        0 <= r < cat_clos(m, cs).len(),
+    ensures
+        0 <= jx.0 < cs.len(),
+        0 <= jx.1 < m[cs[jx.0]].len(),
+        cat_clos(m, cs)[r] == m[cs[jx.0]][jx.1],
+    decreases cs.len(),
+{
+    let init = cs.drop_last();
+    let pre = cat_clos(m, init);
+    assert(cat_clos(m, cs) == pre + m[cs.last()]);
+    if r < pre.len() {
+        let (j, x) = lemma_cat_clos_from(m, init, r);
+        assert(init[j] == cs[j]);
+        (j, x)
+    } else {
+        (cs.len() - 1, r - pre.len())
+    }
+}
+
 proof fn lemma_cat_clos_same<A>(m1: Map<CVar, Seq<A>>, m2: Map<CVar, Seq<A>>, cs: Seq<CVar>)
     requires
         forall|j: int| 0 <= j < cs.len() ==> m1[#[trigger] cs[j]] == m2[cs[j]],
@@ -592,6 +615,9 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
             Instr::CopyClo { .. } => {
                 lemma_filt_var(b, w, v);
             },
+            Instr::JoinClo { .. } => {
+                lemma_filt_var(b, w, v);
+            },
             Instr::Alloc { .. } => {},
             Instr::Free { .. } => {},
         }
@@ -648,6 +674,28 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
                     assert(b.clos.contains_key(csrc));
                     assert(pb.clos[cdst] == b.clos[csrc]);
                     lemma_filt_clo(b, w, csrc);
+                }
+            },
+            Instr::JoinClo { cdst, cs } => {
+                if c != cdst {
+                    lemma_filt_clo(b, w, c);
+                } else {
+                    assert(has_clos(b.clos, cs));
+                    assert(pb.clos[cdst] == cat_clos(b.clos, cs));
+                    assert forall|j: int| 0 <= j < cs.len() implies fb.clos.contains_key(#[trigger] cs[j])
+                        && fb.clos[cs[j]] == b.clos[cs[j]] by {
+                        assert(b.clos.contains_key(cs[j]));
+                        assert(!caps_hit(w, b.clos[cs[j]])) by {
+                            if caps_hit(w, b.clos[cs[j]]) {
+                                let x = choose|x: int| 0 <= x < b.clos[cs[j]].len() && hit(w, #[trigger] b.clos[cs[j]][x].0);
+                                let m = lemma_cat_clos_idx(b.clos, cs, j, x);
+                                assert(hit(w, a.clos[c][m].0));
+                            }
+                        }
+                        lemma_filt_clo(b, w, cs[j]);
+                    }
+                    assert(has_clos(fb.clos, cs));
+                    lemma_cat_clos_same(fb.clos, b.clos, cs);
                 }
             },
             _ => {
@@ -773,6 +821,9 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
                 Instr::CopyClo { .. } => {
                     assert(b.vars.contains_key(v));
                 },
+                Instr::JoinClo { .. } => {
+                    assert(b.vars.contains_key(v));
+                },
                 Instr::Alloc { .. } => {},
                 Instr::Free { .. } => {},
             }
@@ -812,6 +863,20 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
                     assert(b.clos.contains_key(c));
                 } else {
                     assert(pb.clos == b.clos.remove(cdst));
+                    assert(b.clos.contains_key(c));
+                }
+            },
+            Instr::JoinClo { cdst, cs } => {
+                if c == cdst {
+                    assert(has_clos(b.clos, cs));
+                    assert(pb.clos[c] == cat_clos(b.clos, cs));
+                    if caps_hit(w, pb.clos[c]) {
+                        let m = choose|m: int| 0 <= m < pb.clos[c].len() && hit(w, #[trigger] pb.clos[c][m].0);
+                        let (j, x) = lemma_cat_clos_from(b.clos, cs, m);
+                        assert(b.clos.contains_key(cs[j]));
+                        assert(hit(w, b.clos[cs[j]][x].0));
+                    }
+                } else {
                     assert(b.clos.contains_key(c));
                 }
             },

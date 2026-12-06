@@ -168,6 +168,11 @@ pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets
             &&& cg[clo] == sarg_sets(g, caps)
         },
         Instr::CopyClo { cdst, csrc } => cg.contains_key(cdst) && cg.contains_key(csrc) && cg[cdst] == cg[csrc],
+        Instr::JoinClo { cdst, cs } => {
+            &&& cg.contains_key(cdst)
+            &&& forall|j: int| 0 <= j < cs.len() ==> cg.contains_key(#[trigger] cs[j])
+            &&& cg[cdst] == cat_clos(cg, cs)
+        },
         Instr::Invoke { clo, args, ret, once } => {
             &&& ret is None
             &&& !once
@@ -737,6 +742,25 @@ pub proof fn lemma_edge_vars_m(
     }
 }
 
+/// B2+: two maps with the same lists for each closure value of `cs` have
+/// the same lists one after the other.
+pub proof fn lemma_cat_same_m<A>(m1: Map<CVar, Seq<A>>, m2: Map<CVar, Seq<A>>, cs: Seq<CVar>)
+    requires
+        forall|j: int| 0 <= j < cs.len() ==> m1[#[trigger] cs[j]] == m2[cs[j]],
+    ensures
+        cat_clos(m1, cs) == cat_clos(m2, cs),
+    decreases cs.len(),
+{
+    if cs.len() > 0 {
+        let init = cs.drop_last();
+        assert forall|j: int| 0 <= j < init.len() implies m1[#[trigger] init[j]] == m2[init[j]] by {
+            assert(init[j] == cs[j]);
+        }
+        lemma_cat_same_m(m1, m2, init);
+        assert(m1[cs[cs.len() - 1]] == m2[cs[cs.len() - 1]]);
+    }
+}
+
 /// The closure part of the edge condition.
 pub proof fn lemma_edge_clos_m(
     cfg: Cfg,
@@ -797,6 +821,16 @@ pub proof fn lemma_edge_clos_m(
             Instr::CopyClo { cdst, csrc } => {
                 if c == cdst {
                     assert(cuses(i, csrc));
+                }
+            },
+            Instr::JoinClo { cdst, cs } => {
+                if c == cdst {
+                    assert forall|k: int| 0 <= k < cs.len() implies an.clos.contains_key(#[trigger] cs[k])
+                        && an.clos[cs[k]] == cg[cs[k]] by {
+                        assert(cuses(i, cs[k]));
+                    }
+                    assert(crate::model::has_clos(an.clos, cs));
+                    lemma_cat_same_m(an.clos, cg, cs);
                 }
             },
             Instr::Call { .. } | Instr::Invoke { .. } | Instr::CallClo { .. } => {

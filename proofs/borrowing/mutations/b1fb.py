@@ -1,5 +1,5 @@
 # DESC: B1+: `instr_ok` accepts an `Alloc` of a local that exists.
-# EXPECT: 344 verified, 2 errors
+# EXPECT: 346 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/model.rs",

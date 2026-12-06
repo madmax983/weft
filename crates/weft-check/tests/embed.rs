@@ -190,7 +190,18 @@ fn drop_a_bound_group(m: &mut EmbedBody) -> bool {
                 let hit = gs
                     .iter()
                     .position(|g| needed.iter().any(|(r, p)| g.root == *r && g.path == *p));
-                if let Some(i) = hit {
+                // Two places of the variable can have one group (a variant
+                // payload is an inline step): then the set still holds it.
+                let twice = |i: usize| {
+                    gs.iter()
+                        .filter(|g| {
+                            gs.get(i)
+                                .is_some_and(|h| g.root == h.root && g.path == h.path)
+                        })
+                        .count()
+                        > 1
+                };
+                if let Some(i) = hit.filter(|&i| !twice(i)) {
                     gs.remove(i);
                     return true;
                 }
@@ -713,7 +724,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a dropped closure use that the check does not see"
     );
     assert!(
-        with_clos >= 430,
+        with_clos >= 487,
         "only {with_clos} bodies with a closure value"
     );
     assert!(clo_uses.0 > 100, "too few runs of a closure value");
@@ -748,13 +759,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2582, "only {inside} components in the fragment");
+    assert!(inside >= 2633, "only {inside} components in the fragment");
     assert!(
-        islands >= 2291,
+        islands >= 2297,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2364,
+        with_refs >= 2420,
         "only {with_refs} components with references"
     );
 }
@@ -1294,6 +1305,216 @@ fn main() {}
                 .any(|d| matches!(d.instr, EmbedInstr::Invoke { .. })),
             "{name}: {m:?}"
         );
+    }
+}
+
+/// Track P, "no version fits the binding" as built (`docs/plan/core-ir.md`
+/// 6, "Chains, elements and copies that the mirror does not follow as
+/// built"): more glue encodings with the existing instructions.
+///
+/// - `deep_ok`, `deep_bad`: `&v[0].kids[0].hp` through a reference goes
+///   into two child groups. The mirror puts a new node before the borrow: a
+///   `Child` into a new reference, and the borrow is a `Child` of it. In
+///   `deep_bad` the clear invalidates `r`: the mirror passes the embedding
+///   check and `accepts` rejects it, as the checker does (W0301).
+/// - `payload`: the facts give no step to the field of the payload of a
+///   variant with one field, so `&m.state.Running.0` is a `Copy` of `m`.
+/// - `element`: `copy rs[0]` of a vector of references is a `Copy` of the
+///   variable of the vector.
+/// - `clause_copy`: a clause copies its parameter `g`, a function value
+///   that captures `r`. The facts give `g` no place, so a new parameter
+///   with the places of the copy stands for its value.
+/// - `two_roots`: `Vec.new()` for a vector of references into two locals
+///   that the body starts: a choice of two borrows (no new parameter can
+///   point into a local that does not exist at the entry).
+#[test]
+fn chains_elements_and_untracked_copies_are_in_the_fragment() {
+    let src = "enum State { Idle, Running(Vec<u64>) }
+struct Machine { state: State, score: u64 }
+struct Entity { hp: i32, kids: Vec<Entity> }
+struct H { f: fn() }
+effect Run { fn run(g: fn()) }
+fn noop() {}
+fn deep_ok(v: &Vec<Entity>) {
+    let r = &v[0].kids[0].hp
+    print(r)
+}
+fn deep_bad(v: &Vec<Entity>) / mut(v..) {
+    let r = &v[0].kids[0].hp
+    v[0].kids.clear()
+    print(r)   //~ W0301
+}
+fn payload(m: &Machine) / mut(m.score) {
+    match m.state {
+        Running(v) => {
+            m.score += 1
+            print(v.len())
+        }
+        _ => {}
+    }
+}
+fn element(v: &Vec<Entity>) {
+    let rs = Vec.new()
+    rs.push(&v[0])
+    let r = rs[0]
+    print(r.hp)
+}
+fn mk(h: fn()) -> fn() / Run { || run(h) }
+fn clause_copy() / async {
+    let v = Vec.new()
+    v.push(1)
+    let h = H { f: noop }
+    handle Run { fn run(g) { h.f = g
+        resume(()) } } in {
+        let r = &v[0]
+        let c = mk(|| print(0))
+        scope { s => c = mk(|| print(r)) }
+        c()
+    }
+    let x = h.f
+    x()
+    v.clear()
+}
+fn ent(n: i32) -> Entity { Entity { hp: n, kids: Vec.new() } }
+fn top_only(out: &Vec<&Vec<&Entity>>) / mut(out) { out.clear() }
+fn two_roots() {
+    let w = Vec.new()
+    w.push(ent(2))
+    let inner = Vec.new()
+    inner.push(&w[0])
+    let out = Vec.new()
+    out.push(&inner)
+    top_only(&out)
+    print(inner[0].hp)
+}
+fn main() / async {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let all = |name: &str| -> Vec<&EmbedBody> {
+        comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .iter()
+            .map(|(_, m)| {
+                let m = m
+                    .as_ref()
+                    .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+                assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+                m
+            })
+            .collect()
+    };
+    let children = |m: &EmbedBody| {
+        m.nodes
+            .iter()
+            .filter(|d| matches!(d.instr, EmbedInstr::Child { .. }))
+            .count()
+    };
+    for (name, ok) in [("deep_ok", true), ("deep_bad", false)] {
+        let m = all(name)[0];
+        assert_eq!(accepts(m), ok, "{name}: {m:?}");
+        assert!(children(m) >= 2, "{name}: {m:?}");
+    }
+    for name in ["payload", "element"] {
+        let m = all(name)[0];
+        assert!(accepts(m), "{name}: {m:?}");
+        assert!(
+            m.nodes
+                .iter()
+                .any(|d| matches!(d.instr, EmbedInstr::Copy { .. })),
+            "{name}: {m:?}"
+        );
+    }
+    // The clause body: the copy of `g` is a `Copy` of a new parameter.
+    let ms = &comps
+        .iter()
+        .find(|c| c.0 == "clause_copy")
+        .expect("the component")
+        .1;
+    assert!(
+        ms.iter().filter_map(|(_, m)| m.as_ref().ok()).any(|m| {
+            embed_errors(m).is_empty()
+                && accepts(m)
+                && m.params.iter().any(|&t| {
+                    m.nodes
+                        .iter()
+                        .skip(1)
+                        .any(|d| matches!(d.instr, EmbedInstr::Copy { src, .. } if src == t))
+                })
+        }),
+        "{ms:?}"
+    );
+    let m = all("two_roots")[0];
+    assert!(accepts(m), "{m:?}");
+    // Two borrows bind one variable, each to one of its groups.
+    let dsts: Vec<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => Some(dst),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        dsts.iter()
+            .any(|&d| m.groups[d].len() > 1 && dsts.iter().filter(|&&e| e == d).count() > 1),
+        "{m:?}"
+    );
+}
+
+/// B2+: a vector of two closures is one closure value (`JoinClo`) with the
+/// captured references of each. A run of an element can run either closure.
+#[test]
+fn a_vector_of_closures_joins_their_captures() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity>, names: Vec<u64> }
+fn two_ok(world: &World) / mut(world.names) {
+    let first = &world.entities[0]
+    let a = [|| print(first.hp), || world.names.clear()]
+    let g = a[1]
+    g()
+    print(first.hp)
+}
+fn two_bad(world: &World) / mut(world.entities) {
+    let first = &world.entities[0]
+    let a = [|| print(first.hp), || world.entities.clear()]
+    let g = a[1]
+    g()
+    print(first.hp)   //~ W0301
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    for (name, mut ms) in comps {
+        let ok = match name.as_str() {
+            "two_ok" => true,
+            "two_bad" => false,
+            _ => continue,
+        };
+        let mut m = ms
+            .swap_remove(0)
+            .1
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert_eq!(accepts(&m), ok, "{name}: {m:?}");
+        let at = m
+            .nodes
+            .iter()
+            .position(|d| matches!(&d.instr, EmbedInstr::JoinClo { srcs, .. } if srcs.len() == 2))
+            .unwrap_or_else(|| panic!("{name}: no join: {m:?}"));
+        // A join with one part less does not give the captures of the value.
+        if let EmbedInstr::JoinClo { srcs, .. } = &mut m.nodes[at].instr {
+            srcs.pop();
+        }
+        assert!(!embed_errors(&m).is_empty(), "{name}: {m:?}");
     }
 }
 
