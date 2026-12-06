@@ -1,0 +1,52 @@
+// The block of `sim.run` is a `fn()` (`std/prelude.wf`). The value of the
+// block is a discarded expression statement, as the value of the body of a
+// function that returns `()`. A linear value there is dropped: W0601
+// (issue #251).
+linear struct Token { n: u64 }
+
+fn take(t: Token) { let Token(n) = t }
+
+fn linear_value() / clock {
+    sim.run(seed: 1) { Token { n: 1 } }   //~ W0601
+    print("done")
+}
+
+fn linear_after_statements() / clock {
+    sim.run(seed: 2) {
+        print(1)
+        Token { n: 2 }   //~ W0601
+    }
+}
+
+fn linear_in_tuple() / clock {
+    sim.run(seed: 3) { (1, Token { n: 3 }) }   //~ W0601
+}
+
+// Clean: a value that is not linear goes away, and a linear value that the
+// block consumes is not dropped.
+fn plain_value() / clock {
+    sim.run(seed: 4) { 4 }
+}
+
+fn plain_tuple() / clock {
+    sim.run(seed: 5) { ((), ()) }
+}
+
+fn consumed() / clock {
+    sim.run(seed: 6) { take(Token { n: 6 }) }
+}
+
+fn task_value() / clock {
+    sim.run(seed: 7) {
+        scope { s =>
+            s.spawn(|| print(7))
+        }
+    }
+}
+
+test "values of sim.run blocks" {
+    plain_value()
+    plain_tuple()
+    consumed()
+    task_value()
+}
