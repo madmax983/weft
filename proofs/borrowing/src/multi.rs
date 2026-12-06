@@ -276,6 +276,7 @@ pub open spec fn instr_ok_m(ms: MState, i: Instr) -> bool {
             &&& ret_ok_m(hcall_sets(ms, args, clos), arg_vars(args), ret)
         },
         Instr::BorrowPath { x, .. } => ms.locals.contains(x),
+        Instr::JoinClo { .. } => true,
     }
 }
 
@@ -316,6 +317,7 @@ pub open spec fn post_m(ms: MState, i: Instr) -> MState {
             ..ms
         },
         Instr::CallClo { args, clos, ret } => post_call_m(ms, hcall_sets(ms, args, clos), arg_vars(args), ret),
+        Instr::JoinClo { cdst, cs } => MState { clos: join_clos(ms.clos, cdst, cs), ..ms },
         Instr::BorrowPath { dst, x, path } => MState {
             vars: ms.vars.insert(dst, iset![Group { root: x, path }]),
             ..ms
@@ -766,6 +768,20 @@ pub proof fn lemma_sel_post(ss: SState, ms: MState, i: Instr)
             lemma_sel_seq_concat(arg_groups(ss, args), arg_sets(ms, args), cat_clos(ss.clos, clos), cat_clos(ms.clos, clos));
             lemma_vars_prefix(ss, args, cat_clos(ss.clos, clos));
             lemma_sel_post_call(ss, ms, hcall_groups(ss, args, clos), hcall_sets(ms, args, clos), arg_vars(args), ret);
+        },
+        Instr::JoinClo { cdst, cs } => {
+            assert forall|c: CVar| #[trigger] pm.clos.contains_key(c) implies p.clos.contains_key(c) && sel_seq(
+                p.clos[c],
+                pm.clos[c],
+            ) by {
+                if c != cdst {
+                    assert(ms.clos.contains_key(c));
+                } else {
+                    assert(has_clos(ms.clos, cs));
+                    lemma_sel_cat_clos(ss, ms, cs);
+                    assert(has_clos(ss.clos, cs));
+                }
+            }
         },
         Instr::BorrowPath { dst, x, path } => {
             assert forall|v: Var| #[trigger] pm.vars.contains_key(v) implies p.vars.contains_key(v) && pm.vars[v].contains(

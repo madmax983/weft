@@ -20,6 +20,8 @@
 //!
 //! B2+ lets a program copy a closure value (`CopyClo`) and give closure
 //! values to a call (`CallClo`): the call passes their captured pointers too.
+//! A value that holds more closure values (a vector or a tuple of closures)
+//! is one closure value with the captured pointers of each (`JoinClo`).
 //!
 //! `soundness.rs` proves that checked programs never dereference a dangling
 //! pointer.
@@ -220,6 +222,11 @@ pub enum Instr {
     /// safely). The inline steps of the place add no group (`erase.rs`). A
     /// `Borrow` is the case with no path.
     BorrowPath { dst: Var, x: Local, path: Seq<Label> },
+    /// B2+: `cdst` holds the closure values `cs` (a vector or a tuple of
+    /// closures). It gets a copy of the captured pointers of each closure
+    /// value of `cs`, one list after the other. A run of `cdst` can run any
+    /// of them, so it passes all of these pointers.
+    JoinClo { cdst: CVar, cs: Seq<CVar> },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -279,6 +286,7 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
             ||| !clos_live(s, clos)
         },
         Instr::BorrowPath { .. } => false,
+        Instr::JoinClo { .. } => false,
     }
 }
 
@@ -297,6 +305,22 @@ pub open spec fn cat_clos<A>(m: Map<CVar, Seq<A>>, cs: Seq<CVar>) -> Seq<A>
         Seq::empty()
     } else {
         cat_clos(m, cs.drop_last()) + m[cs.last()]
+    }
+}
+
+/// B2+: each closure value of `cs` is in the map `m`.
+pub open spec fn has_clos<A>(m: Map<CVar, Seq<A>>, cs: Seq<CVar>) -> bool {
+    forall|j: int| 0 <= j < cs.len() ==> m.contains_key(#[trigger] cs[j])
+}
+
+/// B2+: the map `m` after `JoinClo`: `cdst` gets the captured items of
+/// each closure value of `cs`, one list after the other, if each one is
+/// in `m`. Else `cdst` is gone.
+pub open spec fn join_clos<A>(m: Map<CVar, Seq<A>>, cdst: CVar, cs: Seq<CVar>) -> Map<CVar, Seq<A>> {
+    if has_clos(m, cs) {
+        m.insert(cdst, cat_clos(m, cs))
+    } else {
+        m.remove(cdst)
     }
 }
 
@@ -496,6 +520,7 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
                 let res = #[trigger] resolve(s.heap, s.locals[x], r);
                 labels(r) == path && res is Some && s2 == DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s }
             },
+        Instr::JoinClo { cdst, cs } => s2 == DState { clos: join_clos(s.clos, cdst, cs), ..s },
     }
 }
 
@@ -650,6 +675,7 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
             &&& ret_ok(hcall_groups(ss, args, clos), ret)
         },
         Instr::BorrowPath { x, .. } => ss.locals.contains(x),
+        Instr::JoinClo { .. } => true,
     }
 }
 
@@ -696,6 +722,7 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
         },
         Instr::CallClo { args, clos, ret } => post_call(ss, hcall_groups(ss, args, clos), ret),
         Instr::BorrowPath { dst, x, path } => SState { vars: ss.vars.insert(dst, Group { root: x, path }), ..ss },
+        Instr::JoinClo { cdst, cs } => SState { clos: join_clos(ss.clos, cdst, cs), ..ss },
     }
 }
 
