@@ -59,6 +59,12 @@ theorem triple_bind {α β} (P : State → Prop) (m : M α) (f : α → M β)
 theorem triple_pure {α} (P : State → Prop) (a : α) : Triple P (pure a : M α) fun _ => P :=
   fun s hs => safe_pure a s _ hs
 
+/-- Make the post-condition of a safe run weaker. -/
+theorem safe_mono {α} (m : M α) (s : State) (P Q : α → State → Prop)
+    (h : Safe m s P) (hq : ∀ a s', P a s' → Q a s') : Safe m s Q := by
+  unfold Safe at *
+  split at h <;> simp_all
+
 theorem triple_conseq {α} (P P' : State → Prop) (m : M α) (Q Q' : α → State → Prop)
     (hp : ∀ s, P' s → P s) (h : Triple P m Q) (hq : ∀ a s, Q a s → Q' a s) :
     Triple P' m Q' := by

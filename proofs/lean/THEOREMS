@@ -47,3 +47,8 @@ Weft.IR.initOk_sound
 Weft.IR.reach_init_ok
 Weft.Safety.run_live
 Weft.Safety.run_dead
+Weft.Safety.safe_mono
+Weft.Safety.execStmt_assign_flat
+Weft.Safety.assign_inv
+Weft.Safety.live_inv
+Weft.Safety.dead_inv

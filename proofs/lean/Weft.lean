@@ -23,3 +23,4 @@ import Weft.Safety.Triple
 import Weft.Safety.Place
 import Weft.Safety.Term
 import Weft.Safety.Frame
+import Weft.Safety.Inv

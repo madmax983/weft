@@ -1,0 +1,321 @@
+/-
+The frame invariant of the scalar fragment (Track M, stage M5).
+
+A frame of a body whose values are integers and bools keeps `FrameInv` with the
+cell state `c` of `Weft.IR.Wf` and the init state `i` of `Weft.IR.Init`: each cell
+is a live allocation of its own with a flat value, each local with a cell in `c`
+has a cell, and each local with a value in `i` holds a value of its kind. The
+theorems below show that the statements of the fragment keep it.
+-/
+import Weft.Safety.Frame
+import Weft.IR.Init
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The kind of a scalar local: `some true` for an integer type, `some false` for
+`bool`. -/
+def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option Bool :=
+  match bd.locals[l]? with
+  | some d =>
+    match tys.tys[d.ty]? with
+    | some (.Int _) => some true
+    | some .Bool => some false
+    | _ => none
+  | none => none
+
+/-- Value `v` is of kind `k`. -/
+def ValOk (k : Bool) (v : Val) : Prop :=
+  match k, v with
+  | true, .int _ => True
+  | false, .bool _ => True
+  | _, _ => False
+
+theorem scalar_of_valOk {k : Bool} {v : Val} (h : ValOk k v) : Scalar v := by
+  cases k <;> cases v <;> simp_all [ValOk, Scalar]
+
+/-- The frame invariant. -/
+structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
+  top : TopIs s f
+  noEnv : f.copyEnvs = [] ∧ f.views = []
+  live : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
+    s.kept.getD a false = false ∧ ∃ v, s.heap[a]? = some (some v) ∧ Flat v
+  distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) → f.cells[l₂]? = some (some a) → l₁ = l₂
+  cell : ∀ l : LocalId, c.has l = true → ∃ a : Addr, f.cells[l]? = some (some a)
+  init : ∀ l : LocalId, i.has l = true → ∃ (a : Addr) (v : Val) (k : Bool), f.cells[l]? = some (some a) ∧
+    s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
+  /-- The `kept` table is not longer than the heap, so a new cell is not kept. -/
+  ksz : s.kept.size ≤ s.heap.size
+
+theorem plain_of_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) {l : LocalId} {a : Addr}
+    (hc : f.cells[l]? = some (some a)) : PlainLocal f l a :=
+  ⟨by rw [h.noEnv.1]; rfl, by rw [h.noEnv.2]; rfl, hc⟩
+
+theorem topIs_storeCell (s : State) (f : Frame) (a : Addr) (x : Val) (ht : TopIs s f) :
+    TopIs (storeCell s a x) f := ht
+
+theorem heap_storeCell (s : State) (a b : Addr) (x : Val) (ha : a < s.heap.size) :
+    (storeCell s a x).heap[b]? = if a = b then some (some x) else s.heap[b]? := by
+  simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, ha,
+    ↓reduceIte]
+
+theorem has_setOps (u : Cells) (l j : LocalId) (hl : l < u.size) :
+    (u.run (setOps l)).has j = if l = j then true else u.has j := by
+  simp only [setOps, Cells.run, List.foldl]
+  rw [Cells.has_step, Cells.has_step]
+  by_cases h : l = j
+  · subst h; simp [Cells.size_step, hl]
+  · simp [h]
+
+theorem size_run (u : Cells) (ops : List CellOp) : (u.run ops).size = u.size := by
+  induction ops generalizing u with
+  | nil => rfl
+  | cons op ops ih => simp only [Cells.run, List.foldl] at *; rw [ih, Cells.size_step]
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+/-- The assignment of a safe rvalue that keeps the state to a whole plain local with a
+flat value: no UB, and the cell gets the value. -/
+theorem execStmt_assign_flat (env : Env) (bd : Body) (s : State) (f : Frame)
+    (l : LocalId) (rv : Rvalue) (a : Addr) (old : Val) (P : Val → Prop)
+    (ht : TopIs s f) (hl : PlainLocal f l a) (ho : s.heap[a]? = some (some old))
+    (hs : Flat old) (hrv : Safe (evalRvalue env rv) s fun v s' => s' = s ∧ P v) :
+    Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s
+      fun _ s' => ∃ r, P r ∧ s' = storeCell s a r := by
+  have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ rv))) s =
+      StateT.run (ExceptT.run (evalRvalue env rv >>= fun v =>
+        evalPlace ⟨l, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
+          store p v)) s := rfl
+  refine (safe_congr _ _ s _ e).mpr ?_
+  refine safe_bind _ _ s _ (fun v s' => s' = s ∧ P v) hrv ?_
+  rintro v s' ⟨hss, hv⟩
+  rw [hss]
+  unfold Safe
+  simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f l a 99999 ht hl,
+    run_load s a old ho, run_dropVal_flat old s hs, run_store_cell s a old v ho]
+  exact ⟨v, hv, rfl⟩
+
+theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = some x) :
+    a < xs.size := by
+  rcases Nat.lt_or_ge a xs.size with h' | h'
+  · exact h'
+  · rw [Array.getElem?_eq_none h'] at h; cases h
+
+/-- An assignment of a scalar rvalue to a local with a cell keeps the invariant, and
+the local has a value after it. The rvalue must keep the state, give a value of
+the kind of the local, and keep the init state (its reads are copies). -/
+theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
+    (l : LocalId) (rv : Rvalue) (k : Bool)
+    (hinv : FrameInv tys bd s f c i) (hcl : c.has l = true) (hk : kindOf tys bd l = some k)
+    (hsz : l < i.size) (hrvops : i.run rv.initOps = i)
+    (hrv : Safe (evalRvalue env rv) s fun v s' => s' = s ∧ ValOk k v) :
+    Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
+      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) := by
+  obtain ⟨a, ha⟩ := hinv.cell l hcl
+  obtain ⟨hkept, old, ho, hflat⟩ := hinv.live l a ha
+  have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
+    (plain_of_inv hinv ha) ho hflat hrv
+  refine safe_mono _ s _ _ h ?_
+  rintro _ _ ⟨r, hr, rfl⟩
+  have hasz : a < s.heap.size := lt_of_getElem? ho
+  have hops : StmtKind.initOps (.Assign ⟨l, #[]⟩ rv) = rv.initOps ++ setOps l := by
+    simp [StmtKind.initOps, Place.writeOps]
+  have hr2 : List.foldl Cells.step i rv.initOps = i := hrvops
+  rw [hops, Cells.run, List.foldl_append, hr2, ← Cells.run]
+  refine ⟨topIs_storeCell s f a r hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
+    by simpa [storeCell] using hinv.ksz⟩
+  · intro l' a' ha'
+    obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
+    refine ⟨hk', ?_⟩
+    rw [heap_storeCell s a a' r hasz]
+    by_cases he : a = a'
+    · subst he; exact ⟨r, by simp, Or.inl (scalar_of_valOk hr)⟩
+    · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
+  · intro l' hl'
+    rw [has_setOps i l l' hsz] at hl'
+    by_cases he : l = l'
+    · subst he
+      refine ⟨a, r, k, ha, ?_, hk, hr⟩
+      simp [heap_storeCell s a a r hasz]
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl'
+      refine ⟨a', v', k', ha', ?_, hk', hvk⟩
+      rw [heap_storeCell s a a' r hasz]
+      have : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
+      simp only [this, ↓reduceIte]; exact hv'
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+theorem heap_withTop (s : State) (g : Frame) : (withTop s g).heap = s.heap := by
+  unfold withTop; split <;> rfl
+
+theorem kept_withTop (s : State) (g : Frame) : (withTop s g).kept = s.kept := by
+  unfold withTop; split <;> rfl
+
+theorem cells_set (xs : Array (Option Addr)) (l j : LocalId) (x : Option Addr)
+    (hl : l < xs.size) :
+    (xs.set! l x)[j]? = if l = j then some x else xs[j]? := by
+  simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hl, ↓reduceIte]
+
+theorem getD_push_false (xs : Array Bool) (n : Nat) :
+    (xs.push false).getD n false = xs.getD n false := by
+  simp only [Array.getD]
+  by_cases h : n < xs.size
+  · simp [h, Nat.lt_succ_of_lt h, Array.getElem_push_lt h]
+  · by_cases h2 : n = xs.size
+    · subst h2; simp
+    · have : ¬ n < xs.size + 1 := by omega
+      simp [h, this]
+
+theorem has_kill (u : Cells) (l j : LocalId) (hl : l < u.size) :
+    (u.run [.kill l]).has j = if l = j then false else u.has j := by
+  simp only [Cells.run, List.foldl]
+  rw [Cells.has_step]
+  by_cases h : l = j
+  · subst h; simp [hl]
+  · simp [h]
+
+theorem addr_lt {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) {l : LocalId} {a : Addr}
+    (ha : f.cells[l]? = some (some a)) : a < s.heap.size := by
+  obtain ⟨_, v, hv, _⟩ := h.live l a ha
+  exact lt_of_getElem? hv
+
+/-- `Live l` keeps the frame invariant: the local has a new cell with no value. -/
+theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
+    (l : LocalId) (hinv : FrameInv tys bd s f c i) (hl : l < f.cells.size)
+    (hi : l < i.size) :
+    Safe (execStmt env bd (.Live l)) s fun _ s' =>
+      ∃ f', TopIs s' f' ∧ FrameInv tys bd s' f' (c.run [.live l]) (i.run [.kill l]) := by
+  unfold Safe
+  rw [run_live env bd s f l hinv.top hl]
+  dsimp only
+  have hN : ∀ (j : LocalId) (b : Addr), f.cells[j]? = some (some b) → b < s.heap.size :=
+    fun j b hb => addr_lt hinv hb
+  refine ⟨_, topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), ?_⟩
+  refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv, ?_, ?_, ?_, ?_, ?_⟩
+  · intro l' a' ha'
+    rw [cells_set _ _ _ _ hl] at ha'
+    rw [heap_withTop, kept_withTop]
+    simp only [allocState]
+    by_cases he : l = l'
+    · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
+      subst ha'
+      refine ⟨?_, .moved, by simp, Or.inr rfl⟩
+      rw [getD_push_false]
+      simp only [Array.getD]
+      have := hinv.ksz
+      have : ¬ s.heap.size < s.kept.size := by omega
+      simp [this]
+    · simp only [he, ↓reduceIte] at ha'
+      have hlt := hN l' a' ha'
+      obtain ⟨hk, v, hv, hf⟩ := hinv.live l' a' ha'
+      refine ⟨?_, v, ?_, hf⟩
+      · rw [getD_push_false]; exact hk
+      · rw [Array.getElem?_push]; simp [Nat.ne_of_lt hlt, hv]
+  · intro l₁ l₂ a h₁ h₂
+    rw [cells_set _ _ _ _ hl] at h₁ h₂
+    by_cases e1 : l = l₁ <;> by_cases e2 : l = l₂
+    · exact e1 ▸ e2
+    · simp only [e2, ↓reduceIte] at h₂
+      simp only [e1, ↓reduceIte, Option.some.injEq] at h₁
+      have := hN l₂ a h₂; subst h₁; exact absurd this (Nat.lt_irrefl _)
+    · simp only [e1, ↓reduceIte] at h₁
+      simp only [e2, ↓reduceIte, Option.some.injEq] at h₂
+      have := hN l₁ a h₁; subst h₂; exact absurd this (Nat.lt_irrefl _)
+    · simp only [e1, e2, ↓reduceIte] at h₁ h₂
+      exact hinv.distinct l₁ l₂ a h₁ h₂
+  · intro l' hl'
+    rw [cells_set _ _ _ _ hl]
+    simp only [Cells.run, List.foldl] at hl'
+    rw [Cells.has_step] at hl'
+    by_cases he : l = l'
+    · simp [he]
+    · simp only [he, false_and, ↓reduceIte] at hl'
+      simp only [he, ↓reduceIte]
+      exact hinv.cell l' hl'
+  · intro l' hl'
+    rw [has_kill i l l' hi] at hl'
+    by_cases he : l = l'
+    · simp [he] at hl'
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl'
+      refine ⟨a', v', k', ?_, ?_, hk', hvk⟩
+      · rw [cells_set _ _ _ _ hl]; simp [he, ha']
+      · rw [heap_withTop]; simp only [allocState]
+        rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_getElem? hv'), hv']
+  · rw [heap_withTop, kept_withTop]; simp only [allocState, Array.size_push]
+    have := hinv.ksz; omega
+
+end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+theorem heap_free (s : State) (a b : Addr) (ha : a < s.heap.size) :
+    (freeState s a).heap[b]? = if a = b then some none else s.heap[b]? := by
+  simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, ha,
+    ↓reduceIte]
+
+/-- `Dead l` of a local with a cell keeps the frame invariant: the cell is freed and
+the local has no cell and no value after it. -/
+theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
+    (l : LocalId) (hinv : FrameInv tys bd s f c i) (hcl : c.has l = true)
+    (hfor : bd.foreign l = false) (hc : l < c.size) (hi : l < i.size) :
+    Safe (execStmt env bd (.Dead l)) s fun _ s' =>
+      ∃ f', TopIs s' f' ∧ FrameInv tys bd s' f' (c.run [.kill l]) (i.run [.kill l]) := by
+  obtain ⟨a, ha⟩ := hinv.cell l hcl
+  obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
+  have hasz : a < s.heap.size := lt_of_getElem? hv
+  have hl : l < f.cells.size := lt_of_getElem? ha
+  unfold Safe
+  rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hf]
+  dsimp only
+  have tp := topIs_withTop _ f { f with cells := f.cells.set! l none } (topIs_free s f a hinv.top)
+  refine ⟨_, tp, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_⟩
+  · intro l' a' ha'
+    rw [cells_set _ _ _ _ hl] at ha'
+    by_cases he : l = l'
+    · simp [he] at ha'
+    · simp only [he, ↓reduceIte] at ha'
+      have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
+      obtain ⟨hk, v', hv', hf'⟩ := hinv.live l' a' ha'
+      rw [heap_withTop, kept_withTop, heap_free s a a' hasz]
+      simp only [freeState, hne, ↓reduceIte]
+      exact ⟨hk, v', hv', hf'⟩
+  · intro l₁ l₂ b h₁ h₂
+    rw [cells_set _ _ _ _ hl] at h₁ h₂
+    by_cases e1 : l = l₁
+    · simp [e1] at h₁
+    · by_cases e2 : l = l₂
+      · simp [e2] at h₂
+      · simp only [e1, e2, ↓reduceIte] at h₁ h₂
+        exact hinv.distinct l₁ l₂ b h₁ h₂
+  · intro l' hl'
+    rw [has_kill c l l' hc] at hl'
+    rw [cells_set _ _ _ _ hl]
+    by_cases he : l = l'
+    · simp [he] at hl'
+    · simp only [he, ↓reduceIte] at hl' ⊢
+      exact hinv.cell l' hl'
+  · intro l' hl'
+    rw [has_kill i l l' hi] at hl'
+    by_cases he : l = l'
+    · simp [he] at hl'
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl'
+      have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
+      refine ⟨a', v', k', ?_, ?_, hk', hvk⟩
+      · rw [cells_set _ _ _ _ hl]; simp [he, ha']
+      · rw [heap_withTop, heap_free s a a' hasz]; simp [hne, hv']
+  · rw [heap_withTop, kept_withTop]; simpa [freeState] using hinv.ksz
+
+end Weft.Safety
