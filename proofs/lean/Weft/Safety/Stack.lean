@@ -246,15 +246,15 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
 /-- The state of a frame of the fragment at the entry of its body. -/
 theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : State)
     (g : Frame) (hb : env.prog.bodies[g.body]? = some cb) (hr : NoRegion env g.body)
-    (hfrag : Frag tys cb ca ia) (hblk : g.block = cb.entry) (hst : g.stmt = 0)
+    (htys : env.tys = tys) (hfrag : Frag tys cb ca ia) (hblk : g.block = cb.entry) (hst : g.stmt = 0)
     (hcl : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false)
     (hinv : FrameInv tys cb s g cb.entryCells cb.entryInit) :
     At env tys cb ca ia s g := by
   obtain ⟨t, ht, hsub⟩ := hfrag.cells.2.1
   obtain ⟨t', ht', hsub'⟩ := hfrag.init.2.1
   have hlt : cb.entry < cb.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
-  refine ⟨hb, hr, cb.blocks[cb.entry], t, t', ?_, ?_, ?_, hcl _ (Array.getElem?_eq_getElem hlt),
-    ?_, ?_⟩
+  refine ⟨hb, hr, ⟨cb.blocks[cb.entry], t, t', ?_, ?_, ?_, hcl _ (Array.getElem?_eq_getElem hlt),
+    ?_, ?_⟩, htys⟩
   · rw [hblk]; exact Array.getElem?_eq_getElem hlt
   · rw [hblk]; exact ht
   · rw [hblk]; exact ht'
@@ -276,7 +276,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (n : Option BlockId) (u : Option BlockId)
     (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps n u) :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' := by
-  obtain ⟨-, -, blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩ := hat
+  have htys := hat.tyEq
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   obtain ⟨d, cb_id, cb, nn, kr, rfl, hproj, hd', hdb, hBc, he, hty, -, -⟩ :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
@@ -284,7 +285,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only at hproj
   subst hproj
   have hat0 : At env tys bd (ann f.body).1 (ann f.body).2 s f :=
-    ⟨hb, (frag_unique hP f.body bd hB hb).2, blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩
+    ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
+      htys⟩
   refine safe_mono _ s _ _ (call_step env tys bd _ _ s f hat0 blk c0 i0 hblk hc0 hi0 hend fn ty
     args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hty) ?_
   rintro _ s' ⟨vs, fs, hfs, -, hG, hfr', hsz, hold, hnew⟩
@@ -300,7 +302,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨G, .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws, cb, hfr', hGb ▸ hBc,
     hGb ▸ he.body, ?_, by rw [← hGdef]; rfl, ?_, ?_⟩
   · have hfc := (frag_unique hP cb_id cb hBc he.body).1
-    exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) (hGb ▸ hfc)
+    exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
       (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry hG
   · refine ⟨⟨hB, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, d, hb, hblk, hc0, hi0, hcl, hend, hk,
       rfl, hch, hd', hGb ▸ hdb, ?_⟩, ?_⟩
@@ -371,7 +373,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (hk : blk.term.kind = .Return) :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' := by
-  obtain ⟨-, -, blk', c0, i0, hblk', hc0, hi0, -, -, hinv⟩ := hat
+  have htys := hat.tyEq
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, -, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   have hfrag := (frag_unique hP f.body bd hB hb).1
@@ -503,8 +506,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; rfl)
   have h4 := inv_sub h3 hsub hsub'
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
-    hbg, ⟨hbg, hrg, bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
-      Nat.zero_le _, ?_⟩, rfl, ?_, ?_⟩
+    hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
+      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
   · refine chain_keep xs g.body hcr ?_ hks

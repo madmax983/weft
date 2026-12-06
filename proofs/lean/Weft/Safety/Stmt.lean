@@ -74,6 +74,22 @@ theorem usesOnly_opInit {tys : Tys} {bd : Body} {i : Cells} (o : Operand) (k : V
   | Move p => simp [opKind] at h
   | Const _ => intro _ h; cases h
 
+theorem usesOnly_opsInit {tys : Tys} {bd : Body} {i : Cells} :
+    ∀ (os : List Operand) (ks : List VTy), os.mapM (opKind tys bd i) = some ks →
+      UsesOnly (os.flatMap Operand.initOps)
+  | [], _, _ => fun _ h => by cases h
+  | o :: os, ks, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at h
+    cases hk : opKind tys bd i o with
+    | none => rw [hk] at h; cases h
+    | some k =>
+      rw [hk] at h
+      cases hks : os.mapM (opKind tys bd i) with
+      | none => rw [hks] at h; cases h
+      | some ks' =>
+        rw [List.flatMap_cons]
+        exact usesOnly_append (usesOnly_opInit o k hk) (usesOnly_opsInit os ks' hks)
+
 theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : VTy)
     (h : rvKind tys bd i rv = some k) : UsesOnly rv.initOps := by
   match rv, h with
@@ -94,11 +110,36 @@ theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : V
     · rename_i kx ky hx hy
       exact usesOnly_append (usesOnly_opInit x kx hx) (usesOnly_opInit y ky hy)
     · cases h
+  | .Aggregate ak ops, h =>
+    show UsesOnly (ops.toList.flatMap Operand.initOps)
+    cases ak with
+    | Tuple =>
+      simp only [rvKind, Option.map_eq_some_iff] at h
+      obtain ⟨ks, hks, -⟩ := h
+      exact usesOnly_opsInit _ ks hks
+    | Struct t =>
+      simp only [rvKind] at h
+      split at h
+      · split at h
+        · rename_i hks; exact usesOnly_opsInit _ _ hks
+        · cases h
+      · cases h
+    | Variant t j =>
+      simp only [rvKind] at h
+      split at h
+      · split at h
+        · split at h
+          · rename_i hks; exact usesOnly_opsInit _ _ hks
+          · cases h
+        · cases h
+      · cases h
+    | Array => simp [rvKind] at h
+    | Vec => simp [rvKind] at h
+    | Closure _ => simp [rvKind] at h
+  | .Discriminant p, _ => exact usesOnly_readOps p
   | .Ref _, h => cases h
-  | .Aggregate _ _, h => cases h
   | .Iter _, h => cases h
   | .Len _, h => cases h
-  | .Discriminant _, h => cases h
   | .ClosureIs _ _, h => cases h
   | .Concat _, h => cases h
 
@@ -115,7 +156,7 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
 
 /-- A statement of the fragment has no UB and keeps the frame invariant. -/
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
-    (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
+    (htys : env.tys = tys) (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
     Safe (execStmt env bd st) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run (bd.stmtOps st))
         (i.run st.initOps) := by
@@ -134,7 +175,7 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       rw [hc]
       have hrvops : i.run rv.initOps = i := run_usesOnly i _ (usesOnly_rvInit rv k hk)
       exact safe_mono _ s _ _ (assign_inv env tys bd s f c i l rv k hinv hcl hk' hsz hrvops
-        (rvKind_safe env hinv rv k hk)) (fun _ s' h => ⟨f.cells, h⟩)
+        (rvKind_safe env htys hinv rv k hk)) (fun _ s' h => ⟨f.cells, h⟩)
     · cases hm
   | .Live l, hst =>
     simp only [stmtFrag, decide_eq_true_eq] at hst

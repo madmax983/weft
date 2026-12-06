@@ -5,7 +5,7 @@ The rvalues of the scalar fragment (Track M, stage M5).
 locals with a value, or integer and bool constants. `rvKind_safe` shows that such an
 rvalue has no UB, keeps the state and gives a value of its kind.
 -/
-import Weft.Safety.Inv
+import Weft.Safety.Path
 
 namespace Weft.Safety
 
@@ -16,9 +16,15 @@ def _root_.Weft.IR.BinOp.arith : BinOp → Bool
   | .Add | .Sub | .Mul | .Div | .Rem => true
   | _ => false
 
+/-- The shape of a place of the fragment in init state `i`: a local with a value, then
+`Field` and `Variant` steps. -/
+def placeKind (tys : Tys) (bd : Body) (i : Cells) (p : Place) : Option VTy :=
+  if i.has p.local then (kindOf tys bd p.local).bind fun k0 => projKind (.ty k0) p.proj.toList
+  else none
+
 /-- The kind of an operand of the fragment in init state `i`. -/
 def opKind (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
-  | .Copy p => if p.proj.isEmpty && i.has p.local then kindOf tys bd p.local else none
+  | .Copy p => placeKind tys bd i p
   | .Const (.Int _ _) => some .int
   | .Const (.Bool _) => some .bool
   | .Const .Unit => some .unit
@@ -40,6 +46,23 @@ def rvKind (tys : Tys) (bd : Body) (i : Cells) : Rvalue → Option VTy
     match opKind tys bd i x, opKind tys bd i y with
     | some kx, some ky => if kx = ky then binKind op kx else none
     | _, _ => none
+  | .Aggregate .Tuple ops => (ops.toList.mapM (opKind tys bd i)).map .tuple
+  | .Aggregate (.Struct t) ops =>
+    match vtyOf tys 16 (.mk t []) with
+    | some (.strct a ks) =>
+      if ops.toList.mapM (opKind tys bd i) = some ks then some (.strct a ks) else none
+    | _ => none
+  | .Aggregate (.Variant t j) ops =>
+    match vtyOf tys 16 (.mk t []) with
+    | some (.enm a kss) =>
+      match kss[j]? with
+      | some ks => if ops.toList.mapM (opKind tys bd i) = some ks then some (.enm a kss) else none
+      | none => none
+    | _ => none
+  | .Discriminant p =>
+    match placeKind tys bd i p with
+    | some (.enm ..) | some .bool | some .int => some .int
+    | _ => none
   | _ => none
 
 theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -48,19 +71,17 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     Safe (readOperand o) s fun v s' => s' = s ∧ ValOk k v := by
   match o, h with
   | .Copy ⟨l, proj⟩, h =>
-    simp only [opKind] at h
+    simp only [opKind, placeKind] at h
     split at h
-    · rename_i hc
-      simp only [Bool.and_eq_true] at hc
-      obtain ⟨hp, hi⟩ := hc
-      have hp' : proj = #[] := by simpa using hp
-      subst hp'
-      obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi
-      rw [h] at hk'
-      cases hk'
-      unfold Safe
-      rw [run_readOperand_copy s f l a v hinv.top (plain_of_inv hinv ha) hv]
-      exact ⟨rfl, hvk⟩
+    · rename_i hi
+      cases hk0 : kindOf tys bd l with
+      | none => rw [hk0] at h; cases h
+      | some k0 =>
+        rw [hk0] at h
+        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi
+        rw [hk0] at hk'
+        cases hk'
+        exact readOperand_path s f l a v hinv.top (plain_of_inv hinv ha) hv proj k0 k hvk h
     · cases h
   | .Const (.Int _ _), h => cases h; exact ⟨rfl, trivial⟩
   | .Const (.Bool _), h => cases h; exact ⟨rfl, trivial⟩
@@ -108,10 +129,120 @@ theorem binary_kind (op : BinOp) (t : Option IntTy) (kx : VTy) (a b : Val) (s : 
       · exact ck _
   · split at hk <;> simp_all
 
+theorem placeKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (p : Place) (k : VTy)
+    (h : placeKind tys bd i p = some k) :
+    Safe (evalPlace p >>= load) s fun v s' => s' = s ∧ ValOk k v :=
+  opKind_safe hinv (.Copy p) k h
+
+theorem opKinds_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) :
+    ∀ (os : List Operand) (ks : List VTy), os.mapM (opKind tys bd i) = some ks →
+      Safe (os.mapM readOperand) s fun vs s' => s' = s ∧ ValOks ks vs
+  | [], ks, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact safe_pure _ _ _ ⟨rfl, trivial⟩
+  | o :: os, ks, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at h
+    cases hk : opKind tys bd i o with
+    | none => rw [hk] at h; cases h
+    | some k =>
+      rw [hk] at h
+      cases hks : os.mapM (opKind tys bd i) with
+      | none => rw [hks] at h; cases h
+      | some ks' =>
+        rw [hks] at h
+        simp only [Option.bind_some, Option.some.injEq] at h
+        subst h
+        rw [List.mapM_cons]
+        refine safe_bind _ _ s _ _ (opKind_safe hinv o k hk) ?_
+        rintro v s1 ⟨hs1, hv⟩
+        subst hs1
+        refine safe_bind _ _ s1 _ _ (opKinds_safe hinv os ks' hks) ?_
+        rintro vs s2 ⟨hs2, hvs⟩
+        subst hs2
+        exact safe_pure _ _ _ ⟨rfl, hv, hvs⟩
+
+theorem variantOk_of_get : ∀ {kss : List (List VTy)} {j : Nat} {vs : List Val} {ks : List VTy},
+    kss[j]? = some ks → ValOks ks vs → VariantOk kss j vs
+  | [], _, _, _, h, _ => by cases h
+  | ks' :: kss, 0, vs, ks, hk, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hk
+    subst hk; exact h
+  | ks' :: kss, j + 1, vs, ks, hk, h => by
+    simp only [List.getElem?_cons_succ] at hk
+    exact variantOk_of_get (kss := kss) (j := j) hk h
+
+/-- A type with the shape of a struct is a definition of the table with no linear
+record. -/
+theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
+    (h : vtyOf tys n (.mk t []) = some (.strct a ks)) :
+    ∃ args d, tys.tys[t]? = some (.Adt a args) ∧ tys.adts[a]? = some d ∧ d.linear = false := by
+  cases n with
+  | zero => cases h
+  | succ n =>
+    unfold vtyOf STy.unfold at h
+    cases ht : tys.tys[t]? with
+    | none => simp [ht] at h
+    | some ty =>
+      cases ty with
+      | Adt a0 args =>
+        simp only [ht] at h
+        cases hd : tys.adts[a0]? with
+        | none => simp [hd] at h
+        | some d =>
+          cases hl : d.linear with
+          | true => simp [hd, hl] at h
+          | false =>
+            simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
+            split at h
+            · split at h
+              · cases h
+              · simp only [Option.map_eq_some_iff, VTy.strct.injEq] at h
+                obtain ⟨_, _, rfl, _⟩ := h
+                exact ⟨args, d, rfl, hd, hl⟩
+            · simp [Option.map_eq_some_iff] at h
+            · cases h
+      | Param i => simp [ht] at h
+      | _ => simp [ht, Option.map_eq_some_iff] at h
+
+/-- A type with the shape of an enum is a definition of the table. -/
+theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List VTy)}
+    (h : vtyOf tys n (.mk t []) = some (.enm a kss)) :
+    ∃ args, tys.tys[t]? = some (.Adt a args) := by
+  cases n with
+  | zero => cases h
+  | succ n =>
+    unfold vtyOf STy.unfold at h
+    cases ht : tys.tys[t]? with
+    | none => simp [ht] at h
+    | some ty =>
+      cases ty with
+      | Adt a0 args =>
+        simp only [ht] at h
+        cases hd : tys.adts[a0]? with
+        | none => simp [hd] at h
+        | some d =>
+          cases hl : d.linear with
+          | true => simp [hd, hl] at h
+          | false =>
+            simp only [hd, hl, Bool.false_eq_true, ↓reduceIte] at h
+            split at h
+            · split at h
+              · cases h
+              · simp [Option.map_eq_some_iff] at h
+            · simp only [Option.map_eq_some_iff, VTy.enm.injEq] at h
+              obtain ⟨_, _, rfl, _⟩ := h
+              exact ⟨args, rfl⟩
+            · cases h
+      | Param i => simp [ht] at h
+      | _ => simp [ht, Option.map_eq_some_iff] at h
+
 /-- An rvalue of the fragment has no UB, keeps the state and gives a value of its
 kind. -/
 theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
-    {c i : Cells} (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : VTy)
+    {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (rv : Rvalue) (k : VTy)
     (h : rvKind tys bd i rv = some k) :
     Safe (evalRvalue env rv) s fun v s' => s' = s ∧ ValOk k v := by
   match rv, h with
@@ -170,10 +301,80 @@ theorem rvKind_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       exact ⟨rfl, trivial⟩
     · cases h
   | .Ref _, h => cases h
-  | .Aggregate _ _, h => cases h
+  | .Aggregate ak ops, h =>
+    cases ak with
+    | Tuple =>
+      simp only [rvKind, Option.map_eq_some_iff] at h
+      obtain ⟨ks, hks, rfl⟩ := h
+      simp only [evalRvalue]
+      refine safe_bind _ _ s _ _ (opKinds_safe hinv _ ks hks) ?_
+      rintro vs s1 ⟨hs1, hvs⟩
+      subst hs1
+      exact safe_pure _ _ _ ⟨rfl, hvs⟩
+    | Struct t =>
+      simp only [rvKind] at h
+      split at h
+      · rename_i a ks heq
+        split at h
+        · rename_i hks
+          cases h
+          obtain ⟨args, d, ht, hd, hl⟩ := vtyOf_strct heq
+          subst htys
+          simp only [evalRvalue]
+          refine safe_bind _ _ s _ _ (opKinds_safe hinv _ ks hks) ?_
+          rintro vs s1 ⟨hs1, hvs⟩
+          subst hs1
+          unfold Safe
+          simp only [run_bind, adtOf, ht, hd, hl, Bool.false_eq_true, ↓reduceIte, run_pure]
+          exact ⟨trivial, rfl, rfl, hvs⟩
+        · cases h
+      · cases h
+    | Variant t j =>
+      simp only [rvKind] at h
+      split at h
+      · rename_i a kss heq
+        split at h
+        · rename_i ks hj
+          split at h
+          · rename_i hks
+            cases h
+            obtain ⟨args, ht⟩ := vtyOf_enm heq
+            subst htys
+            simp only [evalRvalue]
+            refine safe_bind _ _ s _ _ (opKinds_safe hinv _ ks hks) ?_
+            rintro vs s1 ⟨hs1, hvs⟩
+            subst hs1
+            unfold Safe
+            simp only [run_bind, adtOf, ht, run_pure]
+            exact ⟨trivial, rfl, variantOk_of_get hj hvs⟩
+          · cases h
+        · cases h
+      · cases h
+    | Array => simp [rvKind] at h
+    | Vec => simp [rvKind] at h
+    | Closure _ => simp [rvKind] at h
+  | .Discriminant p, h =>
+    simp only [rvKind] at h
+    have key : ∀ k0, placeKind tys bd i p = some k0 → (∃ a kss, k0 = .enm a kss) ∨ k0 = .bool ∨
+        k0 = .int → Safe (evalRvalue env (.Discriminant p)) s fun v s' => s' = s ∧ ValOk .int v := by
+      intro k0 hk0 hsh
+      simp only [evalRvalue, ← bind_assoc]
+      rw [bind_assoc]
+      refine safe_bind _ _ s _ _ (placeKind_safe hinv p k0 hk0) ?_
+      rintro w s1 ⟨hs1, hw⟩
+      subst hs1
+      rcases hsh with ⟨a, kss, rfl⟩ | rfl | rfl
+      · cases w with
+        | enm a' j ws => exact ⟨rfl, trivial⟩
+        | _ => exact hw.elim
+      · obtain ⟨b, rfl⟩ := valOk_bool.mp hw; exact ⟨rfl, trivial⟩
+      · obtain ⟨x, rfl⟩ := valOk_int.mp hw; exact ⟨rfl, trivial⟩
+    split at h <;> (try cases h)
+    · exact key _ (by assumption) (Or.inl ⟨_, _, rfl⟩)
+    · exact key _ (by assumption) (Or.inr (Or.inl rfl))
+    · exact key _ (by assumption) (Or.inr (Or.inr rfl))
   | .Iter _, h => cases h
   | .Len _, h => cases h
-  | .Discriminant _, h => cases h
   | .ClosureIs _ _, h => cases h
   | .Concat _, h => cases h
 

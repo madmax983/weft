@@ -485,7 +485,7 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
       (∀ (l : LocalId) (a : Addr), (entryFrame b cb f.henv
         (argCells cb vs (withTop s { f with pending := some ⟨dest, some n⟩ }))).cells[l]? = some (some a) →
         s.heap.size ≤ a) := by
-  obtain ⟨hb, hr, blk', c0', i0', hblk', hc0', hi0', -, hle, hinv⟩ := hat
+  obtain ⟨hb, hr, ⟨blk', c0', i0', hblk', hc0', hi0', -, hle, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   rw [hc0] at hc0'; cases hc0'
   rw [hi0] at hi0'; cases hi0'

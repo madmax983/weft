@@ -160,6 +160,8 @@ structure At (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State) (
     ca[f.block]? = some (some c0) ∧ ia[f.block]? = some (some i0) ∧ blk.cleanup = false ∧
     f.stmt ≤ blk.stmts.size ∧
     FrameInv tys bd s f (c0.run (stmtsOps bd blk f.stmt)) (i0.run (stmtsInit blk f.stmt))
+  /-- The type table of the program is the table of the checks. -/
+  tyEq : env.tys = tys
 
 theorem run_setTop (s : State) (f g : Frame) (ht : TopIs s f) :
     StateT.run (ExceptT.run (setTop g)) s = (.ok (), withTop s g) := by
@@ -170,7 +172,7 @@ theorem run_setTop (s : State) (f g : Frame) (ht : TopIs s f) :
 to the start of the successor. -/
 theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (hfrag : Frag tys bd ca ia) (hb : env.prog.bodies[f.body]? = some bd)
-    (hr : NoRegion env f.body) (blk : Block) (c0 i0 : Cells)
+    (hr : NoRegion env f.body) (htys : env.tys = tys) (blk : Block) (c0 i0 : Cells)
     (hblk : bd.blocks[f.block]? = some blk) (hc0 : ca[f.block]? = some (some c0))
     (hi0 : ia[f.block]? = some (some i0)) (b : BlockId) (hs : b ∈ blk.term.kind.succs)
     (hbc : ∀ blk', bd.blocks[b]? = some blk' → blk'.cleanup = false)
@@ -189,9 +191,9 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   have hbl : b < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   refine safe_mono _ s _ _ (goto_post env s f b hinv.top hr) ?_
   rintro _ s' ⟨htop, hh, hk, htl⟩
-  refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, bd.blocks[b], t, t',
+  refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
-    Nat.zero_le _, ?_⟩,
+    Nat.zero_le _, ?_⟩, htys⟩,
     fun l a h => Or.inl ⟨l, h⟩, rfl, rfl⟩, foot_frames f s s' hh hk htl⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk
   exact inv_sub h1 hsub hsub'
@@ -227,7 +229,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
         Foot f s s' := by
-  obtain ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩ := hat
+  obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
   refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
@@ -236,8 +238,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     have hst := hbf.1 f.stmt hk
     have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
       (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
-    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ _ h1 hst)
-      (stmt_foot env tys bd _ _ _ _ _ h1 hst)) (stmt_new env tys bd _ _ _ _ _ h1 hst)
+    have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hst)
+      (stmt_foot env tys bd _ _ _ _ htys _ h1 hst)) (stmt_new env tys bd _ _ _ _ htys _ h1 hst)
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl
@@ -251,8 +253,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       rcases hnew _ h3.top l a h with ⟨l', h'⟩ | h'
       · exact Or.inl ⟨l', h'⟩
       · rw [heap_withTop] at h'; exact Or.inr h'
-    refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, blk, c0, i0, hblk, hc0, hi0,
-      hcl, hpos, ?_⟩, hnc, rfl, rfl⟩, hfoot⟩
+    refine ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
+      hcl, hpos, ?_⟩, htys⟩, hnc, rfl, rfl⟩, hfoot⟩
     rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
     exact h3
   · rename_i hk
@@ -273,7 +275,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
         run_usesOnly _ _ hu, run_usesOnly _ _ hi, ← stmtsOps_all, ← stmtsInit_all]
       exact hinv
     have hga := fun b (hs : b ∈ blk.term.kind.normalSuccs) =>
-      goto_at env tys bd ca ia s f hfrag hb hr blk c0 i0 hblk hc0 hi0 b
+      goto_at env tys bd ca ia s f hfrag hb hr htys blk c0 i0 hblk hc0 hi0 b
         (List.mem_append_left _ hs) (fun blk' h' => by
           obtain ⟨b', hb', hc'⟩ := hbf.2.2 b hs
           rw [h'] at hb'; cases hb'; exact hc') (hinv' b)

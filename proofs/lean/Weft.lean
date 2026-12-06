@@ -25,6 +25,7 @@ import Weft.Safety.Term
 import Weft.Safety.VTy
 import Weft.Safety.Frame
 import Weft.Safety.Inv
+import Weft.Safety.Path
 import Weft.Safety.Rv
 import Weft.Safety.Stmt
 import Weft.Safety.Block

@@ -84,6 +84,7 @@ theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s
 
 /-- A statement of the fragment has the footprint of its frame. -/
 theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
+    (htys : env.tys = tys)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
     Safe (execStmt env bd st) s fun _ s' => Foot f s s' := by
   match st, hst with
@@ -97,7 +98,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
       obtain ⟨a, ha⟩ := hinv.cell l hcl
       obtain ⟨_, old, ho, hflat⟩ := hinv.live l a ha
       have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
-        (plain_of_inv hinv ha) ho hflat (rvKind_safe env hinv rv k hk)
+        (plain_of_inv hinv ha) ho hflat (rvKind_safe env htys hinv rv k hk)
       refine safe_mono _ s _ _ h ?_
       rintro _ _ ⟨r, _, rfl⟩
       exact foot_storeCell f s l a r ha
@@ -128,6 +129,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
 /-- After a statement of the fragment, each cell of the top frame is a cell of the
 frame before it or a new allocation. -/
 theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
+    (htys : env.tys = tys)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
     Safe (execStmt env bd st) s fun _ s' => ∀ g, TopIs s' g → NewCells f g s := by
   match st, hst with
@@ -141,7 +143,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       obtain ⟨a, ha⟩ := hinv.cell l hcl
       obtain ⟨_, old, ho, hflat⟩ := hinv.live l a ha
       have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
-        (plain_of_inv hinv ha) ho hflat (rvKind_safe env hinv rv k hk)
+        (plain_of_inv hinv ha) ho hflat (rvKind_safe env htys hinv rv k hk)
       refine safe_mono _ s _ _ h ?_
       rintro _ _ ⟨r, _, rfl⟩ g hg
       have : g = f := topIs_unique hg hinv.top
