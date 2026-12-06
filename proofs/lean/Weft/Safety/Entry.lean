@@ -1,0 +1,505 @@
+/-
+The entry of a frame (Track M, stage M5): a call of a function item of the fragment
+pushes a frame of the callee at its entry block. The new frame keeps the frame
+invariant with the cells and the values at the entry (`entry_inv`), and only new
+cells are its cells. The caller waits with its pending result (`call_step`).
+-/
+import Weft.Safety.Return
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+theorem run_forIn_st {α β} (xs : List α) (acc : β) (F : α → β → M (ForInStep β))
+    (g : α → β × State → β × State)
+    (hF : ∀ a b s, StateT.run (ExceptT.run (F a b)) s = (.ok (.yield (g a (b, s)).1), (g a (b, s)).2))
+    (s : State) :
+    StateT.run (ExceptT.run (forIn xs acc F)) s =
+      (.ok (xs.foldl (fun p a => g a p) (acc, s)).1, (xs.foldl (fun p a => g a p) (acc, s)).2) := by
+  induction xs generalizing acc s with
+  | nil => rfl
+  | cons a xs ih =>
+    simp only [List.forIn_cons, run_bind, hF, List.foldl_cons]
+    exact ih _ _
+
+/-- One step of the loop that gives each parameter a cell with its argument. -/
+def argStep (x : LocalId × Val) (p : Array (Option Addr) × State) : Array (Option Addr) × State :=
+  if x.1 < p.1.size then (p.1.set! x.1 (some p.2.heap.size), allocState p.2 x.2) else p
+
+/-- A kind of local that `mkFrame` gives no cell and no view. -/
+def plainKind : Option LocalKind → Bool
+  | some .Env | some .ScopeCap | some (.Upvar _) => false
+  | _ => true
+
+/-- The cells and the state after the parameters. -/
+def argCells (cb : Body) (args : List Val) (s : State) : Array (Option Addr) × State :=
+  (cb.params.toList.zip args).foldl (fun p x => argStep x p) (Array.replicate cb.locals.size none, s)
+
+theorem argStep_size (x : LocalId × Val) (p : Array (Option Addr) × State) :
+    (argStep x p).1.size = p.1.size := by
+  unfold argStep; split <;> simp
+
+theorem foldl_argStep_size (xs : List (LocalId × Val)) (p : Array (Option Addr) × State) :
+    (xs.foldl (fun p x => argStep x p) p).1.size = p.1.size := by
+  induction xs generalizing p with
+  | nil => rfl
+  | cons x xs ih => simp only [List.foldl_cons]; rw [ih, argStep_size]
+
+theorem argCells_size (cb : Body) (args : List Val) (s : State) :
+    (argCells cb args s).1.size = cb.locals.size := by
+  simp [argCells, foldl_argStep_size]
+
+theorem run_forIn_yield_mem {β} (s : State) (xs : List Nat) (acc : β)
+    (F : Nat → β → M (ForInStep β))
+    (hF : ∀ l ∈ xs, ∀ b, StateT.run (ExceptT.run (F l b)) s = (.ok (.yield b), s)) :
+    StateT.run (ExceptT.run (forIn xs acc F)) s = (.ok acc, s) := by
+  induction xs generalizing acc with
+  | nil => rfl
+  | cons l xs ih =>
+    simp only [List.forIn_cons, run_bind, hF l (List.mem_cons_self ..)]
+    exact ih _ (fun l hl => hF l (List.mem_cons_of_mem _ hl))
+
+theorem run_mkFrame (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
+    (s : State) (hb : env.prog.bodies[b]? = some cb)
+    (hpar : ∀ l ∈ cb.params.toList, ∃ n, (cb.locals[l]?.map (·.kind)) = some (.Param n))
+    (hlen : cb.params.size = args.length) (hcaps : cb.caps = #[]) (hkont : cb.kont = none)
+    (hloc : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true)
+    (hret : cb.ret < cb.locals.size) (hreg : NoRegion env b) :
+    StateT.run (ExceptT.run (mkFrame env b args henv)) s =
+      (.ok { body := b, block := cb.entry, stmt := 0,
+             cells := (argCells cb args s).1.set! cb.ret (some (argCells cb args s).2.heap.size),
+             henv := henv },
+       allocState (argCells cb args s).2 .moved) := by
+  unfold mkFrame
+  simp only [run_bind, body, hb, run_pure]
+  rw [List.filter_eq_self.mpr (fun l hl => by obtain ⟨n, h⟩ := hpar l hl; simp [h])]
+  simp only [Array.length_toList, hlen, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+  rw [run_bind, run_forIn_st _ _ _ (fun x p => argStep x p) (fun a b s => by
+    unfold argStep; split <;> rfl)]
+  dsimp only
+  rw [foldl_argStep_size, Array.size_replicate]
+  simp only [hret, ↓reduceIte]
+  simp only [run_bind, run_alloc, hcaps, hkont]
+  have he : ∀ (a : Array (Option Addr)) (s' : State), StateT.run (ExceptT.run (forIn (#[] : Array (EffectId × LocalId)) a
+      (fun x (__s : Array (Option Addr)) => (do
+        ub "a body with a capability local gets no capability"
+        pure (ForInStep.yield __s) : M (ForInStep (Array (Option Addr))))))) s' = (.ok a, s') := fun _ _ => rfl
+  rw [he]
+  dsimp only
+  rw [run_forIn_yield_mem]
+  · have hc : List.filterMap (fun r => if (r.body == b) = true then Option.map (fun x => (x, r.value)) r.env_local
+        else none) env.prog.regions.toList = [] := by
+      rw [List.filterMap_eq_nil_iff]
+      intro r hr
+      simp [hreg r hr]
+    simp only [hc, argCells]
+    rfl
+  · intro l hl bs
+    have := hloc l (List.mem_range.mp hl)
+    generalize Option.map (fun x => x.kind) cb.locals[l]? = ok at this ⊢
+    rcases ok with _ | k
+    · rfl
+    · cases k <;> first | rfl | simp [plainKind] at this
+/-- The cells and the state of a new frame while `mkFrame` gives the cells, from
+state `s0`: each cell is a new allocation, with a flat value that keeps `Q`. -/
+structure SlotInv (s0 : State) (n : Nat) (Q : LocalId → Val → Prop)
+    (p : Array (Option Addr) × State) : Prop where
+  size : p.1.size = n
+  hsz : s0.heap.size ≤ p.2.heap.size
+  ksz : p.2.kept.size ≤ p.2.heap.size
+  old : ∀ a : Addr, a < s0.heap.size →
+    p.2.heap[a]? = s0.heap[a]? ∧ p.2.kept.getD a false = s0.kept.getD a false
+  newk : ∀ a : Addr, s0.heap.size ≤ a → p.2.kept.getD a false = false
+  frames : p.2.frames = s0.frames
+  cell : ∀ (l : LocalId) (a : Addr), p.1[l]? = some (some a) → s0.heap.size ≤ a ∧
+    ∃ v, p.2.heap[a]? = some (some v) ∧ Flat v ∧ Q l v
+  distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), p.1[l₁]? = some (some a) →
+    p.1[l₂]? = some (some a) → l₁ = l₂
+
+theorem slotInv_init (s0 : State) (n : Nat) (Q : LocalId → Val → Prop)
+    (hk : s0.kept.size ≤ s0.heap.size) : SlotInv s0 n Q (Array.replicate n none, s0) := by
+  refine ⟨by simp, Nat.le_refl _, hk, fun _ _ => ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_⟩
+  · intro a ha
+    simp only [Array.getD]
+    have : ¬ a < s0.kept.size := Nat.not_lt.mpr (Nat.le_trans hk ha)
+    simp [this]
+  · intro l a h; simp [Array.getElem?_replicate] at h
+  · intro l _ a h; simp [Array.getElem?_replicate] at h
+
+theorem slotInv_step {s0 : State} {n : Nat} {Q : LocalId → Val → Prop}
+    {p : Array (Option Addr) × State} (h : SlotInv s0 n Q p) (l : LocalId) (v : Val)
+    (hl : l < p.1.size) (hf : Flat v) (hq : Q l v) :
+    SlotInv s0 n Q (p.1.set! l (some p.2.heap.size), allocState p.2 v) := by
+  obtain ⟨cs, st⟩ := p
+  dsimp only at hl ⊢
+  have hsz : s0.heap.size ≤ st.heap.size := h.hsz
+  have hks : st.kept.size ≤ st.heap.size := h.ksz
+  have hold : ∀ a : Addr, a < s0.heap.size →
+      st.heap[a]? = s0.heap[a]? ∧ st.kept.getD a false = s0.kept.getD a false := h.old
+  have hnewk : ∀ a : Addr, s0.heap.size ≤ a → st.kept.getD a false = false := h.newk
+  have hcell : ∀ (l : LocalId) (a : Addr), cs[l]? = some (some a) → s0.heap.size ≤ a ∧
+      ∃ v, st.heap[a]? = some (some v) ∧ Flat v ∧ Q l v := h.cell
+  have hN : ∀ (j : LocalId) (b : Addr), cs[j]? = some (some b) → b < st.heap.size := by
+    intro j b hb
+    obtain ⟨-, w, hw, -⟩ := hcell j b hb
+    exact lt_of_getElem? hw
+  refine ⟨by simp [h.size], by simp [allocState]; omega,
+    by simp [allocState]; omega, ?_, ?_, h.frames, ?_, ?_⟩
+  · intro a ha
+    obtain ⟨h1, h2⟩ := hold a ha
+    refine ⟨?_, ?_⟩
+    · simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt (Nat.lt_of_lt_of_le ha hsz), h1]
+    · simp only [allocState]; rw [getD_push_false]; exact h2
+  · intro a ha
+    simp only [allocState]; rw [getD_push_false]; exact hnewk a ha
+  · intro l' a' ha'
+    rw [cells_set _ _ _ _ hl] at ha'
+    simp only [allocState]
+    by_cases he : l = l'
+    · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
+      subst ha' he
+      exact ⟨hsz, v, by simp, hf, hq⟩
+    · simp only [he, ↓reduceIte] at ha'
+      have hlt := hN l' a' ha'
+      obtain ⟨hge, w, hw, hfw, hqw⟩ := hcell l' a' ha'
+      refine ⟨hge, w, ?_, hfw, hqw⟩
+      rw [Array.getElem?_push]; simp [Nat.ne_of_lt hlt, hw]
+  · intro l₁ l₂ a h₁ h₂
+    rw [cells_set _ _ _ _ hl] at h₁ h₂
+    by_cases e1 : l = l₁ <;> by_cases e2 : l = l₂
+    · exact e1 ▸ e2
+    · simp only [e2, ↓reduceIte] at h₂
+      simp only [e1, ↓reduceIte, Option.some.injEq] at h₁
+      have := hN l₂ a h₂; subst h₁; exact absurd this (Nat.lt_irrefl _)
+    · simp only [e1, ↓reduceIte] at h₁
+      simp only [e2, ↓reduceIte, Option.some.injEq] at h₂
+      have := hN l₁ a h₁; subst h₂; exact absurd this (Nat.lt_irrefl _)
+    · simp only [e1, e2, ↓reduceIte] at h₁ h₂
+      exact h.distinct l₁ l₂ a h₁ h₂
+
+theorem slotInv_args {s0 : State} {n : Nat} {Q : LocalId → Val → Prop}
+    (xs : List (LocalId × Val)) (hx : ∀ x ∈ xs, Flat x.2 ∧ Q x.1 x.2)
+    (p : Array (Option Addr) × State) (h : SlotInv s0 n Q p) :
+    SlotInv s0 n Q (xs.foldl (fun p x => argStep x p) p) := by
+  induction xs generalizing p with
+  | nil => exact h
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    refine ih (fun y hy => hx y (List.mem_cons_of_mem _ hy)) _ ?_
+    unfold argStep
+    split
+    · obtain ⟨hf, hq⟩ := hx x (List.mem_cons_self ..)
+      exact slotInv_step h x.1 x.2 (by assumption) hf hq
+    · exact h
+
+/-- After the loop, each local of `xs` in range has a cell. -/
+theorem args_cell (xs : List (LocalId × Val)) (p : Array (Option Addr) × State)
+    (l : LocalId) (hl : l < p.1.size) (hin : (∃ v, (l, v) ∈ xs) ∨ ∃ a, p.1[l]? = some (some a)) :
+    ∃ a, (xs.foldl (fun p x => argStep x p) p).1[l]? = some (some a) := by
+  induction xs generalizing p with
+  | nil =>
+    rcases hin with ⟨v, hv⟩ | h
+    · cases hv
+    · exact h
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    refine ih _ (by rw [argStep_size]; exact hl) ?_
+    rcases hin with ⟨v, hv⟩ | ⟨a, ha⟩
+    · rcases List.mem_cons.mp hv with e | hv
+      · right
+        subst e
+        unfold argStep
+        simp only [hl, ↓reduceIte]
+        rw [cells_set _ _ _ _ hl]; simp
+      · exact Or.inl ⟨v, hv⟩
+    · right
+      unfold argStep
+      split
+      · rename_i hx
+        rw [cells_set _ _ _ _ hx]
+        split
+        · exact ⟨_, rfl⟩
+        · exact ⟨a, ha⟩
+      · exact ⟨a, ha⟩
+
+theorem has_foldl_set (xs : List LocalId) (u : Cells) (j : LocalId)
+    (h : (xs.foldl (fun s l => s.setIfInBounds l true) u).has j = true) : j ∈ xs ∨ u.has j = true := by
+  induction xs generalizing u with
+  | nil => exact Or.inr h
+  | cons x xs ih =>
+    rcases ih _ h with h | h
+    · exact Or.inl (List.mem_cons_of_mem _ h)
+    · simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds] at h
+      split at h
+      · rename_i e; exact Or.inl (e ▸ List.mem_cons_self ..)
+      · exact Or.inr (by simp only [Cells.has, Array.getD_eq_getD_getElem?]; exact h)
+
+/-- The conditions on a body that the fragment calls: `mkFrame` gives a cell to
+each parameter and to the result, and to no other local. -/
+structure EntryOk (env : Env) (b : BodyId) (cb : Body) : Prop where
+  body : env.prog.bodies[b]? = some cb
+  par : ∀ l ∈ cb.params.toList, ∃ n, (cb.locals[l]?.map (·.kind)) = some (.Param n)
+  caps : cb.caps = #[]
+  kont : cb.kont = none
+  plain : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true
+  foreign : ∀ l, cb.foreign l = false
+  ret : cb.ret < cb.locals.size
+  reg : NoRegion env b
+  /-- The entry block is not a cleanup block. -/
+  entry : ∀ blk, cb.blocks[cb.entry]? = some blk → blk.cleanup = false
+
+theorem entry_has (env : Env) (b : BodyId) (cb : Body) (he : EntryOk env b cb) (j : LocalId)
+    (h : cb.entryCells.has j = true) : j ∈ cb.params.toList ∨ j = cb.ret := by
+  unfold Body.entryCells at h
+  rcases has_foldl_set _ _ _ h with h | h
+  · simp only [Body.entryLocals, he.caps, he.kont] at h
+    simpa [he.foreign] using h
+  · simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at h
+    split at h <;> simp at h
+
+theorem entryInit_has (cb : Body) (j : LocalId) (h : cb.entryInit.has j = true) :
+    j ≠ cb.ret ∧ cb.entryCells.has j = true := by
+  simp only [Body.entryInit, Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds] at h
+  by_cases e : cb.ret = j
+  · subst e; exfalso; revert h; split
+    · split <;> simp
+    · rename_i h; exact absurd rfl h
+  · simp only [e, ↓reduceIte] at h
+    exact ⟨fun h' => e h'.symm, by simp only [Cells.has, Array.getD_eq_getD_getElem?]; exact h⟩
+
+/-- The frame that a call of body `b` pushes, from the cells and the state after
+the parameters. -/
+def entryFrame (b : BodyId) (cb : Body) (henv : HEnv) (P : Array (Option Addr) × State) : Frame :=
+  { body := b, block := cb.entry, stmt := 0,
+    cells := P.1.set! cb.ret (some P.2.heap.size), henv := henv }
+
+/-- The state after a call of body `b` from the top frame `f`. -/
+def callState (b : BodyId) (cb : Body) (f : Frame) (dest : Place) (next : Option BlockId)
+    (vs : List Val) (s : State) : State :=
+  let P := argCells cb vs (withTop s { f with pending := some ⟨dest, next⟩ })
+  let s2 := allocState P.2 .moved
+  { s2 with frames := .code (entryFrame b cb f.henv P) :: s2.frames }
+
+theorem run_mkFrame' (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
+    (s : State) (he : EntryOk env b cb) (hlen : cb.params.size = args.length) :
+    StateT.run (ExceptT.run (mkFrame env b args henv)) s =
+      (.ok (entryFrame b cb henv (argCells cb args s)), allocState (argCells cb args s).2 .moved) :=
+  run_mkFrame env b cb args henv s he.body he.par hlen he.caps he.kont he.plain he.ret he.reg
+
+theorem frames_argCells (cb : Body) (args : List Val) (s : State) :
+    (argCells cb args s).2.frames = s.frames := by
+  have : ∀ (xs : List (LocalId × Val)) (p : Array (Option Addr) × State),
+      (xs.foldl (fun p x => argStep x p) p).2.frames = p.2.frames := by
+    intro xs
+    induction xs with
+    | nil => intro p; rfl
+    | cons x xs ih =>
+      intro p
+      simp only [List.foldl_cons]; rw [ih]
+      unfold argStep; split <;> rfl
+  exact this _ _
+
+theorem run_callFn (env : Env) (fn : FnId) (d : FnDecl) (b : BodyId) (cb : Body) (vs : List Val)
+    (dest : Place) (next : Option BlockId) (s : State) (f : Frame) (ht : TopIs s f)
+    (hd : env.prog.fns[fn]? = some d) (hdb : d.body = some b) (he : EntryOk env b cb)
+    (hlen : cb.params.size = vs.length) :
+    StateT.run (ExceptT.run (callFn env fn vs dest next)) s =
+      (.ok (), callState b cb f dest next vs s) := by
+  obtain ⟨fs, hfs⟩ := ht
+  have ht1 : TopIs (withTop s { f with pending := some ⟨dest, next⟩ })
+      { f with pending := some ⟨dest, next⟩ } := topIs_withTop s f _ ⟨fs, hfs⟩
+  unfold callFn await pushCode enterBlock enterAt
+  simp only [run_bind, hd, hdb, run_top s f ⟨fs, hfs⟩, run_setTop s f _ ⟨fs, hfs⟩]
+  rw [run_top _ _ ht1]
+  dsimp only
+  rw [run_mkFrame' env b cb vs _ _ he hlen]
+  dsimp only
+  simp only [push, run_modify]
+  rw [run_top _ (entryFrame b cb f.henv _) ⟨_, rfl⟩]
+  dsimp only
+  rw [find_region_none env (entryFrame b cb f.henv _) _ he.reg]
+  simp only [run_pure]
+  rw [run_setTop _ (entryFrame b cb f.henv _) _ ⟨_, rfl⟩]
+  rfl
+
+theorem has_lt {u : Cells} {l : LocalId} (h : u.has l = true) : l < u.size := by
+  simp only [Cells.has, Array.getD_eq_getD_getElem?] at h
+  rcases Nat.lt_or_ge l u.size with h' | h'
+  · exact h'
+  · rw [Array.getElem?_eq_none h'] at h; simp at h
+
+theorem size_foldl_set (xs : List LocalId) (u : Cells) :
+    (xs.foldl (fun s l => s.setIfInBounds l true) u).size = u.size := by
+  induction xs generalizing u with
+  | nil => rfl
+  | cons x xs ih => simp only [List.foldl_cons]; rw [ih]; simp
+
+theorem size_entryCells (cb : Body) : cb.entryCells.size = cb.locals.size := by
+  simp [Body.entryCells, size_foldl_set]
+
+theorem size_entryInit (cb : Body) : cb.entryInit.size = cb.locals.size := by
+  simp [Body.entryInit, size_entryCells]
+
+theorem mem_zip_of_mem {α β} (xs : List α) (ys : List β) (h : xs.length = ys.length) (x : α)
+    (hx : x ∈ xs) : ∃ y, (x, y) ∈ xs.zip ys := by
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
+  refine ⟨ys[j]'(h ▸ hj), ?_⟩
+  have : (xs.zip ys)[j]'(by rw [List.length_zip]; omega) = (xs[j], ys[j]'(h ▸ hj)) := List.getElem_zip
+  rw [← this]
+  exact List.getElem_mem _
+
+/-- The value condition of a cell of a new frame: the result, or a local with a
+value of its kind. -/
+def ArgQ (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
+  l = cb.ret ∨ ∃ k, kindOf tys cb l = some k ∧ ValOk k v
+
+/-- The new frame of a call of a body of the fragment keeps the frame invariant with
+the cells and the values at the entry, and only new cells are its cells. -/
+theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (dest : Place)
+    (next : Option BlockId) (vs : List Val) (s : State) (fs : List SFrame)
+    (hfs : s.frames = .code f :: fs) (he : EntryOk env b cb)
+    (hks : s.kept.size ≤ s.heap.size) (hlen : cb.params.size = vs.length)
+    (hty : ∀ x ∈ cb.params.toList.zip vs, ∃ k, kindOf tys cb x.1 = some k ∧ ValOk k x.2) :
+    let s1 := withTop s { f with pending := some ⟨dest, next⟩ }
+    let G := entryFrame b cb f.henv (argCells cb vs s1)
+    let S := callState b cb f dest next vs s
+    FrameInv tys cb S G cb.entryCells cb.entryInit ∧
+    S.frames = .code G :: .code { f with pending := some ⟨dest, next⟩ } :: fs ∧
+    s.heap.size ≤ S.heap.size ∧
+    (∀ a : Addr, a < s.heap.size → S.heap[a]? = s.heap[a]? ∧ S.kept.getD a false = s.kept.getD a false) ∧
+    (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a) := by
+  intro s1 G S
+  have hh1 : s1.heap = s.heap := heap_withTop _ _
+  have hk1 : s1.kept = s.kept := kept_withTop _ _
+  have hP := slotInv_args (s0 := s1) (n := cb.locals.size) (Q := ArgQ tys cb) _
+    (fun x hx => by
+      obtain ⟨k, hk, hv⟩ := hty x hx
+      exact ⟨Or.inl (scalar_of_valOk hv), Or.inr ⟨k, hk, hv⟩⟩) _
+    (slotInv_init s1 _ _ (by rw [hh1, hk1]; exact hks))
+  have hsz : (argCells cb vs s1).1.size = cb.locals.size := argCells_size cb vs s1
+  have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
+    (Or.inr rfl) (Or.inl rfl)
+  have hSh : S.heap = (allocState (argCells cb vs s1).2 .moved).heap := rfl
+  have hSk : S.kept = (allocState (argCells cb vs s1).2 .moved).kept := rfl
+  have hGc : G.cells = (argCells cb vs s1).1.set! cb.ret (some (argCells cb vs s1).2.heap.size) := rfl
+  have hcell : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s1.heap.size ≤ a ∧
+      ∃ v, S.heap[a]? = some (some v) ∧ Flat v ∧ ArgQ tys cb l v := by
+    intro l a h; rw [hGc] at h; rw [hSh]; exact hP2.cell l a h
+  have hfr : S.frames = .code G :: .code { f with pending := some ⟨dest, next⟩ } :: fs := by
+    show SFrame.code G :: (allocState (argCells cb vs s1).2 .moved).frames = _
+    simp only [allocState]
+    rw [frames_argCells]
+    simp [s1, withTop, hfs]
+  -- Each local with a cell at the entry has a cell.
+  have hhas : ∀ l, cb.entryCells.has l = true → ∃ a, G.cells[l]? = some (some a) := by
+    intro l hl
+    have hlt : l < cb.locals.size := size_entryCells cb ▸ has_lt hl
+    rw [hGc, cells_set _ _ _ _ (by rw [hsz]; exact he.ret)]
+    by_cases e : cb.ret = l
+    · simp [e]
+    · simp only [e, ↓reduceIte]
+      rcases entry_has env b cb he l hl with hp | hp
+      · obtain ⟨v, hv⟩ := mem_zip_of_mem _ _ (by simpa using hlen) l hp
+        exact args_cell _ _ l (by simpa using hlt) (Or.inl ⟨v, hv⟩)
+      · exact absurd hp.symm e
+  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
+  · intro l a h
+    obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
+    refine ⟨?_, v, hv, hf⟩
+    rw [hSk]
+    have := hP2.newk a hge
+    exact this
+  · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
+  · intro l hl
+    obtain ⟨hne, hc⟩ := entryInit_has cb l hl
+    obtain ⟨a, ha⟩ := hhas l hc
+    obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
+    rcases hq with hq | ⟨k, hk, hvk⟩
+    · exact absurd hq hne
+    · exact ⟨a, v, k, ha, hv, hk, hvk⟩
+  · rw [hSk, hSh]; exact hP2.ksz
+  · rw [hGc, size_entryInit]; simp [hsz]
+  · rw [size_entryCells, size_entryInit]
+  · rw [hSh]; have := hP2.hsz; rw [hh1] at this; exact this
+  · intro a ha
+    rw [hSh, hSk]
+    have := hP2.old a (hh1 ▸ ha)
+    rw [hh1, hk1] at this
+    exact this
+  · intro l a h; have := (hcell l a h).1; rw [hh1] at this; exact this
+/-- The arguments of a call of the fragment: each has the kind of its parameter. -/
+def ArgsTyped (tys : Tys) (bd cb : Body) (i : Cells) : List Operand → List LocalId → Prop
+  | [], [] => True
+  | o :: os, l :: ls =>
+    (∃ k, opKind tys bd i o = some k ∧ kindOf tys cb l = some k) ∧ ArgsTyped tys bd cb i os ls
+  | _, _ => False
+
+theorem mapM_read {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (os : List Operand) (ls : List LocalId)
+    (hty : ArgsTyped tys bd cb i os ls) :
+    Safe (os.mapM readOperand) s fun vs s' => s' = s ∧ ls.length = vs.length ∧
+      ∀ x ∈ ls.zip vs, ∃ k, kindOf tys cb x.1 = some k ∧ ValOk k x.2 := by
+  induction os generalizing ls with
+  | nil =>
+    cases ls with
+    | nil => exact safe_pure _ _ _ ⟨rfl, rfl, fun x hx => by cases hx⟩
+    | cons => exact hty.elim
+  | cons o os ih =>
+    cases ls with
+    | nil => exact hty.elim
+    | cons l ls =>
+    obtain ⟨⟨k, hk, hl⟩, hty⟩ := hty
+    rw [List.mapM_cons]
+    refine safe_bind _ _ s _ _ (opKind_safe hinv o k hk) ?_
+    rintro v s1 ⟨hs1, hv⟩
+    rw [hs1]
+    refine safe_bind _ _ s _ _ (ih ls hty) ?_
+    rintro vs s2 ⟨hs2, hlen, hall⟩
+    rw [hs2]
+    refine safe_pure _ _ _ ⟨rfl, by simp [hlen], ?_⟩
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨k, hl, hv⟩
+    · exact hall x hx
+
+/-- A step at a call of a function item of the fragment pushes a frame of the callee
+at its entry with the frame invariant. The caller waits with the cells it had. -/
+theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
+    (f : Frame) (hat : At env tys bd ca ia s f) (blk : Block) (c0 i0 : Cells)
+    (hblk : bd.blocks[f.block]? = some blk) (hc0 : ca[f.block]? = some (some c0))
+    (hi0 : ia[f.block]? = some (some i0)) (hend : f.stmt = blk.stmts.size)
+    (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs)
+    (n : BlockId) (u : Option BlockId)
+    (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps (some n) u)
+    (d : FnDecl) (b : BodyId) (cb : Body) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = some b) (he : EntryOk env b cb)
+    (hty : ArgsTyped tys bd cb (i0.run (stmtsInit blk blk.stmts.size)) args.toList cb.params.toList) :
+    Safe (step env) s fun _ s' => ∃ vs fs, s.frames = .code f :: fs ∧
+      s' = callState b cb f dest (some n) vs s ∧
+      FrameInv tys cb s' (entryFrame b cb f.henv
+        (argCells cb vs (withTop s { f with pending := some ⟨dest, some n⟩ }))) cb.entryCells cb.entryInit ∧
+      s'.frames = .code (entryFrame b cb f.henv
+        (argCells cb vs (withTop s { f with pending := some ⟨dest, some n⟩ }))) ::
+        .code { f with pending := some ⟨dest, some n⟩ } :: fs ∧
+      s.heap.size ≤ s'.heap.size ∧
+      (∀ a : Addr, a < s.heap.size → s'.heap[a]? = s.heap[a]? ∧ s'.kept.getD a false = s.kept.getD a false) ∧
+      (∀ (l : LocalId) (a : Addr), (entryFrame b cb f.henv
+        (argCells cb vs (withTop s { f with pending := some ⟨dest, some n⟩ }))).cells[l]? = some (some a) →
+        s.heap.size ≤ a) := by
+  obtain ⟨hb, hr, blk', c0', i0', hblk', hc0', hi0', -, hle, hinv⟩ := hat
+  rw [hblk] at hblk'; cases hblk'
+  rw [hc0] at hc0'; cases hc0'
+  rw [hi0] at hi0'; cases hi0'
+  rw [hend] at hinv
+  obtain ⟨fs, hfr⟩ := hinv.top
+  refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
+  simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
+  show Safe (args.toList.mapM readOperand >>= fun vs => callFn env fn vs dest (some n)) s _
+  refine safe_bind _ _ s _ _ (mapM_read hinv _ _ hty) ?_
+  rintro vs s1 ⟨rfl, hlen, hall⟩
+  unfold Safe
+  rw [run_callFn env fn d b cb vs dest (some n) s1 f ⟨fs, hfr⟩ hd hdb he (by simpa using hlen)]
+  dsimp only
+  obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f dest (some n) vs s1 fs hfr he hinv.ksz
+    (by simpa using hlen) hall
+  exact ⟨vs, fs, hfr, rfl, h1, h2, h3, h4, h5⟩
+end Weft.Safety

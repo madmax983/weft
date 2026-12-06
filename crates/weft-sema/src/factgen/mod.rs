@@ -48,6 +48,7 @@ pub mod decls;
 pub mod eff_embed;
 pub mod embed;
 mod flows;
+pub mod frame;
 pub mod frames;
 pub mod generic;
 pub mod gret;
@@ -4401,6 +4402,7 @@ fn emit_blocks(
                 None => continue,
             },
         };
+        frame::note_reached(bid, block);
         // A cleanup block: each copy that the node table made.
         let copies = if blk.cleanup {
             table.copies(bid, block)

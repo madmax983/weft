@@ -1,0 +1,192 @@
+/-
+The footprint of a step of the scalar fragment (Track M, stage M5 part 2).
+
+`Foot f s s'`: from `s` to `s'` the heap only grows, and each cell below the old
+heap size that is not a cell of frame `f` keeps its value and its `kept` flag. A
+statement of the fragment has this footprint (`stmt_foot`), and so has a step (`step_at`), so the cells of
+the other frames on the stack do not change.
+-/
+import Weft.Safety.Stmt
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The footprint of frame `f` from `s` to `s'`. -/
+def Foot (f : Frame) (s s' : State) : Prop :=
+  s.heap.size ≤ s'.heap.size ∧
+  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) →
+    s'.heap[b]? = s.heap[b]? ∧ s'.kept.getD b false = s.kept.getD b false) ∧
+  s'.frames.tail = s.frames.tail
+
+/-- The new cells of frame `g` after a step of frame `f` from `s`: each is a cell of
+`f`, or a new allocation (at or above the old heap size). -/
+def NewCells (f g : Frame) (s : State) : Prop :=
+  ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) →
+    (∃ l' : LocalId, f.cells[l']? = some (some a)) ∨ s.heap.size ≤ a
+
+theorem topIs_unique {s : State} {f g : Frame} (hf : TopIs s f) (hg : TopIs s g) : f = g := by
+  obtain ⟨fs, h1⟩ := hf
+  obtain ⟨gs, h2⟩ := hg
+  rw [h1] at h2
+  cases h2; rfl
+
+theorem tail_withTop (s : State) (g : Frame) : (withTop s g).frames.tail = s.frames.tail := by
+  unfold withTop; split
+  · rename_i fs h; simp [h]
+  · rfl
+
+theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
+    (hp : Safe m s P) (hq : Safe m s Q) : Safe m s fun a s' => P a s' ∧ Q a s' := by
+  unfold Safe at *
+  split at hp <;> simp_all
+
+theorem foot_refl (f : Frame) (s : State) : Foot f s s :=
+  ⟨Nat.le_refl _, fun _ _ _ => ⟨rfl, rfl⟩, rfl⟩
+
+theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
+    (ha : f.cells[l]? = some (some a)) : Foot f s (storeCell s a x) := by
+  refine ⟨by simp [storeCell], fun b _ hb => ⟨?_, rfl⟩, rfl⟩
+  have hne : a ≠ b := fun h => hb l (h ▸ ha)
+  simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+  simp [hne]
+
+theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
+    (ha : f.cells[l]? = some (some a)) : Foot f s (freeState s a) := by
+  refine ⟨by simp [freeState], fun b _ hb => ⟨?_, rfl⟩, rfl⟩
+  have hne : a ≠ b := fun h => hb l (h ▸ ha)
+  simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+  simp [hne]
+
+theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f s (allocState s v) := by
+  refine ⟨by simp [allocState], fun b hb _ => ⟨?_, ?_⟩, rfl⟩
+  · simp only [allocState]
+    rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb]
+  · simp only [allocState]; exact getD_push_false _ _
+
+/-- A change of the frames only keeps the footprint. -/
+theorem foot_frames (f : Frame) (s s' : State) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
+    (ht : s'.frames.tail = s.frames.tail) : Foot f s s' := by
+  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ => ⟨by rw [hh], by rw [hk]⟩, ht⟩
+
+theorem foot_withTop (f g : Frame) (s s' : State) (h : Foot f s s') :
+    Foot f s (withTop s' g) := by
+  refine ⟨by rw [heap_withTop]; exact h.1, fun b hb hn => ?_, by rw [tail_withTop]; exact h.2.2⟩
+  rw [heap_withTop, kept_withTop]; exact h.2.1 b hb hn
+
+/-- A footprint from a state with the same heap, of a frame with the same cells. -/
+theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s1.kept = s.kept)
+    (ht : s1.frames.tail = s.frames.tail) (hc : g.cells = f.cells) (h : Foot g s1 s') :
+    Foot f s s' := by
+  refine ⟨hh ▸ h.1, fun b hb hn => ?_, by rw [h.2.2, ht]⟩
+  have := h.2.1 b (hh ▸ hb) (hc ▸ hn)
+  rw [hh, hk] at this; exact this
+
+/-- A statement of the fragment has the footprint of its frame. -/
+theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
+    (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
+    Safe (execStmt env bd st) s fun _ s' => Foot f s s' := by
+  match st, hst with
+  | .Assign ⟨l, proj⟩ rv, hst =>
+    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
+    obtain ⟨⟨⟨hp, hcl⟩, _⟩, hm⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    split at hm
+    · rename_i k k' hk hk'
+      obtain ⟨a, ha⟩ := hinv.cell l hcl
+      obtain ⟨_, old, ho, hflat⟩ := hinv.live l a ha
+      have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
+        (plain_of_inv hinv ha) ho hflat (rvKind_safe env hinv rv k hk)
+      refine safe_mono _ s _ _ h ?_
+      rintro _ _ ⟨r, _, rfl⟩
+      exact foot_storeCell f s l a r ha
+    · cases hm
+  | .Live l, hst =>
+    simp only [stmtFrag, decide_eq_true_eq] at hst
+    have hl : l < f.cells.size := hinv.fsz ▸ hst
+    unfold Safe
+    rw [run_live env bd s f l hinv.top hl]
+    exact foot_withTop f _ s _ (foot_alloc f s _)
+  | .Dead l, hst =>
+    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
+    obtain ⟨⟨hfor, hcl⟩, _⟩ := hst
+    obtain ⟨a, ha⟩ := hinv.cell l hcl
+    obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
+    unfold Safe
+    rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hf]
+    exact foot_withTop f _ s _ (foot_free f s l a ha)
+  | .Drop _, hst => cases hst
+  | .Consume _, hst => cases hst
+  | .Uninit _, hst => cases hst
+  | .Bounds _ _, hst => cases hst
+  | .Mention _, hst => cases hst
+  | .Print _, hst => cases hst
+  | .UnwindValue _ _, hst => cases hst
+  | .UnwindKont _, hst => cases hst
+
+/-- After a statement of the fragment, each cell of the top frame is a cell of the
+frame before it or a new allocation. -/
+theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
+    (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
+    Safe (execStmt env bd st) s fun _ s' => ∀ g, TopIs s' g → NewCells f g s := by
+  match st, hst with
+  | .Assign ⟨l, proj⟩ rv, hst =>
+    simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
+    obtain ⟨⟨⟨hp, hcl⟩, _⟩, hm⟩ := hst
+    have hp' : proj = #[] := by simpa using hp
+    subst hp'
+    split at hm
+    · rename_i k k' hk hk'
+      obtain ⟨a, ha⟩ := hinv.cell l hcl
+      obtain ⟨_, old, ho, hflat⟩ := hinv.live l a ha
+      have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
+        (plain_of_inv hinv ha) ho hflat (rvKind_safe env hinv rv k hk)
+      refine safe_mono _ s _ _ h ?_
+      rintro _ _ ⟨r, _, rfl⟩ g hg
+      have : g = f := topIs_unique hg hinv.top
+      subst this
+      exact fun l' a' h' => Or.inl ⟨l', h'⟩
+    · cases hm
+  | .Live l, hst =>
+    simp only [stmtFrag, decide_eq_true_eq] at hst
+    have hl : l < f.cells.size := hinv.fsz ▸ hst
+    unfold Safe
+    rw [run_live env bd s f l hinv.top hl]
+    intro g hg
+    have := topIs_unique hg (topIs_withTop _ f _ (topIs_alloc s f _ hinv.top))
+    subst this
+    intro l' a' h'
+    rw [cells_set _ _ _ _ hl] at h'
+    by_cases he : l = l'
+    · simp only [he, ↓reduceIte, Option.some.injEq] at h'
+      exact Or.inr (h' ▸ Nat.le_refl _)
+    · simp only [he, ↓reduceIte] at h'
+      exact Or.inl ⟨l', h'⟩
+  | .Dead l, hst =>
+    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
+    obtain ⟨⟨hfor, hcl⟩, _⟩ := hst
+    obtain ⟨a, ha⟩ := hinv.cell l hcl
+    obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
+    have hl : l < f.cells.size := lt_of_getElem? ha
+    unfold Safe
+    rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hf]
+    intro g hg
+    have := topIs_unique hg (topIs_withTop _ f _ (topIs_free s f a hinv.top))
+    subst this
+    intro l' a' h'
+    rw [cells_set _ _ _ _ hl] at h'
+    by_cases he : l = l'
+    · simp [he] at h'
+    · simp only [he, ↓reduceIte] at h'
+      exact Or.inl ⟨l', h'⟩
+  | .Drop _, hst => cases hst
+  | .Consume _, hst => cases hst
+  | .Uninit _, hst => cases hst
+  | .Bounds _ _, hst => cases hst
+  | .Mention _, hst => cases hst
+  | .Print _, hst => cases hst
+  | .UnwindValue _ _, hst => cases hst
+  | .UnwindKont _, hst => cases hst
+
+end Weft.Safety

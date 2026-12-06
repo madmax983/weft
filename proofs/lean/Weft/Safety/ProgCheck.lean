@@ -1,0 +1,189 @@
+/-
+The check of the program fragment (Track M, stage M5): `progFragB` decides that a
+set of bodies is closed under the calls of the fragment, with the annotations of
+the two analyses. `progFragB_sound` gives `ProgFrag`, so `stack_step` holds for the
+stacks of these bodies.
+-/
+import Weft.Safety.Stack
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+/-- The annotations of body `b`: the cell analysis and the init analysis. -/
+def anno (env : Env) (b : BodyId) : CellAnn × CellAnn :=
+  match env.prog.bodies[b]? with
+  | some bd => (cellFix bd, initFix bd)
+  | none => (#[], #[])
+
+/-- `NoRegion` as a check. -/
+def noRegionB (env : Env) (b : BodyId) : Bool := env.prog.regions.toList.all (·.body != b)
+
+theorem noRegionB_sound (env : Env) (b : BodyId) (h : noRegionB env b = true) : NoRegion env b := by
+  intro r hr
+  have := List.all_eq_true.mp h r hr
+  simpa using this
+
+/-- `EntryOk` as a check, for the body `cb` of `b`. -/
+def entryOkB (env : Env) (b : BodyId) (cb : Body) : Bool :=
+  cb.params.toList.all (fun l => match cb.locals[l]?.map (·.kind) with
+    | some (LocalKind.Param _) => true
+    | _ => false) &&
+  cb.caps.isEmpty && cb.kont.isNone &&
+  (List.range cb.locals.size).all (fun l =>
+    plainKind (cb.locals[l]?.map (·.kind)) && !cb.foreign l) &&
+  decide (cb.ret < cb.locals.size) && noRegionB env b &&
+  (match cb.blocks[cb.entry]? with
+    | some blk => !blk.cleanup
+    | none => true)
+
+theorem entryOkB_sound (env : Env) (b : BodyId) (cb : Body) (hb : env.prog.bodies[b]? = some cb)
+    (h : entryOkB env b cb = true) : EntryOk env b cb := by
+  simp only [entryOkB, Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨hp, hc⟩, hk⟩, hl⟩, hr⟩, hreg⟩, hen⟩ := h
+  refine ⟨hb, ?_, ?_, ?_, ?_, ?_, hr, noRegionB_sound env b hreg, ?_⟩
+  · intro l hl'
+    have := hp l hl'
+    revert this
+    generalize cb.locals[l]?.map (·.kind) = ok
+    rcases ok with _ | k
+    · simp
+    · cases k <;> simp
+  · simpa using hc
+  · simpa using hk
+  · intro l hl'
+    exact (hl l hl').1
+  · intro l
+    by_cases hlt : l < cb.locals.size
+    · simpa using (hl l hlt).2
+    · simp only [Body.foreign, Body.localKind?]
+      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
+      rfl
+  · intro blk hblk
+    rw [hblk] at hen
+    simpa using hen
+
+/-- `ArgsTyped` as a check. -/
+def argsTypedB (tys : Tys) (bd cb : Body) (i : Cells) : List Operand → List LocalId → Bool
+  | [], [] => true
+  | o :: os, l :: ls =>
+    (match opKind tys bd i o, kindOf tys cb l with
+      | some k, some k' => k == k'
+      | _, _ => false) && argsTypedB tys bd cb i os ls
+  | _, _ => false
+
+theorem argsTypedB_sound (tys : Tys) (bd cb : Body) (i : Cells) (os : List Operand)
+    (ls : List LocalId) (h : argsTypedB tys bd cb i os ls = true) : ArgsTyped tys bd cb i os ls := by
+  induction os generalizing ls with
+  | nil => cases ls with
+    | nil => trivial
+    | cons => simp [argsTypedB] at h
+  | cons o os ih => cases ls with
+    | nil => simp [argsTypedB] at h
+    | cons l ls =>
+      simp only [argsTypedB, Bool.and_eq_true] at h
+      refine ⟨?_, ih ls h.2⟩
+      have h1 := h.1
+      revert h1
+      generalize opKind tys bd i o = a
+      generalize kindOf tys cb l = b
+      rcases a with _ | a <;> rcases b with _ | b <;> simp
+      exact fun e => e.symm
+
+/-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
+with arguments of the parameter kinds, and its result goes to a whole local of the
+kind of the result. -/
+def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
+    TermKind → Bool
+  | .Call (.Fn fn _) args dest _ n _ =>
+    match env.prog.fns[fn]? with
+    | some d => match d.body with
+      | some cb_id => match env.prog.bodies[cb_id]? with
+        | some cb =>
+          n.isSome && decide (dest.proj = #[]) && bs.contains cb_id && entryOkB env cb_id cb &&
+            argsTypedB tys bd cb i args.toList cb.params.toList &&
+            (match kindOf tys cb cb.ret with
+              | some kr => kindOf tys bd dest.local == some kr
+              | none => false)
+        | none => false
+      | none => false
+    | none => false
+  | _ => true
+
+theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
+    (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs)
+    (n u : Option BlockId)
+    (h : callB env tys bs bd i (.Call (.Fn fn ty) args dest caps n u) = true) :
+    ∃ d cb_id cb nn kr, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+      d.body = some cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
+      ArgsTyped tys bd cb i args.toList cb.params.toList ∧
+      kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr := by
+  simp only [callB] at h
+  split at h
+  · rename_i d hd
+    split at h
+    · rename_i cb_id hdb
+      split at h
+      · rename_i cb hcb
+        split at h
+        · rename_i kr hkr
+          simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem, beq_iff_eq,
+            Option.isSome_iff_exists] at h
+          obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩ := h
+          exact ⟨d, cb_id, cb, nn, kr, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
+            argsTypedB_sound tys bd cb _ _ _ ha, hkr, hd'⟩
+        · simp at h
+      · simp at h
+    · simp at h
+  · simp at h
+
+/-- The check of body `b` in the set of bodies `bs`. -/
+def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
+  match env.prog.bodies[b]? with
+    | none => false
+    | some bd =>
+      fragB tys bd (cellFix bd) (initFix bd) && noRegionB env b &&
+      (List.range bd.blocks.size).all fun k =>
+        match bd.blocks[k]?, (cellFix bd)[k]?, (initFix bd)[k]? with
+        | some blk, some (some _), some (some i0) =>
+          callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
+        | _, _, _ => true
+
+/-- The check of the program fragment for the set of bodies `bs`. -/
+def progFragB (env : Env) (tys : Tys) (bs : List BodyId) : Bool := bs.all (bodyProgB env tys bs)
+
+theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
+    (h : progFragB env tys bs = true) : ProgFrag env tys (· ∈ bs) (anno env) := by
+  have hb : ∀ b ∈ bs, ∃ bd, env.prog.bodies[b]? = some bd ∧
+      fragB tys bd (cellFix bd) (initFix bd) = true ∧ noRegionB env b = true ∧
+      (List.range bd.blocks.size).all (fun k =>
+        match bd.blocks[k]?, (cellFix bd)[k]?, (initFix bd)[k]? with
+        | some blk, some (some _), some (some i0) =>
+          callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind
+        | _, _, _ => true) = true := by
+    intro b hb
+    have := List.all_eq_true.mp h b hb
+    unfold bodyProgB at this
+    revert this
+    cases hbd : env.prog.bodies[b]? with
+    | none => simp
+    | some bd =>
+      intro this
+      simp only [Bool.and_eq_true] at this
+      exact ⟨bd, rfl, this.1.1, this.1.2, this.2⟩
+  refine ⟨?_, ?_⟩
+  · intro b hB
+    obtain ⟨bd, hbd, hf, hr, -⟩ := hb b hB
+    refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
+    simp only [anno, hbd]
+    exact fragB_sound tys bd _ _ hf
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
+    obtain ⟨bd', hbd', -, -, hcall⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    simp only [anno, hbd] at hc0 hi0
+    have hkl : k < bd.blocks.size := lt_of_getElem? hblk
+    have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
+    simp only [hblk, hc0, hi0, hk] at this
+    exact callB_sound env tys bs bd _ fn ty args dest caps n u this
+
+end Weft.Safety
