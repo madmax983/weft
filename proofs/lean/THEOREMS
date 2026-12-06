@@ -38,3 +38,6 @@ Weft.Safety.run_evalPlace_local
 Weft.Safety.run_readOperand_copy
 Weft.Safety.evalRvalue_binary_safe
 Weft.Safety.execStmt_assign_binary_safe
+Weft.Safety.execStmt_assign_scalar
+Weft.Safety.evalRvalue_use_copy_scalar
+Weft.Safety.evalRvalue_unary_scalar

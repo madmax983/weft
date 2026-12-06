@@ -184,3 +184,72 @@ theorem execStmt_assign_binary_safe (env : Env) (bd : Body) (s : State) (f : Fra
   exact ⟨v, hv, rfl⟩
 
 end Weft.Safety
+
+namespace Weft.Safety
+open Weft.Sem Weft.IR
+
+/-- The assignment of a scalar rvalue to a whole plain local that holds a scalar: no
+UB, and the cell of the local gets a scalar. The rvalue must be safe, keep the state
+and give a scalar. -/
+theorem execStmt_assign_scalar (env : Env) (bd : Body) (s : State) (f : Frame)
+    (l : LocalId) (rv : Rvalue) (a : Addr) (old : Val)
+    (ht : TopIs s f) (hl : PlainLocal f l a) (ho : s.heap[a]? = some (some old))
+    (hs : Scalar old) (hrv : Safe (evalRvalue env rv) s fun v s' => s' = s ∧ Scalar v) :
+    Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s
+      fun _ s' => ∃ r, Scalar r ∧ s' = storeCell s a r := by
+  have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ rv))) s =
+      StateT.run (ExceptT.run (evalRvalue env rv >>= fun v =>
+        evalPlace ⟨l, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
+          store p v)) s := rfl
+  refine (safe_congr _ _ s _ e).mpr ?_
+  refine safe_bind _ _ s _ (fun v s' => s' = s ∧ Scalar v) hrv ?_
+  rintro v s' ⟨hss, hv⟩
+  rw [hss]
+  have hd : StateT.run (ExceptT.run (dropVal old)) s = (.ok (), s) := by
+    cases old <;> simp_all [Scalar] <;> rfl
+  unfold Safe
+  simp only [run_bind, evalPlace, deepFuel_succ, run_evalPlace_local s f l a 99999 ht hl,
+    run_load s a old ho, hd, run_store_cell s a old v ho]
+  exact ⟨v, hv, rfl⟩
+
+/-- A copy of a plain local that holds a scalar. -/
+theorem evalRvalue_use_copy_scalar (env : Env) (s : State) (f : Frame) (l : LocalId)
+    (a : Addr) (v : Val) (ht : TopIs s f) (hl : PlainLocal f l a)
+    (hv : s.heap[a]? = some (some v)) (hs : Scalar v) :
+    Safe (evalRvalue env (.Use (.Copy ⟨l, #[]⟩))) s fun v s' => s' = s ∧ Scalar v := by
+  unfold Safe
+  rw [show StateT.run (ExceptT.run (evalRvalue env (.Use (.Copy ⟨l, #[]⟩)))) s =
+    StateT.run (ExceptT.run (readOperand (.Copy ⟨l, #[]⟩))) s from rfl,
+    run_readOperand_copy s f l a v ht hl hv]
+  exact ⟨rfl, hs⟩
+
+/-- A constant integer or bool. -/
+theorem evalRvalue_const_scalar (env : Env) (s : State) (c : Const)
+    (hc : (∃ i t, c = .Int i t) ∨ ∃ b, c = .Bool b) :
+    Safe (evalRvalue env (.Use (.Const c))) s fun v s' => s' = s ∧ Scalar v := by
+  rcases hc with ⟨i, t, rfl⟩ | ⟨b, rfl⟩
+  · exact ⟨rfl, trivial⟩
+  · exact ⟨rfl, trivial⟩
+
+/-- `-x` and `!b` of a plain local that holds an integer or a bool. -/
+theorem evalRvalue_unary_scalar (env : Env) (s : State) (f : Frame) (op : UnOp)
+    (t : Option IntTy) (l : LocalId) (a : Addr) (v : Val) (ht : TopIs s f)
+    (hl : PlainLocal f l a) (hv : s.heap[a]? = some (some v))
+    (hop : (op = .Neg ∧ ∃ x, v = .int x) ∨ (op = .Not ∧ ∃ b, v = .bool b)) :
+    Safe (evalRvalue env (.Unary op t (.Copy ⟨l, #[]⟩))) s fun v s' => s' = s ∧ Scalar v := by
+  rcases hop with ⟨rfl, x, rfl⟩ | ⟨rfl, b, rfl⟩
+  · have e : StateT.run (ExceptT.run (evalRvalue env (.Unary .Neg t (.Copy ⟨l, #[]⟩)))) s =
+        StateT.run (ExceptT.run (checkInt t (-x))) s := by
+      simp only [evalRvalue, run_bind, run_readOperand_copy s f l a _ ht hl hv]
+      rfl
+    refine (safe_congr _ _ s _ e).mpr ?_
+    have := checkInt_safe t (-x) s
+    unfold Safe at *
+    split at this <;> simp_all [Scalar]
+  · have e : StateT.run (ExceptT.run (evalRvalue env (.Unary .Not t (.Copy ⟨l, #[]⟩)))) s =
+        (.ok (.bool !b), s) := by
+      simp only [evalRvalue, run_bind, run_readOperand_copy s f l a _ ht hl hv]
+      rfl
+    unfold Safe; rw [e]; exact ⟨rfl, trivial⟩
+
+end Weft.Safety
