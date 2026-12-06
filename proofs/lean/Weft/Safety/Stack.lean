@@ -44,7 +44,7 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
 invariant, and `l` has a value after it. -/
 theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
-    (k : Bool) (hk : kindOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hsz : l < i.size) :
+    (k : SKind) (hk : kindOf tys bd l = some k) (r : Val) (hr : ValOk k r) (hsz : l < i.size) :
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,

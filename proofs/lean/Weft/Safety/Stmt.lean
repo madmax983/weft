@@ -67,26 +67,26 @@ theorem usesOnly_rvalue (rv : Rvalue) : UsesOnly rv.useOps := by
   | Aggregate _ ops => exact usesOnly_flatMap _
   | Concat ops => exact usesOnly_flatMap _
 
-theorem usesOnly_opInit {tys : Tys} {bd : Body} {i : Cells} (o : Operand) (k : Bool)
+theorem usesOnly_opInit {tys : Tys} {bd : Body} {i : Cells} (o : Operand) (k : SKind)
     (h : opKind tys bd i o = some k) : UsesOnly o.initOps := by
   cases o with
   | Copy p => exact usesOnly_readOps p
   | Move p => simp [opKind] at h
   | Const _ => intro _ h; cases h
 
-theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : Bool)
+theorem usesOnly_rvInit {tys : Tys} {bd : Body} {i : Cells} (rv : Rvalue) (k : SKind)
     (h : rvKind tys bd i rv = some k) : UsesOnly rv.initOps := by
   match rv, h with
   | .Use o, h => exact usesOnly_opInit o k h
   | .Unary .Neg _ o, h =>
     simp only [rvKind] at h
     split at h
-    · rename_i ho; exact usesOnly_opInit o true (by simpa using ho)
+    · rename_i ho; exact usesOnly_opInit o .int ho
     · cases h
   | .Unary .Not _ o, h =>
     simp only [rvKind] at h
     split at h
-    · rename_i ho; exact usesOnly_opInit o false (by simpa using ho)
+    · rename_i ho; exact usesOnly_opInit o .bool ho
     · cases h
   | .Binary _ _ x y, h =>
     simp only [rvKind] at h

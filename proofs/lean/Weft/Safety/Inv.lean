@@ -14,25 +14,33 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- The kind of a scalar local: `some true` for an integer type, `some false` for
-`bool`. -/
-def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option Bool :=
+/-- The kind of a local of the fragment: an integer, a bool or the unit. -/
+inductive SKind where
+  | int
+  | bool
+  | unit
+  deriving DecidableEq, Repr
+
+/-- The kind of local `l`, if it has a type of the fragment. -/
+def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option SKind :=
   match bd.locals[l]? with
   | some d =>
     match tys.tys[d.ty]? with
-    | some (.Int _) => some true
-    | some .Bool => some false
+    | some (.Int _) => some .int
+    | some .Bool => some .bool
+    | some .Unit => some .unit
     | _ => none
   | none => none
 
 /-- Value `v` is of kind `k`. -/
-def ValOk (k : Bool) (v : Val) : Prop :=
+def ValOk (k : SKind) (v : Val) : Prop :=
   match k, v with
-  | true, .int _ => True
-  | false, .bool _ => True
+  | .int, .int _ => True
+  | .bool, .bool _ => True
+  | .unit, .unit => True
   | _, _ => False
 
-theorem scalar_of_valOk {k : Bool} {v : Val} (h : ValOk k v) : Scalar v := by
+theorem scalar_of_valOk {k : SKind} {v : Val} (h : ValOk k v) : Scalar v := by
   cases k <;> cases v <;> simp_all [ValOk, Scalar]
 
 /-- The frame invariant. -/
@@ -43,7 +51,7 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     s.kept.getD a false = false ∧ ∃ v, s.heap[a]? = some (some v) ∧ Flat v
   distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) → f.cells[l₂]? = some (some a) → l₁ = l₂
   cell : ∀ l : LocalId, c.has l = true → ∃ a : Addr, f.cells[l]? = some (some a)
-  init : ∀ l : LocalId, i.has l = true → ∃ (a : Addr) (v : Val) (k : Bool), f.cells[l]? = some (some a) ∧
+  init : ∀ l : LocalId, i.has l = true → ∃ (a : Addr) (v : Val) (k : SKind), f.cells[l]? = some (some a) ∧
     s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
   /-- The `kept` table is not longer than the heap, so a new cell is not kept. -/
   ksz : s.kept.size ≤ s.heap.size
@@ -113,7 +121,7 @@ theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = som
 the local has a value after it. The rvalue must keep the state, give a value of
 the kind of the local, and keep the init state (its reads are copies). -/
 theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
-    (l : LocalId) (rv : Rvalue) (k : Bool)
+    (l : LocalId) (rv : Rvalue) (k : SKind)
     (hinv : FrameInv tys bd s f c i) (hcl : c.has l = true) (hk : kindOf tys bd l = some k)
     (hsz : l < i.size) (hrvops : i.run rv.initOps = i)
     (hrv : Safe (evalRvalue env rv) s fun v s' => s' = s ∧ ValOk k v) :

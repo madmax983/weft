@@ -92,11 +92,22 @@ theorem stmtsInit_all (blk : Block) :
   simp only [stmtsInit]
   rw [List.take_of_length_le (by simp)]
 
+/-- A kind that a `Switch` can read: an integer or a bool. -/
+def keyKind : Option SKind → Bool
+  | some .int | some .bool => true
+  | _ => false
+
+theorem keyKind_some {k : Option SKind} (h : keyKind k = true) :
+    ∃ k', k = some k' ∧ k' ≠ .unit := by
+  match k, h with
+  | some .int, _ => exact ⟨_, rfl, by decide⟩
+  | some .bool, _ => exact ⟨_, rfl, by decide⟩
+
 /-- A terminator of the fragment in init state `i`: a `Goto`, or a `Switch` on a copy
 of a whole scalar local with a value. -/
 def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Goto _ => true
-  | .Switch on _ _ => (opKind tys bd i on).isSome && (on matches .Copy _)
+  | .Switch on _ _ => keyKind (opKind tys bd i on) && (on matches .Copy _)
   | _ => false
 
 /-- A call of the fragment in init state `i`: a call of a function item with scalar
@@ -202,8 +213,8 @@ theorem termFrag_ops {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
   cases tk with
   | Goto _ => exact ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ => rfl⟩
   | Switch on _ _ =>
-    simp only [termFrag, Bool.and_eq_true, Option.isSome_iff_exists] at h
-    obtain ⟨⟨k, hk⟩, -⟩ := h
+    simp only [termFrag, Bool.and_eq_true] at h
+    obtain ⟨k, hk, -⟩ := keyKind_some h.1
     exact ⟨usesOnly_operand on, usesOnly_opInit on k hk, fun _ => rfl⟩
   | _ => simp [termFrag] at h
 
@@ -270,8 +281,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     cases tk with
     | Goto b => exact hga b (by simp [TermKind.normalSuccs])
     | Switch on arms other =>
-      simp only [termFrag, Bool.and_eq_true, Option.isSome_iff_exists] at htf
-      obtain ⟨⟨k, hk⟩, -⟩ := htf
+      simp only [termFrag, Bool.and_eq_true] at htf
+      obtain ⟨k, hk, hku⟩ := keyKind_some htf.1
       refine (safe_congr _ (readOperand on >>= fun v => switchKey v >>= fun key =>
         match arms.find? (fun (x, _) => x == key) with
         | some (_, b) => goto env b
@@ -279,7 +290,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       refine safe_bind _ _ s _ _ (opKind_safe hinv on k hk) ?_
       rintro v s1 ⟨hs1, hv⟩
       rw [hs1]
-      obtain ⟨key, hkey⟩ := run_switchKey_scalar v s (scalar_of_valOk hv)
+      obtain ⟨key, hkey⟩ := run_switchKey_scalar v s (scalar_of_valOk hv) (by
+        rintro rfl; cases k <;> simp_all [ValOk])
       refine safe_bind _ _ s _ (fun x s' => s' = s ∧ x = key) (by unfold Safe; rw [hkey]; simp) ?_
       rintro key' s2 ⟨hs2, rfl⟩
       rw [hs2]
