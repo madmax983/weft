@@ -124,10 +124,16 @@ observe, not each step.
 
 ### 4.3 The static side: three parts
 
-1. **The generated spec.** `spec2lean` reads `spec/weft.dl` and writes one
-   `inductive` for each derived relation, one constructor for each rule, and the strata
-   for the negation (`!same_one`). Input relations become fields of a `Facts` structure.
-   The output is committed; CI regenerates it and fails on a difference.
+1. **The generated spec.** `spec2lean` reads `spec/weft.dl` and writes each rule as a
+   value of a Lean syntax of Datalog (a deep embedding, `Weft/Spec/Gen.lean`), with the
+   strata for the negation (`!same_one`) and the arities. The output is committed; the
+   test `spec_lean` regenerates it and fails on a difference. The meaning of a stratum
+   is the least interpretation that holds the lower relations and is closed under its
+   rules (`Weft/Spec/Datalog.lean`); the evaluator is proved to compute it
+   (`eval_correct`). Change of M3 against the first plan: the deep embedding replaces
+   one `inductive` for each relation, because one generic evaluator and one proof then
+   cover each rule. A stage that needs a relation as a predicate reads it from the
+   model (`StratModel ... "error"`).
 2. **`FactsOf p f`.** The templates of `docs/ir.md` 6 as a relation. The Verus kernel
    (`crates/weft-verified/src/factgen.rs`) states the same templates as `spec_*`
    functions; `MODELS.md` maps each one. The relation is decidable for a finite
@@ -178,7 +184,7 @@ passes; each theorem has vacuity guards and mutation rows.
 | M0 | Lake project and CI | `proofs/lean`, pinned toolchain, CI job with cache, `axioms.sh` (`#print axioms` on each main theorem), mutation `run.sh`. `verify-all.sh` runs `lake build`. | CI green; a mutation row that adds `sorry` fails the check | 1 PR |
 | M1 | IR in Lean | `weft ir --json` (Rust, with tests); `Weft/IR/Syntax.lean`, the JSON reader, `Wf.lean`: V1 to V7, V10 and V17 with a check and a proof for each. The other rules (V8, V9, V11 to V16, V18 to V21) come with the stage whose proof needs them. | each corpus IR reads in Lean with no loss and keeps the rules; a change that breaks a rule is rejected | 2 PRs |
 | M2 | The machine | `Weft/Sem`: values, heap with stamps, frames, cleanup chains and the unwinder, handlers and continuations, the scheduler with a seed; `Ub.lean` with the predicates of section 3. The differential runner. | the differential test passes on the corpus that `weft run`/`weft test` runs; each UB predicate has a program that reaches it | 3 to 4 PRs (sequential, effects, tasks) |
-| M3 | The generated spec and the evaluator | `spec2lean`; `Gen.lean`; `Datalog.lean` with the proof that the evaluator computes the stratified model. Item 10 in the rule-change list of `CLAUDE.md` and ADR 0002. | CI regenerates with no difference; the three checkers agree on the corpus facts | 2 PRs |
+| M3 | The generated spec and the evaluator | `spec2lean`; `Gen.lean`; `Datalog.lean` with the proof that the evaluator computes the stratified model. Item 10 in the rule-change list of `CLAUDE.md` and ADR 0002. | CI regenerates with no difference; the three checkers agree on the corpus facts | 1 PR (done) |
 | M4 | `FactsOf` and `typed` | the templates of `docs/ir.md` 6 as a relation with a decision procedure; the value typing. | each corpus program that `weft check` accepts meets both; a dropped fact on each program is found | 2 to 3 PRs |
 | M5 | Sequential safety, no references | values, aggregates, `match`, calls of items, cells, init: progress and preservation; `ub_type` and `ub_uninit` excluded. | theorem for the fragment; vacuity guards; mutation rows | 2 PRs |
 | M6 | References and groups | places, projections, groups, invalidation (rule 3), joins, the reference typing of the heap; `ub_dangling` excluded. Simulation to B1, B1m and B3 (`Weft/Models`). | theorem for the fragment with references; simulations proved | 3 to 4 PRs |
@@ -241,8 +247,9 @@ flowchart LR
 ```
 
 - M0 to M2 start now, next to Track P (Mark, 2026-12-05). They touch no Rust code
-  except `weft ir --json`. M3 and later start when the open links of Track P close (the
-  gaps of `proofs/link/README.md` and the open branches of Track P).
+  except `weft ir --json`. M3 and later go on next to Track P too (2026-12-06: Mark's
+  standing rule to keep going when work finishes). A stage of Track M that needs a link
+  of Track P that is still open states it as a hypothesis and names the gap.
 - Phase 2 does not wait for Track M. When both run, the Lean machine is a second
   reference for the compiler tests.
 - **M-ELAB (later).** The lowering from the typed tree to the IR. Two options: a proof

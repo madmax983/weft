@@ -16,3 +16,10 @@ Weft.IR.unwindsOk_iff
 Weft.IR.dropsOk_sound
 Weft.IR.bodyWf_sound
 Weft.IR.programWf_sound
+Weft.Spec.model_closed
+Weft.Spec.model_least
+Weft.Spec.fire_sound
+Weft.Spec.fire_complete
+Weft.Spec.fix_correct
+Weft.Spec.evalStrata_correct
+Weft.Spec.eval_correct

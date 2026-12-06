@@ -14,6 +14,7 @@ pub mod evidence;
 mod flows;
 pub mod proof;
 pub mod rules;
+pub mod spec_lean;
 
 pub use driver::{agreement, check_analysis, check_source, Checked};
 pub use rules::{

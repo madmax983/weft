@@ -14,6 +14,10 @@
                           `status: fuel`. The options set the scheduler, as for
                           `weft run` (defaults: seed 0, 1 worker, quantum 1000
                           steps).
+  weftir spec FILE...     read each output of `weft facts --model`, run the Lean
+                          Datalog evaluator (`Weft.Spec.Datalog`) with the rules of
+                          `Weft.Spec.Gen` on the facts of each body, and compare
+                          each derived relation with the model of the spec runner
 -/
 import Weft
 
@@ -50,6 +54,28 @@ def mutateOne (path : String) : IO (Nat × Bool) := do
   | .error e =>
     IO.eprintln s!"{path}: error: {e}"
     return (0, false)
+
+/-- Compares the Lean model with the spec runner on each body of a file. Returns
+the number of bodies and the number that differ. -/
+def specOne (path : String) : IO (Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  match Weft.Spec.readBlocks text with
+  | .error e =>
+    IO.eprintln s!"{path}: error: {e}"
+    return (0, 1)
+  | .ok blocks =>
+    let mut bad := 0
+    for b in blocks do
+      match Weft.Spec.compareBody Weft.Spec.Gen.spec b with
+      | .ok [] => pure ()
+      | .ok diffs =>
+        bad := bad + 1
+        IO.eprintln s!"{path}: `{b.name}`: the models differ"
+        for d in diffs do IO.eprintln s!"  {d}"
+      | .error e =>
+        bad := bad + 1
+        IO.eprintln s!"{path}: error: {e}"
+    return (blocks.size, bad)
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -94,6 +120,15 @@ def main (args : List String) : IO UInt32 := do
       | some (.ub m) => IO.eprintln s!"status: ub {m}"; return 3
       | some (.unsupported m) => IO.eprintln s!"status: unsupported {m}"; return 4
       | some .fuel => IO.eprintln "status: fuel"; return 5
+  | "spec" :: files@(_ :: _) =>
+    let mut bodies := 0
+    let mut bad := 0
+    for f in files do
+      let (n, b) ← specOne f
+      bodies := bodies + n
+      bad := bad + b
+    IO.println s!"spec: {files.length} files, {bodies} bodies, {bad} with a different model"
+    return if bad == 0 then 0 else 1
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N]"
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE..."
     return 2

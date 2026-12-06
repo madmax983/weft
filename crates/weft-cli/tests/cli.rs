@@ -127,6 +127,19 @@ fn facts_are_datalog() {
 }
 
 #[test]
+fn facts_model_prints_the_tuples_of_the_spec() {
+    let out = cmd(&["facts", "--model", "tests/programs/02_bad.wf", "bad"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let (facts, model) = out.text.split_once("// model\n").expect("a model block");
+    assert!(facts.contains("cfg_edge(n"));
+    // A derived relation, and the W0301 sink of the bad case.
+    assert!(model.contains("alias(p0, p0)."), "{model}");
+    assert!(model.lines().any(|l| l.starts_with("error(v")), "{model}");
+    // The input relations are not in the model.
+    assert!(!model.contains("cfg_edge("));
+}
+
+#[test]
 fn ir_json_prints_the_whole_program() {
     let file = "crates/weft-sema/tests/ir_golden/ret_ref.wf";
     let all = cmd(&["ir", "--json", file]);

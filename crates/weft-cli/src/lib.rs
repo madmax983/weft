@@ -24,7 +24,7 @@ commands:
                                                                  check a file or a package
   run     [PROFILE] [GROUPS] [RUN] PATH                           check, then run `fn main`
   test    [PROFILE] [GROUPS] [RUN] PATH                           check, then run the test blocks
-  facts   [PROFILE] [GROUPS] PATH [FUNCTION]                      print the facts in Datalog syntax
+  facts   [PROFILE] [GROUPS] [--model] PATH [FUNCTION]            print the facts in Datalog syntax
   ir      [PROFILE] [--json] PATH [FUNCTION]                     print the core IR (docs/ir.md)
   agree   [PROFILE] [GROUPS] PATH                                 compare the checker with spec/weft.dl
   lint    [PROFILE] [GROUPS] --rules RULES.dl PATH                run user lint rules over the facts
@@ -59,6 +59,10 @@ unproved and why) and a summary with the count for each certificate.
 certificate fails is a disagreement: a bug of the checker or of the glue.
 Without these options the certificates do not run, because they build the IR
 and the facts again.
+
+`facts --model` also prints, after the facts of each body, each tuple that
+spec/weft.dl derives on them (the stratified model). The Lean evaluator of
+Track M compares its model with it (proofs/lean/tools/spec-agree.sh).
 
 RUN is [--seed N] [--workers N] [--quantum N] [--unchecked] [--oracle]
 [--fact-oracle] [--ir-trace].
@@ -102,6 +106,7 @@ pub struct Output {
 struct Flags {
     profile: Profile,
     json: bool,
+    model: bool,
     explain: bool,
     reasons: bool,
     proof_coverage: bool,
@@ -145,7 +150,8 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
             "--groups",
         ],
         "lint" => &["--rules", "--groups"],
-        "facts" | "agree" => &["--groups"],
+        "facts" => &["--groups", "--model"],
+        "agree" => &["--groups"],
         "ir" => &["--json"],
         "explain" | "deps" | "spec" | "help" | "--help" | "-h" => return Some(Vec::new()),
         _ => return None,
@@ -217,6 +223,7 @@ fn flags(args: &[String]) -> Result<Flags> {
             "--no-runtime" => f.profile.no_runtime = Some(true),
             "--runtime" => f.profile.no_runtime = Some(false),
             "--json" => f.json = true,
+            "--model" => f.model = true,
             "--explain" => f.explain = true,
             "--reasons" => f.reasons = true,
             "--proof-coverage" => f.proof_coverage = true,
@@ -684,6 +691,11 @@ fn facts(f: &Flags) -> Result<Output> {
             continue;
         }
         text.push_str(&bridge::facts_text(&b.facts));
+        if f.model {
+            text.push_str(&bridge::model_text(&b.facts).map_err(|e| {
+                anyhow::anyhow!("the spec does not run on `{}`: {e}", b.facts.name)
+            })?);
+        }
     }
     if let (Some(name), true) = (only, text.is_empty()) {
         let names: Vec<&str> = c
