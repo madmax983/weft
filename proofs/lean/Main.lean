@@ -77,6 +77,23 @@ def specOne (path : String) : IO (Nat × Nat) := do
         IO.eprintln s!"{path}: error: {e}"
     return (blocks.size, bad)
 
+/-- The typing rules of each body of a file (`Weft.IR.Typed`). Returns the number
+of bodies and the number that break a rule. -/
+def typedOne (path : String) : IO (Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error e =>
+    IO.eprintln s!"{path}: error: {e}"
+    return (0, 1)
+  | .ok d =>
+    let mut bad := 0
+    for b in [0:d.program.bodies.size] do
+      let some bd := d.program.bodies[b]? | continue
+      if let some r := typedBroken d.tys d.program bd then
+        bad := bad + 1
+        IO.eprintln s!"{path}: body b{b}: {r}"
+    return (d.program.bodies.size, bad)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | "read" :: files@(_ :: _) =>
@@ -120,6 +137,15 @@ def main (args : List String) : IO UInt32 := do
       | some (.ub m) => IO.eprintln s!"status: ub {m}"; return 3
       | some (.unsupported m) => IO.eprintln s!"status: unsupported {m}"; return 4
       | some .fuel => IO.eprintln "status: fuel"; return 5
+  | "typed" :: files@(_ :: _) =>
+    let mut bodies := 0
+    let mut bad := 0
+    for f in files do
+      let (n, b) ← typedOne f
+      bodies := bodies + n
+      bad := bad + b
+    IO.println s!"typed: {files.length} files, {bodies} bodies, {bad} that break a typing rule"
+    return if bad == 0 then 0 else 1
   | "spec" :: files@(_ :: _) =>
     let mut bodies := 0
     let mut bad := 0

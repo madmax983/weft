@@ -6,6 +6,7 @@ import Weft.Util.Assoc
 import Weft.IR.Syntax
 import Weft.IR.Json
 import Weft.IR.Wf
+import Weft.IR.Typed
 import Weft.IR.Mutate
 import Weft.Sem.Value
 import Weft.Sem.Machine
