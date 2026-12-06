@@ -219,7 +219,9 @@ def operandOk (tys : Tys) (bd : Body) : Operand → Bool
     else
       match placeTy tys bd p with
       | some (.ty s) => STy.notCopy tys 64 s != some true
-      | _ => true
+      | some _ => true
+      -- A projection that does not fit its type (V8): the read has UB.
+      | none => false
   | .Move p =>
     if p.proj.contains (.Deref .Ref) then false
     else
@@ -232,7 +234,8 @@ def operandOk (tys : Tys) (bd : Body) : Operand → Bool
       else
         match placeTy tys bd p with
         | some (.ty s) => STy.notCopy tys 64 s != some false
-        | _ => true
+        | some _ => true
+        | none => false
 
 /-! ## Value typing -/
 
@@ -298,9 +301,9 @@ def assignOk (tys : Tys) (bd : Body) (p : Place) (rv : Rvalue) : Bool :=
         match (tys.adts[a]?).map (·.kind) with
         | some (AdtKind.Struct fs) =>
           let argEnv := args.toList.map fun x => STy.mk x env
-          -- A place field gets its value in place (`Uninit`, `docs/ir.md` 5.2): the
-          -- literal gives `()` there.
-          ops.size ≤ fs.size && (fs.toList.zip ops.toList).all fun (fd, o) =>
+          -- Each field has an operand. A place field gets its value in place
+          -- (`Uninit`, `docs/ir.md` 5.2): its operand is `()`.
+          ops.size == fs.size && (fs.toList.zip ops.toList).all fun (fd, o) =>
             fd.place || fitsTy tys (some (.ty (.mk fd.ty argEnv))) (operandTy tys bd o)
         | _ => false
       | _ => true

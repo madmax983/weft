@@ -61,4 +61,16 @@ private def negOk (l : LocalId) : Option Bool := do
 #guard negOk 1 == some true
 #guard negOk 5 == some false
 
+/-- Checks on body `f` of the program. -/
+private def onF (k : Tys → Body → Bool) : Option Bool := do
+  let d ← smallDoc
+  let bd ← d.program.bodies[0]?
+  return k d.tys bd
+
+-- A copy of `a.0` with `a: i64` does not fit (V8): the operand breaks the rule.
+#guard onF (fun tys bd => operandOk tys bd (.Copy ⟨1, #[.Field 0]⟩)) == some false
+#guard onF (fun tys bd => operandOk tys bd (.Copy ⟨2, #[.Field 0]⟩)) == some true
+-- A struct literal gives each field an operand: `P {}` is not typed.
+#guard onF (fun tys bd => assignOk tys bd ⟨2, #[]⟩ (.Aggregate (.Struct 11) #[])) == some false
+
 end Weft.Examples
