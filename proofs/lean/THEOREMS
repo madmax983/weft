@@ -65,3 +65,9 @@ Weft.Safety.run_step_code
 Weft.Safety.step_at
 Weft.Safety.fragB_sound
 Weft.Safety.bodyFrag_sound
+Weft.Safety.run_forIn_yield
+Weft.Safety.run_forIn_unit
+Weft.Safety.run_ownCells
+Weft.Safety.run_endFrame
+Weft.Safety.deliver_code
+Weft.Safety.return_to_code
