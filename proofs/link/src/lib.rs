@@ -127,6 +127,8 @@ pub mod eff_link;
 pub mod eff_examples;
 /// L4-glue: the translation validation of the effects mirror.
 pub mod eff_refine_link;
+/// L4-tokens: W0302, W0502 and W0503 of affine values and `once` values on the effects model.
+pub mod affine_link;
 /// L5: the effect-row checks (W0702, W0705, W0805, W0803) and E1, E4.
 pub mod rows_link;
 /// L5 part 2: the decision core of the facts of the row checks (the
