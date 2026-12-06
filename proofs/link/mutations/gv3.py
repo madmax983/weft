@@ -6,4 +6,4 @@ sub(d,f,""" && spec_quiet(
         r,
         x,
     ) && spec_walk(""",""" && spec_walk(""")
-sub(d,f,"        if x >= nn || b.nodes[x].succs.len() == 0 || !quiet(b, r, img, x) {","        if x >= nn || b.nodes[x].succs.len() == 0 {")
+sub(d,f,"        if x >= nn || b.nodes[x].succs.is_empty() || !quiet(b, r, img, x) {","        if x >= nn || b.nodes[x].succs.is_empty() {")
