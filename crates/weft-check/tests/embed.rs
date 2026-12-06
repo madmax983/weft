@@ -583,7 +583,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a dropped closure use that the check does not see"
     );
     assert!(
-        with_clos >= 485,
+        with_clos >= 487,
         "only {with_clos} bodies with a closure value"
     );
     assert!(clo_uses.0 > 100, "too few runs of a closure value");
@@ -618,13 +618,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2631, "only {inside} components in the fragment");
+    assert!(inside >= 2633, "only {inside} components in the fragment");
     assert!(
         islands >= 2297,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2418,
+        with_refs >= 2420,
         "only {with_refs} components with references"
     );
 }
@@ -1322,4 +1322,57 @@ fn main() / async {}
             .any(|&d| m.groups[d].len() > 1 && dsts.iter().filter(|&&e| e == d).count() > 1),
         "{m:?}"
     );
+}
+
+/// B2+: a vector of two closures is one closure value (`JoinClo`) with the
+/// captured references of each. A run of an element can run either closure.
+#[test]
+fn a_vector_of_closures_joins_their_captures() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity>, names: Vec<u64> }
+fn two_ok(world: &World) / mut(world.names) {
+    let first = &world.entities[0]
+    let a = [|| print(first.hp), || world.names.clear()]
+    let g = a[1]
+    g()
+    print(first.hp)
+}
+fn two_bad(world: &World) / mut(world.entities) {
+    let first = &world.entities[0]
+    let a = [|| print(first.hp), || world.entities.clear()]
+    let g = a[1]
+    g()
+    print(first.hp)   //~ W0301
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    for (name, mut ms) in comps {
+        let ok = match name.as_str() {
+            "two_ok" => true,
+            "two_bad" => false,
+            _ => continue,
+        };
+        let mut m = ms
+            .swap_remove(0)
+            .1
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert_eq!(accepts(&m), ok, "{name}: {m:?}");
+        let at = m
+            .nodes
+            .iter()
+            .position(|d| matches!(&d.instr, EmbedInstr::JoinClo { srcs, .. } if srcs.len() == 2))
+            .unwrap_or_else(|| panic!("{name}: no join: {m:?}"));
+        // A join with one part less does not give the captures of the value.
+        if let EmbedInstr::JoinClo { srcs, .. } = &mut m.nodes[at].instr {
+            srcs.pop();
+        }
+        assert!(!embed_errors(&m).is_empty(), "{name}: {m:?}");
+    }
 }

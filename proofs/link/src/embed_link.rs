@@ -126,6 +126,7 @@ pub open spec fn embed_instr(i: EmbedInstr, n: int) -> Instr {
             x: x as nat,
             path: embed_path(path@),
         },
+        EmbedInstr::JoinClo { dst, srcs } => Instr::JoinClo { cdst: dst as nat, cs: embed_cs(srcs@) },
     }
 }
 
@@ -1364,6 +1365,21 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
         EmbedInstr::CopyClo { dst, src } => {
             assert(dst as nat as usize == dst);
             assert(src as nat as usize == src);
+        },
+        EmbedInstr::JoinClo { dst, srcs } => {
+            assert(dst as nat as usize == dst);
+            assert(is_cv(b, dst as nat));
+            let ecs = embed_cs(srcs@);
+            assert forall|k: int| 0 <= k < srcs@.len() implies #[trigger] is_cv(b, srcs@[k] as nat) by {
+                assert(srcs@[k] < b.groups@.len());
+                assert(spec_is_clo(b.clos@, srcs@[k]));
+                assert(srcs@[k] as nat as usize == srcs@[k]);
+            }
+            assert forall|k: int| 0 <= k < ecs.len() implies cg.contains_key(#[trigger] ecs[k]) by {
+                assert(is_cv(b, srcs@[k] as nat));
+            }
+            lemma_cat(b, srcs@);
+            assert(spec_caps(b.clos@, dst) == spec_cat_caps(b.clos@, srcs@));
         },
         EmbedInstr::Invoke { clo, args } => {
             assert(clo as nat as usize == clo);

@@ -722,9 +722,10 @@ fn statement_binding(
                 let (sb, s) = value_through_captures(p, body, s);
                 clo_src((view.part_srcs)(sb, &s))
             }
-            Rvalue::Aggregate(AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..), ops)
-                if lhs.proj.is_empty() =>
-            {
+            Rvalue::Aggregate(
+                AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..) | AggKind::Vec,
+                ops,
+            ) if lhs.proj.is_empty() => {
                 let mut held = Vec::new();
                 for o in ops {
                     match o {
@@ -740,7 +741,21 @@ fn statement_binding(
                 }
                 match held.as_slice() {
                     [l] => clo_src((view.used)(*l)),
-                    _ => Err("a closure value that is not in the fragment"),
+                    [] => Err("a closure value that is not in the fragment"),
+                    // More closure values in one value (`[f, g]`): a closure
+                    // value with the captured references of each one
+                    // (`JoinClo`). Each operand must be a closure value.
+                    ls => {
+                        let mut srcs = Vec::with_capacity(ls.len());
+                        for &l in ls {
+                            let src = (view.used)(l)
+                                .into_iter()
+                                .find(|&i| (view.clo)(i))
+                                .ok_or("a closure value that is not in the fragment")?;
+                            srcs.push(src);
+                        }
+                        Ok(Some((dst, EmbedInstr::JoinClo { dst, srcs }, More::No)))
+                    }
                 }
             }
             _ => Err("a closure value that is not in the fragment"),
@@ -1390,22 +1405,22 @@ fn closure_values(
                 Rvalue::Aggregate(AggKind::Closure(_), _) => lhs.proj.is_empty(),
                 Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => from_clo(q),
                 Rvalue::Aggregate(
-                    AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..),
+                    AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..) | AggKind::Vec,
                     ops,
                 ) if lhs.proj.is_empty() => {
-                    // Exactly one operand holds references, and it is a
-                    // closure value.
+                    // Each operand that holds references is a closure value:
+                    // one is a copy of it, more are a `JoinClo`.
                     let mut held = 0usize;
-                    let mut clo = false;
+                    let mut clos = 0usize;
                     for o in ops {
                         if let Operand::Copy(q) | Operand::Move(q) = o {
                             if used_here.iter().any(|v| of_place(v, sb, q)) {
                                 held += 1;
-                                clo |= from_clo(q);
+                                clos += usize::from(from_clo(q));
                             }
                         }
                     }
-                    held == 1 && clo
+                    held > 0 && clos == held
                 }
                 _ => false,
             };
@@ -2035,15 +2050,27 @@ fn one_body(
                 .find(|&&(main, _)| main == n)
                 .map(|&(_, dst)| dst);
             // A copy of a part of a value that holds a closure value, where
-            // the part holds no reference (`n = copy t.1`): the statement
-            // reads the value but runs nothing and touches no reference.
+            // the part holds no reference (`n = copy t.1`), or the length,
+            // the variant or the closure test of such a value, or the bounds
+            // check of an index (`a[1]` of an array of closures): the
+            // statement reads the value but runs nothing and touches no
+            // reference.
             let reads_only = args.is_empty()
                 && ms.is_empty()
                 && result.is_none()
-                && key.and_then(|k| stmt_at(p, k)).is_some_and(|(_, st)| {
-                    matches!(st, StmtKind::Assign(_, Rvalue::Use(Operand::Copy(q) | Operand::Move(q)))
-                        if !q.proj.iter().any(|x| matches!(x, Proj::Deref(_))))
-                });
+                && key
+                    .and_then(|k| stmt_at(p, k))
+                    .is_some_and(|(_, st)| match st {
+                        StmtKind::Assign(_, Rvalue::Use(Operand::Copy(q) | Operand::Move(q))) => {
+                            !q.proj.iter().any(|x| matches!(x, Proj::Deref(_)))
+                        }
+                        StmtKind::Assign(
+                            _,
+                            Rvalue::Len(_) | Rvalue::Discriminant(_) | Rvalue::ClosureIs(..),
+                        )
+                        | StmtKind::Bounds(..) => true,
+                        _ => false,
+                    });
             if reads_only {
                 EmbedInstr::Nop
             } else if !clos_used.is_empty() {
@@ -2419,7 +2446,8 @@ const fn binds(i: &EmbedInstr, v: usize) -> bool {
         | EmbedInstr::Child { dst, .. }
         | EmbedInstr::Copy { dst, .. }
         | EmbedInstr::Ret { dst, .. }
-        | EmbedInstr::CopyClo { dst, .. } => dst == v,
+        | EmbedInstr::CopyClo { dst, .. }
+        | EmbedInstr::JoinClo { dst, .. } => dst == v,
         EmbedInstr::MkClosure { clo, .. } => clo == v,
         _ => false,
     }
@@ -3001,7 +3029,9 @@ fn kept_runs_ok(
 ///
 /// A copy joins its two closure values into one family. All the makers of a
 /// family must capture the same references, so that each closure value of
-/// the family has one list of captured references. The `is_mut` flag of a
+/// the family has one list of captured references. A `JoinClo` gives its
+/// family the captured references of the families of its sources, one list
+/// after the other, and a run of it is a run of each of them. The `is_mut` flag of a
 /// captured reference is true when a node that runs a closure value of the
 /// family (an `Invoke` of it, or a `CallClo` with it) changes the place of
 /// the reference (`mutated(i, n)`: `mutates_at`), or passes the reference
@@ -3028,7 +3058,9 @@ fn closure_kinds(
         }
     }
     // The captured references of each family, and the nodes that run it.
+    // A `JoinClo` gives its family the families of its sources (`joins`).
     let mut caps_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut joins: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut runs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (n, d) in out.iter().enumerate() {
         match &d.instr {
@@ -3036,6 +3068,13 @@ fn closure_kinds(
                 let vs: Vec<usize> = caps.iter().map(|c| c.0).collect();
                 let fam = find(&up, *clo);
                 if caps_of.insert(fam, vs.clone()).is_some_and(|old| old != vs) {
+                    return Err("closure values of one family with other captures");
+                }
+            }
+            EmbedInstr::JoinClo { dst, srcs } => {
+                let fam = find(&up, *dst);
+                let fs: Vec<usize> = srcs.iter().map(|&c| find(&up, c)).collect();
+                if joins.insert(fam, fs.clone()).is_some_and(|old| old != fs) {
                     return Err("closure values of one family with other captures");
                 }
             }
@@ -3050,6 +3089,32 @@ fn closure_kinds(
                 }
             }
             _ => {}
+        }
+    }
+    if joins.keys().any(|f| caps_of.contains_key(f)) {
+        return Err("closure values of one family with other captures");
+    }
+    // A run of a family that holds other families can run each of them
+    // (`JoinClo`): the runs of a family are its own runs and the runs of
+    // each family that holds it. The walk stops after one round for each
+    // family, so a family that holds itself is out.
+    let fams = joins.len() + caps_of.len();
+    for _ in 0..=fams {
+        let mut changed = false;
+        for (fam, fs) in &joins {
+            let rs = runs.get(fam).cloned().unwrap_or_default();
+            for f in fs {
+                let e = runs.entry(*f).or_default();
+                for &n in &rs {
+                    if !e.contains(&n) {
+                        e.push(n);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
         }
     }
     let mut full: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
@@ -3072,6 +3137,32 @@ fn closure_kinds(
                 .map(|&i| (i, rs.iter().any(|&n| changed(i, n))))
                 .collect(),
         );
+    }
+    // The captured references of a family that holds other families: the
+    // captured references of each one, one list after the other.
+    for _ in 0..=fams {
+        let mut changed = false;
+        for (fam, fs) in &joins {
+            if full.contains_key(fam) {
+                continue;
+            }
+            if fs.iter().all(|f| full.contains_key(f)) {
+                let caps: Vec<(usize, bool)> = fs
+                    .iter()
+                    .filter_map(|f| full.get(f))
+                    .flatten()
+                    .copied()
+                    .collect();
+                full.insert(*fam, caps);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    if joins.keys().any(|f| !full.contains_key(f)) {
+        return Err("a closure value that holds itself");
     }
     for d in out.iter_mut() {
         if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {

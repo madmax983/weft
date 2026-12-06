@@ -976,6 +976,24 @@ pub proof fn lemma_preserve(s: DState, ss: SState, i: Instr, s2: DState)
                 }
             }
         },
+        Instr::JoinClo { cdst, cs } => {
+            lemma_wf_transfer(s, s2);
+            assert forall|v: Var| #[trigger] ss2.vars.contains_key(v) implies ref_ok(s2, ss2.vars[v], v) by {
+                lemma_ref_ok_transfer(s, s2, ss.vars[v], v, v);
+            }
+            assert forall|c: CVar| #[trigger] ss2.clos.contains_key(c) implies s2.clos.contains_key(c) && args_ok(s2, ss2.clos[c], s2.clos[c]) by {
+                if c == cdst {
+                    assert(has_clos(ss.clos, cs));
+                    assert forall|j: int| 0 <= j < cs.len() implies s.clos.contains_key(#[trigger] cs[j]) by {
+                        assert(ss.clos.contains_key(cs[j]));
+                    }
+                    lemma_args_ok_clos(s, ss, cs);
+                    lemma_args_ok_transfer(s, s2, cat_clos(ss.clos, cs), cat_clos(s.clos, cs));
+                } else {
+                    lemma_args_ok_transfer(s, s2, ss.clos[c], s.clos[c]);
+                }
+            }
+        },
         Instr::CallClo { args, clos, ret } => {
             lemma_args_ok_vars(s, ss, args);
             lemma_args_ok_clos(s, ss, clos);

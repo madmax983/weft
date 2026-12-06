@@ -12699,9 +12699,7 @@ bodies, 485 bodies with a closure value; all mutations caught. New test
 
 Still out:
 
-- "No version fits the binding" (8): a vector of two closure values (115 `array_second`,
-  `tuple_in_array`; needs a closure value whose captured references are those of more
-  closure values: a model change in B2+, the closure link and `ir_embed`); a copy of a
+- "No version fits the binding" (6): a copy of a
   whole local whose value holds a closure value in a part (113 `field_of`, `h` with
   `h.f` a closure value); a copy of a part with no reference into a variable with places
   (113 `in_tuple`, `held_before`: `n = copy t.1`, the facts give `n` the places of `t`);
@@ -12718,6 +12716,42 @@ Still out:
 - "A run of a closure value with no use of what it keeps" (7, programs 117 and 220): a
   closure that keeps a closure value goes to a callee as an argument, and the facts do
   not use the kept value there.
+
+A closure value that holds more closure values (track P, 2026-12-06). A vector or a
+tuple of closure values (`[|| print(first.hp), || world.names.clear()]`) is one closure
+value, and a run of an element can run any of them. This needs a model change, so the
+verified code, the models and the link change too:
+
+- **Borrowing model (B2+).** A new instruction `JoinClo { cdst, cs }`: `cdst` gets the
+  captured pointers of each closure value of `cs`, one list after the other (`join_clos`,
+  with `cat_clos`). The checker does the same with the captured groups, or removes `cdst`
+  if a value of `cs` is not valid. It has no UB and accesses nothing. `lemma_preserve`,
+  `progress`, B1m (`lemma_sel_post`), gap 4 (`lemma_step_orgs`) and B4+
+  (`lemma_filt_step`, `lemma_clean_step`, `lemma_cat_clos_from`) have the new case.
+- **Link.** `cbinds` and `cuses` of the closure link, `instr_groups_ok_m` (the sets of
+  `cdst` are the sets of each value of `cs`, one list after the other;
+  `lemma_cat_same_m`) and `embed_instr`.
+- **`ir_embed`.** `EmbedInstr::JoinClo { dst, srcs }`. `spec_kinds_ok` needs each of them
+  to be a closure value, and the captured references of `dst` to be those of `srcs`, one
+  list after the other (`spec_cat_caps`, exec `cat_caps`).
+- **Glue.** A statement that makes a vector, a tuple or a struct that holds more than one
+  closure value gives a `JoinClo` of the version of each. The family of the new value has
+  the captures of the join; a family with a maker and a join, or two joins, stays out
+  ("closure values of one family with other captures"). The bounds check of an index,
+  `len`, the discriminant and the closure test read no reference, so they are `Nop`
+  nodes. Before, a bounds check was a run of a closure value.
+
+`tests/embed.rs` `a_vector_of_closures_joins_their_captures`: `two_ok` (the second closure
+changes `world.names`) is accepted, `two_bad` (it changes `world.entities` while `first`
+points into it) is rejected with W0301 as the checker does, and a join with one part less
+fails `embed_errors`. No corpus body has a `JoinClo` that the certificate needs: the two
+bodies of 115 (`array_second`, `tuple_in_array`) now have a mirror, and the mirror rejects
+them, as the checker does (bad cases). Mutations: `bv1`, `bv2` (borrowing), `nv1` to
+`nv4` (link); all caught. Verus: borrowing 347, link 1144, `weft-verified` 529.
+
+Corpus after this step: "no version fits the binding" 6, 327 bodies rejected (was 325);
+the proved counts do not change. `tests/embed.rs`: 2633 of 3048 components, 4949 of 5375
+bodies, 487 bodies with a closure value.
 
 ## 7. Estimates and risks
 

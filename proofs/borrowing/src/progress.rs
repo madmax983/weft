@@ -296,6 +296,10 @@ pub proof fn progress(s: DState, ss: SState, i: Instr)
             assert(call_step(s, ps, None, s));
             assert(step(s, i, drop_local(s, x)));
         },
+        Instr::JoinClo { cdst, cs } => {
+            let s2 = DState { clos: join_clos(s.clos, cdst, cs), ..s };
+            assert(step(s, i, s2));
+        },
         Instr::CopyClo { cdst, csrc } => {
             let s2 = DState {
                 clos: if s.clos.contains_key(csrc) {
