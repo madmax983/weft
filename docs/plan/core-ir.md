@@ -12971,19 +12971,11 @@ rules of the model and lose a fact of the checker, and the validation finds each
 
 What the validation does not show (open):
 
-- **W0302 and W0502 on the model.** `use_after_move` of an affine value or of a `once`
-  closure. The mirror has no affine values and no closure values: only linear slots
-  and the continuation. The certificate now checks these codes on the facts (see
-  "W0302, W0502 and W0503 in the effects certificate as built" below), but no model
-  run stands behind them. A proof on the model needs a model of `once` values (B2
-  closure values, or a `Linear` record of `lifecycle` for each affine value).
-- **W0503 on the model.** `live_across_multi` reads `live_out` (a backward liveness
-  of uses), and the mirror checks the linear state and `k` at a copy. For a linear
-  value, `live_out` and `live_linear` differ (a moved value with a later use is a
-  W0302, a live value with no later use is a W0601). For the continuation,
-  `live_out(k)` at a copy with `k` moved gives a W0501 later, but maybe at a node
-  that is not in the body (a copy node). The certificate checks W0503 on the facts
-  (below); a proof on the model is not started.
+- **W0302 and W0502 on the model.** Done for the values with a token, see "W0302,
+  W0502 and W0503 on the effects model as built" below. Open for linear values and for
+  the values with no token.
+- **W0503 on the model.** Done for rule 1 of a `once` value with a token (below). Open
+  for rules 2 and 3 and for the values with no token.
 - **The facts against the IR**, as for the borrowing mirror.
 - **What the theorem is about.** The theorem is about `comp.facts`, the facts of the
   component before the prune step (`factgen::prune`). The checker reports on the
@@ -13242,6 +13234,91 @@ the checker only" (was 61), and the test now requires 0. Test
 `a_use_after_move_or_a_value_live_across_multi_is_not_proved` (programs 23, 193 and 125,
 with clean twins). Counts: weft-verified 610 verified (was 606), link 1244 (was 1235).
 Mutations `ew1` to `ew6` (link `mutations/run.sh`; 171 in all).
+
+W0302, W0502 and W0503 on the effects model as built (track P, 2026-12-06). The
+stage above checks these codes on the facts only. This stage proves them on the model
+for most affine values and `once` values, with no change to the model.
+
+- **The encoding (`proofs/effects/src/affine.rs`).** An affine value (W0302) or a
+  `once` value (a `once` closure, a `uniq` value, a `!Move` value: W0502) is a linear
+  value of the model with `on abort` (a token): the unwinder drops it, as the run
+  time does. A move, a run or a drop is a `Consume`; a use that keeps the value is a
+  `Consume` and an `Acquire`. A `many` token is consumed before a suspension point
+  that can copy the frame and acquired again after it, so each copy has its own
+  value. A `once` token stays, so the copies share it: a later use in two copies is
+  `err_consumed_twice`. `affine_safety` applies `soundness`: no run of an accepted
+  program consumes a slot with no live value (`err_use_moved`, `err_consumed_twice`),
+  and no live value is in two frames that can run (`err_dup`). The guards: a use
+  after a move is rejected and a run reaches `err_use_moved`; a kept use and a `many`
+  token across a `multi` perform are accepted; a `once` value across `multi` is
+  rejected and a run reaches `err_consumed_twice`. Effects: 188 verified (was 182).
+- **The mirror (`weft_sema::factgen::eff_embed`).** `EffMirror::tokens` has the token
+  slots of the root frame of the body. A candidate is a variable of the root frame
+  that is moved, or a `once` (or `!Move`) variable that is used. The glue leaves out
+  linear variables, continuations, the own values of a handled body, the variable of
+  `k`, variables with a fact in a frame of a handled body or a closure, and variables
+  that an edge cannot carry (live at the target, not at the end of the source chain).
+  The root block has an `Acquire` for each token live at the entry. Each chain
+  consumes the token at a use (and acquires it again if the value stays), wraps each
+  copy point with a drop and an acquire of each `many` token, and drops each token
+  before a `Return`. An edge whose target has the token dead gets a drop node.
+- **The validation (`weft_verified::eff_refine`, `spec_tok_ok`).** For each token `v`
+  at each node `n` of the body: the slot is live at the first node of the chain
+  exactly when `spec_tok(v, n)` holds (`uses(v, n)`, or `live_out(v, n)` and no new
+  value at `n`; and not `moved(v, n)`); a use has a `Consume` of the slot with that
+  state; a `once` token at a `multi` node that no local handler spares has a copy
+  point with the slot live exactly when `spec_tok_mid(v, n)` holds. `tok_tables`
+  computes `moved` and `live_out` with the verified analyses of the checker
+  (`propagate`, `flows_multi::lemma_live_out`). weft-verified: 689 verified (was 674 on main).
+- **The theorems (`proofs/link/src/affine_link.rs`).** `thm_tok_use_sound`: no
+  `use_after_move` (W0302, W0502) of a token at a node of the body. `thm_tok_copy_sound`:
+  no `live_across_multi` (W0503, rule 1) of a `once` token at a node of the body that
+  does not give it a new value, if no node has `use_after_move` of the variable
+  (`lemma_live_not_moved`: then a value live after `n` is not moved, so the slot is
+  live at the copy, and the multi rule of the model fails). `eff_moves` and `eff_rest`
+  give that hypothesis. `thm_glue_tokens` puts them with `thm_glue_effects`: in each
+  run of the embedding, each `Consume` of a token finds a live value. Vacuity guard
+  `ex_tok_not_vacuous`. Link: 1348 verified (was 1326).
+
+Coverage. The proved bodies do not change: borrowing 4635, effects 5159, both 4399 of
+5627 bodies, 2095 of 3167 functions; 0 disagreements. The change is in why a body is
+rejected: "the effects check fails" (a proof on the model) goes from 149 to 206
+bodies, "the facts have a use after move or a value live across `multi`" (the check
+on the facts only) goes from 61 to 5, and "an effects error is at a node that is in
+no effects mirror" goes from 13 to 12 (`226_returned_fn_args` `once_two_bad` body 0:
+its W0502 is now at a token of the mirror). The 56 bodies that moved are the 61 of the
+list above without the 5 that are left. The 5 that are left: `04b_linear_bad` `twice`,
+`14_tasks` `once_closure` and `71_closure_modes` `given_to_twice` (W0302 of a linear
+value: a closure that holds a linear value is linear, and a linear value has no
+token), and `125_multi_values` `reference_into_immovable` and `argument_into_immovable`
+(W0503 rules 2 and 3). `tests/proof_coverage.rs` requires at least 206 and at most 5.
+`tests/eff_embed.rs`: 5376 of 5450 bodies in the fragment, 5165 accepted, 206
+rejected by both, 5 on the facts only, 0 disagreements; 1381 uses of affine values and
+`once` values at the nodes of the accepted bodies have a token, 48 are checked on the
+facts only. Two new losses, `erase a token` (545 of 545 found) and `drop a token use`
+(203 of 203 found), show that the validation finds a lost token and a lost use. Test
+`a_use_after_move_or_a_value_live_across_multi_is_not_proved`: `twice_used`,
+`twice_through_g` and `immovable` are now rejected by the model;
+`resource_temporary` stays outside (`EFF_REST_FAILS`) and
+`reference_into_immovable` stays rejected on the facts (`EFF_MOVES_FAILS`).
+
+Mutations: effects `ma1` (no rule at `Consume`) and `ma2` (no rule at `Acquire`);
+link `af1` to `af7`, all caught, 198 link mutations in all (the state rule, the use rule, the state of the `Consume`, the
+state at the copy, the copy rule, `find_use` without the state, `spec_tok` without
+`moved`).
+
+Not on the model (open; the certificate checks these on the facts with `eff_moves`):
+
+- W0302 of a linear value (a linear value has no token, and the mirror has a node
+  for its moves and its end, not for a use that keeps it);
+- W0503 rules 2 and 3 (a reference into a `!Move` value, a call argument that is a
+  `!Move` value);
+- W0503 rule 1 at a node that gives the value a new value (the slot then holds the
+  new value at the copy);
+- the values with a fact in a frame that is not the root (a handled body, a closure),
+  and the values that an edge of the mirror cannot carry;
+- `thm_tok_copy_sound` needs no `use_after_move` of the variable at each node, from
+  `eff_moves` and `eff_rest` (a check on the facts).
 
 ## 7. Estimates and risks
 

@@ -17,3 +17,4 @@ pub mod made_site;
 pub mod per_op;
 pub mod stop;
 pub mod fail;
+pub mod affine;

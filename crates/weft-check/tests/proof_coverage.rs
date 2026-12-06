@@ -41,6 +41,18 @@ const BORROWING_BODIES: usize = 4635;
 /// was wrong for them.
 const EFFECTS_BODIES: usize = 5159;
 
+/// The bodies that the effects check of the mirror rejects, at the last
+/// count. The tokens of the mirror (affine values and `once` values,
+/// `docs/plan/core-ir.md` 6) moved 56 bodies from a rejection on the facts
+/// only (W0302, W0502 and W0503) to this rejection, and one body from
+/// "an effects error at a node in no mirror". The model proves these
+/// codes now (`proofs/link/src/affine_link.rs`).
+const EFFECTS_BY_MODEL: usize = 206;
+
+/// The most bodies that only the facts reject for W0302, W0502 or W0503,
+/// at the last count. The model does not prove these rejections.
+const EFFECTS_ON_FACTS: usize = 5;
+
 /// The bodies of the corpus with the two proofs, at the last count.
 const PROVED_BODIES: usize = 4399;
 
@@ -91,6 +103,19 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
     for (r, n) in &top {
         eprintln!("  {n:5} {r}");
     }
+    let count = |key: &str| top.iter().find(|(r, _)| r == key).map_or(0, |(_, n)| *n);
+    let by_model = count("effects rejected: the effects check fails: a rule of a node");
+    let on_facts = count(
+        "effects rejected: the facts have a use after move or a value live across `multi` at a node of the body",
+    );
+    assert!(
+        by_model >= EFFECTS_BY_MODEL,
+        "the bodies that the model rejects drop: {by_model}, at least {EFFECTS_BY_MODEL}"
+    );
+    assert!(
+        on_facts <= EFFECTS_ON_FACTS,
+        "the bodies that only the facts reject grow: {on_facts}, at most {EFFECTS_ON_FACTS}"
+    );
     assert!(
         disagreements.is_empty(),
         "the checker accepts a body but a proof rejects it:\n{}",
@@ -359,15 +384,27 @@ fn corpus_program(name: &str) -> String {
     fs::read_to_string(root.join("tests/programs").join(name)).expect("the program is readable")
 }
 
-/// The mirror has no affine values and no closure values, and it does not
-/// compute `live_out`. So the effects certificate checks W0302, W0502 and
-/// W0503 directly on the facts (`eff_moves`, and `eff_rest` for the nodes
-/// in no body). A body with only such an error is rejected, not proved. Its
-/// clean twin is proved.
+/// W0302, W0502 and W0503 in the effects certificate. The mirror has a
+/// token for an affine value and for a `once` value (`proofs/effects/src/affine.rs`),
+/// so the model rejects a use after a move, a second run and a `once` value
+/// live across a `multi` operation: the effects check of the mirror fails.
+/// A reference into a `!Move` value live across a `multi` operation (the
+/// second rule of W0503) has no token: the certificate checks it directly on
+/// the facts (`eff_moves`). Each clean twin is proved.
 #[test]
 fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
     use weft_check::proof::{Unproved, EFF_MOVES_FAILS, EFF_REST_FAILS};
-    let rejected = |src: &str, f: &str| {
+    let by_model = |src: &str, f: &str| {
+        let p = fn_proof(src, f);
+        assert!(
+            p.bodies.iter().any(|b| matches!(
+                &b.effects,
+                Err(Unproved::Rejected(r)) if r.starts_with("the effects check fails")
+            )),
+            "`{f}`: {p:?}"
+        );
+    };
+    let on_facts = |src: &str, f: &str| {
         let p = fn_proof(src, f);
         assert!(
             p.bodies
@@ -382,16 +419,16 @@ fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
     };
     // W0302: an affine value used after a move.
     let src = corpus_program("23_fip_more.wf");
-    rejected(&src, "twice_used");
+    by_model(&src, "twice_used");
     proved(&src, "twice");
     // W0502: a `once` closure called twice.
     let src = corpus_program("193_value_runs_once_value.wf");
-    rejected(&src, "twice_through_g");
+    by_model(&src, "twice_through_g");
     proved(&src, "once_through_g");
     // W0503: a `!Move` value live across a `multi` operation, at a node of
     // the body and at a node in no body.
     let src = corpus_program("125_multi_values.wf");
-    rejected(&src, "immovable");
+    by_model(&src, "immovable");
     proved(&src, "immovable_after");
     let p = fn_proof(&src, "resource_temporary");
     assert_eq!(
@@ -399,4 +436,6 @@ fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
         Err(Unproved::Outside(EFF_REST_FAILS.into())),
         "{p:?}"
     );
+    // W0503, second rule: a reference into a `!Move` value.
+    on_facts(&src, "reference_into_immovable");
 }
