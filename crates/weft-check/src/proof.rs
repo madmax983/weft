@@ -21,9 +21,13 @@
 //!   verified function validates the glue: `weft_verified::ir_refine::refines`
 //!   compares the mirror with the W0301 facts of the component
 //!   (`factgen::embed::fact_graph`, `factgen::embed::refinement`). If it
-//!   fails, the body is outside ([`REFINE_FAILS`]). If it passes,
-//!   `thm_glue_w0301` of `proofs/link` adds: the facts of the checker have
-//!   no W0301 error in the body;
+//!   fails, the body is outside ([`REFINE_FAILS`]). The glue puts some
+//!   nodes in no island, so no mirror has them.
+//!   `weft_verified::ir_refine::ir_rest` computes the W0301 errors at these
+//!   nodes directly on the facts. If one is there, each body is outside
+//!   ([`REST_FAILS`]). If all pass, `thm_glue_w0301` of `proofs/link` adds:
+//!   the facts of the checker have no W0301 error in the body or at a node
+//!   in no body;
 //! - the effects certificate (W0302, W0501, W0502, W0503, W0601, W0602).
 //!   The glue is `weft_sema::factgen::eff_embed::eff_mirrors`. The verified
 //!   function `weft_verified::eff_embed::eff_check` runs on the mirror. If
@@ -31,7 +35,19 @@
 //!   linear value is consumed once (E1, E2), an abort ends only linear
 //!   values with `on abort` (E3), a `once` continuation resumes at most once
 //!   (E4), a `multi` copy has no live linear value (E5), and no run gets
-//!   stuck.
+//!   stuck. A second verified function validates the glue:
+//!   `weft_verified::eff_refine::eff_refines` compares the mirror with the
+//!   facts mirror of the flow analyses ([`flow_facts`]) under the map
+//!   `weft_sema::factgen::eff_embed::eff_refinement`. If it fails, the body
+//!   is outside ([`EFF_REFINE_FAILS`]). The glue cuts some nodes from the
+//!   islands (a `Copy` node, a node of an abort path), so no mirror has
+//!   them. `weft_verified::eff_refine::eff_rest` computes the errors at
+//!   these nodes directly on the facts. If one is there, each body is
+//!   outside ([`EFF_REST_FAILS`]). `weft_verified::eff_refine::flow_wf`
+//!   checks the precondition of the two checks first ([`FLOW_WF_FAILS`]).
+//!   If all pass, `thm_glue_effects` of `proofs/link` adds: the facts of
+//!   the checker have no W0601, W0602 or W0501 error in the body or at a
+//!   node in no body.
 //!
 //! A body is proved when both certificates hold.
 //!
@@ -44,15 +60,42 @@ use weft_facts::{FnFacts, NodeId, Violations};
 use weft_syntax::ast::Span;
 use weft_syntax::diag::{Code, Diagnostic};
 use weft_verified::eff_embed::{eff_check, EffError};
+use weft_verified::eff_refine::{eff_refines, eff_rest, flow_wf};
 use weft_verified::ir_embed::{accepts, embed_errors};
-use weft_verified::ir_refine::refines;
+use weft_verified::ir_refine::{ir_rest, refines};
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
 pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the checker";
 
+/// The reason of a body of a component with a W0301 error at a node in no
+/// body: a node that the glue puts in no island (`ir_rest`).
+pub const REST_FAILS: &str = "a W0301 error is at a node that is in no mirror";
+
+/// The reason of a body whose effects mirror does not hold the linear
+/// values and the continuation state of the facts of the checker (the
+/// translation validation of the effects glue fails).
+pub const EFF_REFINE_FAILS: &str =
+    "the effects mirror does not hold the state of the facts of the checker";
+
+/// The reason of a body of a component with an effects error at a node in
+/// no body: a node that the glue cuts from the islands (`eff_rest`).
+pub const EFF_REST_FAILS: &str = "an effects error is at a node that is in no effects mirror";
+
+/// The reason of the bodies of a component whose facts mirror of the flow
+/// analyses has an index out of range (`flow_wf`).
+pub const FLOW_WF_FAILS: &str = "the facts mirror of the flow analyses has an index out of range";
+
 use crate::driver::Checked;
 use crate::rules::{invalidated_at, try_check, Report};
+
+/// The facts mirror of the flow analyses of the facts `f`: the facts on
+/// which the checker computes W0601, W0602 and W0501, and on which the
+/// translation validation of the effects mirror runs.
+#[must_use]
+pub fn flow_facts(f: &FnFacts) -> weft_verified::flows::FlowFacts {
+    crate::flows::mirror(f)
+}
 
 /// A proof certificate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -494,6 +537,15 @@ fn borrowing(
     };
     let rejected = !r.violations.error.is_empty();
     let graph = weft_sema::factgen::embed::fact_graph(&comp.facts, &gen);
+    // The nodes in a body. The other nodes have no mirror node, but they
+    // can run: they must have no W0301 error on the facts.
+    let mut cover = vec![false; comp.facts.nodes.len()];
+    for p in ms.iter().flat_map(|m| &m.nodes) {
+        if let Some(x) = cover.get_mut(p.index()) {
+            *x = true;
+        }
+    }
+    let rest = ir_rest(&graph, &cover);
     ms.iter()
         .map(|one| {
             let m = one
@@ -514,6 +566,8 @@ fn borrowing(
                 // the facts of the checker say (`ir_refine::refines`). Else
                 // the glue lost a fact, and the mirror is no proof.
                 return Err(Unproved::Outside(REFINE_FAILS.into()));
+            } else if !rest {
+                return Err(Unproved::Outside(REST_FAILS.into()));
             } else {
                 return Ok(());
             };
@@ -547,6 +601,22 @@ fn effects(
     };
     let bad = effects_errors(&full.violations);
     let rejects = !effects_errors(&r.violations).is_empty();
+    // The facts mirror of the flow analyses: the facts on which the checker
+    // computes W0601, W0602 and W0501.
+    let flows = crate::flows::mirror(&comp.facts);
+    // The two verified checks below require `spec_flow_wf`.
+    if !flow_wf(&flows) {
+        return vec![Err(Unproved::Outside(FLOW_WF_FAILS.into())); n];
+    }
+    // The nodes in a body. The other nodes have no mirror node, but they
+    // can run in a body: they must have no effects error on the facts.
+    let mut cover = vec![false; comp.facts.nodes.len()];
+    for p in ms.iter().flat_map(|m| &m.nodes) {
+        if let Some(x) = cover.get_mut(p.index()) {
+            *x = true;
+        }
+    }
+    let rest = eff_rest(&flows, &cover);
     ms.iter()
         .map(|m| {
             let mirror = m
@@ -554,7 +624,20 @@ fn effects(
                 .as_ref()
                 .map_err(|why| Unproved::Outside((*why).into()))?;
             let Err(e) = eff_check(&mirror.prog) else {
-                return Ok(());
+                // Translation validation: the mirror must hold the linear
+                // values and the continuation state of the facts of the
+                // checker (`eff_refine::eff_refines`). Else the glue lost a
+                // fact, and the mirror is no proof of the facts.
+                let held =
+                    weft_sema::factgen::eff_embed::eff_refinement(&comp.facts, &m.nodes, mirror)
+                        .is_some_and(|map| eff_refines(&flows, &mirror.prog, &map));
+                return if !held {
+                    Err(Unproved::Outside(EFF_REFINE_FAILS.into()))
+                } else if !rest {
+                    Err(Unproved::Outside(EFF_REST_FAILS.into()))
+                } else {
+                    Ok(())
+                };
             };
             let text = match e {
                 EffError::Main => "the effects check fails: the main block of the mirror",

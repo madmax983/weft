@@ -14,9 +14,14 @@
 //!   `ir_embed::accepts` decides), then the facts of the checker have no
 //!   W0301 error (`spec_f_error`, the rule `error(R, P)` of `spec/weft.dl`)
 //!   at a node of the body.
+//! * `thm_refines_body_sound`: the glue puts some nodes in no island, so
+//!   no mirror has them. The check `ir_refine::ir_rest` computes the W0301
+//!   errors at these nodes directly on the facts. With it, no node in no
+//!   body has a W0301 error either.
 //! * `thm_glue_w0301`: with `thm_ir_w0301_no_ub_checked`, if a mirror passes
-//!   `embed_errors`, `accepts` and `refines`, then (1) the facts of the
-//!   checker have no W0301 error in the body, and (2) no run of the B1 CFG
+//!   `embed_errors`, `accepts` and `refines`, and the component passes
+//!   `ir_rest`, then (1) the facts of the checker have no W0301 error in
+//!   the body or at a node in no body, and (2) no run of the B1 CFG
 //!   of the mirror has UB. So the mirror whose runs the model proves safe
 //!   has at least each edge, use and invalidation of the facts that the
 //!   checker decides on: the glue did not drop one.
@@ -38,7 +43,7 @@ use crate::ir_embed::{
 use crate::ir_refine::{
     FactGraph, Refinement, spec_fsucc, spec_fgen_of, spec_fkill_of, spec_f_error, spec_mapped, spec_at,
     spec_var, spec_quiet, spec_walk, spec_edge_ok, spec_used_here, spec_node_ok, spec_outside_ok,
-    spec_refines,
+    spec_refines, spec_covered, spec_ir_rest,
 };
 use crate::model::{DState, SState, ub};
 use crate::cfg::is_cfg_trace;
@@ -281,14 +286,31 @@ pub proof fn thm_refines_sound(f: FactGraph, b: EmbedBody, r: Refinement)
     }
 }
 
+/// **Borrowing glue, all nodes.** The check `ir_rest` covers the nodes in
+/// no body (`spec_covered`): the nodes that the glue puts in no island.
+/// With [`thm_refines_sound`], the facts of the checker have no W0301 error
+/// at a node of the body or at a node in no body.
+pub proof fn thm_refines_body_sound(f: FactGraph, b: EmbedBody, r: Refinement, cover: Seq<bool>)
+    requires
+        spec_refines(f, b, r),
+        spec_accepts(b),
+        spec_ir_rest(f, cover),
+    ensures
+        forall|v: usize, n: int| spec_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_f_error(f, v, n),
+{
+    thm_refines_sound(f, b, r);
+}
+
 /// The certificate of W0301 with the glue validated: if the mirror passes
-/// `embed_errors`, `accepts` and `refines`, the facts of the checker have no
-/// W0301 error at a node of the body, and no run of the B1 CFG of the
+/// `embed_errors`, `accepts` and `refines`, and the component passes
+/// `ir_rest`, then the facts of the checker have no W0301 error at a node
+/// of the body or at a node in no body, and no run of the B1 CFG of the
 /// mirror has UB.
 pub proof fn thm_glue_w0301(
     f: FactGraph,
     b: EmbedBody,
     r: Refinement,
+    cover: Seq<bool>,
     unb: spec_fn(int, int) -> bool,
     ss0: SState,
     path: Seq<nat>,
@@ -296,6 +318,7 @@ pub proof fn thm_glue_w0301(
 )
     requires
         spec_refines(f, b, r),
+        spec_ir_rest(f, cover),
         spec_embed_ok(b),
         spec_bound_ok(b, unb),
         spec_accepts(b),
@@ -303,10 +326,10 @@ pub proof fn thm_glue_w0301(
         sel(ss0, embed_ms0(b)),
         is_cfg_trace(embed(b), path, trace),
     ensures
-        forall|v: usize, n: int| spec_mapped(r, n) ==> !#[trigger] spec_f_error(f, v, n),
+        forall|v: usize, n: int| spec_mapped(r, n) || !spec_covered(cover, n) ==> !#[trigger] spec_f_error(f, v, n),
         forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], embed(b)[path[k] as int].instr),
 {
-    thm_refines_sound(f, b, r);
+    thm_refines_body_sound(f, b, r, cover);
     thm_ir_w0301_no_ub_checked(b, unb, ss0, path, trace);
 }
 
