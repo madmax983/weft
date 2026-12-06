@@ -41,3 +41,5 @@ Weft.Safety.execStmt_assign_binary_safe
 Weft.Safety.execStmt_assign_scalar
 Weft.Safety.evalRvalue_use_copy_scalar
 Weft.Safety.evalRvalue_unary_scalar
+Weft.Safety.goto_safe
+Weft.Safety.switch_safe

@@ -91,6 +91,9 @@ theorem safe_congr {α} (m m' : M α) (s : State) (Q : α → State → Prop)
 @[simp] theorem run_ub {α} (m : String) (s : State) :
     StateT.run (ExceptT.run (ub m : M α)) s = (.error (.ub m), s) := rfl
 
+@[simp] theorem run_modify (g : State → State) (s : State) :
+    StateT.run (ExceptT.run (modify g : M Unit)) s = (.ok (), g s) := rfl
+
 @[simp] theorem run_fault {α} (m : String) (s : State) :
     StateT.run (ExceptT.run (fault m : M α)) s = (.error (.fault m), s) := rfl
 
