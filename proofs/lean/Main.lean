@@ -14,6 +14,12 @@
                           `status: fuel`. The options set the scheduler, as for
                           `weft run` (defaults: seed 0, 1 worker, quantum 1000
                           steps).
+  weftir init FILE...     check `Weft.IR.Init` on each body of the fragment (no
+                          partial move): each read finds a value
+  weftir factsof FILE...  read each output of `weft facts --frame` and check
+                          `Weft.Facts.FactsOf` on each component: print each missing
+                          requirement, and how many facts the check needs (their loss
+                          is found)
   weftir spec FILE...     read each output of `weft facts --model`, run the Lean
                           Datalog evaluator (`Weft.Spec.Datalog`) with the rules of
                           `Weft.Spec.Gen` on the facts of each body, and compare
@@ -77,6 +83,147 @@ def specOne (path : String) : IO (Nat × Nat) := do
         IO.eprintln s!"{path}: error: {e}"
     return (blocks.size, bad)
 
+/-- The typing rules of each body of a file (`Weft.IR.Typed`). Returns the number
+of bodies and the number that break a rule. -/
+def typedOne (path : String) : IO (Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error e =>
+    IO.eprintln s!"{path}: error: {e}"
+    return (0, 1, 0)
+  | .ok d =>
+    let mut bad := 0
+    let mut muts := 0
+    for b in [0:d.program.bodies.size] do
+      let some bd := d.program.bodies[b]? | continue
+      if let some r := typedBroken d.tys d.program bd then
+        bad := bad + 1
+        IO.eprintln s!"{path}: body b{b}: {r}"
+      -- Each mutant must break a rule: else the check misses a wrong type.
+      for (what, m) in typedMutants d.tys d.program bd do
+        muts := muts + 1
+        if (typedBroken d.tys d.program m).isNone then
+          bad := bad + 1
+          IO.eprintln s!"{path}: body b{b}: a mutant with a wrong local type passes: {what}"
+    return (d.program.bodies.size, bad, muts)
+
+/-- A body of the fragment of the init analysis: no move and no `Drop` of a part of
+a local (a partial move). -/
+def initFragment (bd : Body) : Bool :=
+  let partOp : Operand → Bool := fun | .Move p => !p.proj.isEmpty | _ => false
+  let ops : StmtKind → List Operand := fun
+    | .Assign _ rv => match rv with
+      | .Use o | .Unary _ _ o => [o]
+      | .Binary _ _ a b | .Iter (.Range a b) => [a, b]
+      | .Aggregate _ os | .Concat os => os.toList
+      | _ => []
+    | .Print os => os.toList
+    | .Bounds _ o => [o]
+    | _ => []
+  bd.blocks.all fun blk =>
+    blk.stmts.all (fun st => !(ops st.kind).any partOp &&
+      match st.kind with | .Drop p => p.proj.isEmpty | _ => true) &&
+    !(match blk.term.kind with
+      | .Call _ args .. | .Perform _ _ args .. | .Fork _ args .. => args.any partOp
+      | .Switch o .. | .Assert o .. | .Resume _ o .. | .Join o .. | .Detach o _ => partOp o
+      | _ => false)
+
+/-- The init check (`Weft.IR.Init`) of each body of the fragment of a file. Returns the
+bodies, the bodies of the fragment, and the bodies that fail. -/
+def initOne (path : String) : IO (Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 1)
+  | .ok d =>
+    let mut frag := 0
+    let mut bad := 0
+    for b in [0:d.program.bodies.size] do
+      let some bd := d.program.bodies[b]? | continue
+      if !initFragment bd then continue
+      frag := frag + 1
+      if !initOk bd then
+        bad := bad + 1
+        IO.eprintln s!"{path}: body b{b}: a read of a local with no value"
+    return (d.program.bodies.size, frag, bad)
+
+/-- The largest set of bodies that `Weft.Safety.progFragB` accepts: start with the
+bodies of the scalar fragment, then remove each body with a call that the check
+refuses, until no body goes. -/
+def progSet (env : Weft.Sem.Env) : List Nat := Id.run do
+  let n := env.prog.bodies.size
+  let mut bs := (List.range n).filter fun b => match env.prog.bodies[b]? with
+    | some bd => Weft.Safety.bodyFrag env.tys bd && Weft.Safety.noRegionB env b
+    | none => false
+  for _ in [0:n + 1] do
+    let next := bs.filter (Weft.Safety.bodyProgB env env.tys bs)
+    if next.length == bs.length then break
+    bs := next
+  return bs
+
+/-- The bodies of one file in the fragment of stage M5. Returns the bodies, the
+bodies that `Weft.Safety.bodyFrag` accepts (where `step_at` holds), the bodies of
+the program fragment (`Weft.Safety.progFragB`, where `stack_step` holds), and the
+bodies of the program fragment with a call. -/
+def fragOne (path : String) : IO (Nat × Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 0, 0)
+  | .ok d =>
+    let n := (d.program.bodies.toList.filter (Weft.Safety.bodyFrag d.tys)).length
+    let env : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let bs := progSet env
+    if !Weft.Safety.progFragB env d.tys bs then
+      IO.eprintln s!"{path}: error: the check refuses the set of bodies it computed"
+      return (d.program.bodies.size, n, 0, 0)
+    let hasCall (bd : Weft.IR.Body) : Bool :=
+      bd.blocks.any fun blk => (blk.term.kind matches .Call ..)
+    let calls := bs.filter fun b => (d.program.bodies[b]?.map hasCall).getD false
+    return (d.program.bodies.size, n, bs.length, calls.length)
+
+/-- The relations that the templates of `Weft.Facts.FactsOf` ask for. -/
+def coveredRels : List String :=
+  ["uses", "reads_at", "moved_at", "scope_end", "unwound_at", "cfg_edge"]
+
+/-- `FactsOf` on each component of one output of `weft facts --frame`. Returns the
+components, the requirements, the missing ones, the facts of the covered relations,
+and the facts among them whose loss the check finds (the only fact that meets a
+requirement). -/
+def factsOfOne (path : String) : IO (Nat × Nat × Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  let (first, rest) := match text.splitOn "\n" with
+    | l :: ls => (l, "\n".intercalate ls)
+    | [] => ("", "")
+  let d ← match Json.parseDoc first with
+    | .ok d => pure d
+    | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 1, 0, 0)
+  let blocks ← match Weft.Spec.readBlocks rest with
+    | .ok b => pure b
+    | .error e => IO.eprintln s!"{path}: error: {e}"; return (0, 0, 1, 0, 0)
+  let mut reqs := 0
+  let mut miss := 0
+  let mut covered := 0
+  let mut found := 0
+  for blk in blocks do
+    let (fr, facts) := Weft.Facts.readFrame blk.facts
+    let set : Std.HashSet Weft.Facts.Fact := Std.HashSet.ofList facts
+    let req := Weft.Facts.required d.tys d.program fr
+    reqs := reqs + req.length
+    let ms := Weft.Facts.missing d.tys d.program fr set.contains
+    miss := miss + ms.length
+    for r in ms.take 3 do
+      IO.eprintln s!"{path}: `{blk.name}`: no fact of {repr r}"
+    -- The facts whose loss `drop_found` shows the check finds.
+    let mut only : Std.HashSet Weft.Facts.Fact := {}
+    for r in req do
+      match r.filter set.contains with
+      | [f] => only := only.insert f
+      | _ => pure ()
+    for f in facts do
+      if coveredRels.contains f.1 then
+        covered := covered + 1
+        if only.contains f then found := found + 1
+  return (blocks.size, reqs, miss, covered, found)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | "read" :: files@(_ :: _) =>
@@ -120,6 +267,17 @@ def main (args : List String) : IO UInt32 := do
       | some (.ub m) => IO.eprintln s!"status: ub {m}"; return 3
       | some (.unsupported m) => IO.eprintln s!"status: unsupported {m}"; return 4
       | some .fuel => IO.eprintln "status: fuel"; return 5
+  | "typed" :: files@(_ :: _) =>
+    let mut bodies := 0
+    let mut bad := 0
+    let mut muts := 0
+    for f in files do
+      let (n, b, m) ← typedOne f
+      bodies := bodies + n
+      bad := bad + b
+      muts := muts + m
+    IO.println s!"typed: {files.length} files, {bodies} bodies, {bad} that break a typing rule or keep a mutant; {muts} mutants"
+    return if bad == 0 then 0 else 1
   | "spec" :: files@(_ :: _) =>
     let mut bodies := 0
     let mut bad := 0
@@ -129,6 +287,49 @@ def main (args : List String) : IO UInt32 := do
       bad := bad + b
     IO.println s!"spec: {files.length} files, {bodies} bodies, {bad} with a different model"
     return if bad == 0 then 0 else 1
+  | "init" :: files@(_ :: _) =>
+    let mut bodies := 0
+    let mut frag := 0
+    let mut bad := 0
+    for f in files do
+      let (n, fr, b) ← initOne f
+      bodies := bodies + n
+      frag := frag + fr
+      bad := bad + b
+    IO.println s!"init: {files.length} files, {bodies} bodies, {frag} in the fragment, {bad} with a read of a local with no value"
+    return if bad == 0 then 0 else 1
+  | "frag" :: files@(_ :: _) =>
+    let mut bodies := 0
+    let mut frag := 0
+    let mut prog := 0
+    let mut calls := 0
+    for f in files do
+      let (n, k, p, c) ← fragOne f
+      prog := prog + p
+      calls := calls + c
+      bodies := bodies + n
+      frag := frag + k
+    IO.println s!"frag: {files.length} files, {bodies} bodies, {frag} in the scalar fragment, {prog} in the program fragment ({calls} with a call)"
+    return 0
+  | "factsof" :: files@(_ :: _) =>
+    let mut comps := 0
+    let mut reqs := 0
+    let mut miss := 0
+    let mut covered := 0
+    let mut found := 0
+    let mut noDrop := 0
+    for f in files do
+      let (c, r, m, cv, fd) ← factsOfOne f
+      comps := comps + c
+      reqs := reqs + r
+      miss := miss + m
+      covered := covered + cv
+      found := found + fd
+      if r > 0 && fd == 0 then
+        noDrop := noDrop + 1
+        IO.eprintln s!"{f}: the check finds the loss of no fact"
+    IO.println s!"factsof: {files.length} files, {comps} components, {reqs} requirements, {miss} missing; the check finds the loss of {found} of {covered} facts of the covered relations; {noDrop} files with requirements where it finds no loss"
+    return if miss == 0 && noDrop == 0 then 0 else 1
   | _ =>
-    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE..."
+    IO.eprintln "usage: weftir read FILE... | weftir mutate FILE... | weftir run FILE [--seed N] [--workers N] [--quantum N] | weftir spec FILE... | weftir typed FILE... | weftir init FILE... | weftir frag FILE... | weftir factsof FILE..."
     return 2

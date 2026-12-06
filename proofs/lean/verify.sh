@@ -4,7 +4,8 @@
 # 1. `lake build --wfail`: each file compiles with no error and no warning.
 # 2. The sources have no `sorry`, `admit`, `native_decide`, `implemented_by`,
 #    `unsafe` and no `axiom` declaration.
-# 3. Each theorem of THEOREMS depends only on `propext`, `Quot.sound` and
+# 3. The semantics (`Weft/Sem`) has no `partial def`: a proof must unfold it.
+# 4. Each theorem of THEOREMS depends only on `propext`, `Quot.sound` and
 #    `Classical.choice` (`#print axioms`).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -28,6 +29,15 @@ else
         echo "$bad" >&2
         exit 1
     fi
+fi
+
+echo "== total semantics"
+# A proof can not unfold a `partial def`: the machine must be total (M5).
+bad="$(grep -rnE '^[[:space:]]*(private[[:space:]]+)?partial[[:space:]]+def' Weft/Sem || true)"
+if [ -n "$bad" ]; then
+    echo "error: a partial def in the semantics (Weft/Sem):" >&2
+    echo "$bad" >&2
+    exit 1
 fi
 
 echo "== axioms"

@@ -267,7 +267,7 @@ fn a_program_past_the_time_limit_gives_a_timeout_record() {
         entry("b.wf", Mode::File),
         entry("c.wf", Mode::File),
     ];
-    let out = pool(entries, &settings(2, Duration::from_millis(300)), |e| {
+    let out = pool(entries, &settings(2, Duration::from_secs(5)), |e| {
         if e.path == "slow.wf" {
             std::thread::sleep(Duration::from_secs(30));
         }

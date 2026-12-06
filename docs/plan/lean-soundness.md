@@ -139,6 +139,15 @@ observe, not each step.
    functions; `MODELS.md` maps each one. The relation is decidable for a finite
    program, so a Lean executable checks it on the facts that `weft facts` prints for the
    corpus.
+   As built (M4 part 2): the facts are of the program that the `ir` pipeline checks
+   (with the copies of the callees), so `weft facts --frame` prints that IR with the
+   facts and a frame: the node of each IR location, the owner local of each variable,
+   the root place of each local and the blocks that the analysis reaches. The facts are
+   the facts before `prune` (the rows that no rule reads stay); `prune` keeps the
+   violations (its module comment), and a later stage proves it. The first templates
+   are the operands (uses, reads, moves), `Dead` and the edges of a block; a template
+   applies only to a block that the analysis reaches, and not to a local of a closure
+   environment. Each other template comes with the stage whose proof needs it.
 3. **`typed p`.** The value types of `docs/ir.md` 2.3: each local has a type, each rvalue
    and operand has the type of its destination, a `Switch` on a discriminant covers the
    variants, a generic call is at an instance (generics are instantiated at the call
@@ -161,6 +170,42 @@ model, lifted to all parts of the state:
 Preservation: `⊢ s : Σ` and `s → s'` give `⊢ s' : Σ'`. Progress: `⊢ s : Σ` gives
 final, a step, or an allowed stop. Each part gets its own lemmas; a stage proves one
 part and leaves the rest as fields of an invariant that later stages fill.
+
+As built (M5 parts 0 to 2):
+
+- The machine is total. A proof cannot unfold a `partial def`, so each recursive
+  function of `Weft/Sem/Machine.lean` takes fuel (`deepFuel`), and `verify.sh` rejects a
+  `partial def` in `Weft/Sem`.
+- Progress and preservation are Hoare triples of the machine monad
+  (`Weft/Safety/Triple.lean`): `Safe m s Q` says that the run of `m` from `s` does not
+  stop with UB, and that a value `a` and the state `s'` after it hold `Q a s'`. A fault,
+  `unsupported` and the fuel are not UB. `safe_bind` composes them.
+- The lemmas go from the leaves up: the run of `top`, `cellOf`, `evalPlace`, `load`
+  and `readOperand` on a plain local (`Weft/Safety/Place.lean`), then the operators
+  (`binary_int_safe`), the rvalues and the statements (`execStmt_assign_binary_safe`).
+  Where the machine has a concrete shape, the kernel unfolds it (`safe_congr ... rfl`).
+- The frame invariant (`Weft/Safety/Inv.lean`, `FrameInv`) ties the frame to the
+  cell analysis of `Weft/IR/Wf.lean` and the init analysis of `Weft/IR/Init.lean`:
+  each cell is a live allocation of its own, not kept, with a flat value; each local
+  with a cell in the cell state has a cell; each local in the init state holds a value
+  of its kind. The init analysis is in Lean (a check of its result, as for the cells),
+  not the `moved` and `unset` tuples of the facts.
+- `stmt_inv` (`Weft/Safety/Stmt.lean`) and `step_at` (`Weft/Safety/Block.lean`): in a
+  body of the scalar fragment, each step of the machine has no UB and keeps the
+  position invariant `At`, until the frame comes to a `Return` or a call. A frame of
+  the fragment does not unwind, so the fragment skips the cleanup blocks.
+- The stack (`Weft/Safety/Stack.lean`): `StackInv` says that the top frame is `At` a
+  body of the fragment, that each frame below it waits at a call of the fragment
+  (`Waits`), and that no two frames share a cell. `stack_step`: a step keeps it and has
+  no UB (a step in the top frame, a call that pushes a frame at its entry with
+  `entry_inv`, a `Return` that gives the result to the caller), but at the `Return` of
+  the last frame. `progFragB` (`Weft/Safety/ProgCheck.lean`) checks a set of bodies
+  closed under the calls of the fragment. `weftir frag` counts the bodies in the
+  accepted programs of the corpus: 88 in the scalar fragment, 76 in the program
+  fragment (8 with a call), of 1259.
+- Next: the end of a task (the `Return` of the last frame), then the value typing
+  `ValTy` for each `STy` of `Weft/IR/Typed.lean` in place of the scalar kinds, the
+  aggregates, `match`, and a link from `stmtFrag` to the typing judgement.
 
 ### 4.5 Keeping the two models in step
 
@@ -193,7 +238,7 @@ passes; each theorem has vacuity guards and mutation rows.
 | M9 | Effects and handlers | capabilities, `Handle`, `Perform`, `Resume`, `once`/`multi`/`fail`, `multi` copies of frames that hold references, cancel; `ub_unhandled` and `ub_kont` excluded. Simulation to the effects model; E1 to E5 as corollaries. | theorem with effects; simulation proved | 3 to 4 PRs |
 | M10 | Tasks | `Scope`, `Spawn`, `Join`, `Detach`, `Fork`, `sim.run`, `with_timeout`, the scheduler; `ub_race` and `ub_deadlock` excluded (the scheduler always has a task to run, a timer, or a wait for outside input). Simulation to B4+. Decision point: if the syntactic proof of separation is too large, ask Mark about a semantic (logical relation) proof for this part. | theorem with tasks | 3 PRs |
 | M11 | The rest of the language | `Rc`, `Box`, `Weak`, `!Move` values, generics at their instances, iterators, `Bounds`; `ub_rc` and `ub_immovable` excluded. | theorem for all IR forms | 2 to 3 PRs |
-| M12 | M-SAFE | the composed theorem of section 3; `proofs/README.md`, `README.md` (gate 1a), ADR 0018 accepted. | `#print axioms` clean; the gap list of the README updated | 1 PR |
+| M12 | M-SAFE | the composed theorem of section 3; `proofs/lean/README.md`, `README.md` (gate 1a), ADR 0018 accepted. | `#print axioms` clean; the gap list of the README updated | 1 PR |
 
 Total: 13 stages, about 28 to 36 PRs, and (from the size of the Verus models) about
 15 000 to 25 000 lines of Lean.
