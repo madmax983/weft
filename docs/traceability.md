@@ -94,7 +94,7 @@ The interpreter runs the IR (`crates/weft-interp/src/compile_ir.rs`, ADR 0010).
 | Places and `mut` are inferred in bodies and stated in public signatures | `unauthorized_mut` | W0701 (`body/stmt.rs`), `infer.rs` | none | 13, 28, 43, 90 | `places::within` (verified) | yes; a row with only pass-through parameters has nothing to state (90) |
 | `mut(w..)` means anywhere inside `w` | `wild_at` | `mut(p..)` is `mut(p)` plus held places (`program.rs`) | none | 35, 102, 103 | `lemma_deeper_mutation_weaker` | yes |
 | Roots: a local, a parameter, a global | the roots of the facts | locals, parameters, `rc` groups | none | 01 | none | no globals in Phase 1 (ADR 0003) |
-| The facts of sema are complete | none | `body/` | none | the sema unit tests, the corpus diagnostics, `crates/weft-check/tests/hypotheses.rs` (`bound_before_use`, `no_gen_kill`) | none | tested only (`proofs/README.md`) |
+| The facts of sema are complete | none | `body/` | none | the sema unit tests, the corpus diagnostics, `crates/weft-check/tests/hypotheses.rs` (`bound_before_use`, `no_gen_kill`) | none | tested only (`proofs/link/README.md`, the glue and its hypotheses) |
 
 ## Modes and threads (design: "Modes and threads", ADR 0006)
 
@@ -203,7 +203,7 @@ recorded.
 | QA5, RR15 (R2e) | W0107 for a dependency `main`, for an operation that a prelude or built-in name hides and for an ambiguous bare call; `find_op` searches modules outward | ADR 0005 |
 | RR14 (R2e) | the interpreter checks the integer type of each arithmetic result | ADR 0010 |
 | OR11 (R2e) | the oracle checks in `weft-interp`, behind `RunOptions::oracle` and `--oracle`, on in the interpreter tests and the corpus runs | ADR 0010 |
-| FD5, IP8 (R2e) | the proof READMEs say what tests the facts; `hypotheses.rs` runs the B6 lints on the corpus | `proofs/README.md`, `proofs/link/README.md` |
+| FD5, IP8 (R2e) | the proof READMEs say what tests the facts; `hypotheses.rs` runs the B6 lints on the corpus | `proofs/link/README.md` |
 | FD6, FD7 (R2e) | the stale derivation printer sentence goes; the proof counts are the Verus counts | ADR 0009, `docs/grammar.md`, the proof READMEs |
 | FD15 (R2e) | mutation scripts for `proofs/borrowing` and `proofs/effects` | ADR 0008 |
 | FD12 (R2e) | this file | plan item W10 |

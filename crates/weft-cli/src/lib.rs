@@ -24,7 +24,7 @@ commands:
                                                                  check a file or a package
   run     [PROFILE] [GROUPS] [RUN] PATH                           check, then run `fn main`
   test    [PROFILE] [GROUPS] [RUN] PATH                           check, then run the test blocks
-  facts   [PROFILE] [GROUPS] [--model] PATH [FUNCTION]            print the facts in Datalog syntax
+  facts   [PROFILE] [GROUPS] [--model|--frame] PATH [FUNCTION]    print the facts in Datalog syntax
   ir      [PROFILE] [--json] PATH [FUNCTION]                     print the core IR (docs/ir.md)
   agree   [PROFILE] [GROUPS] PATH                                 compare the checker with spec/weft.dl
   lint    [PROFILE] [GROUPS] --rules RULES.dl PATH                run user lint rules over the facts
@@ -63,6 +63,10 @@ and the facts again.
 `facts --model` also prints, after the facts of each body, each tuple that
 spec/weft.dl derives on them (the stratified model). The Lean evaluator of
 Track M compares its model with it (proofs/lean/tools/spec-agree.sh).
+`facts --frame` prints the JSON form of the IR that the facts are of (one
+line), then for each component its facts and the tables that map the IR to
+them (frame_node, frame_owner, frame_root, frame_reached). The Lean relation FactsOf of
+Track M reads them (proofs/lean/tools/facts-of.sh).
 
 RUN is [--seed N] [--workers N] [--quantum N] [--unchecked] [--oracle]
 [--fact-oracle] [--ir-trace].
@@ -107,6 +111,7 @@ struct Flags {
     profile: Profile,
     json: bool,
     model: bool,
+    frame: bool,
     explain: bool,
     reasons: bool,
     proof_coverage: bool,
@@ -150,7 +155,7 @@ fn options_of(cmd: &str) -> Option<Vec<&'static str>> {
             "--groups",
         ],
         "lint" => &["--rules", "--groups"],
-        "facts" => &["--groups", "--model"],
+        "facts" => &["--groups", "--model", "--frame"],
         "agree" => &["--groups"],
         "ir" => &["--json"],
         "explain" | "deps" | "spec" | "help" | "--help" | "-h" => return Some(Vec::new()),
@@ -224,6 +229,7 @@ fn flags(args: &[String]) -> Result<Flags> {
             "--runtime" => f.profile.no_runtime = Some(false),
             "--json" => f.json = true,
             "--model" => f.model = true,
+            "--frame" => f.frame = true,
             "--explain" => f.explain = true,
             "--reasons" => f.reasons = true,
             "--proof-coverage" => f.proof_coverage = true,
@@ -676,6 +682,9 @@ fn coverage_text(cov: &proof::Coverage, json: bool) -> String {
 }
 
 fn facts(f: &Flags) -> Result<Output> {
+    if f.frame {
+        return facts_frame(f);
+    }
     let path = Path::new(path_arg(f)?);
     let only = f.positional.get(1);
     let (_, c, stderr) = check_flags(f)?;
@@ -759,6 +768,54 @@ fn user_externs(
             })
         })
         .collect()
+}
+
+/// `facts --frame`: the IR of the facts as JSON (the program that the `ir`
+/// pipeline checks, with the copies of the callees at their calls), then the
+/// facts and the frame of each component (Track M stage M4).
+fn facts_frame(f: &Flags) -> Result<Output> {
+    let path = Path::new(path_arg(f)?);
+    let mut out = Output::default();
+    if f.model || f.positional.get(1).is_some() {
+        out.stderr =
+            "error: `facts --frame` prints the whole program; give no FUNCTION and no --model\n"
+                .into();
+        out.code = 1;
+        return Ok(out);
+    }
+    let pkg = load(path)?;
+    let options = weft_sema::Options {
+        ir_groups: f.groups,
+        ..pkg.options(f.profile)
+    };
+    let analysis = weft_sema::analyze(&pkg.units, options);
+    let built = weft_sema::irbuild::build(&analysis);
+    let record = weft_sema::factgen::frame::RecordReached::enter();
+    let (built, comps) = weft_sema::factgen::components_built(&analysis, built);
+    let reached = record.reached();
+    drop(record);
+    let comps = match comps {
+        Ok(c) => c,
+        Err(u) => {
+            out.stderr = format!("error: the facts do not model the program: {u}\n");
+            out.code = 1;
+            return Ok(out);
+        }
+    };
+    let rt = weft_ir::json::Runtime {
+        no_runtime: options.no_runtime,
+        user_externs: user_externs(&analysis.program, &built.fns),
+    };
+    out.text = weft_ir::json::to_json(&built.program, &built.tys, &rt)
+        .map_err(|e| anyhow::anyhow!("cannot write the JSON form of the IR: {e}"))?;
+    out.text.push('\n');
+    for c in &comps {
+        let _ = writeln!(out.text, "// entry b{}", c.entry.index());
+        out.text.push_str(&bridge::facts_text(&c.facts));
+        out.text
+            .push_str(&weft_sema::factgen::frame::frame_text(c, &reached));
+    }
+    Ok(out)
 }
 
 fn ir(f: &Flags) -> Result<Output> {

@@ -269,6 +269,12 @@ abbrev M := ExceptT Stop (StateM State)
 
 def fault {α} (m : String) : M α := throw (.fault m)
 def ub {α} (m : String) : M α := throw (.ub m)
+
+/-- The bound on the depth of a recursion of the machine over values and frames
+(a nested value, a chain of references, a stack of frames). Each recursive
+function of the machine takes it as fuel, so that it is total and a proof can
+unfold it (M5). A run that needs more stops with `fuel`. -/
+def deepFuel : Nat := 100000
 def unsupported {α} (m : String) : M α := throw (.unsupported m)
 
 /-! ## The heap -/
@@ -300,22 +306,28 @@ def store (p : Ptr) (x : Val) : M Unit := do
 
 /-- Frees the buffers that a value owns: a `Vec` buffer and a `Box`, and the
 buffers inside them. An `Rc` buffer stays: other handles can share it. -/
-partial def dropVal (v : Val) : M Unit := do
-  match v with
-  | .tuple vs | .strct _ vs _ | .enm _ _ vs | .list vs => for x in vs do dropVal x
-  | .vec a | .boxed a =>
-    match (← get).heap[a]? with
-    | some (some inner) => dropVal inner; free a
-    | _ => pure ()
-  | .task t => modify fun s => { s with droppedTasks := t :: s.droppedTasks }
-  | .rc a =>
-    let n := (← get).strong.getD a 0
-    modify fun s => { s with strong := s.strong.set! a (n - 1) }
-    if n == 1 then
-      match (← get).heap[a]? with
-      | some (some inner) => dropVal inner
+def dropVal.go (fuel : Nat) (v : Val) : M Unit :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      match v with
+      | .tuple vs | .strct _ vs _ | .enm _ _ vs | .list vs => for x in vs do dropVal.go fuel x
+      | .vec a | .boxed a =>
+        match (← get).heap[a]? with
+        | some (some inner) => dropVal.go fuel inner; free a
+        | _ => pure ()
+      | .task t => modify fun s => { s with droppedTasks := t :: s.droppedTasks }
+      | .rc a =>
+        let n := (← get).strong.getD a 0
+        modify fun s => { s with strong := s.strong.set! a (n - 1) }
+        if n == 1 then
+          match (← get).heap[a]? with
+          | some (some inner) => dropVal.go fuel inner
+          | _ => pure ()
       | _ => pure ()
-  | _ => pure ()
+
+@[inherit_doc dropVal.go]
+def dropVal (v : Val) : M Unit := dropVal.go deepFuel v
 
 /-! ## Frames and places -/
 
@@ -348,11 +360,17 @@ def cellOf (l : LocalId) : M Addr := do
   | _ => ub s!"local _{l} has no cell"
 
 /-- Follows references, boxes and `Rc` handles to a value that is not one. -/
-partial def derefVal (v : Val) : M Val := do
-  match v with
-  | .ref p => derefVal (← load p)
-  | .boxed a | .rc a => derefVal (← load ⟨a, []⟩)
-  | x => return x
+def derefVal.go (fuel : Nat) (v : Val) : M Val :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      match v with
+      | .ref p => derefVal.go fuel (← load p)
+      | .boxed a | .rc a => derefVal.go fuel (← load ⟨a, []⟩)
+      | x => return x
+
+@[inherit_doc derefVal.go]
+def derefVal (v : Val) : M Val := derefVal.go deepFuel v
 
 def intOf (v : Val) : M Int := do
   match ← derefVal v with
@@ -360,57 +378,63 @@ def intOf (v : Val) : M Int := do
   | _ => ub "an integer was expected"
 
 /-- The run-time place of an IR place. -/
-partial def evalPlace (pl : Place) : M Ptr := do
-  let f ← top
-  let (start, rest) ← match f.copyEnvs.lookup pl.local, pl.proj.toList with
-    | some v, .Field k :: rest =>
-      match ← load (← evalPlace v) with
-      | .closure _ cells _ _ => match cells[k]? with
-        | some a => pure ((⟨a, []⟩ : Ptr), rest)
-        | none => ub "a copy environment names no capture cell"
-      | _ => ub "the value of a copy region is not a closure"
-    | some _, _ => ub "the environment of a copy region is used as a whole"
-    | none, proj =>
-      match f.views.lookup pl.local, proj with
-      | some caps, .Field k :: rest => match caps[k]? with
-        | some a => pure (⟨a, []⟩, rest)
-        | none => ub s!"the environment has no capture {k}"
-      | some _, _ => ub "the environment is used as a whole"
-      | none, _ => pure (⟨← cellOf pl.local, []⟩, proj)
-  let mut p : Ptr := start
-  for pr in rest do
-    match pr with
-    | .Field i => p := { p with path := p.path ++ [i] }
-    | .Variant k =>
-      match ← load p with
-      | .enm _ k' _ => if k != k' then fault "this value is another variant: it has no such field"
-      | _ => ub "a variant step on a value that is not an enum"
-    | .Deref .Ref =>
-      match ← load p with
-      | .ref q => p := q
-      -- A slice is a reference to a part of a buffer: `*s` names the slice.
-      | .slice .. => pure ()
-      | _ => ub "a dereference of a value that is not a reference"
-    | .Deref .Box | .Deref .Rc =>
-      match ← load p with
-      | .boxed a | .rc a => p := ⟨a, []⟩
-      | .ref q => match ← load q with
-        | .boxed a | .rc a => p := ⟨a, []⟩
-        | _ => ub "a dereference of a value that is not a box"
-      | _ => ub "a dereference of a value that is not a box"
-    | .Index l =>
-      let i ← intOf (← load ⟨← cellOf l, []⟩)
-      match ← derefVal (← load p) with
-      | .vec a =>
-        if i < 0 then fault "a negative index"
-        p := ⟨a, [i.toNat]⟩
-      | .slice a lo _ =>
-        if i < 0 then fault "a negative index"
-        p := ⟨a, [lo + i.toNat]⟩
-      | _ => ub "an index of a value that is not a Vec"
-    | .Elems => pure ()
-    | .Split .. => unsupported "a split place"
-  return p
+def evalPlace.go (fuel : Nat) (pl : Place) : M Ptr :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      let f ← top
+      let (start, rest) ← match f.copyEnvs.lookup pl.local, pl.proj.toList with
+        | some v, .Field k :: rest =>
+          match ← load (← evalPlace.go fuel v) with
+          | .closure _ cells _ _ => match cells[k]? with
+            | some a => pure ((⟨a, []⟩ : Ptr), rest)
+            | none => ub "a copy environment names no capture cell"
+          | _ => ub "the value of a copy region is not a closure"
+        | some _, _ => ub "the environment of a copy region is used as a whole"
+        | none, proj =>
+          match f.views.lookup pl.local, proj with
+          | some caps, .Field k :: rest => match caps[k]? with
+            | some a => pure (⟨a, []⟩, rest)
+            | none => ub s!"the environment has no capture {k}"
+          | some _, _ => ub "the environment is used as a whole"
+          | none, _ => pure (⟨← cellOf pl.local, []⟩, proj)
+      let mut p : Ptr := start
+      for pr in rest do
+        match pr with
+        | .Field i => p := { p with path := p.path ++ [i] }
+        | .Variant k =>
+          match ← load p with
+          | .enm _ k' _ => if k != k' then fault "this value is another variant: it has no such field"
+          | _ => ub "a variant step on a value that is not an enum"
+        | .Deref .Ref =>
+          match ← load p with
+          | .ref q => p := q
+          -- A slice is a reference to a part of a buffer: `*s` names the slice.
+          | .slice .. => pure ()
+          | _ => ub "a dereference of a value that is not a reference"
+        | .Deref .Box | .Deref .Rc =>
+          match ← load p with
+          | .boxed a | .rc a => p := ⟨a, []⟩
+          | .ref q => match ← load q with
+            | .boxed a | .rc a => p := ⟨a, []⟩
+            | _ => ub "a dereference of a value that is not a box"
+          | _ => ub "a dereference of a value that is not a box"
+        | .Index l =>
+          let i ← intOf (← load ⟨← cellOf l, []⟩)
+          match ← derefVal (← load p) with
+          | .vec a =>
+            if i < 0 then fault "a negative index"
+            p := ⟨a, [i.toNat]⟩
+          | .slice a lo _ =>
+            if i < 0 then fault "a negative index"
+            p := ⟨a, [lo + i.toNat]⟩
+          | _ => ub "an index of a value that is not a Vec"
+        | .Elems => pure ()
+        | .Split .. => unsupported "a split place"
+      return p
+
+@[inherit_doc evalPlace.go]
+def evalPlace (pl : Place) : M Ptr := evalPlace.go deepFuel pl
 
 /-- The elements of a `Vec` or a slice place: its buffer and the range. -/
 def elemsOf (v : Val) : M (Addr × Nat × Nat) := do
@@ -445,38 +469,42 @@ def intTyRange : IntTy → Int × Int
   | .I8 => (-128, 127) | .I16 => (-32768, 32767) | .I32 => (-2147483648, 2147483647)
   | .I64 => (-9223372036854775808, 9223372036854775807)
 
-def checkInt (t : Option IntTy) (i : Int) : M Val := do
-  -- The interpreter keeps an integer in an `i64`.
-  if i < -9223372036854775808 || i > 9223372036854775807 then fault "integer overflow"
-  match t with
-  | some t =>
-    let (lo, hi) := intTyRange t
-    if i < lo || i > hi then fault "integer overflow"
-    return .int i
-  | none => return .int i
+/-- The integer `i` of type `t`, or a fault if it does not fit. The interpreter keeps
+an integer in an `i64`, so `i` must fit an `i64` too. -/
+def checkInt (t : Option IntTy) (i : Int) : M Val :=
+  let r := (t.map intTyRange).getD (intTyRange .I64)
+  if i < -9223372036854775808 || i > 9223372036854775807 || i < r.1 || i > r.2 then
+    fault "integer overflow"
+  else pure (.int i)
 
 /-- Structural equality of two values (the interpreter compares through references). -/
-partial def valEq (a b : Val) : M Bool := do
-  let a ← derefVal a
-  let b ← derefVal b
-  match a, b with
-  | .unit, .unit => return true
-  | .bool x, .bool y => return x == y
-  | .int x, .int y => return x == y
-  | .str x, .str y => return x == y
-  | .dur x, .dur y => return x == y
-  | .tuple xs, .tuple ys | .strct _ xs _, .strct _ ys _ | .list xs, .list ys =>
-    if xs.length != ys.length then return false
-    for (x, y) in xs.zip ys do
-      unless ← valEq x y do return false
-    return true
-  | .enm _ k xs, .enm _ l ys =>
-    if k != l || xs.length != ys.length then return false
-    for (x, y) in xs.zip ys do
-      unless ← valEq x y do return false
-    return true
-  | .vec p, .vec q => valEq (← load ⟨p, []⟩) (← load ⟨q, []⟩)
-  | _, _ => unsupported "an equality of these values"
+def valEq.go (fuel : Nat) (a b : Val) : M Bool :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      let a ← derefVal a
+      let b ← derefVal b
+      match a, b with
+      | .unit, .unit => return true
+      | .bool x, .bool y => return x == y
+      | .int x, .int y => return x == y
+      | .str x, .str y => return x == y
+      | .dur x, .dur y => return x == y
+      | .tuple xs, .tuple ys | .strct _ xs _, .strct _ ys _ | .list xs, .list ys =>
+        if xs.length != ys.length then return false
+        for (x, y) in xs.zip ys do
+          unless ← valEq.go fuel x y do return false
+        return true
+      | .enm _ k xs, .enm _ l ys =>
+        if k != l || xs.length != ys.length then return false
+        for (x, y) in xs.zip ys do
+          unless ← valEq.go fuel x y do return false
+        return true
+      | .vec p, .vec q => valEq.go fuel (← load ⟨p, []⟩) (← load ⟨q, []⟩)
+      | _, _ => unsupported "an equality of these values"
+
+@[inherit_doc valEq.go]
+def valEq (a b : Val) : M Bool := valEq.go deepFuel a b
 
 def binary (op : BinOp) (t : Option IntTy) (a b : Val) : M Val := do
   match op with
@@ -526,64 +554,71 @@ def debugStr (s : String) : String :=
         "\\u{" ++ String.ofList (Nat.toDigits 16 c.toNat) ++ "}" else c.toString) ""
   "\"" ++ esc ++ "\""
 
-partial def showVal (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M String := do
-  if depth > 24 then return "..."
-  let list (vs : List Val) : M String := do
-    let parts ← vs.mapM (fun x => showVal env x false (depth + 1))
-    return "[" ++ ", ".intercalate parts ++ "]"
-  match v with
-  | .unit => return "()"
-  | .bool b => return toString b
-  | .int i => return toString i
-  | .str s => return if topLevel then s else debugStr s
-  | .dur ms => return if ms % 1000 == 0 then s!"{ms / 1000}s" else s!"{ms}ms"
-  | .tuple vs =>
-    let parts ← vs.mapM (fun x => showVal env x false (depth + 1))
-    return "(" ++ ", ".intercalate parts ++ (if vs.length == 1 then "," else "") ++ ")"
-  | .strct adt fs _ =>
-    let some d := env.tys.adts[adt]? | ub "no such type"
-    if fs.isEmpty then return d.name
-    let names : List String := match d.kind with
-      | .Struct fds => fds.toList.map (fun (x : FieldDecl) => x.name)
-      | _ => []
-    let mut parts := #[]
-    for (f, i) in fs.zipIdx do
-      let s ← showVal env f false (depth + 1)
-      parts := parts.push (match names[i]? with | some n => n ++ ": " ++ s | none => s)
-    return d.name ++ " { " ++ ", ".intercalate parts.toList ++ " }"
-  | .enm adt k fs =>
-    let some d := env.tys.adts[adt]? | ub "no such type"
-    let name := match d.kind with
-      | .Enum vds => (vds[k]?.map (fun (x : VariantDecl) => x.name)).getD ""
-      | _ => ""
-    if fs.isEmpty then return name
-    let parts ← fs.mapM (fun x => showVal env x false (depth + 1))
-    return name ++ "(" ++ ", ".intercalate parts ++ ")"
-  | .list vs => list vs
-  | .vec a => match (← get).heap[a]? with
-    | some (some (.list vs)) => list vs
-    | _ => ub "a read of a freed buffer (a dangling reference)"
-  | .slice a lo hi => match (← get).heap[a]? with
-    | some (some (.list vs)) => list ((vs.drop lo).take (hi - lo))
-    | _ => ub "a read of a freed buffer (a dangling reference)"
-  | .boxed a | .rc a => match (← get).heap[a]? with
-    | some (some x) => showVal env x topLevel (depth + 1)
-    | _ => ub "a read of a freed cell (a dangling reference)"
-  | .weak _ => return "Weak"
-  | .ref p => showVal env (← load p) topLevel (depth + 1)
-  | .fnItem f => return s!"<fn {(env.prog.fns[f]?.map (·.name)).getD "?"}>"
-  | .iter _ => return "<iterator>"
-  | .cap .. => return "<capability>"
-  | .resp _ _ b => return b
-  | .rcap c => return match c with
-    | .fs => "<FsCap>"
-    | .net => "<NetCap>"
-    | .stdout => "<Stdout>"
-  | .kont _ => return "<continuation>"
-  | .task t => return s!"<task {t}>"
-  | .scope _ => return "<scope>"
-  | .closure .. => return "<closure>"
-  | .moved => ub "a read of a moved value"
+/-- The text of a value, as `print` shows it (`Display` of `value.rs`). -/
+def showVal.go (fuel : Nat) (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M String :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      if depth > 24 then return "..."
+      let list (vs : List Val) : M String := do
+        let parts ← vs.mapM (fun x => showVal.go fuel env x false (depth + 1))
+        return "[" ++ ", ".intercalate parts ++ "]"
+      match v with
+      | .unit => return "()"
+      | .bool b => return toString b
+      | .int i => return toString i
+      | .str s => return if topLevel then s else debugStr s
+      | .dur ms => return if ms % 1000 == 0 then s!"{ms / 1000}s" else s!"{ms}ms"
+      | .tuple vs =>
+        let parts ← vs.mapM (fun x => showVal.go fuel env x false (depth + 1))
+        return "(" ++ ", ".intercalate parts ++ (if vs.length == 1 then "," else "") ++ ")"
+      | .strct adt fs _ =>
+        let some d := env.tys.adts[adt]? | ub "no such type"
+        if fs.isEmpty then return d.name
+        let names : List String := match d.kind with
+          | .Struct fds => fds.toList.map (fun (x : FieldDecl) => x.name)
+          | _ => []
+        let mut parts := #[]
+        for (f, i) in fs.zipIdx do
+          let s ← showVal.go fuel env f false (depth + 1)
+          parts := parts.push (match names[i]? with | some n => n ++ ": " ++ s | none => s)
+        return d.name ++ " { " ++ ", ".intercalate parts.toList ++ " }"
+      | .enm adt k fs =>
+        let some d := env.tys.adts[adt]? | ub "no such type"
+        let name := match d.kind with
+          | .Enum vds => (vds[k]?.map (fun (x : VariantDecl) => x.name)).getD ""
+          | _ => ""
+        if fs.isEmpty then return name
+        let parts ← fs.mapM (fun x => showVal.go fuel env x false (depth + 1))
+        return name ++ "(" ++ ", ".intercalate parts ++ ")"
+      | .list vs => list vs
+      | .vec a => match (← get).heap[a]? with
+        | some (some (.list vs)) => list vs
+        | _ => ub "a read of a freed buffer (a dangling reference)"
+      | .slice a lo hi => match (← get).heap[a]? with
+        | some (some (.list vs)) => list ((vs.drop lo).take (hi - lo))
+        | _ => ub "a read of a freed buffer (a dangling reference)"
+      | .boxed a | .rc a => match (← get).heap[a]? with
+        | some (some x) => showVal.go fuel env x topLevel (depth + 1)
+        | _ => ub "a read of a freed cell (a dangling reference)"
+      | .weak _ => return "Weak"
+      | .ref p => showVal.go fuel env (← load p) topLevel (depth + 1)
+      | .fnItem f => return s!"<fn {(env.prog.fns[f]?.map (·.name)).getD "?"}>"
+      | .iter _ => return "<iterator>"
+      | .cap .. => return "<capability>"
+      | .resp _ _ b => return b
+      | .rcap c => return match c with
+        | .fs => "<FsCap>"
+        | .net => "<NetCap>"
+        | .stdout => "<Stdout>"
+      | .kont _ => return "<continuation>"
+      | .task t => return s!"<task {t}>"
+      | .scope _ => return "<scope>"
+      | .closure .. => return "<closure>"
+      | .moved => ub "a read of a moved value"
+
+@[inherit_doc showVal.go]
+def showVal (env : Env) (v : Val) (topLevel : Bool) (depth : Nat) : M String := showVal.go deepFuel env v topLevel depth
 
 /-! ## Right sides -/
 
@@ -731,49 +766,55 @@ def endCell (l : LocalId) : M Unit := do
 
 /-- Takes the live linear values out of a value (`extract_linear`): the rest of the
 value, and the values that it took. -/
-partial def extractLinear (v : Val) : M (Val × List Val) := do
-  let many (vs : List Val) : M (List Val × List Val) := do
-    let mut out : Array Val := #[]
-    let mut found : List Val := []
-    for x in vs do
-      let (r, f) ← extractLinear x
-      out := out.push r
-      found := found ++ f
-    return (out.toList, found)
-  match v with
-  | .strct a fs l =>
-    match l with
-    | some id =>
-      if (← get).lins[id]?.map (·.1) == some LinSt.live then return (.moved, [v])
-      let (fs', f) ← many fs
-      return (.strct a fs' l, f)
-    | none =>
-      let (fs', f) ← many fs
-      return (.strct a fs' l, f)
-  | .task t =>
-    if ((← get).tasks[t]?.map (·.handle)) == some LinSt.live then return (.moved, [v])
-    return (v, [])
-  | .enm a k fs => let (fs', f) ← many fs; return (.enm a k fs', f)
-  | .tuple vs => let (vs', f) ← many vs; return (.tuple vs', f)
-  | .list vs => let (vs', f) ← many vs; return (.list vs', f)
-  | .vec c | .boxed c =>
-    match (← get).heap[c]? with
-    | some (some inner) =>
-      let (r, f) ← extractLinear inner
-      store ⟨c, []⟩ r
-      return (v, f)
-    | _ => return (v, [])
-  | .closure _ _ owned _ =>
-    let mut found : List Val := []
-    for c in owned do
-      match (← get).heap[c]? with
-      | some (some inner) =>
-        let (r, f) ← extractLinear inner
-        store ⟨c, []⟩ r
-        found := found ++ f
-      | _ => pure ()
-    return (v, found)
-  | _ => return (v, [])
+def extractLinear.go (fuel : Nat) (v : Val) : M (Val × List Val) :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      let many (vs : List Val) : M (List Val × List Val) := do
+        let mut out : Array Val := #[]
+        let mut found : List Val := []
+        for x in vs do
+          let (r, f) ← extractLinear.go fuel x
+          out := out.push r
+          found := found ++ f
+        return (out.toList, found)
+      match v with
+      | .strct a fs l =>
+        match l with
+        | some id =>
+          if (← get).lins[id]?.map (·.1) == some LinSt.live then return (.moved, [v])
+          let (fs', f) ← many fs
+          return (.strct a fs' l, f)
+        | none =>
+          let (fs', f) ← many fs
+          return (.strct a fs' l, f)
+      | .task t =>
+        if ((← get).tasks[t]?.map (·.handle)) == some LinSt.live then return (.moved, [v])
+        return (v, [])
+      | .enm a k fs => let (fs', f) ← many fs; return (.enm a k fs', f)
+      | .tuple vs => let (vs', f) ← many vs; return (.tuple vs', f)
+      | .list vs => let (vs', f) ← many vs; return (.list vs', f)
+      | .vec c | .boxed c =>
+        match (← get).heap[c]? with
+        | some (some inner) =>
+          let (r, f) ← extractLinear.go fuel inner
+          store ⟨c, []⟩ r
+          return (v, f)
+        | _ => return (v, [])
+      | .closure _ _ owned _ =>
+        let mut found : List Val := []
+        for c in owned do
+          match (← get).heap[c]? with
+          | some (some inner) =>
+            let (r, f) ← extractLinear.go fuel inner
+            store ⟨c, []⟩ r
+            found := found ++ f
+          | _ => pure ()
+        return (v, found)
+      | _ => return (v, [])
+
+@[inherit_doc extractLinear.go]
+def extractLinear (v : Val) : M (Val × List Val) := extractLinear.go deepFuel v
 
 /-- Marks a live linear value as finished by the unwinder (`unwind_lin`). True if
 its `on abort` must run. A live value with no `on abort` is a fault. -/
@@ -901,10 +942,16 @@ def execStmt (env : Env) (bd : Body) (k : StmtKind) : M Unit := do
 /-! ## Calls -/
 
 /-- The receiver: references are followed, a handle stays (`recv_value`). -/
-partial def derefRecv (v : Val) : M Val := do
-  match v with
-  | .ref p => derefRecv (← load p)
-  | x => return x
+def derefRecv.go (fuel : Nat) (v : Val) : M Val :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      match v with
+      | .ref p => derefRecv.go fuel (← load p)
+      | x => return x
+
+@[inherit_doc derefRecv.go]
+def derefRecv (v : Val) : M Val := derefRecv.go deepFuel v
 
 /-- Writes a JSON string literal (`json_str`). -/
 def jsonStr (s : String) : String := Id.run do
@@ -924,58 +971,64 @@ def jsonStr (s : String) : String := Id.run do
 
 /-- The JSON text of a value (`json`). A dangling reference and a value with no
 JSON form give `null`. -/
-partial def jsonVal (env : Env) (v : Val) (depth : Nat) : M String := do
-  if depth > 24 then return "null"
-  let heapAt (p : Ptr) : M (Option Val) := do
-    match (← get).heap[p.addr]? with
-    | some (some x) => return x.get? p.path
-    | _ => return none
-  let mut v := v
-  for _ in [0:24] do
-    match v with
-    | .ref p => match ← heapAt p with
-      | some x => v := x
-      | none => break
-    | _ => break
-  let list (vs : List Val) : M String := do
-    let parts ← vs.mapM (fun x => jsonVal env x (depth + 1))
-    return "[" ++ ",".intercalate parts ++ "]"
-  match v with
-  | .bool b => return toString b
-  | .int i => return toString i
-  | .dur d => return toString d
-  | .str s => return jsonStr s
-  | .tuple vs => list vs
-  | .strct a fs _ =>
-    let names := match (env.tys.adts[a]?).map (·.kind) with
-      | some (.Struct ds) => ds.toList.map (fun (d : FieldDecl) => d.name)
-      | _ => []
-    let mut parts : List String := []
-    for (f, i) in fs.zipIdx do
-      parts := parts ++ [jsonStr (names.getD i "") ++ ":" ++ (← jsonVal env f (depth + 1))]
-    return "{" ++ ",".intercalate parts ++ "}"
-  | .enm a k fs =>
-    let name := match (env.tys.adts[a]?).map (·.kind) with
-      | some (.Enum vs) => (vs[k]?.map (fun (d : VariantDecl) => d.name)).getD ""
-      | _ => ""
-    match name, fs with
-    | "None", [] => return "null"
-    | "Some", [x] => jsonVal env x (depth + 1)
-    | n, [] => return jsonStr n
-    | n, fs => return "{" ++ jsonStr n ++ ":" ++ (← list fs) ++ "}"
-  | .boxed c | .rc c => match ← heapAt ⟨c, []⟩ with
-    | some x => jsonVal env x (depth + 1)
-    | none => return "null"
-  | .list vs => list vs
-  | .vec c => match ← heapAt ⟨c, []⟩ with
-    | some (.list vs) => list vs
-    | _ => return "null"
-  | .slice c lo hi => match ← heapAt ⟨c, []⟩ with
-    | some (.list vs) =>
-      let lo' := min lo vs.length
-      list ((vs.drop lo').take ((max hi lo' |> min vs.length) - lo'))
-    | _ => return "null"
-  | _ => return "null"
+def jsonVal.go (fuel : Nat) (env : Env) (v : Val) (depth : Nat) : M String :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      if depth > 24 then return "null"
+      let heapAt (p : Ptr) : M (Option Val) := do
+        match (← get).heap[p.addr]? with
+        | some (some x) => return x.get? p.path
+        | _ => return none
+      let mut v := v
+      for _ in [0:24] do
+        match v with
+        | .ref p => match ← heapAt p with
+          | some x => v := x
+          | none => break
+        | _ => break
+      let list (vs : List Val) : M String := do
+        let parts ← vs.mapM (fun x => jsonVal.go fuel env x (depth + 1))
+        return "[" ++ ",".intercalate parts ++ "]"
+      match v with
+      | .bool b => return toString b
+      | .int i => return toString i
+      | .dur d => return toString d
+      | .str s => return jsonStr s
+      | .tuple vs => list vs
+      | .strct a fs _ =>
+        let names := match (env.tys.adts[a]?).map (·.kind) with
+          | some (.Struct ds) => ds.toList.map (fun (d : FieldDecl) => d.name)
+          | _ => []
+        let mut parts : List String := []
+        for (f, i) in fs.zipIdx do
+          parts := parts ++ [jsonStr (names.getD i "") ++ ":" ++ (← jsonVal.go fuel env f (depth + 1))]
+        return "{" ++ ",".intercalate parts ++ "}"
+      | .enm a k fs =>
+        let name := match (env.tys.adts[a]?).map (·.kind) with
+          | some (.Enum vs) => (vs[k]?.map (fun (d : VariantDecl) => d.name)).getD ""
+          | _ => ""
+        match name, fs with
+        | "None", [] => return "null"
+        | "Some", [x] => jsonVal.go fuel env x (depth + 1)
+        | n, [] => return jsonStr n
+        | n, fs => return "{" ++ jsonStr n ++ ":" ++ (← list fs) ++ "}"
+      | .boxed c | .rc c => match ← heapAt ⟨c, []⟩ with
+        | some x => jsonVal.go fuel env x (depth + 1)
+        | none => return "null"
+      | .list vs => list vs
+      | .vec c => match ← heapAt ⟨c, []⟩ with
+        | some (.list vs) => list vs
+        | _ => return "null"
+      | .slice c lo hi => match ← heapAt ⟨c, []⟩ with
+        | some (.list vs) =>
+          let lo' := min lo vs.length
+          list ((vs.drop lo').take ((max hi lo' |> min vs.length) - lo'))
+        | _ => return "null"
+      | _ => return "null"
+
+@[inherit_doc jsonVal.go]
+def jsonVal (env : Env) (v : Val) (depth : Nat) : M String := jsonVal.go deepFuel env v depth
 
 /-- A native function of the standard library (`machine/natives.rs`). -/
 def native (env : Env) (name : String) (args : List Val) : M Val := do
@@ -1125,17 +1178,23 @@ def removeTimeout (id : Nat) : M Unit :=
     expired := s.expired.filter (· != id) }
 
 /-- Drops the frames of a continuation that will not run (`drop_frames`). -/
-partial def dropFrames (env : Env) (fs : List SFrame) : M Unit := do
-  for f in fs do
-    match f with
-    | .code cf => endFrame env cf
-    | .clause k =>
-      let inner ← takeFrames k
-      endCont k
-      dropFrames env inner
-    | .unwind inner .. => dropFrames env inner
-    | .timeout id _ => removeTimeout id
-    | _ => pure ()
+def dropFrames.go (fuel : Nat) (env : Env) (fs : List SFrame) : M Unit :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      for f in fs do
+        match f with
+        | .code cf => endFrame env cf
+        | .clause k =>
+          let inner ← takeFrames k
+          endCont k
+          dropFrames.go fuel env inner
+        | .unwind inner .. => dropFrames.go fuel env inner
+        | .timeout id _ => removeTimeout id
+        | _ => pure ()
+
+@[inherit_doc dropFrames.go]
+def dropFrames (env : Env) (fs : List SFrame) : M Unit := dropFrames.go deepFuel env fs
 
 /-- Makes a frame of body `b` (`code_frame`). The arguments go to the parameters.
 `envCaps` are the capture cells of a closure; `binds` name the cells of the site
@@ -1255,11 +1314,15 @@ def setTask (t : Nat) (f : Task → Task) : M Unit :=
 def isDone (t : Nat) : M Bool := return ((← get).tasks[t]?.map (·.st == .done)).getD true
 
 /-- The simulation of the nearest `Sim` frame. -/
-partial def simIn : List SFrame → Option Nat
-  | [] => none
-  | .sim s _ :: _ => some s
-  | .unwind fs .. :: rest => (simIn fs).orElse fun _ => simIn rest
-  | _ :: rest => simIn rest
+def simIn.go : Nat → List SFrame → Option Nat
+  | 0, _ => none
+  | _ + 1, [] => none
+  | _ + 1, .sim s _ :: _ => some s
+  | fuel + 1, .unwind fs .. :: rest => (simIn.go fuel fs).orElse fun _ => simIn.go fuel rest
+  | fuel + 1, _ :: rest => simIn.go fuel rest
+
+@[inherit_doc simIn.go]
+def simIn (fs : List SFrame) : Option Nat := simIn.go deepFuel fs
 
 /-- The simulation that task `t` runs in (`sim_of`). -/
 def simOf (t : Nat) : M (Option Nat) := do
@@ -1313,18 +1376,24 @@ def cancel (t : Nat) : M Unit := do
   if task.st == .blocked && !(← defers t) then wake t none
 
 /-- The tasks of each scope in a list of frames (`children_in`). -/
-partial def childrenIn (fs : List SFrame) : M (List Nat) := do
-  let mut out : List Nat := []
-  for f in fs do
-    match f with
-    | .scope sid | .fork sid _ _ =>
-      out := out ++ (((← get).scopes[sid]?).map (·.children)).getD []
-    | .clause k =>
-      let inner : List SFrame := (((← get).conts[k]?).map (·.frames)).getD []
-      out := out ++ (← childrenIn inner)
-    | .unwind inner .. => out := out ++ (← childrenIn inner)
-    | _ => pure ()
-  return out
+def childrenIn.go (fuel : Nat) (fs : List SFrame) : M (List Nat) :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      let mut out : List Nat := []
+      for f in fs do
+        match f with
+        | .scope sid | .fork sid _ _ =>
+          out := out ++ (((← get).scopes[sid]?).map (·.children)).getD []
+        | .clause k =>
+          let inner : List SFrame := (((← get).conts[k]?).map (·.frames)).getD []
+          out := out ++ (← childrenIn.go fuel inner)
+        | .unwind inner .. => out := out ++ (← childrenIn.go fuel inner)
+        | _ => pure ()
+      return out
+
+@[inherit_doc childrenIn.go]
+def childrenIn (fs : List SFrame) : M (List Nat) := childrenIn.go deepFuel fs
 
 /-- Wakes each task whose wait holds now (`wake_waiters`). -/
 def wakeWaiters : M Unit := do
@@ -1502,38 +1571,44 @@ def endTask (env : Env) (v : Val) : M Unit := do
 
 /-- Gives a value to the frame on top (`deliver`). Marks pass it down. A clause that
 ends with no `resume` aborts its continuation. -/
-partial def deliver (env : Env) (v : Val) : M Unit := do
-  match (← get).frames with
-  | [] => endTask env v
-  | .code f :: _ =>
-    if f.chain then dropVal v
-    else match f.pending with
-      | some r =>
-        setTop { f with pending := none }
-        let p ← evalPlace r.dest
-        dropVal (← load p)
-        store p v
-        match r.next with
-        | some n => goto env n
-        | none => fault "a call that does not return returned"
-      | none => ub "a value comes to a frame that waits for none"
-  | .unwind .. :: _ => dropVal v
-  | .handle .. :: _ | .scope _ :: _ => let _ ← pop; deliver env v
-  | .timeout id _ :: _ => let _ ← pop; removeTimeout id; deliver env v
-  | .sim _ outer :: _ =>
-    let _ ← pop
-    let c := (← get).cur
-    setTask c fun x => { x with simWorker := outer }
-    deliver env v
-  | .fork .. :: _ => ub "a value reached a fork mark"
-  | .clause k :: _ =>
-    let _ ← pop
-    let frames ← takeFrames k
-    if ← dropNow k then push (.unwind frames [] (.deliver v) false [])
-    else
-      endCont k
-      dropFrames env frames
-      deliver env v
+def deliver.go (fuel : Nat) (env : Env) (v : Val) : M Unit :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      match (← get).frames with
+      | [] => endTask env v
+      | .code f :: _ =>
+        if f.chain then dropVal v
+        else match f.pending with
+          | some r =>
+            setTop { f with pending := none }
+            let p ← evalPlace r.dest
+            dropVal (← load p)
+            store p v
+            match r.next with
+            | some n => goto env n
+            | none => fault "a call that does not return returned"
+          | none => ub "a value comes to a frame that waits for none"
+      | .unwind .. :: _ => dropVal v
+      | .handle .. :: _ | .scope _ :: _ => let _ ← pop; deliver.go fuel env v
+      | .timeout id _ :: _ => let _ ← pop; removeTimeout id; deliver.go fuel env v
+      | .sim _ outer :: _ =>
+        let _ ← pop
+        let c := (← get).cur
+        setTask c fun x => { x with simWorker := outer }
+        deliver.go fuel env v
+      | .fork .. :: _ => ub "a value reached a fork mark"
+      | .clause k :: _ =>
+        let _ ← pop
+        let frames ← takeFrames k
+        if ← dropNow k then push (.unwind frames [] (.deliver v) false [])
+        else
+          endCont k
+          dropFrames env frames
+          deliver.go fuel env v
+
+@[inherit_doc deliver.go]
+def deliver (env : Env) (v : Val) : M Unit := deliver.go deepFuel env v
 
 /-! ## Calls -/
 
@@ -1684,44 +1759,56 @@ def isCapture (a : Addr) : M Bool := return (← get).capture.getD a false
 
 /-- The buffers that a value owns, and the capture cells of its closures
 (`owned_cells`). -/
-partial def ownedCells (v : Val) (acc : List Addr) : M (List Addr) := do
-  match v with
-  | .tuple vs | .list vs | .strct _ vs _ | .enm _ _ vs =>
-    let mut acc := acc
-    for x in vs do acc ← ownedCells x acc
-    return acc
-  | .vec c | .boxed c =>
-    if acc.contains c then return acc
-    match (← get).heap[c]? with
-    | some (some inner) => ownedCells inner (c :: acc)
-    | _ => return acc
-  | .closure _ cells _ _ =>
-    let mut acc := acc
-    for c in cells do
-      if (← isCapture c) && !acc.contains c then acc := c :: acc
-    return acc
-  | _ => return acc
+def ownedCells.go (fuel : Nat) (v : Val) (acc : List Addr) : M (List Addr) :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      match v with
+      | .tuple vs | .list vs | .strct _ vs _ | .enm _ _ vs =>
+        let mut acc := acc
+        for x in vs do acc ← ownedCells.go fuel x acc
+        return acc
+      | .vec c | .boxed c =>
+        if acc.contains c then return acc
+        match (← get).heap[c]? with
+        | some (some inner) => ownedCells.go fuel inner (c :: acc)
+        | _ => return acc
+      | .closure _ cells _ _ =>
+        let mut acc := acc
+        for c in cells do
+          if (← isCapture c) && !acc.contains c then acc := c :: acc
+        return acc
+      | _ => return acc
+
+@[inherit_doc ownedCells.go]
+def ownedCells (v : Val) (acc : List Addr) : M (List Addr) := ownedCells.go deepFuel v acc
 
 /-- A value with each address of `m` and each continuation of `km` replaced by
 its copy (`Heap::remap`, `remap_conts`). A copied `Rc` handle counts. -/
-partial def remapVal (m : List (Addr × Addr)) (km : List (Nat × Nat)) (v : Val) : M Val := do
-  let a (x : Addr) : Addr := (m.lookup x).getD x
-  match v with
-  | .tuple vs => return .tuple (← vs.mapM (remapVal m km))
-  | .list vs => return .list (← vs.mapM (remapVal m km))
-  | .strct ad fs l => return .strct ad (← fs.mapM (remapVal m km)) l
-  | .enm ad k fs => return .enm ad k (← fs.mapM (remapVal m km))
-  | .vec c => return .vec (a c)
-  | .boxed c => return .boxed (a c)
-  | .slice c lo hi => return .slice (a c) lo hi
-  | .rc c =>
-    modify fun s => { s with strong := s.strong.set! c (s.strong.getD c 0 + 1) }
-    return .rc c
-  | .ref p => return .ref { p with addr := a p.addr }
-  | .iter (.elems b i h) => return .iter (.elems (a b) i h)
-  | .closure c cells owned h => return .closure c (cells.map a) (owned.map a) h
-  | .kont k => return .kont ((km.lookup k).getD k)
-  | x => return x
+def remapVal.go (fuel : Nat) (m : List (Addr × Addr)) (km : List (Nat × Nat)) (v : Val) : M Val :=
+  match fuel with
+  | 0 => throw .fuel
+  | fuel + 1 => do
+      let a (x : Addr) : Addr := (m.lookup x).getD x
+      match v with
+      | .tuple vs => return .tuple (← vs.mapM (remapVal.go fuel m km))
+      | .list vs => return .list (← vs.mapM (remapVal.go fuel m km))
+      | .strct ad fs l => return .strct ad (← fs.mapM (remapVal.go fuel m km)) l
+      | .enm ad k fs => return .enm ad k (← fs.mapM (remapVal.go fuel m km))
+      | .vec c => return .vec (a c)
+      | .boxed c => return .boxed (a c)
+      | .slice c lo hi => return .slice (a c) lo hi
+      | .rc c =>
+        modify fun s => { s with strong := s.strong.set! c (s.strong.getD c 0 + 1) }
+        return .rc c
+      | .ref p => return .ref { p with addr := a p.addr }
+      | .iter (.elems b i h) => return .iter (.elems (a b) i h)
+      | .closure c cells owned h => return .closure c (cells.map a) (owned.map a) h
+      | .kont k => return .kont ((km.lookup k).getD k)
+      | x => return x
+
+@[inherit_doc remapVal.go]
+def remapVal (m : List (Addr × Addr)) (km : List (Nat × Nat)) (v : Val) : M Val := remapVal.go deepFuel m km v
 
 /-- Gives the copy of a `with_timeout` block the timeout `new` with the deadline
 of timeout `old` (`copy_timeout`). Each copy times out on its own. -/
@@ -1947,16 +2034,22 @@ def joinDone (env : Env) (t : Nat) (henv : HEnv) : M Unit := do
   | none => fault "the task result was already taken"
 
 /-- The default value of a type, for a user `extern fn` (`default_of`). -/
-partial def defaultOf (env : Env) (t : TyId) : Val :=
-  match env.tys.tys[t]? with
-  | some (.Int _) => .int 0
-  | some .Bool => .bool false
-  | some (.Tuple ts) => .tuple (ts.toList.map (defaultOf env))
-  | some (.Adt a _) => match (env.tys.adts[a]?).bind (·.lang) with
-    | some .String => .str ""
-    | some .Duration => .dur 0
-    | _ => .unit
-  | _ => .unit
+def defaultOf.go (fuel : Nat) (env : Env) (t : TyId) : Val :=
+  match fuel with
+  | 0 => .unit
+  | fuel + 1 =>
+      match env.tys.tys[t]? with
+      | some (.Int _) => .int 0
+      | some .Bool => .bool false
+      | some (.Tuple ts) => .tuple (ts.toList.map (defaultOf.go fuel env))
+      | some (.Adt a _) => match (env.tys.adts[a]?).bind (·.lang) with
+        | some .String => .str ""
+        | some .Duration => .dur 0
+        | _ => .unit
+      | _ => .unit
+
+@[inherit_doc defaultOf.go]
+def defaultOf (env : Env) (t : TyId) : Val := defaultOf.go deepFuel env t
 
 /-- A call of a user `extern fn` that blocks (`blocking_call`): the task waits
 for the blocking pool. The pool gives the result one millisecond later. -/

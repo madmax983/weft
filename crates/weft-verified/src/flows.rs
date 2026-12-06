@@ -1303,7 +1303,10 @@ pub fn search(
 /// of the variables and the nodes (the shape `handlers` of the scale test).
 ///
 /// The second result is the size of the region, for the work counters of
-/// the checker.
+/// the checker. With `evidence`, the third result has, for each target, the
+/// index in `gens` of the first gen node that reaches the target alone, or
+/// `usize::MAX` (`first_labels`; only its bounds are proved). `lab` is its
+/// work space, with `usize::MAX` in each entry.
 // The four lists of flags of the work space are arguments of their own: the
 // proof reads each one.
 #[allow(clippy::too_many_arguments)]
@@ -1319,7 +1322,9 @@ pub fn reach_targets(
     tgtm: &mut Vec<bool>,
     back: &mut Vec<bool>,
     fwd: &mut Vec<bool>,
-) -> (r: (Vec<bool>, usize))
+    evidence: bool,
+    lab: &mut Vec<usize>,
+) -> (r: (Vec<bool>, usize, Vec<usize>))
     requires
         forall|p: int, j: int|
             0 <= p < succ@.len() && 0 <= j < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j])
@@ -1340,7 +1345,10 @@ pub fn reach_targets(
         spec_clear(old(tgtm)@, succ@.len() as int),
         spec_clear(old(back)@, succ@.len() as int),
         spec_clear(old(fwd)@, succ@.len() as int),
+        evidence ==> old(lab)@.len() == succ@.len(),
     ensures
+        final(lab)@.len() == old(lab)@.len(),
+        evidence ==> r.2@.len() == targets@.len(),
         spec_clear(final(killm)@, succ@.len() as int),
         spec_clear(final(tgtm)@, succ@.len() as int),
         spec_clear(final(back)@, succ@.len() as int),
@@ -1480,6 +1488,13 @@ pub fn reach_targets(
             assert(killm@[i2] == kill[i2]);
         }
     }
+    // The evidence: the first gen node that reaches each target alone. Only
+    // the bounds of this part are proved.
+    let labels = if evidence {
+        first_labels(succ, gens, targets, killm, tgtm, back, rank, low, fwd, touched_f.as_slice(), lab)
+    } else {
+        Vec::new()
+    };
     let mut out: Vec<bool> = Vec::new();
     let mut j: usize = 0;
     while j < targets.len()
@@ -1612,7 +1627,165 @@ pub fn reach_targets(
         assert forall|i2: int| 0 <= i2 < n implies !(#[trigger] back@[i2]) by {}
         assert forall|i2: int| 0 <= i2 < n implies !(#[trigger] fwd@[i2]) by {}
     }
-    (out, size)
+    (out, size, labels)
+}
+
+/// The evidence of [`reach_targets`]: for each target, the index in `gens`
+/// of the first gen node that reaches the target alone, or `usize::MAX`.
+/// One search runs from each gen node of the region, in the order of
+/// `gens`. It marks the nodes of the fixpoint `fwd` that no earlier search
+/// marked, and it stops at marked nodes and at the kill nodes of the forward
+/// search. An earlier search reached each node that a later search can reach
+/// through a marked node. So the mark of a node is the first gen node that
+/// reaches it alone. `lab` is the work space: each entry is `usize::MAX` at
+/// the start and at the end. Only the bounds are proved.
+// The arguments of `spec_kill_at` are arguments of their own.
+#[allow(clippy::too_many_arguments)]
+fn first_labels(
+    succ: &[Vec<usize>],
+    gens: &[usize],
+    targets: &[usize],
+    killm: &[bool],
+    tgtm: &[bool],
+    back: &[bool],
+    rank: &[usize],
+    low: usize,
+    fwd: &[bool],
+    touched: &[usize],
+    lab: &mut Vec<usize>,
+) -> (r: Vec<usize>)
+    requires
+        forall|p: int, j: int|
+            0 <= p < succ@.len() && 0 <= j < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j])
+                < succ@.len(),
+        forall|j: int| 0 <= j < gens@.len() ==> (#[trigger] gens@[j]) < succ@.len(),
+        forall|j: int| 0 <= j < targets@.len() ==> (#[trigger] targets@[j]) < succ@.len(),
+        forall|j: int| 0 <= j < touched@.len() ==> (#[trigger] touched@[j]) < succ@.len(),
+        killm@.len() == succ@.len(),
+        tgtm@.len() == succ@.len(),
+        back@.len() == succ@.len(),
+        rank@.len() == succ@.len(),
+        fwd@.len() == succ@.len(),
+        old(lab)@.len() == succ@.len(),
+    ensures
+        final(lab)@.len() == succ@.len(),
+        r@.len() == targets@.len(),
+{
+    let n = succ.len();
+    // Each pop takes a node that a search marked, and a search marks a node
+    // only once. So `n` pops are sufficient.
+    let mut fuel: usize = n;
+    let mut k: usize = 0;
+    while k < gens.len()
+        invariant
+            k <= gens@.len(),
+            n == succ@.len(),
+            lab@.len() == n,
+            forall|p: int, j: int|
+                0 <= p < succ@.len() && 0 <= j < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j])
+                    < succ@.len(),
+            forall|j: int| 0 <= j < gens@.len() ==> (#[trigger] gens@[j]) < n,
+            killm@.len() == n,
+            tgtm@.len() == n,
+            back@.len() == n,
+            rank@.len() == n,
+            fwd@.len() == n,
+        decreases gens@.len() - k,
+    {
+        let g = gens[k];
+        if (tgtm[g] || back[g]) && rank[g] >= low {
+            let mut work: Vec<usize> = Vec::new();
+            let mut cur = g;
+            loop
+                invariant
+                    cur < n,
+                    k < gens@.len(),
+                    n == succ@.len(),
+                    lab@.len() == n,
+                    forall|p: int, j: int|
+                        0 <= p < succ@.len() && 0 <= j < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j])
+                            < succ@.len(),
+                    forall|j: int| 0 <= j < work@.len() ==> (#[trigger] work@[j]) < n,
+                    killm@.len() == n,
+                    tgtm@.len() == n,
+                    back@.len() == n,
+                    rank@.len() == n,
+                    fwd@.len() == n,
+                decreases fuel,
+            {
+                let row = &succ[cur];
+                let mut j: usize = 0;
+                while j < row.len()
+                    invariant
+                        j <= row@.len(),
+                        cur < n,
+                        row@ == succ@[cur as int]@,
+                        n == succ@.len(),
+                        lab@.len() == n,
+                        forall|p: int, j2: int|
+                            0 <= p < succ@.len() && 0 <= j2 < succ@[p]@.len() ==> (#[trigger] succ@[p]@[j2])
+                                < succ@.len(),
+                        forall|j2: int| 0 <= j2 < work@.len() ==> (#[trigger] work@[j2]) < n,
+                        killm@.len() == n,
+                        tgtm@.len() == n,
+                        back@.len() == n,
+                        rank@.len() == n,
+                        fwd@.len() == n,
+                    decreases row@.len() - j,
+                {
+                    let q = row[j];
+                    if fwd[q] && lab[q] == usize::MAX {
+                        lab.set(q, k);
+                        if !killm[q] && (tgtm[q] || back[q]) && rank[q] >= low {
+                            work.push(q);
+                        }
+                    }
+                    j += 1;
+                }
+                if fuel == 0 {
+                    break;
+                }
+                match work.pop() {
+                    Some(p) => {
+                        cur = p;
+                        fuel -= 1;
+                    },
+                    None => {
+                        break;
+                    },
+                }
+            }
+        }
+        k += 1;
+    }
+    let mut r: Vec<usize> = Vec::new();
+    let mut j: usize = 0;
+    while j < targets.len()
+        invariant
+            j <= targets@.len(),
+            r@.len() == j,
+            n == succ@.len(),
+            lab@.len() == n,
+            forall|j2: int| 0 <= j2 < targets@.len() ==> (#[trigger] targets@[j2]) < n,
+        decreases targets@.len() - j,
+    {
+        r.push(lab[targets[j]]);
+        j += 1;
+    }
+    // Each marked node is in the fixpoint, so `touched` lists it.
+    let mut j: usize = 0;
+    while j < touched.len()
+        invariant
+            j <= touched@.len(),
+            n == succ@.len(),
+            lab@.len() == n,
+            forall|j2: int| 0 <= j2 < touched@.len() ==> (#[trigger] touched@[j2]) < n,
+        decreases touched@.len() - j,
+    {
+        lab.set(touched[j], usize::MAX);
+        j += 1;
+    }
+    r
 }
 
 } // verus!

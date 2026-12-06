@@ -183,7 +183,7 @@ pub proof fn lemma_island_mapped(
 /// The rows of the example: two nodes, a reference `0` into the place of
 /// the local `1`, the end of the local at node 0, and a use of the
 /// reference at node 1. With `edge`, the edge `0 -> 1`.
-fn ex_rows(edge: bool) -> (r: FactRows)
+pub fn ex_rows(edge: bool) -> (r: FactRows)
     ensures
         r.nodes == 2,
         r.vars == 2,

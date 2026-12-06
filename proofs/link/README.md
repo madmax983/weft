@@ -20,7 +20,7 @@ The results must be:
 
 ```text
 check-copies: 47 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1363 verified, 0 errors
+verification results:: 1427 verified, 0 errors
 ```
 
 The count is from track P, the fact copies (2026-12-06). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1363. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -54,9 +54,10 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `eff_refine` | 73 | Included from `crates/weft-verified/src/` (track P, effects glue validation: the translation validation `eff_refines` of the effects mirror against the facts mirror `FlowFacts`, with the rules of the tokens (`spec_tok_ok`) and of the linear values (`spec_lin_use_ok`, `spec_lin_copy_ok`), `eff_rest` for the nodes in no body, `eff_moves_rest` for W0302, W0502 and W0503 on the facts of the pairs that the model does not decide, and `flow_wf`; `weft_check::proof` calls them) |
 | `glue` | 35 | Included from `crates/weft-verified/src/` (track P, the glue inputs: `gens_exact` compares the gen sets of the W0301 facts with `invalidated_at` of the spec on the input relations; `ir_cover` and `eff_cover` compute the nodes in a body from the maps; `ir_same_verdict` and `eff_same_verdict` compare the verdicts of the spec before and after the prune step; `weft_check::proof` calls them) |
 | `copies` | 29 | Included from `crates/weft-verified/src/` (track P, the fact copies: `w_facts`, `flow_facts`, `fact_graph` and `body_map` make the flat forms of the facts from the row form `FactRows`, with exact postconditions `spec_w_of`, `spec_flow_of`, `spec_graph_of` and `spec_map_of`; `lemma_rows_error` gives the W0301 error of the spec on the rows) |
+| `w0301_search` | 52 | Included from `crates/weft-verified/src/` (track P, the W0301 search: `errors` decides `error(R, P)` of the spec on the rows, with the exact postcondition `spec_hit == spec_rows_error`; `rules.rs::invalidation` calls it) |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
-| `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 33, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
+| `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 39, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
 | `model`, `soundness`, `cfg` | 2, 24, 7 | Included from `proofs/borrowing/src/` (base model and B1) |
 | `multi` | 10 | Included from `proofs/borrowing/src/` (B1m: a set of possible groups for each reference) |
 | `layout`, `layout_proof`, `layout_examples` | 5, 34, 25 | Included from `proofs/borrowing/src/` (B3) |
@@ -89,6 +90,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `refine_link` | 7 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with the vacuity guard `ex_refines_not_vacuous` |
 | `glue_link` | 11 | L-glue-in: `thm_glue_w0301_raw` (one body, with the gen sets of the spec), `thm_glue_w0301_all` (all bodies of a component: no W0301 error of the spec on the input relations), `thm_glue_w0301_pruned` (the same on the facts after the prune step), `thm_glue_effects_all` and `thm_glue_effects_pruned` (W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves_rest` and `affine_link::thm_eff_moves_model`), with the vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`, `ex_same_not_vacuous` |
 | `copies_link` | 7 | L-copies: `thm_copies_w0301_all` and `thm_copies_w0301_pruned` (no W0301 error of the spec on the rows of the checker), `thm_copies_effects_pruned` (no `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or `live_across_multi` on the copy of the rows), `lemma_island_mapped`, with the vacuity guards `ex_copies_not_vacuous` and `ex_flow_copy_not_vacuous` |
+| `search_link` | 6 | L-search: `thm_search_decides`, `thm_search_accepts` (a reference with no hit has no W0301 error of the spec on the rows), `thm_search_is_the_facts_relation` (the hits are `spec_f_error` of the facts of the mirror theorems), `thm_search_agrees_all` and `thm_search_agrees_pruned` (where the certificate checks pass, the checker has no hit), with the vacuity guard `ex_search_not_vacuous` |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
@@ -97,6 +99,40 @@ The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
 `../verify-all.sh` runs this crate, and the CI job runs `../verify-all.sh`.
 `verify.sh` runs `check-copies.sh` first.
+
+## The glue and its hypotheses
+
+The link (`link/`) covers the exec core. The glue in `rules.rs` is tested by agreement
+with the Datalog spec: the checker and the spec run on the same facts. So agreement
+cannot test the facts that sema emits. These facts are hypotheses of the link
+(`facts_ok`, `bound_before_use`). Only tests check them: the sema unit tests, the
+corpus diagnostics and the B6 lints that `crates/weft-check/tests/hypotheses.rs` runs.
+The checker runs a verified translation validation on each borrowing mirror
+(`crates/weft-verified/src/ir_refine.rs`, `link/src/refine_link.rs`): a mirror that the
+proofs use has each edge, use and invalidation of the W0301 facts of the checker, so its
+proof covers the facts that the checker decides on (`thm_glue_w0301`). It also runs a
+verified translation validation on each effects mirror
+(`crates/weft-verified/src/eff_refine.rs`, `link/src/eff_refine_link.rs`): a mirror that
+passes `eff_check` and `eff_refines` holds the linear values and the continuation state
+of the facts on which the checker computes W0601, W0602 and W0501, so these facts have
+no such error in the body (`thm_glue_effects`). Both certificates also check the nodes
+that are in no mirror body directly on the facts (`ir_rest`, `eff_rest`). The effects
+mirror gives the affine values and the `once` values a token, and the linear values a
+slot; `affine_link` proves W0302, W0502 and W0503 on the model for them. The effects
+certificate checks these codes directly on the facts only for the values that the
+model does not decide (`eff_refine::eff_moves_rest`, `thm_eff_moves_model`): a value
+with no slot in the frame of the node, and `live_across_multi` of a continuation. The instructions of the borrowing mirror against the IR are not validated.
+`ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
+returned reference at an ancestor of its argument, and for a mirror that passes the
+embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
+verified checks read (`WFacts`, `FactGraph`, `FlowFacts` and the map of each body) are
+verified copies of one row form of the facts (`crates/weft-verified/src/copies.rs`,
+`link/src/copies_link.rs`): each row is in the copy, and the copy has nothing else, so
+the theorems are about the rows of the checker (`thm_copies_w0301_pruned`,
+`thm_copies_effects_pruned`). Only the row form (`FnFacts::rows`, one line for each
+relation) is not verified; a test compares it with the input facts of the spec.
+`bound_before_use` and `no_gen_kill` hold on each corpus function with no
+expected error (the lints of `hypotheses.rs`), but no proof shows them.
 
 ## How the crate uses the sources
 
@@ -563,8 +599,8 @@ no `gen` fact in the body or no use there.
 | `ex_refines_not_vacuous` | Vacuity guard: a body with a use passes `spec_refines`; the mirror without the use does not. |
 
 Not validated: the instructions of the mirror against the IR (no IR semantics), the
-facts against the IR (`facts_ok`, a hypothesis), and the search of the checker against
-the spec (agreement tests). The effects mirror has a validation of its own (L4-glue).
+facts against the IR (`facts_ok`, a hypothesis). The search of the checker is verified
+code with the relation of the spec as its postcondition (L-search). The effects mirror has a validation of its own (L4-glue).
 
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 
@@ -1197,13 +1233,55 @@ Gap: `FnFacts::rows` (one line for each relation) is not verified. The test
 `crates/weft-check/tests/copies.rs` compares its rows with `bridge::each_fact` on the
 corpus, and finds each dropped or added row.
 
+## L-search. The W0301 decision of the checker (`src/search_link.rs`)
+
+Track P, "The W0301 search as built" (`docs/plan/core-ir.md` 6). Before this stage,
+the checker decided W0301 with its own search in `crates/weft-check/src/rules.rs` (the
+parts of the graph, the shared searches of the whole graph, the evidence). Only the
+agreement tests compared it with the spec. If it accepted a body with an error of the
+spec, the body was safe only where a certificate also ran.
+
+Now `crates/weft-verified/src/w0301_search.rs` decides it. `errors(s, r, rank, region)`
+ensures, for each reference `v` and node `n`, `spec_hit(hits, v, n) ==
+spec_rows_error(r, s.facts, v, n)`: the relation of the certificates. The parts:
+
+- the graph of the rows of `cfg_edge` (`rows_graph`), the rows of `uses`, `rebound_at`,
+  `points_into` and `writes_via` by reference (`flows::group`);
+- the gen nodes: the witnesses of `W0301` (all candidates, kept by places in a hash
+  table, or the nodes of a region of the caller), the gen decision (`gen_list`,
+  `glue::spec_counts`) and `lemma_gen_all`, `lemma_gen_at`;
+- the region of the caller is a hint. `closed_back` checks that it is closed under the
+  backward rules from the uses (it holds each node of `spec_region` with no ranks).
+  Then `lemma_restrict` (from `flows::lemma_region`) shows that the gen nodes in the
+  region give the result of all gen nodes at each use. If the check fails, all
+  candidates count;
+- the search: `flows::reach_targets`, or the shared search of the whole graph of the
+  gen set when no kill node is in its result (`lemma_kill_free`). A floor of ranks
+  above each use gives no hit (`lemma_rank_floor`). The ranks are a hint:
+  `check_monotone` checks them;
+- `lemma_rows_lfp`: the error on the rows is a use and the least fixpoint on the graph.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_search_decides` | The result of `errors` decides W0301 on the rows (`spec_decides`). |
+| `thm_search_accepts` | If the hits decide W0301 and have no hit of `v`, no node has `spec_rows_error` of `v`. |
+| `thm_search_is_the_facts_relation` | On the copies of the rows with the gen sets of the spec, a hit is `spec_f_error` of the `FactGraph` (the relation of `thm_refines_sound`). |
+| `thm_search_agrees_all`, `thm_search_agrees_pruned` | With the checks of `thm_copies_w0301_all` (`thm_copies_w0301_pruned`), the checker has no hit. |
+| `ex_search_not_vacuous` | Vacuity guard: on the rows of the example of L-copies each decision has the hit `(0, 1)`, and so has `errors`; without the edge, no decision has it. |
+
+What stays trusted: the row form (`FnFacts::rows`, as for L-copies), the hints (they
+change only the work), the evidence (the witness that the diagnostic names:
+`first_labels` and `whole_labels` have no specification, and the test
+`the_evidence_of_a_search_is_the_first_gen_that_reaches_alone` and the agreement tests
+check it), and the glue that puts the hits into `Violations` (one line for each hit).
+
 ## Mutation tests
 
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 207 mutations make
-`verify.sh` fail. For 101 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 214 mutations make
+`verify.sh` fail. For 102 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1313,6 +1391,13 @@ that postcondition.
 | cp9 | Fact copies: `spec_flow_of` does not relate the flags of `may_abort` to the rows (spec only). | yes | `copies_link.rs` |
 | cp10 | Fact copies: `index_of` leaves out the first row (exec only). | no | `weft-verified copies.rs` |
 | cp11 | Fact copies: `spec_map_of` does not relate the node map to the island (spec only). | yes | `copies_link.rs` |
+| ws1 | W0301 search: `closed_back` does not check that the region holds each target (exec only). | no | `weft-verified w0301_search.rs` |
+| ws2 | W0301 search: `var_reach` uses the search of the whole graph also when a kill node is in it (exec only). | no | `weft-verified w0301_search.rs` |
+| ws3 | W0301 search: `gen_list` counts a mutation at a node with `writes_via` (exec only). | no | `weft-verified w0301_search.rs` |
+| ws4 | W0301 search: `var_hits` uses the region of the caller with no check (exec only). | no | `weft-verified w0301_search.rs` |
+| ws5 | W0301 search: `var_hits` skips a reference with no `rebound_at` (exec only). | no | `weft-verified w0301_search.rs` |
+| ws6 | W0301 search: the postcondition of `errors` says only that each hit is an error (spec only). | yes | `search_link.rs` |
+| ws7 | W0301 search: `var_reach` takes the greatest rank of the gen nodes as the floor (exec only). | no | `weft-verified w0301_search.rs` |
 | af1 | Effects glue validation, tokens: the slot of a token need not be live at the first node of the chain when `spec_tok` holds (spec only). | yes | `affine_link.rs` |
 | af2 | Effects glue validation, tokens: a use of a token need not have a `Consume` in the chain (spec only). | yes | `affine_link.rs` |
 | af3 | Effects glue validation, tokens: the `Consume` of a use need not see the state of the first node (spec only). | yes | `affine_link.rs` |
@@ -1458,18 +1543,12 @@ that postcondition.
   takes the root of the longest argument above the result as the anchor. The
   check proves that this anchor is not killed, not that the callee resolves
   the result from it (the summaries give the places of the result).
-* Parts of the glue in `crates/weft-check/src/rules.rs`. The gen decision is
-  verified (`w0301::thm_gen_set`, L2-gen): the per-node indexes, the
-  witnesses of all candidate nodes and `counts`. These parts stay unverified:
-  the grouping of `points_into` into the list of places of a reference (a
-  `BTreeMap` by root), the lookup of `writes_via` for a node, the sharing of
-  the witnesses between references with the same places, the region search
-  (a reference with many candidates gets the witnesses of the nodes of its
-  region only: `Ctx::region` must hold each gen node that reaches a use), the
-  searches in the parts of the graph (`Ctx::reach`, `part_of`,
-  `first_reaching`; the propagation inside is the verified `propagate`),
-  `succ` and `kill`, and the evidence (which witness the diagnostic names).
-  `invalid_at` states what the search must compute.
+* Parts of the glue in `crates/weft-check/src/rules.rs`. The W0301
+  decision is verified (`w0301_search::errors`, L-search): the gen sets, the
+  sharing of the witnesses and of the searches, and the searches. These parts
+  stay unverified: the hints (the ranks, `Ctx::region`; they change only the
+  work), the evidence (which witness the diagnostic names) and the lines that
+  put the hits into `Violations`.
 * The places of sema in the B3 link. `thm_rule3_layout_sound` reads model
   places through a decoding of steps. The link does not prove that sema
   builds those exec places.

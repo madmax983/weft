@@ -121,6 +121,8 @@ jobs:
         run: proofs/lean/tools/ir-corpus.sh
       - name: the Lean Datalog evaluator against the spec runner
         run: proofs/lean/tools/spec-agree.sh
+      - name: the facts of the corpus meet the templates (FactsOf)
+        run: proofs/lean/tools/facts-of.sh
       - name: the Lean machine against the interpreter
         run: proofs/lean/tools/diff-run.sh
       - name: the Lean machine against the interpreter, another seed
