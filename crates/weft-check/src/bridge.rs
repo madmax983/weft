@@ -313,6 +313,34 @@ pub fn facts_text(f: &FnFacts) -> String {
     out
 }
 
+/// The tuples that the spec derives on the facts of one function (`weft facts
+/// --model`): each tuple of a relation that a rule of the spec defines, in Datalog
+/// syntax, sorted, after the line `// model`.
+///
+/// # Errors
+///
+/// The error of the Datalog engine.
+pub fn model_text(f: &FnFacts) -> Result<String, weft_datalog::Error> {
+    let out = evaluate_spec(f, false)?;
+    let defined = spec().relations_defined();
+    let mut lines = Vec::new();
+    for rel in out.relations() {
+        if !defined.contains(rel) {
+            continue;
+        }
+        for t in out.tuples(rel) {
+            lines.push(format!("{}.", out.display_tuple(rel, &t)));
+        }
+    }
+    lines.sort();
+    let mut text = String::from("// model\n");
+    for l in lines {
+        text.push_str(&l);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
 /// Evaluates the spec on one function.
 pub fn evaluate_spec(f: &FnFacts, provenance: bool) -> Result<Output, weft_datalog::Error> {
     evaluate(spec(), database(f), EvalOptions { provenance })

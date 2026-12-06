@@ -9,3 +9,7 @@ import Weft.IR.Wf
 import Weft.IR.Mutate
 import Weft.Sem.Value
 import Weft.Sem.Machine
+import Weft.Spec.Datalog
+import Weft.Spec.Gen
+import Weft.Spec.Facts
+import Weft.Examples.Datalog
