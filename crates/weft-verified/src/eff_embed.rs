@@ -116,6 +116,11 @@ pub enum EffInstr {
     },
     /// Resume the continuation of the clause.
     Resume,
+    /// Give the continuation of the clause to a value: a closure that can
+    /// resume it (plan stage F16). The block keeps the record, so a return
+    /// drops a fresh continuation as before. A `once` continuation cannot
+    /// resume in the block after it.
+    Capture,
     /// Return.
     Return,
 }
@@ -243,6 +248,8 @@ pub enum VInstr {
     },
     /// See [`EffInstr::Resume`].
     Resume,
+    /// See [`EffInstr::Capture`].
+    Capture,
     /// See [`EffInstr::Return`].
     Return,
 }
@@ -320,6 +327,7 @@ impl View for EffInstr {
             },
             EffInstr::Perform { cap, op } => VInstr::Perform { cap: *cap as nat, op: *op as nat },
             EffInstr::Resume => VInstr::Resume,
+            EffInstr::Capture => VInstr::Capture,
             EffInstr::Return => VInstr::Return,
         }
     }
@@ -449,6 +457,7 @@ pub open spec fn v_post(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> VAnn {
         },
         VInstr::Perform { .. } => a,
         VInstr::Resume => VAnn { k: if sig.kmode == Some(OpMode::Once) { false } else { a.k }, ..a },
+        VInstr::Capture => VAnn { k: if sig.kmode == Some(OpMode::Once) { false } else { a.k }, ..a },
         VInstr::Return => a,
     }
 }
@@ -530,6 +539,7 @@ pub open spec fn v_instr_ok(p: VProg, sig: VSig, a: VAnn, i: VInstr) -> bool {
             &&& v_resume_allowed(sig.kmode)
             &&& v_susp_ok(p, sig, v_post(p, sig, a, VInstr::Resume), a.env)
         },
+        VInstr::Capture => a.k && v_resume_allowed(sig.kmode),
         VInstr::Return => v_no_lin(a.lin),
     }
 }
@@ -1003,7 +1013,7 @@ fn post(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: Option<EffAn
             assert(want.subrange(0, j as int) =~= want);
             remove_moves(&mut lin, moves.as_slice());
         },
-        EffInstr::Resume => {
+        EffInstr::Resume | EffInstr::Capture => {
             let k = if eq_kmode(sig.kmode, Some(OpMode::Once)) {
                 false
             } else {
@@ -1262,6 +1272,7 @@ fn instr_ok(p: &EffProg, sig: &EffSig, a: &EffAnn, i: &EffInstr) -> (r: bool)
                 None => false,
             }
         },
+        EffInstr::Capture => a.k && resume_allowed(sig.kmode),
         EffInstr::Return => no_lin(a.lin.as_slice()),
     }
 }

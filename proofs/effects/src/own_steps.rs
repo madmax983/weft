@@ -1021,6 +1021,37 @@ pub proof fn lemma_b_goto(prog: Prog, s: State, s2: State)
     lemma_b_local(prog, s, s2, p0);
 }
 
+/// `inv_b` survives `capture`: only the pc of the top frame changes. `lin`
+/// is the same at the next pc, and `k` can only be lost.
+pub proof fn lemma_b_capture(prog: Prog, s: State, s2: State)
+    requires
+        check(prog),
+        inv_a(prog, s),
+        inv_b(prog, s),
+        step_capture(prog, s, s2),
+    ensures
+        inv_b(prog, s2),
+{
+    let f = tf(s);
+    let t = (s.stack.len() - 1) as nat;
+    let p0 = Pos::Stk(t);
+    lemma_top_ok(prog, s);
+    lemma_instr_ok(prog, f);
+    let f2 = adv(f);
+    assert(flows(ss_of(prog, f), ss_of(prog, f2)));
+    assert(s2.stack[t as int] == Frame::Code(f2));
+    assert(ocode(s, p0));
+    assert(pos_ok(prog, s, p0));
+    lemma_top_positions(s, s2, 0);
+    assert(frame_good(prog, s2, f2, true, false));
+    assert(local_res_ok(s, s2, f, f2));
+    assert forall|p: Pos| #[trigger] ocode(s2, p) && p != p0 implies (ocode(s, p) && cf_at(s2, p) == cf_at(
+        s,
+        p,
+    )) || empty_new(prog, s2, p) by {}
+    lemma_b_local(prog, s, s2, p0);
+}
+
 /// `inv_b` survives `handle`. The moved values change owner from the
 /// handle site to the body, as for a call.
 pub proof fn lemma_b_handle(prog: Prog, s: State, s2: State)
@@ -2207,6 +2238,8 @@ pub proof fn lemma_b_step(prog: Prog, s: State, s2: State)
         lemma_b_unwind_drop(prog, s, s2);
     } else if step_goto(prog, s, s2) {
         lemma_b_goto(prog, s, s2);
+    } else if step_capture(prog, s, s2) {
+        lemma_b_capture(prog, s, s2);
     } else {
         lemma_b_unwind_abort(prog, s, s2);
     }

@@ -227,6 +227,7 @@ pub fn eff_mirrors(
             *x = Some(*key);
         }
     }
+    let kont_makes = kont_makes(p, &keys);
     let cfg = Cfg {
         succs,
         all,
@@ -235,6 +236,7 @@ pub fn eff_mirrors(
         copy,
         keys,
         sites,
+        kont_makes,
     };
     let ix = Index::new(f);
     let mut out = Vec::with_capacity(entries.len());
@@ -419,6 +421,40 @@ struct Cfg {
     keys: Vec<Option<NodeKey>>,
     /// The `handle` sites whose clause can stop an abort.
     sites: Vec<Site>,
+    /// The nodes that make a closure with a `Kont` capture ([`kont_makes`]).
+    kont_makes: Vec<bool>,
+}
+
+/// The nodes of the keys `keys` that make a closure with a `Kont` capture:
+/// the `Main` node of a statement `t = closure c(...)` of program `p`,
+/// where `c` captures a continuation. Such a node gives the continuation to
+/// the closure value (plan stage F16): the mirror has a `Capture` there.
+fn kont_makes(p: &weft_ir::Program, keys: &[Option<NodeKey>]) -> Vec<bool> {
+    keys.iter()
+        .map(|k| {
+            let Some(k) = k else { return false };
+            if k.phase != Phase::Main || k.dest != NORMAL {
+                return false;
+            }
+            let stmt = p
+                .bodies
+                .get(k.body.index())
+                .and_then(|b| b.blocks.get(k.block.index()))
+                .and_then(|blk| blk.stmts.get(usize::try_from(k.at).ok()?));
+            let Some(weft_ir::StmtKind::Assign(
+                _,
+                weft_ir::Rvalue::Aggregate(weft_ir::AggKind::Closure(c), _),
+            )) = stmt.map(|x| &x.kind)
+            else {
+                return false;
+            };
+            p.closures.get(c.index()).is_some_and(|d| {
+                d.captures
+                    .iter()
+                    .any(|x| x.mode == weft_ir::CaptureMode::Kont)
+            })
+        })
+        .collect()
 }
 
 /// The nodes of component `c` that the mirror leaves out, with the edges
@@ -657,6 +693,9 @@ fn flag(flags: &[bool], p: usize) -> bool {
 struct Events {
     /// The node resumes the continuation of the clause.
     resume: bool,
+    /// The node gives the continuation of the clause to a closure value
+    /// that it makes (`Capture`, plan stage F16).
+    capture: bool,
     /// The slots of the linear values that the node ends.
     ends: Vec<usize>,
     /// The slots of the linear values that the node makes live.
@@ -1155,7 +1194,10 @@ fn one_body(
                 .vars
                 .get(v)
                 .is_some_and(|i| i.kind == VarKind::Continuation);
-            if cont && (Some(v) != kvar || !flag(&ix.resumes, n)) {
+            // A use of the continuation of the clause: a resume, or the
+            // make of a closure that takes it (`Capture`, plan stage F16).
+            let own = Some(v) == kvar && (flag(&ix.resumes, n) || flag(&cfg.kont_makes, n));
+            if cont && !own {
                 return Err("a continuation that is not resumed by its clause");
             }
             if cont && fi != 0 {
@@ -1644,7 +1686,7 @@ fn build_frame(
         let ev = events(
             ix,
             n,
-            kvar,
+            (kvar, flag(&cfg.kont_makes, n)),
             &fr.slot_of,
             &lin_here,
             extra.get(i).map_or(&[][..], Vec::as_slice),
@@ -1733,6 +1775,11 @@ fn build_frame(
                 .collect()
         };
         let multi_cap = cap_of(Tok::Multi).is_some();
+        // The make of a closure that takes the continuation: the clause
+        // gives it to the value, and keeps the record (plan stage F16).
+        if ev.capture {
+            chain.push(EffInstr::Capture);
+        }
         if ev.resume {
             if !ev.ends.is_empty() {
                 chain.push(b.call_stub(&[], &ev.ends, &on_abort, &cap_of, false)?);
@@ -2111,7 +2158,7 @@ fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
 fn events(
     ix: &Index,
     p: usize,
-    kvar: Option<usize>,
+    (kvar, kont_make): (Option<usize>, bool),
     slot_of: &BTreeMap<usize, usize>,
     lin: &[Option<bool>],
     extra: &[usize],
@@ -2138,9 +2185,11 @@ fn events(
         .collect();
     makes.sort_unstable();
     makes.dedup();
-    let resume = kvar.is_some_and(|k| at(&ix.uses, p).contains(&k)) && flag(&ix.resumes, p);
+    let uses_k = kvar.is_some_and(|k| at(&ix.uses, p).contains(&k));
+    let resume = uses_k && flag(&ix.resumes, p);
     Events {
         resume,
+        capture: uses_k && !resume && kont_make,
         ends,
         makes,
     }
@@ -2190,7 +2239,7 @@ fn post(a: &EffAnn, i: &EffInstr, once: bool) -> EffAnn {
                 }
             }
         }
-        EffInstr::Resume => {
+        EffInstr::Resume | EffInstr::Capture => {
             if once {
                 k = false;
             }
