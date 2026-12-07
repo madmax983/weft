@@ -1301,8 +1301,8 @@ check it), and the glue that puts the hits into `Violations` (one line for each 
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 217 mutations make
-`verify.sh` fail. For 102 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 222 mutations make
+`verify.sh` fail. For 105 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1535,6 +1535,11 @@ that postcondition.
 | nv2 | B2+: the validator does not check that the captures of a `JoinClo` value are the captures of its parts (`spec_kinds_ok`, `kinds_ok`; spec and exec). | yes | `embed_link.rs` |
 | nv3 | B2+: `cuses` says that a `JoinClo` uses no closure value. | yes | `multi_link.rs`, `embed_link.rs` |
 | nv4 | B2+: the validator says that a `JoinClo` reads no variable (`spec_uses`, `used`; spec and exec). | yes | `embed_link.rs` |
+| fk1 | F16 spec: the mirror rule of `capture` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_capture_after_resume_rejected`), `eff_refine_link.rs` |
+| fk2 | F16 spec: the state after a `capture` keeps a `once` `k` (`v_post`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
+| fk3 | F16 embedding: `e_instr` maps a `capture` of the mirror to a `resume` of the model. | yes | `eff_link.rs` |
+| fk4 | F16 exec: `eff_check` accepts a `capture` with no `k` (exec only). | no | `weft-verified eff_embed.rs` |
+| fk5 | F16 validation: a `return` counts as a use of a continuation, as a `resume` and a `capture` do (`spec_k_use`; spec only). | yes | `eff_refine_link.rs` (W0501) |
 
 ## What stays only tested
 
