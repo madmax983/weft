@@ -19,7 +19,7 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 53 included source files, no shadow copies, 0 verbatim copies identical
+check-copies: 55 included source files, no shadow copies, 0 verbatim copies identical
 verification results:: 1673 verified, 0 errors
 ```
 
