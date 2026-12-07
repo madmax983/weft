@@ -357,7 +357,7 @@ mutations/run.sh call     # one mutation
 | Name | Mutation | Result | Soundness lemma that fails |
 | --- | --- | --- | --- |
 | `a` | (a) drop `cap < env.len()` at `Perform` | 199 verified, 2 errors | `lemma_no_struct_error` (E1) |
-| `b` | (b) `Resume` keeps a `once` `k` usable | 196 verified, 5 errors | `lemma_b_resume` (E2: `k_sync`) |
+| `b` | (b) `Resume` keeps a `once` `k` usable | 195 verified, 6 errors | `lemma_b_resume` (E2: `k_sync`), `example_resume_capture_rejected` |
 | `c1` | (c) drop the abort rule at a `once` perform | 198 verified, 3 errors | `lemma_capture_rules` (E3), `example_stop_no_on_abort_rejected` |
 | `c2` | (c) `Return` without the empty-`lin` check | 199 verified, 2 errors | `lemma_no_own_error` (E3: `err_leak`) |
 | `d` | (d) allow `rets[j] <= env.len()` at `Handle` | 198 verified, 3 errors | `lemma_a_handle` (`based`: E1, E4), `lemma_up_rule` |

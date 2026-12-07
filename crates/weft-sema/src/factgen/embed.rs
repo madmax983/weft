@@ -117,6 +117,18 @@
 //! - a result with more groups and a root that the body starts is a choice
 //!   of borrows (`branch_borrows`).
 //!
+//! Loops over the elements of a buffer (`docs/plan/core-ir.md` 6, "Loops
+//! over the elements of a buffer as built"):
+//!
+//! - an iterator over the elements of `q` (`it = Iter(elems q)`) holds a
+//!   reference to them: it is the borrow `&q[]`, with the step of one
+//!   element (`proj_kinds`);
+//! - `e = next it` of an element that is not a scalar is a `Copy` of the
+//!   iterator (`next_binding`): the element is in the group of the
+//!   elements;
+//! - an element that is inline in its buffer (an element of a slice) has
+//!   no step in the facts, so it adds no label (`steps_fit`).
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -124,8 +136,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::{is_one_step, is_wild_step, FnFacts, NodeId, PlaceId, Step, StepKind, VarId};
 use weft_ir::{
-    AggKind, BodyId, Callee, CaptureMode, DerefKind, LocalId, Operand, Place, Proj, Rvalue,
-    StmtKind, TermKind,
+    AggKind, BodyId, Callee, CaptureMode, DerefKind, IterSource, LocalId, Operand, Place, Proj,
+    Rvalue, StmtKind, TermKind,
 };
 use weft_verified::ir_embed::{
     accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
@@ -352,9 +364,12 @@ fn proj_kinds(proj: &[Proj]) -> Option<Vec<StepKind>> {
         .map(|x| match x {
             Proj::Field(fi) => Some(StepKind::Field { id: fi.0 }),
             Proj::Variant(vi) => Some(StepKind::Variant { id: vi.0 }),
-            Proj::Index(_) => Some(StepKind::Elem),
+            // All the elements (`v[]`, the source of an iterator) have the
+            // step of one element in the facts (`alpha`): the elements of
+            // a buffer are one child group.
+            Proj::Index(_) | Proj::Elems => Some(StepKind::Elem),
             Proj::Deref(DerefKind::Box) => Some(StepKind::Deref),
-            Proj::Deref(_) | Proj::Elems | Proj::Split(..) => None,
+            Proj::Deref(_) | Proj::Split(..) => None,
         })
         .collect()
 }
@@ -594,8 +609,9 @@ struct VarView<'a> {
 ///
 /// The facts give no step to the field of the payload of a variant with
 /// one field: the variant step names that field (`alpha`). So a field kind
-/// right after a variant kind can have no step in `d`. It is an inline
-/// step, so it changes no group.
+/// right after a variant kind can have no step in `d`. The facts also give
+/// no step to an element that is inline in its buffer (an element of a
+/// slice, `alpha`). Each one is an inline step, so it changes no group.
 fn extends(f: &FnFacts, s: PlaceId, d: PlaceId, kinds: &[StepKind]) -> bool {
     let (ss, ds) = (&f.place(s).steps, &f.place(d).steps);
     f.place(s).root == f.place(d).root
@@ -609,16 +625,19 @@ fn extends(f: &FnFacts, s: PlaceId, d: PlaceId, kinds: &[StepKind]) -> bool {
 }
 
 /// The step kinds `steps` of the facts are the projection kinds `kinds`,
-/// where a field kind right after a variant kind (`prev`) can have no step
-/// (`extends`).
+/// where a field kind right after a variant kind (`prev`) and an element
+/// kind can have no step (`extends`).
 fn steps_fit(steps: &[StepKind], kinds: &[StepKind], prev: Option<StepKind>) -> bool {
     match (steps.split_first(), kinds.split_first()) {
         (_, None) => steps.is_empty(),
         (s, Some((k, krest))) => {
             let payload = matches!(k, StepKind::Field { .. })
                 && matches!(prev, Some(StepKind::Variant { .. }));
+            // An element that is inline in its buffer (the elements of a
+            // slice) has no step in the facts (`alpha`).
+            let inline = payload || matches!(k, StepKind::Elem);
             (s.is_some_and(|(a, srest)| a == k && steps_fit(srest, krest, Some(*k))))
-                || (payload && steps_fit(steps, krest, Some(*k)))
+                || (inline && steps_fit(steps, krest, Some(*k)))
         }
     }
 }
@@ -764,7 +783,11 @@ fn statement_binding(
     }
     let f = &c.facts;
     let out = match rv {
-        Rvalue::Ref(q) => ref_binding(p, c, (body, q), &dsts, view)?,
+        // An iterator over the elements of `q` holds a reference to them:
+        // its value is the borrow `&q[]` (`docs/ir.md` 6.4).
+        Rvalue::Ref(q) | Rvalue::Iter(IterSource::Elems(q)) => {
+            ref_binding(p, c, (body, q), &dsts, view)?
+        }
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
             let o = own(p, body, s.local);
             from_source(f, &(view.used)(o), &[], &dsts, view).or_else(|| {
@@ -1976,14 +1999,24 @@ fn one_body(
                     None => None,
                 },
                 Some(key) if key.phase == Phase::Main => {
-                    match scope_binding(p, c, key, &cands, &view)? {
-                        Some(((dst, b), sb)) => {
-                            if let EmbedInstr::Borrow { x, .. } = b {
-                                scope_starts.push((n, x, sb));
+                    if let Some((it, dest)) = next_binding(p, key) {
+                        // The element of an iterator: a copy of it.
+                        let dsts: Vec<usize> = cands
+                            .iter()
+                            .copied()
+                            .filter(|&d| local_of(d) == Some(dest))
+                            .collect();
+                        from_source(&c.facts, &used_of(it), &[], &dsts, &view)
+                    } else {
+                        match scope_binding(p, c, key, &cands, &view)? {
+                            Some(((dst, b), sb)) => {
+                                if let EmbedInstr::Borrow { x, .. } = b {
+                                    scope_starts.push((n, x, sb));
+                                }
+                                Some((dst, b, More::No))
                             }
-                            Some((dst, b, More::No))
+                            None => None,
                         }
-                        None => None,
                     }
                 }
                 _ => None,
@@ -2678,6 +2711,34 @@ fn scope_binding(
         proj: Vec::new(),
     };
     Ok(ref_binding(p, c, (sb, &whole), &dsts, view)?.map(|(d, i, _)| ((d, i), sb)))
+}
+
+/// The iterator local and the element local of the `IterNext` terminator
+/// with key `key` (`templates::iter_next`). The element of an iterator over
+/// a buffer is a reference into the elements that the iterator points
+/// into, so the node is a copy of the iterator into the element local
+/// ([`from_source`] with no steps). An element that is a scalar, or a
+/// reference that an element holds, has other places: no copy fits it.
+/// `None` for each other terminator, and for places that are not whole
+/// locals.
+fn next_binding(
+    p: &weft_ir::Program,
+    key: NodeKey,
+) -> Option<((BodyId, LocalId), (BodyId, LocalId))> {
+    if key.at != TERM {
+        return None;
+    }
+    let blk = p
+        .bodies
+        .get(key.body.index())?
+        .blocks
+        .get(key.block.index())?;
+    match &blk.term.kind {
+        TermKind::IterNext { iter, dest, .. } if iter.proj.is_empty() && dest.proj.is_empty() => {
+            Some((own(p, key.body, iter.local), own(p, key.body, dest.local)))
+        }
+        _ => None,
+    }
 }
 
 /// The new reference `t` of a call that changes place `m` of a local in

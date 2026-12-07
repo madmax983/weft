@@ -1,5 +1,5 @@
 # DESC: (b) `Resume` keeps a `once` continuation usable.
-# EXPECT: 196 verified, 5 errors
+# EXPECT: 195 verified, 6 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/checker.rs"

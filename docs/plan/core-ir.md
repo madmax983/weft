@@ -13498,6 +13498,47 @@ Still on the facts (`eff_moves_rest`, `eff_rest`), and not on the model:
 - the nodes in no body (`eff_rest`);
 - the facts against the IR, as for all of the effects certificate.
 
+Loops over the elements of a buffer as built (track P, 2026-12-07). A histogram of
+the bodies with no proof on main (`proof_coverage.rs`, split by the verdict of the
+checker on the function) showed 386 bodies that the checker accepts for the rules of
+each certificate that fails, but that have no proof (the soundness gap). The other
+842 bodies are refused correctly: 763 have an error of the rules of the certificate
+in the function (or W0504), and 79 have a type error (no IR component). The reason
+"a binding that is not in the fragment" (`Rvalue::Iter`) had 30 bodies: the start of
+each `for` loop over the elements of a buffer. The glue (`factgen::embed`) now gives
+these encodings with the instructions that exist:
+
+- `it = Iter(elems q)` is the borrow `&q[]` (`proj_kinds`: `Proj::Elems` has the
+  step of one element, as in `alpha`). Through a reference it is a `Child` into the
+  elements, of a local a `BorrowPath`;
+- `e = next it` (`TermKind::IterNext`, `next_binding`) is a `Copy` of the iterator
+  when the element is a reference into the elements (`from_source` with no steps).
+  A scalar element binds no reference; a reference that an element holds has other
+  places, so no copy fits it and the body stays out;
+- an element that is inline in its buffer (the elements of a slice) has no step in
+  the facts (`alpha`, `Next::Same`), so an element kind can have no step
+  (`steps_fit`), as the field of the payload of a variant with one field.
+
+No verified code, model or link theorem changes: `embed_errors`, `accepts` and
+`refines` check each new mirror, so `thm_glue_w0301` applies as before.
+
+Coverage. Borrowing 4642 to 4667, effects 5166 (no change), both 4406 to 4429 of
+5634 bodies, 2102 to 2125 of 3174 functions; 0 disagreements. Of the 30 bodies, 24 are
+proved, 4 are rejected (W0301, as the checker), and 2 stop at another reason (a
+change of a part above a reference into another part). A borrow of all the elements
+(`&(*r)[]`) proves one more body. The soundness gap goes from 386 to 363 bodies. `tests/embed.rs`: 2678 of 3064 components and 5002 of
+5399 bodies in the fragment (was 2649 and 4973). New tests
+`a_loop_over_the_elements_of_a_buffer_gets_the_proofs` (`proof_coverage.rs`) and
+`a_loop_over_the_elements_of_a_buffer_is_in_the_fragment` (`embed.rs`, with two
+mutations of the new encodings that the embedding check finds). Ratchets raised.
+
+The largest buckets of the gap that stay open need a change of a model, not of the
+glue: a `resume` of a captured continuation (46 bodies, stage F16: the facts are not
+full), a borrow through an `Rc` handle (43: the reference is in the handle group and
+in the group of the shared object, and the object has no local root), bodies that
+share nodes (29+), a kill that is not a binding (35) and locals that differ at a join
+(27).
+
 The capture of a continuation into a value as built (track P, the coverage gap of
 "a `resume` of a captured continuation", 2026-12-07). The effects model now has a
 continuation as a value. A clause body that makes a closure with a `Kont` capture
@@ -13545,13 +13586,14 @@ note of `KONT_CAPTURED` (rule R-LATE, a runtime resume node of plan stage R0z Z4
 the copies of R0k-c1). The mirror does not resume through the value: a run of the
 value is the node of the run, with the capabilities that the facts pass up there.
 
-Coverage (`tests/proof_coverage.rs`, against main 1d5f47f): both certificates 4421
-bodies (was 4406), effects 5186 (was 5166), borrowing 4642 (no change), functions 2114
-of 3174 (was 2102); "the effects check fails" 212 (was 211: `resume_twice` of
-`71_closure_modes`, W0502, is now rejected by the model); 0 disagreements. "A
-continuation that is not resumed by its clause" goes from 21 bodies (15 in the
-soundness gap) to 0: the R-LATE clauses of 122 and 195, the runtime resume nodes of
-213, the copies of 205, 214, 221 and `resume_twice` of 71. `tests/eff_embed.rs`: 5404
+Coverage (`tests/proof_coverage.rs`, after the merge of the loops over the elements of
+a buffer): both certificates 4444 bodies (was 4429), effects 5186 (was 5166), borrowing
+4667 (no change), functions 2137 of 3174 (was 2125); "the effects check fails" 212 (was
+211: `resume_twice` of `71_closure_modes`, W0502, is now rejected by the model); 0
+disagreements. "A continuation that is not resumed by its clause" goes from 21 bodies
+(15 in the soundness gap, so the gap goes from 363 to 348) to 0: the R-LATE clauses of
+122 and 195, the runtime resume nodes of 213, the copies of 205, 214, 221 and
+`resume_twice` of 71. `tests/eff_embed.rs`: 5404
 of 5457 bodies in the fragment, 5192 accepted by both, 212 rejected by both, 0
 disagreements.
 
@@ -13592,7 +13634,9 @@ Mutations: effects `mc1` (`Capture` does not need `k`), `mc2` (`Capture` keeps a
 rule of `Capture` does not need `k`), `fk2` (`v_post` of `Capture` keeps `k`), `fk3`
 (the embedding maps `Capture` to `Resume`), `fk4` (the exec `eff_check` accepts a
 `Capture` with no `k`), `fk5` (a `return` counts as a use of the continuation). Counts:
-COUNTS_PLACEHOLDER.
+the effects development verifies with 201 (was 191), the link with 1433 (was 1429),
+`crates/weft-verified` with 760 (no change). All mutations are caught (effects: 35 of 35,
+with the documented counts).
 
 ## 7. Estimates and risks
 
