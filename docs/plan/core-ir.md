@@ -13576,9 +13576,9 @@ with verified code on each run.
   diagnostic with `a`: `uncovered` gives the index of `b` only).
 
 Coverage and scale. The certificates do not change, and the row form has the same rows
-(`tests/copies.rs`). On the corpus of this stage: borrowing 4667, effects 5166, both
-4429 of 5634 bodies, 2125 of 3174 functions; 0 disagreements (`tests/eff_embed.rs`: 5172
-accepted by both, 211 rejected by both). The release scale test holds its bounds
+(`tests/copies.rs`). On the corpus of this stage: borrowing 4667, effects 5186, both
+4444 of 5634 bodies, 2137 of 3174 functions; 0 disagreements (`tests/eff_embed.rs`: 5192
+accepted by both, 212 rejected by both). The release scale test holds its bounds
 (`many_locals_check_in_time`, with other jobs on the machine: blocks 1.6 s, fields 1.4 s,
 variants 1.3 s, handlers 1.9 s; bound 5 s).
 
@@ -13591,10 +13591,10 @@ keys of the diagnostics by hash (`index_keys`: `head[b]` is the last key with th
 with the hash of its key, with the exact postcondition `spec_has_key`. 40000 keys take
 41 ms (`tests/scale.rs`, `the_cover_of_many_errors_is_fast`, bound 1 s).
 
-Counts, after the merge of the gen lists of the W0301 search: weft-verified 837 verified
-(was 760; `ids` 47, `tables` 10, `verdict` 20), link 1514 verified (was 1429; the three
+Counts, after the merge of the `Capture` instruction (F16): weft-verified 837 verified
+(was 760; `ids` 47, `tables` 10, `verdict` 20), link 1518 verified (was 1433; the three
 modules and `tables_link` 8). Mutations `fr1` to `fr12`, each caught (`fr3` and `fr7`
-only by the link; 229 link mutations in all).
+only by the link; 234 link mutations in all).
 
 What stays trusted:
 
