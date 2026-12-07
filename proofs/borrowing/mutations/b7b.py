@@ -1,5 +1,5 @@
 # DESC: Rule 4: `ret_own` takes the first argument as the argument of the result, so the first argument does not kill the anchor (`ret_ok_m`).
-# EXPECT: 346 verified, 1 error
+# EXPECT: 356 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/multi.rs",

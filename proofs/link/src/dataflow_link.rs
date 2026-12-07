@@ -140,6 +140,7 @@ pub open spec fn binds(i: Instr, v: Var) -> bool {
         Instr::BorrowPath { dst, .. } => dst == v,
         Instr::Child { dst, .. } => dst == v,
         Instr::Copy { dst, .. } => dst == v,
+        Instr::Load { dst, .. } => dst == v,
         Instr::Call { ret, .. } => ret is Some && ret->0.dst == v,
         Instr::Invoke { ret, .. } => ret is Some && ret->0.dst == v,
         Instr::CallClo { ret, .. } => ret is Some && ret->0.dst == v,
@@ -152,6 +153,8 @@ pub open spec fn uses(i: Instr, v: Var) -> bool {
     match i {
         Instr::Child { src, .. } => src == v,
         Instr::Copy { src, .. } => src == v,
+        // A load reads through `src` and copies `held`.
+        Instr::Load { src, held, .. } => src == v || held == v,
         Instr::Read { src, .. } => src == v,
         Instr::Write { src, .. } => src == v,
         Instr::Call { args, .. } => arg_uses(args, v),

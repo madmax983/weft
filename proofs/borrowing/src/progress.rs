@@ -208,6 +208,18 @@ pub proof fn progress(s: DState, ss: SState, i: Instr)
             };
             assert(step(s, i, s2));
         },
+        Instr::Load { dst, src, held } => {
+            assert(ref_ok(s, ss.vars[src], src));
+            let s2 = DState {
+                vars: if s.vars.contains_key(held) {
+                    s.vars.insert(dst, s.vars[held])
+                } else {
+                    s.vars.remove(dst)
+                },
+                ..s
+            };
+            assert(step(s, i, s2));
+        },
         Instr::Read { src, field } => {
             assert(ref_ok(s, ss.vars[src], src));
             if !aborts(s, i) {

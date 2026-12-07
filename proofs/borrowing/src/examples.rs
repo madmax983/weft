@@ -63,7 +63,7 @@ pub open spec fn damage_bad() -> Seq<Instr> {
     damage_prefix().push(Instr::Read { src: RING(), field: 0 })  // ring: use-after-free!
 }
 
-proof fn lemma_damage_states() -> (sts: Seq<SState>)
+pub proof fn lemma_damage_states() -> (sts: Seq<SState>)
     ensures
         sts.len() == 6,
         forall|k: nat| k < 6 ==> #[trigger] ss_at(ss0(), damage_bad(), k) == sts[k as int],

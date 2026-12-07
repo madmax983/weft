@@ -25,8 +25,9 @@ use weft_sema::Options;
 /// the run, ADR 0017) brought in the bodies with a run outside the handler
 /// of a capture. Chains of children, elements of a collection, copies that
 /// the mirror does not follow and a choice of borrows of a result brought
-/// in 29 more (`docs/plan/core-ir.md` 6).
-const BORROWING_BODIES: usize = 4635;
+/// in 29 more (`docs/plan/core-ir.md` 6). A load of a reference that a
+/// referent holds (`EmbedInstr::Load`) brought in 23 more.
+const BORROWING_BODIES: usize = 4665;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -39,7 +40,7 @@ const BORROWING_BODIES: usize = 4635;
 /// of program 125) to "outside": the checker rejects each of them with one
 /// of these codes, and the mirror does not see these codes. So the old count
 /// was wrong for them.
-const EFFECTS_BODIES: usize = 5159;
+const EFFECTS_BODIES: usize = 5166;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -57,11 +58,11 @@ const EFFECTS_BY_MODEL: usize = 211;
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4399;
+const PROVED_BODIES: usize = 4429;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2095;
+const PROVED_FUNCTIONS: usize = 2122;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
