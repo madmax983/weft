@@ -221,6 +221,12 @@ fn violations_have_one_diagnostic(opts: impl Fn(&str) -> Options) {
             }
         }
         for d in &checked.diags {
+            // The cover of the driver (`verdict::uncovered`) adds an error
+            // for a violation with no diagnostic. In the corpus, each
+            // violation has its own diagnostic, so the cover adds none.
+            if d.message.contains("no diagnostic reports it") {
+                bad.push(format!("{name}: the cover added `{}`", d.message));
+            }
             for key in d.facts.iter().filter(|k| !spec_keys.contains(*k)) {
                 bad.push(format!(
                     "{name}: {} reports `{key}`, which the spec does not derive",

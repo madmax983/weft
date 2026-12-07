@@ -63,6 +63,12 @@ pub mod eff_rows;
 pub mod eff_sites;
 #[path = "../../../crates/weft-verified/src/eff_escape.rs"]
 pub mod eff_escape;
+#[path = "../../../crates/weft-verified/src/ids.rs"]
+pub mod ids;
+#[path = "../../../crates/weft-verified/src/tables.rs"]
+pub mod tables;
+#[path = "../../../crates/weft-verified/src/verdict.rs"]
+pub mod verdict;
 #[path = "../../../crates/weft-verified/src/summary_check.rs"]
 pub mod summary_check;
 #[path = "../../../crates/weft-verified/src/kont_late.rs"]
@@ -127,6 +133,8 @@ pub mod lifecycle_link;
 pub mod glue_link;
 pub mod copies_link;
 pub mod search_link;
+/// L-rows: the row form of the typed facts, the typed errors and the cover of the verdict.
+pub mod tables_link;
 /// L4: the mirror of the effects fragment and the checker of the effects model.
 pub mod eff_link;
 /// L4: the vacuity guards of the mirror of the effects fragment.

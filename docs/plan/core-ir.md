@@ -13498,6 +13498,125 @@ Still on the facts (`eff_moves_rest`, `eff_rest`), and not on the model:
 - the nodes in no body (`eff_rest`);
 - the facts against the IR, as for all of the effects certificate.
 
+The row form and the verdict as built (track P, 2026-12-06). After "Fact copies as
+built" and "The W0301 search as built", three parts of glue stayed between the facts,
+the verified decisions and the verdict of the checker:
+
+1. `FnFacts::rows` (in `weft-facts`): the row form `FactRows` that the verified copies
+   and the W0301 search read, with one line for each relation. Only a test compared it
+   with `bridge::each_fact`, which is glue too.
+2. The lines of `rules::invalidation` that put the hits of `w0301_search::errors` into
+   `Violations::error`, and the same lines of `flows::check` (W0302, W0304, W0501,
+   W0502, W0503, W0601, W0602, W0604) and of `rules::tasks` (W0405). They changed each
+   index to an id with `u32::try_from(i).unwrap_or(u32::MAX)`: an index above
+   `u32::MAX` became another id, with no error.
+3. The step from the violations to the verdict. The driver accepts a program when it
+   has no error diagnostic (`Checked::ok`), and `diagnose` makes the diagnostics.
+   `diagnose` makes the W0301 errors from the evidence of the hits
+   (`Report::invalidations`), not from `Violations::error`, and the evidence has no
+   specification. A hit with no evidence got no diagnostic, and the program was
+   accepted. Only the corpus test `violations_have_one_diagnostic` looked at this.
+
+The choice is as before: move the step into verified code with an exact
+postcondition where verified code can read both sides, and else check the result
+with verified code on each run.
+
+- **The ids (`crates/weft-verified/src/ids.rs`).** The id types (`NodeId`, `VarId`,
+  `PlaceId`, `RootId`, `CapId`, `TaskId`, `HandlerId`) move into the verified code;
+  `weft-facts` exports them as before. The trait `Id` gives the index of an id
+  (`spec_ix`), the id of an index (`of_ix`, `None` above `u32::MAX`), and the lemmas
+  that two ids with one index are equal and that an index fits in a `u32`. `rows2`,
+  `rows1` and `rows3` give the rows of a typed relation (`spec_ix2`: row `k` is the
+  index of each id of fact `k`); `ids2` and `ids1` give the typed facts of a list of
+  rows (`None` only when an index does not fit). `lemma_rows_are_facts`: the rows of
+  the typed facts have the row of `(a, b)` exactly when the facts have `(a, b)`.
+- **The row form (`crates/weft-verified/src/tables.rs`).** `Tables` holds the facts of
+  `FnFacts` as they are: each relation is a reference to the list of its typed facts,
+  each place has its root, its parent and its steps, and each variable has its four
+  flags. `fact_rows` makes the row form, with the exact postcondition `spec_rows_of`:
+  each relation of the rows is `spec_ix2` (`spec_ix3`, `spec_ix1`) of the relation of
+  the tables with the same name; each place row has the index of the root and of the
+  parent, the same steps, and the flags `wildcard` and `one_place` of its last step;
+  each flag list has the flag of each variable; the count of variables is the count of
+  variable records. The tests of a wildcard step (`is_wild_step`, `is_one_step`) move
+  into this file too, with specs; `weft-facts` exports them. `FnFacts::tables` makes
+  the tables with the macro `tables!`: the name of a relation is written one time, and
+  it is both the field of `Tables` and the field of `FnFacts`. The compiler makes sure
+  that each field of `Tables` gets a value. `FnFacts::rows` is `fact_rows(&self.tables())`.
+- **The typed violations (`crates/weft-verified/src/verdict.rs`).** `error_ids` gives the
+  hits of `errors` as typed facts `(VarId, NodeId)`, in their order (`spec_ix2` of the
+  result is `spec_hit_rows` of the hits), or `None` when an index does not fit; then
+  the checker stops (the facts are not well formed). `rules::invalidation` puts these
+  facts into `Violations::error`. `flows::check` uses `ids2` for each list of pairs,
+  and `rules::tasks` uses `NodeId::of_ix`.
+- **The cover of the verdict.** `bridge::violation_keys` gives the key of each
+  violation of a report (`fact_key`, the key that a diagnostic holds in
+  `Diagnostic::facts`). Its pattern names each field of `Violations` with no `..`, so a
+  new field does not compile until it is there. The driver (`check_bodies`, after the
+  fold and the dedup) gives these keys and the keys of the error diagnostics to the
+  verified `verdict::uncovered`. It gives exactly the indices of the keys that no
+  error diagnostic holds (`spec_uncovered`). The driver adds an error diagnostic for
+  each of them, with the code of the relation (`relation_code`, from `codes::CODES`)
+  and the key. So a body with a violation always has an error, and the program is not
+  accepted. In the corpus, the cover adds no diagnostic (`programs.rs`).
+- **The theorems (`proofs/link/src/tables_link.rs`).** `thm_rows_are_the_tables`: on
+  the row form of the tables, a row of `uses`, `rebound_at` or `cfg_edge` is the row of
+  a typed fact of that relation, and each typed fact has its row.
+  `thm_error_ids_exact`: if the hits decide W0301 on the rows (`spec_decides`), the
+  typed errors have `(v, n)` exactly when the spec has `error(v, n)` on the rows, and
+  each error of the spec on the rows is a typed error. `thm_checker_errors`: the steps
+  of `rules::invalidation` as one exec function (`fact_rows`, `errors`, `error_ids`):
+  the result is the row form of the tables, and the typed errors are exactly the W0301
+  errors of the spec on it. `thm_flow_ids_exact`: the typed facts of a list of pairs
+  are exactly the pairs. `thm_cover`: after the driver adds a diagnostic for each
+  index of `uncovered`, an error diagnostic holds each key. Vacuity guards:
+  `ex_tables_not_vacuous` (the tables with `uses(v0, n1)` give the row `(0, 1)` only),
+  `ex_error_ids_not_vacuous` (on the rows of `let a; let r = &a; end a; read r`, the
+  typed errors have `error(v0, n1)`) and `ex_cover_not_vacuous` (keys `a` and `b`, a
+  diagnostic with `a`: `uncovered` gives the index of `b` only).
+
+Coverage and scale. The certificates do not change, and the row form has the same rows
+(`tests/copies.rs`). On the corpus of this stage: borrowing 4667, effects 5186, both
+4444 of 5634 bodies, 2137 of 3174 functions; 0 disagreements (`tests/eff_embed.rs`: 5192
+accepted by both, 212 rejected by both). The release scale test holds its bounds
+(`many_locals_check_in_time`, with other jobs on the machine: blocks 1.6 s, fields 1.4 s,
+variants 1.3 s, handlers 1.9 s; bound 5 s).
+
+The cost of the cover. A program with many errors has a key for each violation, and
+the first `uncovered` compared each key with each key of the diagnostics (review of PR
+#263: 40000 keys took 3.6 s in a release build). `uncovered` now makes an index of the
+keys of the diagnostics by hash (`index_keys`: `head[b]` is the last key with the hash
+`b`, and `next[t]` is the last key before `t` with the same hash; exact specs
+`spec_index` and `spec_last_before`). A look-up (`has_key_indexed`) reads only the keys
+with the hash of its key, with the exact postcondition `spec_has_key`. 40000 keys take
+41 ms (`tests/scale.rs`, `the_cover_of_many_errors_is_fast`, bound 1 s).
+
+Counts, after the merge of the `Capture` instruction (F16): weft-verified 837 verified
+(was 760; `ids` 47, `tables` 10, `verdict` 20), link 1518 verified (was 1433; the three
+modules and `tables_link` 8). Mutations `fr1` to `fr12`, each caught (`fr3` and `fr7`
+only by the link; 234 link mutations in all).
+
+What stays trusted:
+
+- **The field names.** A relation of the row form is the field of `FnFacts` with the same
+  name (the macro `tables!`), and a relation of the spec is the field that
+  `bridge::each_fact` gives under that name. That the field named `uses` holds the facts
+  `uses(V, P)` of the fact generator is the definition of the facts. The test of
+  `tests/copies.rs` still compares the rows with `each_fact`.
+- **The projections of the records.** `FnFacts::tables` copies the root, the parent and
+  the steps of each place and the four flags of each variable into the tables, field by
+  field, and the counts of nodes, roots, tasks and capabilities.
+- **The keys of the cover.** `bridge::violation_keys` and the facts of the diagnostics
+  must give the same text for one violation. A difference adds an error (the cover fails
+  closed); it cannot remove one. The loop that adds a diagnostic for each index of
+  `uncovered` is glue, and so is `Checked::ok` (no diagnostic with severity `Error`).
+- **The other rules.** The rules that `rules.rs` decides in Rust and not in verified
+  code (W0312, W0402, W0203, W0204, W0605, W0406, W0401, W0403, W0801, W0802, `stealable`,
+  W0703) and the glue of the verified row checks (the numbers of the effect names,
+  `escapes_at.get(j)`) are checked only by the agreement tests. The evidence of a hit
+  has no specification; the cover makes sure that a hit with no evidence is an error.
+- **The facts against the IR, W0302, W0502, W0503 on the model**: as above.
+
 Loops over the elements of a buffer as built (track P, 2026-12-07). A histogram of
 the bodies with no proof on main (`proof_coverage.rs`, split by the verdict of the
 checker on the function) showed 386 bodies that the checker accepts for the rules of

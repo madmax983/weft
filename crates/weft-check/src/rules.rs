@@ -11,6 +11,7 @@ use weft_facts::{
     Violations, CROSSES_THREADS,
 };
 use weft_verified::eff_rows;
+use weft_verified::ids::Id;
 use weft_verified::modes;
 use weft_verified::places;
 use weft_verified::task_conflict::task_conflicts;
@@ -497,7 +498,11 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
     effects(&cx, &mut r.violations);
     args(&cx, &mut r.violations);
     root_bodies(&cx, &mut r.violations);
-    tasks(&cx, &mut r);
+    if tasks(&cx, &mut r).is_none() {
+        return Err(IllFormedFacts {
+            function: f.name.clone(),
+        });
+    }
     let work = Work {
         overlaps: cx.overlaps_calls.get(),
         searches: cx.searches.get(),
@@ -670,10 +675,12 @@ fn invalidation(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
     add(&cx.gen_nodes, out.gens);
     cx.overlaps_calls
         .set(cx.overlaps_calls.get().saturating_add(out.calls));
-    for h in &out.hits {
-        let v = var_id(h.var);
-        let u = NodeId(u32::try_from(h.node).unwrap_or(u32::MAX));
-        r.violations.error.insert((v, u));
+    // The errors as typed facts: the verified `verdict::error_ids` gives
+    // fact `k` for hit `k` (`spec_hit_rows`), or `None` if an index does not
+    // fit in an id. Then the checker cannot run on the facts.
+    let errors = weft_verified::verdict::error_ids(&out.hits)?;
+    r.violations.error.extend(errors.iter().copied());
+    for (h, &(v, u)) in out.hits.iter().zip(&errors) {
         // Evidence: the first invalidation that reaches the use on its own.
         let via_v = via.get(&v);
         if let Some((w, (path, cause))) = h.first.and_then(|w| pick(&w, via_v).map(|c| (w, c))) {
@@ -867,7 +874,7 @@ fn keyed_outside(allowed: &[KeyedEffect], performs: &[KeyedEffect]) -> Vec<Keyed
 }
 
 /// W0405, W0401, W0403 and `stealable(T)`.
-fn tasks(cx: &Ctx<'_>, r: &mut Report) {
+fn tasks(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
     let f = cx.f;
     let mut writes: BTreeMap<TaskId, Vec<PlaceId>> = BTreeMap::new();
     let mut reads: BTreeMap<TaskId, Vec<PlaceId>> = BTreeMap::new();
@@ -923,7 +930,9 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) {
             let Some(hit) = hit else {
                 continue;
             };
-            let node = NodeId(u32::try_from(i).unwrap_or(u32::MAX));
+            // The node of index `i` (the verified `Id::of_ix`): a node of
+            // `f` has an index that fits in an id.
+            let node = NodeId::of_ix(i)?;
             r.violations.task_conflict.insert((t, node));
             r.conflicts.push(Conflict {
                 task: t,
@@ -987,4 +996,5 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) {
             r.violations.stealable.insert(t);
         }
     }
+    Some(())
 }

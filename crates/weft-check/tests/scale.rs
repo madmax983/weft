@@ -1062,3 +1062,37 @@ fn a_loop_that_adds_an_item_at_each_visit_stays_in_scope() {
 fn a_ring_past_the_item_visits_widens_and_ends() {
     ring_in_scope(weft_sema::analysis::widen::ITEM_VISITS + 40);
 }
+
+/// The keys of the cover of the driver for `n` W0301 errors, as the driver
+/// makes them: one key for each violation, and the same key in one error
+/// diagnostic each. The key `missing` has no diagnostic.
+fn cover_keys(n: usize, missing: usize) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let key = |i: usize| format!("body 0: error(v{i}, n{i})").into_bytes();
+    let want: Vec<Vec<u8>> = (0..n).map(key).collect();
+    let have: Vec<Vec<u8>> = (0..n).filter(|&i| i != missing).map(key).collect();
+    (want, have)
+}
+
+/// The cover (`weft_verified::verdict::uncovered`) finds the violation with
+/// no diagnostic among many. A program with many errors has a key for each
+/// one, so the cover must not compare each key with each diagnostic: with
+/// that, 40000 keys took 3.6 s. The index of the keys reads only the keys
+/// with the same hash.
+#[test]
+fn the_cover_finds_one_missing_key_among_many() {
+    let (want, have) = cover_keys(2000, 1234);
+    assert_eq!(weft_verified::verdict::uncovered(&want, &have), [1234]);
+}
+
+/// [`the_cover_finds_one_missing_key_among_many`] with 40000 keys, in time.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn the_cover_of_many_errors_is_fast() {
+    let (want, have) = cover_keys(40_000, 39_999);
+    let start = std::time::Instant::now();
+    let out = weft_verified::verdict::uncovered(&want, &have);
+    let time = start.elapsed();
+    eprintln!("cover of 40000 keys: {time:?}");
+    assert_eq!(out, [39_999]);
+    assert!(time.as_millis() < 1000, "{time:?}");
+}
