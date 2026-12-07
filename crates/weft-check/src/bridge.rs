@@ -760,6 +760,115 @@ pub fn fact_key(relation: &str, args: &[&dyn std::fmt::Display]) -> String {
     format!("{relation}({})", args.join(", "))
 }
 
+/// The key ([`fact_key`]) of each violation of `v`, with its relation, in
+/// the order of [`VIOLATION_RELATIONS`]. `stealable` is not a violation.
+///
+/// The pattern names each field of [`Violations`] with no `..`, so a new
+/// field does not compile until it is here. The driver gives the keys to
+/// the verified cover (`weft_verified::verdict::uncovered`).
+pub fn violation_keys(v: &Violations) -> Vec<(&'static str, String)> {
+    let Violations {
+        error,
+        use_after_move,
+        use_before_set,
+        moved_immovable,
+        unconsumed,
+        overwritten,
+        abort_unhandled,
+        live_across_multi,
+        unauthorized_mut,
+        unauthorized_effect,
+        shared_mutation,
+        alias_conflict,
+        task_conflict,
+        nonportable_capture,
+        shared_mut_capture,
+        root_handler_in_lib,
+        arg_outside,
+        ref_outside,
+        not_uniq,
+        arg_effect_outside,
+        flow_effect_outside,
+        sim_in_lib,
+        unhandled_effect,
+        embedded_effect,
+        stealable: _,
+    } = v;
+    let mut out = Vec::new();
+    let mut add = |rel: &'static str, args: &[&dyn std::fmt::Display]| {
+        out.push((rel, fact_key(rel, args)));
+    };
+    for (rel, set) in [
+        ("error", error),
+        ("use_after_move", use_after_move),
+        ("use_before_set", use_before_set),
+        ("moved_immovable", moved_immovable),
+        ("unconsumed", unconsumed),
+        ("overwritten", overwritten),
+        ("abort_unhandled", abort_unhandled),
+        ("live_across_multi", live_across_multi),
+    ] {
+        for (a, b) in set {
+            add(rel, &[a, b]);
+        }
+    }
+    for (a, b) in unauthorized_mut {
+        add("unauthorized_mut", &[a, b]);
+    }
+    for (a, b) in unauthorized_effect {
+        add("unauthorized_effect", &[a, b]);
+    }
+    for (a, b) in shared_mutation {
+        add("shared_mutation", &[a, b]);
+    }
+    for (a, b, c) in alias_conflict {
+        add("alias_conflict", &[a, b, c]);
+    }
+    for (a, b) in task_conflict {
+        add("task_conflict", &[a, b]);
+    }
+    for (rel, set) in [
+        ("nonportable_capture", nonportable_capture),
+        ("shared_mut_capture", shared_mut_capture),
+    ] {
+        for (a, b) in set {
+            add(rel, &[a, b]);
+        }
+    }
+    for a in root_handler_in_lib {
+        add("root_handler_in_lib", &[a]);
+    }
+    for (a, b, c) in arg_outside {
+        add("arg_outside", &[a, b, c]);
+    }
+    for (a, b) in ref_outside {
+        add("ref_outside", &[a, b]);
+    }
+    for (a, b) in not_uniq {
+        add("not_uniq", &[a, b]);
+    }
+    for (rel, set) in [
+        ("arg_effect_outside", arg_effect_outside),
+        ("flow_effect_outside", flow_effect_outside),
+    ] {
+        for (a, b, c) in set {
+            add(rel, &[a, b, c]);
+        }
+    }
+    for a in sim_in_lib {
+        add("sim_in_lib", &[a]);
+    }
+    for (rel, set) in [
+        ("unhandled_effect", unhandled_effect),
+        ("embedded_effect", embedded_effect),
+    ] {
+        for (a, b) in set {
+            add(rel, &[a, b]);
+        }
+    }
+    out
+}
+
 /// Returns the key of fact `key` ([`fact_key`]) of body `body`, the index of
 /// the body in `Analysis::bodies`, for example `body 3: error(v1, n6)`.
 ///

@@ -42,6 +42,9 @@ EXPECTED=(
     ../../../crates/weft-verified/src/glue.rs
     ../../../crates/weft-verified/src/copies.rs
     ../../../crates/weft-verified/src/summary_check.rs
+    ../../../crates/weft-verified/src/ids.rs
+    ../../../crates/weft-verified/src/tables.rs
+    ../../../crates/weft-verified/src/verdict.rs
     ../../borrowing/src/model.rs
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs
