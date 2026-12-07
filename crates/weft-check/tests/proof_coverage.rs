@@ -32,8 +32,11 @@ use weft_sema::Options;
 /// `multi` resume (the copied locals start again on the re-entry edge), the
 /// result of a `perform`, the binding of a moved reference at the `Copy`
 /// node and the write of a whole local into a version of its part brought in
-/// 62 more.
-const BORROWING_BODIES: usize = 4752;
+/// 62 more. Borrows through an `Rc` handle (B1rc,
+/// `proofs/borrowing/src/rc.rs`) brought in 29 more. B1rc does not model a
+/// move of a handle, so a body that moves a handle that it borrows through
+/// is outside: one of the 29 went out again.
+const BORROWING_BODIES: usize = 4783;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -68,11 +71,11 @@ const EFFECTS_BY_MODEL: usize = 212;
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4511;
+const PROVED_BODIES: usize = 4542;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2198;
+const PROVED_FUNCTIONS: usize = 2220;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -518,5 +521,80 @@ fn a_loop_over_the_elements_of_a_buffer_gets_the_proofs() {
                 if r.contains("a use of an invalid reference")
         ),
         "`grow`: {p:?}"
+    );
+}
+
+/// A borrow through an `Rc` handle (B1rc, `proofs/borrowing/src/rc.rs`)
+/// gets the proofs: the mirror borrows from the group root of the object
+/// type, and `rc_ok` checks the side table of the handles. A change of
+/// the object through the handle after the borrow is a W0301 error, and
+/// the mirror rejects it too.
+#[test]
+fn a_borrow_through_an_rc_handle_gets_the_proofs() {
+    let src = "struct Node { value: u64, tags: Vec<u64> }\n\
+        fn keep(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        a.value = 3\n\
+        print(first)\n\
+        }\n\
+        fn clear(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        a.tags.clear()\n\
+        print(first)   //~ W0301\n\
+        }\n\
+        fn main() { }\n";
+    let p = fn_proof(src, "keep");
+    assert!(p.proved(), "`keep` has no proof: {:?}", p.first_unproved());
+    let p = fn_proof(src, "clear");
+    assert!(
+        matches!(
+            &p.bodies[0].borrowing,
+            Err(weft_check::proof::Unproved::Rejected(r))
+                if r.contains("a use of an invalid reference")
+        ),
+        "`clear`: {p:?}"
+    );
+}
+
+/// B1rc does not model a move of a handle: the handle keeps its object in
+/// the model, and the new owner can free the object. So a body that moves a
+/// handle that it borrows through has no proof (`embed::RC_MOVED`), also
+/// where the checker accepts it. A new value of the handle is a change of
+/// its root group, which B1rc models, so that body gets the proofs.
+#[test]
+fn a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not() {
+    let src = "struct Node { value: u64, tags: Vec<u64> }\n\
+        fn take(h: Rc<Node>) { }\n\
+        fn moved(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        print(first)\n\
+        let b = a\n\
+        take(b)\n\
+        }\n\
+        fn renewed() / mut(Node) {\n\
+        let h = Rc.new(Node { value: 1, tags: Vec.new() })\n\
+        h.tags.push(1)\n\
+        let r = &h.tags[0]\n\
+        print(r)\n\
+        h = Rc.new(Node { value: 2, tags: Vec.new() })\n\
+        h.tags.push(2)\n\
+        let r2 = &h.tags[0]\n\
+        print(r2)\n\
+        }\n\
+        fn main() { }\n";
+    let p = fn_proof(src, "moved");
+    assert!(
+        matches!(
+            &p.bodies[0].borrowing,
+            Err(weft_check::proof::Unproved::Outside(r))
+                if r.contains(weft_sema::factgen::embed::RC_MOVED)
+        ),
+        "`moved`: {p:?}"
+    );
+    let p = fn_proof(src, "renewed");
+    assert!(
+        p.proved(),
+        "`renewed` has no proof: {:?}",
+        p.first_unproved()
     );
 }

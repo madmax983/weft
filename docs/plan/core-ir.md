@@ -13810,6 +13810,130 @@ the effects development verifies with 201 (was 191), the link with 1433 (was 142
 `crates/weft-verified` with 760 (no change). All mutations are caught (effects: 35 of 35,
 with the documented counts).
 
+Borrows through `Rc` handles as built (track P, 2026-12-07). The bucket "a borrow
+through an `Rc` handle" of the soundness gap needs a change of the borrowing model:
+the reference is in the group of the handle and in the group of the shared object,
+and the object has no local root. B1rc (`proofs/borrowing/src/rc.rs`) is the new
+model:
+
+- a state `RState` adds to the B1 state a map `held` from each handle to the
+  address of its object, and a map `og` from each object to a ghost local
+  `k + a` that owns it. The checker sets read a group of the object type through
+  a witness (`wit`): a group `(h, q)` of the handle with `q` not empty, and the
+  group of the ghost local with the same path;
+- environment steps make an object of a new allocation (`adopt`), give a handle
+  an object (`init`), and free an object that no handle holds (`gc`). A node step
+  can take the object away from a handle only by a mutable call argument at the
+  root group of the handle or a `Free` of the handle (`fp_handle`);
+- a node that borrows through a handle (`rc_step`) is a `BorrowPath` from the
+  object that the handle holds at that time;
+- `cfg_soundness_rc`: if `rc_cfg_ok`, `cfg_check_m` and `rc_inv` hold at the
+  start, no run of B1rc has UB. The vacuity guards are in `rc_examples.rs`;
+  mutations `bra` to `brg`.
+
+The exec side: `crates/weft-verified/src/ir_rc.rs` (side table `EmbedRc`, check
+`rc_ok` with the postcondition `spec_rc_ok`). The glue (`factgen::embed`) gives a
+borrow through a handle as a `BorrowPath` of the group root of the object type,
+names the handle in the table, and keeps the group of the handle (`h.*`) on the
+reference. The handles are the handle places right below a root place (a local,
+or a parameter of type `&Rc<T>`). `weft_check::proof` runs `rc_ok` after
+`accepts`; a body that fails it is outside with the reason "a borrow through an
+`Rc` handle that B1rc does not cover" (no body of the corpus fails it).
+`proofs/link/src/rc_link.rs` gives `thm_ir_rc_no_ub` and
+`thm_ir_rc_no_ub_checked` (L2-rc); mutations `rc1` to `rc5`.
+
+Coverage (after the merge of plan stage F16). Borrowing 4667 to 4695, effects 5186
+(no change), both 4444 to 4472 of 5634 bodies, 2137 to 2156 of 3174 functions; 0
+disagreements. Translation
+validation: 5036 mirrors (was 5002). `tests/embed.rs`: 2703 of 3064 components and
+5036 of 5399 bodies in the fragment (was 2678 and 5002); each mirror with a borrow
+through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
+named in the table (34 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
+(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 403, link 1587, weft-verified 850.
+
+A move of a handle. B1rc changes the hold of a handle only at a `Free` of the
+handle (its `Dead`) and at a call with a mutable argument at the root group of the
+handle (`fp_handle`). A new value of a handle (`h = ...`) is such a call in the
+mirror: the facts have `mutates_at` of the root of `h`, and the glue gives it as a
+`Call` that changes the root group of `h`. A move of `h` (`let h2 = h`, `take(h)`)
+is not: the mirror has a `Nop`, so in B1rc `h` keeps its object, but the new owner
+can free it. The checker rejects each use of a reference through `h` after the
+move (the move frees the root of `h`, `frees_at`, and invalidates the reference;
+a use of `h` itself is W0302), but no theorem covers such a run. So the glue
+puts a body that moves a handle that it borrows through (`moved_at` of a variable
+that the root of the handle owns, or `moved_part` below that root) outside the
+proofs (`embed::RC_MOVED`, "a move of an `Rc` handle that the body borrows
+through"): 3 bodies of the corpus, one that the checker accepts. Test
+`a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not`; with the
+check removed (`moves_a_handle` gives false) the test fails. A handle that the
+body does not borrow through needs no hold in B1rc (`init` is a choice of the
+run), so its moves are not a problem: the run never gives it the object.
+
+Not covered. The other bodies of
+the bucket stop at limits of B1 that are not about `Rc`: a change of one place of a
+reference with more places, and a change of a place with no reference to it (a
+callee effect `mut(T)` on the object type with no reference argument).
+
+### Kills and joins of locals as built (track P)
+
+Two buckets of "outside" were open: "locals that differ at a join" (44 bodies at
+the new count) and "a kill that is not a binding or the end of a version" (91
+bodies). The work changes only the glue (`factgen::embed`). The mirror uses
+instructions that exist, so L2-IR and L2-glue apply with no new theorem.
+
+- The re-entry edge of a `multi` resume (`docs/ir.md` 6.5). It goes from the end
+  of the copied region, where the copied locals are freed, to a node where they
+  exist. B1 needs the same locals on the two sides of a join (`sub_state`). So the
+  glue (`reentry_starts`) puts on the `Copy` node of the edge, for each local that
+  exists at the target and not at the source: an `Alloc` of it, a borrow of it
+  into a new temporary, and a call with that temporary as a mutable argument. The
+  call stands for the copy of the frame: it fills the new allocation, and it
+  changes each reference and each closure value with a group below the local
+  (`temp_gens`). A binding at the `Copy` node whose root is not started again is a
+  `Nop`. A local that exists at the source and not at the target, or two targets
+  that do not agree, stay outside with the old reason.
+- The result of a `perform` is bound as the result of a call (`call_rets`).
+- A moved reference at the `Copy` node: if exactly one end at the `Copy` node is
+  not an end of a version, the node binds that variable as a new result of the
+  call (`Ret`, `fresh_results`).
+- A write of a whole local that the facts give as versions of its parts binds
+  each version (`binding_into` with the part versions of the local). If no
+  version fits, the write is not a binding, as before.
+
+`proofs/borrowing/src/reentry_examples.rs` has the vacuity guards: the checker
+accepts the re-entry order (`Free d`, `Alloc d`, the fill call, `rd = &d`) and
+rejects the same edge with no `Alloc` or with no new binding of `rd`, for every
+annotation; a run of the stale program has UB; a run of the accepted program meets
+each hypothesis of `cfg_soundness`. Mutations `bj1` (`sub_state` does not compare
+the locals) and `bj2` (`post_free` keeps the local) fail there. The test
+`the_re_entry_of_a_multi_resume_and_the_bindings_of_a_kill_are_in_the_fragment`
+(`tests/embed.rs`) changes each new instruction of the glue: the embedding check
+finds each change.
+
+Coverage (with the `Rc` borrows of B1rc merged). Borrowing 4783 of 5634 bodies,
+effects 5186 (no change), both 4542, 2220 of 3174 functions; 0 disagreements.
+Without B1rc: borrowing 4690 to 4752, both 4467 to 4511, functions 2157 to 2198.
+`tests/embed.rs`: 2807 of 3064 components and 5144 of 5399 bodies in the
+fragment; 5144 mirrors refine the facts. "Locals that differ at a join": 0 bodies
+(one body, `104 outer_local`, the checker rejects, and the mirror rejects it too).
+"A kill that is not a binding or the end of a version": 63 bodies.
+
+Not covered. The rest of the kill bucket needs more than glue:
+
+- versions of a part at a join (`branch_stale`, `continue_stale`,
+  `cur_set_on_one_path`, `new_box_set`, `none_then_payload`): the facts use two
+  versions of one part together, and kill the one that is not current on each
+  path. B1 has no path-dependent binding. A possible model change: a valid
+  reference that a node can unbind (an end with no kill of the referent). The
+  path rule of `ir_refine` (no two bindings at one node) must change with it;
+- the values of a handler or a scope at `Exit` and `PostValue`
+  (`handled_outer`, `scope_outer`, `returns_local_result`), and the clause values
+  at `AbortValue` (`clause_outer`, `other_changes`, `used_first`);
+- a `perform` with a clause local between `Main` and `Ret` (`picks_one_of_two`);
+- a new value of a kept cell of a closure or a task (`rebind_then_change_another`,
+  `keeps_other`, `task_rebinds_ref`);
+- the relocation of a variable of another body (`caller_multi_pass_on_ok`).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

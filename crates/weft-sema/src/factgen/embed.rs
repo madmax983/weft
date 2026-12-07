@@ -151,6 +151,7 @@ use weft_ir::{
 use weft_verified::ir_embed::{
     accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
 };
+use weft_verified::ir_rc::EmbedRc;
 use weft_verified::ir_refine::{FactGraph, Refinement};
 
 use super::nodes::{NodeKey, Phase, TERM};
@@ -588,6 +589,9 @@ enum More {
     /// instruction is a `Nop` until `one_body` gives the load a new
     /// parameter as the held reference (`fresh_results`).
     Load(usize),
+    /// A borrow through the `Rc` handle with this root (B1rc): the
+    /// instruction is a `BorrowPath` of the group root of the object type.
+    Rc(usize),
 }
 
 /// The variables of a mirror and what the glue knows of each one.
@@ -1087,6 +1091,51 @@ fn from_source(
     None
 }
 
+/// The binding of a borrow through the `Rc` handle at the root `h` (B1rc),
+/// with the projections `rest` below the object: a `BorrowPath` of the
+/// group root of the object type (`More::Rc`). The destination has the
+/// handle place `h.*` and a place below the group root.
+/// `weft_verified::ir_rc::rc_ok` checks the conditions of B1rc on the
+/// result. `None` if no destination fits.
+fn rc_borrow(
+    c: &Component,
+    h: usize,
+    rest: &[Proj],
+    dsts: &[usize],
+    view: &VarView<'_>,
+) -> Result<Option<Bound>, Out> {
+    let f = &c.facts;
+    let kinds = proj_kinds(rest).ok_or("a borrow that is not in the fragment")?;
+    for &dst in dsts {
+        let Some(dg) = (view.group)(dst) else {
+            continue;
+        };
+        // The handle place `h.*` of the destination gives the group root.
+        let Some(g) = dg.iter().find_map(|(pd, rd, _, _, _)| {
+            (*rd == h && c.emitted.roots.is_handle(*pd))
+                .then(|| c.emitted.roots.handle_group(*pd))
+                .flatten()
+        }) else {
+            continue;
+        };
+        let x = usize::try_from(f.place(g).root.0).map_err(|_| "a root id out of range")?;
+        for (pd, rd, gd, wd, _) in &dg {
+            if *rd != x || *wd || !extends(f, g, *pd, &kinds) {
+                continue;
+            }
+            // Always a `BorrowPath`: B1rc reads a borrow through a handle
+            // from a `BorrowPath` (`ir_rc::rc_ok`).
+            let instr = EmbedInstr::BorrowPath {
+                dst,
+                x,
+                path: gd.clone(),
+            };
+            return Ok(Some((dst, instr, More::Rc(h))));
+        }
+    }
+    Ok(None)
+}
+
 /// The binding of a borrow `&q` (in body `body`) to one of `dsts`: a
 /// `Borrow` or a `BorrowPath` of a local, or a `Copy` or a `Child` of a
 /// used reference. `None` if no destination fits.
@@ -1100,6 +1149,40 @@ fn ref_binding(
     let f = &c.facts;
     let (qb, q) = through_captures(p, body, q);
     let owner = own(p, qb, q.local);
+    // `&(*h).rest` for an `Rc` handle local `h` (B1rc): a borrow through
+    // the handle at the root of `h`.
+    if let Some((Proj::Deref(DerefKind::Rc), rest)) = q.proj.split_first() {
+        let root = c
+            .emitted
+            .roots
+            .local_roots()
+            .find(|(key, _)| *key == owner)
+            .map(|(_, r)| r)
+            .ok_or("a borrow of a local with no root")?;
+        let h = usize::try_from(f.place(root).root.0).map_err(|_| "a root id out of range")?;
+        return rc_borrow(c, h, rest, dsts, view);
+    }
+    // `&(*(*b)).rest` for a reference `b` to an `Rc` handle (B1rc): a borrow
+    // through the handle that `b` points to. The used reference of `b` must
+    // have one group, the root group of the handle.
+    if let [Proj::Deref(DerefKind::Ref), Proj::Deref(DerefKind::Rc), rest @ ..] = q.proj.as_slice()
+    {
+        let srcs: Vec<usize> = (view.used)(owner)
+            .into_iter()
+            .filter(|&v| !(view.clo)(v))
+            .collect();
+        let [src] = srcs.as_slice() else {
+            return Err("a borrow that is not in the fragment");
+        };
+        let sg = (view.group)(*src).unwrap_or_default();
+        let [(_, h, path, false, _)] = sg.as_slice() else {
+            return Err("a borrow that is not in the fragment");
+        };
+        if !path.is_empty() {
+            return Err("a borrow that is not in the fragment");
+        }
+        return rc_borrow(c, *h, rest, dsts, view);
+    }
     if let Some((Proj::Deref(DerefKind::Ref), rest)) = q.proj.split_first() {
         let kinds = proj_kinds(rest).ok_or("a borrow that is not in the fragment")?;
         return Ok(from_source(f, &(view.used)(owner), &kinds, dsts, view));
@@ -1177,6 +1260,96 @@ pub struct Mirrored {
     /// The nodes of the facts that no entry reaches and that go into the
     /// body, each with its mirror node (`unreached_into`).
     pub landings: Vec<(NodeId, usize)>,
+    /// The `rc` table of the mirror (B1rc): the group roots, the handles
+    /// and the borrows through a handle (`rc_table`). Empty when the body
+    /// is not in the fragment.
+    pub rc: EmbedRc,
+}
+
+/// The nodes of a mirror that borrow through an `Rc` handle, each with the
+/// root of the handle.
+type RcBorrows = Vec<(usize, usize)>;
+
+/// An empty `rc` table.
+const fn no_rc() -> EmbedRc {
+    EmbedRc {
+        root: Vec::new(),
+        handle: Vec::new(),
+        through: Vec::new(),
+    }
+}
+
+/// The reason for a body that moves a handle that it borrows through.
+pub const RC_MOVED: &str = "a move of an `Rc` handle that the body borrows through";
+
+/// True if a node of the body (`nodes`, facts nodes) moves the value of a
+/// handle that the body borrows through (`moved_at` of a variable whose
+/// owner is the root of the handle, or `moved_part` of a place below that
+/// root). B1rc does not model a move: the handle keeps its object in the
+/// model, but the new owner can free the object. A new value of a handle
+/// (`mutates_at` of its root) is a call that changes the root group of the
+/// handle, and B1rc models it (`fp_handle`).
+fn moves_a_handle(c: &Component, nodes: &[usize], rc: &EmbedRc) -> bool {
+    let f = &c.facts;
+    let through: BTreeSet<usize> = rc.through.iter().flatten().copied().collect();
+    if through.is_empty() {
+        return false;
+    }
+    let in_body: BTreeSet<usize> = nodes.iter().copied().collect();
+    let held = |p: PlaceId| usize::try_from(f.place(p).root.0).is_ok_and(|r| through.contains(&r));
+    let moved_var = f.moved_at.iter().any(|&(v, n)| {
+        in_body.contains(&n.index()) && f.owner.iter().any(|&(rt, w)| w == v && held(rt))
+    });
+    moved_var
+        || f.moved_part
+            .iter()
+            .any(|&(m, n)| in_body.contains(&n.index()) && held(m))
+}
+
+/// The `rc` table of mirror `m` (B1rc, `weft_verified::ir_rc`): the group
+/// roots of the `rc` types, the handles (a handle place `h.*` right below a
+/// root) with the group root of the object type, and
+/// the nodes that borrow through a handle. A local that is not below
+/// `m.nl` is not in the table.
+fn rc_table(c: &Component, m: &EmbedBody, borrows: &[(usize, usize)]) -> EmbedRc {
+    let f = &c.facts;
+    let roots = &c.emitted.roots;
+    let id = |p: PlaceId| usize::try_from(f.place(p).root.0).ok();
+    let mut root = vec![false; m.nl];
+    for g in roots.rc_groups() {
+        if let Some(r) = id(g).and_then(|r| root.get_mut(r)) {
+            *r = true;
+        }
+    }
+    let mut handle = vec![None; m.nl];
+    for (hp, g) in roots.handle_groups() {
+        // A handle place right below a root: the handle of a local, or the
+        // handle that a reference parameter points to.
+        let Some(parent) = f.place(hp).parent else {
+            continue;
+        };
+        if f.place(parent).parent.is_some() {
+            continue;
+        }
+        if let (Some(h), Some(r)) = (id(parent), id(g)) {
+            if r < m.nl {
+                if let Some(x) = handle.get_mut(h) {
+                    *x = Some(r);
+                }
+            }
+        }
+    }
+    let mut through = vec![None; m.nodes.len()];
+    for &(n, h) in borrows {
+        if let Some(x) = through.get_mut(n) {
+            *x = Some(h);
+        }
+    }
+    EmbedRc {
+        root,
+        handle,
+        through,
+    }
 }
 
 /// The nodes of the facts with no predecessor, outside each island, whose
@@ -1426,16 +1599,22 @@ pub fn mirrors(
                 &succs,
             )
         };
-        let (mirror, vars, landings) = match mirror {
-            Ok((mut m, vars)) => {
+        let (mirror, vars, landings, rc) = match mirror {
+            Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
-                (Ok(m), vars, landings)
+                let rc = rc_table(c, &m, &borrows);
+                if moves_a_handle(c, &nodes, &rc) {
+                    (Err(RC_MOVED), VarMap::new(), Vec::new(), no_rc())
+                } else {
+                    (Ok(m), vars, landings, rc)
+                }
             }
-            Err(why) => (Err(why), VarMap::new(), Vec::new()),
+            Err(why) => (Err(why), VarMap::new(), Vec::new(), no_rc()),
         };
         out.push(Mirrored {
             vars,
             landings,
+            rc,
             body: b,
             nodes: nodes
                 .into_iter()
@@ -1971,7 +2150,7 @@ fn one_body(
     (body_id, top): (BodyId, bool),
     nodes: &[usize],
     succs: &[Vec<usize>],
-) -> Result<(EmbedBody, VarMap), Out> {
+) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
     let f = &c.facts;
     let e = &c.emitted;
     let body = p.bodies.get(body_id.index()).ok_or("no body")?;
@@ -2172,6 +2351,9 @@ fn one_body(
     let mut temps: Vec<(usize, EmbedInstr, EmbedGroup)> = Vec::new();
     // The new references of chains of children (they are in `temps` too).
     let mut chains = 0usize;
+    // The nodes that borrow through an `Rc` handle, each with the root of
+    // the handle (B1rc).
+    let mut rc_borrows: Vec<(usize, usize)> = Vec::new();
     // The `Main` nodes of the calls with a result that no argument is above.
     let mut fresh: Vec<usize> = Vec::new();
     // The nodes of `fresh` that copy a local that the mirror does not
@@ -2414,6 +2596,10 @@ fn one_body(
                 untracked.push(n);
                 loads.push((n, src));
                 Some((dst, EmbedInstr::Ret { dst, call: n }))
+            }
+            Some((dst, instr, More::Rc(h))) => {
+                rc_borrows.push((n, h));
+                Some((dst, instr))
             }
             b => b.map(|(dst, instr, _)| (dst, instr)),
         };
@@ -2860,9 +3046,9 @@ fn one_body(
         if !embed_errors(&m).is_empty() || accepts(&m) {
             return Err(NOT_AT_ENTRY);
         }
-        return Ok((m, index));
+        return Ok((m, index, rc_borrows));
     }
-    Ok((m, index))
+    Ok((m, index, rc_borrows))
 }
 
 /// The probe of a new parameter: the `Ret` node, the result, and the root
