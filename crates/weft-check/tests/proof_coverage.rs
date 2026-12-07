@@ -25,8 +25,10 @@ use weft_sema::Options;
 /// the run, ADR 0017) brought in the bodies with a run outside the handler
 /// of a capture. Chains of children, elements of a collection, copies that
 /// the mirror does not follow and a choice of borrows of a result brought
-/// in 29 more (`docs/plan/core-ir.md` 6).
-const BORROWING_BODIES: usize = 4635;
+/// in 29 more (`docs/plan/core-ir.md` 6). Loops over the elements of a
+/// buffer (an iterator is a borrow of the elements, and an element is a
+/// copy of the iterator) brought in 25 more.
+const BORROWING_BODIES: usize = 4667;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -38,8 +40,8 @@ const BORROWING_BODIES: usize = 4635;
 /// `eff_rest`) moved 61 bodies to "rejected" and one body (`resource_temporary`
 /// of program 125) to "outside": the checker rejects each of them with one
 /// of these codes, and the mirror does not see these codes. So the old count
-/// was wrong for them.
-const EFFECTS_BODIES: usize = 5159;
+/// was wrong for them. New programs of the corpus brought in 7 more.
+const EFFECTS_BODIES: usize = 5166;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -57,11 +59,11 @@ const EFFECTS_BY_MODEL: usize = 211;
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4399;
+const PROVED_BODIES: usize = 4429;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2095;
+const PROVED_FUNCTIONS: usize = 2125;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -445,4 +447,45 @@ fn a_use_after_move_or_a_value_live_across_multi_is_not_proved() {
     by_model(&src, "once_closure");
     let src = corpus_program("71_closure_modes.wf");
     by_model(&src, "given_to_twice");
+}
+
+/// A `for` loop over the elements of a buffer (`docs/plan/core-ir.md` 6,
+/// "Loops over the elements of a buffer as built"). The iterator holds a
+/// reference to the elements (`it = Iter(elems q)` is the borrow `&q[]`),
+/// and each element that is not a scalar is a reference into them
+/// (`e = next it` is a copy of the iterator). The elements of a slice have
+/// no step in the facts, so a borrow of them does not change the group.
+/// Each clean body is proved. A change of the buffer in the loop is W0301,
+/// and the mirror rejects the body too.
+#[test]
+fn a_loop_over_the_elements_of_a_buffer_gets_the_proofs() {
+    let src = "struct E { hp: u64 }\n\
+        fn sum(es: &[E]) -> u64 { let t = 0\n for e in es[] { t += e.hp }\n t }\n\
+        fn heal(es: &[E]) / mut(es[]) { for e in es[] { e.hp += 1 } }\n\
+        fn sum_vec(v: &Vec<E>) -> u64 { let t = 0\n for e in v[] { t += e.hp }\n t }\n\
+        fn first_big(v: &Vec<u64>) -> u64 { for x in v[] { if x > 10 { return x } }\n 0 }\n\
+        fn local_loop() -> u64 {\n\
+        let v = Vec.new()\n v.push(E { hp: 1 })\n\
+        let t = 0\n for e in v[] { t += e.hp }\n t\n\
+        }\n\
+        fn grow(v: &Vec<E>) / mut(v) {\n\
+        for e in v[] {   //~ W0301\n\
+        v.push(E { hp: 2 })\n\
+        print(e.hp)   //~ W0301\n\
+        }\n\
+        }\n\
+        fn main() { print(local_loop()) }\n";
+    for f in ["sum", "heal", "sum_vec", "first_big", "local_loop"] {
+        let p = fn_proof(src, f);
+        assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
+    }
+    let p = fn_proof(src, "grow");
+    assert!(
+        matches!(
+            &p.bodies[0].borrowing,
+            Err(weft_check::proof::Unproved::Rejected(r))
+                if r.contains("a use of an invalid reference")
+        ),
+        "`grow`: {p:?}"
+    );
 }

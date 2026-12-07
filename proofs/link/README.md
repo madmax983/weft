@@ -584,6 +584,19 @@ stand for gives `spec_below_at`), `lemma_anchor_den`, `lemma_ext_den`,
 reference. In the corpus, 37 bodies in the fragment have a wildcard group;
 the test drops an invalidation by overlap (3 of 3 found).
 
+Loops over the elements of a buffer (`docs/plan/core-ir.md` 6, "Loops over the
+elements of a buffer as built"). The glue maps an iterator over the elements of a
+place (`it = Iter(elems q)`) to the borrow `&q[]`: a `Child` with the label of the
+elements through a reference, a `BorrowPath` of a local, or a `Copy` when the elements
+are inline (a slice: the facts give them no step). It maps the element of a `next`
+that is not a scalar (`e = next it`) to a `Copy` of the iterator. These are
+instructions that exist, so L2-IR and L2-glue apply with no new theorem:
+`embed_errors`, `accepts` and `refines` check each such mirror. In the corpus, 2678
+of 3064 components and 5002 of 5399 bodies are in the fragment (was 2649 and 4973).
+The test `a_loop_over_the_elements_of_a_buffer_is_in_the_fragment` changes the
+`next` copy to a `Nop` and the borrow of the elements to a copy of the buffer
+reference: the embedding check finds both.
+
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
 Track P, "Glue validation as built" (`docs/plan/core-ir.md` 6). The glue
