@@ -353,6 +353,66 @@ fn long_lived_references_check_in_linear_work() {
     }
 }
 
+/// `n` references into one place and `n` mutations of the place: the
+/// mutations before the uses, after the uses, and in a loop with the uses.
+fn one_place(n: usize) -> Vec<(&'static str, String, usize)> {
+    let mut refs = String::new();
+    let mut uses = String::new();
+    for i in 0..n {
+        let _ = writeln!(refs, "    let r{i} = &v[0]");
+        let _ = writeln!(uses, "    print(r{i})");
+    }
+    let pushes = "    v.push(1)\n".repeat(n);
+    let head = "fn big(v: &Vec<u32>) / mut(v) {\n";
+    vec![
+        ("pushes, uses", format!("{head}{refs}{pushes}{uses}}}\n"), n),
+        ("uses, pushes", format!("{head}{refs}{uses}{pushes}}}\n"), 0),
+        (
+            "loop",
+            format!("{head}{refs}    loop {{\n{uses}{pushes}    }}\n}}\n"),
+            n,
+        ),
+    ]
+}
+
+/// The references into one place share their gen list ([`one_place`]). Each
+/// mutation is a witness for each reference, so a gen list for each
+/// reference costs `n` times `n`. With one list for the place, the work stays
+/// linear.
+#[test]
+fn references_into_one_place_share_their_gen_list() {
+    let n = 1000;
+    for (name, src, errors) in one_place(n) {
+        let c = check_source("one.wf", &src, Options::default());
+        let facts = &c.analysis.bodies[0].facts;
+        let (r, work) = check_counted(facts);
+        assert_eq!(r.violations.error.len(), errors, "{name}");
+        let nodes = facts.nodes.len() as u64;
+        assert!(
+            work.gen_nodes <= 3 * nodes,
+            "{name}: {nodes} nodes, {work:?}"
+        );
+        assert!(work.part_nodes <= 3 * nodes, "{name}: {work:?}");
+    }
+}
+
+/// The shapes of [`one_place`] check in time with `n = 4000`. Before, the
+/// fact generator made the region of each reference that lives long
+/// (`Holders::finish_parts`) also for a reference with one version, so the
+/// shape "pushes, uses" took about 70 s in a release build.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn references_into_one_place_check_in_time() {
+    for (name, src, errors) in one_place(4000) {
+        let start = std::time::Instant::now();
+        let c = check_source("one.wf", &src, Options::default());
+        let time = start.elapsed();
+        eprintln!("{name}: {time:?}");
+        assert_eq!(c.diags.len(), errors, "{name}");
+        assert!(time.as_millis() < 5000, "{name}: {time:?}");
+    }
+}
+
 /// The loop cases of [`long_lived`] with the facts of the `ir` pipeline and
 /// the groups A and B on (the preview of stage F10a): the analysis of the
 /// loop widens at its head, the facts have one node for each statement, and

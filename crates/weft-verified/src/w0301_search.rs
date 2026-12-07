@@ -86,6 +86,11 @@ pub struct WSearch {
     pub region: usize,
     /// The searches of the whole graph that references share.
     pub shared: usize,
+    /// The witnesses that make the gen lists, and the gen nodes of the lists
+    /// that find their sets. The references into the same places with no
+    /// `writes_via` share one gen list, so this count does not grow with each
+    /// such reference.
+    pub gens: usize,
     /// The calls of `overlaps` of the witnesses.
     pub calls: u64,
 }
@@ -1195,6 +1200,9 @@ pub struct Tally {
     pub region: usize,
     /// The shared searches of the whole graph.
     pub shared: usize,
+    /// The witnesses that make the gen lists, and the gen nodes of the lists
+    /// that find their sets.
+    pub gens: usize,
 }
 
 /// The graph `succ` and its reverse `pred`, with each node in range, and
@@ -1225,13 +1233,16 @@ fn var_reach(
     gn: &[usize],
     kl: &[usize],
     used: &[usize],
+    known: Option<(usize, usize)>,
     c: &mut Sets,
     sp: &mut Space,
     t: &mut Tally,
-) -> (r: (Vec<bool>, Vec<usize>))
+) -> (r: (Vec<bool>, Vec<usize>, Option<(usize, usize)>))
     requires
         spec_graph_ok(succ, pred, rank),
         spec_in(gn@, succ@.len() as int),
+        known matches Some(kn) ==> kn.0 < old(c).nodes@.len() && old(c).nodes@[kn.0 as int]@ == gn@
+            && forall|k: int| 0 <= k < gn@.len() ==> rank@[#[trigger] gn@[k] as int] >= kn.1,
         spec_in(kl@, succ@.len() as int),
         spec_in(used@, succ@.len() as int),
         spec_sets_ok(old(c), crate::dataflow::spec_view(succ), succ@.len() as int),
@@ -1241,6 +1252,10 @@ fn var_reach(
         spec_space_ok(final(sp), succ@.len() as int),
         r.0@.len() == used@.len(),
         r.1@.len() == used@.len(),
+        final(c).nodes@.len() >= old(c).nodes@.len(),
+        forall|i: int| 0 <= i < old(c).nodes@.len() ==> #[trigger] final(c).nodes@[i] == old(c).nodes@[i],
+        r.2 matches Some(kn) ==> kn.0 < final(c).nodes@.len() && final(c).nodes@[kn.0 as int]@ == gn@
+            && forall|k: int| 0 <= k < gn@.len() ==> rank@[#[trigger] gn@[k] as int] >= kn.1,
         forall|j: int| 0 <= j < used@.len() ==> #[trigger] r.0@[j] == crate::dataflow::spec_in_lfp(
             crate::dataflow::spec_view(succ),
             crate::flows::spec_mask(succ@.len() as int, gn@),
@@ -1257,61 +1272,45 @@ fn var_reach(
             assert(sv[p] == succ@[p]@);
         }
     }
-    // The least rank of a gen node, and the greatest rank of a target.
+    let ghost c0 = *c;
+    // The least rank of a gen node (known from an earlier reference with the
+    // same gen nodes), and the greatest rank of a target.
     let mut low: usize = usize::MAX;
-    let mut k: usize = 0;
-    while k < gn.len()
-        invariant
-            k <= gn@.len(),
-            rank@.len() == n,
-            spec_in(gn@, n as int),
-            forall|k2: int| 0 <= k2 < k ==> rank@[#[trigger] gn@[k2] as int] >= low,
-        decreases gn@.len() - k,
-    {
-        if rank[gn[k]] < low {
-            low = rank[gn[k]];
-        }
-        k += 1;
-    }
-    let mut top: usize = 0;
-    let mut k: usize = 0;
-    while k < used.len()
-        invariant
-            k <= used@.len(),
-            rank@.len() == n,
-            spec_in(used@, n as int),
-            forall|k2: int| 0 <= k2 < k ==> rank@[#[trigger] used@[k2] as int] <= top,
-        decreases used@.len() - k,
-    {
-        if rank[used[k]] > top {
-            top = rank[used[k]];
-        }
-        k += 1;
+    let mut known_si: Option<usize> = None;
+    match known {
+        Some(kn) => {
+            low = kn.1;
+            known_si = Some(kn.0);
+        },
+        None => {
+            t.gens = sat(t.gens, gn.len());
+            let mut k: usize = 0;
+            while k < gn.len()
+                invariant
+                    k <= gn@.len(),
+                    rank@.len() == n,
+                    spec_in(gn@, n as int),
+                    forall|k2: int| 0 <= k2 < k ==> rank@[#[trigger] gn@[k2] as int] >= low,
+                decreases gn@.len() - k,
+            {
+                if rank[gn[k]] < low {
+                    low = rank[gn[k]];
+                }
+                k += 1;
+            }
+        },
     }
     proof {
-        assert forall|p: int| 0 <= p < gen.len() && #[trigger] gen[p] implies rank@[p] >= low by {
-            let j = choose|j: int| 0 <= j < gn@.len() && gn@[j] as int == p;
-            assert(rank@[gn@[j] as int] >= low);
-        }
-    }
-    if gn.len() == 0 || used.len() == 0 || low > top {
-        proof {
-            assert forall|j: int| 0 <= j < used@.len() implies !crate::dataflow::spec_in_lfp(sv, gen, kill, #[trigger] used@[j] as int) by {
-                if gn@.len() == 0 {
-                    assert forall|p: int| 0 <= p < gen.len() implies !#[trigger] gen[p] by {}
-                    lemma_no_gen(sv, gen, kill, used@[j] as int);
-                } else if crate::dataflow::spec_in_lfp(sv, gen, kill, used@[j] as int) {
-                    lemma_rank_floor(sv, gen, kill, rank@, low as int, used@[j] as int);
-                    assert(rank@[used@[j] as int] <= top);
-                }
-            }
-        }
-        let f = falses(used.len());
-        return (f, maxes(used.len()));
+        assert forall|k2: int| 0 <= k2 < gn@.len() implies rank@[#[trigger] gn@[k2] as int] >= low by {}
     }
     // The gen set of `gn`.
+    let mut si: usize = 0;
+    if gn.len() > 0 {
+    si = match known_si {
+        Some(i) => i,
+        None => {
     let (found, slot) = find(c.table.as_slice(), &c.nodes, gn);
-    let si = match found {
+    match found {
         Some(i) => i,
         None => {
             let ghost old_c = *c;
@@ -1353,9 +1352,56 @@ fn var_reach(
             }
             i
         },
+    }
+        },
     };
     proof {
         assert(c.nodes@[si as int]@ == gn@);
+    }
+    }
+    proof {
+        assert forall|i: int| 0 <= i < c0.nodes@.len() implies #[trigger] c.nodes@[i] == c0.nodes@[i] by {}
+    }
+    let mut top: usize = 0;
+    let mut k: usize = 0;
+    while k < used.len()
+        invariant
+            k <= used@.len(),
+            rank@.len() == n,
+            spec_in(used@, n as int),
+            forall|k2: int| 0 <= k2 < k ==> rank@[#[trigger] used@[k2] as int] <= top,
+        decreases used@.len() - k,
+    {
+        if rank[used[k]] > top {
+            top = rank[used[k]];
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|p: int| 0 <= p < gen.len() && #[trigger] gen[p] implies rank@[p] >= low by {
+            let j = choose|j: int| 0 <= j < gn@.len() && gn@[j] as int == p;
+            assert(rank@[gn@[j] as int] >= low);
+        }
+    }
+    if gn.len() == 0 || used.len() == 0 || low > top {
+        proof {
+            assert forall|j: int| 0 <= j < used@.len() implies !crate::dataflow::spec_in_lfp(sv, gen, kill, #[trigger] used@[j] as int) by {
+                if gn@.len() == 0 {
+                    assert forall|p: int| 0 <= p < gen.len() implies !#[trigger] gen[p] by {}
+                    lemma_no_gen(sv, gen, kill, used@[j] as int);
+                } else if crate::dataflow::spec_in_lfp(sv, gen, kill, used@[j] as int) {
+                    lemma_rank_floor(sv, gen, kill, rank@, low as int, used@[j] as int);
+                    assert(rank@[used@[j] as int] <= top);
+                }
+            }
+        }
+        let f = falses(used.len());
+        let got = if gn.len() == 0 {
+            None
+        } else {
+            Some((si, low))
+        };
+        return (f, maxes(used.len()), got);
     }
     // The search of the whole graph counts when no kill node is in it.
     let mut whole = c.whole[si];
@@ -1416,7 +1462,7 @@ fn var_reach(
             }
             j += 1;
         }
-        return (hv, lv);
+        return (hv, lv, Some((si, low)));
     }
     proof {
         assert forall|j: int| 0 <= j < gn@.len() implies rank@[#[trigger] gn@[j] as int] >= low by {
@@ -1490,7 +1536,7 @@ fn var_reach(
         assert(crate::flows::spec_mask(succ@.len() as int, gn@) == gen);
         assert(crate::flows::spec_mask(succ@.len() as int, kl@) == kill);
     }
-    (hv, lv)
+    (hv, lv, Some((si, low)))
 }
 
 /// The witnesses of all nodes for the references with the same places.
@@ -1503,12 +1549,61 @@ pub struct Cache {
     pub ws: Vec<Vec<Witness>>,
     /// The hash table of the entries.
     pub table: Vec<usize>,
+    /// The gen nodes of each entry for a reference with no `writes_via`,
+    /// when `gok` is true.
+    pub gl: Vec<Vec<usize>>,
+    /// The witnesses of the nodes of `gl`.
+    pub gw: Vec<Vec<Witness>>,
+    /// The index of the gen set of `gl` in `Sets`.
+    pub gsi: Vec<usize>,
+    /// A rank that is not more than the rank of each node of `gl`.
+    pub glow: Vec<usize>,
+    /// The entry has its gen nodes.
+    pub gok: Vec<bool>,
 }
 
 /// Each entry of the cache has the witnesses of all nodes for its places.
 pub open spec fn spec_cache_ok(c: &Cache, w: crate::w0301::WFacts) -> bool {
     &&& c.keys@.len() == c.ws@.len()
+    &&& c.gl@.len() == c.ws@.len()
+    &&& c.gw@.len() == c.ws@.len()
+    &&& c.gsi@.len() == c.ws@.len()
+    &&& c.glow@.len() == c.ws@.len()
+    &&& c.gok@.len() == c.ws@.len()
     &&& forall|i: int| 0 <= i < c.ws@.len() ==> spec_all_witnesses(w, c.keys@[i]@, #[trigger] c.ws@[i]@)
+}
+
+/// The gen nodes `gl` of the witnesses `ws` for a reference with no
+/// `writes_via`: the set `si` of `nodes` has them, each is below `n`, and
+/// each has a rank of `low` or more.
+pub open spec fn spec_gen_entry(ws: Seq<Witness>, gl: Seq<usize>, si: usize, low: usize, nodes: Seq<Vec<usize>>, rank: Seq<usize>, n: int) -> bool {
+    &&& si < nodes.len()
+    &&& nodes[si as int]@ == gl
+    &&& spec_in(gl, n)
+    &&& forall|k: int| 0 <= k < gl.len() ==> rank[#[trigger] gl[k] as int] >= low
+    &&& forall|m: int|
+        #[trigger] crate::flows::spec_row_has(gl, m) <==> exists|j: int|
+            0 <= j < ws.len() && (#[trigger] ws[j]).node as int == m && (ws[j].mutation is Some || ws[j].other is Some)
+}
+
+/// Each entry of the cache with `gok` has its gen nodes.
+pub open spec fn spec_gens_ok(c: &Cache, nodes: Seq<Vec<usize>>, rank: Seq<usize>, n: int) -> bool {
+    forall|i: int|
+        0 <= i < c.gok@.len() && #[trigger] c.gok@[i] ==> spec_gen_entry(c.ws@[i]@, c.gl@[i]@, c.gsi@[i], c.glow@[i], nodes, rank, n)
+}
+
+/// The entries stay true when the sets only grow.
+proof fn lemma_gens_grow(c: &Cache, a: Seq<Vec<usize>>, b: Seq<Vec<usize>>, rank: Seq<usize>, n: int)
+    requires
+        spec_gens_ok(c, a, rank, n),
+        b.len() >= a.len(),
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+    ensures
+        spec_gens_ok(c, b, rank, n),
+{
+    assert forall|i: int| 0 <= i < c.gok@.len() && #[trigger] c.gok@[i] implies spec_gen_entry(c.ws@[i]@, c.gl@[i]@, c.gsi@[i], c.glow@[i], b, rank, n) by {
+        assert(b[c.gsi@[i] as int] == a[c.gsi@[i] as int]);
+    }
 }
 
 /// No rule of `invalidated_at` applies to a reference with no
@@ -1519,6 +1614,88 @@ proof fn lemma_no_points(w: crate::w0301::WFacts, u: int, n: int)
     ensures
         !crate::w0301::s_invalidated_at(w, u, n),
 {
+}
+
+/// Keeps the gen nodes `gl` of the entry `idx` of the cache, for a reference
+/// `v` with no `writes_via`.
+#[allow(clippy::too_many_arguments)]
+fn keep_gens(
+    cache: &mut Cache,
+    idx: usize,
+    gl: Vec<usize>,
+    gw: Vec<Witness>,
+    si: usize,
+    low: usize,
+    Ghost(nodes): Ghost<Seq<Vec<usize>>>,
+    Ghost(rank): Ghost<Seq<usize>>,
+    Ghost(n): Ghost<usize>,
+    Ghost(w): Ghost<crate::w0301::WFacts>,
+    Ghost(v): Ghost<int>,
+)
+    requires
+        spec_cache_ok(old(cache), w),
+        spec_gens_ok(old(cache), nodes, rank, n as int),
+        idx < old(cache).ws@.len(),
+        si < nodes.len(),
+        nodes[si as int]@ == gl@,
+        spec_in(gl@, n as int),
+        forall|k: int| 0 <= k < gl@.len() ==> rank[#[trigger] gl@[k] as int] >= low,
+        forall|j: int| 0 <= j < old(cache).ws@[idx as int]@.len() ==> (#[trigger] old(cache).ws@[idx as int]@[j]).node < n,
+        forall|m: int| 0 <= m < n ==> !crate::w0301::s_writes_via(w, m, v),
+        forall|m: int| 0 <= m < n ==> (#[trigger] crate::flows::spec_row_has(gl@, m) <==> exists|j: int|
+            0 <= j < old(cache).ws@[idx as int]@.len() && (#[trigger] old(cache).ws@[idx as int]@[j]).node as int == m
+                && ((old(cache).ws@[idx as int]@[j].mutation is Some && !crate::w0301::s_writes_via(w, m, v))
+                || old(cache).ws@[idx as int]@[j].other is Some)),
+    ensures
+        spec_cache_ok(final(cache), w),
+        spec_gens_ok(final(cache), nodes, rank, n as int),
+{
+    let ghost before = *cache;
+    let ghost wsv = before.ws@[idx as int]@;
+    let ghost gl0 = gl@;
+    proof {
+        assert forall|m: int| #[trigger] crate::flows::spec_row_has(gl0, m) <==> exists|j: int|
+            0 <= j < wsv.len() && (#[trigger] wsv[j]).node as int == m && (wsv[j].mutation is Some || wsv[j].other is Some) by {
+            if crate::flows::spec_row_has(gl0, m) {
+                let k = choose|k: int| 0 <= k < gl0.len() && gl0[k] as int == m;
+                assert(gl0[k] < n);
+                let j = choose|j: int| 0 <= j < wsv.len() && (#[trigger] wsv[j]).node as int == m
+                    && ((wsv[j].mutation is Some && !crate::w0301::s_writes_via(w, m, v)) || wsv[j].other is Some);
+                assert(wsv[j].mutation is Some || wsv[j].other is Some);
+            }
+            if exists|j: int| 0 <= j < wsv.len() && (#[trigger] wsv[j]).node as int == m && (wsv[j].mutation is Some || wsv[j].other is Some) {
+                let j = choose|j: int| 0 <= j < wsv.len() && (#[trigger] wsv[j]).node as int == m && (wsv[j].mutation is Some || wsv[j].other is Some);
+                assert(wsv[j].node < n);
+                assert(!crate::w0301::s_writes_via(w, m, v));
+                assert(crate::flows::spec_row_has(gl0, m));
+            }
+        }
+        assert(spec_gen_entry(wsv, gl0, si, low, nodes, rank, n as int));
+    }
+    cache.gl.set(idx, gl);
+    cache.gw.set(idx, gw);
+    cache.gsi.set(idx, si);
+    cache.glow.set(idx, low);
+    cache.gok.set(idx, true);
+    proof {
+        assert forall|i: int| 0 <= i < cache.ws@.len() implies spec_all_witnesses(w, cache.keys@[i]@, #[trigger] cache.ws@[i]@) by {
+            assert(cache.ws@[i] == before.ws@[i]);
+            assert(cache.keys@[i] == before.keys@[i]);
+        }
+        assert forall|i: int| 0 <= i < cache.gok@.len() && #[trigger] cache.gok@[i] implies spec_gen_entry(
+            cache.ws@[i]@,
+            cache.gl@[i]@,
+            cache.gsi@[i],
+            cache.glow@[i],
+            nodes,
+            rank,
+            n as int,
+        ) by {
+            if i != idx {
+                assert(cache.gok@[i] == before.gok@[i]);
+            }
+        }
+    }
 }
 
 /// The hits of the reference `v`: each use `t` of `v` with
@@ -1558,11 +1735,13 @@ fn var_hits<F: Fn(usize) -> Option<Vec<usize>>>(
         spec_sets_ok(old(c), crate::dataflow::spec_view(succ), r.nodes as int),
         spec_space_ok(old(sp), r.nodes as int),
         spec_cache_ok(old(cache), s.facts),
+        spec_gens_ok(old(cache), old(c).nodes@, rank@, r.nodes as int),
         region.requires((v,)),
     ensures
         spec_sets_ok(final(c), crate::dataflow::spec_view(succ), r.nodes as int),
         spec_space_ok(final(sp), r.nodes as int),
         spec_cache_ok(final(cache), s.facts),
+        spec_gens_ok(final(cache), final(c).nodes@, rank@, r.nodes as int),
         forall|i: int| 0 <= i < hits@.len() ==> (#[trigger] hits@[i]).var == v,
         forall|q: int| #[trigger] spec_hit(hits@, v as int, q) == crate::copies::spec_rows_error(*r, s.facts, v, q),
 {
@@ -1647,6 +1826,11 @@ fn var_hits<F: Fn(usize) -> Option<Vec<usize>>>(
                 let ghost before = *cache;
                 cache.keys.push(copy_row(ps));
                 cache.ws.push(all);
+                cache.gl.push(Vec::new());
+                cache.gw.push(Vec::new());
+                cache.gsi.push(0);
+                cache.glow.push(0);
+                cache.gok.push(false);
                 idx = cache.ws.len() - 1;
                 cached = true;
                 match slot {
@@ -1661,6 +1845,22 @@ fn var_hits<F: Fn(usize) -> Option<Vec<usize>>>(
                             assert(cache.ws@[i] == before.ws@[i]);
                             assert(cache.keys@[i] == before.keys@[i]);
                         }
+                    }
+                    assert forall|i: int| 0 <= i < cache.gok@.len() && #[trigger] cache.gok@[i] implies spec_gen_entry(
+                        cache.ws@[i]@,
+                        cache.gl@[i]@,
+                        cache.gsi@[i],
+                        cache.glow@[i],
+                        c.nodes@,
+                        rank@,
+                        n as int,
+                    ) by {
+                        assert(i < before.ws@.len());
+                        assert(cache.gok@[i] == before.gok@[i]);
+                        assert(cache.ws@[i] == before.ws@[i]);
+                        assert(cache.gl@[i] == before.gl@[i]);
+                        assert(cache.gsi@[i] == before.gsi@[i]);
+                        assert(cache.glow@[i] == before.glow@[i]);
                     }
                 }
             }
@@ -1698,30 +1898,84 @@ fn var_hits<F: Fn(usize) -> Option<Vec<usize>>>(
             }
         }
     }
-    // The gen nodes: the witnesses that count with `writes_via`.
-    mark(&mut sp.viam, wrow, true);
+    // The gen nodes: the witnesses that count with `writes_via`. The
+    // references into the same places with no `writes_via` have the same
+    // gen nodes, so the cache keeps them with their set.
+    let ghost wsv = ws@;
+    let ghost c1 = c.nodes@;
+    let fast = cached && wrow.len() == 0 && cache.gok[idx];
+    let (own_gn, own_gw) = if fast {
+        (Vec::new(), Vec::new())
+    } else {
+        t.gens = sat(t.gens, ws.len());
+        mark(&mut sp.viam, wrow, true);
+        proof {
+            assert forall|m: int| 0 <= m < n implies #[trigger] sp.viam@[m] == crate::w0301::s_writes_via(w, m, v as int) by {}
+        }
+        let (a, b) = gen_list(ws, sp.viam.as_slice());
+        let ghost vm = sp.viam@;
+        mark(&mut sp.viam, wrow, false);
+        proof {
+            assert forall|m: int| 0 <= m < n implies !(#[trigger] sp.viam@[m]) by {}
+            assert forall|m: int| 0 <= m < n implies (#[trigger] crate::flows::spec_row_has(a@, m) <==> exists|j: int|
+                0 <= j < wsv.len() && (#[trigger] wsv[j]).node as int == m && ((wsv[j].mutation is Some && !crate::w0301::s_writes_via(w, m, v as int))
+                    || wsv[j].other is Some)) by {
+                assert(vm[m] == crate::w0301::s_writes_via(w, m, v as int));
+            }
+        }
+        (a, b)
+    };
+    let gn: &[usize] = if fast {
+        cache.gl[idx].as_slice()
+    } else {
+        own_gn.as_slice()
+    };
+    let gw: &[Witness] = if fast {
+        cache.gw[idx].as_slice()
+    } else {
+        own_gw.as_slice()
+    };
+    let known = if fast {
+        Some((cache.gsi[idx], cache.glow[idx]))
+    } else {
+        None
+    };
     proof {
-        assert forall|m: int| 0 <= m < n implies #[trigger] sp.viam@[m] == crate::w0301::s_writes_via(w, m, v as int) by {}
+        if fast {
+            assert(spec_gen_entry(cache.ws@[idx as int]@, cache.gl@[idx as int]@, cache.gsi@[idx as int], cache.glow@[idx as int], c.nodes@, rank@, n as int));
+            assert(gn@ == cache.gl@[idx as int]@);
+            assert(wsv == cache.ws@[idx as int]@);
+            assert forall|m: int| 0 <= m < n implies !crate::w0301::s_writes_via(w, m, v as int) by {
+                if crate::w0301::s_writes_via(w, m, v as int) {
+                    assert(crate::flows::spec_row_has(wrow@, m));
+                }
+            }
+            assert forall|m: int| 0 <= m < n implies (#[trigger] crate::flows::spec_row_has(gn@, m) <==> exists|j: int|
+                0 <= j < wsv.len() && (#[trigger] wsv[j]).node as int == m && ((wsv[j].mutation is Some && !crate::w0301::s_writes_via(w, m, v as int))
+                    || wsv[j].other is Some)) by {
+                assert(!crate::w0301::s_writes_via(w, m, v as int));
+            }
+        }
     }
-    let (gn, gw) = gen_list(ws, sp.viam.as_slice());
-    mark(&mut sp.viam, wrow, false);
     let ghost gx = crate::flows::spec_mask(n as int, gn@);
     proof {
-        assert forall|m: int| 0 <= m < n implies !(#[trigger] sp.viam@[m]) by {}
         assert forall|m: int| 0 <= m < n implies #[trigger] gx[m] == (xm[m] && wgen[m]) by {
             if crate::flows::spec_row_has(gn@, m) {
                 let j = choose|j: int|
-                    0 <= j < ws@.len() && (#[trigger] ws@[j]).node as int == m && ((ws@[j].mutation is Some && !crate::w0301::s_writes_via(w, m, v as int))
-                        || ws@[j].other is Some);
-                assert(crate::glue::spec_counts(w, ws@[j], m, v as int));
+                    0 <= j < wsv.len() && (#[trigger] wsv[j]).node as int == m && ((wsv[j].mutation is Some && !crate::w0301::s_writes_via(w, m, v as int))
+                        || wsv[j].other is Some);
+                assert(crate::glue::spec_counts(w, wsv[j], m, v as int));
             }
             if xm[m] && wgen[m] {
-                let j = choose|j: int| 0 <= j < ws@.len() && (#[trigger] ws@[j]).node == m && crate::glue::spec_counts(w, ws@[j], m, v as int);
+                let j = choose|j: int| 0 <= j < wsv.len() && (#[trigger] wsv[j]).node == m && crate::glue::spec_counts(w, wsv[j], m, v as int);
                 assert(crate::flows::spec_row_has(gn@, m));
             }
         }
     }
-    let (hv, lv) = var_reach(succ, pred, rank, gn.as_slice(), kl, used, c, sp, t);
+    let (hv, lv, got) = var_reach(succ, pred, rank, gn, kl, used, known, c, sp, t);
+    proof {
+        lemma_gens_grow(cache, c1, c.nodes@, rank@, n as int);
+    }
     proof {
         assert forall|j: int| 0 <= j < used@.len() implies #[trigger] hv@[j] == crate::copies::spec_rows_error(*r, w, v, used@[j] as int) by {
             let u = used@[j] as int;
@@ -1801,6 +2055,23 @@ fn var_hits<F: Fn(usize) -> Option<Vec<usize>>>(
                 let j2 = choose|j2: int| 0 <= j2 < used@.len() && used@[j2] as int == q;
                 assert(hv@[j2]);
             }
+        }
+    }
+    // Keep the gen nodes of a reference with no `writes_via` for the next
+    // references into the same places.
+    if !fast && cached && wrow.len() == 0 {
+        match got {
+            Some(kn) => {
+                proof {
+                    assert forall|m: int| 0 <= m < n implies !crate::w0301::s_writes_via(w, m, v as int) by {
+                        if crate::w0301::s_writes_via(w, m, v as int) {
+                            assert(crate::flows::spec_row_has(wrow@, m));
+                        }
+                    }
+                }
+                keep_gens(cache, idx, own_gn, own_gw, kn.0, kn.1, Ghost(c.nodes@), Ghost(rank@), Ghost(n), Ghost(w), Ghost(v as int));
+            },
+            None => {},
         }
     }
     hits
@@ -1913,8 +2184,17 @@ pub fn errors<F: Fn(usize) -> Option<Vec<usize>>>(s: &W0301, r: &FactRows, rank:
         first: Vec::new(),
         table: maxes(slots),
     };
-    let mut cache = Cache { keys: Vec::new(), ws: Vec::new(), table: maxes(slots) };
-    let mut t = Tally { searches: 0, region: 0, shared: 0 };
+    let mut cache = Cache {
+        keys: Vec::new(),
+        ws: Vec::new(),
+        table: maxes(slots),
+        gl: Vec::new(),
+        gw: Vec::new(),
+        gsi: Vec::new(),
+        glow: Vec::new(),
+        gok: Vec::new(),
+    };
+    let mut t = Tally { searches: 0, region: 0, shared: 0, gens: 0 };
     let mut calls: u64 = 0;
     let mut hits: Vec<WHit> = Vec::new();
     let mut v: usize = 0;
@@ -1947,6 +2227,7 @@ pub fn errors<F: Fn(usize) -> Option<Vec<usize>>>(s: &W0301, r: &FactRows, rank:
             spec_sets_ok(&c, crate::dataflow::spec_view(ss), n as int),
             spec_space_ok(&sp, n as int),
             spec_cache_ok(&cache, w),
+            spec_gens_ok(&cache, c.nodes@, rk@, n as int),
             forall|u: usize| region.requires((u,)),
             forall|v2: usize, q: int| #![trigger spec_hit(hits@, v2 as int, q)]
                 spec_hit(hits@, v2 as int, q) == (v2 < v && crate::copies::spec_rows_error(*r, w, v2, q)),
@@ -2069,7 +2350,7 @@ pub fn errors<F: Fn(usize) -> Option<Vec<usize>>>(s: &W0301, r: &FactRows, rank:
             }
         }
     }
-    Some(WSearch { hits, searches: t.searches, region: t.region, shared: t.shared, calls })
+    Some(WSearch { hits, searches: t.searches, region: t.region, shared: t.shared, gens: t.gens, calls })
 }
 
 } // verus!
