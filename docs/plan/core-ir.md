@@ -13576,8 +13576,8 @@ with verified code on each run.
   diagnostic with `a`: `uncovered` gives the index of `b` only).
 
 Coverage and scale. The certificates do not change, and the row form has the same rows
-(`tests/copies.rs`). On the corpus of this stage: borrowing 4642, effects 5166, both
-4406 of 5634 bodies, 2102 of 3174 functions; 0 disagreements (`tests/eff_embed.rs`: 5172
+(`tests/copies.rs`). On the corpus of this stage: borrowing 4667, effects 5166, both
+4429 of 5634 bodies, 2125 of 3174 functions; 0 disagreements (`tests/eff_embed.rs`: 5172
 accepted by both, 211 rejected by both). The release scale test holds its bounds
 (`many_locals_check_in_time`, with other jobs on the machine: blocks 1.6 s, fields 1.4 s,
 variants 1.3 s, handlers 1.9 s; bound 5 s).
