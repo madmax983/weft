@@ -1096,3 +1096,85 @@ fn the_cover_of_many_errors_is_fast() {
     assert_eq!(out, [39_999]);
     assert!(time.as_millis() < 1000, "{time:?}");
 }
+
+/// One task with `n` captures that it writes through, none of them `uniq`:
+/// W0403 for each capture, and the task is pinned. The look-up of
+/// `mut_through` for each capture reads one bucket of an index
+/// (`pair_index`), so the work does not grow with the square of `n`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn a_task_with_many_written_captures_is_fast() {
+    use weft_verified::ids::{TaskId, VarId};
+    use weft_verified::task_modes::{fork_captures, stealable, TaskFacts};
+    let n: u32 = 100_000;
+    let caps: Vec<(TaskId, VarId)> = (0..n).map(|v| (TaskId(0), VarId(v))).collect();
+    let flags = vec![false; n as usize];
+    let f = TaskFacts {
+        tasks: 2,
+        fork: &[true, true],
+        nonportable: &flags,
+        uniq: &flags,
+        captures: &caps,
+        mut_through: &caps,
+        opaque: &[],
+        spawns_in: &[],
+    };
+    let start = std::time::Instant::now();
+    let hits = fork_captures(&f).unwrap();
+    let free = stealable(&f).unwrap();
+    let time = start.elapsed();
+    eprintln!("captures written through: {time:?}");
+    assert_eq!(hits.shared_mut.len(), n as usize);
+    assert!(hits.nonportable.is_empty());
+    assert_eq!(free, [1]);
+    assert!(time.as_millis() < 1000, "{time:?}");
+}
+
+/// One call with `n` parameters that state `in p0`, each with an argument
+/// into `p0` (W0203), and `n` `@ uniq` parameters with aliased arguments
+/// (W0406). Each look-up of the facts of one parameter reads one bucket of
+/// an index (`pair_index`), not all the facts of the call.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn a_call_with_many_parameters_is_fast() {
+    use weft_verified::ids::{NodeId, PlaceId};
+    use weft_verified::sig_rules::{arg_outside, not_uniq};
+    use weft_verified::w0301::{WFacts, WPlace, W0301};
+    let n: u32 = 100_000;
+    let w = WFacts {
+        places: vec![WPlace {
+            root: 0,
+            parent: None,
+            steps: Vec::new(),
+            wildcard: false,
+            one_place: false,
+        }],
+        nodes: 1,
+        vars: 0,
+        roots: 1,
+        caps: 0,
+        points_into: Vec::new(),
+        mutates_at: Vec::new(),
+        performs_at: Vec::new(),
+        footprint: Vec::new(),
+        lends_mut: Vec::new(),
+        writes_via: Vec::new(),
+        owner: Vec::new(),
+        moved_at: Vec::new(),
+        scope_end: Vec::new(),
+        unwound_at: Vec::new(),
+        releases_at: Vec::new(),
+        moved_part: Vec::new(),
+    };
+    let s = W0301::new(w).unwrap();
+    let at: Vec<(NodeId, u32, PlaceId)> = (0..n).map(|i| (NodeId(0), i, PlaceId(0))).collect();
+    let keys: Vec<(NodeId, u32)> = (0..n).map(|i| (NodeId(0), i)).collect();
+    let start = std::time::Instant::now();
+    let outside = arg_outside(&s, &at, &at).unwrap();
+    let uniq = not_uniq(&s, &keys, &keys).unwrap();
+    let time = start.elapsed();
+    eprintln!("parameters of one call: {time:?}");
+    assert!(outside.is_empty());
+    assert_eq!(uniq.len(), n as usize);
+    assert!(time.as_millis() < 1000, "{time:?}");
+}

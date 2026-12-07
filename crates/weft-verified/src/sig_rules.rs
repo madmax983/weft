@@ -45,7 +45,9 @@
 )]
 
 use crate::ids::{Id, NodeId, PlaceId};
+use crate::pair_index::*;
 use crate::places::*;
+use crate::verdict::*;
 use crate::w0301::*;
 use vstd::prelude::*;
 
@@ -828,7 +830,8 @@ pub open spec fn s_calls_in(w: WFacts, c: Seq<(NodeId, PlaceId, u32)>) -> bool {
 
 /// Each fact `(P, I, A)` of `c` has a node and a place of the facts.
 pub open spec fn s_args_in(w: WFacts, c: Seq<(NodeId, u32, PlaceId)>) -> bool {
-    forall|k: int| 0 <= k < c.len() ==> s_node_ok(w, (#[trigger] c[k]).0) && s_place_ok(w, c[k].2)
+    &&& c.len() < crate::verdict::NONE
+    &&& forall|k: int| 0 <= k < c.len() ==> s_node_ok(w, (#[trigger] c[k]).0) && s_place_ok(w, c[k].2)
 }
 
 /// Each fact `(P, A)` of `c` has a node and a place of the facts.
@@ -838,7 +841,8 @@ pub open spec fn s_refs_in(w: WFacts, c: Seq<(NodeId, PlaceId)>) -> bool {
 
 /// Each fact `(P, I)` of `c` has a node of the facts.
 pub open spec fn s_keys_in(w: WFacts, c: Seq<(NodeId, u32)>) -> bool {
-    forall|k: int| 0 <= k < c.len() ==> s_node_ok(w, (#[trigger] c[k]).0)
+    &&& c.len() < crate::verdict::NONE
+    &&& forall|k: int| 0 <= k < c.len() ==> s_node_ok(w, (#[trigger] c[k]).0)
 }
 
 /// Returns `s_calls_in`.
@@ -869,6 +873,9 @@ fn args_in(s: &W0301, c: &[(NodeId, u32, PlaceId)]) -> (r: bool)
     ensures
         r == s_args_in(s.facts, c@),
 {
+    if c.len() == crate::verdict::NONE {
+        return false;
+    }
     let (nn, np) = (s.facts.nodes, s.facts.places.len());
     let mut k: usize = 0;
     while k < c.len()
@@ -915,6 +922,9 @@ fn keys_in(s: &W0301, c: &[(NodeId, u32)]) -> (r: bool)
     ensures
         r == s_keys_in(s.facts, c@),
 {
+    if c.len() == crate::verdict::NONE {
+        return false;
+    }
     let nn = s.facts.nodes;
     let mut k: usize = 0;
     while k < c.len()
@@ -1205,7 +1215,8 @@ pub fn arg_outside(
         return None;
     }
     let ghost w = s.facts;
-    let by = by_node3(s.facts.nodes, pin);
+    let keys = arg_keys(pin);
+    let idx = pair_index(&keys);
     let mut out: Vec<(NodeId, u32, PlaceId)> = Vec::new();
     let mut k: usize = 0;
     while k < arg_at.len()
@@ -1215,63 +1226,64 @@ pub fn arg_outside(
             k <= arg_at@.len(),
             s_args_in(w, arg_at@),
             s_args_in(w, pin@),
-            by@.len() == w.nodes,
-            forall|a: int, j: int| 0 <= a < w.nodes ==> (#[trigger] s_row_has(by@[a]@, j) <==> (0 <= j < pin@.len() && pin@[j].0.spec_ix() as int == a)),
-            forall|a: int, j: int| 0 <= a < w.nodes && 0 <= j < by@[a]@.len() ==> #[trigger] by@[a]@[j] < pin@.len(),
+            s_arg_keys(pin@, keys@),
+            spec_pair_index(keys@, idx),
             forall|x: (NodeId, u32, PlaceId)| #[trigger] out@.contains(x) == exists|k2: int|
                 0 <= k2 < k && #[trigger] arg_at@[k2] == x && !s_arg_inside(w, pin@, x),
         decreases arg_at@.len() - k,
     {
         let x = arg_at[k];
         let (p, i, a) = x;
-        let pi = p.ix();
         proof {
             assert(s_node_ok(w, arg_at@[k as int].0) && s_place_ok(w, arg_at@[k as int].2));
         }
-        let row = &by[pi];
+        // The facts of `param_in` with the key `(P, I)`: the chain of the
+        // bucket of the key, last first.
+        let h = pair_hash(p.ix(), i, idx.m);
+        let mut cur = idx.head[h];
         let mut inside = false;
-        let mut t: usize = 0;
-        while t < row.len() && !inside
+        while cur != NONE && !inside
             invariant
                 s.inv(),
                 w == s.facts,
                 x == arg_at@[k as int],
                 (p, i, a) == x,
-                pi == p.spec_ix(),
-                pi < w.nodes,
                 a.spec_ix() < w.places@.len(),
                 s_args_in(w, pin@),
-                t <= row@.len(),
-                row@ == by@[pi as int]@,
-                forall|j: int| 0 <= j < row@.len() ==> #[trigger] row@[j] < pin@.len(),
-                forall|j: int| 0 <= j < pin@.len() ==> (s_row_has(row@, j) <==> #[trigger] pin@[j].0.spec_ix() as int == pi as int),
+                s_arg_keys(pin@, keys@),
+                spec_pair_index(keys@, idx),
+                h as nat == spec_pair_hash(p.spec_ix(), i, idx.m as nat),
+                h < idx.m,
+                cur == NONE || (cur < keys@.len() && idx.hs@[cur as int] == h),
                 inside ==> s_arg_inside(w, pin@, x),
-                !inside ==> forall|t2: int| 0 <= t2 < t ==> !(#[trigger] pin@[row@[t2] as int].1 == i && s_inside_stated(
+                !inside ==> forall|t: int| (if cur == NONE { 0 } else { cur as int + 1 }) <= t < keys@.len()
+                    && #[trigger] idx.hs@[t] == h ==> !(pin@[t].0 == p && pin@[t].1 == i && s_inside_stated(
                     w,
                     a.spec_ix() as int,
-                    pin@[row@[t2] as int].2.spec_ix() as int,
+                    pin@[t].2.spec_ix() as int,
                 )),
-            decreases row@.len() - t,
+            decreases (if cur == NONE { 0 } else { cur as int + 1 }),
         {
-            let j = row[t];
-            let (_, ii, d) = pin[j];
+            let (q, ii, d) = pin[cur];
             proof {
-                assert(s_row_has(row@, j as int));
-                NodeId::lemma_ix_inj(pin@[j as int].0, p);
-                assert(s_place_ok(w, pin@[j as int].2));
+                NodeId::lemma_ix_inj(q, p);
+                assert(s_place_ok(w, pin@[cur as int].2));
             }
-            if ii == i && inside_ix(s, a.ix(), d.ix()) {
+            if q.ix() == p.ix() && ii == i && inside_ix(s, a.ix(), d.ix()) {
                 inside = true;
             }
-            t += 1;
+            let nx = idx.next[cur];
+            proof {
+                assert(spec_last_before(idx.hs@, idx.hs@[cur as int], cur as int, idx.next@[cur as int]));
+            }
+            cur = nx;
         }
         proof {
             if !inside && s_arg_inside(w, pin@, x) {
                 let j = choose|j: int| 0 <= j < pin@.len() && (#[trigger] pin@[j]).0 == x.0 && pin@[j].1 == x.1
                     && s_inside_stated(w, x.2.spec_ix() as int, pin@[j].2.spec_ix() as int);
-                assert(s_row_has(row@, j));
-                let t2 = choose|t2: int| 0 <= t2 < row@.len() && row@[t2] as int == j;
-                assert(pin@[row@[t2] as int] == pin@[j]);
+                assert(keys@[j] == (pin@[j].0.spec_ix(), pin@[j].1));
+                assert(idx.hs@[j] as nat == spec_pair_hash(keys@[j].0, keys@[j].1, idx.m as nat));
             }
         }
         let ghost old = out@;
@@ -1303,6 +1315,58 @@ pub fn arg_outside(
         }
     }
     Some(out)
+}
+
+/// The keys `(P, I)` of the facts `c` for the index (`pair_index`).
+pub open spec fn s_arg_keys(c: Seq<(NodeId, u32, PlaceId)>, keys: Seq<(usize, u32)>) -> bool {
+    &&& keys.len() == c.len()
+    &&& forall|t: int| 0 <= t < keys.len() ==> #[trigger] keys[t] == (c[t].0.spec_ix(), c[t].1)
+}
+
+/// The keys `(P, I)` of the facts `c` (`s_arg_keys`).
+fn arg_keys(c: &[(NodeId, u32, PlaceId)]) -> (keys: Vec<(usize, u32)>)
+    ensures
+        s_arg_keys(c@, keys@),
+{
+    let mut keys: Vec<(usize, u32)> = Vec::new();
+    let mut k: usize = 0;
+    while k < c.len()
+        invariant
+            k <= c@.len(),
+            keys@.len() == k,
+            forall|t: int| 0 <= t < k ==> #[trigger] keys@[t] == (c@[t].0.spec_ix(), c@[t].1),
+        decreases c@.len() - k,
+    {
+        keys.push((c[k].0.ix(), c[k].1));
+        k += 1;
+    }
+    keys
+}
+
+/// The keys `(P, I)` of the facts `c` for the index (`pair_index`).
+pub open spec fn s_key_keys(c: Seq<(NodeId, u32)>, keys: Seq<(usize, u32)>) -> bool {
+    &&& keys.len() == c.len()
+    &&& forall|t: int| 0 <= t < keys.len() ==> #[trigger] keys[t] == (c[t].0.spec_ix(), c[t].1)
+}
+
+/// The keys `(P, I)` of the facts `c` (`s_key_keys`).
+fn key_keys(c: &[(NodeId, u32)]) -> (keys: Vec<(usize, u32)>)
+    ensures
+        s_key_keys(c@, keys@),
+{
+    let mut keys: Vec<(usize, u32)> = Vec::new();
+    let mut k: usize = 0;
+    while k < c.len()
+        invariant
+            k <= c@.len(),
+            keys@.len() == k,
+            forall|t: int| 0 <= t < k ==> #[trigger] keys@[t] == (c@[t].0.spec_ix(), c@[t].1),
+        decreases c@.len() - k,
+    {
+        keys.push((c[k].0.ix(), c[k].1));
+        k += 1;
+    }
+    keys
 }
 
 // ---------------------------------------------------------------------------
@@ -1470,65 +1534,31 @@ pub fn not_uniq(s: &W0301, uniq_param: &[(NodeId, u32)], aliased: &[(NodeId, u32
         return None;
     }
     let ghost w = s.facts;
-    let by = by_key2(s.facts.nodes, aliased);
+    let keys = key_keys(aliased);
+    let idx = pair_index(&keys);
     let mut out: Vec<(NodeId, u32)> = Vec::new();
     let mut k: usize = 0;
     while k < uniq_param.len()
         invariant
             w == s.facts,
             k <= uniq_param@.len(),
-            s_keys_in(w, uniq_param@),
-            s_keys_in(w, aliased@),
-            by@.len() == w.nodes,
-            forall|a: int, j: int| 0 <= a < w.nodes ==> (#[trigger] s_row_has(by@[a]@, j) <==> (0 <= j < aliased@.len() && aliased@[j].0.spec_ix() as int == a)),
-            forall|a: int, j: int| 0 <= a < w.nodes && 0 <= j < by@[a]@.len() ==> #[trigger] by@[a]@[j] < aliased@.len(),
+            s_key_keys(aliased@, keys@),
+            spec_pair_index(keys@, idx),
             forall|x: (NodeId, u32)| #[trigger] out@.contains(x) == exists|k2: int|
                 0 <= k2 < k && #[trigger] uniq_param@[k2] == x && aliased@.contains(x),
         decreases uniq_param@.len() - k,
     {
         let x = uniq_param[k];
-        let (p, i) = x;
-        let pi = p.ix();
+        let found = has_pair(&keys, &idx, (x.0.ix(), x.1));
         proof {
-            assert(s_node_ok(w, uniq_param@[k as int].0));
-        }
-        let row = &by[pi];
-        let mut found = false;
-        let mut t: usize = 0;
-        while t < row.len() && !found
-            invariant
-                x == uniq_param@[k as int],
-                (p, i) == x,
-                pi == p.spec_ix(),
-                pi < w.nodes,
-                t <= row@.len(),
-                row@ == by@[pi as int]@,
-                forall|j: int| 0 <= j < row@.len() ==> #[trigger] row@[j] < aliased@.len(),
-                forall|j: int| 0 <= j < aliased@.len() ==> (s_row_has(row@, j) <==> #[trigger] aliased@[j].0.spec_ix() as int == pi as int),
-                found ==> aliased@.contains(x),
-                !found ==> forall|t2: int| 0 <= t2 < t ==> #[trigger] aliased@[row@[t2] as int] != x,
-            decreases row@.len() - t,
-        {
-            let j = row[t];
-            let (_, ii) = aliased[j];
-            proof {
-                assert(s_row_has(row@, j as int));
-                NodeId::lemma_ix_inj(aliased@[j as int].0, p);
+            if found {
+                let t = choose|t: int| 0 <= t < keys@.len() && #[trigger] keys@[t] == (x.0.spec_ix(), x.1);
+                NodeId::lemma_ix_inj(aliased@[t].0, x.0);
+                assert(aliased@[t] == x);
             }
-            if ii == i {
-                proof {
-                    assert(aliased@[j as int] == x);
-                }
-                found = true;
-            }
-            t += 1;
-        }
-        proof {
-            if !found && aliased@.contains(x) {
-                let j = choose|j: int| 0 <= j < aliased@.len() && aliased@[j] == x;
-                assert(s_row_has(row@, j));
-                let t2 = choose|t2: int| 0 <= t2 < row@.len() && row@[t2] as int == j;
-                assert(aliased@[row@[t2] as int] == aliased@[j]);
+            if aliased@.contains(x) {
+                let t = choose|t: int| 0 <= t < aliased@.len() && aliased@[t] == x;
+                assert(keys@[t] == (x.0.spec_ix(), x.1));
             }
         }
         let ghost old = out@;
