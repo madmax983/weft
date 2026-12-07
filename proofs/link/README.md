@@ -78,7 +78,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
 | `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
 | `eff_link` | 15 | L4: the mirror of the effects fragment and the effects checker; W0504 and the mode `fail` (`thm_w0504_hyp`, `lemma_eff_ok_w0504`) |
-| `eff_examples` | 3 | L4: vacuity guards |
+| `eff_examples` | 5 | L4: vacuity guards; F16: `ex_capture_ok`, `ex_capture_after_resume_rejected` |
 | `rows_link` | 12 | L5: the row checks and E1, E4, with the vacuity guards `ex_rows_ok`, `ex_rows_rejected`, `ex_started` |
 | `sites_link` | 11 | L5 part 2: `eff_sites` and the models `made_site`, `per_op`, with the vacuity guards `ex_made_site`, `ex_pass_kept` |
 | `escape_link` | 5 | L5 part 2: W0313 (`first_escape`) and rule (d), E1, E4, with the vacuity guard `ex_escape` |
@@ -858,7 +858,7 @@ access rule `w0405` holds.
 of a program (`EffProg`, with the view `VProg`) and the exec check
 `eff_check`. A block of the mirror has a signature and nodes. A node has one
 instruction (`Acquire`, `Consume`, `Call`, `Handle`, `Perform`, `Resume`,
-`Return`), its successors and an annotation: `env`, `lin` (for each slot,
+`Capture`, `Return`), its successors and an annotation: `env`, `lin` (for each slot,
 `None` or the `on abort` flag) and `k`. The postcondition of `eff_check`: if
 the result is `Ok`, `spec_eff_ok` holds. `spec_eff_ok` is the rules of the
 effects checker (`proofs/effects/src/checker.rs`) on the mirror: the rules of
@@ -882,6 +882,10 @@ performs a `multi` operation with a dead continuation; it keeps the rules, and
 its embedding is a checked program) and `ex_twin_rejected` (the twin resumes
 after the `multi` operation; no annotation keeps the rules). The unit tests of
 `eff_embed` run `eff_check` on the same probe and twin.
+Plan stage F16 adds `ex_capture_ok` (a clause gives its `once` continuation
+to a value: `capture ; return`; it keeps the rules, and its embedding is a
+checked program) and `ex_capture_after_resume_rejected` (a `capture` after a
+`resume` of a `once` continuation; no annotation keeps the rules).
 
 Limits: the glue `crates/weft-sema/src/factgen/eff_embed.rs` makes the
 mirror of each body from the facts (`lin` from `live_linear`, `k` from
@@ -1365,7 +1369,7 @@ that postcondition.
 | ev9 | Effects glue validation: a node of a chain need not go on to the next node (spec only). | yes | `eff_refine_link.rs` |
 | ev10 | Effects glue validation: a value with no slot can be live where an abort can end it (`spec_direct` without the abort premise; spec only). | yes | `eff_refine_link.rs` |
 | ev11 | Effects glue validation: the check does not compare the `on abort` flag of a live value in a slot with its type (exec only). | no | `weft-verified eff_refine.rs` |
-| ev12 | Effects glue validation: the chain needs no `resume` where the facts use a continuation (spec only). | yes | `eff_refine_link.rs` |
+| ev12 | Effects glue validation: the chain needs no `resume` or `capture` where the facts use a continuation (spec only). | yes | `eff_refine_link.rs` |
 | ev13 | Effects glue validation: the check of the nodes in no body does not look at `abort_unhandled` (exec only). | no | `weft-verified eff_refine.rs` |
 | ev14 | Effects glue validation: a node in no body can have an `abort_unhandled` (spec only). | yes | `eff_refine_link.rs` |
 | ev15 | Effects glue validation: `flow_wf` does not check the second item of a pair (exec only). | no | `weft-verified eff_refine.rs` |

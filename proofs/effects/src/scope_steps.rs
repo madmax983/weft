@@ -330,6 +330,33 @@ pub proof fn lemma_a_goto(prog: Prog, s: State, s2: State)
     assert(s1 == s2);
 }
 
+/// `inv_a` survives `capture`: only the pc of the top frame changes, and
+/// the next pc has the same capability effects (`post` keeps `env`).
+pub proof fn lemma_a_capture(prog: Prog, s: State, s2: State)
+    requires
+        check(prog),
+        inv_a(prog, s),
+        step_capture(prog, s, s2),
+    ensures
+        inv_a(prog, s2),
+{
+    let f = tf(s);
+    lemma_top_ok(prog, s);
+    lemma_instr_ok(prog, f);
+    let f2 = adv(f);
+    assert(flows(ss_of(prog, f), ss_of(prog, f2)));
+    assert(cf_ok(prog, s, f2));
+    let ext = Seq::<Frame>::empty();
+    assert(same_set(f2.env, f.env));
+    assert(ext_ok(prog, s, f2, ext));
+    assert(s2.stack == s.stack.update(s.stack.len() - 1, Frame::Code(f2)) + ext);
+    lemma_push_ext(prog, s, s.stack, f2, ext);
+    let s1 = State { stack: s2.stack, ..s };
+    lemma_stack_seq_agree(prog, s, s1, s2.stack);
+    lemma_rest_agree(prog, s, s1);
+    assert(s1 == s2);
+}
+
 // ---------------------------------------------------------------------------
 // Steps that push frames
 // ---------------------------------------------------------------------------
@@ -855,6 +882,8 @@ pub proof fn lemma_a_step(prog: Prog, s: State, s2: State)
         lemma_a_return(prog, s, s2);
     } else if step_goto(prog, s, s2) {
         lemma_a_goto(prog, s, s2);
+    } else if step_capture(prog, s, s2) {
+        lemma_a_capture(prog, s, s2);
     } else {
         lemma_a_unwind(prog, s, s2);
     }

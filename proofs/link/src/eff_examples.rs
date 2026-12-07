@@ -15,6 +15,12 @@
 //!   checked program.
 //! * `ex_twin_rejected`: the twin resumes after `choose`. No annotation of
 //!   its nodes keeps the rules.
+//! * `ex_capture_ok`: the clause of `ask` gives its continuation to a value
+//!   (`capture`, plan stage F16) and returns. The mirror keeps the rules, and
+//!   its embedding is a checked program.
+//! * `ex_capture_after_resume_rejected`: the clause of `ask` resumes, then
+//!   captures. No annotation of its nodes keeps the rules: the capture needs
+//!   `k`, and the `resume` of a `once` continuation ends it.
 
 #![allow(non_snake_case)]
 
@@ -152,6 +158,72 @@ pub proof fn ex_twin_rejected(q: VProg)
         assert(a0.env == seq![0nat]);
         assert(q.effs[0][0] == OpMode::Multi);
         assert(!a0.k);
+        assert(b.nodes[0].succ[0] == 1);
+        assert(v_flows(v_post(q, b.sig, a0, b.nodes[0].instr), b.nodes[1].ann));
+    }
+}
+
+/// The nodes of a clause of `ask` that gives its continuation to a value
+/// and returns: capture, return.
+pub open spec fn ca_capture() -> Seq<VNode> {
+    seq![
+        xn(VInstr::Capture, seq![1], xa(seq![0], true)),
+        xn(VInstr::Return, seq![], xa(seq![0], false)),
+    ]
+}
+
+/// The mirror with a capture keeps the rules.
+pub proof fn ex_capture_ok()
+    ensures
+        spec_eff_ok(ex_probe(ca_capture())),
+        check(embed_eff(ex_probe(ca_capture()))),
+{
+    let p = ex_probe(ca_capture());
+    lemma_probe_modes(ca_capture());
+    assert(p.effs[0][0] == OpMode::Multi);
+    assert(p.effs[1][0] == OpMode::Once);
+    assert forall|b: int| 0 <= b < p.blocks.len() implies #[trigger] v_block_ok(p, p.blocks[b]) by {
+        let blk = p.blocks[b];
+        assert(v_entry(blk).lin =~= seq![]);
+        assert forall|n: int| 0 <= n < blk.nodes.len() implies #[trigger] v_node_ok(p, blk, n) by {
+            let nd = blk.nodes[n];
+            if b == 0 && n == 0 {
+                assert(v_clause_ok(p, seq![], 0, 4, 0));
+                assert(p.blocks[1].sig.caps =~= seq![].push(0nat));
+                assert(v_remove_moves(nd.ann.lin, seq![]) =~= nd.ann.lin);
+                assert(v_post(p, blk.sig, nd.ann, nd.instr).env =~= seq![]);
+            } else if b == 1 && n == 0 {
+                assert(v_clause_ok(p, seq![0nat], 1, 3, 0));
+                assert(p.blocks[2].sig.caps =~= seq![0nat].push(1nat));
+                assert(v_remove_moves(nd.ann.lin, seq![]) =~= nd.ann.lin);
+                assert(v_post(p, blk.sig, nd.ann, nd.instr).env =~= seq![0nat]);
+            }
+        }
+    }
+    lemma_eff_check(p);
+}
+
+/// A clause of `ask` that resumes, then captures. Each mirror with this
+/// code (any annotation) breaks the rules: the capture needs `k`, and the
+/// `resume` of the `once` continuation ends it.
+pub proof fn ex_capture_after_resume_rejected(q: VProg)
+    requires
+        q.blocks.len() == 5,
+        q.blocks[3].sig == (VSig { caps: seq![0], rets: seq![], kmode: Some(OpMode::Once), lins: seq![] }),
+        q.blocks[3].nodes.len() == 3,
+        q.blocks[3].nodes[0].instr == VInstr::Resume,
+        q.blocks[3].nodes[0].succ == seq![1nat],
+        q.blocks[3].nodes[1].instr == VInstr::Capture,
+    ensures
+        !spec_eff_ok(q),
+{
+    if spec_eff_ok(q) {
+        let b = q.blocks[3];
+        assert(v_block_ok(q, b));
+        assert(v_node_ok(q, b, 0));
+        assert(v_node_ok(q, b, 1));
+        let a0 = b.nodes[0].ann;
+        assert(!v_post(q, b.sig, a0, b.nodes[0].instr).k);
         assert(b.nodes[0].succ[0] == 1);
         assert(v_flows(v_post(q, b.sig, a0, b.nodes[0].instr), b.nodes[1].ann));
     }

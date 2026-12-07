@@ -25,8 +25,9 @@ use weft_sema::Options;
 /// the run, ADR 0017) brought in the bodies with a run outside the handler
 /// of a capture. Chains of children, elements of a collection, copies that
 /// the mirror does not follow and a choice of borrows of a result brought
-/// in 29 more (`docs/plan/core-ir.md` 6).
-const BORROWING_BODIES: usize = 4635;
+/// in 29 more (`docs/plan/core-ir.md` 6). The floor is the real count at
+/// plan stage F16 (the capture of a continuation changes no borrowing proof).
+const BORROWING_BODIES: usize = 4642;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -38,8 +39,10 @@ const BORROWING_BODIES: usize = 4635;
 /// `eff_rest`) moved 61 bodies to "rejected" and one body (`resource_temporary`
 /// of program 125) to "outside": the checker rejects each of them with one
 /// of these codes, and the mirror does not see these codes. So the old count
-/// was wrong for them.
-const EFFECTS_BODIES: usize = 5159;
+/// was wrong for them. The capture of a continuation into a closure value
+/// (`Capture` of the effects mirror, plan stage F16) brought in 20 clauses
+/// that make a closure with their continuation.
+const EFFECTS_BODIES: usize = 5186;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -49,19 +52,20 @@ const EFFECTS_BODIES: usize = 5159;
 /// codes now (`proofs/link/src/affine_link.rs`). The rule of the linear
 /// uses and the copy rule with `spec_held` moved the last 5 bodies: three
 /// with W0302 or W0502 of a linear value, two with the second and the
-/// third rules of W0503.
-const EFFECTS_BY_MODEL: usize = 211;
+/// third rules of W0503. The capture of a continuation (plan stage F16)
+/// moved one clause with W0502 here.
+const EFFECTS_BY_MODEL: usize = 212;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections.
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4399;
+const PROVED_BODIES: usize = 4421;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2095;
+const PROVED_FUNCTIONS: usize = 2114;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -234,10 +238,12 @@ fn a_covered_captured_resume_gets_the_proofs_next_to_an_error() {
 /// Rule R-LATE (`weft_sema::factgen::late`): a clause makes a closure that
 /// resumes its continuation, and no code runs in the clause after the make.
 /// The closure runs only after the clause ends, so its `resume` fails at run
-/// time, and the weak facts are full. The component gets the proofs (the
-/// clause itself is outside the effects proof: it does not resume). In the
-/// twin the clause calls code after the make, which could run the closure
-/// while the clause runs, so the component stays out.
+/// time, and the weak facts are full. The component gets the proofs. The
+/// clause gives its continuation to the closure value: the effects mirror
+/// has a `Capture` at the make (plan stage F16), so the clause gets the
+/// effects proof too. In the twin the clause calls code after the make,
+/// which could run the closure while the clause runs, so the component
+/// stays out.
 #[test]
 fn a_resume_after_the_end_of_its_clause_gets_the_proofs() {
     let src = "effect Note { fn note(x: u64) }\n\
@@ -255,13 +261,7 @@ fn a_resume_after_the_end_of_its_clause_gets_the_proofs() {
         fn main() { late()\n not_late() }\n";
     let p = fn_proof(src, "late");
     assert_eq!(p.proved_by(Cert::Borrowing), p.bodies.len(), "{p:?}");
-    let (_, cert, why) = p.first_unproved().expect("the clause has no effects proof");
-    assert_eq!(cert, Cert::Effects, "{why:?}");
-    assert!(
-        why.reason().contains("not resumed by its clause"),
-        "`late`: {}",
-        why.reason()
-    );
+    assert!(p.proved(), "`late`: {p:?}");
     let p = fn_proof(src, "not_late");
     let (_, _, why) = p.first_unproved().expect("an unproved body");
     assert!(
@@ -270,6 +270,32 @@ fn a_resume_after_the_end_of_its_clause_gets_the_proofs() {
         "`not_late`: {}",
         why.reason()
     );
+}
+
+/// A clause that gives its continuation to the block of `sim.run` (a
+/// runtime resume node of plan stage R0z Z4b). The make of the block uses
+/// the continuation; the effects mirror has a `Capture` there (plan stage
+/// F16), so the clause gets the effects proof. Before, it was outside: "a
+/// continuation that is not resumed by its clause".
+#[test]
+fn a_clause_that_captures_its_continuation_gets_the_effects_proof() {
+    let src = "effect Ask { fn ask() -> u64 }\n\
+        fn in_sim() / clock {\n\
+        let r = handle Ask {\n\
+        fn ask() {\n\
+        sim.run(seed: 1) { let v = resume(1); print(\"in sim {v}\") }\n\
+        0\n\
+        }\n\
+        } in {\n\
+        let a = ask()\n\
+        a + 1\n\
+        }\n\
+        print(r)\n\
+        }\n\
+        fn main() / clock { in_sim() }\n";
+    let p = fn_proof(src, "in_sim");
+    assert!(p.proved(), "`in_sim`: {p:?}");
+    assert_eq!(p.bodies.len(), 3, "{p:?}");
 }
 
 /// Plan stage DEADCAP (ADR 0017): a perform through a capability whose
