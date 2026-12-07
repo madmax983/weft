@@ -9,7 +9,7 @@ A formal model of **group borrowing** (Nick Smith's proposal, written up at
 [Verus](https://github.com/verus-lang/verus) proof that the checker rules out undefined behaviour.
 
 ```
-verification results:: 347 verified, 0 errors     (about 60 s)
+verification results:: 403 verified, 0 errors     (about 80 s)
 ```
 
 No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases_clause`.
@@ -31,6 +31,7 @@ No `assume`, `admit`, `external_body`, extra axioms or `exec_allows_no_decreases
 | B4. Task separation, held groups, straight-line | proved | `task_soundness_held` | `tasks.rs` |
 | B4+. Task separation by accesses, on CFGs, with spawn and join | proved | `task_soundness`, `task_soundness_spawn` | `tasks_cfg.rs` |
 | Gap 4. Callee bodies (modular soundness): a checked body gives a `callee_effect` | proved | `modular_soundness` | `modular.rs` |
+| B1rc. Shared `rc` objects that their handles keep alive (a borrow through an `Rc` handle) | proved | `cfg_soundness_rc`; `lemma_removed`, `lemma_plain_node`, `lemma_rc_node`, `lemma_gc` | `rc.rs`, `rc_examples.rs` |
 
 Each milestone has examples that guard against vacuity: an accepted program, a rejected
 program, a concrete run of the rejected program that has UB (the rule is necessary), and
@@ -247,6 +248,71 @@ theorems keep their statements. `path_examples.rs` has the vacuity guards: an
 accepted program (`ring = &d.rings[i]; ring.hp; d.damage(10); d.hp`), a rejected one
 (the read of `ring` after `d.damage(10)`), and a run of the accepted one that meets
 each hypothesis of `soundness`.
+
+### B1rc (shared `rc` objects; `rc.rs`; track P)
+
+```rust
+pub proof fn cfg_soundness_rc(k: nat, rr: Set<Local>, hg: Map<Local, Local>, cfg: Cfg, rb: Seq<Option<Local>>,
+    ss0: SState, ms0: MState, ann: Seq<MState>, path: Seq<nat>, trace: Seq<RState>)
+    requires
+        params_ok(k, rr, hg),               // group roots rr and handles hg are locals below k
+        rc_cfg_ok(k, rr, hg, cfg, rb, ann),  // the conditions of B1rc on the CFG
+        cfg_check_m(cfg, ms0, ann),          // B1m accepts the CFG, unchanged
+        rc_inv(k, rr, hg, trace[0], ss0, ms0),
+        is_rc_trace(k, rr, hg, cfg, rb, path, trace),
+    ensures
+        forall|j: int| 0 <= j < trace.len() ==> !#[trigger] ub(trace[j].v, cfg[path[j] as int].instr),
+```
+
+An `Rc` handle points to a shared object. The object goes away with its last handle,
+so ownership is not a forest: B1 cannot state it. B1rc adds the shared objects to
+the run, and keeps the checker. The run state `RState` is a B1 state `v`, the
+objects `og` (each with the group root of its type, a local of `rr`), and the handles
+`held` (the object that each handle local holds now). An object is a root of the
+forest of `v`: the ghost local `k + a` holds the object at address `a`, above each
+real local. Between two nodes a run can make an allocation with no owner and no
+local into an object (`adopt`: the result of `Rc.new`), give a handle with no object
+an object of its group (`init`: `Rc.new`, a clone, a handle that a call gives
+back), and free an object that no handle holds (`gc`: the B1 free of its ghost
+local, so a callee effect can free each allocation below it). A node with an
+instruction of B1 is a B1 step (`plain_step`); it can take the object away from a
+handle `h` only if it is a call with a mutable argument at the root of `h` (a new
+value of the handle) or the free of `h` (`fp_handle`). A borrow through `h` (a
+node of `rb`) is a `BorrowPath` of the group root of `h` for the checker, and a
+`BorrowPath` from the object that `h` holds now for the run (`rc_step`). The run
+must hold an object in `h` at the borrow (a handle local in scope always does).
+
+The checker is B1m on the same CFG. After a borrow through `h`, the set of the
+reference has the group of the object root with the path, and a group of `h` below
+its root (the handle place `h.*` of the checker, `rc_node_ok`). `tr` reads each set
+of the checker in a run state: a group of a real local stays, and a group of `h`
+below its root, with the object root `r.path` in the same set, gives the group
+`(k + held[h]).path` (`wit`). So a reference with the groups `{T.items*, a.*, b.*}`
+can point into the object of `a` or into the object of `b`. The proof reduces to
+B1 as B1m does: a B1 state of the run selects `tr` of the checker state
+(`sel_tr`). A kill of `r.p` by B1m covers the kill in each object of group `r`
+(`lemma_killed_cov`, `lemma_tr_post`). A step that takes the object away from `h`
+kills each reference and each closure value with a group of `h` below its root
+(`lemma_removed`: the mutable argument at the root of `h` has the root group of
+`h`, by `lemma_root_group`); a call with a result must not take an object away
+(`no_cell_mut`), because the result can depend on the handle. `gc` frees an object
+that no valid reference points into, since each witness names a handle that holds
+its object (`lemma_gc`). `lemma_rc_along` builds the selected B1 state along a
+run; `lemma_no_ub` gives the result. The checker, `multi.rs` and all other
+theorems are unchanged.
+
+`rc_examples.rs` has the vacuity guards: the checker accepts `r = &a.*; b ends;
+read r` for two handles of one object (the end of `b` does not kill `r`) and
+rejects `r = &a.*; a ends; read r` with each annotation; a run of the rejected
+program has UB (the object goes away with `a` by `gc`, then the read hits it); a
+run of the accepted program, with `adopt` and two `init` steps, meets each
+hypothesis of `cfg_soundness_rc`.
+
+Limits. A move of a handle keeps its object in the run (the end of a moved local is
+not a free of the mirror), so a run can keep an object longer than the program; the
+checker kills the references through a moved handle (`frees_at`), and the facts
+check (`accepts`) sees each use. Handles in fields and behind references are not
+handles of B1rc: a borrow through them is outside the mirror.
 
 ### B3 to B1 (`erase.rs`)
 
@@ -551,6 +617,7 @@ route whose labels are exactly the group's path.
 | `erase_examples.rs` (B3 to B1) | the erased `en_bad` | — | — (`lub` of the run: the gap of the B1 view) | `example_erase_applies` |
 | `tasks_cfg_examples.rs` (B4+) | the B4 pair on one-node CFGs (`example_acc_separated`); a pair that the held rule rejects and `separated_acc` accepts (`example_held_rejects_acc_accepts`); a parent that spawns `power_up(mut ring)`, writes `armor.hp` and reads it at the join (`example_spawn_ok`) | `pa_bad`/`pb_bad` (`example_acc_rejected`); the parent runs `d.damage(10)` while the child runs (`example_spawn_rejected`) | `example_acc_rejected` (the write races with the pending read, then the read is UB) | `example_acc_applies`, `example_spawn_applies` (a run with spawn, a child step, a parent step and the join) |
 | `modular_examples.rs` (gap 4) | `body_good` (`d.rings[i].hp = 7` with `d` mutable; `example_body_good_ok`); `body_own` (a write through a borrow of an own local, then a `Free` of it, with no parameters; `example_body_own_ok`) | `body_bad` (the argument is the ring, the body writes the local `d` of the caller), for all annotations and origins | `example_body_bad_breaks_frame` (the change of `d` is not a `callee_effect`) | `example_modular_applies` |
+| `rc_examples.rs` (B1rc) | `rc_cfg(true)`: a borrow through the handle `h0`, then a read of the reference while `h0` holds the object (`example_rc_ok`) | the same borrow, then `Free` of `h0` and a read of the reference, for every annotation (`example_rc_rejected`) | `example_rc_bad_has_ub` (the `Free` of the last handle, a `gc` step, then the read is UB) | `example_rc_sound` (a run with `adopt`, two `init` steps and the borrow) |
 | `tasks_examples.rs` (B4) | `pa`/`pb` (`d.rings*` and `d.armor*`) | `pa_bad`/`pb_bad` (`d` and `d.rings*`; each task alone passes the checker) | `example_race_is_ub` (a data race, then a use after free) | `example_task_soundness_applies` |
 
 ## Mutation tests
@@ -570,38 +637,45 @@ mutations/run.sh b1 b4a   # some mutations
 
 | Name | Milestone | Mutation | Result |
 | --- | --- | --- | --- |
-| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 336 verified, 11 errors: `lemma_kill_ring` (cfg_examples.rs), `example_cfg_soundness_applies` (cfg_examples.rs), `lemma_groups` (closures.rs), `lemma_damage_states` (examples.rs), `lemma_killed_down` (multi.rs), `lemma_damage_kills_ring` (path_examples.rs), `example_own_keeps` (multi_examples.rs), `example_own_anchor` (multi_examples.rs), `example_in_ok` (ret_examples.rs), `example_in_rejected` (ret_examples.rs) and `lemma_ptr_not_below` (soundness.rs) fail |
-| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 341 verified, 6 errors: `lemma_loop_bad_rejected` (cfg_examples.rs), `lemma_cfg_inv_along` (cfg.rs), `lemma_modular_along` (modular.rs), `lemma_ctinv_step` (tasks_cfg.rs), `lemma_sinv_pstep` (tasks_cfg.rs) and `lemma_sinv_kstep` (tasks_cfg.rs) fail |
-| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 343 verified, 4 errors: `example_closure_rejected` (closures.rs), `lemma_step_orgs` (modular.rs), `lemma_filt_step` (tasks_cfg.rs) and `lemma_preserve_call_ptrs` (soundness.rs) fail |
-| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 345 verified, 2 errors: `progress` (progress.rs) and `cfg_progress` (progress.rs) fail |
-| `b5b` | B5 | `aborts` has no `Child` case | 345 verified, 2 errors: `progress` (progress.rs) and `example_progress_abort` (progress.rs) fail |
-| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 345 verified, 2 errors: `lemma_kills_facts` (layout_examples.rs) and `lemma_kills_variant` (layout_proof.rs) fail |
-| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 345 verified, 2 errors: `example_oob_rejected` (layout_examples.rs) and `lemma_lno_ub` (layout_proof.rs) fail |
-| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 344 verified, 3 errors: `lemma_shared_overlap` (tasks.rs), `lemma_ext_overlap` (tasks_cfg.rs) and `example_held_rejects_acc_accepts` (tasks_cfg_examples.rs) fail |
-| `b4b` | B4 | `task_soundness_held` without `separated(ss1, p1, ss0, p0)` | 346 verified, 1 error: `task_soundness_held` (tasks.rs) fails |
-| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 344 verified, 3 errors: `lemma_post_free_rd` (free_examples.rs), `lemma_free_orgs` (modular.rs) and `lemma_preserve_free` (soundness.rs) fail |
-| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 346 verified, 1 error: `progress` (progress.rs) fails |
-| `b1r` | B1 (`in` form) | `ret_ok` does not need the anchor group to survive the call | 344 verified, 3 errors: `lemma_call_orgs` (modular.rs), `example_in_rejected` (ret_examples.rs) and `lemma_anchor_survives` (soundness.rs) fail |
-| `b4c` | B4+ | `acc_group` has no source of `Read` (a read is not an access) | 344 verified, 3 errors: `lemma_filt_instr` (tasks_cfg.rs), `lemma_touch_ptr` (tasks_cfg.rs) and `lemma_read1` (tasks_cfg_examples.rs) fail |
-| `b4d` | B4+ | `spawn_kill` without the filter (the spawn is not a mutation of the child writes) | 346 verified, 1 error: `lemma_sinv_pstep` (tasks_cfg.rs) fails |
-| `b4e` | B4+ | `pstep` without the join wait | 346 verified, 1 error: `lemma_sinv_pstep` (tasks_cfg.rs) fails |
-| `b1pa` | B1+ | a `BorrowPath` gives the root group (`post` drops the path) | 343 verified, 4 errors: `lemma_sel_post` (multi.rs), `example_path_ok` (path_examples.rs), `example_path_rejected` (path_examples.rs) and `lemma_preserve` (soundness.rs) fail |
-| `b3c` | B3 to B1 | the erased `Child` is a `Copy` | 345 verified, 2 errors: `lemma_erase_step` (erase.rs) and `layout_cfg_no_uaf` (erase.rs) fail |
-| `b3d` | B3 to B1 | `layout_cfg_no_uaf` without `inline_srcs_ok` | 346 verified, 1 error: `layout_cfg_no_uaf` (erase.rs) fails |
-| `b2c` | B2+ | `hcall_groups` has no captured groups (only `arg_groups`) | 341 verified, 6 errors: `lemma_hcall_states` (clo_examples.rs), `lemma_sel_post` (multi.rs), `lemma_eff_ok` (tasks.rs), `lemma_filt_instr` (tasks_cfg.rs), `lemma_touch_ptr` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
-| `b2d` | B2+ | `CopyClo` gives `cdst` the groups of `csrc` also when `csrc` is not valid | 344 verified, 3 errors: `lemma_filt_step` (tasks_cfg.rs), `lemma_clean_step` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
-| `b6a` | Gap 4 | `mut_ok` accepts a `Write` through any reference (no mutable origin) | 345 verified, 2 errors: `lemma_step_frame` (modular.rs) and `example_body_bad_rejected` (modular_examples.rs) fail |
-| `b6b` | Gap 4 | `modular_soundness` without `no_garbage` | 346 verified, 1 error: `lemma_modular_along` (modular.rs) fails |
-| `b6c` | Gap 4 | `mut_ok` accepts a `Free` of any local (also a local of the caller) | 346 verified, 1 error: `lemma_step_frame` (modular.rs) fails |
-| `b6d` | Gap 4 | `ret_org` gives the origin of the argument to an `in` result too (`up` > 0) | 346 verified, 1 error: `lemma_call_orgs` (modular.rs) fails |
-| `b1ma` | B1m | a `Free` keeps a reference if one of its possible groups has another root (`post_free_m`) | 345 verified, 2 errors: `lemma_sel_post` (multi.rs) and `example_join_free_rejected_m` (multi_examples.rs) fail |
-| `b1mb` | B1m | `sub_m` lets a successor give a reference fewer possible groups | 344 verified, 3 errors: `lemma_sel_sub` (multi.rs), `example_join_ok_m` (multi_examples.rs) and `example_join_free_rejected_m` (multi_examples.rs) fail |
-| `b1mc` | B1m | a call kills a reference only if a mutable argument kills each of its possible groups (`killed_m`) | 343 verified, 4 errors: `lemma_killed_sel` (multi.rs), `lemma_killed_mo_m` (multi.rs), `example_own_keeps` (multi_examples.rs) and `example_own_anchor` (multi_examples.rs) fail |
-| `b7a` | Rule 4 | `is_own` takes each explicit argument as the reference itself, so no explicit argument kills a reference (`killed_mo`) | 345 verified, 2 errors: `lemma_sel_post_call` (multi.rs) and `example_overlap_kills` (multi_examples.rs) fail |
-| `b7b` | Rule 4 | `ret_own` takes the first argument as the argument of the result (`ret_ok_m`) | 346 verified, 1 error: `lemma_sel_post_call` (multi.rs) fails |
-| `bv1` | B2+ | `JoinClo` does not change the closure groups of the check (`post`): `cdst` keeps its old groups | 342 verified, 5 errors: `lemma_sel_post` (multi.rs), `lemma_filt_step` (tasks_cfg.rs), `lemma_clean_step` (tasks_cfg.rs), `lemma_preserve_call_ptrs` (soundness.rs) and `lemma_preserve` (soundness.rs) fail |
-| `bv2` | B2+ | `JoinClo` of the check (`post`) gives `cdst` the groups of the first closure value of `cs` only | 343 verified, 4 errors: `lemma_sel_post` (multi.rs), `lemma_filt_step` (tasks_cfg.rs), `lemma_clean_step` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
-| `b7c` | Wildcard sets | `down_set` holds the groups at or above the group, not below it | 344 verified, 3 errors: `lemma_killed_down` (multi.rs), `example_own_keeps` (multi_examples.rs) and `example_own_anchor` (multi_examples.rs) fail |
+| `base` | Base | `strict_child` only for grandchild groups (`p.path.len() + 1 < g.path.len()`) | 390 verified, 13 errors: `lemma_kill_ring` (cfg_examples.rs), `example_cfg_soundness_applies` (cfg_examples.rs), `lemma_groups` (closures.rs), `lemma_damage_states` (examples.rs), `lemma_killed_down` (multi.rs), `lemma_damage_kills_ring` (path_examples.rs), `example_own_keeps` (multi_examples.rs), `example_own_anchor` (multi_examples.rs), `lemma_call_kill` (rc.rs), `lemma_call_kill_clos` (rc.rs), `example_in_ok` (ret_examples.rs), `example_in_rejected` (ret_examples.rs) and `lemma_ptr_not_below` (soundness.rs) fail |
+| `b1` | B1 | `cfg_check` checks only forward edges (`succs[j] > n`), so back edges do not join | 397 verified, 6 errors: `lemma_loop_bad_rejected` (cfg_examples.rs), `lemma_cfg_inv_along` (cfg.rs), `lemma_modular_along` (modular.rs), `lemma_ctinv_step` (tasks_cfg.rs), `lemma_sinv_pstep` (tasks_cfg.rs) and `lemma_sinv_kstep` (tasks_cfg.rs) fail |
+| `b2` | B2 | `clos_survivors` keeps every closure value (no kill through captures) | 399 verified, 4 errors: `example_closure_rejected` (closures.rs), `lemma_step_orgs` (modular.rs), `lemma_filt_step` (tasks_cfg.rs) and `lemma_preserve_call_ptrs` (soundness.rs) fail |
+| `b5a` | B5 | `instr_ok` accepts `Borrow` of any local | 401 verified, 2 errors: `progress` (progress.rs) and `cfg_progress` (progress.rs) fail |
+| `b5b` | B5 | `aborts` has no `Child` case | 401 verified, 2 errors: `progress` (progress.rs) and `example_progress_abort` (progress.rs) fail |
+| `b3a` | B3 | `Variant` steps are stable (`unstable(st) = st is Kid`) | 401 verified, 2 errors: `lemma_kills_facts` (layout_examples.rs) and `lemma_kills_variant` (layout_proof.rs) fail |
+| `b3b` | B3 | `Read` needs no static type check (only `field_only(path)`) | 401 verified, 2 errors: `example_oob_rejected` (layout_examples.rs) and `lemma_lno_ub` (layout_proof.rs) fail |
+| `b4a` | B4 | `overlap` in one direction only (`a.path.is_prefix_of(b.path)`) | 400 verified, 3 errors: `lemma_shared_overlap` (tasks.rs), `lemma_ext_overlap` (tasks_cfg.rs) and `example_held_rejects_acc_accepts` (tasks_cfg_examples.rs) fail |
+| `b4b` | B4 | `task_soundness_held` without `separated(ss1, p1, ss0, p0)` | 402 verified, 1 error: `task_soundness_held` (tasks.rs) fails |
+| `b1fa` | B1+ | a `Free` kills no reference (`post_free` keeps `ss.vars`) | 400 verified, 3 errors: `lemma_post_free_rd` (free_examples.rs), `lemma_free_orgs` (modular.rs) and `lemma_preserve_free` (soundness.rs) fail |
+| `b1fb` | B1+ | `instr_ok` accepts an `Alloc` of a local that exists | 402 verified, 1 error: `progress` (progress.rs) fails |
+| `b1r` | B1 (`in` form) | `ret_ok` does not need the anchor group to survive the call | 400 verified, 3 errors: `lemma_call_orgs` (modular.rs), `example_in_rejected` (ret_examples.rs) and `lemma_anchor_survives` (soundness.rs) fail |
+| `b4c` | B4+ | `acc_group` has no source of `Read` (a read is not an access) | 400 verified, 3 errors: `lemma_read1` (tasks_cfg_examples.rs), `lemma_filt_instr` (tasks_cfg.rs) and `lemma_touch_ptr` (tasks_cfg.rs) fail |
+| `b4d` | B4+ | `spawn_kill` without the filter (the spawn is not a mutation of the child writes) | 402 verified, 1 error: `lemma_sinv_pstep` (tasks_cfg.rs) fails |
+| `b4e` | B4+ | `pstep` without the join wait | 402 verified, 1 error: `lemma_sinv_pstep` (tasks_cfg.rs) fails |
+| `b1pa` | B1+ | a `BorrowPath` gives the root group (`post` drops the path) | 398 verified, 5 errors: `lemma_sel_post` (multi.rs), `example_path_ok` (path_examples.rs), `example_path_rejected` (path_examples.rs), `lemma_rc_node` (rc.rs) and `lemma_preserve` (soundness.rs) fail |
+| `b3c` | B3 to B1 | the erased `Child` is a `Copy` | 401 verified, 2 errors: `lemma_erase_step` (erase.rs) and `layout_cfg_no_uaf` (erase.rs) fail |
+| `b3d` | B3 to B1 | `layout_cfg_no_uaf` without `inline_srcs_ok` | 402 verified, 1 error: `layout_cfg_no_uaf` (erase.rs) fails |
+| `b2c` | B2+ | `hcall_groups` has no captured groups (only `arg_groups`) | 396 verified, 7 errors: `lemma_hcall_states` (clo_examples.rs), `lemma_sel_post` (multi.rs), `lemma_removed` (rc.rs), `lemma_eff_ok` (tasks.rs), `lemma_filt_instr` (tasks_cfg.rs), `lemma_touch_ptr` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
+| `b2d` | B2+ | `CopyClo` gives `cdst` the groups of `csrc` also when `csrc` is not valid | 400 verified, 3 errors: `lemma_filt_step` (tasks_cfg.rs), `lemma_clean_step` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
+| `b6a` | Gap 4 | `mut_ok` accepts a `Write` through any reference (no mutable origin) | 401 verified, 2 errors: `lemma_step_frame` (modular.rs) and `example_body_bad_rejected` (modular_examples.rs) fail |
+| `b6b` | Gap 4 | `modular_soundness` without `no_garbage` | 402 verified, 1 error: `lemma_modular_along` (modular.rs) fails |
+| `b6c` | Gap 4 | `mut_ok` accepts a `Free` of any local (also a local of the caller) | 402 verified, 1 error: `lemma_step_frame` (modular.rs) fails |
+| `b6d` | Gap 4 | `ret_org` gives the origin of the argument to an `in` result too (`up` > 0) | 402 verified, 1 error: `lemma_call_orgs` (modular.rs) fails |
+| `b1ma` | B1m | a `Free` keeps a reference if one of its possible groups has another root (`post_free_m`) | 397 verified, 6 errors: `lemma_sel_post` (multi.rs), `example_join_free_rejected_m` (multi_examples.rs), `lemma_tr_post` (rc.rs), `lemma_removed` (rc.rs), `example_rc_ok` (rc_examples.rs) and `example_rc_rejected` (rc_examples.rs) fail |
+| `b1mb` | B1m | `sub_m` lets a successor give a reference fewer possible groups | 397 verified, 6 errors: `lemma_sel_sub` (multi.rs), `example_join_ok_m` (multi_examples.rs), `example_join_free_rejected_m` (multi_examples.rs), `lemma_sel_tr_sub` (rc.rs), `lemma_rc_node` (rc.rs) and `example_rc_ok` (rc_examples.rs) fail |
+| `b1mc` | B1m | a call kills a reference only if a mutable argument kills each of its possible groups (`killed_m`) | 397 verified, 6 errors: `lemma_killed_sel` (multi.rs), `lemma_killed_mo_m` (multi.rs), `example_own_keeps` (multi_examples.rs), `example_own_anchor` (multi_examples.rs), `lemma_killed_m_cov` (rc.rs) and `lemma_call_kill_clos` (rc.rs) fail |
+| `b7a` | Rule 4 | `is_own` takes each explicit argument as the reference itself, so no explicit argument kills a reference (`killed_mo`) | 400 verified, 3 errors: `lemma_sel_post_call` (multi.rs), `example_overlap_kills` (multi_examples.rs) and `lemma_call_kill` (rc.rs) fail |
+| `b7b` | Rule 4 | `ret_own` takes the first argument as the argument of the result (`ret_ok_m`) | 402 verified, 1 error: `lemma_sel_post_call` (multi.rs) fails |
+| `bv1` | B2+ | `JoinClo` does not change the closure groups of the check (`post`): `cdst` keeps its old groups | 398 verified, 5 errors: `lemma_sel_post` (multi.rs), `lemma_filt_step` (tasks_cfg.rs), `lemma_clean_step` (tasks_cfg.rs), `lemma_preserve_call_ptrs` (soundness.rs) and `lemma_preserve` (soundness.rs) fail |
+| `bv2` | B2+ | `JoinClo` of the check (`post`) gives `cdst` the groups of the first closure value of `cs` only | 399 verified, 4 errors: `lemma_sel_post` (multi.rs), `lemma_filt_step` (tasks_cfg.rs), `lemma_clean_step` (tasks_cfg.rs) and `lemma_preserve` (soundness.rs) fail |
+| `b7c` | Wildcard sets | `down_set` holds the groups at or above the group, not below it | 400 verified, 3 errors: `lemma_killed_down` (multi.rs), `example_own_keeps` (multi_examples.rs) and `example_own_anchor` (multi_examples.rs) fail |
+| `bra` | B1rc | a witness through a handle does not need the group of the object root (`wit`) | 402 verified, 1 error: `lemma_orig` (rc.rs) fails |
+| `brb` | B1rc | `gc` frees an object that a handle still holds | 402 verified, 1 error: `lemma_gc` (rc.rs) fails |
+| `brc` | B1rc | each step of a node can take the object away from a handle (no `fp_handle` in `plain_step`) | 402 verified, 1 error: `lemma_plain_node` (rc.rs) fails |
+| `brd` | B1rc | a call with a result can give a handle a new value (no `no_cell_mut` in `plain_node_ok`) | 402 verified, 1 error: `lemma_plain_node` (rc.rs) fails |
+| `bre` | B1rc | after a borrow through a handle, the reference needs no group of the handle (`rc_node_ok`) | 401 verified, 2 errors: `example_rc_rejected` (rc_examples.rs) and `lemma_rc_along` (rc.rs) fail |
+| `brf` | B1rc | the group of the handle in a witness can be its root group (no `q.len() > 0` in `wit`) | 402 verified, 1 error: `lemma_plain_node` (rc.rs) fails |
+| `brg` | B1rc | `adopt` makes an object of an allocation that a local holds | 402 verified, 1 error: `lemma_adopt` (rc.rs) fails |
 
 ## Scope and limitations
 

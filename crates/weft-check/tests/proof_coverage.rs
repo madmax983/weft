@@ -27,8 +27,9 @@ use weft_sema::Options;
 /// the mirror does not follow and a choice of borrows of a result brought
 /// in 29 more (`docs/plan/core-ir.md` 6). Loops over the elements of a
 /// buffer (an iterator is a borrow of the elements, and an element is a
-/// copy of the iterator) brought in 25 more.
-const BORROWING_BODIES: usize = 4667;
+/// copy of the iterator) brought in 25 more. Borrows through an `Rc`
+/// handle (B1rc, `proofs/borrowing/src/rc.rs`) brought in 29 more.
+const BORROWING_BODIES: usize = 4696;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -59,11 +60,12 @@ const EFFECTS_BY_MODEL: usize = 211;
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4429;
+/// Borrows through an `Rc` handle brought in 28 more.
+const PROVED_BODIES: usize = 4457;
 
 /// The functions of the corpus with the two proofs of each body, at the
-/// last count.
-const PROVED_FUNCTIONS: usize = 2125;
+/// last count. Borrows through an `Rc` handle brought in 19 more.
+const PROVED_FUNCTIONS: usize = 2144;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -487,5 +489,37 @@ fn a_loop_over_the_elements_of_a_buffer_gets_the_proofs() {
                 if r.contains("a use of an invalid reference")
         ),
         "`grow`: {p:?}"
+    );
+}
+
+/// A borrow through an `Rc` handle (B1rc, `proofs/borrowing/src/rc.rs`)
+/// gets the proofs: the mirror borrows from the group root of the object
+/// type, and `rc_ok` checks the side table of the handles. A change of
+/// the object through the handle after the borrow is a W0301 error, and
+/// the mirror rejects it too.
+#[test]
+fn a_borrow_through_an_rc_handle_gets_the_proofs() {
+    let src = "struct Node { value: u64, tags: Vec<u64> }\n\
+        fn keep(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        a.value = 3\n\
+        print(first)\n\
+        }\n\
+        fn clear(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        a.tags.clear()\n\
+        print(first)   //~ W0301\n\
+        }\n\
+        fn main() { }\n";
+    let p = fn_proof(src, "keep");
+    assert!(p.proved(), "`keep` has no proof: {:?}", p.first_unproved());
+    let p = fn_proof(src, "clear");
+    assert!(
+        matches!(
+            &p.bodies[0].borrowing,
+            Err(weft_check::proof::Unproved::Rejected(r))
+                if r.contains("a use of an invalid reference")
+        ),
+        "`clear`: {p:?}"
     );
 }

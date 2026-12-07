@@ -1,5 +1,5 @@
 # DESC: B2: `clos_survivors` keeps every closure value (no kill through captures).
-# EXPECT: 343 verified, 4 errors
+# EXPECT: 399 verified, 4 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/model.rs",

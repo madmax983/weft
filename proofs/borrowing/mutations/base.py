@@ -1,5 +1,5 @@
 # DESC: Base: `strict_child` holds only for grandchild groups.
-# EXPECT: 336 verified, 11 errors
+# EXPECT: 390 verified, 13 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/model.rs",

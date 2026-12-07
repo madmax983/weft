@@ -23,6 +23,7 @@ use weft_datalog::{evaluate, EvalOptions};
 use weft_facts::{FnFacts, NodeId, VarId};
 use weft_sema::Options;
 use weft_verified::ir_embed::{accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
+use weft_verified::ir_rc::{rc_ok, EmbedRc};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph, Refinement};
 
 /// `invalidated_at` of the spec on facts `f`.
@@ -486,6 +487,9 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // Wildcard places: the bodies in the fragment with a wildcard group,
     // and the dropped invalidations by overlap (made, caught).
     let (mut wild, mut overlaps) = (0usize, (0usize, 0usize));
+    // B1rc: (mirrors with a borrow through an `Rc` handle, mirrors that pass
+    // `rc_ok`), and the tables with no handle named (made, caught).
+    let (mut rcs, mut rc_cut) = ((0usize, 0usize), (0usize, 0usize));
     for path in paths {
         if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
             continue;
@@ -549,6 +553,20 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                 with_refs += usize::from(!m.groups.is_empty());
                 multi += usize::from(m.groups.iter().any(|g| g.len() > 1));
                 wild += usize::from(m.groups.iter().flatten().any(|g| g.wild));
+                // B1rc: each mirror with a borrow through an `Rc` handle passes
+                // `rc_ok`. With no handle named for its nodes, the borrow names
+                // a group root, and `rc_ok` must reject it.
+                if one.rc.through.iter().any(Option::is_some) {
+                    rcs.0 += 1;
+                    rcs.1 += usize::from(rc_ok(m, &one.rc));
+                    let cut = EmbedRc {
+                        root: one.rc.root.clone(),
+                        handle: one.rc.handle.clone(),
+                        through: vec![None; one.rc.through.len()],
+                    };
+                    rc_cut.0 += 1;
+                    rc_cut.1 += usize::from(!rc_ok(m, &cut));
+                }
                 with_ends += usize::from(
                     m.nodes
                         .iter()
@@ -652,6 +670,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         bodies.1, bodies.0
     );
     eprintln!(
+        "B1rc: {} bodies with a borrow through a handle, {} pass `rc_ok`; mutations caught: {} \
+         of {} tables with no handle named",
+        rcs.0, rcs.1, rc_cut.1, rc_cut.0
+    );
+    eprintln!(
         "B1+: {} bodies with a free, {} with a free of a borrowed root",
         frees.0, frees.1
     );
@@ -693,7 +716,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5002, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5039, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -713,6 +736,19 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a dropped invalidation by overlap that the check does not see"
     );
     assert!(wild >= 37, "only {wild} bodies with a wildcard group");
+    assert_eq!(
+        rcs.0, rcs.1,
+        "a mirror with a borrow through a handle fails `rc_ok`"
+    );
+    assert_eq!(
+        rc_cut.0, rc_cut.1,
+        "a borrow of a group root that `rc_ok` does not see"
+    );
+    assert!(
+        rcs.0 >= 37,
+        "only {} bodies with a borrow through a handle",
+        rcs.0
+    );
     assert!(overlaps.0 >= 3, "too few invalidations by overlap");
     assert_eq!(
         dropped.0, dropped.1,
@@ -762,13 +798,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2678, "only {inside} components in the fragment");
+    assert!(inside >= 2706, "only {inside} components in the fragment");
     assert!(
-        islands >= 2306,
+        islands >= 2315,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2456,
+        with_refs >= 2493,
         "only {with_refs} components with references"
     );
 }

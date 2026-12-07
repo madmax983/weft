@@ -1,5 +1,5 @@
 # DESC: B1m: a call kills a reference only if a mutable argument kills each of its possible groups (`killed_m`).
-# EXPECT: 343 verified, 4 errors
+# EXPECT: 397 verified, 6 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/multi.rs",

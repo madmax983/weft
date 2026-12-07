@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 47 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1429 verified, 0 errors
+check-copies: 50 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1498 verified, 0 errors
 ```
 
 The count is from track P, the fact copies (2026-12-06). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. Track P, the borrows through `Rc` handles (B1rc), adds `ir_rc` (13), the borrowing model file `rc` (46) and `rc_link` (10), to 1498. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -92,6 +92,9 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `copies_link` | 7 | L-copies: `thm_copies_w0301_all` and `thm_copies_w0301_pruned` (no W0301 error of the spec on the rows of the checker), `thm_copies_effects_pruned` (no `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or `live_across_multi` on the copy of the rows), `lemma_island_mapped`, with the vacuity guards `ex_copies_not_vacuous` and `ex_flow_copy_not_vacuous` |
 | `search_link` | 6 | L-search: `thm_search_decides`, `thm_search_accepts` (a reference with no hit has no W0301 error of the spec on the rows), `thm_search_is_the_facts_relation` (the hits are `spec_f_error` of the facts of the mirror theorems), `thm_search_agrees_all` and `thm_search_agrees_pruned` (where the certificate checks pass, the checker has no hit), with the vacuity guard `ex_search_not_vacuous` |
 | `embed_link` | in the total | L2-IR: the B1 CFG of a mirror that passes `embed_errors`; the hypotheses of L2-multi as lemmas (each variable has a set of groups) |
+| `ir_rc` | 13 | Included from `crates/weft-verified/src/` (track P, B1rc: the side table `EmbedRc` of the borrows through `Rc` handles and its check `rc_ok`; `weft_check::proof` calls it) |
+| `rc` | 46 | Included from `proofs/borrowing/src/` (B1rc: shared `rc` objects that handles own) |
+| `rc_link` | 10 | L2-rc: `thm_ir_rc_no_ub` and `thm_ir_rc_no_ub_checked` (borrows through `Rc` handles) |
 
 The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
@@ -614,6 +617,39 @@ no `gen` fact in the body or no use there.
 Not validated: the instructions of the mirror against the IR (no IR semantics), the
 facts against the IR (`facts_ok`, a hypothesis). The search of the checker is verified
 code with the relation of the spec as its postcondition (L-search). The effects mirror has a validation of its own (L4-glue).
+
+## L2-rc. Borrows through `Rc` handles (`src/rc_link.rs`)
+
+Track P, B1rc. A mirror can borrow through an `Rc` handle: the node is a
+`BorrowPath` of the group root of the object type, and the reference has a group
+of the handle below its root (`h.*`). The side table `ir_rc::EmbedRc` names the
+group roots, the handles (with the group root of the object type) and the nodes
+that borrow through a handle. The verified check `ir_rc::rc_ok` gives
+`spec_rc_ok`: a handle is not a group root; a borrow through `h` is a
+`BorrowPath` of the group root of `h` into a reference with a group of `h` with a
+path that is not empty; each other node names no group root, and a call with a
+result has no mutable argument with the root group of a handle.
+`weft_check::proof` runs `rc_ok` after `accepts`. A body that fails it is
+outside the proofs, with the reason "a borrow through an `Rc` handle that B1rc
+does not cover".
+
+| Definition or theorem | Statement |
+| --- | --- |
+| `rc_rr`, `rc_hg`, `embed_rb` | The group roots, the map of each handle to its group root, and the handle of each node of `embed(b)`, from the table. |
+| `lemma_rc_params` | The table gives the parameters of B1rc (`params_ok`): the roots and the handles are locals below `nl`, and no handle is a root. |
+| `lemma_rc_cfg_ok` | If `spec_rc_ok` holds, `rc_cfg_ok` holds on `embed(b)` for each annotation whose sets for each reference are the group sets of the mirror (`ann_groups`). |
+| `thm_ir_rc_no_ub` | If the mirror passes `embed_errors` and its facts pass the W0301 check, no run of `embed(b)` with shared objects (`is_rc_trace` of B1rc) has UB. The proof uses the annotation of the fixpoint of the checker facts (`multi_link::thm_lfp_annotation_checks_m`) and `cfg_soundness_rc`. |
+| `thm_ir_rc_no_ub_checked` | The same with `accepts` in place of the W0301 check on the facts. |
+
+The vacuity guards of B1rc are in `proofs/borrowing/src/rc_examples.rs`: a run
+that `rc_cfg_ok` accepts, a run with a `gc` step that it rejects and that has UB,
+and an accepted run with `adopt` and `init` steps.
+
+Not modeled: a move of a handle keeps its hold in the model (the hold of the
+object goes with the local, not with the value). A change of a handle needs a
+mutable call argument at the root group of the handle or a `Free` of the handle
+(`fp_handle`), and the check rejects a call with a result that can give a handle
+a new value.
 
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 
@@ -1297,8 +1333,8 @@ check it), and the glue that puts the hits into `Violations` (one line for each 
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 217 mutations make
-`verify.sh` fail. For 102 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 222 mutations make
+`verify.sh` fail. For 107 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1531,6 +1567,11 @@ that postcondition.
 | nv2 | B2+: the validator does not check that the captures of a `JoinClo` value are the captures of its parts (`spec_kinds_ok`, `kinds_ok`; spec and exec). | yes | `embed_link.rs` |
 | nv3 | B2+: `cuses` says that a `JoinClo` uses no closure value. | yes | `multi_link.rs`, `embed_link.rs` |
 | nv4 | B2+: the validator says that a `JoinClo` reads no variable (`spec_uses`, `used`; spec and exec). | yes | `embed_link.rs` |
+| rc1 | B1rc: a borrow through a handle needs a group of the handle, but its path can be empty (`spec_has_handle`, `has_handle`; spec and exec). | yes | `rc_link.rs` |
+| rc2 | B1rc: only a group that is not a wildcard group is the root group of a handle (`spec_cell`, `is_cell`; spec and exec). | yes | `rc_link.rs` |
+| rc3 | B1rc: a node that is not a borrow through a handle can free a group root (`spec_plain`, `plain`; spec and exec). | yes | `rc_link.rs` |
+| rc4 | B1rc: a handle can be a group root (`spec_rc_ok`, `rc_ok`; spec and exec). | yes | `rc_link.rs` |
+| rc5 | B1rc: a borrow through a handle can borrow from any local (no `x == spec_hroot(rc, h)`; spec and exec). | yes | `rc_link.rs` |
 
 ## What stays only tested
 
