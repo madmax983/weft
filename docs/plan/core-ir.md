@@ -13796,7 +13796,7 @@ validation: 5036 mirrors (was 5002). `tests/embed.rs`: 2703 of 3064 components a
 5036 of 5399 bodies in the fragment (was 2678 and 5002); each mirror with a borrow
 through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
 named in the table (34 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
-(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 403, link 1502, weft-verified 773.
+(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 403, link 1587, weft-verified 850.
 
 A move of a handle. B1rc changes the hold of a handle only at a `Free` of the
 handle (its `Dead`) and at a call with a mutable argument at the root group of the
