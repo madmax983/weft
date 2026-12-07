@@ -660,3 +660,4 @@ fn as_result() {
         assert_eq!(bad[0].evidence, ["x"]);
     }
 }
+
