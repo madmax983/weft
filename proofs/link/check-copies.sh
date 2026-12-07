@@ -46,6 +46,8 @@ EXPECTED=(
     ../../../crates/weft-verified/src/ids.rs
     ../../../crates/weft-verified/src/tables.rs
     ../../../crates/weft-verified/src/verdict.rs
+    ../../../crates/weft-verified/src/sig_rules.rs
+    ../../../crates/weft-verified/src/task_modes.rs
     ../../borrowing/src/model.rs
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs
