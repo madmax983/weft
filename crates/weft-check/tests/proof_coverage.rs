@@ -32,7 +32,7 @@ use weft_sema::Options;
 /// an `Rc` handle (B1rc, `proofs/borrowing/src/rc.rs`) brought in more; a
 /// body that moves a handle that it borrows through is outside (B1rc has no
 /// move of a handle).
-const BORROWING_BODIES: usize = 4690;
+const BORROWING_BODIES: usize = 4718;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -68,11 +68,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more.
-const PROVED_BODIES: usize = 4467;
+const PROVED_BODIES: usize = 4495;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2157;
+const PROVED_FUNCTIONS: usize = 2176;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

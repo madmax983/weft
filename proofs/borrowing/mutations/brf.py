@@ -1,5 +1,5 @@
 # DESC: B1rc: the group of the handle in a witness can be its root group (no `q.len() > 0` in `wit`).
-# EXPECT: 402 verified, 1 error
+# EXPECT: 412 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/rc.rs",
