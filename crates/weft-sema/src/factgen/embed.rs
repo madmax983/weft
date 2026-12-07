@@ -117,6 +117,15 @@
 //! - a result with more groups and a root that the body starts is a choice
 //!   of borrows (`branch_borrows`).
 //!
+//! Loads (`docs/plan/core-ir.md` 6, "Loads as built"): a copy through a
+//! reference (`copy (*r).V.0`, `copy (*r)[i]`, `copy (*x.f).g`) is a
+//! `Load` from the variable of `r` (`load_binding`). The held reference is
+//! a variable that the checker uses at the node and whose groups the
+//! destination covers (the value of the referent, or a version of the
+//! slot). If the node uses no other reference, the slot holds a value of
+//! the caller, and a new parameter is the held reference (`More::Load`,
+//! `fresh_results`).
+//!
 //! Loops over the elements of a buffer (`docs/plan/core-ir.md` 6, "Loops
 //! over the elements of a buffer as built"):
 //!
@@ -578,6 +587,11 @@ enum More {
     /// A borrow through the `Rc` handle with this root (B1rc): the
     /// instruction is a `BorrowPath` of the group root of the object type.
     Rc(usize),
+    /// A load (`copy (*r).p`) with the source `src`, of a slot that no
+    /// variable that the node uses holds: a value of the caller. The
+    /// instruction is a `Nop` until `one_body` gives the load a new
+    /// parameter as the held reference (`fresh_results`).
+    Load(usize),
 }
 
 /// The variables of a mirror and what the glue knows of each one.
@@ -844,9 +858,98 @@ fn statement_binding(
                 _ => return Err("a binding that is not in the fragment"),
             }
         }
+        // A copy through a reference (`copy (*r).V.0`, `copy (*r)[i]`): a
+        // load of a reference that the referent holds (`load_binding`).
+        Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) => {
+            return load_binding(p, c, (body, s), &dsts, view);
+        }
         _ => return Err("a binding that is not in the fragment"),
     };
     out.map(Some).ok_or("no version fits the binding")
+}
+
+/// The binding of a copy `dst = copy q` through a reference (`q` is
+/// `(*r).p` or `x.f.(*r).p`): a `Load` from the reference `r`.
+///
+/// - The source is the variable of `r`: the used version of the local, or
+///   the variable of the part `x.f` (`part_srcs`). `r` has no dereference,
+///   and the first dereference of `q` is through a reference. The steps
+///   after it are fields, payloads, elements and `Box` targets: the slot
+///   is in the referent, or in an allocation that the referent owns.
+/// - The held reference is a variable that the checker uses at the node
+///   and whose groups a group of the destination covers (the rule of a
+///   copy): the value of the referent, or a version of the slot.
+/// - If the node uses no other reference, the slot holds a value of the
+///   caller (a heap slot behind a parameter with no store in the body). A
+///   new parameter with the groups of the destination is the held
+///   reference (`More::Load`, `fresh_results`).
+///
+/// A `ByRef` capture `(*env.k).p` is the place `x.p` of the maker
+/// (`through_captures`): a copy of a part, as in `statement_binding`.
+fn load_binding(
+    p: &weft_ir::Program,
+    c: &Component,
+    (body, q): (BodyId, &Place),
+    dsts: &[usize],
+    view: &VarView<'_>,
+) -> Result<Option<Bound>, Out> {
+    const OUT: Out = "a load that is not in the fragment";
+    let f = &c.facts;
+    let (qb, q) = through_captures(p, body, q);
+    let Some(at) = q.proj.iter().position(|x| matches!(x, Proj::Deref(_))) else {
+        let srcs = (view.part_srcs)(qb, &q);
+        return from_source(f, &srcs, &[], dsts, view)
+            .map(Some)
+            .ok_or("no version fits the binding");
+    };
+    let (pre, post) = q.proj.split_at(at);
+    let Some((Proj::Deref(DerefKind::Ref), rest)) = post.split_first() else {
+        return Err(OUT);
+    };
+    if proj_kinds(rest).is_none() {
+        return Err(OUT);
+    }
+    let srcs = if pre.is_empty() {
+        (view.used)(own(p, qb, q.local))
+    } else {
+        (view.part_srcs)(
+            qb,
+            &Place {
+                local: q.local,
+                proj: pre.to_vec(),
+            },
+        )
+    };
+    let srcs: Vec<usize> = srcs
+        .into_iter()
+        .filter(|&i| !(view.clo)(i) && (view.group)(i).is_some_and(|g| !g.is_empty()))
+        .collect();
+    let [src] = srcs.as_slice() else {
+        return Err("a load through a reference that is not one variable");
+    };
+    let src = *src;
+    let others: Vec<usize> = view
+        .all_used
+        .iter()
+        .copied()
+        .filter(|&i| i != src && !(view.clo)(i))
+        .collect();
+    for &h in &others {
+        if let Some((dst, EmbedInstr::Copy { src: held, .. }, More::No)) =
+            from_source(f, &[h], &[], dsts, view)
+        {
+            return Ok(Some((dst, EmbedInstr::Load { dst, src, held }, More::No)));
+        }
+    }
+    if !others.is_empty() {
+        return Err("a load of a slot that no used variable holds");
+    }
+    let dst = dsts
+        .iter()
+        .copied()
+        .find(|&d| (view.group)(d).is_some_and(|g| !g.is_empty()))
+        .ok_or("no version fits the binding")?;
+    Ok(Some((dst, EmbedInstr::Nop, More::Load(src))))
 }
 
 /// True if the mirror does not follow the value of local `o`: no variable
@@ -1999,6 +2102,9 @@ fn one_body(
     // The nodes of `fresh` that copy a local that the mirror does not
     // follow (`untracked`): only a new parameter can stand for it.
     let mut untracked: Vec<usize> = Vec::new();
+    // The nodes of `untracked` that load a value of the caller, each with
+    // the source of the load.
+    let mut loads: Vec<(usize, usize)> = Vec::new();
     for (n, &global) in nodes.iter().enumerate() {
         let mut extra_uses: Vec<usize> = Vec::new();
         // A use of two versions of one local: a join of the paths that give
@@ -2229,6 +2335,13 @@ fn one_body(
             Some((dst, instr, More::Rc(h))) => {
                 rc_borrows.push((n, h));
                 Some((dst, instr))
+            // A load of a value of the caller: a new parameter is the held
+            // reference (`fresh_results`).
+            Some((dst, _, More::Load(src))) => {
+                fresh.push(n);
+                untracked.push(n);
+                loads.push((n, src));
+                Some((dst, EmbedInstr::Ret { dst, call: n }))
             }
             b => b.map(|(dst, instr, _)| (dst, instr)),
         };
@@ -2543,7 +2656,7 @@ fn one_body(
         &mut groups,
         &mut clos,
         &mut params,
-        (&fresh, &untracked),
+        (&fresh, &untracked, &loads),
     )?;
     if groups.len() > first_new {
         temp_gens(&mut out, &groups, &clos, first_new);
@@ -2684,7 +2797,7 @@ fn fresh_results(
     groups: &mut Vec<Vec<EmbedGroup>>,
     clos: &mut Vec<VarKind>,
     params: &mut Vec<usize>,
-    (fresh, copies): (&[usize], &[usize]),
+    (fresh, copies, loads): (&[usize], &[usize], &[(usize, usize)]),
 ) -> Result<Vec<Probe>, Out> {
     let mut probe = Vec::new();
     let mut alts = Vec::new();
@@ -2739,7 +2852,10 @@ fn fresh_results(
                 if let Some(d) = out.get_mut(r) {
                     d.uses.push(t);
                 }
-                EmbedInstr::Copy { dst, src: t }
+                match loads.iter().find(|&&(m, _)| m == call) {
+                    Some(&(_, src)) => EmbedInstr::Load { dst, src, held: t },
+                    None => EmbedInstr::Copy { dst, src: t },
+                }
             }
             [] => return Err("no group"),
         };
@@ -2788,7 +2904,8 @@ const fn binds(i: &EmbedInstr, v: usize) -> bool {
         | EmbedInstr::Copy { dst, .. }
         | EmbedInstr::Ret { dst, .. }
         | EmbedInstr::CopyClo { dst, .. }
-        | EmbedInstr::JoinClo { dst, .. } => dst == v,
+        | EmbedInstr::JoinClo { dst, .. }
+        | EmbedInstr::Load { dst, .. } => dst == v,
         EmbedInstr::MkClosure { clo, .. } => clo == v,
         _ => false,
     }

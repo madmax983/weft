@@ -12754,6 +12754,59 @@ Corpus after this step: "no version fits the binding" 6, 327 bodies rejected (wa
 the proved counts do not change. `tests/embed.rs`: 2633 of 3048 components, 4949 of 5375
 bodies, 487 bodies with a closure value.
 
+Loads as built (track P, 2026-12-07). "A binding that is not in the fragment" kept 41
+bodies with a copy through a reference out of the borrowing certificate (`copy (*r).V.0`,
+`copy (*r)[i]`, `copy (*x.f).g`: a reference that a referent holds). The model has no
+instruction that reads a stored reference, so the model, the link, the verified check and
+the glue change:
+
+- **Borrowing model.** A new instruction `Load { dst, src, held }`: a read through `src`
+  (a dangling `src` is UB), then a copy of `held` into `dst`. The heap of the model holds
+  no references, so the variable `held` stands for the reference in the slot. The checker
+  needs `src` valid and gives `dst` the group of `held`, or removes `dst` if `held` is not
+  valid. B1m does the same with the sets. B4+ counts the load as an access of the group of
+  `src`. `lemma_preserve`, `progress`, `lemma_sel_post`, `lemma_step_orgs`,
+  `lemma_filt_instr`, `lemma_filt_step` and `lemma_clean_step` have the new case. Vacuity
+  guards in `load_examples.rs` (an accepted load, a load through a killed reference, a
+  read through a load of a killed held reference, a UB run of each rejected program, and a
+  run that meets each hypothesis of `soundness_from_start`).
+- **Link.** `binds` and `uses` (the load uses `src` and `held`), `instr_groups_ok_m` (the
+  sets of `held` are in the sets of `dst`) and `embed_instr`.
+- **`ir_embed`.** `EmbedInstr::Load { dst, src, held }`: `spec_uses` (and `used`) has `src`
+  and `held`, `spec_group_ok` (and `group_ok`) is the copy rule from `held`, and
+  `spec_kinds_ok` needs three references. `refines` and `ir_rest` compare the facts of the
+  mirror node with the facts of the checker, as for each instruction: the node uses `src`
+  and `held` in the facts of the mirror, so the checker facts must have no W0301 there.
+- **Glue (`load_binding`).** The source is the variable of `r` (the used version of the
+  local, or the variable of the part `x.f`). The first dereference of the place must be
+  through a reference, and the steps after it are fields, payloads, elements and `Box`
+  targets. The held reference is a variable that the checker uses at the node and whose
+  groups the destination covers: the value of the referent (`p = &o; copy (*p).Some.0`
+  holds a reference of the value of `o`) or a version of a heap slot. If the node uses no
+  other reference, the slot holds a value of the caller (`rs[0]` of `rs: &Vec<&T>` with no
+  store in the body): a new parameter with the groups of the destination is the held
+  reference (`More::Load`, `fresh_results`). The check then needs the new parameter valid
+  from the entry to the load, as for "a copy that the mirror does not follow". The model
+  does not prove that `held` is the value in the slot: that is the trust in the glue, as
+  for each other instruction.
+
+Mutations: `bl1` to `bl4` (borrowing), `ld1` to `ld4` (link); all caught. `tests/embed.rs`
+has two mutations of the loads of the corpus (a dropped use of the held reference, a held
+reference whose groups the destination does not cover): 25 of 25 and 25 of 25 caught; the
+new test `a_load_through_a_reference_is_in_the_fragment`. Verus: borrowing 357 (was 347);
+link 1429 and `weft-verified` 760 (no new function: new cases only).
+
+Corpus (after the merge of the loops over the elements of a buffer and of stage F16):
+borrowing 4690 of 5634 bodies (was 4667), both certificates 4467 (was 4444) and 2157 of 3174
+functions (was 2137); effects 5186 (no change); 0 disagreements. Of the 41 bodies, 23 are proved, 8 are
+rejected by the mirror as the checker rejects them (W0301), 3 go to "a change of a part
+above a reference into another part", 4 are "a load of a slot that no used variable holds"
+(a node that uses other references, none of which fits the destination) and 3 are "a load
+that is not in the fragment" (a load through an `Rc` handle: `copy (*h).0` with
+`h: Rc<T>`, the bucket of the borrows through an `Rc`). "A binding that is not in the
+fragment" goes from 53 to 12 bodies (aggregates with two operands that hold references,
+and a function item).
+
 Glue validation as built (track P, 2026-12-05). The glue `weft_sema::factgen::embed`
 builds the borrowing mirror of each body from the IR and from the facts. Before this
 stage, only tests (`crates/weft-check/tests/embed.rs`, with mutation counts) showed

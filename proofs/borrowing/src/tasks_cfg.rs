@@ -72,6 +72,7 @@ pub open spec fn acc_group(ss: SState, i: Instr, h: Group) -> bool {
     match i {
         Instr::Child { src, .. } => h == ss.vars[src],
         Instr::Read { src, .. } => h == ss.vars[src],
+        Instr::Load { src, .. } => h == ss.vars[src],
         Instr::Write { src, .. } => h == ss.vars[src],
         Instr::BorrowPath { x, path, .. } => h == (Group { root: x, path }),
         Instr::Call { args, .. } => exists|k: int|
@@ -441,6 +442,10 @@ pub proof fn lemma_filt_instr(b: SState, i: Instr, w: spec_fn(Group) -> bool)
             assert(acc_group(b, i, b.vars[src]));
             lemma_filt_var(b, w, src);
         },
+        Instr::Load { src, .. } => {
+            assert(acc_group(b, i, b.vars[src]));
+            lemma_filt_var(b, w, src);
+        },
         Instr::Write { src, .. } => {
             assert(acc_group(b, i, b.vars[src]));
             lemma_filt_var(b, w, src);
@@ -558,6 +563,25 @@ pub proof fn lemma_filt_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) -
                     assert(b.vars.contains_key(src));
                     assert(pb.vars[dst] == b.vars[src]);
                     lemma_filt_var(b, w, src);
+                }
+            },
+            Instr::Load { dst, held, .. } => {
+                if v != dst {
+                    if b.vars.contains_key(held) {
+                        assert(pb.vars == b.vars.insert(dst, b.vars[held]));
+                    } else {
+                        assert(pb.vars == b.vars.remove(dst));
+                    }
+                    lemma_filt_var(b, w, v);
+                    if fb.vars.contains_key(held) {
+                        assert(pf.vars == fb.vars.insert(dst, fb.vars[held]));
+                    } else {
+                        assert(pf.vars == fb.vars.remove(dst));
+                    }
+                } else {
+                    assert(b.vars.contains_key(held));
+                    assert(pb.vars[dst] == b.vars[held]);
+                    lemma_filt_var(b, w, held);
                 }
             },
             Instr::Read { .. } => {
@@ -750,6 +774,17 @@ pub proof fn lemma_clean_step(a: SState, b: SState, i: Instr, w: spec_fn(Group) 
                         assert(b.vars.contains_key(src));
                     } else if b.vars.contains_key(src) {
                         assert(pb.vars == b.vars.insert(dst, b.vars[src]));
+                        assert(b.vars.contains_key(v));
+                    } else {
+                        assert(pb.vars == b.vars.remove(dst));
+                        assert(b.vars.contains_key(v));
+                    }
+                },
+                Instr::Load { dst, held, .. } => {
+                    if v == dst {
+                        assert(b.vars.contains_key(held));
+                    } else if b.vars.contains_key(held) {
+                        assert(pb.vars == b.vars.insert(dst, b.vars[held]));
                         assert(b.vars.contains_key(v));
                     } else {
                         assert(pb.vars == b.vars.remove(dst));

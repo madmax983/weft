@@ -905,6 +905,19 @@ pub proof fn lemma_preserve(s: DState, ss: SState, i: Instr, s2: DState)
             }
             lemma_clos_transfer(s, ss, s2);
         },
+        // A load changes the variables as a copy of `held`: the read through
+        // `src` changes nothing.
+        Instr::Load { dst, held, .. } => {
+            lemma_wf_transfer(s, s2);
+            assert forall|v: Var| #[trigger] ss2.vars.contains_key(v) implies ref_ok(s2, ss2.vars[v], v) by {
+                if v == dst {
+                    lemma_ref_ok_transfer(s, s2, ss.vars[held], held, dst);
+                } else {
+                    lemma_ref_ok_transfer(s, s2, ss.vars[v], v, v);
+                }
+            }
+            lemma_clos_transfer(s, ss, s2);
+        },
         Instr::Read { .. } => {},
         Instr::Write { src, field, val } => {
             let a = s.vars[src].addr;

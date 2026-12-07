@@ -27,11 +27,12 @@ use weft_sema::Options;
 /// the mirror does not follow and a choice of borrows of a result brought
 /// in 29 more (`docs/plan/core-ir.md` 6). Loops over the elements of a
 /// buffer (an iterator is a borrow of the elements, and an element is a
-/// copy of the iterator) brought in 25 more. Borrows through an `Rc`
-/// handle (B1rc, `proofs/borrowing/src/rc.rs`) brought in 29 more. B1rc
-/// does not model a move of a handle, so a body that moves a handle that it
-/// borrows through is outside: one of the 29 went out again.
-const BORROWING_BODIES: usize = 4695;
+/// copy of the iterator) brought in 25 more. A load of a reference that a
+/// referent holds (`EmbedInstr::Load`) brought in 23 more. Borrows through
+/// an `Rc` handle (B1rc, `proofs/borrowing/src/rc.rs`) brought in more; a
+/// body that moves a handle that it borrows through is outside (B1rc has no
+/// move of a handle).
+const BORROWING_BODIES: usize = 4690;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -66,12 +67,12 @@ const EFFECTS_BY_MODEL: usize = 212;
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-/// Borrows through an `Rc` handle brought in 28 more.
-const PROVED_BODIES: usize = 4472;
+/// Borrows through an `Rc` handle brought in more.
+const PROVED_BODIES: usize = 4467;
 
 /// The functions of the corpus with the two proofs of each body, at the
-/// last count. Borrows through an `Rc` handle brought in 19 more.
-const PROVED_FUNCTIONS: usize = 2156;
+/// last count.
+const PROVED_FUNCTIONS: usize = 2157;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

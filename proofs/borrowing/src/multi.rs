@@ -277,6 +277,7 @@ pub open spec fn instr_ok_m(ms: MState, i: Instr) -> bool {
         },
         Instr::BorrowPath { x, .. } => ms.locals.contains(x),
         Instr::JoinClo { .. } => true,
+        Instr::Load { src, .. } => ms.vars.contains_key(src),
     }
 }
 
@@ -291,6 +292,14 @@ pub open spec fn post_m(ms: MState, i: Instr) -> MState {
         Instr::Copy { dst, src } => MState {
             vars: if ms.vars.contains_key(src) {
                 ms.vars.insert(dst, ms.vars[src])
+            } else {
+                ms.vars.remove(dst)
+            },
+            ..ms
+        },
+        Instr::Load { dst, held, .. } => MState {
+            vars: if ms.vars.contains_key(held) {
+                ms.vars.insert(dst, ms.vars[held])
             } else {
                 ms.vars.remove(dst)
             },
@@ -713,6 +722,17 @@ pub proof fn lemma_sel_post(ss: SState, ms: MState, i: Instr)
                     assert(ms.vars.contains_key(v));
                 } else {
                     assert(ms.vars.contains_key(src));
+                }
+            }
+        },
+        Instr::Load { dst, held, .. } => {
+            assert forall|v: Var| #[trigger] pm.vars.contains_key(v) implies p.vars.contains_key(v) && pm.vars[v].contains(
+                p.vars[v],
+            ) by {
+                if v != dst {
+                    assert(ms.vars.contains_key(v));
+                } else {
+                    assert(ms.vars.contains_key(held));
                 }
             }
         },

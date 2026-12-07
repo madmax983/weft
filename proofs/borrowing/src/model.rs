@@ -23,6 +23,10 @@
 //! A value that holds more closure values (a vector or a tuple of closures)
 //! is one closure value with the captured pointers of each (`JoinClo`).
 //!
+//! A load (`Load`) copies a reference that a referent holds: it reads
+//! through a reference, and a reference variable stands for the stored
+//! reference (the heap of the model holds no references).
+//!
 //! `soundness.rs` proves that checked programs never dereference a dangling
 //! pointer.
 
@@ -227,6 +231,15 @@ pub enum Instr {
     /// value of `cs`, one list after the other. A run of `cdst` can run any
     /// of them, so it passes all of these pointers.
     JoinClo { cdst: CVar, cs: Seq<CVar> },
+    /// `dst = *src.p`: a load of a reference that the referent of `src`
+    /// holds, at an inline place `p` of the referent or at a place that the
+    /// referent owns (`copy (*r).V.0`, `copy (*r)[i]`). The heap of this
+    /// model holds no references. So the reference variable `held` stands
+    /// for the reference in that slot (the variable of the slot or of the
+    /// value of the referent: `docs/ir.md` 6.6). The load reads through
+    /// `src`, so `src` must point to a live allocation. Then `dst` gets a
+    /// copy of `held`.
+    Load { dst: Var, src: Var, held: Var },
 }
 
 /// A perform of an effect that the handler `h` handles.
@@ -287,6 +300,7 @@ pub open spec fn ub(s: DState, i: Instr) -> bool {
         },
         Instr::BorrowPath { .. } => false,
         Instr::JoinClo { .. } => false,
+        Instr::Load { src, .. } => dangling(s, src),
     }
 }
 
@@ -521,6 +535,14 @@ pub open spec fn step(s: DState, i: Instr, s2: DState) -> bool {
                 labels(r) == path && res is Some && s2 == DState { vars: s.vars.insert(dst, ptr_to(s.heap, res->0)), ..s }
             },
         Instr::JoinClo { cdst, cs } => s2 == DState { clos: join_clos(s.clos, cdst, cs), ..s },
+        Instr::Load { dst, src, held } => !dangling(s, src) && s2 == DState {
+            vars: if s.vars.contains_key(held) {
+                s.vars.insert(dst, s.vars[held])
+            } else {
+                s.vars.remove(dst)
+            },
+            ..s
+        },
     }
 }
 
@@ -676,6 +698,7 @@ pub open spec fn instr_ok(ss: SState, i: Instr) -> bool {
         },
         Instr::BorrowPath { x, .. } => ss.locals.contains(x),
         Instr::JoinClo { .. } => true,
+        Instr::Load { src, .. } => ss.vars.contains_key(src),
     }
 }
 
@@ -723,6 +746,14 @@ pub open spec fn post(ss: SState, i: Instr) -> SState {
         Instr::CallClo { args, clos, ret } => post_call(ss, hcall_groups(ss, args, clos), ret),
         Instr::BorrowPath { dst, x, path } => SState { vars: ss.vars.insert(dst, Group { root: x, path }), ..ss },
         Instr::JoinClo { cdst, cs } => SState { clos: join_clos(ss.clos, cdst, cs), ..ss },
+        Instr::Load { dst, held, .. } => SState {
+            vars: if ss.vars.contains_key(held) {
+                ss.vars.insert(dst, ss.vars[held])
+            } else {
+                ss.vars.remove(dst)
+            },
+            ..ss
+        },
     }
 }
 

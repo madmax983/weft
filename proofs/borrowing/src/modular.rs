@@ -158,6 +158,7 @@ pub open spec fn post_org(o: Org, i: Instr) -> Org {
         Instr::Borrow { dst, x } => set_org(o, dst, borrow_org(o, x)),
         Instr::Child { dst, src, .. } => set_org(o, dst, org_of(o, src)),
         Instr::Copy { dst, src } => set_org(o, dst, org_of(o, src)),
+        Instr::Load { dst, held, .. } => set_org(o, dst, org_of(o, held)),
         Instr::Read { .. } => o,
         Instr::Write { .. } => o,
         Instr::Call { args, ret } => match ret {
@@ -954,6 +955,7 @@ pub proof fn lemma_step_frame(s0: DState, ps: Seq<(Ptr, bool)>, s: DState, ss: S
         Instr::Borrow { .. } => {},
         Instr::Child { .. } => {},
         Instr::Copy { .. } => {},
+        Instr::Load { .. } => {},
         Instr::Read { .. } => {},
         Instr::MkClosure { .. } => {},
         Instr::CopyClo { .. } => {},
@@ -1489,6 +1491,26 @@ pub proof fn lemma_step_orgs(s: DState, ss: SState, ps: Seq<(Ptr, bool)>, o: Org
                 if v == dst {
                     assert(o.vars.contains_key(src) && o2.vars[v] == o.vars[src]);
                     assert(org_ptr_ok(s, ps, Some(o.vars[src]), s.vars[src]));
+                } else {
+                    assert(org_ptr_ok(s, ps, Some(o.vars[v]), s.vars[v]));
+                }
+            }
+            assert forall|c: CVar| #[trigger] o2.clos.contains_key(c) implies s2.clos.contains_key(c) && org_ptrs_ok(
+                s2, ps, o2.clos[c], s2.clos[c]) by {
+                assert(po.clos.contains_key(c));
+                assert(org_ptrs_ok(s, ps, o.clos[c], s.clos[c]));
+                assert forall|j: int| 0 <= j < o2.clos[c].len() implies #[trigger] org_ptr_ok(s2, ps, o2.clos[c][j], s2.clos[c][j].0) by {
+                    assert(org_ptr_ok(s, ps, o.clos[c][j], s.clos[c][j].0));
+                }
+            }
+        },
+        Instr::Load { dst, held, .. } => {
+            assert forall|v: Var| #[trigger] o2.vars.contains_key(v) implies s2.vars.contains_key(v) && org_ptr_ok(
+                s2, ps, Some(o2.vars[v]), s2.vars[v]) by {
+                assert(po.vars.contains_key(v));
+                if v == dst {
+                    assert(o.vars.contains_key(held) && o2.vars[v] == o.vars[held]);
+                    assert(org_ptr_ok(s, ps, Some(o.vars[held]), s.vars[held]));
                 } else {
                     assert(org_ptr_ok(s, ps, Some(o.vars[v]), s.vars[v]));
                 }
