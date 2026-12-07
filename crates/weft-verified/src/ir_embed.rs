@@ -171,6 +171,19 @@ pub enum EmbedInstr {
         /// The closure values that it holds.
         srcs: Vec<usize>,
     },
+    /// `dst = copy (*src).p`: a load of a reference that the referent of
+    /// `src` holds (`copy (*r).V.0`, `copy (*r)[i]`). The variable `held`
+    /// stands for the reference in that slot: the variable of the value of
+    /// the referent, or a new parameter for a value of the caller. The load
+    /// reads through `src` and copies `held`.
+    Load {
+        /// The new reference.
+        dst: usize,
+        /// The reference through which the node reads.
+        src: usize,
+        /// The reference that the slot holds.
+        held: usize,
+    },
 }
 
 /// The group of a reference variable: a root local and a path of labels.
@@ -297,6 +310,7 @@ pub open spec fn spec_binds(i: EmbedInstr, v: usize) -> bool {
         EmbedInstr::MkClosure { clo, .. } => clo == v,
         EmbedInstr::CopyClo { dst, .. } => dst == v,
         EmbedInstr::JoinClo { dst, .. } => dst == v,
+        EmbedInstr::Load { dst, .. } => dst == v,
         _ => false,
     }
 }
@@ -306,6 +320,7 @@ pub open spec fn spec_uses(i: EmbedInstr, v: usize) -> bool {
     match i {
         EmbedInstr::Child { src, .. } => src == v,
         EmbedInstr::Copy { src, .. } => src == v,
+        EmbedInstr::Load { src, held, .. } => src == v || held == v,
         EmbedInstr::Read { src } => src == v,
         EmbedInstr::Write { src } => src == v,
         EmbedInstr::Call { args } => exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v,
@@ -498,6 +513,7 @@ pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
         EmbedInstr::BorrowPath { dst, .. } => dst < nv,
         EmbedInstr::Child { dst, src, .. } => dst < nv && src < nv,
         EmbedInstr::Copy { dst, src } => dst < nv && src < nv,
+        EmbedInstr::Load { dst, src, held } => dst < nv && src < nv && held < nv,
         EmbedInstr::Read { src } => src < nv,
         EmbedInstr::Write { src } => src < nv,
         EmbedInstr::Call { args } => forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv,
@@ -631,6 +647,7 @@ pub open spec fn spec_kinds_ok(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>
         EmbedInstr::BorrowPath { dst, .. } => !spec_is_clo(cl, dst),
         EmbedInstr::Child { dst, src, .. } => !spec_is_clo(cl, dst) && !spec_is_clo(cl, src),
         EmbedInstr::Copy { dst, src } => !spec_is_clo(cl, dst) && !spec_is_clo(cl, src),
+        EmbedInstr::Load { dst, src, held } => !spec_is_clo(cl, dst) && !spec_is_clo(cl, src) && !spec_is_clo(cl, held),
         EmbedInstr::Read { src } => !spec_is_clo(cl, src),
         EmbedInstr::Write { src } => !spec_is_clo(cl, src),
         EmbedInstr::Call { args } => spec_refs(cl, args@),
@@ -671,6 +688,7 @@ pub open spec fn spec_group_ok(i: EmbedInstr, gs: Seq<Vec<EmbedGroup>>) -> bool 
         EmbedInstr::BorrowPath { dst, x, path } => spec_has(gs[dst as int]@, x, path@, false),
         EmbedInstr::Child { dst, src, label } => spec_all_in(gs[dst as int]@, gs[src as int]@, seq![label]),
         EmbedInstr::Copy { dst, src } => spec_all_in(gs[dst as int]@, gs[src as int]@, Seq::empty()),
+        EmbedInstr::Load { dst, held, .. } => spec_all_in(gs[dst as int]@, gs[held as int]@, Seq::empty()),
         _ => true,
     }
 }
@@ -976,7 +994,8 @@ const fn binds_var(i: &EmbedInstr, v: usize) -> (r: bool)
         | EmbedInstr::Copy { dst, .. }
         | EmbedInstr::Ret { dst, .. }
         | EmbedInstr::CopyClo { dst, .. }
-        | EmbedInstr::JoinClo { dst, .. } => *dst == v,
+        | EmbedInstr::JoinClo { dst, .. }
+        | EmbedInstr::Load { dst, .. } => *dst == v,
         EmbedInstr::MkClosure { clo, .. } => *clo == v,
         _ => false,
     }
@@ -1045,6 +1064,20 @@ fn used(i: &EmbedInstr) -> (r: Vec<usize>)
                 assert forall|v: usize| spec_uses(*i, v) <==> r@.contains(v) by {
                     if v == *src {
                         assert(r@[0] == v);
+                    }
+                }
+            }
+            r
+        },
+        EmbedInstr::Load { src, held, .. } => {
+            let r = vec![*src, *held];
+            proof {
+                assert forall|v: usize| spec_uses(*i, v) <==> r@.contains(v) by {
+                    if v == *src {
+                        assert(r@[0] == v);
+                    }
+                    if v == *held {
+                        assert(r@[1] == v);
                     }
                 }
             }
@@ -1175,6 +1208,7 @@ fn instr_vars_ok(i: &EmbedInstr, nv: usize) -> (r: bool)
         EmbedInstr::Child { dst, src, .. } | EmbedInstr::Copy { dst, src } | EmbedInstr::CopyClo { dst, src } => {
             *dst < nv && *src < nv
         },
+        EmbedInstr::Load { dst, src, held } => *dst < nv && *src < nv && *held < nv,
         EmbedInstr::Read { src } | EmbedInstr::Write { src } => *src < nv,
         EmbedInstr::Call { args } => args_below(args.as_slice(), nv),
         EmbedInstr::MkClosure { clo, caps: args } | EmbedInstr::Invoke { clo, args } => {
@@ -1368,6 +1402,7 @@ fn group_ok(i: &EmbedInstr, gs: &[Vec<EmbedGroup>]) -> (r: bool)
             all_in(gs[*dst].as_slice(), gs[*src].as_slice(), t.as_slice())
         },
         EmbedInstr::Copy { dst, src } => all_in(gs[*dst].as_slice(), gs[*src].as_slice(), e.as_slice()),
+        EmbedInstr::Load { dst, held, .. } => all_in(gs[*dst].as_slice(), gs[*held].as_slice(), e.as_slice()),
         _ => true,
     }
 }
@@ -1482,6 +1517,7 @@ fn kinds_ok(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: bool)
             *dst,
         ),
         EmbedInstr::Child { dst, src, .. } | EmbedInstr::Copy { dst, src } => !is_clo(cl, *dst) && !is_clo(cl, *src),
+        EmbedInstr::Load { dst, src, held } => !is_clo(cl, *dst) && !is_clo(cl, *src) && !is_clo(cl, *held),
         EmbedInstr::Read { src } | EmbedInstr::Write { src } => !is_clo(cl, *src),
         EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => refs_ok(cl, args.as_slice()),
         EmbedInstr::MkClosure { clo, caps } => is_clo(cl, *clo) && caps_are(cl, *clo, caps.as_slice()),
@@ -2941,6 +2977,57 @@ mod tests {
             embed_errors(&b),
             vec![EmbedError::Unbound { node: 3, var: 0 }]
         );
+    }
+
+    /// `load(r: &S)` with a held parameter `h` (the reference that `*r`
+    /// holds, into local 5): `c = copy (*r).f; read c`.
+    fn load() -> EmbedBody {
+        EmbedBody {
+            nodes: vec![
+                node(EmbedInstr::Nop, &[1], &[0, 2], &[], &[]),
+                node(
+                    EmbedInstr::Load {
+                        dst: 1,
+                        src: 0,
+                        held: 2,
+                    },
+                    &[2],
+                    &[1],
+                    &[0, 2],
+                    &[],
+                ),
+                node(EmbedInstr::Read { src: 1 }, &[], &[], &[1], &[]),
+            ],
+            groups: vec![group(7, &[]), group(5, &[]), group(5, &[])],
+            params: vec![0, 2],
+            nl: 8,
+            live: vec![vec![true; 8]; 3],
+            clos: vec![None, None, None],
+        }
+    }
+
+    /// A load uses its source and its held reference, and the destination
+    /// has the groups of the held reference.
+    #[test]
+    fn a_load_reads_its_source_and_copies_the_held_reference() {
+        let b = load();
+        assert!(embed_errors(&b).is_empty());
+        assert!(accepts(&b));
+        let mut b = load();
+        b.nodes[1].uses = vec![0];
+        assert_eq!(embed_errors(&b), vec![EmbedError::Use { node: 1, var: 2 }]);
+        let mut b = load();
+        b.nodes[1].uses = vec![2];
+        assert_eq!(embed_errors(&b), vec![EmbedError::Use { node: 1, var: 0 }]);
+        let mut b = load();
+        // The held reference is the source: the group of `r` is not a
+        // group of `c`.
+        b.nodes[1].instr = EmbedInstr::Load {
+            dst: 1,
+            src: 0,
+            held: 0,
+        };
+        assert_eq!(embed_errors(&b), vec![EmbedError::Group { node: 1 }]);
     }
 
     /// `pick(a: &T)`: `r = &(*a)[i]; read r; r = &w; read r`. Node 3 binds

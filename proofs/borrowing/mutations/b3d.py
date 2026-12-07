@@ -1,5 +1,5 @@
 # DESC: B3 to B1: `layout_cfg_no_uaf` without `inline_srcs_ok` (the source of a `Variant` need not be valid).
-# EXPECT: 346 verified, 1 error
+# EXPECT: 356 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/erase.rs",

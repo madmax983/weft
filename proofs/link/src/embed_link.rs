@@ -127,6 +127,7 @@ pub open spec fn embed_instr(i: EmbedInstr, n: int) -> Instr {
             path: embed_path(path@),
         },
         EmbedInstr::JoinClo { dst, srcs } => Instr::JoinClo { cdst: dst as nat, cs: embed_cs(srcs@) },
+        EmbedInstr::Load { dst, src, held } => Instr::Load { dst: dst as nat, src: src as nat, held: held as nat },
     }
 }
 
@@ -1319,6 +1320,20 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
                 broadcast use vstd::iset::lemma_iset_new;
                 assert(q.path + embed_path(Seq::<u32>::empty()) =~= q.path);
                 assert(ext_set(embed_gset(gs), embed_path(Seq::<u32>::empty())).contains(q));
+            }
+        },
+        EmbedInstr::Load { dst, src, held } => {
+            assert(dst as nat as usize == dst);
+            assert(src as nat as usize == src);
+            assert(held as nat as usize == held);
+            let gd = b.groups@[dst as int]@;
+            let gh = b.groups@[held as int]@;
+            lemma_all_in(gd, gh, Seq::empty());
+            assert(embed_path(Seq::<u32>::empty()) =~= Seq::<nat>::empty());
+            assert forall|q: Group| #[trigger] g[held as nat].contains(q) implies g[dst as nat].contains(q) by {
+                broadcast use vstd::iset::lemma_iset_new;
+                assert(q.path + embed_path(Seq::<u32>::empty()) =~= q.path);
+                assert(ext_set(embed_gset(gh), embed_path(Seq::<u32>::empty())).contains(q));
             }
         },
         EmbedInstr::Read { src } => {

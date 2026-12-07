@@ -55,6 +55,7 @@ const fn bound(i: &EmbedInstr) -> Option<usize> {
         | EmbedInstr::BorrowPath { dst, .. }
         | EmbedInstr::Child { dst, .. }
         | EmbedInstr::Copy { dst, .. }
+        | EmbedInstr::Load { dst, .. }
         | EmbedInstr::Ret { dst, .. } => Some(*dst),
         _ => None,
     }
@@ -70,6 +71,7 @@ fn used(i: &EmbedInstr) -> Vec<usize> {
         | EmbedInstr::Copy { src, .. }
         | EmbedInstr::Read { src }
         | EmbedInstr::Write { src } => vec![*src],
+        EmbedInstr::Load { src, held, .. } => vec![*src, *held],
         _ => Vec::new(),
     }
 }
@@ -107,6 +109,55 @@ fn drop_a_use(m: &mut EmbedBody) -> bool {
         if let Some(v) = v {
             node.uses.retain(|&u| u != v);
             return true;
+        }
+    }
+    false
+}
+
+/// Removes the use of the held reference at the first `Load` whose held
+/// reference is not its source (`held` must be valid where the load copies
+/// it).
+fn drop_a_held_use(m: &mut EmbedBody) -> bool {
+    for node in &mut m.nodes {
+        if let EmbedInstr::Load { src, held, .. } = node.instr {
+            if src != held {
+                node.uses.retain(|&u| u != held);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Changes the held reference of the first `Load` to its source, when the
+/// groups of the source are not covered by the groups of the destination:
+/// the check must see a group that does not fit the binding.
+fn bend_a_load(m: &mut EmbedBody) -> bool {
+    let groups = &m.groups;
+    for node in &mut m.nodes {
+        if let EmbedInstr::Load { dst, src, held } = node.instr {
+            let covered = groups.get(src).is_some_and(|gs| {
+                gs.iter().all(|g| {
+                    groups.get(dst).is_some_and(|ds| {
+                        ds.iter().any(|d| {
+                            d.root == g.root
+                                && if d.wild {
+                                    g.path.starts_with(&d.path)
+                                } else {
+                                    !g.wild && d.path == g.path
+                                }
+                        })
+                    })
+                })
+            });
+            if src != held && !covered {
+                node.instr = EmbedInstr::Load {
+                    dst,
+                    src,
+                    held: src,
+                };
+                return true;
+            }
         }
     }
     false
@@ -486,6 +537,10 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // Wildcard places: the bodies in the fragment with a wildcard group,
     // and the dropped invalidations by overlap (made, caught).
     let (mut wild, mut overlaps) = (0usize, (0usize, 0usize));
+    // Loads (`EmbedInstr::Load`): the bodies with one, and the mutations of
+    // the held reference (a dropped use, a held reference that does not fit).
+    let (mut with_loads, mut held_uses, mut bent_loads) =
+        (0usize, (0usize, 0usize), (0usize, 0usize));
     for path in paths {
         if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
             continue;
@@ -602,6 +657,22 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                     killed.0 += 1;
                     killed.1 += usize::from(!embed_errors(&m).is_empty());
                 }
+                with_loads += usize::from(
+                    again()
+                        .nodes
+                        .iter()
+                        .any(|d| matches!(d.instr, EmbedInstr::Load { .. })),
+                );
+                let mut m = again();
+                if drop_a_held_use(&mut m) {
+                    held_uses.0 += 1;
+                    held_uses.1 += usize::from(!embed_errors(&m).is_empty());
+                }
+                let mut m = again();
+                if bend_a_load(&mut m) {
+                    bent_loads.0 += 1;
+                    bent_loads.1 += usize::from(!embed_errors(&m).is_empty());
+                }
                 let mut m = again();
                 if drop_a_use(&mut m) {
                     used.0 += 1;
@@ -664,6 +735,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "wildcard places: {wild} bodies with a wildcard group; mutations caught: {} of {} \
          dropped invalidations by overlap",
         overlaps.1, overlaps.0
+    );
+    eprintln!(
+        "loads: {with_loads} bodies with a load; mutations caught: {} of {} dropped uses of the \
+         held reference, {} of {} held references that do not fit",
+        held_uses.1, held_uses.0, bent_loads.1, bent_loads.0
     );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
@@ -747,6 +823,15 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a dropped invalidation that the check does not see"
     );
     assert!(killed.0 > 20 && used.0 > 20, "too few mutations");
+    assert_eq!(
+        held_uses.0, held_uses.1,
+        "a dropped use of a held reference that the check does not see"
+    );
+    assert_eq!(
+        bent_loads.0, bent_loads.1,
+        "a held reference that does not fit that the check does not see"
+    );
+    assert!(with_loads >= 25, "only {with_loads} bodies with a load");
     assert!(
         clo_gens.0 > 10,
         "too few runs that invalidate a closure value"
@@ -1735,6 +1820,77 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
         pruned_ir.0 >= 464 && pruned_eff.0 >= 191,
         "too few prune mutations"
     );
+}
+
+/// The mirror of function `f` of program `src`.
+fn mirror_of(src: &str, f: &str) -> EmbedBody {
+    let c = check_source("load.wf", src, Options::from_markers(src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|k| k.facts.name == f)
+        .expect("a component of the function");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let mut ms =
+        weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    ms.swap_remove(0)
+        .mirror
+        .expect("the body is in the fragment")
+}
+
+/// Loads (track P): a copy through a reference (`copy (*r)[i]`,
+/// `copy (*p).Some.0`) is a `Load` from the reference. In `first` the slot
+/// holds a value of the caller: a new parameter is the held reference. In
+/// `through` the referent is the local `o`: its variable is the held
+/// reference. Each mirror passes the check. In `bad` the change of
+/// `w.entities` makes the loaded reference invalid, and the facts of the
+/// mirror have a use of an invalid reference.
+#[test]
+fn a_load_through_a_reference_is_in_the_fragment() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+
+fn first(rs: &Vec<&Entity>) -> i32 {
+    let c = rs[0]
+    c.hp
+}
+
+fn through(w: &World) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+
+fn bad(w: &World) / mut(w.entities) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    w.entities.clear()
+    match p { Some(e) => print(e.hp), None => {} }   //~ W0301
+}
+";
+    let load = |m: &EmbedBody| {
+        m.nodes.iter().find_map(|d| match d.instr {
+            EmbedInstr::Load { dst, src, held } => Some((dst, src, held)),
+            _ => None,
+        })
+    };
+    let m = mirror_of(src, "first");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let (_, s, h) = load(&m).expect("a load");
+    assert!(m.params.contains(&s) && m.params.contains(&h), "{m:?}");
+    assert_ne!(s, h);
+    let m = mirror_of(src, "through");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let (_, s, h) = load(&m).expect("a load");
+    assert!(!m.params.contains(&h) && s != h, "{m:?}");
+    let m = mirror_of(src, "bad");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(load(&m).is_some());
+    assert!(!accepts(&m));
 }
 
 /// Loops over the elements of a buffer (`docs/plan/core-ir.md` 6, "Loops

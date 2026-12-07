@@ -27,8 +27,9 @@ use weft_sema::Options;
 /// the mirror does not follow and a choice of borrows of a result brought
 /// in 29 more (`docs/plan/core-ir.md` 6). Loops over the elements of a
 /// buffer (an iterator is a borrow of the elements, and an element is a
-/// copy of the iterator) brought in 25 more.
-const BORROWING_BODIES: usize = 4667;
+/// copy of the iterator) brought in 25 more. A load of a reference that a
+/// referent holds (`EmbedInstr::Load`) brought in 23 more.
+const BORROWING_BODIES: usize = 4690;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -63,11 +64,11 @@ const EFFECTS_BY_MODEL: usize = 212;
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4444;
+const PROVED_BODIES: usize = 4467;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2137;
+const PROVED_FUNCTIONS: usize = 2157;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

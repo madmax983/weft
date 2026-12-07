@@ -149,6 +149,12 @@ pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets
             label,
         ).subset_of(g[dst]),
         Instr::Copy { dst, src } => g.contains_key(dst) && g.contains_key(src) && g[src].subset_of(g[dst]),
+        Instr::Load { dst, src, held } => {
+            &&& g.contains_key(dst)
+            &&& g.contains_key(src)
+            &&& g.contains_key(held)
+            &&& g[held].subset_of(g[dst])
+        },
         Instr::Read { src, .. } => g.contains_key(src),
         Instr::Write { src, .. } => g.contains_key(src),
         Instr::Call { args, ret } => {
@@ -702,6 +708,9 @@ pub proof fn lemma_edge_vars_m(
             Instr::Copy { dst, src } => {
                 assert(uses_c(i, src));
             },
+            Instr::Load { dst, src, held } => {
+                assert(uses_c(i, held));
+            },
             Instr::Call { args, ret } => {
                 lemma_call_sets(an, i, g, cg);
                 let gs = call_ssets(i, g, cg);
@@ -896,6 +905,9 @@ pub proof fn lemma_node_ok_m(
             assert(uses_c(i, src));
         },
         Instr::Read { src, .. } => {
+            assert(uses_c(i, src));
+        },
+        Instr::Load { src, .. } => {
             assert(uses_c(i, src));
         },
         Instr::Write { src, .. } => {
