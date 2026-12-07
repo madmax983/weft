@@ -645,11 +645,13 @@ The vacuity guards of B1rc are in `proofs/borrowing/src/rc_examples.rs`: a run
 that `rc_cfg_ok` accepts, a run with a `gc` step that it rejects and that has UB,
 and an accepted run with `adopt` and `init` steps.
 
-Not modeled: a move of a handle keeps its hold in the model (the hold of the
-object goes with the local, not with the value). A change of a handle needs a
-mutable call argument at the root group of the handle or a `Free` of the handle
-(`fp_handle`), and the check rejects a call with a result that can give a handle
-a new value.
+A handle loses its object in B1rc only at a mutable call argument at the root
+group of the handle (a new value of the handle is such a call in the mirror) or
+at a `Free` of the handle (`fp_handle`), and the check rejects a call with a
+result that can give a handle a new value. B1rc does not model a move of a
+handle: in a run the handle would keep its object while the new owner frees it.
+So the glue puts a body that moves a handle that it borrows through outside the
+proofs (`weft_sema::factgen::embed::RC_MOVED`).
 
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 

@@ -28,8 +28,10 @@ use weft_sema::Options;
 /// in 29 more (`docs/plan/core-ir.md` 6). Loops over the elements of a
 /// buffer (an iterator is a borrow of the elements, and an element is a
 /// copy of the iterator) brought in 25 more. Borrows through an `Rc`
-/// handle (B1rc, `proofs/borrowing/src/rc.rs`) brought in 29 more.
-const BORROWING_BODIES: usize = 4696;
+/// handle (B1rc, `proofs/borrowing/src/rc.rs`) brought in 29 more. B1rc
+/// does not model a move of a handle, so a body that moves a handle that it
+/// borrows through is outside: one of the 29 went out again.
+const BORROWING_BODIES: usize = 4695;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -547,5 +549,48 @@ fn a_borrow_through_an_rc_handle_gets_the_proofs() {
                 if r.contains("a use of an invalid reference")
         ),
         "`clear`: {p:?}"
+    );
+}
+
+/// B1rc does not model a move of a handle: the handle keeps its object in
+/// the model, and the new owner can free the object. So a body that moves a
+/// handle that it borrows through has no proof (`embed::RC_MOVED`), also
+/// where the checker accepts it. A new value of the handle is a change of
+/// its root group, which B1rc models, so that body gets the proofs.
+#[test]
+fn a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not() {
+    let src = "struct Node { value: u64, tags: Vec<u64> }\n\
+        fn take(h: Rc<Node>) { }\n\
+        fn moved(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        print(first)\n\
+        let b = a\n\
+        take(b)\n\
+        }\n\
+        fn renewed() / mut(Node) {\n\
+        let h = Rc.new(Node { value: 1, tags: Vec.new() })\n\
+        h.tags.push(1)\n\
+        let r = &h.tags[0]\n\
+        print(r)\n\
+        h = Rc.new(Node { value: 2, tags: Vec.new() })\n\
+        h.tags.push(2)\n\
+        let r2 = &h.tags[0]\n\
+        print(r2)\n\
+        }\n\
+        fn main() { }\n";
+    let p = fn_proof(src, "moved");
+    assert!(
+        matches!(
+            &p.bodies[0].borrowing,
+            Err(weft_check::proof::Unproved::Outside(r))
+                if r.contains(weft_sema::factgen::embed::RC_MOVED)
+        ),
+        "`moved`: {p:?}"
+    );
+    let p = fn_proof(src, "renewed");
+    assert!(
+        p.proved(),
+        "`renewed` has no proof: {:?}",
+        p.first_unproved()
     );
 }

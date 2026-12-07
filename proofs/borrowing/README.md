@@ -308,10 +308,12 @@ program has UB (the object goes away with `a` by `gc`, then the read hits it); a
 run of the accepted program, with `adopt` and two `init` steps, meets each
 hypothesis of `cfg_soundness_rc`.
 
-Limits. A move of a handle keeps its object in the run (the end of a moved local is
-not a free of the mirror), so a run can keep an object longer than the program; the
-checker kills the references through a moved handle (`frees_at`), and the facts
-check (`accepts`) sees each use. Handles in fields and behind references are not
+Limits. B1rc has no move of a handle: a handle keeps its object until a `Free` of
+it or a mutable call argument at its root group (`fp_handle`). After a move the new
+owner can free the object while the moved handle still holds it in the run, so the
+run of B1rc is not the run of the program. The glue puts a body that moves a handle
+that it borrows through outside the proofs (`weft_sema::factgen::embed::RC_MOVED`).
+A new value of a handle is a call that changes its root group in the mirror. Handles in fields and behind references are not
 handles of B1rc: a borrow through them is outside the mirror.
 
 ### B3 to B1 (`erase.rs`)
