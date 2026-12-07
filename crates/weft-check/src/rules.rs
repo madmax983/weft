@@ -94,6 +94,11 @@ pub struct Work {
     /// reference has candidate witnesses, so this count is at most the count
     /// of the candidate witnesses.
     pub region_nodes: u64,
+    /// The witnesses that make the gen lists of the references, and the gen
+    /// nodes of the lists that find their sets (`w0301_search`). The
+    /// references into the same places with no `writes_via` share one list,
+    /// so this count does not grow with the count of such references.
+    pub gen_nodes: u64,
 }
 
 /// The checker result: violations plus the evidence for diagnostics.
@@ -130,6 +135,8 @@ struct Ctx<'a> {
     shared: std::cell::Cell<u64>,
     /// The nodes of the region searches (`Work::region_nodes`).
     region_nodes: std::cell::Cell<u64>,
+    /// The gen nodes (`Work::gen_nodes`).
+    gen_nodes: std::cell::Cell<u64>,
     /// The work space of [`Ctx::region`].
     scratch: std::cell::RefCell<Scratch>,
     /// The row form of the facts (`FnFacts::rows`): the input of the
@@ -192,6 +199,7 @@ impl<'a> Ctx<'a> {
             part_nodes: std::cell::Cell::new(0),
             shared: std::cell::Cell::new(0),
             region_nodes: std::cell::Cell::new(0),
+            gen_nodes: std::cell::Cell::new(0),
             scratch: std::cell::RefCell::new(Scratch::new(n)),
             rows,
         };
@@ -501,6 +509,7 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
         part_nodes: cx.part_nodes.get(),
         shared: cx.shared.get(),
         region_nodes: cx.region_nodes.get(),
+        gen_nodes: cx.gen_nodes.get(),
     };
     Ok((r, work))
 }
@@ -663,6 +672,7 @@ fn invalidation(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
     add(&cx.searches, out.searches);
     add(&cx.part_nodes, out.region);
     add(&cx.shared, out.shared);
+    add(&cx.gen_nodes, out.gens);
     cx.overlaps_calls
         .set(cx.overlaps_calls.get().saturating_add(out.calls));
     // The errors as typed facts: the verified `verdict::error_ids` gives

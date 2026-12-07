@@ -13373,6 +13373,37 @@ Counts, after the merge of the tokens of the effects mirror: weft-verified 747 v
 (was 689; `w0301_search` 52, `first_labels` 6), link 1412 (was 1348; `search_link` 6).
 Mutations `ws1` to `ws7`, each caught (`ws6` only by the link; 205 in all).
 
+The gen lists of the references into one place (review of PR #259). With `n` references
+into one place and `n` mutations of it, each reference read all `n` witnesses of the place
+(`gen_list`) and found its gen set again by its `n` gen nodes (`var_reach`). That is
+`n * n` work, where the search before was linear. A release probe with `n = 4000` gave
+0.39 s for `check_counted`, against 0.04 s before. Now the cache keeps the gen nodes of each
+entry for a reference with no `writes_via`, with the index of their gen set and a floor of
+their ranks (`keep_gens`, `spec_gens_ok`, `lemma_gens_grow`). The next such reference uses
+them. `var_reach` finds the gen set before the test of the floor, so a reference with
+no hit also keeps its set. The counter `Work::gen_nodes` counts the witnesses that make
+the gen lists and the gen nodes that find their sets. The test
+`references_into_one_place_share_their_gen_list` in `tests/scale.rs` requires it to be at
+most three times the nodes (`n = 1000`: 2 000 000 before, for 19 001 nodes). Counts:
+weft-verified 749, link 1414 (760 and 1429 after the merge of PR #261). Mutations `ws8`
+to `ws10` (the cache for a reference with `writes_via`, and the wrong gen set), each
+caught (217 in all after the merge of PR #261).
+
+The same shape took 17 s at `n = 2000` and 70 s at `n = 4000` from end to end, also
+before the change of the search. The time was in the fact generator, not in the checker:
+`Holders::finish_parts` (`crates/weft-sema/src/factgen/holders.rs`) made the backward
+region of each whole local and the forward reach of each version. Each of the `n`
+references lives across the `n` pushes, so the sum of the regions is `n * n`. The reach
+tells which version of a local is current at a node. A local with one version is current
+at each node, so it needs no reach. Now `finish_parts` makes a region only when a reach
+asks for it, and makes no reach for a local with one version. The facts do not change.
+The release test `references_into_one_place_check_in_time` requires less than 5 s at
+`n = 4000` (about 1.4 s now). Still open: when each reference is made just before a push
+(`let r = &v[0]` then `v.push(1)`, `n` times, then the uses), the region of each
+reference holds the rest of the body. Then the search of the checker for each reference
+(`flows::reach_targets`) and the fact generator (`emit_parts`, `emit_blocks`) both grow
+with `n * n` (about 3 s at `n = 4000`, 11 s at `n = 8000`). It was so before this change too.
+
 What stays open:
 
 - **The row form** (as above), **the hints** (they change only the work), **the
@@ -13551,9 +13582,19 @@ accepted by both, 211 rejected by both). The release scale test holds its bounds
 (`many_locals_check_in_time`, with other jobs on the machine: blocks 1.6 s, fields 1.4 s,
 variants 1.3 s, handlers 1.9 s; bound 5 s).
 
-Counts: weft-verified 824 verified (was 758; `ids` 47, `tables` 10, `verdict` 9), link
-1501 verified (was 1427; the three modules and `tables_link` 8). Mutations `fr1` to
-`fr11`, each caught (`fr3` and `fr7` only by the link; 225 link mutations in all).
+The cost of the cover. A program with many errors has a key for each violation, and
+the first `uncovered` compared each key with each key of the diagnostics (review of PR
+#263: 40000 keys took 3.6 s in a release build). `uncovered` now makes an index of the
+keys of the diagnostics by hash (`index_keys`: `head[b]` is the last key with the hash
+`b`, and `next[t]` is the last key before `t` with the same hash; exact specs
+`spec_index` and `spec_last_before`). A look-up (`has_key_indexed`) reads only the keys
+with the hash of its key, with the exact postcondition `spec_has_key`. 40000 keys take
+41 ms (`tests/scale.rs`, `the_cover_of_many_errors_is_fast`, bound 1 s).
+
+Counts, after the merge of the gen lists of the W0301 search: weft-verified 837 verified
+(was 760; `ids` 47, `tables` 10, `verdict` 20), link 1514 verified (was 1429; the three
+modules and `tables_link` 8). Mutations `fr1` to `fr12`, each caught (`fr3` and `fr7`
+only by the link; 229 link mutations in all).
 
 What stays trusted:
 

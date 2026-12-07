@@ -504,31 +504,32 @@ impl Holders {
         // the region, so it stops at each node outside the region. Then the
         // work is the sum of the sizes of the regions, not the number of
         // nodes for each version (the shape `blocks` of the scale test).
-        let regions: Vec<HashSet<NodeId>> = queries
-            .iter()
-            .zip(&strong)
-            .map(|(q, stop)| {
-                let mut region: HashSet<NodeId> = q.iter().copied().collect();
-                let mut work: Vec<NodeId> = q.iter().copied().collect();
-                while let Some(m) = work.pop() {
-                    for &p in pred.get(&m).into_iter().flatten() {
-                        if region.insert(p) && !stop.contains(&p) {
-                            work.push(p);
-                        }
+        // A region is made only for a part that asks for a reach: many
+        // locals that live long have large regions, and a local with one
+        // version needs no reach.
+        let region_of = |i: usize| -> HashSet<NodeId> {
+            let (Some(q), Some(stop)) = (queries.get(i), strong.get(i)) else {
+                return HashSet::new();
+            };
+            let mut region: HashSet<NodeId> = q.iter().copied().collect();
+            let mut work: Vec<NodeId> = q.iter().copied().collect();
+            while let Some(m) = work.pop() {
+                for &p in pred.get(&m).into_iter().flatten() {
+                    if region.insert(p) && !stop.contains(&p) {
+                        work.push(p);
                     }
                 }
-                region
-            })
-            .collect();
+            }
+            region
+        };
+        let mut regions: HashMap<usize, HashSet<NodeId>> = HashMap::new();
         // The nodes of the region of part `i` that the values at `defs`
         // reach on the edges of the facts, with no new value of the local
         // (a node of `stop`) between. At each query of the part, this is the
         // same as the search in the whole graph.
-        let reach_of = |i: usize, defs: &BTreeSet<NodeId>, stop: &BTreeSet<NodeId>| {
+        let mut reach_of = |i: usize, defs: &BTreeSet<NodeId>, stop: &BTreeSet<NodeId>| {
             let mut seen: BTreeSet<NodeId> = BTreeSet::new();
-            let Some(region) = regions.get(i) else {
-                return seen;
-            };
+            let region = regions.entry(i).or_insert_with(|| region_of(i));
             let mut work: Vec<NodeId> = defs
                 .iter()
                 .flat_map(|d| succ.get(d).into_iter().flatten().copied())
@@ -611,18 +612,19 @@ impl Holders {
                 });
             }
         }
-        // The nodes where each version of a whole local is current.
-        let reach: Vec<Vec<Option<BTreeSet<NodeId>>>> = versions
-            .iter()
-            .enumerate()
-            .map(|(i, vs)| {
-                let whole = self.parts.get(i).is_some_and(|p| p.whole);
-                let st = strong.get(i).cloned().unwrap_or_default();
-                vs.iter()
-                    .map(|v| (whole && !v.always).then(|| reach_of(i, &v.defs, &st)))
-                    .collect()
-            })
-            .collect();
+        // The nodes where each version of a whole local is current. With one
+        // version, the version is current at each node (see `current`), so
+        // it needs no search.
+        let mut reach: Vec<Vec<Option<BTreeSet<NodeId>>>> = Vec::with_capacity(versions.len());
+        for (i, vs) in versions.iter().enumerate() {
+            let whole = self.parts.get(i).is_some_and(|p| p.whole) && vs.len() > 1;
+            let st = strong.get(i).cloned().unwrap_or_default();
+            let mut rs = Vec::with_capacity(vs.len());
+            for v in vs {
+                rs.push((whole && !v.always).then(|| reach_of(i, &v.defs, &st)));
+            }
+            reach.push(rs);
+        }
         // The places of each version.
         for vs in &versions {
             for v in vs {
