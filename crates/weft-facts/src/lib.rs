@@ -9,90 +9,24 @@
 //! variable tables.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fmt;
 
 pub use weft_syntax::ast::Span;
 pub use weft_verified::modes::Modes;
 pub use weft_verified::places::{Step, StepKind};
 
-/// An id with an index (for [`FnFacts::rows`]).
-trait Ix: Copy {
-    /// The index of the id.
-    fn ix(self) -> usize;
-}
+/// The ids of the facts. They are defined in the verified code
+/// (`weft_verified::ids`), so that the verified copy of the row form
+/// ([`FnFacts::rows`]) can read them. Each id is a `u32` index into its
+/// table: [`NodeId`] a node of the control-flow graph, [`VarId`] a
+/// variable (a local, a parameter, a temporary or a hidden value),
+/// [`PlaceId`] an interned place, [`RootId`] a place root, [`CapId`] a
+/// capability that a local handler creates, [`TaskId`] a spawned task or a
+/// fork branch, and [`HandlerId`] a `handle` expression.
+pub use weft_verified::ids::{CapId, HandlerId, NodeId, PlaceId, RootId, TaskId, VarId};
 
-/// The rows of a relation of two ids, as indices, in the same order.
-fn rows2<A: Ix, B: Ix>(r: &[(A, B)]) -> Vec<(usize, usize)> {
-    r.iter().map(|&(a, b)| (a.ix(), b.ix())).collect()
-}
-
-/// The rows of a relation of one id, as indices, in the same order.
-fn rows1<A: Ix>(r: &[A]) -> Vec<usize> {
-    r.iter().map(|&a| a.ix()).collect()
-}
-
-macro_rules! id_type {
-    ($(#[$doc:meta])* $name:ident, $prefix:literal) => {
-        $(#[$doc])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-        pub struct $name(pub u32);
-
-        impl $name {
-            /// Returns the index into the owning table.
-            pub const fn index(self) -> usize {
-                self.0 as usize
-            }
-        }
-
-        impl Ix for $name {
-            fn ix(self) -> usize {
-                self.index()
-            }
-        }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, concat!($prefix, "{}"), self.0)
-            }
-        }
-    };
-}
-
-id_type!(
-    /// A node of the control-flow graph.
-    NodeId,
-    "n"
-);
-id_type!(
-    /// A variable: a local, a parameter, a temporary or a hidden value.
-    VarId,
-    "v"
-);
-id_type!(
-    /// An interned place.
-    PlaceId,
-    "p"
-);
-id_type!(
-    /// A place root.
-    RootId,
-    "r"
-);
-id_type!(
-    /// A capability that a local handler creates.
-    CapId,
-    "c"
-);
-id_type!(
-    /// A spawned task or a fork branch.
-    TaskId,
-    "t"
-);
-id_type!(
-    /// A `handle` expression.
-    HandlerId,
-    "h"
-);
+/// The tests of the last step of a wildcard place. They are verified
+/// (`weft_verified::tables`), because the row form of the facts reads them.
+pub use weft_verified::tables::{is_one_step, is_wild_step};
 
 /// The last step of a wildcard place. A wildcard place stands for any place at or
 /// below its parent. No type has a field with this id.
@@ -103,7 +37,7 @@ pub const WILD: Step = Step {
 
 /// The first field id of the steps of one-place wildcard places ([`wild_one`]).
 /// No type has a field with such an id.
-const ONE_FIRST: u32 = 1 << 31;
+const ONE_FIRST: u32 = weft_verified::tables::ONE_FIRST;
 
 /// The last step of the one-place wildcard place `inst`.
 ///
@@ -118,17 +52,6 @@ pub const fn wild_one(inst: u32) -> Step {
         },
         unstable: true,
     }
-}
-
-/// Returns true if `s` is the last step of a wildcard place: [`WILD`] or a
-/// step of [`wild_one`].
-pub const fn is_wild_step(s: &Step) -> bool {
-    matches!(s.kind, StepKind::Field { id } if id >= ONE_FIRST) && s.unstable
-}
-
-/// Returns true if `s` is the last step of a one-place wildcard place.
-pub const fn is_one_step(s: &Step) -> bool {
-    is_wild_step(s) && !matches!(s.kind, StepKind::Field { id: u32::MAX })
 }
 
 /// What a place root is.
@@ -689,71 +612,71 @@ pub struct FnFacts {
     pub place_index: HashMap<(PlaceId, Step), PlaceId>,
 }
 
-impl FnFacts {
-    /// The facts in the row form of the verified copies
-    /// (`weft_verified::copies::FactRows`). Each relation is the list of its
-    /// rows, as indices, in the same order; each flag list has one flag for
-    /// each variable. The verified copies make the flat forms of the
-    /// verified checks from it. This function is the only copy that is not
-    /// verified: it has one line for each relation, and a test compares
-    /// its rows with the input facts of the spec (`bridge::each_fact`).
-    pub fn rows(&self) -> weft_verified::copies::FactRows {
-        use weft_verified::copies::{FactRows, RowPlace};
-        let col = |flag: fn(&VarInfo) -> bool| self.vars.iter().map(flag).collect();
-        FactRows {
-            nodes: self.nodes.len(),
-            vars: self.vars.len(),
-            roots: self.roots.len(),
-            tasks: self.tasks.len(),
-            caps: self.caps as usize,
-            places: self
-                .places
-                .iter()
-                .map(|p| RowPlace {
-                    root: p.root.ix(),
-                    parent: p.parent.map(PlaceId::index),
-                    steps: p.steps.clone(),
-                    wildcard: p.is_wildcard(),
-                    one_place: p.is_one_place(),
-                })
-                .collect(),
-            linear: col(|v| v.linear),
-            has_on_abort: col(|v| v.has_on_abort),
-            once: col(|v| v.once),
-            immovable: col(|v| v.immovable),
-            cfg_edge: rows2(&self.cfg_edge),
-            points_into: rows2(&self.points_into),
-            mutates_at: rows2(&self.mutates_at),
-            performs_at: rows2(&self.performs_at),
-            footprint: rows2(&self.footprint),
-            rebound_at: rows2(&self.rebound_at),
-            uses: rows2(&self.uses),
-            moved_at: rows2(&self.moved_at),
-            scope_end: rows2(&self.scope_end),
-            overwrites: rows2(&self.overwrites),
-            unset_at: rows2(&self.unset_at),
-            empty_at: rows2(&self.empty_at),
-            unwound_at: rows2(&self.unwound_at),
-            owner: rows2(&self.owner),
-            moved_part: rows2(&self.moved_part),
-            rest_linear: rows2(&self.rest_linear),
-            releases_at: rows2(&self.releases_at),
-            spared_at: rows2(&self.spared_at),
-            resumes_at: rows2(&self.resumes_at),
-            spawned_at: rows2(&self.spawned_at),
-            captures: rows2(&self.captures),
-            lends_mut: rows2(&self.lends_mut),
-            writes_via: rows2(&self.writes_via),
-            call_arg: self
-                .call_arg
-                .iter()
-                .map(|&(p, a, i)| (p.ix(), a.ix(), i as usize))
-                .collect(),
-            may_abort: rows1(&self.may_abort),
-            multi_at: rows1(&self.multi_at),
-            clause_multi: rows1(&self.clause_multi),
-            body_multi: rows1(&self.body_multi),
+/// The tables of `$f` (`weft_verified::tables::Tables`): the fields that
+/// are given, and each relation as a reference to the field of `$f` with
+/// the same name. The compiler makes
+/// sure that each field of the tables has a value, and the name of a
+/// relation is written one time, so a relation cannot get another field.
+macro_rules! tables {
+    ($f:ident, Tables { $($given:ident: $value:expr,)* }) => {
+        tables!(@rels $f, { $($given: $value,)* },
+            cfg_edge, points_into, mutates_at, performs_at, footprint, rebound_at, uses,
+            moved_at, scope_end, overwrites, unset_at, empty_at, unwound_at, owner,
+            moved_part, rest_linear, releases_at, spared_at, resumes_at, spawned_at,
+            captures, lends_mut, writes_via, call_arg, may_abort, multi_at, clause_multi,
+            body_multi)
+    };
+    (@rels $f:ident, { $($given:ident: $value:expr,)* }, $($rel:ident),*) => {
+        weft_verified::tables::Tables {
+            $($given: $value,)*
+            $($rel: &$f.$rel,)*
         }
+    };
+}
+
+impl FnFacts {
+    /// The facts as they are, with typed ids, in the form that the
+    /// verified code reads (`weft_verified::tables::Tables`). Each relation
+    /// is the field of `FnFacts` with the same name (the macro `tables!`).
+    pub fn tables(&self) -> weft_verified::tables::Tables<'_> {
+        use weft_verified::tables::{TPlace, VarFlags};
+        tables!(
+            self,
+            Tables {
+                nodes: self.nodes.len(),
+                roots: self.roots.len(),
+                tasks: self.tasks.len(),
+                caps: self.caps as usize,
+                places: self
+                    .places
+                    .iter()
+                    .map(|p| TPlace {
+                        root: p.root,
+                        parent: p.parent,
+                        steps: &p.steps,
+                    })
+                    .collect(),
+                vars: self
+                    .vars
+                    .iter()
+                    .map(|v| VarFlags {
+                        linear: v.linear,
+                        has_on_abort: v.has_on_abort,
+                        once: v.once,
+                        immovable: v.immovable,
+                    })
+                    .collect(),
+            }
+        )
+    }
+
+    /// The facts in the row form of the verified copies
+    /// (`weft_verified::copies::FactRows`). The verified
+    /// `weft_verified::tables::fact_rows` makes it from [`FnFacts::tables`]:
+    /// each relation is the list of the indices of its facts, in the same
+    /// order (`spec_rows_of`).
+    pub fn rows(&self) -> weft_verified::copies::FactRows {
+        weft_verified::tables::fact_rows(&self.tables())
     }
 
     /// Returns the place record.

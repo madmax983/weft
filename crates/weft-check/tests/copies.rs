@@ -2,9 +2,11 @@
 //! `weft_verified::copies` on the corpus (track P, "Fact copies as built"
 //! in `docs/plan/core-ir.md` 6).
 //!
-//! `FnFacts::rows` is the only copy of the facts that is not verified. This
-//! test compares its rows with the input facts of the Datalog spec
-//! (`bridge::each_fact`), relation by relation, for the facts of each
+//! `FnFacts::rows` is the verified `weft_verified::tables::fact_rows` of the
+//! tables of the facts (`FnFacts::tables`: each relation is the field of
+//! `FnFacts` with the same name). This test compares its rows with the
+//! input facts of the Datalog spec (`bridge::each_fact`, which is glue too
+//! and reads the same fields), relation by relation, for the facts of each
 //! component before and after the prune step. Mutations drop or add a row
 //! of the row form, and the comparison finds each one. The verified copies
 //! (`fact_graph`, `flow_facts`, `body_map`) must exist for each component.

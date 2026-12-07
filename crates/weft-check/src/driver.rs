@@ -284,11 +284,67 @@ fn check_bodies(analysis: Analysis, files: &[SourceFile]) -> Checked {
     diags.sort_by(|a, b| (a.unit, a.span.lo, &a.code).cmp(&(b.unit, b.span.lo, &b.code)));
     fold(&mut diags);
     dedup_diags(&mut diags);
+    let units: Vec<usize> = analysis.bodies.iter().map(|b| b.unit).collect();
+    cover(&mut diags, &reports, &units);
     Checked {
         analysis,
         reports,
         diags,
     }
+}
+
+/// Makes sure that each violation of the checker has an error diagnostic.
+///
+/// The diagnostics come from the violations and from the evidence of the
+/// reports (`diagnose`). An error diagnostic holds the key of each
+/// violation that it reports (`Diagnostic::facts`). The verified
+/// `weft_verified::verdict::uncovered` gives exactly the violations whose
+/// key no error diagnostic holds (`spec_uncovered`). Each of them gets an
+/// error of its own here, with the code of its relation. So a body with a
+/// violation is never accepted. `units[i]` is the unit of body `i`.
+pub(crate) fn cover(diags: &mut Vec<Diagnostic>, reports: &[Report], units: &[usize]) {
+    let mut want: Vec<(usize, &'static str, String)> = Vec::new();
+    for (i, r) in reports.iter().enumerate() {
+        for (rel, key) in bridge::violation_keys(&r.violations) {
+            want.push((i, rel, bridge::body_key(i, &key)));
+        }
+    }
+    if want.is_empty() {
+        return;
+    }
+    let have: Vec<Vec<u8>> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .flat_map(|d| d.facts.iter().map(|k| k.as_bytes().to_vec()))
+        .collect();
+    let keys: Vec<Vec<u8>> = want.iter().map(|(_, _, k)| k.as_bytes().to_vec()).collect();
+    let missed = weft_verified::verdict::uncovered(&keys, &have);
+    if missed.is_empty() {
+        return;
+    }
+    for j in missed {
+        let Some((i, rel, key)) = want.get(j) else {
+            continue;
+        };
+        let mut d = Diagnostic::error(
+            relation_code(rel),
+            format!("the checker found the violation `{key}`, but no diagnostic reports it"),
+            weft_syntax::ast::Span { lo: 0, hi: 0 },
+        )
+        .with_facts([key.clone()]);
+        d.unit = units.get(*i).copied().unwrap_or(weft_sema::ROOT_UNIT);
+        diags.push(d);
+    }
+    diags.sort_by(|a, b| (a.unit, a.span.lo, &a.code).cmp(&(b.unit, b.span.lo, &b.code)));
+}
+
+/// The code of the violation relation `rel`: the first code whose rule
+/// is the relation (`crate::codes::CODES`). W0708 if no code has it.
+fn relation_code(rel: &str) -> Code {
+    crate::codes::CODES
+        .iter()
+        .find(|c| c.rule.split(", ").any(|r| r.split('(').next() == Some(rel)))
+        .map_or(Code::W0708, |c| c.code)
 }
 
 /// Folds the facts of each diagnostic with a [`crate::diagnose::FOLD`]
@@ -449,6 +505,49 @@ fn agreement_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_violation_relation_has_a_code() {
+        for rel in bridge::VIOLATION_RELATIONS {
+            assert_ne!(relation_code(rel), Code::W0708, "{rel}");
+        }
+        assert_eq!(relation_code("error"), Code::W0301);
+        assert_eq!(relation_code("use_after_move"), Code::W0302);
+    }
+
+    #[test]
+    fn a_violation_with_no_diagnostic_gets_an_error() {
+        use weft_facts::{NodeId, VarId};
+        let mut r = Report::default();
+        r.violations.error.insert((VarId(1), NodeId(2)));
+        r.violations.use_after_move.insert((VarId(3), NodeId(4)));
+        let span = weft_syntax::ast::Span { lo: 1, hi: 2 };
+        // The diagnostic of the W0301 error holds its key; nothing holds the
+        // key of the use after move. A warning does not count.
+        let mut diags = vec![
+            Diagnostic::error(Code::W0301, "m", span)
+                .with_facts(["body 0: error(v1, n2)".to_string()]),
+            Diagnostic::warning(Code::W0302, "w", span)
+                .with_facts(["body 0: use_after_move(v3, n4)".to_string()]),
+        ];
+        cover(&mut diags, std::slice::from_ref(&r), &[7]);
+        let added: Vec<&Diagnostic> = diags
+            .iter()
+            .filter(|d| d.message.contains("no diagnostic reports it"))
+            .collect();
+        assert_eq!(added.len(), 1, "{diags:?}");
+        assert_eq!(added[0].code, Code::W0302);
+        assert_eq!(added[0].severity, Severity::Error);
+        assert_eq!(added[0].unit, 7);
+        assert_eq!(added[0].facts, ["body 0: use_after_move(v3, n4)"]);
+        // With each key held, the cover adds nothing.
+        let mut ok = vec![Diagnostic::error(Code::W0301, "m", span).with_facts([
+            "body 0: error(v1, n2)".to_string(),
+            "body 0: use_after_move(v3, n4)".to_string(),
+        ])];
+        cover(&mut ok, std::slice::from_ref(&r), &[7]);
+        assert_eq!(ok.len(), 1);
+    }
 
     #[test]
     fn equal_diagnostics_keep_the_facts_of_both() {
