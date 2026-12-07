@@ -64,11 +64,11 @@ const EFFECTS_BY_MODEL: usize = 212;
 const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4444;
+const PROVED_BODIES: usize = 4467;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2137;
+const PROVED_FUNCTIONS: usize = 2157;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

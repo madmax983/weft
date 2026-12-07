@@ -12796,9 +12796,9 @@ reference whose groups the destination does not cover): 25 of 25 and 25 of 25 ca
 new test `a_load_through_a_reference_is_in_the_fragment`. Verus: borrowing 357 (was 347);
 link 1429 and `weft-verified` 760 (no new function: new cases only).
 
-Corpus (after the merge of the loops over the elements of a buffer): borrowing 4690 of
-5634 bodies (was 4667), both certificates 4452 (was 4429) and 2145 of 3174 functions (was
-2125); effects 5166 (no change); 0 disagreements. Of the 41 bodies, 23 are proved, 8 are
+Corpus (after the merge of the loops over the elements of a buffer and of stage F16):
+borrowing 4690 of 5634 bodies (was 4667), both certificates 4467 (was 4444) and 2157 of 3174
+functions (was 2137); effects 5186 (no change); 0 disagreements. Of the 41 bodies, 23 are proved, 8 are
 rejected by the mirror as the checker rejects them (W0301), 3 go to "a change of a part
 above a reference into another part", 4 are "a load of a slot that no used variable holds"
 (a node that uses other references, none of which fits the destination) and 3 are "a load
