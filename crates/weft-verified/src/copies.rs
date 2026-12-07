@@ -10,9 +10,9 @@
 //!
 //! The facts come in one row form, [`FactRows`]: each relation of
 //! `weft_facts::FnFacts` is a list of rows of indices, in the same order.
-//! `FnFacts::rows` (in `weft-facts`) makes it with one line for each
-//! relation, and a test compares its rows with the input facts of the
-//! Datalog spec (`bridge::each_fact`).
+//! `FnFacts::rows` (in `weft-facts`) makes it with the verified
+//! `tables::fact_rows` (`spec_rows_of`), and a test compares its rows with
+//! the input facts of the Datalog spec (`bridge::each_fact`).
 //!
 //! The functions of this module make the flat forms from the rows, and
 //! their postconditions say that each row is in the flat form and that the
