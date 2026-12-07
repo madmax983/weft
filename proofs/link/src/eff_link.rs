@@ -77,6 +77,7 @@ pub open spec fn e_instr(i: VInstr) -> Instr {
         VInstr::Handle { eff, clauses, body, moves } => Instr::Handle { eff, clauses, body, moves },
         VInstr::Perform { cap, op } => Instr::Perform { cap, op },
         VInstr::Resume => Instr::Resume,
+        VInstr::Capture => Instr::Capture,
         VInstr::Return => Instr::Return,
     }
 }
@@ -345,6 +346,7 @@ pub proof fn lemma_instr(p: VProg, sig: VSig, a: VAnn, i: VInstr)
         VInstr::Resume => {
             lemma_susp(p, sig, v_post(p, sig, a, i), a.env);
         },
+        VInstr::Capture => {},
         VInstr::Return => {
             assert forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl) by {
                 if sl < a.lin.len() {
@@ -566,11 +568,12 @@ pub open spec fn rejected(mode: OpMode, uses: Seq<nat>) -> Seq<nat> {
     }
 }
 
-/// W0504 passes on block `b` of the mirror: each `resume` node of the
-/// block is one of the uses `uses` of its continuation, and for a clause
+/// W0504 passes on block `b` of the mirror: each `resume` node and each
+/// `capture` node of the block is one of the uses `uses` of its
+/// continuation, and for a clause
 /// the decision `rejected_uses` of the type pass rejects no use.
 pub open spec fn w0504_passes(b: VBlock, uses: Seq<nat>) -> bool {
-    &&& forall|n: int| 0 <= n < b.nodes.len() && (#[trigger] b.nodes[n]).instr is Resume ==> uses.contains(n as nat)
+    &&& forall|n: int| 0 <= n < b.nodes.len() && uses_k(e_instr((#[trigger] b.nodes[n]).instr)) ==> uses.contains(n as nat)
     &&& forall|m: OpMode| b.sig.kmode == Some(m) ==> #[trigger] rejected(m, uses).len() == 0
 }
 
@@ -595,14 +598,14 @@ pub proof fn thm_w0504_hyp(p: VProg, uses: Seq<Seq<nat>>, s: State)
         let pc = f.pc as int;
         assert(pr.blocks.contains_key(bi));
         assert(pr.blocks[bi] == e_block(b));
-        assert(pr.blocks[bi].code[pc] is Resume);
+        assert(uses_k(pr.blocks[bi].code[pc]));
         assert(pc != 0);
         assert(pc != 2 * nn + 1);
         lemma_pc(nn, pc);
         if pc % 2 == 1 {
             let n = (pc - 1) / 2;
             lemma_code_at(b, n);
-            assert(b.nodes[n].instr is Resume);
+            assert(uses_k(e_instr(b.nodes[n].instr)));
             assert(w0504_passes(b, uses[bi as int]));
             assert(uses[bi as int].contains(n as nat));
             assert(e_kmode(b.sig.kmode) == Some(Mode::Fail));
@@ -615,15 +618,16 @@ pub proof fn thm_w0504_hyp(p: VProg, uses: Seq<Seq<nat>>, s: State)
     }
 }
 
-/// The rule of `resume` in `eff_check` is the same decision
-/// (`resume_allowed`): in a mirror that keeps the rules, each `resume` node
-/// is in a block whose continuation the decision allows.
+/// The rule of `resume` and of `capture` in `eff_check` is the same
+/// decision (`resume_allowed`): in a mirror that keeps the rules, each
+/// `resume` node and each `capture` node is in a block whose continuation
+/// the decision allows.
 pub proof fn lemma_eff_ok_w0504(p: VProg, bi: int, n: int)
     requires
         spec_eff_ok(p),
         0 <= bi < p.blocks.len(),
         0 <= n < p.blocks[bi].nodes.len(),
-        p.blocks[bi].nodes[n].instr is Resume,
+        uses_k(e_instr(p.blocks[bi].nodes[n].instr)),
     ensures
         v_resume_allowed(p.blocks[bi].sig.kmode),
         rejected(p.blocks[bi].sig.kmode->Some_0, seq![n as nat]).len() == 0,

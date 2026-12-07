@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 47 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1429 verified, 0 errors
+check-copies: 48 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1433 verified, 0 errors
 ```
 
 The count is from track P, the fact copies (2026-12-06). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. Plan stage F16 (the capture of a continuation into a value) adds the guards `ex_capture_ok` and `ex_capture_after_resume_rejected` to `eff_examples` (5) and `lemma_a_capture` and `lemma_b_capture` to the effects development (the counts of `eff_embed`, `eff_refine`, `eff_link` and `eff_refine_link` do not change), to 1433. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `lifecycle_link` | 11 | L3: the lifecycle state machines and the effects machine |
 | `tasks_link` | 9 | L4-tasks: W0405 of the checker and the access rule of the task model |
 | `eff_link` | 15 | L4: the mirror of the effects fragment and the effects checker; W0504 and the mode `fail` (`thm_w0504_hyp`, `lemma_eff_ok_w0504`) |
-| `eff_examples` | 3 | L4: vacuity guards |
+| `eff_examples` | 5 | L4: vacuity guards; F16: `ex_capture_ok`, `ex_capture_after_resume_rejected` |
 | `rows_link` | 12 | L5: the row checks and E1, E4, with the vacuity guards `ex_rows_ok`, `ex_rows_rejected`, `ex_started` |
 | `sites_link` | 11 | L5 part 2: `eff_sites` and the models `made_site`, `per_op`, with the vacuity guards `ex_made_site`, `ex_pass_kept` |
 | `escape_link` | 5 | L5 part 2: W0313 (`first_escape`) and rule (d), E1, E4, with the vacuity guard `ex_escape` |
@@ -871,7 +871,7 @@ access rule `w0405` holds.
 of a program (`EffProg`, with the view `VProg`) and the exec check
 `eff_check`. A block of the mirror has a signature and nodes. A node has one
 instruction (`Acquire`, `Consume`, `Call`, `Handle`, `Perform`, `Resume`,
-`Return`), its successors and an annotation: `env`, `lin` (for each slot,
+`Capture`, `Return`), its successors and an annotation: `env`, `lin` (for each slot,
 `None` or the `on abort` flag) and `k`. The postcondition of `eff_check`: if
 the result is `Ok`, `spec_eff_ok` holds. `spec_eff_ok` is the rules of the
 effects checker (`proofs/effects/src/checker.rs`) on the mirror: the rules of
@@ -895,6 +895,10 @@ performs a `multi` operation with a dead continuation; it keeps the rules, and
 its embedding is a checked program) and `ex_twin_rejected` (the twin resumes
 after the `multi` operation; no annotation keeps the rules). The unit tests of
 `eff_embed` run `eff_check` on the same probe and twin.
+Plan stage F16 adds `ex_capture_ok` (a clause gives its `once` continuation
+to a value: `capture ; return`; it keeps the rules, and its embedding is a
+checked program) and `ex_capture_after_resume_rejected` (a `capture` after a
+`resume` of a `once` continuation; no annotation keeps the rules).
 
 Limits: the glue `crates/weft-sema/src/factgen/eff_embed.rs` makes the
 mirror of each body from the facts (`lin` from `live_linear`, `k` from
@@ -1297,8 +1301,8 @@ check it), and the glue that puts the hits into `Violations` (one line for each 
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 217 mutations make
-`verify.sh` fail. For 102 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 222 mutations make
+`verify.sh` fail. For 105 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1378,7 +1382,7 @@ that postcondition.
 | ev9 | Effects glue validation: a node of a chain need not go on to the next node (spec only). | yes | `eff_refine_link.rs` |
 | ev10 | Effects glue validation: a value with no slot can be live where an abort can end it (`spec_direct` without the abort premise; spec only). | yes | `eff_refine_link.rs` |
 | ev11 | Effects glue validation: the check does not compare the `on abort` flag of a live value in a slot with its type (exec only). | no | `weft-verified eff_refine.rs` |
-| ev12 | Effects glue validation: the chain needs no `resume` where the facts use a continuation (spec only). | yes | `eff_refine_link.rs` |
+| ev12 | Effects glue validation: the chain needs no `resume` or `capture` where the facts use a continuation (spec only). | yes | `eff_refine_link.rs` |
 | ev13 | Effects glue validation: the check of the nodes in no body does not look at `abort_unhandled` (exec only). | no | `weft-verified eff_refine.rs` |
 | ev14 | Effects glue validation: a node in no body can have an `abort_unhandled` (spec only). | yes | `eff_refine_link.rs` |
 | ev15 | Effects glue validation: `flow_wf` does not check the second item of a pair (exec only). | no | `weft-verified eff_refine.rs` |
@@ -1531,6 +1535,11 @@ that postcondition.
 | nv2 | B2+: the validator does not check that the captures of a `JoinClo` value are the captures of its parts (`spec_kinds_ok`, `kinds_ok`; spec and exec). | yes | `embed_link.rs` |
 | nv3 | B2+: `cuses` says that a `JoinClo` uses no closure value. | yes | `multi_link.rs`, `embed_link.rs` |
 | nv4 | B2+: the validator says that a `JoinClo` reads no variable (`spec_uses`, `used`; spec and exec). | yes | `embed_link.rs` |
+| fk1 | F16 spec: the mirror rule of `capture` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_capture_after_resume_rejected`), `eff_refine_link.rs` |
+| fk2 | F16 spec: the state after a `capture` keeps a `once` `k` (`v_post`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
+| fk3 | F16 embedding: `e_instr` maps a `capture` of the mirror to a `resume` of the model. | yes | `eff_link.rs` |
+| fk4 | F16 exec: `eff_check` accepts a `capture` with no `k` (exec only). | no | `weft-verified eff_embed.rs` |
+| fk5 | F16 validation: a `return` counts as a use of a continuation, as a `resume` and a `capture` do (`spec_k_use`; spec only). | yes | `eff_refine_link.rs` (W0501) |
 
 ## What stays only tested
 

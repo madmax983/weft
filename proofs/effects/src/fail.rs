@@ -205,12 +205,24 @@ pub proof fn example_fail_hypotheses_satisfiable()
     example_fail_ok_checks();
     example_fail_ok_trace();
     soundness(p_fail_ok(), tr_fail_ok());
+    lemma_fail_ok_theorems();
+    assert(tr_fail_ok()[8].res.contains_key(0));
+}
+
+/// The theorems E1 to E5 apply to the accepted program with a `fail`
+/// operation and its execution: their hypotheses hold. A lemma of its own
+/// keeps the facts of the five theorems out of the proof of the example.
+proof fn lemma_fail_ok_theorems()
+    requires
+        check(p_fail_ok()),
+        is_trace(p_fail_ok(), tr_fail_ok()),
+        tr_fail_ok()[0] == init(p_fail_ok()),
+{
     e1_effect_safety(p_fail_ok(), tr_fail_ok());
     e2_one_shot_safety(p_fail_ok(), tr_fail_ok());
     e3_abort_safety(p_fail_ok(), tr_fail_ok());
     e4_lexical_resolution(p_fail_ok(), tr_fail_ok());
     e5_multi_shot_restriction(p_fail_ok(), tr_fail_ok());
-    assert(tr_fail_ok()[8].res.contains_key(0));
 }
 
 // ---------------------------------------------------------------------------
