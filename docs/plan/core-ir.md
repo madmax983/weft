@@ -12796,16 +12796,16 @@ reference whose groups the destination does not cover): 25 of 25 and 25 of 25 ca
 new test `a_load_through_a_reference_is_in_the_fragment`. Verus: borrowing 357 (was 347);
 link 1429 and `weft-verified` 760 (no new function: new cases only).
 
-Corpus: borrowing 4665 of 5634 bodies (was 4642), both certificates 4429 (was 4406) and
-2122 of 3174 functions (was 2102); effects 5166 (no change); 0 disagreements. Of the 41
-bodies, 23 are proved, 8 are rejected by the mirror as the checker rejects them (W0301),
-3 go to "a change of a part above a reference into another part", 4 are "a load of a
-slot that no used variable holds" (a node that uses other references, none of which fits
-the destination) and 3 are "a load that is not in the fragment" (a load through an `Rc`
-handle: `copy (*h).0` with `h: Rc<T>`, the bucket of the borrows through an `Rc`).
-"A binding that is not in the fragment" goes from 82 to 41 bodies (the `for` loops over
-elements, `Rvalue::Iter`, of PR #264, and aggregates with two operands that hold
-references).
+Corpus (after the merge of the loops over the elements of a buffer): borrowing 4690 of
+5634 bodies (was 4667), both certificates 4452 (was 4429) and 2145 of 3174 functions (was
+2125); effects 5166 (no change); 0 disagreements. Of the 41 bodies, 23 are proved, 8 are
+rejected by the mirror as the checker rejects them (W0301), 3 go to "a change of a part
+above a reference into another part", 4 are "a load of a slot that no used variable holds"
+(a node that uses other references, none of which fits the destination) and 3 are "a load
+that is not in the fragment" (a load through an `Rc` handle: `copy (*h).0` with
+`h: Rc<T>`, the bucket of the borrows through an `Rc`). "A binding that is not in the
+fragment" goes from 53 to 12 bodies (aggregates with two operands that hold references,
+and a function item).
 
 Glue validation as built (track P, 2026-12-05). The glue `weft_sema::factgen::embed`
 builds the borrowing mirror of each body from the IR and from the facts. Before this
