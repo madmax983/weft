@@ -112,9 +112,11 @@ use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
 /// checker say (the translation validation of the glue fails).
 pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the checker";
 
-/// The reason of a body that moves an `Rc` handle that it borrows through
-/// (`weft_verified::ir_rc::rc_moves_ok`). B1rc has no move of a handle: in
-/// its run the moved handle keeps its object, but the new owner can free it.
+/// The reason of a body that moves an `Rc` handle that it borrows through.
+///
+/// The check is `weft_verified::ir_rc::rc_moves_ok`. B1rc has no move of a
+/// handle: in its run the moved handle keeps its object, but the new owner
+/// can free it.
 pub const RC_MOVED: &str = "a move of an `Rc` handle that the body borrows through";
 
 /// The reason of a body whose mirror borrows through an `Rc` handle, when
