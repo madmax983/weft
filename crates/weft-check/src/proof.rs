@@ -21,7 +21,12 @@
 //!   verified function validates the glue: `weft_verified::ir_refine::refines`
 //!   compares the mirror with the W0301 facts of the component
 //!   ([`fact_graph`], `factgen::embed::refinement`). If it
-//!   fails, the body is outside ([`REFINE_FAILS`]). The glue puts some
+//!   fails, the body is outside ([`REFINE_FAILS`]). A mirror can borrow
+//!   through an `Rc` handle (B1rc). Then the verified
+//!   `weft_verified::ir_rc::rc_ok` checks its `rc` table, and
+//!   `thm_ir_rc_no_ub` of `proofs/link` applies: no run with shared `rc`
+//!   objects has a use of an invalid reference. If `rc_ok` fails, the body
+//!   is outside ([`RC_FAILS`]). The glue puts some
 //!   nodes in no island, so no mirror has them.
 //!   `weft_verified::ir_refine::ir_rest` computes the W0301 errors at these
 //!   nodes directly on the facts. If one is there, each body is outside
@@ -100,11 +105,23 @@ use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
 use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use weft_verified::ir_embed::{accepts, embed_errors};
+use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
 pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the checker";
+
+/// The reason of a body that moves an `Rc` handle that it borrows through.
+///
+/// The check is `weft_verified::ir_rc::rc_moves_ok`. B1rc has no move of a
+/// handle: in its run the moved handle keeps its object, but the new owner
+/// can free it.
+pub const RC_MOVED: &str = "a move of an `Rc` handle that the body borrows through";
+
+/// The reason of a body whose mirror borrows through an `Rc` handle, when
+/// the conditions of B1rc (`weft_verified::ir_rc::rc_ok`) do not hold.
+pub const RC_FAILS: &str = "a borrow through an `Rc` handle that B1rc does not cover";
 
 /// The reason of a body of a component with a W0301 error at a node in no
 /// body: a node that the glue puts in no island (`ir_rest`).
@@ -795,6 +812,8 @@ fn borrowing(
         return all(Unproved::Outside(MAP_FAILS.into()));
     };
     let cover = ir_cover(graph.nodes.len(), &maps);
+    // The rows of the facts, for the moves of the `Rc` handles (B1rc).
+    let rows = comp.facts.rows();
     let rest = ir_rest(&graph, &cover);
     ms.iter()
         .zip(&maps)
@@ -808,6 +827,14 @@ fn borrowing(
                 format!("the embedding check fails: {errs:?}")
             } else if !accepts(m) {
                 "the facts of the mirror have a use of an invalid reference".to_string()
+            } else if !rc_ok(m, &one.rc) {
+                // B1rc: a borrow through an `Rc` handle needs the
+                // conditions of `ir_rc::rc_ok` (theorem `thm_ir_rc_no_ub`).
+                return Err(Unproved::Outside(RC_FAILS.into()));
+            } else if !rc_moves_ok(&rows, map, &one.rc) {
+                // B1rc has no move of a handle (`ir_rc::rc_moves_ok`,
+                // theorem `thm_ir_rc_no_ub_checked`).
+                return Err(Unproved::Outside(RC_MOVED.into()));
             } else if !refines(&graph, m, map) {
                 // Translation validation: the mirror must say at least what
                 // the facts of the checker say (`ir_refine::refines`). Else

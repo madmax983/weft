@@ -32,6 +32,7 @@ EXPECTED=(
     ../../../crates/weft-verified/src/ir_cells.rs
     ../../../crates/weft-verified/src/ir_temps.rs
     ../../../crates/weft-verified/src/ir_embed.rs
+    ../../../crates/weft-verified/src/ir_rc.rs
     ../../../crates/weft-verified/src/ir_refine.rs
     ../../../crates/weft-verified/src/flows.rs
     ../../../crates/weft-verified/src/flows_linear.rs
@@ -52,6 +53,7 @@ EXPECTED=(
     ../../borrowing/src/soundness.rs
     ../../borrowing/src/cfg.rs
     ../../borrowing/src/multi.rs
+    ../../borrowing/src/rc.rs
     ../../borrowing/src/layout.rs
     ../../borrowing/src/layout_proof.rs
     ../../borrowing/src/layout_examples.rs

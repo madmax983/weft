@@ -13811,6 +13811,77 @@ the effects development verifies with 201 (was 191), the link with 1433 (was 142
 `crates/weft-verified` with 760 (no change). All mutations are caught (effects: 35 of 35,
 with the documented counts).
 
+Borrows through `Rc` handles as built (track P, 2026-12-07). The bucket "a borrow
+through an `Rc` handle" of the soundness gap needs a change of the borrowing model:
+the reference is in the group of the handle and in the group of the shared object,
+and the object has no local root. B1rc (`proofs/borrowing/src/rc.rs`) is the new
+model:
+
+- a state `RState` adds to the B1 state a map `held` from each handle to the
+  address of its object, and a map `og` from each object to a ghost local
+  `k + a` that owns it. The checker sets read a group of the object type through
+  a witness (`wit`): a group `(h, q)` of the handle with `q` not empty, and the
+  group of the ghost local with the same path;
+- environment steps make an object of a new allocation (`adopt`), give a handle
+  an object (`init`), and free an object that no handle holds (`gc`). A node step
+  can take the object away from a handle only by a mutable call argument at the
+  root group of the handle or a `Free` of the handle (`fp_handle`);
+- a node that borrows through a handle (`rc_step`) is a `BorrowPath` from the
+  object that the handle holds at that time;
+- `cfg_soundness_rc`: if `rc_cfg_ok`, `cfg_check_m` and `rc_inv` hold at the
+  start, no run of B1rc has UB. The vacuity guards are in `rc_examples.rs`;
+  mutations `bra` to `brg`.
+
+The exec side: `crates/weft-verified/src/ir_rc.rs` (side table `EmbedRc`, check
+`rc_ok` with the postcondition `spec_rc_ok`). The glue (`factgen::embed`) gives a
+borrow through a handle as a `BorrowPath` of the group root of the object type,
+names the handle in the table, and keeps the group of the handle (`h.*`) on the
+reference. The handles are the handle places right below a root place (a local,
+or a parameter of type `&Rc<T>`). `weft_check::proof` runs `rc_ok` after
+`accepts`; a body that fails it is outside with the reason "a borrow through an
+`Rc` handle that B1rc does not cover" (no body of the corpus fails it).
+`proofs/link/src/rc_link.rs` gives `thm_ir_rc_no_ub` and
+`thm_ir_rc_no_ub_checked` (L2-rc); mutations `rc1` to `rc5`.
+
+Coverage (after the merge of the `Load` instruction, #266). Borrowing 4690 to 4718,
+effects 5186 (no change), both 4467 to 4495 of 5634 bodies, 2157 to 2176 of 3174
+functions; 0 disagreements. Translation
+validation: 5070 mirrors (was 5039 before the merge). `tests/embed.rs`: 2735 of the
+components and 5070 bodies in the fragment; each mirror with a borrow
+through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
+named in the table (37 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
+(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 413, link 1598, weft-verified 860 (after the merges of
+#268, #269 and #271: link 1684, weft-verified 937; the soundness gap 217 to
+204 bodies).
+
+A move of a handle. B1rc changes the hold of a handle only at a `Free` of the
+handle (its `Dead`) and at a call with a mutable argument at the root group of the
+handle (`fp_handle`). A new value of a handle (`h = ...`) is such a call in the
+mirror: the facts have `mutates_at` of the root of `h`, and the glue gives it as a
+`Call` that changes the root group of `h`. A move of `h` (`let h2 = h`, `take(h)`)
+is not: the mirror has a `Nop`, so in B1rc `h` keeps its object, but the new owner
+can free it. The checker rejects each use of a reference through `h` after the
+move (the move frees the root of `h`, `frees_at`, and invalidates the reference;
+a use of `h` itself is W0302), but no theorem covers such a run. So the verified
+check `ir_rc::rc_moves_ok` (exact spec `spec_rc_moves_ok`) reads the rows of the
+facts (`FnFacts::rows`: `moved_at`, `owner`, `moved_part`, the roots of the
+places) and the map of the body, and rejects a body that moves a handle that it
+borrows through (`moved_at` of a variable that the root of the handle owns, or
+`moved_part` below that root). `weft_check::proof` puts such a body outside the
+proofs (`RC_MOVED`, "a move of an `Rc` handle that the body borrows through"): 3
+bodies of the corpus, one that the checker accepts. `thm_ir_rc_no_ub_checked` has
+`spec_rc_moves_ok` as a hypothesis, and its result says that no node of the body
+moves such a handle. Vacuity guard `ex_rc_moves_not_vacuous`; link mutations
+`rc6` (spec) and `rc7` (exec). Test
+`a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not`. A handle that the
+body does not borrow through needs no hold in B1rc (`init` is a choice of the
+run), so its moves are not a problem: the run never gives it the object.
+
+Not covered. The other bodies of
+the bucket stop at limits of B1 that are not about `Rc`: a change of one place of a
+reference with more places, and a change of a place with no reference to it (a
+callee effect `mut(T)` on the object type with no reference argument).
+
 The rules of signatures, calls and tasks as built (track P, 2026-12-07). After "The row
 form and the verdict as built", these rules stayed in Rust that only the agreement tests
 checked (`rules.rs`): W0312, W0402, W0203, W0204, W0605, W0406, W0401, W0403, W0703,
