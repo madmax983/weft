@@ -392,7 +392,7 @@ fn borrowed_flags(rc: &EmbedRc, len: usize) -> (r: Option<Vec<bool>>)
 }
 
 /// True if place `p` is a place of the rows whose root has no flag in `b`.
-fn free_place(rows: &FactRows, b: &Vec<bool>, p: usize) -> (r: bool)
+fn free_place(rows: &FactRows, b: &[bool], p: usize) -> (r: bool)
     ensures
         r ==> p < rows.places@.len() && (rows.places@[p as int].root >= b@.len() || !b@[rows.places@[p as int].root as int]),
 {
@@ -417,9 +417,8 @@ pub fn rc_moves_ok(rows: &FactRows, map: &Refinement, rc: &EmbedRc) -> (r: bool)
     ensures
         r ==> spec_rc_moves_ok(*rows, *map, *rc),
 {
-    let b = match borrowed_flags(rc, rows.roots) {
-        Some(b) => b,
-        None => return false,
+    let Some(b) = borrowed_flags(rc, rows.roots) else {
+        return false;
     };
     // The variables that a place below a borrowed handle root owns.
     let mut held: Vec<bool> = Vec::new();
@@ -447,7 +446,7 @@ pub fn rc_moves_ok(rows: &FactRows, map: &Refinement, rc: &EmbedRc) -> (r: bool)
         decreases rows.owner@.len() - j,
     {
         let (rt, v) = rows.owner[j];
-        if !free_place(rows, &b, rt) {
+        if !free_place(rows, b.as_slice(), rt) {
             if v >= held.len() {
                 return false;
             }
@@ -468,10 +467,8 @@ pub fn rc_moves_ok(rows: &FactRows, map: &Refinement, rc: &EmbedRc) -> (r: bool)
         decreases rows.moved_at@.len() - i,
     {
         let (v, n) = rows.moved_at[i];
-        if in_body(map, n) {
-            if v >= held.len() || held[v] {
-                return false;
-            }
+        if in_body(map, n) && (v >= held.len() || held[v]) {
+            return false;
         }
         i += 1;
     }
@@ -486,10 +483,8 @@ pub fn rc_moves_ok(rows: &FactRows, map: &Refinement, rc: &EmbedRc) -> (r: bool)
         decreases rows.moved_part@.len() - i,
     {
         let (m, n) = rows.moved_part[i];
-        if in_body(map, n) {
-            if !free_place(rows, &b, m) {
-                return false;
-            }
+        if in_body(map, n) && !free_place(rows, b.as_slice(), m) {
+            return false;
         }
         i += 1;
     }
