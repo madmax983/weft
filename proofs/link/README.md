@@ -1283,14 +1283,40 @@ change only the work), the evidence (the witness that the diagnostic names:
 `first_labels` and `whole_labels` have no specification, and the test
 `the_evidence_of_a_search_is_the_first_gen_that_reaches_alone` and the agreement tests
 check it), and the glue that puts the hits into `Violations` (one line for each hit).
+L-rows below closes the row form and the hits.
+
+## L-rows. The row form, the typed violations and the cover (`src/tables_link.rs`)
+
+Track P, "The row form and the verdict as built" (`docs/plan/core-ir.md` 6). The ids of
+the facts are verified types (`ids.rs`, trait `Id`). `tables::fact_rows` makes the row
+form from the typed tables of `FnFacts` (`FnFacts::tables`, macro `tables!`: the name of
+a relation is the name of its field in `FnFacts` and in `Tables`). `verdict::error_ids`
+gives the typed W0301 errors of the hits, and `verdict::uncovered` gives the violations
+that no error diagnostic holds; the driver adds an error for each.
+
+| Theorem | Statement |
+| --- | --- |
+| `thm_rows_are_the_tables` | On the row form of the tables (`spec_rows_of`), a row of `uses`, `rebound_at` or `cfg_edge` is the row of a typed fact of the same relation, and each typed fact has its row (`ids::lemma_rows_are_facts` for each other relation). |
+| `thm_error_ids_exact` | If the hits decide W0301 on the rows, the typed errors have `(v, n)` exactly when the spec has `error(v, n)` on the rows, and each error of the spec on the rows is a typed error. |
+| `thm_checker_errors` | The steps of `rules::invalidation` (`fact_rows`, `errors`, `error_ids`) as one exec function: the result is the row form of the tables, and its typed errors are exactly the W0301 errors of the spec on it. |
+| `thm_flow_ids_exact` | The typed facts of a list of pairs of the flow analyses (`ids2`) are exactly the pairs. |
+| `thm_cover` | After the driver adds a diagnostic with the key of each index of `uncovered`, an error diagnostic holds each violation. |
+| `ex_tables_not_vacuous`, `ex_error_ids_not_vacuous`, `ex_cover_not_vacuous` | Vacuity guards: the tables with `uses(v0, n1)` give the row `(0, 1)` only; on the rows of the example of L-copies the typed errors have `error(v0, n1)`; with keys `a`, `b` and a diagnostic with `a`, `uncovered` gives the index of `b` only. |
+
+What stays trusted: the names of the fields (a relation of the rows is the field of
+`FnFacts` with the same name; `tests/copies.rs` compares the rows with
+`bridge::each_fact`), the copies of the place and variable records and of the counts
+into the tables, the keys of the cover (`bridge::violation_keys` and the facts of the
+diagnostics; a difference adds an error, it cannot remove one), the loop that adds the
+diagnostics, `Checked::ok`, and the rules that `rules.rs` decides in Rust.
 
 ## Mutation tests
 
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 214 mutations make
-`verify.sh` fail. For 102 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 225 mutations make
+`verify.sh` fail. For 104 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1423,6 +1449,17 @@ that postcondition.
 | ln7 | Effects glue validation, linear uses: `lin_use_ok` does not check that a live slot has a value that is not moved (exec only). | no | `weft-verified eff_refine.rs` |
 | ln8 | Effects glue validation, linear values: the copy rule of a linear `once` value at a `multi` node is not a rule of the node (spec only). | yes | `affine_link.rs` |
 | ln9 | Effects glue validation, linear values: the copy rule of a linear `once` value looks only at `live_out`, not at a reference or a call argument (spec and exec). | yes | `affine_link.rs` |
+| fr1 | Row form: `rows2` swaps the two indices of a fact (exec only). | no | `weft-verified ids.rs` |
+| fr2 | Row form: `fact_rows` takes `uses` from `rebound_at` (exec only). | no | `weft-verified tables.rs` |
+| fr3 | Row form: `spec_rows_of` does not fix `uses` (spec only). | yes | `tables_link.rs` |
+| fr4 | Row form: `is_wild_step` does not test `unstable` (exec only). | no | `weft-verified tables.rs` |
+| fr5 | Row form: `place_row` tests the first step for a wildcard (exec only). | no | `weft-verified tables.rs` |
+| fr6 | Typed errors: `hit_rows` gives `(node, var)` (exec only). | no | `weft-verified verdict.rs` |
+| fr7 | Cover: `spec_uncovered` lists only keys that are not held, not each one (spec only). | yes | `tables_link.rs` |
+| fr8 | Cover: `has_key` skips the last diagnostic key (exec only). | no | `weft-verified verdict.rs` |
+| fr9 | Ids: `of_ix` cuts an index above `u32::MAX` (exec only). | no | `weft-verified ids.rs` |
+| fr10 | Row form: `flag_col` gives `immovable` for `once` (exec only). | no | `weft-verified tables.rs` |
+| fr11 | Row form: `rows3` drops the number of each fact of `call_arg` (exec only). | no | `weft-verified ids.rs` |
 | e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
 | e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
@@ -1556,8 +1593,10 @@ that postcondition.
   decision is verified (`w0301_search::errors`, L-search): the gen sets, the
   sharing of the witnesses and of the searches, and the searches. These parts
   stay unverified: the hints (the ranks, `Ctx::region`; they change only the
-  work), the evidence (which witness the diagnostic names) and the lines that
-  put the hits into `Violations`.
+  work) and the evidence (which witness the diagnostic names). The row form,
+  the typed errors and the cover of the verdict are verified (L-rows); the
+  names of the fields, the copies of the records into the tables and the keys
+  of the cover stay glue.
 * The places of sema in the B3 link. `thm_rule3_layout_sound` reads model
   places through a decoding of steps. The link does not prove that sema
   builds those exec places.
