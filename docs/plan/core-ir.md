@@ -13851,7 +13851,8 @@ components and 5070 bodies in the fragment; each mirror with a borrow
 through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
 named in the table (37 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
 (`proof_coverage.rs`). Ratchets raised. Counts: borrowing 413, link 1598, weft-verified 860 (after the merges of
-#268 and #271: link 1684, weft-verified 937).
+#268, #269 and #271: link 1684, weft-verified 937; the soundness gap 217 to
+204 bodies).
 
 A move of a handle. B1rc changes the hold of a handle only at a `Free` of the
 handle (its `Dead`) and at a call with a mutable argument at the root group of the

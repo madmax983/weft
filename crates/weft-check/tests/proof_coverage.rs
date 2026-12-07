@@ -85,7 +85,7 @@ const PROVED_FUNCTIONS: usize = 2176;
 /// example W0313 or W0314: a task or a fork branch that resumes a
 /// continuation of this task stays a static error) is correctly refused,
 /// not a gap.
-const GAP_BODIES: usize = 217;
+const GAP_BODIES: usize = 204;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
