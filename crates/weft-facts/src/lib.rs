@@ -28,6 +28,11 @@ pub use weft_verified::ids::{CapId, HandlerId, NodeId, PlaceId, RootId, TaskId, 
 /// (`weft_verified::tables`), because the row form of the facts reads them.
 pub use weft_verified::tables::{is_one_step, is_wild_step};
 
+/// The kinds of roots and tasks. They are in the verified crate, because the
+/// verified input flags (`weft_verified::tables::param_rooted`,
+/// `weft_verified::tables::task_flags`) read them.
+pub use weft_verified::tables::{RootKind, TaskKind};
+
 /// The last step of a wildcard place. A wildcard place stands for any place at or
 /// below its parent. No type has a field with this id.
 pub const WILD: Step = Step {
@@ -52,21 +57,6 @@ pub const fn wild_one(inst: u32) -> Step {
         },
         unstable: true,
     }
-}
-
-/// What a place root is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RootKind {
-    /// The referent of a reference parameter. Mutations need a declaration.
-    Param,
-    /// An owned local or an owned parameter. Mutations are local.
-    Local,
-    /// The group of an `rc` type. Mutations need a declaration.
-    Group,
-    /// The referent of a reference parameter of a closure or a handler clause.
-    /// A mutation through it changes what the caller gives, and the caller sees
-    /// that mutation. So it needs no declaration here.
-    Arg,
 }
 
 /// A place root.
@@ -298,15 +288,6 @@ pub const TASK_END: &str = "task end";
 /// The node comes after the call. Semantic analysis gives it what the run reads
 /// and writes, and what the callee writes and reads while it runs (ADR 0006).
 pub const ARG_TASK: &str = "task of the callee";
-
-/// The kind of task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TaskKind {
-    /// A branch of `fork`: it runs on another thread.
-    Fork,
-    /// A task from `s.spawn`.
-    Spawn,
-}
 
 /// A task and its source location.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -664,8 +645,12 @@ impl FnFacts {
                         has_on_abort: v.has_on_abort,
                         once: v.once,
                         immovable: v.immovable,
+                        nonportable: v.nonportable,
+                        uniq: v.uniq,
                     })
                     .collect(),
+                root_kinds: self.roots.iter().map(|r| r.kind).collect(),
+                task_kinds: self.tasks.iter().map(|t| t.kind).collect(),
             }
         )
     }
@@ -677,6 +662,37 @@ impl FnFacts {
     /// order (`spec_rows_of`).
     pub fn rows(&self) -> weft_verified::copies::FactRows {
         weft_verified::tables::fact_rows(&self.tables())
+    }
+
+    /// The facts of the effect names as they are, in the form that the
+    /// verified rules of the effect names read
+    /// (`weft_verified::eff_names::EffTables`). Each field is the field of
+    /// `FnFacts` with the same name.
+    pub fn eff_tables(&self) -> weft_verified::eff_names::EffTables<'_> {
+        use weft_verified::eff_names::{EffTables, THandler};
+        EffTables {
+            has_signature: self.has_signature,
+            library: self.library,
+            started: self.started,
+            no_runtime: self.no_runtime,
+            declared_effect: &self.declared_effect,
+            escapes_at: &self.escapes_at,
+            std_effects: &self.std_effects,
+            handlers: self
+                .handlers
+                .iter()
+                .map(|h| THandler {
+                    effect: &h.effect,
+                    sim_root: h.sim_root,
+                })
+                .collect(),
+            clause_performs: &self.clause_performs,
+            sim_run_at: &self.sim_run_at,
+            fn_arg_effect: &self.fn_arg_effect,
+            param_effect: &self.param_effect,
+            fn_flow_effect: &self.fn_flow_effect,
+            flow_effect: &self.flow_effect,
+        }
     }
 
     /// Returns the place record.

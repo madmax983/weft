@@ -1178,3 +1178,57 @@ fn a_call_with_many_parameters_is_fast() {
     assert_eq!(uniq.len(), n as usize);
     assert!(time.as_millis() < 1000, "{time:?}");
 }
+
+/// One function value with `n` effects at one argument (W0705), half of
+/// them allowed, `n` effects that leave the body, and `n` handlers of a
+/// library with clauses. The verified rules of the effect names
+/// (`eff_names::effect_rules`) give each name a number with an index by
+/// hash, and find each fact `(P, I, E)` with an index of the keys. So the
+/// work does not grow with the square of `n`.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn many_effect_names_check_fast() {
+    use weft_verified::eff_names::{effect_rules, EffTables, THandler};
+    use weft_verified::ids::{HandlerId, NodeId};
+    let n: u32 = 100_000;
+    let names: Vec<String> = (0..n).map(|i| format!("Effect{i}")).collect();
+    let performs: Vec<(NodeId, u32, String)> =
+        names.iter().map(|e| (NodeId(0), 0, e.clone())).collect();
+    let allowed: Vec<(NodeId, u32, String)> = performs.iter().step_by(2).cloned().collect();
+    let escapes: Vec<(NodeId, String)> = names.iter().map(|e| (NodeId(1), e.clone())).collect();
+    let clauses: Vec<(HandlerId, String)> = names
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (HandlerId(u32::try_from(i).unwrap_or(0)), e.clone()))
+        .collect();
+    let t = EffTables {
+        has_signature: false,
+        library: true,
+        started: false,
+        no_runtime: false,
+        declared_effect: &[],
+        escapes_at: &escapes,
+        std_effects: &names,
+        handlers: names
+            .iter()
+            .map(|e| THandler {
+                effect: e,
+                sim_root: false,
+            })
+            .collect(),
+        clause_performs: &clauses,
+        sim_run_at: &[],
+        fn_arg_effect: &performs,
+        param_effect: &allowed,
+        fn_flow_effect: &[],
+        flow_effect: &[],
+    };
+    let start = std::time::Instant::now();
+    let h = effect_rules(&t).unwrap();
+    let time = start.elapsed();
+    eprintln!("effect names: {time:?}");
+    assert_eq!(h.arg_effect_outside.len(), n as usize / 2);
+    assert!(h.root_handler_in_lib.is_empty());
+    assert_eq!(h.effects, n as usize);
+    assert!(time.as_millis() < 1000, "{time:?}");
+}
