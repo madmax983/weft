@@ -769,7 +769,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 4893, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5002, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -847,13 +847,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2633, "only {inside} components in the fragment");
+    assert!(inside >= 2678, "only {inside} components in the fragment");
     assert!(
-        islands >= 2297,
+        islands >= 2306,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2420,
+        with_refs >= 2456,
         "only {with_refs} components with references"
     );
 }
@@ -1891,4 +1891,123 @@ fn bad(w: &World) / mut(w.entities) {
     assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
     assert!(load(&m).is_some());
     assert!(!accepts(&m));
+}
+
+/// Loops over the elements of a buffer (`docs/plan/core-ir.md` 6, "Loops
+/// over the elements of a buffer as built"): `it = Iter(elems q)` is the
+/// borrow `&q[]`, and `e = next it` of an element that is not a scalar is
+/// a `Copy` of the iterator. In `sum_vec` the borrow through the
+/// parameter is a `Child` into the elements of the `Vec`. In `sum` the
+/// elements of the slice have no step in the facts, so the borrow is a
+/// `Copy` too. `grow` changes the buffer in the loop: the mirror passes the
+/// embedding check and `accepts` rejects it, as the checker does (W0301).
+///
+/// The embedding check validates the new encodings: a `next` node that
+/// binds no element, or an iterator that is a copy of the parameter in
+/// place of a child of it, fails the check.
+#[test]
+fn a_loop_over_the_elements_of_a_buffer_is_in_the_fragment() {
+    let src = "struct E { hp: u64 }
+fn sum(es: &[E]) -> u64 {
+    let t = 0
+    for e in es[] { t += e.hp }
+    t
+}
+fn sum_vec(v: &Vec<E>) -> u64 {
+    let t = 0
+    for e in v[] { t += e.hp }
+    t
+}
+fn grow(v: &Vec<E>) / mut(v) {
+    for e in v[] {   //~ W0301
+        v.push(E { hp: 2 })
+        print(e.hp)   //~ W0301
+    }
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    // W0301 at the use of `e` and at the next step of the iterator.
+    assert_eq!(codes, vec!["W0301".to_string(); 2]);
+    let body = |name: &str| -> &EmbedBody {
+        let ms = &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        let m = ms[0]
+            .1
+            .as_ref()
+            .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(embed_errors(m).is_empty(), "{name}: {:?}", embed_errors(m));
+        m
+    };
+    let count = |m: &EmbedBody, p: &dyn Fn(&EmbedInstr) -> bool| {
+        m.nodes.iter().filter(|d| p(&d.instr)).count()
+    };
+    let m = body("sum");
+    assert!(accepts(m), "{m:?}");
+    assert_eq!(
+        count(m, &|i| matches!(i, EmbedInstr::Copy { .. })),
+        3,
+        "{m:?}"
+    );
+    let m = body("sum_vec");
+    assert!(accepts(m), "{m:?}");
+    assert_eq!(
+        count(m, &|i| matches!(i, EmbedInstr::Child { .. })),
+        1,
+        "{m:?}"
+    );
+    assert_eq!(
+        count(m, &|i| matches!(i, EmbedInstr::Copy { .. })),
+        2,
+        "{m:?}"
+    );
+    let m = body("grow");
+    assert!(!accepts(m), "{m:?}");
+    // Mutations of the new encodings in `sum_vec`.
+    let ms = &comps
+        .iter()
+        .find(|c| c.0 == "sum_vec")
+        .expect("`sum_vec`")
+        .1;
+    let again = || -> EmbedBody {
+        let (comps, _) = mirrors_of(src);
+        let ms = comps
+            .into_iter()
+            .find(|c| c.0 == "sum_vec")
+            .expect("`sum_vec`")
+            .1;
+        ms.into_iter()
+            .next()
+            .expect("a body")
+            .1
+            .expect("in the fragment")
+    };
+    assert_eq!(ms.len(), 1);
+    let m = again();
+    let child = m
+        .nodes
+        .iter()
+        .position(|d| matches!(d.instr, EmbedInstr::Child { .. }))
+        .expect("the borrow of the elements");
+    let next = m
+        .nodes
+        .iter()
+        .position(|d| matches!(d.instr, EmbedInstr::Copy { .. }))
+        .expect("the element");
+    // The `next` node binds no element.
+    let mut m = again();
+    m.nodes[next].instr = EmbedInstr::Nop;
+    assert!(!embed_errors(&m).is_empty(), "a `next` with no binding");
+    // The iterator is a copy of the parameter, not a child of it.
+    let mut m = again();
+    if let EmbedInstr::Child { dst, src, .. } = m.nodes[child].instr {
+        m.nodes[child].instr = EmbedInstr::Copy { dst, src };
+    }
+    assert!(
+        !embed_errors(&m).is_empty(),
+        "an iterator with the group of the buffer"
+    );
 }
