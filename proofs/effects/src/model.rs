@@ -16,6 +16,12 @@
 //! * `Resume` puts the captured frames back. The continuation becomes used. A
 //!   `multi` continuation stays usable: each resume copies its frames. A copy
 //!   shares each continuation that its frames hold.
+//! * `Capture` gives the continuation of a clause frame to a value (a
+//!   closure that resumes it, plan stage F16). A `once` continuation cannot
+//!   resume in the frame after it. The frame keeps the record: a return
+//!   drops it as before, as the interpreter does at the exit of the clause
+//!   frame (`exit_clause`). The model does not follow the value: a resume
+//!   through it is not a step of the model.
 //! * A clause that returns without resuming its continuation aborts it (a
 //!   `multi` one only if it never resumed).
 //!   The captured frames go to the unwinder (`pending`). The unwinder runs
@@ -102,6 +108,10 @@ pub enum Instr {
     Perform { cap: nat, op: nat },
     /// Resume the continuation of this clause frame.
     Resume,
+    /// Give the continuation of this clause frame to a value (a closure that
+    /// can resume it). The frame keeps the record, so a return drops it as
+    /// before. A `once` continuation cannot resume in this frame after it.
+    Capture,
     /// Return. A clause that returns before it resumes drops its continuation.
     Return,
     /// Jump to one of the instructions `targets` of the block. The model keeps
@@ -621,6 +631,22 @@ pub open spec fn step_resume(prog: Prog, s: State, s2: State) -> bool {
         && prog.blocks[tf(s).block].sig.kmode != Some(Mode::Fail) && s2 == do_resume(s)
 }
 
+/// Instruction `i` uses the continuation of the frame: `resume` or `capture`.
+pub open spec fn uses_k(i: Instr) -> bool {
+    i is Resume || i is Capture
+}
+
+/// Step: `capture` a usable continuation into a value. Only the pc of the
+/// frame changes: the frame keeps the record of the continuation. A clause
+/// of a `Fail` operation has no continuation to capture.
+pub open spec fn step_capture(prog: Prog, s: State, s2: State) -> bool {
+    at_instr(prog, s) && instr_at(prog, tf(s)) is Capture && resume_ok_dyn(s, tf(s))
+        && prog.blocks[tf(s).block].sig.kmode != Some(Mode::Fail) && s2 == State {
+        stack: upd_top(s, adv(tf(s))),
+        ..s
+    }
+}
+
 /// `return`. A clause frame with a fresh continuation drops it: the captured
 /// frames go to the unwinder (abort). For a `multi` continuation that never
 /// resumed, this is the abort of its computation, as `drop_now` of the
@@ -720,6 +746,7 @@ pub open spec fn step(prog: Prog, s: State, s2: State) -> bool {
     ||| step_perform(prog, s, s2)
     ||| step_cancel(prog, s, s2)
     ||| step_resume(prog, s, s2)
+    ||| step_capture(prog, s, s2)
     ||| step_return(prog, s, s2)
     ||| step_unwind_pop(s, s2)
     ||| step_unwind_drop(s, s2)
@@ -772,25 +799,25 @@ pub open spec fn err_dead_cap(prog: Prog, s: State) -> bool {
     }
 }
 
-/// E2. A resume of a `once` continuation that already resumed or was dropped.
+/// E2. A resume (or a capture) of a `once` continuation that already resumed or was dropped.
 pub open spec fn err_resume_used(prog: Prog, s: State) -> bool {
     let f = tf(s);
-    at_instr(prog, s) && instr_at(prog, f) is Resume && f.k is Some && s.konts.contains_key(f.k->0)
+    at_instr(prog, s) && uses_k(instr_at(prog, f)) && f.k is Some && s.konts.contains_key(f.k->0)
         && !s.konts[f.k->0].multi && s.konts[f.k->0].used
 }
 
-/// A resume in a clause of a `Fail` operation (W0504). The clause has no
-/// continuation to go on with.
+/// A resume (or a capture) in a clause of a `Fail` operation (W0504). The
+/// clause has no continuation to go on with.
 pub open spec fn err_resume_fail(prog: Prog, s: State) -> bool {
-    at_instr(prog, s) && instr_at(prog, tf(s)) is Resume && prog.blocks[tf(s).block].sig.kmode == Some(
+    at_instr(prog, s) && uses_k(instr_at(prog, tf(s))) && prog.blocks[tf(s).block].sig.kmode == Some(
         Mode::Fail,
     )
 }
 
-/// A resume in a frame that has no continuation.
+/// A resume (or a capture) in a frame that has no continuation.
 pub open spec fn err_no_k(prog: Prog, s: State) -> bool {
     let f = tf(s);
-    at_instr(prog, s) && instr_at(prog, f) is Resume && (f.k is None || !s.konts.contains_key(
+    at_instr(prog, s) && uses_k(instr_at(prog, f)) && (f.k is None || !s.konts.contains_key(
         f.k->0,
     ))
 }

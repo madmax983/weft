@@ -28,6 +28,9 @@
 //! * Escape rule (d): a handle body cannot return its own capability.
 //! * No-continuation rule (W0504): a clause of a `fail` operation cannot
 //!   resume (`Resume` needs a clause whose mode is not `Fail`).
+//! * Capture rule (plan stage F16): `Capture` gives the continuation to a
+//!   value. It needs `k`, as `Resume` does, and consumes a `once` `k`. It
+//!   is not a suspension point.
 
 use vstd::prelude::*;
 use super::model::*;
@@ -106,6 +109,14 @@ pub open spec fn post(prog: Prog, sig: Sig, ss: SS, i: Instr) -> SS {
         },
         Instr::Perform { .. } => ss,
         Instr::Resume => SS {
+            k: if sig.kmode == Some(Mode::Once) {
+                false
+            } else {
+                ss.k
+            },
+            ..ss
+        },
+        Instr::Capture => SS {
             k: if sig.kmode == Some(Mode::Once) {
                 false
             } else {
@@ -215,6 +226,13 @@ pub open spec fn instr_ok(prog: Prog, sig: Sig, ss: SS, i: Instr) -> bool {
             &&& sig.kmode is Some
             &&& sig.kmode != Some(Mode::Fail)
             &&& susp_ok(prog, sig, post(prog, sig, ss, i), ss.env)
+        },
+        // (b) a capture moves a usable continuation into a value: it is not
+        // a suspension point (the value runs later, as a call of the value)
+        Instr::Capture => {
+            &&& ss.k
+            &&& sig.kmode is Some
+            &&& sig.kmode != Some(Mode::Fail)
         },
         // (c) every linear value is consumed on the normal path
         Instr::Return => forall|sl: Slot| !#[trigger] ss.lin.contains_key(sl),

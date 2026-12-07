@@ -238,11 +238,11 @@ proof fn lemma_one(f: &FlowFacts, p: VProg, r: EffRefinement, v: int, n: int)
             _ => {},
         }
     }
-    // W0501: a `resume` of a continuation after a move.
+    // W0501: a `resume` or a `capture` of a continuation after a move.
     if spec_cont(r, v) && spec_use_after_move(f, v, n) {
         assert(spec_moved(f, v, n));
         assert(!a0.k);
-        let j = choose|j: int| 0 <= j < len && (#[trigger] blk.nodes[first + j]).instr is Resume;
+        let j = choose|j: int| 0 <= j < len && spec_k_use((#[trigger] blk.nodes[first + j]).instr);
         lemma_chain_k(p, blk, first, len, j);
         assert(v_node_ok(p, blk, first + j));
         assert(v_instr_ok(p, blk.sig, blk.nodes[first + j].ann, blk.nodes[first + j].instr));
