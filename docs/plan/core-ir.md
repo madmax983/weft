@@ -13385,8 +13385,9 @@ no hit also keeps its set. The counter `Work::gen_nodes` counts the witnesses th
 the gen lists and the gen nodes that find their sets. The test
 `references_into_one_place_share_their_gen_list` in `tests/scale.rs` requires it to be at
 most three times the nodes (`n = 1000`: 2 000 000 before, for 19 001 nodes). Counts:
-weft-verified 749, link 1414. Mutations `ws8` to `ws10` (the cache for a reference with
-`writes_via`, and the wrong gen set), each caught (208 in all).
+weft-verified 749, link 1414 (760 and 1429 after the merge of PR #261). Mutations `ws8`
+to `ws10` (the cache for a reference with `writes_via`, and the wrong gen set), each
+caught (217 in all after the merge of PR #261).
 
 The same shape took 17 s at `n = 2000` and 70 s at `n = 4000` from end to end, also
 before the change of the search. The time was in the fact generator, not in the checker:
