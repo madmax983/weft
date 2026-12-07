@@ -33,8 +33,11 @@ use weft_sema::Options;
 /// in 29 more (`docs/plan/core-ir.md` 6). Loops over the elements of a
 /// buffer (an iterator is a borrow of the elements, and an element is a
 /// copy of the iterator) brought in 25 more. A load of a reference that a
-/// referent holds (`EmbedInstr::Load`) brought in 23 more.
-const BORROWING_BODIES: usize = 4690;
+/// referent holds (`EmbedInstr::Load`) brought in 23 more. The check of
+/// the held references (`ir_held::held_ok`) moved one body out:
+/// `element_ref_ok` of program 179, whose slot `v.push(..)` stores into (the
+/// mirror has no instruction for what a callee stores).
+const BORROWING_BODIES: usize = 4689;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -68,20 +71,22 @@ const EFFECTS_BY_MODEL: usize = 212;
 /// at the last count. The model does not prove these rejections.
 const EFFECTS_ON_FACTS: usize = 0;
 
-/// The bodies of the corpus with the two proofs, at the last count.
-const PROVED_BODIES: usize = 4467;
+/// The bodies of the corpus with the two proofs, at the last count (one
+/// less with `ir_held::held_ok`, as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4466;
 
 /// The functions of the corpus with the two proofs of each body, at the
-/// last count.
-const PROVED_FUNCTIONS: usize = 2157;
+/// last count (one less with `ir_held::held_ok`).
+const PROVED_FUNCTIONS: usize = 2156;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
 /// (`GapClass::is_gap`). A body whose own function has an error (for
 /// example W0313 or W0314: a task or a fork branch that resumes a
 /// continuation of this task stays a static error) is correctly refused,
-/// not a gap.
-const GAP_BODIES: usize = 217;
+/// not a gap. The check of the held references (`ir_held::held_ok`) adds
+/// one body (`element_ref_ok` of program 179).
+const GAP_BODIES: usize = 218;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

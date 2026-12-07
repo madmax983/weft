@@ -643,7 +643,11 @@ mutations/run.sh b1 b4a   # some mutations
   model does not prove that `held` is the value in the slot. The glue gives `held`
   (`weft_sema::factgen::embed::load_binding`): the variable of the value of the
   referent that the checker uses at the node, or a new parameter for a slot of the
-  caller.
+  caller. The model itself does not prove this choice. The link checks it: the verified
+  check `ir_held::held_ok` needs `held` to be the value of the last store into the cell of
+  the root of `src` on each path, and `proofs/link/src/held_link.rs`
+  (`thm_held_slot_trace`) proves that each run in which a load reads that cell is then a
+  run of the model. The storage of a root is one cell there.
 * **Abstract callee bodies.** Each theorem models a call by the most general effect
   allowed by its signature (`callee_effect`). `modular_soundness` (gap 4) shows that a
   checked body with `body_ok` gives such an effect. It needs `no_garbage` in the start

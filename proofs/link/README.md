@@ -19,8 +19,8 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 53 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1604 verified, 0 errors
+check-copies: 55 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1631 verified, 0 errors
 ```
 
 The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. Plan stage F16 (the capture of a continuation into a value) adds the guards `ex_capture_ok` and `ex_capture_after_resume_rejected` to `eff_examples` (5) and `lemma_a_capture` and `lemma_b_capture` to the effects development (the counts of `eff_embed`, `eff_refine`, `eff_link` and `eff_refine_link` do not change), to 1433. Track P, the row form and the verdict, adds `ids` (47), `tables` (10), `verdict` (20) and `tables_link` (8), to 1518. Track P, the load of a reference that a referent holds (`Load`), adds new cases only (`embed_instr`, `instr_groups_ok_m`, `lemma_node_groups`), so the count stays 1518. Track P, the rules of signatures, calls and tasks, adds `sig_rules` (48), `task_modes` (18) and `vrules_link` (9), to 1593. The look-ups by key of these rules (review of PR #268) add `pair_index` (7) and bring `sig_rules` to 51 and `task_modes` to 19, to 1604. The per-module counts of `tasks` and `window` are not recorded.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. Plan stage F16 (the capture of a continuation into a value) adds the guards `ex_capture_ok` and `ex_capture_after_resume_rejected` to `eff_examples` (5) and `lemma_a_capture` and `lemma_b_capture` to the effects development (the counts of `eff_embed`, `eff_refine`, `eff_link` and `eff_refine_link` do not change), to 1433. Track P, the row form and the verdict, adds `ids` (47), `tables` (10), `verdict` (20) and `tables_link` (8), to 1518. Track P, the load of a reference that a referent holds (`Load`), adds new cases only (`embed_instr`, `instr_groups_ok_m`, `lemma_node_groups`), so the count stays 1518. Track P, the rules of signatures, calls and tasks, adds `sig_rules` (48), `task_modes` (18) and `vrules_link` (9), to 1593. The look-ups by key of these rules (review of PR #268) add `pair_index` (7) and bring `sig_rules` to 51 and `task_modes` to 19, to 1604. Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1631. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -50,6 +50,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `ir_wf` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 1: the IR edge rules V1, V2, V3, V7; `weft_ir::verify` calls them) |
 | `ir_cells` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 2: the IR cell rules V4, V5, V6 on bit sets, and V4 on each path from the entry; `weft_ir::verify` calls them) |
 | `ir_temps` | in the total | Included from `crates/weft-verified/src/` (track P stage P3 part 3: the IR rule V12, one `Live` of each temporary and the order of the frame end; `weft_ir::verify` calls it) |
+| `ir_held` | 17 | Included from `crates/weft-verified/src/` (track P, held references: `held_ok` checks that the held reference of each load of the borrowing mirror is the value of the last store into its cell; `weft_check::proof` calls it) |
 | `ir_refine` | 34 | Included from `crates/weft-verified/src/` (track P, glue validation: the translation validation `refines` of the borrowing mirror against the W0301 facts, and `ir_rest` for the nodes in no body; `weft_check::proof` calls them) |
 | `eff_refine` | 73 | Included from `crates/weft-verified/src/` (track P, effects glue validation: the translation validation `eff_refines` of the effects mirror against the facts mirror `FlowFacts`, with the rules of the tokens (`spec_tok_ok`) and of the linear values (`spec_lin_use_ok`, `spec_lin_copy_ok`), `eff_rest` for the nodes in no body, `eff_moves_rest` for W0302, W0502 and W0503 on the facts of the pairs that the model does not decide, and `flow_wf`; `weft_check::proof` calls them) |
 | `glue` | 35 | Included from `crates/weft-verified/src/` (track P, the glue inputs: `gens_exact` compares the gen sets of the W0301 facts with `invalidated_at` of the spec on the input relations; `ir_cover` and `eff_cover` compute the nodes in a body from the maps; `ir_same_verdict` and `eff_same_verdict` compare the verdicts of the spec before and after the prune step; `weft_check::proof` calls them) |
@@ -94,6 +95,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `multi_link` | 17 | L2-multi: `thm_w0301_no_ub_m`, L2 with a set of groups for each reference (`points_into` with more than one place) on B1m |
 | `eff_refine_link` | 12 | L4-glue: `thm_eff_refines_sound`, `thm_eff_body_sound` (with `eff_rest`, all nodes), `thm_eff_moves_sound` (with `eff_moves`: no W0302, W0501, W0502 or W0503 on the facts) and `thm_glue_effects` (a mirror that passes `eff_check` and `eff_refines`, and a body that passes `eff_moves`, give no W0601, W0602, W0501, W0302, W0502 or W0503 error on the facts of the checker), with the vacuity guards `ex_eff_refines_not_vacuous` and `ex_eff_moves_not_vacuous` |
 | `affine_link` | 11 | L4-tokens: `thm_tok_use_sound` and `thm_lin_use_sound` (no W0302 or W0502 of a token or of a linear value with a slot at a node of the body), `thm_tok_copy_sound` (no W0503, all three rules, of a token or of a linear value with a slot at a node of the body), `thm_eff_moves_model` (with `eff_moves_rest`: `spec_eff_moves`), `thm_glue_tokens` (with `thm_glue_effects`: these results on the facts of the checker, and each `Consume` of a run of the embedding finds a live value), with the vacuity guards `ex_tok_not_vacuous`, `ex_lin_use_not_vacuous` and `ex_held_not_vacuous` |
+| `held_link` | 10 | L2-held: `thm_held_slot_trace` (with `held_ok`, each run in which a load reads the cell of its root is a run of the B1 CFG of the mirror) and `thm_glue_w0301_held` (`thm_glue_w0301` for these runs), with `lemma_step_keeps`, `lemma_cell_inv` and the vacuity guard `ex_held_ok_not_vacuous` |
 | `refine_link` | 7 | L2-glue: `thm_refines_sound`, `thm_refines_body_sound` (with `ir_rest`, all nodes) and `thm_glue_w0301` (a mirror that passes `refines` and `accepts` gives no W0301 error on the facts of the checker), with the vacuity guard `ex_refines_not_vacuous` |
 | `glue_link` | 11 | L-glue-in: `thm_glue_w0301_raw` (one body, with the gen sets of the spec), `thm_glue_w0301_all` (all bodies of a component: no W0301 error of the spec on the input relations), `thm_glue_w0301_pruned` (the same on the facts after the prune step), `thm_glue_effects_all` and `thm_glue_effects_pruned` (W0601, W0602, W0302, W0501, W0502 and W0503, with `eff_moves_rest` and `affine_link::thm_eff_moves_model`), with the vacuity guards `ex_gens_exact_not_vacuous`, `ex_cover_not_vacuous`, `ex_same_not_vacuous` |
 | `copies_link` | 7 | L-copies: `thm_copies_w0301_all` and `thm_copies_w0301_pruned` (no W0301 error of the spec on the rows of the checker), `thm_copies_effects_pruned` (no `unconsumed`, `overwritten`, `abort_unhandled`, `use_after_move` or `live_across_multi` on the copy of the rows), `lemma_island_mapped`, with the vacuity guards `ex_copies_not_vacuous` and `ex_flow_copy_not_vacuous` |
@@ -129,7 +131,10 @@ mirror gives the affine values and the `once` values a token, and the linear val
 slot; `affine_link` proves W0302, W0502 and W0503 on the model for them. The effects
 certificate checks these codes directly on the facts only for the values that the
 model does not decide (`eff_refine::eff_moves_rest`, `thm_eff_moves_model`): a value
-with no slot in the frame of the node, and `live_across_multi` of a continuation. The instructions of the borrowing mirror against the IR are not validated.
+with no slot in the frame of the node, and `live_across_multi` of a continuation. The instructions of the borrowing mirror against the IR are not validated. The held reference of each load is checked on the mirror
+(`crates/weft-verified/src/ir_held.rs`, `link/src/held_link.rs`): it is the value of the last
+store into the cell of the root of the load on each path, so the theorems hold for the runs in
+which a load reads that cell (`thm_glue_w0301_held`); the homes of the variables stay glue.
 `ret_ok` (part of `facts_ok`) holds for the `in` form of ADR 0005: the model anchors a
 returned reference at an ancestor of its argument, and for a mirror that passes the
 embedding check `ret_ok` is a lemma (`lemma_anchor_not_killed`). The flat forms of the facts that the
@@ -627,6 +632,42 @@ no `gen` fact in the body or no use there.
 Not validated: the instructions of the mirror against the IR (no IR semantics), the
 facts against the IR (`facts_ok`, a hypothesis). The search of the checker is verified
 code with the relation of the spec as its postcondition (L-search). The effects mirror has a validation of its own (L4-glue).
+
+## L2-held. The held reference of each load (`src/held_link.rs`)
+
+Track P, "Held references as built" (`docs/plan/core-ir.md` 6). A `Load { dst, src, held }`
+of the mirror copies `held` into `dst`: the heap of the model holds no references, so the
+glue selects a variable that stands for the reference in the slot. The checker runs the
+verified check `ir_held::held_ok` on each mirror (after `refines`). Its input is the mirror
+and the home of each variable (`homes`, from the glue: the root whose storage holds the
+value of the variable). `held_ok` gives true only when `spec_held_ok` holds: for each load,
+each group of `src` has one root `x`, `held` has the home `x`, and the node of the load is
+not in the least fixpoint of "a different value can be in the cell of `x`"
+(`spec_held_gen`, `spec_held_kill`): the start (unless `held` is a parameter with the home
+`x`), a binding or a kill of another variable with the home `x`, and a node that can change
+the storage of `x` (`spec_touches`: a mutable argument or captured reference of a call with
+a group of root `x`, a `Write` through such a reference, an `Alloc` or a `Free` of `x`)
+make it hold; a binding of `held` ends it.
+
+A slot trace (`is_slot_trace`) is a run of the mirror with a cell for each root: a load
+reads the cell of the root of `src` (`load_key`, `read_cell`), not `held`; a binding of a
+variable with a home stores its value into the cell; a node that `spec_touches` a root can
+put any value into its cell; each other cell keeps its value (`cell_next`). At the start,
+the cell of the home of each parameter with a home holds its value (`slot_start`).
+
+| Theorem | Statement |
+| --- | --- |
+| `lemma_step_keeps` | A B1 step of a mirror node that does not bind the mirror variable `v` keeps its value (a call result binds a hidden variable). |
+| `lemma_cell_inv` | In a slot trace, at a node out of the fixpoint of a load (and not at the start, or `held` is a parameter with the home), the cell of the root holds the value of `held`. |
+| `thm_held_slot_trace` | If `spec_held_ok` holds, each slot trace is a run of the B1 CFG of the mirror (`is_cfg_trace`). |
+| `thm_glue_w0301_held` | `thm_glue_w0301` for slot traces: with `refines`, `ir_rest`, `embed_errors`, `accepts` and `held_ok`, no W0301 error on the facts of the checker in the body or at a node in no body, and no slot trace of the mirror has UB. No hypothesis says that `held` is the value in the slot. |
+| `ex_held_ok_not_vacuous` | Vacuity guard: a load of `o` through `p = &o` passes `spec_held_ok`, and a slot trace meets the hypotheses of `thm_held_slot_trace`; with a second store into `o` between the borrow and the load, the body does not pass. |
+
+Not validated: the homes, and that each store of the IR into the storage of a root is a
+binding of a variable with that home or a node that `spec_touches` the root (the
+instructions of the mirror against the IR, as in L2-glue). The storage of a root is one
+cell: the abstraction of B1m, in which the value of a variable with references is one
+reference with a set of groups.
 
 ## L2-K. The verified kernel at a B1 call (`src/factgen_link.rs`)
 
@@ -1340,8 +1381,8 @@ diagnostics, `Checked::ok`, and the rules that `rules.rs` decides in Rust (W0801
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 253 mutations make
-`verify.sh` fail. For 112 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 260 mutations make
+`verify.sh` fail. For 117 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1605,6 +1646,13 @@ that postcondition.
 | ld2 | Load: the validator checks the groups of the destination of a `Load` against the groups of `src`, not of `held` (`spec_group_ok`, `group_ok`; spec and exec). | yes | `embed_link.rs` (`lemma_node_groups`) |
 | ld3 | Load: `uses` of the link says that a `Load` does not read `held`. | yes | `multi_link.rs` (`lemma_edge_vars_m`) |
 | ld4 | Load: `embed_instr` swaps `src` and `held` of a mirror `Load`. | yes | `embed_link.rs` (`lemma_node_groups`) |
+| hd1 | Held: the load analysis does not count a change of the storage of the root (`spec_touches`; spec and exec). | yes | `held_link.rs` |
+| hd2 | Held: the load analysis does not count a store of another variable with the home (`spec_stores_other`; spec and exec). | yes | `held_link.rs` |
+| hd3 | Held: the start is not a store of an unknown value when `held` is not a parameter with the home (spec and exec). | yes | `held_link.rs` |
+| hd4 | Held: a load does not need `held` to have the home of the root of the load (spec and exec). | yes | `held_link.rs` |
+| hd5 | Held exec: `stores_other` does not count a kill of another version with the home (exec only). | no | `weft-verified ir_held.rs` |
+| hd6 | Held: in a slot trace, a binding of a variable with a home does not store its value into the cell (`cell_next`). | yes | `held_link.rs` |
+| hd7 | Held exec: `load_held` accepts a load at the entry whose `held` is not a parameter with the home (exec only). | no | `weft-verified ir_held.rs` |
 | fk1 | F16 spec: the mirror rule of `capture` does not need `k` (`v_instr_ok`). | yes | `eff_link.rs` (`lemma_instr`), `eff_examples.rs` (`ex_capture_after_resume_rejected`), `eff_refine_link.rs` |
 | fk2 | F16 spec: the state after a `capture` keeps a `once` `k` (`v_post`). | no | `weft-verified eff_embed.rs`, `eff_link.rs` (`lemma_post`) |
 | fk3 | F16 embedding: `e_instr` maps a `capture` of the mirror to a `resume` of the model. | yes | `eff_link.rs` |

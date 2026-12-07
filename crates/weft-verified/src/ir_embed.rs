@@ -787,7 +787,7 @@ pub open spec fn spec_accepts(b: EmbedBody) -> bool {
 }
 
 /// A copy of `s`.
-fn copy_of(s: &[usize]) -> (r: Vec<usize>)
+pub(crate) fn copy_of(s: &[usize]) -> (r: Vec<usize>)
     ensures
         r@ == s@,
 {
@@ -943,7 +943,7 @@ fn accepts_in(b: &EmbedBody, succ: &[Vec<usize>]) -> (r: bool)
 }
 
 /// `v` is an item of `s`.
-fn holds(s: &[usize], v: usize) -> (r: bool)
+pub(crate) fn holds(s: &[usize], v: usize) -> (r: bool)
     ensures
         r == s@.contains(v),
 {
@@ -963,7 +963,7 @@ fn holds(s: &[usize], v: usize) -> (r: bool)
 }
 
 /// Each item of `s` is less than `n`.
-fn all_below(s: &[usize], n: usize) -> (r: bool)
+pub(crate) fn all_below(s: &[usize], n: usize) -> (r: bool)
     ensures
         r == forall|j: int| 0 <= j < s@.len() ==> #[trigger] s@[j] < n,
 {
@@ -983,7 +983,7 @@ fn all_below(s: &[usize], n: usize) -> (r: bool)
 }
 
 /// The instruction gives `v` a new value.
-const fn binds_var(i: &EmbedInstr, v: usize) -> (r: bool)
+pub(crate) const fn binds_var(i: &EmbedInstr, v: usize) -> (r: bool)
     ensures
         r == spec_binds(*i, v),
 {
@@ -1716,7 +1716,7 @@ fn copy_args(args: &[(usize, bool)]) -> (r: Vec<(usize, bool)>)
 }
 
 /// `spec_eff_args` of the instruction.
-fn eff_args(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: Vec<(usize, bool)>)
+pub(crate) fn eff_args(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: Vec<(usize, bool)>)
     ensures
         r@ == spec_eff_args(*i, cl@),
 {

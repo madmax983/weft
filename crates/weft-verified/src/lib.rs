@@ -22,6 +22,7 @@ pub mod glue;
 pub mod ids;
 pub mod ir_cells;
 pub mod ir_embed;
+pub mod ir_held;
 pub mod ir_refine;
 pub mod ir_temps;
 pub mod ir_wf;

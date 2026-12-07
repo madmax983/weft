@@ -12787,8 +12787,8 @@ the glue change:
   store in the body): a new parameter with the groups of the destination is the held
   reference (`More::Load`, `fresh_results`). The check then needs the new parameter valid
   from the entry to the load, as for "a copy that the mirror does not follow". The model
-  does not prove that `held` is the value in the slot: that is the trust in the glue, as
-  for each other instruction.
+  does not prove that `held` is the value in the slot. "Held references as built" (below)
+  adds a verified check of this choice.
 
 Mutations: `bl1` to `bl4` (borrowing), `ld1` to `ld4` (link); all caught. `tests/embed.rs`
 has two mutations of the loads of the corpus (a dropped use of the held reference, a held
@@ -12806,6 +12806,56 @@ that is not in the fragment" (a load through an `Rc` handle: `copy (*h).0` with
 `h: Rc<T>`, the bucket of the borrows through an `Rc`). "A binding that is not in the
 fragment" goes from 53 to 12 bodies (aggregates with two operands that hold references,
 and a function item).
+
+Held references as built (track P, 2026-12-07). Before this step, the glue selected the
+held reference of each `Load` and no check showed that it is the value in the slot. Now a
+verified check (`weft_verified::ir_held::held_ok`) runs on each mirror after `refines`, and
+a link theorem uses it, so no theorem assumes that `held` is right.
+
+- **Homes.** The glue gives each mirror variable a home (`Mirrored::homes`,
+  `factgen::embed::homes_of`, `mirror_homes`): the root whose storage holds its value. A
+  version of a local or of a part of it has the root of the value of the local
+  (`Roots::local_roots`); a version of a heap slot has the root of the place of the slot; the
+  new parameter of a load of a value of the caller has the root of the source of the load.
+  The storage of a root is one cell (the value of a variable with references is one
+  reference with a set of groups, as in B1m).
+- **The check (`spec_held_ok`).** For each `Load { dst, src, held }`: each group of `src` has
+  one root `x`, `held` has the home `x`, and on each path from the entry to the load the last
+  store into the cell of `x` is a binding of `held`. This is a must analysis, done as the
+  least fixpoint of `dataflow::propagate` for "a different value can be in the cell". A store
+  of a different value is a binding, or a kill of the checker (the end of a version), of
+  another variable with the home `x`; a node that can change the storage of `x` (a mutable
+  argument or a mutable captured reference of a call with a group of root `x`, a `Write`
+  through such a reference, an `Alloc` or a `Free` of `x`); and the start, if `held` is not
+  a parameter with the home `x`.
+- **The link (`proofs/link/src/held_link.rs`).** A slot trace is a run of the mirror with
+  cells: a load reads the cell of the root of `src`, not `held`; a binding of a variable
+  with a home stores its value into the cell of the home; a node that can change the storage
+  of a root can put any value into its cell; the other cells keep their values. At the start,
+  the cell of the home of each parameter with a home holds its value (`slot_start`).
+  `thm_held_slot_trace`: if `spec_held_ok` holds, each slot trace is a run of the B1 CFG of
+  the mirror (`is_cfg_trace`). `thm_glue_w0301_held` is `thm_glue_w0301` for slot traces:
+  no W0301 error on the facts of the checker and no UB in a slot trace. Vacuity guard
+  `ex_held_ok_not_vacuous` (a load of `o` through `p = &o` passes; with a second store into
+  `o` between the borrow and the load, it does not; a slot trace meets the hypotheses).
+- **What stays glue.** The homes, and that each store of the IR into the storage of a root is
+  a binding of a variable with that home or a node that changes the storage of the root.
+
+Corpus: of the bodies with a load that pass the other checks, one does not pass `held_ok`:
+`element_ref_ok` of `tests/programs/179_r3rt2_match_through_ref.wf`
+(`v.push(Some(&w.entities[0])); let p = &v[0]; match p { Some(e) => .. }`). The glue gives
+the version of `v` from before the call as the held reference, but the call `push` stores
+the reference into the slot. The mirror has no instruction for what a callee stores, so the
+choice of the glue is really unproved there: the body has no borrowing proof now (reason "a
+load whose held reference is not the last store into its slot"). The checker accepts the
+function, so the gap count grows by one (217 to 218). Each other load passes (16 of the 17
+bodies with a load that pass `embed_errors` and `accepts`). Counts: borrowing 4690 to 4689
+of 5634 bodies, both certificates 4467 to 4466, functions 2157 to 2156 of 3174, effects 5186
+(no change); 0 disagreements. Verus: link 1604 to 1631 (`ir_held` 17, `held_link` 10),
+`weft-verified` 914 to 931, borrowing 357 (no change). `tests/embed.rs`: two
+mutations of the loads of the corpus that pass (a `Write` through the source before the
+load, another held reference), all caught; the test
+`the_held_reference_of_a_load_is_the_last_store`. Link mutations `hd1` to `hd7`.
 
 Glue validation as built (track P, 2026-12-05). The glue `weft_sema::factgen::embed`
 builds the borrowing mirror of each body from the IR and from the facts. Before this
