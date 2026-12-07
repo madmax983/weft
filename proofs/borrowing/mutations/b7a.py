@@ -1,5 +1,5 @@
 # DESC: Rule 4: `is_own` takes each explicit argument as the reference itself, so no explicit argument kills a reference (`killed_mo`).
-# EXPECT: 426 verified, 3 errors
+# EXPECT: 410 verified, 3 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/multi.rs",

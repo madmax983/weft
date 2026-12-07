@@ -538,13 +538,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // Wildcard places: the bodies in the fragment with a wildcard group,
     // and the dropped invalidations by overlap (made, caught).
     let (mut wild, mut overlaps) = (0usize, (0usize, 0usize));
+    // B1rc: (mirrors with a borrow through an `Rc` handle, mirrors that pass
+    // `rc_ok`), and the tables with no handle named (made, caught).
+    let (mut rcs, mut rc_cut) = ((0usize, 0usize), (0usize, 0usize));
     // Loads (`EmbedInstr::Load`): the bodies with one, and the mutations of
     // the held reference (a dropped use, a held reference that does not fit).
     let (mut with_loads, mut held_uses, mut bent_loads) =
         (0usize, (0usize, 0usize), (0usize, 0usize));
-    // B1rc: (mirrors with a borrow through an `Rc` handle, mirrors that pass
-    // `rc_ok`), and the tables with no handle named (made, caught).
-    let (mut rcs, mut rc_cut) = ((0usize, 0usize), (0usize, 0usize));
     for path in paths {
         if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
             continue;
@@ -821,7 +821,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a borrow of a group root that `rc_ok` does not see"
     );
     assert!(
-        rcs.0 >= 34,
+        rcs.0 >= 37,
         "only {} bodies with a borrow through a handle",
         rcs.0
     );

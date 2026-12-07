@@ -105,12 +105,19 @@ use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
 use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use weft_verified::ir_embed::{accepts, embed_errors};
-use weft_verified::ir_rc::rc_ok;
+use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
 pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the checker";
+
+/// The reason of a body that moves an `Rc` handle that it borrows through.
+///
+/// The check is `weft_verified::ir_rc::rc_moves_ok`. B1rc has no move of a
+/// handle: in its run the moved handle keeps its object, but the new owner
+/// can free it.
+pub const RC_MOVED: &str = "a move of an `Rc` handle that the body borrows through";
 
 /// The reason of a body whose mirror borrows through an `Rc` handle, when
 /// the conditions of B1rc (`weft_verified::ir_rc::rc_ok`) do not hold.
@@ -378,6 +385,87 @@ impl FnProof {
     }
 }
 
+/// The class of a body in the account of the soundness gap (track P).
+///
+/// A body with no proof is a gap only if the checker accepts its function.
+/// A body counts as correctly refused only when the checker reports an
+/// error in its own function ([`fn_has_error`]). An error in another
+/// function of the program does not count: the function can be in another
+/// program with no such error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GapClass {
+    /// The two certificates hold.
+    Proved,
+    /// A certificate fails, and the checker reports an error in the
+    /// function of the body. Examples: a rule of a certificate (W0301, an
+    /// effects error), a type error (no IR), W0313 or W0314 (a task or a
+    /// fork branch that resumes a continuation of this task).
+    Refused,
+    /// A certificate fails, the function has no error, and another
+    /// function of the program has one. This is a gap.
+    FnCleanProgramRejected,
+    /// A certificate fails, and the program has no error. This is a gap.
+    ProgramClean,
+}
+
+impl GapClass {
+    /// The four classes, in order.
+    pub const ALL: [Self; 4] = [
+        Self::Proved,
+        Self::Refused,
+        Self::FnCleanProgramRejected,
+        Self::ProgramClean,
+    ];
+
+    /// True for a class of the soundness gap: no proof, and the checker
+    /// accepts the function.
+    pub const fn is_gap(self) -> bool {
+        matches!(self, Self::FnCleanProgramRejected | Self::ProgramClean)
+    }
+
+    /// The name, as text.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Proved => "proved",
+            Self::Refused => "correctly refused",
+            Self::FnCleanProgramRejected => "gap: function clean, program rejected",
+            Self::ProgramClean => "gap: program clean",
+        }
+    }
+}
+
+/// The span of the declaration of body `i` of `c`, with its unit: the
+/// item of a function or the block of a test. `None` if the declaration
+/// is not found.
+fn decl_span(c: &Checked, i: usize) -> Option<(usize, Span)> {
+    let decl = c.analysis.decls.get(i)?;
+    let prog = &c.analysis.program;
+    let span = if let Some(f) = decl.func {
+        prog.fns.get(f.0)?.span
+    } else {
+        // The tests come after the functions, in the order of
+        // `Program::tests`.
+        let fns = c.analysis.decls.iter().filter(|d| d.func.is_some()).count();
+        prog.tests.get(i.checked_sub(fns)?)?.span
+    };
+    Some((decl.unit, span))
+}
+
+/// True if the checker reports an error in the declaration of body `i` of
+/// `c` (the function or the test).
+#[must_use]
+pub fn fn_has_error(c: &Checked, i: usize) -> bool {
+    let Some((unit, span)) = decl_span(c, i) else {
+        return false;
+    };
+    c.diags.iter().any(|d| {
+        d.severity == weft_syntax::diag::Severity::Error
+            && d.unit == unit
+            && span.lo <= d.span.lo
+            && d.span.lo < span.hi
+    })
+}
+
 /// The proof coverage of a checked program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Coverage {
@@ -411,6 +499,44 @@ impl Coverage {
     pub fn functions(&self) -> (usize, usize) {
         let proved = self.functions.iter().filter(|f| f.proved()).count();
         (proved, self.functions.len())
+    }
+
+    /// The class of each body of each function: the index of the function
+    /// in [`Coverage::functions`], the index of the body and the class.
+    pub fn classes(&self, c: &Checked) -> Vec<(usize, usize, GapClass)> {
+        let clean = c.ok();
+        let mut out = Vec::new();
+        for (j, f) in self.functions.iter().enumerate() {
+            let refused = fn_has_error(c, f.index);
+            for (k, b) in f.bodies.iter().enumerate() {
+                let class = if b.proved() {
+                    GapClass::Proved
+                } else if refused {
+                    GapClass::Refused
+                } else if clean {
+                    GapClass::ProgramClean
+                } else {
+                    GapClass::FnCleanProgramRejected
+                };
+                out.push((j, k, class));
+            }
+        }
+        out
+    }
+
+    /// The count of bodies in each class, in the order of [`GapClass::ALL`].
+    pub fn class_counts(&self, c: &Checked) -> [usize; 4] {
+        let mut n = [0; 4];
+        for (_, _, class) in self.classes(c) {
+            if let Some(slot) = GapClass::ALL
+                .iter()
+                .position(|&g| g == class)
+                .and_then(|p| n.get_mut(p))
+            {
+                *slot += 1;
+            }
+        }
+        n
     }
 
     /// The bodies where the checker and a proof disagree: the function name,
@@ -686,6 +812,8 @@ fn borrowing(
         return all(Unproved::Outside(MAP_FAILS.into()));
     };
     let cover = ir_cover(graph.nodes.len(), &maps);
+    // The rows of the facts, for the moves of the `Rc` handles (B1rc).
+    let rows = comp.facts.rows();
     let rest = ir_rest(&graph, &cover);
     ms.iter()
         .zip(&maps)
@@ -703,6 +831,10 @@ fn borrowing(
                 // B1rc: a borrow through an `Rc` handle needs the
                 // conditions of `ir_rc::rc_ok` (theorem `thm_ir_rc_no_ub`).
                 return Err(Unproved::Outside(RC_FAILS.into()));
+            } else if !rc_moves_ok(&rows, map, &one.rc) {
+                // B1rc has no move of a handle (`ir_rc::rc_moves_ok`,
+                // theorem `thm_ir_rc_no_ub_checked`).
+                return Err(Unproved::Outside(RC_MOVED.into()));
             } else if !refines(&graph, m, map) {
                 // Translation validation: the mirror must say at least what
                 // the facts of the checker say (`ir_refine::refines`). Else

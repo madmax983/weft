@@ -18,12 +18,22 @@
 //!   run of the mirror with shared `rc` objects has UB
 //!   (`cfg_soundness_rc` on the annotation of the fixpoint of the checker
 //!   facts, `multi_link::thm_lfp_annotation_checks_m`).
+//! * `thm_ir_rc_no_ub_checked`: the same with `accepts`, and with
+//!   `rc_moves_ok` on the rows of the facts: no node of the body moves a
+//!   handle that the body borrows through. B1rc has no move: a handle loses
+//!   its object only at a `Free` of it or at a call that changes its root
+//!   group (`fp_handle`). After a move, the run of B1rc would keep the
+//!   object while the program can free it, so the hypothesis is the part of
+//!   the match of the two runs that the facts can show.
 
 use vstd::prelude::*;
+use crate::copies::{FactRows, RowPlace};
+use crate::ir_refine::Refinement;
 use crate::ir_embed::{EmbedBody, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_accepts};
 use crate::ir_rc::{
     EmbedRc, spec_rc_ok, spec_rc_node, spec_is_handle, spec_hroot, spec_cell, spec_plain, spec_no_cell,
-    spec_args_no_cell, spec_has_handle,
+    spec_args_no_cell, spec_has_handle, spec_rc_moves_ok, spec_moves_handle, spec_borrowed, spec_in_body,
+    spec_held_place, rc_moves_ok,
 };
 use crate::model::{Instr, SState, Group, Var, Local, Label, ub, root_group};
 use crate::cfg::Cfg;
@@ -311,11 +321,18 @@ pub proof fn thm_ir_rc_no_ub(
     cfg_soundness_rc(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), embed(b), embed_rb(b, rc), ss0, ms0, ann, path, trace);
 }
 
-/// The same with the verified decision `accepts` (`spec_accepts`), as
-/// `weft check --proof-coverage` runs it.
+/// The same with the verified decisions `accepts` (`spec_accepts`) and
+/// `rc_moves_ok` (`spec_rc_moves_ok` on the rows `rows` of the facts and
+/// the map `map` of the body), as `weft check --proof-coverage` runs them.
+/// The result also says that no node of the body moves a handle that the
+/// body borrows through: B1rc has no move, so a handle of a borrow keeps its
+/// object in the program until a `Free` of it or a call that changes its
+/// root group, as in the run of B1rc.
 pub proof fn thm_ir_rc_no_ub_checked(
     b: EmbedBody,
     rc: EmbedRc,
+    rows: FactRows,
+    map: Refinement,
     unb: spec_fn(int, int) -> bool,
     ss0: SState,
     path: Seq<nat>,
@@ -326,13 +343,88 @@ pub proof fn thm_ir_rc_no_ub_checked(
         spec_bound_ok(b, unb),
         spec_accepts(b),
         spec_rc_ok(b, rc),
+        spec_rc_moves_ok(rows, map, rc),
         rc_inv(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), trace[0], ss0, embed_ms0(b)),
         is_rc_trace(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), embed(b), embed_rb(b, rc), path, trace),
     ensures
         forall|j: int| 0 <= j < trace.len() ==> !#[trigger] ub(trace[j].v, embed(b)[path[j] as int].instr),
+        forall|i: int, j: int|
+            0 <= i < rows.moved_at@.len() && 0 <= j < rows.owner@.len() && spec_in_body(map, (#[trigger] rows.moved_at@[i]).1)
+                && (#[trigger] rows.owner@[j]).1 == rows.moved_at@[i].0 && rows.owner@[j].0 < rows.places@.len() ==> !spec_borrowed(
+                rc,
+                rows.places@[rows.owner@[j].0 as int].root,
+            ),
+        forall|i: int|
+            0 <= i < rows.moved_part@.len() && spec_in_body(map, (#[trigger] rows.moved_part@[i]).1)
+                && rows.moved_part@[i].0 < rows.places@.len() ==> !spec_borrowed(rc, rows.places@[rows.moved_part@[i].0 as int].root),
 {
     lemma_accepts(b);
     thm_ir_rc_no_ub(b, rc, unb, ss0, path, trace);
+    assert forall|i: int, j: int|
+        0 <= i < rows.moved_at@.len() && 0 <= j < rows.owner@.len() && spec_in_body(map, (#[trigger] rows.moved_at@[i]).1)
+            && (#[trigger] rows.owner@[j]).1 == rows.moved_at@[i].0 && rows.owner@[j].0 < rows.places@.len() implies !spec_borrowed(
+            rc,
+            rows.places@[rows.owner@[j].0 as int].root,
+        ) by {
+        if spec_borrowed(rc, rows.places@[rows.owner@[j].0 as int].root) {
+            assert(spec_held_place(rows, rc, rows.owner@[j].0));
+            assert(spec_moves_handle(rows, map, rc));
+        }
+    }
+    assert forall|i: int|
+        0 <= i < rows.moved_part@.len() && spec_in_body(map, (#[trigger] rows.moved_part@[i]).1)
+            && rows.moved_part@[i].0 < rows.places@.len() implies !spec_borrowed(rc, rows.places@[rows.moved_part@[i].0 as int].root) by {
+        if spec_borrowed(rc, rows.places@[rows.moved_part@[i].0 as int].root) {
+            assert(spec_held_place(rows, rc, rows.moved_part@[i].0));
+            assert(spec_moves_handle(rows, map, rc));
+        }
+    }
+}
+
+/// Vacuity guard of `rc_moves_ok`: node 1 of the body moves variable 1,
+/// which the root place 0 owns. With a borrow through handle 0 the check
+/// fails (`spec_rc_moves_ok` does not hold); with no borrow through a
+/// handle, `spec_rc_moves_ok` holds on the same rows.
+pub fn ex_rc_moves_not_vacuous() {
+    let mut r = crate::copies_link::ex_rows(true);
+    let mut places: Vec<RowPlace> = Vec::new();
+    places.push(RowPlace { root: 0, parent: None, steps: Vec::new(), wildcard: false, one_place: false });
+    r.places = places;
+    let mut moved: Vec<(usize, usize)> = Vec::new();
+    moved.push((1, 1));
+    r.moved_at = moved;
+    r.moved_part = Vec::new();
+    r.roots = 1;
+    let mut node_of: Vec<Option<usize>> = Vec::new();
+    node_of.push(Some(0));
+    node_of.push(Some(1));
+    let map = Refinement { node_of, var_of: Vec::new(), inert: Vec::new() };
+    let mut through: Vec<Option<usize>> = Vec::new();
+    through.push(None);
+    through.push(Some(0));
+    let rc = EmbedRc { root: Vec::new(), handle: Vec::new(), through };
+    let ok = rc_moves_ok(&r, &map, &rc);
+    let mut none: Vec<Option<usize>> = Vec::new();
+    none.push(None);
+    none.push(None);
+    let rc0 = EmbedRc { root: Vec::new(), handle: Vec::new(), through: none };
+    proof {
+        assert(rc.through@[1] == Some(0usize));
+        assert(spec_borrowed(rc, 0));
+        assert(r.moved_at@[0] == (1usize, 1usize));
+        assert(r.owner@[0] == (0usize, 1usize));
+        assert(spec_in_body(map, 1));
+        assert(spec_held_place(r, rc, 0));
+        assert(spec_moves_handle(r, map, rc));
+        assert(!ok);
+        assert forall|h: usize| !spec_borrowed(rc0, h) by {
+            assert forall|n: int| 0 <= n < rc0.through@.len() implies rc0.through@[n] != Some(h) by {
+                assert(rc0.through@[n] is None);
+            }
+        }
+        assert(r.moved_part@.len() == 0);
+        assert(spec_rc_moves_ok(r, map, rc0));
+    }
 }
 
 } // verus!

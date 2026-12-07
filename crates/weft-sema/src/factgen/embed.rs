@@ -584,14 +584,14 @@ enum More {
     /// (`untracked`). The instruction is a `Nop` until `one_body` gives
     /// the copy a new parameter as its source (`fresh_results`).
     Untracked,
+    /// A borrow through the `Rc` handle with this root (B1rc): the
+    /// instruction is a `BorrowPath` of the group root of the object type.
+    Rc(usize),
     /// A load (`copy (*r).p`) with the source `src`, of a slot that no
     /// variable that the node uses holds: a value of the caller. The
     /// instruction is a `Nop` until `one_body` gives the load a new
     /// parameter as the held reference (`fresh_results`).
     Load(usize),
-    /// A borrow through the `Rc` handle with this root (B1rc): the
-    /// instruction is a `BorrowPath` of the group root of the object type.
-    Rc(usize),
 }
 
 /// The variables of a mirror and what the glue knows of each one.
@@ -1279,33 +1279,6 @@ const fn no_rc() -> EmbedRc {
     }
 }
 
-/// The reason for a body that moves a handle that it borrows through.
-pub const RC_MOVED: &str = "a move of an `Rc` handle that the body borrows through";
-
-/// True if a node of the body (`nodes`, facts nodes) moves the value of a
-/// handle that the body borrows through (`moved_at` of a variable whose
-/// owner is the root of the handle, or `moved_part` of a place below that
-/// root). B1rc does not model a move: the handle keeps its object in the
-/// model, but the new owner can free the object. A new value of a handle
-/// (`mutates_at` of its root) is a call that changes the root group of the
-/// handle, and B1rc models it (`fp_handle`).
-fn moves_a_handle(c: &Component, nodes: &[usize], rc: &EmbedRc) -> bool {
-    let f = &c.facts;
-    let through: BTreeSet<usize> = rc.through.iter().flatten().copied().collect();
-    if through.is_empty() {
-        return false;
-    }
-    let in_body: BTreeSet<usize> = nodes.iter().copied().collect();
-    let held = |p: PlaceId| usize::try_from(f.place(p).root.0).is_ok_and(|r| through.contains(&r));
-    let moved_var = f.moved_at.iter().any(|&(v, n)| {
-        in_body.contains(&n.index()) && f.owner.iter().any(|&(rt, w)| w == v && held(rt))
-    });
-    moved_var
-        || f.moved_part
-            .iter()
-            .any(|&(m, n)| in_body.contains(&n.index()) && held(m))
-}
-
 /// The `rc` table of mirror `m` (B1rc, `weft_verified::ir_rc`): the group
 /// roots of the `rc` types, the handles (a handle place `h.*` right below a
 /// root) with the group root of the object type, and
@@ -1603,11 +1576,7 @@ pub fn mirrors(
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
                 let rc = rc_table(c, &m, &borrows);
-                if moves_a_handle(c, &nodes, &rc) {
-                    (Err(RC_MOVED), VarMap::new(), Vec::new(), no_rc())
-                } else {
-                    (Ok(m), vars, landings, rc)
-                }
+                (Ok(m), vars, landings, rc)
             }
             Err(why) => (Err(why), VarMap::new(), Vec::new(), no_rc()),
         };
@@ -2589,6 +2558,10 @@ fn one_body(
                 untracked.push(n);
                 Some((dst, EmbedInstr::Ret { dst, call: n }))
             }
+            Some((dst, instr, More::Rc(h))) => {
+                rc_borrows.push((n, h));
+                Some((dst, instr))
+            }
             // A load of a value of the caller: a new parameter is the held
             // reference (`fresh_results`).
             Some((dst, _, More::Load(src))) => {
@@ -2596,10 +2569,6 @@ fn one_body(
                 untracked.push(n);
                 loads.push((n, src));
                 Some((dst, EmbedInstr::Ret { dst, call: n }))
-            }
-            Some((dst, instr, More::Rc(h))) => {
-                rc_borrows.push((n, h));
-                Some((dst, instr))
             }
             b => b.map(|(dst, instr, _)| (dst, instr)),
         };

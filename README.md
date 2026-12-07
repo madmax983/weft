@@ -77,6 +77,15 @@ or the error says "disagreement": this is a bug of the checker or of its glue. W
 these options the certificates do not run (they build the IR and the facts again, so
 the check takes about two times as long), and the output of `check` does not change.
 
+The corpus test `crates/weft-check/tests/proof_coverage.rs` puts each body in one class
+(`weft_check::proof::GapClass`): proved (both certificates hold); correctly refused
+(no proof, and the checker reports an error in the function of the body, for example
+W0301, a type error, W0313, or W0314 for a task or a fork branch that resumes a
+continuation of this task); or the soundness gap (no proof, and the function has no
+error). The gap has two classes: the program is rejected because of another function,
+or the program has no error. An error in another function does not make a body
+correctly refused. The test has a ratchet on each count: the gap must not grow.
+
 A single file sets its options with marker lines. `// weft: library` checks it as a
 library (no root handlers). `// weft: no-runtime` selects the embedded profile (`main`
 handles every standard effect). An unknown word in a marker line gets the warning
