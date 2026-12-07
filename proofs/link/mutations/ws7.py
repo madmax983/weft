@@ -2,10 +2,8 @@
 import sys; sys.path.insert(0, sys.argv[0].rsplit('/',1)[0]); from _lib import sub
 d=sys.argv[1]; f="crates/weft-verified/src/w0301_search.rs"
 sub(d,f,'''    let mut low: usize = usize::MAX;
-    let mut k: usize = 0;
-    while k < gn.len()''','''    let mut low: usize = 0;
-    let mut k: usize = 0;
-    while k < gn.len()''')
-sub(d,f,'''        if rank[gn[k]] < low {
-            low = rank[gn[k]];''','''        if rank[gn[k]] > low {
-            low = rank[gn[k]];''')
+    let mut known_si''','''    let mut low: usize = 0;
+    let mut known_si''')
+sub(d,f,'''                if rank[gn[k]] < low {
+                    low = rank[gn[k]];''','''                if rank[gn[k]] > low {
+                    low = rank[gn[k]];''')
