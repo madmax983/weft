@@ -10,6 +10,11 @@
 //! 2. A ratchet: the count of proved bodies (for each certificate and for
 //!    both) and of proved functions must not go below the counts that this
 //!    file records. When a change proves more bodies, increase the counts.
+//! 3. A ratchet on the soundness gap: the count of bodies with no proof
+//!    whose function the checker accepts must not grow
+//!    (`weft_check::proof::GapClass`). A body with no proof counts as
+//!    correctly refused only when the checker reports an error in its own
+//!    function. When a change closes a part of the gap, decrease the count.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,7 +22,7 @@ use std::fs;
 use std::path::Path;
 
 use weft_check::check_source;
-use weft_check::proof::{coverage, Cert};
+use weft_check::proof::{coverage, Cert, GapClass};
 use weft_sema::Options;
 
 /// The bodies of the corpus with a borrowing proof, at the last count. Plan
@@ -74,6 +79,14 @@ const PROVED_BODIES: usize = 4495;
 /// last count.
 const PROVED_FUNCTIONS: usize = 2176;
 
+/// The most bodies of the soundness gap, at the last count: bodies with no
+/// proof whose function has no error of the checker
+/// (`GapClass::is_gap`). A body whose own function has an error (for
+/// example W0313 or W0314: a task or a fork branch that resumes a
+/// continuation of this task stays a static error) is correctly refused,
+/// not a gap.
+const GAP_BODIES: usize = 217;
+
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -88,6 +101,7 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
     let (mut borrowing, mut effects) = (0usize, 0usize);
     let mut reasons: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut disagreements = Vec::new();
+    let mut classes = [0usize; 4];
     for path in paths {
         let src = fs::read_to_string(&path).expect("the program is readable");
         let name = path
@@ -95,6 +109,9 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let c = check_source(&name, &src, Options::from_markers(&src));
         let cov = coverage(&c);
+        for (n, m) in classes.iter_mut().zip(cov.class_counts(&c)) {
+            *n += m;
+        }
         let (p, a) = cov.bodies();
         pb += p;
         ab += a;
@@ -112,6 +129,16 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
     }
     eprintln!("proof coverage: {pb} of {ab} bodies proved ({pf} of {af} functions)");
     eprintln!("  borrowing: {borrowing} of {ab} bodies, effects: {effects} of {ab} bodies");
+    for (class, n) in GapClass::ALL.iter().zip(classes) {
+        eprintln!("  class {}: {n} bodies", class.name());
+    }
+    let gap: usize = GapClass::ALL
+        .iter()
+        .zip(classes)
+        .filter(|(g, _)| g.is_gap())
+        .map(|(_, n)| n)
+        .sum();
+    eprintln!("  soundness gap: {gap} bodies");
     let mut top: Vec<_> = reasons.into_iter().collect();
     top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     for (r, n) in &top {
@@ -148,8 +175,60 @@ fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
         "the proved bodies drop: {pb}, at least {PROVED_BODIES}"
     );
     assert!(
+        gap <= GAP_BODIES,
+        "the soundness gap grows: {gap}, at most {GAP_BODIES}"
+    );
+    assert!(
         pf >= PROVED_FUNCTIONS,
         "the proved functions drop: {pf}, at least {PROVED_FUNCTIONS}"
+    );
+}
+
+/// A task or a fork branch that resumes a continuation of this task is a
+/// static error (W0314, rule A of plan stage R0z). Its bodies have no proof
+/// (their facts are not full), but they are correctly refused, not a gap:
+/// the error is in their own function. `in_sim` of the same program has no
+/// error of its own, so it stays in the gap: an error in another function
+/// does not count.
+#[test]
+fn a_task_resume_is_correctly_refused_not_a_gap() {
+    let src = corpus_program("198_task_resumes.wf");
+    let c = check_source("198_task_resumes.wf", &src, Options::from_markers(&src));
+    assert!(!c.ok(), "{:?}", c.diags);
+    let cov = coverage(&c);
+    let classes = cov.classes(&c);
+    let class_of = |name: &str| -> Vec<GapClass> {
+        classes
+            .iter()
+            .filter(|(j, _, _)| cov.functions[*j].name == name)
+            .map(|&(_, _, g)| g)
+            .collect()
+    };
+    for name in ["in_task", "in_fork"] {
+        let got = class_of(name);
+        assert!(!got.is_empty(), "{name} has no bodies");
+        assert!(
+            got.iter().all(|&g| g == GapClass::Refused),
+            "{name}: {got:?}"
+        );
+    }
+    let sim = class_of("in_sim");
+    assert!(
+        !sim.is_empty() && sim.iter().all(|&g| g == GapClass::FnCleanProgramRejected),
+        "in_sim: {sim:?}"
+    );
+    // In a program with no error, no body is refused.
+    let clean = "fn plain() { let v = Vec.new()\n v.push(1)\n print(v.len()) }\n\
+        fn main() { plain() }\n";
+    let c = check_source("t.wf", clean, Options::from_markers(clean));
+    assert!(c.ok(), "{:?}", c.diags);
+    let cov = coverage(&c);
+    assert!(
+        cov.classes(&c)
+            .iter()
+            .all(|&(_, _, g)| g == GapClass::Proved || g == GapClass::ProgramClean),
+        "{:?}",
+        cov.classes(&c)
     );
 }
 

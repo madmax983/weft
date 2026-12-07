@@ -29,6 +29,7 @@ pub mod ir_wf;
 pub mod kont_late;
 pub mod lifecycle;
 pub mod modes;
+pub mod pair_index;
 pub mod places;
 pub mod sig_rules;
 pub mod summary_check;

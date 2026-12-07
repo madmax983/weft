@@ -69,6 +69,8 @@ pub mod ids;
 pub mod tables;
 #[path = "../../../crates/weft-verified/src/verdict.rs"]
 pub mod verdict;
+#[path = "../../../crates/weft-verified/src/pair_index.rs"]
+pub mod pair_index;
 #[path = "../../../crates/weft-verified/src/sig_rules.rs"]
 pub mod sig_rules;
 #[path = "../../../crates/weft-verified/src/task_modes.rs"]

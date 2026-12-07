@@ -13850,8 +13850,8 @@ validation: 5070 mirrors (was 5039 before the merge). `tests/embed.rs`: 2735 of 
 components and 5070 bodies in the fragment; each mirror with a borrow
 through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
 named in the table (37 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
-(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 413, link 1598, weft-verified 860 (after the merge of
-the rules of signatures, calls and tasks: link 1673, weft-verified 926).
+(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 413, link 1598, weft-verified 860 (after the merges of
+#268 and #271: link 1684, weft-verified 937).
 
 A move of a handle. B1rc changes the hold of a handle only at a `Free` of the
 handle (its `Dead`) and at a call with a mutable argument at the root group of the
@@ -13972,6 +13972,30 @@ decision has a worse complexity than the code before, so no new scale test.
 Counts: weft-verified 903 verified (was 837; `sig_rules` 48, `task_modes` 18),
 link 1593 verified (was 1518; the two modules and `vrules_link` 9). Mutations `vr1` to
 `vr12`, each caught (`vr11` only by the link).
+
+The look-ups by key (review of PR #268). The first version found the facts of one key
+with an index by node or by task, and then read the whole row: `has_mut` read each fact
+of `mut_through` of the task for each capture (W0403 and `pin_base`), `arg_outside`
+read each fact of `param_in` of the call for each argument (W0203), and `not_uniq` read
+each fact of `arg_aliased` of the call (W0406). That work grows with the square of the
+captures of one task or the parameters of one call; the checker before used maps with
+the key `(T, V)` or `(P, I)`. The module `pair_index` (with the specs of the index of the
+cover, `verdict::spec_index`) now puts each key `(a, i)` into a bucket
+(`spec_pair_hash`) and links each key to the key before it in its bucket. `has_pair`
+gives exactly the membership of a key; `arg_outside` reads the chain of the bucket of
+`(P, I)` and keeps its exact postcondition. The release scale tests
+`a_task_with_many_written_captures_is_fast` and `a_call_with_many_parameters_is_fast`
+(100000 captures of one task, 100000 parameters of one call; bound 1 s) take 48 ms and
+21 ms, and 13.4 s and 16.2 s with the first version. The other look-ups keep the cost
+of the checker before: `alias_conflict` gives each pair of facts of one call (the
+relation can have that size), `ref_outside` reads the stated places of the node of a
+result (the checker before did the same), and `mutation_rules` reads the declared places
+and the shared roots for each mutation (the same). The ranges of `s_args_in`,
+`s_keys_in` and `s_tasks_in` now also need fewer facts than `NONE` (no `Vec` is so
+long). Mutations `vr13` (`has_pair` does not compare the second value), `vr14` (no
+links in the buckets) and `vr15` (W0203 reads only the last fact of a bucket); `vr6`,
+`vr7`, `vr8` and `vr11` follow the new code. Counts: weft-verified 914 verified (`pair_index` 7, `sig_rules` 51,
+`task_modes` 19), link 1604 verified.
 
 What stays in Rust that only the agreement tests check:
 
