@@ -382,8 +382,8 @@ shared_mut_capture(T, V)  :- fork_task(T), captures(T, V), mut_through(T, V), !u
 
 // The mode of a task is the join of the modes of its captures. It can move to
 // another worker only if that mode is portable. A shared-mutable reference is
-// nonportable. The checker computes this with the verified lattice
-// (`modes::join`, `modes::submode`).
+// nonportable. The checker decides these rules with the verified
+// `task_modes` (`fork_captures`, `stealable`), on the flags of the facts.
 pinned(T)            :- captures(T, V), nonportable(V).
 pinned(T)            :- captures(T, V), mut_through(T, V), !uniq(V).
 // A pinned task stays on the worker of the task that starts it. If that task

@@ -7,14 +7,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use weft_facts::{
-    uniqueness, FnFacts, HandlerId, Modes, NodeId, PlaceId, RootId, TaskId, TaskKind, VarId,
-    Violations, CROSSES_THREADS,
+    FnFacts, HandlerId, NodeId, PlaceId, RootId, TaskId, TaskKind, VarId, Violations,
 };
 use weft_verified::eff_rows;
-use weft_verified::ids::Id;
-use weft_verified::modes;
-use weft_verified::places;
+use weft_verified::ids::{ids1, ids2, Id};
+use weft_verified::sig_rules;
 use weft_verified::task_conflict::task_conflicts;
+use weft_verified::task_modes::{self, TaskFacts};
 use weft_verified::w0301::{self, WCause, WFacts, Witness, W0301};
 
 /// What a node does that invalidates a reference.
@@ -229,35 +228,10 @@ impl<'a> Ctx<'a> {
         self.f.nodes.len()
     }
 
-    fn same_root(&self, a: PlaceId, b: PlaceId) -> bool {
-        self.f.place(a).root == self.f.place(b).root
-    }
-
     /// `overlaps(P, Q)` (`W0301::overlaps`, verified).
     fn overlaps(&self, a: PlaceId, b: PlaceId) -> bool {
         self.overlaps_calls.set(self.overlaps_calls.get() + 1);
         self.w.overlaps(a.index(), b.index())
-    }
-
-    fn within(&self, p: PlaceId, d: PlaceId) -> bool {
-        self.same_root(p, d) && places::within(&self.f.place(p).steps, &self.f.place(d).steps)
-    }
-
-    /// `inside_stated(A, D)`: a reference into `a` is inside the stated place
-    /// `d`. Below a plain place only stable steps follow. Below a wildcard
-    /// place any step can follow. The verified `places::inside_stated`
-    /// decides it on the steps (`proofs/link/src/footprint_link.rs`).
-    fn inside_stated(&self, a: PlaceId, d: PlaceId) -> bool {
-        let (pa, pd) = (self.f.place(a), self.f.place(d));
-        let wild = pd.is_wildcard();
-        let base = pd.parent.filter(|_| wild);
-        self.same_root(a, base.unwrap_or(d))
-            && places::inside_stated(
-                &pa.steps,
-                &pd.steps,
-                wild,
-                base.map(|b| self.f.place(b).steps.as_slice()),
-            )
     }
 
     /// The region of a reference: the nodes that can reach one of its uses
@@ -495,8 +469,11 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
         .set(cx.searches.get().saturating_add(flow.searches));
     cx.part_nodes
         .set(cx.part_nodes.get().saturating_add(flow.region));
-    effects(&cx, &mut r.violations);
-    args(&cx, &mut r.violations);
+    if effects(&cx, &mut r.violations).is_none() || args(&cx, &mut r.violations).is_none() {
+        return Err(IllFormedFacts {
+            function: f.name.clone(),
+        });
+    }
     root_bodies(&cx, &mut r.violations);
     if tasks(&cx, &mut r).is_none() {
         return Err(IllFormedFacts {
@@ -696,24 +673,29 @@ fn invalidation(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
     Some(())
 }
 
-/// W0702, W0703, W0402, W0312, W0801.
-fn effects(cx: &Ctx<'_>, out: &mut Violations) {
+/// W0702, W0703, W0402, W0312, W0801. `None` if an index of the facts is
+/// out of range.
+fn effects(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
     let f = cx.f;
     let declared: BTreeSet<&str> = f.declared_effect.iter().map(String::as_str).collect();
-    for i in 0..cx.n() {
-        let node = NodeId(u32::try_from(i).unwrap_or(u32::MAX));
-        for m in cx.muts(i) {
-            if f.has_signature
-                && f.param_rooted(m)
-                && !f.declared_mut.iter().any(|&d| cx.within(m, d))
-            {
-                out.unauthorized_mut.insert((node, m));
-            }
-            if f.shared_root.iter().any(|&s| cx.within(m, s)) {
-                out.shared_mutation.insert((node, m));
-            }
-        }
-    }
+    // W0703, W0402: the verified `sig_rules::mutation_rules`. Its rows are
+    // exactly `unauthorized_mut(P, M)` and `shared_mutation(P, M)` of the
+    // spec on the mutations of the verified indexes. `param_rooted` is the
+    // input fact of the spec (`bridge::each_fact`).
+    let rooted: Vec<bool> = (0..f.places.len())
+        .map(|i| PlaceId::of_ix(i).is_some_and(|p| f.param_rooted(p)))
+        .collect();
+    let hits = sig_rules::mutation_rules(
+        &cx.w,
+        f.has_signature,
+        &rooted,
+        &f.declared_mut,
+        &f.shared_root,
+    )?;
+    out.unauthorized_mut
+        .extend(ids2::<NodeId, PlaceId>(&hits.unauthorized)?);
+    out.shared_mutation
+        .extend(ids2::<NodeId, PlaceId>(&hits.shared)?);
     // W0702: the verified row check (`eff_rows::row_outside`, L5).
     if f.has_signature {
         let mut ids = EffectIds::default();
@@ -725,17 +707,13 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) {
             }
         }
     }
-    let mut args: BTreeMap<NodeId, Vec<(PlaceId, u32)>> = BTreeMap::new();
-    for &(q, a, j) in &f.call_arg {
-        args.entry(q).or_default().push((a, j));
-    }
-    for &(p, m, i) in &f.call_mut {
-        for &(a, j) in args.get(&p).map_or(&[][..], Vec::as_slice) {
-            if i != j && cx.overlaps(m, a) {
-                out.alias_conflict.insert((p, m, a));
-            }
-        }
-    }
+    // W0312: the verified `sig_rules::alias_conflict` (exactly
+    // `alias_conflict(P, M, A)` of the spec).
+    let mut calls = 0;
+    let conflicts = sig_rules::alias_conflict(&cx.w, &f.call_mut, &f.call_arg, &mut calls)?;
+    cx.overlaps_calls
+        .set(cx.overlaps_calls.get().saturating_add(calls));
+    out.alias_conflict.extend(conflicts);
     if f.library {
         let std_names: BTreeSet<&str> = f.std_effects.iter().map(String::as_str).collect();
         for (i, h) in f.handlers.iter().enumerate() {
@@ -751,44 +729,24 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) {
             }
         }
     }
+    Some(())
 }
 
 /// W0203, W0406, W0705: the arguments of calls, and the receiving positions
 /// of function values (ADR 0014). W0204, W0605: the references
-/// that a returned value or a place field gets.
-fn args(cx: &Ctx<'_>, out: &mut Violations) {
+/// that a returned value or a place field gets. `None` if an index of the
+/// facts is out of range.
+fn args(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
     let f = cx.f;
-    // W0203: `arg_outside(P, I, A)`.
-    let mut stated: BTreeMap<(NodeId, u32), Vec<PlaceId>> = BTreeMap::new();
-    for &(p, i, d) in &f.param_in {
-        stated.entry((p, i)).or_default().push(d);
-    }
-    for &(p, i, a) in &f.arg_at {
-        let ds = stated.get(&(p, i)).map_or(&[][..], Vec::as_slice);
-        if !ds.iter().any(|&d| cx.inside_stated(a, d)) {
-            out.arg_outside.insert((p, i, a));
-        }
-    }
-    // W0204, W0605: `ref_outside(P, A)`.
-    let mut stated: BTreeMap<NodeId, Vec<PlaceId>> = BTreeMap::new();
-    for &(p, d) in &f.ref_in {
-        stated.entry(p).or_default().push(d);
-    }
-    for &(p, a) in &f.ref_at {
-        let ds = stated.get(&p).map_or(&[][..], Vec::as_slice);
-        if !ds.iter().any(|&d| cx.inside_stated(a, d)) {
-            out.ref_outside.insert((p, a));
-        }
-    }
-    // W0406: `not_uniq(P, I)`. The mode of the argument must be a submode of
-    // the mode of the parameter.
-    let aliased: BTreeSet<(NodeId, u32)> = f.arg_aliased.iter().copied().collect();
-    for &(p, i) in &f.uniq_param {
-        let arg = uniqueness(!aliased.contains(&(p, i)));
-        if !modes::submode(&arg, &uniqueness(true)) {
-            out.not_uniq.insert((p, i));
-        }
-    }
+    // W0203, W0204, W0605, W0406: the verified `sig_rules` decisions. Each
+    // result is exactly the relation of the spec: `arg_outside(P, I, A)`,
+    // `ref_outside(P, A)` and `not_uniq(P, I)`.
+    out.arg_outside
+        .extend(sig_rules::arg_outside(&cx.w, &f.arg_at, &f.param_in)?);
+    out.ref_outside
+        .extend(sig_rules::ref_outside(&cx.w, &f.ref_at, &f.ref_in)?);
+    out.not_uniq
+        .extend(sig_rules::not_uniq(&cx.w, &f.uniq_param, &f.arg_aliased)?);
     // W0705: `arg_effect_outside(P, I, E)` and `flow_effect_outside(P, K, E)`
     // (ADR 0014). The verified row check of each function value (L5): the
     // row is the row of the parameter type or of the receiving position.
@@ -796,6 +754,7 @@ fn args(cx: &Ctx<'_>, out: &mut Violations) {
         .extend(keyed_outside(&f.param_effect, &f.fn_arg_effect));
     out.flow_effect_outside
         .extend(keyed_outside(&f.flow_effect, &f.fn_flow_effect));
+    Some(())
 }
 
 /// W0802, W0805, W0803: `sim.run` in a library, and the effects that leave a
@@ -946,55 +905,27 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
         }
     }
 
-    // The mode of a task is the join of the modes of its captures. A task
-    // whose mode does not cross threads is pinned.
-    let mut task_modes: BTreeMap<TaskId, Modes> = BTreeMap::new();
-    let mut_through: BTreeSet<(TaskId, VarId)> = f.mut_through.iter().copied().collect();
-    for &(t, v) in &f.captures {
-        let info = f.var(v);
-        let writes = mut_through.contains(&(t, v));
-        let mode = task_modes.entry(t).or_insert_with(modes::bottom);
-        *mode = modes::join(mode, &info.capture_mode(writes));
-        if f.tasks[t.index()].kind == TaskKind::Fork {
-            // W0401: the captured value crosses to another thread.
-            let value = Modes {
-                nonportable: info.nonportable,
-                ..modes::bottom()
-            };
-            if !modes::submode(&value, &CROSSES_THREADS) {
-                r.violations.nonportable_capture.insert((t, v));
-            }
-            // W0403: a write through a captured reference needs `uniq`.
-            if writes && !modes::submode(&uniqueness(info.uniq), &uniqueness(true)) {
-                r.violations.shared_mut_capture.insert((t, v));
-            }
-        }
-    }
-    let mut pinned: BTreeSet<TaskId> = task_modes
-        .iter()
-        .filter(|(_, m)| !modes::submode(m, &CROSSES_THREADS))
-        .map(|(&t, _)| t)
-        .collect();
-    // A task that runs code that the function cannot check is pinned, and so
-    // is a task that starts a pinned task (`spawns_in`).
-    pinned.extend(f.opaque.iter().copied());
-    loop {
-        let more: Vec<TaskId> = f
-            .spawns_in
-            .iter()
-            .filter(|(t, u)| pinned.contains(u) && !pinned.contains(t))
-            .map(|&(t, _)| t)
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        pinned.extend(more);
-    }
-    for i in 0..f.tasks.len() {
-        let t = TaskId(u32::try_from(i).unwrap_or(u32::MAX));
-        if !pinned.contains(&t) {
-            r.violations.stealable.insert(t);
-        }
-    }
+    // W0401, W0403 and `stealable(T)`: the verified `task_modes`. Each
+    // result is exactly the relation of the spec: `nonportable_capture(T, V)`,
+    // `shared_mut_capture(T, V)` and `stealable(T)` (with the least relation
+    // `pinned`).
+    let fork: Vec<bool> = f.tasks.iter().map(|t| t.kind == TaskKind::Fork).collect();
+    let nonportable: Vec<bool> = f.vars.iter().map(|v| v.nonportable).collect();
+    let uniq: Vec<bool> = f.vars.iter().map(|v| v.uniq).collect();
+    let tf = TaskFacts {
+        tasks: f.tasks.len(),
+        fork: &fork,
+        nonportable: &nonportable,
+        uniq: &uniq,
+        captures: &f.captures,
+        mut_through: &f.mut_through,
+        opaque: &f.opaque,
+        spawns_in: &f.spawns_in,
+    };
+    let hits = task_modes::fork_captures(&tf)?;
+    r.violations.nonportable_capture.extend(hits.nonportable);
+    r.violations.shared_mut_capture.extend(hits.shared_mut);
+    let free = task_modes::stealable(&tf)?;
+    r.violations.stealable.extend(ids1::<TaskId>(&free)?);
     Some(())
 }
