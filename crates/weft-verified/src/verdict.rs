@@ -326,20 +326,19 @@ pub fn has_key_indexed(
 {
     let h = hash(k, m);
     let mut cur = head[h];
-    let n = have.len();
     while cur != NONE
         invariant
-            n == have@.len(),
-            hs@.len() == n,
-            next@.len() == n,
+            hs@.len() == have@.len(),
+            next@.len() == have@.len(),
             spec_hashes(have@, m as nat, hs@),
             spec_index(hs@, m as nat, head@, next@),
             h as nat == spec_hash(k@, m as nat),
-            cur == NONE || (cur < n && hs@[cur as int] == h),
-            forall|t: int| (if cur == NONE { 0 } else { cur as int + 1 }) <= t < n && #[trigger] hs@[t] == h ==> have@[t]@ != k@,
+            cur == NONE || (cur < have@.len() && hs@[cur as int] == h),
+            forall|t: int| (if cur == NONE { 0 } else { cur as int + 1 }) <= t < have@.len() && #[trigger] hs@[t] == h ==> have@[t]@ != k@,
         decreases (if cur == NONE { 0 } else { cur as int + 1 }),
     {
-        if same_bytes(&have[cur], k) {
+        // Each key of the chain has the hash of `k` (`spec_index`).
+        if hs[cur] == h && same_bytes(&have[cur], k) {
             return true;
         }
         let nx = next[cur];
