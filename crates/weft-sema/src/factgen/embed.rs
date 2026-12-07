@@ -2335,6 +2335,7 @@ fn one_body(
             Some((dst, instr, More::Rc(h))) => {
                 rc_borrows.push((n, h));
                 Some((dst, instr))
+            }
             // A load of a value of the caller: a new parameter is the held
             // reference (`fresh_results`).
             Some((dst, _, More::Load(src))) => {
