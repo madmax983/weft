@@ -432,6 +432,17 @@ impl Roots {
         self.locals.iter().map(|(k, p)| (*k, *p))
     }
 
+    /// The group root of each `rc` type that α made.
+    pub fn rc_groups(&self) -> impl Iterator<Item = PlaceId> + '_ {
+        self.groups.values().copied()
+    }
+
+    /// Each handle place `h.*` that α made with the group root of its `rc`
+    /// type.
+    pub fn handle_groups(&self) -> impl Iterator<Item = (PlaceId, PlaceId)> + '_ {
+        self.handle_groups.iter().map(|(h, g)| (*h, *g))
+    }
+
     /// True if `p` is a handle place `h.*` that α made.
     pub fn is_handle(&self, p: PlaceId) -> bool {
         self.handles.contains(&p)
