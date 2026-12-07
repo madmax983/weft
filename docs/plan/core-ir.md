@@ -13665,7 +13665,8 @@ What stays trusted:
   `uncovered` is glue, and so is `Checked::ok` (no diagnostic with severity `Error`).
 - **The other rules.** The rules that `rules.rs` decides in Rust and not in verified
   code (W0312, W0402, W0203, W0204, W0605, W0406, W0401, W0403, W0801, W0802, `stealable`,
-  W0703) and the glue of the verified row checks (the numbers of the effect names,
+  W0703; all but W0801 and W0802 moved later, see "The rules of signatures, calls and
+  tasks as built") and the glue of the verified row checks (the numbers of the effect names,
   `escapes_at.get(j)`) are checked only by the agreement tests. The evidence of a hit
   has no specification; the cover makes sure that a hit with no evidence is an error.
 - **The facts against the IR, W0302, W0502, W0503 on the model**: as above.
@@ -13849,7 +13850,8 @@ validation: 5070 mirrors (was 5039 before the merge). `tests/embed.rs`: 2735 of 
 components and 5070 bodies in the fragment; each mirror with a borrow
 through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
 named in the table (37 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
-(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 413, link 1598, weft-verified 860.
+(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 413, link 1598, weft-verified 860 (after the merge of
+the rules of signatures, calls and tasks: link 1673, weft-verified 926).
 
 A move of a handle. B1rc changes the hold of a handle only at a `Free` of the
 handle (its `Dead`) and at a call with a mutable argument at the root group of the
@@ -13878,6 +13880,109 @@ Not covered. The other bodies of
 the bucket stop at limits of B1 that are not about `Rc`: a change of one place of a
 reference with more places, and a change of a place with no reference to it (a
 callee effect `mut(T)` on the object type with no reference argument).
+
+The rules of signatures, calls and tasks as built (track P, 2026-12-07). After "The row
+form and the verdict as built", these rules stayed in Rust that only the agreement tests
+checked (`rules.rs`): W0312, W0402, W0203, W0204, W0605, W0406, W0401, W0403, W0703,
+`stealable`, W0801 and W0802, and the glue of the verified row checks. The first ten
+guard memory and thread safety: an accepted program relies on each of them for no UB.
+
+- W0703 (`unauthorized_mut`) and W0203, W0204, W0605 (`arg_outside`, `ref_outside`) are
+  the signature rules of rule 1. A caller checks W0301 with the summary of the callee
+  (`modular_soundness` of `proofs/borrowing`). A missed W0703 lets a callee write memory
+  that its summary does not show. A missed W0203 or W0204 lets a reference point outside
+  the place that the caller sees.
+- W0312 (`alias_conflict`) and W0406 (`not_uniq`): the callee writes through one
+  argument and reads through an argument that overlaps it, or gets an aliased argument
+  for a `@ uniq` parameter.
+- W0402 (`shared_mutation`): a write below a shared root.
+- W0401, W0403 and `stealable`: a fork branch that captures a nonportable value or
+  writes through a reference that is not `uniq` races with its parent. A task that is
+  stealable but that the spec pins can move to another worker and share a nonportable
+  value with the task that starts it.
+
+W0801 (`root_handler_in_lib`) and W0802 (`sim_in_lib`) are rules of the program form: a
+library must not install root handlers or run `sim.run`. A miss does not give UB.
+
+The choice is as before: move the decision into verified code with an exact
+postcondition.
+
+- **The place relations (`crates/weft-verified/src/sig_rules.rs`).** `s_pointwise`,
+  `s_within` and `s_inside_stated` are the rules of `pointwise`, `within` and
+  `inside_stated` of the spec on the facts `WFacts`, with `s_step_within` as the bridge
+  gives `step_within` (one root, one depth). On well formed facts (`s_wf`),
+  `lemma_pointwise`, `lemma_within` and `lemma_inside` show that they are the tests on
+  the steps that the checker ran before (one root, `places::within`,
+  `places::inside_stated`). `within_ix` and `inside_ix` decide them on the verified
+  indexes `W0301`.
+- **The decisions (`sig_rules.rs`).** Each function gives exactly the relation of the
+  spec on the indexes of the W0301 facts and on the typed facts of the rule:
+  `mutation_rules` (W0402 and W0703 on the mutations of the indexes, with the rule of
+  the effects; `needs_decl` and `covered` as in the spec), `alias_conflict` (W0312),
+  `arg_outside` (W0203), `ref_outside` (W0204, W0605) and `not_uniq` (W0406). The facts
+  of a node are found with an index by node (`index_by`, `by_node3`, `by_key2`: row `a`
+  holds exactly the positions of the facts at node `a`), so the cost is the cost of the
+  checker before (the maps by node of `rules.rs`). A function gives `None` only when an
+  index of its facts is out of range; then the checker stops (the facts are not well
+  formed).
+- **The task rules (`crates/weft-verified/src/task_modes.rs`).** `fork_captures` gives
+  exactly `nonportable_capture` (W0401) and `shared_mut_capture` (W0403). `pinned` is the
+  least relation of its four rules: `s_pinned(T)` holds when each set that is closed
+  under the rules (`s_pin_closed`) holds `T`. `stealable` finds the first three rules
+  (`pin_base`) and the fourth rule with the verified `dataflow::propagate` on the
+  reversed graph of `spawns_in`. `lemma_pinned` shows that the base or the least
+  fixpoint of `propagate` is exactly `s_pinned`. The postcondition is
+  `stealable(T) :- task(T), !pinned(T)`. The checker before used the mode lattice
+  (`join` of `capture_mode`, `submode` against `CROSSES_THREADS`); the verified code reads
+  the flags of the facts as the spec does.
+- **The checker (`rules.rs`).** `effects`, `args` and `tasks` call these functions. The
+  rows of `mutation_rules` and `stealable` become typed facts with the verified
+  `ids2` and `ids1`; the other results are typed facts of the input. `param_rooted` is
+  the input fact of the spec (the bridge emits it with `FnFacts::param_rooted`), and
+  `fork_task`, `nonportable` and `uniq` are the flags of the records, as the bridge
+  emits them. `Ctx::within` and `Ctx::inside_stated` are gone.
+- **The theorems (`proofs/link/src/vrules_link.rs`).** `thm_mutates_on_tables`: on the
+  copy of the row form of the tables, `mutates_at(P, M)` with the rule of the effects
+  is exactly a typed fact `mutates_at(P, M)`, or `performs_at(P, Cap)` with
+  `footprint(Cap, M)`. `thm_checker_mut_rules` and `thm_checker_call_rules`: the steps
+  of the checker from the tables (`fact_rows`, `w_facts`, `W0301::new`, the decisions)
+  as exec functions; each result is exactly the relation of the spec on the copy of the
+  row form of the tables. `thm_within_model`: `within(M, D)` of the spec puts the B3
+  footprint of `M` inside the footprint of `D` (same stability of the steps).
+  `thm_inside_model`: `inside_stated(A, D)` of the spec puts the footprint of `A` inside
+  the footprint of `D` (or of the base of a wildcard `D`), and a change of `D` does not
+  invalidate a reference into `A` (rule 3, also in the B3 model). Vacuity guards:
+  `ex_sig_rules_not_vacuous` (node 0 mutates the shared and declared place `p1`: W0402,
+  no W0703; node 1 mutates `p2`, outside `p1`: W0703, no W0402),
+  `ex_call_rules_not_vacuous` (a conflict between two parameters and none for one
+  parameter; an argument with an unstable step outside `in p0` and one with a stable
+  step inside it; the same for a returned reference; W0406 for an aliased argument
+  only) and `ex_task_modes_not_vacuous` (a fork branch with a nonportable capture: W0401;
+  the task that starts it is pinned too; only the third task is stealable).
+
+Coverage and scale. The certificates do not change: borrowing 4690, effects 5186, both
+4467 of 5634 bodies, 2157 of 3174 functions; 0 disagreements. The agreement tests
+and the corpus pass. The release scale test holds its bounds with one test thread (`--test-threads=1`, with
+other jobs on the machine at a load of about 9 on 4 cores: fields 1.2 s, loop 1.2 s,
+variants 1.4 s, handlers 2.1 s; bound 5 s). With all tests in parallel at that load, the
+timed tests go over the bound with and without this change (the same times with the
+`rules.rs` of main). No verified
+decision has a worse complexity than the code before, so no new scale test.
+
+Counts: weft-verified 903 verified (was 837; `sig_rules` 48, `task_modes` 18),
+link 1593 verified (was 1518; the two modules and `vrules_link` 9). Mutations `vr1` to
+`vr12`, each caught (`vr11` only by the link).
+
+What stays in Rust that only the agreement tests check:
+
+- **W0801 and W0802.** They compare effect names (`String`) and do not guard memory.
+- **The glue of the verified row checks.** The numbers of the effect names
+  (`EffectIds`) and `escapes_at.get(j)` for W0702, W0705, W0805 and W0803. The names are
+  `String` values; the verified code would need the equality of strings, or the facts
+  would need effect ids.
+- **The input projections.** The per-place flag `param_rooted`, the per-task flag
+  `fork_task` and the per-variable flags `nonportable` and `uniq` are computed from the
+  records of `FnFacts` in `rules.rs`, with the same functions as `bridge::each_fact`.
 
 ## 7. Estimates and risks
 

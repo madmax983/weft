@@ -69,6 +69,10 @@ pub mod ids;
 pub mod tables;
 #[path = "../../../crates/weft-verified/src/verdict.rs"]
 pub mod verdict;
+#[path = "../../../crates/weft-verified/src/sig_rules.rs"]
+pub mod sig_rules;
+#[path = "../../../crates/weft-verified/src/task_modes.rs"]
+pub mod task_modes;
 #[path = "../../../crates/weft-verified/src/summary_check.rs"]
 pub mod summary_check;
 #[path = "../../../crates/weft-verified/src/kont_late.rs"]
@@ -135,6 +139,8 @@ pub mod copies_link;
 pub mod search_link;
 /// L-rows: the row form of the typed facts, the typed errors and the cover of the verdict.
 pub mod tables_link;
+/// L-vrules: the rules of signatures, calls and tasks, on the facts and in the model.
+pub mod vrules_link;
 /// L4: the mirror of the effects fragment and the checker of the effects model.
 pub mod eff_link;
 /// L4: the vacuity guards of the mirror of the effects fragment.
