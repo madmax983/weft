@@ -311,8 +311,9 @@ hypothesis of `cfg_soundness_rc`.
 Limits. B1rc has no move of a handle: a handle keeps its object until a `Free` of
 it or a mutable call argument at its root group (`fp_handle`). After a move the new
 owner can free the object while the moved handle still holds it in the run, so the
-run of B1rc is not the run of the program. The glue puts a body that moves a handle
-that it borrows through outside the proofs (`weft_sema::factgen::embed::RC_MOVED`).
+run of B1rc is not the run of the program. The verified check `ir_rc::rc_moves_ok`
+(on the rows of the facts) puts a body that moves a handle that it borrows through
+outside the proofs, and the link theorem `thm_ir_rc_no_ub_checked` has it as a hypothesis.
 A new value of a handle is a call that changes its root group in the mirror. Handles in fields and behind references are not
 handles of B1rc: a borrow through them is outside the mirror.
 

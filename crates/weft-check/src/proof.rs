@@ -105,7 +105,7 @@ use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
 use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use weft_verified::ir_embed::{accepts, embed_errors};
-use weft_verified::ir_rc::rc_ok;
+use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
 
 /// The reason of a body whose mirror does not say what the facts of the
@@ -114,6 +114,11 @@ pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the chec
 
 /// The reason of a body whose mirror borrows through an `Rc` handle, when
 /// the conditions of B1rc (`weft_verified::ir_rc::rc_ok`) do not hold.
+/// The reason of a body that moves an `Rc` handle that it borrows through
+/// (`weft_verified::ir_rc::rc_moves_ok`). B1rc has no move of a handle: in
+/// its run the moved handle keeps its object, but the new owner can free it.
+pub const RC_MOVED: &str = "a move of an `Rc` handle that the body borrows through";
+
 pub const RC_FAILS: &str = "a borrow through an `Rc` handle that B1rc does not cover";
 
 /// The reason of a body of a component with a W0301 error at a node in no
@@ -686,6 +691,8 @@ fn borrowing(
         return all(Unproved::Outside(MAP_FAILS.into()));
     };
     let cover = ir_cover(graph.nodes.len(), &maps);
+    // The rows of the facts, for the moves of the `Rc` handles (B1rc).
+    let rows = comp.facts.rows();
     let rest = ir_rest(&graph, &cover);
     ms.iter()
         .zip(&maps)
@@ -703,6 +710,10 @@ fn borrowing(
                 // B1rc: a borrow through an `Rc` handle needs the
                 // conditions of `ir_rc::rc_ok` (theorem `thm_ir_rc_no_ub`).
                 return Err(Unproved::Outside(RC_FAILS.into()));
+            } else if !rc_moves_ok(&rows, map, &one.rc) {
+                // B1rc has no move of a handle (`ir_rc::rc_moves_ok`,
+                // theorem `thm_ir_rc_no_ub_checked`).
+                return Err(Unproved::Outside(RC_MOVED.into()));
             } else if !refines(&graph, m, map) {
                 // Translation validation: the mirror must say at least what
                 // the facts of the checker say (`ir_refine::refines`). Else

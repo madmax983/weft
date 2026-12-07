@@ -583,7 +583,7 @@ fn a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not() {
         matches!(
             &p.bodies[0].borrowing,
             Err(weft_check::proof::Unproved::Outside(r))
-                if r.contains(weft_sema::factgen::embed::RC_MOVED)
+                if r.contains(weft_check::proof::RC_MOVED)
         ),
         "`moved`: {p:?}"
     );

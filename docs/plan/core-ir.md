@@ -13792,11 +13792,11 @@ or a parameter of type `&Rc<T>`). `weft_check::proof` runs `rc_ok` after
 Coverage (after the merge of plan stage F16). Borrowing 4667 to 4695, effects 5186
 (no change), both 4444 to 4472 of 5634 bodies, 2137 to 2156 of 3174 functions; 0
 disagreements. Translation
-validation: 5036 mirrors (was 5002). `tests/embed.rs`: 2703 of 3064 components and
-5036 of 5399 bodies in the fragment (was 2678 and 5002); each mirror with a borrow
+validation: 5039 mirrors (was 5002). `tests/embed.rs`: 2706 of 3064 components and
+5039 of 5399 bodies in the fragment (was 2678 and 5002); each mirror with a borrow
 through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
-named in the table (34 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
-(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 403, link 1587, weft-verified 850.
+named in the table (37 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
+(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 403, link 1598, weft-verified 860.
 
 A move of a handle. B1rc changes the hold of a handle only at a `Free` of the
 handle (its `Dead`) and at a call with a mutable argument at the root group of the
@@ -13806,13 +13806,18 @@ mirror: the facts have `mutates_at` of the root of `h`, and the glue gives it as
 is not: the mirror has a `Nop`, so in B1rc `h` keeps its object, but the new owner
 can free it. The checker rejects each use of a reference through `h` after the
 move (the move frees the root of `h`, `frees_at`, and invalidates the reference;
-a use of `h` itself is W0302), but no theorem covers such a run. So the glue
-puts a body that moves a handle that it borrows through (`moved_at` of a variable
-that the root of the handle owns, or `moved_part` below that root) outside the
-proofs (`embed::RC_MOVED`, "a move of an `Rc` handle that the body borrows
-through"): 3 bodies of the corpus, one that the checker accepts. Test
-`a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not`; with the
-check removed (`moves_a_handle` gives false) the test fails. A handle that the
+a use of `h` itself is W0302), but no theorem covers such a run. So the verified
+check `ir_rc::rc_moves_ok` (exact spec `spec_rc_moves_ok`) reads the rows of the
+facts (`FnFacts::rows`: `moved_at`, `owner`, `moved_part`, the roots of the
+places) and the map of the body, and rejects a body that moves a handle that it
+borrows through (`moved_at` of a variable that the root of the handle owns, or
+`moved_part` below that root). `weft_check::proof` puts such a body outside the
+proofs (`RC_MOVED`, "a move of an `Rc` handle that the body borrows through"): 3
+bodies of the corpus, one that the checker accepts. `thm_ir_rc_no_ub_checked` has
+`spec_rc_moves_ok` as a hypothesis, and its result says that no node of the body
+moves such a handle. Vacuity guard `ex_rc_moves_not_vacuous`; link mutations
+`rc6` (spec) and `rc7` (exec). Test
+`a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not`. A handle that the
 body does not borrow through needs no hold in B1rc (`init` is a choice of the
 run), so its moves are not a problem: the run never gives it the object.
 
