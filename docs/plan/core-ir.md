@@ -13539,6 +13539,105 @@ in the group of the shared object, and the object has no local root), bodies tha
 share nodes (29+), a kill that is not a binding (35) and locals that differ at a join
 (27).
 
+The capture of a continuation into a value as built (track P, the coverage gap of
+"a `resume` of a captured continuation", 2026-12-07). The effects model now has a
+continuation as a value. A clause body that makes a closure with a `Kont` capture
+uses its continuation at the make (`uses(k, n)`, `moved_at(k, n)` for a `once`
+continuation). Before this stage the effects mirror had only `Resume` for a use of a
+continuation, so each such clause was outside ("a continuation that is not resumed
+by its clause", 21 bodies).
+
+- **The model (`proofs/effects`).** A new instruction `Capture`: the clause frame
+  gives its continuation to a value. The machine step (`step_capture`) needs a usable
+  continuation (`resume_ok_dyn`) and a clause that is not of `Fail`, and it moves only
+  the pc: the frame keeps the record, so a return of the clause drops a fresh
+  continuation as before. This is what the interpreter does at the exit of a clause
+  frame (`exit_clause`, rule R-LATE). The checker rule: `Capture` needs `k` and a
+  clause that is not of `Fail`, as `Resume` does, and `post` consumes a `once` `k`. It
+  is not a suspension point (the value runs later, at a node of its own). The errors
+  `err_resume_used`, `err_resume_fail` and `err_no_k` now apply to `Resume` and to
+  `Capture` (`uses_k`). `inv_a` and `inv_b` survive the step (`lemma_a_capture`,
+  `lemma_b_capture`), and `progress` has the step. The model does not follow the
+  value: a resume through it is not a step of the model. The vacuity guards
+  (`src/capture.rs`): `example_capture_hypotheses_satisfiable` (a clause that
+  captures and returns: the return drops the continuation and the unwinder aborts the
+  value of the body; E1 to E5 certify the run), `example_resume_capture_rejected` and
+  `example_resume_capture_is_error` (a capture after a `resume` of a `once`
+  continuation reaches `err_resume_used`), `example_capture_resume_rejected` (a
+  `once` continuation does not resume in the frame after a capture).
+- **The mirror and the validation (`crates/weft-verified`).** `EffInstr::Capture` and
+  `VInstr::Capture` with the same rules (`v_instr_ok`, `v_post`, `eff_check`). The
+  validation rule of a continuation `v` at node `n`: if `n` uses `v`, the chain has a
+  `resume` or a `capture` (`eff_refine::spec_has_k_use`, was `spec_has_resume`). The
+  proof of W0501 (`eff_refine_link::lemma_one`) is the same: the node of the chain
+  needs `k`, and a moved continuation has no `k`. `eff_link` embeds `Capture` as
+  `Capture`; `w0504_passes` and `lemma_eff_ok_w0504` take the capture nodes too.
+  Guards `ex_capture_ok` and `ex_capture_after_resume_rejected` (`eff_examples.rs`).
+- **The glue (`factgen/eff_embed.rs`).** `kont_makes` finds the `Main` node of each
+  statement `t = closure c(...)` where `c` has a `Kont` capture. A use of the
+  continuation of the clause there is a `Capture` at the start of the chain of the
+  node; the other uses of a continuation outside a `resume` stay outside.
+
+Why this is sound for the bodies that it adds. The certificate is about the facts: a
+mirror that passes `eff_check` and `eff_refines` gives no W0601, W0602 or W0501 error
+on the facts of the checker at a node of the body (`thm_glue_effects`), for each
+mirror, with `Capture` too. The facts of these bodies are full: the component has no
+note of `KONT_CAPTURED` (rule R-LATE, a runtime resume node of plan stage R0z Z4b, or
+the copies of R0k-c1). The mirror does not resume through the value: a run of the
+value is the node of the run, with the capabilities that the facts pass up there.
+
+Coverage (`tests/proof_coverage.rs`, after the merge of the loops over the elements of
+a buffer): both certificates 4444 bodies (was 4429), effects 5186 (was 5166), borrowing
+4667 (no change), functions 2137 of 3174 (was 2125); "the effects check fails" 212 (was
+211: `resume_twice` of `71_closure_modes`, W0502, is now rejected by the model); 0
+disagreements. "A continuation that is not resumed by its clause" goes from 21 bodies
+(15 in the soundness gap, so the gap goes from 363 to 348) to 0: the R-LATE clauses of
+122 and 195, the runtime resume nodes of 213, the copies of 205, 214, 221 and
+`resume_twice` of 71. `tests/eff_embed.rs`: 5404
+of 5457 bodies in the fragment, 5192 accepted by both, 212 rejected by both, 0
+disagreements.
+
+The 74 bodies of "a `resume` of a captured continuation" do not change: their facts
+are not full, and a model of the value cannot help there. Each form needs a change of
+the facts or of the language:
+
+- A task or a `fork` branch resumes the continuation (18 bodies: `in_a_task`, `race`,
+  `in_a_fork_branch` of 122; `in_task`, `in_fork` of 198). The rest of the handled
+  body runs on the other task; the interpreter lets it (`run --unchecked`). W0314
+  rejects it in 198; in 122 the W0313 of other functions stops the check before
+  W0314, so the checker reports nothing in these functions. A language decision
+  would close them with the argument of R-LATE: a resume on a task that is not the
+  task of the clause frame is a run-time fault (as DEADCAP, ADR 0017), checked by the
+  verified lifecycle. Then the weak facts have more paths than each run.
+- A closure that a `resume` gives to the handled body, which resumes the inner
+  continuation while the clause waits (18 bodies: `through_resume_value`,
+  `resume_value_returned`, `resume_value_stored`, `resume_value_in_task` of 122; all
+  W0313). The same kind of decision (a resume of a continuation whose clause frame
+  waits at a `resume` is a fault) or a model of a nested resume point.
+- A run of the closure in the clause that the copies refuse: `in_a_local_of_the_clause`
+  (122, a walk through a generic field; alone the program is refused with W0708), the
+  `fresh_*` closures of 63 and `kont_twice` of 195 (R-ROW-ONCE; all rejected with
+  W0502 or W0503, so not in the gap). The copies of R0k-c1 need these forms.
+- `in_sim` (198): R-RT-TASK refuses the runtime resume node because the program has
+  tasks in other functions. A local form (no task lives while the block runs: no
+  scope body, task or fork branch reaches the function, and the rest and the block
+  start no task) gives full facts; with them the three bodies get both proofs (a
+  probe with no task: 4 of 4 bodies). The local form needs the fact oracle and the
+  gate, and `unwind_can_wait` takes R-RT-TASK as a premise (the `Task` of the
+  prelude).
+- `resume_escapes` (63): R-PB-MULTI. A local form needs the row of each function and
+  function value that runs while the clause frames live.
+- `to_outer_operation` (122, W0502): a clause of an outer handler runs the closure.
+
+Mutations: effects `mc1` (`Capture` does not need `k`), `mc2` (`Capture` keeps a
+`once` `k`), `mc3` (the step takes the record from the frame); link `fk1` (the mirror
+rule of `Capture` does not need `k`), `fk2` (`v_post` of `Capture` keeps `k`), `fk3`
+(the embedding maps `Capture` to `Resume`), `fk4` (the exec `eff_check` accepts a
+`Capture` with no `k`), `fk5` (a `return` counts as a use of the continuation). Counts:
+the effects development verifies with 201 (was 191), the link with 1433 (was 1429),
+`crates/weft-verified` with 760 (no change). All mutations are caught (effects: 35 of 35,
+with the documented counts).
+
 Borrows through `Rc` handles as built (track P, 2026-12-07). The bucket "a borrow
 through an `Rc` handle" of the soundness gap needs a change of the borrowing model:
 the reference is in the group of the handle and in the group of the shared object,
@@ -13571,13 +13670,14 @@ or a parameter of type `&Rc<T>`). `weft_check::proof` runs `rc_ok` after
 `proofs/link/src/rc_link.rs` gives `thm_ir_rc_no_ub` and
 `thm_ir_rc_no_ub_checked` (L2-rc); mutations `rc1` to `rc5`.
 
-Coverage. Borrowing 4667 to 4696, effects 5166 (no change), both 4429 to 4457 of
-5634 bodies, 2125 to 2144 of 3174 functions; 0 disagreements. Translation
+Coverage (after the merge of plan stage F16). Borrowing 4667 to 4696, effects 5186
+(no change), both 4444 to 4472 of 5634 bodies, 2137 to 2156 of 3174 functions; 0
+disagreements. Translation
 validation: 5039 mirrors (was 5002). `tests/embed.rs`: 2706 of 3064 components and
 5039 of 5399 bodies in the fragment (was 2678 and 5002); each mirror with a borrow
 through a handle passes `rc_ok`, and `rc_ok` rejects each of them with no handle
 named in the table (37 bodies). New test `a_borrow_through_an_rc_handle_gets_the_proofs`
-(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 403, link 1498, weft-verified 773.
+(`proof_coverage.rs`). Ratchets raised. Counts: borrowing 403, link 1502, weft-verified 773.
 
 Not covered: a move of a handle keeps its hold in the model. The other bodies of
 the bucket stop at limits of B1 that are not about `Rc`: a change of one place of a

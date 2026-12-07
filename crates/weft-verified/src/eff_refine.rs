@@ -36,7 +36,7 @@
 //!   handled body), or that an abort path makes live into `n`, has no
 //!   error at `n` on the facts: none of the premises of the rules holds;
 //! - for each continuation `v`: if `moved(v, n)`, the first node of the
-//!   chain cannot resume. If `n` uses `v`, the chain has a `resume`;
+//!   chain cannot resume. If `n` uses `v`, the chain has a `resume`, or a `capture` that gives `v` to a value (plan stage F16);
 //! - for each linear value `v` with no `on abort` that moves into a task
 //!   that can lose it (`spec_abort_task`): the chain has a call that takes
 //!   the slot of `v` (live, with no `on abort`) and whose callee performs a
@@ -212,9 +212,15 @@ pub open spec fn spec_cancels_at(p: crate::eff_embed::VProg, blk: crate::eff_emb
         0 <= j < len && #[trigger] spec_cancel_call(p, blk.nodes[first + j].instr, s) && spec_kept(blk, first, j, s)
 }
 
-/// The chain has a `resume`.
-pub open spec fn spec_has_resume(blk: crate::eff_embed::VBlock, first: int, len: int) -> bool {
-    exists|j: int| 0 <= j < len && (#[trigger] blk.nodes[first + j]).instr is Resume
+/// Instruction `i` uses the continuation of the block: a `resume`, or a
+/// `capture` that gives it to a value (plan stage F16).
+pub open spec fn spec_k_use(i: crate::eff_embed::VInstr) -> bool {
+    i is Resume || i is Capture
+}
+
+/// The chain has a node that uses the continuation ([`spec_k_use`]).
+pub open spec fn spec_has_k_use(blk: crate::eff_embed::VBlock, first: int, len: int) -> bool {
+    exists|j: int| 0 <= j < len && spec_k_use((#[trigger] blk.nodes[first + j]).instr)
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +297,7 @@ pub open spec fn spec_cont_ok(f: &FlowFacts, p: crate::eff_embed::VProg, r: EffR
     let blk = spec_blk(p, r, n);
     spec_cont(r, v) ==> {
         &&& crate::flows_moves::spec_moved(f, v, n) ==> !blk.nodes[at.first as int].ann.k
-        &&& crate::flows::spec_uses(f, v, n) ==> spec_has_resume(blk, at.first as int, at.len as int)
+        &&& crate::flows::spec_uses(f, v, n) ==> spec_has_k_use(blk, at.first as int, at.len as int)
     }
 }
 
@@ -1063,13 +1069,13 @@ fn scan(p: &EffProg, b: usize, first: usize, len: usize, s: usize, what: Find) -
     false
 }
 
-/// [`spec_has_resume`].
-fn has_resume(p: &EffProg, b: usize, first: usize, len: usize) -> (r: bool)
+/// [`spec_has_k_use`].
+fn has_k_use(p: &EffProg, b: usize, first: usize, len: usize) -> (r: bool)
     requires
         b < p.blocks@.len(),
         first + len <= p.blocks@[b as int].nodes@.len(),
     ensures
-        r ==> spec_has_resume(p@.blocks[b as int], first as int, len as int),
+        r ==> spec_has_k_use(p@.blocks[b as int], first as int, len as int),
 {
     let blk = &p.blocks[b];
     let ghost vb = p@.blocks[b as int];
@@ -1086,9 +1092,9 @@ fn has_resume(p: &EffProg, b: usize, first: usize, len: usize) -> (r: bool)
             vb == p@.blocks[b as int],
         decreases len - j,
     {
-        if matches!(&blk.nodes[first + j].instr, EffInstr::Resume) {
+        if matches!(&blk.nodes[first + j].instr, EffInstr::Resume | EffInstr::Capture) {
             assert(blk.nodes@[first + j]@ == vb.nodes[first + j]);
-            assert((vb.nodes[first + j]).instr is Resume);
+            assert(spec_k_use((vb.nodes[first + j]).instr));
             return true;
         }
         j += 1;
@@ -1469,7 +1475,7 @@ fn cont_ok(
             if !t.is_empty() && t[n] && k0 {
                 return false;
             }
-            if row_has(w.us[v].as_slice(), n) && !has_resume(p, b, first, len) {
+            if row_has(w.us[v].as_slice(), n) && !has_k_use(p, b, first, len) {
                 return false;
             }
             proof {

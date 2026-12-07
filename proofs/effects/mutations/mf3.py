@@ -1,5 +1,5 @@
 # DESC: drop the abort rule at a `fail` perform.
-# EXPECT: 190 verified, 1 error
+# EXPECT: 200 verified, 1 error
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/checker.rs", "            &&& prog.effs[ss.env[cap as int]][op as int] == Mode::Fail ==> all_abortable(ss)\n", "")

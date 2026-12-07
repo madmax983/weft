@@ -1,5 +1,5 @@
 # DESC: (c) the suspension rule at `Call` does not see the live values (a value that a call holds is not checked across a `multi` operation: W0503).
-# EXPECT: 189 verified, 2 errors
+# EXPECT: 199 verified, 2 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 f = "src/checker.rs"
