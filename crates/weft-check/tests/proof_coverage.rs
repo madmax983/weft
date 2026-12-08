@@ -33,11 +33,14 @@ use weft_sema::Options;
 /// in 29 more (`docs/plan/core-ir.md` 6). Loops over the elements of a
 /// buffer (an iterator is a borrow of the elements, and an element is a
 /// copy of the iterator) brought in 25 more. A load of a reference that a
-/// referent holds (`EmbedInstr::Load`) brought in 23 more. The check of
-/// the held references (`ir_held::held_ok`) moved one body out:
-/// `element_ref_ok` of program 179, whose slot `v.push(..)` stores into (the
-/// mirror has no instruction for what a callee stores).
-const BORROWING_BODIES: usize = 4689;
+/// referent holds (`EmbedInstr::Load`) brought in 23 more. Borrows through
+/// an `Rc` handle (B1rc, `proofs/borrowing/src/rc.rs`) brought in more; a
+/// body that moves a handle that it borrows through is outside (B1rc has no
+/// move of a handle). The check of the held references
+/// (`ir_held::held_ok`) moved one body out: `element_ref_ok` of program
+/// 179, whose slot `v.push(..)` stores into (the mirror has no instruction
+/// for what a callee stores).
+const BORROWING_BODIES: usize = 4717;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -71,13 +74,14 @@ const EFFECTS_BY_MODEL: usize = 212;
 /// at the last count. The model does not prove these rejections.
 const EFFECTS_ON_FACTS: usize = 0;
 
-/// The bodies of the corpus with the two proofs, at the last count (one
-/// less with `ir_held::held_ok`, as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4466;
+/// The bodies of the corpus with the two proofs, at the last count.
+/// Borrows through an `Rc` handle brought in more. The check of the held
+/// references moved one out (as for `BORROWING_BODIES`).
+const PROVED_BODIES: usize = 4494;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`).
-const PROVED_FUNCTIONS: usize = 2156;
+const PROVED_FUNCTIONS: usize = 2175;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -86,7 +90,7 @@ const PROVED_FUNCTIONS: usize = 2156;
 /// continuation of this task stays a static error) is correctly refused,
 /// not a gap. The check of the held references (`ir_held::held_ok`) adds
 /// one body (`element_ref_ok` of program 179).
-const GAP_BODIES: usize = 218;
+const GAP_BODIES: usize = 205;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -598,5 +602,80 @@ fn a_loop_over_the_elements_of_a_buffer_gets_the_proofs() {
                 if r.contains("a use of an invalid reference")
         ),
         "`grow`: {p:?}"
+    );
+}
+
+/// A borrow through an `Rc` handle (B1rc, `proofs/borrowing/src/rc.rs`)
+/// gets the proofs: the mirror borrows from the group root of the object
+/// type, and `rc_ok` checks the side table of the handles. A change of
+/// the object through the handle after the borrow is a W0301 error, and
+/// the mirror rejects it too.
+#[test]
+fn a_borrow_through_an_rc_handle_gets_the_proofs() {
+    let src = "struct Node { value: u64, tags: Vec<u64> }\n\
+        fn keep(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        a.value = 3\n\
+        print(first)\n\
+        }\n\
+        fn clear(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        a.tags.clear()\n\
+        print(first)   //~ W0301\n\
+        }\n\
+        fn main() { }\n";
+    let p = fn_proof(src, "keep");
+    assert!(p.proved(), "`keep` has no proof: {:?}", p.first_unproved());
+    let p = fn_proof(src, "clear");
+    assert!(
+        matches!(
+            &p.bodies[0].borrowing,
+            Err(weft_check::proof::Unproved::Rejected(r))
+                if r.contains("a use of an invalid reference")
+        ),
+        "`clear`: {p:?}"
+    );
+}
+
+/// B1rc does not model a move of a handle: the handle keeps its object in
+/// the model, and the new owner can free the object. So a body that moves a
+/// handle that it borrows through has no proof (`embed::RC_MOVED`), also
+/// where the checker accepts it. A new value of the handle is a change of
+/// its root group, which B1rc models, so that body gets the proofs.
+#[test]
+fn a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not() {
+    let src = "struct Node { value: u64, tags: Vec<u64> }\n\
+        fn take(h: Rc<Node>) { }\n\
+        fn moved(a: Rc<Node>) / mut(Node) {\n\
+        let first = &a.tags[0]\n\
+        print(first)\n\
+        let b = a\n\
+        take(b)\n\
+        }\n\
+        fn renewed() / mut(Node) {\n\
+        let h = Rc.new(Node { value: 1, tags: Vec.new() })\n\
+        h.tags.push(1)\n\
+        let r = &h.tags[0]\n\
+        print(r)\n\
+        h = Rc.new(Node { value: 2, tags: Vec.new() })\n\
+        h.tags.push(2)\n\
+        let r2 = &h.tags[0]\n\
+        print(r2)\n\
+        }\n\
+        fn main() { }\n";
+    let p = fn_proof(src, "moved");
+    assert!(
+        matches!(
+            &p.bodies[0].borrowing,
+            Err(weft_check::proof::Unproved::Outside(r))
+                if r.contains(weft_check::proof::RC_MOVED)
+        ),
+        "`moved`: {p:?}"
+    );
+    let p = fn_proof(src, "renewed");
+    assert!(
+        p.proved(),
+        "`renewed` has no proof: {:?}",
+        p.first_unproved()
     );
 }
