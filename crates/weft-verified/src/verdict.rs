@@ -24,10 +24,12 @@
     clippy::ptr_arg,
     clippy::if_not_else,
     clippy::branches_sharing_code,
-    clippy::semicolon_if_nothing_returned
+    clippy::semicolon_if_nothing_returned,
+    clippy::wildcard_imports
 )]
 
 use crate::ids::{ids2, NodeId, VarId};
+use crate::sorted::*;
 use crate::w0301_search::WHit;
 use vstd::prelude::*;
 
@@ -102,258 +104,35 @@ pub open spec fn spec_uncovered(want: Seq<Vec<u8>>, have: Seq<Vec<u8>>, out: Seq
     &&& forall|a: int, b: int| 0 <= a < b < out.len() ==> out[a] < out[b]
 }
 
-/// The two byte strings are equal.
-pub fn same_bytes(a: &Vec<u8>, b: &Vec<u8>) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < a.len()
-        invariant
-            i <= a@.len(),
-            a@.len() == b@.len(),
-            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
-        decreases a@.len() - i,
-    {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    proof {
-        assert(a@ =~= b@);
-    }
-    true
-}
-
-/// The list `have` has the key `k`.
-pub fn has_key(have: &Vec<Vec<u8>>, k: &Vec<u8>) -> (r: bool)
-    ensures
-        r == spec_has_key(have@, k@),
-{
-    let mut j: usize = 0;
-    while j < have.len()
-        invariant
-            j <= have@.len(),
-            forall|x: int| 0 <= x < j ==> (#[trigger] have@[x])@ != k@,
-        decreases have@.len() - j,
-    {
-        if same_bytes(&have[j], k) {
-            return true;
-        }
-        j += 1;
-    }
-    false
-}
-
 // ---------------------------------------------------------------------------
 // The index of the keys
 // ---------------------------------------------------------------------------
 
-/// The mark of "no key" in the index.
+/// The mark of "no key" in the indexes.
 pub const NONE: usize = usize::MAX;
 
-/// The largest count of buckets of the index.
-pub const MAX_BUCKETS: usize = 0x100_0000;
-
-/// The hash of the bytes `s` into `m` buckets: each byte, in order,
-/// `h = (h * 31 + b) % m`. Equal bytes have equal hashes.
-pub open spec fn spec_hash(s: Seq<u8>, m: nat) -> nat
-    decreases s.len(),
-{
-    if s.len() == 0 || m == 0 {
-        0
-    } else {
-        ((spec_hash(s.drop_last(), m) * 31 + s.last() as nat) % m) as nat
-    }
-}
-
-/// The hash of the bytes `k` into `m` buckets (`spec_hash`).
-pub fn hash(k: &Vec<u8>, m: usize) -> (h: usize)
+/// The list `have` has the key `k`. `p` is the sorted index of the keys
+/// (`sorted::s_sort_index`), and a binary search finds `k`.
+pub fn has_key_sorted(have: &Vec<Vec<u8>>, p: &Vec<usize>, k: &Vec<u8>) -> (r: bool)
     requires
-        0 < m <= MAX_BUCKETS,
-    ensures
-        h as nat == spec_hash(k@, m as nat),
-        h < m,
-{
-    let mut h: usize = 0;
-    let mut i: usize = 0;
-    proof {
-        assert(k@.subrange(0, 0).len() == 0);
-    }
-    while i < k.len()
-        invariant
-            0 < m <= MAX_BUCKETS,
-            i <= k@.len(),
-            h < m,
-            h as nat == spec_hash(k@.subrange(0, i as int), m as nat),
-        decreases k@.len() - i,
-    {
-        let ghost old = h;
-        proof {
-            assert(h * 31 + 255 < 32 * MAX_BUCKETS) by (nonlinear_arith)
-                requires
-                    h < m,
-                    m <= MAX_BUCKETS,
-            ;
-        }
-        h = (h * 31 + k[i] as usize) % m;
-        proof {
-            let s = k@.subrange(0, i as int + 1);
-            assert(s.drop_last() =~= k@.subrange(0, i as int));
-            assert(s.last() == k@[i as int]);
-        }
-        i += 1;
-    }
-    proof {
-        assert(k@.subrange(0, k@.len() as int) =~= k@);
-    }
-    h
-}
-
-/// The hashes `hs` of the keys `have`.
-pub open spec fn spec_hashes(have: Seq<Vec<u8>>, m: nat, hs: Seq<usize>) -> bool {
-    &&& hs.len() == have.len()
-    &&& forall|t: int| 0 <= t < hs.len() ==> (#[trigger] hs[t]) as nat == spec_hash(have[t]@, m) && hs[t] < m
-}
-
-/// `x` is the last key before `lim` (all keys if `lim` is the count) with
-/// the hash `b`, or `NONE` if no such key is before `lim`.
-pub open spec fn spec_last_before(hs: Seq<usize>, b: usize, lim: int, x: usize) -> bool {
-    if x == NONE {
-        forall|t: int| 0 <= t < lim ==> #[trigger] hs[t] != b
-    } else {
-        &&& x < lim
-        &&& hs[x as int] == b
-        &&& forall|t: int| x < t < lim ==> #[trigger] hs[t] != b
-    }
-}
-
-/// The index of the keys: for each bucket `b`, `head[b]` is the last key
-/// with the hash `b`; for each key `t`, `next[t]` is the last key before
-/// `t` with the same hash.
-pub open spec fn spec_index(hs: Seq<usize>, m: nat, head: Seq<usize>, next: Seq<usize>) -> bool {
-    &&& head.len() == m
-    &&& next.len() == hs.len()
-    &&& hs.len() < NONE
-    &&& forall|b: int| 0 <= b < m ==> spec_last_before(hs, b as usize, hs.len() as int, #[trigger] head[b])
-    &&& forall|t: int| 0 <= t < hs.len() ==> spec_last_before(hs, hs[t], t, #[trigger] next[t])
-}
-
-/// The index of the keys `have` (`spec_index`): the hashes, the heads and
-/// the links.
-pub fn index_keys(have: &Vec<Vec<u8>>, m: usize) -> (res: (Vec<usize>, Vec<usize>, Vec<usize>))
-    requires
-        0 < m <= MAX_BUCKETS,
-        have@.len() < NONE,
-    ensures
-        spec_hashes(have@, m as nat, res.0@),
-        spec_index(res.0@, m as nat, res.1@, res.2@),
-{
-    let mut hs: Vec<usize> = Vec::new();
-    let mut head: Vec<usize> = Vec::new();
-    let mut b: usize = 0;
-    while b < m
-        invariant
-            b <= m,
-            head@.len() == b,
-            forall|x: int| 0 <= x < b ==> #[trigger] head@[x] == NONE,
-        decreases m - b,
-    {
-        head.push(NONE);
-        b += 1;
-    }
-    let mut next: Vec<usize> = Vec::new();
-    let mut j: usize = 0;
-    while j < have.len()
-        invariant
-            0 < m <= MAX_BUCKETS,
-            have@.len() < NONE,
-            j <= have@.len(),
-            hs@.len() == j,
-            next@.len() == j,
-            head@.len() == m,
-            forall|t: int| 0 <= t < j ==> (#[trigger] hs@[t]) as nat == spec_hash(have@[t]@, m as nat) && hs@[t] < m,
-            forall|x: int| 0 <= x < m ==> spec_last_before(hs@, x as usize, j as int, #[trigger] head@[x]),
-            forall|t: int| 0 <= t < j ==> spec_last_before(hs@, hs@[t], t, #[trigger] next@[t]),
-        decreases have@.len() - j,
-    {
-        let h = hash(&have[j], m);
-        let ghost old_hs = hs@;
-        let ghost old_head = head@;
-        next.push(head[h]);
-        hs.push(h);
-        head.set(h, j);
-        proof {
-            assert forall|t: int| 0 <= t < j + 1 implies spec_last_before(hs@, hs@[t], t, #[trigger] next@[t]) by {
-                if t < j {
-                    assert(spec_last_before(old_hs, old_hs[t], t, next@[t]));
-                } else {
-                    assert(spec_last_before(old_hs, h, j as int, old_head[h as int]));
-                }
-            }
-            assert forall|x: int| 0 <= x < m implies spec_last_before(hs@, x as usize, j + 1, #[trigger] head@[x]) by {
-                assert(spec_last_before(old_hs, x as usize, j as int, old_head[x]));
-                if x != h as int {
-                    assert(head@[x] == old_head[x]);
-                }
-            }
-        }
-        j += 1;
-    }
-    (hs, head, next)
-}
-
-/// The list `have` has the key `k`. The index (`spec_index`) gives the
-/// keys with the hash of `k`, last first.
-pub fn has_key_indexed(
-    have: &Vec<Vec<u8>>,
-    m: usize,
-    hs: &Vec<usize>,
-    head: &Vec<usize>,
-    next: &Vec<usize>,
-    k: &Vec<u8>,
-) -> (r: bool)
-    requires
-        0 < m <= MAX_BUCKETS,
-        spec_hashes(have@, m as nat, hs@),
-        spec_index(hs@, m as nat, head@, next@),
+        s_sort_index(have@, p@),
     ensures
         r == spec_has_key(have@, k@),
 {
-    let h = hash(k, m);
-    let mut cur = head[h];
-    while cur != NONE
-        invariant
-            hs@.len() == have@.len(),
-            next@.len() == have@.len(),
-            spec_hashes(have@, m as nat, hs@),
-            spec_index(hs@, m as nat, head@, next@),
-            h as nat == spec_hash(k@, m as nat),
-            cur == NONE || (cur < have@.len() && hs@[cur as int] == h),
-            forall|t: int| (if cur == NONE { 0 } else { cur as int + 1 }) <= t < have@.len() && #[trigger] hs@[t] == h ==> have@[t]@ != k@,
-        decreases (if cur == NONE { 0 } else { cur as int + 1 }),
-    {
-        // Each key of the chain has the hash of `k` (`spec_index`).
-        if hs[cur] == h && same_bytes(&have[cur], k) {
-            return true;
-        }
-        let nx = next[cur];
-        proof {
-            assert(spec_last_before(hs@, hs@[cur as int], cur as int, next@[cur as int]));
-        }
-        cur = nx;
-    }
+    let r = find(have, p, k);
     proof {
+        if r {
+            let t = choose|t: int| 0 <= t < have@.len() && #[trigger] s_same(have@[t], *k);
+            lemma_same_bytes(have@[t], *k);
+            assert(have@[t]@ == k@);
+        }
         if spec_has_key(have@, k@) {
-            let j = choose|j: int| 0 <= j < have@.len() && (#[trigger] have@[j])@ == k@;
-            assert(hs@[j] as nat == spec_hash(have@[j]@, m as nat));
+            let t = choose|t: int| 0 <= t < have@.len() && (#[trigger] have@[t])@ == k@;
+            lemma_same_bytes(have@[t], *k);
+            assert(s_same(have@[t], *k));
         }
     }
-    false
+    r
 }
 
 /// The indices of the keys of `want` that `have` does not have, in
@@ -363,22 +142,13 @@ pub fn uncovered(want: &Vec<Vec<u8>>, have: &Vec<Vec<u8>>) -> (out: Vec<usize>)
         spec_uncovered(want@, have@, out@),
 {
     let mut out: Vec<usize> = Vec::new();
-    // The index of the keys of `have`, so that each look-up reads only the
-    // keys with the same hash. A list of `NONE` keys or more has no index
-    // (no `Vec` is so long); then each look-up reads all keys.
-    let indexed = have.len() < NONE;
-    let m = if have.len() < MAX_BUCKETS { have.len() + 1 } else { MAX_BUCKETS };
-    let (hs, head, next) = if indexed {
-        index_keys(have, m)
-    } else {
-        (Vec::new(), Vec::new(), Vec::new())
-    };
+    // The sorted index of the keys of `have`: each look-up is a binary
+    // search, with `O(log n)` comparisons of keys.
+    let p = sort_index(have);
     let mut i: usize = 0;
     while i < want.len()
         invariant
-            0 < m <= MAX_BUCKETS,
-            indexed ==> spec_hashes(have@, m as nat, hs@),
-            indexed ==> spec_index(hs@, m as nat, head@, next@),
+            s_sort_index(have@, p@),
             i <= want@.len(),
             forall|x: int| #[trigger] spec_listed(out@, x) <==> (0 <= x < i && !spec_has_key(have@, want@[x]@)),
             forall|a: int, b: int| 0 <= a < b < out@.len() ==> out@[a] < out@[b],
@@ -386,11 +156,7 @@ pub fn uncovered(want: &Vec<Vec<u8>>, have: &Vec<Vec<u8>>) -> (out: Vec<usize>)
         decreases want@.len() - i,
     {
         let ghost old = out@;
-        let found = if indexed {
-            has_key_indexed(have, m, &hs, &head, &next, &want[i])
-        } else {
-            has_key(have, &want[i])
-        };
+        let found = has_key_sorted(have, &p, &want[i]);
         if !found {
             out.push(i);
             proof {

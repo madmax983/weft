@@ -73,6 +73,8 @@ pub mod tables;
 pub mod verdict;
 #[path = "../../../crates/weft-verified/src/pair_index.rs"]
 pub mod pair_index;
+#[path = "../../../crates/weft-verified/src/sorted.rs"]
+pub mod sorted;
 #[path = "../../../crates/weft-verified/src/sig_rules.rs"]
 pub mod sig_rules;
 #[path = "../../../crates/weft-verified/src/task_modes.rs"]

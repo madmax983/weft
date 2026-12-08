@@ -7,11 +7,13 @@
 //! by their names. The row checks of `eff_rows` compare numbers.
 //!
 //! [`Names`] gives each name a number: the index of the name in a list of
-//! distinct names (`reps`). A hash of the bytes of the name finds the
-//! bucket of the name, and the look-up compares the names of one bucket
-//! with `String::eq`. `s_names_inv` holds after each step: the names of
-//! `reps` are distinct, and the index of the buckets is exact. So two
-//! numbers are equal exactly when their names are equal (`lemma_match`).
+//! distinct names (`reps`). [`names_of`] sorts all the names once by their
+//! UTF-8 bytes (`sorted::sort_index`). Equal names are next to each other
+//! in the sort, so one pass gives the distinct names and the number of each
+//! name. The names of `reps` are in a strict order, so they are distinct.
+//! So two numbers are equal exactly when their names are equal
+//! (`lemma_match`). The cost does not depend on hashes of the names: many
+//! names with equal hashes do not make the work grow with their square.
 //!
 //! [`effect_rules`] gives the decisions of the rules of the effect names,
 //! with exact postconditions on the facts `EffTables`:
@@ -21,7 +23,7 @@
 //!   numbers of the names (`row_outside`, `started_check`);
 //! - W0705 `arg_effect_outside(P, I, E)` and `flow_effect_outside(P, K, E)`:
 //!   the facts of the performs that the allowed facts do not have, with an
-//!   index of the keys `(P, I, E)` by hash;
+//!   sorted index of the keys `(P, I, E)`;
 //! - W0801 `root_handler_in_lib(H)` and W0802 `sim_in_lib(P)`.
 //!
 //! The result also has the rows of numbers of W0702, W0805 and W0803, with
@@ -44,12 +46,15 @@
     clippy::wildcard_imports,
     clippy::question_mark,
     clippy::manual_let_else,
-    clippy::suspicious_operation_groupings
+    clippy::suspicious_operation_groupings,
+    clippy::branches_sharing_code,
+    clippy::semicolon_if_nothing_returned,
+    clippy::vec_init_then_push
 )]
 
 use crate::eff_rows::*;
 use crate::ids::{HandlerId, Id, NodeId};
-use crate::verdict::*;
+use crate::sorted::*;
 use vstd::prelude::*;
 
 verus! {
@@ -203,21 +208,9 @@ pub open spec fn s_sim_in_lib(t: EffTables, p: NodeId) -> bool {
 // The numbers of the names
 // ---------------------------------------------------------------------------
 
-/// The bucket of the name `s` in `m` buckets: the hash of its UTF-8 bytes.
-/// Equal names have equal buckets.
-pub open spec fn spec_name_hash(s: Seq<char>, m: nat) -> nat {
-    spec_hash(vstd::utf8::encode_utf8(s), m)
-}
-
 /// The names in `r` are distinct.
 pub open spec fn s_distinct(r: Seq<Seq<char>>) -> bool {
     forall|a: int, b: int| 0 <= a < r.len() && 0 <= b < r.len() && a != b ==> #[trigger] r[a] != #[trigger] r[b]
-}
-
-/// The list `b` starts with the list `a`.
-pub open spec fn s_grows(a: Seq<Seq<char>>, b: Seq<Seq<char>>) -> bool {
-    &&& a.len() <= b.len()
-    &&& forall|k: int| 0 <= k < a.len() ==> #[trigger] b[k] == a[k]
 }
 
 /// The number of `names[k]` is `ids[k]`: the name of index `ids[k]` in `reps`.
@@ -233,19 +226,11 @@ pub open spec fn s_ids_match(a: Seq<usize>, an: Seq<Seq<char>>, b: Seq<usize>, b
     &&& forall|i: int, j: int| 0 <= i < a.len() && 0 <= j < b.len() ==> (#[trigger] a[i] == #[trigger] b[j]) == (an[i] == bn[j])
 }
 
-/// The numbers of the names: the distinct names `reps` and an index of
-/// them by the hash of the name.
+/// The numbers of the names: the distinct names `reps`, in the order of
+/// their bytes (`sorted::s_lex`).
 pub struct Names<'a> {
-    /// The count of buckets.
-    pub m: usize,
     /// The distinct names. The number of a name is its index here.
     pub reps: Vec<&'a String>,
-    /// The bucket of each name.
-    pub hs: Vec<usize>,
-    /// The last name of each bucket, or `NONE`.
-    pub head: Vec<usize>,
-    /// The name before each name in its bucket, or `NONE`.
-    pub next: Vec<usize>,
 }
 
 /// The names of `x`.
@@ -253,234 +238,278 @@ pub open spec fn s_reps(x: Names) -> Seq<Seq<char>> {
     svr(x.reps@)
 }
 
-/// The names of `x` are distinct, and the index is exact.
-pub open spec fn s_names_inv(x: Names) -> bool {
-    &&& 0 < x.m <= MAX_BUCKETS
-    &&& x.hs@.len() == x.reps@.len()
-    &&& forall|t: int| 0 <= t < x.hs@.len() ==> (#[trigger] x.hs@[t]) as nat == spec_name_hash(x.reps@[t]@, x.m as nat)
-        && x.hs@[t] < x.m
-    &&& spec_index(x.hs@, x.m as nat, x.head@, x.next@)
-    &&& s_distinct(s_reps(x))
+/// Each name of `reps` comes before the names after it (`SortKey::s_le`),
+/// and not after them.
+pub open spec fn s_strict(reps: Seq<&String>) -> bool {
+    forall|a: int, b: int| 0 <= a < b < reps.len() ==> !<&String as SortKey>::s_le(#[trigger] reps[b], #[trigger] reps[a])
 }
 
-/// The bucket of the name `s` in `m` buckets (`spec_name_hash`).
-pub fn name_hash(s: &String, m: usize) -> (h: usize)
+/// Names in a strict order are distinct.
+proof fn lemma_strict<'a>(reps: Seq<&'a String>)
     requires
-        0 < m <= MAX_BUCKETS,
+        s_strict(reps),
     ensures
-        h as nat == spec_name_hash(s@, m as nat),
-        h < m,
+        s_distinct(svr(reps)),
 {
-    let b = s.as_str().as_bytes();
-    let mut h: usize = 0;
-    let mut i: usize = 0;
-    proof {
-        assert(b@.subrange(0, 0).len() == 0);
-    }
-    while i < b.len()
-        invariant
-            0 < m <= MAX_BUCKETS,
-            i <= b@.len(),
-            b@ == vstd::utf8::encode_utf8(s@),
-            h < m,
-            h as nat == spec_hash(b@.subrange(0, i as int), m as nat),
-        decreases b@.len() - i,
-    {
-        proof {
-            assert(h * 31 + 255 < 32 * MAX_BUCKETS) by (nonlinear_arith)
-                requires
-                    h < m,
-                    m <= MAX_BUCKETS,
-            ;
+    assert forall|a: int, b: int| 0 <= a < svr(reps).len() && 0 <= b < svr(reps).len() && a != b implies #[trigger] svr(
+        reps,
+    )[a] != #[trigger] svr(reps)[b] by {
+        lemma_same_name(reps[a], reps[b]);
+        if a < b {
+            assert(!<&String as SortKey>::s_le(reps[b], reps[a]));
+        } else {
+            assert(!<&String as SortKey>::s_le(reps[a], reps[b]));
         }
-        h = (h * 31 + b[i] as usize) % m;
-        proof {
-            let s2 = b@.subrange(0, i as int + 1);
-            assert(s2.drop_last() =~= b@.subrange(0, i as int));
-            assert(s2.last() == b@[i as int]);
-        }
-        i += 1;
     }
-    proof {
-        assert(b@.subrange(0, b@.len() as int) =~= b@);
-    }
-    h
 }
 
-/// The two names are equal.
-fn same_name(a: &String, b: &String) -> (r: bool)
+/// The distinct names of `all`, in the order of their bytes, and the
+/// number of each name of `all`.
+///
+/// The sort of the names
+/// (`sorted::sort_index`) takes `O(n log n)` comparisons of names, also
+/// when many names have equal hashes. Equal names are next to each other
+/// in the sort, so one pass gives the numbers.
+pub fn names_of<'a>(all: &Vec<&'a String>) -> (r: (Names<'a>, Vec<usize>))
     ensures
-        r == (a@ == b@),
+        s_distinct(s_reps(r.0)),
+        s_ids_of(s_reps(r.0), r.1@, svr(all@)),
 {
-    *a == *b
-}
-
-/// No names, with `m` buckets.
-pub fn names_new<'a>(m: usize) -> (x: Names<'a>)
-    requires
-        0 < m <= MAX_BUCKETS,
-    ensures
-        s_names_inv(x),
-        x.m == m,
-        s_reps(x).len() == 0,
-{
-    let mut head: Vec<usize> = Vec::new();
-    let mut b: usize = 0;
-    while b < m
-        invariant
-            b <= m,
-            head@.len() == b,
-            forall|y: int| 0 <= y < b ==> #[trigger] head@[y] == NONE,
-        decreases m - b,
-    {
-        head.push(NONE);
-        b += 1;
-    }
-    let x = Names { m, reps: Vec::new(), hs: Vec::new(), head, next: Vec::new() };
-    proof {
-        assert(s_reps(x) =~= Seq::<Seq<char>>::empty());
-    }
-    x
-}
-
-/// The number of the name `s`. A new name gets the next number. `None`
-/// only when `x` has `NONE - 1` names.
-pub fn name_id<'a>(x: &mut Names<'a>, s: &'a String) -> (r: Option<usize>)
-    requires
-        s_names_inv(*old(x)),
-    ensures
-        s_names_inv(*final(x)),
-        final(x).m == old(x).m,
-        s_grows(s_reps(*old(x)), s_reps(*final(x))),
-        r matches Some(i) ==> i < s_reps(*final(x)).len() && s_reps(*final(x))[i as int] == s@,
-{
-    let h = name_hash(s, x.m);
-    let mut cur = x.head[h];
-    while cur != NONE
-        invariant
-            s_names_inv(*x),
-            h as nat == spec_name_hash(s@, x.m as nat),
-            h < x.m,
-            cur == NONE || (cur < x.reps@.len() && x.hs@[cur as int] == h),
-            forall|t: int| (if cur == NONE { 0 } else { cur as int + 1 }) <= t < x.reps@.len() && #[trigger] x.hs@[t] == h
-                ==> x.reps@[t]@ != s@,
-        decreases (if cur == NONE { 0 } else { cur as int + 1 }),
-    {
-        if same_name(x.reps[cur], s) {
-            proof {
-                assert(s_reps(*x)[cur as int] == x.reps@[cur as int]@);
-            }
-            return Some(cur);
-        }
-        let nx = x.next[cur];
-        proof {
-            assert(spec_last_before(x.hs@, x.hs@[cur as int], cur as int, x.next@[cur as int]));
-        }
-        cur = nx;
-    }
-    let n = x.reps.len();
-    if n >= NONE - 1 {
-        return None;
-    }
-    let ghost old_hs = x.hs@;
-    let ghost old_head = x.head@;
-    let ghost old_reps = s_reps(*x);
-    let ghost m = x.m;
-    proof {
-        // No name of `x` is `s`: a name with another bucket has another
-        // hash, and the names of the bucket of `s` are not `s`.
-        assert forall|t: int| 0 <= t < n implies #[trigger] old_reps[t] != s@ by {
-            assert(old_reps[t] == x.reps@[t]@);
-            if x.hs@[t] != h {
-                assert(x.hs@[t] as nat == spec_name_hash(x.reps@[t]@, m as nat));
-            }
-        }
-    }
-    let hd = x.head[h];
-    x.next.push(hd);
-    x.hs.push(h);
-    x.head.set(h, n);
-    x.reps.push(s);
-    proof {
-        let r = s_reps(*x);
-        assert(r =~= old_reps.push(s@));
-        assert forall|t: int| 0 <= t < n + 1 implies spec_last_before(x.hs@, x.hs@[t], t, #[trigger] x.next@[t]) by {
-            if t < n {
-                assert(spec_last_before(old_hs, old_hs[t], t, x.next@[t]));
-            } else {
-                assert(spec_last_before(old_hs, h, n as int, old_head[h as int]));
-            }
-        }
-        assert forall|y: int| 0 <= y < m implies spec_last_before(x.hs@, y as usize, n + 1, #[trigger] x.head@[y]) by {
-            assert(spec_last_before(old_hs, y as usize, n as int, old_head[y]));
-            if y != h as int {
-                assert(x.head@[y] == old_head[y]);
-            }
-        }
-        assert forall|a: int, b: int| 0 <= a < r.len() && 0 <= b < r.len() && a != b implies #[trigger] r[a] != #[trigger] r[b] by {
-            if a < n && b < n {
-                assert(old_reps[a] != old_reps[b]);
-            } else if a == n {
-                assert(old_reps[b] != s@);
-            } else {
-                assert(old_reps[a] != s@);
-            }
-        }
-        assert forall|t: int| 0 <= t < x.hs@.len() implies (#[trigger] x.hs@[t]) as nat == spec_name_hash(x.reps@[t]@, x.m as nat)
-            && x.hs@[t] < x.m by {
-            if t < n {
-                assert(x.hs@[t] == old_hs[t]);
-            }
-        }
-    }
-    Some(n)
-}
-
-/// The numbers of the names `l`, in their order.
-pub fn ids_of<'a>(x: &mut Names<'a>, l: &Vec<&'a String>) -> (r: Option<Vec<usize>>)
-    requires
-        s_names_inv(*old(x)),
-    ensures
-        s_names_inv(*final(x)),
-        final(x).m == old(x).m,
-        s_grows(s_reps(*old(x)), s_reps(*final(x))),
-        r matches Some(ids) ==> s_ids_of(s_reps(*final(x)), ids@, svr(l@)),
-{
+    let p = sort_index(all);
+    let mut reps: Vec<&'a String> = Vec::new();
     let mut ids: Vec<usize> = Vec::new();
-    let mut i: usize = 0;
-    let ghost start = s_reps(*x);
-    while i < l.len()
+    let mut k: usize = 0;
+    while k < all.len()
         invariant
-            s_names_inv(*x),
-            x.m == old(x).m,
-            start == s_reps(*old(x)),
-            s_grows(start, s_reps(*x)),
-            i <= l@.len(),
-            s_ids_of(s_reps(*x), ids@, svr(l@).subrange(0, i as int)),
-        decreases l@.len() - i,
+            k <= all@.len(),
+            ids@.len() == k,
+        decreases all@.len() - k,
     {
-        let ghost before = s_reps(*x);
-        let id = match name_id(x, l[i]) {
-            Some(id) => id,
-            None => return None,
+        ids.push(0);
+        k += 1;
+    }
+    let mut q: usize = 0;
+    while q < p.len()
+        invariant
+            s_sort_index(all@, p@),
+            q <= p@.len(),
+            ids@.len() == all@.len(),
+            s_strict(reps@),
+            reps@.len() > 0 ==> forall|y: int| q <= y < p@.len() ==> <&String as SortKey>::s_le(
+                reps@.last(),
+                all@[#[trigger] p@[y] as int],
+            ),
+            forall|y: int| 0 <= y < q ==> (#[trigger] ids@[p@[y] as int]) < reps@.len() && reps@[ids@[p@[y] as int] as int]@
+                == all@[p@[y] as int]@,
+        decreases p@.len() - q,
+    {
+        let t = p[q];
+        let cur = all[t];
+        let fresh = if reps.len() == 0 {
+            true
+        } else {
+            !<&String as SortKey>::le(&cur, &reps[reps.len() - 1])
         };
-        ids.push(id);
+        let ghost old = reps@;
+        if fresh {
+            proof {
+                assert forall|a: int| 0 <= a < old.len() implies !<&String as SortKey>::s_le(cur, #[trigger] old[a]) by {
+                    let l = old.last();
+                    if a < old.len() - 1 {
+                        assert(!<&String as SortKey>::s_le(old[old.len() - 1], old[a]));
+                        <&String as SortKey>::lemma_total(old[a], l);
+                        if <&String as SortKey>::s_le(cur, old[a]) {
+                            <&String as SortKey>::lemma_trans(cur, old[a], l);
+                        }
+                    }
+                }
+            }
+            reps.push(cur);
+            proof {
+                assert forall|a: int, b: int| 0 <= a < b < reps@.len() implies !<&String as SortKey>::s_le(
+                    #[trigger] reps@[b],
+                    #[trigger] reps@[a],
+                ) by {
+                    if b < old.len() {
+                        assert(reps@[a] == old[a] && reps@[b] == old[b]);
+                    } else {
+                        assert(reps@[a] == old[a]);
+                    }
+                }
+            }
+        } else {
+            proof {
+                // The last name is not after `cur` and not before it.
+                assert(<&String as SortKey>::s_le(old.last(), all@[p@[q as int] as int]));
+                lemma_same_name(cur, old.last());
+            }
+        }
+        let id = reps.len() - 1;
+        let ghost old_ids = ids@;
+        ids.set(t, id);
         proof {
-            let now = s_reps(*x);
-            assert forall|k: int| 0 <= k < i + 1 implies (#[trigger] ids@[k]) < now.len() && now[ids@[k] as int]
-                == svr(l@).subrange(0, i as int + 1)[k] by {
-                if k < i {
-                    assert(svr(l@).subrange(0, i as int)[k] == svr(l@).subrange(0, i as int + 1)[k]);
-                    assert(before[ids@[k] as int] == now[ids@[k] as int]);
+            assert(reps@[id as int]@ == cur@);
+            assert forall|y: int| 0 <= y < q + 1 implies (#[trigger] ids@[p@[y] as int]) < reps@.len()
+                && reps@[ids@[p@[y] as int] as int]@ == all@[p@[y] as int]@ by {
+                if p@[y] != t {
+                    assert(ids@[p@[y] as int] == old_ids[p@[y] as int]);
+                    assert(reps@[old_ids[p@[y] as int] as int] == old[old_ids[p@[y] as int] as int]);
+                }
+            }
+            assert forall|y: int| q + 1 <= y < p@.len() implies <&String as SortKey>::s_le(
+                reps@.last(),
+                all@[#[trigger] p@[y] as int],
+            ) by {
+                assert(<&String as SortKey>::s_le(all@[p@[q as int] as int], all@[p@[y] as int]));
+                if !fresh {
+                    assert(<&String as SortKey>::s_le(old.last(), all@[p@[q as int] as int]));
+                    assert(<&String as SortKey>::s_le(old.last(), all@[p@[y] as int]));
                 }
             }
         }
-        i += 1;
+        q += 1;
     }
     proof {
-        assert(svr(l@).subrange(0, l@.len() as int) =~= svr(l@));
+        lemma_strict(reps@);
+        assert forall|k: int| 0 <= k < ids@.len() implies (#[trigger] ids@[k]) < svr(reps@).len() && svr(reps@)[ids@[k] as int]
+            == svr(all@)[k] by {
+            assert(p@.contains(k as usize));
+            let y = choose|y: int| 0 <= y < p@.len() && p@[y] == k as usize;
+            assert(ids@[p@[y] as int] < reps@.len());
+        }
     }
-    Some(ids)
+    (Names { reps }, ids)
+}
+
+/// The names of `l` at the end of `all`.
+fn append_names<'a>(all: &mut Vec<&'a String>, l: &Vec<&'a String>)
+    ensures
+        final(all)@ == old(all)@ + l@,
+{
+    let ghost start = all@;
+    let mut i: usize = 0;
+    while i < l.len()
+        invariant
+            i <= l@.len(),
+            all@ == start + l@.subrange(0, i as int),
+        decreases l@.len() - i,
+    {
+        all.push(l[i]);
+        i += 1;
+        proof {
+            assert(all@ =~= start + l@.subrange(0, i as int));
+        }
+    }
+    proof {
+        assert(l@.subrange(0, l@.len() as int) =~= l@);
+    }
+}
+
+/// The numbers `ids[off..off + n]`.
+fn ids_part(ids: &Vec<usize>, off: usize, n: usize) -> (r: Vec<usize>)
+    requires
+        off + n <= ids@.len(),
+    ensures
+        r@ == ids@.subrange(off as int, off + n),
+{
+    let mut r: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            off + n <= ids@.len(),
+            i <= n,
+            r@ == ids@.subrange(off as int, off + i),
+        decreases n - i,
+    {
+        let _len = ids.len();
+        proof {
+            assert(off + i < _len);
+        }
+        r.push(ids[off + i]);
+        i += 1;
+        proof {
+            assert(r@ =~= ids@.subrange(off as int, off + i));
+        }
+    }
+    r
+}
+
+/// The numbers of a part `l` of the names `all`, at `off`.
+proof fn lemma_part<'a>(reps: Seq<Seq<char>>, ids: Seq<usize>, all: Seq<&'a String>, off: int, l: Seq<&'a String>)
+    requires
+        s_ids_of(reps, ids, svr(all)),
+        0 <= off,
+        off + l.len() <= all.len(),
+        forall|k: int| 0 <= k < l.len() ==> #[trigger] all[off + k] == l[k],
+    ensures
+        s_ids_of(reps, ids.subrange(off, off + l.len()), svr(l)),
+{
+    let part = ids.subrange(off, off + l.len());
+    assert forall|k: int| 0 <= k < part.len() implies (#[trigger] part[k]) < reps.len() && reps[part[k] as int] == svr(l)[k] by {
+        assert(part[k] == ids[off + k]);
+        assert(all[off + k] == l[k]);
+        assert(svr(all)[off + k] == all[off + k]@);
+    }
+}
+
+/// The numbers of the names of all the lists `lists`: the distinct names
+/// of all the lists (`names_of`), and for each list the numbers of its
+/// names.
+fn number_lists<'a>(lists: &Vec<Vec<&'a String>>) -> (r: (Names<'a>, Vec<Vec<usize>>))
+    ensures
+        s_distinct(s_reps(r.0)),
+        r.1@.len() == lists@.len(),
+        forall|i: int| 0 <= i < lists@.len() ==> s_ids_of(s_reps(r.0), (#[trigger] r.1@[i])@, svr(lists@[i]@)),
+{
+    let mut all: Vec<&'a String> = Vec::new();
+    let mut offs: Vec<usize> = Vec::new();
+    let mut j: usize = 0;
+    while j < lists.len()
+        invariant
+            j <= lists@.len(),
+            offs@.len() == j,
+            forall|i: int| 0 <= i < j ==> #[trigger] offs@[i] + lists@[i]@.len() <= all@.len(),
+            forall|i: int, k: int| 0 <= i < j && 0 <= k < lists@[i]@.len() ==> all@[offs@[i] + k] == #[trigger] lists@[i]@[k],
+        decreases lists@.len() - j,
+    {
+        let ghost before = all@;
+        offs.push(all.len());
+        append_names(&mut all, &lists[j]);
+        proof {
+            assert forall|i: int, k: int| 0 <= i < j + 1 && 0 <= k < lists@[i]@.len() implies all@[offs@[i] + k]
+                == #[trigger] lists@[i]@[k] by {
+                if i < j {
+                    assert(all@[offs@[i] + k] == before[offs@[i] + k]);
+                } else {
+                    assert(offs@[i] == before.len());
+                }
+            }
+        }
+        j += 1;
+    }
+    let (x, ids) = names_of(&all);
+    let mut parts: Vec<Vec<usize>> = Vec::new();
+    let mut i: usize = 0;
+    while i < lists.len()
+        invariant
+            i <= lists@.len(),
+            offs@.len() == lists@.len(),
+            ids@.len() == all@.len(),
+            s_ids_of(s_reps(x), ids@, svr(all@)),
+            forall|y: int| 0 <= y < lists@.len() ==> #[trigger] offs@[y] + lists@[y]@.len() <= all@.len(),
+            forall|y: int, k: int| 0 <= y < lists@.len() && 0 <= k < lists@[y]@.len() ==> all@[offs@[y] + k] == #[trigger] lists@[y]@[k],
+            parts@.len() == i,
+            forall|y: int| 0 <= y < i ==> s_ids_of(s_reps(x), (#[trigger] parts@[y])@, svr(lists@[y]@)),
+        decreases lists@.len() - i,
+    {
+        let part = ids_part(&ids, offs[i], lists[i].len());
+        proof {
+            lemma_part(s_reps(x), ids@, all@, offs@[i as int] as int, lists@[i as int]@);
+        }
+        parts.push(part);
+        i += 1;
+    }
+    (x, parts)
 }
 
 /// Numbers that a list of distinct names gives are equal exactly when the
@@ -500,19 +529,6 @@ pub proof fn lemma_match(reps: Seq<Seq<char>>, a: Seq<usize>, an: Seq<Seq<char>>
         if a[i] != b[j] {
             assert(reps[a[i] as int] != reps[b[j] as int]);
         }
-    }
-}
-
-/// The numbers stay right when the list of names grows.
-pub proof fn lemma_ids_grow(r1: Seq<Seq<char>>, r2: Seq<Seq<char>>, ids: Seq<usize>, names: Seq<Seq<char>>)
-    requires
-        s_ids_of(r1, ids, names),
-        s_grows(r1, r2),
-    ensures
-        s_ids_of(r2, ids, names),
-{
-    assert forall|k: int| 0 <= k < ids.len() implies (#[trigger] ids[k]) < r2.len() && r2[ids[k] as int] == names[k] by {
-        assert(r1[ids[k] as int] == names[k]);
     }
 }
 
@@ -753,172 +769,26 @@ fn select3(l: &[(NodeId, u32, String)], o: &Vec<usize>) -> (r: Vec<(NodeId, u32,
 // The index of the keys (P, I, E)
 // ---------------------------------------------------------------------------
 
-/// The bucket of the key `k` in `m` buckets.
-pub open spec fn spec_key3_hash(k: (usize, u32, usize), m: nat) -> nat {
-    if m == 0 {
-        0
-    } else {
-        ((((k.0 as nat % m) * 31 + (k.1 as nat % m)) % m * 31 + (k.2 as nat % m)) % m) as nat
-    }
-}
-
-/// The bucket of the key `k` in `m` buckets (`spec_key3_hash`).
-fn key3_hash(k: (usize, u32, usize), m: usize) -> (h: usize)
+/// The list `keys` has the key `k`. `p` is the sorted index of the keys
+/// (`sorted::s_sort_index`), and a binary search finds `k`.
+fn has_key3(keys: &Vec<(usize, u32, usize)>, p: &Vec<usize>, k: (usize, u32, usize)) -> (r: bool)
     requires
-        0 < m <= MAX_BUCKETS,
-    ensures
-        h as nat == spec_key3_hash(k, m as nat),
-        h < m,
-{
-    let x = k.0 % m;
-    let y = (k.1 as usize) % m;
-    let z = k.2 % m;
-    proof {
-        assert(x * 31 + y < 32 * MAX_BUCKETS) by (nonlinear_arith)
-            requires
-                x < m,
-                y < m,
-                m <= MAX_BUCKETS,
-        ;
-    }
-    let a = (x * 31 + y) % m;
-    proof {
-        assert(a * 31 + z < 32 * MAX_BUCKETS) by (nonlinear_arith)
-            requires
-                a < m,
-                z < m,
-                m <= MAX_BUCKETS,
-        ;
-    }
-    (a * 31 + z) % m
-}
-
-/// An index of keys `(P, I, E)`.
-pub struct Key3Index {
-    /// The count of buckets.
-    pub m: usize,
-    /// The bucket of each key.
-    pub hs: Vec<usize>,
-    /// The last key of each bucket, or `NONE`.
-    pub head: Vec<usize>,
-    /// The key before each key in its bucket, or `NONE`.
-    pub next: Vec<usize>,
-}
-
-/// `x` is an index of the keys `keys`.
-pub open spec fn spec_key3_index(keys: Seq<(usize, u32, usize)>, x: Key3Index) -> bool {
-    &&& 0 < x.m <= MAX_BUCKETS
-    &&& x.hs@.len() == keys.len()
-    &&& forall|t: int| 0 <= t < keys.len() ==> (#[trigger] x.hs@[t]) as nat == spec_key3_hash(keys[t], x.m as nat)
-    &&& spec_index(x.hs@, x.m as nat, x.head@, x.next@)
-}
-
-/// The index of the keys. It needs fewer keys than `NONE`.
-fn key3_index(keys: &Vec<(usize, u32, usize)>) -> (x: Key3Index)
-    requires
-        keys@.len() < NONE,
-    ensures
-        spec_key3_index(keys@, x),
-{
-    let m = if keys.len() < MAX_BUCKETS {
-        keys.len() + 1
-    } else {
-        MAX_BUCKETS
-    };
-    let mut head: Vec<usize> = Vec::new();
-    let mut b: usize = 0;
-    while b < m
-        invariant
-            b <= m,
-            head@.len() == b,
-            forall|y: int| 0 <= y < b ==> #[trigger] head@[y] == NONE,
-        decreases m - b,
-    {
-        head.push(NONE);
-        b += 1;
-    }
-    let mut hs: Vec<usize> = Vec::new();
-    let mut next: Vec<usize> = Vec::new();
-    let mut j: usize = 0;
-    while j < keys.len()
-        invariant
-            0 < m <= MAX_BUCKETS,
-            keys@.len() < NONE,
-            j <= keys@.len(),
-            hs@.len() == j,
-            next@.len() == j,
-            head@.len() == m,
-            forall|t: int| 0 <= t < j ==> (#[trigger] hs@[t]) as nat == spec_key3_hash(keys@[t], m as nat) && hs@[t] < m,
-            forall|y: int| 0 <= y < m ==> spec_last_before(hs@, y as usize, j as int, #[trigger] head@[y]),
-            forall|t: int| 0 <= t < j ==> spec_last_before(hs@, hs@[t], t, #[trigger] next@[t]),
-        decreases keys@.len() - j,
-    {
-        let h = key3_hash(keys[j], m);
-        let ghost old_hs = hs@;
-        let ghost old_head = head@;
-        next.push(head[h]);
-        hs.push(h);
-        head.set(h, j);
-        proof {
-            assert forall|t: int| 0 <= t < j + 1 implies spec_last_before(hs@, hs@[t], t, #[trigger] next@[t]) by {
-                if t < j {
-                    assert(spec_last_before(old_hs, old_hs[t], t, next@[t]));
-                } else {
-                    assert(spec_last_before(old_hs, h, j as int, old_head[h as int]));
-                }
-            }
-            assert forall|y: int| 0 <= y < m implies spec_last_before(hs@, y as usize, j + 1, #[trigger] head@[y]) by {
-                assert(spec_last_before(old_hs, y as usize, j as int, old_head[y]));
-                if y != h as int {
-                    assert(head@[y] == old_head[y]);
-                }
-            }
-        }
-        j += 1;
-    }
-    Key3Index { m, hs, head, next }
-}
-
-/// The list `keys` has the key `k`. The index gives the keys of the bucket
-/// of `k`, last first.
-fn has_key3(keys: &Vec<(usize, u32, usize)>, x: &Key3Index, k: (usize, u32, usize)) -> (r: bool)
-    requires
-        spec_key3_index(keys@, *x),
+        s_sort_index(keys@, p@),
     ensures
         r == keys@.contains(k),
 {
-    let h = key3_hash(k, x.m);
-    let mut cur = x.head[h];
-    while cur != NONE
-        invariant
-            spec_key3_index(keys@, *x),
-            h as nat == spec_key3_hash(k, x.m as nat),
-            h < x.m,
-            cur == NONE || (cur < keys@.len() && x.hs@[cur as int] == h),
-            forall|t: int| (if cur == NONE { 0 } else { cur as int + 1 }) <= t < keys@.len() && #[trigger] x.hs@[t] == h
-                ==> keys@[t] != k,
-        decreases (if cur == NONE { 0 } else { cur as int + 1 }),
-    {
-        let c = keys[cur];
-        if c.0 == k.0 && c.1 == k.1 && c.2 == k.2 {
-            proof {
-                assert(keys@[cur as int] == k);
-            }
-            return true;
-        }
-        let nx = x.next[cur];
-        proof {
-            assert(spec_last_before(x.hs@, x.hs@[cur as int], cur as int, x.next@[cur as int]));
-        }
-        cur = nx;
-    }
+    let r = find(keys, p, &k);
     proof {
+        if r {
+            let t = choose|t: int| 0 <= t < keys@.len() && #[trigger] s_same(keys@[t], k);
+            assert(keys@[t] == k);
+        }
         if keys@.contains(k) {
             let t = choose|t: int| 0 <= t < keys@.len() && keys@[t] == k;
-            assert(x.hs@[t] as nat == spec_key3_hash(keys@[t], x.m as nat));
+            assert(s_same(keys@[t], k));
         }
     }
-    false
+    r
 }
 
 /// The keys of the facts `l` with the numbers `ids` of their names.
@@ -971,10 +841,7 @@ fn outside3(
     }
     let ak = keys3(allowed, aids);
     let pk = keys3(perf, pids);
-    if ak.len() == NONE {
-        return None;
-    }
-    let idx = key3_index(&ak);
+    let idx = sort_index(&ak);
     let ghost keep = |j: int| !sv3(allowed@).contains(sv3(perf@)[j]);
     let mut o: Vec<usize> = Vec::new();
     let mut k: usize = 0;
@@ -984,7 +851,7 @@ fn outside3(
             perf@.len() < usize::MAX,
             pk@ == spec_keys3(perf@, pids@),
             ak@ == spec_keys3(allowed@, aids@),
-            spec_key3_index(ak@, idx),
+            s_sort_index(ak@, idx@),
             s_ids_match(aids@, sn3(allowed@), pids@, sn3(perf@)),
             keep == (|j: int| !sv3(allowed@).contains(sv3(perf@)[j])),
             forall|q: int| 0 <= q < o@.len() ==> (#[trigger] o@[q]) < k,
@@ -1111,36 +978,6 @@ pub open spec fn s_hits_exact(t: EffTables, h: EffHits) -> bool {
     &&& !t.started ==> h.unhandled_effect@.len() == 0 && h.embedded_effect@.len() == 0
 }
 
-/// The count of the names of the facts, or `None` if it is `NONE` or more.
-fn name_count(t: &EffTables) -> (r: Option<usize>) {
-    let ls: [usize; 9] = [
-        t.declared_effect.len(),
-        t.escapes_at.len(),
-        t.std_effects.len(),
-        t.clause_performs.len(),
-        t.handlers.len(),
-        t.fn_arg_effect.len(),
-        t.param_effect.len(),
-        t.fn_flow_effect.len(),
-        t.flow_effect.len(),
-    ];
-    let mut n: usize = 0;
-    let mut i: usize = 0;
-    while i < 9
-        invariant
-            i <= 9,
-            n < NONE,
-        decreases 9 - i,
-    {
-        if ls[i] >= NONE - n {
-            return None;
-        }
-        n += ls[i];
-        i += 1;
-    }
-    Some(n)
-}
-
 /// The facts at the indexes `o` of `escapes_at`, where `o` has an index
 /// exactly when `keep` holds: exactly the facts with `keep`.
 proof fn lemma_escapes(t: EffTables, o: Seq<usize>, out: Seq<(NodeId, String)>, keep: spec_fn(int) -> bool)
@@ -1159,96 +996,68 @@ proof fn lemma_escapes(t: EffTables, o: Seq<usize>, out: Seq<(NodeId, String)>, 
 
 /// The decisions of the rules of the effect names (`s_hits_exact`).
 ///
-/// The rules are W0702, W0705, W0805, W0803, W0801 and W0802. `None` only when the facts have
-/// `NONE` names or more, or a handler has an index that does not fit in an
+/// The rules are W0702, W0705, W0805, W0803, W0801 and W0802. `None` only when a list of facts has
+/// `usize::MAX` facts, or a handler has an index that does not fit in an
 /// id.
 pub fn effect_rules(t: &EffTables) -> (r: Option<EffHits>)
     ensures
         r matches Some(h) ==> s_hits_exact(*t, h),
 {
-    let total = match name_count(t) {
-        Some(n) => n,
-        None => return None,
-    };
-    let m = if total < MAX_BUCKETS {
-        total + 1
-    } else {
-        MAX_BUCKETS
-    };
-    let mut x = names_new(m);
-    let ghost r0 = s_reps(x);
     let l_decl = refs1(t.declared_effect);
-    let ids_decl = match ids_of(&mut x, &l_decl) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r1 = s_reps(x);
     let l_esc = refs2(t.escapes_at);
-    let ids_esc = match ids_of(&mut x, &l_esc) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r2 = s_reps(x);
     let l_std = refs1(t.std_effects);
-    let ids_std = match ids_of(&mut x, &l_std) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r3 = s_reps(x);
     let l_cp = refs2(t.clause_performs);
-    let ids_cp = match ids_of(&mut x, &l_cp) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r4 = s_reps(x);
     let l_h = refs_h(&t.handlers);
-    let ids_h = match ids_of(&mut x, &l_h) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r5 = s_reps(x);
     let l_fa = refs3(t.fn_arg_effect);
-    let ids_fa = match ids_of(&mut x, &l_fa) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r6 = s_reps(x);
     let l_pe = refs3(t.param_effect);
-    let ids_pe = match ids_of(&mut x, &l_pe) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r7 = s_reps(x);
     let l_ff = refs3(t.fn_flow_effect);
-    let ids_ff = match ids_of(&mut x, &l_ff) {
-        Some(v) => v,
-        None => return None,
-    };
-    let ghost r8 = s_reps(x);
     let l_fe = refs3(t.flow_effect);
-    let ids_fe = match ids_of(&mut x, &l_fe) {
-        Some(v) => v,
-        None => return None,
-    };
+    // All the names, sorted once: the distinct names and the numbers of
+    // the names of each list.
+    let mut lists: Vec<Vec<&String>> = Vec::new();
+    lists.push(l_decl);
+    lists.push(l_esc);
+    lists.push(l_std);
+    lists.push(l_cp);
+    lists.push(l_h);
+    lists.push(l_fa);
+    lists.push(l_pe);
+    lists.push(l_ff);
+    lists.push(l_fe);
+    let (x, nums) = number_lists(&lists);
+    let ids_decl = ids_part(&nums[0], 0, nums[0].len());
+    let ids_esc = ids_part(&nums[1], 0, nums[1].len());
+    let ids_std = ids_part(&nums[2], 0, nums[2].len());
+    let ids_cp = ids_part(&nums[3], 0, nums[3].len());
+    let ids_h = ids_part(&nums[4], 0, nums[4].len());
+    let ids_fa = ids_part(&nums[5], 0, nums[5].len());
+    let ids_pe = ids_part(&nums[6], 0, nums[6].len());
+    let ids_ff = ids_part(&nums[7], 0, nums[7].len());
+    let ids_fe = ids_part(&nums[8], 0, nums[8].len());
+    proof {
+        assert(nums@[0]@.subrange(0, nums@[0]@.len() as int) =~= nums@[0]@);
+        assert(s_ids_of(s_reps(x), nums@[0]@, svr(lists@[0]@)));
+        assert(nums@[1]@.subrange(0, nums@[1]@.len() as int) =~= nums@[1]@);
+        assert(s_ids_of(s_reps(x), nums@[1]@, svr(lists@[1]@)));
+        assert(nums@[2]@.subrange(0, nums@[2]@.len() as int) =~= nums@[2]@);
+        assert(s_ids_of(s_reps(x), nums@[2]@, svr(lists@[2]@)));
+        assert(nums@[3]@.subrange(0, nums@[3]@.len() as int) =~= nums@[3]@);
+        assert(s_ids_of(s_reps(x), nums@[3]@, svr(lists@[3]@)));
+        assert(nums@[4]@.subrange(0, nums@[4]@.len() as int) =~= nums@[4]@);
+        assert(s_ids_of(s_reps(x), nums@[4]@, svr(lists@[4]@)));
+        assert(nums@[5]@.subrange(0, nums@[5]@.len() as int) =~= nums@[5]@);
+        assert(s_ids_of(s_reps(x), nums@[5]@, svr(lists@[5]@)));
+        assert(nums@[6]@.subrange(0, nums@[6]@.len() as int) =~= nums@[6]@);
+        assert(s_ids_of(s_reps(x), nums@[6]@, svr(lists@[6]@)));
+        assert(nums@[7]@.subrange(0, nums@[7]@.len() as int) =~= nums@[7]@);
+        assert(s_ids_of(s_reps(x), nums@[7]@, svr(lists@[7]@)));
+        assert(nums@[8]@.subrange(0, nums@[8]@.len() as int) =~= nums@[8]@);
+        assert(s_ids_of(s_reps(x), nums@[8]@, svr(lists@[8]@)));
+    }
     let ghost rf = s_reps(x);
     let neff = x.reps.len();
     proof {
-        // Each list of numbers is right for the last list of names.
-        assert(s_grows(r1, rf));
-        assert(s_grows(r2, rf));
-        assert(s_grows(r3, rf));
-        assert(s_grows(r4, rf));
-        assert(s_grows(r5, rf));
-        assert(s_grows(r6, rf));
-        assert(s_grows(r7, rf));
-        lemma_ids_grow(r1, rf, ids_decl@, sv1(t.declared_effect@));
-        lemma_ids_grow(r2, rf, ids_esc@, sn2(t.escapes_at@));
-        lemma_ids_grow(r3, rf, ids_std@, sv1(t.std_effects@));
-        lemma_ids_grow(r4, rf, ids_cp@, sn2(t.clause_performs@));
-        lemma_ids_grow(r5, rf, ids_h@, snh(t.handlers@));
-        lemma_ids_grow(r6, rf, ids_fa@, sn3(t.fn_arg_effect@));
-        lemma_ids_grow(r7, rf, ids_pe@, sn3(t.param_effect@));
-        lemma_ids_grow(r8, rf, ids_ff@, sn3(t.fn_flow_effect@));
+        // The numbers of all lists come from the one list of names `rf`.
         lemma_match(rf, ids_decl@, sv1(t.declared_effect@), ids_esc@, sn2(t.escapes_at@));
         lemma_match(rf, ids_std@, sv1(t.std_effects@), ids_esc@, sn2(t.escapes_at@));
         lemma_match(rf, ids_std@, sv1(t.std_effects@), ids_h@, snh(t.handlers@));
@@ -1643,8 +1452,7 @@ mod tests {
     fn equal_names_get_equal_numbers() {
         let names = [s("io"), s("log"), s("io"), s("net"), s("log")];
         let refs: Vec<&String> = names.iter().collect();
-        let mut x = names_new(3);
-        let ids = ids_of(&mut x, &refs).unwrap_or_default();
+        let (x, ids) = names_of(&refs);
         assert_eq!(ids, vec![0, 1, 0, 2, 1]);
         assert_eq!(x.reps.len(), 3);
     }

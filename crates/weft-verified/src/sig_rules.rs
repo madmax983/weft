@@ -47,7 +47,7 @@
 use crate::ids::{Id, NodeId, PlaceId};
 use crate::pair_index::*;
 use crate::places::*;
-use crate::verdict::*;
+use crate::sorted::*;
 use crate::w0301::*;
 use vstd::prelude::*;
 
@@ -1237,53 +1237,52 @@ pub fn arg_outside(
         proof {
             assert(s_node_ok(w, arg_at@[k as int].0) && s_place_ok(w, arg_at@[k as int].2));
         }
-        // The facts of `param_in` with the key `(P, I)`: the chain of the
-        // bucket of the key, last first.
-        let h = pair_hash(p.ix(), i, idx.m);
-        let mut cur = idx.head[h];
+        // The facts of `param_in` with the key `(P, I)`: the positions of
+        // the index from the lower bound of the key, while the key is equal.
+        let kk = (p.ix(), i);
+        let lo = lower_bound(&keys, &idx.p, &kk);
+        let mut y = lo;
         let mut inside = false;
-        while cur != NONE && !inside
+        while y < idx.p.len() && !inside && <(usize, u32) as SortKey>::le(&keys[idx.p[y]], &kk)
             invariant
                 s.inv(),
                 w == s.facts,
                 x == arg_at@[k as int],
                 (p, i, a) == x,
+                kk == (p.spec_ix(), i),
                 a.spec_ix() < w.places@.len(),
                 s_args_in(w, pin@),
                 s_arg_keys(pin@, keys@),
                 spec_pair_index(keys@, idx),
-                h as nat == spec_pair_hash(p.spec_ix(), i, idx.m as nat),
-                h < idx.m,
-                cur == NONE || (cur < keys@.len() && idx.hs@[cur as int] == h),
+                lo <= y <= idx.p@.len(),
+                forall|z: int| 0 <= z < lo ==> !<(usize, u32) as SortKey>::s_le(kk, keys@[#[trigger] idx.p@[z] as int]),
+                forall|z: int| lo <= z < idx.p@.len() ==> <(usize, u32) as SortKey>::s_le(kk, keys@[#[trigger] idx.p@[z] as int]),
                 inside ==> s_arg_inside(w, pin@, x),
-                !inside ==> forall|t: int| (if cur == NONE { 0 } else { cur as int + 1 }) <= t < keys@.len()
-                    && #[trigger] idx.hs@[t] == h ==> !(pin@[t].0 == p && pin@[t].1 == i && s_inside_stated(
-                    w,
-                    a.spec_ix() as int,
-                    pin@[t].2.spec_ix() as int,
-                )),
-            decreases (if cur == NONE { 0 } else { cur as int + 1 }),
+                !inside ==> forall|z: int| lo <= z < y ==> !(pin@[#[trigger] idx.p@[z] as int].0 == p && pin@[idx.p@[z] as int].1 == i
+                    && s_inside_stated(w, a.spec_ix() as int, pin@[idx.p@[z] as int].2.spec_ix() as int)),
+            decreases idx.p@.len() - y,
         {
-            let (q, ii, d) = pin[cur];
+            let t = idx.p[y];
+            let (q, ii, d) = pin[t];
             proof {
                 NodeId::lemma_ix_inj(q, p);
-                assert(s_place_ok(w, pin@[cur as int].2));
+                assert(s_place_ok(w, pin@[t as int].2));
             }
             if q.ix() == p.ix() && ii == i && inside_ix(s, a.ix(), d.ix()) {
                 inside = true;
             }
-            let nx = idx.next[cur];
-            proof {
-                assert(spec_last_before(idx.hs@, idx.hs@[cur as int], cur as int, idx.next@[cur as int]));
-            }
-            cur = nx;
+            y += 1;
         }
         proof {
             if !inside && s_arg_inside(w, pin@, x) {
                 let j = choose|j: int| 0 <= j < pin@.len() && (#[trigger] pin@[j]).0 == x.0 && pin@[j].1 == x.1
                     && s_inside_stated(w, x.2.spec_ix() as int, pin@[j].2.spec_ix() as int);
                 assert(keys@[j] == (pin@[j].0.spec_ix(), pin@[j].1));
-                assert(idx.hs@[j] as nat == spec_pair_hash(keys@[j].0, keys@[j].1, idx.m as nat));
+                assert(s_same(keys@[j], kk));
+                let qj = lemma_after_lo(keys@, idx.p@, kk, lo as int, j);
+                if qj >= y {
+                    lemma_run(keys@, idx.p@, kk, lo as int, qj, y as int);
+                }
             }
         }
         let ghost old = out@;
