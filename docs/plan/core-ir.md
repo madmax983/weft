@@ -13918,11 +13918,12 @@ the locals) and `bj2` (`post_free` keeps the local) fail there. The test
 (`tests/embed.rs`) changes each new instruction of the glue: the embedding check
 finds each change.
 
-Coverage (with the `Rc` borrows of B1rc merged). Borrowing 4783 of 5634 bodies,
-effects 5186 (no change), both 4542, 2220 of 3174 functions; 0 disagreements.
-Without B1rc: borrowing 4690 to 4752, both 4467 to 4511, functions 2157 to 2198.
-`tests/embed.rs`: 2807 of 3064 components and 5144 of 5399 bodies in the
-fragment; 5144 mirrors refine the facts. "Locals that differ at a join": 0 bodies
+Coverage (after the merge of B1rc, #267). Borrowing 4718 to 4783 of 5634 bodies,
+effects 5186 (no change), both 4495 to 4542, 2176 to 2220 of 3174 functions; 0
+disagreements. Before B1rc: borrowing 4690 to 4752, both 4467 to 4511, functions 2157 to 2198.
+`tests/embed.rs`: 2810 of 3064 components and 5147 of 5399 bodies in the
+fragment; 5147 mirrors refine the facts. The soundness gap (`GapClass::is_gap`)
+goes from 204 to 164 bodies. "Locals that differ at a join": 0 bodies
 (one body, `104 outer_local`, the checker rejects, and the mirror rejects it too).
 "A kill that is not a binding or the end of a version": 63 bodies.
 
