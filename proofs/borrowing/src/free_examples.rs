@@ -154,7 +154,7 @@ proof fn lemma_f0_inv()
 }
 
 /// The free of `d` in the run: a callee that does nothing, then the root goes away.
-proof fn lemma_free_step()
+pub proof fn lemma_free_step()
     ensures
         step(f1(), Instr::Free { x: D() }, f2()),
 {

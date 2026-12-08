@@ -1,5 +1,5 @@
 # DESC: Gap 4: `mut_ok` accepts a `Free` of any local (also a local of the caller).
-# EXPECT: 412 verified, 1 error
+# EXPECT: 428 verified, 1 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/modular.rs",

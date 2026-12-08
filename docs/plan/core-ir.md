@@ -13882,6 +13882,67 @@ the bucket stop at limits of B1 that are not about `Rc`: a change of one place o
 reference with more places, and a change of a place with no reference to it (a
 callee effect `mut(T)` on the object type with no reference argument).
 
+### Kills and joins of locals as built (track P)
+
+Two buckets of "outside" were open: "locals that differ at a join" (44 bodies at
+the new count) and "a kill that is not a binding or the end of a version" (91
+bodies). The work changes only the glue (`factgen::embed`). The mirror uses
+instructions that exist, so L2-IR and L2-glue apply with no new theorem.
+
+- The re-entry edge of a `multi` resume (`docs/ir.md` 6.5). It goes from the end
+  of the copied region, where the copied locals are freed, to a node where they
+  exist. B1 needs the same locals on the two sides of a join (`sub_state`). So the
+  glue (`reentry_starts`) puts on the `Copy` node of the edge, for each local that
+  exists at the target and not at the source: an `Alloc` of it, a borrow of it
+  into a new temporary, and a call with that temporary as a mutable argument. The
+  call stands for the copy of the frame: it fills the new allocation, and it
+  changes each reference and each closure value with a group below the local
+  (`temp_gens`). A binding at the `Copy` node whose root is not started again is a
+  `Nop`. A local that exists at the source and not at the target, or two targets
+  that do not agree, stay outside with the old reason.
+- The result of a `perform` is bound as the result of a call (`call_rets`).
+- A moved reference at the `Copy` node: if exactly one end at the `Copy` node is
+  not an end of a version, the node binds that variable as a new result of the
+  call (`Ret`, `fresh_results`).
+- A write of a whole local that the facts give as versions of its parts binds
+  each version (`binding_into` with the part versions of the local). If no
+  version fits, the write is not a binding, as before.
+
+`proofs/borrowing/src/reentry_examples.rs` has the vacuity guards: the checker
+accepts the re-entry order (`Free d`, `Alloc d`, the fill call, `rd = &d`) and
+rejects the same edge with no `Alloc` or with no new binding of `rd`, for every
+annotation; a run of the stale program has UB; a run of the accepted program meets
+each hypothesis of `cfg_soundness`. Mutations `bj1` (`sub_state` does not compare
+the locals) and `bj2` (`post_free` keeps the local) fail there. The test
+`the_re_entry_of_a_multi_resume_and_the_bindings_of_a_kill_are_in_the_fragment`
+(`tests/embed.rs`) changes each new instruction of the glue: the embedding check
+finds each change.
+
+Coverage (after the merge of B1rc, #267). Borrowing 4718 to 4783 of 5634 bodies,
+effects 5186 (no change), both 4495 to 4542, 2176 to 2220 of 3174 functions; 0
+disagreements. Before B1rc: borrowing 4690 to 4752, both 4467 to 4511, functions 2157 to 2198.
+`tests/embed.rs`: 2810 of 3064 components and 5147 of 5399 bodies in the
+fragment; 5147 mirrors refine the facts. The soundness gap (`GapClass::is_gap`)
+goes from 204 to 164 bodies. "Locals that differ at a join": 0 bodies
+(one body, `104 outer_local`, the checker rejects, and the mirror rejects it too).
+"A kill that is not a binding or the end of a version": 63 bodies.
+
+Not covered. The rest of the kill bucket needs more than glue:
+
+- versions of a part at a join (`branch_stale`, `continue_stale`,
+  `cur_set_on_one_path`, `new_box_set`, `none_then_payload`): the facts use two
+  versions of one part together, and kill the one that is not current on each
+  path. B1 has no path-dependent binding. A possible model change: a valid
+  reference that a node can unbind (an end with no kill of the referent). The
+  path rule of `ir_refine` (no two bindings at one node) must change with it;
+- the values of a handler or a scope at `Exit` and `PostValue`
+  (`handled_outer`, `scope_outer`, `returns_local_result`), and the clause values
+  at `AbortValue` (`clause_outer`, `other_changes`, `used_first`);
+- a `perform` with a clause local between `Main` and `Ret` (`picks_one_of_two`);
+- a new value of a kept cell of a closure or a task (`rebind_then_change_another`,
+  `keeps_other`, `task_rebinds_ref`);
+- the relocation of a variable of another body (`caller_multi_pass_on_ok`).
+
 The rules of signatures, calls and tasks as built (track P, 2026-12-07). After "The row
 form and the verdict as built", these rules stayed in Rust that only the agreement tests
 checked (`rules.rs`): W0312, W0402, W0203, W0204, W0605, W0406, W0401, W0403, W0703,

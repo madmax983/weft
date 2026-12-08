@@ -11,6 +11,7 @@ pub mod layout_examples;
 pub mod tasks;
 pub mod tasks_examples;
 pub mod free_examples;
+pub mod reentry_examples;
 pub mod ret_examples;
 pub mod clo_examples;
 pub mod load_examples;

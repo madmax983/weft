@@ -792,7 +792,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5070, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5147, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -883,13 +883,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2735, "only {inside} components in the fragment");
+    assert!(inside >= 2810, "only {inside} components in the fragment");
     assert!(
-        islands >= 2323,
+        islands >= 2327,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2524,
+        with_refs >= 2601,
         "only {with_refs} components with references"
     );
 }
@@ -2045,5 +2045,138 @@ fn main() {}
     assert!(
         !embed_errors(&m).is_empty(),
         "an iterator with the group of the buffer"
+    );
+}
+
+/// Track P, the bindings of a kill and the joins of locals (`docs/plan/core-ir.md`
+/// 6, "Kills and joins of locals as built"):
+///
+/// - `inner_local`: a `multi` resume runs the rest of the handled body again
+///   on a copy of its frames. The mirror starts the copied local `v` again on
+///   the re-entry edge (`Alloc`, a new mutable reference, a call), and the
+///   `Copy` node borrows `r` again into the copy.
+/// - `pick_some`: the `Ret` node of a `perform` binds its result.
+/// - `reassign_whole`: a write of the whole local `w` binds the version of
+///   its part `w.x`.
+///
+/// Each mutation of a new encoding makes the embedding check fail.
+#[test]
+fn the_re_entry_of_a_multi_resume_and_the_bindings_of_a_kill_are_in_the_fragment() {
+    let src = "effect Pick { multi fn pick() -> bool }
+effect PickOpt { fn pick_opt() -> Option<&u64> }
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+struct Wrap<T> { x: T }
+fn take(v: Vec<u64>) -> usize { v.len() }
+fn inner_local() {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let v = Vec.new()
+        v.push(1)
+        let r = &v[0]
+        if pick() { print(take(v)) } else { print(r + 1) }
+    }
+}
+fn pick_some() -> Option<&u64> / PickOpt { pick_opt() }
+fn reassign_whole(a: &World, b: &World) / mut(a.entities) {
+    let w = Wrap { x: &b.entities[0] }
+    w.x = &a.entities[0]
+    w = Wrap { x: &b.entities[0] }
+    a.entities.clear()
+    print(w.x.hp)
+}
+fn main() {}
+";
+    let get = |name: &str| -> (usize, EmbedBody) {
+        let (comps, _) = mirrors_of(src);
+        let (n, m) = comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body");
+        let m = m.unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        (n, m)
+    };
+    // The re-entry: new nodes (after the nodes of the facts) start the
+    // copied local again.
+    let (n, m) = get("inner_local");
+    let restart = (n..m.nodes.len())
+        .find(|&i| matches!(m.nodes[i].instr, EmbedInstr::Alloc { .. }))
+        .expect("a start of a copied local");
+    let fill = (n..m.nodes.len())
+        .find(|&i| matches!(m.nodes[i].instr, EmbedInstr::Call { .. }))
+        .expect("the call that gives the copy its value");
+    let copy = (0..n)
+        .find(|&i| {
+            (n..m.nodes.len()).any(|j| m.nodes[j].succs.contains(&i))
+                && matches!(
+                    m.nodes[i].instr,
+                    EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+                )
+        })
+        .expect("the borrow of the `Copy` node");
+    let (_, mut bad) = get("inner_local");
+    bad.nodes[restart].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a re-entry with no start of the copied local"
+    );
+    let (_, mut bad) = get("inner_local");
+    bad.nodes[fill].gen.clear();
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a start of a copied local that invalidates nothing"
+    );
+    let (_, mut bad) = get("inner_local");
+    bad.nodes[copy].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `Copy` node that does not bind the moved reference"
+    );
+    // The result of a `perform`.
+    let (n, m) = get("pick_some");
+    let ret = (0..n)
+        .find(|&i| {
+            matches!(
+                m.nodes[i].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. } | EmbedInstr::Copy { .. }
+            )
+        })
+        .expect("the binding of the result");
+    let (_, mut bad) = get("pick_some");
+    bad.nodes[ret].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `perform` with no binding of its result"
+    );
+    // A write of a whole local binds the version of its part: the last
+    // binding of the version that `print(w.x.hp)` reads.
+    let (_, m) = get("reassign_whole");
+    let clear = (0..m.nodes.len())
+        .find(|&i| !m.nodes[i].gen.is_empty())
+        .expect("the call of `clear`");
+    let read = (clear..m.nodes.len())
+        .find_map(|i| match &m.nodes[i].instr {
+            EmbedInstr::Call { args } if args.len() == 1 && !args[0].1 => Some(args[0].0),
+            _ => None,
+        })
+        .expect("the read of `w.x`");
+    let last = (0..clear)
+        .rev()
+        .find(|&i| matches!(m.nodes[i].instr, EmbedInstr::Copy { dst, .. } if dst == read))
+        .expect("the binding of the whole `w`");
+    let (_, mut bad) = get("reassign_whole");
+    bad.nodes[last].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a write of a whole local with no binding of its part"
     );
 }
