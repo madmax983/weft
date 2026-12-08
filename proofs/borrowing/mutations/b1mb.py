@@ -1,5 +1,5 @@
 # DESC: B1m: `sub_m` lets a successor state give a reference fewer possible groups.
-# EXPECT: 407 verified, 6 errors
+# EXPECT: 423 verified, 6 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/multi.rs",

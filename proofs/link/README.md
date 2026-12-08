@@ -607,6 +607,20 @@ The test `a_loop_over_the_elements_of_a_buffer_is_in_the_fragment` changes the
 `next` copy to a `Nop` and the borrow of the elements to a copy of the buffer
 reference: the embedding check finds both.
 
+Kills and joins of locals (`docs/plan/core-ir.md` 6, "Kills and joins of locals
+as built"). The re-entry edge of a `multi` resume goes from the end of the copied
+region to a node where the copied locals exist. In the mirror, the `Copy` node of
+the edge starts each such local again: an `Alloc` of it, a call that gets a new
+mutable borrow of it (the call fills the allocation and changes each reference
+below it), then the new bindings. The glue also binds the result of a `perform`,
+a moved reference at the `Copy` node, and a write of a whole local into the
+versions of its parts. These are instructions that exist, so L2-IR and L2-glue
+apply with no new theorem. In the corpus, 2810 of 3064 components and 5147 of 5399
+bodies are in the fragment (with the `Rc` borrows of B1rc). The test
+`the_re_entry_of_a_multi_resume_and_the_bindings_of_a_kill_are_in_the_fragment`
+changes the new `Alloc`, the fill call, the `Copy` binding, the `perform` binding
+and the binding of a moved reference: the embedding check finds each.
+
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
 Track P, "Glue validation as built" (`docs/plan/core-ir.md` 6). The glue
