@@ -723,7 +723,6 @@ fn statement_binding(
     } else {
         (view.part_dsts)(body, lhs)
     };
-    if std::env::var("JP_TRACE").is_ok() { eprintln!("JPSB lhs={lhs:?} rv={rv:?} cands={cands:?} dsts={dsts:?} vp={:?}", value_path(p, body, lhs)); } // JPTRACE
     binding_into(p, c, body, (lhs, rv), &dsts, view)
 }
 
@@ -2891,7 +2890,7 @@ fn one_body(
     // give `dest` the value of a clause, which the facts of the clause
     // check: a new result, as at a `Copy` node (`fresh_results`).
     for (n, &g) in nodes.iter().enumerate() {
-        if !keys.get(&g).is_some_and(|k| k.phase == Phase::Exit) {
+        if keys.get(&g).is_none_or(|k| k.phase != Phase::Exit) {
             continue;
         }
         let src = match out.get(n).map(|d| &d.instr) {
@@ -2981,11 +2980,6 @@ fn one_body(
         .flat_map(|j| j.members.iter().map(move |&v| (j.node, v)))
         .collect();
     if !ends_unread_but(&out, &ends, &read_by_join) {
-        if std::env::var("JP_TRACE").is_ok() { // JPTRACE
-            let bad: Vec<_> = ends.iter().filter(|e| !ends_unread_but(&out, &[**e], &read_by_join)).collect(); // JPTRACE
-            eprintln!("JPBAD body={body_id:?} fname={:?} keys={:?} {bad:?} joins=", p.bodies.get(body_id.index()).map(|b| (b.kind.clone(), b.origin.clone())), bad.iter().map(|e| nodes.get(e.0).and_then(|g| keys.get(g)).map(|k| (k.phase, k.block, k.at))).collect::<Vec<_>>()); eprintln!("JPJ joins={:?} params={params:?}", joins.iter().map(|j| (j.node, j.members.clone(), j.edges.clone())).collect::<Vec<_>>()); // JPTRACE
-            for (i, d) in out.iter().enumerate() { eprintln!("  JP {i}: {:?} -> {:?} kill={:?} uses={:?} gen={:?}", d.instr, d.succs, d.kill, d.uses, d.gen); } // JPTRACE
-        } // JPTRACE
         return Err("a kill that is not a binding or the end of a version");
     }
     if !top {
@@ -3057,7 +3051,8 @@ fn one_body(
         groups.push(g);
         clos.push(None);
     }
-    if !joins.is_empty() {
+    let has_part_joins = !joins.is_empty();
+    if has_part_joins {
         temp_gens(&mut out, &groups, &clos, first_join);
     }
     let first_new = groups.len();
@@ -3136,6 +3131,14 @@ fn one_body(
     // of the facts must hold with it, else the body is out.
     if has_temps && !embed_errors(&m).is_empty() {
         return Err("a change of a place with no reference to it");
+    }
+    // A join of versions of a part: the copy of the bound version must be
+    // valid at the read. If a node between the copy and the read
+    // invalidates it, B1 cannot state the join, and the body is out.
+    if has_part_joins && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(
+            "a join of versions of a part that the copy of the bound version does not state",
+        );
     }
     if !joined.is_empty() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err("a join of versions of a local that the checker facts of the joined variable do not accept");
@@ -3480,11 +3483,7 @@ fn part_joins(
                     .copied()
                     .filter(|v| {
                         out.get(p).is_some_and(|dp| binds(&dp.instr, *v))
-                            || !unb
-                                .get(v)
-                                .and_then(|u| u.get(p))
-                                .copied()
-                                .unwrap_or(true)
+                            || !unb.get(v).and_then(|u| u.get(p)).copied().unwrap_or(true)
                     })
                     .collect()
             };
@@ -3499,21 +3498,20 @@ fn part_joins(
                     if region.contains(&p) {
                         continue;
                     }
-                    match bound(p).as_slice() {
-                        [v] => edges.push((p, q, *v)),
-                        _ => {
-                            let touches = out.get(p).is_none_or(|dp| {
-                                members.iter().any(|&v| {
-                                    binds(&dp.instr, v) || ends.contains(&(p, v))
-                                })
-                            });
-                            if p == 0 || touches || region.len() >= JOIN_REGION {
-                                ok = false;
-                            } else {
-                                region.push(p);
-                                work.push(p);
-                            }
-                        }
+                    if let [v] = bound(p).as_slice() {
+                        edges.push((p, q, *v));
+                        continue;
+                    }
+                    let touches = out.get(p).is_none_or(|dp| {
+                        members
+                            .iter()
+                            .any(|&v| binds(&dp.instr, v) || ends.contains(&(p, v)))
+                    });
+                    if p == 0 || touches || region.len() >= JOIN_REGION {
+                        ok = false;
+                    } else {
+                        region.push(p);
+                        work.push(p);
                     }
                 }
                 if !ok {
@@ -3576,10 +3574,8 @@ fn apply_join(out: &mut Vec<EmbedNode>, j: &PartJoin, x: usize) {
                 }
                 *args = new;
             }
-            EmbedInstr::Read { src } | EmbedInstr::Write { src } => {
-                if j.members.contains(src) {
-                    *src = x;
-                }
+            EmbedInstr::Read { src } | EmbedInstr::Write { src } if j.members.contains(src) => {
+                *src = x;
             }
             _ => {}
         }
@@ -3950,9 +3946,8 @@ fn call_rets(
             .and_then(|b| b.blocks.get(key.block.index()))
             .and_then(|blk| match &blk.term.kind {
                 weft_ir::TermKind::Call { dest, .. } => Some((dest, false)),
-                weft_ir::TermKind::Perform { dest, .. } | weft_ir::TermKind::Resume { dest, .. } => {
-                    Some((dest, true))
-                }
+                weft_ir::TermKind::Perform { dest, .. }
+                | weft_ir::TermKind::Resume { dest, .. } => Some((dest, true)),
                 _ => None,
             })
         else {

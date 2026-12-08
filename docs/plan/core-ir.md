@@ -14070,6 +14070,73 @@ What stays in Rust that only the agreement tests check:
   `fork_task` and the per-variable flags `nonportable` and `uniq` are computed from the
   records of `FnFacts` in `rules.rs`, with the same functions as `bridge::each_fact`.
 
+### Joins of part versions and the values of a handle as built (track P)
+
+After "Kills and joins of locals as built", the bucket "a kill that is not a
+binding or the end of a version" had 63 bodies. The design question was a
+change of the borrowing model: a valid reference that a node can unbind. A
+look at the bodies showed that the instructions of B1+ can state them, so the
+model, the verified checks and the link theorems do not change. The work
+changes only the glue (`factgen::embed`). `embed_errors`, `accepts` and
+`refines` check each new mirror, so L2-IR and L2-glue apply with no new
+theorem.
+
+- A join of versions of a part (`part_joins`, `apply_join`). The facts give
+  each version of a part (`w.x` after each write) a variable, and they end
+  each version that is not current at each node. At a join of two paths that
+  give the part different versions (`branch_stale`, `continue_stale`), the
+  read uses each version, but only one is bound on each path. The mirror
+  reads a new variable: on each edge into the region before the read, a
+  `Copy` into the new variable of the one version that is bound on that
+  edge. The region has the nodes where more than one version can be
+  unbound; the glue takes the join only when each edge into it has exactly
+  one bound version (that is the current value of the part) and no node of
+  the region binds or ends a version. The read keeps the uses of the
+  versions in its facts, so `refines` sees each use. The new nodes kill only
+  the new variable, which no variable of the facts maps to, so each edge of
+  the facts is still a path of the mirror. If a node of the region
+  invalidates the copy, the body is out ("a join of versions of a part that
+  the copy of the bound version does not state").
+- The value of a `handle` or a `scope`. The `Exit` node gives `dest` the
+  value of `_0`: when its instruction reads one reference, the node is a
+  `Copy` of it into `dest`. The `PostValue` node of a `handle` and the
+  `AbortValue` node of an abort give `dest` the value of a clause, which the
+  facts of the clause check: a new result, as at a `Copy` node
+  (`fresh_results`).
+- The result of a `resume` is a new result of the clause (`call_rets`, as
+  for a `perform`): it is the value of the handled body (6.4).
+- A node outside the body that reaches the body and invalidates a variable
+  that the body uses (an inert node with a `gen`) makes `refines` fail. Such
+  a body is now out ("an edge into the body from nodes that invalidate its
+  references", `inert_gens`): 2 bodies, each in a function that the checker
+  rejects.
+
+The test `the_joins_of_part_versions_and_the_values_of_a_handle_are_in_the_fragment`
+(`tests/embed.rs`) removes a copy of the join, copies the version that is not
+bound, reads each version at the join, removes the binding of `PostValue`, and
+removes the binding of the result of a `resume`: the embedding check finds
+each change.
+
+Coverage. Borrowing 4783 to 4805 of 5634 bodies, effects 5186 (no change),
+both 4542 to 4564, 2220 to 2229 of 3174 functions; 0 disagreements. The
+soundness gap (`GapClass::is_gap`) goes from 164 to 151 bodies.
+`tests/embed.rs`: 2825 of 3064 components and 5177 of 5399 bodies in the
+fragment (was 2810 and 5147); 5177 mirrors refine the facts. "A kill that is
+not a binding or the end of a version": 63 to 20 bodies.
+
+Not covered. Of the 20 bodies, 12 are in functions with a W0301 error. The
+other 8:
+
+- `new_box_set` (`154_unset_nested.wf`): a write below a part through a `Box`
+  (`w.x.cur` with `w.x` a box) binds the version of `w.x`, but `value_path`
+  has no path through `Deref(Box)`, so the write binds nothing;
+- `task_rebinds_ref`, `rebind_then_change_another`, `keeps_other`: a new
+  value of a kept cell of a closure or a task;
+- `own` (`199_rc_across_row.wf`) and `caller_multi_pass_on_ok`
+  (`189_indirect_pass_on.wf`, the relocation of a variable of another body);
+- `cur_set_on_one_path` and `none_then_payload`: their functions have other
+  errors (W0304, W0601).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate
