@@ -14067,7 +14067,7 @@ the look-ups of W0705 use indexes by hash, and W0801 reads each relation once
 of the handlers). The release scale test `many_effect_names_check_fast` (100000 names,
 100000 facts of W0705 at one key, 100000 handlers of a library) holds its bound of 1 s.
 
-Mutations `gx1` to `gx11`, each caught. Counts: weft-verified 970 verified (was 914; `eff_names` 50, `tables` 16), link 1669 verified (was 1604; `eff_names` 50, `tables` 16, `vrules_link` 13, `names_link` 5). The certificates of coverage do not change.
+Mutations `gx1` to `gx11`, each caught. Counts (after the merge of the `Rc` borrows): weft-verified 993 verified (was 937; `eff_names` 50, `tables` 16), link 1749 verified (was 1684; `eff_names` 50, `tables` 16, `vrules_link` 13, `names_link` 5). The certificates of coverage do not change.
 
 What stays trusted: `FnFacts::tables` and `FnFacts::eff_tables` copy the fields of the
 records into the verified tables (one line for each field); the bridge
