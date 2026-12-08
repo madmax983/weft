@@ -6,10 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use weft_facts::{
-    FnFacts, HandlerId, NodeId, PlaceId, RootId, TaskId, TaskKind, VarId, Violations,
-};
-use weft_verified::eff_rows;
+use weft_facts::{FnFacts, NodeId, PlaceId, RootId, TaskId, VarId, Violations};
+use weft_verified::eff_names;
 use weft_verified::ids::{ids1, ids2, Id};
 use weft_verified::sig_rules;
 use weft_verified::task_conflict::task_conflicts;
@@ -141,6 +139,8 @@ struct Ctx<'a> {
     /// The row form of the facts (`FnFacts::rows`): the input of the
     /// verified copies and of the verified W0301 search.
     rows: weft_verified::copies::FactRows,
+    /// The facts as they are, with typed ids (`FnFacts::tables`).
+    tables: weft_verified::tables::Tables<'a>,
 }
 
 /// The work space of [`Ctx::region`]. Each search puts the arrays `local`
@@ -184,7 +184,8 @@ impl<'a> Ctx<'a> {
         for &(p, a) in &f.reads_at {
             reads[p.index()].push(a);
         }
-        let rows = f.rows();
+        let tables = f.tables();
+        let rows = weft_verified::tables::fact_rows(&tables);
         let w = W0301::new(weft_verified::copies::w_facts(&rows))?;
         let mut cx = Self {
             f,
@@ -201,6 +202,7 @@ impl<'a> Ctx<'a> {
             gen_nodes: std::cell::Cell::new(0),
             scratch: std::cell::RefCell::new(Scratch::new(n)),
             rows,
+            tables,
         };
         cx.rank = ranks(&cx.succ, &cx.pred);
         Some(cx)
@@ -474,7 +476,11 @@ pub fn try_check_counted(f: &FnFacts) -> Result<(Report, Work), IllFormedFacts> 
             function: f.name.clone(),
         });
     }
-    root_bodies(&cx, &mut r.violations);
+    if effect_names(&cx, &mut r.violations).is_none() {
+        return Err(IllFormedFacts {
+            function: f.name.clone(),
+        });
+    }
     if tasks(&cx, &mut r).is_none() {
         return Err(IllFormedFacts {
             function: f.name.clone(),
@@ -673,18 +679,14 @@ fn invalidation(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
     Some(())
 }
 
-/// W0702, W0703, W0402, W0312, W0801. `None` if an index of the facts is
-/// out of range.
+/// W0703, W0402, W0312. `None` if an index of the facts is out of range.
 fn effects(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
     let f = cx.f;
-    let declared: BTreeSet<&str> = f.declared_effect.iter().map(String::as_str).collect();
     // W0703, W0402: the verified `sig_rules::mutation_rules`. Its rows are
     // exactly `unauthorized_mut(P, M)` and `shared_mutation(P, M)` of the
-    // spec on the mutations of the verified indexes. `param_rooted` is the
-    // input fact of the spec (`bridge::each_fact`).
-    let rooted: Vec<bool> = (0..f.places.len())
-        .map(|i| PlaceId::of_ix(i).is_some_and(|p| f.param_rooted(p)))
-        .collect();
+    // spec on the mutations of the verified indexes. `param_rooted(P)` is the
+    // verified input flag of each place (`tables::param_rooted`).
+    let rooted = weft_verified::tables::param_rooted(&cx.tables);
     let hits = sig_rules::mutation_rules(
         &cx.w,
         f.has_signature,
@@ -696,17 +698,6 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
         .extend(ids2::<NodeId, PlaceId>(&hits.unauthorized)?);
     out.shared_mutation
         .extend(ids2::<NodeId, PlaceId>(&hits.shared)?);
-    // W0702: the verified row check (`eff_rows::row_outside`, L5).
-    if f.has_signature {
-        let mut ids = EffectIds::default();
-        let row = ids.row(declared.iter().copied());
-        let performs = ids.row(f.escapes_at.iter().map(|(_, e)| e.as_str()));
-        for j in eff_rows::row_outside(&row, &performs) {
-            if let Some(x) = f.escapes_at.get(j) {
-                out.unauthorized_effect.insert(x.clone());
-            }
-        }
-    }
     // W0312: the verified `sig_rules::alias_conflict` (exactly
     // `alias_conflict(P, M, A)` of the spec).
     let mut calls = 0;
@@ -714,26 +705,10 @@ fn effects(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
     cx.overlaps_calls
         .set(cx.overlaps_calls.get().saturating_add(calls));
     out.alias_conflict.extend(conflicts);
-    if f.library {
-        let std_names: BTreeSet<&str> = f.std_effects.iter().map(String::as_str).collect();
-        for (i, h) in f.handlers.iter().enumerate() {
-            let id = HandlerId(u32::try_from(i).unwrap_or(u32::MAX));
-            // A root handler of `sim.run` forwards its effect, and so does a
-            // handler whose clause performs the effect again.
-            let forwards = h.sim_root
-                || f.clause_performs
-                    .iter()
-                    .any(|(g, e)| *g == id && *e == h.effect);
-            if std_names.contains(h.effect.as_str()) && !forwards {
-                out.root_handler_in_lib.insert(id);
-            }
-        }
-    }
     Some(())
 }
 
-/// W0203, W0406, W0705: the arguments of calls, and the receiving positions
-/// of function values (ADR 0014). W0204, W0605: the references
+/// W0203, W0406: the arguments of calls. W0204, W0605: the references
 /// that a returned value or a place field gets. `None` if an index of the
 /// facts is out of range.
 fn args(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
@@ -747,89 +722,28 @@ fn args(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
         .extend(sig_rules::ref_outside(&cx.w, &f.ref_at, &f.ref_in)?);
     out.not_uniq
         .extend(sig_rules::not_uniq(&cx.w, &f.uniq_param, &f.arg_aliased)?);
-    // W0705: `arg_effect_outside(P, I, E)` and `flow_effect_outside(P, K, E)`
-    // (ADR 0014). The verified row check of each function value (L5): the
-    // row is the row of the parameter type or of the receiving position.
-    out.arg_effect_outside
-        .extend(keyed_outside(&f.param_effect, &f.fn_arg_effect));
-    out.flow_effect_outside
-        .extend(keyed_outside(&f.flow_effect, &f.fn_flow_effect));
     Some(())
 }
 
-/// W0802, W0805, W0803: `sim.run` in a library, and the effects that leave a
-/// body that the runtime starts.
-fn root_bodies(cx: &Ctx<'_>, out: &mut Violations) {
-    let f = cx.f;
-    if f.library {
-        out.sim_in_lib.extend(f.sim_run_at.iter().copied());
-    }
-    // W0805, W0803: the verified check of a started body
-    // (`eff_rows::started_check`, L5).
-    if f.started {
-        let mut ids = EffectIds::default();
-        let std = ids.row(f.std_effects.iter().map(String::as_str));
-        let performs = ids.row(f.escapes_at.iter().map(|(_, e)| e.as_str()));
-        let (unhandled, embedded) = eff_rows::started_check(&std, f.no_runtime, &performs);
-        for j in unhandled {
-            if let Some(x) = f.escapes_at.get(j) {
-                out.unhandled_effect.insert(x.clone());
-            }
-        }
-        for j in embedded {
-            if let Some(x) = f.escapes_at.get(j) {
-                out.embedded_effect.insert(x.clone());
-            }
-        }
-    }
-}
-
-/// The numbers of the effect identities for the verified row checks
-/// (`weft_verified::eff_rows`). Each identity gets one number.
-#[derive(Default)]
-struct EffectIds<'a> {
-    ids: BTreeMap<&'a str, usize>,
-}
-
-impl<'a> EffectIds<'a> {
-    /// The numbers of `effects`, in their order.
-    fn row(&mut self, effects: impl Iterator<Item = &'a str>) -> Vec<usize> {
-        effects
-            .map(|e| {
-                let n = self.ids.len();
-                *self.ids.entry(e).or_insert(n)
-            })
-            .collect()
-    }
-}
-
-/// A fact `(P, I, E)` of W0705: a key `(P, I)` and an effect.
-type KeyedEffect = (NodeId, u32, String);
-
-/// The facts of `performs` whose effect is not in the row of their key
-/// `(P, I)` in `allowed`: the verified `eff_rows::row_outside` for each key
-/// (W0705).
-fn keyed_outside(allowed: &[KeyedEffect], performs: &[KeyedEffect]) -> Vec<KeyedEffect> {
-    let mut rows: BTreeMap<(NodeId, u32), Vec<&str>> = BTreeMap::new();
-    for (p, i, e) in allowed {
-        rows.entry((*p, *i)).or_default().push(e.as_str());
-    }
-    let mut units: BTreeMap<(NodeId, u32), Vec<&KeyedEffect>> = BTreeMap::new();
-    for x in performs {
-        units.entry((x.0, x.1)).or_default().push(x);
-    }
-    let mut out = Vec::new();
-    for (key, xs) in units {
-        let mut ids = EffectIds::default();
-        let row = ids.row(rows.get(&key).into_iter().flatten().copied());
-        let effs = ids.row(xs.iter().map(|x| x.2.as_str()));
-        for j in eff_rows::row_outside(&row, &effs) {
-            if let Some(x) = xs.get(j) {
-                out.push((*x).clone());
-            }
-        }
-    }
-    out
+/// W0702, W0705, W0805, W0803, W0801 and W0802: the rules of the effect
+/// names, with the verified `eff_names::effect_rules`. Each result is
+/// exactly the relation of the spec on the facts: `unauthorized_effect(P,
+/// E)`, `arg_effect_outside(P, I, E)`, `flow_effect_outside(P, K, E)`,
+/// `unhandled_effect(P, E)`, `embedded_effect(P, E)`,
+/// `root_handler_in_lib(H)` and `sim_in_lib(P)`. The verified code gives
+/// each name a number (two numbers are equal exactly when the names are
+/// equal), and runs the row checks of `eff_rows` on the numbers. `None` if
+/// the facts have too many names.
+fn effect_names(cx: &Ctx<'_>, out: &mut Violations) -> Option<()> {
+    let h = eff_names::effect_rules(&cx.f.eff_tables())?;
+    out.unauthorized_effect.extend(h.unauthorized_effect);
+    out.arg_effect_outside.extend(h.arg_effect_outside);
+    out.flow_effect_outside.extend(h.flow_effect_outside);
+    out.unhandled_effect.extend(h.unhandled_effect);
+    out.embedded_effect.extend(h.embedded_effect);
+    out.root_handler_in_lib.extend(h.root_handler_in_lib);
+    out.sim_in_lib.extend(h.sim_in_lib);
+    Some(())
 }
 
 /// W0405, W0401, W0403 and `stealable(T)`.
@@ -908,15 +822,14 @@ fn tasks(cx: &Ctx<'_>, r: &mut Report) -> Option<()> {
     // W0401, W0403 and `stealable(T)`: the verified `task_modes`. Each
     // result is exactly the relation of the spec: `nonportable_capture(T, V)`,
     // `shared_mut_capture(T, V)` and `stealable(T)` (with the least relation
-    // `pinned`).
-    let fork: Vec<bool> = f.tasks.iter().map(|t| t.kind == TaskKind::Fork).collect();
-    let nonportable: Vec<bool> = f.vars.iter().map(|v| v.nonportable).collect();
-    let uniq: Vec<bool> = f.vars.iter().map(|v| v.uniq).collect();
+    // `pinned`). The input flags `fork_task(T)`, `nonportable(V)` and
+    // `uniq(V)` are the verified `tables::task_flags`.
+    let flags = weft_verified::tables::task_flags(&cx.tables);
     let tf = TaskFacts {
-        tasks: f.tasks.len(),
-        fork: &fork,
-        nonportable: &nonportable,
-        uniq: &uniq,
+        tasks: cx.tables.tasks,
+        fork: &flags.fork,
+        nonportable: &flags.nonportable,
+        uniq: &flags.uniq,
         captures: &f.captures,
         mut_through: &f.mut_through,
         opaque: &f.opaque,
