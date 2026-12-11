@@ -231,6 +231,8 @@ pub fn ex_tables_not_vacuous() {
         caps: 0,
         places: Vec::new(),
         vars: Vec::new(),
+        root_kinds: Vec::new(),
+        task_kinds: Vec::new(),
         cfg_edge: e0.as_slice(),
         points_into: e1.as_slice(),
         mutates_at: e2.as_slice(),

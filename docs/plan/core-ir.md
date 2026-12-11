@@ -14059,16 +14059,85 @@ links in the buckets) and `vr15` (W0203 reads only the last fact of a bucket); `
 `vr7`, `vr8` and `vr11` follow the new code. Counts: weft-verified 914 verified (`pair_index` 7, `sig_rules` 51,
 `task_modes` 19), link 1604 verified.
 
-What stays in Rust that only the agreement tests check:
+What stayed in Rust that only the agreement tests checked, until the next step: W0801
+and W0802 (they compare effect names, `String`), the glue of the verified row checks
+(the numbers of the effect names, `EffectIds`, and `escapes_at.get(j)` for W0702, W0705,
+W0805 and W0803), and the input projections (`param_rooted` per place, `fork_task` per
+task, `nonportable` and `uniq` per variable, computed from the records of `FnFacts` in
+`rules.rs`).
 
-- **W0801 and W0802.** They compare effect names (`String`) and do not guard memory.
-- **The glue of the verified row checks.** The numbers of the effect names
-  (`EffectIds`) and `escapes_at.get(j)` for W0702, W0705, W0805 and W0803. The names are
-  `String` values; the verified code would need the equality of strings, or the facts
-  would need effect ids.
-- **The input projections.** The per-place flag `param_rooted`, the per-task flag
-  `fork_task` and the per-variable flags `nonportable` and `uniq` are computed from the
-  records of `FnFacts` in `rules.rs`, with the same functions as `bridge::each_fact`.
+The effect names and the input flags as built (track P, 2026-12-07). These are now
+verified code with exact postconditions:
+
+- **The numbers of the effect names (`crates/weft-verified/src/eff_names.rs`).**
+  `Names` keeps a list of distinct names (`reps`) and an index of them by the hash of
+  the UTF-8 bytes of the name (`spec_name_hash`, with `verdict::spec_hash`). `name_id`
+  looks in the bucket of the name and compares the names with `String::eq` (the vstd
+  spec: equal exactly when the views `Seq<char>` are equal); a new name gets the next
+  number. The invariant `s_names_inv` says that the names of `reps` are distinct and
+  that the index is exact. So two numbers are equal exactly when their names are equal
+  (`lemma_match`, `s_ids_match`). Equal names have equal hashes, so a name that is not
+  in its bucket is a new name. No unverified interning is left.
+- **The decisions (`eff_names::effect_rules`).** It reads the facts of the effect names
+  as they are (`EffTables`, from `FnFacts::eff_tables`): `declared_effect`,
+  `escapes_at`, `std_effect`, the handlers, `clause_performs`, `sim_run_at` and the
+  four relations of W0705. The postcondition `s_hits_exact` says that each result is
+  exactly the relation of the spec, with effects compared by name:
+  `unauthorized_effect` (W0702), `arg_effect_outside` and `flow_effect_outside`
+  (W0705), `unhandled_effect` (W0805), `embedded_effect` (W0803),
+  `root_handler_in_lib` (W0801, with `forwards`) and `sim_in_lib` (W0802). W0702, W0805
+  and W0803 run the row checks of `eff_rows` (`row_outside`, `started_check`) on the
+  numbers of the names, and the verified `select2` copies the facts at the indexes of
+  the result (this replaces `escapes_at.get(j)`). W0705 looks up each fact `(P, I, E)`
+  in an index of the allowed keys `(P, I, number of E)` by hash (`key3_index`,
+  `has_key3`). W0801 marks the numbers of the standard effects, and the handlers that
+  a clause of the same effect forwards, in one pass over each relation. The result
+  also has the rows of numbers of W0702, W0805 and W0803 (`s_rows_ok`).
+- **The input flags (`crates/weft-verified/src/tables.rs`).** `RootKind` and
+  `TaskKind` are now in the verified crate (`weft-facts` uses them again). `Tables`
+  has the kind of each root and of each task, and `VarFlags` has `nonportable` and
+  `uniq`. `param_rooted` gives `s_param_rooted` for each place (the root is a
+  parameter or an `rc` group; a place with a root that the tables do not have is not
+  `param_rooted`), and `task_flags` gives `fork_task(T)`, `nonportable(V)` and
+  `uniq(V)` (`s_task_flags`). `rules.rs` keeps the tables of `FnFacts` in `Ctx` and
+  calls them.
+- **The checker (`rules.rs`).** `effect_names` calls `effect_rules` and puts the
+  results into `Violations`. `EffectIds`, `keyed_outside`, the loops of W0801 and W0802
+  and the projections of `effects` and `tasks` are gone.
+- **The theorems.** `proofs/link/src/names_link.rs`: `thm_w0702_names_model` (if the
+  spec has no `unauthorized_effect(P, E)` on the facts, each name that leaves the body
+  is a stated name, the row check passes on the numbers of the checker, and the mirror
+  of `rows_link` keeps the rules of the effects checker, so E1 and E4 hold for it) and
+  `thm_started_names_model` (the same for W0805, W0803 and the row of the runtime).
+  `proofs/link/src/vrules_link.rs`: `thm_checker_mut_rules` now computes
+  `param_rooted` itself, and its result is the relation of the spec with
+  `s_param_rooted` of the tables; `thm_checker_task_rules` runs `task_flags` and
+  `task_modes` from the tables, and for each task facts with the input flags of the
+  tables (`s_task_facts_of`) the results are exactly `nonportable_capture`,
+  `shared_mut_capture` and `stealable` (`lemma_task_facts_same`: the rules read only
+  the lists of their input). Vacuity guards: `ex_effect_names_not_vacuous` (real names
+  `a` and `b`: W0702 and W0805 for one name only, W0801 for a handler with no clause,
+  W0705 for the effect that the parameter does not allow; the numbers of `a` and `b`
+  differ) and `ex_input_flags_not_vacuous` (a parameter root and a local root, a fork
+  branch and a spawned task, a nonportable variable that is not `uniq`).
+
+Behavior and scale. The corpus, the agreement tests and the coverage tests pass with no
+change. The checker does the same work as before or less: the numbers of the names and
+the look-ups of W0705 use indexes by hash, and W0801 reads each relation once
+(`keyed_outside` and the loop of W0801 grew with the square of the facts of one key or
+of the handlers). The release scale test `many_effect_names_check_fast` (100000 names,
+100000 facts of W0705 at one key, 100000 handlers of a library) holds its bound of 1 s.
+
+Mutations `gx1` to `gx11`, each caught. Counts (after the merge of the `Rc` borrows): weft-verified 993 verified (was 937; `eff_names` 50, `tables` 16), link 1749 verified (was 1684; `eff_names` 50, `tables` 16, `vrules_link` 13, `names_link` 5). The certificates of coverage do not change.
+
+What stays trusted: `FnFacts::tables` and `FnFacts::eff_tables` copy the fields of the
+records into the verified tables (one line for each field); the bridge
+(`bridge::each_fact`) emits the input facts of the spec with its own functions
+(`FnFacts::param_rooted`, the flags of the records), and the agreement tests compare
+the two; the conversion of a name to its bytes (`str::as_bytes`, with the vstd spec
+`encode_utf8`) and `String::eq` are the vstd specs of the standard library. The row
+checks of W0705 do not go through the mirror of `rows_link` (they decide the Datalog
+relation directly).
 
 ### Joins of part versions and the values of a handle as built (track P)
 
