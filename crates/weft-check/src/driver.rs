@@ -113,10 +113,13 @@ fn refuse(analysis: &Analysis, files: &[SourceFile], kept: Vec<Diagnostic>, why:
 ///
 /// The rules of plan stage R0z (Z1) keep two rules here:
 ///
-/// 1. They change only a program that is refused (W0708) without them.
-///    The checks of the `ir` facts and of the copies use the diagnostics of
-///    the facts only ([`weft_sema::factgen::IrFacts::diags`]), so a program
-///    that is in scope without Z1 gets the result that it gets without Z1.
+/// 1. They change the verdict only of a program that is refused (W0708)
+///    without them. The checks of the `ir` facts and of the copies use the
+///    diagnostics of the facts only ([`weft_sema::factgen::IrFacts::diags`]),
+///    so a program that is in scope without Z1 gets the verdict that it gets
+///    without Z1. A program that these checks reject also gets the errors of
+///    Z1: an error of one function does not hide an error of Z1 in another
+///    function.
 ///    A program of rule G (`Pending::rule_g`) is refused (W0708)
 ///    without Z1: each error of its `ir` view is an error of Z1.
 /// 2. An error of Z1 is an error of its own list
@@ -165,12 +168,17 @@ fn check_pending(
                 pv.bodies = part.bodies;
                 pv.diags = part.diags;
                 pv.sigs = part.sigs;
-                let c = check_bodies(pv, files);
+                let mut c = check_bodies(pv, files);
                 if !c.ok() && covers_errors(&c, &ir) {
+                    add_z1(&mut c, z1);
                     return c;
                 }
             }
+            // The program is rejected. An error of Z1 in another function
+            // stays an error of that function: an error of one function
+            // must not hide it (`tests/programs/269_z1_beside_error.wf`).
             if !ir.ok() {
+                add_z1(&mut ir, z1);
                 return ir;
             }
             // The facts without the copies find no error: the facts of the
