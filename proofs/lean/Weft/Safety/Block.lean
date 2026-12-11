@@ -39,7 +39,8 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (he : g.copyEnvs = f.copyEnvs) (hv : g.views = f.views)
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (htl : s'.frames.tail = s.frames.tail) :
     FrameInv tys bd s' g c i := by
-  refine ⟨ht, he ▸ hv ▸ h.noEnv, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz⟩
+  refine ⟨ht, he ▸ hv ▸ h.noEnv, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
+    own_cells h.own hh hk fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
@@ -61,7 +62,7 @@ theorem has_of_sub {a c : Cells} (h : Cells.Sub a c) (l : LocalId) (hl : a.has l
 theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cells}
     (h : FrameInv tys bd s f c i) (hc : Cells.Sub c' c) (hi : Cells.Sub i' i) :
     FrameInv tys bd s f c' i' := by
-  refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_⟩
+  refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_, h.own⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)

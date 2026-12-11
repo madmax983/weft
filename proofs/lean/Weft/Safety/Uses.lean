@@ -159,7 +159,7 @@ theorem inv_out {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (o : Array String) :
     FrameInv tys bd { s with out := o } { f with cells := f.cells } c i :=
   ⟨hinv.top, hinv.noEnv, hinv.live, hinv.distinct, hinv.cell, hinv.init, hinv.refs, hinv.ksz,
-    hinv.fsz, hinv.csz⟩
+    hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl⟩
 
 /-- The operands of a `print` read values whose text has no UB and that are data. -/
 theorem opsShow_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}

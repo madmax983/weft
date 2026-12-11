@@ -451,7 +451,8 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   rw [hops, Cells.run, List.foldl_append, hr2, ← Cells.run]
   refine ⟨topIs_storeCell s f a r hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_, ?_,
     by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
-    by rw [size_run]; exact hinv.csz⟩
+    by rw [size_run]; exact hinv.csz,
+    own_store_flat hinv.own (isCell_top hinv.top ha) hasz (flat_of_valOk hr (kindOf_depth hk))⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -520,7 +521,7 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     fun j b hb => addr_lt hinv hb
   refine ⟨f.cells.set! l (some s.heap.size), ?_⟩
   refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv, ?_, ?_, ?_, ?_, ?_, ?_,
-    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_live hinv.own hinv.top⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     rw [heap_withTop, kept_withTop]
@@ -630,7 +631,7 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   dsimp only
   have tp := topIs_withTop _ f { f with cells := f.cells.set! l none } (topIs_free s f a hinv.top)
   refine ⟨_, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_, ?_,
-    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_dead hinv.own hinv.top ha⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     by_cases he : l = l'
@@ -770,7 +771,7 @@ theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   refine ⟨a, v, k, ha, hv, hk, hvk, ?_, foot_storeCell f s l a .moved ha⟩
   refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
     ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
-    by rw [size_run]; exact hinv.csz⟩
+    by rw [size_run]; exact hinv.csz, own_store_flat hinv.own (isCell_top hinv.top ha) hasz flat_moved⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -827,7 +828,7 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   refine ⟨a, v, ha, hv, hra, ?_, foot_storeCell f s r a .moved ha⟩
   refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
     ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
-    by rw [size_run]; exact hinv.csz⟩
+    by rw [size_run]; exact hinv.csz, own_store_flat hinv.own (isCell_top hinv.top ha) hasz flat_moved⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -871,7 +872,8 @@ theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
     refs_store h ha hk hr hasz hsz, by simpa [storeCell] using h.ksz,
-    by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz⟩
+    by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
+    own_store_flat h.own (isCell_top h.top ha) hasz (flat_of_valOk hr (kindOf_depth hk))⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -925,9 +927,9 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
     (hks : s'.kept.size ≤ s'.heap.size) (htl : s'.frames.tail = s.frames.tail)
     (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
-      Keeps s s' b) :
+      Keeps s s' b) (hown : OwnInv s') :
     FrameInv tys bd s' f c i := by
-  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz⟩
+  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz, hown⟩
   · intro l a ha
     obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
     exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_flat (hh l a ha).1 hv hf⟩

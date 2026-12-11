@@ -31,7 +31,9 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     exact ne_of_ref_val hk hrk (h.distinct x r b hb (e ▸ ha))
   refine ⟨topIs_storeCell s f a v h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
-    by rw [size_run]; exact h.csz⟩
+    by rw [size_run]; exact h.csz,
+    own_store_flat h.own (isCell_top h.top ha) hasz
+      (by obtain ⟨_, b, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

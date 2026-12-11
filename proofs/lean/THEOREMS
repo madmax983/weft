@@ -129,3 +129,6 @@ Weft.Safety.bufs_congr
 Weft.Safety.run_dropVal_bufs
 Weft.Safety.run_dropVal_tree
 Weft.Safety.bufs_tree
+Weft.Safety.own_store
+Weft.Safety.own_change
+Weft.Safety.own_extend

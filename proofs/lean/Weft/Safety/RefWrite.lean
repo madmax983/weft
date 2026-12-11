@@ -119,8 +119,12 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   refine safe_bind _ _ s _ _ (rvKindM_step env htys hinv rv kf hrv) ?_
   rintro v s1 ⟨hvk, hinv1, hfoot⟩
   obtain ⟨a, u, ha, hu1, hra⟩ := hinv1.refs r hi1 (by rw [hk]; rfl)
-  obtain ⟨k', b, w, hk', rfl, hw, hwk, -⟩ := hra
+  obtain ⟨k', b, w, hk', rfl, hw, hwk, hwhere⟩ := hra
   rw [hk] at hk'; cases hk'
+  have hcb : IsCell s1 b := by
+    rcases hwhere with ⟨x, -, hx, -⟩ | ⟨-, w0, hw0, l0, hl0⟩
+    · exact isCell_top hinv1.top hx
+    · exact ⟨w0, List.mem_of_mem_tail hw0, l0, hl0⟩
   have hd : k0.flat := refKindOf_depth hk
   have hwf : Flat w := flat_of_valOk hwk hd
   refine safe_bind _ _ s1 _ _ (evalPlace_deref s1 f r a b w 99999 hinv1.top
@@ -137,5 +141,6 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   exact inv_keep hinv1 hinv1.top (fun _ y _ => ⟨keeps_storeCell ⟨hu, hd⟩ hw hwk hw'k y, rfl⟩)
     (by simpa [storeCell] using hinv1.ksz) rfl
     (fun _ _ _ y _ => keeps_storeCell ⟨hu, hd⟩ hw hwk hw'k y)
+    (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hd))
 
 end Weft.Safety

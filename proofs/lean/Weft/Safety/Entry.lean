@@ -114,16 +114,19 @@ structure SlotInv (s0 : State) (n : Nat) (Q : LocalId → Val → Prop)
     ∃ v, p.2.heap[a]? = some (some v) ∧ Flat v ∧ Q l v
   distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), p.1[l₁]? = some (some a) →
     p.1[l₂]? = some (some a) → l₁ = l₂
+  /-- Each new allocation holds a flat value. -/
+  newflat : ∀ a : Addr, s0.heap.size ≤ a → ∀ v, p.2.heap[a]? = some (some v) → Flat v
 
 theorem slotInv_init (s0 : State) (n : Nat) (Q : LocalId → Val → Prop)
     (hk : s0.kept.size ≤ s0.heap.size) : SlotInv s0 n Q (Array.replicate n none, s0) := by
-  refine ⟨by simp, Nat.le_refl _, hk, fun _ _ => ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_⟩
+  refine ⟨by simp, Nat.le_refl _, hk, fun _ _ => ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_⟩
   · intro a ha
     simp only [Array.getD]
     have : ¬ a < s0.kept.size := Nat.not_lt.mpr (Nat.le_trans hk ha)
     simp [this]
   · intro l a h; simp [Array.getElem?_replicate] at h
   · intro l _ a h; simp [Array.getElem?_replicate] at h
+  · intro a ha v hv; rw [Array.getElem?_eq_none ha] at hv; cases hv
 
 theorem slotInv_step {s0 : State} {n : Nat} {Q : LocalId → Val → Prop}
     {p : Array (Option Addr) × State} (h : SlotInv s0 n Q p) (l : LocalId) (v : Val)
@@ -143,7 +146,7 @@ theorem slotInv_step {s0 : State} {n : Nat} {Q : LocalId → Val → Prop}
     obtain ⟨-, w, hw, -⟩ := hcell j b hb
     exact lt_of_getElem? hw
   refine ⟨by simp [h.size], by simp [allocState]; omega,
-    by simp [allocState]; omega, ?_, ?_, h.frames, ?_, ?_⟩
+    by simp [allocState]; omega, ?_, ?_, h.frames, ?_, ?_, ?_⟩
   · intro a ha
     obtain ⟨h1, h2⟩ := hold a ha
     refine ⟨?_, ?_⟩
@@ -175,6 +178,12 @@ theorem slotInv_step {s0 : State} {n : Nat} {Q : LocalId → Val → Prop}
       have := hN l₁ a h₁; subst h₂; exact absurd this (Nat.lt_irrefl _)
     · simp only [e1, e2, ↓reduceIte] at h₁ h₂
       exact h.distinct l₁ l₂ a h₁ h₂
+  · intro a ha w hw
+    simp only [allocState] at hw
+    rw [Array.getElem?_push] at hw
+    split at hw
+    · cases hw; exact hf
+    · exact h.newflat a ha w hw
 
 theorem slotInv_args {s0 : State} {n : Nat} {Q : LocalId → Val → Prop}
     (xs : List (LocalId × Val)) (hx : ∀ x ∈ xs, Flat x.2 ∧ Q x.1 x.2)
@@ -373,7 +382,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
     (next : Option BlockId) (vs : List Val) (s : State) (fs : List SFrame)
     (hfs : s.frames = .code f :: fs) (he : EntryOk env b cb)
     (hks : s.kept.size ≤ s.heap.size) (hlen : cb.params.size = vs.length)
-    (hty : ∀ x ∈ cb.params.toList.zip vs, ArgV tys cb s x.1 x.2) :
+    (hty : ∀ x ∈ cb.params.toList.zip vs, ArgV tys cb s x.1 x.2) (hown : OwnInv s) :
     let s1 := withTop s { f with pending := some ⟨dest, next⟩ }
     let G := entryFrame b cb f.henv (argCells cb vs s1)
     let S := callState b cb f dest next vs s
@@ -417,7 +426,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
       · obtain ⟨v, hv⟩ := mem_zip_of_mem _ _ (by simpa using hlen) l hp
         exact args_cell _ _ l (by simpa using hlt) (Or.inl ⟨v, hv⟩)
       · exact absurd hp.symm e
-  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
+  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨?_, v, hv, hf⟩
@@ -458,6 +467,26 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
   · rw [hSk, hSh]; exact hP2.ksz
   · rw [hGc, size_entryInit]; simp [hsz]
   · rw [size_entryCells, size_entryInit]
+  · -- The new cells hold flat values: the buffers stay those of the old cells.
+    refine own_extend hown (by rw [hSh]; have := hP2.hsz; rw [hh1] at this; exact this)
+      (fun a ha => by
+        rw [hSh, hSk]
+        have := hP2.old a (hh1 ▸ ha)
+        rw [hh1, hk1] at this
+        exact this)
+      (fun a ha v hv => by
+        rw [hSh] at hv; exact hP2.newflat a (by rw [hh1]; exact ha) v hv)
+      (fun a ha => ?_)
+    obtain ⟨w, hw, x, hx⟩ := ha
+    rw [hfr, List.mem_cons, List.mem_cons] at hw
+    rcases hw with rfl | rfl | hw
+    · right
+      have := (hcell x a ((cellOf_code G x a).mp hx)).1
+      rw [hh1] at this; exact this
+    · left
+      exact isCell_top ⟨fs, hfs⟩ (l := x) ((cellOf_code _ x a).mp hx)
+    · left
+      exact ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, x, hx⟩
   · rw [hSh]; have := hP2.hsz; rw [hh1] at this; exact this
   · intro a ha
     rw [hSh, hSk]
@@ -696,7 +725,7 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   rw [run_callFn env fn d b cb vs dest (some n) s1 f ⟨fs, hfr1⟩ hd hdb he (by simpa using hlen)]
   dsimp only
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv env tys b cb f dest (some n) vs s1 fs hfr1 he hinv1.ksz
-    (by simpa using hlen) hall
+    (by simpa using hlen) hall hinv1.own
   exact ⟨vs, s1, fs, hfr, hfr1, hinv1, hft, rfl, h1, h2, h3, h4, h5⟩
 
 end Weft.Safety
