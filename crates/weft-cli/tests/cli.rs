@@ -1380,16 +1380,21 @@ fn main() {
 }
 ";
 
-/// A program with a body outside the fragment of the proof: a use of a
-/// reference that can point into two places (a join).
-const OUTSIDE: &str = "struct P { a: u64, b: u64 }
-fn pick(c: bool) {
-    let p = P { a: 1, b: 2 }
-    let r = if c { &p.a } else { &p.b }
-    let f = || print(r)
+/// A program with a body outside the fragment of the proof: a closure
+/// captures a reference with two places, and runs after a change of one of
+/// them, when the reference points to the other place. B1m changes each
+/// place of the capture, so the mirror fails, and the body is out.
+const OUTSIDE: &str = "struct E { hp: i32 }
+struct W { es: Vec<E> }
+fn pick(w: &W, d: &E) / mut(w.es) {
+    let r = d
+    let f = || print(r.hp)
+    w.es.clear()
+    w.es.push(E { hp: 2 })
+    r = &w.es[0]
     f()
 }
-fn main() { pick(true) }
+fn main() {}
 ";
 
 /// A reference with two places after a join. The proof covers it (B1m).

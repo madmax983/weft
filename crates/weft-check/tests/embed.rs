@@ -863,7 +863,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5177, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5183, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -966,13 +966,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2825, "only {inside} components in the fragment");
+    assert!(inside >= 2830, "only {inside} components in the fragment");
     assert!(
-        islands >= 2342,
+        islands >= 2343,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2631,
+        with_refs >= 2637,
         "only {with_refs} components with references"
     );
 }
@@ -2491,6 +2491,74 @@ fn main() {}
     assert!(
         !embed_errors(&bad).is_empty(),
         "a `resume` with no binding of its result"
+    );
+}
+
+/// A closure value that captures a reference with more places (B1m): the
+/// mirror changes each place of the capture. The body is in when the
+/// mirror holds with that change (`mk_late`). It is out with the reason of
+/// the change when the larger change makes the mirror fail
+/// (`late_ref_valid`: the closure runs after a change of one of the
+/// places, to which the capture no longer points).
+#[test]
+fn a_capture_with_more_places_is_in_when_the_mirror_holds() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+fn mk_late(a: &World, b: &World) -> fn() {
+    let r = &a.entities[0]
+    let f = || print(r.hp)
+    r = &b.entities[0]
+    f
+}
+fn late_ref_valid(world: &World, d: &Entity) / mut(world.entities) {
+    let r = d
+    let f = || print(r.hp)
+    world.entities.clear()
+    world.entities.push(Entity { hp: 2 })
+    r = &world.entities[0]
+    f()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    // The guard: the larger change of the capture makes the mirror fail.
+    assert_eq!(
+        body("late_ref_valid").err(),
+        Some("a closure value that captures a reference with more places")
+    );
+    let get = || body("mk_late").unwrap_or_else(|e| panic!("`mk_late` is out: {e}"));
+    let m = get();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    let (mk, cap) = (0..m.nodes.len())
+        .find_map(|i| match &m.nodes[i].instr {
+            EmbedInstr::MkClosure { caps, .. } => caps
+                .iter()
+                .find(|c| m.groups[c.0].len() > 1)
+                .map(|c| (i, c.0)),
+            _ => None,
+        })
+        .expect("a capture with more places");
+    // Mutations: no maker, and the capture with one place only.
+    let mut bad = get();
+    bad.nodes[mk].instr = EmbedInstr::Nop;
+    assert!(!embed_errors(&bad).is_empty(), "a run of no closure value");
+    let mut bad = get();
+    bad.groups[cap].truncate(1);
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a capture with one of its places only"
     );
 }
 
