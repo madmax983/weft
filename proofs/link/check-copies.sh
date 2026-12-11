@@ -34,6 +34,7 @@ EXPECTED=(
     ../../../crates/weft-verified/src/ir_embed.rs
     ../../../crates/weft-verified/src/ir_rc.rs
     ../../../crates/weft-verified/src/ir_refine.rs
+    ../../../crates/weft-verified/src/ir_held.rs
     ../../../crates/weft-verified/src/flows.rs
     ../../../crates/weft-verified/src/flows_linear.rs
     ../../../crates/weft-verified/src/flows_multi.rs
