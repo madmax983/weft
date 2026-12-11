@@ -1507,30 +1507,68 @@ pub(crate) fn islands_extra(
             .chain(&e.clause_entries)
             .map(|&(b, n)| (b, n.index())),
     );
-    // The island of each node.
+    // The island of each node. First, the searches do not go into a
+    // re-entry node ([`reentry_nodes`]).
+    let reentry = reentry_nodes(c);
+    let skip = |m: usize| reentry.get(m).copied().unwrap_or(false);
     let mut owner: Vec<Option<usize>> = vec![None; nn];
     let mut members: Vec<Vec<usize>> = Vec::with_capacity(entries.len());
     for (i, &(_, en)) in entries.iter().enumerate() {
-        let mut seen = vec![en];
         match owner.get_mut(en) {
             Some(o @ None) => *o = Some(i),
             _ => return Err("bodies that share nodes"),
         }
-        let mut at = 0;
-        while let Some(&n) = seen.get(at) {
-            at += 1;
-            for &m in succs.get(n).map_or(&[][..], Vec::as_slice) {
-                match owner.get_mut(m) {
-                    Some(o @ None) => {
-                        *o = Some(i);
-                        seen.push(m);
-                    }
-                    Some(Some(j)) if *j == i => {}
-                    _ => return Err("bodies that share nodes"),
-                }
+        let mut seen = vec![en];
+        grow(i, &mut seen, 0, &succs, &mut owner, &skip)?;
+        members.push(seen);
+    }
+    // Then a re-entry node goes into the island of its predecessors (those
+    // in an island) when its successors are in that island too (or in no
+    // island). Else it is
+    // in no island: an edge into the island of its successors from an
+    // inert node (`ir_refine`), which the mirror of that island does not
+    // run again. The checks `inert_gens` and `ir_refine::refines` decide
+    // that its predecessors invalidate no variable that the island uses.
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); nn];
+    for (a, ss) in succs.iter().enumerate() {
+        for &b in ss {
+            if let Some(x) = preds.get_mut(b) {
+                x.push(a);
             }
         }
-        members.push(seen);
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for r in (0..nn).filter(|&r| skip(r)) {
+            if owner.get(r).copied().flatten().is_some() {
+                continue;
+            }
+            let from: BTreeSet<usize> = preds
+                .get(r)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(|&a| owner.get(a).copied().flatten())
+                .collect();
+            let Some(&i) = from.iter().next().filter(|_| from.len() == 1) else {
+                continue;
+            };
+            let to_ok = succs
+                .get(r)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .all(|&b| owner.get(b).copied().flatten().is_none_or(|j| j == i));
+            let Some(seen) = members.get_mut(i).filter(|_| to_ok) else {
+                continue;
+            };
+            if let Some(o) = owner.get_mut(r) {
+                *o = Some(i);
+            }
+            let start = seen.len();
+            seen.push(r);
+            grow(i, seen, start, &succs, &mut owner, &skip)?;
+            changed = true;
+        }
     }
     // An edge from one island into another. A node that no entry reaches
     // (a `handle landing` with no predecessor) never runs on a path from an
@@ -1551,6 +1589,68 @@ pub(crate) fn islands_extra(
         succs,
         has_pred,
     })
+}
+
+/// Puts into island `i` each node that a search from the nodes
+/// `seen[start..]` reaches and that is in no island, except the nodes
+/// where `skip` holds. The search adds the nodes to `seen`.
+///
+/// # Errors
+///
+/// The search reaches a node of another island.
+fn grow(
+    i: usize,
+    seen: &mut Vec<usize>,
+    start: usize,
+    succs: &[Vec<usize>],
+    owner: &mut [Option<usize>],
+    skip: &dyn Fn(usize) -> bool,
+) -> Result<(), Out> {
+    let mut at = start;
+    while let Some(&n) = seen.get(at) {
+        at += 1;
+        for &m in succs.get(n).map_or(&[][..], Vec::as_slice) {
+            match owner.get_mut(m) {
+                Some(None) if skip(m) => {}
+                Some(o @ None) => {
+                    *o = Some(i);
+                    seen.push(m);
+                }
+                Some(Some(j)) if *j == i => {}
+                _ => return Err("bodies that share nodes"),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The re-entry nodes of component `c`: each `Copy` node of a node that a
+/// `multi` resume runs again, with an edge to the `Ret` node of that node
+/// (`nodes::reentry_edges`, `clause_reentry_edges`). The `Copy` node of a
+/// `handle` that runs its clause twice has an edge to `Post`, so it is not
+/// a re-entry node.
+fn reentry_nodes(c: &Component) -> Vec<bool> {
+    let t = &c.emitted.table;
+    let edges: BTreeSet<(usize, usize)> = c
+        .facts
+        .cfg_edge
+        .iter()
+        .map(|&(a, b)| (a.index(), b.index()))
+        .collect();
+    let mut out = vec![false; c.facts.nodes.len()];
+    for (key, node) in t.iter() {
+        if key.phase != Phase::Copy {
+            continue;
+        }
+        let ret = t.get(NodeKey {
+            phase: Phase::Ret,
+            ..*key
+        });
+        if let (Some(r), Some(x)) = (ret, out.get_mut(node.index())) {
+            *x |= edges.contains(&(node.index(), r.index()));
+        }
+    }
+    out
 }
 
 /// Builds the mirror of each body of component `c` of program `p`. `gen` is

@@ -47,7 +47,7 @@ use weft_sema::Options;
 /// whose slot `v.push(..)` stores into (the mirror has no instruction for
 /// what a callee stores). A capture with more places where the mirror holds
 /// with the change of each place brought in 6 more.
-const BORROWING_BODIES: usize = 4817;
+const BORROWING_BODIES: usize = 4866;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -84,11 +84,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
 /// references moved one out (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4576;
+const PROVED_BODIES: usize = 4610;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`).
-const PROVED_FUNCTIONS: usize = 2236;
+const PROVED_FUNCTIONS: usize = 2239;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -99,7 +99,7 @@ const PROVED_FUNCTIONS: usize = 2236;
 /// one body (`element_ref_ok` of program 179). The errors of the rules of
 /// Z1 in a program that the check rejects for another error moved 12 bodies
 /// to correctly refused (W0314 of `122_cont_escape` and `84_task_stores`).
-const GAP_BODIES: usize = 136;
+const GAP_BODIES: usize = 123;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
@@ -686,5 +686,65 @@ fn a_move_of_a_borrowed_rc_handle_is_outside_and_a_new_value_is_not() {
         p.proved(),
         "`renewed` has no proof: {:?}",
         p.first_unproved()
+    );
+}
+
+/// A `multi` resume runs the code after a suspension point again: the facts
+/// have an edge from `Post` of the `handle` to a `Copy` node of the clause
+/// node, then to its `Ret` (`reentry_edges`). The `Copy` node is in no body.
+/// So the clause body keeps its nodes after the node, the entry body does
+/// not get them, and each body gets the borrowing proof.
+///
+/// The guard: the code before the `Copy` node must invalidate no reference
+/// that the clause uses. In `value_multi` the rest of the function clears
+/// `v`, and the clause runs again and reads `r` (W0301 on the facts only
+/// through the `Copy` node). Its clause body is out.
+#[test]
+fn a_clause_that_a_multi_resume_runs_again_keeps_its_nodes() {
+    let src = "effect Choice { multi fn choose() -> bool }\n\
+        effect Log { fn log(msg: String) }\n\
+        effect Pick { multi fn pick() -> u64 }\n\
+        effect Run { multi fn run(g: fn()) }\n\
+        fn resume_first() / Choice {\n\
+        handle Log {\n\
+        fn log(m) {\n\
+        resume(())\n\
+        let b = choose()\n\
+        }\n\
+        } in log(\"x\")\n\
+        }\n\
+        fn value_multi_ok(v: &Vec<u64>) / Pick, mut(v) {\n\
+        let r = &v[0]\n\
+        handle Run { fn run(g) { g()\n print(r)\n resume(()) } } in { run(|| print(pick())) }\n\
+        print(v.len())\n\
+        }\n\
+        fn value_multi(v: &Vec<u64>) / Pick, mut(v) {\n\
+        let r = &v[0]\n\
+        handle Run { fn run(g) { g()\n print(r)   //~ W0301\n resume(()) } } in { run(|| print(pick())) }\n\
+        v.clear()\n\
+        }\n\
+        fn main() {}\n";
+    for f in ["resume_first", "value_multi_ok"] {
+        let p = fn_proof(src, f);
+        assert!(p.bodies.len() > 1, "`{f}`: {p:?}");
+        for (k, b) in p.bodies.iter().enumerate() {
+            assert!(b.borrowing.is_ok(), "`{f}` body {k}: {:?}", b.borrowing);
+        }
+    }
+    let p = fn_proof(src, "value_multi");
+    let out: Vec<&str> = p
+        .bodies
+        .iter()
+        .filter_map(|b| {
+            b.borrowing
+                .as_ref()
+                .err()
+                .map(weft_check::proof::Unproved::reason)
+        })
+        .collect();
+    assert_eq!(
+        out,
+        ["an edge into the body from nodes that invalidate its references"],
+        "{p:?}"
     );
 }
