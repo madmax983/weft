@@ -620,6 +620,16 @@ bodies are in the fragment (with the `Rc` borrows of B1rc). The test
 changes the new `Alloc`, the fill call, the `Copy` binding, the `perform` binding
 and the binding of a moved reference: the embedding check finds each.
 
+
+Joins of part versions and the values of a handle (`docs/plan/core-ir.md` 6,
+"Joins of part versions and the values of a handle as built"). At a join of
+two paths that give a part different versions, the mirror reads a new variable:
+on each edge into the join, a `Copy` of the version that is bound there. The
+`Exit` node of a `handle` or a `scope` copies `_0` into `dest`; `PostValue`,
+`AbortValue` and the result of a `resume` are new results. These are
+instructions that exist, so L2-IR and L2-glue apply with no new theorem. In the
+corpus, 2825 of 3064 components and 5177 of 5399 bodies are in the fragment.
+
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
 Track P, "Glue validation as built" (`docs/plan/core-ir.md` 6). The glue
