@@ -863,7 +863,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5190, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5209, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -966,7 +966,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2833, "only {inside} components in the fragment");
+    assert!(inside >= 2852, "only {inside} components in the fragment");
     assert!(
         islands >= 2347,
         "only {islands} closure or clause bodies in the fragment"

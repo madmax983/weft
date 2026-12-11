@@ -651,7 +651,7 @@ reference, the glue gives a side of a split the group of the elements of its
 collection and an inline field a group of its own. The body is in only when the
 embedding check and `accepts` hold with these groups. These are groups and
 instructions that exist, so L2-IR and L2-glue apply with no new theorem. In the
-corpus, 2849 of 3064 components and 5202 of 5399 bodies are in the fragment.
+corpus, 2852 of 3067 components and 5209 of 5406 bodies are in the fragment.
 
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 

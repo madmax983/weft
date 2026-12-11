@@ -14341,9 +14341,9 @@ Test: `split_sides_and_inline_fields_have_groups_of_their_own`
 field in the group of its parent; the sides as wildcard groups at the root) make
 the check fail.
 
-Coverage (on main 0f80865): borrowing 4810 to 4829 bodies, both certificates
-4569 to 4583, functions 2233 to 2247, soundness gap 148 to 140 (no gap body is
-left in a program with no error); embed 2849 of 3064 components and 5202 of 5399
+Coverage (on main 1b4ecde): borrowing 4817 to 4836 bodies, both certificates
+4576 to 4590, functions 2236 to 2250, soundness gap 136 to 128 (no gap body is
+left in a program with no error); embed 2852 of 3067 components and 5209 of 5406
 bodies.
 
 ## 7. Estimates and risks
