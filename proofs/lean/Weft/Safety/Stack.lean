@@ -379,7 +379,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hdg] at hd''; cases hd''
   rw [hdbg] at hdb'; cases hdb'
   rw [he.body] at hb; cases hb
-  obtain ⟨a, v, k, ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
+  obtain ⟨a, v, k, ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb) (vecOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   cases hnn
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1
@@ -422,13 +422,13 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     · simp only [e, ↓reduceIte, Option.some.injEq] at hw; subst hw; exact flat_moved
     · simp only [e, ↓reduceIte] at hw
       obtain ⟨-, w', hw', hf'⟩ := hinv.live j x hj
-      rw [hw'] at hw; cases hw; exact hf'
+      rw [hw'] at hw; cases hw; exact hf'.flat (hfrag.noVec j)
   obtain ⟨fs, hfs⟩ := hinv.top
   rw [hfr] at hfs; cases hfs
   refine (safe_congr _ _ s _ (run_step_code env s f _ bd blk hfr (he.body) hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   refine safe_mono _ s _ _ (return_to_code env bd s f g rest a v l b old n hfr he.body ha hv hflat
-    hchg hpg (plain_of_inv hinvg hbc) (fun e => hgb.2 e.symm) hgb.1 ho hfl hrg) ?_
+    hchg hpg (plain_of_inv hinvg hbc) (fun e => hgb.2 e.symm) hgb.1 ho (hfl.flat (vecOf_of_kind hkl)) hrg) ?_
   rintro _ s' ⟨htop, hheap, hkept, htl, hcm⟩
   refine ⟨?_, hcm⟩
   obtain ⟨xs, hxs⟩ := htop

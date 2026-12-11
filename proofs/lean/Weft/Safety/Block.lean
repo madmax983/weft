@@ -42,11 +42,12 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (htl : s'.frames.tail = s.frames.tail) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, he ▸ hv ▸ h.noEnv, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
-    own_cells h.own hh hk fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)⟩
+    own_cells h.own hh hk (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)),
+    fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn; rw [hc, hh]; exact h.init l hl hn
+  · intro l hl hn hvn; rw [hc, hh]; exact h.init l hl hn hvn
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
     exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
@@ -64,7 +65,8 @@ theorem has_of_sub {a c : Cells} (h : Cells.Sub a c) (l : LocalId) (hl : a.has l
 theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cells}
     (h : FrameInv tys bd s f c i) (hc : Cells.Sub c' c) (hi : Cells.Sub i' i) :
     FrameInv tys bd s f c' i' := by
-  refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_, h.own⟩
+  refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_, h.own,
+    fun l hl => h.vecs l (has_of_sub hi l hl)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -162,6 +164,8 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   blocks : ∀ (b : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[b]? = some blk →
     ca[b]? = some (some c0) → ia[b]? = some (some i0) → blk.cleanup = false →
     BlockFrag tys bd c0 i0 blk
+  /-- No local is a `Vec` (M6 part 4, until a frame can drop a `Vec` at its end). -/
+  noVec : ∀ l : LocalId, vecOf tys bd l = none
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -368,6 +372,7 @@ theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
 /-- `Frag` as a check, with given annotations. -/
 def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
   cellsOkB bd ca && initOkB bd ia &&
+  (List.range bd.locals.size).all (fun l => (vecOf tys bd l).isNone) &&
   (List.range bd.blocks.size).all fun b =>
     match bd.blocks[b]?, ca[b]?, ia[b]? with
     | some blk, some (some c0), some (some i0) => blk.cleanup || blockFragB tys bd c0 i0 blk
@@ -376,8 +381,13 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨hc, hi⟩, hb⟩ := h
-  refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_⟩
+  obtain ⟨⟨⟨hc, hi⟩, hv⟩, hb⟩ := h
+  refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_, ?_⟩
+  rotate_left
+  · intro l
+    rcases Nat.lt_or_ge l bd.locals.size with hl | hl
+    · simpa using hv l hl
+    · unfold vecOf; simp [Array.getElem?_eq_none hl]
   intro b blk c0 i0 hblk hc0 hi0 hcl
   have := hb b (lt_of_getElem? hblk)
   rw [hblk, hc0, hi0] at this

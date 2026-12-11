@@ -28,7 +28,8 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
     (p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
       assignOk tys bd i p.local rv) || derefAssignOk tys bd c i p rv
   | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l
-  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) && freeOf (targets tys bd) i l
+  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) && freeOf (targets tys bd) i l &&
+    (vecOf tys bd l).isNone
   | .Print ops => ops.toList.all (showOk tys bd i)
   | .Uninit _ => true
   | .Mention p => p.proj.isEmpty && c.has p.local
@@ -122,14 +123,15 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     exact safe_mono _ s _ _ (live_inv env tys bd s f c i l hinv hst.1 hst.2)
       (fun _ _ h => h)
   | .Dead l, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
-    obtain ⟨⟨⟨hfor, hcl⟩, hsz⟩, hfree⟩ := hst
+    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
+      Option.isNone_iff_eq_none] at hst
+    obtain ⟨⟨⟨⟨hfor, hcl⟩, hsz⟩, hfree⟩, hvn⟩ := hst
     have hc : l < c.size := hinv.csz ▸ hsz
     have hops : c.run (bd.stmtOps (.Dead l)) = c.run [.kill l] := by
       simp only [Body.stmtOps, hfor, Bool.false_eq_true, ↓reduceIte]
       split <;> rfl
     rw [hops]
-    exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz hfree)
+    exact safe_mono _ s _ _ (dead_inv env tys bd s f c i l hinv hcl hfor hc hsz hfree hvn)
       (fun _ _ h => h)
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst

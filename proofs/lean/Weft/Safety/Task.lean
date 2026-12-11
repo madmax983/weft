@@ -147,7 +147,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     · simp only [e, ↓reduceIte, Option.some.injEq] at hw; subst hw; exact flat_moved
     · simp only [e, ↓reduceIte] at hw
       obtain ⟨-, w', hw', hf'⟩ := hinv.live j x hj
-      rw [hw'] at hw; cases hw; exact hf'
+      rw [hw'] at hw; cases hw; exact hf'.flat (hfrag.noVec j)
   let s2 := popState (storeCell s a .moved) bd f []
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (endTask env v)) s2 := by

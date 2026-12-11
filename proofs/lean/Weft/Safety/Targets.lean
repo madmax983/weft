@@ -46,6 +46,20 @@ theorem kindOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     · cases h
   · cases h
 
+/-- A local of a reference type is not a `Vec`. -/
+theorem vecOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : refKindOf tys bd l = some k) : vecOf tys bd l = none := by
+  unfold refKindOf at h
+  unfold vecOf
+  split at h
+  · rename_i d hd
+    rw [hd]
+    split at h
+    · rename_i t env hu
+      simp only [vtyOf, hu]
+    · cases h
+  · cases h
+
 theorem refKindOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     (h : kindOf tys bd l = some k) : refKindOf tys bd l = none := by
   cases hr : refKindOf tys bd l with

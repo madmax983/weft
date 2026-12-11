@@ -428,22 +428,22 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
       · obtain ⟨v, hv⟩ := mem_zip_of_mem _ _ (by simpa using hlen) l hp
         exact args_cell _ _ l (by simpa using hlt) (Or.inl ⟨v, hv⟩)
       · exact absurd hp.symm e
-  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
+  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
-    refine ⟨?_, v, hv, hf⟩
+    refine ⟨?_, v, hv, .inl hf⟩
     rw [hSk]
     have := hP2.newk a hge
     exact this
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl _
+  · intro l hl _ _
     obtain ⟨hne, hc⟩ := entryInit_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k, hk, hvk⟩ | ⟨k, -, -, hk, -⟩
     · exact absurd hq hne
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
-    · rename_i hn; rw [hn] at hk; cases hk
+    · rename_i hn _; rw [hn] at hk; cases hk
   · -- A reference parameter points to a cell of a frame below the new frame.
     intro l hl hr
     obtain ⟨hne, hc⟩ := entryInit_has cb l hl
@@ -489,6 +489,15 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
       exact isCell_top ⟨fs, hfs⟩ (l := x) ((cellOf_code _ x a).mp hx)
     · left
       exact ⟨w, by rw [hfs]; exact List.mem_cons_of_mem _ hw, x, hx⟩
+  · -- A local with a value at the entry is a parameter: it is not a `Vec`.
+    intro l hl hv0
+    obtain ⟨hne, hc⟩ := entryInit_has cb l hl
+    obtain ⟨a, ha⟩ := hhas l hc
+    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+    rcases hq with hq | ⟨k, hk, -⟩ | ⟨k, -, -, hk, -⟩
+    · exact absurd hq hne
+    · rw [vecOf_of_kind hk] at hv0; cases hv0
+    · rw [vecOf_of_ref hk] at hv0; cases hv0
   · rw [hSh]; have := hP2.hsz; rw [hh1] at this; exact this
   · intro a ha
     rw [hSh, hSk]
@@ -568,7 +577,7 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
-      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn
+      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk)
       unfold Safe
       rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
       exact pres_store _ ha (hm y (by simp [Operand.moved])) (lt_of_getElem? hv)

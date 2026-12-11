@@ -35,7 +35,9 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz
-      (by obtain ⟨_, b, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _)⟩
+      (by obtain ⟨_, b, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _),
+    vecs_storeCell h ha hasz (by obtain ⟨k, -, -, hk, -⟩ := hv; exact vecOf_of_ref hk)
+      fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -43,14 +45,14 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by_cases he : a = a'
     · subst he
       obtain ⟨_, b, _, _, rfl, _⟩ := hv
-      exact ⟨.ref ⟨b, []⟩, by simp, flat_ref _⟩
+      exact ⟨.ref ⟨b, []⟩, by simp, .inl (flat_ref _)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn
+  · intro l' hl' hn hvn
     have hne : r ≠ l' := by
       intro e; subst e; rw [hn] at hrk; cases hrk
     rw [has_setOps i r l' hsz] at hl'
     simp only [hne, ↓reduceIte] at hl'
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' v hasz]
     simp only [hval l' a' k' hk' ha', ↓reduceIte]; exact hv'
@@ -155,7 +157,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
     subst hp'
     obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hrs
     rw [hk] at hkx
-    obtain ⟨a, w, k', ha, hw, hk', hwk⟩ := hinv.init x hx (refKindOf_of_kind hkx)
+    obtain ⟨a, w, k', ha, hw, hk', hwk⟩ := hinv.init x hx (refKindOf_of_kind hkx) (vecOf_of_kind hkx)
     rw [hkx] at hk'; cases hk'
     unfold Safe
     rw [run_ref_local env s f x a hinv.top (plain_of_inv hinv ha)]
@@ -213,7 +215,9 @@ theorem ref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   unfold Safe
   simp only [run_bind, evalPlace, deepFuel_succ,
     run_evalPlace_local s' f r a 99999 hinv'.top (plain_of_inv hinv' ha),
-    run_load s' a old ho, run_dropVal_flat old s' hflat, run_store_cell s' a old v ho]
+    run_load s' a old ho,
+    run_dropVal_flat old s' (hflat.flat (by obtain ⟨k, -, -, hk, -⟩ := hv; exact vecOf_of_ref hk)),
+    run_store_cell s' a old v ho]
   exact ⟨ref_store_inv hinv' r a ha v hv (by rw [size_run]; exact hsz),
     foot_trans hfoot (foot_storeCell f s' r a v ha)⟩
 

@@ -258,6 +258,10 @@ def vtyOf : Nat → STy → Option VTy
         | .Extern .. =>
           if d.lang == some .String then some .str
           else if d.lang == some .Duration then some .dur
+          else if d.lang == some .Vec then
+            match argEnv with
+            | [e] => (vtyOf n e).map .vec
+            | _ => none
           else none
       | none => none
     | _ => none
@@ -291,6 +295,44 @@ theorem kindOf_depth {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
       · cases h
     · cases h
   · cases h
+
+/-- The shape of the elements of local `l`, if `l` is a `Vec` with elements of a
+flat shape (M6 part 4). -/
+def vecOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match vtyOf tys 16 (.mk d.ty []) with
+    | some (.vec k) => if k.flat then some k else none
+    | _ => none
+  | none => none
+
+theorem vecOf_flat {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : k.flat := by
+  unfold vecOf at h
+  split at h
+  · split at h
+    · split at h
+      · cases h; assumption
+      · cases h
+    · cases h
+  · cases h
+
+/-- A local with a flat shape is not a `Vec`. -/
+theorem vecOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : vecOf tys bd l = none := by
+  unfold kindOf at h
+  unfold vecOf
+  cases hd : bd.locals[l]? with
+  | none => rfl
+  | some d =>
+    simp only [hd] at h ⊢
+    cases hv : vtyOf tys 16 (.mk d.ty []) with
+    | none => rfl
+    | some k0 =>
+      simp only [hv] at h ⊢
+      cases k0 with
+      | vec e => simp [VTy.flat, VTy.noVec] at h
+      | _ => rfl
 
 /-- Data to depth `flatDepth` (or no value): `dropVal` frees nothing. -/
 def Flat (v : Val) : Prop := Data flatDepth v

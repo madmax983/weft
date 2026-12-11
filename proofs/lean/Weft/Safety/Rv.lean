@@ -109,7 +109,7 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         · cases h
       | some k0 =>
         rw [hk0] at h
-        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0)
+        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0) (vecOf_of_kind hk0)
         rw [hk0] at hk'
         cases hk'
         exact readOperand_path s f l a v hinv.top (plain_of_inv hinv ha) hv proj k0 k hvk h
@@ -258,7 +258,13 @@ theorem vtyOf_strct {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {ks : List VTy}
             · simp [Option.map_eq_some_iff] at h
             · split at h
               · cases h
-              · split at h <;> cases h
+              · split at h
+                · cases h
+                · split at h
+                  · split at h
+                    · simp [Option.map_eq_some_iff] at h
+                    · cases h
+                  · cases h
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
@@ -292,7 +298,13 @@ theorem vtyOf_enm {tys : Tys} {n : Nat} {t : TyId} {a : AdtId} {kss : List (List
               exact ⟨args, rfl⟩
             · split at h
               · cases h
-              · split at h <;> cases h
+              · split at h
+                · cases h
+                · split at h
+                  · split at h
+                    · simp [Option.map_eq_some_iff] at h
+                    · cases h
+                  · cases h
       | Param i => simp [ht] at h
       | _ => simp [ht, Option.map_eq_some_iff] at h
 
