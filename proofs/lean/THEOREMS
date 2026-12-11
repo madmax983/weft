@@ -142,3 +142,7 @@ Weft.Safety.own_store_drop
 Weft.Safety.deliver_drop
 Weft.Safety.new_step
 Weft.Safety.newB_sound
+Weft.Safety.kill_inv
+Weft.Safety.move_vec_inv
+Weft.Safety.store_vec_inv
+Weft.Safety.vec_assign_step

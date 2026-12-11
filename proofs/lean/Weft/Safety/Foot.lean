@@ -94,7 +94,7 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
       obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
       have hp' : proj = #[] := by simpa using hp
       subst hp'
-      exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm) (fun _ _ h => h.2)
+      exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm hO) (fun _ _ h => h.2)
     · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst) (fun _ _ h => h.2)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst
@@ -134,13 +134,13 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   | .Assign ⟨l, proj⟩ rv, hst =>
     simp only [stmtFrag, Bool.or_eq_true] at hst
     refine safe_mono _ s (fun _ s' => FrameInv tys bd s' f c
-      (i.run (StmtKind.initOps (.Assign ⟨l, proj⟩ rv))) ∧ Foot f (fun _ => False) s s') _ ?_ ?_
+      (i.run (StmtKind.initOps (.Assign ⟨l, proj⟩ rv))) ∧ Foot f (fun _ => True) s s') _ ?_ ?_
     · rcases hst with hst | hst
       · simp only [Bool.and_eq_true, decide_eq_true_eq] at hst
         obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
         have hp' : proj = #[] := by simpa using hp
         subst hp'
-        exact assign_any env htys hinv l rv hcl hsz hm
+        exact assign_any env htys hinv l rv hcl hsz hm fun _ _ _ _ _ => trivial
       · exact deref_assign_step env htys hinv _ rv hst
     rintro _ _ ⟨h, _⟩ g hg
     have : g = f := topIs_unique hg h.top

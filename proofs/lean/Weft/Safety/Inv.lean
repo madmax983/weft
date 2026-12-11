@@ -376,13 +376,17 @@ theorem heap_storeCell (s : State) (a b : Addr) (x : Val) (ha : a < s.heap.size)
 theorem vecs_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' : Cells}
     {l : LocalId} {a : Addr} {r : Val}
     (hinv : FrameInv tys bd s f c i) (ha : f.cells[l]? = some (some a)) (hasz : a < s.heap.size)
-    (hvn : vecOf tys bd l = none)
+    (hvn : vecOf tys bd l = none ∨ i'.has l = false)
     (hi : ∀ l' : LocalId, i'.has l' = true → l' ≠ l → i.has l' = true) :
     ∀ l' : LocalId, i'.has l' = true → (vecOf tys bd l').isSome = true →
       ∃ (a' b : Addr), f.cells[l']? = some (some a') ∧
         (storeCell s a r).heap[a']? = some (some (.vec b)) := by
   intro l' hl' hv'
-  have hne : l' ≠ l := fun e => by subst e; rw [hvn] at hv'; cases hv'
+  have hne : l' ≠ l := fun e => by
+    subst e
+    rcases hvn with hvn | hvn
+    · rw [hvn] at hv'; cases hv'
+    · rw [hvn] at hl'; cases hl'
   obtain ⟨a', b, ha', hb⟩ := hinv.vecs l' (hi l' hl' hne) hv'
   refine ⟨a', b, ha', ?_⟩
   rw [heap_storeCell s a a' r hasz]
@@ -508,7 +512,7 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
     by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
     by rw [size_run]; exact hinv.csz,
     own_store_flat hinv.own (isCell_top hinv.top ha) hasz (flat_of_valOk hr (kindOf_depth hk)),
-    vecs_storeCell hinv ha hasz (vecOf_of_kind hk) fun l' hl' hne => by
+    vecs_storeCell hinv ha hasz (.inl (vecOf_of_kind hk)) fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
@@ -844,25 +848,23 @@ theorem run_readOperand_move (s : State) (f : Frame) (l : LocalId) (a : Addr) (v
 
 /-- A move out of a whole local with a value: the value is of the kind of the local,
 the cell holds no value, the local leaves the init state, and the invariant holds. -/
-theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
-    (hn : refKindOf tys bd l = none) (hvn : vecOf tys bd l = none)
-    (hfree : freeOf (targets tys bd) i l = true) :
-    ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
-      s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v ∧
-      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) (a : Addr)
+    (ha : f.cells[l]? = some (some a)) (hfree : freeOf (targets tys bd) i l = true) :
+    FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
-  obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init l hi hn hvn
-  have hasz : a < s.heap.size := lt_of_getElem? hv
+  have hasz : a < s.heap.size := addr_lt hinv ha
   have hisz : l < i.size := by
     rcases Nat.lt_or_ge l i.size with h | h
     · exact h
     · rw [Cells.has] at hi; simp [Array.getD, Nat.not_lt.mpr h] at hi
-  refine ⟨a, v, k, ha, hv, hk, hvk, ?_, foot_storeCell f s l a .moved ha⟩
+  have hkl : (i.run [.kill l]).has l = false := by
+    rw [has_kill i l l hisz]; simp
+  refine ⟨?_, foot_storeCell f s l a .moved ha⟩
   refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
     ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
     by rw [size_run]; exact hinv.csz, own_store_flat hinv.own (isCell_top hinv.top ha) hasz flat_moved,
-    vecs_storeCell hinv ha hasz hvn fun l' hl' hne => by
+    vecs_storeCell hinv ha hasz (.inr hkl) fun l' hl' hne => by
       rw [has_kill i l l' hisz] at hl'; simpa [Ne.symm hne] using hl'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
@@ -898,6 +900,30 @@ theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         have : a ≠ a' := fun hh => hxl (hinv.distinct l x a ha (hh ▸ hxa))
         rw [heap_storeCell s a a' .moved hasz]; simp only [this, ↓reduceIte]; exact ⟨w', hw', hwk⟩
 
+/-- A move out of a whole local with a value: the value is of the kind of the local,
+the cell holds no value, the local leaves the init state, and the invariant holds. -/
+theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
+    (hn : refKindOf tys bd l = none) (hvn : vecOf tys bd l = none)
+    (hfree : freeOf (targets tys bd) i l = true) :
+    ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
+      s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v ∧
+      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      Foot f O s (storeCell s a .moved) := by
+  obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init l hi hn hvn
+  exact ⟨a, v, k, ha, hv, hk, hvk, kill_inv hinv l hi a ha hfree⟩
+
+/-- A move out of a whole `Vec` local with a value: the value is `.vec b`, the cell
+holds no value, the local leaves the init state, and the invariant holds. -/
+theorem move_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
+    (hv : (vecOf tys bd l).isSome = true) (hfree : freeOf (targets tys bd) i l = true) :
+    ∃ (a b : Addr), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.vec b)) ∧
+      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      Foot f O s (storeCell s a .moved) := by
+  obtain ⟨a, b, ha, hb⟩ := hinv.vecs l hi hv
+  exact ⟨a, b, ha, hb, kill_inv hinv l hi a ha hfree⟩
+
 /-- A move out of a whole reference local with a value: the value is a good
 reference, the cell holds no value, the local leaves the init state, and the
 invariant holds. -/
@@ -924,7 +950,7 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
     ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
     by rw [size_run]; exact hinv.csz, own_store_flat hinv.own (isCell_top hinv.top ha) hasz flat_moved,
-    vecs_storeCell hinv ha hasz hrk fun l' hl' hne => by
+    vecs_storeCell hinv ha hasz (.inl hrk) fun l' hl' hne => by
       rw [has_kill i r l' hisz] at hl'; simpa [Ne.symm hne] using hl'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
@@ -971,7 +997,7 @@ theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     refs_store h ha hk hr hasz hsz, by simpa [storeCell] using h.ksz,
     by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz (flat_of_valOk hr (kindOf_depth hk)),
-    vecs_storeCell h ha hasz (vecOf_of_kind hk) fun l' hl' hne => by
+    vecs_storeCell h ha hasz (.inl (vecOf_of_kind hk)) fun l' hl' hne => by
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'

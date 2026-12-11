@@ -9,6 +9,7 @@ invariant after the store, and `run_callFn_new` the run of the call.
 import Weft.Safety.Entry
 import Weft.Safety.Block
 import Weft.Safety.Return
+import Weft.Safety.VecMove
 
 namespace Weft.Safety
 
@@ -26,77 +27,10 @@ theorem store_new_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     (e : VTy) (he : vecOf tys bd l = some e) (hsz : l < i.size) (a0 : Addr)
     (ha0 : s.heap[a0]? = some (some (.list []))) (hna : ¬ IsCell s a0)
     (hnb : ∀ x, IsCell s x → a0 ∉ bufsAt s.heap x) (hk0 : s.kept.getD a0 false = false) :
-    FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0)) f c (i.run (setOps l)) := by
-  have hfr := freed_dropBufs s.heap s b
-  have hbsz : b < s.heap.size := addr_lt h hb
-  have hcb : IsCell s b := isCell_top h.top hb
-  -- A cell of a frame is not a buffer of `b`.
-  have hnB : ∀ x, IsCell s x → x ∉ bufsAt s.heap b := fun x hx hm => (h.own.out b x hcb hm).1 hx
-  have hSo : ∀ y, y ≠ b → y ∉ bufsAt s.heap b →
-      (storeCell (dropBufs s.heap s b) b (.vec a0)).heap[y]? = s.heap[y]? := by
-    intro y hy hyB
-    rw [storeCell_heap, hfr.2.2 y]
-    simp [Ne.symm hy, hyB]
-  have hSb : (storeCell (dropBufs s.heap s b) b (.vec a0)).heap[b]? = some (some (.vec a0)) := by
-    rw [storeCell_heap, hfr.2.1]; simp [hbsz]
-  have hSk : (storeCell (dropBufs s.heap s b) b (.vec a0)).kept = s.kept := by
-    show (dropBufs s.heap s b).kept = s.kept
-    rw [hfr.1]
-  have hSf : (storeCell (dropBufs s.heap s b) b (.vec a0)).frames = s.frames := by
-    show (dropBufs s.heap s b).frames = s.frames
-    rw [hfr.1]
-  have hSz : (storeCell (dropBufs s.heap s b) b (.vec a0)).heap.size = s.heap.size := by
-    simp [storeCell, hfr.2.1]
-  -- The other cells of the frame keep their values.
-  have hcell : ∀ (x : LocalId) (a : Addr), f.cells[x]? = some (some a) → x ≠ l →
-      (storeCell (dropBufs s.heap s b) b (.vec a0)).heap[a]? = s.heap[a]? := by
-    intro x a hx ne
-    exact hSo a (fun e' => ne (h.distinct x l a hx (e' ▸ hb))) (hnB a (isCell_top h.top hx))
-  have hvl : (vecOf tys bd l).isSome = true := by simp [he]
-  refine ⟨?_, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, ?_, by rw [size_run]; exact h.fsz,
-    by rw [size_run]; exact h.csz, ?_, ?_⟩
-  · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
-  · intro x a hx
-    rw [hSk]
-    obtain ⟨hk, v, hv, hcv⟩ := h.live x a hx
-    by_cases ex : x = l
-    · subst ex
-      rw [hb] at hx; cases hx
-      exact ⟨hk, .vec a0, hSb, .inr ⟨hvl, a0, rfl⟩⟩
-    · exact ⟨hk, v, by rw [hcell x a hx ex]; exact hv, hcv⟩
-  · intro x hx hn hvn
-    have ne : x ≠ l := fun e' => by subst e'; rw [he] at hvn; cases hvn
-    rw [has_setOps i l x hsz] at hx
-    simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init x hx hn hvn
-    exact ⟨a, v, k, ha, by rw [hcell x a ha ne]; exact hv, hk, hvk⟩
-  · intro r hr hrk
-    have ne : r ≠ l := fun e' => by
-      subst e'
-      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hrk
-      rw [vecOf_of_ref hk] at he; cases he
-    rw [has_setOps i l r hsz] at hr
-    simp only [Ne.symm ne, ↓reduceIte] at hr
-    obtain ⟨a, v, ha, hv, hra⟩ := h.refs r hr hrk
-    refine ⟨a, v, ha, by rw [hcell r a ha ne]; exact hv,
-      refAt_frame hra (by rw [hSf]) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_⟩
-    · intro b' _ _ hnf ⟨w, hw, x, hx⟩
-      refine keeps_of_eq (hSo b' (fun e' => hnf l (e' ▸ hb)) (hnB b' ?_))
-      exact ⟨w, List.mem_of_mem_tail hw, x, hx⟩
-    · intro x _ a k hx hk
-      have nx : x ≠ l := fun e' => by subst e'; rw [vecOf_of_kind hk] at he; cases he
-      exact keeps_of_eq (hcell x a hx nx)
-  · rw [hSk, hSz]; exact h.ksz
-  · exact own_store_drop h.own hcb hbsz (tree_new s.heap a0 ha0) (by simp)
-      (fun x hx y hy => by simp at hy; subst hy; exact hnb x hx)
-      (fun y hy => by simp at hy; subst hy; exact ⟨hna, lt_of_getElem? ha0, hk0⟩)
-  · intro x hx hvx
-    by_cases ex : x = l
-    · subst ex; exact ⟨b, a0, hb, hSb⟩
-    · rw [has_setOps i l x hsz] at hx
-      simp only [Ne.symm ex, ↓reduceIte] at hx
-      obtain ⟨a, b', ha, hv⟩ := h.vecs x hx hvx
-      exact ⟨a, b', ha, by rw [hcell x a ha ex]; exact hv⟩
+    FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0)) f c (i.run (setOps l)) :=
+  store_vec_inv h l b hb e he hsz a0 [a0] (tree_new s.heap a0 ha0) (by simp)
+    (fun x hx y hy => by simp at hy; subst hy; exact hnb x hx)
+    (fun y hy => by simp at hy; subst hy; exact ⟨hna, lt_of_getElem? ha0, hk0⟩)
 
 theorem heap_foldl_free_congr (xs : List Addr) :
     ∀ (t t' : State), t.heap = t'.heap → (xs.foldl freeState t).heap = (xs.foldl freeState t').heap := by
