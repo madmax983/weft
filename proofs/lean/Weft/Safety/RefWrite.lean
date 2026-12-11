@@ -27,19 +27,6 @@ theorem run_store_path (s : State) (b : Addr) (w w' v : Val) (p : List Nat)
   simp only [run_bind, run_get, hw, hs]
   rfl
 
-theorem refKindOf_depth {tys : Tys} {bd : Body} {r : LocalId} {k : VTy}
-    (h : refKindOf tys bd r = some k) : k.flat := by
-  unfold refKindOf at h
-  split at h
-  · split at h
-    · split at h
-      · split at h
-        · cases h; assumption
-        · cases h
-      · cases h
-    · cases h
-  · cases h
-
 /-- A store of a value of a unique flat shape `k` to a cell with a value of shape
 `k`: each cell keeps its value or its shape. -/
 theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}

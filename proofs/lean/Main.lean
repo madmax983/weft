@@ -198,6 +198,13 @@ def projName (p : Place) : String :=
   | some .Elems => "elems"
   | some (.Split _ _) => "split"
 
+/-- The names of all projections of a place, joined by dots, or `local`. -/
+def projChain (p : Place) : String :=
+  if p.proj.isEmpty then "local" else
+  ".".intercalate (p.proj.toList.map fun
+    | .Deref _ => "deref" | .Field _ => "field" | .Variant _ => "variant"
+    | .Index _ => "index" | .Elems => "elems" | .Split _ _ => "split")
+
 def operandName : Operand → String
   | .Copy p => s!"copy {projName p}"
   | .Move p => s!"move {projName p}"
@@ -205,7 +212,7 @@ def operandName : Operand → String
 
 def rvalueName : Rvalue → String
   | .Use o => s!"use ({operandName o})"
-  | .Ref p => s!"ref {projName p}"
+  | .Ref p => s!"ref {projChain p}"
   | .Binary .. => "binary"
   | .Unary .. => "unary"
   | .Aggregate k _ => match k with

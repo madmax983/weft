@@ -119,7 +119,7 @@ Weft.Safety.keeps_valOk
 Weft.Safety.data_get
 Weft.Safety.deref_assign_step
 Weft.Safety.inv_keep
-Weft.Safety.run_reborrow
+Weft.Safety.run_reborrow_path
 Weft.Safety.move_ref_inv
 Weft.Safety.valArg_safe
 Weft.Safety.mapM_read
@@ -158,3 +158,6 @@ Weft.Safety.own_extend_loose
 Weft.Safety.loose_moveOut
 Weft.Safety.vecArg_safe
 Weft.Safety.foldl_argStep_heap
+Weft.Safety.run_ref_path
+Weft.Safety.fields_loop
+Weft.Safety.pathKind_append

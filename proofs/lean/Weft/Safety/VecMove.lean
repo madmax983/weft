@@ -347,7 +347,7 @@ theorem vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fr
     refine (safe_congr _ _ s _ e1).mpr ?_
     refine safe_bind _ _ s _ (fun v s' => v = .ref ⟨ax, []⟩ ∧ s' = s) ?_ ?_
     · unfold Safe
-      rw [run_ref_local env s f x ax hinv.top (plain_of_inv hinv hax)]
+      rw [run_ref_path env s f x ax hinv.top (plain_of_inv hinv hax) #[] [] rfl]
       exact ⟨rfl, rfl⟩
     rintro v s' ⟨rfl, hs⟩
     rw [hs]

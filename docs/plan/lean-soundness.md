@@ -476,6 +476,26 @@ of the fragment is `r = &x.ps` (a reference to a field path of a local, 18 bodie
 Steps: (A) the path in `RefAt` and `RefArg`, with only `ps = []` made; (B) `r = &x.ps`;
 (C) `r = &(*r').ps`; (D) reads and writes through a part reference.
 
+As built (steps A to D):
+
+- `RefAt` (`Inv.lean`) holds `.ref ⟨b, ps⟩`, a root shape `k0` with `ValOk k0 w`,
+  `pathKind k0 ps = some k`, and `ps = [] ∨ (k0.uniq ∧ k0.flat)`. The last condition is
+  for each non-empty path, not only for a cell of a frame below: it is simpler, and a
+  local of the fragment has a flat shape (`kindOf`). `RefArg` (`Entry.lean`) carries
+  the same facts (`PartOk`).
+- `refRvOk` (`RefStmt.lean`) accepts `&x.ps` with `fieldPath` (`Field` steps only) and
+  `&(*r').ps` with `derefPath`. A non-empty path asks for a unique root shape. The
+  machine gives `.ref ⟨a, ps⟩` and `.ref ⟨b, qs ++ ps⟩` (`run_ref_path`,
+  `run_reborrow_path`, `fields_loop`); `pathKind_append` gives the shape of the part.
+  `refEdges` adds the root local, or the targets of `r'`.
+- Reads `copy (*r).qs` and writes `(*r).qs = v` use the path `ps ++ qs` of the root
+  (`readOperand_deref`, `deref_assign_step` with `valOk_set` on the root shape).
+- Yield: `tests/programs/268_scalar_refs.wf` has the new forms (2 more bodies). Most
+  other bodies with a reference to a part stay out for other reasons: the root is a
+  struct with a `Vec` field (not flat), or the place is a field of a closure
+  environment (`field.deref`, stage M9). `weftir why` now prints all projections of a
+  reference rvalue.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

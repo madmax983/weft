@@ -170,6 +170,17 @@ theorem isDerefRef_eq {ps : List Proj} (h : isDerefRef ps = true) : ps = [.Deref
   · rfl
   · cases h
 
+/-- The path of a list of `Field` steps only. -/
+def fieldPath : List Proj → Option (List Nat)
+  | [] => some []
+  | .Field j :: r => (fieldPath r).map (j :: ·)
+  | _ => none
+
+/-- The path of `*` of a reference, then `Field` steps only. -/
+def derefPath : List Proj → Option (List Nat)
+  | .Deref .Ref :: r => fieldPath r
+  | _ => none
+
 /-- A source of the value of a reference local: the address of a local, or the value
 of another reference local. -/
 inductive RefSrc where
@@ -177,8 +188,9 @@ inductive RefSrc where
   | copy (r : LocalId)
 
 /-- The sources of the reference locals of a body: each assignment of a whole
-reference local from `&x` of a whole local, or from a copy or a move of a whole
-reference local, or from `&(*r')` of a whole reference local (a copy of `r'`). -/
+reference local from `&x.ps` of a local (`Field` steps only), or from a copy or a move
+of a whole reference local, or from `&(*r').ps` of a whole reference local (a copy of
+`r'`). -/
 def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
   bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
     match st.kind with
@@ -186,8 +198,8 @@ def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
       if proj.isEmpty && ((refKindOf tys bd r).isSome || (vrefOf tys bd r).isSome) then
         match rv with
         | .Ref ⟨x, px⟩ =>
-          if px.isEmpty then some (r, .addr x)
-          else if isDerefRef px.toList then some (r, .copy x) else none
+          if (fieldPath px.toList).isSome then some (r, .addr x)
+          else if (derefPath px.toList).isSome then some (r, .copy x) else none
         | .Use (.Copy ⟨r', p'⟩) | .Use (.Move ⟨r', p'⟩) =>
           if p'.isEmpty then some (r, .copy r') else none
         | _ => none
