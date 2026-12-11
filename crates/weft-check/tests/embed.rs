@@ -2395,3 +2395,92 @@ fn main() {}
         "a capture with one of its places only"
     );
 }
+
+/// Two joins of part versions can have the same edge into their regions.
+/// The copies of the two joins then make a chain on that edge, and each
+/// copy is on a path to its read.
+#[test]
+fn two_joins_of_part_versions_on_one_edge_chain_their_copies() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+struct Wrap<T> { x: T }
+fn two_joins(a: &World, b: &World, c: bool) / mut(a.entities) {
+    let w = Wrap { x: &b.entities[0] }
+    let z = Wrap { x: &b.entities[0] }
+    if c {
+        w.x = &a.entities[0]
+        z.x = &a.entities[0]
+        w.x = &b.entities[0]
+        z.x = &b.entities[0]
+        a.entities.clear()
+    } else {
+        w.x = &a.entities[0]
+        z.x = &a.entities[0]
+    }
+    print(w.x.hp)
+    print(z.x.hp)
+}
+fn main() {}
+";
+    let get = || -> (usize, EmbedBody) {
+        let (comps, _) = mirrors_of(src);
+        let (n, m) = comps
+            .into_iter()
+            .find(|c| c.0 == "two_joins")
+            .expect("the component")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body");
+        let m = m.unwrap_or_else(|e| panic!("the body is out: {e}"));
+        assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+        assert!(accepts(&m), "{m:?}");
+        (n, m)
+    };
+    let (n, m) = get();
+    let copies: Vec<usize> = (n..m.nodes.len())
+        .filter(|&i| matches!(m.nodes[i].instr, EmbedInstr::Copy { .. }))
+        .collect();
+    let dsts: std::collections::BTreeSet<usize> = copies
+        .iter()
+        .filter_map(|&i| match m.nodes[i].instr {
+            EmbedInstr::Copy { dst, .. } => Some(dst),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dsts.len(), 2, "two joins");
+    // A copy of one join goes to a copy of the other join: the chain on
+    // the shared edge.
+    let chained = copies.iter().any(|&i| {
+        m.nodes[i].succs.iter().any(|&s| {
+            copies.contains(&s) && {
+                let (EmbedInstr::Copy { dst: a, .. }, EmbedInstr::Copy { dst: b, .. }) =
+                    (&m.nodes[i].instr, &m.nodes[s].instr)
+                else {
+                    unreachable!()
+                };
+                a != b
+            }
+        })
+    });
+    assert!(chained, "the copies of the two joins on one edge");
+    // Each copy is reachable from the entry.
+    let mut seen = vec![false; m.nodes.len()];
+    let mut work = vec![0];
+    while let Some(i) = work.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        work.extend(m.nodes[i].succs.iter().copied());
+    }
+    assert!(
+        copies.iter().all(|&i| seen[i]),
+        "a copy that no path reaches"
+    );
+    // A copy of the chain set to `Nop` leaves a read with no value.
+    for &i in &copies {
+        let (_, mut bad) = get();
+        bad.nodes[i].instr = EmbedInstr::Nop;
+        assert!(!embed_errors(&bad).is_empty(), "copy {i} set to Nop");
+    }
+}

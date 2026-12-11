@@ -3051,8 +3051,9 @@ fn one_body(
     let has_temps = temps.len() > chains;
     let any_temps = !temps.is_empty();
     let first_join = vars.len() + temps.len();
+    let mut tails = BTreeMap::new();
     for (k, j) in joins.iter().enumerate() {
-        apply_join(&mut out, j, first_join + k);
+        apply_join(&mut out, j, first_join + k, &mut tails);
     }
     for (n, instr, g) in temps {
         groups.push(vec![g]);
@@ -3569,16 +3570,27 @@ fn part_joins(
 /// version on each edge into the node, and the instruction of the node
 /// reads `x` in place of the versions. The node keeps the uses of the
 /// versions in its facts.
-fn apply_join(out: &mut Vec<EmbedNode>, j: &PartJoin, x: usize) {
+///
+/// Two joins can have the same edge `p -> q`. `tails` keeps, for each
+/// edge, the last node of its chain of copies. The next copy goes after
+/// that node, so the edge becomes `p -> copy1 -> copy2 -> q`.
+fn apply_join(
+    out: &mut Vec<EmbedNode>,
+    j: &PartJoin,
+    x: usize,
+    tails: &mut BTreeMap<(usize, usize), usize>,
+) {
     for &(p, q, src) in &j.edges {
         let k = out.len();
-        if let Some(d) = out.get_mut(p) {
+        let tail = tails.get(&(p, q)).copied().unwrap_or(p);
+        if let Some(d) = out.get_mut(tail) {
             for s in &mut d.succs {
                 if *s == q {
                     *s = k;
                 }
             }
         }
+        tails.insert((p, q), k);
         out.push(EmbedNode {
             instr: EmbedInstr::Copy { dst: x, src },
             succs: vec![q],
