@@ -39,11 +39,14 @@ use weft_sema::Options;
 /// move of a handle). The re-entry of a `multi` resume (the copied locals
 /// start again on the re-entry edge), the result of a `perform`, the binding
 /// of a moved reference at the `Copy` node and the write of a whole local into
-/// a version of its part brought in 62 more. The check of the held references (`ir_held::held_ok`)
-/// moved one body out: `element_ref_ok` of program 179, whose slot
-/// `v.push(..)` stores into (the mirror has no instruction for what a callee
-/// stores).
-const BORROWING_BODIES: usize = 4782;
+/// a version of its part brought in 62 more. A join of versions of a part
+/// (a copy of the bound version on each edge into the join), the value of a
+/// `handle` or a `scope` at `Exit`, `PostValue` and `AbortValue`, and the
+/// result of a `resume` brought in 22 more. The check of the held references
+/// (`ir_held::held_ok`) moved one body out: `element_ref_ok` of program 179,
+/// whose slot `v.push(..)` stores into (the mirror has no instruction for
+/// what a callee stores).
+const BORROWING_BODIES: usize = 4804;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -80,11 +83,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
 /// references moved one out (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4541;
+const PROVED_BODIES: usize = 4563;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`).
-const PROVED_FUNCTIONS: usize = 2219;
+const PROVED_FUNCTIONS: usize = 2228;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -93,7 +96,7 @@ const PROVED_FUNCTIONS: usize = 2219;
 /// continuation of this task stays a static error) is correctly refused,
 /// not a gap. The check of the held references (`ir_held::held_ok`) adds
 /// one body (`element_ref_ok` of program 179).
-const GAP_BODIES: usize = 165;
+const GAP_BODIES: usize = 152;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
