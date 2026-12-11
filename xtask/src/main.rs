@@ -149,8 +149,11 @@ struct VerusArgs {
 }
 
 impl VerusArgs {
-    fn tool(&self) -> verus::Verus {
-        verus::Verus::new(self.verus_dir.as_deref())
+    /// The Verus tool. A relative checkout is relative to `root`, because the
+    /// tasks run Verus in the directories of the proof crates.
+    fn tool(&self, root: &Path) -> verus::Verus {
+        let dir = self.verus_dir.as_ref().map(|d| root.join(d));
+        verus::Verus::new(dir.as_deref())
     }
 }
 
@@ -182,13 +185,13 @@ fn run(task: Task) -> Result<()> {
             no_lean,
             verus,
             args,
-        } => verus::verify_all(root, &verus.tool(), !no_lean, &args),
+        } => verus::verify_all(root, &verus.tool(root), !no_lean, &args),
         Task::VerifyCrate { name, verus, args } => {
-            verus::verify_crate(root, &verus.tool(), name, &args)
+            verus::verify_crate(root, &verus.tool(root), name, &args)
         }
         Task::CheckCopies => copies::run(root),
         Task::VerusMutations { name, verus, names } => {
-            mutations::verus(root, &verus.tool(), name, &names)
+            mutations::verus(root, &verus.tool(root), name, &names)
         }
         Task::InstallElan => lean::install_elan(),
         Task::LeanSyntax => syntax::run(root),
@@ -233,5 +236,30 @@ fn ci(root: &Path, job: Job, verus_dir: &Path) -> Result<()> {
             diff_run::run(root, 0, false)?;
             diff_run::run(root, 7, false)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_verus_dir_is_below_the_root() {
+        let args = VerusArgs {
+            verus_dir: Some(PathBuf::from("verus")),
+        };
+        let line = args
+            .tool(Path::new("/repo"))
+            .lib("src/lib.rs", &[])
+            .to_string();
+        assert!(
+            line.starts_with("/repo/verus/source/target-verus/release/verus "),
+            "{line}"
+        );
+        let abs = VerusArgs {
+            verus_dir: Some(PathBuf::from("/v")),
+        };
+        let line = abs.tool(Path::new("/repo")).lib("x", &[]).to_string();
+        assert!(line.starts_with("/v/source/"), "{line}");
     }
 }
