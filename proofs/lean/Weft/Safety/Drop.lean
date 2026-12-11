@@ -279,4 +279,129 @@ theorem own_deadDrop {s : State} {f : Frame} {l : LocalId} {a : Addr} (h : OwnIn
   · split at hb' <;> simp_all
   · exact hb'
 
+/-! A store to a cell that drops the old value of the cell (`deliver`, `Assign`). -/
+
+/-- The buffers of cell `a` (by heap `h`) freed. -/
+def dropBufs (h : Array (Option Val)) (t : State) (a : Addr) : State :=
+  (bufsAt h a).foldl freeState t
+
+theorem freed_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
+    Freed t (dropBufs h t a) (bufsAt h a) := freed_foldl _ t
+
+/-- `dropVal` of the value of a cell frees the buffers of the cell. -/
+theorem run_dropVal_cell (s : State) (a : Addr) (v : Val) (hown : OwnInv s) (hc : IsCell s a)
+    (hv : s.heap[a]? = some (some v)) :
+    StateT.run (ExceptT.run (dropVal v)) s = (.ok (), dropBufs s.heap s a) := by
+  obtain ⟨hbt, hnd⟩ := dropCell_bufs s s a v hown hc hv rfl (fun _ _ => rfl)
+  exact run_dropVal_free v s _ hbt hnd
+
+/-- A heap that changes only at addresses that are not cells and that no cell owns
+keeps the invariant. -/
+theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → IsCell s a)
+    (hk : s'.kept = s.kept) (hsz : s'.heap.size = s.heap.size)
+    (hch : ∀ x : Addr, s'.heap[x]? ≠ s.heap[x]? → ¬ IsCell s' x ∧
+      ∀ a, IsCell s' a → x ∉ bufsAt s.heap a) : OwnInv s' := by
+  have same : ∀ x : Addr, IsCell s' x → s'.heap[x]? = s.heap[x]? := by
+    intro x hx
+    by_cases e : s'.heap[x]? = s.heap[x]?
+    · exact e
+    · exact absurd hx (hch x e).1
+  have keepAt : ∀ a, IsCell s' a → ∀ b ∈ bufsAt s.heap a, s'.heap[b]? = s.heap[b]? := by
+    intro a ha b hb
+    by_cases e : s'.heap[b]? = s.heap[b]?
+    · exact e
+    · exact absurd hb ((hch b e).2 a ha)
+  have keepB : ∀ a, IsCell s' a → bufsAt s'.heap a = bufsAt s.heap a := by
+    intro a ha
+    have ha' := hc a ha
+    cases hv' : s.heap[a]? with
+    | none => simp only [bufsAt, same a ha, hv']
+    | some o =>
+      cases o with
+      | none => simp only [bufsAt, same a ha, hv']
+      | some w =>
+        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' w hv')
+        have hb0 := bufsAt_some hv' hbs
+        rw [hb0]
+        refine bufsAt_some (by rw [same a ha]; exact hv') ?_
+        exact treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)
+  refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
+    fun a b ha hb => ?_⟩
+  · have ha' := hc a ha
+    rw [same a ha] at hv
+    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' v hv)
+    have hb0 := bufsAt_some hv hbs
+    rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)]
+    rfl
+  · rw [keepB a ha]; exact h.nodup a (hc a ha)
+  · rw [keepB a ha] at hb; rw [keepB a' ha'] at hb'
+    exact h.disj a a' (hc a ha) (hc a' ha') ne b hb hb'
+  · rw [keepB a ha] at hb
+    obtain ⟨o1, o2, o3⟩ := h.out a b (hc a ha) hb
+    exact ⟨fun hb' => o1 (hc b hb'), hsz ▸ o2, hk ▸ o3⟩
+
+/-- A store to cell `b` keeps the buffers of each other cell. -/
+theorem bufsAt_store_other {s : State} {a b : Addr} {x : Val} (h : OwnInv s) (ha : IsCell s a)
+    (hb : IsCell s b) (ne : a ≠ b) : bufsAt (storeCell s b x).heap a = bufsAt s.heap a := by
+  have e1 : (storeCell s b x).heap[a]? = s.heap[a]? := by
+    rw [storeCell_heap]; simp [Ne.symm ne]
+  cases hv : s.heap[a]? with
+  | none => simp only [bufsAt, e1, hv]
+  | some o =>
+    cases o with
+    | none => simp only [bufsAt, e1, hv]
+    | some v =>
+      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha v hv)
+      have hb0 : bufsAt s.heap a = bs := bufsAt_some hv hbs
+      rw [hb0]
+      refine bufsAt_some (by rw [e1]; exact hv) (treeBufs_congr _ _ _ _ _ hbs fun y hy => ?_)
+      rw [storeCell_heap]
+      have : b ≠ y := fun e => (h.out a y ha (hb0 ▸ hy)).1 (e ▸ hb)
+      simp [this]
+
+/-- A store of a value with the buffers `bx` to cell `b`: the buffers of `b` are `bx`. -/
+theorem bufsAt_store_self {s : State} {b : Addr} {x : Val} {bx : List Addr}
+    (hb : IsCell s b) (hsz : b < s.heap.size) (hx : treeBufs s.heap treeDepth x = some bx)
+    (ho : ∀ y ∈ bx, ¬ IsCell s y) : bufsAt (storeCell s b x).heap b = bx := by
+  have hxa : (storeCell s b x).heap[b]? = some (some x) := by
+    rw [storeCell_heap]; simp [hsz]
+  refine bufsAt_some hxa (treeBufs_congr _ _ _ _ _ hx fun y hy => ?_)
+  rw [storeCell_heap]
+  have : b ≠ y := fun e => ho y hy (e ▸ hb)
+  simp [this]
+
+/-- The store of `x` to cell `b` after the drop of the old value of `b` keeps the
+invariant: the old buffers of `b` are free, and `x` brings its own buffers `bx`. -/
+theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : OwnInv s)
+    (hb : IsCell s b) (hsz : b < s.heap.size) (hx : treeBufs s.heap treeDepth x = some bx)
+    (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
+    (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false) :
+    OwnInv (storeCell (dropBufs s.heap s b) b x) := by
+  have hT := own_store h hb hsz hx hn (fun a' ha' _ => hd a' ha') ho
+  have hfr := freed_dropBufs s.heap s b
+  have hcS : ∀ y, IsCell (storeCell (dropBufs s.heap s b) b x) y ↔ IsCell s y := by
+    intro y
+    show IsCell (dropBufs s.heap s b) y ↔ IsCell s y
+    rw [hfr.1]; exact Iff.rfl
+  have hS : ∀ y, y ∉ bufsAt s.heap b →
+      (storeCell (dropBufs s.heap s b) b x).heap[y]? = (storeCell s b x).heap[y]? := by
+    intro y hy
+    rw [storeCell_heap, storeCell_heap, hfr.2.2 y, hfr.2.1]
+    simp [hy]
+  refine own_change2 hT (fun a ha => (hcS a).mp ha) ?_ ?_ ?_
+  · show (dropBufs s.heap s b).kept = s.kept
+    rw [hfr.1]
+  · simp [storeCell, hfr.2.1]
+  · intro y hy
+    have hyB : y ∈ bufsAt s.heap b :=
+      Classical.byContradiction fun hyB => hy (hS y hyB)
+    refine ⟨fun hc => (h.out b y hb hyB).1 ((hcS y).mp hc), fun a ha hm => ?_⟩
+    have ha' := (hcS a).mp ha
+    by_cases e : a = b
+    · subst e
+      rw [bufsAt_store_self hb hsz hx fun y hy => (ho y hy).1] at hm
+      exact hd a hb y hm hyB
+    · rw [bufsAt_store_other h ha' hb e] at hm
+      exact h.disj a b ha' hb e y hm hyB
+
 end Weft.Safety

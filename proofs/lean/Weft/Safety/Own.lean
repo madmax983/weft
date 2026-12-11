@@ -234,6 +234,52 @@ theorem own_alloc {s : State} {v : Val} (h : OwnInv s) (hv : Flat v) :
     show (s.kept.push false).getD b false = false
     rw [getD_push_false]; exact h3
 
+/-- An allocation of any value, when each cell is below the heap size: the new
+address is not a cell (M6 part 4: a new buffer). -/
+theorem own_alloc_lt {s : State} {v : Val} (h : OwnInv s)
+    (hlt0 : ∀ a, IsCell s a → a < s.heap.size) :
+    OwnInv (allocState s v) := by
+  have hc : ∀ a, IsCell (allocState s v) a ↔ IsCell s a := fun _ => Iff.rfl
+  have hget : ∀ b, b < s.heap.size → (allocState s v).heap[b]? = s.heap[b]? := by
+    intro b hb; simp [allocState, Array.getElem?_push, Nat.ne_of_lt hb]
+  -- The buffers of an old cell are below the old size, so they keep their contents.
+  have keep : ∀ a, IsCell s a → bufsAt (allocState s v).heap a = bufsAt s.heap a := by
+    intro a ha
+    rcases Nat.lt_or_ge a s.heap.size with hlt | hge
+    · cases hv' : s.heap[a]? with
+      | none => simp only [bufsAt, hget a hlt, hv']
+      | some o =>
+        cases o with
+        | none => simp only [bufsAt, hget a hlt, hv']
+        | some w =>
+          obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+          have hb0 := bufsAt_some hv' hbs
+          rw [hb0]
+          refine bufsAt_some (by rw [hget a hlt]; exact hv') ?_
+          exact treeBufs_congr _ _ _ _ _ hbs fun b hb =>
+            hget b (h.out a b ha (hb0 ▸ hb)).2.1
+    · have e0 : bufsAt s.heap a = [] := by
+        simp [bufsAt, Array.getElem?_eq_none hge]
+      exact absurd (hlt0 a ha) (Nat.not_lt.mpr hge)
+  refine ⟨fun a ha w hw => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
+    fun a b ha hb => ?_⟩
+  · have ha' := (hc a).mp ha
+    rcases Nat.lt_or_ge a s.heap.size with hlt | hge
+    · rw [hget a hlt] at hw
+      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' w hw)
+      have hb0 := bufsAt_some hw hbs
+      rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => hget b (h.out a b ha' (hb0 ▸ hb)).2.1]
+      rfl
+    · exact absurd (hlt0 a ha') (Nat.not_lt.mpr hge)
+  · rw [keep a ((hc a).mp ha)]; exact h.nodup a ((hc a).mp ha)
+  · rw [keep a ((hc a).mp ha)] at hb; rw [keep a' ((hc a').mp ha')] at hb'
+    exact h.disj a a' ha ha' ne b hb hb'
+  · rw [keep a ((hc a).mp ha)] at hb
+    obtain ⟨h1, h2, h3⟩ := h.out a b ha hb
+    refine ⟨h1, by show b < (s.heap.push (some v)).size; rw [Array.size_push]; exact Nat.lt_succ_of_lt h2, ?_⟩
+    show (s.kept.push false).getD b false = false
+    rw [getD_push_false]; exact h3
+
 /-- A free of a cell keeps the invariant: no cell owns a cell. -/
 theorem own_freeCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
     OwnInv (freeState s a) := by
