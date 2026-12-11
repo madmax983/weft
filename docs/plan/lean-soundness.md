@@ -464,6 +464,14 @@ of the fragment is `r = &x.ps` (a reference to a field path of a local, 18 bodie
   of `x` asks that no reference with a value can point to `x` (`freeOf`).
 - **Arguments.** `RefArg` gets the path, so a reference to a part can go to a reference
   parameter.
+- **Writes and unique shapes.** A write `(*r).qs = v` sets the part at `ps ++ qs`. In
+  the frame of `r`, the root keeps shape `k0` for each `k0` (`pathKind` has field steps
+  only), so the other references into the root stay good. A cell of a frame below must
+  keep its value or a value of one unique shape (`Keeps`), because an enum value has
+  more than one shape. So `RefAt` for a cell of a frame below asks `ps = [] ∨
+  k0.uniq`, and a reference argument whose targets can have a root that is not unique
+  must point to the whole root (the check: each target `x` of `r` has
+  `kindOf x = refKindOf r`, or a unique `kindOf x`).
 
 Steps: (A) the path in `RefAt` and `RefArg`, with only `ps = []` made; (B) `r = &x.ps`;
 (C) `r = &(*r').ps`; (D) reads and writes through a part reference.
