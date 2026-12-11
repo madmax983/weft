@@ -6,7 +6,7 @@ The cells of two frames are not the same. A step keeps this invariant
 to a waiting frame.
 -/
 import Weft.Safety.Entry
-import Weft.Safety.Native
+import Weft.Safety.Push
 
 namespace Weft.Safety
 
@@ -101,14 +101,6 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
         exact (hh w (List.mem_cons_of_mem _ hw) l' b hb).1
     | _ => exact absurd h (by simp [Chain])
 
-theorem opsOk_append (bd : Body) (u : Cells) (xs ys : List CellOp) :
-    bd.opsOk u (xs ++ ys) = (bd.opsOk u xs && bd.opsOk (u.run xs) ys) := by
-  induction xs generalizing u with
-  | nil => simp [Body.opsOk, Cells.run]
-  | cons x xs ih =>
-    simp only [List.cons_append, Body.opsOk, ih, Bool.and_assoc]
-    rfl
-
 theorem readsOk_append (u : Cells) (xs ys : List CellOp) :
     readsOk u (xs ++ ys) = (readsOk u xs && readsOk (u.run xs) ys) := by
   induction xs generalizing u with
@@ -116,20 +108,6 @@ theorem readsOk_append (u : Cells) (xs ys : List CellOp) :
   | cons x xs ih =>
     simp only [List.cons_append, readsOk, ih, Bool.and_assoc]
     rfl
-
-theorem opsOk_uses (bd : Body) (u : Cells) (ops : List CellOp) (hu : UsesOnly ops)
-    (h : bd.opsOk u ops = true) (l : LocalId) (hl : CellOp.use l ∈ ops) : u.has l = true := by
-  induction ops with
-  | nil => cases hl
-  | cons op ops ih =>
-    obtain ⟨j, rfl⟩ := hu op (List.mem_cons_self ..)
-    simp only [Body.opsOk, Body.opOk, Bool.and_eq_true] at h
-    have hst : u.step (.use j) = u := run_usesOnly u [.use j] (fun o ho => by
-      simp at ho; exact ⟨j, ho⟩)
-    rcases List.mem_cons.mp hl with e | hl
-    · cases e; exact h.1
-    · rw [hst] at h
-      exact ih (fun o ho => hu o (List.mem_cons_of_mem _ ho)) h.2 hl
 
 theorem readsOk_uses (u : Cells) (ops : List CellOp) (hu : UsesOnly ops)
     (h : readsOk u ops = true) (l : LocalId) (hl : CellOp.use l ∈ ops) : u.has l = true := by
