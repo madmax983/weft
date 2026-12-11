@@ -34,6 +34,7 @@ pub mod modes;
 pub mod pair_index;
 pub mod places;
 pub mod sig_rules;
+pub mod sorted;
 pub mod summary_check;
 pub mod tables;
 pub mod task_conflict;

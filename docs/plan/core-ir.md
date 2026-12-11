@@ -14190,6 +14190,60 @@ the two; the conversion of a name to its bytes (`str::as_bytes`, with the vstd s
 checks of W0705 do not go through the mirror of `rows_link` (they decide the Datalog
 relation directly).
 
+The sorted indexes as built (track P, 2026-12-08, review of PR #272). The indexes by
+hash had a worst case that a program can make: keys with equal hashes go into one
+bucket, and a look-up reads all the keys of its bucket. The byte hash `h * 31 + b`
+gives one hash to all strings of equal length made of the pairs `Aa` and `BB`
+(`'A' * 31 + 'a' == 'B' * 31 + 'B'`), so `2^15` effect names of 30 bytes had one
+bucket, and the numbers of the names took about `5 * 10^8` comparisons. The keys of
+the cover (`verdict`) hold the effect names too. The pair hash `(a * 31 + i) % m` gives
+one bucket to the keys `(k, 31 * (n - k))`: task `k` that writes through variable
+`31 * (n - k)`, or call `k` with an argument at index `31 * (n - k)`. Each index by hash
+is now a sorted index, with a cost that does not depend on the keys:
+
+- **The sort (`crates/weft-verified/src/sorted.rs`).** A key type has a total preorder
+  (the trait `SortKey`: `s_le`, `lemma_total`, `lemma_trans`, the exec `le`). The pairs
+  and the triples are in the order of their fields; the byte strings `Vec<u8>` and the
+  names `&String` are in the order of their bytes (`s_lex`, on the UTF-8 bytes
+  `encode_utf8` of a name). `sort_index` is a merge sort of the positions of the keys:
+  `O(n log n)` comparisons, and the postcondition `s_sort_index` (all the positions, in
+  the order of their keys). `lower_bound` is a binary search; the keys equal to a key
+  are at the positions after it, one after the other (`lemma_run`). `find` gives
+  exactly the membership of a key (`s_has_same`). Two names are the same keys exactly
+  when they are equal (`lemma_same_name`, with the vstd lemma
+  `encode_utf8_decode_utf8`).
+- **The numbers of the effect names (`eff_names`).** `number_lists` puts the names of
+  the nine lists into one list, and `names_of` sorts it once. Equal names are next to
+  each other in the sort, so one pass gives the distinct names `reps` (in a strict order,
+  so distinct: `lemma_strict`) and the number of each name. Each list gets its part of
+  the numbers (`lemma_part`). The postconditions of `effect_rules` do not change
+  (`s_hits_exact`). W0705 looks up the keys `(P, I, number of E)` in a sorted index
+  (`has_key3`).
+- **The pairs (`pair_index`).** `pair_index` is the sorted index, and `has_pair` keeps
+  its exact postcondition (`spec_has_pair`). `arg_outside` (W0203) reads the facts of
+  `param_in` from the lower bound of the key `(P, I)` while the key is equal.
+- **The cover (`verdict::uncovered`).** It looks up each key in the sorted index of the
+  keys of the diagnostics (`has_key_sorted`), with the same postcondition
+  `spec_uncovered`.
+
+Release scale tests (bound 1 s): `colliding_effect_names_check_fast` (`2^15` names from
+15 pairs `Aa` or `BB`, in seven of the nine lists of the names) takes 0.2 s to 0.4 s on
+a shared machine,
+`the_cover_of_colliding_keys_is_fast` 16 ms, `tasks_with_colliding_keys_are_fast`
+3 ms and `calls_with_colliding_keys_are_fast` 7 ms (`2^15` keys with one bucket of
+the old hash). `many_effect_names_check_fast` takes 110 ms to 170 ms (52 ms with the index by
+hash: the sort compares more names when no hashes are equal).
+
+Mutations: `fr8`, `fr12`, `vr13`, `vr14`, `vr15`, `gx1`, `gx2` and `gx3` follow the new
+code, and `sx1` to `sx7` change the sort, the search and the orders. Each is caught.
+Counts: weft-verified 998 verified (`sorted` 31, `eff_names` 42, `pair_index` 2,
+`verdict` 11), link 1754 verified.
+
+The W0301 search (`w0301_search`) keeps two caches with open addressing and the byte
+hash of a list of numbers (`hash`, `find`). They change only the work, not the result.
+A program can make keys with equal hashes for them too, so they are the next candidates
+for a sorted index.
+
 ### Joins of part versions and the values of a handle as built (track P)
 
 After "Kills and joins of locals as built", the bucket "a kill that is not a

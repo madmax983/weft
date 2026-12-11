@@ -220,7 +220,7 @@ fn mut_keys(f: &TaskFacts) -> (keys: Vec<(usize, u32)>)
 }
 
 /// Returns true if `mut_through` has `x`. The index of the keys of
-/// `mut_through` reads only the keys of the bucket of `x`.
+/// `mut_through` is sorted, and a binary search finds `x`.
 fn has_mut(_f: &TaskFacts, keys: &Vec<(usize, u32)>, idx: &PairIndex, x: (TaskId, VarId)) -> (r: bool)
     requires
         s_mut_keys(*_f, keys@),
