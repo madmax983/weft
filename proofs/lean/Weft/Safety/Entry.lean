@@ -428,7 +428,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
       · obtain ⟨v, hv⟩ := mem_zip_of_mem _ _ (by simpa using hlen) l hp
         exact args_cell _ _ l (by simpa using hlt) (Or.inl ⟨v, hv⟩)
       · exact absurd hp.symm e
-  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
+  refine ⟨⟨⟨_, hfr⟩, ⟨rfl, rfl⟩, ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, -⟩ := hcell l a h
     refine ⟨?_, v, hv, .inl hf⟩
@@ -498,6 +498,15 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
     · exact absurd hq hne
     · rw [vecOf_of_kind hk] at hv0; cases hv0
     · rw [vecOf_of_ref hk] at hv0; cases hv0
+  · -- A local with a value at the entry is a parameter: it is not a receiver.
+    intro l hl hv0
+    obtain ⟨hne, hc⟩ := entryInit_has cb l hl
+    obtain ⟨a, ha⟩ := hhas l hc
+    obtain ⟨-, v, -, -, hq⟩ := hcell l a ha
+    rcases hq with hq | ⟨k, hk, -⟩ | ⟨k, -, -, hk, -⟩
+    · exact absurd hq hne
+    · rw [vrefOf_of_kind hk] at hv0; cases hv0
+    · rw [vrefOf_of_ref hk] at hv0; cases hv0
   · rw [hSh]; have := hP2.hsz; rw [hh1] at this; exact this
   · intro a ha
     rw [hSh, hSk]

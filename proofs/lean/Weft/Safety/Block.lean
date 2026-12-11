@@ -43,7 +43,8 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     FrameInv tys bd s' g c i := by
   refine ⟨ht, he ▸ hv ▸ h.noEnv, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)),
-    fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0⟩
+    (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
+    vrefs_keep h hc (fun r hr _ => hr) fun _ a _ => keeps_of_eq (by rw [hh])⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
@@ -66,7 +67,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
     (h : FrameInv tys bd s f c i) (hc : Cells.Sub c' c) (hi : Cells.Sub i' i) :
     FrameInv tys bd s f c' i' := by
   refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_, h.own,
-    fun l hl => h.vecs l (has_of_sub hi l hl)⟩
+    (fun l hl => h.vecs l (has_of_sub hi l hl)), fun l hl => h.vrefs l (has_of_sub hi l hl)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)

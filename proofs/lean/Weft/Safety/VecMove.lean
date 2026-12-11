@@ -51,7 +51,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     exact hSo a (fun e' => ne (h.distinct x l a hx (e' ▸ hb))) (hnB a (isCell_top h.top hx))
   have hvl : (vecOf tys bd l).isSome = true := by simp [he]
   refine ⟨?_, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, ?_, by rw [size_run]; exact h.fsz,
-    by rw [size_run]; exact h.csz, ?_, ?_⟩
+    by rw [size_run]; exact h.csz, ?_, ?_, ?_⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -92,6 +92,17 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       simp only [Ne.symm ex, ↓reduceIte] at hx
       obtain ⟨a, b', ha, hv⟩ := h.vecs x hx hvx
       exact ⟨a, b', ha, by rw [hcell x a ha ex]; exact hv⟩
+  · intro r hr hv
+    have ne : r ≠ l := fun e' => by subst e'; rw [vrefOf_of_vec he] at hv; cases hv
+    rw [has_setOps i l r hsz] at hr
+    simp only [Ne.symm ne, ↓reduceIte] at hr
+    obtain ⟨ar, v, har, hv', e1, x, b1, a1, hre, hxt, hxb, hxe, rfl, hb1⟩ := h.vrefs r hr hv
+    refine ⟨ar, .ref ⟨b1, []⟩, har, by rw [hcell r ar har ne]; exact hv', ?_⟩
+    by_cases ex : x = l
+    · subst ex
+      rw [hb] at hxb; cases hxb
+      exact ⟨e1, x, b, a0, hre, hxt, hb, hxe, rfl, hSb⟩
+    · exact ⟨e1, x, b1, a1, hre, hxt, hxb, hxe, rfl, by rw [hcell x b1 hxb ex]; exact hb1⟩
 
 /-- The drop of the buffers of a cell, with the buffers in `O`, has the footprint of
 each frame. -/
