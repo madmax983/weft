@@ -399,6 +399,22 @@ Steps: (A) the shape, `bufs` and `Tree`, with no new body in the fragment; (B) t
 invariant and the footprint with buffers; (C) `Vec.new`, `Drop` and moves; (D) `push`
 and `len`; (E) calls; (F) reads of elements.
 
+As built (steps A to C3). `VTy.vec` and `VTy.flat` (a shape with no `Vec`) are in
+`Weft/Safety/VTy.lean`; `vecOf` gives the element shape of a local of type `Vec<T>`.
+`Weft/Safety/Bufs.lean` has `bufs` and `treeBufs`, and the invariant `OwnInv`: the
+buffers that a cell owns (`bufsAt`) have no repeats, are in the heap, are not cells and
+are not owned by two cells. `Weft/Safety/Own.lean` keeps `OwnInv` over stores, new cells
+and freed cells. `Foot f O` takes the set `O` of buffers that a step can change: the
+stack passes the buffers of the cells of `f`. `FrameInv.live` uses `CellVal` (a flat
+value, or `.vec b` for a `Vec` local) and `FrameInv.vecs` says that a `Vec` local with
+a value holds `.vec b`. `Weft/Safety/Drop.lean`: `Dead x` of any local and the end of a
+frame free the buffers of the dropped cells (`dropState`, `endState`, `run_dead_drop`,
+`run_endFrame`). `Weft/Safety/Native.lean`: a call of `Vec.new` with a whole `Vec`
+local as destination is one step of the frame (`new_step`); `ProgCheck.newB` puts it in
+the program fragment. Counts: 312 bodies in the scalar fragment, 238 in the program
+fragment (38 with a call). Not yet: moves of `Vec` locals, `push` and `len`, calls with
+`Vec` arguments or results, reads of elements.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
