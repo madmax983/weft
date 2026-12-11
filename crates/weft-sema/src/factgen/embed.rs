@@ -1282,6 +1282,9 @@ pub struct Mirrored {
     /// The nodes of the facts that no entry reaches and that go into the
     /// body, each with its mirror node (`unreached_into`).
     pub landings: Vec<(NodeId, usize)>,
+    /// The home of each mirror variable (`weft_verified::ir_held`): the
+    /// root whose storage holds its value, or `None` (`mirror_homes`).
+    pub homes: Vec<Option<usize>>,
     /// The `rc` table of the mirror (B1rc): the group roots, the handles
     /// and the borrows through a handle (`rc_table`). Empty when the body
     /// is not in the fragment.
@@ -1578,6 +1581,7 @@ pub fn mirrors(
     } = islands(c)?;
     let (gs, changed, full) = groups(f);
     let locals = locals_of(c);
+    let fact_homes = homes_of(c, &locals);
     let mut out = Vec::with_capacity(entries.len());
     for (i, &(b, en)) in entries.iter().enumerate() {
         let nodes = members.get(i).cloned().unwrap_or_default();
@@ -1594,7 +1598,7 @@ pub fn mirrors(
                 &succs,
             )
         };
-        let (mirror, vars, landings, rc) = match mirror {
+        let (mirror, vars, landings, homes, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
                 if inert_gens(f, gen, &succs, &nodes, &landings) {
@@ -1602,18 +1606,21 @@ pub fn mirrors(
                         Err("an edge into the body from nodes that invalidate its references"),
                         VarMap::new(),
                         Vec::new(),
+                        Vec::new(),
                         no_rc(),
                     )
                 } else {
+                    let homes = mirror_homes(&m, &vars, &fact_homes);
                     let rc = rc_table(c, &m, &borrows);
-                    (Ok(m), vars, landings, rc)
+                    (Ok(m), vars, landings, homes, rc)
                 }
             }
-            Err(why) => (Err(why), VarMap::new(), Vec::new(), no_rc()),
+            Err(why) => (Err(why), VarMap::new(), Vec::new(), Vec::new(), no_rc()),
         };
         out.push(Mirrored {
             vars,
             landings,
+            homes,
             rc,
             body: b,
             nodes: nodes
@@ -1624,6 +1631,89 @@ pub fn mirrors(
         });
     }
     Ok(out)
+}
+
+/// The home of each variable of the facts (`weft_verified::ir_held`): the
+/// root whose storage holds the value of the variable. A version of a
+/// local or of a part of it has the root of the value of the local
+/// (`Roots::local_roots`). A version of a heap slot has the root of the
+/// place of the slot. Other variables have no home.
+fn homes_of(c: &Component, locals: &BTreeMap<VarId, (BodyId, LocalId)>) -> BTreeMap<VarId, usize> {
+    let f = &c.facts;
+    let root = |p: PlaceId| usize::try_from(f.place(p).root.0).ok();
+    let roots: BTreeMap<(BodyId, LocalId), usize> = c
+        .emitted
+        .roots
+        .local_roots()
+        .filter_map(|(k, p)| root(p).map(|r| (k, r)))
+        .collect();
+    let mut out = BTreeMap::new();
+    for (&v, key) in locals {
+        if let Some(&r) = roots.get(key) {
+            out.insert(v, r);
+        }
+    }
+    for part in &c.emitted.parts {
+        if let Some(&r) = roots.get(&part.key) {
+            for &v in &part.vars {
+                out.insert(v, r);
+            }
+        }
+    }
+    for slot in &c.emitted.slots {
+        if let Some(r) = root(slot.key) {
+            for &v in &slot.vars {
+                out.insert(v, r);
+            }
+        }
+    }
+    out
+}
+
+/// The home of each variable of mirror `m` (`weft_verified::ir_held`).
+///
+/// - A mirror variable of variables of the facts has their home, if they
+///   all have the same one.
+/// - A new parameter that is the held reference of a load (`More::Load`)
+///   stands for the value in the slot at the start: its home is the root
+///   of the groups of the source of the load.
+/// - Each other variable has no home.
+///
+/// The verified check `ir_held::held_ok` then checks that each load reads
+/// the value of the last store into the storage of its root.
+fn mirror_homes(
+    m: &EmbedBody,
+    vars: &VarMap,
+    fact_homes: &BTreeMap<VarId, usize>,
+) -> Vec<Option<usize>> {
+    // `None`: no variable of the facts maps to it.
+    let mut seen: Vec<Option<Option<usize>>> = vec![None; m.groups.len()];
+    for (v, &mv) in vars {
+        let h = fact_homes.get(v).copied();
+        if let Some(s) = seen.get_mut(mv) {
+            *s = match *s {
+                None => Some(h),
+                Some(old) if old == h => Some(h),
+                Some(_) => Some(None),
+            };
+        }
+    }
+    for d in &m.nodes {
+        if let EmbedInstr::Load { src, held, .. } = d.instr {
+            let fresh = m.params.contains(&held) && seen.get(held).is_some_and(Option::is_none);
+            let roots: BTreeSet<usize> = m
+                .groups
+                .get(src)
+                .map(|gs| gs.iter().map(|g| g.root).collect())
+                .unwrap_or_default();
+            if let (true, [r]) = (fresh, roots.into_iter().collect::<Vec<_>>().as_slice()) {
+                if let Some(s) = seen.get_mut(held) {
+                    *s = Some(Some(*r));
+                }
+            }
+        }
+    }
+    seen.into_iter().map(Option::flatten).collect()
 }
 
 /// True if a node outside the body that reaches the body (an inert node of

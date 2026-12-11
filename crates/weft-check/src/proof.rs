@@ -105,12 +105,18 @@ use weft_verified::eff_embed::{eff_check, EffError};
 use weft_verified::eff_refine::{eff_moves_rest, eff_refines, eff_rest, flow_wf, moves_multi};
 use weft_verified::glue::{eff_cover, eff_same_verdict, gens_exact, ir_cover, ir_same_verdict};
 use weft_verified::ir_embed::{accepts, embed_errors};
+use weft_verified::ir_held::held_ok;
 use weft_verified::ir_rc::{rc_moves_ok, rc_ok};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph};
 
 /// The reason of a body whose mirror does not say what the facts of the
 /// checker say (the translation validation of the glue fails).
 pub const REFINE_FAILS: &str = "the mirror does not refine the facts of the checker";
+
+/// The reason of a body with a load whose held reference the verified
+/// check `ir_held::held_ok` does not find as the value of the last store
+/// into the slot on each path to the load.
+pub const HELD_FAILS: &str = "a load whose held reference is not the last store into its slot";
 
 /// The reason of a body that moves an `Rc` handle that it borrows through.
 ///
@@ -840,6 +846,12 @@ fn borrowing(
                 // the facts of the checker say (`ir_refine::refines`). Else
                 // the glue lost a fact, and the mirror is no proof.
                 return Err(Unproved::Outside(REFINE_FAILS.into()));
+            } else if !held_ok(m, &one.homes) {
+                // The held reference of each load must be the value of the
+                // last store into the slot on each path to the load
+                // (`ir_held::held_ok`). Else the glue chose a reference that
+                // the load can not read, and the mirror is no proof.
+                return Err(Unproved::Outside(HELD_FAILS.into()));
             } else if !rest {
                 return Err(Unproved::Outside(REST_FAILS.into()));
             } else {
