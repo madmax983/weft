@@ -10,23 +10,12 @@ the shape of its target (`RefAt`). The theorems below show that the statements o
 the fragment keep it.
 -/
 import Weft.Safety.Targets
+import Weft.Safety.Own
 import Weft.IR.Init
 
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
-
-/-- The cell of local `l` of a stack frame, if it is a code frame. -/
-def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
-  | .code f, l => f.cells[l]?.join
-  | _, _ => none
-
-theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
-    (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
-  simp only [SFrame.cellOf]
-  cases f.cells[l]? with
-  | none => simp
-  | some x => cases x <;> simp
 
 /-- Reference local `r` holds `v`: a reference to a cell `b` that holds a value of
 shape `k`, the target shape of `r`. Cell `b` is the cell of a target `x` of `r` in
@@ -65,6 +54,8 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
   /-- The frame, the cell state and the init state have a slot for each local. -/
   fsz : f.cells.size = i.size
   csz : c.size = i.size
+  /-- The buffers of the cells of all frames (M6 part 4). -/
+  own : OwnInv s
 
 /-- Each local with a value has a cell with a value. -/
 theorem FrameInv.val {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -500,16 +491,6 @@ theorem cells_set (xs : Array (Option Addr)) (l j : LocalId) (x : Option Addr)
     (hl : l < xs.size) :
     (xs.set! l x)[j]? = if l = j then some x else xs[j]? := by
   simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hl, ↓reduceIte]
-
-theorem getD_push_false (xs : Array Bool) (n : Nat) :
-    (xs.push false).getD n false = xs.getD n false := by
-  simp only [Array.getD]
-  by_cases h : n < xs.size
-  · simp [h, Nat.lt_succ_of_lt h, Array.getElem_push_lt h]
-  · by_cases h2 : n = xs.size
-    · subst h2; simp
-    · have : ¬ n < xs.size + 1 := by omega
-      simp [h, this]
 
 theorem has_kill (u : Cells) (l j : LocalId) (hl : l < u.size) :
     (u.run [.kill l]).has j = if l = j then false else u.has j := by

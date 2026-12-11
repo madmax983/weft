@@ -596,4 +596,46 @@ theorem bufsL_tree : ∀ (h : Array (Option Val)) (k : VTy) (xs : List Val) (bs 
   termination_by _ k xs => (sizeOf k, xs.length + 1)
 end
 
+/-! ## The owned buffers of the cells -/
+
+/-- The cell of local `l` of a stack frame, if it is a code frame. -/
+def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
+  | .code f, l => f.cells[l]?.join
+  | _, _ => none
+
+theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
+    (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
+  simp only [SFrame.cellOf]
+  cases f.cells[l]? with
+  | none => simp
+  | some x => cases x <;> simp
+
+/-- The depth to which the buffers of the value of a cell are counted. -/
+def treeDepth : Nat := flatDepth + 1
+
+/-- Address `a` is the cell of a local of a frame of `s`. -/
+def IsCell (s : State) (a : Addr) : Prop :=
+  ∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a
+
+/-- The buffers of the value at address `a` (none if it has no value, or if its
+value is not a tree). -/
+def bufsAt (h : Array (Option Val)) (a : Addr) : List Addr :=
+  match h[a]? with
+  | some (some v) => (treeBufs h treeDepth v).getD []
+  | _ => []
+
+/-- The ownership invariant of the buffers. -/
+structure OwnInv (s : State) : Prop where
+  /-- The value of each cell is a tree: its buffers are known. -/
+  tree : ∀ a, IsCell s a → ∀ v, s.heap[a]? = some (some v) →
+    (treeBufs s.heap treeDepth v).isSome = true
+  nodup : ∀ a, IsCell s a → (bufsAt s.heap a).Nodup
+  disj : ∀ a a', IsCell s a → IsCell s a' → a ≠ a' → ∀ b ∈ bufsAt s.heap a, b ∉ bufsAt s.heap a'
+  out : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →
+    ¬ IsCell s b ∧ b < s.heap.size ∧ s.kept.getD b false = false
+
+theorem bufsAt_some {h : Array (Option Val)} {a : Addr} {v : Val} {bs : List Addr}
+    (hv : h[a]? = some (some v)) (hb : treeBufs h treeDepth v = some bs) : bufsAt h a = bs := by
+  simp only [bufsAt, hv, hb, Option.getD_some]
+
 end Weft.Safety
