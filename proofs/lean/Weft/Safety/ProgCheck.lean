@@ -142,6 +142,23 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
           argsTypedB_sound tys bd cb os ls _ _ h⟩
       · cases h
 
+/-- The check of a call of the native function `Vec.new` (M6 part 4): no arguments,
+and the result goes to a whole `Vec` local. -/
+def newB (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (d : FnDecl) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && args.isEmpty && d.intrinsic.isNone &&
+    (env.externs.find? (·.f == fn)).isNone && d.name == "Vec.new" &&
+    (vecOf tys bd dest.local).isSome
+
+theorem newB_sound {env : Env} {tys : Tys} {bd : Body} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : newB env tys bd fn d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : NewCall env tys bd fn args dest n := by
+  simp only [newB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq, Array.isEmpty_iff] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, ha⟩, hi⟩, hx⟩, hnm⟩, ⟨e, he⟩⟩ := h
+  exact ⟨d, nn, e, hn, hp, ha, hd, hdb, hi, hx, hnm, he⟩
+
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
 kind of the result. -/
@@ -158,7 +175,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
               | some kr => kindOf tys bd dest.local == some kr
               | none => false)
         | none => false
-      | none => false
+      | none => newB env tys bd fn d args dest n
     | none => false
   | _ => true
 
@@ -166,10 +183,11 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
     (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs)
     (n u : Option BlockId)
     (h : callB env tys bs bd i (.Call (.Fn fn ty) args dest caps n u) = true) :
-    ∃ d cb_id cb nn kr, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    (∃ d cb_id cb nn kr, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
       d.body = some cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
       ArgsTyped tys bd cb [] i args.toList cb.params.toList ∧
-      kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr := by
+      kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr) ∨
+    NewCall env tys bd fn args dest n := by
   simp only [callB] at h
   split at h
   · rename_i d hd
@@ -182,11 +200,12 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
           simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem, beq_iff_eq,
             Option.isSome_iff_exists] at h
           obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩ := h
-          exact ⟨d, cb_id, cb, nn, kr, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
+          exact Or.inl ⟨d, cb_id, cb, nn, kr, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
             argsTypedB_sound tys bd cb _ _ _ _ ha, hkr, hd'⟩
         · simp at h
       · simp at h
-    · simp at h
+    · rename_i hdb
+      exact Or.inr (newB_sound h hd hdb)
   · simp at h
 
 /-- The check of body `b` in the set of bodies `bs`. -/

@@ -138,3 +138,7 @@ Weft.Safety.own_dropCell
 Weft.Safety.run_dead_drop
 Weft.Safety.run_endFrame
 Weft.Safety.foot_drop
+Weft.Safety.own_store_drop
+Weft.Safety.deliver_drop
+Weft.Safety.new_step
+Weft.Safety.newB_sound

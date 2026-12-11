@@ -6,6 +6,7 @@ The cells of two frames are not the same. A step keeps this invariant
 to a waiting frame.
 -/
 import Weft.Safety.Entry
+import Weft.Safety.Native
 
 namespace Weft.Safety
 
@@ -14,6 +15,14 @@ open Weft.Sem Weft.IR
 /-- Two stack frames have no cell in common. -/
 def Disj (x y : SFrame) : Prop :=
   ∀ (l₁ l₂ : LocalId) (a : Addr), x.cellOf l₁ = some a → y.cellOf l₂ = some a → False
+
+/-- A call of the native function `Vec.new` whose result goes to a whole `Vec` local
+(M6 part 4). -/
+def NewCall (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Prop :=
+  ∃ d nn e, n = some nn ∧ dest.proj = #[] ∧ args = #[] ∧ env.prog.fns[fn]? = some d ∧
+    d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
+    d.name = "Vec.new" ∧ vecOf tys bd dest.local = some e
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
@@ -26,11 +35,12 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
     ∀ fn ty args dest caps n u, blk.term.kind = .Call (.Fn fn ty) args dest caps n u →
-    ∃ d cb_id cb nn kr, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    (∃ d cb_id cb nn kr, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
       d.body = some cb_id ∧ B cb_id ∧ EntryOk env cb_id cb ∧
       ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
         cb.params.toList ∧
-      kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr
+      kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr) ∨
+    NewCall env tys bd fn args dest n
 
 /-- Frame `g` (with the frames `fs` below it) waits at a call of the fragment for
 the result of body `b`. -/
@@ -179,21 +189,21 @@ theorem calm_callState (b : BodyId) (cb : Body) (f : Frame) (dest : Place)
     Calm s (callState b cb f dest next vs s) :=
   (calm_argCells cb vs _ : Calm _ _).trans (calm_withTop s _)
 
-/-- A step of the top frame inside its body keeps the stack invariant. -/
-theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f : Frame)
+/-- A step of the top frame that keeps it in its body, with the cells of the frame
+and their buffers as its footprint, keeps the stack invariant. -/
+theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (s : State) (f : Frame)
     (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
     (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
     (hch : f.chain = false) (hc : Chain env tys B ann s f.body ws)
     (hd : List.Pairwise Disj s.frames)
-    (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
-      blk.term.kind.leaves = false) :
+    (hstep : Safe (step env) s fun _ s' =>
+      (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
+        g.body = f.body ∧ g.chain = f.chain) ∧
+      Foot f (fun b => ∃ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) ∧
+        b ∈ bufsAt s.heap a) s s') :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
-  have hfrag := (frag_unique hP f.body bd hB hb).1
-  -- The step may change the buffers of the cells of `f`: no cell of a frame below.
-  refine safe_mono _ s _ _ (step_at
-    (O := fun b => ∃ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) ∧ b ∈ bufsAt s.heap a)
-    env tys bd _ _ s f hfrag hat hnr fun l a h b hb => ⟨l, a, h, hb⟩) ?_
+  refine safe_mono _ s _ _ hstep ?_
   rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc⟩, hft⟩
   refine ⟨?_, hft.2.2.2⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
@@ -223,6 +233,21 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hnew l₁ a ((cellOf_code g l₁ a).mp h₁) with ⟨l', hl'⟩ | hge
     · exact hdis w hw l' l₂ a ((cellOf_code f l' a).mpr hl') h₂
     · exact absurd (hlt w hw l₂ a h₂) (Nat.not_lt.mpr hge)
+
+/-- A step of the top frame inside its body keeps the stack invariant. -/
+theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f : Frame)
+    (ws : List SFrame) (bd : Body) (hfr : s.frames = .code f :: ws) (hB : B f.body)
+    (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
+    (hch : f.chain = false) (hc : Chain env tys B ann s f.body ws)
+    (hd : List.Pairwise Disj s.frames)
+    (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
+      blk.term.kind.leaves = false) :
+    Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' :=
+  -- The step may change the buffers of the cells of `f`: no cell of a frame below.
+  stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd
+    (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hnr
+      fun l a h _ hb => ⟨l, a, h, hb⟩)
 
 /-- The state of a frame of the fragment at the entry of its body. -/
 theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : State)
@@ -258,10 +283,42 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps n u) :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   have htys := hat.tyEq
+  have hat1 := hat
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
-  obtain ⟨d, cb_id, cb, nn, kr, rfl, hproj, hd', hdb, hBc, he, hty, -, -⟩ :=
+  obtain ⟨d, cb_id, cb, nn, kr, rfl, hproj, hd', hdb, hBc, he, hty, -, -⟩ |
+      ⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
+  rotate_left
+  · -- A call of `Vec.new`: one step of the frame.
+    obtain ⟨l, pj⟩ := dest
+    simp only at hproj
+    subst hproj hargs
+    have hfrag := (frag_unique hP f.body bd hB hb).1
+    have hlt' : f.block < bd.blocks.size := lt_of_getElem? hblk
+    have hbe : bd.blocks[f.block] = blk := by
+      rw [Array.getElem?_eq_getElem hlt'] at hblk; exact Option.some.inj hblk
+    have hug : UsesOnly blk.term.kind.useOps := by
+      rw [hk]
+      exact usesOnly_append (usesOnly_append (fun _ h => by cases h) (usesOnly_flatMap _))
+        (usesOnly_place _)
+    obtain ⟨-, hops, -, -⟩ := (hbe ▸ hfrag.cells.2.2 f.block hlt') c0 hc0
+    rw [Body.blockOps, opsOk_append, ← stmtsOps_all] at hops
+    have hcl' : (c0.run (stmtsOps bd blk blk.stmts.size)).has l = true := by
+      simp only [Bool.and_eq_true] at hops
+      refine opsOk_uses bd _ _ hug hops.2 l ?_
+      rw [hk]; simp [TermKind.useOps, Place.useOps]
+    rw [hend] at hinv
+    obtain ⟨b, hbc⟩ := hinv.cell l hcl'
+    have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
+      rintro a ⟨w, hw, x, hx⟩
+      rw [hfr] at hw
+      rcases List.mem_cons.mp hw with rfl | hw'
+      · exact addr_lt hinv ((cellOf_code f x a).mp hx)
+      · exact chain_lt _ f.body hc w hw' x a hx
+    exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd
+      (new_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty l caps nn u hk d hd' hdb hi hx
+        hnm e he hch hlt0 b hbc fun l a h x hx => ⟨l, a, h, hx⟩)
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
   subst hproj
@@ -381,8 +438,12 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The caller.
   obtain ⟨⟨hBg, bdg, blkg, c0g, i0g, fn, ty, args, l, caps, n, u, d, hbg, hblkg, hc0g, hi0g,
     hclg, hendg, hkg, hpg, hchg, hdg, hdbg, hinvg⟩, hcr⟩ := hc
-  obtain ⟨d', cb_id, cb, nn, kr, hnn, -, hd'', hdb', -, he, hty, hkcb, hkl⟩ :=
+  obtain ⟨d', cb_id, cb, nn, kr, hnn, -, hd'', hdb', -, he, hty, hkcb, hkl⟩ |
+      ⟨d', -, -, -, -, -, hd'', hdb', -⟩ :=
     hP.call g.body bdg hBg hbg g.block blkg c0g i0g hblkg hc0g hi0g fn ty args _ caps _ u hkg
+  rotate_left
+  · -- The caller waits for a body: it is not at a call of `Vec.new`.
+    rw [hdg] at hd''; cases hd''; rw [hdbg] at hdb'; cases hdb'
   rw [hdg] at hd''; cases hd''
   rw [hdbg] at hdb'; cases hdb'
   rw [he.body] at hb; cases hb

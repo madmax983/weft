@@ -130,7 +130,8 @@ def refCopyOk (tys : Tys) (bd : Body) (i : Cells) : Operand → Bool
 arguments, whose result goes to a whole scalar local, and that returns to a block. -/
 def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Call (.Fn _ _) args dest _ (some _) _ =>
-    dest.proj.isEmpty && (kindOf tys bd dest.local).isSome &&
+    dest.proj.isEmpty &&
+      ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
       args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o)
   | _ => false
 
