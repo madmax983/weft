@@ -206,7 +206,11 @@ fn run_weft(
 
 /// Runs the test with scheduler seed `seed`.
 pub fn run(root: &Path, seed: u64, verbose: bool) -> Result<()> {
-    let tools = Tools::build(root)?;
+    run_with(root, &Tools::build(root)?, seed, verbose)
+}
+
+/// [`run`] with built tools.
+pub fn run_with(root: &Path, tools: &Tools, seed: u64, verbose: bool) -> Result<()> {
     let tmp = fs::temp_dir()?;
     let json = tmp.path().join("p.json");
     let seed = seed.to_string();
@@ -249,7 +253,7 @@ pub fn run(root: &Path, seed: u64, verbose: bool) -> Result<()> {
         if ub {
             c.ub_rejected += 1;
         }
-        let (rust_out, rust_err, code) = run_weft(&tools, root, &f, &seed, checked)?;
+        let (rust_out, rust_err, code) = run_weft(tools, root, &f, &seed, checked)?;
         if text::has_line_starting(&rust_err, "error: not run:") {
             *c.why.entry(NOT_RUN.to_owned()).or_default() += 1;
             continue;
@@ -355,5 +359,54 @@ mod tests {
         assert!(c.passed());
         c.ubs = 1;
         assert!(!c.passed());
+    }
+
+    #[cfg(unix)]
+    mod fake {
+        use super::super::*;
+        use crate::testkit::{fakes, tree};
+
+        const GOOD: [(&str, &str); 6] = [
+            ("tests/programs/same.wf", "fn main\n// RUST: hi\n// LEAN: hi\n"),
+            ("tests/programs/out.wf", "fn main\n// STATUS: unsupported spawn\n"),
+            ("tests/programs/notrun.wf", "fn main\n// NOTRUN\n"),
+            ("tests/programs/nomain.wf", "x\n"),
+            (
+                "tests/programs/ub.wf",
+                "fn main\nBAD\n// STATUS: ub dangling\n// LEAN: x\n// RUST: x\n// RUST: more\n// EXIT: 1\n",
+            ),
+            ("examples/p/src/main.wf", "fn main\n"),
+        ];
+
+        #[test]
+        fn the_same_runs_pass() -> Result<()> {
+            let f = fakes()?;
+            let mut files = GOOD.to_vec();
+            files.push(("examples/p/weft.toml", ""));
+            let root = tree(&files)?;
+            run_with(root.path(), &f.tools, 3, true)?;
+            run_with(root.path(), &f.tools, 0, false)
+        }
+
+        #[test]
+        fn a_difference_or_ub_fails() -> Result<()> {
+            let f = fakes()?;
+            for extra in [
+                (
+                    "tests/programs/diff.wf",
+                    "fn main\n// RUST: a\n// LEAN: b\n",
+                ),
+                ("tests/programs/ub2.wf", "fn main\n// STATUS: ub x\n"),
+            ] {
+                let mut files = GOOD.to_vec();
+                files.push(extra);
+                let root = tree(&files)?;
+                let err = run_with(root.path(), &f.tools, 0, false)
+                    .err()
+                    .context("no error")?;
+                assert!(err.to_string().starts_with("diff-run: "), "{err}");
+            }
+            Ok(())
+        }
     }
 }

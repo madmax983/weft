@@ -11,6 +11,8 @@ mod lean;
 mod mutations;
 mod rust;
 mod syntax;
+#[cfg(all(test, unix))]
+mod testkit;
 mod text;
 mod verus;
 
@@ -261,5 +263,53 @@ mod tests {
         };
         let line = abs.tool(Path::new("/repo")).lib("x", &[]).to_string();
         assert!(line.starts_with("/v/source/"), "{line}");
+    }
+
+    #[test]
+    fn each_task_parses() {
+        let lines: [&[&str]; 22] = [
+            &["ci", "rust"],
+            &["ci", "verus", "--verus-dir", "v"],
+            &["fmt"],
+            &["clippy"],
+            &["test"],
+            &["doc"],
+            &["agreement"],
+            &["scale"],
+            &["coverage"],
+            &["verus-build", "--dir", "v"],
+            &[
+                "verify",
+                "--no-lean",
+                "--verus-dir",
+                "v",
+                "--",
+                "--rlimit=2",
+            ],
+            &["verify-crate", "link"],
+            &["check-copies"],
+            &["verus-mutations", "effects", "call", "--verus-dir", "v"],
+            &["install-elan"],
+            &["lean-syntax"],
+            &["lean-verify", "--dir", "d"],
+            &["lean-mutations", "m0a"],
+            &["ir-corpus", "--why"],
+            &["spec-agree"],
+            &["facts-of"],
+            &["diff-run", "--seed", "7", "-v"],
+        ];
+        for line in lines {
+            let args = std::iter::once("xtask").chain(line.iter().copied());
+            assert!(Cli::try_parse_from(args).is_ok(), "{line:?}");
+        }
+        assert!(Cli::try_parse_from(["xtask", "ci", "nope"]).is_err());
+        assert!(Cli::try_parse_from(["xtask", "verify-crate", "lean"]).is_err());
+    }
+
+    #[test]
+    fn a_task_runs_in_the_workspace() -> Result<()> {
+        // `check-copies` and `lean-syntax` need no tool.
+        run(Task::CheckCopies)?;
+        run(Task::LeanSyntax)
     }
 }
