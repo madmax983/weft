@@ -382,6 +382,27 @@ theorem bufsAt_alloc {s : State} {v : Val} {a : Addr} (h : OwnInv s) (hv : Flat 
         show (s.heap.push (some v)).size ≤ a; rw [Array.size_push]; exact hge'
       simp [bufsAt, Array.getElem?_eq_none this]
 
+/-- An allocation keeps the buffers of a cell below the heap size. -/
+theorem bufsAt_alloc_lt {s : State} {v : Val} {a : Addr} (h : OwnInv s)
+    (hlt0 : a < s.heap.size)
+    (ha : IsCell s a) : bufsAt (allocState s v).heap a = bufsAt s.heap a := by
+  have hget : ∀ b, b < s.heap.size → (allocState s v).heap[b]? = s.heap[b]? := by
+    intro b hb; simp [allocState, Array.getElem?_push, Nat.ne_of_lt hb]
+  rcases Nat.lt_or_ge a s.heap.size with hlt | hge
+  · cases hv' : s.heap[a]? with
+    | none => simp only [bufsAt, hget a hlt, hv']
+    | some o =>
+      cases o with
+      | none => simp only [bufsAt, hget a hlt, hv']
+      | some w =>
+        obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha w hv')
+        have hb0 := bufsAt_some hv' hbs
+        rw [hb0]
+        refine bufsAt_some (by rw [hget a hlt]; exact hv') ?_
+        exact treeBufs_congr _ _ _ _ _ hbs fun b hb =>
+          hget b (h.out a b ha (hb0 ▸ hb)).2.1
+  · exact absurd hlt0 (Nat.not_lt.mpr hge)
+
 /-- `Live l`: an allocation of a cell with no value that the top frame takes as the
 cell of `l` keeps the invariant. -/
 theorem own_live {s : State} {f : Frame} {l : LocalId} (h : OwnInv s) (ht : TopIs s f) :
