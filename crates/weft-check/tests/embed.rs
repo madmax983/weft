@@ -863,7 +863,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5190, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5209, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -966,13 +966,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2833, "only {inside} components in the fragment");
+    assert!(inside >= 2852, "only {inside} components in the fragment");
     assert!(
         islands >= 2347,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2637,
+        with_refs >= 2656,
         "only {with_refs} components with references"
     );
 }
@@ -2649,4 +2649,96 @@ fn main() {}
         bad.nodes[i].instr = EmbedInstr::Nop;
         assert!(!embed_errors(&bad).is_empty(), "copy {i} set to Nop");
     }
+}
+
+/// A change of a part above a reference into another part: a split side
+/// and an inline field. The groups of the facts give a side of a split the
+/// wildcard group above its collection, and an inline field the group of
+/// its parent. Then a change through one side kills the other side
+/// (`03_modes` `heal_all`), and `world.events.push` kills `e` in
+/// `world.entities[]` (`01_places` `tick`). With fine labels, a side is the
+/// group of the elements, and an inline field is a group below its parent:
+/// the mirrors hold. Two places at or below one unknown place (`WILD`)
+/// stay out (`197_fn_values_across_ops` `clear_picked`): independent
+/// wildcard groups cannot state that one is a field of the other.
+#[test]
+fn split_sides_and_inline_fields_have_groups_of_their_own() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/programs")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let body = |src: &str, name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let places = read("01_places.wf");
+    let modes = read("03_modes.wf");
+    let picked = read("197_fn_values_across_ops.wf");
+    // The guard: two places below one unknown place stay out.
+    assert_eq!(
+        body(&picked, "clear_picked").err(),
+        Some("a change of a part above a reference into another part")
+    );
+    let get = |src: &str, name: &str| {
+        let m = body(src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        m
+    };
+    let fails = |m: &EmbedBody| !embed_errors(m).is_empty() || !accepts(m);
+    // `tick`: the mutable argument of `world.events.push` has a group of
+    // its own below the root. With the group of the root, it kills `e`.
+    let m = get(&places, "tick");
+    let field = (0..m.nodes.len())
+        .find_map(|i| match &m.nodes[i].instr {
+            EmbedInstr::Call { args } => args
+                .iter()
+                .find(|a| a.1 && m.groups[a.0].iter().all(|g| !g.wild && g.path.len() == 1))
+                .map(|a| a.0),
+            _ => None,
+        })
+        .expect("a change through a reference to an inline field");
+    let mut bad = get(&places, "tick");
+    for g in &mut bad.groups[field] {
+        g.path.clear();
+    }
+    assert!(fails(&bad), "an inline field in the group of its parent");
+    // `heal_all`: the two sides of the split have the group of the
+    // elements. As wildcard groups at the root, a change through one side
+    // kills the other.
+    let m = get(&modes, "heal_all");
+    let sides: Vec<usize> = (0..m.groups.len())
+        .filter(|&v| {
+            m.clos[v].is_none()
+                && m.groups[v].len() == 1
+                && !m.groups[v][0].wild
+                && !m.groups[v][0].path.is_empty()
+        })
+        .collect();
+    assert!(sides.len() >= 2, "the two sides: {:?}", m.groups);
+    let mut bad = get(&modes, "heal_all");
+    for &v in &sides {
+        for g in &mut bad.groups[v] {
+            g.path.clear();
+            g.wild = true;
+        }
+    }
+    assert!(
+        fails(&bad),
+        "sides of a split as wildcard groups at the root"
+    );
 }

@@ -14301,6 +14301,51 @@ that the body reads later. They need a more exact B1:
   `111_late_capture` `late_uniq`: a change of one place of a reference
   with more places.
 
+### Split sides and inline fields as built (track P)
+
+The bucket "a change of a part above a reference into another part" had 11
+bodies in the soundness gap, with the two gap bodies of programs with no error:
+`01_places` `tick` and `03_modes` `heal_all`. The trace of each refusal shows
+three cases:
+
+- a side of a split (`Seg`) is a wildcard group at the path above its
+  collection, so a change through one side kills the other side and the other
+  references at the same side (`heal_all`, `143_arg_roots`, `71_closure_modes`,
+  `74_uniq_flow`, `87_stored_refs` `slice_through_generic`);
+- an inline field adds no label, so `world.events.push` changes the group of
+  `world` and kills `e` in `world.entities[]` (`tick`);
+- two places at or below one unknown place (`WILD`), such as `rs..` and a field
+  of it (`87_stored_refs` `grow`, `197_fn_values_across_ops` `clear_picked`).
+
+The first two cases are a choice of the labels in the glue, not a rule of B1. B1
+kills the strict child groups of a changed group. A side of a split names some
+elements of its collection, and B1 gives all the elements of a collection one
+group: so the side is the group of the elements, as `&v[i]` is. An inline field
+is memory of its parent, but a change of one field does not move the memory
+behind another field: so the field can be a group of its own below its parent.
+A change of the parent still kills it.
+
+The glue builds these groups (fine labels, `group_path`) only for a body that the
+groups of the facts put out with this reason, and uses the mirror only if
+`embed_errors` and `accepts` hold for it. So no body that was out becomes a
+disagreement. `ir_refine::refines` still compares the mirror with the facts, so
+L2-IR and L2-glue apply with no new theorem. No model or verified code changes.
+
+The third case needs B1 to relate two wildcard groups (one place is a field of
+the other, both below one unknown place). Two independent wildcard groups
+cannot state it. It stays out (3 bodies in the gap).
+
+Test: `split_sides_and_inline_fields_have_groups_of_their_own`
+(`crates/weft-check/tests/embed.rs`). `tick` and `heal_all` are in.
+`clear_picked` stays out with the reason (the guard). The mutations (the inline
+field in the group of its parent; the sides as wildcard groups at the root) make
+the check fail.
+
+Coverage (on main 1b4ecde): borrowing 4817 to 4836 bodies, both certificates
+4576 to 4590, functions 2236 to 2250, soundness gap 136 to 128 (no gap body is
+left in a program with no error); embed 2852 of 3067 components and 5209 of 5406
+bodies.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

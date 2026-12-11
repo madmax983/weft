@@ -146,6 +146,13 @@
 //! (`coarse`). The body is in only when `embed_errors` and `accepts` hold
 //! with it, else it is out with the reason of the change.
 //!
+//! Split sides and inline fields (`docs/plan/core-ir.md` 6, "Split sides
+//! and inline fields as built"): for a body that is out with a change of a
+//! part above a reference, the mirror with fine labels gives a side of a
+//! split the group of the elements of its collection, and an inline field
+//! a group of its own (`group_path`). The body is in if `embed_errors` and
+//! `accepts` hold for that mirror.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -175,8 +182,12 @@ pub type Out = &'static str;
 /// the segment of the place from the start of the parent group to that step:
 /// the inline steps (fields, stable elements, variant payloads) and the step
 /// itself. Each kind of segment gets one label in the component.
+///
+/// With `fine` (the second field), a side of a split is the group of the
+/// elements of its collection, and an inline field is a group of its own
+/// ([`group_path`]).
 #[derive(Default)]
-struct Labels(BTreeMap<Vec<Step>, u32>);
+struct Labels(BTreeMap<Vec<Step>, u32>, bool);
 
 impl Labels {
     /// The label of segment `seg`.
@@ -208,7 +219,16 @@ const fn into_kid(s: &Step) -> bool {
 /// wildcard place ([`from_source`]). A side of a split names some of the
 /// elements below its parent, so it is a wildcard step too: the mirror
 /// takes the two sides of a split as places that overlap (more kills than
-/// the checker; a body where this changes the verdict is out). A one-place
+/// the checker; a body where this changes the verdict is out).
+///
+/// With fine labels ([`Labels`]), a side of a split is the group of the
+/// elements of its collection (the step of an element), and an inline
+/// field is a group of its own below its parent. A change through one
+/// side then does not kill the other side, and a change of one field does
+/// not kill a reference below another field. [`mirrors`] uses these
+/// groups only for a body that the other groups put out with a change of
+/// a part above a reference, and only if the check of the embedding and
+/// `accepts` hold. A one-place
 /// wildcard step (the place of one reference, such as the result of one
 /// call) is not in the fragment: the checker compares the places inside one
 /// one-place wildcard place by their steps (`same_one`).
@@ -225,6 +245,19 @@ fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<PathOf, Out> {
         if is_one_step(s) {
             return Err("a place that is not a group path");
         }
+        // With fine labels, a side of a split is the group of the elements
+        // of its collection: it names some elements, and B1 gives all the
+        // elements of a collection one group. So the step is the step of
+        // an element.
+        if labels.1 && matches!(s.kind, StepKind::Seg { .. }) {
+            seg.push(Step {
+                kind: StepKind::Elem,
+                unstable: s.unstable,
+            });
+            full.push(labels.of(&seg)?);
+            seg.clear();
+            continue;
+        }
         // A side of a split names some of the elements above it: a place
         // at or below its parent. So it is a wildcard step too.
         if is_wild_step(s) || matches!(s.kind, StepKind::Seg { .. }) {
@@ -235,7 +268,10 @@ fn group_path(labels: &mut Labels, steps: &[Step]) -> Result<PathOf, Out> {
             continue;
         }
         seg.push(*s);
-        if into_kid(s) {
+        // With fine labels, an inline field is a group of its own below its
+        // parent: a change of one field does not change the other fields.
+        let fine_field = labels.1 && matches!(s.kind, StepKind::Field { .. }) && inline;
+        if into_kid(s) || fine_field {
             full.push(labels.of(&seg)?);
             seg.clear();
         } else if !inline {
@@ -283,6 +319,7 @@ type PlaceGroup = (PlaceId, usize, Vec<u32>, bool, Vec<u32>);
 /// (`mutates_at`), with the same labels.
 fn groups(
     f: &FnFacts,
+    fine: bool,
 ) -> (
     BTreeMap<VarId, Result<Groups, Out>>,
     PlaceGroups,
@@ -295,7 +332,7 @@ fn groups(
             e.push(p);
         }
     }
-    let mut labels = Labels::default();
+    let mut labels = Labels(BTreeMap::new(), fine);
     let vars = places
         .into_iter()
         .map(|(v, ps)| (v, group(f, &mut labels, &ps)))
@@ -1579,7 +1616,10 @@ pub fn mirrors(
         succs,
         has_pred,
     } = islands(c)?;
-    let (gs, changed, full) = groups(f);
+    let (gs, changed, full) = groups(f, false);
+    // The groups with fine labels ([`Labels`]), for a body that the groups
+    // of the facts put out with a change of a part above a reference.
+    let mut fine = None;
     let locals = locals_of(c);
     let fact_homes = homes_of(c, &locals);
     let mut out = Vec::with_capacity(entries.len());
@@ -1597,6 +1637,28 @@ pub fn mirrors(
                 &nodes,
                 &succs,
             )
+        };
+        // A side of a split is a wildcard group above its collection, so a
+        // change through it kills the other side. With fine labels it is
+        // the group of the elements. That mirror is used only if the check
+        // of the embedding and `accepts` hold for it.
+        let mirror = match mirror {
+            Err(why) if why == COARSE_PART_ABOVE => {
+                let (fgs, fchanged, ffull) = fine.get_or_insert_with(|| groups(f, true));
+                match one_body(
+                    p,
+                    c,
+                    gen,
+                    (fgs, &locals, fchanged, ffull),
+                    (b, i == 0),
+                    &nodes,
+                    &succs,
+                ) {
+                    Ok(x) if embed_errors(&x.0).is_empty() && accepts(&x.0) => Ok(x),
+                    _ => Err(why),
+                }
+            }
+            other => other,
         };
         let (mirror, vars, landings, homes, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
