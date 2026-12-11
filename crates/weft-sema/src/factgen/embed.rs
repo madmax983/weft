@@ -138,6 +138,14 @@
 //! - an element that is inline in its buffer (an element of a slice) has
 //!   no step in the facts, so it adds no label (`steps_fit`).
 //!
+//! Changes that B1 states with more invalidations than the checker
+//! (`docs/plan/core-ir.md` 6, "Changes that B1 states with more
+//! invalidations as built"): a change of only some places of a reference
+//! with more places, a change of a part above a reference into another
+//! part, and a capture with more places. The mirror has the larger change
+//! (`coarse`). The body is in only when `embed_errors` and `accepts` hold
+//! with it, else it is out with the reason of the change.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -528,6 +536,20 @@ fn place_depth(f: &FnFacts, p: PlaceId) -> usize {
     }
     n
 }
+
+/// A call changes only some places of a reference with more places, and
+/// B1m changes each of them: the checker does not invalidate each variable
+/// below the other places.
+const COARSE_MORE_PLACES: &str = "a change of one place of a reference with more places";
+
+/// A change through a reference at an inline part whose group is above the
+/// group of a reference into another part: B1 changes the whole group, so
+/// it invalidates more than the checker, which compares the places.
+const COARSE_PART_ABOVE: &str = "a change of a part above a reference into another part";
+
+/// A closure value that captures a reference with more places: B1m
+/// changes each place of the captured reference at a run.
+const COARSE_CAPTURE: &str = "a closure value that captures a reference with more places";
 
 /// True if place `a` is a strict prefix of place `b`.
 fn strictly_above(f: &FnFacts, a: PlaceId, b: PlaceId) -> bool {
@@ -2460,6 +2482,10 @@ fn one_body(
     // The new references of the calls that change a local in place: the
     // node of the call, the borrow and its group.
     let mut temps: Vec<(usize, EmbedInstr, EmbedGroup)> = Vec::new();
+    // A change that B1 states with more invalidations than the checker
+    // (`Coarse`): the first such reason. The mirror then must hold with the
+    // larger change, else the body is out with this reason.
+    let mut coarse: Option<&'static str> = None;
     // The new references of chains of children (they are in `temps` too).
     let mut chains = 0usize;
     // The nodes that borrow through an `Rc` handle, each with the root of
@@ -2763,7 +2789,7 @@ fn one_body(
                             })
                     });
                     if missed {
-                        return Err("a change of one place of a reference with more places");
+                        coarse.get_or_insert(COARSE_MORE_PLACES);
                     }
                 }
                 args.push((i, changed > 0));
@@ -2794,7 +2820,7 @@ fn one_body(
                         })
                     })
                 {
-                    return Err("a change of a part above a reference into another part");
+                    coarse.get_or_insert(COARSE_PART_ABOVE);
                 }
             }
             // A change of a place that no used reference names, above the
@@ -3107,7 +3133,7 @@ fn one_body(
         if k.iter()
             .any(|&(i, _)| group_of(i).is_some_and(|g| g.len() > 1))
         {
-            return Err("a closure value that captures a reference with more places");
+            coarse.get_or_insert(COARSE_CAPTURE);
         }
     }
     let mut groups: Vec<Vec<EmbedGroup>> = gs.into_values().map(|(_, g)| g).collect();
@@ -3230,6 +3256,15 @@ fn one_body(
         return Err(
             "a join of versions of a part that the copy of the bound version does not state",
         );
+    }
+    // A change that B1 states with more invalidations than the checker
+    // (`coarse`): the mirror must hold with the larger change. Then the
+    // proof holds for the facts too (`ir_refine::refines` compares the
+    // invalidations). Else the body is out with the reason of the change.
+    if let Some(why) = coarse {
+        if !embed_errors(&m).is_empty() || !accepts(&m) {
+            return Err(why);
+        }
     }
     if !joined.is_empty() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err("a join of versions of a local that the checker facts of the joined variable do not accept");
