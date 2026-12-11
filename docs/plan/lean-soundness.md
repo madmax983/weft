@@ -359,6 +359,46 @@ reference arguments so far (`prot`) are not moved by a later argument (`Pres`,
 Counts: 303 bodies in the scalar fragment, 232 in the program fragment (32 with a
 call).
 
+### 4.4d M6 design, part 4: `Vec` values and their buffers
+
+The corpus uses `Vec` in most bodies that are still out of the fragment: 93 bodies
+stop at a call that gives a `Vec`, and most refused references point to a struct with
+a `Vec` field. A `Vec` value is `.vec a`: the address of a heap buffer that holds
+`.list xs`. The buffer is not the cell of a local. So part 4 adds owned buffers to
+the invariant.
+
+- **The shape.** `VTy.vec k`. `ValOk (.vec k) v` says only that `v` is `.vec a`. It
+  does not read the heap, so each lemma on `ValOk` keeps its form.
+- **The buffers of a value.** `bufs h k v : Option (List Addr)` gives the buffers that
+  value `v` of shape `k` owns in heap `h`: for a `Vec`, its buffer `a`, which holds
+  `.list xs` with each element of shape `k`, and then the buffers of the elements. It
+  is `none` if a buffer is missing. The recursion is on `k`, so it ends.
+- **Tree values.** A cell holds a value that `dropVal` can run on with no fault: data,
+  or a `Vec` and the data in it (`Tree`, in place of `Flat`). `dropVal` on a tree frees
+  each buffer of `bufs` and changes no other cell.
+- **The buffers of a frame.** `FrameInv` gets a field: the buffers of the values of the
+  locals with a value (`frameBufs`) have no repeats, are in the heap, are not kept and
+  are not a cell of a frame. `StackInv` gets the rule that the buffers of two frames
+  are different.
+- **The footprint.** `Foot f B s s'` takes the buffers `B` of frame `f` before the step:
+  a cell that is not a cell of `f` and not in `B` keeps its value (`Keeps`). A step can
+  free a buffer of `B` (a drop) or change it (a push), and can make new buffers.
+- **The statements.** A move of a whole `Vec` local moves the ownership: the buffers
+  stay the same set. `Drop x` of a whole local frees its buffers (`dropVal`). A copy of
+  a `Vec` is not in the fragment (a `Vec` is not `Copy`).
+- **The natives.** A call of `Vec.new` gives a new buffer. `Vec.push(&v, x)` and
+  `Vec.len(&v)`, where `v` is a whole local of the frame, change or read the buffer of
+  `v` only. A call of a native is one step of the frame (no new frame).
+- **Calls.** A `Vec` argument moves its buffers from the caller to the callee, and a
+  `Vec` result moves them back.
+- **Not in part 4.** A write to a `Vec` through a reference parameter (`push` on a
+  `&Vec` of the caller), references to elements (`Vec.get`, `v[i]`), slices, and
+  `Box` and `Rc` (stage M11).
+
+Steps: (A) the shape, `bufs` and `Tree`, with no new body in the fragment; (B) the
+invariant and the footprint with buffers; (C) `Vec.new`, `Drop` and moves; (D) `push`
+and `len`; (E) calls; (F) reads of elements.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
