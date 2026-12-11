@@ -23,6 +23,7 @@ use weft_datalog::{evaluate, EvalOptions};
 use weft_facts::{FnFacts, NodeId, VarId};
 use weft_sema::Options;
 use weft_verified::ir_embed::{accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr};
+use weft_verified::ir_held::held_ok;
 use weft_verified::ir_rc::{rc_ok, EmbedRc};
 use weft_verified::ir_refine::{ir_rest, refines, FactGraph, Refinement};
 
@@ -159,6 +160,44 @@ fn bend_a_load(m: &mut EmbedBody) -> bool {
                 };
                 return true;
             }
+        }
+    }
+    false
+}
+
+/// Puts a store into the slot of the first `Load` that passes
+/// `ir_held::held_ok` right before it: a predecessor of the load becomes a
+/// `Write` through the source of the load. The cell of the root of the
+/// source then can hold a different value at the load.
+fn store_before_a_load(m: &mut EmbedBody) -> bool {
+    let Some((n, src)) = m.nodes.iter().enumerate().find_map(|(n, d)| match d.instr {
+        EmbedInstr::Load { src, .. } => Some((n, src)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let Some(p) = m.nodes.iter().position(|d| d.succs.contains(&n)) else {
+        return false;
+    };
+    m.nodes[p].instr = EmbedInstr::Write { src };
+    true
+}
+
+/// Gives the first `Load` another held reference: a reference variable
+/// that is not its held reference, its source or its destination.
+fn swap_a_held(m: &mut EmbedBody) -> bool {
+    let nv = m.groups.len();
+    let clos = &m.clos;
+    for node in &mut m.nodes {
+        if let EmbedInstr::Load { dst, src, held } = node.instr {
+            let other = (0..nv).find(|&v| {
+                v != dst && v != src && v != held && clos.get(v).is_some_and(Option::is_none)
+            });
+            if let Some(o) = other {
+                node.instr = EmbedInstr::Load { dst, src, held: o };
+                return true;
+            }
+            return false;
         }
     }
     false
@@ -545,6 +584,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
     // the held reference (a dropped use, a held reference that does not fit).
     let (mut with_loads, mut held_uses, mut bent_loads) =
         (0usize, (0usize, 0usize), (0usize, 0usize));
+    // The held reference of each load (`ir_held::held_ok`): (bodies with a
+    // load that pass `embed_errors` and `accepts`, bodies that pass), and the mutations (a store before the load,
+    // another held reference: made, caught).
+    let (mut held_checked, mut stored, mut swapped) =
+        ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
     for path in paths {
         if std::env::var("EMBED_FILE").is_ok_and(|f| !path.ends_with(&f)) {
             continue;
@@ -681,6 +725,28 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
                         .iter()
                         .any(|d| matches!(d.instr, EmbedInstr::Load { .. })),
                 );
+                let m = again();
+                if m.nodes
+                    .iter()
+                    .any(|d| matches!(d.instr, EmbedInstr::Load { .. }))
+                    && embed_errors(&m).is_empty()
+                    && accepts(&m)
+                {
+                    held_checked.0 += 1;
+                    if held_ok(&m, &one.homes) {
+                        held_checked.1 += 1;
+                        let mut m = again();
+                        if store_before_a_load(&mut m) {
+                            stored.0 += 1;
+                            stored.1 += usize::from(!held_ok(&m, &one.homes));
+                        }
+                        let mut m = again();
+                        if swap_a_held(&mut m) {
+                            swapped.0 += 1;
+                            swapped.1 += usize::from(!held_ok(&m, &one.homes));
+                        }
+                    }
+                }
                 let mut m = again();
                 if drop_a_held_use(&mut m) {
                     held_uses.0 += 1;
@@ -763,6 +829,11 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "loads: {with_loads} bodies with a load; mutations caught: {} of {} dropped uses of the \
          held reference, {} of {} held references that do not fit",
         held_uses.1, held_uses.0, bent_loads.1, bent_loads.0
+    );
+    eprintln!(
+        "held references: {} of {} accepted bodies with a load pass `held_ok`; mutations caught: {} of {} \
+         stores before a load, {} of {} other held references",
+        held_checked.1, held_checked.0, stored.1, stored.0, swapped.1, swapped.0
     );
     for (why, n) in &reasons {
         eprintln!("  out: {n:4} {why}");
@@ -868,6 +939,18 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a held reference that does not fit that the check does not see"
     );
     assert!(with_loads >= 25, "only {with_loads} bodies with a load");
+    assert_eq!(
+        stored.0, stored.1,
+        "a store before a load that `held_ok` does not see"
+    );
+    assert_eq!(
+        swapped.0, swapped.1,
+        "another held reference that `held_ok` does not see"
+    );
+    assert!(
+        held_checked.1 + 1 >= held_checked.0 && stored.0 >= 15 && swapped.0 >= 10,
+        "too few loads that pass `held_ok`: {held_checked:?}, {stored:?}, {swapped:?}"
+    );
     assert!(
         clo_gens.0 > 10,
         "too few runs that invalidate a closure value"
@@ -1860,6 +1943,12 @@ fn the_glue_inputs_pass_their_checks_on_the_corpus() {
 
 /// The mirror of function `f` of program `src`.
 fn mirror_of(src: &str, f: &str) -> EmbedBody {
+    mirror_homes_of(src, f).0
+}
+
+/// The mirror of function `f` of program `src`, with the home of each
+/// variable (`ir_held`).
+fn mirror_homes_of(src: &str, f: &str) -> (EmbedBody, Vec<Option<usize>>) {
     let c = check_source("load.wf", src, Options::from_markers(src));
     let built = weft_sema::irbuild::build(&c.analysis);
     let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
@@ -1871,9 +1960,8 @@ fn mirror_of(src: &str, f: &str) -> EmbedBody {
     let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
     let mut ms =
         weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
-    ms.swap_remove(0)
-        .mirror
-        .expect("the body is in the fragment")
+    let one = ms.swap_remove(0);
+    (one.mirror.expect("the body is in the fragment"), one.homes)
 }
 
 /// Loads (track P): a copy through a reference (`copy (*r)[i]`,
@@ -1927,6 +2015,84 @@ fn bad(w: &World) / mut(w.entities) {
     assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
     assert!(load(&m).is_some());
     assert!(!accepts(&m));
+}
+
+/// Held references (track P, "Held references as built" in
+/// `docs/plan/core-ir.md` 6): the verified check `ir_held::held_ok` finds
+/// the held reference of each load as the value of the last store into the
+/// slot on each path to the load.
+///
+/// - `first`: the slot holds a value of the caller. The held reference is a
+///   new parameter whose home is the root of `rs`, and no node stores into
+///   that root before the load.
+/// - `through`: the held reference is the version of `o`, and `p = &o`.
+/// - `pushed`: `v.push(..)` stores the reference into the slot, and the
+///   glue gives the version of `v` from before the call as the held
+///   reference. The check refuses it: the call can store any value there.
+/// - `again`: a second store into `o` (`o = Some(..)`) before the load.
+///   Each store binds the variable of `o`, the held reference, and the
+///   check accepts it.
+///
+/// With a `Write` through the source right before the load, no mirror
+/// passes.
+#[test]
+fn the_held_reference_of_a_load_is_the_last_store() {
+    let src = "struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+
+fn first(rs: &Vec<&Entity>) -> i32 {
+    let c = rs[0]
+    c.hp
+}
+
+fn through(w: &World) {
+    let o = Some(&w.entities[0])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+
+fn pushed(w: &World) {
+    let v = Vec.new()
+    v.push(Some(&w.entities[0]))
+    let p = &v[0]
+    match p { Some(e) => print(e.hp), None => {} }
+}
+
+fn again(w: &World) {
+    let o = Some(&w.entities[0])
+    o = Some(&w.entities[1])
+    let p = &o
+    match p { Some(e) => print(e.hp), None => {} }
+}
+";
+    for f in ["first", "through", "again"] {
+        let (m, homes) = mirror_homes_of(src, f);
+        assert!(embed_errors(&m).is_empty(), "{f}: {:?}", embed_errors(&m));
+        assert!(accepts(&m), "{f}");
+        assert!(held_ok(&m, &homes), "{f}: {m:?} {homes:?}");
+        let mut bad = mirror_of(src, f);
+        assert!(store_before_a_load(&mut bad));
+        assert!(!held_ok(&bad, &homes), "{f}: a store before the load");
+    }
+    let (m, homes) = mirror_homes_of(src, "pushed");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(!held_ok(&m, &homes), "{m:?} {homes:?}");
+    // In `again`, each store into `o` binds the held reference.
+    let (m, _) = mirror_homes_of(src, "again");
+    let held = m
+        .nodes
+        .iter()
+        .find_map(|d| match d.instr {
+            EmbedInstr::Load { held, .. } => Some(held),
+            _ => None,
+        })
+        .expect("a load");
+    let stores = m
+        .nodes
+        .iter()
+        .filter(|d| matches!(d.instr, EmbedInstr::Copy { dst, .. } if dst == held))
+        .count();
+    assert_eq!(stores, 2, "{m:?}");
 }
 
 /// Loops over the elements of a buffer (`docs/plan/core-ir.md` 6, "Loops
