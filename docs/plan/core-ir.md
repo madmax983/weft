@@ -14190,6 +14190,60 @@ the two; the conversion of a name to its bytes (`str::as_bytes`, with the vstd s
 checks of W0705 do not go through the mirror of `rows_link` (they decide the Datalog
 relation directly).
 
+The sorted indexes as built (track P, 2026-12-08, review of PR #272). The indexes by
+hash had a worst case that a program can make: keys with equal hashes go into one
+bucket, and a look-up reads all the keys of its bucket. The byte hash `h * 31 + b`
+gives one hash to all strings of equal length made of the pairs `Aa` and `BB`
+(`'A' * 31 + 'a' == 'B' * 31 + 'B'`), so `2^15` effect names of 30 bytes had one
+bucket, and the numbers of the names took about `5 * 10^8` comparisons. The keys of
+the cover (`verdict`) hold the effect names too. The pair hash `(a * 31 + i) % m` gives
+one bucket to the keys `(k, 31 * (n - k))`: task `k` that writes through variable
+`31 * (n - k)`, or call `k` with an argument at index `31 * (n - k)`. Each index by hash
+is now a sorted index, with a cost that does not depend on the keys:
+
+- **The sort (`crates/weft-verified/src/sorted.rs`).** A key type has a total preorder
+  (the trait `SortKey`: `s_le`, `lemma_total`, `lemma_trans`, the exec `le`). The pairs
+  and the triples are in the order of their fields; the byte strings `Vec<u8>` and the
+  names `&String` are in the order of their bytes (`s_lex`, on the UTF-8 bytes
+  `encode_utf8` of a name). `sort_index` is a merge sort of the positions of the keys:
+  `O(n log n)` comparisons, and the postcondition `s_sort_index` (all the positions, in
+  the order of their keys). `lower_bound` is a binary search; the keys equal to a key
+  are at the positions after it, one after the other (`lemma_run`). `find` gives
+  exactly the membership of a key (`s_has_same`). Two names are the same keys exactly
+  when they are equal (`lemma_same_name`, with the vstd lemma
+  `encode_utf8_decode_utf8`).
+- **The numbers of the effect names (`eff_names`).** `number_lists` puts the names of
+  the nine lists into one list, and `names_of` sorts it once. Equal names are next to
+  each other in the sort, so one pass gives the distinct names `reps` (in a strict order,
+  so distinct: `lemma_strict`) and the number of each name. Each list gets its part of
+  the numbers (`lemma_part`). The postconditions of `effect_rules` do not change
+  (`s_hits_exact`). W0705 looks up the keys `(P, I, number of E)` in a sorted index
+  (`has_key3`).
+- **The pairs (`pair_index`).** `pair_index` is the sorted index, and `has_pair` keeps
+  its exact postcondition (`spec_has_pair`). `arg_outside` (W0203) reads the facts of
+  `param_in` from the lower bound of the key `(P, I)` while the key is equal.
+- **The cover (`verdict::uncovered`).** It looks up each key in the sorted index of the
+  keys of the diagnostics (`has_key_sorted`), with the same postcondition
+  `spec_uncovered`.
+
+Release scale tests (bound 1 s): `colliding_effect_names_check_fast` (`2^15` names from
+15 pairs `Aa` or `BB`, in seven of the nine lists of the names) takes 0.2 s to 0.4 s on
+a shared machine,
+`the_cover_of_colliding_keys_is_fast` 16 ms, `tasks_with_colliding_keys_are_fast`
+3 ms and `calls_with_colliding_keys_are_fast` 7 ms (`2^15` keys with one bucket of
+the old hash). `many_effect_names_check_fast` takes 110 ms to 170 ms (52 ms with the index by
+hash: the sort compares more names when no hashes are equal).
+
+Mutations: `fr8`, `fr12`, `vr13`, `vr14`, `vr15`, `gx1`, `gx2` and `gx3` follow the new
+code, and `sx1` to `sx7` change the sort, the search and the orders. Each is caught.
+Counts: weft-verified 998 verified (`sorted` 31, `eff_names` 42, `pair_index` 2,
+`verdict` 11), link 1754 verified.
+
+The W0301 search (`w0301_search`) keeps two caches with open addressing and the byte
+hash of a list of numbers (`hash`, `find`). They change only the work, not the result.
+A program can make keys with equal hashes for them too, so they are the next candidates
+for a sorted index.
+
 ### Joins of part versions and the values of a handle as built (track P)
 
 After "Kills and joins of locals as built", the bucket "a kill that is not a
@@ -14301,6 +14355,51 @@ that the body reads later. They need a more exact B1:
   `111_late_capture` `late_uniq`: a change of one place of a reference
   with more places.
 
+### Split sides and inline fields as built (track P)
+
+The bucket "a change of a part above a reference into another part" had 11
+bodies in the soundness gap, with the two gap bodies of programs with no error:
+`01_places` `tick` and `03_modes` `heal_all`. The trace of each refusal shows
+three cases:
+
+- a side of a split (`Seg`) is a wildcard group at the path above its
+  collection, so a change through one side kills the other side and the other
+  references at the same side (`heal_all`, `143_arg_roots`, `71_closure_modes`,
+  `74_uniq_flow`, `87_stored_refs` `slice_through_generic`);
+- an inline field adds no label, so `world.events.push` changes the group of
+  `world` and kills `e` in `world.entities[]` (`tick`);
+- two places at or below one unknown place (`WILD`), such as `rs..` and a field
+  of it (`87_stored_refs` `grow`, `197_fn_values_across_ops` `clear_picked`).
+
+The first two cases are a choice of the labels in the glue, not a rule of B1. B1
+kills the strict child groups of a changed group. A side of a split names some
+elements of its collection, and B1 gives all the elements of a collection one
+group: so the side is the group of the elements, as `&v[i]` is. An inline field
+is memory of its parent, but a change of one field does not move the memory
+behind another field: so the field can be a group of its own below its parent.
+A change of the parent still kills it.
+
+The glue builds these groups (fine labels, `group_path`) only for a body that the
+groups of the facts put out with this reason, and uses the mirror only if
+`embed_errors` and `accepts` hold for it. So no body that was out becomes a
+disagreement. `ir_refine::refines` still compares the mirror with the facts, so
+L2-IR and L2-glue apply with no new theorem. No model or verified code changes.
+
+The third case needs B1 to relate two wildcard groups (one place is a field of
+the other, both below one unknown place). Two independent wildcard groups
+cannot state it. It stays out (3 bodies in the gap).
+
+Test: `split_sides_and_inline_fields_have_groups_of_their_own`
+(`crates/weft-check/tests/embed.rs`). `tick` and `heal_all` are in.
+`clear_picked` stays out with the reason (the guard). The mutations (the inline
+field in the group of its parent; the sides as wildcard groups at the root) make
+the check fail.
+
+Coverage (on main 1b4ecde): borrowing 4817 to 4836 bodies, both certificates
+4576 to 4590, functions 2236 to 2250, soundness gap 136 to 128 (no gap body is
+left in a program with no error); embed 2852 of 3067 components and 5209 of 5406
+bodies.
+
 ### Clauses that a `multi` resume runs again as built (track P)
 
 A `multi` resume runs the code after a node again on a copy of the frames
@@ -14342,9 +14441,9 @@ a body of `value_multi_ok` is inert, and with the node not inert `refines`
 fails. With the first step off, the glue puts the bodies out again.
 
 Coverage: the reason "bodies that share nodes" has no body now.
-Borrowing 4817 to 4866 bodies, both certificates 4576 to 4610, functions
-2236 to 2239, soundness gap 136 to 123; embed 2851 of 3067 components and
-5243 of 5464 bodies. Of the gap bodies of the old reason, `221_kont_rows`
+On main 5e1d61f: borrowing 4836 to 4885 bodies, both certificates 4590 to
+4624, functions 2250 to 2253, soundness gap 128 to 115; embed 2870 of 3067
+components and 5262 of 5464 bodies. Of the gap bodies of the old reason, `221_kont_rows`
 `rest_ok` body 0 stays out with "locals that differ at a join" (a re-entry
 in the entry body, `reentry_starts`). Four stay out with a reason of the
 effects mirror only: `63_suspension` `resume_first` body 0 and

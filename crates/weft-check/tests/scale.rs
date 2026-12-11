@@ -1076,8 +1076,8 @@ fn cover_keys(n: usize, missing: usize) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 /// The cover (`weft_verified::verdict::uncovered`) finds the violation with
 /// no diagnostic among many. A program with many errors has a key for each
 /// one, so the cover must not compare each key with each diagnostic: with
-/// that, 40000 keys took 3.6 s. The index of the keys reads only the keys
-/// with the same hash.
+/// that, 40000 keys took 3.6 s. The index of the keys is sorted, and a
+/// binary search finds each key.
 #[test]
 fn the_cover_finds_one_missing_key_among_many() {
     let (want, have) = cover_keys(2000, 1234);
@@ -1099,7 +1099,7 @@ fn the_cover_of_many_errors_is_fast() {
 
 /// One task with `n` captures that it writes through, none of them `uniq`:
 /// W0403 for each capture, and the task is pinned. The look-up of
-/// `mut_through` for each capture reads one bucket of an index
+/// `mut_through` for each capture is a binary search in a sorted index
 /// (`pair_index`), so the work does not grow with the square of `n`.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
@@ -1132,8 +1132,9 @@ fn a_task_with_many_written_captures_is_fast() {
 
 /// One call with `n` parameters that state `in p0`, each with an argument
 /// into `p0` (W0203), and `n` `@ uniq` parameters with aliased arguments
-/// (W0406). Each look-up of the facts of one parameter reads one bucket of
-/// an index (`pair_index`), not all the facts of the call.
+/// (W0406). Each look-up of the facts of one parameter is a binary search
+/// in a sorted index (`pair_index`), not a read of all the facts of the
+/// call.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
 fn a_call_with_many_parameters_is_fast() {
@@ -1182,8 +1183,8 @@ fn a_call_with_many_parameters_is_fast() {
 /// One function value with `n` effects at one argument (W0705), half of
 /// them allowed, `n` effects that leave the body, and `n` handlers of a
 /// library with clauses. The verified rules of the effect names
-/// (`eff_names::effect_rules`) give each name a number with an index by
-/// hash, and find each fact `(P, I, E)` with an index of the keys. So the
+/// (`eff_names::effect_rules`) give each name a number with one sort of
+/// the names, and find each fact `(P, I, E)` with a sorted index. So the
 /// work does not grow with the square of `n`.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
@@ -1230,5 +1231,197 @@ fn many_effect_names_check_fast() {
     assert_eq!(h.arg_effect_outside.len(), n as usize / 2);
     assert!(h.root_handler_in_lib.is_empty());
     assert_eq!(h.effects, n as usize);
+    assert!(time.as_millis() < 1000, "{time:?}");
+}
+
+/// `2^k` distinct strings of `2k` bytes, from `k` pairs `Aa` or `BB`. The
+/// strings have equal lengths, and the byte hash `h * 31 + b` of each pair
+/// is the same (`'A' * 31 + 'a' == 'B' * 31 + 'B'`). So all the strings have
+/// one hash.
+fn colliding_names(k: u32) -> Vec<String> {
+    (0..1u32 << k)
+        .map(|bits| {
+            (0..k)
+                .map(|j| if bits >> j & 1 == 1 { "BB" } else { "Aa" })
+                .collect()
+        })
+        .collect()
+}
+
+/// The strings of [`colliding_names`] have one byte hash, and they are
+/// distinct.
+#[test]
+fn the_colliding_names_have_one_hash() {
+    let names = colliding_names(6);
+    let hash = |s: &String| s.bytes().fold(0u64, |h, b| h * 31 + u64::from(b));
+    assert!(names.iter().all(|s| hash(s) == hash(&names[0])));
+    let mut sorted = names.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), names.len());
+}
+
+/// The effect names of [`colliding_names`]: `2^15` names with one byte
+/// hash. The numbers of the names come from a sort of the names
+/// (`eff_names::names_of`), and the index of W0705 is sorted
+/// (`sorted::sort_index`). So the work does not depend on
+/// the hashes. With one bucket for all the names, it took about
+/// `5 * 10^8` comparisons of names.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn colliding_effect_names_check_fast() {
+    use weft_verified::eff_names::{effect_rules, EffTables, THandler};
+    use weft_verified::ids::{HandlerId, NodeId};
+    let names = colliding_names(15);
+    let n = names.len();
+    let performs: Vec<(NodeId, u32, String)> =
+        names.iter().map(|e| (NodeId(0), 0, e.clone())).collect();
+    let allowed: Vec<(NodeId, u32, String)> = performs.iter().step_by(2).cloned().collect();
+    let escapes: Vec<(NodeId, String)> = names.iter().map(|e| (NodeId(1), e.clone())).collect();
+    let declared: Vec<String> = names.iter().step_by(2).cloned().collect();
+    let clauses: Vec<(HandlerId, String)> = names
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (HandlerId(u32::try_from(i).unwrap_or(0)), e.clone()))
+        .collect();
+    let t = EffTables {
+        has_signature: true,
+        library: true,
+        started: false,
+        no_runtime: false,
+        declared_effect: &declared,
+        escapes_at: &escapes,
+        std_effects: &names,
+        handlers: names
+            .iter()
+            .map(|e| THandler {
+                effect: e,
+                sim_root: false,
+            })
+            .collect(),
+        clause_performs: &clauses,
+        sim_run_at: &[],
+        fn_arg_effect: &performs,
+        param_effect: &allowed,
+        fn_flow_effect: &[],
+        flow_effect: &[],
+    };
+    let start = std::time::Instant::now();
+    let h = effect_rules(&t).unwrap();
+    let time = start.elapsed();
+    eprintln!("colliding effect names: {time:?}");
+    assert_eq!(h.effects, n);
+    assert_eq!(h.unauthorized_effect.len(), n / 2);
+    assert_eq!(h.arg_effect_outside.len(), n / 2);
+    assert!(h.root_handler_in_lib.is_empty());
+    assert!(time.as_millis() < 1000, "{time:?}");
+}
+
+/// The keys of the cover with one byte hash: the names of
+/// [`colliding_names`] in the keys of `2^15` violations. The index of the
+/// cover is sorted (`verdict::has_key_sorted`), so the work does not depend
+/// on the hashes.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn the_cover_of_colliding_keys_is_fast() {
+    let want: Vec<Vec<u8>> = colliding_names(15)
+        .into_iter()
+        .map(String::into_bytes)
+        .collect();
+    let missing = want.len() - 1;
+    let have: Vec<Vec<u8>> = want
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != missing)
+        .map(|(_, k)| k.clone())
+        .collect();
+    let start = std::time::Instant::now();
+    let out = weft_verified::verdict::uncovered(&want, &have);
+    let time = start.elapsed();
+    eprintln!("cover of colliding keys: {time:?}");
+    assert_eq!(out, [missing]);
+    assert!(time.as_millis() < 1000, "{time:?}");
+}
+
+/// Keys `(k, 31 * (n - k))`: the bucket `(31 * k + 31 * (n - k)) % m` of
+/// the old hash index of the pairs was the same for all `k`. A program can
+/// have this shape: task `k` writes through variable `31 * (n - k)`. The
+/// index of the pairs is sorted (`pair_index`), so the work does not
+/// depend on the hashes.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn tasks_with_colliding_keys_are_fast() {
+    use weft_verified::ids::{TaskId, VarId};
+    use weft_verified::task_modes::{fork_captures, TaskFacts};
+    let n: u32 = 1 << 15;
+    let caps: Vec<(TaskId, VarId)> = (0..n).map(|k| (TaskId(k), VarId(31 * (n - k)))).collect();
+    let flags = vec![false; 31 * n as usize + 1];
+    let fork = vec![true; n as usize];
+    let f = TaskFacts {
+        tasks: n as usize,
+        fork: &fork,
+        nonportable: &flags,
+        uniq: &flags,
+        captures: &caps,
+        mut_through: &caps,
+        opaque: &[],
+        spawns_in: &[],
+    };
+    let start = std::time::Instant::now();
+    let hits = fork_captures(&f).unwrap();
+    let time = start.elapsed();
+    eprintln!("tasks with colliding keys: {time:?}");
+    assert_eq!(hits.shared_mut.len(), n as usize);
+    assert!(time.as_millis() < 1000, "{time:?}");
+}
+
+/// Calls `k` with an argument at index `31 * (n - k)`: the keys `(P, I)` of
+/// `param_in` had one bucket in the old hash index of the pairs. The index
+/// is sorted (`pair_index`, `sorted::lower_bound`), so the work does not
+/// depend on the hashes.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn calls_with_colliding_keys_are_fast() {
+    use weft_verified::ids::{NodeId, PlaceId};
+    use weft_verified::sig_rules::{arg_outside, not_uniq};
+    use weft_verified::w0301::{WFacts, WPlace, W0301};
+    let n: u32 = 1 << 15;
+    let w = WFacts {
+        places: vec![WPlace {
+            root: 0,
+            parent: None,
+            steps: Vec::new(),
+            wildcard: false,
+            one_place: false,
+        }],
+        nodes: n as usize,
+        vars: 0,
+        roots: 1,
+        caps: 0,
+        points_into: Vec::new(),
+        mutates_at: Vec::new(),
+        performs_at: Vec::new(),
+        footprint: Vec::new(),
+        lends_mut: Vec::new(),
+        writes_via: Vec::new(),
+        owner: Vec::new(),
+        moved_at: Vec::new(),
+        scope_end: Vec::new(),
+        unwound_at: Vec::new(),
+        releases_at: Vec::new(),
+        moved_part: Vec::new(),
+    };
+    let s = W0301::new(w).unwrap();
+    let at: Vec<(NodeId, u32, PlaceId)> = (0..n)
+        .map(|k| (NodeId(k), 31 * (n - k), PlaceId(0)))
+        .collect();
+    let keys: Vec<(NodeId, u32)> = (0..n).map(|k| (NodeId(k), 31 * (n - k))).collect();
+    let start = std::time::Instant::now();
+    let outside = arg_outside(&s, &at, &at).unwrap();
+    let uniq = not_uniq(&s, &keys, &keys).unwrap();
+    let time = start.elapsed();
+    eprintln!("calls with colliding keys: {time:?}");
+    assert!(outside.is_empty());
+    assert_eq!(uniq.len(), n as usize);
     assert!(time.as_millis() < 1000, "{time:?}");
 }

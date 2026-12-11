@@ -19,11 +19,11 @@ cargo xtask verify-crate link   # runs `cargo xtask check-copies` first, then Ve
 The results must be:
 
 ```text
-check-copies: 58 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1776 verified, 0 errors
+check-copies: 59 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1781 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776.
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776. The sorted indexes (review of PR #272) add `sorted` (31) and bring `eff_names` to 42, `verdict` to 11 and `pair_index` to 2, to 1781.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -58,9 +58,10 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `w0301_search` | 54 | Included from `crates/weft-verified/src/` (track P, the W0301 search: `errors` decides `error(R, P)` of the spec on the rows, with the exact postcondition `spec_hit == spec_rows_error`; `rules.rs::invalidation` calls it) |
 | `ids` | 47 | Included from `crates/weft-verified/src/` (track P, the row form: the id types, the trait `Id`, and the verified copies between typed relations and rows: `rows2`, `rows1`, `rows3` (`spec_ix2`, `spec_ix1`, `spec_ix3`), `ids2`, `ids1`, `lemma_rows_are_facts`; `weft-facts`, `flows::check` and `rules::tasks` call them) |
 | `tables` | 16 | Included from `crates/weft-verified/src/` (track P, the row form: `fact_rows` makes `FactRows` from the typed tables of `FnFacts` with the exact postcondition `spec_rows_of`; `is_wild_step`, `is_one_step`; `FnFacts::rows` calls it; the input flags `param_rooted` (`s_param_rooted`) and `task_flags` (`s_task_flags`), which `rules.rs` calls) |
-| `eff_names` | 50 | Included from `crates/weft-verified/src/` (track P: the numbers of the effect names (`Names`, `name_id`; two numbers are equal exactly when the names are equal) and `effect_rules`, which gives W0702, W0705, W0805, W0803, W0801 and W0802 with the exact postcondition `s_hits_exact`; `rules.rs` calls it) |
-| `verdict` | 20 | Included from `crates/weft-verified/src/` (track P, the verdict: `error_ids` gives the typed W0301 errors of the hits, `uncovered` gives exactly the violations that no error diagnostic holds, with an index of the keys by hash; `rules::invalidation` and the driver call them) |
-| `pair_index` | 7 | Included from `crates/weft-verified/src/` (track P, review of PR #268: an index of the keys `(a, i)` by hash; `has_pair` gives exactly the membership of a key; `sig_rules` and `task_modes` use it) |
+| `eff_names` | 42 | Included from `crates/weft-verified/src/` (track P: the numbers of the effect names (`names_of`, one sort of all the names; two numbers are equal exactly when the names are equal) and `effect_rules`, which gives W0702, W0705, W0805, W0803, W0801 and W0802 with the exact postcondition `s_hits_exact`; `rules.rs` calls it) |
+| `verdict` | 11 | Included from `crates/weft-verified/src/` (track P, the verdict: `error_ids` gives the typed W0301 errors of the hits, `uncovered` gives exactly the violations that no error diagnostic holds, with a sorted index of the keys; `rules::invalidation` and the driver call them) |
+| `pair_index` | 2 | Included from `crates/weft-verified/src/` (track P, review of PRs #268 and #272: a sorted index of the keys `(a, i)`; `has_pair` gives exactly the membership of a key; `sig_rules` and `task_modes` use it) |
+| `sorted` | 31 | Included from `crates/weft-verified/src/` (track P, review of PR #272: the sorted indexes, a merge sort and a binary search with exact postconditions; `eff_names`, `pair_index` and `verdict` use them) |
 | `sig_rules` | 51 | Included from `crates/weft-verified/src/` (track P: W0402, W0703, W0312, W0203, W0204, W0605 and W0406 with exact postconditions; the Datalog rules of `pointwise`, `within` and `inside_stated`; `rules.rs` calls them) |
 | `task_modes` | 19 | Included from `crates/weft-verified/src/` (track P: W0401, W0403 and `stealable` with exact postconditions; `pinned` as a least relation; `rules.rs::tasks` calls them) |
 | `vrules_link` | 9 | L-vrules: `thm_mutates_on_tables`, `thm_checker_mut_rules`, `thm_checker_call_rules` (the decisions are the relations of the spec on the copy of the row form of the tables), `thm_within_model` and `thm_inside_model` (the place relations in the B3 footprint model), and the vacuity guards `ex_sig_rules_not_vacuous`, `ex_call_rules_not_vacuous`, `ex_task_modes_not_vacuous`; with the input flags: `thm_checker_mut_rules` computes `param_rooted`, `thm_checker_task_rules` and `lemma_task_facts_same` (the task rules with `task_flags`), and the guard `ex_input_flags_not_vacuous` |
@@ -633,7 +634,7 @@ a `multi` resume runs again as built"). The re-entry edge into a clause goes fro
 glue now puts that `Copy` node in no body. It is an inert node of the refinement of
 the clause body, so `ir_refine::refines` checks that its predecessors invalidate no
 variable that the clause uses. These are rules that exist, so L2-IR and L2-glue
-apply with no new theorem. In the corpus, 2851 of 3067 components and 5243 of 5464
+apply with no new theorem. In the corpus, 2870 of 3067 components and 5262 of 5464
 bodies are in the fragment. The test `a_reentry_into_a_clause_comes_from_an_inert_node`
 makes each such node not inert: `refines` fails.
 
@@ -655,6 +656,14 @@ the mirror with the larger change. The body is in only when the embedding check
 and `accepts` hold with it. L2-glue needs only the invalidations of the facts,
 so it applies with no new theorem. In the corpus, 2830 of 3064 components and
 5183 of 5399 bodies are in the fragment.
+
+Split sides and inline fields (`docs/plan/core-ir.md` 6, "Split sides and inline
+fields as built"). For a body that is out with a change of a part above a
+reference, the glue gives a side of a split the group of the elements of its
+collection and an inline field a group of its own. The body is in only when the
+embedding check and `accepts` hold with these groups. These are groups and
+instructions that exist, so L2-IR and L2-glue apply with no new theorem. In the
+corpus, 2852 of 3067 components and 5209 of 5406 bodies are in the fragment.
 
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
@@ -1469,7 +1478,7 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 `cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
 copy of the sources in a temporary directory. The test passes if the link (the
 check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 278 mutations make
+`python3` and `verus`. It takes about three hours. All 285 mutations make
 the link fail. For 125 of them, `crates/weft-verified` still verifies
 alone.
 
@@ -1613,29 +1622,29 @@ that postcondition.
 | fr5 | Row form: `place_row` tests the first step for a wildcard (exec only). | no | `weft-verified tables.rs` |
 | fr6 | Typed errors: `hit_rows` gives `(node, var)` (exec only). | no | `weft-verified verdict.rs` |
 | fr7 | Cover: `spec_uncovered` lists only keys that are not held, not each one (spec only). | yes | `tables_link.rs` |
-| fr8 | Cover: `has_key_indexed` does not find the first key of the diagnostics (exec only). | no | `weft-verified verdict.rs` |
+| fr8 | Cover: `has_key_sorted` does not find a key when the diagnostics have one key (exec only). | no | `weft-verified verdict.rs` |
 | fr9 | Ids: `of_ix` cuts an index above `u32::MAX` (exec only). | no | `weft-verified ids.rs` |
 | fr10 | Row form: `flag_col` gives `immovable` for `once` (exec only). | no | `weft-verified tables.rs` |
 | fr11 | Row form: `rows3` drops the number of each fact of `call_arg` (exec only). | no | `weft-verified ids.rs` |
-| fr12 | Cover: `index_keys` links no key to the key before it with the same hash (exec only). | no | `weft-verified verdict.rs` |
+| fr12 | Cover: `uncovered` looks up each key in an empty index (exec only). | no | `weft-verified verdict.rs` |
 | vr1 | Signature rules: `within_ix` does not compare the roots (exec only). | no | `weft-verified sig_rules.rs` |
 | vr2 | Signature rules: `inside_ix` of a plain stated place does not look at the unstable steps (exec only). | no | `weft-verified sig_rules.rs` |
 | vr3 | Signature rules: `s_inside_stated` lets a reference go down an unstable step (spec only). | no | `weft-verified sig_rules.rs` |
 | vr4 | W0703: `mutation_rules` does not look at `has_signature()` (exec only). | no | `weft-verified sig_rules.rs` |
 | vr5 | W0312: `alias_conflict` does not compare the parameters (exec only). | no | `weft-verified sig_rules.rs` |
-| vr6 | W0203: `arg_outside` takes the stated place of another parameter in the bucket (exec only). | no | `weft-verified sig_rules.rs` |
+| vr6 | W0203: `arg_outside` takes the stated place of another parameter of the call (exec only). | no | `weft-verified sig_rules.rs` |
 | vr7 | W0406: `not_uniq` looks up the key of the argument 0 for each parameter (exec only). | no | `weft-verified sig_rules.rs` |
 | vr8 | W0403: `fork_captures` does not look at `uniq(V)` (exec only). | no | `weft-verified task_modes.rs` |
 | vr9 | `pinned`: `pin_base` forgets `opaque(T)` (exec only). | no | `weft-verified task_modes.rs` |
 | vr10 | `pinned`: `stealable` follows `spawns_in` in the wrong direction (exec only). | no | `weft-verified task_modes.rs` |
 | vr11 | `pinned`: the spec and the code forget `nonportable(V)` (spec and exec). | yes | `vrules_link.rs` |
 | vr12 | `pinned`: `s_pin_closed` forgets the rule of `spawns_in` (spec only). | no | `weft-verified task_modes.rs`, `vrules_link.rs` |
-| vr13 | `has_pair` does not compare the second value of the key (exec only). | no | `weft-verified pair_index.rs` |
-| vr14 | `pair_index` links no key to the key before it in its bucket (exec only). | no | `weft-verified pair_index.rs` |
-| vr15 | W0203: `arg_outside` reads only the last fact of the bucket (exec only). | no | `weft-verified sig_rules.rs` |
-| gx1 | Effect names: `name_id` gives a new number without a look-up (exec only). | no | `weft-verified eff_names.rs` |
-| gx2 | Effect names: `name_hash` does not read the bytes of the name (exec only). | no | `weft-verified eff_names.rs` |
-| gx3 | Effect names: `same_name` says that all names are equal (exec only). | no | `weft-verified eff_names.rs` |
+| vr13 | `has_pair` looks up the key with 0 as its second value (exec only). | no | `weft-verified pair_index.rs` |
+| vr14 | `pair_index` gives an empty index (exec only). | no | `weft-verified pair_index.rs` |
+| vr15 | W0203: `arg_outside` reads only the first fact with the key of the parameter (exec only). | no | `weft-verified sig_rules.rs` |
+| gx1 | Effect names: `names_of` gives the number of the last distinct name to each name (exec only). | no | `weft-verified eff_names.rs` |
+| gx2 | Effect names: `names_of` makes each name a new distinct name (exec only). | no | `weft-verified eff_names.rs` |
+| gx3 | Effect names: `number_lists` gives the numbers of all the names to each list (exec only). | no | `weft-verified eff_names.rs` |
 | gx4 | W0702: `effect_rules` checks the performs against the standard effects (exec only). | no | `weft-verified eff_names.rs` |
 | gx5 | W0705: the keys of `outside3` do not hold the number of the name (exec only). | no | `weft-verified eff_names.rs` |
 | gx6 | W0801: a clause forwards the effect of its handler whatever effect it performs (exec only). | no | `weft-verified eff_names.rs` |
@@ -1644,6 +1653,13 @@ that postcondition.
 | gx9 | W0801: `s_forwards` forgets the rule of `sim_root(H)` (spec only). | no | `weft-verified eff_names.rs` |
 | gx10 | Effect names: `s_rows_ok` does not bound the count of performs (spec only). | yes | `names_link.rs` |
 | gx11 | `s_task_facts_of` does not join the list `uniq` to the tables (spec only). | yes | `vrules_link.rs` |
+| sx1 | Sorted index: `lower_bound` takes the wrong half of the positions (exec only). | no | `weft-verified sorted.rs` |
+| sx2 | Sorted index: `merge` takes the key of `b` when it is greater (exec only). | no | `weft-verified sorted.rs` |
+| sx3 | Sorted index: `msort` forgets the position of a range of one key (exec only). | no | `weft-verified sorted.rs` |
+| sx4 | Sorted index: `bytes_le` puts a string after the strings that it starts (exec only). | no | `weft-verified sorted.rs` |
+| sx5 | Sorted index: the order of the pairs does not compare the second value (exec only). | no | `weft-verified sorted.rs` |
+| sx6 | Sorted index: `find` does not check the key at the lower bound (exec only). | no | `weft-verified sorted.rs` |
+| sx7 | Sorted index: `s_lex` puts a string before all strings (spec only). | no | `weft-verified sorted.rs` |
 | e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
 | e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |
