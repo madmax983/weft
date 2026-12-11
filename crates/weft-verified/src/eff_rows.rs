@@ -24,8 +24,12 @@
 //! keeps the rules of the effects checker. Then E1 (effect safety) and E4
 //! (lexical resolution) of `proofs/effects` hold for the mirror.
 //!
-//! `crates/weft-check/src/rules.rs` calls these functions for W0702, W0705,
-//! W0805 and W0803. `proofs/link` includes this file.
+//! `eff_names::effect_rules` calls these functions for W0702, W0805 and
+//! W0803, on the numbers of the effect names (two numbers are equal exactly
+//! when the names are equal). It decides W0705 on the facts `(P, I, E)`
+//! directly (`eff_names::outside3`): no fact of a key `(P, I)` is outside
+//! exactly when each perform of the key has its effect in the row of the
+//! key. `proofs/link` includes this file.
 
 use vstd::prelude::*;
 

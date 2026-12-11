@@ -19,11 +19,11 @@ Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 The results must be:
 
 ```text
-check-copies: 57 included source files, no shadow copies, 0 verbatim copies identical
-verification results:: 1711 verified, 0 errors
+check-copies: 58 included source files, no shadow copies, 0 verbatim copies identical
+verification results:: 1776 verified, 0 errors
 ```
 
-The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the
+The count is from track P, the row form and the verdict (2026-12-07). Track P stage P5 part 2 gave 374 (with the Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1776.
 modules `tasks`, `window`, `factgen`, `ir_wf`, `ir_cells`, `ir_temps` and
 `ir_embed`), and P6 adds three (`seq_map`, `remove_all` of the effects model and
 `move_linked`); gap 2 adds the rest, to 402. Track P stage P2 part 2 adds 17
@@ -37,7 +37,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 `thm_ir_w0301_no_ub_checked`, to 723. Track P stage L4 (2026-12-04) adds the mirror `eff_embed`
 (41), `eff_link` (13), `eff_examples` (3) and the effects development: the checker,
 `inv_a`, `inv_b`, E1 to E5 and `no_stuck` (the files `checker`, `scope`,
-`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. Plan stage F16 (the capture of a continuation into a value) adds the guards `ex_capture_ok` and `ex_capture_after_resume_rejected` to `eff_examples` (5) and `lemma_a_capture` and `lemma_b_capture` to the effects development (the counts of `eff_embed`, `eff_refine`, `eff_link` and `eff_refine_link` do not change), to 1433. Track P, the row form and the verdict, adds `ids` (47), `tables` (10), `verdict` (20) and `tables_link` (8), to 1518. Track P, the load of a reference that a referent holds (`Load`), adds new cases only (`embed_instr`, `instr_groups_ok_m`, `lemma_node_groups`), so the count stays 1518. Track P, the rules of signatures, calls and tasks, adds `sig_rules` (48), `task_modes` (18) and `vrules_link` (9), to 1593. The look-ups by key of these rules (review of PR #268) add `pair_index` (7) and bring `sig_rules` to 51 and `task_modes` to 19, to 1604. Track P, the borrows through `Rc` handles (B1rc), adds `ir_rc` (23), the borrowing model file `rc` (46) and `rc_link` (11), to 1684. The per-module counts of `tasks` and `window` are not recorded. Track P, the held reference of each load, adds `ir_held` (17) and `held_link` (10), to 1711.
+`scope_steps`, `lexical`, `own`, `own_steps`, `safety` and `progress`), to 895. Track P gaps 3 and 4 add `summary_check` (6), `modular` (34) and `summary_link` (4), to 939. Track P gap 5 adds `footprint_link`, to 970. Track P gap 8 (L5) adds `eff_rows` (11) and `rows_link` (12), to 993. L5 part 2 adds `eff_sites` (23), `eff_escape` (2), the model files `made_site` (4) and `per_op` (6) of the effects development, `sites_link` (11) and `escape_link` (5), to 1044. The moves into a `handle` (handlers that stop an abort) add `remove_moves` to `eff_embed` (42), to 1045; the effects development (`proofs/effects`, with `stop.rs`) gives 176. Track P stage P4 part 3, third step (a reference with more than one place) adds B1m (`multi`), L2-multi (`multi_link`) and the group sets of `ir_embed` and `embed_link`, to 1100. Track P gap 8, W0504, adds the mode `fail` (`eff_embed` 47; `eff_link` 15 with `thm_w0504_hyp` and `lemma_eff_ok_w0504`; the effects development, with `fail.rs`, gives 182), to 1107. Wildcard places (the group sets are infinite sets `ISet<Group>`, rule 4 for the own argument) add the lemmas of `den` and `call_vars` to `embed_link` and `multi_link`, to 1114. The sparse searches of `flows::reach_targets` (the release scale test) add 9, to 1123. Rule R-LATE (`kont_late` 11, `late_link` 4, `exit_clause` of `lifecycle` and `exit_linked` of `lifecycle_link`) adds 17, to 1140. The translation validation of the borrowing mirror adds `ir_refine` (26) and `refine_link` (6), to 1172. The translation validation of the effects mirror adds `eff_refine` (37) and `eff_refine_link` (6), to 1215. The checks of the nodes in no body (`eff_rest`, `flow_wf` and `ir_rest`, review of PR #248) bring `eff_refine` to 43, `eff_refine_link` to 7, `ir_refine` to 34 and `refine_link` to 7, to 1231. Track P, a closure value that holds more closure values (`JoinClo`), adds 4 (`cat_caps` of `ir_embed`, `lemma_cat_same_m` of `multi_link` and `lemma_cat_clos_from` of the borrowing model), to 1235. The direct check of W0302, W0502 and W0503 on the facts brings `eff_refine` to 47 (`moves_multi`, `none_mapped`, `eff_moves`) and `eff_refine_link` to 12 (`thm_eff_moves_sound` and the vacuity guard `ex_eff_moves_not_vacuous` with its facts and maps), to 1244. Track P, the glue inputs (the gen sets, the cover and the prune step) adds `glue` (35) and `glue_link` (11), to 1290. Track P, the fact copies, adds `copies` (29) and `copies_link` (7), to 1326. The tokens of the effects mirror (W0302, W0502 and W0503 on the model) bring `eff_refine` to 62 and add `affine_link` (7), to 1348. Track P, the W0301 search of the checker, adds `w0301_search` (52), the evidence of `flows::reach_targets` (`first_labels`, 6) and `search_link` (6), to 1412. The other values on the effects model (the linear values, the copy rule with `spec_held`, the copy rule of a linear value and `eff_moves_rest`) bring `eff_refine` to 73 and `affine_link` to 11, to 1427. The gen lists of the references into the same places, kept in the cache of the W0301 search, add 2 to `w0301_search`, to 1429. Plan stage F16 (the capture of a continuation into a value) adds the guards `ex_capture_ok` and `ex_capture_after_resume_rejected` to `eff_examples` (5) and `lemma_a_capture` and `lemma_b_capture` to the effects development (the counts of `eff_embed`, `eff_refine`, `eff_link` and `eff_refine_link` do not change), to 1433. Track P, the row form and the verdict, adds `ids` (47), `tables` (10), `verdict` (20) and `tables_link` (8), to 1518. Track P, the load of a reference that a referent holds (`Load`), adds new cases only (`embed_instr`, `instr_groups_ok_m`, `lemma_node_groups`), so the count stays 1518. Track P, the rules of signatures, calls and tasks, adds `sig_rules` (48), `task_modes` (18) and `vrules_link` (9), to 1593. The look-ups by key of these rules (review of PR #268) add `pair_index` (7) and bring `sig_rules` to 51 and `task_modes` to 19, to 1604. Track P, the borrows through `Rc` handles (B1rc), adds `ir_rc` (23), the borrowing model file `rc` (46) and `rc_link` (11), to 1684. Track P, the effect names and the input flags, adds `eff_names` (50) and `names_link` (5), brings `tables` to 16 (`param_rooted`, `task_flags`, `RootKind`, `TaskKind`) and `vrules_link` to 13 (`lemma_pin_closed_same`, `lemma_task_facts_same`, `thm_checker_task_rules`, `ex_input_flags_not_vacuous`), to 1749. The per-module counts of `tasks` and `window` are not recorded.
 
 | Module | Verified | What it is |
 | --- | --- | --- |
@@ -57,12 +57,14 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `copies` | 29 | Included from `crates/weft-verified/src/` (track P, the fact copies: `w_facts`, `flow_facts`, `fact_graph` and `body_map` make the flat forms of the facts from the row form `FactRows`, with exact postconditions `spec_w_of`, `spec_flow_of`, `spec_graph_of` and `spec_map_of`; `lemma_rows_error` gives the W0301 error of the spec on the rows) |
 | `w0301_search` | 54 | Included from `crates/weft-verified/src/` (track P, the W0301 search: `errors` decides `error(R, P)` of the spec on the rows, with the exact postcondition `spec_hit == spec_rows_error`; `rules.rs::invalidation` calls it) |
 | `ids` | 47 | Included from `crates/weft-verified/src/` (track P, the row form: the id types, the trait `Id`, and the verified copies between typed relations and rows: `rows2`, `rows1`, `rows3` (`spec_ix2`, `spec_ix1`, `spec_ix3`), `ids2`, `ids1`, `lemma_rows_are_facts`; `weft-facts`, `flows::check` and `rules::tasks` call them) |
-| `tables` | 10 | Included from `crates/weft-verified/src/` (track P, the row form: `fact_rows` makes `FactRows` from the typed tables of `FnFacts` with the exact postcondition `spec_rows_of`; `is_wild_step`, `is_one_step`; `FnFacts::rows` calls it) |
+| `tables` | 16 | Included from `crates/weft-verified/src/` (track P, the row form: `fact_rows` makes `FactRows` from the typed tables of `FnFacts` with the exact postcondition `spec_rows_of`; `is_wild_step`, `is_one_step`; `FnFacts::rows` calls it; the input flags `param_rooted` (`s_param_rooted`) and `task_flags` (`s_task_flags`), which `rules.rs` calls) |
+| `eff_names` | 50 | Included from `crates/weft-verified/src/` (track P: the numbers of the effect names (`Names`, `name_id`; two numbers are equal exactly when the names are equal) and `effect_rules`, which gives W0702, W0705, W0805, W0803, W0801 and W0802 with the exact postcondition `s_hits_exact`; `rules.rs` calls it) |
 | `verdict` | 20 | Included from `crates/weft-verified/src/` (track P, the verdict: `error_ids` gives the typed W0301 errors of the hits, `uncovered` gives exactly the violations that no error diagnostic holds, with an index of the keys by hash; `rules::invalidation` and the driver call them) |
 | `pair_index` | 7 | Included from `crates/weft-verified/src/` (track P, review of PR #268: an index of the keys `(a, i)` by hash; `has_pair` gives exactly the membership of a key; `sig_rules` and `task_modes` use it) |
 | `sig_rules` | 51 | Included from `crates/weft-verified/src/` (track P: W0402, W0703, W0312, W0203, W0204, W0605 and W0406 with exact postconditions; the Datalog rules of `pointwise`, `within` and `inside_stated`; `rules.rs` calls them) |
 | `task_modes` | 19 | Included from `crates/weft-verified/src/` (track P: W0401, W0403 and `stealable` with exact postconditions; `pinned` as a least relation; `rules.rs::tasks` calls them) |
-| `vrules_link` | 9 | L-vrules: `thm_mutates_on_tables`, `thm_checker_mut_rules`, `thm_checker_call_rules` (the decisions are the relations of the spec on the copy of the row form of the tables), `thm_within_model` and `thm_inside_model` (the place relations in the B3 footprint model), and the vacuity guards `ex_sig_rules_not_vacuous`, `ex_call_rules_not_vacuous`, `ex_task_modes_not_vacuous` |
+| `vrules_link` | 9 | L-vrules: `thm_mutates_on_tables`, `thm_checker_mut_rules`, `thm_checker_call_rules` (the decisions are the relations of the spec on the copy of the row form of the tables), `thm_within_model` and `thm_inside_model` (the place relations in the B3 footprint model), and the vacuity guards `ex_sig_rules_not_vacuous`, `ex_call_rules_not_vacuous`, `ex_task_modes_not_vacuous`; with the input flags: `thm_checker_mut_rules` computes `param_rooted`, `thm_checker_task_rules` and `lemma_task_facts_same` (the task rules with `task_flags`), and the guard `ex_input_flags_not_vacuous` |
+| `names_link` | 5 | L-names: `thm_w0702_names_model` and `thm_started_names_model` (no W0702, or no W0805 and W0803, on the facts: the row check passes on the numbers of the checker, and the mirror of `rows_link` keeps the rules), and the vacuity guard `ex_effect_names_not_vacuous` |
 | `ir_embed` | in the total | Included from `crates/weft-verified/src/` (track P stage P4 part 1: the embedding check of the reference facts of a body; no caller yet; P8: closure values) |
 | `w0301` | in the total | Included from `crates/weft-verified/src/` (track P gap 6: the gen sets of W0301; `rules.rs` calls it) |
 | `flows`, `flows_linear`, `flows_multi`, `flows_moves` | 39, 9, 21, 7 | Included from `crates/weft-verified/src/` (track P stage P7a, gap 7: the flow analyses of W0302, W0304, W0501, W0502, W0503, W0601, W0602 and W0604, with exact postconditions over the facts mirror `FlowFacts`; the checker calls them). P7 (L4) can state its theorems over their spec functions. |
@@ -73,7 +75,7 @@ the closure values (`clo_link`, and the closure instructions and kinds of
 | `summary_check` | 6 | Included from `crates/weft-verified/src/` (track P gap 3: the summary check; `weft_sema::analysis::callgraph::infer` calls it) |
 | `modular` | 34 | Included from `proofs/borrowing/src/` (gap 4: `modular_soundness`) |
 | `eff_embed` | 47 | Included from `crates/weft-verified/src/` (track P stage L4: the mirror of the effects fragment and its exec check `eff_check`) |
-| `eff_rows` | 11 | Included from `crates/weft-verified/src/` (track P gap 8, L5: the row checks of W0702, W0705, W0805 and W0803; `rules.rs` calls them) |
+| `eff_rows` | 11 | Included from `crates/weft-verified/src/` (track P gap 8, L5: the row checks of W0702, W0805 and W0803; `eff_names::effect_rules` calls them) |
 | `eff_sites` | 23 | Included from `crates/weft-verified/src/` (L5 part 2: `resolve_chain`, `made_site_core`, `pass_ops`, `kept_clauses`; `frames.rs` and `clause.rs` of `weft-sema` call them) |
 | `eff_escape` | 2 | Included from `crates/weft-verified/src/` (L5 part 2: `first_escape`, the decision of W0313 for a capability; `analysis::clause` calls it) |
 | `effects::made_site`, `effects::per_op` | 4, 6 | Included from `proofs/effects/src/` by `src/effects/mod.rs` (the models of the made-site rule and of the clause runs per operation) |
@@ -608,6 +610,20 @@ of 3064 components and 5002 of 5399 bodies are in the fragment (was 2649 and 497
 The test `a_loop_over_the_elements_of_a_buffer_is_in_the_fragment` changes the
 `next` copy to a `Nop` and the borrow of the elements to a copy of the buffer
 reference: the embedding check finds both.
+
+Kills and joins of locals (`docs/plan/core-ir.md` 6, "Kills and joins of locals
+as built"). The re-entry edge of a `multi` resume goes from the end of the copied
+region to a node where the copied locals exist. In the mirror, the `Copy` node of
+the edge starts each such local again: an `Alloc` of it, a call that gets a new
+mutable borrow of it (the call fills the allocation and changes each reference
+below it), then the new bindings. The glue also binds the result of a `perform`,
+a moved reference at the `Copy` node, and a write of a whole local into the
+versions of its parts. These are instructions that exist, so L2-IR and L2-glue
+apply with no new theorem. In the corpus, 2810 of 3064 components and 5147 of 5399
+bodies are in the fragment (with the `Rc` borrows of B1rc). The test
+`the_re_entry_of_a_multi_resume_and_the_bindings_of_a_kill_are_in_the_fragment`
+changes the new `Alloc`, the fill call, the `Copy` binding, the `perform` binding
+and the binding of a moved reference: the embedding check finds each.
 
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
@@ -1415,15 +1431,15 @@ What stays trusted: the names of the fields (a relation of the rows is the field
 `bridge::each_fact`), the copies of the place and variable records and of the counts
 into the tables, the keys of the cover (`bridge::violation_keys` and the facts of the
 diagnostics; a difference adds an error, it cannot remove one), the loop that adds the
-diagnostics, `Checked::ok`, and the rules that `rules.rs` decides in Rust (W0801, W0802 and the glue of the row checks; see "The rules of signatures, calls and tasks as built" in `docs/plan/core-ir.md`).
+diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W0805, W0803, W0801, W0802) and the input flags (`param_rooted`, `fork_task`, `nonportable`, `uniq`) are verified now (`eff_names`, `tables::param_rooted`, `tables::task_flags`; see "The effect names and the input flags as built" in `docs/plan/core-ir.md`); `FnFacts::eff_tables` copies the fields of the records, and the kinds of the roots and the tasks, into the verified tables.
 
 ## Mutation tests
 
 `mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
 the sources in a temporary directory. The test passes if `verify.sh` fails on
 the copy. The script does not change the repository. The script needs
-`python3` and `verus`. It takes about three hours. All 267 mutations make
-`verify.sh` fail. For 123 of them, `crates/weft-verified` still verifies
+`python3` and `verus`. It takes about three hours. All 278 mutations make
+`verify.sh` fail. For 125 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
@@ -1586,6 +1602,17 @@ that postcondition.
 | vr13 | `has_pair` does not compare the second value of the key (exec only). | no | `weft-verified pair_index.rs` |
 | vr14 | `pair_index` links no key to the key before it in its bucket (exec only). | no | `weft-verified pair_index.rs` |
 | vr15 | W0203: `arg_outside` reads only the last fact of the bucket (exec only). | no | `weft-verified sig_rules.rs` |
+| gx1 | Effect names: `name_id` gives a new number without a look-up (exec only). | no | `weft-verified eff_names.rs` |
+| gx2 | Effect names: `name_hash` does not read the bytes of the name (exec only). | no | `weft-verified eff_names.rs` |
+| gx3 | Effect names: `same_name` says that all names are equal (exec only). | no | `weft-verified eff_names.rs` |
+| gx4 | W0702: `effect_rules` checks the performs against the standard effects (exec only). | no | `weft-verified eff_names.rs` |
+| gx5 | W0705: the keys of `outside3` do not hold the number of the name (exec only). | no | `weft-verified eff_names.rs` |
+| gx6 | W0801: a clause forwards the effect of its handler whatever effect it performs (exec only). | no | `weft-verified eff_names.rs` |
+| gx7 | `param_rooted`: the root of a closure argument needs a declaration too (exec only). | no | `weft-verified tables.rs` |
+| gx8 | `task_flags`: the list `nonportable` has the flags `uniq` (exec only). | no | `weft-verified tables.rs` |
+| gx9 | W0801: `s_forwards` forgets the rule of `sim_root(H)` (spec only). | no | `weft-verified eff_names.rs` |
+| gx10 | Effect names: `s_rows_ok` does not bound the count of performs (spec only). | yes | `names_link.rs` |
+| gx11 | `s_task_facts_of` does not join the list `uniq` to the tables (spec only). | yes | `vrules_link.rs` |
 | e1 | `embed_errors` does not check that the checker invalidates below a mutable argument (exec only). | no | `weft-verified ir_embed.rs` |
 | e2 | `embed_errors` does not check for a use where the variable can be unbound (exec only). | no | `weft-verified ir_embed.rs` |
 | e3 | `spec_facts_ok` drops the rule that the checker invalidates below a mutable argument. | yes | `embed_link.rs` |

@@ -26,7 +26,8 @@
     clippy::needless_range_loop,
     clippy::ptr_arg,
     clippy::manual_map,
-    clippy::missing_const_for_fn
+    clippy::missing_const_for_fn,
+    clippy::match_like_matches_macro
 )]
 
 use crate::copies::{FactRows, RowPlace};
@@ -83,6 +84,30 @@ pub open spec fn spec_last_is(p: Seq<Step>, f: spec_fn(Step) -> bool) -> bool {
     p.len() > 0 && f(p.last())
 }
 
+/// What a place root is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RootKind {
+    /// The referent of a reference parameter. Mutations need a declaration.
+    Param,
+    /// An owned local or an owned parameter. Mutations are local.
+    Local,
+    /// The group of an `rc` type. Mutations need a declaration.
+    Group,
+    /// The referent of a reference parameter of a closure or a handler clause.
+    /// A mutation through it changes what the caller gives, and the caller sees
+    /// that mutation. So it needs no declaration here.
+    Arg,
+}
+
+/// The kind of task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TaskKind {
+    /// A branch of `fork`: it runs on another thread.
+    Fork,
+    /// A task from `s.spawn`.
+    Spawn,
+}
+
 /// One place of the facts.
 pub struct TPlace<'a> {
     /// The root.
@@ -104,6 +129,10 @@ pub struct VarFlags {
     pub once: bool,
     /// `immovable(V)`.
     pub immovable: bool,
+    /// `nonportable(V)`.
+    pub nonportable: bool,
+    /// `uniq(V)`.
+    pub uniq: bool,
 }
 
 /// The facts of one function, with typed ids: each relation is the list of
@@ -121,6 +150,10 @@ pub struct Tables<'a> {
     pub places: Vec<TPlace<'a>>,
     /// The flags of each variable.
     pub vars: Vec<VarFlags>,
+    /// The kind of each root.
+    pub root_kinds: Vec<RootKind>,
+    /// The kind of each task.
+    pub task_kinds: Vec<TaskKind>,
     /// `cfg_edge(P, Q)`.
     pub cfg_edge: &'a [(NodeId, NodeId)],
     /// `points_into(R, Path)`.
@@ -270,7 +303,7 @@ pub fn place_row(p: &TPlace) -> (q: RowPlace)
 }
 
 /// The flag `which` (0: `linear`, 1: `has_on_abort`, 2: `once`, 3:
-/// `immovable`) of the flags `f`.
+/// `immovable`, 4: `nonportable`, 5: `uniq`) of the flags `f`.
 pub open spec fn spec_flag_of(f: VarFlags, which: u8) -> bool {
     if which == 0 {
         f.linear
@@ -278,8 +311,12 @@ pub open spec fn spec_flag_of(f: VarFlags, which: u8) -> bool {
         f.has_on_abort
     } else if which == 2 {
         f.once
-    } else {
+    } else if which == 3 {
         f.immovable
+    } else if which == 4 {
+        f.nonportable
+    } else {
+        f.uniq
     }
 }
 
@@ -303,8 +340,12 @@ fn flag_col(vars: &Vec<VarFlags>, which: u8) -> (c: Vec<bool>)
             f.has_on_abort
         } else if which == 2 {
             f.once
-        } else {
+        } else if which == 3 {
             f.immovable
+        } else if which == 4 {
+            f.nonportable
+        } else {
+            f.uniq
         };
         c.push(x);
         proof {
@@ -389,6 +430,114 @@ pub fn fact_rows(t: &Tables) -> (r: FactRows)
         assert(r.immovable@ =~= Seq::new(t.vars@.len(), |k: int| t.vars@[k].immovable));
     }
     r
+}
+
+// ---------------------------------------------------------------------------
+// The input flags of the rules of signatures and tasks
+// ---------------------------------------------------------------------------
+
+/// `param_rooted(P)`: the root of the place `k` is a parameter of the
+/// function or an `rc` group. A place with a root that the tables do not
+/// have is not `param_rooted`.
+pub open spec fn s_param_rooted(t: Tables, k: int) -> bool {
+    let r = t.places@[k].root.spec_ix() as int;
+    &&& 0 <= r < t.root_kinds@.len()
+    &&& (t.root_kinds@[r] == RootKind::Param || t.root_kinds@[r] == RootKind::Group)
+}
+
+/// `param_rooted(P)` for each place (`s_param_rooted`).
+pub fn param_rooted(t: &Tables) -> (r: Vec<bool>)
+    ensures
+        r@ == Seq::new(t.places@.len(), |k: int| s_param_rooted(*t, k)),
+{
+    let mut r: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < t.places.len()
+        invariant
+            i <= t.places@.len(),
+            r@ =~= Seq::new(t.places@.len(), |k: int| s_param_rooted(*t, k)).subrange(0, i as int),
+        decreases t.places@.len() - i,
+    {
+        let root = t.places[i].root.ix();
+        let x = if root < t.root_kinds.len() {
+            match t.root_kinds[root] {
+                RootKind::Param | RootKind::Group => true,
+                _ => false,
+            }
+        } else {
+            false
+        };
+        r.push(x);
+        proof {
+            let s = Seq::new(t.places@.len(), |k: int| s_param_rooted(*t, k));
+            assert(s.subrange(0, i as int + 1) =~= s.subrange(0, i as int).push(s[i as int]));
+        }
+        i += 1;
+    }
+    proof {
+        let s = Seq::new(t.places@.len(), |k: int| s_param_rooted(*t, k));
+        assert(s.subrange(0, t.places@.len() as int) =~= s);
+    }
+    r
+}
+
+/// `fork_task(T)` for each task, and `nonportable(V)` and `uniq(V)` for
+/// each variable.
+pub struct TaskFlags {
+    /// `fork_task(T)`.
+    pub fork: Vec<bool>,
+    /// `nonportable(V)`.
+    pub nonportable: Vec<bool>,
+    /// `uniq(V)`.
+    pub uniq: Vec<bool>,
+}
+
+/// `fork_task(T)`: the task `k` is a fork branch.
+pub open spec fn s_fork_task(t: Tables, k: int) -> bool {
+    t.task_kinds@[k] == TaskKind::Fork
+}
+
+/// The flags `f` are the input flags of the tables `t`: each list has the
+/// flag of each task or variable.
+pub open spec fn s_task_flags(t: Tables, f: TaskFlags) -> bool {
+    &&& f.fork@ == Seq::new(t.task_kinds@.len(), |k: int| s_fork_task(t, k))
+    &&& f.nonportable@ == Seq::new(t.vars@.len(), |k: int| t.vars@[k].nonportable)
+    &&& f.uniq@ == Seq::new(t.vars@.len(), |k: int| t.vars@[k].uniq)
+}
+
+/// `fork_task(T)`, `nonportable(V)` and `uniq(V)` (`s_task_flags`).
+pub fn task_flags(t: &Tables) -> (f: TaskFlags)
+    ensures
+        s_task_flags(*t, f),
+{
+    let mut fork: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < t.task_kinds.len()
+        invariant
+            i <= t.task_kinds@.len(),
+            fork@ =~= Seq::new(t.task_kinds@.len(), |k: int| s_fork_task(*t, k)).subrange(0, i as int),
+        decreases t.task_kinds@.len() - i,
+    {
+        let x = match t.task_kinds[i] {
+            TaskKind::Fork => true,
+            TaskKind::Spawn => false,
+        };
+        fork.push(x);
+        proof {
+            let s = Seq::new(t.task_kinds@.len(), |k: int| s_fork_task(*t, k));
+            assert(s.subrange(0, i as int + 1) =~= s.subrange(0, i as int).push(s[i as int]));
+        }
+        i += 1;
+    }
+    let nonportable = flag_col(&t.vars, 4);
+    let uniq = flag_col(&t.vars, 5);
+    proof {
+        let s = Seq::new(t.task_kinds@.len(), |k: int| s_fork_task(*t, k));
+        assert(s.subrange(0, t.task_kinds@.len() as int) =~= s);
+        assert(nonportable@ =~= Seq::new(t.vars@.len(), |k: int| t.vars@[k].nonportable));
+        assert(uniq@ =~= Seq::new(t.vars@.len(), |k: int| t.vars@[k].uniq));
+    }
+    TaskFlags { fork, nonportable, uniq }
 }
 
 } // verus!

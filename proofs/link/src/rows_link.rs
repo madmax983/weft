@@ -1,8 +1,11 @@
 //! # L5: the effect-row checks and the effects model (E1, E4)
 //!
 //! `crates/weft-verified/src/eff_rows.rs` has the row checks that the
-//! checker runs for W0702, W0705, W0805 and W0803: `row_outside` and
-//! `started_check`. A check passes exactly when `spec_row_ok(row, performs)`
+//! checker runs for W0702, W0805 and W0803 (`eff_names::effect_rules`, on
+//! the numbers of the effect names): `row_outside` and `started_check`.
+//! The checker decides W0705 on the facts `(P, I, E)` directly
+//! (`eff_names::outside3`); for one key `(P, I)` that is the same
+//! condition as `spec_row_ok` on the row of the key. A check passes exactly when `spec_row_ok(row, performs)`
 //! holds: each effect that leaves the unit (`performs`) is in the row that
 //! the code around the unit serves (`row`).
 //!
@@ -17,8 +20,7 @@
 //!   to the handler that made its capability) hold for each execution.
 //! * `thm_w0702_sound`: the result of `row_outside` is empty, so the
 //!   conclusion of `thm_rows_sound` holds for the row (W0702 with the
-//!   stated row, W0705 with the row of the parameter type or of the
-//!   receiving position).
+//!   stated row; `names_link::thm_w0702_names_model` joins it to the facts).
 //! * `thm_started_sound`: the two results of `started_check` are empty
 //!   (no W0805, no W0803), so the conclusion holds for the row of the runtime
 //!   (the standard effects, or no effect with no runtime).

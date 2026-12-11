@@ -65,6 +65,8 @@ pub mod eff_rows;
 pub mod eff_sites;
 #[path = "../../../crates/weft-verified/src/eff_escape.rs"]
 pub mod eff_escape;
+#[path = "../../../crates/weft-verified/src/eff_names.rs"]
+pub mod eff_names;
 #[path = "../../../crates/weft-verified/src/ids.rs"]
 pub mod ids;
 #[path = "../../../crates/weft-verified/src/tables.rs"]
@@ -147,6 +149,7 @@ pub mod search_link;
 pub mod tables_link;
 /// L-vrules: the rules of signatures, calls and tasks, on the facts and in the model.
 pub mod vrules_link;
+pub mod names_link;
 /// L4: the mirror of the effects fragment and the checker of the effects model.
 pub mod eff_link;
 /// L4: the vacuity guards of the mirror of the effects fragment.

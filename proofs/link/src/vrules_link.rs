@@ -90,13 +90,15 @@ pub proof fn thm_mutates_on_tables(t: Tables, r: FactRows, w: WFacts, n: NodeId,
 
 /// **W0402 and W0703 as the checker runs them.** From the tables of
 /// `FnFacts`: the row form, the copy, the indexes and
-/// `sig_rules::mutation_rules`. The rows of the result are exactly
-/// `shared_mutation(P, M)` and `unauthorized_mut(P, M)` of the spec on the
-/// copy of the row form of the tables. `None` makes the checker stop.
+/// `sig_rules::mutation_rules`, with the verified input flag
+/// `param_rooted(P)` of each place (`tables::param_rooted`). The rows of the
+/// result are exactly `shared_mutation(P, M)` and `unauthorized_mut(P, M)`
+/// of the spec on the copy of the row form of the tables, with
+/// `param_rooted(P)` of the roots of the tables (`s_param_rooted`). `None`
+/// makes the checker stop.
 pub fn thm_checker_mut_rules(
     t: &Tables,
     sig: bool,
-    rooted: &[bool],
     declared: &[PlaceId],
     shared: &[PlaceId],
 ) -> (res: (FactRows, Option<(W0301, MutHits)>))
@@ -108,7 +110,14 @@ pub fn thm_checker_mut_rules(
             &&& forall|p: int, m: int|
                 #[trigger] crate::flows::spec_has(h.shared@, p, m) == s_shared_mutation(s.facts, shared@, p, m)
             &&& forall|p: int, m: int|
-                #[trigger] crate::flows::spec_has(h.unauthorized@, p, m) == s_unauthorized_mut(s.facts, sig, rooted@, declared@, p, m)
+                #[trigger] crate::flows::spec_has(h.unauthorized@, p, m) == s_unauthorized_mut(
+                    s.facts,
+                    sig,
+                    Seq::new(t.places@.len(), |k: int| s_param_rooted(*t, k)),
+                    declared@,
+                    p,
+                    m,
+                )
         },
 {
     let r = fact_rows(t);
@@ -117,7 +126,8 @@ pub fn thm_checker_mut_rules(
         Some(s) => s,
         None => return (r, None),
     };
-    match mutation_rules(&s, sig, rooted, declared, shared) {
+    let rooted = param_rooted(t);
+    match mutation_rules(&s, sig, &rooted, declared, shared) {
         Some(h) => (r, Some((s, h))),
         None => (r, None),
     }
@@ -185,6 +195,144 @@ pub fn thm_checker_call_rules(
         None => return (r, None),
     };
     (r, Some((s, CallHits { conflicts, args, refs, uniq })))
+}
+
+// ---------------------------------------------------------------------------
+// The input flags of the task rules
+// ---------------------------------------------------------------------------
+
+/// The task facts `f` are the facts of the tables `t`: the input flags
+/// `fork_task(T)`, `nonportable(V)` and `uniq(V)` of the tables
+/// (`tables::s_task_flags`), the captures of the tables, and the other
+/// relations of the task rules.
+pub open spec fn s_task_facts_of(
+    t: Tables,
+    mut_through: Seq<(TaskId, VarId)>,
+    opaque: Seq<TaskId>,
+    spawns_in: Seq<(TaskId, TaskId)>,
+    f: TaskFacts,
+) -> bool {
+    &&& f.tasks == t.tasks
+    &&& f.fork@ == Seq::new(t.task_kinds@.len(), |k: int| s_fork_task(t, k))
+    &&& f.nonportable@ == Seq::new(t.vars@.len(), |k: int| t.vars@[k].nonportable)
+    &&& f.uniq@ == Seq::new(t.vars@.len(), |k: int| t.vars@[k].uniq)
+    &&& f.captures@ == t.captures@
+    &&& f.mut_through@ == mut_through
+    &&& f.opaque@ == opaque
+    &&& f.spawns_in@ == spawns_in
+}
+
+/// A set that is closed under the rules of `pinned` for `f` is closed for
+/// `g`, if `g` has the same pins and the same `spawns_in`.
+proof fn lemma_pin_closed_same(f: TaskFacts, g: TaskFacts, s: Set<int>)
+    requires
+        forall|i: int| #[trigger] s_pin_base(f, i) == s_pin_base(g, i),
+        f.spawns_in@ == g.spawns_in@,
+        s_pin_closed(f, s),
+    ensures
+        s_pin_closed(g, s),
+{
+    assert forall|t: int| #[trigger] s_pin_base(g, t) implies s.contains(t) by {
+        assert(s_pin_base(f, t));
+    }
+    assert forall|k: int|
+        0 <= k < g.spawns_in@.len() && s.contains((#[trigger] g.spawns_in@[k]).1.spec_ix() as int) implies s.contains(
+        g.spawns_in@[k].0.spec_ix() as int,
+    ) by {
+        assert(f.spawns_in@[k] == g.spawns_in@[k]);
+    }
+}
+
+/// The task rules read only the facts of their input: two task facts with
+/// the same lists give the same relations.
+pub proof fn lemma_task_facts_same(f: TaskFacts, g: TaskFacts)
+    requires
+        f.tasks == g.tasks,
+        f.fork@ == g.fork@,
+        f.nonportable@ == g.nonportable@,
+        f.uniq@ == g.uniq@,
+        f.captures@ == g.captures@,
+        f.mut_through@ == g.mut_through@,
+        f.opaque@ == g.opaque@,
+        f.spawns_in@ == g.spawns_in@,
+    ensures
+        forall|x: (TaskId, VarId)| #[trigger] s_nonportable_capture(f, x) == s_nonportable_capture(g, x),
+        forall|x: (TaskId, VarId)| #[trigger] s_shared_mut_capture(f, x) == s_shared_mut_capture(g, x),
+        forall|i: int| #[trigger] s_stealable(f, i) == s_stealable(g, i),
+{
+    assert forall|i: int| #[trigger] s_pin_base(f, i) == s_pin_base(g, i) by {
+        assert forall|x: (TaskId, VarId)| #[trigger] s_pins(f, x) == s_pins(g, x) by {}
+    }
+    assert forall|s: Set<int>| #[trigger] s_pin_closed(f, s) == s_pin_closed(g, s) by {
+        if s_pin_closed(f, s) {
+            lemma_pin_closed_same(f, g, s);
+        }
+        if s_pin_closed(g, s) {
+            lemma_pin_closed_same(g, f, s);
+        }
+    }
+    assert forall|i: int| #[trigger] s_stealable(f, i) == s_stealable(g, i) by {
+        if s_pinned(f, i) {
+            assert forall|s: Set<int>| #[trigger] s_pin_closed(g, s) implies s.contains(i) by {
+                assert(s_pin_closed(f, s));
+            }
+        }
+        if s_pinned(g, i) {
+            assert forall|s: Set<int>| #[trigger] s_pin_closed(f, s) implies s.contains(i) by {
+                assert(s_pin_closed(g, s));
+            }
+        }
+    }
+}
+
+/// **W0401, W0403 and `stealable` as the checker runs them.** From the
+/// tables of `FnFacts`: the verified input flags (`tables::task_flags`),
+/// the task facts and the decisions of `task_modes`. For each task facts
+/// with the input flags of the tables (`s_task_facts_of`), the results are
+/// exactly `nonportable_capture(T, V)`, `shared_mut_capture(T, V)` and
+/// `stealable(T)` of the spec. `None` makes the checker stop.
+pub fn thm_checker_task_rules(
+    t: &Tables,
+    mut_through: &[(TaskId, VarId)],
+    opaque: &[TaskId],
+    spawns_in: &[(TaskId, TaskId)],
+) -> (res: Option<(ForkHits, Vec<usize>)>)
+    ensures
+        res matches Some((h, out)) ==> forall|f: TaskFacts| #[trigger] s_task_facts_of(*t, mut_through@, opaque@, spawns_in@, f) ==> {
+            &&& forall|x: (TaskId, VarId)| #[trigger] h.nonportable@.contains(x) == s_nonportable_capture(f, x)
+            &&& forall|x: (TaskId, VarId)| #[trigger] h.shared_mut@.contains(x) == s_shared_mut_capture(f, x)
+            &&& forall|i: int| #[trigger] crate::copies::spec_item(out@, i) == s_stealable(f, i)
+        },
+{
+    let flags = task_flags(t);
+    let tf = TaskFacts {
+        tasks: t.tasks,
+        fork: flags.fork.as_slice(),
+        nonportable: flags.nonportable.as_slice(),
+        uniq: flags.uniq.as_slice(),
+        captures: t.captures,
+        mut_through,
+        opaque,
+        spawns_in,
+    };
+    let h = match fork_captures(&tf) {
+        Some(h) => h,
+        None => return None,
+    };
+    let out = match stealable(&tf) {
+        Some(x) => x,
+        None => return None,
+    };
+    proof {
+        assert forall|f: TaskFacts| #[trigger] s_task_facts_of(*t, mut_through@, opaque@, spawns_in@, f) implies {
+            &&& forall|x: (TaskId, VarId)| #[trigger] h.nonportable@.contains(x) == s_nonportable_capture(f, x)
+            &&& forall|x: (TaskId, VarId)| #[trigger] h.shared_mut@.contains(x) == s_shared_mut_capture(f, x)
+            &&& forall|i: int| #[trigger] crate::copies::spec_item(out@, i) == s_stealable(f, i)
+        } by {
+            lemma_task_facts_same(tf, f);
+        }
+    }
+    Some((h, out))
 }
 
 // ---------------------------------------------------------------------------
@@ -606,6 +754,89 @@ pub fn ex_task_modes_not_vacuous() {
         assert(crate::copies::spec_item(free@, 2));
         assert(!crate::copies::spec_item(free@, 0));
         assert(!crate::copies::spec_item(free@, 1));
+    }
+}
+
+/// **The input flags are not vacuous.** Two places: `p0` with the
+/// parameter root `r0` (`param_rooted`) and `p1` with the local root `r1`
+/// (not `param_rooted`). Two tasks: the fork branch `t0` (`fork_task`) and
+/// the spawned task `t1`. One variable that is nonportable and not `uniq`.
+pub fn ex_input_flags_not_vacuous() {
+    let e0: Vec<(NodeId, NodeId)> = Vec::new();
+    let e1: Vec<(VarId, PlaceId)> = Vec::new();
+    let e2: Vec<(NodeId, PlaceId)> = Vec::new();
+    let e3: Vec<(NodeId, CapId)> = Vec::new();
+    let e4: Vec<(CapId, PlaceId)> = Vec::new();
+    let e5: Vec<(VarId, NodeId)> = Vec::new();
+    let e6: Vec<(PlaceId, VarId)> = Vec::new();
+    let e7: Vec<(PlaceId, NodeId)> = Vec::new();
+    let e8: Vec<(TaskId, NodeId)> = Vec::new();
+    let e9: Vec<(TaskId, VarId)> = Vec::new();
+    let e10: Vec<(NodeId, VarId)> = Vec::new();
+    let e11: Vec<(NodeId, PlaceId, u32)> = Vec::new();
+    let e12: Vec<NodeId> = Vec::new();
+    let e13: Vec<CapId> = Vec::new();
+    let no_steps: Vec<Step> = Vec::new();
+    let mut places: Vec<TPlace> = Vec::new();
+    places.push(TPlace { root: RootId(0), parent: None, steps: no_steps.as_slice() });
+    places.push(TPlace { root: RootId(1), parent: None, steps: no_steps.as_slice() });
+    let mut vars: Vec<VarFlags> = Vec::new();
+    vars.push(
+        VarFlags { linear: false, has_on_abort: false, once: false, immovable: false, nonportable: true, uniq: false },
+    );
+    let mut root_kinds: Vec<RootKind> = Vec::new();
+    root_kinds.push(RootKind::Param);
+    root_kinds.push(RootKind::Local);
+    let mut task_kinds: Vec<TaskKind> = Vec::new();
+    task_kinds.push(TaskKind::Fork);
+    task_kinds.push(TaskKind::Spawn);
+    let t = Tables {
+        nodes: 1,
+        roots: 2,
+        tasks: 2,
+        caps: 0,
+        places,
+        vars,
+        root_kinds,
+        task_kinds,
+        cfg_edge: e0.as_slice(),
+        points_into: e1.as_slice(),
+        mutates_at: e2.as_slice(),
+        releases_at: e2.as_slice(),
+        lends_mut: e2.as_slice(),
+        performs_at: e3.as_slice(),
+        resumes_at: e3.as_slice(),
+        footprint: e4.as_slice(),
+        rebound_at: e5.as_slice(),
+        uses: e5.as_slice(),
+        moved_at: e5.as_slice(),
+        scope_end: e5.as_slice(),
+        overwrites: e5.as_slice(),
+        unset_at: e5.as_slice(),
+        empty_at: e5.as_slice(),
+        unwound_at: e5.as_slice(),
+        rest_linear: e5.as_slice(),
+        spared_at: e5.as_slice(),
+        owner: e6.as_slice(),
+        moved_part: e7.as_slice(),
+        spawned_at: e8.as_slice(),
+        captures: e9.as_slice(),
+        writes_via: e10.as_slice(),
+        call_arg: e11.as_slice(),
+        may_abort: e12.as_slice(),
+        multi_at: e12.as_slice(),
+        clause_multi: e13.as_slice(),
+        body_multi: e13.as_slice(),
+    };
+    let rooted = param_rooted(&t);
+    let flags = task_flags(&t);
+    proof {
+        assert(rooted@[0]);
+        assert(!rooted@[1]);
+        assert(flags.fork@[0]);
+        assert(!flags.fork@[1]);
+        assert(flags.nonportable@[0]);
+        assert(!flags.uniq@[0]);
     }
 }
 
