@@ -46,6 +46,14 @@ theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
   simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
+/-- The drop of a cell of `f` whose buffers are in `O` has the footprint of `f`. -/
+theorem foot_drop (f : Frame) (s : State) (l : LocalId) (a : Addr)
+    (ha : f.cells[l]? = some (some a)) (hO : ∀ b ∈ bufsAt s.heap a, O b) :
+    Foot f O s (dropState s.heap s a) := by
+  refine ⟨by rw [size_dropState]; exact Nat.le_refl _, fun b _ hn ho => ⟨keeps_of_eq ?_, by rw [kept_dropState]⟩,
+    by rw [dropState_eq], by rw [dropState_eq]; exact calm_same rfl rfl⟩
+  exact heap_dropState _ _ _ _ (fun e => hn l (e ▸ ha)) (fun hm => ho (hO b hm))
+
 theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f O s (allocState s v) := by
   refine ⟨by simp [allocState], fun b hb _ _ => ⟨keeps_of_eq ?_, ?_⟩, rfl, calm_same rfl rfl⟩
   · simp only [allocState]
@@ -75,7 +83,8 @@ theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s
 /-- A statement of the fragment has the footprint of its frame. -/
 theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys)
-    (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
+    (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true)
+    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b) :
     Safe (execStmt env bd st) s fun _ s' => Foot f O s s' := by
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
@@ -94,14 +103,13 @@ theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c
     rw [run_live env bd s f l hinv.top hl]
     exact foot_withTop f _ s _ (foot_alloc f s _)
   | .Dead l, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
-      Option.isNone_iff_eq_none] at hst
-    obtain ⟨⟨⟨⟨hfor, hcl⟩, _⟩, _⟩, hvn⟩ := hst
+    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
+    obtain ⟨⟨⟨hfor, hcl⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
-    obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
+    obtain ⟨hkept, v, hv, -⟩ := hinv.live l a ha
     unfold Safe
-    rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv (hf.flat hvn)]
-    exact foot_withTop f _ s _ (foot_free f s l a ha)
+    rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
+    exact foot_withTop f _ s _ (foot_drop f s l a ha (hO l a ha))
   | .Drop _, hst => cases hst
   | .Consume _, hst => cases hst
   | .Uninit p, _ => unfold Safe; rw [run_uninit]; exact foot_refl f s
@@ -154,16 +162,15 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     · simp only [he, ↓reduceIte] at h'
       exact Or.inl ⟨l', h'⟩
   | .Dead l, hst =>
-    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
-      Option.isNone_iff_eq_none] at hst
-    obtain ⟨⟨⟨⟨hfor, hcl⟩, _⟩, _⟩, hvn⟩ := hst
+    simp only [stmtFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hst
+    obtain ⟨⟨⟨hfor, hcl⟩, _⟩, _⟩ := hst
     obtain ⟨a, ha⟩ := hinv.cell l hcl
-    obtain ⟨hkept, v, hv, hf⟩ := hinv.live l a ha
+    obtain ⟨hkept, v, hv, -⟩ := hinv.live l a ha
     have hl : l < f.cells.size := lt_of_getElem? ha
     unfold Safe
-    rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv (hf.flat hvn)]
+    rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
     intro g hg
-    have := topIs_unique hg (topIs_withTop _ f _ (topIs_free s f a hinv.top))
+    have := topIs_unique hg (topIs_withTop _ f _ (topIs_dropState _ s f a hinv.top))
     subst this
     intro l' a' h'
     rw [cells_set _ _ _ _ hl] at h'

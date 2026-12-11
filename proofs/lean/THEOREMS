@@ -132,3 +132,9 @@ Weft.Safety.bufs_tree
 Weft.Safety.own_store
 Weft.Safety.own_change
 Weft.Safety.own_extend
+Weft.Safety.vecOf_of_kind
+Weft.Safety.run_dropVal_free
+Weft.Safety.own_dropCell
+Weft.Safety.run_dead_drop
+Weft.Safety.run_endFrame
+Weft.Safety.foot_drop

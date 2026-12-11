@@ -190,7 +190,10 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       blk.term.kind.leaves = false) :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   have hfrag := (frag_unique hP f.body bd hB hb).1
-  refine safe_mono _ s _ _ (step_at (O := fun _ => False) env tys bd _ _ s f hfrag hat hnr) ?_
+  -- The step may change the buffers of the cells of `f`: no cell of a frame below.
+  refine safe_mono _ s _ _ (step_at
+    (O := fun b => ∃ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) ∧ b ∈ bufsAt s.heap a)
+    env tys bd _ _ s f hfrag hat hnr fun l a h b hb => ⟨l, a, h, hb⟩) ?_
   rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc⟩, hft⟩
   refine ⟨?_, hft.2.2.2⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
@@ -207,9 +210,13 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
       (fun w hw => by rw [hxs]; exact List.mem_cons_of_mem _ hw)
     intro w hw l a ha
-    refine hft.2.1 a (hlt w hw l a ha) ?_ id
-    intro l' hl'
-    exact hdis w hw l' l a ((cellOf_code f l' a).mpr hl') ha
+    have hca : IsCell s a := ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩
+    refine hft.2.1 a (hlt w hw l a ha) ?_ ?_
+    · intro l' hl'
+      exact hdis w hw l' l a ((cellOf_code f l' a).mpr hl') ha
+    · rintro ⟨l', a', hl', hm⟩
+      exact (hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own.out a' a
+        (isCell_top hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top hl') hm).1 hca
   · rw [hxs]
     refine List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp (hfr ▸ hd)).2⟩
     intro w hw l₁ l₂ a h₁ h₂
@@ -413,22 +420,28 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hdf w hw j l' x ((cellOf_code f j x).mpr hj) hx
     · subst he'; exact hdf w hw bd.ret l' x ((cellOf_code f _ x).mpr ha) hx
   have hgb := hnf (.code g) (List.mem_cons_self ..) l b ((cellOf_code g l b).mpr hbc)
-  have hflat : FlatAt (ownList (storeCell s a .moved) bd f) (storeCell s a .moved) := by
-    intro x hx w hw
-    obtain ⟨j, hj⟩ := mem_ownList hx
-    have hax : a < s.heap.size := addr_lt hinv ha
-    rw [heap_storeCell s a x _ hax] at hw
-    by_cases e : a = x
-    · simp only [e, ↓reduceIte, Option.some.injEq] at hw; subst hw; exact flat_moved
-    · simp only [e, ↓reduceIte] at hw
-      obtain ⟨-, w', hw', hf'⟩ := hinv.live j x hj
-      rw [hw'] at hw; cases hw; exact hf'.flat (hfrag.noVec j)
+  -- The end of the callee drops its own cells: no cell of a frame below is one of
+  -- them or one of their buffers.
+  have hax : a < s.heap.size := addr_lt hinv ha
+  have ht1 : TopIs (storeCell s a .moved) f := topIs_storeCell s f a .moved hinv.top
+  have hown1 : OwnInv (storeCell s a .moved) :=
+    own_store_flat hinv.own (isCell_top hinv.top ha) hax flat_moved
+  have hcl1 : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x :=
+    fun x hx => by obtain ⟨j, hj⟩ := mem_ownList hx; exact isCell_top ht1 hj
+  have hnd1 : (ownList (storeCell s a .moved) bd f).Nodup := ownList_nodup hinv.distinct
+  have hcb : ∀ x, IsCell (storeCell s a .moved) x → ∀ y ∈ ownList (storeCell s a .moved) bd f,
+      x ∉ bufsAt (storeCell s a .moved).heap y :=
+    fun x hx y hy hm => (hown1.out y x (hcl1 y hy) hm).1 hx
+  have hcs : ∀ w ∈ (SFrame.code g :: rest), ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
+      IsCell (storeCell s a .moved) x :=
+    fun w hw l' x hx => ⟨w, by show w ∈ s.frames; rw [hfr]; exact List.mem_cons_of_mem _ hw, l', hx⟩
   obtain ⟨fs, hfs⟩ := hinv.top
   rw [hfr] at hfs; cases hfs
   refine (safe_congr _ _ s _ (run_step_code env s f _ bd blk hfr (he.body) hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
-  refine safe_mono _ s _ _ (return_to_code env bd s f g rest a v l b old n hfr he.body ha hv hflat
-    hchg hpg (plain_of_inv hinvg hbc) (fun e => hgb.2 e.symm) hgb.1 ho (hfl.flat (vecOf_of_kind hkl)) hrg) ?_
+  refine safe_mono _ s _ _ (return_to_code env bd s f g rest a v l b old n hfr he.body ha hv hown1 hcl1
+    hnd1 hchg hpg (plain_of_inv hinvg hbc) (fun e => hgb.2 e.symm) hgb.1
+    (hcb b (hcs _ (List.mem_cons_self ..) l b ((cellOf_code g l b).mpr hbc))) ho (hfl.flat (vecOf_of_kind hkl)) hrg) ?_
   rintro _ s' ⟨htop, hheap, hkept, htl, hcm⟩
   refine ⟨?_, hcm⟩
   obtain ⟨xs, hxs⟩ := htop
@@ -436,27 +449,29 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The state after the pop, before the store of the result.
   let P := popState (storeCell s a .moved) bd f (.code g :: xs)
   have hPh : ∀ x : Addr, x ∉ ownList (storeCell s a .moved) bd f → x ≠ a →
+      (∀ y ∈ ownList (storeCell s a .moved) bd f, x ∉ bufsAt (storeCell s a .moved).heap y) →
       P.heap[x]? = s.heap[x]? := by
-    intro x hx hxa
-    show ((ownList (storeCell s a .moved) bd f).foldl freeState (storeCell s a .moved)).heap[x]? = _
-    rw [heap_foldl_free _ _ _ hx]
+    intro x hx hxa hxb
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).heap[x]? = _
+    rw [heap_endState _ _ _ hx hxb]
     have hne : ¬ a = x := fun h => hxa h.symm
     simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hne,
       ↓reduceIte]
   have hPk : P.kept = s.kept := by
-    show ((ownList (storeCell s a .moved) bd f).foldl freeState (storeCell s a .moved)).kept = _
-    rw [kept_foldl_free]; rfl
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).kept = _
+    rw [kept_endState]; rfl
   have hPs : P.heap.size = s.heap.size := by
-    show ((ownList (storeCell s a .moved) bd f).foldl freeState (storeCell s a .moved)).heap.size = _
-    rw [heap_size_foldl_free, storeCell_size]
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).heap.size = _
+    rw [size_endState, storeCell_size]
   have hbP : b < P.heap.size := hPs ▸ addr_lt hinvg hbc
   have hsh : ∀ x : Addr, x ≠ b → x ∉ ownList (storeCell s a .moved) bd f → x ≠ a →
+      (∀ y ∈ ownList (storeCell s a .moved) bd f, x ∉ bufsAt (storeCell s a .moved).heap y) →
       s'.heap[x]? = s.heap[x]? := by
-    intro x hxb hx hxa
+    intro x hxb hx hxa hbx
     rw [hheap, heap_storeCell P b x v hbP]
     have hne : ¬ b = x := fun h => hxb h.symm
     simp only [hne, ↓reduceIte]
-    exact hPh x hx hxa
+    exact hPh x hx hxa hbx
   have hks : s'.kept.size ≤ s'.heap.size := by
     rw [hkept, hheap]
     show s.kept.size ≤ (storeCell P b v).heap.size
@@ -479,31 +494,22 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
     -- The pop frees only cells of the callee: the buffers of the other cells stay.
     have hownP : OwnInv P := by
-      refine own_change hinv.own (fun x ⟨w, hw, l', hl'⟩ =>
-        ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l', hl'⟩) hPk hPs fun x hx => ?_
-      have hxc : x ∈ ownList (storeCell s a .moved) bd f ∨ x = a := by
-        by_cases h1 : x ∈ ownList (storeCell s a .moved) bd f
-        · exact Or.inl h1
-        · by_cases h2 : x = a
-          · exact Or.inr h2
-          · exact absurd (hPh x h1 h2) hx
-      refine ⟨fun ⟨w, hw, l', hl'⟩ => ?_, ?_⟩
-      · have := hnf w hw l' x hl'
-        rcases hxc with h | h
-        · exact this.1 h
-        · exact this.2 h
-      · rcases hxc with h | h
-        · obtain ⟨j, hj⟩ := mem_ownList h
-          exact isCell_top hinv.top hj
-        · subst h; exact isCell_top hinv.top ha
+      refine own_change hown1 (fun x ⟨w, hw, l', hl'⟩ =>
+        ⟨w, by show w ∈ s.frames; rw [hfr]; exact List.mem_cons_of_mem _ hw, l', hl'⟩)
+        (by rw [hPk]; rfl) (by rw [hPs, storeCell_size]) fun x hx => ?_
+      rcases heap_endState_ch _ _ x hx with h | ⟨y, hy, hm⟩
+      · refine ⟨fun ⟨w, hw, l', hl'⟩ => (hnf w hw l' x hl').1 h, Or.inl (hcl1 x h)⟩
+      · refine ⟨fun ⟨w, hw, l', hl'⟩ => hcb x (hcs w hw l' x hl') y hy hm,
+          Or.inr ⟨y, hcl1 y hy, fun ⟨w, hw, l', hl'⟩ => (hnf w hw l' y hl').1 hy, hm⟩⟩
     refine inv_keep (s' := P) hinvg ⟨xs, rfl⟩ ?_
       (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP
     · intro l' x hx
       have := hnf (.code g) (List.mem_cons_self ..) l' x ((cellOf_code g l' x).mpr hx)
-      exact ⟨keeps_of_eq (hPh x this.1 this.2), by rw [hPk]⟩
+      exact ⟨keeps_of_eq (hPh x this.1 this.2
+        (hcb x (hcs _ (List.mem_cons_self ..) l' x ((cellOf_code g l' x).mpr hx)))), by rw [hPk]⟩
     · intro w hw l' x hx
       have := hnf w (List.mem_cons_of_mem _ hw) l' x hx
-      exact keeps_of_eq (hPh x this.1 this.2)
+      exact keeps_of_eq (hPh x this.1 this.2 (hcb x (hcs w (List.mem_cons_of_mem _ hw) l' x hx)))
   have hlsz : l < ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
       (args.toList.flatMap Operand.initOps)).size := by
     rw [← hinvg.fsz]; exact lt_of_getElem? hbc
@@ -522,7 +528,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     intro w hw l' x hx
     have hn := hnf w (List.mem_cons_of_mem _ hw) l' x hx
     have hxb : x ≠ b := fun e => hdg' w hw l l' x ((cellOf_code g l x).mpr (e ▸ hbc)) hx
-    exact ⟨keeps_of_eq (hsh x hxb hn.1 hn.2), by rw [hkept]⟩
+    exact ⟨keeps_of_eq (hsh x hxb hn.1 hn.2 (hcb x (hcs w (List.mem_cons_of_mem _ hw) l' x hx))),
+      by rw [hkept]⟩
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩

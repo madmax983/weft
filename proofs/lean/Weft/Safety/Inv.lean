@@ -11,6 +11,7 @@ the fragment keep it.
 -/
 import Weft.Safety.Targets
 import Weft.Safety.Own
+import Weft.Safety.Drop
 import Weft.IR.Init
 
 namespace Weft.Safety
@@ -687,7 +688,7 @@ the local has no cell and no value after it. -/
 theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hcl : c.has l = true)
     (hfor : bd.foreign l = false) (hc : l < c.size) (hi : l < i.size)
-    (hfree : freeOf (targets tys bd) i l = true) (hvn : vecOf tys bd l = none) :
+    (hfree : freeOf (targets tys bd) i l = true) :
     Safe (execStmt env bd (.Dead l)) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run [.kill l]) (i.run [.kill l]) := by
   obtain ⟨a, ha⟩ := hinv.cell l hcl
@@ -695,11 +696,15 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   have hasz : a < s.heap.size := lt_of_getElem? hv
   have hl : l < f.cells.size := lt_of_getElem? ha
   unfold Safe
-  rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv (hf.flat hvn)]
+  rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
   dsimp only
-  have tp := topIs_withTop _ f { f with cells := f.cells.set! l none } (topIs_free s f a hinv.top)
+  have tp := topIs_withTop (dropState s.heap s a) f { f with cells := f.cells.set! l none }
+    (topIs_dropState s.heap s f a hinv.top)
+  -- A cell of the frame is not a buffer of the cell of `l`.
+  have hnb : ∀ (x : LocalId) (b : Addr), f.cells[x]? = some (some b) → b ∉ bufsAt s.heap a :=
+    fun x b hb hm => (hinv.own.out a b (isCell_top hinv.top ha) hm).1 (isCell_top hinv.top hb)
   refine ⟨_, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_, ?_,
-    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_dead hinv.own hinv.top ha, ?_⟩
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_deadDrop hinv.own hinv.top ha, ?_⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     by_cases he : l = l'
@@ -707,8 +712,8 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     · simp only [he, ↓reduceIte] at ha'
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       obtain ⟨hk, v', hv', hf'⟩ := hinv.live l' a' ha'
-      rw [heap_withTop, kept_withTop, heap_free s a a' hasz]
-      simp only [freeState, hne, ↓reduceIte]
+      rw [heap_withTop, kept_withTop, kept_dropState,
+        heap_dropState _ _ _ _ (Ne.symm hne) (hnb l' a' ha')]
       exact ⟨hk, v', hv', hf'⟩
   · intro l₁ l₂ b h₁ h₂
     rw [cells_set _ _ _ _ hl] at h₁ h₂
@@ -734,21 +739,21 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       refine ⟨a', v', k', ?_, ?_, hk', hvk⟩
       · rw [cells_set _ _ _ _ hl]; simp [he, ha']
-      · rw [heap_withTop, heap_free s a a' hasz]; simp [hne, hv']
+      · rw [heap_withTop, heap_dropState _ _ _ _ (Ne.symm hne) (hnb l' a' ha')]; exact hv'
   · intro r hr hrk
     rw [has_kill i l r hi] at hr
     by_cases he : l = r
     · simp [he] at hr
     · simp only [he, ↓reduceIte] at hr
       obtain ⟨b, v, hb, hv, hra⟩ := hinv.refs r hr hrk
-      have hfr : ∀ b' : Addr, b' ≠ a →
-          (withTop (freeState s a) { f with cells := f.cells.set! l none }).heap[b']? =
+      have hfr : ∀ b' : Addr, b' ≠ a → b' ∉ bufsAt s.heap a →
+          (withTop (dropState s.heap s a) { f with cells := f.cells.set! l none }).heap[b']? =
             s.heap[b']? := by
-        intro b' hb'
-        rw [heap_withTop, heap_free s a b' hasz]; simp [Ne.symm hb']
+        intro b' hb' hbb
+        rw [heap_withTop, heap_dropState _ _ _ _ hb' hbb]
       have hba : b ≠ a := fun hh => he (hinv.distinct l r a ha (hh ▸ hb))
-      refine ⟨b, v, by rw [cells_set _ _ _ _ hl]; simp [he, hb], by rw [hfr b hba]; exact hv,
-        refAt_frame hra (tail_withTop' _ _) ?_ ?_ ?_ ?_⟩
+      refine ⟨b, v, by rw [cells_set _ _ _ _ hl]; simp [he, hb], by rw [hfr b hba (hnb r b hb)]; exact hv,
+        refAt_frame hra (by rw [tail_withTop', dropState_eq]) ?_ ?_ ?_ ?_⟩
       · intro x hx
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
         show (f.cells.set! l none)[x]? = f.cells[x]?
@@ -759,12 +764,14 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         by_cases hxl : l = x
         · simp [hxl] at hxb
         · simp only [hxl, ↓reduceIte] at hxb; exact Or.inl hxb
-      · intro b' _ _ hb' _
-        exact keeps_of_eq (hfr b' (fun e => hb' l (e ▸ ha)))
+      · intro b' _ _ hb' ⟨w, hw, x, hx⟩
+        refine keeps_of_eq (hfr b' (fun e => hb' l (e ▸ ha)) fun hm => ?_)
+        exact (hinv.own.out a b' (isCell_top hinv.top ha) hm).1
+          ⟨w, List.mem_of_mem_tail hw, x, hx⟩
       · intro x hx a' _ hxa _
         have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
-        exact keeps_of_eq (hfr a' (fun e => hxl (hinv.distinct l x a ha (e ▸ hxa))))
-  · rw [heap_withTop, kept_withTop]; simpa [freeState] using hinv.ksz
+        exact keeps_of_eq (hfr a' (fun e => hxl (hinv.distinct l x a ha (e ▸ hxa))) (hnb x a' hxa))
+  · rw [heap_withTop, kept_withTop, kept_dropState, size_dropState]; exact hinv.ksz
   · intro l' hl' hv0
     rw [has_kill i l l' hi] at hl'
     by_cases he : l = l'
@@ -774,7 +781,7 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       refine ⟨a', b', ?_, ?_⟩
       · rw [cells_set _ _ _ _ hl]; simp [he, ha']
-      · rw [heap_withTop, heap_free s a a' hasz]; simp [hne, hv']
+      · rw [heap_withTop, heap_dropState _ _ _ _ (Ne.symm hne) (hnb l' a' ha')]; exact hv'
 
 /-- The parts of the state that the scheduler reads: the tasks, the running task,
 the run queues, the simulations, the timers, the scopes, the step count, the state of

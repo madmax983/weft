@@ -459,16 +459,25 @@ theorem own_sub {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'.k
     (hc : ∀ a, IsCell s' a → IsCell s a) : OwnInv s' :=
   own_cells h hh hk fun a ha => Or.inl (hc a ha)
 
-/-- Fewer cells, and a heap that changes only at cells of `s` that are not cells of
-`s'` (the cells of a frame that ends). -/
+/-- Fewer cells, and a heap that changes only at the cells of `s` that are not cells
+of `s'` and at their buffers (the cells of a frame that ends, a `Dead` cell). -/
 theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → IsCell s a)
     (hk : s'.kept = s.kept) (hsz : s'.heap.size = s.heap.size)
-    (hch : ∀ x : Addr, s'.heap[x]? ≠ s.heap[x]? → ¬ IsCell s' x ∧ IsCell s x) : OwnInv s' := by
+    (hch : ∀ x : Addr, s'.heap[x]? ≠ s.heap[x]? → ¬ IsCell s' x ∧
+      (IsCell s x ∨ ∃ a, IsCell s a ∧ ¬ IsCell s' a ∧ x ∈ bufsAt s.heap a)) : OwnInv s' := by
   have same : ∀ x : Addr, IsCell s' x → s'.heap[x]? = s.heap[x]? := by
     intro x hx
     by_cases e : s'.heap[x]? = s.heap[x]?
     · exact e
     · exact absurd hx (hch x e).1
+  have keepAt : ∀ a, IsCell s' a → ∀ b ∈ bufsAt s.heap a, s'.heap[b]? = s.heap[b]? := by
+    intro a ha b hb
+    by_cases e : s'.heap[b]? = s.heap[b]?
+    · exact e
+    · rcases (hch b e).2 with hc' | ⟨a2, ha2, hn2, hb2⟩
+      · exact absurd hc' (h.out a b (hc a ha) hb).1
+      · have ne : a ≠ a2 := fun ee => hn2 (ee ▸ ha)
+        exact absurd hb2 (h.disj a a2 (hc a ha) ha2 ne b hb)
   have keepB : ∀ a, IsCell s' a → bufsAt s'.heap a = bufsAt s.heap a := by
     intro a ha
     have ha' := hc a ha
@@ -482,20 +491,14 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
         have hb0 := bufsAt_some hv' hbs
         rw [hb0]
         refine bufsAt_some (by rw [same a ha]; exact hv') ?_
-        refine treeBufs_congr _ _ _ _ _ hbs fun b hb => ?_
-        by_cases e : s'.heap[b]? = s.heap[b]?
-        · exact e
-        · exact absurd (hch b e).2 (h.out a b ha' (hb0 ▸ hb)).1
+        exact treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_⟩
   · have ha' := hc a ha
     rw [same a ha] at hv
     obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (h.tree a ha' v hv)
     have hb0 := bufsAt_some hv hbs
-    rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => by
-      by_cases e : s'.heap[b]? = s.heap[b]?
-      · exact e
-      · exact absurd (hch b e).2 (h.out a b ha' (hb0 ▸ hb)).1]
+    rw [treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)]
     rfl
   · rw [keepB a ha]; exact h.nodup a (hc a ha)
   · rw [keepB a ha] at hb; rw [keepB a' ha'] at hb'

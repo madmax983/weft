@@ -164,8 +164,6 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
   blocks : ∀ (b : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[b]? = some blk →
     ca[b]? = some (some c0) → ia[b]? = some (some i0) → blk.cleanup = false →
     BlockFrag tys bd c0 i0 blk
-  /-- No local is a `Vec` (M6 part 4, until a frame can drop a `Vec` at its end). -/
-  noVec : ∀ l : LocalId, vecOf tys bd l = none
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -240,7 +238,8 @@ has no UB and comes to a state at the body again. -/
 theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State)
     (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
     (hnr : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt = blk.stmts.size →
-      blk.term.kind.leaves = false) :
+      blk.term.kind.leaves = false)
+    (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
         Foot f O s s' := by
@@ -255,7 +254,8 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (tail_withTop' _ _)
     have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hst)
-      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hst)) (stmt_new env tys bd _ _ _ _ htys _ h1 hst)
+      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hst
+        (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb)))) (stmt_new env tys bd _ _ _ _ htys _ h1 hst)
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl
@@ -372,7 +372,6 @@ theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
 /-- `Frag` as a check, with given annotations. -/
 def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
   cellsOkB bd ca && initOkB bd ia &&
-  (List.range bd.locals.size).all (fun l => (vecOf tys bd l).isNone) &&
   (List.range bd.blocks.size).all fun b =>
     match bd.blocks[b]?, ca[b]?, ia[b]? with
     | some blk, some (some c0), some (some i0) => blk.cleanup || blockFragB tys bd c0 i0 blk
@@ -381,13 +380,8 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨⟨hc, hi⟩, hv⟩, hb⟩ := h
-  refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_, ?_⟩
-  rotate_left
-  · intro l
-    rcases Nat.lt_or_ge l bd.locals.size with hl | hl
-    · simpa using hv l hl
-    · unfold vecOf; simp [Array.getElem?_eq_none hl]
+  obtain ⟨⟨hc, hi⟩, hb⟩ := h
+  refine ⟨cellsOkB_sound bd ca hc, initOkB_sound bd ia hi, ?_⟩
   intro b blk c0 i0 hblk hc0 hi0 hcl
   have := hb b (lt_of_getElem? hblk)
   rw [hblk, hc0, hi0] at this
