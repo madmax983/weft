@@ -102,10 +102,11 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         split at h
         · rename_i k0 rest hr hps
           obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs l hi (by simp [hr])
-          obtain ⟨k1, b, w, hk1, hvb, hw, hwk, -⟩ := hra
+          obtain ⟨k1, b, qs, w, kr, hk1, hvb, hw, hwk, hpk, -, -⟩ := hra
           rw [hr] at hk1; cases hk1; subst hvb
-          exact readOperand_deref s f l a b w hinv.top (plain_of_inv hinv ha) hv hw proj rest
-            hps k0 k hwk h
+          obtain ⟨x, hx, hxk⟩ := valOk_path qs kr k0 w hwk hpk
+          exact readOperand_deref s f l a b qs w x hinv.top (plain_of_inv hinv ha) hv hw hx proj
+            rest hps k0 k hxk h
         · cases h
       | some k0 =>
         rw [hk0] at h

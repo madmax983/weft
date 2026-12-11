@@ -25,7 +25,7 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     FrameInv tys bd (storeCell s a v) f c (i.run (setOps r)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hrk : (refKindOf tys bd r).isSome = true := by
-    obtain ⟨k, -, -, hk, -⟩ := hv; simp [hk]
+    obtain ⟨k, -, -, -, -, hk, -⟩ := hv; simp [hk]
   -- A local of a value shape has a cell other than `a`.
   have hval : ∀ (x : LocalId) (b : Addr) (k : VTy), kindOf tys bd x = some k →
       f.cells[x]? = some (some b) → a ≠ b := by
@@ -35,20 +35,20 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz
-      (by obtain ⟨_, b, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _),
-    vecs_storeCell h ha hasz (by obtain ⟨k, -, -, hk, -⟩ := hv; exact .inl (vecOf_of_ref hk))
+      (by obtain ⟨_, b, _, _, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _),
+    vecs_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (vecOf_of_ref hk))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
-    vrefs_storeCell h ha hasz (by obtain ⟨k, -, -, hk, -⟩ := hv; exact .inl (vrefOf_of_ref hk))
+    vrefs_storeCell h ha hasz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (vrefOf_of_ref hk))
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')
-      fun _ _ _ _ hx => by obtain ⟨k, -, -, hk, -⟩ := hv; rw [vecOf_of_ref hk] at hx; cases hx⟩
+      fun _ _ _ _ hx => by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; rw [vecOf_of_ref hk] at hx; cases hx⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' v hasz]
     by_cases he : a = a'
     · subst he
-      obtain ⟨_, b, _, _, rfl, _⟩ := hv
-      exact ⟨.ref ⟨b, []⟩, by simp, .inl (flat_ref _)⟩
+      obtain ⟨_, b, ps, _, _, _, rfl, _⟩ := hv
+      exact ⟨.ref ⟨b, ps⟩, by simp, .inl (flat_ref _)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
   · intro l' hl' hn hvn hvr
     have hne : r ≠ l' := by
@@ -68,12 +68,13 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     by_cases he : r = l'
     · subst he
       refine ⟨a, v, ha, by rw [heap_storeCell s a a v hasz]; simp, ?_⟩
-      obtain ⟨k, b, w, hk, hvb, hw, hwk, hx⟩ := hv
+      obtain ⟨k, b, ps, w, k0, hk, hvb, hw, hwk, hpk, hu, hx⟩ := hv
       have hba : a ≠ b := by
         rcases hx with ⟨x, -, hxb, hxk⟩ | hx
-        · exact hval x b k hxk hxb
+        · exact hval x b k0 hxk hxb
         · exact fun e => hx.1 r (e ▸ ha)
-      exact ⟨k, b, w, hk, hvb, by rw [heap_storeCell s a b v hasz]; simp [hba, hw], hwk, hx⟩
+      exact ⟨k, b, ps, w, k0, hk, hvb, by rw [heap_storeCell s a b v hasz]; simp [hba, hw], hwk,
+        hpk, hu, hx⟩
     · simp only [he, ↓reduceIte] at hl'
       obtain ⟨b, w, hb, hw, hra⟩ := h.refs l' hl' hrk'
       have hab : a ≠ b := fun e => he (h.distinct r l' a ha (e ▸ hb))
@@ -94,10 +95,10 @@ theorem run_ref_local (env : Env) (s : State) (f : Frame) (x : LocalId) (a : Add
 
 /-- `&(*r')` of a plain reference local `r'` that holds a reference to cell `b` gives
 the same reference. -/
-theorem run_reborrow (env : Env) (s : State) (f : Frame) (r' : LocalId) (a b : Addr)
-    (ht : TopIs s f) (hl : PlainLocal f r' a) (hv : s.heap[a]? = some (some (.ref ⟨b, []⟩))) :
+theorem run_reborrow (env : Env) (s : State) (f : Frame) (r' : LocalId) (a : Addr) (q : Ptr)
+    (ht : TopIs s f) (hl : PlainLocal f r' a) (hv : s.heap[a]? = some (some (.ref q))) :
     StateT.run (ExceptT.run (evalRvalue env (.Ref ⟨r', #[.Deref .Ref]⟩))) s =
-      (.ok (.ref ⟨b, []⟩), s) := by
+      (.ok (.ref q), s) := by
   have hb : elemsBase ⟨r', #[.Deref .Ref]⟩ = none := by simp [elemsBase]; rfl
   simp only [evalRvalue, hb, evalPlace, deepFuel_succ]
   unfold evalPlace.go
@@ -142,15 +143,16 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
         | mk l => have := isDerefRef_eq hp; simp only at this; rw [this]
       subst hp'
       obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs x hx (by rw [hkr]; exact hrs)
-      obtain ⟨k, b, w, hk, hvb, hw, hwk, hxx⟩ := hra
+      obtain ⟨k, b, ps, w, k0, hk, hvb, hw, hwk, hpk, hu, hxx⟩ := hra
       subst hvb
       unfold Safe
-      rw [run_reborrow env s f x a b hinv.top (plain_of_inv hinv ha) hv]
+      rw [run_reborrow env s f x a ⟨b, ps⟩ hinv.top (plain_of_inv hinv ha) hv]
       have hi : i.run (Rvalue.initOps (.Ref ⟨x, #[.Deref .Ref]⟩)) = i := by
         simp only [Rvalue.initOps]
         exact run_usesOnly i _ (usesOnly_readOps _)
       rw [hi]
-      refine ⟨⟨k, b, w, by rw [← hkr]; exact hk, rfl, hw, hwk, ?_⟩, hinv, foot_refl f s⟩
+      refine ⟨⟨k, b, ps, w, k0, by rw [← hkr]; exact hk, rfl, hw, hwk, hpk, hu, ?_⟩, hinv,
+        foot_refl f s⟩
       rcases hxx with ⟨y, hyt, hyb, hyk⟩ | hxx
       · exact Or.inl ⟨y, List.mem_of_elem_eq_true (hsub y hyt), hyb, hyk⟩
       · exact Or.inr hxx
@@ -168,7 +170,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
       simp only [Rvalue.initOps, Place.readOps]
       exact run_usesOnly i _ (fun o ho => by simp at ho; exact ⟨x, ho⟩)
     rw [hi]
-    exact ⟨⟨k, a, w, hk, rfl, hw, hwk, Or.inl ⟨x, List.mem_of_elem_eq_true hxt, ha, hkx⟩⟩, hinv,
+    exact ⟨⟨k, a, [], w, k, hk, rfl, hw, hwk, rfl, Or.inl rfl, Or.inl ⟨x, List.mem_of_elem_eq_true hxt, ha, hkx⟩⟩, hinv,
       foot_refl f s⟩
   | Use o =>
     cases o with
@@ -188,8 +190,9 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
       simp only [Rvalue.initOps, Operand.initOps, Place.readOps]
       exact run_usesOnly i _ (fun o ho => by simp at ho; exact ⟨r', ho⟩)
     rw [hi]
-    obtain ⟨k, b, w, hk, hvb, hw, hwk, hx⟩ := hra
-    refine ⟨⟨k, b, w, by rw [← hkr]; exact hk, hvb, hw, hwk, ?_⟩, hinv, foot_refl f s⟩
+    obtain ⟨k, b, ps, w, k0, hk, hvb, hw, hwk, hpk, hu, hx⟩ := hra
+    refine ⟨⟨k, b, ps, w, k0, by rw [← hkr]; exact hk, hvb, hw, hwk, hpk, hu, ?_⟩, hinv,
+      foot_refl f s⟩
     rcases hx with ⟨x, hxt, hxb, hxk⟩ | hx
     · exact Or.inl ⟨x, List.mem_of_elem_eq_true (hsub x hxt), hxb, hxk⟩
     · exact Or.inr hx
@@ -219,7 +222,7 @@ theorem ref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   simp only [run_bind, evalPlace, deepFuel_succ,
     run_evalPlace_local s' f r a 99999 hinv'.top (plain_of_inv hinv' ha),
     run_load s' a old ho,
-    run_dropVal_flat old s' (hflat.flat (by obtain ⟨k, -, -, hk, -⟩ := hv; exact vecOf_of_ref hk)),
+    run_dropVal_flat old s' (hflat.flat (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact vecOf_of_ref hk)),
     run_store_cell s' a old v ho]
   exact ⟨ref_store_inv hinv' r a ha v hv (by rw [size_run]; exact hsz),
     foot_trans hfoot (foot_storeCell f s' r a v ha)⟩

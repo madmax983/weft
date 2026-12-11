@@ -20,15 +20,41 @@ open Weft.Sem Weft.IR
 
 variable {O : Addr → Prop}
 
-/-- Reference local `r` holds `v`: a reference to a cell `b` that holds a value of
-shape `k`, the target shape of `r`. Cell `b` is the cell of a target `x` of `r` in
-frame `f`, where `x` has shape `k`; or it is not a cell of `f` but a cell of a frame
-below `f` (the target of a reference argument). -/
+mutual
+/-- A shape whose values have this shape only: scalars, tuples and structs of them
+(no enum: an enum shape does not fix its variant list). -/
+def VTy.uniq : VTy → Bool
+  | .int | .bool | .unit | .str | .dur => true
+  | .tuple ks | .strct _ ks => uniqs ks
+  | .enm _ _ | .vec _ => false
+def uniqs : List VTy → Bool
+  | [] => true
+  | k :: ks => k.uniq && uniqs ks
+end
+
+/-- The shape of the part at path `ps` (field indexes) of a value of shape `k`: field
+steps into tuples and structs only (M6 part 5). -/
+def pathKind : VTy → List Nat → Option VTy
+  | k, [] => some k
+  | .tuple ks, j :: ps | .strct _ ks, j :: ps =>
+    match ks[j]? with
+    | some k => pathKind k ps
+    | none => none
+  | _, _ :: _ => none
+
+/-- Reference local `r` holds `v`: a reference `⟨b, ps⟩` to the part at path `ps` of
+the value of cell `b`. The value has a root shape `k0`, and the part has shape `k`,
+the target shape of `r` (`pathKind`). The path is empty, or the root shape is unique
+and flat (a write through the reference keeps the shape of the root, `Keeps`).
+Cell `b` is the cell of a target `x` of `r` in frame `f`, where `x` has shape `k0`; or
+it is not a cell of `f` but a cell of a frame below `f` (the target of a reference
+argument). -/
 def RefAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v : Val) : Prop :=
-  ∃ (k : VTy) (b : Addr) (w : Val), refKindOf tys bd r = some k ∧ v = .ref ⟨b, []⟩ ∧
-    s.heap[b]? = some (some w) ∧ ValOk k w ∧
+  ∃ (k : VTy) (b : Addr) (ps : List Nat) (w : Val) (k0 : VTy), refKindOf tys bd r = some k ∧
+    v = .ref ⟨b, ps⟩ ∧ s.heap[b]? = some (some w) ∧ ValOk k0 w ∧ pathKind k0 ps = some k ∧
+    (ps = [] ∨ (k0.uniq = true ∧ k0.flat)) ∧
     ((∃ x : LocalId, x ∈ (targets tys bd).getD r [] ∧ f.cells[x]? = some (some b) ∧
-        kindOf tys bd x = some k) ∨
+        kindOf tys bd x = some k0) ∨
       ((∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
         ∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b))
 
@@ -134,18 +160,6 @@ theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = som
   rcases Nat.lt_or_ge a xs.size with h' | h'
   · exact h'
   · rw [Array.getElem?_eq_none h'] at h; cases h
-
-mutual
-/-- A shape whose values have this shape only: scalars, tuples and structs of them
-(no enum: an enum shape does not fix its variant list). -/
-def VTy.uniq : VTy → Bool
-  | .int | .bool | .unit | .str | .dur => true
-  | .tuple ks | .strct _ ks => uniqs ks
-  | .enm _ _ | .vec _ => false
-def uniqs : List VTy → Bool
-  | [] => true
-  | k :: ks => k.uniq && uniqs ks
-end
 
 mutual
 theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk k w →
@@ -382,19 +396,19 @@ theorem keeps_trans {s s1 s2 : State} {b : Addr} (h1 : Keeps s s1 b) (h2 : Keeps
 frame, and that keeps a value of the shape of the local in each cell of a target. -/
 theorem refAt_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {r : LocalId} {v : Val}
     (h : RefAt tys bd s f r v) (htl : s'.frames.tail = s.frames.tail)
-    (hout : ∀ b : Addr, v = .ref ⟨b, []⟩ → b < s.heap.size →
+    (hout : ∀ b : Addr, (∃ ps, v = .ref ⟨b, ps⟩) → b < s.heap.size →
       (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
       (∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) → Keeps s s' b)
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy) (w : Val),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → s.heap[a]? = some (some w) →
       ValOk k w → ∃ w', s'.heap[a]? = some (some w') ∧ ValOk k w') :
     RefAt tys bd s' f r v := by
-  obtain ⟨k, b, w, hk, hv, hw, hwk, hx | hx⟩ := h
+  obtain ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ := h
   · obtain ⟨x, hxt, hxb, hxk⟩ := hx
-    obtain ⟨w', hw', hwk'⟩ := hin x hxt b k w hxb hxk hw hwk
-    exact ⟨k, b, w', hk, hv, hw', hwk', Or.inl ⟨x, hxt, hxb, hxk⟩⟩
-  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b hv (lt_of_getElem? hw) hx.1 hx.2) hw hwk
-    exact ⟨k, b, w', hk, hv, hw', hwk', Or.inr (by rw [htl]; exact hx)⟩
+    obtain ⟨w', hw', hwk'⟩ := hin x hxt b k0 w hxb hxk hw hwk
+    exact ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu, Or.inl ⟨x, hxt, hxb, hxk⟩⟩
+  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b ⟨ps, hv⟩ (lt_of_getElem? hw) hx.1 hx.2) hw hwk
+    exact ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu, Or.inr (by rw [htl]; exact hx)⟩
 
 theorem heap_storeCell (s : State) (a b : Addr) (x : Val) (ha : a < s.heap.size) :
     (storeCell s a x).heap[b]? = if a = b then some (some x) else s.heap[b]? := by
@@ -526,19 +540,19 @@ theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : L
     (htg : ∀ x ∈ (targets tys bd).getD r [], f'.cells[x]? = f.cells[x]?)
     (hnew : ∀ (x : LocalId) (b : Addr), f'.cells[x]? = some (some b) →
       f.cells[x]? = some (some b) ∨ s.heap.size ≤ b)
-    (hout : ∀ b : Addr, v = .ref ⟨b, []⟩ → b < s.heap.size →
+    (hout : ∀ b : Addr, (∃ ps, v = .ref ⟨b, ps⟩) → b < s.heap.size →
       (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
       (∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) → Keeps s s' b)
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → Keeps s s' a) :
     RefAt tys bd s' f' r v := by
-  obtain ⟨k, b, w, hk, hv, hw, hwk, hx | hx⟩ := h
+  obtain ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ := h
   · obtain ⟨x, hxt, hxb, hxk⟩ := hx
-    obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hin x hxt b k hxb hxk) hw hwk
-    exact ⟨k, b, w', hk, hv, hw', hwk',
+    obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hin x hxt b k0 hxb hxk) hw hwk
+    exact ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu,
       Or.inl ⟨x, hxt, by rw [htg x hxt]; exact hxb, hxk⟩⟩
-  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b hv (lt_of_getElem? hw) hx.1 hx.2) hw hwk
-    refine ⟨k, b, w', hk, hv, hw', hwk', Or.inr ⟨?_, by rw [htl]; exact hx.2⟩⟩
+  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b ⟨ps, hv⟩ (lt_of_getElem? hw) hx.1 hx.2) hw hwk
+    refine ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu, Or.inr ⟨?_, by rw [htl]; exact hx.2⟩⟩
     intro x hxb
     rcases hnew x b hxb with h1 | h1
     · exact hx.1 x h1
@@ -1216,9 +1230,9 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
     exact ⟨a, v', k, ha, hv', hk, hvk'⟩
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    have hvr : ∃ b, v = .ref ⟨b, []⟩ := by
-      obtain ⟨_, b, _, _, hvb, _⟩ := hra; exact ⟨b, hvb⟩
-    obtain ⟨b0, hb0⟩ := hvr
+    have hvr : ∃ b ps, v = .ref ⟨b, ps⟩ := by
+      obtain ⟨_, b, ps, _, _, _, hvb, _⟩ := hra; exact ⟨b, ps, hvb⟩
+    obtain ⟨b0, ps0, hb0⟩ := hvr
     refine ⟨a, v, ha, by rw [keeps_ref (hh l a ha).1 (hb0 ▸ hv)]; exact hv,
       refAt_frame hra htl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
     · intro b _ _ _ ⟨w, hw, l', hl'⟩

@@ -398,11 +398,17 @@ value of its kind. -/
 def ArgQ (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
   l = cb.ret ∨ ∃ k, kindOf tys cb l = some k ∧ ValOk k v
 
+/-- Value `w` of a cell has a part of shape `k` at path `ps`: `w` has a root shape
+`k0`, and the path is empty, or `k0` is unique and flat (as in `RefAt`). -/
+def PartOk (k : VTy) (ps : List Nat) (w : Val) : Prop :=
+  ∃ k0, ValOk k0 w ∧ pathKind k0 ps = some k ∧ (ps = [] ∨ (k0.uniq = true ∧ k0.flat))
+
 /-- A reference value for a reference parameter `l` of `cb`: it points to a cell `b`
 of a frame of `s` with a value of the target shape of `l`. -/
 def RefArg (tys : Tys) (cb : Body) (s : State) (l : LocalId) (v : Val) : Prop :=
-  ∃ (k : VTy) (b : Addr) (w : Val), refKindOf tys cb l = some k ∧ v = .ref ⟨b, []⟩ ∧
-    s.heap[b]? = some (some w) ∧ ValOk k w ∧ ∃ g ∈ s.frames, ∃ x : LocalId, g.cellOf x = some b
+  ∃ (k : VTy) (b : Addr) (ps : List Nat) (w : Val), refKindOf tys cb l = some k ∧
+    v = .ref ⟨b, ps⟩ ∧ s.heap[b]? = some (some w) ∧ PartOk k ps w ∧
+    ∃ g ∈ s.frames, ∃ x : LocalId, g.cellOf x = some b
 
 /-- A `Vec` value for a `Vec` parameter `l` of `cb` (M6 part 4). -/
 def VecArg (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
@@ -420,7 +426,7 @@ def ArgR (tys : Tys) (cb : Body) (s : State) (l : LocalId) (v : Val) : Prop :=
 /-- The value of a cell of a new frame is a cell value of its local. -/
 theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {l : LocalId} {v : Val}
     (h : ArgR tys cb s l v) : CellVal tys cb l v := by
-  rcases h with ⟨-, rfl⟩ | ⟨k, hk, hv⟩ | ⟨k, b, w, -, rfl, -⟩ | ⟨e, b, he, rfl⟩
+  rcases h with ⟨-, rfl⟩ | ⟨k, hk, hv⟩ | ⟨k, b, ps, w, -, rfl, -⟩ | ⟨e, b, he, rfl⟩
   · exact .inl flat_moved
   · exact .inl (flat_of_valOk hv (kindOf_depth hk))
   · exact .inl (flat_ref _)
@@ -506,18 +512,19 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
   · intro l hl hn hvn _
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
-    rcases hq with ⟨k, hk, hvk⟩ | ⟨k, -, -, hk, -⟩ | ⟨e, -, he', -⟩
+    rcases hq with ⟨k, hk, hvk⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, -, he', -⟩
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
     · rw [hn] at hk; cases hk
     · rw [hvn] at he'; cases he'
   · -- A reference parameter points to a cell of a frame below the new frame.
     intro l hl hr
     obtain ⟨a, v, ha, hva, hq⟩ := hpar l hl
-    rcases hq with ⟨k, hk, -⟩ | ⟨k, b, w, hk, rfl, hw, hwk, g, hg, x, hx⟩ | ⟨e, -, he', -⟩
+    rcases hq with ⟨k, hk, -⟩ | ⟨k, b, ps, w, hk, rfl, hw, ⟨k0, hwk, hpk, hu⟩, g, hg, x, hx⟩ |
+        ⟨e, -, he', -⟩
     · rw [refKindOf_of_kind hk] at hr; cases hr
     · have hb : b < s.heap.size := lt_of_getElem? hw
       have hold : S.heap[b]? = s1.heap[b]? := (hP2.old b (hh1 ▸ hb)).1
-      refine ⟨a, _, ha, hva, k, b, w, hk, rfl, ?_, hwk, Or.inr ⟨?_, ?_⟩⟩
+      refine ⟨a, _, ha, hva, k, b, ps, w, k0, hk, rfl, ?_, hwk, hpk, hu, Or.inr ⟨?_, ?_⟩⟩
       · rw [hold, hh1]; exact hw
       · intro y hy
         have := (hcell y b hy).1
@@ -572,14 +579,14 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
   · -- A `Vec` parameter with a value holds a `Vec`.
     intro l hl hv0
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
-    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, hk, -⟩ | ⟨e, b, -, rfl⟩
+    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, b, -, rfl⟩
     · rw [vecOf_of_kind hk] at hv0; cases hv0
     · rw [vecOf_of_ref hk] at hv0; cases hv0
     · exact ⟨a, b, ha, hv⟩
   · -- A local with a value at the entry is a parameter: it is not a receiver.
     intro l hl hv0
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
-    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, hk, -⟩ | ⟨e, -, he', -⟩
+    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, -, he', -⟩
     · rw [vrefOf_of_kind hk] at hv0; cases hv0
     · rw [vrefOf_of_ref hk] at hv0; cases hv0
     · rw [vrefOf_of_vec he'] at hv0; cases hv0
@@ -691,7 +698,8 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     Safe (readOperand o) s fun v s' =>
       (FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f O s s' ∧ Pres f prot s s' ∧
         MoveOut s v s') ∧
-      ∃ (b : Addr) (w : Val), v = .ref ⟨b, []⟩ ∧ s'.heap[b]? = some (some w) ∧ ValOk k w ∧
+      ∃ (b : Addr) (ps : List Nat) (w : Val), v = .ref ⟨b, ps⟩ ∧ s'.heap[b]? = some (some w) ∧
+        PartOk k ps w ∧
         (∃ g ∈ s'.frames, ∃ x : LocalId, g.cellOf x = some b) ∧
         ∀ y : LocalId, f.cells[y]? = some (some b) → y ∈ (targets tys bd).getD r [] := by
   have hrs : (refKindOf tys bd r).isSome = true := by rw [hk]; rfl
@@ -699,16 +707,17 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
   obtain ⟨fs, hfs⟩ := hinv.top
   -- The facts of the reference in `s`.
   have key : ∀ (a : Addr) (v : Val), f.cells[r]? = some (some a) → s.heap[a]? = some (some v) →
-      RefAt tys bd s f r v → ∃ (b : Addr) (w : Val), v = .ref ⟨b, []⟩ ∧
-        s.heap[b]? = some (some w) ∧ ValOk k w ∧
+      RefAt tys bd s f r v → ∃ (b : Addr) (ps : List Nat) (w : Val), v = .ref ⟨b, ps⟩ ∧
+        s.heap[b]? = some (some w) ∧ PartOk k ps w ∧
         (∃ g ∈ s.frames, ∃ x : LocalId, g.cellOf x = some b) ∧
         (∀ y : LocalId, f.cells[y]? = some (some b) → y ∈ (targets tys bd).getD r []) ∧
         b ≠ a := by
     intro a v ha hv hra
-    obtain ⟨k', b, w, hk', hvb, hw, hwk, hx⟩ := hra
+    obtain ⟨k', b, ps, w, k0, hk', hvb, hw, hwk0, hpk, hu, hx⟩ := hra
     rw [hk] at hk'; cases hk'
+    have hwk : PartOk k ps w := ⟨k0, hwk0, hpk, hu⟩
     rcases hx with ⟨x, hxt, hxb, hxk⟩ | ⟨hnot, g, hg, x, hgx⟩
-    · refine ⟨b, w, hvb, hw, hwk, ⟨.code f, by rw [hfs]; exact List.mem_cons_self .., x,
+    · refine ⟨b, ps, w, hvb, hw, hwk, ⟨.code f, by rw [hfs]; exact List.mem_cons_self .., x,
         (cellOf_code f x b).mpr hxb⟩, ?_, ?_⟩
       · intro y hy
         have := hinv.distinct y x b hy hxb
@@ -717,7 +726,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         have := hinv.distinct r x b ha hxb
         subst this
         rw [hkr] at hxk; cases hxk
-    · refine ⟨b, w, hvb, hw, hwk, ⟨g, List.mem_of_mem_tail hg, x, hgx⟩, ?_, ?_⟩
+    · refine ⟨b, ps, w, hvb, hw, hwk, ⟨g, List.mem_of_mem_tail hg, x, hgx⟩, ?_, ?_⟩
       · intro y hy; exact absurd hy (hnot y)
       · intro e; subst e; exact hnot r ha
   rcases ho with rfl | rfl
@@ -728,9 +737,9 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       simp only [Operand.initOps]
       exact run_usesOnly i _ (usesOnly_readOps _)
     rw [hi]
-    obtain ⟨b, w, hvb, hw, hwk, hg, hown, -⟩ := key a v ha hv hra
+    obtain ⟨b, ps, w, hvb, hw, hwk, hg, hown, -⟩ := key a v ha hv hra
     exact ⟨⟨hinv, foot_refl f s, pres_refl _ _ _, Or.inl ⟨rfl, by
-      rw [hvb]; exact flat_tree _ (flat_ref _)⟩⟩, b, w, hvb, hw, hwk, hg, hown⟩
+      rw [hvb]; exact flat_tree _ (flat_ref _)⟩⟩, b, ps, w, hvb, hw, hwk, hg, hown⟩
   · obtain ⟨a, v, ha, hv, hra, hinv', hft⟩ := move_ref_inv hinv r hr hrs
     unfold Safe
     rw [run_readOperand_move s f r a v hinv.top (plain_of_inv hinv ha) hv]
@@ -739,9 +748,9 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       exact congrArg (fun u => Cells.run u [.kill r]) (run_usesOnly i _ (usesOnly_readOps _))
     rw [hi]
     have hasz : a < s.heap.size := lt_of_getElem? hv
-    obtain ⟨b, w, hvb, hw, hwk, hg, hown, hba⟩ := key a v ha hv hra
+    obtain ⟨b, ps, w, hvb, hw, hwk, hg, hown, hba⟩ := key a v ha hv hra
     refine ⟨⟨hinv', hft, pres_store _ ha hrp hasz,
-      Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, rfl⟩⟩, b, w, hvb, ?_, hwk, hg, hown⟩
+      Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, rfl⟩⟩, b, ps, w, hvb, ?_, hwk, hg, hown⟩
     rw [heap_storeCell s a b .moved hasz]
     simp only [show ¬ a = b from fun e => hba e.symm, ↓reduceIte]
     exact hw
@@ -796,7 +805,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact Or.inl ⟨k, hl, hv⟩
       · exact hall x hx
     · refine safe_bind _ _ s _ _ (refArg_safe (O := O) hinv prot o r k ho hr hrp hk) ?_
-      rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, w, hvb, hw, hwk, hg, hown⟩
+      rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, ps, w, hvb, hw, hwk, hg, hown⟩
       refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2⟩
@@ -806,7 +815,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
         by simp [hlen], ?_, by simpa using hL2⟩
       intro x hx
       rcases List.mem_cons.mp hx with rfl | hx
-      · refine Or.inr (Or.inl ⟨k, b, w, hl, hvb, ?_, hwk, ?_⟩)
+      · refine Or.inr (Or.inl ⟨k, b, ps, w, hl, hvb, ?_, hwk, ?_⟩)
         · rw [hp2 b (fun y hy => List.mem_append_right _ (hown y hy))]; exact hw
         · rw [frames_of_foot hinv1 hinv2 hft2]; exact hg
       · exact hall x hx
