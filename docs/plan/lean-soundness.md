@@ -411,9 +411,18 @@ a value holds `.vec b`. `Weft/Safety/Drop.lean`: `Dead x` of any local and the e
 frame free the buffers of the dropped cells (`dropState`, `endState`, `run_dead_drop`,
 `run_endFrame`). `Weft/Safety/Native.lean`: a call of `Vec.new` with a whole `Vec`
 local as destination is one step of the frame (`new_step`); `ProgCheck.newB` puts it in
-the program fragment. Counts: 312 bodies in the scalar fragment, 238 in the program
-fragment (38 with a call). Not yet: moves of `Vec` locals, `push` and `len`, calls with
-`Vec` arguments or results, reads of elements.
+the program fragment. Step C4 (`Weft/Safety/VecMove.lean`): `l = move x` of whole
+`Vec` locals moves the buffer and kills `x` (`kill_inv`, `vec_assign_step`). Step D:
+a receiver is a local of type `&Vec<T>` (`vrefOf`, with a flat `T`). `r = &x` stores a
+reference to the cell of a `Vec` local `x` (`vref_assign_step`). `FrameInv.vrefs` says
+that a receiver with a value points to one of its targets; the target can be dead, so
+`Dead x` uses `freeOfR` and does not ask that a receiver of `x` has no value. A call of
+`Vec.push` or `Vec.len` (`Weft/Safety/Push.lean`, `push_step`, `len_step`) moves the
+receiver and asks that each target of the receiver has a value; `push` writes only the
+buffer of the target (`inv_bufStore`, `foot_bufStore`). `ProgCheck.pushB` and `lenB` put
+them in the program fragment. Counts: 328 bodies in the scalar fragment, 248 in the
+program fragment (45 with a call). Mutations m6j, m6k. Not yet: calls with `Vec`
+arguments or results, reads of elements.
 
 ### 4.5 Keeping the two models in step
 
