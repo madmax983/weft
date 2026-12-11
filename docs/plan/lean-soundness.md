@@ -430,8 +430,15 @@ arguments are read, no cell owns the buffers of the values so far: `Loose` says 
 they are all different, not cells, in the heap and not kept, and each read keeps this
 (`loose_moveOut`). At the entry of the callee, each new cell owns the buffers of its
 argument (`foldl_argStep_heap`, `own_extend_loose`). Mutations m6m, m6n. Counts: 333
-bodies in the scalar fragment, 256 in the program fragment (53 with a call). Not yet:
-reads of elements.
+bodies in the scalar fragment, 256 in the program fragment (53 with a call).
+
+Step F moves to M11. A read of an element `copy v[t]` loads the path `[i]` of the
+buffer, and the machine gives UB when `i` is out of range. The IR builder puts
+`Bounds(v, copy t)` (a fault when `i` is out of range) just before the read, so the
+proof needs a flow fact: "`t` is in the range of `v`" from the `Bounds` statement to
+the read, and the element shapes in the buffer. M11 has `Bounds` and iterators, so the
+reads of elements go there. No body of the corpus has a read of an element as its only
+reason to be out of the fragment (2026-12-11).
 
 ### 4.5 Keeping the two models in step
 
