@@ -440,6 +440,34 @@ the read, and the element shapes in the buffer. M11 has `Bounds` and iterators, 
 reads of elements go there. No body of the corpus has a read of an element as its only
 reason to be out of the fragment (2026-12-11).
 
+### 4.4e M6 design, part 5: references to parts of a value
+
+After part 4, the most frequent statement that is the only reason for a body to be out
+of the fragment is `r = &x.ps` (a reference to a field path of a local, 18 bodies) and
+`r = &(*r').ps` (a reference to a part through a reference, 11 bodies).
+
+- **The value of a reference.** A reference is `.ref ⟨b, ps⟩`: cell `b` and the path
+  `ps` of field indexes. `RefAt` gets the path: the value `w` of cell `b` has the root
+  shape `k0`, `projKind k0 ps = some k` (field steps only, no `Variant` step), and
+  `w.get? ps` is a value of shape `k`, the target shape of `r`. Part 1 to part 3 are
+  the case `ps = []`.
+- **Why the root shape.** A write to the root that keeps a value of shape `k0` keeps the
+  path: with field steps only, `projKind` gives the part for each value of shape `k0`
+  (`valOk_get`). So `Keeps` (a cell keeps its value, or a value of one unique shape)
+  keeps each part reference into the cell, also into a frame below.
+- **The statements.** `r = &x.ps` with `x` a whole local of shape `k0` with a value:
+  `r` gets `.ref ⟨b, ps⟩`, and `x` is a target of `r` (`refEdges` adds the root of the
+  place). `r = &(*r').ps` adds `ps` to the path of the value of `r'`. A read
+  `copy (*r).qs` loads `ps ++ qs`. A write `(*r).qs = v` (part 3) writes the path
+  `ps ++ qs`, and the root keeps its shape.
+- **Invalidation.** It is on the root local, as in part 1: a move, a `Dead` or a `Live`
+  of `x` asks that no reference with a value can point to `x` (`freeOf`).
+- **Arguments.** `RefArg` gets the path, so a reference to a part can go to a reference
+  parameter.
+
+Steps: (A) the path in `RefAt` and `RefArg`, with only `ps = []` made; (B) `r = &x.ps`;
+(C) `r = &(*r').ps`; (D) reads and writes through a part reference.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
