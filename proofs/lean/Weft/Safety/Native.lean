@@ -106,6 +106,54 @@ theorem deliver_drop (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 
+/-- `Return` of a frame whose result cell holds `v`, to a caller frame that waits in
+a whole plain local of `OwnInv`: the callee's own cells are dropped, the old value of
+the caller's cell is dropped, the result goes to the cell, and the caller goes on at
+its next block (M6 part 4). -/
+theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
+    (rest : List SFrame) (a : Addr) (v : Val) (l : LocalId) (b : Addr) (old : Val)
+    (n : BlockId)
+    (hfr : s.frames = .code f :: .code g :: rest) (hb : env.prog.bodies[f.body]? = some bd)
+    (hret : f.cells[bd.ret]? = some (some a)) (hv : s.heap[a]? = some (some v))
+    (hown : OwnInv (storeCell s a .moved))
+    (hcl : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x)
+    (hnd : (ownList (storeCell s a .moved) bd f).Nodup)
+    (hch : g.chain = false) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
+    (hl : PlainLocal g l b)
+    (ho2 : (popState (storeCell s a .moved) bd f (.code g :: rest)).heap[b]? = some (some old))
+    (hownP : OwnInv (popState (storeCell s a .moved) bd f (.code g :: rest)))
+    (hr : NoRegion env g.body) :
+    Safe (execTerm env bd .Return) s fun _ s' =>
+      TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
+      s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
+        (popState (storeCell s a .moved) bd f (.code g :: rest)) b) b v).heap ∧
+      s'.kept = s.kept ∧ s'.frames.tail = rest ∧ Calm s s' := by
+  let s1 := storeCell s a .moved
+  let s2 := popState s1 bd f (.code g :: rest)
+  have e : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
+      StateT.run (ExceptT.run (deliver env v)) s2 := by
+    show StateT.run (ExceptT.run (top >>= fun f => match f.cells[bd.ret]? with
+      | some (some a) => load ⟨a, []⟩ >>= fun v => store ⟨a, []⟩ .moved >>= fun _ =>
+          endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
+      | _ => ub "the result has no cell")) s = _
+    simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
+      run_endFrame env _ f bd hb hown hcl hnd]
+    rw [run_pop _ (.code f) (.code g :: rest) (by rw [frames_endState]; exact hfr)]
+    rfl
+  have h := deliver_drop env s2 g rest v l b old n rfl hch hp hl ho2 hownP hr
+  unfold Safe at h ⊢
+  rw [e]
+  split at h
+  · rename_i heq
+    rw [heq]
+    obtain ⟨ht, hh, hk, htl, hcm⟩ := h
+    refine ⟨ht, hh, ?_, htl, hcm.trans (calm_endState s1 _)⟩
+    rw [hk]
+    show (endState s1 (ownList s1 bd f)).kept = s.kept
+    rw [kept_endState]; rfl
+  · rename_i heq; rw [heq]; exact h
+  · rename_i heq; rw [heq]; split <;> simp_all
+
 /-- A call of the native function `Vec.new`: a new buffer with an empty list, and the
 `Vec` goes to the frame, which waits for it. -/
 theorem run_callFn_new (env : Env) (fn : FnId) (d : FnDecl)

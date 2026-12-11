@@ -152,3 +152,5 @@ Weft.Safety.own_bufStore
 Weft.Safety.native_tail
 Weft.Safety.push_step
 Weft.Safety.len_step
+Weft.Safety.return_drop
+Weft.Safety.retB_sound

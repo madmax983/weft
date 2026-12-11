@@ -420,9 +420,12 @@ that a receiver with a value points to one of its targets; the target can be dea
 `Vec.push` or `Vec.len` (`Weft/Safety/Push.lean`, `push_step`, `len_step`) moves the
 receiver and asks that each target of the receiver has a value; `push` writes only the
 buffer of the target (`inv_bufStore`, `foot_bufStore`). `ProgCheck.pushB` and `lenB` put
-them in the program fragment. Counts: 328 bodies in the scalar fragment, 248 in the
-program fragment (45 with a call). Mutations m6j, m6k. Not yet: calls with `Vec`
-arguments or results, reads of elements.
+them in the program fragment. Mutations m6j, m6k. Step E1: a call of a body can give a
+`Vec` result to a whole `Vec` local (`RetOk`, `ProgCheck.retB`). At the `Return`, the
+callee's result cell holds `.vec b0`; its buffers go to the caller's cell, and the old
+value of that cell is dropped (`return_drop`, `stack_return`). Mutation m6l. Counts:
+328 bodies in the scalar fragment, 251 in the program fragment (48 with a call). Not
+yet: `Vec` arguments of calls, reads of elements.
 
 ### 4.5 Keeping the two models in step
 
