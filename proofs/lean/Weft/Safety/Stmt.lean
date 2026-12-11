@@ -29,7 +29,8 @@ def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
     (p.proj.isEmpty && c.has p.local && decide (p.local < i.size) &&
       assignOk tys bd i p.local rv) || derefAssignOk tys bd c i p rv
   | .Live l => decide (l < i.size) && freeOf (targets tys bd) i l
-  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) && freeOf (targets tys bd) i l
+  | .Dead l => !bd.foreign l && c.has l && decide (l < i.size) &&
+    freeOfR (targets tys bd) (fun r => (vrefOf tys bd r).isSome) i l
   | .Print ops => ops.toList.all (showOk tys bd i)
   | .Uninit _ => true
   | .Mention p => p.proj.isEmpty && c.has p.local

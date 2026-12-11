@@ -146,3 +146,9 @@ Weft.Safety.kill_inv
 Weft.Safety.move_vec_inv
 Weft.Safety.store_vec_inv
 Weft.Safety.vec_assign_step
+Weft.Safety.vrefs_storeCell
+Weft.Safety.vref_assign_step
+Weft.Safety.own_bufStore
+Weft.Safety.native_tail
+Weft.Safety.push_step
+Weft.Safety.len_step

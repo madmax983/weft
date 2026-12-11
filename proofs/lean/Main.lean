@@ -349,7 +349,7 @@ def refsOne (path : String) : IO (Nat × List String) := do
           if blk.cleanup then continue
           let mut i := i0
           for st in blk.stmts.toList do
-            if !Weft.Safety.invalOk tg i st.kind then
+            if !Weft.Safety.invalOk tg (fun r => (Weft.Safety.vrefOf d.tys bd r).isSome) i st.kind then
               bad := bad.push s!"{path}: body b{bi} block {b}: {stmtName st.kind}"
             i := i.run st.kind.initOps
           if !Weft.Safety.invalTermOk tg i blk.term.kind then

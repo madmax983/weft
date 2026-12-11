@@ -24,6 +24,34 @@ def NewCall (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (args : Array Operan
     d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
     d.name = "Vec.new" ∧ vecOf tys bd dest.local = some e
 
+/-- A call of the native function `Vec.push` on a receiver (M6 part 4). -/
+def PushCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Prop :=
+  ∃ d nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
+    d.name = "Vec.push" ∧ PushOk tys bd i args dest.local
+
+/-- A call of the native function `Vec.len` on a receiver (M6 part 4). -/
+def LenCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Prop :=
+  ∃ d nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
+    d.name = "Vec.len" ∧ LenOk tys bd i args dest.local
+
+/-- A call of a native function of the fragment, in init state `i`. -/
+def NativeCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Prop :=
+  NewCall env tys bd fn args dest n ∨ PushCall env tys bd i fn args dest n ∨
+    LenCall env tys bd i fn args dest n
+
+/-- A native function has no body. -/
+theorem NativeCall.noBody {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : NativeCall env tys bd i fn args dest n) :
+    ∃ d, env.prog.fns[fn]? = some d ∧ d.body = none := by
+  rcases h with ⟨d, -, -, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩
+  all_goals exact ⟨d, hd, hb⟩
+
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/
@@ -40,7 +68,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
         cb.params.toList ∧
       kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr) ∨
-    NewCall env tys bd fn args dest n
+    NativeCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
 
 /-- Frame `g` (with the frames `fs` below it) waits at a call of the fragment for
 the result of body `b`. -/
@@ -265,7 +293,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
   obtain ⟨d, cb_id, cb, nn, kr, rfl, hproj, hd', hdb, hBc, he, hty, -, -⟩ |
-      ⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ :=
+      ⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ |
+      ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
   rotate_left
   · -- A call of `Vec.new`: one step of the frame.
@@ -297,6 +326,23 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd
       (new_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty l caps nn u hk d hd' hdb hi hx
         hnm e he hch hlt0 b hbc fun l a h x hx => ⟨l, a, h, hx⟩)
+  · -- A call of `Vec.push`: one step of the frame.
+    obtain ⟨l, pj⟩ := dest
+    simp only at hproj
+    subst hproj
+    have hfrag := (frag_unique hP f.body bd hB hb).1
+    exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd
+      (push_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
+        hx hnm hch (fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
+        fun l a h x hx => ⟨l, a, h, hx⟩)
+  · -- A call of `Vec.len`: one step of the frame.
+    obtain ⟨l, pj⟩ := dest
+    simp only at hproj
+    subst hproj
+    have hfrag := (frag_unique hP f.body bd hB hb).1
+    exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd
+      (len_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
+        hx hnm hch fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
   subst hproj
@@ -416,11 +462,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The caller.
   obtain ⟨⟨hBg, bdg, blkg, c0g, i0g, fn, ty, args, l, caps, n, u, d, hbg, hblkg, hc0g, hi0g,
     hclg, hendg, hkg, hpg, hchg, hdg, hdbg, hinvg⟩, hcr⟩ := hc
-  obtain ⟨d', cb_id, cb, nn, kr, hnn, -, hd'', hdb', -, he, hty, hkcb, hkl⟩ |
-      ⟨d', -, -, -, -, -, hd'', hdb', -⟩ :=
+  obtain ⟨d', cb_id, cb, nn, kr, hnn, -, hd'', hdb', -, he, hty, hkcb, hkl⟩ | hnat :=
     hP.call g.body bdg hBg hbg g.block blkg c0g i0g hblkg hc0g hi0g fn ty args _ caps _ u hkg
   rotate_left
-  · -- The caller waits for a body: it is not at a call of `Vec.new`.
+  · -- The caller waits for a body: it is not at a call of a native.
+    obtain ⟨d', hd'', hdb'⟩ := hnat.noBody
     rw [hdg] at hd''; cases hd''; rw [hdbg] at hdb'; cases hdb'
   rw [hdg] at hd''; cases hd''
   rw [hdbg] at hdb'; cases hdb'

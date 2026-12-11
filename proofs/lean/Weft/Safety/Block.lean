@@ -44,7 +44,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
   refine ⟨ht, he ▸ hv ▸ h.noEnv, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
     own_cells h.own hh hk (fun a ha => Or.inl (isCell_same_top h.top ht hc htl ha)),
     (fun l hl hv0 => by rw [hc, hh]; exact h.vecs l hl hv0),
-    vrefs_keep h hc (fun r hr _ => hr) fun _ a _ => keeps_of_eq (by rw [hh])⟩
+    vrefs_keep h hc (fun _ hr => hr) fun _ a _ => keeps_of_eq (by rw [hh])⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
@@ -67,7 +67,9 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
     (h : FrameInv tys bd s f c i) (hc : Cells.Sub c' c) (hi : Cells.Sub i' i) :
     FrameInv tys bd s f c' i' := by
   refine ⟨h.top, h.noEnv, h.live, h.distinct, ?_, ?_, ?_, h.ksz, ?_, ?_, h.own,
-    (fun l hl => h.vecs l (has_of_sub hi l hl)), fun l hl => h.vrefs l (has_of_sub hi l hl)⟩
+    (fun l hl => h.vecs l (has_of_sub hi l hl)), fun l hl hv => by
+      obtain ⟨a, v, ha, hv', hr⟩ := h.vrefs l (has_of_sub hi l hl) hv
+      exact ⟨a, v, ha, hv', hr.mono fun y hy => has_of_sub hi y hy⟩⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -127,13 +129,18 @@ def refCopyOk (tys : Tys) (bd : Body) (i : Cells) : Operand → Bool
   | .Copy ⟨r, p⟩ | .Move ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome
   | _ => false
 
+/-- A move of a whole receiver local (the first argument of `Vec.push` and `Vec.len`). -/
+def vrefArgOk (tys : Tys) (bd : Body) : Operand → Bool
+  | .Move ⟨r, pr⟩ => pr.isEmpty && (vrefOf tys bd r).isSome
+  | _ => false
+
 /-- A call of the fragment in init state `i`: a call of a function item with scalar
 arguments, whose result goes to a whole scalar local, and that returns to a block. -/
 def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Call (.Fn _ _) args dest _ (some _) _ =>
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
-      args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o)
+      args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o)
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/

@@ -338,7 +338,7 @@ theorem opKindM_keep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
 def PushOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
     freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
-    kindOf tys bd l = some .unit
+    kindOf tys bd l = some .unit ∧ ∀ x ∈ (targets tys bd).getD r [], i.has x = true
 
 /-- A step of a frame of the fragment at a call of `Vec.push` has no UB: the element
 goes to the end of the buffer of the `Vec`, and the frame goes on at the next block. -/
@@ -361,10 +361,16 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl⟩ := hok i0 hi0
+  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
-  obtain ⟨ar, _, har, hvr, e', x, b, a, hre', hxt, hxb, hxe, rfl, hbv⟩ := hinv.vrefs r hir (by simp [hre])
+  obtain ⟨ar, _, har, hvr, e', x, b, hre', hxt, hxe, rfl, hxc⟩ := hinv.vrefs r hir (by simp [hre])
   rw [hre] at hre'; cases hre'
+  obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x (htg x hxt) (by simp [hxe])
+  have hxb : f.cells[x]? = some (some b) := by
+    rcases hxc with hc | ⟨hc, -⟩
+    · rw [hxb'] at hc; cases hc
+    · exact hc
+  rw [hxb] at hxb'; cases hxb'
   have hcb : IsCell s b := isCell_top hinv.top hxb
   obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.tree b hcb _ hbv)
   have hab : a ∈ bufsAt s.heap b := by
@@ -443,7 +449,8 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
 /-- A call `Vec.len(move r)` whose result goes to a whole local of kind `int`. -/
 def LenOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some e ∧
-    freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .int
+    freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .int ∧
+    ∀ x ∈ (targets tys bd).getD r [], i.has x = true
 
 /-- A step of a frame of the fragment at a call of `Vec.len` has no UB: the length of
 the `Vec` goes to the destination, and the frame goes on at the next block. -/
@@ -465,10 +472,16 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, e, rfl, hir, hre, hfree, hkl⟩ := hok i0 hi0
+  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
-  obtain ⟨ar, _, har, hvr, e', x, b, a, hre', hxt, hxb, hxe, rfl, hbv⟩ := hinv.vrefs r hir (by simp [hre])
+  obtain ⟨ar, _, har, hvr, e', x, b, hre', hxt, hxe, rfl, hxc⟩ := hinv.vrefs r hir (by simp [hre])
   rw [hre] at hre'; cases hre'
+  obtain ⟨b', a, hxb', hbv⟩ := hinv.vecs x (htg x hxt) (by simp [hxe])
+  have hxb : f.cells[x]? = some (some b) := by
+    rcases hxc with hc | ⟨hc, -⟩
+    · rw [hxb'] at hc; cases hc
+    · exact hc
+  rw [hxb] at hxb'; cases hxb'
   have hcb : IsCell s b := isCell_top hinv.top hxb
   obtain ⟨vs, hav⟩ := vec_list (n := flatDepth) (hinv.own.tree b hcb _ hbv)
   have hab : a ∈ bufsAt s.heap b := by

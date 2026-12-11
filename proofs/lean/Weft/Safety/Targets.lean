@@ -120,6 +120,11 @@ theorem vrefOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   | none => rfl
   | some k' => rw [refKindOf_of_vref hr] at h; cases h
 
+theorem vref_false_of_ref {tys : Tys} {bd : Body} {l : LocalId}
+    (h : (refKindOf tys bd l).isSome = true) : (vrefOf tys bd l).isSome = false := by
+  obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
+  rw [vrefOf_of_ref hk]; rfl
+
 /-- A local of a reference type has no value shape. -/
 theorem kindOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     (h : refKindOf tys bd l = some k) : kindOf tys bd l = none := by
@@ -216,6 +221,24 @@ def refsTo (tg : Array (List LocalId)) (x : LocalId) : List LocalId :=
 def freeOf (tg : Array (List LocalId)) (i : Cells) (x : LocalId) : Bool :=
   (refsTo tg x).all fun r => !i.has r
 
+/-- No reference local that can point to `x` and is not a receiver (`vr`) has a value
+in init state `i`. A receiver can keep a value after `Dead x` of its target: it is
+not used then (`Vec.push` and `Vec.len` need a value in each target). -/
+def freeOfR (tg : Array (List LocalId)) (vr : LocalId → Bool) (i : Cells) (x : LocalId) : Bool :=
+  (refsTo tg x).all fun r => vr r || !i.has r
+
+theorem not_targetR {tg : Array (List LocalId)} {vr : LocalId → Bool} {i : Cells} {x r : LocalId}
+    (h : freeOfR tg vr i x = true) (hr : i.has r = true) (hv : vr r = false)
+    (hx : x ∈ tg.getD r []) : False := by
+  have hlt : r < tg.size := by
+    rcases Nat.lt_or_ge r tg.size with h' | h'
+    · exact h'
+    · simp [Array.getD, Nat.not_lt.mpr h'] at hx
+  unfold freeOfR refsTo at h
+  rw [List.all_eq_true] at h
+  have := h r (List.mem_filter.mpr ⟨List.mem_range.mpr hlt, List.elem_eq_true_of_mem hx⟩)
+  rw [hr, hv] at this; cases this
+
 theorem not_target {tg : Array (List LocalId)} {i : Cells} {x r : LocalId}
     (h : freeOf tg i x = true) (hr : i.has r = true) (hx : x ∈ tg.getD r []) : False := by
   have hlt : r < tg.size := by
@@ -241,8 +264,9 @@ def _root_.Weft.IR.Rvalue.moved : Rvalue → List LocalId
 /-- The invalidation check of a statement in init state `i`: each local that the
 statement moves, or whose cell it starts or ends, has no reference with a value that
 can point to it. -/
-def invalOk (tg : Array (List LocalId)) (i : Cells) : StmtKind → Bool
-  | .Live x | .Dead x => freeOf tg i x
+def invalOk (tg : Array (List LocalId)) (vr : LocalId → Bool) (i : Cells) : StmtKind → Bool
+  | .Live x => freeOf tg i x
+  | .Dead x => freeOfR tg vr i x
   | .Assign _ rv => rv.moved.all (freeOf tg i)
   | .Print ops => (ops.toList.flatMap Operand.moved).all (freeOf tg i)
   | .Drop p => freeOf tg i p.local
