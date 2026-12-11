@@ -184,12 +184,16 @@ pub fn judge_axioms(out: &str, want: usize) -> Result<String> {
 
 /// Checks the Lean project in `dir` (steps 1-4). `scan` turns step 3 on.
 pub fn verify(dir: &Path, scan: bool) -> Result<()> {
-    let lake = lake()?;
+    verify_with(dir, scan, &lake()?)
+}
+
+/// [`verify`] with the `lake` program `lake`.
+pub fn verify_with(dir: &Path, scan: bool, lake: &Path) -> Result<()> {
     println!("== total semantics");
     check_total(dir)?;
 
     println!("== lake build");
-    sh::cmd(&lake)
+    sh::cmd(lake)
         .args(["build", "--wfail"])
         .dir(dir)
         .echo()
@@ -207,7 +211,7 @@ pub fn verify(dir: &Path, scan: bool) -> Result<()> {
     let tmp = fs::temp_dir()?;
     let file = tmp.path().join("Axioms.lean");
     fs::write_string(&file, axioms_file(&names))?;
-    let got = sh::cmd(&lake)
+    let got = sh::cmd(lake)
         .args(["env", "lean"])
         .arg(&file)
         .dir(dir)
@@ -314,6 +318,64 @@ mod tests {
         // The test process does not set the variable.
         if std::env::var(NO_SCAN).is_err() {
             assert!(scan_from_env());
+        }
+    }
+
+    #[cfg(unix)]
+    mod fake {
+        use super::super::*;
+        use crate::testkit::{fakes, tree};
+
+        const PROJECT: [(&str, &str); 3] = [
+            ("Weft.lean", "import Weft.Sem.A\n"),
+            ("Weft/Sem/A.lean", "def f := 1\n"),
+            ("THEOREMS", "# list\nWeft.a\nWeft.b\n"),
+        ];
+
+        fn verify_err(extra: (&str, &str), scan: bool) -> Result<String> {
+            let f = fakes()?;
+            let mut files = PROJECT.to_vec();
+            files.push(extra);
+            let dir = tree(&files)?;
+            let err = verify_with(dir.path(), scan, &f.lake)
+                .err()
+                .context("no error")?;
+            Ok(err.to_string())
+        }
+
+        #[test]
+        fn a_good_project_passes() -> Result<()> {
+            let f = fakes()?;
+            let dir = tree(&PROJECT)?;
+            verify_with(dir.path(), true, &f.lake)?;
+            verify_with(dir.path(), false, &f.lake)
+        }
+
+        #[test]
+        fn each_step_can_fail() -> Result<()> {
+            assert!(
+                verify_err(("Weft/Sem/B.lean", "partial def g := g\n"), true)?
+                    .starts_with("a partial def")
+            );
+            assert!(verify_err(("BROKEN", ""), true)?.contains("lake"));
+            assert!(verify_err(("Weft/C.lean", "theorem t := sorry\n"), true)?
+                .starts_with("forbidden words"));
+            assert!(verify_err(("NOENV", ""), true)?.contains("did not run"));
+            assert!(verify_err(("THEOREMS", "Weft.xBad\n"), false)?
+                .starts_with("theorems with other axioms"));
+            assert!(verify_err(("THEOREMS", "# none\n"), true)?.contains("no theorem"));
+            Ok(())
+        }
+
+        #[test]
+        fn install_elan_adds_the_path_in_ci() -> Result<()> {
+            // Only when elan is here: the test must not download it.
+            if !elan_bin().join("elan").is_file() {
+                return Ok(());
+            }
+            install_elan()?;
+            assert!(lake().is_ok());
+            Ok(())
         }
     }
 }

@@ -135,9 +135,13 @@ impl Tally {
 /// passes only if `cargo xtask lean-verify` fails on the copy and its output
 /// has the expected text.
 pub fn lean(root: &Path, given: &[String]) -> Result<()> {
+    lean_with(root, given, &std::env::current_exe()?)
+}
+
+/// [`lean`] with the program `exe` that has the task `lean-verify`.
+pub fn lean_with(root: &Path, given: &[String], exe: &Path) -> Result<()> {
     let proj = root.join("proofs/lean");
     let here = proj.join("mutations");
-    let exe = std::env::current_exe()?;
     let work = fs::temp_dir()?;
     let mut t = Tally::default();
     for n in names(&here, given)? {
@@ -152,7 +156,7 @@ pub fn lean(root: &Path, given: &[String]) -> Result<()> {
             t.bad += 1;
             continue;
         }
-        let mut cmd = sh::cmd(&exe)
+        let mut cmd = sh::cmd(exe)
             .arg("lean-verify")
             .arg("--dir")
             .arg(&d)
@@ -527,5 +531,122 @@ mod tests {
         );
         assert_eq!(link_where("FAIL: a\nFAIL: b\n")?, "FAIL: a");
         Ok(())
+    }
+
+    #[cfg(unix)]
+    mod fake {
+        use super::super::*;
+        use crate::testkit::{fakes, link_tree, script, tree};
+
+        /// A patch that appends `text` to `file` of the copy.
+        fn append(file: &str, text: &str) -> String {
+            format!("import sys, pathlib\np = pathlib.Path(sys.argv[1], '{file}')\np.write_text(p.read_text() + '{text}')\n")
+        }
+
+        #[test]
+        fn lean_rows_are_judged() -> Result<()> {
+            let root = tree(&[
+                ("proofs/lean/Weft.lean", ""),
+                ("proofs/lean/mutations/m1.py", "# DESC: break\n# EXPECT: build failed\nimport sys, pathlib\npathlib.Path(sys.argv[1], 'BROKEN').write_text('')\n"),
+                ("proofs/lean/mutations/m2.py", "# DESC: env\n# EXPECT: env seen\n# ENV: FAKE_FAIL=1\n"),
+                ("proofs/lean/mutations/m3.py", "# DESC: nothing\n# EXPECT: build failed\n"),
+                ("proofs/lean/mutations/m4.py", "# DESC: no patch\nimport sys\nsys.exit(1)\n"),
+            ])?;
+            let check = script(
+                root.path(),
+                "check",
+                "if [ -e \"$3/BROKEN\" ]; then echo 'error: build failed'; exit 1; fi\nif [ \"$FAKE_FAIL\" = 1 ]; then echo 'env seen' >&2; exit 1; fi\n",
+            )?;
+            lean_with(root.path(), &["m1".into(), "m2".into()], &check)?;
+            let err = lean_with(root.path(), &[], &check)
+                .err()
+                .context("no error")?;
+            assert_eq!(err.to_string(), "2 mutations not caught");
+            Ok(())
+        }
+
+        #[test]
+        fn verus_crate_rows_are_judged() -> Result<()> {
+            let f = fakes()?;
+            let lib = "src/lib.rs";
+            let root = tree(&[
+                ("proofs/borrowing/src/lib.rs", "fn a() {}\nfn b() {}\n"),
+                ("proofs/borrowing/mutations/_helper.py", ""),
+                (
+                    "proofs/borrowing/mutations/x1.py",
+                    &format!(
+                        "# DESC: one\n# EXPECT: 9 verified, 1 error\n{}",
+                        append(lib, "MUTANT")
+                    ),
+                ),
+                (
+                    "proofs/borrowing/mutations/x2.py",
+                    &format!(
+                        "# DESC: two\n# EXPECT: 8 verified, 2 errors\n{}",
+                        append(lib, "MUTANT")
+                    ),
+                ),
+                ("proofs/borrowing/mutations/x3.py", "# DESC: none\n"),
+                (
+                    "proofs/borrowing/mutations/x4.py",
+                    &format!("# DESC: build\n{}", append(lib, "NORESULT")),
+                ),
+                (
+                    "proofs/borrowing/mutations/x5.py",
+                    "import sys\nsys.exit(2)\n",
+                ),
+            ])?;
+            let v = Verus::at(&f.verus);
+            verus(root.path(), &v, ProofCrate::Borrowing, &["x1".into()])?;
+            let err = verus(root.path(), &v, ProofCrate::Borrowing, &[])
+                .err()
+                .context("no error")?;
+            assert_eq!(err.to_string(), "4 mutations not caught or not applied");
+            Ok(())
+        }
+
+        #[test]
+        fn verus_link_rows_are_judged() -> Result<()> {
+            let f = fakes()?;
+            let root = tree(&[
+                (
+                    "proofs/link/mutations/l1.py",
+                    &format!(
+                        "# DESC: link\n{}",
+                        append("proofs/link/src/lib.rs", "// MUTANT")
+                    ),
+                ),
+                (
+                    "proofs/link/mutations/l2.py",
+                    &format!(
+                        "# DESC: includes\n{}",
+                        append("proofs/link/INCLUDES", "x.rs")
+                    ),
+                ),
+                (
+                    "proofs/link/mutations/l3.py",
+                    &format!(
+                        "# DESC: core\n{}{}",
+                        append("crates/weft-verified/src/places.rs", "// MUTANT"),
+                        append("proofs/link/src/lib.rs", "// MUTANT")
+                    ),
+                ),
+                ("proofs/link/mutations/l4.py", "# DESC: none\n"),
+                ("proofs/link/mutations/l5.py", "import sys\nsys.exit(1)\n"),
+            ])?;
+            link_tree(root.path())?;
+            let v = Verus::at(&f.verus);
+            verus(
+                root.path(),
+                &v,
+                ProofCrate::Link,
+                &["l1".into(), "l2".into(), "l3".into()],
+            )?;
+            let err = verus(root.path(), &v, ProofCrate::Link, &[])
+                .err()
+                .context("no error")?;
+            assert_eq!(err.to_string(), "2 mutations not caught or not applied");
+            Ok(())
+        }
     }
 }

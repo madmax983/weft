@@ -28,11 +28,16 @@ pub struct Tools {
 impl Tools {
     /// Builds both programs.
     pub fn build(root: &Path) -> Result<Self> {
+        Self::build_with(root, &lean::lake()?)
+    }
+
+    /// Builds both programs with the `lake` program `lake`.
+    pub fn build_with(root: &Path, lake: &Path) -> Result<Self> {
         sh::cargo()
             .args(["build", "-q", "-p", "weft-cli"])
             .dir(root)
             .run()?;
-        sh::cmd(lean::lake()?)
+        sh::cmd(lake)
             .args(["build", "-q", "weftir"])
             .dir(root.join("proofs/lean"))
             .run()?;
@@ -96,7 +101,11 @@ pub fn found_typed(stderr: &str) -> Result<Vec<String>> {
 /// A file that `weft` cannot load has no JSON form; the task counts it and
 /// goes on. Then the checks of the later stages (M4-M6) run on the same JSON.
 pub fn ir_corpus(root: &Path, why: bool) -> Result<()> {
-    let tools = Tools::build(root)?;
+    ir_corpus_with(root, &Tools::build(root)?, why)
+}
+
+/// [`ir_corpus`] with built tools.
+pub fn ir_corpus_with(root: &Path, tools: &Tools, why: bool) -> Result<()> {
     let tmp = fs::temp_dir()?;
     let out = tmp.path();
     let files = text::files_below(root, &CORPUS, ".wf")?;
@@ -135,8 +144,8 @@ pub fn ir_corpus(root: &Path, why: bool) -> Result<()> {
     println!("weftir: {ok} files read with no loss and well formed (V1-V7, V10, V17)");
     tools.weftir(root).arg("mutate").args(&all).run()?;
 
-    check_typed(root, &tools, &all)?;
-    check_init(root, &tools, &accepted, &rejected)?;
+    check_typed(root, tools, &all)?;
+    check_init(root, tools, &accepted, &rejected)?;
 
     // The scalar fragment of stage M5 (`Weft.Safety.bodyFrag`): the bodies
     // where `step_at` holds. The count shows that the fragment is not empty.
@@ -247,12 +256,15 @@ fn collect_facts(
 /// with the spec runner by the agreement tests of the corpus, so the three
 /// agree.
 pub fn spec_agree(root: &Path) -> Result<()> {
-    let tools = Tools::build(root)?;
+    spec_agree_with(root, &Tools::build(root)?)
+}
+
+/// [`spec_agree`] with built tools.
+pub fn spec_agree_with(root: &Path, tools: &Tools) -> Result<()> {
     let tmp = fs::temp_dir()?;
-    let (n, none, kept) =
-        collect_facts(root, &tools, &["facts", "--model"], tmp.path(), |i, _| {
-            format!("{i}.facts")
-        })?;
+    let (n, none, kept) = collect_facts(root, tools, &["facts", "--model"], tmp.path(), |i, _| {
+        format!("{i}.facts")
+    })?;
     println!("programs: {n}; with no facts: {none}");
     tools.weftir(root).arg("spec").args(&kept).run()
 }
@@ -265,12 +277,15 @@ pub fn spec_agree(root: &Path) -> Result<()> {
 /// a requirement is missing, or if a program has requirements but the check
 /// finds the loss of no fact of it.
 pub fn facts_of(root: &Path) -> Result<()> {
-    let tools = Tools::build(root)?;
+    facts_of_with(root, &Tools::build(root)?)
+}
+
+/// [`facts_of`] with built tools.
+pub fn facts_of_with(root: &Path, tools: &Tools) -> Result<()> {
     let tmp = fs::temp_dir()?;
-    let (n, none, kept) =
-        collect_facts(root, &tools, &["facts", "--frame"], tmp.path(), |_, f| {
-            format!("{}.frame", text::flat_name(f))
-        })?;
+    let (n, none, kept) = collect_facts(root, tools, &["facts", "--frame"], tmp.path(), |_, f| {
+        format!("{}.frame", text::flat_name(f))
+    })?;
     println!("programs: {n}; with no frame: {none}");
     tools.weftir(root).arg("factsof").args(&kept).run()
 }
@@ -310,5 +325,85 @@ mod tests {
         assert!(files.len() > 100, "{}", files.len());
         assert!(files.iter().all(|f| !f.contains('\\')));
         Ok(())
+    }
+
+    #[cfg(unix)]
+    mod fake {
+        use super::super::*;
+        use crate::testkit::{fakes, tree};
+
+        const CORPUS_FILES: [(&str, &str); 4] = [
+            ("tests/programs/a.wf", "fn main() {}\n"),
+            ("tests/programs/b.wf", "BAD\nNOVALUE\n"),
+            ("examples/c.wf", "NOJSON\n"),
+            ("crates/weft-sema/tests/ir_golden/d.wf", "NOFACTS\n"),
+        ];
+
+        #[test]
+        fn ir_corpus_passes_on_a_good_corpus() -> Result<()> {
+            let f = fakes()?;
+            let root = tree(&CORPUS_FILES)?;
+            ir_corpus_with(root.path(), &f.tools, true)
+        }
+
+        fn err_of(files: &[(&str, &str)]) -> Result<String> {
+            let f = fakes()?;
+            let root = tree(files)?;
+            let err = ir_corpus_with(root.path(), &f.tools, false)
+                .err()
+                .context("no error")?;
+            Ok(err.to_string())
+        }
+
+        #[test]
+        fn ir_corpus_finds_each_failure() -> Result<()> {
+            let bad = |extra: (&'static str, &'static str)| {
+                let mut v = CORPUS_FILES.to_vec();
+                v.push(extra);
+                v
+            };
+            assert_eq!(
+                err_of(&bad(("examples/u.wf", "UNREAD\n")))?,
+                "weftir read failed"
+            );
+            assert!(
+                err_of(&bad(("examples/t.wf", "TYPEDBAD\n")))?.contains("typing failures differ")
+            );
+            assert!(
+                err_of(&bad(("examples/v.wf", "NOVALUE\n")))?.contains("accepted program reads")
+            );
+            let none = [("tests/programs/a.wf", "fn main() {}\n")];
+            assert!(err_of(&none)?.contains("finds no read with no value"));
+            Ok(())
+        }
+
+        #[test]
+        fn a_known_typing_failure_is_allowed() -> Result<()> {
+            let f = fakes()?;
+            let mut files = CORPUS_FILES.to_vec();
+            files.push(("examples/t.wf", "TYPEDBAD\n"));
+            files.push((
+                "proofs/lean/tools/typed-known.txt",
+                "# known\nexamples_t.wf.json: body b1  # issue 1\n",
+            ));
+            let root = tree(&files)?;
+            ir_corpus_with(root.path(), &f.tools, false)
+        }
+
+        #[test]
+        fn spec_agree_and_facts_of_run_on_the_facts() -> Result<()> {
+            let f = fakes()?;
+            let root = tree(&CORPUS_FILES)?;
+            spec_agree_with(root.path(), &f.tools)?;
+            facts_of_with(root.path(), &f.tools)
+        }
+
+        #[test]
+        fn tools_build_needs_a_workspace() -> Result<()> {
+            let f = fakes()?;
+            let root = tree(&[])?;
+            assert!(Tools::build_with(root.path(), &f.lake).is_err());
+            Ok(())
+        }
     }
 }

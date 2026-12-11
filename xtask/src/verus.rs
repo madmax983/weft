@@ -59,6 +59,15 @@ impl Verus {
         )
     }
 
+    /// Verus as the program `program`, with the Z3 of its environment.
+    #[cfg(test)]
+    pub fn at(program: &Path) -> Self {
+        Self {
+            program: program.to_path_buf(),
+            z3: None,
+        }
+    }
+
     /// A Verus command that verifies the crate root `lib` as a library.
     pub fn lib(&self, lib: &str, args: &[String]) -> sh::CommandBuilder {
         let mut cmd = sh::cmd(&self.program)
@@ -210,5 +219,50 @@ mod tests {
         let err = build(dir.path()).err().context("no error")?;
         assert!(err.to_string().contains("not a Verus checkout"));
         Ok(())
+    }
+
+    #[cfg(unix)]
+    mod fake {
+        use super::super::*;
+        use crate::testkit::{fakes, link_tree, tree};
+
+        #[test]
+        fn verify_all_runs_each_crate() -> Result<()> {
+            let f = fakes()?;
+            let root = tree(&[])?;
+            link_tree(root.path())?;
+            let v = Verus::at(&f.verus);
+            verify_all(root.path(), &v, false, &["--rlimit=1".into()])?;
+            verify_crate(root.path(), &v, ProofCrate::Effects, &[])
+        }
+
+        #[test]
+        fn a_failing_crate_or_link_fails() -> Result<()> {
+            let f = fakes()?;
+            let root = tree(&[])?;
+            link_tree(root.path())?;
+            let v = Verus::at(&f.verus);
+            fs::write_string(root.path().join("proofs/effects/src/lib.rs"), "MUTANT\n")?;
+            assert!(verify_all(root.path(), &v, false, &[]).is_err());
+            fs::write_string(root.path().join("proofs/link/INCLUDES"), "other.rs\n")?;
+            let err = verify_crate(root.path(), &v, ProofCrate::Link, &[])
+                .err()
+                .context("no error")?;
+            assert!(err.to_string().starts_with("check-copies"), "{err}");
+            Ok(())
+        }
+
+        #[test]
+        fn build_runs_the_steps_of_a_checkout() -> Result<()> {
+            // A checkout with a toolchain file and no rustup step that can
+            // work fails at the first command, after the checks.
+            let root = tree(&[
+                ("v/source/x", ""),
+                ("v/rust-toolchain.toml", "[toolchain]\n"),
+            ])?;
+            let err = build(&root.path().join("v")).err().context("no error")?;
+            assert!(err.to_string().contains("no channel"), "{err}");
+            Ok(())
+        }
     }
 }
