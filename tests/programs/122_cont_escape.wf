@@ -91,14 +91,14 @@ fn resume_value_in_task() / async {
         }
     } in {
         let f = give()
-        scope { s => s.spawn(|| print(f())); () }   //~ old: W0314
+        scope { s => s.spawn(|| print(f())); () }   //~ W0314 old: W0314
         5
     }
     print(r)
 }
 fn in_a_task() {
     handle Note { fn note(x) { print(x); resume(()) } } in {
-        handle Ask { fn ask() { scope { s => s.spawn(|| { let _ = resume(1) }); print("clause") } } } in {   //~ old: W0314
+        handle Ask { fn ask() { scope { s => s.spawn(|| { let _ = resume(1) }); print("clause") } } } in {   //~ W0314 old: W0314
             let a = ask()
             note(a)
         }
@@ -106,13 +106,13 @@ fn in_a_task() {
 }
 fn race() {
     let c = C { k: 0 }
-    handle Ask { fn ask() { scope { s => s.spawn(|| { let _ = resume(1) }); c.k += 1 } } } in {   //~ old: W0314
+    handle Ask { fn ask() { scope { s => s.spawn(|| { let _ = resume(1) }); c.k += 1 } } } in {   //~ W0314 old: W0314
         c.k += ask()
     }
     print(c.k)
 }
 fn in_a_fork_branch() / par {
-    handle Ask { fn ask() { let (a, b) = fork(|| resume(1), || 2); a } } in {   //~ old: W0314
+    handle Ask { fn ask() { let (a, b) = fork(|| resume(1), || 2); a } } in {   //~ W0314 old: W0314
         ask() + 1
     }
 }
