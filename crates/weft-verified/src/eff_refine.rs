@@ -65,7 +65,7 @@
 //! [`eff_moves_rest`] checks the other pairs on the facts, and
 //! `thm_eff_moves_model` gives `spec_eff_moves` from it.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::dataflow::propagate;
 use crate::eff_embed::{EffInstr, EffProg, OpMode};

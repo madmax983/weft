@@ -26,7 +26,7 @@
 //! write a field. The interpreter does not do that. A copy of the frames
 //! of a `multi` continuation gets the records of its clause frames from
 //! `fork_multi`. Its spec is the copy step of the model (`fork_linked`).
-//! `proofs/verify-all.sh` runs the link. Run `proofs/link/verify.sh` after a
+//! `cargo xtask verify` runs the link. Run `cargo xtask verify-crate link` after a
 //! change to a spec in this file.
 
 use vstd::prelude::*;

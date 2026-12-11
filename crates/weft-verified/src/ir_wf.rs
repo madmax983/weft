@@ -21,7 +21,7 @@
 //! The cell rules V4 to V6 are in `ir_cells` (part 2 of the stage), and V12
 //! is in `ir_temps` (part 3).
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use vstd::prelude::*;
 
