@@ -33,7 +33,7 @@
 //! `proofs/link` (`eff_link.rs`) embeds the view in the effects model
 //! (`embed_eff`) and proves that `spec_eff_ok` gives `check` of the
 //! embedding. Then the theorems E1 to E5 of the model hold for it.
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use vstd::prelude::*;
 

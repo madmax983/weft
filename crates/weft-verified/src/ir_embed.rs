@@ -29,7 +29,7 @@
 //! only stricter. `proofs/link` (`embed_link.rs`) proves that these rules
 //! give the hypotheses of `thm_w0301_no_ub` for the B1 CFG of the mirror.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::dataflow::propagate;
 use vstd::prelude::*;

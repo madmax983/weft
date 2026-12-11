@@ -8475,7 +8475,7 @@ this order.
 - **The verified kernel** (MIR 7.5): the templates of the reference fragment (`Borrow`,
   `Child`, `Copy`, `Read`, `Write`, `Call`, `MkClosure`, `Invoke`, `Alloc`, `Free`) move
   into `crates/weft-verified/src/factgen.rs`. The fact generator calls them; the link
-  includes them with `#[path]`, and `check-copies.sh` lists them. Then L2-IR is a theorem
+  includes them with `#[path]`, and `cargo xtask check-copies` lists them. Then L2-IR is a theorem
   about the code that runs, as the link rule asks. `factgen/kernel.rs` keeps these
   templates as pure functions with a narrow interface from the start, so the move is
   mechanical.
@@ -8484,7 +8484,7 @@ this order.
 
 | Step | Statement | Hypothesis that it removes |
 | --- | --- | --- |
-| L0 | `ir_wf(body)`: a Verus spec of V1 to V7 and V12. The link can include only Verus code (`check-copies.sh` lists files of `crates/weft-verified` and of the models). So the rules V1 to V7 and V12 move into `crates/weft-verified/src/ir_wf.rs` as exec Verus code over a small mirror of the body (blocks, successors, `Live`, `Dead`, uses), with the proof `ir_wf_check(body) == true ==> ir_wf(body)`; `weft_ir::verify` calls it, and the link includes it with `#[path]` (plan stage P3) | none; the base |
+| L0 | `ir_wf(body)`: a Verus spec of V1 to V7 and V12. The link can include only Verus code (`cargo xtask check-copies` lists files of `crates/weft-verified` and of the models). So the rules V1 to V7 and V12 move into `crates/weft-verified/src/ir_wf.rs` as exec Verus code over a small mirror of the body (blocks, successors, `Live`, `Dead`, uses), with the proof `ir_wf_check(body) == true ==> ir_wf(body)`; `weft_ir::verify` calls it, and the link includes it with `#[path]` (plan stage P3) | none; the base |
 | L2-IR | for a body with `ir_wf`, the facts of the kernel for the B1 relations (`cfg_edge`, `rebound_at`, `uses`, `points_into` from `Ref`, `Copy` and the two-node call, the call rule of `invalidated_at`) are the link facts of `embed(body)` | `facts_ok` (with versions: the static-group part too), `bound_before_use` (from V4), `no_gen_kill` (from the phases) |
 | L2-free | the same with B1+ for `frees_at`, with the join lemma | "the link definition has only the call rule" |
 | L2-clo | the same with `MkClosure` and `Invoke`, after the B1 extension for closure values as arguments | "no closures in the link" |

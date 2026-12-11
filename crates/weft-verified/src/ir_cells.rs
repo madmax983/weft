@@ -31,7 +31,7 @@
 //! path. A `Live` or an exit where the local has a cell on some paths only
 //! is not an error of these rules.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use vstd::prelude::*;
 

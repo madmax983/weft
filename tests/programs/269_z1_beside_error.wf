@@ -1,0 +1,42 @@
+// An error of one function does not hide an error of the rules of plan
+// stage R0z (Z1) in another function. Here a W0313 in `to_outer_local`
+// is beside W0314 (rule A) in `in_task` and `in_fork`: the check gives
+// each error.
+effect Note { fn note(x: u64) }
+effect Ask { fn ask() -> u64 }
+struct C { k: u64 }
+
+fn to_outer_local() {
+    let k = || print(0)
+    handle Note { fn note(x) { k = || resume(()) } } in note(1)   //~ W0313
+    k()
+}
+
+// A task resumes the continuation of `ask`: the rest of the handled body
+// would run on the task, beside the clause that changes `c.k`.
+fn in_task() {
+    let c = C { k: 0 }
+    handle Ask { fn ask() { scope { s => s.spawn(|| { let _ = resume(1) }); c.k += 1 } } } in {   //~ W0314
+        c.k += ask()
+    }
+    print(c.k)
+}
+
+fn in_fork() / par {
+    handle Ask { fn ask() { let (a, b) = fork(|| resume(1), || 2); a } } in {   //~ W0314
+        ask() + 1
+    }
+}
+
+// Clean: the clause resumes on this task.
+fn on_this_task() {
+    let c = C { k: 0 }
+    handle Ask { fn ask() { c.k += 1; resume(1) } } in {
+        c.k += ask()
+    }
+    print(c.k)
+}
+
+fn main() / par {
+    on_this_task()
+}

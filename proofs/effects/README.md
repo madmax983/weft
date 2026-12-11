@@ -341,7 +341,7 @@ Each guard is a verified lemma.
 
 Each mutation weakens one checker rule in `src/checker.rs`, or (`order`, `md`, `mu`, `ms4`, `mc3`,
 `mf5`, `mf6`) changes a step of the model. Each one makes a soundness lemma or a guard fail. The `*_rejected` guard of that rule also fails, as expected, because the
-weak checker accepts the bad program. `mutations/run.sh` runs them: each mutation is a
+weak checker accepts the bad program. `cargo xtask verus-mutations effects` runs them: each mutation is a
 script `mutations/NAME.py` that changes a copy of the crate in a temporary directory.
 The test passes only if Verus gives a result line with at least one error, and that
 line is the one in the table below (the `# EXPECT:` line of the script). A failure
@@ -350,8 +350,8 @@ not pass. The script shows the functions that fail. It does not change the repos
 and it takes about ten minutes.
 
 ```bash
-mutations/run.sh          # all mutations
-mutations/run.sh call     # one mutation
+cargo xtask verus-mutations effects        # all mutations
+cargo xtask verus-mutations effects call   # one mutation
 ```
 
 | Name | Mutation | Result | Soundness lemma that fails |
@@ -498,7 +498,7 @@ The proof needs these rules. Some are not obvious from the language description.
 ## Running
 
 ```bash
-./verify.sh          # needs `verus` on PATH
+cargo xtask verify-crate effects   # needs `verus` on PATH
 ```
 
 The pinned Verus revision is in `../VERUS_VERSION`.

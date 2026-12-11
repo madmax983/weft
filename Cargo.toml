@@ -13,6 +13,7 @@ members = [
     "crates/weft-cli",
     "crates/weft-gate",
     "crates/weft-ir",
+    "xtask",
 ]
 
 [workspace.package]

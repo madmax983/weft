@@ -85,12 +85,14 @@ fn item_in_field() / Note, async {
 // Plan stage R0j: a task that runs code of a caller (`item_in_field`,
 // `from_operation`, `from_closure_param`) has no facts of the worst way; the
 // program is in scope because the `ir` pipeline rejects it (`Scope::pending`),
-// so the IR does not report these lines (`old:`).
+// so the IR does not report these lines (`old:`). Rule A of plan stage R0z
+// (Z1) reports `from_operation`: the other errors of the program do not hide
+// it.
 // The value comes from an operation of a handler of a caller, or from a parameter
 // of a closure. Or the body gives it to a function value that it does not know.
 fn from_operation() / Get, async {
     let g = get()
-    scope { s => s.spawn(g) }   //~ old: W0314
+    scope { s => s.spawn(g) }   //~ W0314 old: W0314
 }
 // Known imprecision: the task runs a value from a parameter of a closure. The
 // body cannot follow it, so it is W0314 also when the value is quiet.

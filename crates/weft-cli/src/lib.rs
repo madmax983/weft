@@ -62,11 +62,11 @@ and the facts again.
 
 `facts --model` also prints, after the facts of each body, each tuple that
 spec/weft.dl derives on them (the stratified model). The Lean evaluator of
-Track M compares its model with it (proofs/lean/tools/spec-agree.sh).
+Track M compares its model with it (`cargo xtask spec-agree`).
 `facts --frame` prints the JSON form of the IR that the facts are of (one
 line), then for each component its facts and the tables that map the IR to
 them (frame_node, frame_owner, frame_root, frame_reached). The Lean relation FactsOf of
-Track M reads them (proofs/lean/tools/facts-of.sh).
+Track M reads them (`cargo xtask facts-of`).
 
 RUN is [--seed N] [--workers N] [--quantum N] [--unchecked] [--oracle]
 [--fact-oracle] [--ir-trace].

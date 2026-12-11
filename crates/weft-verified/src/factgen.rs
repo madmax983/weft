@@ -27,7 +27,7 @@
 //! invalidate the reference, so the rule must hold only when each change is
 //! below a place that the reference can point into.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use vstd::prelude::*;
 

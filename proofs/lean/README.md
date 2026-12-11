@@ -62,23 +62,22 @@ accepted program reaches UB (the theorem M-SAFE).
 | `Weft/Safety/ProgCheck.lean` | The check of the program fragment (`progFragB`, `progFragB_sound`). |
 | `Weft/Examples/Datalog.lean` | Vacuity guards: the evaluator gives a model with recursion and negation, and refuses a spec that is not range restricted or not stratified. |
 | `Main.lean` | The tool `weftir` (`weftir read FILE...`, `weftir run FILE [--seed N] [--workers N] [--quantum N]`, `weftir spec FILE...`, `weftir typed FILE...`, `weftir factsof FILE...`). |
-| `tools/check_syntax.py` | Checks that each Lean IR type has the variants or fields of its Rust type. |
-| `tools/spec-agree.sh` | The third checker: the Lean evaluator against the spec runner on the facts of each corpus program (`weftir spec`). |
-| `tools/diff-run.sh` | The differential test: each corpus program with `main` on `weft run` and on `weftir run` (one worker, a large quantum, `WEFT_DIFF_SEED`). |
-| `tools/ir-corpus.sh` | Runs `weft ir --json` on each corpus program and reads the result with `weftir` (a round trip: no field is lost), checks the rules, the mutations and the value typing (`weftir typed`). |
-| `tools/facts-of.sh` | `FactsOf` on the corpus: `weft facts --frame` on each program, then `weftir factsof`. |
+| `cargo xtask lean-syntax` | Checks that each Lean IR type has the variants or fields of its Rust type. |
+| `cargo xtask spec-agree` | The third checker: the Lean evaluator against the spec runner on the facts of each corpus program (`weftir spec`). |
+| `cargo xtask diff-run` | The differential test: each corpus program with `main` on `weft run` and on `weftir run` (one worker, a large quantum, `--seed`). |
+| `cargo xtask ir-corpus` | Runs `weft ir --json` on each corpus program and reads the result with `weftir` (a round trip: no field is lost), checks the rules, the mutations and the value typing (`weftir typed`). |
+| `cargo xtask facts-of` | `FactsOf` on the corpus: `weft facts --frame` on each program, then `weftir factsof`. |
 | `tools/typed-known.txt` | The bodies that break the value typing because of a known issue. The script fails if one of them passes. |
 | `Weft/Util/Assoc.lean` | Finite maps as association lists, with the lemmas of `get?` after `set` and `erase`. The machine of M2 uses them. |
 | `THEOREMS` | The theorems that the axiom check reads. |
-| `verify.sh` | The check of this project. |
 | `mutations/` | The mutation table (`run.sh`). |
 
 ## Rules (ADR 0018, decision 8)
 
 - No `sorry`, `admit`, `native_decide`, `implemented_by`, `unsafe`, and no `axiom`
-  declaration. `verify.sh` scans the sources.
+  declaration. `cargo xtask lean-verify` scans the sources.
 - Each theorem in `THEOREMS` depends only on `propext`, `Quot.sound` and
-  `Classical.choice`. `verify.sh` runs `#print axioms` on each one.
+  `Classical.choice`. `cargo xtask lean-verify` runs `#print axioms` on each one.
 - No warnings: `lake build --wfail`.
 - Mathlib is allowed (decision of Mark, 2026-12-05). A stage adds it to `lakefile.toml`
   when its proofs need it.
@@ -89,16 +88,19 @@ Install [elan](https://github.com/leanprover/elan). It reads the pinned toolchai
 `lean-toolchain`. Then:
 
 ```bash
-./verify.sh                          # build, word scan, axiom check
-mutations/run.sh                     # the mutation table
-python3 -I tools/check_syntax.py     # from the repository root
-tools/ir-corpus.sh                   # the IR of the corpus into Lean
-tools/spec-agree.sh                  # the Lean evaluator against the spec runner
-tools/facts-of.sh                    # FactsOf on the facts of the corpus
+cargo xtask lean-verify        # build, word scan, axiom check
+cargo xtask lean-mutations     # the mutation table
+cargo xtask lean-syntax        # the Lean IR types follow crates/weft-ir
+cargo xtask ir-corpus          # the IR of the corpus into Lean
+cargo xtask spec-agree         # the Lean evaluator against the spec runner
+cargo xtask facts-of           # FactsOf on the facts of the corpus
+cargo xtask diff-run --seed 7  # the Lean machine against the interpreter
+cargo xtask ci lean            # all steps of the CI job
 ```
 
-`../verify-all.sh` runs `verify.sh` too. In CI the job `lean proofs` runs it, and the
-Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
+`cargo xtask verify` checks the Lean proofs too. In CI the job `lean proofs` checks
+them, and the Verus job runs `cargo xtask verify --no-lean` so that it does not check
+them a second time.
 
 ## Mutation table
 
@@ -122,8 +124,8 @@ Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
 | m4e | T-READ asks for no read | the guards in `Weft/Examples/FactsOf.lean` |
 | m4f | T-NEXT asks for no edge | the guards in `Weft/Examples/FactsOf.lean` |
 | m4g | `missing` keeps the met requirements | `missing_eq_nil_iff` |
-| m5a | a function of the machine is a `partial def` | the check of `verify.sh` that the semantics is total |
-| m5q | the scheduler loop of the machine is a `repeat` loop | the check of `verify.sh` that the semantics is total |
+| m5a | a function of the machine is a `partial def` | the check of `lean-verify` that the semantics is total |
+| m5q | the scheduler loop of the machine is a `repeat` loop | the check of `lean-verify` that the semantics is total |
 | m5b | a division by zero is UB, not a fault | `binary_int_safe` |
 | m5c | a move does not end the value of the local | the guard in `Weft/Examples/Init.lean` |
 | m5d | the init check skips the reads of a terminator | the guard in `Weft/Examples/Init.lean` |
@@ -159,5 +161,5 @@ Verus job sets `WEFT_LEAN_OWN_JOB=1` so that it does not run it a second time.
 document (`crates/weft-ir/src/json.rs`, version 3, with the profile flag `no_runtime` and the user `extern fn` items `user_externs`). The form is the default form of
 `serde`, which is also the form of the `FromJson` that Lean derives for a constructor
 with unnamed fields. The source origins are not in it. A change of the IR types
-needs the same change in `Weft/IR/Syntax.lean`; `tools/check_syntax.py` and the round
-trip of `tools/ir-corpus.sh` find a difference.
+needs the same change in `Weft/IR/Syntax.lean`; `cargo xtask lean-syntax` and the round
+trip of `cargo xtask ir-corpus` find a difference.

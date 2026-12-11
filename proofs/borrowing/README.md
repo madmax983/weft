@@ -665,8 +665,8 @@ route whose labels are exactly the group's path.
 
 ## Mutation tests
 
-Each test weakens one rule and runs `./verify.sh`. The proof fails each time.
-`mutations/run.sh` runs them: each mutation is a script `mutations/NAME.py` that changes
+Each test weakens one rule and runs Verus. The proof fails each time.
+`cargo xtask verus-mutations borrowing` runs them: each mutation is a script `mutations/NAME.py` that changes
 a copy of the crate in a temporary directory. The test passes only if Verus gives a
 result line with at least one error, and that line is the one in the table below (the
 `# EXPECT:` line of the script). A failure with no result, such as no `verus` on
@@ -674,8 +674,8 @@ result line with at least one error, and that line is the one in the table below
 that fail. It does not change the repository, and it takes about forty minutes.
 
 ```bash
-mutations/run.sh          # all mutations
-mutations/run.sh b1 b4a   # some mutations
+cargo xtask verus-mutations borrowing          # all mutations
+cargo xtask verus-mutations borrowing b1 b4a   # some mutations
 ```
 
 | Name | Milestone | Mutation | Result |
@@ -813,8 +813,8 @@ These model rules must hold in `spec/weft.dl` and `crates/weft-check`:
 ## Running
 
 ```bash
-./verify.sh          # needs `verus` on PATH
+cargo xtask verify-crate borrowing   # needs `verus` on PATH
 ```
 
 CI (`.github/workflows/ci.yml`, job `verus`) builds Verus at the revision in
-`../VERUS_VERSION` and runs `../verify-all.sh`, which runs `./verify.sh`.
+`../VERUS_VERSION` and runs `cargo xtask verify`, which verifies this crate.

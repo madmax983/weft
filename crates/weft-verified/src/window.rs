@@ -33,7 +33,7 @@
 //! The proofs do not show that the fact generator builds such a graph
 //! (`NodeTable::late_slot_nodes`). The tests and the oracles check that.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use vstd::prelude::*;
 

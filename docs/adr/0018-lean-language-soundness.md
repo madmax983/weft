@@ -59,7 +59,7 @@ definitions (a Lean definition can run on test inputs).
    the interpreter is Rust code that no proof covers.
 4. **The static semantics is the Datalog spec.** A generator translates
    `spec/weft.dl` into Lean inductive predicates (`proofs/lean/Weft/Spec/Gen.lean`).
-   CI fails if the generated file is not up to date, as `proofs/link/check-copies.sh`
+   CI fails if the generated file is not up to date, as `cargo xtask check-copies`
    does for the Verus copies. The spec uses stratified negation (`!same_one`), so
    the generator also emits the strata. A generic Datalog evaluator in Lean, proved
    to compute the stratified model, runs the generated rules on facts. It is a third

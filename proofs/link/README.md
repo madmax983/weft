@@ -13,7 +13,7 @@ it. The models are `proofs/borrowing` (group borrowing) and `proofs/effects`
 Put Verus on `PATH`. Use the revision in `../VERUS_VERSION`. Then run:
 
 ```bash
-./verify.sh            # runs ./check-copies.sh first, then Verus
+cargo xtask verify-crate link   # runs `cargo xtask check-copies` first, then Verus
 ```
 
 The results must be:
@@ -112,8 +112,9 @@ The proofs do not use `assume`, `admit`, `external_body`, or new axioms.
 
 ### CI
 
-`../verify-all.sh` runs this crate, and the CI job runs `../verify-all.sh`.
-`verify.sh` runs `check-copies.sh` first.
+`cargo xtask verify` runs this crate, and the CI job runs `cargo xtask verify`.
+`cargo xtask verify-crate link` runs `cargo xtask check-copies` first. The list of
+included files is `INCLUDES`.
 
 ## The glue and its hypotheses
 
@@ -165,9 +166,9 @@ and about the model definitions that the soundness proofs use. Verus
 verifies the included files again in this crate.
 
 A copy can drift from its source. An include cannot. If a change to an
-included file breaks a link theorem, `verify.sh` fails.
+included file breaks a link theorem, `cargo xtask verify-crate link` fails.
 
-`check-copies.sh` makes sure of these things:
+`cargo xtask check-copies` makes sure of these things:
 
 1. `src/lib.rs` and `src/effects/mod.rs` include exactly the files in the
    list `EXPECTED` of the script. Each include has the form `#[path = "..."]` on a line of its own.
@@ -634,6 +635,15 @@ on each edge into the join, a `Copy` of the version that is bound there. The
 `AbortValue` and the result of a `resume` are new results. These are
 instructions that exist, so L2-IR and L2-glue apply with no new theorem. In the
 corpus, 2825 of 3064 components and 5177 of 5399 bodies are in the fragment.
+
+Changes that B1 states with more invalidations (`docs/plan/core-ir.md` 6,
+"Changes that B1 states with more invalidations as built"). A change of only
+some places of a reference with more places, a change of a part above a
+reference into another part, and a capture with more places: the glue builds
+the mirror with the larger change. The body is in only when the embedding check
+and `accepts` hold with it. L2-glue needs only the invalidations of the facts,
+so it applies with no new theorem. In the corpus, 2830 of 3064 components and
+5183 of 5399 bodies are in the fragment.
 
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
@@ -1445,16 +1455,16 @@ diagnostics, and `Checked::ok`. The rules of the effect names (W0702, W0705, W08
 
 ## Mutation tests
 
-`mutations/run.sh` runs the mutation tests. Each mutation changes a copy of
-the sources in a temporary directory. The test passes if `verify.sh` fails on
-the copy. The script does not change the repository. The script needs
+`cargo xtask verus-mutations link` runs the mutation tests. Each mutation changes a
+copy of the sources in a temporary directory. The test passes if the link (the
+check of the copies, then Verus) fails on the copy. The script does not change the repository. The script needs
 `python3` and `verus`. It takes about three hours. All 278 mutations make
-`verify.sh` fail. For 125 of them, `crates/weft-verified` still verifies
+the link fail. For 125 of them, `crates/weft-verified` still verifies
 alone.
 
 ```bash
-mutations/run.sh          # all mutations
-mutations/run.sh m3b l2   # some mutations
+cargo xtask verus-mutations link          # all mutations
+cargo xtask verus-mutations link m3b l2   # some mutations
 ```
 
 The column "Core verifies" says if `crates/weft-verified` still verifies
