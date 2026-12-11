@@ -14,6 +14,8 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 /-- A store to a path of a cell whose value has the path. -/
 theorem run_store_path (s : State) (b : Addr) (w w' v : Val) (p : List Nat)
     (hw : s.heap[b]? = some (some w)) (hs : w.set? p v = some w') :
@@ -50,8 +52,8 @@ theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}
 /-- The footprint of a shape-keeping store. -/
 theorem foot_shape (f : Frame) {s : State} {b : Addr} {k : VTy} {w v : Val}
     (hs : k.uniq = true ∧ k.flat) (hw : s.heap[b]? = some (some w))
-    (hwk : ValOk k w) (hvk : ValOk k v) : Foot f s (storeCell s b v) :=
-  ⟨by simp [storeCell], fun x _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl⟩, rfl,
+    (hwk : ValOk k w) (hvk : ValOk k v) : Foot f O s (storeCell s b v) :=
+  ⟨by simp [storeCell], fun x _ _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl⟩, rfl,
     calm_same rfl rfl⟩
 
 /-- The check of a write through a reference: `(*r).ps = rv`, where `r` has a cell
@@ -100,7 +102,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     {c i : Cells} (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (p : Place)
     (rv : Rvalue) (h : derefAssignOk tys bd c i p rv = true) :
     Safe (execStmt env bd (.Assign p rv)) s fun _ s' =>
-      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign p rv))) ∧ Foot f s s' := by
+      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign p rv))) ∧ Foot f O s s' := by
   obtain ⟨rest, hp, hcl, hi1, k0, kf, hk, hu, hkf, hrv⟩ := derefAssignOk_spec h
   obtain ⟨r, ps⟩ := p
   simp only at hp hcl hi1 hk
@@ -116,7 +118,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     exact run_usesOnly _ _ (usesOnly_readOps _)
   rw [hops]
   refine (safe_congr _ _ s _ e).mpr ?_
-  refine safe_bind _ _ s _ _ (rvKindM_step env htys hinv rv kf hrv) ?_
+  refine safe_bind _ _ s _ _ (rvKindM_step (O := O) env htys hinv rv kf hrv) ?_
   rintro v s1 ⟨hvk, hinv1, hfoot⟩
   obtain ⟨a, u, ha, hu1, hra⟩ := hinv1.refs r hi1 (by rw [hk]; rfl)
   obtain ⟨k', b, w, hk', rfl, hw, hwk, hwhere⟩ := hra

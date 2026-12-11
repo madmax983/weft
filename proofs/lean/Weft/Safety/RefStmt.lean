@@ -13,6 +13,8 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 theorem flat_ref (p : Ptr) : Flat (.ref p) := by simp [Flat, Data]
 
 /-- A store of a good reference to the cell of reference local `r` keeps the frame
@@ -121,7 +123,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
     (hinv : FrameInv tys bd s f c i) (r : LocalId) (rv : Rvalue)
     (h : refRvOk tys bd i r rv = true) :
     Safe (evalRvalue env rv) s fun v s' =>
-      RefAt tys bd s' f r v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f s s' := by
+      RefAt tys bd s' f r v ∧ FrameInv tys bd s' f c (i.run rv.initOps) ∧ Foot f O s s' := by
   cases rv with
   | Ref p =>
     obtain ⟨x, px⟩ := p
@@ -194,7 +196,7 @@ theorem ref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
     (hcl : c.has r = true) (hsz : r < i.size) (h : refRvOk tys bd i r rv = true) :
     Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨r, #[]⟩ rv))) ∧
-        Foot f s s' := by
+        Foot f O s s' := by
   have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨r, #[]⟩ rv))) s =
       StateT.run (ExceptT.run (evalRvalue env rv >>= fun v =>
         evalPlace ⟨r, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
@@ -204,7 +206,7 @@ theorem ref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   rw [hops, show i.run (rv.initOps ++ setOps r) = (i.run rv.initOps).run (setOps r) by
     simp only [Cells.run, List.foldl_append]]
   refine (safe_congr _ _ s _ e).mpr ?_
-  refine safe_bind _ _ s _ _ (ref_rv_step env hinv r rv h) ?_
+  refine safe_bind _ _ s _ _ (ref_rv_step (O := O) env hinv r rv h) ?_
   rintro v s' ⟨hv, hinv', hfoot⟩
   obtain ⟨a, ha⟩ := hinv'.cell r hcl
   obtain ⟨-, old, ho, hflat⟩ := hinv'.live r a ha

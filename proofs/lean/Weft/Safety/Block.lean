@@ -14,6 +14,8 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 /-- A `Goto` in a body with no copy region moves the top frame to the start of the
 block, and keeps the heap. -/
 theorem goto_post (env : Env) (s : State) (f : Frame) (b : BlockId) (ht : TopIs s f)
@@ -192,7 +194,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps b))) :
     Safe (goto env b) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
-        Foot f s s' := by
+        Foot f O s s' := by
   have hlt : f.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[f.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -237,7 +239,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       blk.term.kind.leaves = false) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain) ∧
-        Foot f s s' := by
+        Foot f O s s' := by
   obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
   obtain ⟨fs, hfr⟩ := hinv.top
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
@@ -249,14 +251,14 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (tail_withTop' _ _)
     have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hst)
-      (stmt_foot env tys bd _ _ _ _ htys _ h1 hst)) (stmt_new env tys bd _ _ _ _ htys _ h1 hst)
+      (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hst)) (stmt_new env tys bd _ _ _ _ htys _ h1 hst)
     refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
       (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
     rintro _ s1 rfl
     refine safe_mono _ _ _ _ h2 ?_
     rintro _ s' ⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩
     have hpos : f.stmt + 1 ≤ blk.stmts.size := hk
-    have hfoot : Foot f s s' :=
+    have hfoot : Foot f O s s' :=
       foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (tail_withTop _ _)
         (calm_withTop _ _) rfl hft
     have hnc : NewCells f { f with stmt := f.stmt + 1, cells := cs } s := by
@@ -291,12 +293,12 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     -- successor comes to the start of the successor.
     have hga : ∀ s1, FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
         ((i0.run (stmtsInit blk blk.stmts.size)).run (blk.term.kind.initOps bd.ret)) →
-        Foot f s s1 → ∀ b, b ∈ blk.term.kind.normalSuccs →
+        Foot f O s s1 → ∀ b, b ∈ blk.term.kind.normalSuccs →
         Safe (goto env b) s1 fun _ s' =>
           (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧
-            g.chain = f.chain) ∧ Foot f s s' := by
+            g.chain = f.chain) ∧ Foot f O s s' := by
       intro s1 h1 hf1 b hs
-      refine safe_mono _ s1 _ _ (goto_at env tys bd ca ia s1 f hfrag hb hr htys blk c0 i0 hblk
+      refine safe_mono _ s1 _ _ (goto_at (O := O) env tys bd ca ia s1 f hfrag hb hr htys blk c0 i0 hblk
         hc0 hi0 b (List.mem_append_left _ hs) (fun blk' h' => by
           obtain ⟨b', hb', hc'⟩ := hbf.2.2 b hs
           rw [h'] at hb'; cases hb'; exact hc') (hinv' s1 b h1)) ?_
@@ -313,7 +315,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
         match arms.find? (fun (x, _) => x == key) with
         | some (_, b) => goto env b
         | none => goto env other) s _ rfl).mpr ?_
-      refine safe_bind _ _ s _ _ (opKindM_step hinv on k hk) ?_
+      refine safe_bind _ _ s _ _ (opKindM_step (O := O) hinv on k hk) ?_
       rintro v s1 ⟨hv, hinv1, hf1⟩
       have hsc : Scalar v ∧ v ≠ .unit := by
         rcases hku with rfl | rfl

@@ -13,6 +13,8 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 /-- An assignment of the fragment to a whole local `l`: an rvalue of the shape of `l`,
 or (stage M6) a reference rvalue for a reference local (`refRvOk`). -/
 def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bool :=
@@ -67,7 +69,7 @@ theorem assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
     (hk' : kindOf tys bd l = some k) (hsz : l < i.size) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
-        Foot f s s' := by
+        Foot f O s s' := by
   have hops : StmtKind.initOps (.Assign ⟨l, #[]⟩ rv) = rv.initOps ++ setOps l := by
     simp [StmtKind.initOps, Place.writeOps]
   have hrun : i.run (rv.initOps ++ setOps l) = (i.run rv.initOps).run (setOps l) := by
@@ -83,7 +85,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (hcl : c.has l = true) (hsz : l < i.size) (h : assignOk tys bd i l rv = true) :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
-        Foot f s s' := by
+        Foot f O s s' := by
   simp only [assignOk, Bool.or_eq_true] at h
   rcases h with hm | hm
   · split at hm
@@ -111,9 +113,9 @@ theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
       obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst
       have hp' : proj = #[] := by simpa using hp
       subst hp'
-      exact safe_mono _ s _ _ (assign_any env htys hinv l rv hcl hsz hm)
+      exact safe_mono _ s _ _ (assign_any (O := fun _ => False) env htys hinv l rv hcl hsz hm)
         (fun _ _ h => ⟨f.cells, h.1⟩)
-    · exact safe_mono _ s _ _ (deref_assign_step env htys hinv _ rv hst)
+    · exact safe_mono _ s _ _ (deref_assign_step (O := fun _ => False) env htys hinv _ rv hst)
         (fun _ _ h => ⟨f.cells, h.1⟩)
   | .Live l, hst =>
     simp only [stmtFrag, Bool.and_eq_true, decide_eq_true_eq] at hst

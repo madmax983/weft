@@ -1,7 +1,7 @@
 /-
 The footprint of a step of the scalar fragment (Track M, stage M5 part 2).
 
-`Foot f s s'`: from `s` to `s'` the heap only grows, and each cell below the old
+`Foot f O s s'`: from `s` to `s'` the heap only grows, and each cell below the old
 heap size that is not a cell of frame `f` keeps its value and its `kept` flag. A
 statement of the fragment has this footprint (`stmt_foot`), and so has a step (`step_at`), so the cells of
 the other frames on the stack do not change.
@@ -11,6 +11,8 @@ import Weft.Safety.Stmt
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
+
+variable {O : Addr → Prop}
 
 /-- The new cells of frame `g` after a step of frame `f` from `s`: each is a cell of
 `f`, or a new allocation (at or above the old heap size). -/
@@ -38,43 +40,43 @@ theorem safe_and {α} (m : M α) (s : State) (P Q : α → State → Prop)
   split at hp <;> simp_all
 
 theorem foot_free (f : Frame) (s : State) (l : LocalId) (a : Addr)
-    (ha : f.cells[l]? = some (some a)) : Foot f s (freeState s a) := by
-  refine ⟨by simp [freeState], fun b _ hb => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
+    (ha : f.cells[l]? = some (some a)) : Foot f O s (freeState s a) := by
+  refine ⟨by simp [freeState], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
-theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f s (allocState s v) := by
-  refine ⟨by simp [allocState], fun b hb _ => ⟨keeps_of_eq ?_, ?_⟩, rfl, calm_same rfl rfl⟩
+theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f O s (allocState s v) := by
+  refine ⟨by simp [allocState], fun b hb _ _ => ⟨keeps_of_eq ?_, ?_⟩, rfl, calm_same rfl rfl⟩
   · simp only [allocState]
     rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb]
   · simp only [allocState]; exact getD_push_false _ _
 
 /-- A change of the frames only keeps the footprint. -/
 theorem foot_frames (f : Frame) (s s' : State) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
-    (ht : s'.frames.tail = s.frames.tail) (hc : Calm s s') : Foot f s s' := by
-  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩, ht, hc⟩
+    (ht : s'.frames.tail = s.frames.tail) (hc : Calm s s') : Foot f O s s' := by
+  refine ⟨by rw [hh]; exact Nat.le_refl _, fun b _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩, ht, hc⟩
 
-theorem foot_withTop (f g : Frame) (s s' : State) (h : Foot f s s') :
-    Foot f s (withTop s' g) := by
+theorem foot_withTop (f g : Frame) (s s' : State) (h : Foot f O s s') :
+    Foot f O s (withTop s' g) := by
   have hc : Calm s (withTop s' g) := by unfold withTop; split <;> exact h.2.2.2
-  refine ⟨by rw [heap_withTop]; exact h.1, fun b hb hn => ?_, by rw [tail_withTop]; exact h.2.2.1,
+  refine ⟨by rw [heap_withTop]; exact h.1, fun b hb hn ho => ?_, by rw [tail_withTop]; exact h.2.2.1,
     hc⟩
-  unfold Keeps; rw [heap_withTop, kept_withTop]; exact h.2.1 b hb hn
+  unfold Keeps; rw [heap_withTop, kept_withTop]; exact h.2.1 b hb hn ho
 
 /-- A footprint from a state with the same heap, of a frame with the same cells. -/
 theorem foot_pre (f g : Frame) (s s1 s' : State) (hh : s1.heap = s.heap) (hk : s1.kept = s.kept)
     (ht : s1.frames.tail = s.frames.tail) (hcs : Calm s s1) (hc : g.cells = f.cells)
-    (h : Foot g s1 s') : Foot f s s' := by
-  refine ⟨hh ▸ h.1, fun b hb hn => ?_, by rw [h.2.2.1, ht], h.2.2.2.trans hcs⟩
-  have := h.2.1 b (hh ▸ hb) (hc ▸ hn)
+    (h : Foot g O s1 s') : Foot f O s s' := by
+  refine ⟨hh ▸ h.1, fun b hb hn ho => ?_, by rw [h.2.2.1, ht], h.2.2.2.trans hcs⟩
+  have := h.2.1 b (hh ▸ hb) (hc ▸ hn) ho
   unfold Keeps at this ⊢; rw [hh, hk] at this; exact this
 
 /-- A statement of the fragment has the footprint of its frame. -/
 theorem stmt_foot (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (htys : env.tys = tys)
     (st : StmtKind) (hinv : FrameInv tys bd s f c i) (hst : stmtFrag tys bd c i st = true) :
-    Safe (execStmt env bd st) s fun _ s' => Foot f s s' := by
+    Safe (execStmt env bd st) s fun _ s' => Foot f O s s' := by
   match st, hst with
   | .Assign ⟨l, proj⟩ rv, hst =>
     simp only [stmtFrag, Bool.or_eq_true] at hst
@@ -123,7 +125,7 @@ theorem stmt_new (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   | .Assign ⟨l, proj⟩ rv, hst =>
     simp only [stmtFrag, Bool.or_eq_true] at hst
     refine safe_mono _ s (fun _ s' => FrameInv tys bd s' f c
-      (i.run (StmtKind.initOps (.Assign ⟨l, proj⟩ rv))) ∧ Foot f s s') _ ?_ ?_
+      (i.run (StmtKind.initOps (.Assign ⟨l, proj⟩ rv))) ∧ Foot f (fun _ => False) s s') _ ?_ ?_
     · rcases hst with hst | hst
       · simp only [Bool.and_eq_true, decide_eq_true_eq] at hst
         obtain ⟨⟨⟨hp, hcl⟩, hsz⟩, hm⟩ := hst

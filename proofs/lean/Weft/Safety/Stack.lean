@@ -190,7 +190,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       blk.term.kind.leaves = false) :
     Safe (step env) s fun _ s' => StackInv env tys B ann s' ∧ Calm s s' := by
   have hfrag := (frag_unique hP f.body bd hB hb).1
-  refine safe_mono _ s _ _ (step_at env tys bd _ _ s f hfrag hat hnr) ?_
+  refine safe_mono _ s _ _ (step_at (O := fun _ => False) env tys bd _ _ s f hfrag hat hnr) ?_
   rintro _ s' ⟨⟨g, hat', hnew, hgb, hgc⟩, hft⟩
   refine ⟨?_, hft.2.2.2⟩
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
@@ -207,7 +207,7 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
       (fun w hw => by rw [hxs]; exact List.mem_cons_of_mem _ hw)
     intro w hw l a ha
-    refine hft.2.1 a (hlt w hw l a ha) ?_
+    refine hft.2.1 a (hlt w hw l a ha) ?_ id
     intro l' hl'
     exact hdis w hw l' l a ((cellOf_code f l' a).mpr hl') ha
   · rw [hxs]
@@ -261,7 +261,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hat0 : At env tys bd (ann f.body).1 (ann f.body).2 s f :=
     ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
       htys⟩
-  refine safe_mono _ s _ _ (call_step env tys bd _ _ s f hat0 blk c0 i0 hblk hc0 hi0 hend fn ty
+  refine safe_mono _ s _ _ (call_step (O := fun _ => False) env tys bd _ _ s f hat0 blk c0 i0 hblk hc0 hi0 hend fn ty
     args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hty) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
@@ -280,7 +280,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hal := hlt w hw l' a ha
     have hnf : ∀ j : LocalId, f.cells[j]? ≠ some (some a) :=
       fun j hj => hdf w hw j l' a ((cellOf_code f j a).mpr hj) ha
-    obtain ⟨hk1, hk2⟩ := hft.2.1 a hal hnf
+    obtain ⟨hk1, hk2⟩ := hft.2.1 a hal hnf id
     obtain ⟨hk3, hk4⟩ := hold a (Nat.lt_of_lt_of_le hal hs1)
     exact ⟨keeps_trans hk1 (keeps_of_eq hk3), hk4.trans hk2⟩
   generalize hGdef : entryFrame cb_id cb f.henv

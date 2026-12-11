@@ -9,6 +9,8 @@ import Weft.Safety.Return
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 theorem run_forIn_st {α β} (xs : List α) (acc : β) (F : α → β → M (ForInStep β))
     (g : α → β × State → β × State)
     (hF : ∀ a b s, StateT.run (ExceptT.run (F a b)) s = (.ok (.yield (g a (b, s)).1), (g a (b, s)).2))
@@ -520,7 +522,7 @@ theorem pres_store {f : Frame} {prot : List LocalId} {s : State} {y : LocalId} {
   rw [heap_storeCell s a b x hasz]; simp [hne]
 
 theorem frames_of_foot {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i c' i' : Cells}
-    (h : FrameInv tys bd s f c i) (h' : FrameInv tys bd s' f c' i') (hft : Foot f s s') :
+    (h : FrameInv tys bd s f c i) (h' : FrameInv tys bd s' f c' i') (hft : Foot f O s s') :
     s'.frames = s.frames := by
   obtain ⟨fs, hfs⟩ := h.top
   obtain ⟨fs', hfs'⟩ := h'.top
@@ -552,7 +554,7 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hinv : FrameInv tys bd s f c i) (prot : List LocalId) (o : Operand) (k : VTy)
     (hk : opKindM tys bd i o = some k) (hm : ∀ y ∈ o.moved, y ∉ prot) :
     Safe (readOperand o) s fun v s' =>
-      (ValOk k v ∧ FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f s s') ∧
+      (ValOk k v ∧ FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f O s s') ∧
         Pres f prot s s' := by
   refine safe_and _ s _ _ (opKindM_step hinv o k hk) ?_
   cases o with
@@ -585,7 +587,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (k : VTy) (ho : o = .Copy ⟨r, #[]⟩ ∨ o = .Move ⟨r, #[]⟩) (hr : i.has r = true)
     (hrp : r ∉ prot) (hk : refKindOf tys bd r = some k) :
     Safe (readOperand o) s fun v s' =>
-      (FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f s s' ∧ Pres f prot s s') ∧
+      (FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f O s s' ∧ Pres f prot s s') ∧
       ∃ (b : Addr) (w : Val), v = .ref ⟨b, []⟩ ∧ s'.heap[b]? = some (some w) ∧ ValOk k w ∧
         (∃ g ∈ s'.frames, ∃ x : LocalId, g.cellOf x = some b) ∧
         ∀ y : LocalId, f.cells[y]? = some (some b) → y ∈ (targets tys bd).getD r [] := by
@@ -643,7 +645,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
     ∀ (os : List Operand) (ls : List LocalId) (prot : List LocalId) (i : Cells) (s : State),
     FrameInv tys bd s f c i → ArgsTyped tys bd cb prot i os ls →
     Safe (os.mapM readOperand) s fun vs s' =>
-      FrameInv tys bd s' f c (i.run (os.flatMap Operand.initOps)) ∧ Foot f s s' ∧
+      FrameInv tys bd s' f c (i.run (os.flatMap Operand.initOps)) ∧ Foot f O s s' ∧
       Pres f prot s s' ∧ ls.length = vs.length ∧
       ∀ x ∈ ls.zip vs, ArgV tys cb s' x.1 x.2
   | [], [], prot, i, s, hinv, _ =>
@@ -654,7 +656,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
   | o :: os, l :: ls, prot, i, s, hinv, hty => by
     rw [List.mapM_cons]
     rcases hty with ⟨⟨k, hk, hl⟩, hm, hty⟩ | ⟨r, k, ho, hr, hrp, hk, hl, hty⟩
-    · refine safe_bind _ _ s _ _ (valArg_safe hinv prot o k hk hm) ?_
+    · refine safe_bind _ _ s _ _ (valArg_safe (O := O) hinv prot o k hk hm) ?_
       rintro v s1 ⟨⟨hv, hinv1, hft1⟩, hp1⟩
       refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 hinv1 hty) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall⟩
@@ -664,7 +666,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       rcases List.mem_cons.mp hx with rfl | hx
       · exact Or.inl ⟨k, hl, hv⟩
       · exact hall x hx
-    · refine safe_bind _ _ s _ _ (refArg_safe hinv prot o r k ho hr hrp hk) ?_
+    · refine safe_bind _ _ s _ _ (refArg_safe (O := O) hinv prot o r k ho hr hrp hk) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1⟩, b, w, hvb, hw, hwk, hg, hown⟩
       refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 hinv1 hty) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall⟩
@@ -697,7 +699,7 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
       s1.frames = .code f :: fs ∧
       FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
         ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps)) ∧
-      Foot f s s1 ∧
+      Foot f O s s1 ∧
       s' = callState b cb f dest (some n) vs s1 ∧
       FrameInv tys cb s' (entryFrame b cb f.henv
         (argCells cb vs (withTop s1 { f with pending := some ⟨dest, some n⟩ }))) cb.entryCells cb.entryInit ∧
@@ -718,7 +720,7 @@ theorem call_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   show Safe (args.toList.mapM readOperand >>= fun vs => callFn env fn vs dest (some n)) s _
-  refine safe_bind _ _ s _ _ (mapM_read _ _ _ _ s hinv hty) ?_
+  refine safe_bind _ _ s _ _ (mapM_read (O := O) _ _ _ _ s hinv hty) ?_
   rintro vs s1 ⟨hinv1, hft, -, hlen, hall⟩
   have hfr1 : s1.frames = .code f :: fs := by rw [frames_of_foot hinv hinv1 hft, hfr]
   unfold Safe

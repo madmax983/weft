@@ -17,6 +17,8 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 /-- Reference local `r` holds `v`: a reference to a cell `b` that holds a value of
 shape `k`, the target shape of `r`. Cell `b` is the cell of a target `x` of `r` in
 frame `f`, where `x` has shape `k`; or it is not a cell of `f` but a cell of a frame
@@ -609,6 +611,8 @@ end Weft.Safety
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
+variable {O : Addr → Prop}
+
 theorem heap_free (s : State) (a b : Addr) (ha : a < s.heap.size) :
     (freeState s a).heap[b]? = if a = b then some none else s.heap[b]? := by
   simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, ha,
@@ -719,29 +723,33 @@ theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm
   · rw [e]; exact h1.2
   · exact Or.inr e
 
-/-- The footprint of frame `f` from `s` to `s'`. -/
-def Foot (f : Frame) (s s' : State) : Prop :=
+/-- The footprint of frame `f` from `s` to `s'`: the heap only grows, and each
+address below the old size that is not a cell of `f` and not in `O` keeps its value
+(`Keeps`) and its `kept` flag. `O` holds the buffers that the step may change (the
+buffers of the cells of `f`, M6 part 4); a step that changes no buffer has the
+footprint for each `O`. -/
+def Foot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   s.heap.size ≤ s'.heap.size ∧
-  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) →
+  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) → ¬ O b →
     Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false) ∧
   s'.frames.tail = s.frames.tail ∧ Calm s s'
 
-theorem foot_refl (f : Frame) (s : State) : Foot f s s :=
-  ⟨Nat.le_refl _, fun _ _ _ => ⟨keeps_refl _ _, rfl⟩, rfl, calm_same rfl rfl⟩
+theorem foot_refl (f : Frame) (s : State) : Foot f O s s :=
+  ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl⟩, rfl, calm_same rfl rfl⟩
 
 theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
-    (ha : f.cells[l]? = some (some a)) : Foot f s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun b _ hb => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
+    (ha : f.cells[l]? = some (some a)) : Foot f O s (storeCell s a x) := by
+  refine ⟨by simp [storeCell], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
-theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f s1 s2) (h2 : Foot f s2 s3) :
-    Foot f s1 s3 := by
-  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn => ?_, by rw [h2.2.2.1, h1.2.2.1],
+theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : Foot f O s2 s3) :
+    Foot f O s1 s3 := by
+  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn ho => ?_, by rw [h2.2.2.1, h1.2.2.1],
     h2.2.2.2.trans h1.2.2.2⟩
-  obtain ⟨e1, k1⟩ := h1.2.1 b hb hn
-  obtain ⟨e2, k2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn
+  obtain ⟨e1, k1⟩ := h1.2.1 b hb hn ho
+  obtain ⟨e2, k2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn ho
   exact ⟨keeps_trans e1 e2, by rw [k2, k1]⟩
 
 /-- The run of a move of a whole plain local: the value, and the cell holds no value
@@ -761,7 +769,7 @@ theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
       s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
-      Foot f s (storeCell s a .moved) := by
+      Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init l hi hn
   have hasz : a < s.heap.size := lt_of_getElem? hv
   have hisz : l < i.size := by
@@ -815,7 +823,7 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
       RefAt tys bd s f r v ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill r]) ∧
-      Foot f s (storeCell s a .moved) := by
+      Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs r hi hr
   have hasz : a < s.heap.size := lt_of_getElem? hv
   have hisz : r < i.size := by
@@ -901,9 +909,9 @@ theorem assign_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
     (l : LocalId) (rv : Rvalue) (k : VTy) (hcl : c.has l = true)
     (hk : kindOf tys bd l = some k) (hsz : l < i1.size)
     (hrv : Safe (evalRvalue env rv) s fun v s' =>
-      ValOk k v ∧ FrameInv tys bd s' f c i1 ∧ Foot f s s') :
+      ValOk k v ∧ FrameInv tys bd s' f c i1 ∧ Foot f O s s') :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s'' =>
-      FrameInv tys bd s'' f c (i1.run (setOps l)) ∧ Foot f s s'' := by
+      FrameInv tys bd s'' f c (i1.run (setOps l)) ∧ Foot f O s s'' := by
   have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ rv))) s =
       StateT.run (ExceptT.run (evalRvalue env rv >>= fun v =>
         evalPlace ⟨l, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
