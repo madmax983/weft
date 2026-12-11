@@ -792,7 +792,7 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         "a mirror does not refine the facts of the checker:\n{}",
         not_refined.join("\n")
     );
-    assert!(refined.0 >= 5147, "only {} mirrors checked", refined.0);
+    assert!(refined.0 >= 5177, "only {} mirrors checked", refined.0);
     // No component of the corpus has a W0301 error at a node in no body.
     eprintln!(
         "nodes in no body: {} of {} components have no W0301 error there",
@@ -883,13 +883,13 @@ fn each_corpus_component_in_the_fragment_passes_the_embedding_check() {
         failures.join("\n")
     );
     assert!(gens.0 > 20, "too few calls that invalidate by rule 3");
-    assert!(inside >= 2810, "only {inside} components in the fragment");
+    assert!(inside >= 2825, "only {inside} components in the fragment");
     assert!(
-        islands >= 2327,
+        islands >= 2342,
         "only {islands} closure or clause bodies in the fragment"
     );
     assert!(
-        with_refs >= 2601,
+        with_refs >= 2631,
         "only {with_refs} components with references"
     );
 }
@@ -2178,5 +2178,152 @@ fn main() {}
     assert!(
         !embed_errors(&bad).is_empty(),
         "a write of a whole local with no binding of its part"
+    );
+}
+
+/// Track P, kills and joins of parts and values: a use of two versions of a
+/// part at a join reads a copy of the bound version (`part_joins`), the
+/// `Exit` node of a `handle` gives `dest` the value of `_0`, the
+/// `PostValue` node binds the value again, and the result of a `resume` is
+/// a new result of the clause. Each new instruction is needed: the check
+/// finds each change.
+#[test]
+fn the_joins_of_part_versions_and_the_values_of_a_handle_are_in_the_fragment() {
+    let src = "effect Note { fn note(x: u64) }
+effect Pick { fn pick() -> &u64 }
+struct Entity { hp: i32 }
+struct World { entities: Vec<Entity> }
+struct Wrap<T> { x: T }
+fn mk_v() -> Vec<u64> { let v = Vec.new(); v.push(1); v.push(2); v }
+fn first(v: &Vec<u64>) -> &u64 in v[] { &v[0] }
+fn branch_stale(a: &World, b: &World, c: bool) / mut(a.entities) {
+    let w = Wrap { x: &b.entities[0] }
+    if c {
+        w.x = &a.entities[0]
+        w.x = &b.entities[0]
+        a.entities.clear()
+    } else {
+        w.x = &a.entities[0]
+    }
+    print(w.x.hp)
+}
+fn handled_outer() {
+    let u = mk_v()
+    let r = handle Note { fn note(x) { resume(()) } } in { first(&u) }
+    print(r + 1)
+}
+fn returns_local_result(u: &Vec<u64>) -> &u64 in u.. {
+    handle Pick { fn pick() { resume(&u[0]) } } in pick()
+}
+fn main() {}
+";
+    let get = |name: &str, k: usize| -> (usize, EmbedBody) {
+        let (comps, _) = mirrors_of(src);
+        let (n, m) = comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .nth(k)
+            .expect("a body");
+        let m = m.unwrap_or_else(|e| panic!("`{name}` body {k} is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        (n, m)
+    };
+    // The join: the new nodes copy the bound version into a new variable,
+    // and the read uses it.
+    let (n, m) = get("branch_stale", 0);
+    let copies: Vec<usize> = (n..m.nodes.len())
+        .filter(|&i| matches!(m.nodes[i].instr, EmbedInstr::Copy { .. }))
+        .collect();
+    assert!(copies.len() >= 2, "a copy on each edge into the join");
+    let EmbedInstr::Copy { dst: joined, .. } = m.nodes[copies[0]].instr else {
+        unreachable!()
+    };
+    let srcs: Vec<usize> = copies
+        .iter()
+        .filter_map(|&i| match m.nodes[i].instr {
+            EmbedInstr::Copy { src, .. } => Some(src),
+            _ => None,
+        })
+        .collect();
+    assert!(srcs.iter().any(|&x| x != srcs[0]), "two versions");
+    let read = (0..n)
+        .find(|&i| matches!(&m.nodes[i].instr, EmbedInstr::Call { args } if args.iter().any(|a| a.0 == joined)))
+        .expect("the read of the joined value");
+    let (_, mut bad) = get("branch_stale", 0);
+    bad.nodes[copies[0]].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "an edge into the join with no copy"
+    );
+    let (_, mut bad) = get("branch_stale", 0);
+    let other = srcs
+        .iter()
+        .copied()
+        .find(|&x| x != srcs[0])
+        .expect("another version");
+    bad.nodes[copies[0]].instr = EmbedInstr::Copy {
+        dst: joined,
+        src: other,
+    };
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a copy of the version that is not bound"
+    );
+    let (_, mut bad) = get("branch_stale", 0);
+    bad.nodes[read].instr = EmbedInstr::Call {
+        args: srcs.iter().map(|&x| (x, false)).collect(),
+    };
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a read of each version at the join"
+    );
+    // The value of a `handle`: `Exit` copies `_0` into `dest`, and
+    // `PostValue` binds `dest` again.
+    let (n, m) = get("handled_outer", 0);
+    let post_value = (0..n)
+        .rev()
+        .find(|&i| {
+            matches!(
+                m.nodes[i].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+            ) && m.nodes[i].kill.len() == 1
+        })
+        .expect("the binding of `PostValue`");
+    assert!(
+        (0..n).any(|i| matches!(m.nodes[i].instr, EmbedInstr::Copy { .. })),
+        "the binding of `Exit`"
+    );
+    let (_, mut bad) = get("handled_outer", 0);
+    bad.nodes[post_value].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `PostValue` node with no binding"
+    );
+    // The result of a `resume` in a clause.
+    let (n, m) = get("returns_local_result", 1);
+    let ret = (0..n)
+        .find(|&i| {
+            matches!(
+                m.nodes[i].instr,
+                EmbedInstr::Borrow { .. }
+                    | EmbedInstr::BorrowPath { .. }
+                    | EmbedInstr::Ret { .. }
+                    | EmbedInstr::Copy { .. }
+            ) && m.nodes[i].uses.is_empty()
+        })
+        .expect("the binding of the result of `resume`");
+    let (_, mut bad) = get("returns_local_result", 1);
+    bad.nodes[ret].instr = EmbedInstr::Nop;
+    assert!(
+        !embed_errors(&bad).is_empty(),
+        "a `resume` with no binding of its result"
     );
 }

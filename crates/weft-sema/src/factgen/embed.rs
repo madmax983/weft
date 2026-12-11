@@ -1575,8 +1575,17 @@ pub fn mirrors(
         let (mirror, vars, landings, rc) = match mirror {
             Ok((mut m, vars, borrows)) => {
                 let landings = unreached_into(c, gen, &nodes, &succs, &has_pred, &vars, &mut m);
-                let rc = rc_table(c, &m, &borrows);
-                (Ok(m), vars, landings, rc)
+                if inert_gens(f, gen, &succs, &nodes, &landings) {
+                    (
+                        Err("an edge into the body from nodes that invalidate its references"),
+                        VarMap::new(),
+                        Vec::new(),
+                        no_rc(),
+                    )
+                } else {
+                    let rc = rc_table(c, &m, &borrows);
+                    (Ok(m), vars, landings, rc)
+                }
             }
             Err(why) => (Err(why), VarMap::new(), Vec::new(), no_rc()),
         };
@@ -1593,6 +1602,49 @@ pub fn mirrors(
         });
     }
     Ok(out)
+}
+
+/// True if a node outside the body that reaches the body (an inert node of
+/// `refinement`) invalidates a variable that the body uses. Then the facts
+/// can have an error in the body that no mirror of the body has, and
+/// `ir_refine::refines` fails: the body is out of the fragment.
+fn inert_gens(
+    f: &FnFacts,
+    gen: &BTreeSet<(VarId, NodeId)>,
+    succs: &[Vec<usize>],
+    nodes: &[usize],
+    landings: &[(NodeId, usize)],
+) -> bool {
+    let mut mapped: BTreeSet<usize> = nodes.iter().copied().collect();
+    mapped.extend(landings.iter().map(|(n, _)| n.index()));
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); succs.len()];
+    for (a, ss) in succs.iter().enumerate() {
+        for &b in ss {
+            if let Some(x) = preds.get_mut(b) {
+                x.push(a);
+            }
+        }
+    }
+    let mut inert: BTreeSet<usize> = BTreeSet::new();
+    let mut work: Vec<usize> = mapped
+        .iter()
+        .flat_map(|&q| preds.get(q).map_or(&[][..], Vec::as_slice))
+        .copied()
+        .filter(|a| !mapped.contains(a))
+        .collect();
+    while let Some(a) = work.pop() {
+        if inert.insert(a) {
+            work.extend(preds.get(a).map_or(&[][..], Vec::as_slice));
+        }
+    }
+    let used: BTreeSet<VarId> = f
+        .uses
+        .iter()
+        .filter(|&&(_, n)| mapped.contains(&n.index()))
+        .map(|&(v, _)| v)
+        .collect();
+    gen.iter()
+        .any(|&(v, n)| inert.contains(&n.index()) && used.contains(&v))
 }
 
 /// The map from the facts of the component to the mirror of one body
@@ -2832,7 +2884,59 @@ fn one_body(
         .filter(|(_, g)| keys.get(g).is_some_and(|k| k.phase == Phase::Copy))
         .map(|(n, _)| n)
         .collect();
-    for &c in &copy_nodes {
+    // The `Exit` node of a `handle` or a `scope` gives `dest` the value of
+    // `_0` of the body: the one reference that its instruction reads. The
+    // `PostValue` node of a `handle` and the `AbortValue` node of an abort
+    // give `dest` the value of a clause, which the facts of the clause
+    // check: a new result, as at a `Copy` node (`fresh_results`).
+    for (n, &g) in nodes.iter().enumerate() {
+        if keys.get(&g).is_none_or(|k| k.phase != Phase::Exit) {
+            continue;
+        }
+        let src = match out.get(n).map(|d| &d.instr) {
+            Some(EmbedInstr::Call { args }) if args.iter().all(|a| !a.1) => {
+                let mut vs: Vec<usize> = args.iter().map(|a| a.0).collect();
+                vs.dedup();
+                match vs.as_slice() {
+                    [v] if !is_clo(*v) => *v,
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        let read: Vec<usize> = ends
+            .iter()
+            .filter(|&&(m, v)| m == n && !is_clo(v) && !ends_unread(&out, &[(m, v)]))
+            .map(|&(_, v)| v)
+            .collect();
+        let [dst] = read.as_slice() else { continue };
+        let dst = *dst;
+        let fits = match (group_of(dst), group_of(src)) {
+            (Some(gd), Some(gs)) => gs.iter().all(|x| {
+                gd.iter()
+                    .any(|y| y.root == x.root && y.path == x.path && y.wild == x.wild)
+            }),
+            _ => false,
+        };
+        if !fits {
+            continue;
+        }
+        if let Some(d) = out.get_mut(n) {
+            d.instr = EmbedInstr::Copy { dst, src };
+        }
+        ends.retain(|&(m, v)| !(m == n && v == dst));
+    }
+    let value_nodes: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| {
+            keys.get(g).is_some_and(|k| {
+                matches!(k.phase, Phase::Copy | Phase::PostValue | Phase::AbortValue)
+            })
+        })
+        .map(|(n, _)| n)
+        .collect();
+    for &c in &value_nodes {
         if !matches!(out.get(c).map(|d| &d.instr), Some(EmbedInstr::Nop)) {
             continue;
         }
@@ -2860,7 +2964,22 @@ fn one_body(
     // start of a local, which ends the parts of its old value). The mirror
     // makes the variable unbound there. That is correct only when no node
     // reads the variable before a new binding.
-    if !ends_unread(&out, &ends) {
+    // A use of more than one version of one part (a join of the paths that
+    // give the part its values): on each edge into the node, the mirror
+    // copies the version that is bound there into a new variable, and the
+    // node uses that variable (`part_joins`).
+    let joins = part_joins(&out, &ends, &params, &|i| {
+        if is_clo(i) {
+            None
+        } else {
+            vars.get(i).and_then(|v| part_of.get(v)).cloned()
+        }
+    });
+    let read_by_join: BTreeSet<(usize, usize)> = joins
+        .iter()
+        .flat_map(|j| j.members.iter().map(move |&v| (j.node, v)))
+        .collect();
+    if !ends_unread_but(&out, &ends, &read_by_join) {
         return Err("a kill that is not a binding or the end of a version");
     }
     if !top {
@@ -2905,6 +3024,10 @@ fn one_body(
     let mut clos = clos;
     let has_temps = temps.len() > chains;
     let any_temps = !temps.is_empty();
+    let first_join = vars.len() + temps.len();
+    for (k, j) in joins.iter().enumerate() {
+        apply_join(&mut out, j, first_join + k);
+    }
     for (n, instr, g) in temps {
         groups.push(vec![g]);
         clos.push(None);
@@ -2912,6 +3035,25 @@ fn one_body(
     }
     if any_temps {
         temp_gens(&mut out, &groups, &clos, vars.len());
+    }
+    for j in &joins {
+        let mut g: Vec<EmbedGroup> = Vec::new();
+        for &v in &j.members {
+            for x in copy_groups(groups.get(v).map_or(&[][..], Vec::as_slice)) {
+                if !g
+                    .iter()
+                    .any(|y| y.root == x.root && y.path == x.path && y.wild == x.wild)
+                {
+                    g.push(x);
+                }
+            }
+        }
+        groups.push(g);
+        clos.push(None);
+    }
+    let has_part_joins = !joins.is_empty();
+    if has_part_joins {
+        temp_gens(&mut out, &groups, &clos, first_join);
     }
     let first_new = groups.len();
     let probe = fresh_results(
@@ -2989,6 +3131,14 @@ fn one_body(
     // of the facts must hold with it, else the body is out.
     if has_temps && !embed_errors(&m).is_empty() {
         return Err("a change of a place with no reference to it");
+    }
+    // A join of versions of a part: the copy of the bound version must be
+    // valid at the read. If a node between the copy and the read
+    // invalidates it, B1 cannot state the join, and the body is out.
+    if has_part_joins && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(
+            "a join of versions of a part that the copy of the bound version does not state",
+        );
     }
     if !joined.is_empty() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err("a join of versions of a local that the checker facts of the joined variable do not accept");
@@ -3199,6 +3349,17 @@ const fn binds(i: &EmbedInstr, v: usize) -> bool {
 /// the `unb` of the check (`spec_bound_ok`), which reads the uses of the
 /// instructions.
 fn ends_unread(out: &[EmbedNode], ends: &[(usize, usize)]) -> bool {
+    ends_unread_but(out, ends, &BTreeSet::new())
+}
+
+/// [`ends_unread`], but a use `(m, v)` of `skip` does not count: the node
+/// `m` uses `v` in the facts only, and its instruction reads a copy of the
+/// version that is bound (`part_joins`).
+fn ends_unread_but(
+    out: &[EmbedNode],
+    ends: &[(usize, usize)],
+    skip: &BTreeSet<(usize, usize)>,
+) -> bool {
     for &(n, v) in ends {
         let mut seen = vec![false; out.len()];
         let mut work: Vec<usize> = out.get(n).map_or_else(Vec::new, |d| d.succs.clone());
@@ -3210,7 +3371,7 @@ fn ends_unread(out: &[EmbedNode], ends: &[(usize, usize)]) -> bool {
             let Some(d) = out.get(m) else {
                 return false;
             };
-            if d.uses.contains(&v) {
+            if d.uses.contains(&v) && !skip.contains(&(m, v)) {
                 return false;
             }
             if !binds(&d.instr, v) {
@@ -3219,6 +3380,209 @@ fn ends_unread(out: &[EmbedNode], ends: &[(usize, usize)]) -> bool {
         }
     }
     true
+}
+
+/// The most nodes of the region before a join of versions (`part_joins`).
+const JOIN_REGION: usize = 64;
+
+/// A use of more than one version of one part at one node: the node of the
+/// mirror, the versions (variables of the mirror), and the edges where the
+/// mirror copies the bound version into the new variable: the source, the
+/// target and the version.
+struct PartJoin {
+    node: usize,
+    members: Vec<usize>,
+    edges: Vec<(usize, usize, usize)>,
+}
+/// The reference variables that an instruction reads, when the glue can
+/// give the instruction another variable for them (`apply_join`).
+fn join_operands(i: &EmbedInstr) -> Vec<usize> {
+    match i {
+        EmbedInstr::Call { args } => args.iter().map(|a| a.0).collect(),
+        EmbedInstr::Read { src } | EmbedInstr::Write { src } => vec![*src],
+        _ => Vec::new(),
+    }
+}
+
+/// The nodes of the mirror `out` where `v` can be unbound (the `unb` of
+/// `ir_embed::spec_bound_ok`): the entry if `v` is not a parameter, each
+/// node that ends `v`, and each successor of such a node that does not bind
+/// `v`.
+fn unbound_at(out: &[EmbedNode], ends: &[(usize, usize)], params: &[usize], v: usize) -> Vec<bool> {
+    let mut unb = vec![false; out.len()];
+    let mut work: Vec<usize> = ends.iter().filter(|e| e.1 == v).map(|e| e.0).collect();
+    if !params.contains(&v) {
+        work.push(0);
+    }
+    while let Some(n) = work.pop() {
+        match unb.get_mut(n) {
+            Some(u) if !*u => *u = true,
+            _ => continue,
+        }
+        if let Some(d) = out.get(n) {
+            if !binds(&d.instr, v) {
+                work.extend(d.succs.iter().copied());
+            }
+        }
+    }
+    unb
+}
+
+/// The uses of more than one version of one part at one node of the mirror
+/// `out`. The facts give each version of a part (a place below a local,
+/// with a variable of its own, `part_of`) a variable, and they end each
+/// version that is not current at each node. At a join of two paths that
+/// give the part different versions, the node uses each version, but only
+/// one is bound on each path. A join is taken only when, on each edge into
+/// the node, exactly one of the versions that the instruction reads is
+/// bound: that is the current value of the part on that edge.
+fn part_joins(
+    out: &[EmbedNode],
+    ends: &[(usize, usize)],
+    params: &[usize],
+    part: &dyn Fn(usize) -> Option<(crate::analysis::Key, Vec<crate::analysis::PathStep>)>,
+) -> Vec<PartJoin> {
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); out.len()];
+    for (p, d) in out.iter().enumerate() {
+        for &q in &d.succs {
+            if let Some(ps) = preds.get_mut(q) {
+                if !ps.contains(&p) {
+                    ps.push(p);
+                }
+            }
+        }
+    }
+    let mut unb: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+    let mut joins: Vec<PartJoin> = Vec::new();
+    for (n, d) in out.iter().enumerate() {
+        let ops = join_operands(&d.instr);
+        let mut by_part: Vec<(_, Vec<usize>)> = Vec::new();
+        for v in ops {
+            let Some(pk) = part(v) else { continue };
+            match by_part.iter_mut().find(|(k, _)| *k == pk) {
+                Some((_, vs)) => {
+                    if !vs.contains(&v) {
+                        vs.push(v);
+                    }
+                }
+                None => by_part.push((pk, vec![v])),
+            }
+        }
+        for (_, members) in by_part {
+            if members.len() < 2 || n == 0 {
+                continue;
+            }
+            for &v in &members {
+                unb.entry(v)
+                    .or_insert_with(|| unbound_at(out, ends, params, v));
+            }
+            // The versions that are bound at the exit of node `p`.
+            let bound = |p: usize| -> Vec<usize> {
+                members
+                    .iter()
+                    .copied()
+                    .filter(|v| {
+                        out.get(p).is_some_and(|dp| binds(&dp.instr, *v))
+                            || !unb.get(v).and_then(|u| u.get(p)).copied().unwrap_or(true)
+                    })
+                    .collect()
+            };
+            // The region before the node where more than one version can
+            // be bound: the copies go on the edges into it.
+            let mut region = vec![n];
+            let mut work = vec![n];
+            let mut edges = Vec::new();
+            let mut ok = true;
+            while let Some(q) = work.pop() {
+                for &p in preds.get(q).map_or(&[][..], Vec::as_slice) {
+                    if region.contains(&p) {
+                        continue;
+                    }
+                    if let [v] = bound(p).as_slice() {
+                        edges.push((p, q, *v));
+                        continue;
+                    }
+                    let touches = out.get(p).is_none_or(|dp| {
+                        members
+                            .iter()
+                            .any(|&v| binds(&dp.instr, v) || ends.contains(&(p, v)))
+                    });
+                    if p == 0 || touches || region.len() >= JOIN_REGION {
+                        ok = false;
+                    } else {
+                        region.push(p);
+                        work.push(p);
+                    }
+                }
+                if !ok {
+                    break;
+                }
+            }
+            if ok && !edges.is_empty() {
+                joins.push(PartJoin {
+                    node: n,
+                    members,
+                    edges,
+                });
+            }
+        }
+    }
+    joins
+}
+
+/// Gives the join `j` the new variable `x`: a `Copy` into `x` of the bound
+/// version on each edge into the node, and the instruction of the node
+/// reads `x` in place of the versions. The node keeps the uses of the
+/// versions in its facts.
+fn apply_join(out: &mut Vec<EmbedNode>, j: &PartJoin, x: usize) {
+    for &(p, q, src) in &j.edges {
+        let k = out.len();
+        if let Some(d) = out.get_mut(p) {
+            for s in &mut d.succs {
+                if *s == q {
+                    *s = k;
+                }
+            }
+        }
+        out.push(EmbedNode {
+            instr: EmbedInstr::Copy { dst: x, src },
+            succs: vec![q],
+            kill: vec![x],
+            uses: vec![src],
+            gen: Vec::new(),
+        });
+    }
+    if let Some(d) = out.get_mut(j.node) {
+        match &mut d.instr {
+            EmbedInstr::Call { args } => {
+                let mut is_mut = false;
+                let mut at = None;
+                let mut new: Vec<(usize, bool)> = Vec::new();
+                for &(v, m) in args.iter() {
+                    if j.members.contains(&v) {
+                        is_mut |= m;
+                        if at.is_none() {
+                            at = Some(new.len());
+                            new.push((x, m));
+                        }
+                    } else {
+                        new.push((v, m));
+                    }
+                }
+                if let Some(a) = at.and_then(|a| new.get_mut(a)) {
+                    a.1 = is_mut;
+                }
+                *args = new;
+            }
+            EmbedInstr::Read { src } | EmbedInstr::Write { src } if j.members.contains(src) => {
+                *src = x;
+            }
+            _ => {}
+        }
+        if !d.uses.contains(&x) {
+            d.uses.push(x);
+        }
+    }
 }
 
 /// The binding of the scope capability at the `Main` node of a `scope`
@@ -3573,14 +3937,17 @@ fn call_rets(
         // `lemma_perform_is_call`): the clause gives its result at the
         // `resume`, and nothing runs between the `resume` and the `Ret`
         // node. The glue takes such a result only when the `Ret` node
-        // follows the `Main` node of the `perform` alone.
+        // follows the `Main` node of the `perform` alone. A `resume` is the
+        // same: its result is the value of the handled body (`docs/ir.md`
+        // 6.4), a new result for the clause.
         let Some((dest, perform)) = p
             .bodies
             .get(key.body.index())
             .and_then(|b| b.blocks.get(key.block.index()))
             .and_then(|blk| match &blk.term.kind {
                 weft_ir::TermKind::Call { dest, .. } => Some((dest, false)),
-                weft_ir::TermKind::Perform { dest, .. } => Some((dest, true)),
+                weft_ir::TermKind::Perform { dest, .. }
+                | weft_ir::TermKind::Resume { dest, .. } => Some((dest, true)),
                 _ => None,
             })
         else {
