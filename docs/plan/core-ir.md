@@ -14311,6 +14311,50 @@ other 8:
 - `cur_set_on_one_path` and `none_then_payload`: their functions have other
   errors (W0304, W0601).
 
+### Changes that B1 states with more invalidations as built (track P)
+
+Three cases of the glue put a body out before this stage, because B1 states
+the change with more invalidations than the checker:
+
+- a call changes only some places of a reference with more places, and B1m
+  changes each of them;
+- a change through a reference at an inline part, whose group is above the
+  group of a reference into another part: B1 changes the whole group;
+- a closure value captures a reference with more places, and a run changes
+  each place of the capture.
+
+A larger change in the mirror is not a fault: `ir_refine::refines` needs
+only the invalidations of the facts, and the mirror can have more. So the
+glue now builds the mirror in these cases too (`coarse`, in
+`factgen/embed.rs`). The body is in when `embed_errors` and `accepts` hold
+with the larger change. Else the body is out with the same reason as before.
+So no body that was out becomes a disagreement, and L2-IR and L2-glue apply
+with no new theorem.
+
+Test: `a_capture_with_more_places_is_in_when_the_mirror_holds`
+(`crates/weft-check/tests/embed.rs`). `mk_late` is in. `late_ref_valid` stays
+out with the reason of the capture (the guard). The mutations (no maker; the
+capture with one of its places only) make the check fail.
+
+Coverage: borrowing 4805 to 4811 bodies, both certificates 4564 to 4570,
+functions 2229 to 2234, soundness gap 151 to 147; embed 2830 of 3064
+components and 5183 of 5399 bodies. All 6 new bodies are captures with more
+places. The other two cases stay out: the larger change kills a reference
+that the body reads later. They need a more exact B1:
+
+- the sides of a split and the places with a wildcard step are wildcard
+  groups at the root (`143_arg_roots`, `71_closure_modes`, `74_uniq_flow`,
+  `87_stored_refs`, `197_fn_values_across_ops`, `03_modes` `heal_all`). A
+  change through one of them kills the others at the same place, but the
+  checker invalidates only the places strictly below the changed place. B1
+  needs the depth of a wildcard group;
+- an inline field has no label (`01_places` `tick`: `world.events.push`
+  kills `e` in `world.entities[]`). B1 needs a label for an inline field,
+  or a change at a field of a group;
+- the `Rc` handles of `184_rc_handle_copy` and `116_rc_stores`, and
+  `111_late_capture` `late_uniq`: a change of one place of a reference
+  with more places.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

@@ -636,6 +636,15 @@ on each edge into the join, a `Copy` of the version that is bound there. The
 instructions that exist, so L2-IR and L2-glue apply with no new theorem. In the
 corpus, 2825 of 3064 components and 5177 of 5399 bodies are in the fragment.
 
+Changes that B1 states with more invalidations (`docs/plan/core-ir.md` 6,
+"Changes that B1 states with more invalidations as built"). A change of only
+some places of a reference with more places, a change of a part above a
+reference into another part, and a capture with more places: the glue builds
+the mirror with the larger change. The body is in only when the embedding check
+and `accepts` hold with it. L2-glue needs only the invalidations of the facts,
+so it applies with no new theorem. In the corpus, 2830 of 3064 components and
+5183 of 5399 bodies are in the fragment.
+
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
 Track P, "Glue validation as built" (`docs/plan/core-ir.md` 6). The glue
