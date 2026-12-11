@@ -42,8 +42,9 @@ use weft_sema::Options;
 /// a version of its part brought in 62 more. A join of versions of a part
 /// (a copy of the bound version on each edge into the join), the value of a
 /// `handle` or a `scope` at `Exit`, `PostValue` and `AbortValue`, and the
-/// result of a `resume` brought in 22 more.
-const BORROWING_BODIES: usize = 4805;
+/// result of a `resume` brought in 22 more. A capture with more places
+/// where the mirror holds with the change of each place brought in 6 more.
+const BORROWING_BODIES: usize = 4811;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -79,11 +80,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more.
-const PROVED_BODIES: usize = 4564;
+const PROVED_BODIES: usize = 4570;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count.
-const PROVED_FUNCTIONS: usize = 2229;
+const PROVED_FUNCTIONS: usize = 2234;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -91,7 +92,7 @@ const PROVED_FUNCTIONS: usize = 2229;
 /// example W0313 or W0314: a task or a fork branch that resumes a
 /// continuation of this task stays a static error) is correctly refused,
 /// not a gap.
-const GAP_BODIES: usize = 151;
+const GAP_BODIES: usize = 147;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {
