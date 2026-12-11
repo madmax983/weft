@@ -100,7 +100,7 @@ mutual
 def VTy.uniq : VTy → Bool
   | .int | .bool | .unit | .str | .dur => true
   | .tuple ks | .strct _ ks => uniqs ks
-  | .enm _ _ => false
+  | .enm _ _ | .vec _ => false
 def uniqs : List VTy → Bool
   | [] => true
   | k :: ks => k.uniq && uniqs ks
@@ -139,7 +139,7 @@ theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk 
         rw [this, ← hb, ha]
       | _ => exact h'.elim
     | _ => exact h.elim
-  | .enm _ _, _, _, hu, _, _ => by simp [VTy.uniq] at hu
+  | .enm _ _, _, _, hu, _, _ | .vec _, _, _, hu, _, _ => by simp [VTy.uniq] at hu
 theorem valOks_uniq_unique : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
     ValOks ks vs → ValOks ks' vs → ks' = ks
   | [], ks', vs, _, h, h' => by
@@ -238,7 +238,7 @@ theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.u
         refine ⟨.strct a' (vs.set j y') l, ?_, hl, ha, valOks_set ks vs j ky y' hvs hky hyk'⟩
         simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
       | _ => exact hw.elim
-    | enm _ _ => simp [VTy.uniq] at hu
+    | enm _ _ | vec _ => simp [VTy.uniq] at hu
     | int => obtain ⟨_, rfl⟩ := valOk_int.mp hw; simp [Val.get?, Val.part?] at hx
     | bool => obtain ⟨_, rfl⟩ := valOk_bool.mp hw; simp [Val.get?, Val.part?] at hx
     | unit => rw [valOk_unit.mp hw] at hx; simp [Val.get?, Val.part?] at hx
@@ -272,7 +272,7 @@ theorem data_get : ∀ (p : List Nat) (n : Nat) (v x : Val), Data n v → v.get?
 flat shape (a write through a reference). -/
 def Keeps (s s' : State) (b : Addr) : Prop :=
   s'.heap[b]? = s.heap[b]? ∨
-    ∃ (k : VTy) (w w' : Val), (k.uniq = true ∧ k.depth ≤ flatDepth) ∧
+    ∃ (k : VTy) (w w' : Val), (k.uniq = true ∧ k.flat) ∧
       s.heap[b]? = some (some w) ∧ s'.heap[b]? = some (some w') ∧ ValOk k w ∧ ValOk k w'
 
 theorem keeps_refl (s : State) (b : Addr) : Keeps s s b := Or.inl rfl

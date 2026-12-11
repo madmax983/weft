@@ -54,7 +54,7 @@ def binKind (op : BinOp) (kx : VTy) : Option VTy :=
 /-- An operand of the fragment whose text `showVal` gives with no UB. -/
 def showOk (tys : Tys) (bd : Body) (i : Cells) (o : Operand) : Bool :=
   match opKind tys bd i o with
-  | some k => k.adtsIn tys && decide (k.depth ≤ flatDepth)
+  | some k => k.adtsIn tys && decide k.flat
   | none => false
 
 /-- The kind of an rvalue of the fragment in init state `i`. -/

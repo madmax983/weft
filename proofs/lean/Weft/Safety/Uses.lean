@@ -166,7 +166,7 @@ theorem opsShow_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (hinv : FrameInv tys bd s f c i) :
     ∀ (os : List Operand), os.all (showOk tys bd i) = true →
       Safe (os.mapM readOperand) s fun vs s' => s' = s ∧
-        ∀ v ∈ vs, ∃ k, ValOk k v ∧ k.adtsIn tys = true ∧ k.depth ≤ flatDepth
+        ∀ v ∈ vs, ∃ k, ValOk k v ∧ k.adtsIn tys = true ∧ k.flat
   | [], _ => safe_pure _ _ _ ⟨rfl, fun _ h => by cases h⟩
   | o :: os, h => by
     simp only [List.all_cons, Bool.and_eq_true] at h

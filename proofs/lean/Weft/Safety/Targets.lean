@@ -27,7 +27,7 @@ def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
     match STy.unfold tys 64 (.mk d.ty []) with
     | some (.Ref t, env) =>
       match vtyOf tys 16 (.mk t env) with
-      | some k => if k.depth ≤ flatDepth then some k else none
+      | some k => if k.flat then some k else none
       | none => none
     | _ => none
   | none => none

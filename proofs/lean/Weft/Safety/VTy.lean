@@ -26,6 +26,9 @@ inductive VTy where
   | tuple (ks : List VTy)
   | strct (a : AdtId) (ks : List VTy)
   | enm (a : AdtId) (vs : List (List VTy))
+  /-- A `Vec` with elements of shape `k` (M6 part 4). The value is the address of a
+  heap buffer; `ValOk` does not read the heap (see `bufs`). -/
+  | vec (k : VTy)
   deriving Repr, Inhabited
 
 mutual
@@ -38,6 +41,7 @@ def ValOk : VTy → Val → Prop
   | .tuple ks, .tuple vs => ValOks ks vs
   | .strct a ks, .strct a' vs l => l = none ∧ a' = a ∧ ValOks ks vs
   | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
+  | .vec _, .vec _ => True
   | _, _ => False
 def ValOks : List VTy → List Val → Prop
   | [], [] => True
@@ -53,6 +57,7 @@ mutual
 def VTy.depth : VTy → Nat
   | .tuple ks | .strct _ ks => depths ks + 1
   | .enm _ kss => depthss kss + 1
+  | .vec k => k.depth + 1
   | _ => 0
 def depths : List VTy → Nat
   | [] => 0
@@ -69,6 +74,7 @@ def VTy.eqb : VTy → VTy → Bool
   | .tuple ks, .tuple ks' => eqbs ks ks'
   | .strct a ks, .strct a' ks' => a == a' && eqbs ks ks'
   | .enm a kss, .enm a' kss' => a == a' && eqbss kss kss'
+  | .vec k, .vec k' => k.eqb k'
   | _, _ => false
 def eqbs : List VTy → List VTy → Bool
   | [], [] => true
@@ -92,6 +98,7 @@ theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
   | .tuple ks => by simp only [VTy.eqb]; exact eqbs_refl ks
   | .strct a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
   | .enm a kss => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbss_refl kss
+  | .vec k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
 theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
   | [] => rfl
   | k :: ks => by simp only [eqbs, VTy.eqb_refl k, eqbs_refl ks, Bool.and_self]
@@ -165,36 +172,62 @@ theorem data_mono : ∀ (n m : Nat) (v : Val), Data n v → n ≤ m → Data m v
     | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
     | _ => simp_all [Data]
 
-theorem data_of_valOk (k : VTy) (v : Val) (h : ValOk k v) : Data k.depth v := by
-  induction k, v using ValOk.induct
-    (motive_3 := fun ks vs => ValOks ks vs → ∀ x ∈ vs, Data (depths ks) x)
-    (motive_2 := fun kss j vs => VariantOk kss j vs → ∀ x ∈ vs, Data (depthss kss) x) with
-  | case1 | case2 | case3 | case4 | case5 => simp [Data]
-  | case6 ks vs ih => exact ih h
-  | case7 a ks a' vs l ih => obtain ⟨rfl, -, h⟩ := h; exact ih h
-  | case8 a kss a' j vs ih => exact ih h.2
-  | case9 t x =>
-    exfalso
-    cases t <;> cases x <;> first
-      | (rename_i h1 h2 h3 h4 h5 h6 h7 h8; first | exact h7 _ _ _ _ _ rfl rfl | exact h8 _ _ _ _ _ rfl rfl)
-      | (simp_all; done) | cases h
-  | case10 => rename_i hx; cases hx
-  | case11 k ks v vs ih1 ih2 =>
-    rename_i h x hx
-    simp only [ValOks] at h
+mutual
+/-- A shape with no `Vec` in it: its values are data (`Data`). -/
+def VTy.noVec : VTy → Bool
+  | .tuple ks | .strct _ ks => noVecs ks
+  | .enm _ kss => noVecss kss
+  | .vec _ => false
+  | _ => true
+def noVecs : List VTy → Bool
+  | [] => true
+  | k :: ks => k.noVec && noVecs ks
+def noVecss : List (List VTy) → Bool
+  | [] => true
+  | ks :: kss => noVecs ks && noVecss kss
+end
+
+mutual
+theorem data_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → Data k.depth v
+  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h => by
+    cases v <;> first | exact h.elim | simp [Data]
+  | .tuple ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i vs
+    exact fun x hx => data_of_valOks ks vs hn h x hx
+  | .strct a ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' vs l
+    obtain ⟨rfl, -, h⟩ := h
+    exact fun x hx => data_of_valOks ks vs hn h x hx
+  | .enm a kss, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' j vs
+    exact fun x hx => data_of_variantOk kss j vs hn h.2 x hx
+  | .vec _, _, hn, _ => by simp [VTy.noVec] at hn
+theorem data_of_valOks : ∀ (ks : List VTy) (vs : List Val), noVecs ks = true → ValOks ks vs →
+    ∀ x ∈ vs, Data (depths ks) x
+  | [], [], _, _, x, hx => by cases hx
+  | k :: ks, v :: vs, hn, h, x, hx => by
+    simp only [noVecs, Bool.and_eq_true] at hn
     rcases List.mem_cons.mp hx with rfl | hx
-    · exact data_mono _ _ _ (ih1 h.1) (by simp only [depths]; exact Nat.le_max_left _ _)
-    · exact data_mono _ _ _ (ih2 h.2 x hx) (by simp only [depths]; exact Nat.le_max_right _ _)
-  | case12 t x h1 h2 =>
-    rename_i h _ _
-    cases t <;> cases x <;> simp_all [ValOks]
-  | case13 => rename_i h _ _; simp [VariantOk] at h
-  | case14 ks kss vs ih =>
-    rename_i h x hx
-    exact data_mono _ _ _ (ih h x hx) (by simp only [depthss]; exact Nat.le_max_left _ _)
-  | case15 ks kss j vs ih =>
-    rename_i h x hx
-    exact data_mono _ _ _ (ih h x hx) (by simp only [depthss]; exact Nat.le_max_right _ _)
+    · exact data_mono _ _ _ (data_of_valOk k x hn.1 h.1)
+        (by simp only [depths]; exact Nat.le_max_left _ _)
+    · exact data_mono _ _ _ (data_of_valOks ks vs hn.2 h.2 x hx)
+        (by simp only [depths]; exact Nat.le_max_right _ _)
+  | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => h.elim
+theorem data_of_variantOk : ∀ (kss : List (List VTy)) (j : Nat) (vs : List Val),
+    noVecss kss = true → VariantOk kss j vs → ∀ x ∈ vs, Data (depthss kss) x
+  | [], _, _, _, h, _, _ => h.elim
+  | ks :: kss, 0, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact data_mono _ _ _ (data_of_valOks ks vs hn.1 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_left _ _)
+  | ks :: kss, j + 1, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact data_mono _ _ _ (data_of_variantOk kss j vs hn.2 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_right _ _)
+end
 
 section
 variable (tys : Tys)
@@ -233,17 +266,23 @@ end
 /-- The depth of the values in the cells of a frame of the fragment. -/
 def flatDepth : Nat := 32
 
-/-- The shape of local `l`, if its type has one of depth at most `flatDepth`. -/
+/-- A shape of depth at most `flatDepth` with no `Vec`: its values are data that
+`dropVal` keeps. -/
+def VTy.flat (k : VTy) : Prop := k.depth ≤ flatDepth ∧ k.noVec = true
+
+instance (k : VTy) : Decidable k.flat := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- The shape of local `l`, if its type has a flat one (`VTy.flat`). -/
 def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
     match vtyOf tys 16 (.mk d.ty []) with
-    | some k => if k.depth ≤ flatDepth then some k else none
+    | some k => if k.flat then some k else none
     | none => none
   | none => none
 
 theorem kindOf_depth {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
-    (h : kindOf tys bd l = some k) : k.depth ≤ flatDepth := by
+    (h : kindOf tys bd l = some k) : k.flat := by
   unfold kindOf at h
   split at h
   · split at h
@@ -262,9 +301,9 @@ theorem run_dropVal_flat (v : Val) (s : State) (hv : Flat v) :
 
 theorem flat_moved : Flat .moved := by simp [Flat, Data]
 
-theorem flat_of_valOk {k : VTy} {v : Val} (h : ValOk k v) (hd : k.depth ≤ flatDepth) :
+theorem flat_of_valOk {k : VTy} {v : Val} (h : ValOk k v) (hd : k.flat) :
     Flat v :=
-  data_mono _ _ _ (data_of_valOk k v h) hd
+  data_mono _ _ _ (data_of_valOk k v hd.2 h) hd.1
 
 theorem valOk_int {v : Val} : ValOk .int v ↔ ∃ i, v = .int i := by
   cases v <;> first

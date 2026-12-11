@@ -23,7 +23,7 @@ theorem run_store_path (s : State) (b : Addr) (w w' v : Val) (p : List Nat)
   rfl
 
 theorem refKindOf_depth {tys : Tys} {bd : Body} {r : LocalId} {k : VTy}
-    (h : refKindOf tys bd r = some k) : k.depth ≤ flatDepth := by
+    (h : refKindOf tys bd r = some k) : k.flat := by
   unfold refKindOf at h
   split at h
   · split at h
@@ -38,7 +38,7 @@ theorem refKindOf_depth {tys : Tys} {bd : Body} {r : LocalId} {k : VTy}
 /-- A store of a value of a unique flat shape `k` to a cell with a value of shape
 `k`: each cell keeps its value or its shape. -/
 theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}
-    (hs : k.uniq = true ∧ k.depth ≤ flatDepth)
+    (hs : k.uniq = true ∧ k.flat)
     (hw : s.heap[b]? = some (some w)) (hwk : ValOk k w) (hvk : ValOk k v) (x : Addr) :
     Keeps s (storeCell s b v) x := by
   have hb : b < s.heap.size := lt_of_getElem? hw
@@ -49,7 +49,7 @@ theorem keeps_storeCell {s : State} {b : Addr} {k : VTy} {w v : Val}
 
 /-- The footprint of a shape-keeping store. -/
 theorem foot_shape (f : Frame) {s : State} {b : Addr} {k : VTy} {w v : Val}
-    (hs : k.uniq = true ∧ k.depth ≤ flatDepth) (hw : s.heap[b]? = some (some w))
+    (hs : k.uniq = true ∧ k.flat) (hw : s.heap[b]? = some (some w))
     (hwk : ValOk k w) (hvk : ValOk k v) : Foot f s (storeCell s b v) :=
   ⟨by simp [storeCell], fun x _ _ => ⟨keeps_storeCell hs hw hwk hvk x, rfl⟩, rfl,
     calm_same rfl rfl⟩
@@ -121,7 +121,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   obtain ⟨a, u, ha, hu1, hra⟩ := hinv1.refs r hi1 (by rw [hk]; rfl)
   obtain ⟨k', b, w, hk', rfl, hw, hwk, -⟩ := hra
   rw [hk] at hk'; cases hk'
-  have hd : k0.depth ≤ flatDepth := refKindOf_depth hk
+  have hd : k0.flat := refKindOf_depth hk
   have hwf : Flat w := flat_of_valOk hwk hd
   refine safe_bind _ _ s1 _ _ (evalPlace_deref s1 f r a b w 99999 hinv1.top
     (plain_of_inv hinv1 ha) hu1 hw ps rest hp k0 kf hwk hkf) ?_
