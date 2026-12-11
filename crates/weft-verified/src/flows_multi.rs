@@ -25,7 +25,7 @@
 //! (`propagate` on the reverse graph) for each variable that can make a
 //! pair, and nothing if no node is a `multi` node.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::dataflow::propagate;
 use crate::flows::{adjacency, falses, group, mark, mask_of, push_hits, FlowFacts};

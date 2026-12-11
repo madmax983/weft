@@ -21,7 +21,7 @@
 //! generator gives each value that can run with the task. The oracles test
 //! that (`docs/ir.md` 9.8).
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use vstd::prelude::*;
 

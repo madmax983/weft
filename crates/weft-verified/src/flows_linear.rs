@@ -22,7 +22,7 @@
 //! `spec_abort_unhandled`. It runs one verified propagation (`propagate`)
 //! for each linear variable that gets a value.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::dataflow::propagate;
 use crate::flows::{adjacency, falses, group, mark, mask_of, push_hits, push_mask, FlowFacts};

@@ -21,7 +21,7 @@
 //! a gen node and a use, it runs `reach_targets` of `flows.rs`: two verified
 //! propagations in the region of the uses.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::flows::{adjacency, check_monotone, falses, reach_targets, zeros, FlowFacts};
 use crate::flows_linear::rows_of;

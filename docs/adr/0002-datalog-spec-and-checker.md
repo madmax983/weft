@@ -126,7 +126,7 @@ with it. Polonius showed that a general engine is slow for Rust, but the model i
      relation;
   9. the Lean copy of the spec (Track M, ADR 0018): `cargo run -p weft-check --bin
      spec2lean` writes `proofs/lean/Weft/Spec/Gen.lean`. The test `spec_lean` fails
-     when the file is not up to date. `proofs/lean/tools/spec-agree.sh` compares the
+     when the file is not up to date. `cargo xtask spec-agree` compares the
      model of the proved Lean evaluator with the spec runner on the corpus facts.
 - The diagnostic of step 5 names the facts that it reports
   (`Diagnostic::with_facts`, `bridge::fact_key`), so that `weft check --explain` can

@@ -14,7 +14,7 @@
 //! The other part of V12 (a `Dead` of a temporary on each path to an exit)
 //! is V6: see `ir_cells`.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use vstd::prelude::*;
 

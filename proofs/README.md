@@ -20,12 +20,12 @@ The pinned Verus revision is in `VERUS_VERSION`. The Lean toolchain is in
 Run all proofs:
 
 ```bash
-./verify-all.sh        # needs `verus` and `lake` on PATH
+cargo xtask verify     # needs `verus` and `lake` on PATH (or --verus-dir DIR)
 ```
 
-`verify-all.sh` verifies `borrowing`, `effects`, `link`, `crates/weft-verified` and
+`cargo xtask verify` verifies `borrowing`, `effects`, `link`, `crates/weft-verified` and
 `lean`. It fails if one of them is missing, so the gate cannot pass without its proofs.
 
 Rules for proof crates: no `assume`, no `admit`, no `external_body`, no new axioms.
 The Lean sources have no `sorry`, `admit`, `native_decide` and no `axiom`, and
-the semantics (`lean/Weft/Sem`) has no `partial def` (`lean/verify.sh`).
+the semantics (`lean/Weft/Sem`) has no `partial def` (`cargo xtask lean-verify`).

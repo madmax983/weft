@@ -17,8 +17,8 @@
 //! gives `within`, `overlaps` and `inside_stated` a meaning with the B3
 //! footprints of places (the soundness directions), and the same for
 //! `W0301::overlaps` (`w0301.rs`) with its wildcard rules.
-//! `proofs/verify-all.sh` runs the link.
-//! Run `proofs/link/verify.sh` after a change to a spec in this file.
+//! `cargo xtask verify` runs the link.
+//! Run `cargo xtask verify-crate link` after a change to a spec in this file.
 
 use vstd::prelude::*;
 

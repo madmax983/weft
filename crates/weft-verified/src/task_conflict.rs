@@ -24,7 +24,7 @@
 //!
 //! `proofs/link` includes this file (`proofs/link/src/tasks_link.rs`). There
 //! the result links to the access rule `w0405` of the task model
-//! (`proofs/borrowing/src/tasks_cfg.rs`). `proofs/verify-all.sh` verifies it.
+//! (`proofs/borrowing/src/tasks_cfg.rs`). `cargo xtask verify` verifies it.
 
 use crate::dataflow::propagate;
 use vstd::prelude::*;

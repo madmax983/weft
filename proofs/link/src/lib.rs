@@ -4,10 +4,11 @@
 //! The crate includes the source files of the three developments with
 //! `#[path]`. It does not copy them. Thus each proof here is about the exact
 //! code and the exact model definitions. A change to an included file can
-//! break this crate. Then the link is broken, and `verify.sh` fails.
-//! `check-copies.sh` checks that this file includes the expected files, that
+//! break this crate. Then the link is broken, and `cargo xtask verify-crate link`
+//! fails.
+//! `cargo xtask check-copies` checks that this file includes the expected files, that
 //! each included file is a module of its home crate, and that this crate has
-//! no copy of an included item. `verify.sh` runs it first.
+//! no copy of an included item. `cargo xtask verify-crate link` runs it first.
 
 // The verified exec core: the code that the checker and the interpreter run.
 // Source: crates/weft-verified/src/.

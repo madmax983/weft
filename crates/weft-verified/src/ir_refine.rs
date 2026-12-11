@@ -37,7 +37,7 @@
 //! no W0301 error (`spec_f_error`, the rule `error(R, P)` of `spec/weft.dl`)
 //! at a node of the body.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::ir_embed::EmbedBody;
 use vstd::prelude::*;

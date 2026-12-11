@@ -41,7 +41,7 @@
 //! range. The checker (`crates/weft-check/src/flows.rs`) makes the mirror from
 //! the facts of a function, so the precondition holds.
 //!
-//! `proofs/link` includes these files. `proofs/verify-all.sh` verifies them.
+//! `proofs/link` includes these files. `cargo xtask verify` verifies them.
 
 use crate::places::Step;
 use vstd::prelude::*;
