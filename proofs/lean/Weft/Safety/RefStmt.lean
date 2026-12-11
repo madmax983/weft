@@ -50,12 +50,12 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       obtain ⟨_, b, _, _, rfl, _⟩ := hv
       exact ⟨.ref ⟨b, []⟩, by simp, .inl (flat_ref _)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn
+  · intro l' hl' hn hvn hvr
     have hne : r ≠ l' := by
       intro e; subst e; rw [hn] at hrk; cases hrk
     rw [has_setOps i r l' hsz] at hl'
     simp only [hne, ↓reduceIte] at hl'
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' v hasz]
     simp only [hval l' a' k' hk' ha', ↓reduceIte]; exact hv'
@@ -160,7 +160,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
     subst hp'
     obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hrs
     rw [hk] at hkx
-    obtain ⟨a, w, k', ha, hw, hk', hwk⟩ := hinv.init x hx (refKindOf_of_kind hkx) (vecOf_of_kind hkx)
+    obtain ⟨a, w, k', ha, hw, hk', hwk⟩ := hinv.init x hx (refKindOf_of_kind hkx) (vecOf_of_kind hkx) (vrefOf_of_kind hkx)
     rw [hkx] at hk'; cases hk'
     unfold Safe
     rw [run_ref_local env s f x a hinv.top (plain_of_inv hinv ha)]

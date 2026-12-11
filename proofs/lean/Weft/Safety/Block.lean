@@ -48,7 +48,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn hvn; rw [hc, hh]; exact h.init l hl hn hvn
+  · intro l hl hn hvn hvr; rw [hc, hh]; exact h.init l hl hn hvn hvr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
     exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩

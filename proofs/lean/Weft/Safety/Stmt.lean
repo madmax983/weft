@@ -20,7 +20,8 @@ or (stage M6) a reference rvalue for a reference local (`refRvOk`). -/
 def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : Bool :=
   (match rvKindM tys bd i rv, kindOf tys bd l with
    | some k, some k' => k == k'
-   | _, _ => false) || refRvOk tys bd i l rv || vecRvOk tys bd i l rv
+   | _, _ => false) || refRvOk tys bd i l rv || vecRvOk tys bd i l rv ||
+    vrefRvOk tys bd i l rv
 
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
@@ -88,7 +89,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
   simp only [assignOk, Bool.or_eq_true] at h
-  rcases h with (hm | hm) | hm
+  rcases h with ((hm | hm) | hm) | hm
   · split at hm
     · rename_i k k' hk hk'
       have hkk : k = k' := by simpa using hm
@@ -97,6 +98,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     · cases hm
   · exact ref_assign_step env hinv l rv hcl hsz hm
   · exact vec_assign_step env hinv l rv hcl hsz hm hO
+  · exact vref_assign_step env hinv l rv hcl hsz hm
 
 /-- A statement of the fragment has no UB and keeps the frame invariant. -/
 theorem stmt_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)

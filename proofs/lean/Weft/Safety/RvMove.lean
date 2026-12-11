@@ -79,7 +79,7 @@ theorem opKindM_step {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       obtain ⟨a, v, k', ha, hv, hk', hvk, hinv', hfoot⟩ :=
-        move_inv hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) hfree
+        move_inv hinv l hi (refKindOf_of_kind h) (vecOf_of_kind h) (vrefOf_of_kind h) hfree
       rw [h] at hk'; cases hk'
       unfold Safe
       rw [run_readOperand_move s f l a v hinv.top (plain_of_inv hinv ha) hv, run_kill_use]

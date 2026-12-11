@@ -61,11 +61,11 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       rw [hb] at hx; cases hx
       exact ⟨hk, .vec a0, hSb, .inr ⟨hvl, a0, rfl⟩⟩
     · exact ⟨hk, v, by rw [hcell x a hx ex]; exact hv, hcv⟩
-  · intro x hx hn hvn
+  · intro x hx hn hvn hvr
     have ne : x ≠ l := fun e' => by subst e'; rw [he] at hvn; cases hvn
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init x hx hn hvn
+    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init x hx hn hvn hvr
     exact ⟨a, v, k, ha, by rw [hcell x a ha ne]; exact hv, hk, hvk⟩
   · intro r hr hrk
     have ne : r ≠ l := fun e' => by
@@ -215,5 +215,140 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   | .Use (.Const _), h => simp [vecRvOk] at h
   | .Ref _, h | .Binary .., h | .Unary .., h | .Aggregate .., h | .Len _, h
   | .Discriminant _, h | .ClosureIs .., h | .Concat _, h | .Iter _, h => simp [vecRvOk] at h
+
+/-- `r = &x` of a receiver local `r` and a whole `Vec` local `x` with a value, of the
+same element shape, where `x` is a target of `r`. -/
+def vrefRvOk (tys : Tys) (bd : Body) (i : Cells) (r : LocalId) : Rvalue → Bool
+  | .Ref ⟨x, px⟩ =>
+    px.isEmpty && i.has x && (vrefOf tys bd r).isSome && vecOf tys bd x == vrefOf tys bd r &&
+      ((targets tys bd).getD r []).contains x
+  | _ => false
+
+/-- A store of a good reference to the cell of receiver local `r` keeps the frame
+invariant, and `r` has a value after it. -/
+theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) (r : LocalId) (a : Addr) (ha : f.cells[r]? = some (some a))
+    (v : Val) (hv : VRefAt tys bd s f r v) (hsz : r < i.size) :
+    FrameInv tys bd (storeCell s a v) f c (i.run (setOps r)) := by
+  have hasz : a < s.heap.size := addr_lt h ha
+  obtain ⟨e0, hrv⟩ : ∃ e0, vrefOf tys bd r = some e0 := by
+    obtain ⟨e0, -, -, -, hre, -⟩ := hv; exact ⟨e0, hre⟩
+  -- The cell of a `Vec` local or of a local of a value shape is not `a`.
+  have hvec : ∀ (x : LocalId) (b : Addr), (vecOf tys bd x).isSome = true →
+      f.cells[x]? = some (some b) → a ≠ b := by
+    intro x b hx hb e
+    have := h.distinct x r b hb (e ▸ ha)
+    subst this; rw [vecOf_of_vref hrv] at hx; cases hx
+  have hval : ∀ (x : LocalId) (b : Addr) (k : VTy), kindOf tys bd x = some k →
+      f.cells[x]? = some (some b) → a ≠ b := by
+    intro x b k hk hb e
+    have := h.distinct x r b hb (e ▸ ha)
+    subst this; rw [kindOf_of_vref hrv] at hk; cases hk
+  have hvt : ∀ (e : VTy) (x : LocalId) (b a1 : Addr), vecOf tys bd x = some e →
+      f.cells[x]? = some (some b) → s.heap[b]? = some (some (.vec a1)) →
+      (storeCell s a v).heap[b]? = some (some (.vec a1)) := by
+    intro e x b a1 hxe hxb hb
+    rw [heap_storeCell s a b v hasz]; simp [hvec x b (by simp [hxe]) hxb, hb]
+  refine ⟨topIs_storeCell s f a v h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
+    by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
+    by rw [size_run]; exact h.csz,
+    own_store_flat h.own (isCell_top h.top ha) hasz
+      (by obtain ⟨_, _, b, _, _, _, _, _, hvb, _⟩ := hv; rw [hvb]; exact flat_ref _),
+    vecs_storeCell h ha hasz (.inl (vecOf_of_vref hrv))
+      (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl'), ?_⟩
+  · intro l' a' ha'
+    obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
+    refine ⟨hk', ?_⟩
+    rw [heap_storeCell s a a' v hasz]
+    by_cases he : a = a'
+    · subst he
+      obtain ⟨_, _, b, _, _, _, _, _, rfl, _⟩ := hv
+      exact ⟨.ref ⟨b, []⟩, by simp, .inl (flat_ref _)⟩
+    · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
+  · intro l' hl' hn hvn hvr
+    have hne : r ≠ l' := by
+      intro e; subst e; rw [hvr] at hrv; cases hrv
+    rw [has_setOps i r l' hsz] at hl'
+    simp only [hne, ↓reduceIte] at hl'
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr
+    refine ⟨a', v', k', ha', ?_, hk', hvk⟩
+    rw [heap_storeCell s a a' v hasz]
+    simp only [hval l' a' k' hk' ha', ↓reduceIte]; exact hv'
+  · intro l' hl' hrk'
+    have hne : r ≠ l' := fun e => by subst e; rw [refKindOf_of_vref hrv] at hrk'; cases hrk'
+    rw [has_setOps i r l' hsz] at hl'
+    simp only [hne, ↓reduceIte] at hl'
+    obtain ⟨b, w, hb, hw, hra⟩ := h.refs l' hl' hrk'
+    have hab : a ≠ b := fun e => hne (h.distinct r l' a ha (e ▸ hb))
+    refine ⟨b, w, hb, by rw [heap_storeCell s a b v hasz]; simp [hab, hw], refAt_heap hra rfl ?_ ?_⟩
+    · intro b' _ _ hb' _
+      have : a ≠ b' := fun hh => hb' r (hh ▸ ha)
+      refine keeps_of_eq ?_; rw [heap_storeCell s a b' v hasz]; simp [this]
+    · intro x _ a' k' w' hxa hxk hw' hwk
+      rw [heap_storeCell s a a' v hasz]
+      simp only [hval x a' k' hxk hxa, ↓reduceIte]; exact ⟨w', hw', hwk⟩
+  · intro r' hr' hv'
+    by_cases e : r' = r
+    · subst e
+      refine ⟨a, v, ha, by rw [heap_storeCell s a a v hasz]; simp, ?_⟩
+      obtain ⟨e1, x, b, a1, hre, hxt, hxb, hxe, rfl, hb⟩ := hv
+      exact ⟨e1, x, b, a1, hre, hxt, hxb, hxe, rfl, hvt e1 x b a1 hxe hxb hb⟩
+    · rw [has_setOps i r r' hsz] at hr'
+      simp only [Ne.symm e, ↓reduceIte] at hr'
+      obtain ⟨ar, w, har, hw, e1, x, b, a1, hre, hxt, hxb, hxe, rfl, hb⟩ := h.vrefs r' hr' hv'
+      have har' : a ≠ ar := fun h' => e (h.distinct r' r ar har (h' ▸ ha))
+      exact ⟨ar, _, har, by rw [heap_storeCell s a ar _ hasz]; simp [har', hw],
+        e1, x, b, a1, hre, hxt, hxb, hxe, rfl, hvt e1 x b a1 hxe hxb hb⟩
+
+/-- An assignment of an rvalue of `vrefRvOk` to a whole receiver local with a cell: no UB,
+the frame invariant with the init ops of the statement, and a footprint in the frame. -/
+theorem vref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
+    {c i : Cells} (hinv : FrameInv tys bd s f c i) (r : LocalId) (rv : Rvalue)
+    (hcl : c.has r = true) (hsz : r < i.size) (h : vrefRvOk tys bd i r rv = true) :
+    Safe (execStmt env bd (.Assign ⟨r, #[]⟩ rv)) s fun _ s' =>
+      FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨r, #[]⟩ rv))) ∧
+        Foot f O s s' := by
+  match rv, h with
+  | .Ref ⟨x, px⟩, h =>
+    simp only [vrefRvOk, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨hp, hx⟩, hrs⟩, hxr⟩, hxt⟩ := h
+    have hp' : px = #[] := by simpa using hp
+    subst hp'
+    obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hrs
+    rw [he] at hxr
+    obtain ⟨ax, b0, hax, hb0⟩ := hinv.vecs x hx (by simp [hxr])
+    have e1 : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨r, #[]⟩ (.Ref ⟨x, #[]⟩)))) s =
+        StateT.run (ExceptT.run (evalRvalue env (.Ref ⟨x, #[]⟩) >>= fun v =>
+          evalPlace ⟨r, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
+            store p v)) s := rfl
+    have hops : StmtKind.initOps (.Assign ⟨r, #[]⟩ (.Ref ⟨x, #[]⟩)) =
+        Rvalue.initOps (.Ref ⟨x, #[]⟩) ++ setOps r := by
+      simp [StmtKind.initOps, Place.writeOps]
+    have hi : i.run (Rvalue.initOps (.Ref ⟨x, #[]⟩)) = i := by
+      simp only [Rvalue.initOps, Place.readOps]
+      exact run_usesOnly i _ (fun o ho => by simp at ho; exact ⟨x, ho⟩)
+    rw [hops, show i.run (Rvalue.initOps (.Ref ⟨x, #[]⟩) ++ setOps r) =
+        (i.run (Rvalue.initOps (.Ref ⟨x, #[]⟩))).run (setOps r) by
+      simp only [Cells.run, List.foldl_append], hi]
+    refine (safe_congr _ _ s _ e1).mpr ?_
+    refine safe_bind _ _ s _ (fun v s' => v = .ref ⟨ax, []⟩ ∧ s' = s) ?_ ?_
+    · unfold Safe
+      rw [run_ref_local env s f x ax hinv.top (plain_of_inv hinv hax)]
+      exact ⟨rfl, rfl⟩
+    rintro v s' ⟨rfl, hs⟩
+    rw [hs]
+    obtain ⟨ar, har⟩ := hinv.cell r hcl
+    obtain ⟨-, old, ho, hflat⟩ := hinv.live r ar har
+    unfold Safe
+    simp only [run_bind, evalPlace, deepFuel_succ,
+      run_evalPlace_local s f r ar 99999 hinv.top (plain_of_inv hinv har),
+      run_load s ar old ho, run_dropVal_flat old s (hflat.flat (vecOf_of_vref he)),
+      run_store_cell s ar old _ ho]
+    exact ⟨vref_store_inv hinv r ar har _
+      ⟨e, x, ax, b0, he, List.mem_of_elem_eq_true hxt, hax, hxr, rfl, hb0⟩ hsz,
+      foot_storeCell f s r ar _ har⟩
+  | .Use _, h => simp [vrefRvOk] at h
+  | .Binary .., h | .Unary .., h | .Aggregate .., h | .Len _, h
+  | .Discriminant _, h | .ClosureIs .., h | .Concat _, h | .Iter _, h => simp [vrefRvOk] at h
 
 end Weft.Safety

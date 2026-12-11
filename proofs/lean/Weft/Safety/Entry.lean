@@ -436,14 +436,14 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (f : Frame) (
     have := hP2.newk a hge
     exact this
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl _ _
+  · intro l hl _ _ _
     obtain ⟨hne, hc⟩ := entryInit_has cb l hl
     obtain ⟨a, ha⟩ := hhas l hc
     obtain ⟨-, v, hv, -, hq⟩ := hcell l a ha
     rcases hq with hq | ⟨k, hk, hvk⟩ | ⟨k, -, -, hk, -⟩
     · exact absurd hq hne
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
-    · rename_i hn _; rw [hn] at hk; cases hk
+    · rename_i hn _ _; rw [hn] at hk; cases hk
   · -- A reference parameter points to a cell of a frame below the new frame.
     intro l hl hr
     obtain ⟨hne, hc⟩ := entryInit_has cb l hl
@@ -586,7 +586,7 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
-      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk)
+      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk)
       unfold Safe
       rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
       exact pres_store _ ha (hm y (by simp [Operand.moved])) (lt_of_getElem? hv)

@@ -447,7 +447,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hdg] at hd''; cases hd''
   rw [hdbg] at hdb'; cases hdb'
   rw [he.body] at hb; cases hb
-  obtain ⟨a, v, k, ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb) (vecOf_of_kind hkcb)
+  obtain ⟨a, v, k, ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb) (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   cases hnn
   have hfragg := (frag_unique hP g.body bdg hBg hbg).1

@@ -33,17 +33,30 @@ def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   | none => none
 
 /-- The element shape `e` of the target of local `l`, if `l` is of type `&Vec<T>` and
-`T` has the flat value shape `e` (a receiver of `Vec.push` and `Vec.len`, M6 part 4). -/
+`T` has the flat value shape `e` of depth below `flatDepth` (a receiver of `Vec.push` and `Vec.len`, M6 part 4). -/
 def vrefOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
     match STy.unfold tys 64 (.mk d.ty []) with
     | some (.Ref t, env) =>
       match vtyOf tys 16 (.mk t env) with
-      | some (.vec e) => if e.flat then some e else none
+      | some (.vec e) => if e.flat ∧ e.depth < flatDepth then some e else none
       | _ => none
     | _ => none
   | none => none
+
+theorem vrefOf_depth {tys : Tys} {bd : Body} {l : LocalId} {e : VTy}
+    (h : vrefOf tys bd l = some e) : e.flat ∧ e.depth < flatDepth := by
+  unfold vrefOf at h
+  split at h
+  · split at h
+    · split at h
+      · split at h
+        · rename_i hc; cases h; exact hc
+        · cases h
+      · cases h
+    · cases h
+  · cases h
 
 /-- A receiver local has no value shape. -/
 theorem kindOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
