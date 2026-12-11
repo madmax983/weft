@@ -31,7 +31,7 @@
 //!
 //! `proofs/link` includes this file (`proofs/link/src/w0301_link.rs`). On the
 //! facts of a B1 CFG, it proves that `invalidated_at` here is the
-//! `invalidated_at` of the L2 link. `proofs/verify-all.sh` runs the link.
+//! `invalidated_at` of the L2 link. `cargo xtask verify` runs the link.
 
 // The Verus code passes `&Vec` and `&mut Vec` rows (the specs use their
 // views), compares lengths in the form that the specs use, and ends some

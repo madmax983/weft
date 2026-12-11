@@ -35,7 +35,7 @@
 //! the B1 CFG of the mirror (`thm_held_slot_trace`). So the theorems of the
 //! mirror hold for the runs that read the cells.
 //!
-//! `proofs/link` includes this file. `proofs/verify-all.sh` verifies it.
+//! `proofs/link` includes this file. `cargo xtask verify` verifies it.
 
 use crate::dataflow::propagate;
 use crate::ir_embed::{EmbedBody, EmbedInstr};

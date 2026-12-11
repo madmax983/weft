@@ -181,9 +181,9 @@ The interpreter runs the IR (`crates/weft-interp/src/compile_ir.rs`, ADR 0010).
 | Each check of places, modes, effects and tasks is a rule of the spec | `spec/weft.dl` | `the_spec_has_the_sinks_and_inputs_of_the_bridge`, `the_rules_of_the_codes_are_the_sinks_of_the_spec` | none | partial: the forms of W0204 with a root that ends, W0313, W0314, W0315, W0502 for a place of plain data, W0504 and W0701 stay in sema, with the reasons in ADR 0002 |
 | Each spec rule fires for a corpus body | `spec/weft.dl` | `corpus_exercises_every_rule` | none | yes |
 | The exec core computes the spec functions | `crates/weft-verified` | its unit tests | Verus, 67 verified | yes |
-| The exec core agrees with the models | `proofs/link` | `proofs/link/check-copies.sh` | Verus, 235 verified (B6) | gaps in `proofs/link/README.md` |
-| Group borrowing is sound in its model | `proofs/borrowing` | `proofs/borrowing/mutations/run.sh` | B1 to B5, 169 verified | the model gaps in its README |
-| Algebraic effects are sound in their model | `proofs/effects` | `proofs/effects/mutations/run.sh` | E1 to E5, 122 verified | the model gaps in its README |
+| The exec core agrees with the models | `proofs/link` | `cargo xtask check-copies` | Verus, 235 verified (B6) | gaps in `proofs/link/README.md` |
+| Group borrowing is sound in its model | `proofs/borrowing` | `cargo xtask verus-mutations borrowing` | B1 to B5, 169 verified | the model gaps in its README |
+| Algebraic effects are sound in their model | `proofs/effects` | `cargo xtask verus-mutations effects` | E1 to E5, 122 verified | the model gaps in its README |
 | A documented mutation test for each theorem | `proofs/*/mutations/` | the three `run.sh` scripts | none | yes (round 2, FD15) |
 
 ## Round 2 changes

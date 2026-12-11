@@ -147,10 +147,13 @@ logger/format.wf pub fn line(msg: String) -> String { "[info] {msg}" }
 ## Development
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-proofs/verify-all.sh          # needs `verus` on PATH; fails if a proof crate is missing
+cargo xtask fmt
+cargo xtask clippy
+cargo xtask test
+cargo xtask verify            # needs `verus` on PATH; fails if a proof crate is missing
 ```
+
+Each CI step is a task of `cargo xtask` (see `xtask/README.md`). `cargo xtask ci rust`
+runs all steps of the job `rust`.
 
 License: Apache-2.0.

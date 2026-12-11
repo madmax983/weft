@@ -26,18 +26,19 @@ Weft Phase 1: a checker for places, modes and effects, specified in Datalog
      `crates/weft-sema/src/analysis/`) and a `RELS` row in `factgen/rels.rs`;
   10. the Lean copy of the spec: run `cargo run -p weft-check --bin spec2lean` (it
      writes `proofs/lean/Weft/Spec/Gen.lean`; the test `spec_lean` fails if the file is
-     not up to date), then `proofs/lean/tools/spec-agree.sh` (Track M, ADR 0018).
+     not up to date), then `cargo xtask spec-agree` (Track M, ADR 0018).
   The agreement tests must pass.
 - Facts: `crates/weft-facts`. Fact generation (the `ir` pipeline): the type pass
   `crates/weft-sema/src/thir/typeck/`, the IR builder `crates/weft-sema/src/irbuild/`,
   the analysis `crates/weft-sema/src/analysis/` and the fact generator
   `crates/weft-sema/src/factgen/` (ADR 0012, `docs/ir.md`).
 - Verified code (`crates/weft-verified`) must verify: no `assume`, `admit`,
-  `external_body`. Run `proofs/verify-all.sh` (it also runs `proofs/link`, which includes
+  `external_body`. Run `cargo xtask verify` (it also runs `proofs/link`, which includes
   the `weft-verified` sources).
 - Comments and docs: ASD-STE100 Simplified Technical English. Short sentences.
-- Before a commit: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`.
+- Before a commit: `cargo fmt --all`, `cargo xtask clippy`, `cargo xtask test`.
+- CI runs only `cargo xtask <task>` steps (`xtask/`, ADR 0019). Put new CI logic in
+  `xtask` (with tests), not in a shell script. `cargo xtask ci <job>` runs a whole job.
 - No `unwrap()` in production code. No `unsafe`.
 
 ## Useful commands
@@ -50,4 +51,5 @@ cargo run -p weft-cli -- run FILE --seed 1       # run main in the interpreter
 cargo run -p weft-cli -- test FILE               # run the test blocks
 cargo test -p weft-check --test programs         # the corpus
 cargo test -p weft-check --test agreement_random # random agreement
+cargo xtask --help                               # the CI tasks
 ```
