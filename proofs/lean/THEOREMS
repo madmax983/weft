@@ -125,3 +125,5 @@ Weft.Safety.valArg_safe
 Weft.Safety.mapM_read
 Weft.Safety.argsTypedB_sound
 Weft.Safety.refArgOf_sound
+Weft.Safety.bufs_congr
+Weft.Safety.run_dropVal_bufs

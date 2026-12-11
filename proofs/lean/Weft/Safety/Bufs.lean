@@ -1,0 +1,335 @@
+/-
+The buffers of a value (Track M, stage M6 part 4).
+
+A `Vec` value is the address of a heap buffer that holds `.list xs`. `bufs h k v`
+gives the buffers that value `v` of shape `k` owns in heap `h`: the buffer of each
+`Vec` in it, and the buffers of the elements. It is `none` if `v` does not have
+shape `k` or a buffer is missing. `run_dropVal_bufs`: `dropVal` frees these buffers
+and changes nothing else (`Freed`), if they are all different.
+-/
+import Weft.Safety.Frame
+import Weft.Safety.VTy
+
+namespace Weft.Safety
+
+open Weft.Sem Weft.IR
+
+mutual
+/-- The buffers that value `v` of shape `k` owns in heap `h`. -/
+def bufs (h : Array (Option Val)) : VTy → Val → Option (List Addr)
+  | .int, .int _ | .bool, .bool _ | .unit, .unit | .str, .str _ | .dur, .dur _ => some []
+  | .tuple ks, .tuple vs => bufsS h ks vs
+  | .strct a ks, .strct a' vs none => if a' = a then bufsS h ks vs else none
+  | .enm a kss, .enm a' j vs => if a' = a then bufsV h kss j vs else none
+  | .vec k, .vec b =>
+    match h[b]? with
+    | some (some (.list xs)) => (bufsL h k xs).map (b :: ·)
+    | _ => none
+  | _, _ => none
+  termination_by k _ => (sizeOf k, 0)
+/-- The buffers of the parts `vs` of shapes `ks`. -/
+def bufsS (h : Array (Option Val)) : List VTy → List Val → Option (List Addr)
+  | [], [] => some []
+  | k :: ks, v :: vs =>
+    match bufs h k v, bufsS h ks vs with
+    | some x, some y => some (x ++ y)
+    | _, _ => none
+  | _, _ => none
+  termination_by ks _ => (sizeOf ks, 0)
+/-- The buffers of the parts `vs` of variant `j`. -/
+def bufsV (h : Array (Option Val)) : List (List VTy) → Nat → List Val → Option (List Addr)
+  | [], _, _ => none
+  | ks :: _, 0, vs => bufsS h ks vs
+  | _ :: kss, j + 1, vs => bufsV h kss j vs
+  termination_by kss _ _ => (sizeOf kss, 0)
+/-- The buffers of the elements `xs` of shape `k`. -/
+def bufsL (h : Array (Option Val)) (k : VTy) : List Val → Option (List Addr)
+  | [] => some []
+  | x :: xs =>
+    match bufs h k x, bufsL h k xs with
+    | some a, some b => some (a ++ b)
+    | _, _ => none
+  termination_by xs => (sizeOf k, xs.length + 1)
+end
+
+/-- From `s` to `s'`, the allocations `bs` are freed and nothing else changes. -/
+def Freed (s s' : State) (bs : List Addr) : Prop :=
+  s' = { s with heap := s'.heap } ∧ s'.heap.size = s.heap.size ∧
+    ∀ x : Addr, s'.heap[x]? = if x ∈ bs then s.heap[x]?.map (fun _ => none) else s.heap[x]?
+
+theorem freed_refl (s : State) : Freed s s [] := by
+  refine ⟨rfl, rfl, fun x => ?_⟩
+  simp
+
+theorem freed_mem {s s' : State} {bs cs : List Addr} (h : Freed s s' bs)
+    (e : ∀ x, x ∈ bs ↔ x ∈ cs) : Freed s s' cs := by
+  refine ⟨h.1, h.2.1, fun x => ?_⟩
+  rw [h.2.2 x]
+  simp only [e x]
+
+theorem freed_free (s : State) (b : Addr) : Freed s (freeState s b) [b] := by
+  refine ⟨rfl, by simp [freeState], fun x => ?_⟩
+  simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds,
+    List.mem_singleton]
+  by_cases e : x = b
+  · subst e
+    by_cases hx : x < s.heap.size
+    · simp [hx]
+    · simp [hx]
+  · simp [Ne.symm e, e]
+
+theorem freed_trans {s1 s2 s3 : State} {bs cs : List Addr} (h1 : Freed s1 s2 bs)
+    (h2 : Freed s2 s3 cs) : Freed s1 s3 (bs ++ cs) := by
+  refine ⟨?_, by rw [h2.2.1, h1.2.1], fun x => ?_⟩
+  · rw [h2.1, h1.1]
+  · rw [h2.2.2 x, h1.2.2 x]
+    by_cases hb : x ∈ bs <;> by_cases hc : x ∈ cs <;> simp [hb, hc]
+    cases s1.heap[x]? <;> rfl
+
+/-- The heap of `s'` is the heap of `s` at each address of `bs`. -/
+def SameAt (h h' : Array (Option Val)) (bs : List Addr) : Prop :=
+  ∀ x ∈ bs, h'[x]? = h[x]?
+
+mutual
+theorem bufs_congr : ∀ (h h' : Array (Option Val)) (k : VTy) (v : Val) (bs : List Addr),
+    bufs h k v = some bs → SameAt h h' bs → bufs h' k v = some bs
+  | h, h', k, v, bs, hb, hs => by
+    cases k <;> cases v <;> (try (simp [bufs] at hb; done))
+    all_goals first
+      | (simp only [bufs] at hb ⊢; exact hb)
+      | skip
+    case tuple.tuple ks vs =>
+      simp only [bufs] at hb ⊢; exact bufsS_congr h h' ks vs bs hb hs
+    case strct.strct a ks a' vs l =>
+      cases l with
+      | some _ => simp [bufs] at hb
+      | none =>
+        simp only [bufs] at hb ⊢
+        split at hb
+        · rename_i e; simp only [e, ↓reduceIte]; exact bufsS_congr h h' ks vs bs hb hs
+        · cases hb
+    case enm.enm a kss a' j vs =>
+      simp only [bufs] at hb ⊢
+      split at hb
+      · rename_i e; simp only [e, ↓reduceIte]; exact bufsV_congr h h' kss j vs bs hb hs
+      · cases hb
+    case vec.vec k b =>
+      simp only [bufs] at hb ⊢
+      split at hb
+      · rename_i xs hx
+        obtain ⟨cs, hcs, rfl⟩ := Option.map_eq_some_iff.mp hb
+        have hb' : h'[b]? = some (some (.list xs)) := by
+          rw [hs b (List.mem_cons_self ..)]; exact hx
+        simp only [hb']
+        rw [bufsL_congr h h' k xs cs hcs (fun x hx => hs x (List.mem_cons_of_mem _ hx))]
+        rfl
+      · cases hb
+  termination_by _ _ k => (sizeOf k, 0)
+theorem bufsS_congr : ∀ (h h' : Array (Option Val)) (ks : List VTy) (vs : List Val)
+    (bs : List Addr), bufsS h ks vs = some bs → SameAt h h' bs → bufsS h' ks vs = some bs
+  | h, h', [], [], bs, hb, _ => by simp only [bufsS] at hb ⊢; exact hb
+  | h, h', k :: ks, v :: vs, bs, hb, hs => by
+    simp only [bufsS] at hb ⊢
+    split at hb
+    · rename_i x y hx hy
+      cases hb
+      rw [bufs_congr h h' k v x hx (fun z hz => hs z (List.mem_append_left _ hz)),
+        bufsS_congr h h' ks vs y hy (fun z hz => hs z (List.mem_append_right _ hz))]
+    · cases hb
+  | _, _, [], _ :: _, _, hb, _ | _, _, _ :: _, [], _, hb, _ => by simp [bufsS] at hb
+  termination_by _ _ ks => (sizeOf ks, 0)
+theorem bufsV_congr : ∀ (h h' : Array (Option Val)) (kss : List (List VTy)) (j : Nat)
+    (vs : List Val) (bs : List Addr), bufsV h kss j vs = some bs → SameAt h h' bs →
+    bufsV h' kss j vs = some bs
+  | _, _, [], _, _, _, hb, _ => by simp [bufsV] at hb
+  | h, h', ks :: _, 0, vs, bs, hb, hs => by
+    simp only [bufsV] at hb ⊢; exact bufsS_congr h h' ks vs bs hb hs
+  | h, h', _ :: kss, j + 1, vs, bs, hb, hs => by
+    simp only [bufsV] at hb ⊢; exact bufsV_congr h h' kss j vs bs hb hs
+  termination_by _ _ kss => (sizeOf kss, 0)
+theorem bufsL_congr : ∀ (h h' : Array (Option Val)) (k : VTy) (xs : List Val)
+    (bs : List Addr), bufsL h k xs = some bs → SameAt h h' bs → bufsL h' k xs = some bs
+  | h, h', k, [], bs, hb, _ => by simp only [bufsL] at hb ⊢; exact hb
+  | h, h', k, x :: xs, bs, hb, hs => by
+    simp only [bufsL] at hb ⊢
+    split at hb
+    · rename_i a b ha hb'
+      cases hb
+      rw [bufs_congr h h' k x a ha (fun z hz => hs z (List.mem_append_left _ hz)),
+        bufsL_congr h h' k xs b hb' (fun z hz => hs z (List.mem_append_right _ hz))]
+    · cases hb
+  termination_by _ _ k xs => (sizeOf k, xs.length + 1)
+end
+
+/-- The buffers of a list of values, each with its shape. -/
+def bufsZ (h : Array (Option Val)) : List (VTy × Val) → Option (List Addr)
+  | [] => some []
+  | (k, x) :: zs =>
+    match bufs h k x, bufsZ h zs with
+    | some a, some b => some (a ++ b)
+    | _, _ => none
+
+theorem bufsZ_of_bufsS (h : Array (Option Val)) : ∀ (ks : List VTy) (vs : List Val)
+    (bs : List Addr), bufsS h ks vs = some bs →
+    bufsZ h (ks.zip vs) = some bs ∧ (ks.zip vs).map Prod.snd = vs ∧
+      ∀ z ∈ ks.zip vs, z.1.depth ≤ depths ks
+  | [], [], bs, hb => by simp only [bufsS] at hb; cases hb; exact ⟨rfl, rfl, by simp⟩
+  | k :: ks, v :: vs, bs, hb => by
+    simp only [bufsS] at hb
+    split at hb
+    · rename_i x y hx hy
+      cases hb
+      obtain ⟨h1, h2, h3⟩ := bufsZ_of_bufsS h ks vs y hy
+      refine ⟨by simp only [List.zip_cons_cons, bufsZ, hx, h1], by simp [h2], ?_⟩
+      intro z hz
+      simp only [List.zip_cons_cons, List.mem_cons] at hz
+      rcases hz with rfl | hz
+      · simp only [depths]; exact Nat.le_max_left _ _
+      · exact Nat.le_trans (h3 z hz) (by simp only [depths]; exact Nat.le_max_right _ _)
+    · cases hb
+  | [], _ :: _, _, hb | _ :: _, [], _, hb => by simp [bufsS] at hb
+
+theorem bufsZ_of_bufsL (h : Array (Option Val)) (k : VTy) : ∀ (xs : List Val)
+    (bs : List Addr), bufsL h k xs = some bs → bufsZ h (xs.map (k, ·)) = some bs
+  | [], bs, hb => by simp only [bufsL] at hb; cases hb; rfl
+  | x :: xs, bs, hb => by
+    simp only [bufsL] at hb
+    split at hb
+    · rename_i a b ha hb'
+      cases hb
+      simp only [List.map_cons, bufsZ, ha, bufsZ_of_bufsL h k xs b hb']
+    · cases hb
+
+theorem bufsZ_of_bufsV (h : Array (Option Val)) : ∀ (kss : List (List VTy)) (j : Nat)
+    (vs : List Val) (bs : List Addr), bufsV h kss j vs = some bs →
+    ∃ ks, bufsS h ks vs = some bs ∧ depths ks ≤ depthss kss
+  | [], _, _, _, hb => by simp [bufsV] at hb
+  | ks :: _, 0, vs, bs, hb => by
+    simp only [bufsV] at hb
+    exact ⟨ks, hb, by simp only [depthss]; exact Nat.le_max_left _ _⟩
+  | _ :: kss, j + 1, vs, bs, hb => by
+    simp only [bufsV] at hb
+    obtain ⟨ks, h1, h2⟩ := bufsZ_of_bufsV h kss j vs bs hb
+    exact ⟨ks, h1, Nat.le_trans h2 (by simp only [depthss]; exact Nat.le_max_right _ _)⟩
+
+theorem bufsZ_congr (h h' : Array (Option Val)) : ∀ (zs : List (VTy × Val)) (bs : List Addr),
+    bufsZ h zs = some bs → SameAt h h' bs → bufsZ h' zs = some bs
+  | [], bs, hb, _ => hb
+  | (k, x) :: zs, bs, hb, hs => by
+    simp only [bufsZ] at hb ⊢
+    split at hb
+    · rename_i a b ha hb'
+      cases hb
+      rw [bufs_congr h h' k x a ha (fun z hz => hs z (List.mem_append_left _ hz)),
+        bufsZ_congr h h' zs b hb' (fun z hz => hs z (List.mem_append_right _ hz))]
+    · cases hb
+
+/-- A loop that frees the buffers of each value frees the buffers of the list. -/
+theorem run_forIn_freed (F : Val → M Unit) :
+    ∀ (zs : List (VTy × Val)) (s : State) (bs : List Addr), bufsZ s.heap zs = some bs →
+    bs.Nodup →
+    (∀ z ∈ zs, ∀ (s : State) (c : List Addr), bufs s.heap z.1 z.2 = some c → c.Nodup →
+      ∃ s', StateT.run (ExceptT.run (F z.2)) s = (.ok (), s') ∧ Freed s s' c) →
+    ∃ s', StateT.run (ExceptT.run (forIn (zs.map Prod.snd) () fun x _ => do
+        F x; pure (ForInStep.yield ()) : M Unit)) s = (.ok (), s') ∧ Freed s s' bs
+  | [], s, bs, hb, _, _ => by
+    simp only [bufsZ] at hb; cases hb
+    exact ⟨s, rfl, freed_refl s⟩
+  | (k, x) :: zs, s, bs, hb, hn, hF => by
+    simp only [bufsZ] at hb
+    split at hb
+    · rename_i a b ha hb'
+      cases hb
+      have hna := (List.nodup_append.mp hn).1
+      have hnb := (List.nodup_append.mp hn).2.1
+      have hdis := (List.nodup_append.mp hn).2.2
+      obtain ⟨s1, h1, hf1⟩ := hF (k, x) (List.mem_cons_self ..) s a ha hna
+      have hb1 : bufsZ s1.heap zs = some b := by
+        refine bufsZ_congr s.heap s1.heap zs b hb' fun y hy => ?_
+        rw [hf1.2.2 y]
+        have : y ∉ a := fun hya => hdis y hya y hy rfl
+        simp [this]
+      obtain ⟨s2, h2, hf2⟩ := run_forIn_freed F zs s1 b hb1 hnb
+        (fun z hz => hF z (List.mem_cons_of_mem _ hz))
+      refine ⟨s2, ?_, freed_trans hf1 hf2⟩
+      simp only [List.map_cons, List.forIn_cons, run_bind, h1, run_pure]
+      exact h2
+    · cases hb
+
+/-- `dropVal` on a value whose buffers are all different frees them and changes
+nothing else. -/
+theorem run_dropVal_bufs : ∀ (fuel : Nat) (k : VTy) (v : Val) (s : State) (bs : List Addr),
+    bufs s.heap k v = some bs → bs.Nodup → 2 * k.depth < fuel →
+    ∃ s', StateT.run (ExceptT.run (dropVal.go fuel v)) s = (.ok (), s') ∧ Freed s s' bs := by
+  intro fuel
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih0 =>
+    intro k v s bs hb hn hf
+    obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 1 := ⟨fuel - 1, by omega⟩
+    have ih := ih0 n (Nat.lt_succ_self n)
+    have parts : ∀ (ks : List VTy) (vs : List Val), bufsS s.heap ks vs = some bs →
+        2 * depths ks < n →
+        ∃ s', StateT.run (ExceptT.run (forIn vs () fun x _ => do
+          dropVal.go n x; pure (ForInStep.yield ()) : M Unit)) s = (.ok (), s') ∧
+          Freed s s' bs := by
+      intro ks vs hs hd
+      obtain ⟨hz, hm, hdz⟩ := bufsZ_of_bufsS s.heap ks vs bs hs
+      have := run_forIn_freed (dropVal.go n) (ks.zip vs) s bs hz hn
+        (fun z hz s c hc hnc => ih z.1 z.2 s c hc hnc (by have := hdz z hz; omega))
+      rw [hm] at this
+      exact this
+    cases k <;> cases v <;> (try (simp [bufs] at hb; done))
+    all_goals first
+      | (simp only [bufs, Option.some.injEq] at hb; subst hb
+         exact ⟨s, rfl, freed_refl s⟩)
+      | skip
+    case tuple.tuple ks vs =>
+      simp only [bufs] at hb
+      simp only [VTy.depth] at hf
+      simp only [dropVal.go]
+      obtain ⟨s', h1, hf1⟩ := parts ks vs hb (by omega)
+      exact ⟨s', by rw [run_bind, h1]; rfl, hf1⟩
+    case strct.strct a ks a' vs l =>
+      cases l with
+      | some _ => simp [bufs] at hb
+      | none =>
+        simp only [bufs] at hb
+        split at hb
+        · simp only [VTy.depth] at hf
+          simp only [dropVal.go]
+          obtain ⟨s', h1, hf1⟩ := parts ks vs hb (by omega)
+          exact ⟨s', by rw [run_bind, h1]; rfl, hf1⟩
+        · cases hb
+    case enm.enm a kss a' j vs =>
+      simp only [bufs] at hb
+      split at hb
+      · obtain ⟨ks, hks, hd⟩ := bufsZ_of_bufsV s.heap kss j vs bs hb
+        simp only [VTy.depth] at hf
+        simp only [dropVal.go]
+        obtain ⟨s', h1, hf1⟩ := parts ks vs hks (by omega)
+        exact ⟨s', by rw [run_bind, h1]; rfl, hf1⟩
+      · cases hb
+    case vec.vec k b =>
+      simp only [bufs] at hb
+      split at hb
+      · rename_i xs hx
+        obtain ⟨cs, hcs, rfl⟩ := Option.map_eq_some_iff.mp hb
+        simp only [VTy.depth] at hf
+        obtain ⟨g, rfl⟩ : ∃ g, n = g + 1 := ⟨n - 1, by omega⟩
+        have hnc := (List.nodup_cons.mp hn).2
+        have hbc := (List.nodup_cons.mp hn).1
+        have hz := bufsZ_of_bufsL s.heap k xs cs hcs
+        obtain ⟨s1, h1, hf1⟩ := run_forIn_freed (dropVal.go g) (xs.map (k, ·)) s cs hz hnc
+          (fun z hz s c hc hnc => by
+            obtain ⟨x, -, rfl⟩ := List.mem_map.mp hz
+            exact ih0 g (by omega) k x s c hc hnc (by omega))
+        have hmap : (xs.map (k, ·)).map Prod.snd = xs := by
+          rw [List.map_map]; exact List.map_id' xs
+        rw [hmap] at h1
+        refine ⟨freeState s1 b, ?_, freed_mem (freed_trans hf1 (freed_free s1 b)) ?_⟩
+        · simp only [dropVal.go, run_bind, run_get, hx, h1, free, run_modify]
+          rfl
+        · intro y; simp [or_comm]
+      · cases hb
+
+end Weft.Safety
