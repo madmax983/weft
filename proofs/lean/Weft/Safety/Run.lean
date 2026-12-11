@@ -423,8 +423,8 @@ theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       cb.entryCells cb.entryInit := by
   let G := entryFrame b cb henv (argCells cb [] s)
   let S := mainState b cb henv s
-  have hP := slotInv_args (s0 := s) (n := cb.locals.size) (Q := ArgQ tys cb)
-    (cb.params.toList.zip []) (fun x hx => by simp at hx) _ (slotInv_init s _ _ hks)
+  have hP := slotInv_args (F := Flat) (s0 := s) (n := cb.locals.size) (Q := ArgQ tys cb)
+    (cb.params.toList.zip []) (fun x hx => by simp at hx) _ (slotInv_init Flat s _ _ hks)
   have hsz : (argCells cb [] s).1.size = cb.locals.size := argCells_size cb [] s
   have hP2 := slotInv_step hP cb.ret .moved (by rw [argCells] at hsz; rw [hsz]; exact he.ret)
     flat_moved (Or.inl rfl)

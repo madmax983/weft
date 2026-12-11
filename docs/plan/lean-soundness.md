@@ -423,9 +423,15 @@ buffer of the target (`inv_bufStore`, `foot_bufStore`). `ProgCheck.pushB` and `l
 them in the program fragment. Mutations m6j, m6k. Step E1: a call of a body can give a
 `Vec` result to a whole `Vec` local (`RetOk`, `ProgCheck.retB`). At the `Return`, the
 callee's result cell holds `.vec b0`; its buffers go to the caller's cell, and the old
-value of that cell is dropped (`return_drop`, `stack_return`). Mutation m6l. Counts:
-328 bodies in the scalar fragment, 251 in the program fragment (48 with a call). Not
-yet: `Vec` arguments of calls, reads of elements.
+value of that cell is dropped (`return_drop`, `stack_return`). Mutation m6l. Step E2
+(`Weft/Safety/Loose.lean`): a call argument can be a move of a whole `Vec` local for a
+`Vec` parameter of the same element shape (`ArgsTyped`, `vecArg_safe`). While the
+arguments are read, no cell owns the buffers of the values so far: `Loose` says that
+they are all different, not cells, in the heap and not kept, and each read keeps this
+(`loose_moveOut`). At the entry of the callee, each new cell owns the buffers of its
+argument (`foldl_argStep_heap`, `own_extend_loose`). Mutations m6m, m6n. Counts: 333
+bodies in the scalar fragment, 256 in the program fragment (53 with a call). Not yet:
+reads of elements.
 
 ### 4.5 Keeping the two models in step
 

@@ -134,13 +134,19 @@ def vrefArgOk (tys : Tys) (bd : Body) : Operand → Bool
   | .Move ⟨r, pr⟩ => pr.isEmpty && (vrefOf tys bd r).isSome
   | _ => false
 
+/-- A move of a whole `Vec` local (a `Vec` argument of a call). -/
+def vecArgOk (tys : Tys) (bd : Body) : Operand → Bool
+  | .Move ⟨x, px⟩ => px.isEmpty && (vecOf tys bd x).isSome
+  | _ => false
+
 /-- A call of the fragment in init state `i`: a call of a function item with scalar
 arguments, whose result goes to a whole scalar local, and that returns to a block. -/
 def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Call (.Fn _ _) args dest _ (some _) _ =>
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
-      args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o)
+      args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
+        vecArgOk tys bd o)
   | _ => false
 
 /-- A terminator that leaves the frame: a `Return` or a call. -/

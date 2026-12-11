@@ -297,6 +297,12 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hat1 := hat
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
+  have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
+    rintro a ⟨w, hw, x, hx⟩
+    rw [hfr] at hw
+    rcases List.mem_cons.mp hw with rfl | hw'
+    · exact addr_lt hinv ((cellOf_code f x a).mp hx)
+    · exact chain_lt _ f.body hc w hw' x a hx
   obtain ⟨d, cb_id, cb, nn, rfl, hproj, hd', hdb, hBc, he, hty, -⟩ |
       ⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ |
       ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ :=
@@ -322,12 +328,6 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hk]; simp [TermKind.useOps, Place.useOps]
     rw [hend] at hinv
     obtain ⟨b, hbc⟩ := hinv.cell l hcl'
-    have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
-      rintro a ⟨w, hw, x, hx⟩
-      rw [hfr] at hw
-      rcases List.mem_cons.mp hw with rfl | hw'
-      · exact addr_lt hinv ((cellOf_code f x a).mp hx)
-      · exact chain_lt _ f.body hc w hw' x a hx
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd
       (new_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty l caps nn u hk d hd' hdb hi hx
         hnm e he hch hlt0 b hbc fun l a h x hx => ⟨l, a, h, hx⟩)
@@ -355,7 +355,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
       htys⟩
   refine safe_mono _ s _ _ (call_step (O := fun _ => False) env tys bd _ _ s f hat0 blk c0 i0 hblk hc0 hi0 hend fn ty
-    args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hty) ?_
+    args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hty hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
   refine ⟨?_, Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _) hft.2.2.2⟩

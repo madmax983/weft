@@ -114,7 +114,15 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
         argsTypedB tys bd cb prot (i.run o.initOps) os ls) ||
     (match refArgOf tys bd cb i prot o l with
      | some r => argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
-     | none => false)
+     | none => false) ||
+    (match o with
+     | .Move ⟨x, px⟩ =>
+       px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
+         (match vecOf tys bd x with
+          | some e => vecOf tys cb l == some e
+          | none => false) &&
+         argsTypedB tys bd cb prot (i.run o.initOps) os ls
+     | _ => false)
   | _, _, _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
@@ -125,7 +133,7 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
   | _ :: _, [], _, _, h => by simp [argsTypedB] at h
   | o :: os, l :: ls, prot, i, h => by
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
-    rcases h with ⟨⟨h1, hm⟩, h2⟩ | h
+    rcases h with (⟨⟨h1, hm⟩, h2⟩ | h) | h
     · refine Or.inl ⟨?_, ?_, argsTypedB_sound tys bd cb os ls prot _ h2⟩
       · revert h1
         generalize opKindM tys bd i o = a
@@ -138,8 +146,20 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
     · split at h
       · rename_i r hr
         obtain ⟨k, ho, hi, hp, hk, hl⟩ := refArgOf_sound hr
-        exact Or.inr ⟨r, k, ho, hi, hp, hk, hl,
-          argsTypedB_sound tys bd cb os ls _ _ h⟩
+        exact Or.inr (Or.inl ⟨r, k, ho, hi, hp, hk, hl,
+          argsTypedB_sound tys bd cb os ls _ _ h⟩)
+      · cases h
+    · split at h
+      · rename_i x px
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+        obtain ⟨⟨⟨⟨⟨hp, hx⟩, hxp⟩, hfree⟩, hv⟩, ht⟩ := h
+        have hp' : px = #[] := by simpa using hp
+        subst hp'
+        split at hv
+        · rename_i e he
+          exact Or.inr (Or.inr ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree,
+            argsTypedB_sound tys bd cb os ls _ _ ht⟩)
+        · cases hv
       · cases h
 
 /-- The check of a call of the native function `Vec.new` (M6 part 4): no arguments,

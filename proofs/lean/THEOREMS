@@ -154,3 +154,7 @@ Weft.Safety.push_step
 Weft.Safety.len_step
 Weft.Safety.return_drop
 Weft.Safety.retB_sound
+Weft.Safety.own_extend_loose
+Weft.Safety.loose_moveOut
+Weft.Safety.vecArg_safe
+Weft.Safety.foldl_argStep_heap
