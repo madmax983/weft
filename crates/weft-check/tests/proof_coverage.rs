@@ -46,8 +46,10 @@ use weft_sema::Options;
 /// (`ir_held::held_ok`) moved one body out: `element_ref_ok` of program 179,
 /// whose slot `v.push(..)` stores into (the mirror has no instruction for
 /// what a callee stores). A capture with more places where the mirror holds
-/// with the change of each place brought in 6 more.
-const BORROWING_BODIES: usize = 4810;
+/// with the change of each place brought in 6 more. Split sides as the group
+/// of the elements and inline fields as groups of their own (fine labels)
+/// brought in 19 more.
+const BORROWING_BODIES: usize = 4829;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -84,11 +86,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
 /// references moved one out (as for `BORROWING_BODIES`).
-const PROVED_BODIES: usize = 4569;
+const PROVED_BODIES: usize = 4583;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`).
-const PROVED_FUNCTIONS: usize = 2233;
+const PROVED_FUNCTIONS: usize = 2247;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -96,8 +98,9 @@ const PROVED_FUNCTIONS: usize = 2233;
 /// example W0313 or W0314: a task or a fork branch that resumes a
 /// continuation of this task stays a static error) is correctly refused,
 /// not a gap. The check of the held references (`ir_held::held_ok`) adds
-/// one body (`element_ref_ok` of program 179).
-const GAP_BODIES: usize = 148;
+/// one body (`element_ref_ok` of program 179). Fine labels moved 8 bodies
+/// out of the gap (`01_places` `tick` and `03_modes` `heal_all` among them).
+const GAP_BODIES: usize = 140;
 
 #[test]
 fn the_corpus_proof_coverage_does_not_drop_and_has_no_disagreement() {

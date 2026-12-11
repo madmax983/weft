@@ -644,6 +644,14 @@ and `accepts` hold with it. L2-glue needs only the invalidations of the facts,
 so it applies with no new theorem. In the corpus, 2830 of 3064 components and
 5183 of 5399 bodies are in the fragment.
 
+Split sides and inline fields (`docs/plan/core-ir.md` 6, "Split sides and inline
+fields as built"). For a body that is out with a change of a part above a
+reference, the glue gives a side of a split the group of the elements of its
+collection and an inline field a group of its own. The body is in only when the
+embedding check and `accepts` hold with these groups. These are groups and
+instructions that exist, so L2-IR and L2-glue apply with no new theorem. In the
+corpus, 2849 of 3064 components and 5202 of 5399 bodies are in the fragment.
+
 ## L2-glue. Translation validation of the borrowing mirror (`src/refine_link.rs`)
 
 Track P, "Glue validation as built" (`docs/plan/core-ir.md` 6). The glue
