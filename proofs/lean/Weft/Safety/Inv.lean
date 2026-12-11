@@ -10,33 +10,51 @@ the shape of its target (`RefAt`). The theorems below show that the statements o
 the fragment keep it.
 -/
 import Weft.Safety.Targets
+import Weft.Safety.Own
+import Weft.Safety.Drop
 import Weft.IR.Init
 
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- The cell of local `l` of a stack frame, if it is a code frame. -/
-def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
-  | .code f, l => f.cells[l]?.join
-  | _, _ => none
+variable {O : Addr → Prop}
 
-theorem cellOf_code (f : Frame) (l : LocalId) (a : Addr) :
-    (SFrame.code f).cellOf l = some a ↔ f.cells[l]? = some (some a) := by
-  simp only [SFrame.cellOf]
-  cases f.cells[l]? with
-  | none => simp
-  | some x => cases x <;> simp
+mutual
+/-- A shape whose values have this shape only: scalars, tuples and structs of them
+(no enum: an enum shape does not fix its variant list). -/
+def VTy.uniq : VTy → Bool
+  | .int | .bool | .unit | .str | .dur => true
+  | .tuple ks | .strct _ ks => uniqs ks
+  | .enm _ _ | .vec _ => false
+def uniqs : List VTy → Bool
+  | [] => true
+  | k :: ks => k.uniq && uniqs ks
+end
 
-/-- Reference local `r` holds `v`: a reference to a cell `b` that holds a value of
-shape `k`, the target shape of `r`. Cell `b` is the cell of a target `x` of `r` in
-frame `f`, where `x` has shape `k`; or it is not a cell of `f` but a cell of a frame
-below `f` (the target of a reference argument). -/
+/-- The shape of the part at path `ps` (field indexes) of a value of shape `k`: field
+steps into tuples and structs only (M6 part 5). -/
+def pathKind : VTy → List Nat → Option VTy
+  | k, [] => some k
+  | .tuple ks, j :: ps | .strct _ ks, j :: ps =>
+    match ks[j]? with
+    | some k => pathKind k ps
+    | none => none
+  | _, _ :: _ => none
+
+/-- Reference local `r` holds `v`: a reference `⟨b, ps⟩` to the part at path `ps` of
+the value of cell `b`. The value has a root shape `k0`, and the part has shape `k`,
+the target shape of `r` (`pathKind`). The path is empty, or the root shape is unique
+and flat (a write through the reference keeps the shape of the root, `Keeps`).
+Cell `b` is the cell of a target `x` of `r` in frame `f`, where `x` has shape `k0`; or
+it is not a cell of `f` but a cell of a frame below `f` (the target of a reference
+argument). -/
 def RefAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v : Val) : Prop :=
-  ∃ (k : VTy) (b : Addr) (w : Val), refKindOf tys bd r = some k ∧ v = .ref ⟨b, []⟩ ∧
-    s.heap[b]? = some (some w) ∧ ValOk k w ∧
+  ∃ (k : VTy) (b : Addr) (ps : List Nat) (w : Val) (k0 : VTy), refKindOf tys bd r = some k ∧
+    v = .ref ⟨b, ps⟩ ∧ s.heap[b]? = some (some w) ∧ ValOk k0 w ∧ pathKind k0 ps = some k ∧
+    (ps = [] ∨ (k0.uniq = true ∧ k0.flat)) ∧
     ((∃ x : LocalId, x ∈ (targets tys bd).getD r [] ∧ f.cells[x]? = some (some b) ∧
-        kindOf tys bd x = some k) ∨
+        kindOf tys bd x = some k0) ∨
       ((∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
         ∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b))
 
@@ -45,15 +63,48 @@ theorem refAt_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {r : Lo
     (h : RefAt tys bd s f r v) : RefAt tys bd s' g r v := by
   unfold RefAt; rw [hh, hc, htl]; exact h
 
+/-- Value `v` of receiver local `r` (type `&Vec<T>`, `vrefOf`) is good: a reference to
+the cell `b` of a target `x` of `r`, where `x` is a `Vec` local of the same element
+shape. Either `x` has no cell now (a `Dead x` came after the reference was made), or
+`b` is the cell of `x` in frame `f` and holds a `Vec` when `x` has a value in init
+state `i` (M6 part 4). -/
+def VRefAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) (r : LocalId) (v : Val) :
+    Prop :=
+  ∃ (e : VTy) (x : LocalId) (b : Addr), vrefOf tys bd r = some e ∧
+    x ∈ (targets tys bd).getD r [] ∧ vecOf tys bd x = some e ∧ v = .ref ⟨b, []⟩ ∧
+    (f.cells[x]? = some none ∨ (f.cells[x]? = some (some b) ∧
+      (i.has x = true → ∃ a, s.heap[b]? = some (some (.vec a)))))
+
+/-- `VRefAt` holds for an init state with fewer values. -/
+theorem VRefAt.mono {tys : Tys} {bd : Body} {s : State} {f : Frame} {i i' : Cells} {r : LocalId}
+    {v : Val} (h : VRefAt tys bd s f i r v) (hi : ∀ y, i'.has y = true → i.has y = true) :
+    VRefAt tys bd s f i' r v := by
+  obtain ⟨e, x, b, hre, hxt, hxe, hv, hc | ⟨hc, hb⟩⟩ := h
+  · exact ⟨e, x, b, hre, hxt, hxe, hv, .inl hc⟩
+  · exact ⟨e, x, b, hre, hxt, hxe, hv, .inr ⟨hc, fun hx => hb (hi x hx)⟩⟩
+
+/-- A value that the cell of local `l` can hold: data, or the `Vec` of a `Vec` local
+(M6 part 4). -/
+def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
+  Flat v ∨ ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b)
+
+/-- A cell value of a local that is not a `Vec` is data. -/
+theorem CellVal.flat {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
+    (h : CellVal tys bd l v) (hn : vecOf tys bd l = none) : Flat v := by
+  rcases h with h | ⟨h, _⟩
+  · exact h
+  · rw [hn] at h; cases h
+
 /-- The frame invariant. -/
 structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) : Prop where
   top : TopIs s f
   noEnv : f.copyEnvs = [] ∧ f.views = []
   live : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
-    s.kept.getD a false = false ∧ ∃ v, s.heap[a]? = some (some v) ∧ Flat v
+    s.kept.getD a false = false ∧ ∃ v, s.heap[a]? = some (some v) ∧ CellVal tys bd l v
   distinct : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) → f.cells[l₂]? = some (some a) → l₁ = l₂
   cell : ∀ l : LocalId, c.has l = true → ∃ a : Addr, f.cells[l]? = some (some a)
-  init : ∀ l : LocalId, i.has l = true → refKindOf tys bd l = none →
+  init : ∀ l : LocalId, i.has l = true → refKindOf tys bd l = none → vecOf tys bd l = none →
+    vrefOf tys bd l = none →
     ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
     s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
   /-- Each reference local with a value holds a good reference (`RefAt`). -/
@@ -65,13 +116,29 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
   /-- The frame, the cell state and the init state have a slot for each local. -/
   fsz : f.cells.size = i.size
   csz : c.size = i.size
+  /-- The buffers of the cells of all frames (M6 part 4). -/
+  own : OwnInv s
+  /-- Each `Vec` local with a value holds a `Vec` (M6 part 4). -/
+  vecs : ∀ l : LocalId, i.has l = true → (vecOf tys bd l).isSome = true →
+    ∃ (a b : Addr), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.vec b))
+  /-- Each receiver local with a value holds a good reference (`VRefAt`, M6 part 4). -/
+  vrefs : ∀ r : LocalId, i.has r = true → (vrefOf tys bd r).isSome = true →
+    ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
+      VRefAt tys bd s f i r v
 
 /-- Each local with a value has a cell with a value. -/
 theorem FrameInv.val {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (hl : i.has l = true) :
     ∃ (a : Addr) (v : Val), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some v) := by
   cases hr : refKindOf tys bd l with
-  | none => obtain ⟨a, v, -, ha, hv, -, -⟩ := h.init l hl hr; exact ⟨a, v, ha, hv⟩
+  | none =>
+    cases hvn : vecOf tys bd l with
+    | none =>
+      cases hvr : vrefOf tys bd l with
+      | none => obtain ⟨a, v, -, ha, hv, -, -⟩ := h.init l hl hr hvn hvr; exact ⟨a, v, ha, hv⟩
+      | some _ =>
+        obtain ⟨a, v, ha, hv, -⟩ := h.vrefs l hl (by simp [hvr]); exact ⟨a, v, ha, hv⟩
+    | some _ => obtain ⟨a, b, ha, hv⟩ := h.vecs l hl (by simp [hvn]); exact ⟨a, _, ha, hv⟩
   | some _ => obtain ⟨a, v, ha, hv, -⟩ := h.refs l hl (by simp [hr]); exact ⟨a, v, ha, hv⟩
 
 theorem plain_of_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -93,18 +160,6 @@ theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = som
   rcases Nat.lt_or_ge a xs.size with h' | h'
   · exact h'
   · rw [Array.getElem?_eq_none h'] at h; cases h
-
-mutual
-/-- A shape whose values have this shape only: scalars, tuples and structs of them
-(no enum: an enum shape does not fix its variant list). -/
-def VTy.uniq : VTy → Bool
-  | .int | .bool | .unit | .str | .dur => true
-  | .tuple ks | .strct _ ks => uniqs ks
-  | .enm _ _ => false
-def uniqs : List VTy → Bool
-  | [] => true
-  | k :: ks => k.uniq && uniqs ks
-end
 
 mutual
 theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk k w →
@@ -139,7 +194,7 @@ theorem valOk_uniq_unique : ∀ (k k' : VTy) (w : Val), k.uniq = true → ValOk 
         rw [this, ← hb, ha]
       | _ => exact h'.elim
     | _ => exact h.elim
-  | .enm _ _, _, _, hu, _, _ => by simp [VTy.uniq] at hu
+  | .enm _ _, _, _, hu, _, _ | .vec _, _, _, hu, _, _ => by simp [VTy.uniq] at hu
 theorem valOks_uniq_unique : ∀ (ks ks' : List VTy) (vs : List Val), uniqs ks = true →
     ValOks ks vs → ValOks ks' vs → ks' = ks
   | [], ks', vs, _, h, h' => by
@@ -238,7 +293,7 @@ theorem valOk_set : ∀ (p : List Nat) (k0 : VTy) (w x v : Val) (kf : VTy), k0.u
         refine ⟨.strct a' (vs.set j y') l, ?_, hl, ha, valOks_set ks vs j ky y' hvs hky hyk'⟩
         simp [Val.set?, Val.part?, Val.setPart?, hj, hyj, hy']
       | _ => exact hw.elim
-    | enm _ _ => simp [VTy.uniq] at hu
+    | enm _ _ | vec _ => simp [VTy.uniq] at hu
     | int => obtain ⟨_, rfl⟩ := valOk_int.mp hw; simp [Val.get?, Val.part?] at hx
     | bool => obtain ⟨_, rfl⟩ := valOk_bool.mp hw; simp [Val.get?, Val.part?] at hx
     | unit => rw [valOk_unit.mp hw] at hx; simp [Val.get?, Val.part?] at hx
@@ -272,7 +327,7 @@ theorem data_get : ∀ (p : List Nat) (n : Nat) (v x : Val), Data n v → v.get?
 flat shape (a write through a reference). -/
 def Keeps (s s' : State) (b : Addr) : Prop :=
   s'.heap[b]? = s.heap[b]? ∨
-    ∃ (k : VTy) (w w' : Val), (k.uniq = true ∧ k.depth ≤ flatDepth) ∧
+    ∃ (k : VTy) (w w' : Val), (k.uniq = true ∧ k.flat) ∧
       s.heap[b]? = some (some w) ∧ s'.heap[b]? = some (some w') ∧ ValOk k w ∧ ValOk k w'
 
 theorem keeps_refl (s : State) (b : Addr) : Keeps s s b := Or.inl rfl
@@ -299,6 +354,23 @@ theorem keeps_flat {s s' : State} {b : Addr} {w : Val} (h : Keeps s s' b)
   · exact ⟨w, by rw [h]; exact hw, hf⟩
   · exact ⟨w1, h1, flat_of_valOk hk1 hs.2⟩
 
+/-- A cell that keeps its value or its shape keeps a cell value. -/
+theorem keeps_cellVal {tys : Tys} {bd : Body} {l : LocalId} {s s' : State} {b : Addr} {w : Val}
+    (h : Keeps s s' b) (hw : s.heap[b]? = some (some w)) (hf : CellVal tys bd l w) :
+    ∃ w', s'.heap[b]? = some (some w') ∧ CellVal tys bd l w' := by
+  rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
+  · exact ⟨w, by rw [h]; exact hw, hf⟩
+  · exact ⟨w1, h1, .inl (flat_of_valOk hk1 hs.2)⟩
+
+/-- A cell that keeps its value or its shape keeps a `Vec` value: a `Vec` has no
+flat shape. -/
+theorem keeps_vec {s s' : State} {b x : Addr} (h : Keeps s s' b)
+    (hw : s.heap[b]? = some (some (.vec x))) : s'.heap[b]? = some (some (.vec x)) := by
+  rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
+  · rw [h]; exact hw
+  · rw [hw] at h0; cases h0
+    exact absurd (flat_of_valOk hk0 hs.2) (by simp [Flat, Data, flatDepth])
+
 /-- A cell with a reference value keeps its value. -/
 theorem keeps_ref {s s' : State} {b : Addr} {p : Ptr} (h : Keeps s s' b)
     (hw : s.heap[b]? = some (some (.ref p))) : s'.heap[b]? = s.heap[b]? := by
@@ -324,24 +396,102 @@ theorem keeps_trans {s s1 s2 : State} {b : Addr} (h1 : Keeps s s1 b) (h2 : Keeps
 frame, and that keeps a value of the shape of the local in each cell of a target. -/
 theorem refAt_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {r : LocalId} {v : Val}
     (h : RefAt tys bd s f r v) (htl : s'.frames.tail = s.frames.tail)
-    (hout : ∀ b : Addr, v = .ref ⟨b, []⟩ → b < s.heap.size →
+    (hout : ∀ b : Addr, (∃ ps, v = .ref ⟨b, ps⟩) → b < s.heap.size →
       (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
       (∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) → Keeps s s' b)
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy) (w : Val),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → s.heap[a]? = some (some w) →
       ValOk k w → ∃ w', s'.heap[a]? = some (some w') ∧ ValOk k w') :
     RefAt tys bd s' f r v := by
-  obtain ⟨k, b, w, hk, hv, hw, hwk, hx | hx⟩ := h
+  obtain ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ := h
   · obtain ⟨x, hxt, hxb, hxk⟩ := hx
-    obtain ⟨w', hw', hwk'⟩ := hin x hxt b k w hxb hxk hw hwk
-    exact ⟨k, b, w', hk, hv, hw', hwk', Or.inl ⟨x, hxt, hxb, hxk⟩⟩
-  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b hv (lt_of_getElem? hw) hx.1 hx.2) hw hwk
-    exact ⟨k, b, w', hk, hv, hw', hwk', Or.inr (by rw [htl]; exact hx)⟩
+    obtain ⟨w', hw', hwk'⟩ := hin x hxt b k0 w hxb hxk hw hwk
+    exact ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu, Or.inl ⟨x, hxt, hxb, hxk⟩⟩
+  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b ⟨ps, hv⟩ (lt_of_getElem? hw) hx.1 hx.2) hw hwk
+    exact ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu, Or.inr (by rw [htl]; exact hx)⟩
 
 theorem heap_storeCell (s : State) (a b : Addr) (x : Val) (ha : a < s.heap.size) :
     (storeCell s a x).heap[b]? = if a = b then some (some x) else s.heap[b]? := by
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, ha,
     ↓reduceIte]
+
+/-- A store to the cell of a local that is not a `Vec` keeps the `Vec` locals. -/
+theorem vecs_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' : Cells}
+    {l : LocalId} {a : Addr} {r : Val}
+    (hinv : FrameInv tys bd s f c i) (ha : f.cells[l]? = some (some a)) (hasz : a < s.heap.size)
+    (hvn : vecOf tys bd l = none ∨ i'.has l = false)
+    (hi : ∀ l' : LocalId, i'.has l' = true → l' ≠ l → i.has l' = true) :
+    ∀ l' : LocalId, i'.has l' = true → (vecOf tys bd l').isSome = true →
+      ∃ (a' b : Addr), f.cells[l']? = some (some a') ∧
+        (storeCell s a r).heap[a']? = some (some (.vec b)) := by
+  intro l' hl' hv'
+  have hne : l' ≠ l := fun e => by
+    subst e
+    rcases hvn with hvn | hvn
+    · rw [hvn] at hv'; cases hv'
+    · rw [hvn] at hl'; cases hl'
+  obtain ⟨a', b, ha', hb⟩ := hinv.vecs l' (hi l' hl' hne) hv'
+  refine ⟨a', b, ha', ?_⟩
+  rw [heap_storeCell s a a' r hasz]
+  have : a ≠ a' := fun e => hne (hinv.distinct l' l a' ha' (by rw [← e]; exact ha))
+  simp only [this, ↓reduceIte]; exact hb
+
+/-- The receivers keep their references when each cell of the frame keeps its value or
+its shape (`Keeps`), and the init state has fewer values. The frame `g` has the
+cells of `f`. -/
+theorem vrefs_keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i i' : Cells}
+    (hinv : FrameInv tys bd s f c i) (hg : g.cells = f.cells)
+    (hi : ∀ y : LocalId, i'.has y = true → i.has y = true)
+    (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → Keeps s s' a) :
+    ∀ r : LocalId, i'.has r = true → (vrefOf tys bd r).isSome = true →
+      ∃ (a : Addr) (v : Val), g.cells[r]? = some (some a) ∧ s'.heap[a]? = some (some v) ∧
+        VRefAt tys bd s' g i' r v := by
+  intro r hr hv
+  obtain ⟨ar, v, har, hv', e, x, b, hre, hxt, hxe, rfl, hx⟩ := hinv.vrefs r (hi r hr) hv
+  refine ⟨ar, _, by rw [hg]; exact har, by rw [keeps_ref (hh r ar har) hv']; exact hv',
+    e, x, b, hre, hxt, hxe, rfl, ?_⟩
+  rw [hg]
+  rcases hx with hc | ⟨hc, hb⟩
+  · exact .inl hc
+  · exact .inr ⟨hc, fun hxi => by
+      obtain ⟨a, ha⟩ := hb (hi x hxi); exact ⟨a, keeps_vec (hh x b hc) ha⟩⟩
+
+/-- The receivers keep their references after a store to the cell of local `l`, when
+`l` is not a receiver with a value after the store, and a store to a target of a
+receiver with a value stores a `Vec` when the target has a value after it. -/
+theorem vrefs_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' : Cells}
+    {l : LocalId} {a : Addr} {rv : Val}
+    (hinv : FrameInv tys bd s f c i) (ha : f.cells[l]? = some (some a)) (hasz : a < s.heap.size)
+    (hl : vrefOf tys bd l = none ∨ i'.has l = false)
+    (hi : ∀ r : LocalId, i'.has r = true → r ≠ l → i.has r = true)
+    (hx : ∀ r : LocalId, i'.has r = true → (vrefOf tys bd r).isSome = true →
+      l ∈ (targets tys bd).getD r [] → (vecOf tys bd l).isSome = true → i'.has l = true →
+        ∃ a', rv = .vec a') :
+    ∀ r : LocalId, i'.has r = true → (vrefOf tys bd r).isSome = true →
+      ∃ (a' : Addr) (v : Val), f.cells[r]? = some (some a') ∧
+        (storeCell s a rv).heap[a']? = some (some v) ∧ VRefAt tys bd (storeCell s a rv) f i' r v := by
+  intro r hr hv
+  have hne : r ≠ l := fun e => by
+    subst e
+    rcases hl with hl | hl
+    · rw [hl] at hv; cases hv
+    · rw [hl] at hr; cases hr
+  obtain ⟨ar, v, har, hv', e, x, b, hre, hxt, hxe, rfl, hxc⟩ := hinv.vrefs r (hi r hr hne) hv
+  have har' : a ≠ ar := fun h => hne (hinv.distinct r l ar har (h ▸ ha))
+  refine ⟨ar, .ref ⟨b, []⟩, har, by rw [heap_storeCell s a ar rv hasz]; simp [har', hv'],
+    e, x, b, hre, hxt, hxe, rfl, ?_⟩
+  rcases hxc with hc | ⟨hc, hb⟩
+  · exact .inl hc
+  · refine .inr ⟨hc, fun hxi => ?_⟩
+    by_cases hab : a = b
+    · subst hab
+      have hxl : x = l := hinv.distinct x l a hc ha
+      subst hxl
+      obtain ⟨a', rfl⟩ := hx r hr hv hxt (by simp [hxe]) hxi
+      exact ⟨a', by rw [heap_storeCell s a a _ hasz]; simp⟩
+    · have hxl : x ≠ l := fun e' => hab (by subst e'; rw [ha] at hc; cases hc; rfl)
+      obtain ⟨a0, hb0⟩ := hb (hi x hxi hxl)
+      exact ⟨a0, by rw [heap_storeCell s a b rv hasz]; simp [hab, hb0]⟩
 
 theorem has_setOps (u : Cells) (l j : LocalId) (hl : l < u.size) :
     (u.run (setOps l)).has j = if l = j then true else u.has j := by
@@ -390,19 +540,19 @@ theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : L
     (htg : ∀ x ∈ (targets tys bd).getD r [], f'.cells[x]? = f.cells[x]?)
     (hnew : ∀ (x : LocalId) (b : Addr), f'.cells[x]? = some (some b) →
       f.cells[x]? = some (some b) ∨ s.heap.size ≤ b)
-    (hout : ∀ b : Addr, v = .ref ⟨b, []⟩ → b < s.heap.size →
+    (hout : ∀ b : Addr, (∃ ps, v = .ref ⟨b, ps⟩) → b < s.heap.size →
       (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
       (∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) → Keeps s s' b)
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → Keeps s s' a) :
     RefAt tys bd s' f' r v := by
-  obtain ⟨k, b, w, hk, hv, hw, hwk, hx | hx⟩ := h
+  obtain ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ := h
   · obtain ⟨x, hxt, hxb, hxk⟩ := hx
-    obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hin x hxt b k hxb hxk) hw hwk
-    exact ⟨k, b, w', hk, hv, hw', hwk',
+    obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hin x hxt b k0 hxb hxk) hw hwk
+    exact ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu,
       Or.inl ⟨x, hxt, by rw [htg x hxt]; exact hxb, hxk⟩⟩
-  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b hv (lt_of_getElem? hw) hx.1 hx.2) hw hwk
-    refine ⟨k, b, w', hk, hv, hw', hwk', Or.inr ⟨?_, by rw [htl]; exact hx.2⟩⟩
+  · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b ⟨ps, hv⟩ (lt_of_getElem? hw) hx.1 hx.2) hw hwk
+    refine ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu, Or.inr ⟨?_, by rw [htl]; exact hx.2⟩⟩
     intro x hxb
     rcases hnew x b hxb with h1 | h1
     · exact hx.1 x h1
@@ -450,7 +600,7 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   obtain ⟨a, ha⟩ := hinv.cell l hcl
   obtain ⟨hkept, old, ho, hflat⟩ := hinv.live l a ha
   have h := execStmt_assign_flat env bd s f l rv a old (ValOk k) hinv.top
-    (plain_of_inv hinv ha) ho hflat hrv
+    (plain_of_inv hinv ha) ho (hflat.flat (vecOf_of_kind hk)) hrv
   refine safe_mono _ s _ _ h ?_
   rintro _ _ ⟨r, hr, rfl⟩
   have hasz : a < s.heap.size := lt_of_getElem? ho
@@ -460,22 +610,28 @@ theorem assign_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   rw [hops, Cells.run, List.foldl_append, hr2, ← Cells.run]
   refine ⟨topIs_storeCell s f a r hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_, ?_,
     by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
-    by rw [size_run]; exact hinv.csz⟩
+    by rw [size_run]; exact hinv.csz,
+    own_store_flat hinv.own (isCell_top hinv.top ha) hasz (flat_of_valOk hr (kindOf_depth hk)),
+    vecs_storeCell hinv ha hasz (.inl (vecOf_of_kind hk)) (fun l' hl' hne => by
+      rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
+    vrefs_storeCell hinv ha hasz (.inl (vrefOf_of_kind hk)) (fun l' hl' hne => by
+      rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
+      fun _ _ _ _ hv => by rw [vecOf_of_kind hk] at hv; cases hv⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' r hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨r, by simp, flat_of_valOk hr (kindOf_depth hk)⟩
+    · subst he; exact ⟨r, by simp, .inl (flat_of_valOk hr (kindOf_depth hk))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn
+  · intro l' hl' hn hvn hvr
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he
       refine ⟨a, r, k, ha, ?_, hk, hr⟩
       simp [heap_storeCell s a a r hasz]
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl' hn
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl' hn hvn hvr
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
@@ -500,16 +656,6 @@ theorem cells_set (xs : Array (Option Addr)) (l j : LocalId) (x : Option Addr)
     (hl : l < xs.size) :
     (xs.set! l x)[j]? = if l = j then some x else xs[j]? := by
   simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hl, ↓reduceIte]
-
-theorem getD_push_false (xs : Array Bool) (n : Nat) :
-    (xs.push false).getD n false = xs.getD n false := by
-  simp only [Array.getD]
-  by_cases h : n < xs.size
-  · simp [h, Nat.lt_succ_of_lt h, Array.getElem_push_lt h]
-  · by_cases h2 : n = xs.size
-    · subst h2; simp
-    · have : ¬ n < xs.size + 1 := by omega
-      simp [h, this]
 
 theorem has_kill (u : Cells) (l j : LocalId) (hl : l < u.size) :
     (u.run [.kill l]).has j = if l = j then false else u.has j := by
@@ -539,7 +685,7 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     fun j b hb => addr_lt hinv hb
   refine ⟨f.cells.set! l (some s.heap.size), ?_⟩
   refine ⟨topIs_withTop _ f _ (topIs_alloc s f _ hinv.top), hinv.noEnv, ?_, ?_, ?_, ?_, ?_, ?_,
-    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_live hinv.own hinv.top, ?_, ?_⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     rw [heap_withTop, kept_withTop]
@@ -547,7 +693,7 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     by_cases he : l = l'
     · simp only [he, ↓reduceIte, Option.some.injEq] at ha'
       subst ha'
-      refine ⟨?_, .moved, by simp, flat_moved⟩
+      refine ⟨?_, .moved, by simp, Or.inl flat_moved⟩
       rw [getD_push_false]
       simp only [Array.getD]
       have := hinv.ksz
@@ -580,12 +726,12 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     · simp only [he, false_and, ↓reduceIte] at hl'
       simp only [he, ↓reduceIte]
       exact hinv.cell l' hl'
-  · intro l' hl' hn
+  · intro l' hl' hn hvn hvr
     rw [has_kill i l l' hi] at hl'
     by_cases he : l = l'
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl' hn
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl' hn hvn hvr
       refine ⟨a', v', k', ?_, ?_, hk', hvk⟩
       · rw [cells_set _ _ _ _ hl]; simp [he, ha']
       · rw [heap_withTop]; simp only [allocState]
@@ -621,11 +767,49 @@ theorem live_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         exact keeps_of_eq (hpush a' (addr_lt hinv hxa))
   · rw [heap_withTop, kept_withTop]; simp only [allocState, Array.size_push]
     have := hinv.ksz; omega
+  · intro l' hl' hv0
+    rw [has_kill i l l' hi] at hl'
+    by_cases he : l = l'
+    · simp [he] at hl'
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', b', ha', hv'⟩ := hinv.vecs l' hl' hv0
+      refine ⟨a', b', ?_, ?_⟩
+      · rw [cells_set _ _ _ _ hl]; simp [he, ha']
+      · rw [heap_withTop]; simp only [allocState]
+        rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_getElem? hv'), hv']
+  · intro r hr hv
+    rw [has_kill i l r hi] at hr
+    by_cases he : l = r
+    · simp [he] at hr
+    · simp only [he, ↓reduceIte] at hr
+      obtain ⟨ar, v, har, hv', e, x, b, hre, hxt, hxe, rfl, hxc⟩ := hinv.vrefs r hr hv
+      have hxl : l ≠ x := fun e' => not_target hfree hr (e' ▸ hxt)
+      have hpush : ∀ b' : Addr, b' < s.heap.size →
+          (withTop (allocState s .moved) { f with cells := f.cells.set! l (some s.heap.size) }).heap[b']?
+            = s.heap[b']? := by
+        intro b' hb'
+        rw [heap_withTop]; simp only [allocState]
+        rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb']
+      refine ⟨ar, .ref ⟨b, []⟩, by rw [cells_set _ _ _ _ hl]; simp [he, har],
+        by rw [hpush ar (addr_lt hinv har)]; exact hv', e, x, b, hre, hxt, hxe, rfl, ?_⟩
+      have hcx : (f.cells.set! l (some s.heap.size))[x]? = f.cells[x]? := by
+        rw [cells_set _ _ _ _ hl]; simp [hxl]
+      dsimp only
+      rw [hcx]
+      rcases hxc with hc | ⟨hc, hb⟩
+      · exact .inl hc
+      · refine .inr ⟨hc, fun hxi => ?_⟩
+        rw [has_kill i l x hi] at hxi
+        simp only [hxl, ↓reduceIte] at hxi
+        obtain ⟨a0, hb0⟩ := hb hxi
+        exact ⟨a0, by rw [hpush b (addr_lt hinv hc)]; exact hb0⟩
 
 end Weft.Safety
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
+
+variable {O : Addr → Prop}
 
 theorem heap_free (s : State) (a b : Addr) (ha : a < s.heap.size) :
     (freeState s a).heap[b]? = if a = b then some none else s.heap[b]? := by
@@ -637,7 +821,7 @@ the local has no cell and no value after it. -/
 theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
     (l : LocalId) (hinv : FrameInv tys bd s f c i) (hcl : c.has l = true)
     (hfor : bd.foreign l = false) (hc : l < c.size) (hi : l < i.size)
-    (hfree : freeOf (targets tys bd) i l = true) :
+    (hfree : freeOfR (targets tys bd) (fun r => (vrefOf tys bd r).isSome) i l = true) :
     Safe (execStmt env bd (.Dead l)) s fun _ s' =>
       ∃ cs, FrameInv tys bd s' { f with cells := cs } (c.run [.kill l]) (i.run [.kill l]) := by
   obtain ⟨a, ha⟩ := hinv.cell l hcl
@@ -645,11 +829,15 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
   have hasz : a < s.heap.size := lt_of_getElem? hv
   have hl : l < f.cells.size := lt_of_getElem? ha
   unfold Safe
-  rw [run_dead env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hf]
+  rw [run_dead_drop env bd s f l a v hinv.top (plain_of_inv hinv ha) hfor hkept hv hinv.own]
   dsimp only
-  have tp := topIs_withTop _ f { f with cells := f.cells.set! l none } (topIs_free s f a hinv.top)
+  have tp := topIs_withTop (dropState s.heap s a) f { f with cells := f.cells.set! l none }
+    (topIs_dropState s.heap s f a hinv.top)
+  -- A cell of the frame is not a buffer of the cell of `l`.
+  have hnb : ∀ (x : LocalId) (b : Addr), f.cells[x]? = some (some b) → b ∉ bufsAt s.heap a :=
+    fun x b hb hm => (hinv.own.out a b (isCell_top hinv.top ha) hm).1 (isCell_top hinv.top hb)
   refine ⟨_, tp, hinv.noEnv, ?_, ?_, ?_, ?_, ?_, ?_,
-    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz]⟩
+    by simp [size_run, hinv.fsz], by simp [size_run, hinv.csz], own_deadDrop hinv.own hinv.top ha, ?_, ?_⟩
   · intro l' a' ha'
     rw [cells_set _ _ _ _ hl] at ha'
     by_cases he : l = l'
@@ -657,8 +845,8 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     · simp only [he, ↓reduceIte] at ha'
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       obtain ⟨hk, v', hv', hf'⟩ := hinv.live l' a' ha'
-      rw [heap_withTop, kept_withTop, heap_free s a a' hasz]
-      simp only [freeState, hne, ↓reduceIte]
+      rw [heap_withTop, kept_withTop, kept_dropState,
+        heap_dropState _ _ _ _ (Ne.symm hne) (hnb l' a' ha')]
       exact ⟨hk, v', hv', hf'⟩
   · intro l₁ l₂ b h₁ h₂
     rw [cells_set _ _ _ _ hl] at h₁ h₂
@@ -675,32 +863,32 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl' ⊢
       exact hinv.cell l' hl'
-  · intro l' hl' hn
+  · intro l' hl' hn hvn hvr
     rw [has_kill i l l' hi] at hl'
     by_cases he : l = l'
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl' hn
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init l' hl' hn hvn hvr
       have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
       refine ⟨a', v', k', ?_, ?_, hk', hvk⟩
       · rw [cells_set _ _ _ _ hl]; simp [he, ha']
-      · rw [heap_withTop, heap_free s a a' hasz]; simp [hne, hv']
+      · rw [heap_withTop, heap_dropState _ _ _ _ (Ne.symm hne) (hnb l' a' ha')]; exact hv'
   · intro r hr hrk
     rw [has_kill i l r hi] at hr
     by_cases he : l = r
     · simp [he] at hr
     · simp only [he, ↓reduceIte] at hr
       obtain ⟨b, v, hb, hv, hra⟩ := hinv.refs r hr hrk
-      have hfr : ∀ b' : Addr, b' ≠ a →
-          (withTop (freeState s a) { f with cells := f.cells.set! l none }).heap[b']? =
+      have hfr : ∀ b' : Addr, b' ≠ a → b' ∉ bufsAt s.heap a →
+          (withTop (dropState s.heap s a) { f with cells := f.cells.set! l none }).heap[b']? =
             s.heap[b']? := by
-        intro b' hb'
-        rw [heap_withTop, heap_free s a b' hasz]; simp [Ne.symm hb']
+        intro b' hb' hbb
+        rw [heap_withTop, heap_dropState _ _ _ _ hb' hbb]
       have hba : b ≠ a := fun hh => he (hinv.distinct l r a ha (hh ▸ hb))
-      refine ⟨b, v, by rw [cells_set _ _ _ _ hl]; simp [he, hb], by rw [hfr b hba]; exact hv,
-        refAt_frame hra (tail_withTop' _ _) ?_ ?_ ?_ ?_⟩
+      refine ⟨b, v, by rw [cells_set _ _ _ _ hl]; simp [he, hb], by rw [hfr b hba (hnb r b hb)]; exact hv,
+        refAt_frame hra (by rw [tail_withTop', dropState_eq]) ?_ ?_ ?_ ?_⟩
       · intro x hx
-        have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
+        have hxl : l ≠ x := fun e => not_targetR hfree hr (vref_false_of_ref hrk) (e ▸ hx)
         show (f.cells.set! l none)[x]? = f.cells[x]?
         rw [cells_set _ _ _ _ hl]; simp [hxl]
       · intro x b' hxb
@@ -709,12 +897,48 @@ theorem dead_inv (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (c 
         by_cases hxl : l = x
         · simp [hxl] at hxb
         · simp only [hxl, ↓reduceIte] at hxb; exact Or.inl hxb
-      · intro b' _ _ hb' _
-        exact keeps_of_eq (hfr b' (fun e => hb' l (e ▸ ha)))
+      · intro b' _ _ hb' ⟨w, hw, x, hx⟩
+        refine keeps_of_eq (hfr b' (fun e => hb' l (e ▸ ha)) fun hm => ?_)
+        exact (hinv.own.out a b' (isCell_top hinv.top ha) hm).1
+          ⟨w, List.mem_of_mem_tail hw, x, hx⟩
       · intro x hx a' _ hxa _
-        have hxl : l ≠ x := fun e => not_target hfree hr (e ▸ hx)
-        exact keeps_of_eq (hfr a' (fun e => hxl (hinv.distinct l x a ha (e ▸ hxa))))
-  · rw [heap_withTop, kept_withTop]; simpa [freeState] using hinv.ksz
+        have hxl : l ≠ x := fun e => not_targetR hfree hr (vref_false_of_ref hrk) (e ▸ hx)
+        exact keeps_of_eq (hfr a' (fun e => hxl (hinv.distinct l x a ha (e ▸ hxa))) (hnb x a' hxa))
+  · rw [heap_withTop, kept_withTop, kept_dropState, size_dropState]; exact hinv.ksz
+  · intro l' hl' hv0
+    rw [has_kill i l l' hi] at hl'
+    by_cases he : l = l'
+    · simp [he] at hl'
+    · simp only [he, ↓reduceIte] at hl'
+      obtain ⟨a', b', ha', hv'⟩ := hinv.vecs l' hl' hv0
+      have hne : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
+      refine ⟨a', b', ?_, ?_⟩
+      · rw [cells_set _ _ _ _ hl]; simp [he, ha']
+      · rw [heap_withTop, heap_dropState _ _ _ _ (Ne.symm hne) (hnb l' a' ha')]; exact hv'
+  · intro r hr hv
+    rw [has_kill i l r hi] at hr
+    by_cases he : l = r
+    · simp [he] at hr
+    · simp only [he, ↓reduceIte] at hr
+      obtain ⟨ar, v, har, hv', e, x, b, hre, hxt, hxe, rfl, hxc⟩ := hinv.vrefs r hr hv
+      have hne : a ≠ ar := fun hh => he (hinv.distinct l r a ha (hh ▸ har))
+      refine ⟨ar, .ref ⟨b, []⟩, by rw [cells_set _ _ _ _ hl]; simp [he, har],
+        by rw [heap_withTop, heap_dropState _ _ _ _ (Ne.symm hne) (hnb r ar har)]; exact hv',
+        e, x, b, hre, hxt, hxe, rfl, ?_⟩
+      dsimp only
+      by_cases hxl : l = x
+      · subst hxl; left; rw [cells_set _ _ _ _ hl]; simp
+      · have hcx : (f.cells.set! l none)[x]? = f.cells[x]? := by
+          rw [cells_set _ _ _ _ hl]; simp [hxl]
+        rw [hcx]
+        rcases hxc with hc | ⟨hc, hb⟩
+        · exact .inl hc
+        · refine .inr ⟨hc, fun hxi => ?_⟩
+          rw [has_kill i l x hi] at hxi
+          simp only [hxl, ↓reduceIte] at hxi
+          obtain ⟨a0, hb0⟩ := hb hxi
+          have hnx : a ≠ b := fun hh => hxl (hinv.distinct l x a ha (hh ▸ hc))
+          exact ⟨a0, by rw [heap_withTop, heap_dropState _ _ _ _ (Ne.symm hnx) (hnb x b hc)]; exact hb0⟩
 
 /-- The parts of the state that the scheduler reads: the tasks, the running task,
 the run queues, the simulations, the timers, the scopes, the step count, the state of
@@ -737,29 +961,33 @@ theorem Calm.trans {s1 s2 s3 : State} (h2 : Calm s2 s3) (h1 : Calm s1 s2) : Calm
   · rw [e]; exact h1.2
   · exact Or.inr e
 
-/-- The footprint of frame `f` from `s` to `s'`. -/
-def Foot (f : Frame) (s s' : State) : Prop :=
+/-- The footprint of frame `f` from `s` to `s'`: the heap only grows, and each
+address below the old size that is not a cell of `f` and not in `O` keeps its value
+(`Keeps`) and its `kept` flag. `O` holds the buffers that the step may change (the
+buffers of the cells of `f`, M6 part 4); a step that changes no buffer has the
+footprint for each `O`. -/
+def Foot (f : Frame) (O : Addr → Prop) (s s' : State) : Prop :=
   s.heap.size ≤ s'.heap.size ∧
-  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) →
+  (∀ b : Addr, b < s.heap.size → (∀ l : LocalId, f.cells[l]? ≠ some (some b)) → ¬ O b →
     Keeps s s' b ∧ s'.kept.getD b false = s.kept.getD b false) ∧
   s'.frames.tail = s.frames.tail ∧ Calm s s'
 
-theorem foot_refl (f : Frame) (s : State) : Foot f s s :=
-  ⟨Nat.le_refl _, fun _ _ _ => ⟨keeps_refl _ _, rfl⟩, rfl, calm_same rfl rfl⟩
+theorem foot_refl (f : Frame) (s : State) : Foot f O s s :=
+  ⟨Nat.le_refl _, fun _ _ _ _ => ⟨keeps_refl _ _, rfl⟩, rfl, calm_same rfl rfl⟩
 
 theorem foot_storeCell (f : Frame) (s : State) (l : LocalId) (a : Addr) (x : Val)
-    (ha : f.cells[l]? = some (some a)) : Foot f s (storeCell s a x) := by
-  refine ⟨by simp [storeCell], fun b _ hb => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
+    (ha : f.cells[l]? = some (some a)) : Foot f O s (storeCell s a x) := by
+  refine ⟨by simp [storeCell], fun b _ hb _ => ⟨keeps_of_eq ?_, rfl⟩, rfl, calm_same rfl rfl⟩
   have hne : a ≠ b := fun h => hb l (h ▸ ha)
   simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
   simp [hne]
 
-theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f s1 s2) (h2 : Foot f s2 s3) :
-    Foot f s1 s3 := by
-  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn => ?_, by rw [h2.2.2.1, h1.2.2.1],
+theorem foot_trans {f : Frame} {s1 s2 s3 : State} (h1 : Foot f O s1 s2) (h2 : Foot f O s2 s3) :
+    Foot f O s1 s3 := by
+  refine ⟨Nat.le_trans h1.1 h2.1, fun b hb hn ho => ?_, by rw [h2.2.2.1, h1.2.2.1],
     h2.2.2.2.trans h1.2.2.2⟩
-  obtain ⟨e1, k1⟩ := h1.2.1 b hb hn
-  obtain ⟨e2, k2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn
+  obtain ⟨e1, k1⟩ := h1.2.1 b hb hn ho
+  obtain ⟨e2, k2⟩ := h2.2.1 b (Nat.lt_of_lt_of_le hb h1.1) hn ho
   exact ⟨keeps_trans e1 e2, by rw [k2, k1]⟩
 
 /-- The run of a move of a whole plain local: the value, and the cell holds no value
@@ -773,36 +1001,43 @@ theorem run_readOperand_move (s : State) (f : Frame) (l : LocalId) (a : Addr) (v
 
 /-- A move out of a whole local with a value: the value is of the kind of the local,
 the cell holds no value, the local leaves the init state, and the invariant holds. -/
-theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
-    (hn : refKindOf tys bd l = none) (hfree : freeOf (targets tys bd) i l = true) :
-    ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
-      s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v ∧
-      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
-      Foot f s (storeCell s a .moved) := by
-  obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init l hi hn
-  have hasz : a < s.heap.size := lt_of_getElem? hv
+theorem kill_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true) (a : Addr)
+    (ha : f.cells[l]? = some (some a)) (hfree : freeOf (targets tys bd) i l = true) :
+    FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      Foot f O s (storeCell s a .moved) := by
+  have hasz : a < s.heap.size := addr_lt hinv ha
   have hisz : l < i.size := by
     rcases Nat.lt_or_ge l i.size with h | h
     · exact h
     · rw [Cells.has] at hi; simp [Array.getD, Nat.not_lt.mpr h] at hi
-  refine ⟨a, v, k, ha, hv, hk, hvk, ?_, foot_storeCell f s l a .moved ha⟩
+  have hkl : (i.run [.kill l]).has l = false := by
+    rw [has_kill i l l hisz]; simp
+  refine ⟨?_, foot_storeCell f s l a .moved ha⟩
   refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
     ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
-    by rw [size_run]; exact hinv.csz⟩
+    by rw [size_run]; exact hinv.csz, own_store_flat hinv.own (isCell_top hinv.top ha) hasz flat_moved,
+    vecs_storeCell hinv ha hasz (.inr hkl) (fun l' hl' hne => by
+      rw [has_kill i l l' hisz] at hl'; simpa [Ne.symm hne] using hl'),
+    vrefs_storeCell hinv ha hasz (.inr hkl) (fun l' hl' hne => by
+      rw [has_kill i l l' hisz] at hl'; simpa [Ne.symm hne] using hl') fun r hr _ hm _ => by
+      have hrl : r ≠ l := fun e => by subst e; rw [hkl] at hr; cases hr
+      rw [has_kill i l r hisz] at hr
+      simp only [Ne.symm hrl, ↓reduceIte] at hr
+      exact (not_target hfree hr hm).elim⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' .moved hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨.moved, by simp, flat_moved⟩
+    · subst he; exact ⟨.moved, by simp, Or.inl flat_moved⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn'
+  · intro l' hl' hn' hvn hvr
     rw [has_kill i l l' hisz] at hl'
     by_cases he : l = l'
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk'⟩ := hinv.init l' hl' hn'
+      obtain ⟨a', v', k', ha', hv', hk', hvk'⟩ := hinv.init l' hl' hn' hvn hvr
       refine ⟨a', v', k', ha', ?_, hk', hvk'⟩
       rw [heap_storeCell s a a' .moved hasz]
       have : a ≠ a' := fun hh => he (hinv.distinct l l' a ha (hh ▸ ha'))
@@ -824,6 +1059,30 @@ theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         have : a ≠ a' := fun hh => hxl (hinv.distinct l x a ha (hh ▸ hxa))
         rw [heap_storeCell s a a' .moved hasz]; simp only [this, ↓reduceIte]; exact ⟨w', hw', hwk⟩
 
+/-- A move out of a whole local with a value: the value is of the kind of the local,
+the cell holds no value, the local leaves the init state, and the invariant holds. -/
+theorem move_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
+    (hn : refKindOf tys bd l = none) (hvn : vecOf tys bd l = none)
+    (hvr : vrefOf tys bd l = none) (hfree : freeOf (targets tys bd) i l = true) :
+    ∃ (a : Addr) (v : Val) (k : VTy), f.cells[l]? = some (some a) ∧
+      s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v ∧
+      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      Foot f O s (storeCell s a .moved) := by
+  obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init l hi hn hvn hvr
+  exact ⟨a, v, k, ha, hv, hk, hvk, kill_inv hinv l hi a ha hfree⟩
+
+/-- A move out of a whole `Vec` local with a value: the value is `.vec b`, the cell
+holds no value, the local leaves the init state, and the invariant holds. -/
+theorem move_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
+    (hv : (vecOf tys bd l).isSome = true) (hfree : freeOf (targets tys bd) i l = true) :
+    ∃ (a b : Addr), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.vec b)) ∧
+      FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
+      Foot f O s (storeCell s a .moved) := by
+  obtain ⟨a, b, ha, hb⟩ := hinv.vecs l hi hv
+  exact ⟨a, b, ha, hb, kill_inv hinv l hi a ha hfree⟩
+
 /-- A move out of a whole reference local with a value: the value is a good
 reference, the cell holds no value, the local leaves the init state, and the
 invariant holds. -/
@@ -833,7 +1092,7 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
       RefAt tys bd s f r v ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill r]) ∧
-      Foot f s (storeCell s a .moved) := by
+      Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs r hi hr
   have hasz : a < s.heap.size := lt_of_getElem? hv
   have hisz : r < i.size := by
@@ -843,23 +1102,31 @@ theorem move_ref_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   have hkr : kindOf tys bd r = none := by
     obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hr
     exact kindOf_of_ref hk
+  have hrk : vecOf tys bd r = none := by
+    obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hr
+    exact vecOf_of_ref hk
   refine ⟨a, v, ha, hv, hra, ?_, foot_storeCell f s r a .moved ha⟩
   refine ⟨topIs_storeCell s f a .moved hinv.top, hinv.noEnv, ?_, hinv.distinct, hinv.cell, ?_,
     ?_, by simpa [storeCell] using hinv.ksz, by rw [size_run]; exact hinv.fsz,
-    by rw [size_run]; exact hinv.csz⟩
+    by rw [size_run]; exact hinv.csz, own_store_flat hinv.own (isCell_top hinv.top ha) hasz flat_moved,
+    vecs_storeCell hinv ha hasz (.inl hrk) (fun l' hl' hne => by
+      rw [has_kill i r l' hisz] at hl'; simpa [Ne.symm hne] using hl'),
+    vrefs_storeCell hinv ha hasz (.inr (by rw [has_kill i r r hisz]; simp)) (fun l' hl' hne => by
+      rw [has_kill i r l' hisz] at hl'; simpa [Ne.symm hne] using hl')
+      fun _ _ _ _ hv => by rw [hrk] at hv; cases hv⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := hinv.live l' a' ha'
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' .moved hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨.moved, by simp, flat_moved⟩
+    · subst he; exact ⟨.moved, by simp, Or.inl flat_moved⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn'
+  · intro l' hl' hn' hvn hvr
     rw [has_kill i r l' hisz] at hl'
     by_cases he : r = l'
     · simp [he] at hl'
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk'⟩ := hinv.init l' hl' hn'
+      obtain ⟨a', v', k', ha', hv', hk', hvk'⟩ := hinv.init l' hl' hn' hvn hvr
       refine ⟨a', v', k', ha', ?_, hk', hvk'⟩
       rw [heap_storeCell s a a' .moved hasz]
       have : a ≠ a' := fun hh => he (hinv.distinct r l' a ha (hh ▸ ha'))
@@ -890,22 +1157,28 @@ theorem store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
     refs_store h ha hk hr hasz hsz, by simpa [storeCell] using h.ksz,
-    by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz⟩
+    by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
+    own_store_flat h.own (isCell_top h.top ha) hasz (flat_of_valOk hr (kindOf_depth hk)),
+    vecs_storeCell h ha hasz (.inl (vecOf_of_kind hk)) (fun l' hl' hne => by
+      rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl'),
+    vrefs_storeCell h ha hasz (.inl (vrefOf_of_kind hk)) (fun l' hl' hne => by
+      rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl')
+      fun _ _ _ _ hv => by rw [vecOf_of_kind hk] at hv; cases hv⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
     rw [heap_storeCell s a a' r hasz]
     by_cases he : a = a'
-    · subst he; exact ⟨r, by simp, flat_of_valOk hr (kindOf_depth hk)⟩
+    · subst he; exact ⟨r, by simp, .inl (flat_of_valOk hr (kindOf_depth hk))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn
+  · intro l' hl' hn hvn hvr
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he
       refine ⟨a, r, k, ha, ?_, hk, hr⟩
       simp [heap_storeCell s a a r hasz]
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
@@ -918,9 +1191,9 @@ theorem assign_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
     (l : LocalId) (rv : Rvalue) (k : VTy) (hcl : c.has l = true)
     (hk : kindOf tys bd l = some k) (hsz : l < i1.size)
     (hrv : Safe (evalRvalue env rv) s fun v s' =>
-      ValOk k v ∧ FrameInv tys bd s' f c i1 ∧ Foot f s s') :
+      ValOk k v ∧ FrameInv tys bd s' f c i1 ∧ Foot f O s s') :
     Safe (execStmt env bd (.Assign ⟨l, #[]⟩ rv)) s fun _ s'' =>
-      FrameInv tys bd s'' f c (i1.run (setOps l)) ∧ Foot f s s'' := by
+      FrameInv tys bd s'' f c (i1.run (setOps l)) ∧ Foot f O s s'' := by
   have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ rv))) s =
       StateT.run (ExceptT.run (evalRvalue env rv >>= fun v =>
         evalPlace ⟨l, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
@@ -933,7 +1206,7 @@ theorem assign_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame) (
   unfold Safe
   simp only [run_bind, evalPlace, deepFuel_succ,
     run_evalPlace_local s' f l a 99999 hinv.top (plain_of_inv hinv ha),
-    run_load s' a old ho, run_dropVal_flat old s' hflat, run_store_cell s' a old v ho]
+    run_load s' a old ho, run_dropVal_flat old s' (hflat.flat (vecOf_of_kind hk)), run_store_cell s' a old v ho]
   exact ⟨store_inv hinv l a ha k hk v hv hsz, foot_trans hfoot (foot_storeCell f s' l a v ha)⟩
 
 /-- The frame invariant holds in a new state where each cell of the frame and of the
@@ -944,26 +1217,29 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
     (hks : s'.kept.size ≤ s'.heap.size) (htl : s'.frames.tail = s.frames.tail)
     (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
-      Keeps s s' b) :
+      Keeps s s' b) (hown : OwnInv s') :
     FrameInv tys bd s' f c i := by
-  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz⟩
+  refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz, hown, fun l hl hv0 => ?_,
+    vrefs_keep h rfl (fun _ hr => hr) fun l a ha => (hh l a ha).1⟩
   · intro l a ha
     obtain ⟨hk, v, hv, hf⟩ := h.live l a ha
-    exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_flat (hh l a ha).1 hv hf⟩
-  · intro l hl hn
-    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl hn
+    exact ⟨by rw [(hh l a ha).2]; exact hk, keeps_cellVal (hh l a ha).1 hv hf⟩
+  · intro l hl hn hvn hvr
+    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hl hn hvn hvr
     obtain ⟨v', hv', hvk'⟩ := keeps_valOk (hh l a ha).1 hv hvk
     exact ⟨a, v', k, ha, hv', hk, hvk'⟩
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    have hvr : ∃ b, v = .ref ⟨b, []⟩ := by
-      obtain ⟨_, b, _, _, hvb, _⟩ := hra; exact ⟨b, hvb⟩
-    obtain ⟨b0, hb0⟩ := hvr
+    have hvr : ∃ b ps, v = .ref ⟨b, ps⟩ := by
+      obtain ⟨_, b, ps, _, _, _, hvb, _⟩ := hra; exact ⟨b, ps, hvb⟩
+    obtain ⟨b0, ps0, hb0⟩ := hvr
     refine ⟨a, v, ha, by rw [keeps_ref (hh l a ha).1 (hb0 ▸ hv)]; exact hv,
       refAt_frame hra htl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_⟩
     · intro b _ _ _ ⟨w, hw, l', hl'⟩
       exact hout w hw l' b hl'
     · intro x _ b _ hxb _
       exact (hh x b hxb).1
+  · obtain ⟨a, b, ha, hv⟩ := h.vecs l hl hv0
+    exact ⟨a, b, ha, keeps_vec (hh l a ha).1 hv⟩
 
 end Weft.Safety

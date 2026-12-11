@@ -114,7 +114,15 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
         argsTypedB tys bd cb prot (i.run o.initOps) os ls) ||
     (match refArgOf tys bd cb i prot o l with
      | some r => argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
-     | none => false)
+     | none => false) ||
+    (match o with
+     | .Move ⟨x, px⟩ =>
+       px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
+         (match vecOf tys bd x with
+          | some e => vecOf tys cb l == some e
+          | none => false) &&
+         argsTypedB tys bd cb prot (i.run o.initOps) os ls
+     | _ => false)
   | _, _, _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
@@ -125,7 +133,7 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
   | _ :: _, [], _, _, h => by simp [argsTypedB] at h
   | o :: os, l :: ls, prot, i, h => by
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
-    rcases h with ⟨⟨h1, hm⟩, h2⟩ | h
+    rcases h with (⟨⟨h1, hm⟩, h2⟩ | h) | h
     · refine Or.inl ⟨?_, ?_, argsTypedB_sound tys bd cb os ls prot _ h2⟩
       · revert h1
         generalize opKindM tys bd i o = a
@@ -138,9 +146,125 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
     · split at h
       · rename_i r hr
         obtain ⟨k, ho, hi, hp, hk, hl⟩ := refArgOf_sound hr
-        exact Or.inr ⟨r, k, ho, hi, hp, hk, hl,
-          argsTypedB_sound tys bd cb os ls _ _ h⟩
+        exact Or.inr (Or.inl ⟨r, k, ho, hi, hp, hk, hl,
+          argsTypedB_sound tys bd cb os ls _ _ h⟩)
       · cases h
+    · split at h
+      · rename_i x px
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+        obtain ⟨⟨⟨⟨⟨hp, hx⟩, hxp⟩, hfree⟩, hv⟩, ht⟩ := h
+        have hp' : px = #[] := by simpa using hp
+        subst hp'
+        split at hv
+        · rename_i e he
+          exact Or.inr (Or.inr ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree,
+            argsTypedB_sound tys bd cb os ls _ _ ht⟩)
+        · cases hv
+      · cases h
+
+/-- The check of a call of the native function `Vec.new` (M6 part 4): no arguments,
+and the result goes to a whole `Vec` local. -/
+def newB (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (d : FnDecl) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && args.isEmpty && d.intrinsic.isNone &&
+    (env.externs.find? (·.f == fn)).isNone && d.name == "Vec.new" &&
+    (vecOf tys bd dest.local).isSome
+
+theorem newB_sound {env : Env} {tys : Tys} {bd : Body} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : newB env tys bd fn d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : NewCall env tys bd fn args dest n := by
+  simp only [newB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq, Array.isEmpty_iff] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, ha⟩, hi⟩, hx⟩, hnm⟩, ⟨e, he⟩⟩ := h
+  exact ⟨d, nn, e, hn, hp, ha, hd, hdb, hi, hx, hnm, he⟩
+
+/-- The check of a call of `Vec.push(move r, o)` in init state `i`. -/
+def pushB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && d.intrinsic.isNone &&
+    (env.externs.find? (·.f == fn)).isNone && d.name == "Vec.push" &&
+    kindOf tys bd dest.local == some .unit &&
+    match args.toList with
+    | [.Move ⟨r, pr⟩, o] =>
+      pr.isEmpty && i.has r && freeOf (targets tys bd) i r &&
+        ((targets tys bd).getD r []).all i.has &&
+        (match vrefOf tys bd r with
+         | some e => opKindM tys bd (i.run [.kill r]) o == some e
+         | none => false)
+    | _ => false
+
+theorem pushB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : pushB env tys bd i fn d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : PushCall env tys bd i fn args dest n := by
+  simp only [pushB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hi⟩, hx⟩, hnm⟩, hkl⟩, ha⟩ := h
+  refine ⟨d, nn, hn, hp, hd, hdb, hi, hx, hnm, ?_⟩
+  split at ha
+  · rename_i r pr o hargs
+    simp only [Bool.and_eq_true] at ha
+    obtain ⟨⟨⟨⟨hpr, hir⟩, hfree⟩, htg⟩, hm⟩ := ha
+    split at hm
+    · rename_i e he
+      simp only [beq_iff_eq] at hm
+      have hpr' : pr = #[] := by simpa using hpr
+      subst hpr'
+      exact ⟨r, o, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hm, hkl,
+        List.all_eq_true.mp htg⟩
+    · cases hm
+  · cases ha
+
+/-- The check of a call of `Vec.len(move r)` in init state `i`. -/
+def lenB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && d.intrinsic.isNone &&
+    (env.externs.find? (·.f == fn)).isNone && d.name == "Vec.len" &&
+    kindOf tys bd dest.local == some .int &&
+    match args.toList with
+    | [.Move ⟨r, pr⟩] =>
+      pr.isEmpty && i.has r && freeOf (targets tys bd) i r && (vrefOf tys bd r).isSome &&
+        ((targets tys bd).getD r []).all i.has
+    | _ => false
+
+theorem lenB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : lenB env tys bd i fn d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : LenCall env tys bd i fn args dest n := by
+  simp only [lenB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hi⟩, hx⟩, hnm⟩, hkl⟩, ha⟩ := h
+  refine ⟨d, nn, hn, hp, hd, hdb, hi, hx, hnm, ?_⟩
+  split at ha
+  · rename_i r pr hargs
+    simp only [Bool.and_eq_true, Option.isSome_iff_exists] at ha
+    obtain ⟨⟨⟨⟨hpr, hir⟩, hfree⟩, e, he⟩, htg⟩ := ha
+    have hpr' : pr = #[] := by simpa using hpr
+    subst hpr'
+    exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
+      List.all_eq_true.mp htg⟩
+  · cases ha
+
+/-- The check of `RetOk`. -/
+def retB (tys : Tys) (cb bd : Body) (l : LocalId) : Bool :=
+  (match kindOf tys cb cb.ret with
+    | some k => kindOf tys bd l == some k
+    | none => false) ||
+  (match vecOf tys cb cb.ret with
+    | some e => vecOf tys bd l == some e
+    | none => false)
+
+theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd l = true) :
+    RetOk tys cb bd l := by
+  simp only [retB, Bool.or_eq_true] at h
+  rcases h with h | h
+  · split at h
+    · rename_i k hk; exact Or.inl ⟨k, hk, by simpa using h⟩
+    · cases h
+  · split at h
+    · rename_i e he; exact Or.inr ⟨e, he, by simpa using h⟩
+    · cases h
 
 /-- The check of a terminator of a body of the set `bs`: a call calls a body of `bs`
 with arguments of the parameter kinds, and its result goes to a whole local of the
@@ -154,11 +278,10 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) :
         | some cb =>
           n.isSome && decide (dest.proj = #[]) && bs.contains cb_id && entryOkB env cb_id cb &&
             argsTypedB tys bd cb [] i args.toList cb.params.toList &&
-            (match kindOf tys cb cb.ret with
-              | some kr => kindOf tys bd dest.local == some kr
-              | none => false)
+            retB tys cb bd dest.local
         | none => false
-      | none => false
+      | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
+          lenB env tys bd i fn d args dest n
     | none => false
   | _ => true
 
@@ -166,10 +289,10 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
     (fn : FnId) (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs)
     (n u : Option BlockId)
     (h : callB env tys bs bd i (.Call (.Fn fn ty) args dest caps n u) = true) :
-    ∃ d cb_id cb nn kr, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    (∃ d cb_id cb nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
       d.body = some cb_id ∧ cb_id ∈ bs ∧ EntryOk env cb_id cb ∧
-      ArgsTyped tys bd cb [] i args.toList cb.params.toList ∧
-      kindOf tys cb cb.ret = some kr ∧ kindOf tys bd dest.local = some kr := by
+      ArgsTyped tys bd cb [] i args.toList cb.params.toList ∧ RetOk tys cb bd dest.local) ∨
+    NativeCall env tys bd i fn args dest n := by
   simp only [callB] at h
   split at h
   · rename_i d hd
@@ -177,16 +300,18 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
     · rename_i cb_id hdb
       split at h
       · rename_i cb hcb
-        split at h
-        · rename_i kr hkr
-          simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem, beq_iff_eq,
-            Option.isSome_iff_exists] at h
-          obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩ := h
-          exact ⟨d, cb_id, cb, nn, kr, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
-            argsTypedB_sound tys bd cb _ _ _ _ ha, hkr, hd'⟩
-        · simp at h
+        simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem,
+          Option.isSome_iff_exists] at h
+        obtain ⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hm⟩, he⟩, ha⟩, hd'⟩ := h
+        exact Or.inl ⟨d, cb_id, cb, nn, hn, hp, hd, hdb, hm, entryOkB_sound env cb_id cb hcb he,
+          argsTypedB_sound tys bd cb _ _ _ _ ha, retB_sound hd'⟩
       · simp at h
-    · simp at h
+    · rename_i hdb
+      simp only [Bool.or_eq_true] at h
+      rcases h with (h | h) | h
+      · exact Or.inr (.inl (newB_sound h hd hdb))
+      · exact Or.inr (.inr (.inl (pushB_sound h hd hdb)))
+      · exact Or.inr (.inr (.inr (lenB_sound h hd hdb)))
   · simp at h
 
 /-- The check of body `b` in the set of bodies `bs`. -/

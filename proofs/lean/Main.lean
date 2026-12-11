@@ -198,6 +198,13 @@ def projName (p : Place) : String :=
   | some .Elems => "elems"
   | some (.Split _ _) => "split"
 
+/-- The names of all projections of a place, joined by dots, or `local`. -/
+def projChain (p : Place) : String :=
+  if p.proj.isEmpty then "local" else
+  ".".intercalate (p.proj.toList.map fun
+    | .Deref _ => "deref" | .Field _ => "field" | .Variant _ => "variant"
+    | .Index _ => "index" | .Elems => "elems" | .Split _ _ => "split")
+
 def operandName : Operand → String
   | .Copy p => s!"copy {projName p}"
   | .Move p => s!"move {projName p}"
@@ -205,7 +212,7 @@ def operandName : Operand → String
 
 def rvalueName : Rvalue → String
   | .Use o => s!"use ({operandName o})"
-  | .Ref p => s!"ref {projName p}"
+  | .Ref p => s!"ref {projChain p}"
   | .Binary .. => "binary"
   | .Unary .. => "unary"
   | .Aggregate k _ => match k with
@@ -349,7 +356,7 @@ def refsOne (path : String) : IO (Nat × List String) := do
           if blk.cleanup then continue
           let mut i := i0
           for st in blk.stmts.toList do
-            if !Weft.Safety.invalOk tg i st.kind then
+            if !Weft.Safety.invalOk tg (fun r => (Weft.Safety.vrefOf d.tys bd r).isSome) i st.kind then
               bad := bad.push s!"{path}: body b{bi} block {b}: {stmtName st.kind}"
             i := i.run st.kind.initOps
           if !Weft.Safety.invalTermOk tg i blk.term.kind then

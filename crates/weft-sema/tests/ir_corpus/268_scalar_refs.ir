@@ -4,7 +4,9 @@ fn f2 pick(&u64, &u64) -> u64: b2
 fn f3 again(&u64) -> u64: b3
 fn f4 bump(&u64) -> () / (): b4
 fn f5 set_x(&P, u64) -> () / (): b5
-fn f6 main() -> (): b6
+fn f6 part(&Q) -> u64: b6
+fn f7 set_part(&Q) -> () / (): b7
+fn f8 main() -> (): b8
 cap_env e0
 
 body b0: fn get; cap_env e0; unwind_exit bb1
@@ -113,7 +115,48 @@ body b5: fn set_x; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b6: fn main; cap_env e0; unwind_exit bb19
+body b6: fn part; cap_env e0; unwind_exit bb4
+  _0: u64 (Return)
+  _1: &Q (Param(0) `q`)
+  _2: &u64 (User `r`)
+  bb0:
+    Live(_2)
+    _2 = &(*_1).0.0
+    _0 = call get(copy _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b7: fn set_part; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Q (Param(0) `q`)
+  _2: &P (User `r`)
+  _3: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = &(*_1).0
+    Live(_3)
+    _3 = const 9u64
+    (*_2).1 = move _3
+    Dead(_3)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b8: fn main; cap_env e0; unwind_exit bb31
   _0: () (Return)
   _1: u64 (User `x`)
   _2: u64 (User `y`)
@@ -131,7 +174,19 @@ body b6: fn main; cap_env e0; unwind_exit bb19
   _14: P (User `pt`)
   _15: () (Temp(Discarded))
   _16: &P (Temp(Operand))
-  _17: u64 (Temp(Operand))
+  _17: () (Temp(Discarded))
+  _18: u64 (Temp(Operand))
+  _19: Q (User `q`)
+  _20: P (Temp(Operand))
+  _21: &u64 (User `ry`)
+  _22: () (Temp(Discarded))
+  _23: u64 (Temp(Operand))
+  _24: u64 (Temp(Operand))
+  _25: u64 (Temp(Operand))
+  _26: &Q (Temp(Operand))
+  _27: () (Temp(Discarded))
+  _28: &Q (Temp(Operand))
+  _29: u64 (Temp(Operand))
   bb0:
     Live(_1)
     _1 = const 20u64
@@ -142,13 +197,13 @@ body b6: fn main; cap_env e0; unwind_exit bb19
     Live(_4)
     _4 = &_2
     Live(_5)
-    _5 = call twice(copy _3) / e0 -> [bb1, unwind: bb13]
+    _5 = call twice(copy _3) / e0 -> [bb1, unwind: bb25]
   bb1:
     Live(_6)
-    _6 = call pick(copy _3, copy _4) / e0 -> [bb2, unwind: bb12]
+    _6 = call pick(copy _3, copy _4) / e0 -> [bb2, unwind: bb24]
   bb2:
     Live(_7)
-    _7 = call again(copy _4) / e0 -> [bb3, unwind: bb11]
+    _7 = call again(copy _4) / e0 -> [bb3, unwind: bb23]
   bb3:
     Live(_8)
     Live(_9)
@@ -163,7 +218,7 @@ body b6: fn main; cap_env e0; unwind_exit bb19
     Live(_11)
     Live(_12)
     _12 = &_1
-    _11 = call bump(move _12) / e0 -> [bb4, unwind: bb9]
+    _11 = call bump(move _12) / e0 -> [bb4, unwind: bb21]
   bb4:
     Dead(_12)
     Dead(_11)
@@ -176,14 +231,55 @@ body b6: fn main; cap_env e0; unwind_exit bb19
     Live(_15)
     Live(_16)
     _16 = &_14
-    _15 = call set_x(move _16, const 7u64) / e0 -> [bb5, unwind: bb6]
+    _15 = call set_x(move _16, const 7u64) / e0 -> [bb5, unwind: bb18]
   bb5:
     Dead(_16)
     Dead(_15)
     Live(_17)
-    _17 = Add<u64>(copy _14.0, copy _14.1)
-    Print(copy _17)
+    Live(_18)
+    _18 = Add<u64>(copy _14.0, copy _14.1)
+    Print(copy _18)
+    _17 = const ()
+    Dead(_18)
+    Dead(_17)
+    Live(_19)
+    Live(_20)
+    _20 = P { const 3u64, const 4u64 }
+    _19 = Q { move _20, const 5u64 }
+    Dead(_20)
+    Live(_21)
+    _21 = &_19.0.1
+    Live(_22)
+    Live(_23)
+    Live(_24)
+    _24 = call get(copy _21) / e0 -> [bb6, unwind: bb13]
+  bb6:
+    Live(_25)
+    Live(_26)
+    _26 = &_19
+    _25 = call part(move _26) / e0 -> [bb7, unwind: bb11]
+  bb7:
+    _23 = Add<u64>(move _24, move _25)
+    Print(copy _23)
+    _22 = const ()
+    Dead(_26)
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Live(_27)
+    Live(_28)
+    _28 = &_19
+    _27 = call set_part(move _28) / e0 -> [bb8, unwind: bb9]
+  bb8:
+    Dead(_28)
+    Dead(_27)
+    Live(_29)
+    _29 = Add<u64>(copy _19.0.1, copy _19.1)
+    Print(copy _29)
     _0 = const ()
+    Dead(_21)
+    Dead(_19)
     Dead(_14)
     Dead(_7)
     Dead(_6)
@@ -192,46 +288,73 @@ body b6: fn main; cap_env e0; unwind_exit bb19
     Dead(_3)
     Dead(_2)
     Dead(_1)
-    Dead(_17)
+    Dead(_29)
     Return
-  bb6 (cleanup):
-    Dead(_16)
-    Goto(bb7)
-  bb7 (cleanup):
-    Dead(_15)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_14)
-    Goto(bb11)
   bb9 (cleanup):
-    Dead(_12)
+    Dead(_28)
     Goto(bb10)
   bb10 (cleanup):
-    Dead(_11)
-    Goto(bb11)
+    Dead(_27)
+    Goto(bb16)
   bb11 (cleanup):
-    Dead(_7)
+    Dead(_26)
     Goto(bb12)
   bb12 (cleanup):
-    Dead(_6)
+    Dead(_25)
     Goto(bb13)
   bb13 (cleanup):
-    Dead(_5)
+    Dead(_24)
     Goto(bb14)
   bb14 (cleanup):
-    Dead(_4)
+    Dead(_23)
     Goto(bb15)
   bb15 (cleanup):
-    Dead(_3)
+    Dead(_22)
     Goto(bb16)
   bb16 (cleanup):
-    Dead(_2)
+    Dead(_21)
     Goto(bb17)
   bb17 (cleanup):
-    Dead(_1)
-    Goto(bb18)
+    Dead(_19)
+    Goto(bb20)
   bb18 (cleanup):
-    Dead(_0)
+    Dead(_16)
     Goto(bb19)
   bb19 (cleanup):
+    Dead(_15)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_14)
+    Goto(bb23)
+  bb21 (cleanup):
+    Dead(_12)
+    Goto(bb22)
+  bb22 (cleanup):
+    Dead(_11)
+    Goto(bb23)
+  bb23 (cleanup):
+    Dead(_7)
+    Goto(bb24)
+  bb24 (cleanup):
+    Dead(_6)
+    Goto(bb25)
+  bb25 (cleanup):
+    Dead(_5)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_4)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_3)
+    Goto(bb28)
+  bb28 (cleanup):
+    Dead(_2)
+    Goto(bb29)
+  bb29 (cleanup):
+    Dead(_1)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_0)
+    Goto(bb31)
+  bb31 (cleanup):
     UnwindExit

@@ -9,6 +9,7 @@ the caller goes on at its next block. The stack invariant that gives the
 hypotheses from `At` is the next step.
 -/
 import Weft.Safety.Block
+import Weft.Safety.Drop
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
@@ -85,38 +86,36 @@ theorem run_forIn_unit {α} (xs : List α) (F : α → PUnit → M (ForInStep PU
     exact ih (fun b hb => hF b (List.mem_cons_of_mem _ hb))
       (fun b hb => hP b (List.mem_cons_of_mem _ hb)) _ (hP a (List.mem_cons_self ..) s hs)
 
-/-- Each value at an address of `xs` is flat. -/
-def FlatAt (xs : List Addr) (s : State) : Prop :=
-  ∀ a ∈ xs, ∀ v, s.heap[a]? = some (some v) → Flat v
-
-theorem flatAt_free (xs : List Addr) (s : State) (b : Addr) (h : FlatAt xs s) :
-    FlatAt xs (freeState s b) := by
-  intro a ha v hv
-  simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hv
-  split at hv
-  · split at hv <;> simp_all
-  · exact h a ha v hv
-
+/-- The end of frame `f` drops each own cell: it frees its buffers and the cell
+(M6 part 4). -/
 theorem run_endFrame (env : Env) (s : State) (f : Frame) (bd : Body)
-    (hb : env.prog.bodies[f.body]? = some bd)
-    (hflat : FlatAt ((List.range f.cells.size).reverse.filterMap (ownPred s bd f)) s) :
+    (hb : env.prog.bodies[f.body]? = some bd) (hown : OwnInv s)
+    (hc : ∀ a ∈ (List.range f.cells.size).reverse.filterMap (ownPred s bd f), IsCell s a)
+    (hnd : ((List.range f.cells.size).reverse.filterMap (ownPred s bd f)).Nodup) :
     StateT.run (ExceptT.run (endFrame env f)) s =
-      (.ok (), ((List.range f.cells.size).reverse.filterMap (ownPred s bd f)).foldl
-        freeState s) := by
+      (.ok (), endState s ((List.range f.cells.size).reverse.filterMap (ownPred s bd f))) := by
   unfold endFrame
   simp only [run_bind, run_ownCells env s f bd hb]
-  rw [run_forIn_unit _ _ (fun a s => freeState s a)
-    (FlatAt ((List.range f.cells.size).reverse.filterMap (ownPred s bd f))) ?_ ?_ s hflat]
+  rw [run_forIn_rest _ _ (fun a t => dropState s.heap t a)
+    (fun ys t => (∀ a ∈ ys, IsCell s a) ∧ ys.Nodup ∧ DropRest s t ys) ?_ ?_ s
+    ⟨hc, hnd, fun a _ => ⟨rfl, fun _ _ => rfl⟩⟩]
   · rfl
-  · intro a ha s' hs'
+  · intro a ys t ⟨hsub, _, hr⟩
+    obtain ⟨ht, hsame⟩ := hr a (List.mem_cons_self ..)
     simp only [run_bind, run_get]
     split
     · rename_i v hv
-      simp only [run_bind, run_dropVal_flat v s' (hs' a ha v hv), run_free]
+      obtain ⟨hbt, hnd'⟩ := dropCell_bufs s t a v hown (hsub a (List.mem_cons_self ..)) hv ht hsame
+      simp only [run_bind, run_dropVal_free v t _ hbt hnd', run_free]
       rfl
-    · simp only [run_bind, run_free]; rfl
-  · intro a _ s' hs'
-    exact flatAt_free _ s' a hs'
+    · rename_i hv
+      have hb0 := dropCell_none s t a ht (fun v e => hv v e)
+      simp only [run_bind, run_free]
+      simp only [dropState, hb0, List.foldl_nil]
+      rfl
+  · intro a ys t ⟨hsub, hn, hr⟩
+    exact ⟨fun b hb => hsub b (List.mem_cons_of_mem _ hb), (List.nodup_cons.mp hn).2,
+      dropRest_step s t a ys hown hsub hn hr⟩
 
 /-- A value comes back to a caller frame that waits for it in a whole plain local
 with a flat value: the value goes to the cell, and the frame goes on at the next
@@ -162,37 +161,56 @@ theorem deliver_code (env : Env) (s : State) (g : Frame) (rest : List SFrame) (v
 def ownList (s : State) (bd : Body) (f : Frame) : List Addr :=
   (List.range f.cells.size).reverse.filterMap (ownPred s bd f)
 
-/-- The state after the end of frame `f` (its own cells freed) and its pop. -/
+theorem ownPred_cell {s : State} {bd : Body} {f : Frame} {l : LocalId} {x : Addr}
+    (h : ownPred s bd f l = some x) : f.cells[l]? = some (some x) := by
+  simp only [ownPred] at h
+  split at h
+  · cases h
+  · generalize hc : f.cells[l]? = c at h
+    rcases c with _ | _ | a'
+    · cases h
+    · cases h
+    · have : a' = x := by
+        revert h
+        cases (s.heap[a']? matches some (some _)) && !(s.kept.getD a' false) <;> simp
+      subst this; rfl
+
+theorem nodup_filterMap {α β} (p : α → Option β)
+    (hinj : ∀ a a' b, p a = some b → p a' = some b → a = a') :
+    ∀ xs : List α, xs.Nodup → (xs.filterMap p).Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    obtain ⟨hx, hxs⟩ := List.nodup_cons.mp h
+    cases hp : p x with
+    | none => simp only [List.filterMap_cons, hp]; exact nodup_filterMap p hinj xs hxs
+    | some b =>
+      simp only [List.filterMap_cons, hp]
+      refine List.nodup_cons.mpr ⟨fun hm => ?_, nodup_filterMap p hinj xs hxs⟩
+      obtain ⟨y, hy, hpy⟩ := List.mem_filterMap.mp hm
+      exact hx (hinj y x b hpy hp ▸ hy)
+
+/-- The own cells of a frame whose locals have different cells are all different. -/
+theorem ownList_nodup {s : State} {bd : Body} {f : Frame}
+    (hd : ∀ (l₁ l₂ : LocalId) (a : Addr), f.cells[l₁]? = some (some a) →
+      f.cells[l₂]? = some (some a) → l₁ = l₂) : (ownList s bd f).Nodup := by
+  unfold ownList
+  refine nodup_filterMap _ ?_ _ (List.pairwise_reverse.mpr (List.nodup_range.imp Ne.symm))
+  intro l₁ l₂ x h₁ h₂
+  exact hd l₁ l₂ x (ownPred_cell h₁) (ownPred_cell h₂)
+
+/-- The state after the end of frame `f` (its own cells dropped) and its pop. -/
 def popState (s : State) (bd : Body) (f : Frame) (rest : List SFrame) : State :=
-  { (ownList s bd f).foldl freeState s with frames := rest }
+  { endState s (ownList s bd f) with frames := rest }
 
-theorem heap_foldl_free (xs : List Addr) (s : State) (b : Addr) (hb : b ∉ xs) :
-    (xs.foldl freeState s).heap[b]? = s.heap[b]? := by
-  induction xs generalizing s with
-  | nil => rfl
-  | cons a xs ih =>
-    simp only [List.foldl_cons]
-    rw [ih _ (fun h => hb (List.mem_cons_of_mem _ h))]
-    simp only [freeState, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
-    have : a ≠ b := fun h => hb (h ▸ List.mem_cons_self ..)
-    simp [this]
+theorem kept_endState (s : State) (xs : List Addr) : (endState s xs).kept = s.kept := by
+  rw [endState_eq]
 
-theorem kept_foldl_free (xs : List Addr) (s : State) : (xs.foldl freeState s).kept = s.kept := by
-  induction xs generalizing s with
-  | nil => rfl
-  | cons a xs ih => simp only [List.foldl_cons]; rw [ih]; rfl
+theorem frames_endState (s : State) (xs : List Addr) : (endState s xs).frames = s.frames := by
+  rw [endState_eq]
 
-theorem calm_foldl_free (xs : List Addr) (s : State) :
-    Calm s { xs.foldl freeState s with frames := (xs.foldl freeState s).frames } := by
-  induction xs generalizing s with
-  | nil => exact calm_same rfl rfl
-  | cons a xs ih => exact (ih (freeState s a)).trans (calm_same rfl rfl)
-
-theorem frames_foldl_free (xs : List Addr) (s : State) :
-    (xs.foldl freeState s).frames = s.frames := by
-  induction xs generalizing s with
-  | nil => rfl
-  | cons a xs ih => simp only [List.foldl_cons]; rw [ih]; rfl
+theorem calm_endState (s : State) (xs : List Addr) :
+    Calm s { endState s xs with frames := (endState s xs).frames } := by
+  rw [endState_eq]; exact calm_same rfl rfl
 
 theorem run_pop (s : State) (x : SFrame) (rest : List SFrame) (h : s.frames = x :: rest) :
     StateT.run (ExceptT.run pop) s = (.ok (some x), { s with frames := rest }) := by
@@ -208,9 +226,12 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
     (n : BlockId)
     (hfr : s.frames = .code f :: .code g :: rest) (hb : env.prog.bodies[f.body]? = some bd)
     (hret : f.cells[bd.ret]? = some (some a)) (hv : s.heap[a]? = some (some v))
-    (hflat : FlatAt (ownList (storeCell s a .moved) bd f) (storeCell s a .moved))
+    (hown : OwnInv (storeCell s a .moved))
+    (hcl : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x)
+    (hnd : (ownList (storeCell s a .moved) bd f).Nodup)
     (hch : g.chain = false) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
     (hl : PlainLocal g l b) (hab : a ≠ b) (hbo : b ∉ ownList (storeCell s a .moved) bd f)
+    (hbb : ∀ x ∈ ownList (storeCell s a .moved) bd f, b ∉ bufsAt (storeCell s a .moved).heap x)
     (ho : s.heap[b]? = some (some old)) (hfl : Flat old) (hr : NoRegion env g.body) :
     Safe (execTerm env bd .Return) s fun _ s' =>
       TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
@@ -219,9 +240,9 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
   let s1 := storeCell s a .moved
   let s2 := popState s1 bd f (.code g :: rest)
   have ho2 : s2.heap[b]? = some (some old) := by
-    show ((ownList s1 bd f).foldl freeState s1).heap[b]? = _
-    rw [heap_foldl_free _ _ _ hbo]
-    simp only [s1, storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+    show (endState s1 (ownList s1 bd f)).heap[b]? = _
+    rw [heap_endState _ _ _ hbo hbb]
+    simp only [storeCell, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
     simp [hab, ho]
   have e : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
       StateT.run (ExceptT.run (deliver env v)) s2 := by
@@ -230,8 +251,8 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
-      run_endFrame env _ f bd hb hflat]
-    rw [run_pop _ (.code f) (.code g :: rest) (by rw [frames_foldl_free]; exact hfr)]
+      run_endFrame env _ f bd hb hown hcl hnd]
+    rw [run_pop _ (.code f) (.code g :: rest) (by rw [frames_endState]; exact hfr)]
     rfl
   have h := deliver_code env s2 g rest v l b old n rfl hch hp hl ho2 hfl hr
   unfold Safe at h ⊢
@@ -240,10 +261,10 @@ theorem return_to_code (env : Env) (bd : Body) (s : State) (f g : Frame)
   · rename_i heq
     rw [heq]
     obtain ⟨ht, hh, hk, htl, hcm⟩ := h
-    refine ⟨ht, hh, ?_, htl, hcm.trans (calm_foldl_free _ s1)⟩
+    refine ⟨ht, hh, ?_, htl, hcm.trans (calm_endState s1 _)⟩
     rw [hk]
-    show ((ownList s1 bd f).foldl freeState s1).kept = s.kept
-    rw [kept_foldl_free]; rfl
+    show (endState s1 (ownList s1 bd f)).kept = s.kept
+    rw [kept_endState]; rfl
   · rename_i heq; rw [heq]; exact h
   · rename_i heq; rw [heq]; split <;> simp_all
 end Weft.Safety

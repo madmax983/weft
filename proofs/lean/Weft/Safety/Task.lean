@@ -103,12 +103,6 @@ theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
     · exact ⟨rfl, rfl, rfl, v, rfl⟩
     · exact hnb'
 
-theorem tasks_foldl_free (xs : List Addr) (s : State) :
-    (xs.foldl freeState s).tasks = s.tasks ∧ (xs.foldl freeState s).cur = s.cur := by
-  induction xs generalizing s with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons a xs ih => exact ih (freeState s a)
-
 /-- The end of the task (the end of stage M5): at the `Return` of the last frame, a
 step of a stack of the fragment has no UB. The task ends: no frame is left and the
 flow of the task is `done`. -/
@@ -138,16 +132,13 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
   obtain ⟨a, v, ha, hv⟩ := hinv.val bd.ret hret
-  have hflat : FlatAt (ownList (storeCell s a .moved) bd f) (storeCell s a .moved) := by
-    intro x hx w hw
-    obtain ⟨j, hj⟩ := mem_ownList hx
-    have hax : a < s.heap.size := addr_lt hinv ha
-    rw [heap_storeCell s a x _ hax] at hw
-    by_cases e : a = x
-    · simp only [e, ↓reduceIte, Option.some.injEq] at hw; subst hw; exact flat_moved
-    · simp only [e, ↓reduceIte] at hw
-      obtain ⟨-, w', hw', hf'⟩ := hinv.live j x hj
-      rw [hw'] at hw; cases hw; exact hf'
+  have hax : a < s.heap.size := addr_lt hinv ha
+  have ht1 : TopIs (storeCell s a .moved) f := topIs_storeCell s f a .moved hinv.top
+  have hown1 : OwnInv (storeCell s a .moved) :=
+    own_store_flat hinv.own (isCell_top hinv.top ha) hax flat_moved
+  have hcl1 : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x :=
+    fun x hx => by obtain ⟨j, hj⟩ := mem_ownList hx; exact isCell_top ht1 hj
+  have hnd1 : (ownList (storeCell s a .moved) bd f).Nodup := ownList_nodup hinv.distinct
   let s2 := popState (storeCell s a .moved) bd f []
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (endTask env v)) s2 := by
@@ -158,12 +149,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
           endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
       | _ => ub "the result has no cell")) s = _
     simp only [run_bind, run_top s f ⟨_, hfr⟩, ha, run_load s a v hv, run_store_cell s a v _ hv,
-      run_endFrame env _ f bd hb hflat]
-    rw [run_pop _ (.code f) [] (by rw [frames_foldl_free]; exact hfr)]
+      run_endFrame env _ f bd hb hown1 hcl1 hnd1]
+    rw [run_pop _ (.code f) [] (by rw [frames_endState]; exact hfr)]
     rfl
   unfold Safe; rw [e]
   have hv2 : schedView s2 = schedView s :=
-    (calm_foldl_free (ownList (storeCell s a .moved) bd f) (storeCell s a .moved)).1
+    (calm_endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).1
   have ht2 : s2.tasks = s.tasks := congrArg (·.1) hv2
   have hc2 : s2.cur = s.cur := congrArg (·.2.1) hv2
   have he2 : endView s2 = endView s := by

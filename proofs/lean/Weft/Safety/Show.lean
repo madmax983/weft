@@ -15,6 +15,8 @@ def VTy.adtsIn (tys : Tys) : VTy → Bool
   | .tuple ks => adtsInL tys ks
   | .strct a ks => (tys.adts[a]?).isSome && adtsInL tys ks
   | .enm a kss => (tys.adts[a]?).isSome && adtsInLL tys kss
+  -- The text of a `Vec` reads its buffer: not in the fragment.
+  | .vec _ => false
   | _ => true
 def adtsInL (tys : Tys) : List VTy → Bool
   | [] => true
@@ -126,5 +128,7 @@ theorem showVal_safe (env : Env) : ∀ (fuel : Nat) (k : VTy) (v : Val) (top : B
         · refine safe_bind _ _ s _ _ (hmap vs (variantOk_mem hvs hks) false (d + 1)) ?_
           rintro _ s1 rfl
           exact safe_pure _ _ _ rfl
+      · -- vec: not in the fragment
+        simp [VTy.adtsIn] at ha
 
 end Weft.Safety

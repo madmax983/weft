@@ -159,14 +159,14 @@ theorem inv_out {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (o : Array String) :
     FrameInv tys bd { s with out := o } { f with cells := f.cells } c i :=
   ⟨hinv.top, hinv.noEnv, hinv.live, hinv.distinct, hinv.cell, hinv.init, hinv.refs, hinv.ksz,
-    hinv.fsz, hinv.csz⟩
+    hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl, hinv.vecs, hinv.vrefs⟩
 
 /-- The operands of a `print` read values whose text has no UB and that are data. -/
 theorem opsShow_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) :
     ∀ (os : List Operand), os.all (showOk tys bd i) = true →
       Safe (os.mapM readOperand) s fun vs s' => s' = s ∧
-        ∀ v ∈ vs, ∃ k, ValOk k v ∧ k.adtsIn tys = true ∧ k.depth ≤ flatDepth
+        ∀ v ∈ vs, ∃ k, ValOk k v ∧ k.adtsIn tys = true ∧ k.flat
   | [], _ => safe_pure _ _ _ ⟨rfl, fun _ h => by cases h⟩
   | o :: os, h => by
     simp only [List.all_cons, Bool.and_eq_true] at h

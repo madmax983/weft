@@ -27,16 +27,123 @@ def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
     match STy.unfold tys 64 (.mk d.ty []) with
     | some (.Ref t, env) =>
       match vtyOf tys 16 (.mk t env) with
-      | some k => if k.depth ≤ flatDepth then some k else none
+      | some k => if k.flat then some k else none
       | none => none
     | _ => none
   | none => none
+
+/-- The element shape `e` of the target of local `l`, if `l` is of type `&Vec<T>` and
+`T` has the flat value shape `e` of depth below `flatDepth` (a receiver of `Vec.push` and `Vec.len`, M6 part 4). -/
+def vrefOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match STy.unfold tys 64 (.mk d.ty []) with
+    | some (.Ref t, env) =>
+      match vtyOf tys 16 (.mk t env) with
+      | some (.vec e) => if e.flat ∧ e.depth < flatDepth then some e else none
+      | _ => none
+    | _ => none
+  | none => none
+
+theorem vrefOf_depth {tys : Tys} {bd : Body} {l : LocalId} {e : VTy}
+    (h : vrefOf tys bd l = some e) : e.flat ∧ e.depth < flatDepth := by
+  unfold vrefOf at h
+  split at h
+  · split at h
+    · split at h
+      · split at h
+        · rename_i hc; cases h; exact hc
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- A receiver local has no value shape. -/
+theorem kindOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vrefOf tys bd l = some k) : kindOf tys bd l = none := by
+  unfold vrefOf at h
+  unfold kindOf
+  split at h
+  · rename_i d hd
+    rw [hd]
+    split at h
+    · rename_i t env hu
+      simp only [vtyOf, hu]
+    · cases h
+  · cases h
+
+/-- A receiver local is not a `Vec`. -/
+theorem vecOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vrefOf tys bd l = some k) : vecOf tys bd l = none := by
+  unfold vrefOf at h
+  unfold vecOf
+  split at h
+  · rename_i d hd
+    rw [hd]
+    split at h
+    · rename_i t env hu
+      simp only [vtyOf, hu]
+    · cases h
+  · cases h
+
+/-- A receiver local is not a reference local of a flat target. -/
+theorem refKindOf_of_vref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vrefOf tys bd l = some k) : refKindOf tys bd l = none := by
+  unfold vrefOf at h
+  unfold refKindOf
+  split at h
+  · split at h
+    · rename_i t env hu
+      split at h
+      · rename_i e he
+        have hf : ¬ (VTy.vec e).flat := by simp [VTy.flat, VTy.noVec]
+        simp [he, hf]
+      · cases h
+    · cases h
+  · cases h
+
+theorem vrefOf_of_kind {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : kindOf tys bd l = some k) : vrefOf tys bd l = none := by
+  cases hr : vrefOf tys bd l with
+  | none => rfl
+  | some k' => rw [kindOf_of_vref hr] at h; cases h
+
+theorem vrefOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : vrefOf tys bd l = none := by
+  cases hr : vrefOf tys bd l with
+  | none => rfl
+  | some k' => rw [vecOf_of_vref hr] at h; cases h
+
+theorem vrefOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : refKindOf tys bd l = some k) : vrefOf tys bd l = none := by
+  cases hr : vrefOf tys bd l with
+  | none => rfl
+  | some k' => rw [refKindOf_of_vref hr] at h; cases h
+
+theorem vref_false_of_ref {tys : Tys} {bd : Body} {l : LocalId}
+    (h : (refKindOf tys bd l).isSome = true) : (vrefOf tys bd l).isSome = false := by
+  obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
+  rw [vrefOf_of_ref hk]; rfl
 
 /-- A local of a reference type has no value shape. -/
 theorem kindOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     (h : refKindOf tys bd l = some k) : kindOf tys bd l = none := by
   unfold refKindOf at h
   unfold kindOf
+  split at h
+  · rename_i d hd
+    rw [hd]
+    split at h
+    · rename_i t env hu
+      simp only [vtyOf, hu]
+    · cases h
+  · cases h
+
+/-- A local of a reference type is not a `Vec`. -/
+theorem vecOf_of_ref {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : refKindOf tys bd l = some k) : vecOf tys bd l = none := by
+  unfold refKindOf at h
+  unfold vecOf
   split at h
   · rename_i d hd
     rw [hd]
@@ -63,6 +170,17 @@ theorem isDerefRef_eq {ps : List Proj} (h : isDerefRef ps = true) : ps = [.Deref
   · rfl
   · cases h
 
+/-- The path of a list of `Field` steps only. -/
+def fieldPath : List Proj → Option (List Nat)
+  | [] => some []
+  | .Field j :: r => (fieldPath r).map (j :: ·)
+  | _ => none
+
+/-- The path of `*` of a reference, then `Field` steps only. -/
+def derefPath : List Proj → Option (List Nat)
+  | .Deref .Ref :: r => fieldPath r
+  | _ => none
+
 /-- A source of the value of a reference local: the address of a local, or the value
 of another reference local. -/
 inductive RefSrc where
@@ -70,17 +188,18 @@ inductive RefSrc where
   | copy (r : LocalId)
 
 /-- The sources of the reference locals of a body: each assignment of a whole
-reference local from `&x` of a whole local, or from a copy or a move of a whole
-reference local, or from `&(*r')` of a whole reference local (a copy of `r'`). -/
+reference local from `&x.ps` of a local (`Field` steps only), or from a copy or a move
+of a whole reference local, or from `&(*r').ps` of a whole reference local (a copy of
+`r'`). -/
 def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
   bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st =>
     match st.kind with
     | .Assign ⟨r, proj⟩ rv =>
-      if proj.isEmpty && (refKindOf tys bd r).isSome then
+      if proj.isEmpty && ((refKindOf tys bd r).isSome || (vrefOf tys bd r).isSome) then
         match rv with
         | .Ref ⟨x, px⟩ =>
-          if px.isEmpty then some (r, .addr x)
-          else if isDerefRef px.toList then some (r, .copy x) else none
+          if (fieldPath px.toList).isSome then some (r, .addr x)
+          else if (derefPath px.toList).isSome then some (r, .copy x) else none
         | .Use (.Copy ⟨r', p'⟩) | .Use (.Move ⟨r', p'⟩) =>
           if p'.isEmpty then some (r, .copy r') else none
         | _ => none
@@ -114,6 +233,24 @@ def refsTo (tg : Array (List LocalId)) (x : LocalId) : List LocalId :=
 def freeOf (tg : Array (List LocalId)) (i : Cells) (x : LocalId) : Bool :=
   (refsTo tg x).all fun r => !i.has r
 
+/-- No reference local that can point to `x` and is not a receiver (`vr`) has a value
+in init state `i`. A receiver can keep a value after `Dead x` of its target: it is
+not used then (`Vec.push` and `Vec.len` need a value in each target). -/
+def freeOfR (tg : Array (List LocalId)) (vr : LocalId → Bool) (i : Cells) (x : LocalId) : Bool :=
+  (refsTo tg x).all fun r => vr r || !i.has r
+
+theorem not_targetR {tg : Array (List LocalId)} {vr : LocalId → Bool} {i : Cells} {x r : LocalId}
+    (h : freeOfR tg vr i x = true) (hr : i.has r = true) (hv : vr r = false)
+    (hx : x ∈ tg.getD r []) : False := by
+  have hlt : r < tg.size := by
+    rcases Nat.lt_or_ge r tg.size with h' | h'
+    · exact h'
+    · simp [Array.getD, Nat.not_lt.mpr h'] at hx
+  unfold freeOfR refsTo at h
+  rw [List.all_eq_true] at h
+  have := h r (List.mem_filter.mpr ⟨List.mem_range.mpr hlt, List.elem_eq_true_of_mem hx⟩)
+  rw [hr, hv] at this; cases this
+
 theorem not_target {tg : Array (List LocalId)} {i : Cells} {x r : LocalId}
     (h : freeOf tg i x = true) (hr : i.has r = true) (hx : x ∈ tg.getD r []) : False := by
   have hlt : r < tg.size := by
@@ -139,8 +276,9 @@ def _root_.Weft.IR.Rvalue.moved : Rvalue → List LocalId
 /-- The invalidation check of a statement in init state `i`: each local that the
 statement moves, or whose cell it starts or ends, has no reference with a value that
 can point to it. -/
-def invalOk (tg : Array (List LocalId)) (i : Cells) : StmtKind → Bool
-  | .Live x | .Dead x => freeOf tg i x
+def invalOk (tg : Array (List LocalId)) (vr : LocalId → Bool) (i : Cells) : StmtKind → Bool
+  | .Live x => freeOf tg i x
+  | .Dead x => freeOfR tg vr i x
   | .Assign _ rv => rv.moved.all (freeOf tg i)
   | .Print ops => (ops.toList.flatMap Operand.moved).all (freeOf tg i)
   | .Drop p => freeOf tg i p.local
