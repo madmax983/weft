@@ -48,7 +48,9 @@ import Weft.Safety.Foot
 import Weft.Safety.Entry
 import Weft.Safety.EntryMove
 import Weft.Safety.Handle
+import Weft.Safety.Clause
 import Weft.Safety.Stack
+import Weft.Safety.Perform
 import Weft.Safety.ProgCheck
 import Weft.Safety.Task
 import Weft.Safety.Run

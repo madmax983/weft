@@ -5,7 +5,7 @@ At the `Return` of the last frame, the machine gives the result to no frame, so 
 task ends (`endTask`, `finishTask`). `stack_last`: this step has no UB, leaves no
 frame and stops the task with its result.
 -/
-import Weft.Safety.Stack
+import Weft.Safety.Perform
 
 namespace Weft.Safety
 

@@ -1662,20 +1662,32 @@ def isStd (env : Env) (e : EffectId) : Bool :=
   | some d => !d.identity.contains '.'
   | none => false
 
-/-- The mark and the clause for an operation (`find_handler`): the index of the
-mark on the stack, the clause, and the handlers outside the mark. -/
+/-- The frame is the `handle` mark with id `h`. -/
+def isMark (h : Nat) : SFrame → Bool
+  | .handle id _ _ => id == h
+  | _ => false
+
+/-- The mark and the clause for an operation in the frames `frames`, from the handlers
+`henv` (`find_handler`): the index of the mark on the stack, the clause, and the
+handlers outside the mark. -/
+def findH (frames : List SFrame) (eff : EffectId) (op : OpIdx) :
+    HEnv → Option (Nat × Clause × HEnv)
+  | [] => none
+  | (e, h) :: hs =>
+    if e != eff then findH frames eff op hs else
+    match frames.findIdx? (isMark h) with
+    | none => findH frames eff op hs
+    | some idx => match frames[idx]? with
+      | some (.handle _ cls outer) => match cls.find? (·.op == op) with
+        | some cl => some (idx, cl, outer)
+        | none => findH frames eff op hs
+      | _ => findH frames eff op hs
+
+/-- The mark and the clause for an operation (`find_handler`), from the frames of the
+state. -/
 def findHandler (eff : EffectId) (op : OpIdx) (henv : HEnv) :
     M (Option (Nat × Clause × HEnv)) := do
-  let frames := (← get).frames
-  for (e, h) in henv do
-    if e != eff then continue
-    let idx? := frames.findIdx? fun f => match f with
-      | .handle id _ _ => id == h
-      | _ => false
-    let some idx := idx? | continue
-    if let some (.handle _ cls outer) := frames[idx]? then
-      if let some cl := cls.find? (·.op == op) then return some (idx, cl, outer)
-  return none
+  return findH (← get).frames eff op henv
 
 /-- A `Duration` argument (`dur_arg`). -/
 def durArg (v : Val) : M Nat := do
